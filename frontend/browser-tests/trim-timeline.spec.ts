@@ -60,3 +60,35 @@ test.describe('on a phone', () => {
     expect(await scrolled()).toBe(before);
   });
 });
+
+/** Every ruler label's box, left to right: none may touch the next. */
+async function rulerGaps(page: Page) {
+  return page.getByTestId('trim-ruler').evaluateAll((rulers) =>
+    rulers.flatMap((ruler) => {
+      const boxes = Array.from(ruler.children, (mark) => mark.firstElementChild!.getBoundingClientRect());
+      return boxes.slice(1).map((box, i) => box.left - boxes[i]!.right);
+    }),
+  );
+}
+
+test('@engines ruler labels of a 10 minute buffer never touch, at any width', async ({ page }) => {
+  // Twelve story loads
+  test.slow();
+  for (const story of ['shell--loungereplay--trim-long-buffer', 'kit--trim-timeline--narrow']) {
+    for (const width of [320, 390, 600, 700, 900, 1280]) {
+      await openStory(page, story, { width, height: 900 });
+      await expect.poll(async () => Math.min(...(await rulerGaps(page))), { message: `${story} at ${width}` }).toBeGreaterThanOrEqual(4);
+    }
+  }
+});
+
+test('@engines the dialog is wide for the trim, with its controls centred', async ({ page }) => {
+  await openStory(page, 'shell--loungereplay--trim-ready', { width: 1280, height: 900 });
+  const dialog = (await page.getByRole('dialog').boundingBox())!;
+  expect(dialog.width).toBe(1000);
+  const first = (await page.getByRole('button', { name: 'Jump to start of selection' }).boundingBox())!;
+  const last = (await page.getByRole('button', { name: 'Refresh preview' }).boundingBox())!;
+  const before = first.x - dialog.x;
+  const after = dialog.x + dialog.width - (last.x + last.width);
+  expect(Math.abs(before - after)).toBeLessThanOrEqual(2);
+});

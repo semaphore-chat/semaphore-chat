@@ -578,3 +578,103 @@ describe('ReplayTrim loading and errors', () => {
     expect(spinner()).not.toBeInTheDocument();
   });
 });
+
+describe('ReplayTrim review fixes', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  async function openReady(readyState: number) {
+    serve(true);
+    const onRangeChange = vi.fn();
+    const view = renderInKit(<ReplayTrim onRangeChange={onRangeChange} />);
+    const start = await screen.findByRole('slider', { name: 'Trim start time' });
+    const end = screen.getByRole('slider', { name: 'Trim end time' });
+    measureTrack();
+    const video = document.querySelector('video')!;
+    Object.defineProperty(video, 'readyState', { value: readyState, configurable: true });
+    fireEvent(video, new Event('seeked'));
+    return { ...view, onRangeChange, start, end, video };
+  }
+  const area = () => screen.getByTestId('trim-press-area');
+  const at = (type: 'pointerDown' | 'pointerMove' | 'pointerUp' | 'pointerCancel' | 'lostPointerCapture', clientX: number, pointerId = 1) =>
+    fireEvent[type](area(), { clientX, pointerId, button: 0, pointerType: 'mouse' });
+
+  it('plays from the start when the playhead is at or past the end', async () => {
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+    const { end, video } = await openReady(4);
+    setHandle(end, 80);
+    at('pointerDown', 110);
+    expect(video.currentTime).toBe(110);
+    fireEvent.click(screen.getByRole('button', { name: 'Play video' }));
+    expect(video.currentTime).toBe(60);
+  });
+
+  it('plays on from the playhead when it is inside the selection', async () => {
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+    const { video } = await openReady(4);
+    at('pointerDown', 90);
+    fireEvent.click(screen.getByRole('button', { name: 'Play video' }));
+    expect(video.currentTime).toBe(90);
+  });
+
+  it('seeks and jumps with only the metadata loaded', async () => {
+    const { video } = await openReady(1);
+    at('pointerDown', 20);
+    expect(video.currentTime).toBe(20);
+    fireEvent.click(screen.getByRole('button', { name: 'Jump to start of selection' }));
+    expect(video.currentTime).toBe(60);
+    fireEvent.click(screen.getByRole('button', { name: 'Jump to end of selection' }));
+    expect(video.currentTime).toBe(119);
+  });
+
+  it('stays where a paused seek past the end put it, with loop on', async () => {
+    const { end, video } = await openReady(4);
+    setHandle(end, 80);
+    fireEvent.click(screen.getByRole('button', { name: /Loop/ }));
+    at('pointerDown', 110);
+    fireEvent(video, new Event('timeupdate'));
+    expect(video.currentTime).toBe(110);
+  });
+
+  it('ignores a second pointer during a drag, and reads only the dragging pointer', async () => {
+    const { onRangeChange } = await openReady(4);
+    at('pointerDown', 60);
+    at('pointerDown', 120, 2);
+    at('pointerMove', 100, 2);
+    expect(onRangeChange).toHaveBeenCalledTimes(1);
+    at('pointerUp', 100, 2);
+    at('pointerMove', 30);
+    expect(onRangeChange).toHaveBeenLastCalledWith(30, 120);
+  });
+
+  it.each(['pointerCancel', 'lostPointerCapture'] as const)('takes a new drag after %s', async (type) => {
+    const { onRangeChange } = await openReady(4);
+    at('pointerDown', 60);
+    at(type, 60);
+    at('pointerMove', 10);
+    expect(onRangeChange).toHaveBeenCalledTimes(1);
+    at('pointerDown', 120, 2);
+    at('pointerMove', 90, 2);
+    expect(onRangeChange).toHaveBeenLastCalledWith(60, 90);
+  });
+
+  it('focuses a handle without scrolling to it', async () => {
+    const { start, end } = await openReady(4);
+    const startFocus = vi.spyOn(start, 'focus');
+    const endFocus = vi.spyOn(end, 'focus');
+    at('pointerDown', 60);
+    at('pointerUp', 60);
+    expect(startFocus).toHaveBeenCalledWith({ preventScroll: true });
+    at('pointerDown', 20);
+    expect(startFocus).toHaveBeenCalledTimes(2);
+    expect(startFocus).toHaveBeenLastCalledWith({ preventScroll: true });
+    expect(endFocus).not.toHaveBeenCalled();
+  });
+
+  it('names the Loop button with the words on it', async () => {
+    await openReady(4);
+    const loop = screen.getByRole('button', { name: 'Loop OFF' });
+    fireEvent.click(loop);
+    expect(loop).toHaveAccessibleName('Loop ON');
+    expect(loop).toHaveAttribute('aria-pressed', 'true');
+  });
+});

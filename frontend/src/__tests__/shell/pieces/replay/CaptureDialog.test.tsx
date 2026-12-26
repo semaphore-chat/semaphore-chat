@@ -11,6 +11,7 @@ import CaptureDialog from '../../../../shell/lounge/pieces/replay/CaptureDialog'
 import { resetClipJobs, useReplayClipJobs } from '../../../../data/replayClipJobs';
 import { handleReconnect } from '../../../../socket-hub/handlers/reconnectHandlers';
 import { API, renderInKit, setHandle } from './replaySetup';
+import { tokens } from '../../../../theme/generated/tokens';
 
 const layout = vi.hoisted(() => ({ range: 'wide' as 'phone' | 'wide' }));
 vi.mock('../../../../kit', async (importOriginal) => ({
@@ -39,7 +40,7 @@ beforeEach(() => {
   sent = [];
   server.use(
     // The dialog's "Recording. m:ss buffered." line
-    http.get(`${API}/livekit/replay/session-info`, () => HttpResponse.json({ hasActiveSession: false })),
+    http.get(`${API}/livekit/replay/session-info`, () => HttpResponse.json({ hasActiveSession: true })),
     // Read when a clip is queued, to know it by if its event is lost
     http.get(`${API}/livekit/clips`, () => HttpResponse.json([])),
     http.post(`${API}/livekit/replay/capture-async`, async ({ request }) => {
@@ -403,5 +404,83 @@ describe('CaptureDialog', () => {
     await user.click(screen.getByRole('button', { name: 'Preview last 2 min' }));
     expect(await screen.findByRole('slider', { name: 'Trim start time' })).toHaveAttribute('aria-valuenow', '132');
     expect(screen.getByRole('slider', { name: 'Trim end time' })).toHaveAttribute('aria-valuenow', '252');
+  });
+
+  describe('once the recording has ended', () => {
+    it('turns Capture off', async () => {
+      server.use(http.get(`${API}/livekit/replay/session-info`, () => HttpResponse.json({ hasActiveSession: false })));
+      open();
+      await waitFor(() => expect(capture()).toBeDisabled());
+    });
+  });
+
+  it('counts the buffer line up between the server answers', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    server.use(
+      http.get(`${API}/livekit/replay/session-info`, () =>
+        HttpResponse.json({ hasActiveSession: true, totalDurationSeconds: 252 }),
+      ),
+    );
+    open();
+    expect(await screen.findByText('Recording. 4:12 buffered.')).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    expect(screen.getByText('Recording. 4:17 buffered.')).toBeInTheDocument();
+    vi.useRealTimers();
+  });
+
+  describe('turning Custom Trim off and on', () => {
+    let taken: number;
+    beforeEach(() => {
+      taken = 0;
+      server.use(
+        http.get(`${API}/livekit/replay/session-info`, () => HttpResponse.json({ hasActiveSession: true })),
+        http.post(`${API}/livekit/replay/preview/snapshot`, () => {
+          taken += 1;
+          return HttpResponse.json({ snapshotId: `snap-${taken}`, durationSeconds: 200, bufferStartTime: new Date(0).toISOString() });
+        }),
+      );
+    });
+    const toggle = () => screen.getByRole('button', { name: /Custom Trim/ });
+
+    it('keeps the range and its snapshot', async () => {
+      const { user } = open();
+      await user.click(toggle());
+      setHandle(await screen.findByRole('slider', { name: 'Trim start time' }), 150);
+      await user.click(toggle());
+      expect(screen.queryByRole('slider', { name: 'Trim start time' })).not.toBeInTheDocument();
+      await user.click(toggle());
+      expect(screen.getByRole('slider', { name: 'Trim start time' })).toHaveAttribute('aria-valuenow', '150');
+      expect(taken).toBe(1);
+      await user.click(capture());
+      await screen.findByText(/Making your clip/);
+      expect(sent).toEqual([{ startSeconds: 150, endSeconds: 200, destination: 'library', snapshotId: 'snap-1', name: DEFAULT_NAME }]);
+    });
+
+    it('starts a new trim for a previewed preset', async () => {
+      const { user } = open();
+      await user.click(toggle());
+      setHandle(await screen.findByRole('slider', { name: 'Trim start time' }), 150);
+      await user.click(toggle());
+      await user.click(screen.getByRole('radio', { name: '2 min' }));
+      await user.click(screen.getByRole('button', { name: 'Preview last 2 min' }));
+      await waitFor(() => expect(screen.getByRole('slider', { name: 'Trim start time' })).toHaveAttribute('aria-valuenow', '80'));
+      expect(taken).toBe(2);
+    });
+  });
+
+  it('widens for Custom Trim and goes back', async () => {
+    server.use(
+      http.post(`${API}/livekit/replay/preview/snapshot`, async () => {
+        await delay('infinite');
+        return new HttpResponse(null);
+      }),
+    );
+    const { user } = open();
+    const dialog = () => screen.getByRole('dialog');
+    expect(getComputedStyle(dialog()).maxWidth).toBe(`${tokens.layout.dialogMd}px`);
+    await user.click(screen.getByRole('button', { name: /Custom Trim/ }));
+    expect(getComputedStyle(dialog()).maxWidth).toBe(`${tokens.layout.dialogLg}px`);
+    await user.click(screen.getByRole('button', { name: /Custom Trim/ }));
+    expect(getComputedStyle(dialog()).maxWidth).toBe(`${tokens.layout.dialogMd}px`);
   });
 });

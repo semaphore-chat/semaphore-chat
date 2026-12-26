@@ -59,7 +59,7 @@ function TrimControls({ trim }: { trim: ReturnType<typeof useReplayTrim> }): JSX
   const { maxDuration, startTime, endTime, loopEnabled } = trim;
   return (
     <>
-      <Stack direction="row" gap="xs" wrap>
+      <Stack direction="row" gap="xs" wrap justify="center">
         <IconButton icon="SkipBack" label="Jump to start of selection" variant="ghost" onClick={trim.jumpToStart} />
         <IconButton
           icon={trim.isPlaying ? 'Pause' : 'Play'}
@@ -73,7 +73,6 @@ function TrimControls({ trim }: { trim: ReturnType<typeof useReplayTrim> }): JSX
           size="sm"
           variant={loopEnabled ? 'primary' : 'soft'}
           aria-pressed={loopEnabled}
-          aria-label="Loop playback"
           onClick={() => trim.setLoopEnabled(!loopEnabled)}
         >
           {loopEnabled ? 'Loop ON' : 'Loop OFF'}

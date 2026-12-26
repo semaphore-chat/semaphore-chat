@@ -4,7 +4,7 @@
  * waits while the clip is made and then offers to show it on the profile; closed before that, the end is a notice
  * (`useReplayClipJobs`, the shell). Closing it cancels a request still on its way.
  */
-import { useState, type JSX } from 'react';
+import { useEffect, useState, type JSX } from 'react';
 import {
   Alert,
   Button,
@@ -21,7 +21,7 @@ import {
 } from '../../../../kit';
 import { CLIP_NAME_MAX_LENGTH } from '@semaphore-chat/shared';
 import { defaultClipName, useClipActions } from '../../../../data/clips';
-import { useBufferedSeconds } from '../../../../data/replayTrim';
+import { useBufferedSeconds, useNotRecording } from '../../../../data/replayTrim';
 import { formatPlaybackTime } from '../../../../utils/format';
 import {
   DURATION_PRESETS,
@@ -120,6 +120,15 @@ export default function CaptureDialog({ open, communityId, onClose }: CaptureDia
   const preset = DURATION_PRESETS.find((p) => p.minutes === duration);
   const { job, close } = capture;
   const buffered = useBufferedSeconds(open);
+  const notRecording = useNotRecording(open);
+  // Custom Trim turned off keeps its range and snapshot, out of sight, as the desktop dialog does
+  const [kept, setKept] = useState(false);
+  // A previewed preset starts a new trim
+  const [trimRun, setTrimRun] = useState(0);
+  const keptTrim = kept && !notRecording;
+  useEffect(() => {
+    if (open) setKept(false);
+  }, [open]);
   const phone = useWidthRange() === 'phone';
   const saved = job?.clipId !== undefined;
   return (
@@ -127,8 +136,8 @@ export default function CaptureDialog({ open, communityId, onClose }: CaptureDia
       open={open}
       onClose={job === null ? onClose : close}
       title="Capture Replay"
-      size="md"
-      keepShape={customTrim}
+      size={customTrim && job === null ? 'lg' : 'md'}
+      keepShape={customTrim || keptTrim}
       actions={
         job !== null ? (
           <Button variant="primary" onClick={close}>
@@ -143,7 +152,7 @@ export default function CaptureDialog({ open, communityId, onClose }: CaptureDia
               variant="primary"
               startIcon={<Icon name="Video" size="sm" />}
               loading={busy}
-              disabled={waitingForPreview}
+              disabled={waitingForPreview || notRecording}
               onClick={() => void capture.capture()}
             >
               {isDownloading ? 'Downloading...' : isCapturing ? 'Capturing...' : 'Capture'}
@@ -188,6 +197,7 @@ export default function CaptureDialog({ open, communityId, onClose }: CaptureDia
                     capture.setTrimSeconds(duration * 60);
                     capture.setSnapshotId(null);
                     capture.setCustomTrim(true);
+                    setTrimRun((run) => run + 1);
                   }}
                 >
                   {`Preview last ${preset?.label}`}
@@ -202,9 +212,13 @@ export default function CaptureDialog({ open, communityId, onClose }: CaptureDia
                 fullWidth
                 disabled={busy}
                 onClick={() => {
-                  // A new preview gives its own range and snapshot.
-                  capture.setTrimSeconds(60);
-                  capture.setSnapshotId(null);
+                  // A new preview gives its own range and snapshot; a kept one is shown again as it was
+                  if (customTrim) {
+                    setKept(capture.snapshotId !== null);
+                  } else if (!keptTrim) {
+                    capture.setTrimSeconds(60);
+                    capture.setSnapshotId(null);
+                  }
                   capture.setCustomTrim(!customTrim);
                 }}
               >
@@ -212,13 +226,16 @@ export default function CaptureDialog({ open, communityId, onClose }: CaptureDia
               </Button>
             </Stack>
           </Stack>
-          {customTrim && (
-            <ReplayTrim
-              initialSeconds={capture.trimSeconds}
-              onRangeChange={capture.setRange}
-              onSnapshotChange={capture.setSnapshotId}
-              paused={job !== null}
-            />
+          {(customTrim || keptTrim) && (
+            <div hidden={!customTrim}>
+              <ReplayTrim
+                key={trimRun}
+                initialSeconds={capture.trimSeconds}
+                onRangeChange={capture.setRange}
+                onSnapshotChange={capture.setSnapshotId}
+                paused={job !== null || !customTrim}
+              />
+            </div>
           )}
         </Stack>
         {destination !== 'download' && (

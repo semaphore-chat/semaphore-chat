@@ -178,7 +178,7 @@ function TrimDialog({
         open
         onClose={noop}
         title="Capture Replay"
-        size="md"
+        size="lg"
         actions={
           <>
             <Button variant="ghost" onClick={noop}>

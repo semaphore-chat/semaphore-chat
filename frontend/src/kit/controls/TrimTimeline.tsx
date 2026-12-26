@@ -5,7 +5,7 @@
  * A press on a handle drags it. A press elsewhere seeks (`onSeek`) or, without it, moves the nearer handle there.
  * The handles are sliders: arrows move 1 s (Shift or Page: 10 s), Home and End go as far as the handle can.
  */
-import { useRef, type JSX, type KeyboardEvent, type PointerEvent } from 'react';
+import { useLayoutEffect, useRef, useState, type JSX, type KeyboardEvent, type PointerEvent } from 'react';
 import { alpha, styled } from '@mui/material/styles';
 import { tokens } from '../../theme/generated/tokens';
 import { kitTheme } from '../theme/KitProvider';
@@ -34,6 +34,8 @@ export interface TrimTimelineProps {
 const STEP = 1;
 const BIG_STEP = 10;
 const HANDLE_WIDTH = tokens.space.md;
+/** The least room a ruler label gets, so neighbours never touch: "10:00" and a gap. */
+const MARK_SPACE = tokens.space['3xl'];
 /** Room at each side for the ruler's end labels and half a touch target. */
 const GUTTER = tokens.space.xl;
 
@@ -153,6 +155,20 @@ export function TrimTimeline({
 }: TrimTimelineProps): JSX.Element {
   const phone = useWidthRange() === 'phone';
   const trackRef = useRef<HTMLDivElement>(null);
+  // How many labels the ruler has room for; 0 until it is measured (and where nothing is laid out)
+  const rulerRef = useRef<HTMLDivElement>(null);
+  const [room, setRoom] = useState(0);
+  useLayoutEffect(() => {
+    const ruler = rulerRef.current;
+    if (!ruler) return;
+    const measureRoom = () => setRoom(Math.floor(ruler.getBoundingClientRect().width / MARK_SPACE));
+    measureRoom();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measureRoom);
+    observer.observe(ruler);
+    return () => observer.disconnect();
+  }, []);
+  const most = Math.min(phone ? 5 : 13, room || Infinity);
   const handles = useRef<Record<TrimHandle, HTMLDivElement | null>>({ start: null, end: null });
   // The handle last pressed or focused: a seek leaves the keys on it
   const keyed = useRef<TrimHandle>('end');
@@ -183,7 +199,7 @@ export function TrimTimeline({
     if (handle) {
       offset = x - ((handle === 'start' ? start : end) / span) * width;
     } else if (onSeek) {
-      handles.current[keyed.current]?.focus();
+      handles.current[keyed.current]?.focus({ preventScroll: true });
       onSeek(secondsAt(x, width));
       return;
     } else {
@@ -192,7 +208,7 @@ export function TrimTimeline({
     }
     drag.current = { pointer: event.pointerId, handle, offset };
     event.currentTarget.setPointerCapture?.(event.pointerId);
-    handles.current[handle]?.focus();
+    handles.current[handle]?.focus({ preventScroll: true });
   };
 
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
@@ -253,8 +269,8 @@ export function TrimTimeline({
 
   return (
     <Root>
-      <Ruler aria-hidden="true">
-        {rulerMarks(max, phone ? 5 : 13).map((mark) => (
+      <Ruler ref={rulerRef} aria-hidden="true" data-testid="trim-ruler">
+        {rulerMarks(max, most).map((mark) => (
           <Mark key={mark} style={{ left: percent(mark / span) }}>
             <Text variant="small" tone="secondary">
               {formatValue(mark)}

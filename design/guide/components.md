@@ -15,8 +15,8 @@ hyphens. The export `States` in `KitButton.stories.tsx` is `kit-button--states`.
 The stories show each component in dark, light and tinted colour, and in its
 states. Copy from them, not from a picture.
 
-Sixty-two components exist so far: Text, Button, Icon, IconButton, PillButton (native kit only so far), KeyCap,
-Tabs, Switch, Checkbox, RadioGroup, Slider, TrimTimeline (web and desktop), TextField, SelectField, Avatar,
+Sixty-four components exist so far: Text, Button, Icon, IconButton, PillButton (native kit only so far), KeyCap,
+Tabs, Switch, Checkbox, RadioGroup, Slider, TrimTimeline (web kit only so far), TextField, SelectField, Avatar,
 AvatarStack, MediaTile, SplitHandle (native kit only), VideoPreview, Badge, Pill, Spinner, LinearProgress, SignalBars,
 MediaLoading, LevelMeter, Skeleton, Alert, LoadState,
 Toast, ListRow, ActionArea (web kit only so far), PickerGrid, Table, Menu, Popover, Tooltip, Dialog, ConfirmDialog, MediaViewer, Island,
@@ -408,7 +408,7 @@ single on or off (use Switch or Checkbox).
 |`labelHidden`|true, false|false|Hides the group label from the eye. It still names the group.|
 |`options`|a list of `value`, `label`, and optionally `description` and `disabled`|none (required)|The choices.|
 |`orientation`|`vertical`, `horizontal`|`vertical`|How the options are laid out.|
-|`appearance`|`list`, `tiles`|`list`|`tiles`: boxes in a row (two across on a phone), each label over its description, the chosen one filled. For a few short choices compared side by side, such as how much to capture; not for long labels. Web kit (the desktop dialog draws its own).|
+|`appearance`|`list`, `tiles`|`list`|`tiles`: boxes in a row (two across on a phone), each label over its description, the chosen one filled. For a few short choices compared side by side, such as how much to capture; not for long labels. Web kit only so far: the desktop dialog draws its own ([#1778](https://github.com/semaphore-chat/semaphore-chat/issues/1778)).|
 |`disabled`|true, false|false|The whole group is not available.|
 
 Stories: `kit-radio-group--states`, `kit-radio-group--focused`,
@@ -497,11 +497,15 @@ them, and "Start", "Duration" and "End" under it.
 The handles are sliders named "Trim start time" and "Trim end time": arrows
 move 1 s (Shift or Page Up and Down: 10 s), Home and End go as far as the
 handle can. The ruler labels every 30 s, every minute past 5 minutes, fewer on
-a phone. A finger takes a handle from 22 px away and the drag does not scroll.
-The desktop client's is `replay/trim.rs`.
+a phone or wherever the labels would not fit. A finger takes a handle from 22 px
+away and the drag does not scroll.
+
+Web kit only so far: the desktop client draws its own timeline in
+`replay/trim.rs`
+([#1778](https://github.com/semaphore-chat/semaphore-chat/issues/1778)).
 
 Stories: `kit--trim-timeline--states`, `kit--trim-timeline--trim-timeline-light`,
-`kit--trim-timeline--trim-timeline-tinted`.
+`kit--trim-timeline--trim-timeline-tinted`, `kit--trim-timeline--narrow`.
 
 ## TextField
 
@@ -1051,7 +1055,8 @@ client it is this component. Stories: `kit-split-handle`,
 
 ## VideoPreview
 
-A 16:9 box holding a video the screen drives itself. It draws no controls and has no source of its own: the owner
+A 16:9 box holding a video the screen drives itself, at most 40% of the window high (the picture is letterboxed
+then; web kit). It draws no controls and has no source of its own: the owner
 sets both through `videoRef`, and its buttons are the player.
 
 **Use it when** the screen has to play, seek and loop a video from its own controls, such as the replay trim.
@@ -1671,15 +1676,16 @@ optional `inset`.
 |`fill`|true, false|false|In a row: this Stack takes the room the others leave, and text in it can cut with an ellipsis (`truncate`). Use it for the name and line beside an avatar. It is for a child of a row only.|
 |`align`|`stretch`, `start`|`stretch`|In a column: `start` keeps each child its own width (a Pill under a name), never wider than the Stack.|
 |`wrap`|true, false|false|In a row: children that do not fit go to the next line, each no wider than the row (a row of buttons or fields on a phone).|
+|`justify`|`start`, `center`|`start`|In a row: `center` puts the children in the middle of the width (a video's controls).|
 |`inset`|`xs`, `sm`, `md`, `lg`, `xl`|none|Space at both sides, from the space tokens. Use it to line text or a button up with inset content beside it (the reason and Stop under a soundboard's PickerGrid). Not for padding a whole panel: the Card, Popover or Sheet does that.|
 
 A row is for a few pieces that belong together on one line: an avatar, a name with
 its line under it, and a control at the end (a header, the user's card, a voice
 room's title). A list of things is still ListRows. A row centres its children on the
-cross axis; there is no justify. `wrap` lets a row of controls (two time fields, a
+cross axis; `justify` `center` puts them in the middle of the width. `wrap` lets a row of controls (two time fields, a
 few buttons) break onto more lines on a phone instead of overflowing.
 
-`direction`, `fill`, `align`, `wrap` and `inset` are web kit only so far; the native kit has not
+`direction`, `fill`, `align`, `wrap`, `justify` and `inset` are web kit only so far; the native kit has not
 caught up (see [Extending the system](extending.md#the-native-kit-is-catching-up)).
 
 Web kit only so far; the native kit has not caught up (see
@@ -2716,13 +2722,13 @@ confirmation too; keep the safe action first.
 |`children`|content|none|The body, such as a field. It sits between the description and the actions.|
 |`actions`|Buttons|none (required)|The buttons, safe action first.|
 |`initialFocus`|a ref|none|Where focus starts instead of the first action, for a dialog whose first step is in its body (a field to type in). GPUI: `focus_body()`, and `aria_note` adds a body line to what describes the dialog.|
-|`size`|`sm`, `md`|`sm`|The width. `sm` is 400 pixels and `md` is 560. On a narrow screen the dialog keeps the page gutter on both sides.|
+|`size`|`sm`, `md`, `lg`|`sm`|The width. `sm` is 400 pixels, `md` is 560 and `lg` is 1000 (a dialog built around a video or a timeline; web kit only so far). On a narrow screen the dialog keeps the page gutter on both sides.|
 |`scroll`|`dialog`, `body`|`dialog`|What scrolls when the content is taller than the screen: the whole box, or (`body`) only the content, so the title and the actions stay in view. Use `body` for a long form with a Save. Web only so far.|
 
 Stories: `kit-dialog--confirm`, `kit-dialog--with-content`,
 `kit-dialog--phone`, `kit-dialog--confirm-light`,
 `kit-dialog--confirm-tinted`, `kit-dialog--with-select`,
-`kit-dialog--from-card`, `kit-dialog--long-content`.
+`kit-dialog--from-card`, `kit-dialog--long-content`, `kit-dialog--large`.
 
 ## ConfirmDialog
 

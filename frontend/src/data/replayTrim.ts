@@ -120,6 +120,12 @@ const BUFFER_POLL_MS = 30_000;
 const BUFFER_LEAD = 40;
 const BUFFER_CAP = 600;
 
+/** The server has said nothing is being recorded: there is nothing to capture. */
+export function useNotRecording(enabled: boolean): boolean {
+  const { data } = useQuery({ ...livekitControllerGetSessionInfoOptions(), enabled });
+  return data?.hasActiveSession === false;
+}
+
 /** The seconds buffered now, counting up between the server's answers; undefined while nothing is recorded. */
 export function useBufferedSeconds(enabled: boolean): number | undefined {
   const { data, dataUpdatedAt } = useQuery({
@@ -477,6 +483,8 @@ export function useReplayTrim({ onRangeChange, onSnapshotChange, initialSeconds 
       videoRef.current.pause();
       setIsPlaying(false);
     } else {
+      // At or past the selection's end (a press can seek there) playing would stop at once
+      if (videoRef.current.currentTime >= endTime - 0.1) videoRef.current.currentTime = startTime;
       videoRef.current.play().catch((err) => {
         logger.error('Failed to play:', err);
       });
@@ -485,13 +493,13 @@ export function useReplayTrim({ onRangeChange, onSnapshotChange, initialSeconds 
   };
 
   const handleJumpToStart = () => {
-    if (!videoRef.current || videoRef.current.readyState < 2) return;
+    if (!videoRef.current || videoRef.current.readyState < 1) return;
     videoRef.current.currentTime = startTime;
     setCurrentTime(startTime);
   };
 
   const handleJumpToEnd = () => {
-    if (!videoRef.current || videoRef.current.readyState < 2) return;
+    if (!videoRef.current || videoRef.current.readyState < 1) return;
     videoRef.current.currentTime = Math.max(startTime, endTime - 1);
     setCurrentTime(endTime - 1);
   };
@@ -521,7 +529,7 @@ export function useReplayTrim({ onRangeChange, onSnapshotChange, initialSeconds 
   // Seeks the preview to a time in the buffer
   const seek = useCallback(
     (seconds: number) => {
-      if (!videoRef.current || videoRef.current.readyState < 2) return;
+      if (!videoRef.current || videoRef.current.readyState < 1) return;
       const time = Math.max(0, Math.min(maxDuration, seconds));
       videoRef.current.currentTime = time;
       setCurrentTime(time);

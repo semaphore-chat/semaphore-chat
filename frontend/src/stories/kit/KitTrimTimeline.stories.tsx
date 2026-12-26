@@ -37,3 +37,11 @@ export default { title: 'Kit/Trim timeline' };
 export const States = () => <Sheet mode="dark" />;
 export const TrimTimelineLight = () => <Sheet mode="light" />;
 export const TrimTimelineTinted = () => <Sheet mode="dark" base="#0d9488" />;
+/** The longest buffer in a phone's width: the ruler has room for fewer labels. */
+export const Narrow = () => (
+  <KitStage>
+    <div style={{ width: 240, maxWidth: '100%' }}>
+      <Demo max={600} start={95} end={380} />
+    </div>
+  </KitStage>
+);
