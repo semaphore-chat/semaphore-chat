@@ -336,6 +336,16 @@ val VOICE_KIT_STORIES: List<Story> = listOf(
         Grid(12, voiceRoom(12).mapIndexed { i, p -> p.copy(quality = if (i % 4 == 1) CallQuality.Poor else if (i % 4 == 3) CallQuality.Lost else p.quality) })
     },
     Story("kit-participant-grid-replay") { ReplayGrid() },
+    // Camera tiles carry the mark in their name strip.
+    Story("kit-participant-grid-replay-video") {
+        val names = listOf("Priya Raman", "A person with a very long display name")
+        Column(Modifier.fillMaxSize().padding(Tokens.Space.Sm), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+            names.forEach { name ->
+                val person = VideoParticipant.copy(name = name, video = FakeVideoSurface, replay = "$name's replay includes voices")
+                VideoTile(person, gridBucket(3), person.video, Modifier.weight(1f).fillMaxWidth())
+            }
+        }
+    },
     Story("kit-participant-grid-replay-large-font") { LargestFont { ReplayGrid() } },
     Story("kit-participant-grid-sound") {
         Grid(

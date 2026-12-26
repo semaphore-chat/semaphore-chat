@@ -178,19 +178,23 @@ fun VideoTile(
                 badges.forEach { VoiceBadgeChip(it, videoBadgeSize(bucket)) }
             }
         }
-        Box(
+        Row(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .fillMaxWidth()
                 .background(palette.standOutFill(Kit.surface))
                 .padding(horizontal = Tokens.Space.Sm, vertical = Tokens.Space.Xs),
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 person.shownName(),
                 variant = if (bucket == GridBucket.Crowd) TextVariant.Small else TextVariant.Meta,
                 tone = TextTone.Default,
                 truncate = true,
+                modifier = Modifier.weight(1f, fill = false),
             )
+            ReplayMark(person)
         }
         // Last, so it is over the video and the name strip too: a border on the box itself would sit under it.
         Box(

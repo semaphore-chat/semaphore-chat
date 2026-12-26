@@ -119,8 +119,8 @@ interface VoiceCore {
 
     suspend fun setDeafened(deafened: Boolean)
 
-    /** Closes someone's replay notice for this call. */
-    fun dismissReplayNotice(userId: String) {}
+    /** Closes these people's replay notices for this call. */
+    fun dismissReplayNotices(userIds: List<String>) {}
 
     /** A person's own press on Mute or Unmute: unlike [setMuted], an unmute undeafens too. */
     suspend fun pressMute(muted: Boolean)
@@ -175,7 +175,7 @@ interface VoiceCore {
 /** [VoiceCore] over the generated [SemaphoreCore]. */
 class AndroidVoiceCore(private val core: SemaphoreCore) : VoiceCore {
     override fun view(): VoiceView = core.voice()
-    override fun dismissReplayNotice(userId: String) = core.dismissReplayNotice(userId)
+    override fun dismissReplayNotices(userIds: List<String>) = core.dismissReplayNotices(userIds)
 
     override fun prejoin(communityId: String, channelId: String): PrejoinRead =
         prejoinRead(core.voicePrejoin(communityId, channelId), core.channels(communityId))
@@ -254,6 +254,9 @@ interface CallPlatform {
     /** The call went on or off hold: the notification says "On hold" with Resume. */
     suspend fun updateOnHold(onHold: Boolean) = Unit
 
+    /** The replay sentence the ongoing-call notification says while a notice is open, or null. */
+    suspend fun updateReplayNote(note: String?) = Unit
+
     /** [CallService.micDowngraded]: the mic foreground type was refused after the start. */
     val micDowngraded: StateFlow<Boolean>
 
@@ -317,6 +320,9 @@ class AndroidCallPlatform(private val context: Context) : CallPlatform {
 
     override suspend fun updateOnHold(onHold: Boolean) =
         withContext(UiDispatcher) { CallService.updateOnHold(context, onHold) }
+
+    override suspend fun updateReplayNote(note: String?) =
+        withContext(UiDispatcher) { CallService.updateReplayNote(context, note) }
 
     override val micDowngraded: StateFlow<Boolean> get() = CallService.micDowngraded
 
@@ -661,6 +667,7 @@ class VoiceStore(
     private data class ServiceStart(val room: String, val micAllowed: Boolean, val muted: Boolean)
 
     /** What the last read said the notification should show (so it is updated only on changes). */
+    private var notifiedReplay: String? = null
     private var notifiedMuted: Boolean? = null
 
     /** What the last read said the camera was, for the service's foreground type. */
@@ -1590,8 +1597,8 @@ class VoiceStore(
         }
     }
 
-    fun dismissReplayNotice(userId: String) {
-        work.launch { runCatching { core.dismissReplayNotice(userId) } }
+    fun dismissReplayNotices(userIds: List<String>) {
+        work.launch { runCatching { core.dismissReplayNotices(userIds) } }
     }
 
     fun dismissEnded() {
@@ -1897,6 +1904,13 @@ class VoiceStore(
             onlySharing = runCatching { callView.onlySharing }.getOrDefault(false),
         )
         if (detailsLoop != null) publishDetails()
+        // The notification carries the notice to whoever isn't looking at the app. Before the
+        // call ends below, so a stopped service keeps nothing for the next one.
+        val replayNote = model?.let { call -> call.replayNotices.singleOrNull()?.text ?: call.replayLine.ifEmpty { null } }
+        if (replayNote != notifiedReplay) {
+            notifiedReplay = replayNote
+            platform.updateReplayNote(replayNote)
+        }
         if (view.status == VoiceStatus.DISCONNECTED) {
             if (inCall) {
                 // A join on its way has started the service for itself, and stops it if it fails.

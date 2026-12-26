@@ -615,7 +615,7 @@ internal fun VoiceMarks(person: PersonItem, isLive: Boolean, onReplay: () -> Uni
             Icon(Icons.MicOff, size = IconSize.Sm, label = VoiceMarkText.MUTED)
         }
         if (person.deafened) Icon(Icons.HeadphoneOff, size = IconSize.Sm, label = VoiceMarkText.DEAFENED)
-        person.replay?.let { IconButton(Icons.ImagePlay, label = it, onClick = onReplay, size = ButtonSize.Sm) }
+        person.replay?.let { IconButton(Icons.History, label = it, onClick = onReplay, size = ButtonSize.Sm) }
     }
 }
 

@@ -61,6 +61,8 @@ data class VoiceCallModel(
     val communityId: String? = null,
     /** The replay notices to show, not yet dismissed. */
     val replayNotices: List<ReplayNoticeItem> = emptyList(),
+    /** Core's one line for those notices, for where height is little. */
+    val replayLine: String = "",
 )
 
 /**

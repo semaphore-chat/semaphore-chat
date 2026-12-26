@@ -67,6 +67,13 @@ import app.semaphorechat.android.kit.kitTextStyle
 import app.semaphorechat.android.kit.standOutFill
 import androidx.compose.material3.Icon
 
+/** The mark on a tile of someone whose replay keeps the call's voices: quiet, as on the web. */
+@Composable
+internal fun ReplayMark(person: VoiceParticipant) {
+    if (person.replay == null) return
+    Icon(Icons.History, contentDescription = null, tint = Kit.palette.textSecondary, modifier = Modifier.size(Tokens.Icon.Sm))
+}
+
 /**
  * One person's tile (the web's avatar `MediaTile`): their avatar centred, their name under it
  * (one line, cut with an ellipsis; "You" for yourself), a [Tokens.Border.Selected] ring in the
@@ -121,7 +128,7 @@ fun ParticipantTile(
                 modifier = Modifier.weight(1f, fill = false),
             )
             // Their replay keeps voices: the sentence is in the tile's description and their sheet.
-            person.replay?.let { Icon(Icons.ImagePlay, contentDescription = null, tint = palette.danger, modifier = Modifier.size(Tokens.Icon.Sm)) }
+            ReplayMark(person)
         }
         if (action != null) {
             Box(Modifier.padding(top = Tokens.Space.Xs)) { action() }

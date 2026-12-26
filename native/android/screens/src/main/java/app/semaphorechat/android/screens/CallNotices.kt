@@ -23,7 +23,9 @@ import app.semaphorechat.android.kit.ButtonVariant
 import app.semaphorechat.android.kit.Sheet
 import app.semaphorechat.android.kit.Text
 import app.semaphorechat.android.kit.TextTone
-import androidx.compose.runtime.key
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import app.semaphorechat.android.design.Icons
 
 /**
  * A call notice's words, as core has them (`call_ended_notice`, `join_failed_notice`), so both
@@ -92,28 +94,30 @@ fun CameraSettingsSheet(open: Boolean, onOpenSettings: () -> Unit, onClose: () -
 data class ReplayNoticeItem(val userId: String, val text: String)
 
 /**
- * One notice a person whose replay includes voices: the sentence, Settings (where to keep your
- * voice out) and Dismiss. Announced politely; no sound and nothing to answer.
+ * The call's replay notices: one card, a line a person, with Settings (where to keep your voice
+ * out) and Dismiss. Announced politely; no sound and nothing to answer. [short] is for where
+ * height is little: core's one [line] instead. Where even that doesn't fit the card scrolls
+ * inside itself.
  */
 @Composable
 fun ReplayNotices(
     notices: List<ReplayNoticeItem>,
+    line: String,
     onSettings: () -> Unit,
-    onDismiss: (String) -> Unit,
+    onDismiss: (List<String>) -> Unit,
     modifier: Modifier = Modifier,
+    short: Boolean = false,
 ) {
     if (notices.isEmpty()) return
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
-        notices.forEach { notice ->
-            key(notice.userId) {
-                Alert(
-                    severity = AlertSeverity.Info,
-                    message = notice.text,
-                    action = AlertAction(REPLAY_NOTICE_SETTINGS, onSettings),
-                    onClose = { onDismiss(notice.userId) },
-                )
-            }
-        }
+    Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+        Alert(
+            severity = AlertSeverity.Info,
+            message = if (short) line else notices.joinToString("\n") { it.text },
+            action = AlertAction(REPLAY_NOTICE_SETTINGS, Icons.Settings, onSettings).takeIf { short }
+                ?: AlertAction(REPLAY_NOTICE_SETTINGS, onSettings),
+            onClose = { onDismiss(notices.map { it.userId }) },
+            compact = short,
+        )
     }
 }
 

@@ -102,6 +102,8 @@ interface SettingsBackend {
     /** "Keep my voice out of replays"; null where there is no such setting to show. */
     fun replayVoice(): ReplayVoiceModel? = null
     suspend fun setKeepVoiceOut(on: Boolean) {}
+    /** Reads it again from the server: it may have been changed on another device. */
+    fun refreshReplayVoice() {}
 }
 
 /** [SettingsBackend] over core. */
@@ -124,6 +126,7 @@ class CoreSettings(private val core: SemaphoreCoreInterface) : SettingsBackend {
         ReplayVoiceModel(it.label, it.note, available = it.available, on = it.on, saving = it.saving, problem = it.problem)
     }
     override suspend fun setKeepVoiceOut(on: Boolean) = core.setKeepVoiceOutOfReplays(on)
+    override fun refreshReplayVoice() = core.refreshReplayVoiceSetting()
 }
 
 // ----- notifications -------------------------------------------------------------------------------
@@ -1107,12 +1110,6 @@ class SignOutStore(
 // ----- the whole ------------------------------------------------------------------------------------
 
 /**
- * The settings' stores. A section is read only while it is shown ([open] .. [hide] or [close]):
- * reading core's sessions or notification settings fetches them. [refresh] runs on [CoreStore]'s
- * collector after each burst, with the views it changed (or all of them on a refresh), and reads
- * only the sections shown whose view changed.
- */
-/**
  * Settings > Privacy's "Keep my voice out of replays". Core owns the state (what is saved, what
  * is on its way, what went wrong); this reads it again on each change and passes presses on.
  */
@@ -1128,6 +1125,7 @@ class ReplayVoiceStore(private val backend: SettingsBackend, private val scope: 
 
     fun open() {
         watched = true
+        backend.refreshReplayVoice()
     }
 
     fun read() = synchronized(lock) { state.value = backend.replayVoice() }
@@ -1151,6 +1149,12 @@ class ReplayVoiceStore(private val backend: SettingsBackend, private val scope: 
     }
 }
 
+/**
+ * The settings' stores. A section is read only while it is shown ([open] .. [hide] or [close]):
+ * reading core's sessions or notification settings fetches them. [refresh] runs on [CoreStore]'s
+ * collector after each burst, with the views it changed (or all of them on a refresh), and reads
+ * only the sections shown whose view changed.
+ */
 class SettingsStore(
     backend: SettingsBackend,
     scope: CoroutineScope,

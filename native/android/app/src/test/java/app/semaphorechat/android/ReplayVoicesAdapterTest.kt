@@ -2,6 +2,7 @@
 
 package app.semaphorechat.android
 
+import kotlinx.coroutines.CompletableDeferred
 import app.semaphorechat.android.screens.ReplayNoticeItem
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -20,7 +21,7 @@ class ReplayVoicesAdapterTest {
     @Test
     fun aChannelAndADmCallCarryTheNoticesAndEachPersonsMark() {
         val view = connected(participants = listOf(participant("mike", "Mike").copy(replayLabel = mike), participant("ana", "Ana")))
-            .copy(replayNotices = listOf(ReplayNotice("mike", mike), ReplayNotice("ana", "Ana's replay includes voices")))
+            .copy(replayNotices = listOf(ReplayNotice("mike", "Mike", mike), ReplayNotice("ana", "Ana", "Ana's replay includes voices")))
         for (room in listOf(view, view.copy(room = VoiceRoom.Dm("dm-1"), channelId = null))) {
             val model = voiceCallModel(room, "Squad")!!
             assertEquals(
@@ -35,10 +36,13 @@ class ReplayVoicesAdapterTest {
     fun aRefusedSaveIsReadBackFromCore() {
         var shown = app.semaphorechat.android.screens.ReplayVoiceModel("Keep", "note", available = true)
         val asked = mutableListOf<Boolean>()
+        val answer = CompletableDeferred<Unit>()
         val backend = object : SettingsBackend by NoSettings {
             override fun replayVoice() = shown
+            override fun refreshReplayVoice() = Unit
             override suspend fun setKeepVoiceOut(on: Boolean) {
                 asked += on
+                answer.await()
                 shown = shown.copy(problem = "Couldn't save.")
                 throw CoreException.Failed("Couldn't save.")
             }
@@ -47,7 +51,24 @@ class ReplayVoicesAdapterTest {
         store.open()
         store.set(true)
         assertEquals(listOf(true), asked)
-        assertEquals(shown, store.model.value)
+        assertEquals(null, store.model.value?.problem)
+        answer.complete(Unit)
+        assertEquals("Couldn't save.", store.model.value?.problem)
+    }
+
+    @Test
+    fun openingThePageReadsTheSettingFromTheServerAgain() {
+        var refreshes = 0
+        val backend = object : SettingsBackend by NoSettings {
+            override fun refreshReplayVoice() {
+                refreshes++
+            }
+        }
+        val store = ReplayVoiceStore(backend, TestScope(UnconfinedTestDispatcher()))
+        store.open()
+        store.close()
+        store.open()
+        assertEquals(2, refreshes)
     }
 }
 

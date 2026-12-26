@@ -31,7 +31,7 @@ internal fun toneColour(tone: TextTone): Color {
 /**
  * Text in one of the token styles (the web kit's `Text`). [heading] marks it as a heading for
  * accessibility, as the web's `as="h1"`..`"h6"` does. [truncate] keeps it to one line, cut with
- * an ellipsis.
+ * an ellipsis; [maxLines] does the same after that many.
  */
 @Composable
 fun Text(
@@ -43,14 +43,15 @@ fun Text(
     heading: Boolean = false,
     /** Centres every line, for a text that stands alone under what it explains. */
     centred: Boolean = false,
+    maxLines: Int = Int.MAX_VALUE,
 ) {
     val colour = toneColour(tone)
     BasicText(
         text = text,
         modifier = if (heading) modifier.semantics { heading() } else modifier,
         style = kitTextStyle(variant).copy(color = colour, textAlign = if (centred) TextAlign.Center else TextAlign.Unspecified),
-        maxLines = if (truncate) 1 else Int.MAX_VALUE,
-        overflow = if (truncate) TextOverflow.Ellipsis else TextOverflow.Clip,
+        maxLines = if (truncate) 1 else maxLines,
+        overflow = if (truncate || maxLines != Int.MAX_VALUE) TextOverflow.Ellipsis else TextOverflow.Clip,
         softWrap = !truncate,
     )
 }

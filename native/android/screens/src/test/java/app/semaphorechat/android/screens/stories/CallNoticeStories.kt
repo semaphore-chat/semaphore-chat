@@ -2,6 +2,11 @@
 
 package app.semaphorechat.android.screens.stories
 
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.WindowInsets
+import app.semaphorechat.android.kit.voice.CallBar
+import app.semaphorechat.android.screens.TopChromeLayout
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -66,10 +71,18 @@ private val SERVER_UNREACHABLE = failed(
 
 private const val LONG_NAME = "A person with a very long display name that cannot fit on one line"
 
+/** The card as the app places it: under the call bar, above the page. */
 @Composable
-private fun Replay(vararg names: String) {
-    Box(Modifier.fillMaxSize().padding(Tokens.Space.Md)) {
-        ReplayNotices(names.map { ReplayNoticeItem(it, "$it's replay includes voices") }, none, {})
+private fun Replay(vararg names: String, keyboard: Boolean = false) {
+    val items = names.map { ReplayNoticeItem(it, "$it's replay includes voices") }
+    TopChromeLayout(
+        chrome = {},
+        bar = { CallBar("Lounge", "Connected", muted = false, deafened = false, onMute = none, onDeafen = none, onLeave = none, onResume = none) },
+        notice = { short -> ReplayNotices(items, "Replay includes voices: " + names.joinToString(), none, {}, short = short) },
+        keyboard = if (keyboard) WindowInsets(bottom = 300.dp) else WindowInsets(0),
+        insets = WindowInsets(bottom = if (keyboard) 300.dp else 0.dp),
+    ) {
+        Box(Modifier.fillMaxSize().padding(Tokens.Space.Md)) { Text("The page under the call bar") }
     }
 }
 
@@ -84,6 +97,8 @@ val CALL_NOTICE_STORIES: List<Story> = listOf(
     Story("screen-voice-replay-notice") { Replay("Mike") },
     Story("screen-voice-replay-notice-two") { Replay("Mike", LONG_NAME) },
     Story("screen-voice-replay-notice-large-font") { LargestFont { Replay("Mike", LONG_NAME) } },
+    Story("screen-voice-replay-notice-keyboard") { Replay("Mike", LONG_NAME, keyboard = true) },
+    Story("screen-voice-replay-notice-keyboard-large-font") { LargestFont { Replay("Mike", LONG_NAME, keyboard = true) } },
     Story("screen-voice-prejoin-replay") {
         Prejoin(
             PrejoinModel(

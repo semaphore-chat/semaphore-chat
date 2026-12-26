@@ -2,6 +2,13 @@
 
 package app.semaphorechat.android
 
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.platform.LocalDensity
+import app.semaphorechat.android.kit.voice.CallBarText
+import app.semaphorechat.android.kit.KitText
+import app.semaphorechat.android.screens.ReplayNoticeItem
+import app.semaphorechat.android.screens.ReplayNotices
 import android.app.Application
 import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
@@ -158,6 +165,50 @@ class TopChromeLayoutRobolectricTest {
         assertTrue("composer $composer under header $header", composer.top >= header.bottom)
         assertTrue("composer above the keyboard: $composer", composer.bottom <= 822 - keyboard)
     }
+
+    // The largest font on a small phone, a long list of people recording.
+    private fun muteAndLeaveStayWholeUnderTheReplayCard(keyboard: Int) {
+        val people = listOf("A person with a very long display name", "Priya Raman", "Sam Okafor", "Noor Haddad")
+        val items = people.map { ReplayNoticeItem(it, "$it's replay includes voices") }
+        show(statusBar = 48, keyboard = keyboard) {
+            Themed {
+                val density = LocalDensity.current
+                CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                    TopChromeLayout(
+                        chrome = {},
+                        bar = { CallBar("Lounge", "Connected", muted = false, deafened = false, onMute = {}, onDeafen = {}, onLeave = {}, onResume = {}) },
+                        notice = { short ->
+                            ReplayNotices(items, "Replay includes voices: " + people.joinToString(), {}, {}, Modifier.testTag("card"), short)
+                        },
+                    ) {
+                        Box(Modifier.fillMaxSize().safeDrawingPadding().testTag("page"))
+                    }
+                }
+            }
+        }
+        val window = rule.onRoot().fetchSemanticsNode().boundsInRoot
+        for (button in listOf(CallBarText.MUTE, CallBarText.LEAVE)) {
+            val node = rule.onNodeWithContentDescription(button).fetchSemanticsNode()
+            assertEquals("$button is clipped", node.size.height.toFloat(), node.boundsInRoot.height, 1f)
+            assertTrue("$button is under the keyboard", node.boundsInRoot.bottom <= window.bottom - keyboard)
+        }
+        // Dismiss is at the card's top, so it shows even where the card has to scroll.
+        rule.onNodeWithContentDescription(KitText.DISMISS).assertIsDisplayed()
+        val card = bounds("card")
+        assertTrue("the card takes at most a third: $card", card.height <= window.height / 3 + 1)
+        // Without the keyboard the sentences are said in full; with it, core's one line.
+        rule.onNodeWithText("Replay includes voices:", substring = true).let {
+            if (keyboard > 0) it.assertIsDisplayed() else it.assertDoesNotExist()
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h800dp-xhdpi")
+    fun theReplayCardLeavesMuteAndLeaveAtTheLargestFont() = muteAndLeaveStayWholeUnderTheReplayCard(keyboard = 0)
+
+    @Test
+    @Config(qualifiers = "w360dp-h800dp-xhdpi")
+    fun theReplayCardLeavesMuteAndLeaveOverTheKeyboard() = muteAndLeaveStayWholeUnderTheReplayCard(keyboard = 640)
 
     // Without the keyboard there is room for a ringing call with its buttons.
     @Test

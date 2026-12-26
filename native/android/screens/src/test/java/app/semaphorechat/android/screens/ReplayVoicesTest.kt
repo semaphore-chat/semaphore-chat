@@ -15,8 +15,6 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onAllNodesWithContentDescription
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -46,28 +44,31 @@ class ReplayVoicesTest {
         rule.setContent { SemaphoreTheme(STORY_THEMES.first().palette) { KitRoot { Column { content() } } } }
     }
 
+    private val items = listOf(ReplayNoticeItem("mike", mike), ReplayNoticeItem("ana", long))
+
     @Test
-    fun twoPeopleAreEachSaidInFullAndClosedOnTheirOwn() {
-        val closed = mutableListOf<String>()
+    fun oneCardSaysEachPersonInFullAndDismissesThoseItShows() {
+        val closed = mutableListOf<List<String>>()
         var settings = 0
-        var notices by mutableStateOf(listOf(ReplayNoticeItem("mike", mike), ReplayNoticeItem("ana", long)))
-        show {
-            ReplayNotices(notices, { settings++ }, { id ->
-                closed += id
-                notices = notices.filter { it.userId != id }
-            })
-        }
-        rule.onNodeWithText(mike).assertExists()
-        rule.onNodeWithText(long).assertExists()
-        // TalkBack says each politely.
+        show { ReplayNotices(items, "the line", { settings++ }, { closed += it }) }
+        rule.onNodeWithText("$mike\n$long").assertExists()
+        rule.onNodeWithText("the line").assertDoesNotExist()
+        // TalkBack says it politely.
         val polite = SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
-        assertEquals(2, rule.onAllNodes(polite).fetchSemanticsNodes().size)
-        rule.onAllNodesWithText(REPLAY_NOTICE_SETTINGS)[0].performClick()
-        rule.onAllNodesWithContentDescription(app.semaphorechat.android.kit.KitText.DISMISS)[0].performClick()
+        assertEquals(1, rule.onAllNodes(polite).fetchSemanticsNodes().size)
+        rule.onNodeWithText(REPLAY_NOTICE_SETTINGS).performClick()
+        rule.onNodeWithContentDescription(app.semaphorechat.android.kit.KitText.DISMISS).performClick()
         assertEquals(1, settings)
-        assertEquals(listOf("mike"), closed)
-        rule.onNodeWithText(mike).assertDoesNotExist()
-        rule.onNodeWithText(long).assertExists()
+        assertEquals(listOf(listOf("mike", "ana")), closed)
+    }
+
+    @Test
+    fun theShortFormIsTheOneLineWithSettingsAsAnIcon() {
+        var settings = 0
+        show { ReplayNotices(items, "Replay includes voices: Mike, Ana", { settings++ }, {}, short = true) }
+        rule.onNodeWithText("Replay includes voices: Mike, Ana").assertExists()
+        rule.onNodeWithContentDescription(REPLAY_NOTICE_SETTINGS).performClick()
+        assertEquals(1, settings)
     }
 
     @Test

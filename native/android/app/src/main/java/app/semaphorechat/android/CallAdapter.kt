@@ -31,6 +31,7 @@ import app.semaphorechat.android.kit.voice.CallQuality
 import uniffi.semaphore.VoiceView
 import uniffi.semaphore.WatchKind
 import uniffi.semaphore.WatchedStream
+import uniffi.semaphore.replayNoticeLine
 import app.semaphorechat.android.screens.ReplayNoticeItem
 
 /** Core's connection quality, as the tiles and the header draw it. */
@@ -173,5 +174,6 @@ fun voiceCallModel(
         hasSoundboard = view.room is VoiceRoom.Channel,
         micAllowed = host.micAllowed,
         replayNotices = view.replayNotices.map { ReplayNoticeItem(it.userId, it.text) },
+        replayLine = if (view.replayNotices.isEmpty()) "" else replayNoticeLine(view.replayNotices),
     )
 }

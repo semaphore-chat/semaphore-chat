@@ -137,11 +137,14 @@ internal fun TopChromeHost(
         val waiting = (updates.state.value as? UpdateState.Failed)?.update
         if (waiting != null) activity?.let { updates.beginInstall(it, waiting) } else updates.checkNow()
     }
-    val chrome: @Composable () -> Unit = {
+    val bar: @Composable () -> Unit = {
         val current = call
         if (!callInSlot && callBarVisible(route, current) && current != null) {
             CallBarRow(current, model, voice, onMute)
         }
+    }
+    val chrome: @Composable () -> Unit = {
+        val current = call
         ShellConnectionLine(shellConnection(route, settledConnection(connection.toChat())))
         // A newer release from the signed feed: a non-blocking row, on every screen but the
         // Updates section that has the same controls.
@@ -185,17 +188,6 @@ internal fun TopChromeHost(
                 )
             }
         }
-        // Who keeps the call's voices for a replay, on every screen until dismissed.
-        current?.let {
-            ReplayNotices(
-                it.replayNotices,
-                onSettings = {
-                    model.openSettings()
-                    model.openSettingsSection(SettingsSection.Privacy)
-                },
-                onDismiss = voice::dismissReplayNotice,
-            )
-        }
         // A join without the pre-join sheet (a DM call, a ring's Answer) fails here; one from the
         // sheet shows in the sheet.
         if (prejoin == null) {
@@ -204,7 +196,22 @@ internal fun TopChromeHost(
             }
         }
     }
-    TopChromeLayout(chrome, urgent, over = sheets, content = content)
+    // Who keeps the call's voices for a replay, on every screen until dismissed.
+    val notice: @Composable (Boolean) -> Unit = { short ->
+        call?.let {
+            ReplayNotices(
+                it.replayNotices,
+                it.replayLine,
+                onSettings = {
+                    model.openSettings()
+                    model.openSettingsSection(SettingsSection.Privacy)
+                },
+                onDismiss = voice::dismissReplayNotices,
+                short = short,
+            )
+        }
+    }
+    TopChromeLayout(chrome, urgent, over = sheets, bar = bar, notice = notice, content = content)
     UpdateUploadDialog(
         uploadQuestion,
         onInstall = { activity?.let(updates::confirmInstall) },
