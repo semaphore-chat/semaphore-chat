@@ -24,6 +24,7 @@ const settings = (overrides: Partial<InstanceSettingsResponseDto> = {}): Instanc
   vapidPublicKey: null,
   vapidSubject: null,
   passwordSignIn: true,
+  deviceLinkSignIn: true,
   ...overrides,
 });
 

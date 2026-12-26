@@ -300,6 +300,7 @@ const instanceHandlers = [
       appBrowserLogin: true,
       apiLevel: 1,
       passwordSignIn: true,
+      deviceLinkSignIn: true,
       oidc: null,
       attachmentTypeCaps: { imageBytes: 524288000, videoBytes: 524288000, audioBytes: 524288000, documentBytes: 524288000 },
       maxMessageLength: MAX_MESSAGE_LENGTH,

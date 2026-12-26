@@ -20,6 +20,12 @@ import {
   AccessTokenClaims,
   TokenBlacklistService,
 } from './token-blacklist.service';
+import type { ClientType } from './client-type.util';
+import {
+  DEVICE_LINK_AFTER_APPROVAL_TTL_SECONDS,
+  MARK_DEVICE_LINK_DONE_SCRIPT,
+  deviceLinkKey,
+} from './device-link.redis';
 
 /**
  * How long an approved grant can be redeemed. The desktop app redeems it
@@ -44,17 +50,16 @@ export const GRANT_ID_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 
 /**
  * Where a grant is in its life:
- * - pending: a device asked to be signed in and waits for someone to
- *   approve it (QR login, not built yet);
- * - claimed: a signed-in device picked it up (scanned the QR code) and
- *   shows the user what they are approving (QR login, not built yet);
+ * - claimed: a new device presented the code a signed-in device shows
+ *   (DeviceLinkService) and waits for the person to approve it there;
+ * - refused: they said no, closed the code, or took the approval back;
  * - approved: a signed-in user approved it; the requesting device can
  *   redeem it once, with the PKCE verifier, for a session of its own.
  *
  * Sign in with browser (desktop) creates its grant approved: the browser
  * the user is signed in on approves it in the same step.
  */
-export type DeviceLoginGrantStatus = 'pending' | 'claimed' | 'approved';
+export type DeviceLoginGrantStatus = 'claimed' | 'refused' | 'approved';
 
 /** The device that asked for (and will redeem) a grant, as it introduced itself. */
 export interface DeviceLoginRequesterInfo {
@@ -75,8 +80,10 @@ export interface DeviceLoginGrant {
   status: DeviceLoginGrantStatus;
   /** S256 PKCE challenge: only the holder of its verifier can redeem. */
   codeChallenge: string;
-  /** Unknown for the desktop flow until redeem (the browser approves). */
+  /** The device that claimed the code; null for the desktop flow. */
   requesterInfo: DeviceLoginRequesterInfo | null;
+  /** A code's claimant as the approver saw it: what its session is named. */
+  device?: { name: string; clientType: ClientType };
   /** The user the grant signs in, once approved. */
   userId: string | null;
   /** The session (refresh token family) of the approver's access token. */
@@ -84,6 +91,28 @@ export interface DeviceLoginGrant {
   approver: DeviceLoginApprover | null;
   /** When it was approved, ms since epoch. */
   approvedAt: number | null;
+  /** The code sign-in it belongs to (DeviceLinkService). */
+  linkId?: string;
+}
+
+/** Where the grant with this id (the code a device redeems) is kept. */
+export function deviceLoginGrantKey(id: string): string {
+  return `${GRANT_PREFIX}${createHash('sha256').update(id).digest('hex')}`;
+}
+
+/** Whether `verifier` is the one `challenge` was made from (PKCE S256). */
+export function pkceVerifierMatches(
+  verifier: string,
+  challenge: string,
+): boolean {
+  if (!CODE_VERIFIER_PATTERN.test(verifier)) return false;
+  const computed = Buffer.from(
+    createHash('sha256').update(verifier).digest('base64url'),
+  );
+  const expected = Buffer.from(challenge);
+  return (
+    computed.length === expected.length && timingSafeEqual(computed, expected)
+  );
 }
 
 /**
@@ -112,7 +141,8 @@ export type RedeemResult =
 
 /**
  * Grants that let a device sign in through another, already signed-in one:
- * "Sign in with browser" in the desktop app now, QR login later. Stored in
+ * "Sign in with browser" in the apps, and the code a signed-in device shows
+ * (DeviceLinkService). Stored in
  * Redis (like RefreshTokenGraceService), keyed by a hash of the grant id so
  * what Redis holds can't be redeemed by itself; the id alone is useless
  * without the PKCE verifier, which never leaves the requesting device.
@@ -140,7 +170,7 @@ export class DeviceLoginGrantService {
     codeChallenge: string,
     approver: AccessTokenClaims & { sid: string },
   ): Promise<{ id: string; expiresInSeconds: number }> {
-    // The DTO checks it too; this service may get other callers (QR login)
+    // The DTO checks it too
     if (!CODE_CHALLENGE_PATTERN.test(codeChallenge)) {
       throw new BadRequestException('Invalid code challenge');
     }
@@ -156,7 +186,7 @@ export class DeviceLoginGrantService {
       approvedAt: Date.now(),
     };
     await this.redis.set(
-      this.keyFor(id),
+      deviceLoginGrantKey(id),
       JSON.stringify(grant),
       'EX',
       APPROVED_GRANT_TTL_SECONDS,
@@ -172,7 +202,8 @@ export class DeviceLoginGrantService {
    * revocation), the user's password was reset or the account was banned
    * or deleted since.
    * @param deviceInfo - The REDEEMING device's (user agent, IP, device id):
-   *   the new session is that device's, listed and revoked like any other
+   *   the new session is that device's, listed and revoked like any other.
+   *   A code's session keeps the name and type that were approved.
    */
   async redeem(
     id: string,
@@ -182,14 +213,14 @@ export class DeviceLoginGrantService {
     const raw = (await this.redis.eval(
       REDEEM_APPROVED_SCRIPT,
       1,
-      this.keyFor(id),
+      deviceLoginGrantKey(id),
     )) as string | null;
     const grant = raw ? this.parse(raw) : null;
     if (!grant || !grant.userId || !grant.approverFamilyId) {
       return { ok: false, reason: 'unknown-grant' };
     }
 
-    if (!this.verifierMatches(codeVerifier, grant.codeChallenge)) {
+    if (!pkceVerifierMatches(codeVerifier, grant.codeChallenge)) {
       this.logger.warn(
         `Device login grant redeemed with the wrong verifier (user ${grant.userId})`,
       );
@@ -217,7 +248,13 @@ export class DeviceLoginGrantService {
     try {
       tokens = await this.authService.issueLoginTokens(
         new UserEntity(user),
-        deviceInfo,
+        grant.device
+          ? {
+              ...deviceInfo,
+              deviceName: grant.device.name,
+              clientType: grant.device.clientType,
+            }
+          : deviceInfo,
       );
     } catch (error) {
       // A ban landing after the read above is the same generic refusal
@@ -227,14 +264,35 @@ export class DeviceLoginGrantService {
       throw error;
     }
 
-    // The user's other sessions hear about the new device
+    if (grant.linkId) await this.markLinkDone(grant.linkId);
+
+    // The user's other sessions hear about the new device. The one that
+    // showed the code and approved it already knows.
     const event: AuthDesktopSignInEvent = {
       userId: user.id,
       ipAddress: deviceInfo.ipAddress ?? null,
+      ...(grant.linkId ? { exceptSessionId: grant.approverFamilyId } : {}),
     };
     this.eventEmitter.emit(RoomEvents.AUTH_DESKTOP_SIGN_IN, event);
 
     return { ok: true, ...tokens, userId: user.id };
+  }
+
+  /**
+   * Tell the device that showed the code that the new one is in. The session
+   * exists by now, so a failure only leaves that screen waiting.
+   */
+  private async markLinkDone(linkId: string): Promise<void> {
+    try {
+      await this.redis.eval(
+        MARK_DEVICE_LINK_DONE_SCRIPT,
+        1,
+        deviceLinkKey(linkId),
+        DEVICE_LINK_AFTER_APPROVAL_TTL_SECONDS,
+      );
+    } catch {
+      this.logger.warn('Could not mark a code sign-in as done');
+    }
   }
 
   /**
@@ -264,17 +322,6 @@ export class DeviceLoginGrantService {
     return !revoked;
   }
 
-  private verifierMatches(verifier: string, challenge: string): boolean {
-    if (!CODE_VERIFIER_PATTERN.test(verifier)) return false;
-    const computed = Buffer.from(
-      createHash('sha256').update(verifier).digest('base64url'),
-    );
-    const expected = Buffer.from(challenge);
-    return (
-      computed.length === expected.length && timingSafeEqual(computed, expected)
-    );
-  }
-
   private parse(raw: string): DeviceLoginGrant | null {
     try {
       const grant = JSON.parse(raw) as DeviceLoginGrant;
@@ -282,9 +329,5 @@ export class DeviceLoginGrantService {
     } catch {
       return null;
     }
-  }
-
-  private keyFor(id: string): string {
-    return `${GRANT_PREFIX}${createHash('sha256').update(id).digest('hex')}`;
   }
 }

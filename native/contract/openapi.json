@@ -518,6 +518,269 @@
         ]
       }
     },
+    "/api/auth/device-link": {
+      "post": {
+        "operationId": "DeviceLinkController_start",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartDeviceLinkRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StartDeviceLinkResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DeviceLink"
+        ]
+      }
+    },
+    "/api/auth/device-link/{id}": {
+      "get": {
+        "operationId": "DeviceLinkController_status",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceLinkResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DeviceLink"
+        ]
+      },
+      "delete": {
+        "operationId": "DeviceLinkController_refuse",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DeviceLink"
+        ]
+      }
+    },
+    "/api/auth/device-link/{id}/approve": {
+      "post": {
+        "operationId": "DeviceLinkController_approve",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DeviceLink"
+        ]
+      }
+    },
+    "/api/auth/device-link/claim": {
+      "post": {
+        "operationId": "DeviceLinkController_claim",
+        "parameters": [
+          {
+            "name": "X-Client-Type",
+            "in": "header",
+            "description": "What kind of client this is. Absent or unknown means web. Asks for the refresh token in the response body instead of a cookie; it is not proof, and a request that looks like a web page gets cookies whatever it says. Native clients must also send X-Device-Id and a User-Agent, and get no cookies.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "web",
+                "electron",
+                "desktop-native",
+                "mobile-native"
+              ]
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "description": "The client install's random id, generated once and kept. A new sign-in replaces the sessions of the same install.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-Device-Name",
+            "in": "header",
+            "description": "Native clients: a name for the device in its owner's sessions list, as percent-encoded UTF-8. Sanitized and capped by the server.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 64
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClaimDeviceLinkRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClaimDeviceLinkResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DeviceLink"
+        ]
+      }
+    },
+    "/api/auth/device-link/poll": {
+      "post": {
+        "operationId": "DeviceLinkController_poll",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PollDeviceLinkRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PollDeviceLinkResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DeviceLink"
+        ]
+      }
+    },
     "/api/users": {
       "post": {
         "operationId": "UserController_register",
@@ -11730,6 +11993,218 @@
           "message"
         ]
       },
+      "StartDeviceLinkRequestDto": {
+        "type": "object",
+        "properties": {
+          "password": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "The account's password. Either this or `oidcFlow`."
+          },
+          "oidcFlow": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{43}$",
+            "description": "Instead of the password: the `flow` of a `confirm` sign-in at the provider made with `confirmFor: makeCode` for `proofNonce`, in this session, in the last 5 minutes."
+          },
+          "proofNonce": {
+            "type": "string",
+            "description": "With `oidcFlow`: the 43 random base64url characters the sign-in was started with, as its `codeChallenge`."
+          }
+        }
+      },
+      "StartDeviceLinkResponseDto": {
+        "type": "object",
+        "properties": {
+          "serverUrl": {
+            "type": "string",
+            "nullable": true,
+            "description": "The server's public address, or null when it knows none."
+          },
+          "expiresInSeconds": {
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "secret": {
+            "type": "string",
+            "description": "For the QR code."
+          },
+          "userCode": {
+            "type": "string",
+            "description": "Eight letters to type instead; show them as XXXX-XXXX."
+          }
+        },
+        "required": [
+          "serverUrl",
+          "expiresInSeconds",
+          "id",
+          "secret",
+          "userCode"
+        ]
+      },
+      "DeviceLinkStatus": {
+        "type": "string",
+        "enum": [
+          "waiting",
+          "scanned",
+          "approved",
+          "done"
+        ]
+      },
+      "ClientType": {
+        "type": "string",
+        "enum": [
+          "web",
+          "electron",
+          "desktop-native",
+          "mobile-native"
+        ]
+      },
+      "LinkedDeviceDto": {
+        "type": "object",
+        "properties": {
+          "clientType": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ClientType"
+              }
+            ]
+          },
+          "name": {
+            "type": "string",
+            "description": "What the new device calls itself: not proof of anything."
+          }
+        },
+        "required": [
+          "clientType",
+          "name"
+        ]
+      },
+      "DeviceLinkResponseDto": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DeviceLinkStatus"
+              }
+            ]
+          },
+          "device": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LinkedDeviceDto"
+              }
+            ]
+          },
+          "digits": {
+            "type": "string",
+            "nullable": true,
+            "description": "Six digits the new device shows too."
+          },
+          "expiresInSeconds": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "status",
+          "device",
+          "digits",
+          "expiresInSeconds"
+        ]
+      },
+      "ClaimDeviceLinkRequestDto": {
+        "type": "object",
+        "properties": {
+          "secret": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{43}$",
+            "description": "From the QR code. Either this or `userCode`."
+          },
+          "userCode": {
+            "type": "string",
+            "maxLength": 32,
+            "description": "The typed letters; case, spaces and dashes do not matter. Either this or `secret`."
+          },
+          "codeChallenge": {
+            "type": "string",
+            "description": "PKCE S256 code challenge: base64url SHA-256 of the new device's code verifier"
+          },
+          "codeChallengeMethod": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CodeChallengeMethod"
+              }
+            ]
+          }
+        },
+        "required": [
+          "codeChallenge"
+        ]
+      },
+      "ClaimDeviceLinkResponseDto": {
+        "type": "object",
+        "properties": {
+          "expiresInSeconds": {
+            "type": "integer"
+          },
+          "code": {
+            "type": "string",
+            "description": "For poll, then POST /auth/desktop/token."
+          },
+          "digits": {
+            "type": "string",
+            "description": "Six digits the signed-in device shows too."
+          }
+        },
+        "required": [
+          "expiresInSeconds",
+          "code",
+          "digits"
+        ]
+      },
+      "PollDeviceLinkRequestDto": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "codeVerifier": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "codeVerifier"
+        ]
+      },
+      "DeviceLinkPollStatus": {
+        "type": "string",
+        "enum": [
+          "waiting",
+          "approved",
+          "refused",
+          "expired"
+        ]
+      },
+      "PollDeviceLinkResponseDto": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DeviceLinkPollStatus"
+              }
+            ]
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
       "CreateUserDto": {
         "type": "object",
         "properties": {
@@ -12854,6 +13329,10 @@
             "type": "boolean",
             "description": "The Android app can sign in through the browser: the web page's\n`/#/desktop-login?return=android` hands the code back to the app with an\nintent for its package instead of a loopback redirect. Older servers\ndon't send it: the app hides the button for them."
           },
+          "deviceLinkSignIn": {
+            "type": "boolean",
+            "description": "A signed-in device can show a code that signs another one in\n(/auth/device-link). False when an admin switched it off; older servers\ndon't send it: apps treat that as false."
+          },
           "passwordSignIn": {
             "type": "boolean",
             "description": "Off: a password can't start a session and nobody can register with one."
@@ -12880,6 +13359,7 @@
           "passwordResetEnabled",
           "desktopBrowserLogin",
           "appBrowserLogin",
+          "deviceLinkSignIn",
           "passwordSignIn",
           "oidc"
         ]
@@ -12931,6 +13411,10 @@
           "passwordSignIn": {
             "type": "boolean",
             "description": "Read-only here: PATCH instance/settings can't change it."
+          },
+          "deviceLinkSignIn": {
+            "type": "boolean",
+            "description": "A signed-in device may show a code that signs another one in."
           }
         },
         "required": [
@@ -12944,7 +13428,8 @@
           "updatedAt",
           "vapidPublicKey",
           "vapidSubject",
-          "passwordSignIn"
+          "passwordSignIn",
+          "deviceLinkSignIn"
         ]
       },
       "UpdateInstanceSettingsDto": {
@@ -12977,6 +13462,10 @@
           "description": {
             "type": "string",
             "maxLength": 500
+          },
+          "deviceLinkSignIn": {
+            "type": "boolean",
+            "description": "A signed-in device may show a code that signs another one in."
           }
         }
       },
@@ -13230,6 +13719,14 @@
           "flow"
         ]
       },
+      "OidcProofPurpose": {
+        "type": "string",
+        "enum": [
+          "approveApp",
+          "makeCode"
+        ],
+        "description": "`confirm`: the one thing this sign-in can then prove. `approveApp` (the default) is `POST /auth/desktop/authorize`, `makeCode` is `POST /auth/device-link`."
+      },
       "OidcStartLinkedRequestDto": {
         "type": "object",
         "properties": {
@@ -13248,7 +13745,15 @@
           "codeChallenge": {
             "type": "string",
             "pattern": "^[A-Za-z0-9_-]{43}$",
-            "description": "`confirm`: PKCE S256 challenge of the app to approve."
+            "description": "`confirm`: PKCE S256 challenge of the app to approve, or, for a sign-in code, the random `proofNonce`."
+          },
+          "confirmFor": {
+            "description": "`confirm`: the one thing this sign-in can then prove. `approveApp` (the default) is `POST /auth/desktop/authorize`, `makeCode` is `POST /auth/device-link`.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/OidcProofPurpose"
+              }
+            ]
           }
         },
         "required": [
@@ -20685,7 +21190,10 @@
           "OIDC_ALREADY_LINKED",
           "OIDC_NOT_LINKED",
           "OIDC_NO_NEW_ACCOUNTS",
-          "USERNAME_TAKEN"
+          "USERNAME_TAKEN",
+          "DEVICE_LINK_OFF",
+          "DEVICE_LINK_USED",
+          "DEVICE_LINK_EXPIRED"
         ]
       },
       "SendAckErrorDto": {

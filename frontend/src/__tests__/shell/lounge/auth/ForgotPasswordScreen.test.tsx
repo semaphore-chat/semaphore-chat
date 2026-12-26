@@ -42,6 +42,7 @@ const DEFAULT_SETTINGS: PublicSettingsResponseDto = {
   appBrowserLogin: true,
   apiLevel: 1,
   passwordSignIn: true,
+  deviceLinkSignIn: true,
   oidc: null,
 };
 
