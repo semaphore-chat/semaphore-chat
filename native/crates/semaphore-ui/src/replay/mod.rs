@@ -24,6 +24,9 @@ pub(crate) mod stories;
 #[cfg(test)]
 mod tests;
 mod trim;
+pub mod view;
+#[cfg(test)]
+mod view_tests;
 
 pub use capture::{CLIP_UPLOADING, CaptureReplayDialog, PROCESSING, SNAPSHOT_RENEWED};
 pub use library::ClipLibrary;
