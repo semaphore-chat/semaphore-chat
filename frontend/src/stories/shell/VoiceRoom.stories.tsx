@@ -115,6 +115,9 @@ function PreJoin({ theme = 'dark', ...props }: { theme?: ModeName } & Partial<Ro
 export const PreJoinFull = () => <PreJoin />;
 export const PreJoinFullLight = () => <PreJoin theme="light" />;
 /** You may listen but not speak: one "Listen in". */
+/** A phone: the way back to the community without joining. */
+export const PreJoinPhoneBack = () => <PreJoin onBack={noop} />;
+
 export const PreJoinListenOnly = () => <PreJoin mode="listen-only" />;
 /** You may not connect: the reason, no button. */
 export const PreJoinNone = () => <PreJoin mode="none" />;
