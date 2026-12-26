@@ -23,19 +23,19 @@ mod card;
 use super::AppRoot;
 use super::account::ProfileFrom;
 use super::prejoin::was_left;
+use super::server_calls::Removal;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::deep_links::channel_link_url;
 use semaphore_core::model::{
     CallNotice, ChannelRow, IncomingCallView, JoinFailure, JoinFailureClass, ParticipantView,
-    SessionState, TimeoutRequest, UserView, ViewKey, VoiceJoinOptions, VoiceModerationCaps,
-    VoiceRoom, VoiceStatus, VoiceView, call_ended_notice, join_failed_notice,
+    SessionState, ViewKey, VoiceJoinOptions, VoiceModerationCaps, VoiceRoom, VoiceStatus,
+    VoiceView, call_ended_notice, join_failed_notice,
 };
 use semaphore_core::platform::CoreError;
 use semaphore_core::{Core, CoreEvent};
 use semaphore_ui::kit::{CallSlot, CallStack, SplitHandle, ToastRequest};
-use semaphore_ui::moderation::format::duration_label;
 use semaphore_ui::nav::Route;
 use semaphore_ui::shell::lounge::call::{
     CallBar, CallBarModel, CallPhase, CallSurface, SurfaceActions, VoiceNoticeBar, WatchAct,
@@ -43,18 +43,15 @@ use semaphore_ui::shell::lounge::call::{
 };
 use semaphore_ui::voice::{
     DebugActions, DemandKeeper, IncomingActions, IncomingProps, ParticipantMenu,
-    ParticipantMenuEvent, ParticipantMenuModel, RemoveDialogClosed, RemoveFromCallDialog,
-    RemoveRun, SoundboardBar, TileDemand, VoiceController, VoiceMenuModeration, Watch, WatchSet,
-    demands, drop_unpublished, incoming_call_banner, published, remove_error, voice_debug_panel,
+    ParticipantMenuEvent, ParticipantMenuModel, SoundboardBar, TileDemand, VoiceController,
+    VoiceMenuModeration, Watch, WatchSet, demands, drop_unpublished, incoming_call_banner,
+    published, voice_debug_panel,
 };
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
-
-/// The voice menu's Timeout toast (with Undo) and what follows it, under one id.
-const VOICE_MODERATION_TOAST: &str = "voice-moderation";
 
 actions!(semaphore_app, [ToggleVoiceDebug]);
 
@@ -63,7 +60,7 @@ const DEBUG_REFRESH: Duration = Duration::from_secs(1);
 /// How often the bars' numbers (round trip, loss, jitter) are measured while connected.
 const STATS_REFRESH: Duration = Duration::from_secs(2);
 /// A due timer core still thinks early (clock skew) tries again this soon.
-const RETRY_EARLY: Duration = Duration::from_millis(50);
+pub(super) const RETRY_EARLY: Duration = Duration::from_millis(50);
 /// The DM stage's share of the column when none is saved, and the bounds a drag keeps to.
 pub const DM_STAGE_DEFAULT: f32 = 0.5;
 const DM_STAGE_MIN: f32 = 0.2;
@@ -71,14 +68,6 @@ const DM_STAGE_MAX: f32 = 0.8;
 
 /// The window whose debug panel Ctrl+Shift+D toggles.
 struct DebugTarget(WeakEntity<AppRoot>);
-
-/// `what`, and after it the line the user may see about `error`, if there is one.
-fn after(what: String, error: &CoreError) -> String {
-    match error.line_or("") {
-        line if line.is_empty() => what,
-        line => format!("{what}: {line}"),
-    }
-}
 
 impl Global for DebugTarget {}
 
@@ -140,9 +129,9 @@ impl MenuRoom {
 #[derive(Default)]
 pub(super) struct Calls {
     /// The ring's expiry this timer is for, and the timer.
-    ring_timer: Option<(u64, Task<()>)>,
+    pub(super) ring_timer: Option<(u64, Task<()>)>,
     /// Accept was pressed and the join hasn't finished.
-    accepting: bool,
+    pub(super) accepting: bool,
     pub(super) menu: Option<(Entity<ParticipantMenu>, Subscription)>,
     /// The room a channel-list menu is for; `None` for a call tile's.
     menu_room: Option<MenuRoom>,
@@ -397,15 +386,6 @@ impl Calls {
     }
 }
 
-/// The open "Remove from call" confirm.
-pub(super) struct Removal {
-    identity: String,
-    /// The room it was asked in.
-    channel_id: String,
-    pub(super) view: Entity<RemoveFromCallDialog>,
-    _closed: Subscription,
-}
-
 /// The call's community (for "Share to channel", the voice menu's Timeout and Ban); `None` in a
 /// DM call or out of one.
 pub(super) fn call_community(core: &Core) -> Option<String> {
@@ -608,54 +588,6 @@ impl AppRoot {
             overlays.push(self.debug_panel(narrow, cx));
         }
         overlays
-    }
-
-    // ---- The ring. ----
-
-    /// One timer for the ring's expiry, by core's clock. See the module docs.
-    fn arm_ring_timer(&mut self, cx: &mut Context<Self>) {
-        let Some(core) = self.core(cx) else {
-            return;
-        };
-        let Some(call) = core.incoming_call() else {
-            self.calls.ring_timer = None;
-            self.calls.accepting = false;
-            return;
-        };
-        if self
-            .calls
-            .ring_timer
-            .as_ref()
-            .is_some_and(|(at, _)| *at == call.expires_at_ms)
-        {
-            return;
-        }
-        let now = self.config.clock.now_ms();
-        let delay = Duration::from_millis(call.expires_at_ms.saturating_sub(now));
-        let expires = call.expires_at_ms;
-        let task = cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(delay).await;
-            this.update(cx, |this, cx| this.ring_due(expires, cx)).ok();
-        });
-        self.calls.ring_timer = Some((expires, task));
-    }
-
-    fn ring_due(&mut self, expires: u64, cx: &mut Context<Self>) {
-        let Some(core) = self.core(cx) else {
-            return;
-        };
-        core.expire_incoming_call();
-        // Still ringing with this expiry: core's clock says it's early. Again shortly.
-        if core
-            .incoming_call()
-            .is_some_and(|call| call.expires_at_ms == expires)
-        {
-            let task = cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(RETRY_EARLY).await;
-                this.update(cx, |this, cx| this.ring_due(expires, cx)).ok();
-            });
-            self.calls.ring_timer = Some((expires, task));
-        }
     }
 
     /// `touch`: a phone-width window, with the larger buttons.
@@ -1118,197 +1050,6 @@ impl AppRoot {
                 cx.notify();
             }
         }
-    }
-
-    /// The menu's Server Mute or Unmute. The menu has closed, so a refusal is a toast.
-    fn voice_menu_server_mute(
-        &mut self,
-        identity: String,
-        mute: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let (Some(core), Some(exec)) = (
-            self.core(cx),
-            self.services(cx).map(|services| services.exec.clone()),
-        ) else {
-            return;
-        };
-        let name = core
-            .voice()
-            .participants
-            .iter()
-            .find(|p| p.identity == identity)
-            .map_or_else(
-                || "them".to_owned(),
-                |p| semaphore_ui::dms::names::user_name(&p.user),
-            );
-        let work = async move { core.server_mute(identity, mute).await };
-        exec.run(window, cx, work, move |this, result, _, cx| {
-            let Err(error) = result else {
-                return;
-            };
-            log::warn!("server mute: {error}");
-            let verb = if mute { "mute" } else { "unmute" };
-            let message = match error {
-                CoreError::Refused { message, .. } => message,
-                _ => format!("Couldn't {verb} {name}"),
-            };
-            let request = ToastRequest::new(message)
-                .id(VOICE_MODERATION_TOAST)
-                .danger();
-            this.toasts().show(request, cx);
-        });
-    }
-
-    /// The menu's "Remove from call": the confirm comes up.
-    fn ask_remove_from_call(&mut self, identity: String, name: String, cx: &mut Context<Self>) {
-        let (Some(core), Some(exec)) = (
-            self.core(cx),
-            self.services(cx).map(|services| services.exec.clone()),
-        ) else {
-            return;
-        };
-        let Some(VoiceRoom::Channel { channel_id, .. }) = core.voice().room else {
-            return;
-        };
-        let (who, fallback) = (identity.clone(), remove_error(&name));
-        let run: RemoveRun = Rc::new(move |_, cx| {
-            let (core, who, fallback) = (core.clone(), who.clone(), fallback.clone());
-            exec.task(cx, async move {
-                core.remove_from_call(who)
-                    .await
-                    .map_err(|error| match error {
-                        CoreError::Refused { message, .. } => message,
-                        error => {
-                            log::warn!("remove from call: {error}");
-                            fallback
-                        }
-                    })
-            })
-        });
-        let view = cx.new(|_| RemoveFromCallDialog::new(name, run));
-        let closed = cx.subscribe(&view, |this, _, _: &RemoveDialogClosed, cx| {
-            this.calls.removal = None;
-            cx.notify();
-        });
-        self.calls.removal = Some(Removal {
-            identity,
-            channel_id,
-            view,
-            _closed: closed,
-        });
-        cx.notify();
-    }
-
-    /// The confirm goes once the call leaves the room it was asked in; unanswered, also once they
-    /// left the call or you may no longer remove them. A refusal stays to be read.
-    fn check_removal(&mut self, cx: &mut Context<Self>) {
-        let (Some(removal), Some(core)) = (&self.calls.removal, self.core(cx)) else {
-            return;
-        };
-        if removal.view.read(cx).working() {
-            return;
-        }
-        let voice = core.voice();
-        let same_room = matches!(&voice.room,
-            Some(VoiceRoom::Channel { channel_id, .. }) if *channel_id == removal.channel_id);
-        let allowed = same_room
-            && (removal.view.read(cx).refused()
-                || core
-                    .voice_moderation_caps(removal.channel_id.clone())
-                    .can_server_mute
-                    && voice
-                        .participants
-                        .iter()
-                        .any(|p| p.identity == removal.identity && p.may_moderate()));
-        if !allowed {
-            self.calls.removal = None;
-            cx.notify();
-        }
-    }
-
-    /// The menu's Timeout: applied at once, then a toast whose Undo lifts it again.
-    fn voice_menu_timeout(
-        &mut self,
-        community_id: String,
-        user: UserView,
-        seconds: u32,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let (Some(core), Some(exec)) = (
-            self.core(cx),
-            self.services(cx).map(|services| services.exec.clone()),
-        ) else {
-            return;
-        };
-        let request = TimeoutRequest {
-            seconds,
-            reason: None,
-        };
-        let (c, id) = (community_id.clone(), user.id.clone());
-        let work = async move { core.timeout_member(c, id, request).await };
-        exec.run(window, cx, work, move |this, result, _, cx| {
-            let name = semaphore_ui::dms::names::user_name(&user);
-            match result {
-                Ok(()) => {
-                    let message = format!("Timed out {name} for {}", duration_label(seconds));
-                    let this_handle = cx.entity().downgrade();
-                    let (c, user) = (community_id.clone(), user.clone());
-                    let request = ToastRequest::new(message)
-                        .id(VOICE_MODERATION_TOAST)
-                        .action("Undo", move |window, cx| {
-                            let (c, user) = (c.clone(), user.clone());
-                            let _ = this_handle.update(cx, |this, cx| {
-                                this.voice_menu_lift_timeout(c, user, window, cx)
-                            });
-                        });
-                    this.toasts().show(request, cx);
-                }
-                Err(error) => {
-                    log::warn!("timing out from the call: {error}");
-                    let request =
-                        ToastRequest::new(after(format!("Couldn't time out {name}"), &error))
-                            .id(VOICE_MODERATION_TOAST)
-                            .danger();
-                    this.toasts().show(request, cx);
-                }
-            }
-        });
-    }
-
-    /// Lifts a timeout: the menu's Remove Timeout and the Timeout toast's Undo.
-    fn voice_menu_lift_timeout(
-        &mut self,
-        community_id: String,
-        user: UserView,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let (Some(core), Some(exec)) = (
-            self.core(cx),
-            self.services(cx).map(|services| services.exec.clone()),
-        ) else {
-            return;
-        };
-        let id = user.id.clone();
-        let work = async move { core.remove_timeout(community_id, id, None).await };
-        exec.run(window, cx, work, move |this, result, _, cx| {
-            let name = semaphore_ui::dms::names::user_name(&user);
-            let request = match result {
-                Ok(()) => {
-                    ToastRequest::new(format!("Lifted {name}'s timeout")).id(VOICE_MODERATION_TOAST)
-                }
-                Err(error) => {
-                    log::warn!("lifting a timeout from the call: {error}");
-                    ToastRequest::new(after(format!("Couldn't lift {name}'s timeout"), &error))
-                        .id(VOICE_MODERATION_TOAST)
-                        .danger()
-                }
-            };
-            this.toasts().show(request, cx);
-        });
     }
 
     // ---- The soundboard. ----

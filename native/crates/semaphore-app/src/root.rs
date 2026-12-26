@@ -68,6 +68,7 @@ pub mod replay;
 pub mod roles;
 pub mod server;
 pub mod server_account;
+mod server_calls;
 mod server_inbox;
 pub mod server_root;
 pub mod spelling;
