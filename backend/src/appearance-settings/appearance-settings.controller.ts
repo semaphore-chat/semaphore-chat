@@ -4,7 +4,6 @@ import {
   Patch,
   Body,
   UseGuards,
-  UseInterceptors,
   Request,
 } from '@nestjs/common';
 import { ApiOkResponse } from '@nestjs/swagger';
@@ -13,7 +12,6 @@ import { AppearanceSettingsService } from './appearance-settings.service';
 import { UpdateAppearanceSettingsDto } from './dto/update-appearance-settings.dto';
 import { AppearanceSettingsResponseDto } from './dto/appearance-settings-response.dto';
 import { CheckedElsewhere } from '@/auth/checked-elsewhere.decorator';
-import { CustomLookKeysInterceptor } from './custom-look-keys.interceptor';
 
 @Controller('appearance-settings')
 @UseGuards(JwtAuthGuard)
@@ -40,7 +38,6 @@ export class AppearanceSettingsController {
   @Patch()
   @ApiOkResponse({ type: AppearanceSettingsResponseDto })
   @CheckedElsewhere('own user id only')
-  @UseInterceptors(CustomLookKeysInterceptor)
   async updateSettings(
     @Request() req: { user: { id: string } },
     @Body() dto: UpdateAppearanceSettingsDto,

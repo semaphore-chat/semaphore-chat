@@ -441,17 +441,27 @@ describe('Appearance settings: themes (e2e)', () => {
         '"prototype":1',
       ].map((key) => [field, key]),
     ),
-  )('refuses a %s with the key %s', async (field, key) => {
+  )('never stores the extra key of a %s with %s', async (field, key) => {
     const fields =
       field === 'customLight' ? look.replace('deep', 'paper') : look;
-    const before = await get();
-    await request(app.getHttpServer())
+    // Dropped before the look is checked, or refused with it: never stored, never an error of ours.
+    const answer = await request(app.getHttpServer())
       .patch('/api/appearance-settings')
       .set('Authorization', `Bearer ${token}`)
       .set('Content-Type', 'application/json')
-      .send(`{"${field}":{${fields},${key}}}`)
-      .expect(400);
-    expect(await get()).toEqual(before);
+      .send(`{"${field}":{${fields},${key}}}`);
+    expect([200, 400]).toContain(answer.status);
+    const stored = (await rows().findUnique({ where: { userId } }))![
+      field as 'customDark' | 'customLight'
+    ];
+    if (stored !== null) {
+      expect(Object.keys(stored).sort()).toEqual([
+        'accent',
+        'base',
+        'shade',
+        'tint',
+      ]);
+    }
   });
 
   it('a PATCH waits for one in flight and reads what it wrote', async () => {

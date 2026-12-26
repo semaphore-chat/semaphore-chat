@@ -35,7 +35,7 @@ export class CustomLookDto {
 }
 
 const COLOR = /^#[0-9a-fA-F]{6}$/;
-export const CUSTOM_LOOK_KEYS = ['accent', 'base', 'shade', 'tint'];
+const KEYS = ['accent', 'base', 'shade', 'tint'];
 
 function isCustomLook(value: unknown, mode: 'dark' | 'light'): boolean {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -43,7 +43,7 @@ function isCustomLook(value: unknown, mode: 'dark' | 'light'): boolean {
   }
   const { base, accent, tint, shade } = value as Record<string, unknown>;
   return (
-    Object.keys(value).sort().join() === CUSTOM_LOOK_KEYS.join() &&
+    Object.keys(value).sort().join() === KEYS.join() &&
     typeof base === 'string' &&
     COLOR.test(base) &&
     typeof accent === 'string' &&
