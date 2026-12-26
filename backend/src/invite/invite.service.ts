@@ -4,7 +4,7 @@ import {
   NotFoundException,
   ForbiddenException,
 } from '@nestjs/common';
-import { generateInviteCode } from './invite-code.util';
+import { generateInviteCode, isPossibleInviteCode } from './invite-code.util';
 import { DatabaseService } from '@/database/database.service';
 import { UserEntity } from '@/user/dto/user-response.dto';
 import { RbacResourceType } from '@/auth/rbac-resource.decorator';
@@ -163,6 +163,7 @@ export class InviteService {
   async validateInviteCode(
     inviteCode: string,
   ): Promise<InstanceInviteWithRelations | null> {
+    if (!isPossibleInviteCode(inviteCode)) return null;
     const invite = await this.databaseService.instanceInvite.findUnique({
       where: { code: inviteCode },
       include: {
@@ -456,19 +457,21 @@ export class InviteService {
    * say why and a generated client never has to decode an empty body.
    */
   async getPublicInvite(code: string): Promise<PublicInviteDto> {
-    const invite = await this.databaseService.instanceInvite.findUnique({
-      where: { code },
-      select: {
-        code: true,
-        uses: true,
-        maxUses: true,
-        validUntil: true,
-        disabled: true,
-        createdBy: { select: { username: true } },
-        createdById: true,
-        defaultCommunities: { select: { communityId: true } },
-      },
-    });
+    const invite = !isPossibleInviteCode(code)
+      ? null
+      : await this.databaseService.instanceInvite.findUnique({
+          where: { code },
+          select: {
+            code: true,
+            uses: true,
+            maxUses: true,
+            validUntil: true,
+            disabled: true,
+            createdBy: { select: { username: true } },
+            createdById: true,
+            defaultCommunities: { select: { communityId: true } },
+          },
+        });
     if (!invite || !(await communitiesOpenedBy(this.databaseService, invite))) {
       throw new NotFoundException('This invite link is invalid.', {
         description: 'Not Found',
@@ -512,6 +515,7 @@ export class InviteService {
   async getInviteByCode(
     code: string,
   ): Promise<InstanceInviteWithRelations | null> {
+    if (!isPossibleInviteCode(code)) return null;
     return this.databaseService.instanceInvite.findUnique({
       where: { code },
       include: {
@@ -533,10 +537,12 @@ export class InviteService {
    * who may delete invites in every community the invite names (#685).
    */
   async deleteInvite(user: UserEntity, code: string): Promise<void> {
-    const invite = await this.databaseService.instanceInvite.findUnique({
-      where: { code },
-      include: { defaultCommunities: true },
-    });
+    const invite = !isPossibleInviteCode(code)
+      ? null
+      : await this.databaseService.instanceInvite.findUnique({
+          where: { code },
+          include: { defaultCommunities: true },
+        });
 
     if (!invite) {
       throw new NotFoundException('Invite not found');

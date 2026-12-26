@@ -295,6 +295,7 @@ export class UserService {
             let memberRole =
               await this.communityRolesService.getCommunityMemberRole(
                 communityId,
+                tx,
               );
 
             // If Member role doesn't exist for this community, create it
@@ -310,6 +311,7 @@ export class UserService {
               memberRole =
                 await this.communityRolesService.getCommunityMemberRole(
                   communityId,
+                  tx,
                 );
             }
 
