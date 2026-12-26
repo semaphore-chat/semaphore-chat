@@ -489,6 +489,27 @@ describe('OIDC linking and app approval (e2e)', () => {
       expect((await approve(alice, challenge, second.flow)).status).toBe(400);
     });
 
+    it('never comes from a proof made for a sign-in code', async () => {
+      const { challenge } = pkce();
+      const attempt = await back(
+        attemptFrom(
+          await post(
+            'auth/oidc/start-linked',
+            {
+              purpose: 'confirm',
+              codeChallenge: challenge,
+              confirmFor: 'makeCode',
+            },
+            { token: alice.accessToken },
+          ),
+        ),
+      );
+      await resolve(attempt);
+
+      const res = await approve(alice, challenge, attempt.flow);
+      expect(res.body.errorCode).toBe(ErrorCode.OIDC_FLOW_EXPIRED);
+    });
+
     it('never comes from a link attempt', async () => {
       const { challenge } = pkce();
       const attempt = await toConfirm(alice);

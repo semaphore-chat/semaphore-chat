@@ -1,4 +1,5 @@
 import {
+  IsBoolean,
   IsEnum,
   IsOptional,
   IsString,
@@ -27,6 +28,11 @@ export class UpdateInstanceSettingsDto {
   @IsString()
   @MaxLength(500)
   description?: string;
+
+  /** A signed-in device may show a code that signs another one in. */
+  @IsOptional()
+  @IsBoolean()
+  deviceLinkSignIn?: boolean;
 
   @ApiProperty({
     enum: RegistrationModeValues,

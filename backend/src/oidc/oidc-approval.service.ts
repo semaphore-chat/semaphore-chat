@@ -6,10 +6,10 @@ import {
 } from '@nestjs/common';
 import { ErrorCode } from '@semaphore-chat/shared';
 import { DatabaseService } from '@/database/database.service';
-import { OidcFlowStore } from './oidc-flow.store';
+import { OidcFlowStore, OidcProofPurpose } from './oidc-flow.store';
 import { OidcSettingsService } from './oidc-settings.service';
 
-/** How long after the provider's answer it can approve an app. */
+/** How long after the provider's answer it works as a proof. */
 export const OIDC_APPROVAL_WINDOW_MS = 5 * 60 * 1000;
 /** How far the provider's clock may be behind this server's. */
 export const AUTH_TIME_LEEWAY_SECONDS = 60;
@@ -22,7 +22,8 @@ const expired = () =>
 
 /**
  * Lets a sign-in at the provider stand in for the password when an app is
- * approved (POST /auth/desktop/authorize).
+ * approved (POST /auth/desktop/authorize) or a sign-in code is made (POST
+ * /auth/device-link).
  */
 @Injectable()
 export class OidcApprovalService {
@@ -35,18 +36,20 @@ export class OidcApprovalService {
   ) {}
 
   /**
-   * Use up a finished attempt. It approves once, soon after, for the account
-   * and session it belongs to and the app it was started for.
+   * Use up a finished attempt. It works once, soon after, for the account and
+   * session it belongs to, and only for the purpose and nonce (an app's
+   * challenge) it was started with.
    */
   async consume(
     flowId: string,
     who: { userId: string; sessionId: string },
     codeChallenge: string,
+    purpose: OidcProofPurpose,
   ): Promise<void> {
     const flow = await this.flows.read(flowId);
     if (
       flow?.status !== 'done' ||
-      (flow.purpose !== 'signIn' && flow.purpose !== 'confirm') ||
+      flow.proves !== purpose ||
       flow.userId !== who.userId ||
       flow.sessionId !== who.sessionId ||
       flow.codeChallenge !== codeChallenge ||
