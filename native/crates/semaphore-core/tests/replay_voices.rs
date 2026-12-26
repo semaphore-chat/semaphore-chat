@@ -401,6 +401,61 @@ async fn opening_the_page_and_reconnecting_read_the_setting_again() {
     assert!(rig.core.replay_voice_setting().on);
 }
 
+/// Signed in with the settings read, then a re-read that fails: by opening the page, or by
+/// reconnecting.
+async fn failed_reread(reconnect: bool) -> Rig {
+    let mut answer = settings(Some(true));
+    answer["loadRemoteContent"] = json!(true);
+    let rig = Rig::new();
+    rig.backend.w3.answer("appearance", answer);
+    let mut rig = rig.signed_in().await;
+    rig.core.privacy();
+    rig.settle().await;
+    rig.backend
+        .w3
+        .fail_always("appearance", error(502, "BAD_GATEWAY"));
+    let reads = rig.backend.w3.count("appearance");
+    if reconnect {
+        rig.core.ingest(RealtimeEvent::Disconnected {
+            reason: "gone".into(),
+        });
+        rig.core.ingest(connected());
+        rig.core.ingest(subscribed());
+        rig.core.privacy();
+    } else {
+        rig.core.refresh_replay_voice_setting();
+    }
+    rig.settle().await;
+    assert!(rig.backend.w3.count("appearance") > reads, "read again");
+    rig
+}
+
+#[tokio::test]
+async fn a_failed_reread_keeps_the_answer_the_app_has() {
+    for reconnect in [false, true] {
+        let rig = failed_reread(reconnect).await;
+        let privacy = rig.core.privacy();
+        assert_eq!(privacy.state, LoadState::Ready, "reconnect={reconnect}");
+        assert!(privacy.load_remote_content);
+        assert_eq!(rig.core.appearance().state, LoadState::Ready);
+        let voice = rig.core.replay_voice_setting();
+        assert_eq!(voice.state, LoadState::Ready);
+        assert!(voice.available && voice.on && voice.problem.is_none());
+    }
+}
+
+#[tokio::test]
+async fn someone_else_never_gets_the_earlier_answer() {
+    let mut rig = failed_reread(false).await;
+    rig.someone_else().await;
+    rig.core.privacy();
+    rig.settle().await;
+    let privacy = rig.core.privacy();
+    assert!(matches!(privacy.state, LoadState::Failed { .. }));
+    assert!(!privacy.load_remote_content);
+    assert!(!rig.core.replay_voice_setting().available);
+}
+
 #[tokio::test]
 async fn an_appearance_save_brings_the_setting_with_it() {
     let rig = with_setting(Some(true)).await;
