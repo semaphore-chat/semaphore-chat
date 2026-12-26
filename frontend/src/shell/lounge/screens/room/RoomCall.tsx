@@ -75,8 +75,9 @@ const FIT = { width: 'min(100cqw, calc(100cqh * 16 / 9))' } as const;
 /** A tile beside or under the large one. */
 const STRIP_TILE = 160;
 
-/** The most shares Spotlight names over the stage before "and N more". */
+/** The most shares Spotlight names over the stage before "and N more", and how wide those rows grow. */
 const MAX_OFFERS = 2;
+const OFFERS_MAX_WIDTH = 480;
 
 const LAYOUT_BUTTONS: Record<CallLayout, { icon: IconName; label: string }> = {
   grid: { icon: 'LayoutGrid', label: 'Grid layout' },
@@ -328,51 +329,53 @@ export function RoomCall({
 
   const offerRows = offers.length > 0 && (
     <div style={{ position: 'absolute', top: GAP, left: GAP, right: GAP, display: 'flex', justifyContent: 'center' }}>
-      <Card>
-        {offers.slice(0, MAX_OFFERS).map((tile) => (
-          <ListRow
-            key={tile.id}
-            primary={`${tile.name} is sharing their screen`}
-            trailing={
-              <Stack direction="row" gap="xs">
+      <div style={{ width: '100%', maxWidth: OFFERS_MAX_WIDTH }}>
+        <Card>
+          {offers.slice(0, MAX_OFFERS).map((tile) => (
+            <ListRow
+              key={tile.id}
+              primary={`${tile.name} is sharing their screen`}
+              trailing={
+                <Stack direction="row" gap="xs">
+                  <Button
+                    variant="soft"
+                    size="sm"
+                    aria-label={`Watch ${tile.name}'s screen`}
+                    onClick={() => {
+                      stage.watch({ identity: tile.identity, kind: 'screen' });
+                      setView((current) => watchInSpotlight(current, tile.id));
+                    }}
+                  >
+                    Watch
+                  </Button>
+                  <IconButton
+                    icon="X"
+                    size="sm"
+                    label={`Dismiss ${tile.name}'s screen share`}
+                    onClick={() => setDismissed((current) => new Set(current).add(tile.id))}
+                  />
+                </Stack>
+              }
+            />
+          ))}
+          {offers.length > MAX_OFFERS && (
+            <ListRow
+              primary={`and ${offers.length - MAX_OFFERS} more`}
+              trailing={
                 <Button
-                  variant="soft"
+                  variant="ghost"
                   size="sm"
-                  aria-label={`Watch ${tile.name}'s screen`}
-                  onClick={() => {
-                    stage.watch({ identity: tile.identity, kind: 'screen' });
-                    setView((current) => watchInSpotlight(current, tile.id));
-                  }}
+                  aria-label="Show every share in the grid"
+                  // Not remembered: the next call starts on the layout last chosen.
+                  onClick={() => setView((current) => chooseLayout(current, 'grid'))}
                 >
-                  Watch
+                  Show all
                 </Button>
-                <IconButton
-                  icon="X"
-                  size="sm"
-                  label={`Dismiss ${tile.name}'s screen share`}
-                  onClick={() => setDismissed((current) => new Set(current).add(tile.id))}
-                />
-              </Stack>
-            }
-          />
-        ))}
-        {offers.length > MAX_OFFERS && (
-          <ListRow
-            primary={`and ${offers.length - MAX_OFFERS} more`}
-            trailing={
-              <Button
-                variant="ghost"
-                size="sm"
-                aria-label="Show every share in the grid"
-                // Not remembered: the next call starts on the layout last chosen.
-                onClick={() => setView((current) => chooseLayout(current, 'grid'))}
-              >
-                Show all
-              </Button>
-            }
-          />
-        )}
-      </Card>
+              }
+            />
+          )}
+        </Card>
+      </div>
     </div>
   );
 
