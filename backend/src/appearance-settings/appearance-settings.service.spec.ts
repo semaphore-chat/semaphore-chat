@@ -379,12 +379,12 @@ describe('AppearanceSettingsService', () => {
     });
 
     describe('an app that knows themes', () => {
-      it.each([
-        [{ darkTheme: null }],
-        [{ lightTheme: 'from-the-future' }],
-      ])('writes what it sent: %j', async (dto) => {
-        expect(await patch(row(), dto)).toEqual(dto);
-      });
+      it.each([[{ darkTheme: null }], [{ lightTheme: 'from-the-future' }]])(
+        'writes what it sent: %j',
+        async (dto) => {
+          expect(await patch(row(), dto)).toEqual(dto);
+        },
+      );
 
       it('stores custom looks, and clears one with null', async () => {
         expect(
