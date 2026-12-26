@@ -7,6 +7,7 @@ import {
   NotFoundException,
   ForbiddenException,
   Logger,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { CreateFileUploadDto } from './dto/create-file-upload.dto';
 import { DatabaseService } from '@/database/database.service';
@@ -39,6 +40,10 @@ import { FileUploadResponseDto } from './dto/file-upload-response.dto';
 import { FALLBACK_MIME_TYPE, normaliseMimeType } from '@/file/file-disposition';
 import { uploadRefused } from './upload-refused';
 import { IMAGE_DECODE_MAX_BYTES } from '@/common/constants/media-limits.constant';
+import {
+  mediaProcessSlots,
+  SlotWaitTimeoutError,
+} from '@/common/utils/process-slots.util';
 
 /** Uploads of these types get a generated thumbnail, best-effort. */
 const THUMBNAIL_FILE_TYPES: Partial<Record<FileType, true>> = {
@@ -303,6 +308,7 @@ export class FileUploadService {
     } catch (error) {
       // Ensure file is cleaned up on any error
       if (
+        error instanceof ServiceUnavailableException ||
         error instanceof UnprocessableEntityException ||
         error instanceof PayloadTooLargeException ||
         error instanceof BadRequestException
@@ -326,9 +332,17 @@ export class FileUploadService {
   ): Promise<void> {
     let duration: number;
     try {
-      const metadata = await this.ffmpegProvider.ffprobe(file.path);
+      const metadata = await mediaProcessSlots.run(() =>
+        this.ffmpegProvider.ffprobe(file.path),
+      );
       duration = Number(metadata?.format?.duration);
     } catch (error) {
+      if (error instanceof SlotWaitTimeoutError) {
+        await this.cleanupFile(file.path);
+        throw new ServiceUnavailableException(
+          'The server is busy reading other files. Try again.',
+        );
+      }
       this.logger.warn(
         `Could not probe the length of ${file.originalname}: ${
           error instanceof Error ? error.message : String(error)
