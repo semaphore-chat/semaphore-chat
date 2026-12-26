@@ -107,9 +107,11 @@ fun InstanceAdminHost(
             model.navigator.closeInstanceAdminCommunity(communityId)
         }
     }
-    // A saved role closes its editor, and the list is Back's place.
+    // A saved role closes its editor, and the list is Back's place. The store's own value, not the
+    // collected one: that can still be from before the effect above opened the editor.
     LaunchedEffect(editorRoute, state.roles.editor, state.roles.editorLoading) {
-        if (editorRoute && !state.roles.editorLoading && state.roles.editor == null) {
+        val roles = store.model.value.roles
+        if (editorRoute && !roles.editorLoading && roles.editor == null) {
             model.navigator.closeInstanceAdminRole()
         }
     }

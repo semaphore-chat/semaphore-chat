@@ -115,8 +115,10 @@ class DeviceFriendsTest {
 
             // Add friend: mateo by username.
             click(hasContentDescription(FriendsText.ADD_FRIEND) and hasClickAction())
-            waitFor(hasSetTextAction())
-            compose.onNode(hasSetTextAction()).performTextInput("mateo")
+            // By its name: the Pending tab under the sheet has a search field too.
+            val username = hasSetTextAction() and hasContentDescription(FriendsText.USERNAME)
+            waitFor(username)
+            compose.onNode(username).performTextInput("mateo")
             click(hasText(FriendsText.ADD) and hasClickAction())
             until("the request to mateo") { friends(model)?.outgoing?.any { it.person.username == "mateo" } == true }
             waitFor(hasText(FriendsText.SENT))
