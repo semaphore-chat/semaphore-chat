@@ -25,13 +25,16 @@ vi.mock('../../../../../utils/leavePage', () => ({ leavePage }));
 const copyToClipboard = vi.hoisted(() => vi.fn());
 vi.mock('../../../../../utils/clipboard', () => ({ copyToClipboard }));
 // What the code holds is only drawn, never in the page: the test reads it from the piece.
-const drawn = vi.hoisted(() => ({ text: null as string | null }));
-vi.mock('../../../../../kit/display/QrCode', () => ({
-  QrCode: ({ text, label }: { text: string; label: string }) => {
-    drawn.text = text;
-    return <div role="img" aria-label={label} />;
-  },
-}));
+const drawn = vi.hoisted(() => ({ text: null as string | null, real: false }));
+vi.mock('../../../../../kit/display/QrCode', async (importOriginal) => {
+  const { QrCode: Real } = await importOriginal<typeof import('../../../../../kit/display/QrCode')>();
+  return {
+    QrCode: ({ text, label }: { text: string; label: string }) => {
+      drawn.text = text;
+      return drawn.real ? <Real text={text} label={label} /> : <div role="img" aria-label={label} />;
+    },
+  };
+});
 
 const BASE = 'http://localhost:3000/api';
 const SECRET = 's'.repeat(43);
@@ -120,6 +123,7 @@ beforeEach(() => {
   calls = [];
   bodies = [];
   drawn.text = null;
+  drawn.real = false;
   leavePage.mockReset();
   copyToClipboard.mockReset();
   sessionStorage.clear();
@@ -302,6 +306,24 @@ describe('at the provider', () => {
 });
 
 describe('the code', () => {
+  it('keeps the letters usable while the drawing could not be loaded', async () => {
+    drawn.real = true;
+    vi.doMock('qr', () => {
+      throw new Error('Failed to fetch dynamically imported module');
+    });
+    const { user } = await openCode();
+    expect(await within(dialog()).findByText('Couldn’t load the code.')).toBeInTheDocument();
+    expect(button('Try again')).toBeInTheDocument();
+    expect(within(dialog()).getByText('chat.example.com')).toBeInTheDocument();
+    expect(within(dialog()).getByText('KXRT-WMPB')).toBeInTheDocument();
+    await user.click(button('Copy code'));
+    expect(copyToClipboard).toHaveBeenCalledWith('KXRT-WMPB');
+    status = 'scanned';
+    await tick();
+    await title('Sign in this phone?');
+    vi.doUnmock('qr');
+  });
+
   it('copies the letters', async () => {
     const { user } = await openCode();
     await user.click(button('Copy code'));
