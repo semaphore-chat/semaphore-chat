@@ -16,6 +16,7 @@ use super::rejoin::CallMemory;
 use super::replay::Replay;
 use super::roles::Roles;
 use super::server_account::ServerAccount;
+use super::server_calls::ServerCalls;
 use crate::conversation::ConversationPane;
 use crate::files::AppMedia;
 use crate::services::Services;
@@ -100,6 +101,7 @@ pub struct ServerRoot {
     pub(super) moderation: Moderation,
     pub(super) admin: AdminArea,
     pub(super) account: ServerAccount,
+    pub(super) calls: ServerCalls,
     pub(super) prejoin: PreJoinArea,
     pub(super) replay: Replay,
     /// The call to rejoin after a restart. Outlives the session: looked for once a run.
@@ -173,6 +175,7 @@ impl ServerRoot {
             moderation: Moderation::default(),
             admin: AdminArea::default(),
             account: ServerAccount::default(),
+            calls: ServerCalls::default(),
             prejoin: PreJoinArea::default(),
             replay: Replay::default(),
             call_memory: CallMemory::default(),
@@ -215,6 +218,7 @@ impl ServerRoot {
         self.drop_admin();
         self.drop_prejoin();
         self.drop_replay();
+        self.drop_server_calls();
     }
 
     pub(super) fn go_back(&mut self, cx: &mut Context<Self>) {

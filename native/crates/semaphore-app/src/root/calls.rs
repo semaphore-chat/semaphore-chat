@@ -23,7 +23,6 @@ mod card;
 use super::AppRoot;
 use super::account::ProfileFrom;
 use super::prejoin::was_left;
-use super::server_calls::Removal;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -104,7 +103,7 @@ fn measures_stats(status: VoiceStatus) -> bool {
 
 /// The room a channel-list participant menu is for.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct MenuRoom {
+pub(super) struct MenuRoom {
     community_id: String,
     channel_id: String,
 }
@@ -125,19 +124,12 @@ impl MenuRoom {
     }
 }
 
-/// This session's call UI. Rebuilt empty on sign-out (`drop_calls`).
+/// This session's call UI: what is the window's and the engine's (the call slot, the card, the
+/// stage). The ring and the participant menu are the server's (`ServerCalls`). Rebuilt empty on
+/// sign-out (`drop_calls`).
 #[derive(Default)]
 pub(super) struct Calls {
-    /// The ring's expiry this timer is for, and the timer.
-    pub(super) ring_timer: Option<(u64, Task<()>)>,
-    /// Accept was pressed and the join hasn't finished.
-    pub(super) accepting: bool,
-    pub(super) menu: Option<(Entity<ParticipantMenu>, Subscription)>,
-    /// The room a channel-list menu is for; `None` for a call tile's.
-    menu_room: Option<MenuRoom>,
     soundboard_open: bool,
-    /// The "Remove from call" confirm, on whom.
-    pub(super) removal: Option<Removal>,
     /// The streams watched, here and in the call view (the web's `watchingCameras` and
     /// `watchingScreenShares`). Cleared when the call ends.
     watched: WatchSet,
@@ -526,7 +518,8 @@ impl AppRoot {
             CoreEvent::ViewChanged {
                 view: ViewKey::IncomingCall,
             } => {
-                self.arm_ring_timer(cx);
+                self.server_root
+                    .update(cx, |server, cx| server.arm_ring_timer(cx));
                 cx.notify();
             }
             CoreEvent::ViewChanged {
@@ -536,7 +529,8 @@ impl AppRoot {
                 view: ViewKey::Voice,
             } => {
                 self.call_slot_on_voice(cx);
-                self.check_removal(cx);
+                self.server_root
+                    .update(cx, |server, cx| server.check_removal(cx));
             }
             // A room's listed people changed: an open menu follows them or closes.
             CoreEvent::ViewChanged {
@@ -548,7 +542,8 @@ impl AppRoot {
                 view: ViewKey::ModerationTarget { .. } | ViewKey::ChannelModeration { .. },
             } => {
                 self.refresh_participant_menu(cx);
-                self.check_removal(cx);
+                self.server_root
+                    .update(cx, |server, cx| server.check_removal(cx));
             }
             _ => {}
         }
@@ -578,10 +573,11 @@ impl AppRoot {
         if let Some(call) = core.incoming_call() {
             overlays.push(self.incoming_banner(&call, narrow, cx));
         }
-        if let Some((menu, _)) = &self.calls.menu {
+        let server = &self.server_root.read(cx).calls;
+        if let Some((menu, _)) = &server.menu {
             overlays.push(menu.clone().into_any_element());
         }
-        if let Some(removal) = &self.calls.removal {
+        if let Some(removal) = &server.removal {
             overlays.push(removal.view.clone().into_any_element());
         }
         if self.calls.debug.is_some() {
@@ -601,7 +597,7 @@ impl AppRoot {
         let decline = root.clone();
         let props = IncomingProps {
             is_group: call.is_group,
-            accepting: self.calls.accepting,
+            accepting: self.server_root.read(cx).calls.accepting,
             touch,
         };
         let banner = incoming_call_banner(
@@ -641,10 +637,10 @@ impl AppRoot {
         else {
             return;
         };
-        if self.calls.accepting {
+        if self.server_root.read(cx).calls.accepting {
             return;
         }
-        self.calls.accepting = true;
+        self.set_accepting(true, cx);
         let mark = join_failure_mark(&core);
         let failed_dm = call.dm_group_id.clone();
         let options = self.join_options(&core);
@@ -663,7 +659,7 @@ impl AppRoot {
         cx.spawn(async move |this, cx| {
             let result = joined.await;
             this.update(cx, |this, cx| {
-                this.calls.accepting = false;
+                this.set_accepting(false, cx);
                 if let Err(error) = result {
                     log::warn!("answering the call: {error}");
                     // Core rings again when the caller is still calling; the notice says why it
@@ -691,6 +687,19 @@ impl AppRoot {
         })
         .detach();
         cx.notify();
+    }
+
+    fn set_accepting(&mut self, accepting: bool, cx: &mut Context<Self>) {
+        self.server_root
+            .update(cx, |server, _| server.calls.accepting = accepting);
+    }
+
+    /// The participant menu goes.
+    fn close_participant_menu(&mut self, cx: &mut Context<Self>) {
+        self.server_root.update(cx, |server, _| {
+            server.calls.menu = None;
+            server.calls.menu_room = None;
+        });
     }
 
     /// Runs `work` on the core runtime and hands back its error as text.
@@ -815,7 +824,8 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.calls.menu_room = None;
+        self.server_root
+            .update(cx, |server, _| server.calls.menu_room = None);
         // Who joined since presence was last read has no `canModerate` yet.
         if let Some(core) = self.core(cx)
             && let Some(VoiceRoom::Channel { channel_id, .. }) = core.voice().room
@@ -823,12 +833,15 @@ impl AppRoot {
             core.reread_voice_presence(channel_id);
         }
         let Some(model) = self.participant_menu_model(&identity, cx) else {
-            self.calls.menu = None;
+            self.server_root
+                .update(cx, |server, _| server.calls.menu = None);
             return;
         };
         let menu = cx.new(|cx| ParticipantMenu::new(model, position, window, cx));
         let subscription = cx.subscribe_in(&menu, window, Self::on_participant_menu);
-        self.calls.menu = Some((menu, subscription));
+        self.server_root.update(cx, |server, _| {
+            server.calls.menu = Some((menu, subscription))
+        });
         cx.notify();
     }
 
@@ -846,18 +859,21 @@ impl AppRoot {
         if let Some(core) = self.core(cx) {
             core.reread_voice_presence(channel_id.clone());
         }
-        self.calls.menu_room = Some(MenuRoom {
+        let room = MenuRoom {
             community_id,
             channel_id,
-        });
+        };
+        self.server_root
+            .update(cx, |server, _| server.calls.menu_room = Some(room));
         let Some(model) = self.participant_menu_model(&user_id, cx) else {
-            self.calls.menu_room = None;
-            self.calls.menu = None;
+            self.close_participant_menu(cx);
             return;
         };
         let menu = cx.new(|cx| ParticipantMenu::new(model, position, window, cx));
         let subscription = cx.subscribe_in(&menu, window, Self::on_participant_menu);
-        self.calls.menu = Some((menu, subscription));
+        self.server_root.update(cx, |server, _| {
+            server.calls.menu = Some((menu, subscription))
+        });
         cx.notify();
     }
 
@@ -879,7 +895,7 @@ impl AppRoot {
             model.soundboard_muted = muted.contains(&model.participant.user.id);
             model
         };
-        let Some(room) = self.calls.menu_room.clone() else {
+        let Some(room) = self.server_root.read(cx).calls.menu_room.clone() else {
             return call_menu_model(&core, &voice, identity, now_ms).map(with_sounds);
         };
         let in_call = room.is_connected(&voice);
@@ -921,13 +937,15 @@ impl AppRoot {
     /// comes and goes with the share; joining the room switches to the call source), and it closes
     /// once they left.
     pub(super) fn refresh_participant_menu(&mut self, cx: &mut Context<Self>) {
-        let Some((menu, _)) = &self.calls.menu else {
+        let server = &self.server_root.read(cx).calls;
+        let Some(menu) = server.menu.as_ref().map(|(menu, _)| menu.clone()) else {
             return;
         };
+        let by_person = server.menu_room.is_some();
         // A tile's menu follows that tile; a room's follows the person, whose call identity is only
         // known once you are in the room.
         let participant = &menu.read(cx).model().participant;
-        let target = if self.calls.menu_room.is_some() {
+        let target = if by_person {
             participant.user.id.clone()
         } else {
             participant.identity.clone()
@@ -939,8 +957,7 @@ impl AppRoot {
                 }
             }
             None => {
-                self.calls.menu = None;
-                self.calls.menu_room = None;
+                self.close_participant_menu(cx);
                 cx.notify();
             }
         }
@@ -957,11 +974,13 @@ impl AppRoot {
             return;
         };
         // Read before the menu closes: a channel-list menu moderates in its own room's community.
-        let community = menu_community(self.calls.menu_room.as_ref(), call_community(&core));
+        let community = menu_community(
+            self.server_root.read(cx).calls.menu_room.as_ref(),
+            call_community(&core),
+        );
         match event {
             ParticipantMenuEvent::ViewProfile { user_id } => {
-                self.calls.menu = None;
-                self.calls.menu_room = None;
+                self.close_participant_menu(cx);
                 let from = ProfileFrom::call(community);
                 self.open_profile(user_id.clone(), from, window, cx);
             }
@@ -997,20 +1016,22 @@ impl AppRoot {
                 }
             }
             ParticipantMenuEvent::ServerMute { identity, mute } => {
-                self.calls.menu = None;
-                self.calls.menu_room = None;
+                self.close_participant_menu(cx);
                 let (identity, mute) = (identity.clone(), *mute);
-                self.voice_menu_server_mute(identity, mute, window, cx);
+                self.server_root.update(cx, |server, cx| {
+                    server.voice_menu_server_mute(identity, mute, window, cx)
+                });
             }
             ParticipantMenuEvent::RemoveFromCall { identity, name } => {
-                self.calls.menu = None;
-                self.calls.menu_room = None;
-                self.ask_remove_from_call(identity.clone(), name.clone(), cx);
+                self.close_participant_menu(cx);
+                let (identity, name) = (identity.clone(), name.clone());
+                self.server_root.update(cx, |server, cx| {
+                    server.ask_remove_from_call(identity, name, cx)
+                });
             }
             ParticipantMenuEvent::Kick { user } => {
                 // W5: the moderation kick dialog asks first; the menu closes with it.
-                self.calls.menu = None;
-                self.calls.menu_room = None;
+                self.close_participant_menu(cx);
                 let Some(community_id) = community else {
                     return;
                 };
@@ -1019,25 +1040,28 @@ impl AppRoot {
                 });
             }
             ParticipantMenuEvent::Timeout { user, seconds } => {
-                self.calls.menu = None;
-                self.calls.menu_room = None;
+                self.close_participant_menu(cx);
                 if let Some(community_id) = community {
-                    self.voice_menu_timeout(community_id, user.clone(), *seconds, window, cx);
+                    let (user, seconds) = (user.clone(), *seconds);
+                    self.server_root.update(cx, |server, cx| {
+                        server.voice_menu_timeout(community_id, user, seconds, window, cx)
+                    });
                 }
                 cx.notify();
             }
             ParticipantMenuEvent::RemoveTimeout { user } => {
-                self.calls.menu = None;
-                self.calls.menu_room = None;
+                self.close_participant_menu(cx);
                 if let Some(community_id) = community {
-                    self.voice_menu_lift_timeout(community_id, user.clone(), window, cx);
+                    let user = user.clone();
+                    self.server_root.update(cx, |server, cx| {
+                        server.voice_menu_lift_timeout(community_id, user, window, cx)
+                    });
                 }
                 cx.notify();
             }
             ParticipantMenuEvent::Ban { user } => {
                 // W5's ban dialog (length and reason), as the member list's Ban opens it.
-                self.calls.menu = None;
-                self.calls.menu_room = None;
+                self.close_participant_menu(cx);
                 if let Some(community_id) = community {
                     self.server_root.update(cx, |server, cx| {
                         server.open_ban(community_id, user.clone(), window, cx)
@@ -1045,8 +1069,7 @@ impl AppRoot {
                 }
             }
             ParticipantMenuEvent::Close => {
-                self.calls.menu = None;
-                self.calls.menu_room = None;
+                self.close_participant_menu(cx);
                 cx.notify();
             }
         }
@@ -1092,11 +1115,13 @@ impl AppRoot {
     /// The call ended: the popover and a tile's menu go with it. Runs on every voice change while
     /// there is no call, so a channel-list menu stays: `refresh_participant_menu` closes it once
     /// its person left the room.
-    pub(super) fn call_ended(&mut self, cx: &App) {
+    pub(super) fn call_ended(&mut self, cx: &mut Context<Self>) {
         self.calls.soundboard_open = false;
-        if self.calls.menu_room.is_none() {
-            self.calls.menu = None;
-        }
+        self.server_root.update(cx, |server, _| {
+            if server.calls.menu_room.is_none() {
+                server.calls.menu = None;
+            }
+        });
         // Once per call: what the call held (decoders, buffers, the SDK's tasks) is freed by now
         // or in a moment, and glibc would keep it in the arenas of the threads that used it.
         self.call_live

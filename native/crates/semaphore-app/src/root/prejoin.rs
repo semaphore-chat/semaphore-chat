@@ -73,7 +73,7 @@ pub(super) fn was_left(error: &CoreError) -> bool {
 
 impl PreJoinArea {
     /// The community and channel of the panel on screen.
-    fn room(&self) -> Option<(String, String)> {
+    pub(super) fn room(&self) -> Option<(String, String)> {
         let shown = self.shown.as_ref()?;
         Some((shown.community_id.clone(), shown.channel_id.clone()))
     }

@@ -1156,7 +1156,9 @@ pub(super) mod tests {
                 let at = point(px(10.), px(10.));
                 let menu = cx.new(|cx| ParticipantMenu::new(model, at, window, cx));
                 let subscription = cx.subscribe(&menu, |_, _, _: &ParticipantMenuEvent, _| {});
-                root.calls.menu = Some((menu, subscription));
+                root.server_root.update(cx, |server, _| {
+                    server.calls.menu = Some((menu, subscription))
+                });
             })
         })
         .expect("window");

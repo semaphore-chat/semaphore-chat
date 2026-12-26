@@ -1,15 +1,17 @@
 //! The part of calls that is one server's (#1575): its ring's timer, and the moderation a
 //! participant menu asks of it (server mute, remove from call, timeout).
 
-use super::AppRoot;
-use super::calls::RETRY_EARLY;
+use super::calls::{MenuRoom, RETRY_EARLY};
+use super::server_root::ServerRoot;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{TimeoutRequest, UserView, VoiceRoom};
 use semaphore_core::platform::CoreError;
 use semaphore_ui::kit::ToastRequest;
 use semaphore_ui::moderation::format::duration_label;
-use semaphore_ui::voice::{RemoveDialogClosed, RemoveFromCallDialog, RemoveRun, remove_error};
+use semaphore_ui::voice::{
+    ParticipantMenu, RemoveDialogClosed, RemoveFromCallDialog, RemoveRun, remove_error,
+};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -33,12 +35,32 @@ pub(super) struct Removal {
     _closed: Subscription,
 }
 
-impl AppRoot {
+/// One server's calls state: its ring's timer and the participant menu it moderates from.
+/// Rebuilt empty on sign-out (`drop_server_calls`).
+#[derive(Default)]
+pub(super) struct ServerCalls {
+    /// The ring's expiry this timer is for, and the timer.
+    pub(super) ring_timer: Option<(u64, Task<()>)>,
+    /// Accept was pressed and the join hasn't finished.
+    pub(super) accepting: bool,
+    pub(super) menu: Option<(Entity<ParticipantMenu>, Subscription)>,
+    /// The room a channel-list menu is for; `None` for a call tile's.
+    pub(super) menu_room: Option<MenuRoom>,
+    /// The "Remove from call" confirm, on whom.
+    pub(super) removal: Option<Removal>,
+}
+
+impl ServerRoot {
+    /// Signed out: no ring timer, menu or confirm of this session stays.
+    pub(super) fn drop_server_calls(&mut self) {
+        self.calls = ServerCalls::default();
+    }
+
     // ---- The ring. ----
 
     /// One timer for the ring's expiry, by core's clock. See the module docs.
     pub(super) fn arm_ring_timer(&mut self, cx: &mut Context<Self>) {
-        let Some(core) = self.core(cx) else {
+        let Some(core) = self.core() else {
             return;
         };
         let Some(call) = core.incoming_call() else {
@@ -54,7 +76,7 @@ impl AppRoot {
         {
             return;
         }
-        let now = self.config.clock.now_ms();
+        let now = self.clock.now_ms();
         let delay = Duration::from_millis(call.expires_at_ms.saturating_sub(now));
         let expires = call.expires_at_ms;
         let task = cx.spawn(async move |this, cx| {
@@ -65,7 +87,7 @@ impl AppRoot {
     }
 
     fn ring_due(&mut self, expires: u64, cx: &mut Context<Self>) {
-        let Some(core) = self.core(cx) else {
+        let Some(core) = self.core() else {
             return;
         };
         core.expire_incoming_call();
@@ -91,8 +113,8 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         let (Some(core), Some(exec)) = (
-            self.core(cx),
-            self.services(cx).map(|services| services.exec.clone()),
+            self.core(),
+            self.services.as_ref().map(|services| services.exec.clone()),
         ) else {
             return;
         };
@@ -131,8 +153,8 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         let (Some(core), Some(exec)) = (
-            self.core(cx),
-            self.services(cx).map(|services| services.exec.clone()),
+            self.core(),
+            self.services.as_ref().map(|services| services.exec.clone()),
         ) else {
             return;
         };
@@ -171,7 +193,7 @@ impl AppRoot {
     /// The confirm goes once the call leaves the room it was asked in; unanswered, also once they
     /// left the call or you may no longer remove them. A refusal stays to be read.
     pub(super) fn check_removal(&mut self, cx: &mut Context<Self>) {
-        let (Some(removal), Some(core)) = (&self.calls.removal, self.core(cx)) else {
+        let (Some(removal), Some(core)) = (&self.calls.removal, self.core()) else {
             return;
         };
         if removal.view.read(cx).working() {
@@ -205,8 +227,8 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         let (Some(core), Some(exec)) = (
-            self.core(cx),
-            self.services(cx).map(|services| services.exec.clone()),
+            self.core(),
+            self.services.as_ref().map(|services| services.exec.clone()),
         ) else {
             return;
         };
@@ -254,8 +276,8 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         let (Some(core), Some(exec)) = (
-            self.core(cx),
-            self.services(cx).map(|services| services.exec.clone()),
+            self.core(),
+            self.services.as_ref().map(|services| services.exec.clone()),
         ) else {
             return;
         };

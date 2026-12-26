@@ -343,7 +343,8 @@ fn the_menus_mute_soundboard_is_saved_and_reaches_core(cx: &mut TestAppContext) 
         .update_window(app.app.window, |_, window, cx| {
             app.app.root.update(cx, |root, cx| {
                 root.open_participant_menu("u-ann".into(), Point::default(), window, cx);
-                root.calls.menu.as_ref().expect("the menu").0.clone()
+                let server = root.server_root.read(cx);
+                server.calls.menu.as_ref().expect("the menu").0.clone()
             })
         })
         .expect("window");
@@ -551,7 +552,8 @@ fn the_menus_remove_from_call_asks_first(cx: &mut TestAppContext) {
         cx.update_window(app.app.window, |_, window, cx| {
             app.app.root.update(cx, |root, cx| {
                 root.open_participant_menu("u-zed".into(), Point::default(), window, cx);
-                let menu = root.calls.menu.as_ref().expect("the menu").0.clone();
+                let server = root.server_root.read(cx);
+                let menu = server.calls.menu.as_ref().expect("the menu").0.clone();
                 menu.update(cx, |_, cx| {
                     cx.emit(ParticipantMenuEvent::RemoveFromCall {
                         identity: "u-zed".into(),
@@ -564,9 +566,9 @@ fn the_menus_remove_from_call_asks_first(cx: &mut TestAppContext) {
         app.pump(cx);
     };
     let open = |app: &App, cx: &mut TestAppContext| {
-        app.app
-            .root
-            .read_with(cx, |root, _| root.calls.removal.is_some())
+        app.app.root.read_with(cx, |root, cx| {
+            root.server_root.read(cx).calls.removal.is_some()
+        })
     };
     let removed = |app: &App| {
         let calls = app.core.backend.w4.calls();
@@ -668,6 +670,105 @@ fn the_menus_remove_from_call_asks_first(cx: &mut TestAppContext) {
     app.core.core.voice_moderation_caps("vc-other".into());
     app.pump(cx);
     assert!(!open(&app, cx), "the call changed rooms");
+}
+
+/// A sign-out during a call, with a capture dialog, a "Remove from call" question and a voice
+/// channel's pre-join up: none of it is left for the next session.
+#[gpui_kit::test]
+fn a_sign_out_clears_the_call_capture_and_pre_join(cx: &mut TestAppContext) {
+    use semaphore_ui::voice::ParticipantMenuEvent;
+    let rig = fake_server_on(Rig::with_media(), 10, 9, 0);
+    rig.backend
+        .channels
+        .lock()
+        .unwrap()
+        .push(serde_json::json!({
+            "id": "lounge", "name": "lounge", "communityId": "comm", "type": "VOICE", "position": 2,
+            "slowmodeSeconds": 0, "preset": "PUBLIC", "isPrivate": false,
+            "createdAt": "2026-09-22T18:00:00.000Z",
+        }));
+    let mut app = app_over(cx, 900., rig, Some("https://a.example"), |_| {});
+    *app.core.backend.actions.role_actions.lock().unwrap() = vec!["MUTE_PARTICIPANT"];
+    app.core
+        .core
+        .ingest(semaphore_core::realtime::RealtimeEvent::Event {
+            name: "roleUpdated".into(),
+            payload: serde_json::json!({ "communityId": "comm", "roleId": "r1", "roleName": "r" }),
+        });
+    app.core.core.channels("comm".into());
+    app.pump(cx);
+    app.runtime
+        .block_on(app.core.core.join_voice(CHANNEL.into()))
+        .expect("joined");
+    let call = *app.core.media.last_call.lock().unwrap();
+    app.core.core.ingest_media(
+        call,
+        semaphore_core::model::VoiceView {
+            status: semaphore_core::model::VoiceStatus::Connected,
+            participants: vec![semaphore_core::model::ParticipantView {
+                identity: "u-zed".into(),
+                user: semaphore_core::model::UserView {
+                    id: "u-zed".into(),
+                    username: "zed".into(),
+                    display_name: None,
+                    avatar_file_id: None,
+                },
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+    );
+    app.core.core.voice_moderation_caps(CHANNEL.into());
+    app.pump(cx);
+    app.go(cx, "/community/comm/channel/lounge");
+    let menu = cx
+        .update_window(app.app.window, |_, window, cx| {
+            app.app.root.update(cx, |root, cx| {
+                root.open_capture(window, cx);
+                root.open_participant_menu("u-zed".into(), Point::default(), window, cx);
+                let server = root.server_root.read(cx);
+                server.calls.menu.as_ref().expect("the menu").0.clone()
+            })
+        })
+        .expect("window");
+    cx.update(|cx| {
+        menu.update(cx, |_, cx| {
+            cx.emit(ParticipantMenuEvent::RemoveFromCall {
+                identity: "u-zed".into(),
+                name: "zed".into(),
+            })
+        })
+    });
+    app.pump(cx);
+    cx.update_window(app.app.window, |_, window, cx| {
+        app.app.root.update(cx, |root, cx| {
+            root.open_participant_menu("u-zed".into(), Point::default(), window, cx)
+        })
+    })
+    .expect("window");
+    app.pump(cx);
+
+    let left = |app: &App, cx: &mut TestAppContext| {
+        app.app.root.read_with(cx, |root, cx| {
+            let server = root.server_root.read(cx);
+            [
+                ("menu", server.calls.menu.is_some()),
+                ("removal", server.calls.removal.is_some()),
+                ("capture", !server.replay_overlays().is_empty()),
+                ("pre-join", server.prejoin.room().is_some()),
+            ]
+            .into_iter()
+            .filter_map(|(name, on)| on.then_some(name))
+            .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(left(&app, cx), ["menu", "removal", "capture", "pre-join"]);
+
+    app.runtime
+        .block_on(app.core.core.sign_out())
+        .expect("signed out");
+    app.pump(cx);
+    assert_eq!(left(&app, cx), Vec::<&str>::new());
 }
 
 /// #1274 from HTTP: the server's `canModerate` reaches the menu. A moderator of the same rank as
