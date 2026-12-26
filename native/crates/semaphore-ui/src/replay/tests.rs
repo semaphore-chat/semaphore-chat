@@ -2106,3 +2106,68 @@ fn a_clip_on_its_way_is_cancelled_retried_or_left(cx: &mut TestAppContext) {
     assert!(!rig.has(cx, "capture-cancel-upload"));
     assert!(rig.has(cx, "capture-cancel"));
 }
+
+#[gpui_kit::test]
+fn a_local_replay_offers_the_presets_of_the_length_kept(cx: &mut TestAppContext) {
+    let rig = rig_sized(cx, 1000., 1400., CaptureReplayDialog::new);
+    let ids = [
+        "capture-preset-1",
+        "capture-preset-2",
+        "capture-preset-5",
+        "capture-preset-10",
+        "capture-preset-15",
+        "capture-preset-20",
+    ];
+    for (length, shown) in [
+        (5, [true, true, true, false, false, false]),
+        (10, [true, true, true, true, false, false]),
+        (15, [true, true, true, true, true, false]),
+        (20, [true, true, true, true, false, true]),
+    ] {
+        rig.with(cx, |dialog, _, cx| {
+            dialog.update(cx, |dialog, cx| {
+                dialog.set_local(cx);
+                dialog.set_local_length(length, Some(9_128_000), cx);
+                dialog.set_local_buffer("local-a".into(), 1200, false, cx);
+                assert_eq!(
+                    dialog.status(cx),
+                    BufferStatus::Recording {
+                        seconds: Some(length * 60)
+                    }
+                );
+            })
+        });
+        for (id, shown) in ids.iter().zip(shown) {
+            assert_eq!(rig.has(cx, id), shown, "{id} of {length} min");
+        }
+    }
+    rig.click(cx, "capture-preset-20");
+    rig.with(cx, |dialog, _, cx| {
+        assert_eq!(dialog.read(cx).minutes(), 20);
+        dialog.update(cx, |dialog, cx| {
+            // Shortened: the preset picked comes down with it.
+            dialog.set_local_length(5, Some(9_128_000), cx);
+            assert_eq!(dialog.minutes(), 5);
+        })
+    });
+}
+
+#[test]
+fn a_local_preset_says_what_the_share_takes() {
+    assert_eq!(model::local_preset_size(1, 9_128_000), "~68MB");
+    assert_eq!(model::local_preset_size(20, 9_128_000), "~1.4GB");
+    let recording = ReplayState::Recording {
+        session_id: "s".into(),
+    };
+    // The server's buffer stays at ten minutes; a local one goes to its length.
+    assert_eq!(
+        buffer_status(&recording, &session(1500), Duration::ZERO),
+        BufferStatus::Recording { seconds: Some(600) }
+    );
+    assert_eq!(
+        model::buffer_status_up_to(&recording, &session(1500), Duration::ZERO, 1200),
+        BufferStatus::Recording {
+            seconds: Some(1200)
+        }
+    );
+}

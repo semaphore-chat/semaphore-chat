@@ -714,3 +714,61 @@ fn a_sign_out_while_the_clip_is_made_sends_nothing(cx: &mut TestAppContext) {
     });
     assert_eq!((local.uploads(), local.registers()), (0, 0));
 }
+
+// --- The length kept ---
+
+#[gpui_kit::test]
+fn an_open_dialog_follows_the_length_and_cuts_to_the_preset(cx: &mut TestAppContext) {
+    let mut local = sharing(cx, &["CAPTURE_REPLAY"]);
+    local.fake.share(700);
+    local.settle(cx);
+    local.open(cx);
+    assert_eq!(
+        local.status(cx),
+        BufferStatus::Recording { seconds: Some(600) }
+    );
+    let keep = |local: &mut Local, cx: &mut TestAppContext, replay_minutes: u32| {
+        local
+            .replays
+            .apply_settings(&crate::settings::VoiceSettings {
+                replay_minutes,
+                ..Default::default()
+            });
+        local.settle(cx);
+    };
+    let dialog = local.dialog(cx).expect("the dialog");
+
+    keep(&mut local, cx, 20);
+    local.fake.record_until(701, 1500);
+    local.settle(cx);
+    assert_eq!(
+        local.status(cx),
+        BufferStatus::Recording {
+            seconds: Some(1200)
+        }
+    );
+    cx.update(|cx| dialog.update(cx, |dialog, cx| dialog.set_preset(20, cx)));
+
+    // "Download only" cuts the whole length.
+    local.capture(cx);
+    let path = local.cache.0.join("long.mp4");
+    let chosen = path.clone();
+    cx.simulate_new_path_selection(move |_| Some(chosen));
+    local.wait(cx, "the writer", |fake| {
+        fake.writes.load(Ordering::SeqCst) == 1
+    });
+    assert_eq!(
+        local.fake.clip_start.load(Ordering::SeqCst),
+        (1500 - 1200) * 1_000_000
+    );
+
+    local.open(cx);
+    let dialog = local.dialog(cx).expect("the dialog");
+    cx.update(|cx| dialog.update(cx, |dialog, cx| dialog.set_preset(20, cx)));
+    keep(&mut local, cx, 5);
+    assert_eq!(
+        local.status(cx),
+        BufferStatus::Recording { seconds: Some(300) }
+    );
+    assert_eq!(cx.read(|cx| dialog.read(cx).minutes()), 5);
+}

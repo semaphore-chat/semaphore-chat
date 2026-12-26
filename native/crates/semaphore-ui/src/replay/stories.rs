@@ -99,6 +99,8 @@ struct Capture {
     saved: Option<bool>,
     /// Recorded on this computer: the seconds held, and whether the share has ended.
     local: Option<(u32, bool)>,
+    /// Local: the minutes kept.
+    length: u32,
     /// The note about this computer's recording.
     note: Option<&'static str>,
     /// The clip on its way: percent sent, and why it stopped.
@@ -151,6 +153,7 @@ impl Capture {
             name: None,
             saved: None,
             local: None,
+            length: 10,
             note: None,
             upload: None,
             stopped: (false, false),
@@ -199,6 +202,8 @@ impl Capture {
             match self.local {
                 Some((seconds, ended)) => {
                     dialog.set_local(cx);
+                    // A 1080p60 share with its sound.
+                    dialog.set_local_length(self.length, Some(9_128_000), cx);
                     dialog.set_local_buffer("local".to_owned(), seconds, ended, cx);
                 }
                 None => {
@@ -490,6 +495,20 @@ pub fn stories() -> Vec<Story> {
         // Recorded on this computer: the same choices, and what sending the clip then says.
         Story::new("replay-capture-local", |_, window, cx| {
             Capture::local(252, false).story(window, cx)
+        }),
+        Story::new("replay-capture-local-keeps-5", |_, window, cx| {
+            Capture {
+                length: 5,
+                ..Capture::local(252, false)
+            }
+            .story(window, cx)
+        }),
+        Story::new("replay-capture-local-keeps-20", |_, window, cx| {
+            Capture {
+                length: 20,
+                ..Capture::local(1180, false)
+            }
+            .story(window, cx)
         }),
         Story::new("replay-capture-local-uploading", |_, window, cx| {
             Capture {

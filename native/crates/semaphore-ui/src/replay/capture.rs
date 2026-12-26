@@ -23,8 +23,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{
     CLIP_MAYBE_SAVED, CLIP_NAME_MAX_LENGTH, CLIP_SAVING, CaptureRequest, ClipDestination,
-    ClipUploadView, LOCAL_REPLAY_LOW_DISK, LoadState, ReplayMinutes, ReplaySessionView,
-    ReplayState,
+    ClipUploadView, LOCAL_REPLAY_DEFAULT_MINUTES, LOCAL_REPLAY_LOW_DISK, LoadState, ReplayMinutes,
+    ReplaySessionView, ReplayState, local_replay_presets,
 };
 use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::SPACE_SM;
@@ -64,7 +64,12 @@ pub struct CaptureReplayDialog {
     saved: Option<Saved>,
     state: ReplayState,
     session: ReplaySessionView,
-    minutes: ReplayMinutes,
+    /// The preset picked, in minutes.
+    minutes: u32,
+    /// Local: the length kept, which the presets follow.
+    local_length: u32,
+    /// Local: what the recording takes, in bits a second, when the share's size is known.
+    local_bits: Option<u64>,
     trim_on: bool,
     trim: Entity<TrimTimeline>,
     target: CaptureTarget,
@@ -132,7 +137,9 @@ impl CaptureReplayDialog {
             saved: None,
             state: ReplayState::Off,
             session: ReplaySessionView::default(),
-            minutes: DEFAULT_PRESET,
+            minutes: DEFAULT_PRESET.minutes(),
+            local_length: LOCAL_REPLAY_DEFAULT_MINUTES,
+            local_bits: None,
             trim_on: false,
             trim,
             target: CaptureTarget::Library,
@@ -196,6 +203,39 @@ impl CaptureReplayDialog {
     pub fn set_local(&mut self, cx: &mut Context<Self>) {
         self.local = true;
         cx.notify();
+    }
+
+    /// Local: how long the recording keeps, and what it takes a second
+    /// (`semaphore_core::model::LOCAL_REPLAY_LENGTHS`). A preset longer than the length
+    /// becomes the length.
+    pub fn set_local_length(
+        &mut self,
+        length: u32,
+        bits_per_second: Option<u64>,
+        cx: &mut Context<Self>,
+    ) {
+        if (self.local_length, self.local_bits) == (length, bits_per_second) {
+            return;
+        }
+        self.local_length = length;
+        self.local_bits = bits_per_second;
+        self.minutes = self.minutes.min(length);
+        cx.notify();
+    }
+
+    /// The preset picked, in minutes: what a recording on this computer is cut to.
+    pub fn minutes(&self) -> u32 {
+        self.minutes
+    }
+
+    /// The preset as the server takes it. A longer local one is only read from [`Self::minutes`].
+    fn server_minutes(&self) -> ReplayMinutes {
+        match self.minutes {
+            1 => ReplayMinutes::One,
+            2 => ReplayMinutes::Two,
+            5 => ReplayMinutes::Five,
+            _ => ReplayMinutes::Ten,
+        }
     }
 
     /// Local: whether the server takes a clip made here. While it doesn't, only "Download only"
@@ -421,7 +461,12 @@ impl CaptureReplayDialog {
         let elapsed = self.buffered.map_or(Duration::ZERO, |(_, at)| {
             cx.background_executor().now().saturating_duration_since(at)
         });
-        match model::buffer_status(&self.state, &self.session, elapsed) {
+        let cap = if self.local {
+            self.local_length * 60
+        } else {
+            model::BUFFER_CAP
+        };
+        match model::buffer_status_up_to(&self.state, &self.session, elapsed, cap) {
             BufferStatus::Recording {
                 seconds: Some(seconds),
             } if self.ended => BufferStatus::Stopped { seconds },
@@ -458,6 +503,11 @@ impl CaptureReplayDialog {
     }
 
     pub fn set_minutes(&mut self, minutes: ReplayMinutes, cx: &mut Context<Self>) {
+        self.set_preset(minutes.minutes(), cx);
+    }
+
+    /// As [`Self::set_minutes`], for any of the presets offered.
+    pub fn set_preset(&mut self, minutes: u32, cx: &mut Context<Self>) {
         self.minutes = minutes;
         self.set_trim_on(false, cx);
     }
@@ -531,7 +581,7 @@ impl CaptureReplayDialog {
                 let snapshot_id =
                     trim.and_then(|_| self.trim.read(cx).snapshot_id().map(str::to_owned));
                 cx.emit(CaptureEvent::DownloadOnly {
-                    minutes: self.minutes,
+                    minutes: self.server_minutes(),
                     trim,
                     snapshot_id,
                 });
@@ -568,7 +618,7 @@ impl CaptureReplayDialog {
             (None, None)
         };
         cx.emit(CaptureEvent::Capture(CaptureRequest {
-            minutes: self.minutes,
+            minutes: self.server_minutes(),
             trim,
             destination,
             snapshot_id,
@@ -583,8 +633,27 @@ impl CaptureReplayDialog {
 
     fn presets(&self, phone: bool, cx: &mut Context<Self>) -> Div {
         let sem = cx.sem();
-        let columns = if phone { 2 } else { 4 };
-        let tile = |minutes: ReplayMinutes| {
+        let presets: Vec<u32> = if self.local {
+            local_replay_presets(self.local_length)
+        } else {
+            PRESETS.iter().map(|minutes| minutes.minutes()).collect()
+        };
+        let columns = match (phone, presets.len()) {
+            (false, count) => count,
+            (true, 3 | 5) => 3,
+            (true, _) => 2,
+        };
+        let local = self.local;
+        let bits = self.local_bits;
+        let tile = |minutes: u32| {
+            // A recording here has its own figure; the server's is the web's.
+            let size = match (local, bits) {
+                (true, bits) => bits.map(|bits| model::local_preset_size(minutes, bits)),
+                (false, _) => PRESETS
+                    .iter()
+                    .find(|preset| preset.minutes() == minutes)
+                    .map(|preset| model::preset_size(*preset)),
+            };
             let selected = !self.trim_on && self.minutes == minutes;
             let (bg, border, fg) = if selected {
                 (sem.role.accent, sem.role.accent, sem.role.on_accent)
@@ -592,13 +661,10 @@ impl CaptureReplayDialog {
                 (transparent_black(), sem.role.hairline, sem.role.accent)
             };
             div()
-                .id(SharedString::from(format!(
-                    "capture-preset-{}",
-                    minutes.minutes()
-                )))
+                .id(SharedString::from(format!("capture-preset-{minutes}")))
                 .test_support()
                 .role(Role::RadioButton)
-                .aria_label(SharedString::from(model::preset_label(minutes)))
+                .aria_label(SharedString::from(model::minutes_label(minutes)))
                 .aria_selected(selected)
                 .flex_1()
                 .min_w_0()
@@ -621,24 +687,26 @@ impl CaptureReplayDialog {
                             })
                         })
                         .on_click(
-                            cx.listener(move |dialog, _, _, cx| dialog.set_minutes(minutes, cx)),
+                            cx.listener(move |dialog, _, _, cx| dialog.set_preset(minutes, cx)),
                         )
                 })
                 .child(text(
                     if phone { Variant::Body1 } else { Variant::H6 },
-                    model::preset_label(minutes),
+                    model::minutes_label(minutes),
                 ))
-                .child(text(Variant::Caption, model::preset_size(minutes)).mt(px(2.)))
+                .children(size.map(|size| text(Variant::Caption, size).mt(px(2.))))
         };
         div()
             .flex()
             .flex_col()
             .gap(px(8.))
-            .children(PRESETS.chunks(columns).map(|row| {
+            .children(presets.chunks(columns).map(|row| {
                 div()
                     .flex()
                     .gap(px(8.))
                     .children(row.iter().map(|minutes| tile(*minutes)))
+                    // A short last row keeps the tiles' width.
+                    .children((row.len()..columns).map(|_| div().flex_1().min_w_0()))
             }))
     }
 
@@ -954,7 +1022,7 @@ impl Render for CaptureReplayDialog {
                                 "Note: The replay will be captured from your current screen \
                                  share buffer. Make sure you've been sharing your screen for at \
                                  least {} to capture the full duration.",
-                                model::preset_label(self.minutes)
+                                model::minutes_label(self.minutes)
                             )
                         },
                     )
@@ -1000,12 +1068,12 @@ impl Render for CaptureReplayDialog {
                     .gap(px(SPACE_SM))
                     .mt(px(SPACE_SM))
                     .when(!self.trim_on, |row| {
-                        let seconds = self.minutes.minutes() * 60;
+                        let seconds = self.minutes * 60;
                         row.child(
                             div().when(!phone, |cell| cell.flex_1().min_w_0()).child(
                                 Button::new(
                                     "capture-preview",
-                                    format!("Preview last {}", model::preset_label(self.minutes)),
+                                    format!("Preview last {}", model::minutes_label(self.minutes)),
                                 )
                                 .text()
                                 .start_icon(LoungeIcon::Play)

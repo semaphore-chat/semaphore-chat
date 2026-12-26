@@ -698,6 +698,7 @@ impl AppRoot {
         })
         .detach();
         voice.apply_settings(&self.settings.get().voice);
+        self.apply_replay_settings(cx);
         let controller: Arc<dyn VoiceController> = voice.clone();
         let model = VoiceStageModel::default();
         self.frames = Some(frames.clone());

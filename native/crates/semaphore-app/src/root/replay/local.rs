@@ -23,8 +23,8 @@ use semaphore_core::backend::{FileWriteError, FileWriter};
 use semaphore_core::model::{
     CLIP_MAYBE_SAVED, CLIP_SAVING, CaptureRequest, ClipUpload, ClipUploadEnd, ClipUploadView,
     ErrorView, LOCAL_REPLAY_FAILED, LOCAL_REPLAY_LOW_DISK, LoadState, LocalReplayStatus,
-    ReplayMinutes, ReplaySessionView, ReplaySnapshot, ReplaySnapshotResult, ReplayState,
-    ReplayTrim, VoiceRoom, VoiceStatus, clip_not_posted_line,
+    ReplaySessionView, ReplaySnapshot, ReplaySnapshotResult, ReplayState, ReplayTrim, VoiceRoom,
+    VoiceStatus, clip_not_posted_line,
 };
 use semaphore_ui::downloads as words;
 use semaphore_ui::kit::{RowAction, RowControls, ToastRequest, TransferRow};
@@ -60,7 +60,7 @@ impl LocalCapture {
     fn choose(
         &self,
         exec: &Exec,
-        (minutes, trim, snapshot_id): (ReplayMinutes, Option<ReplayTrim>, Option<String>),
+        (minutes, trim, snapshot_id): (u32, Option<ReplayTrim>, Option<String>),
     ) -> Option<(Taking, Part)> {
         match trim {
             Some(trim) => self
@@ -78,9 +78,7 @@ impl LocalCapture {
                     (exec.handle().spawn_blocking(move || Some(files)), part)
                 }),
             None => self.watch.source().map(|source| {
-                let part = Part::Last {
-                    minutes: minutes.minutes(),
-                };
+                let part = Part::Last { minutes };
                 (exec.handle().spawn_blocking(move || source.files()), part)
             }),
         }
@@ -190,6 +188,8 @@ impl ServerRoot {
             return;
         }
         let held = local.watch.held();
+        let length = local.replays.minutes();
+        let bits = local.replays.share_bits(voice.local.screen_video);
         let note = if low_disk {
             Some(LOCAL_REPLAY_LOW_DISK.to_owned())
         } else {
@@ -199,6 +199,7 @@ impl ServerRoot {
         let takes = core.takes_clip_uploads();
         capture.dialog.update(cx, |dialog, cx| {
             dialog.set_clip_server(takes, cx);
+            dialog.set_local_length(length, bits, cx);
             match held {
                 // Named for the recording the dialog holds, whatever is shared now: its trim
                 // stays.
@@ -296,7 +297,7 @@ impl ServerRoot {
     pub(super) fn save_local(
         &mut self,
         dialog: &Entity<CaptureReplayDialog>,
-        (minutes, trim, snapshot_id): (ReplayMinutes, Option<ReplayTrim>, Option<String>),
+        (trim, snapshot_id): (Option<ReplayTrim>, Option<String>),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -307,6 +308,7 @@ impl ServerRoot {
             return;
         };
         // The part and the files are chosen now: the save window may stay open for long.
+        let minutes = dialog.read(cx).minutes();
         let Some((taking, part)) = local.choose(&exec, (minutes, trim, snapshot_id)) else {
             dialog.update(cx, |dialog, cx| {
                 dialog.set_failed(Some(SAVE_FAILED.to_owned()), cx)
@@ -422,7 +424,7 @@ impl ServerRoot {
         ) else {
             return;
         };
-        let asked = (request.minutes, request.trim, request.snapshot_id);
+        let asked = (dialog.read(cx).minutes(), request.trim, request.snapshot_id);
         let Some((taking, part)) = local.choose(&exec, asked) else {
             dialog.update(cx, |dialog, cx| {
                 dialog.set_failed(Some(CLIP_FAILED.to_owned()), cx)

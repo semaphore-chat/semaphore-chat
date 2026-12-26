@@ -136,6 +136,19 @@ impl LiveKitEngine {
         }
     }
 
+    /// Changes how much is kept, also by the recording that runs: longer keeps more from now
+    /// on, shorter lets the oldest go. Does nothing while recording is switched off.
+    pub fn set_replay_limits(&self, limits: Limits) {
+        let mut replay = lock(&self.inner.replay);
+        let Some(options) = &mut replay.options else {
+            return;
+        };
+        options.limits = limits.clone();
+        if let Some(session) = &replay.session {
+            session.set_keep(limits.keep, limits.max_total_bytes);
+        }
+    }
+
     /// Whether recordings keep voices: our mic and other people's. Off by default, and separate
     /// from the recording itself. Switching it off deletes the other people's voices recorded so
     /// far, also from recordings that ended and snapshots still held. Other people are kept only

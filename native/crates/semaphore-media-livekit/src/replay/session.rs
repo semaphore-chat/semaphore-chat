@@ -73,6 +73,8 @@ struct Shared {
     on_end: Box<dyn Fn() + Send + Sync>,
     /// Who wants the files when the worker ends; `None` once it has.
     keeps: Mutex<Option<Vec<Weak<KeepSlot>>>>,
+    /// How much to keep, once changed: for a recorder that isn't open yet.
+    keep: Mutex<Option<(Duration, u64)>>,
 }
 
 impl Shared {
@@ -147,6 +149,7 @@ impl Session {
             stopped: AtomicBool::new(false),
             on_end,
             keeps: Mutex::new(Some(Vec::new())),
+            keep: Mutex::default(),
         });
         let (queue, sounds) = sync_channel(SOUND_QUEUE);
         let worker = shared.clone();
@@ -206,6 +209,15 @@ impl Session {
         self.queue.clone()
     }
 
+    /// Changes how much is kept. Never waits.
+    pub(crate) fn set_keep(&self, keep: Duration, max_total_bytes: u64) {
+        let mut wanted = self.shared.keep.lock().unwrap_or_else(|p| p.into_inner());
+        *wanted = Some((keep, max_total_bytes));
+        if let Some(recorder) = self.shared.recorder.get() {
+            recorder.set_keep(keep, max_total_bytes);
+        }
+    }
+
     /// Installs or takes out the voice taps. Never waits.
     pub(crate) fn set_voices(&self, on: bool) {
         let shared = &self.shared;
@@ -255,7 +267,14 @@ fn work(
             return;
         }
     };
-    let _ = shared.recorder.set(recorder.clone());
+    {
+        // Under the lock, so a change can't come between the two.
+        let wanted = shared.keep.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some((keep, max_total_bytes)) = *wanted {
+            recorder.set_keep(keep, max_total_bytes);
+        }
+        let _ = shared.recorder.set(recorder.clone());
+    }
     // After the set: a listed recorder of the running recording is always known as that.
     shared.taps.list_recorder(&recorder);
     let video = {

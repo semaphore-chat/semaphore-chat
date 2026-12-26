@@ -1754,3 +1754,27 @@ fn the_shade_list_is_picked_from_with_the_arrow_keys(cx: &mut TestAppContext) {
         })]
     );
 }
+
+#[gpui_kit::test]
+fn the_replay_length_is_offered_only_where_replays_are_recorded(cx: &mut TestAppContext) {
+    let rig = voice(cx, VoiceVideoState::default());
+    assert!(!rig.has(cx, "replay-length-20"));
+    rig.with(cx, |voice, _, cx| {
+        voice.update(cx, |voice, cx| {
+            voice.set_local_replay(Some(|_| Some(9_128_000)), cx)
+        })
+    });
+    assert!(rig.has(cx, "replay-length-cost"));
+    for minutes in [20, 5, 15, 10] {
+        rig.click(
+            cx,
+            match minutes {
+                5 => "replay-length-5",
+                10 => "replay-length-10",
+                15 => "replay-length-15",
+                _ => "replay-length-20",
+            },
+        );
+        assert_eq!(last_state(&rig).replay_minutes, minutes);
+    }
+}

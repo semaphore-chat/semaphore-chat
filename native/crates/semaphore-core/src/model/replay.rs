@@ -60,6 +60,76 @@ pub fn clip_not_posted_line(reason: &str) -> String {
     format!("Your clip was saved to your library but not posted: {reason}")
 }
 
+/// How long a replay recorded on this computer can keep, in minutes, as Settings offers it. The
+/// server's own recorder has its own presets ([`ReplayMinutes`]), which this doesn't change.
+pub const LOCAL_REPLAY_LENGTHS: [u32; 4] = [5, 10, 15, 20];
+pub const LOCAL_REPLAY_DEFAULT_MINUTES: u32 = 10;
+
+/// A saved length as it is used: one of [`LOCAL_REPLAY_LENGTHS`], else the default.
+pub fn local_replay_minutes(saved: u64) -> u32 {
+    LOCAL_REPLAY_LENGTHS
+        .into_iter()
+        .find(|&minutes| u64::from(minutes) == saved)
+        .unwrap_or(LOCAL_REPLAY_DEFAULT_MINUTES)
+}
+
+/// The capture presets, in minutes, for a recording on this computer that keeps `length`: the
+/// server's that fit, and the whole length when it is longer than all of them.
+pub fn local_replay_presets(length: u32) -> Vec<u32> {
+    let mut presets: Vec<u32> = [1, 2, 5, 10]
+        .into_iter()
+        .filter(|&minutes| minutes <= length)
+        .collect();
+    if length > 10 {
+        presets.push(length);
+    }
+    presets
+}
+
+/// The most a recording of `minutes` may take on disk: 250 MB a minute, never under 2.5 GB.
+/// That is room for 4K at 60 fps (about 190 MB a minute) with its sound.
+pub fn local_replay_disk_cap(minutes: u32) -> u64 {
+    (u64::from(minutes) * 250_000_000).max(2_500_000_000)
+}
+
+/// The free space a recording of `minutes` needs to start: its cap and the 2 GB that stay free,
+/// never under 5 GB.
+pub fn local_replay_free_to_start(minutes: u32) -> u64 {
+    (local_replay_disk_cap(minutes) + 2_000_000_000).max(5_000_000_000)
+}
+
+/// What `minutes` of a recording take at `bits_per_second` (picture and sound together).
+pub fn local_replay_bytes(minutes: u32, bits_per_second: u64) -> u64 {
+    u64::from(minutes) * 60 * (bits_per_second / 8)
+}
+
+/// `bytes` as an estimate is read: `"675 MB"`, `"1.4 GB"` (decimal, as disks are sold).
+pub fn local_replay_size(bytes: u64) -> String {
+    const MB: u64 = 1_000_000;
+    let megabytes = (bytes + MB / 2) / MB;
+    if megabytes < 1000 {
+        format!("{megabytes} MB")
+    } else {
+        let tenths = (megabytes + 50) / 100;
+        format!("{}.{} GB", tenths / 10, tenths % 10)
+    }
+}
+
+/// The line under the Replay length setting. `cost` is the estimate and the share quality it is
+/// for (`"1080p60"`), when that is known.
+pub fn local_replay_length_line(minutes: u32, cost: Option<(u64, &str)>) -> String {
+    let kept = format!("Keeps the last {minutes} minutes on this computer");
+    match cost {
+        Some((bytes, quality)) => {
+            format!(
+                "{kept}, up to about {} at {quality}.",
+                local_replay_size(bytes)
+            )
+        }
+        None => format!("{kept}."),
+    }
+}
+
 /// As [`clip_too_large_line`], when the server refused the size and its limit isn't known.
 pub fn clip_size_refused_line(size_bytes: u64) -> String {
     format!(
@@ -436,6 +506,67 @@ mod tests {
         assert_eq!(
             default_clip_name("Dec 25, 8:06 PM"),
             "Replay, Dec 25, 8:06 PM"
+        );
+    }
+}
+
+#[cfg(test)]
+mod local_replay_length_tests {
+    use super::*;
+
+    #[test]
+    fn a_saved_length_is_one_of_those_offered_else_ten() {
+        for minutes in LOCAL_REPLAY_LENGTHS {
+            assert_eq!(local_replay_minutes(u64::from(minutes)), minutes);
+        }
+        for damaged in [0, 1, 2, 11, 21, 600, u64::MAX] {
+            assert_eq!(local_replay_minutes(damaged), 10, "{damaged}");
+        }
+    }
+
+    #[test]
+    fn the_presets_follow_the_length() {
+        assert_eq!(local_replay_presets(5), [1, 2, 5]);
+        assert_eq!(local_replay_presets(10), [1, 2, 5, 10]);
+        assert_eq!(local_replay_presets(15), [1, 2, 5, 10, 15]);
+        assert_eq!(local_replay_presets(20), [1, 2, 5, 10, 20]);
+    }
+
+    #[test]
+    fn the_disk_holds_4k60_for_every_length() {
+        // 25.5 Mbps of picture and 128 kbps of sound, the file more that is kept, and a margin.
+        for minutes in LOCAL_REPLAY_LENGTHS {
+            let needed = local_replay_bytes(minutes, 25_628_000) + 30 * 25_628_000 / 8;
+            assert!(local_replay_disk_cap(minutes) > needed, "{minutes}");
+        }
+        assert_eq!(local_replay_disk_cap(10), 2_500_000_000);
+        assert_eq!(local_replay_disk_cap(20), 5_000_000_000);
+        assert_eq!(local_replay_free_to_start(10), 5_000_000_000);
+        assert_eq!(local_replay_free_to_start(20), 7_000_000_000);
+    }
+
+    #[test]
+    fn the_cost_is_said_for_the_length_and_quality() {
+        let bytes = local_replay_bytes(20, 9_128_000);
+        assert_eq!(
+            local_replay_length_line(20, Some((bytes, "1080p60"))),
+            "Keeps the last 20 minutes on this computer, up to about 1.4 GB at 1080p60."
+        );
+        assert_eq!(
+            local_replay_length_line(5, None),
+            "Keeps the last 5 minutes on this computer."
+        );
+        assert_eq!(local_replay_size(675_000_000), "675 MB");
+        assert_eq!(local_replay_size(999_600_000), "1.0 GB");
+    }
+
+    #[test]
+    fn a_long_clip_over_the_servers_limit_says_both_sizes() {
+        let clip = local_replay_bytes(20, 25_628_000);
+        assert_eq!(
+            clip_too_large_line(clip, 1024 * 1024 * 1024),
+            "This clip is 3667 MB, and this server takes files up to 1024 MB. \
+             Download it, or trim it."
         );
     }
 }

@@ -7,8 +7,8 @@ use super::camera_test::{self, CameraTestEvent, CameraTestState};
 use super::key_capture::{Capture, ptt_key_from, ptt_key_label};
 use super::shell::{caption, section, segmented, switch_row, tab_page};
 use super::{
-    DeviceLists, DeviceOption, EncoderOption, InputMode, MicQuality, Openh264Status, VoiceLimits,
-    VoiceSettingsEvent, VoiceVideoSettings, VoiceVideoState,
+    DeviceLists, DeviceOption, EncoderOption, InputMode, MicQuality, Openh264Status, ShareQuality,
+    VoiceLimits, VoiceSettingsEvent, VoiceVideoSettings, VoiceVideoState,
 };
 use crate::kit::{
     Button, ButtonSize, Radio, SelectField, Skeleton, Slider, Spinner, Switch, Variant,
@@ -23,10 +23,16 @@ use gpui_kit::component::select::SelectEvent;
 use gpui_kit::component::slider::{SliderEvent, SliderState, SliderValue};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use semaphore_core::model::{CAMERA_TEST_TRACK_SID, LoadState, ShareResolution};
+use semaphore_core::model::{
+    CAMERA_TEST_TRACK_SID, LOCAL_REPLAY_LENGTHS, LoadState, ShareResolution, local_replay_bytes,
+    local_replay_length_line,
+};
 use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{RADIUS_FULL, RADIUS_MD, RADIUS_SM};
 use std::sync::Arc;
+
+/// What a share at a quality records, in bits a second; `None` when its size isn't known.
+pub type ReplayRate = fn(&ShareQuality) -> Option<u64>;
 
 /// The OpenH264 switch's label.
 const OPENH264_LABEL: &str = "Use Cisco's H.264 encoder (OpenH264)";
@@ -262,6 +268,7 @@ impl VoiceVideoSettings {
             camera_rows: Vec::new(),
             threshold,
             soundboard,
+            replay_rate: None,
             _subscriptions: subscriptions,
         };
         this.sync(window, cx);
@@ -293,6 +300,13 @@ impl VoiceVideoSettings {
     ) {
         self.devices = devices;
         self.sync(window, cx);
+        cx.notify();
+    }
+
+    /// Replays are recorded on this computer: their length is offered, with its cost by `rate`.
+    /// `None`: nothing is said of them.
+    pub fn set_local_replay(&mut self, rate: Option<ReplayRate>, cx: &mut Context<Self>) {
+        self.replay_rate = rate;
         cx.notify();
     }
 
@@ -575,7 +589,8 @@ impl Render for VoiceVideoSettings {
             .child(self.quality_section(cx))
             .child(self.devices_section(cx))
             .child(self.soundboard_section(cx))
-            .child(self.share(cx));
+            .child(self.share(cx))
+            .children(self.replay_rate.map(|rate| self.replay_length(rate, cx)));
         tab_page(
             "voice-settings",
             "Voice & video",
@@ -1162,6 +1177,45 @@ impl VoiceVideoSettings {
             .child(div().flex().child(button))
             .children(sensitivity)
             .children(meter)
+    }
+
+    fn replay_length(&self, rate: ReplayRate, cx: &mut Context<Self>) -> Div {
+        let sem = cx.sem().clone();
+        let minutes = self.state.replay_minutes;
+        let share = self.state.share;
+        let view = cx.weak_entity();
+        let lengths = LOCAL_REPLAY_LENGTHS.iter().map(|&length| {
+            let view = view.clone();
+            Radio::new(
+                SharedString::from(format!("replay-length-{length}")),
+                format!("{length} min"),
+                minutes == length,
+            )
+            .on_select(move |_, cx| {
+                view.update(cx, |this, cx| {
+                    this.change(cx, |state| state.replay_minutes = length)
+                })
+                .ok();
+            })
+        });
+        let quality = format!("{}{}", share_size_label(share.resolution), share.fps);
+        let cost = rate(&share).map(|bits| (local_replay_bytes(minutes, bits), quality.as_str()));
+        let line = local_replay_length_line(minutes, cost);
+        section("Replay length", cx)
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_x(spacing(1.))
+                    .children(lengths),
+            )
+            .child(
+                text(Variant::Caption, line.clone())
+                    .id("replay-length-cost")
+                    .test_support()
+                    .aria_label(line)
+                    .text_color(sem.role.text_secondary),
+            )
     }
 
     fn share(&self, cx: &mut Context<Self>) -> Div {
