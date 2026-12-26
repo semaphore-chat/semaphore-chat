@@ -295,8 +295,8 @@ intensity.)
 
 ### Custom colors
 
-A person can also make their own look, one per mode. The web client offers this; desktop and Android
-do not yet.
+A person can also make their own look, one per mode. The web client and the native desktop and
+Android apps offer this.
 
 |Input|Values|What it sets|
 |---|---|---|
