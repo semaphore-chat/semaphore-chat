@@ -197,6 +197,7 @@ export class AuthController {
         password: dto.password,
         oidcFlow: dto.oidcFlow,
         nonce: dto.codeChallenge,
+        purpose: 'approveApp',
       },
     );
     const grant = await this.deviceLoginGrantService.createApproved(

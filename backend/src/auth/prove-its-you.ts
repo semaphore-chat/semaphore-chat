@@ -1,6 +1,7 @@
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import type { InstanceService } from '@/instance/instance.service';
 import type { OidcApprovalService } from '@/oidc/oidc-approval.service';
+import type { OidcProofPurpose } from '@/oidc/oidc-flow.store';
 import { passwordSignInOffException } from './account-status.util';
 import type { AuthService } from './auth.service';
 
@@ -10,8 +11,8 @@ import type { AuthService } from './auth.service';
  * enough: script running in the page, or a browser left open, has a session
  * and not the password, and can't sign in at the provider.
  *
- * Exactly one of `password` and `oidcFlow`. `nonce` is what the provider
- * sign-in behind `oidcFlow` was started for.
+ * Exactly one of `password` and `oidcFlow`. `purpose` and `nonce` are what the
+ * provider sign-in behind `oidcFlow` must have been started for.
  *
  * Refusals are 403, not 401: the session is fine, and clients answer a 401 by
  * refreshing it.
@@ -23,7 +24,12 @@ export async function proveItsYou(
     oidcApprovalService: OidcApprovalService;
   },
   who: { userId: string; sessionId: string },
-  proof: { password?: string; oidcFlow?: string; nonce: string },
+  proof: {
+    password?: string;
+    oidcFlow?: string;
+    nonce: string;
+    purpose: OidcProofPurpose;
+  },
 ): Promise<void> {
   if (proof.oidcFlow) {
     if (proof.password !== undefined) {
@@ -33,6 +39,7 @@ export async function proveItsYou(
       proof.oidcFlow,
       who,
       proof.nonce,
+      proof.purpose,
     );
     return;
   }

@@ -27,7 +27,7 @@ export class StartDeviceLinkRequestDto {
 
   @ApiPropertyOptional({
     description:
-      'Instead of the password: the `flow` of a `confirm` sign-in at the provider made for `proofNonce`, in this session, in the last 5 minutes.',
+      'Instead of the password: the `flow` of a `confirm` sign-in at the provider made with `confirmFor: makeCode` for `proofNonce`, in this session, in the last 5 minutes.',
   })
   @IsOptional()
   @IsString()

@@ -78,6 +78,7 @@ export class DeviceLinkController {
         password: dto.password,
         oidcFlow: dto.oidcFlow,
         nonce: dto.proofNonce!,
+        purpose: 'makeCode',
       },
     );
     return this.deviceLinkService.start(owner);
