@@ -185,7 +185,7 @@ mod tests {
     fn a_link_names_its_server() {
         for (address, server) in [
             ("https://chat.example.com", "https://chat.example.com"),
-            ("HTTPS://Chat.Example.com:443", "https://chat.example.com"),
+            ("HTTPS://Chat.Example.com:8443", "https://chat.example.com:8443"),
             ("http://192.168.1.5:5173", "http://192.168.1.5:5173"),
             ("https://[::1]:8443", "https://[::1]:8443"),
         ] {

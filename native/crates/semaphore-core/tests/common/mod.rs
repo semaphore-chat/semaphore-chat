@@ -610,6 +610,41 @@ impl SessionBackend for FakeBackend {
         self.w3.run("public_settings", &[]).await
     }
 
+    async fn device_link_controller_start(
+        &self,
+        body: wire::StartDeviceLinkRequestDto,
+    ) -> BackendResult<wire::StartDeviceLinkResponseDto> {
+        let body = serde_json::to_string(&body).unwrap();
+        self.w3.run("link_start", &[&body]).await
+    }
+    async fn device_link_controller_status(
+        &self,
+        id: String,
+    ) -> BackendResult<wire::DeviceLinkResponseDto> {
+        self.w3.run("link_status", &[&id]).await
+    }
+    async fn device_link_controller_approve(&self, id: String) -> BackendResult<()> {
+        self.w3.run("link_approve", &[&id]).await
+    }
+    async fn device_link_controller_refuse(&self, id: String) -> BackendResult<()> {
+        self.w3.run("link_refuse", &[&id]).await
+    }
+    async fn device_link_controller_claim(
+        &self,
+        body: wire::ClaimDeviceLinkRequestDto,
+    ) -> BackendResult<wire::ClaimDeviceLinkResponseDto> {
+        let body = serde_json::to_string(&body).unwrap();
+        self.w3.run("link_claim", &[&body]).await
+    }
+    async fn device_link_controller_poll(
+        &self,
+        body: wire::PollDeviceLinkRequestDto,
+    ) -> BackendResult<wire::PollDeviceLinkResponseDto> {
+        self.w3
+            .run("link_poll", &[&body.code, &body.code_verifier])
+            .await
+    }
+
     async fn user_controller_get_user_by_id(&self, id: String) -> BackendResult<wire::UserEntity> {
         self.user_requests.fetch_add(1, Ordering::SeqCst);
         decoded(user_json(&id))
