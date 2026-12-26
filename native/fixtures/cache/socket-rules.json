@@ -224,6 +224,7 @@
     "dmVoiceUserUpdated": {
       "invalidate": [
         "dmVoicePresenceControllerGetDmPresence",
+        "dmVoicePresenceControllerGetDmPresence:dmGroupId",
         "userVoicePresenceControllerGetMyVoiceChannels",
         "voicePresenceControllerGetChannelPresence"
       ],
@@ -839,7 +840,8 @@
       "invalidate": [
         "dmVoicePresenceControllerGetDmPresence",
         "userVoicePresenceControllerGetMyVoiceChannels",
-        "voicePresenceControllerGetChannelPresence"
+        "voicePresenceControllerGetChannelPresence",
+        "voicePresenceControllerGetChannelPresence:channelId"
       ],
       "remove": [],
       "reset": [],

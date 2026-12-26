@@ -33,6 +33,7 @@ vi.mock('../../hooks/useDeafenEffect', () => ({ useDeafenEffect: vi.fn() }));
 vi.mock('../../hooks/useServerMuteEffect', () => ({ useServerMuteEffect: vi.fn() }));
 vi.mock('../../hooks/useRemoteVolumeEffect', () => ({ useRemoteVolumeEffect: vi.fn() }));
 vi.mock('../../hooks/useSoundboardEvents', () => ({ useSoundboardEvents: vi.fn() }));
+vi.mock('../../hooks/useChannelBitrate', () => ({ useChannelBitrate: vi.fn() }));
 vi.mock('../../hooks/useMicForegroundRecovery', () => ({ useMicForegroundRecovery: vi.fn() }));
 
 // The layer's other pieces are covered elsewhere (VoiceSessionLayer.test.tsx).
@@ -60,6 +61,7 @@ import { useDeafenEffect } from '../../hooks/useDeafenEffect';
 import { useServerMuteEffect } from '../../hooks/useServerMuteEffect';
 import { useRemoteVolumeEffect } from '../../hooks/useRemoteVolumeEffect';
 import { useSoundboardEvents } from '../../hooks/useSoundboardEvents';
+import { useChannelBitrate } from '../../hooks/useChannelBitrate';
 import { useMicForegroundRecovery } from '../../hooks/useMicForegroundRecovery';
 
 const room = { name: 'fake-room' };
@@ -86,6 +88,7 @@ const SESSION_HOOKS = [
   useRemoteVolumeEffect,
   useSoundboardEvents,
   useMicForegroundRecovery,
+  useChannelBitrate,
 ];
 
 /** The layer with no bar, no layout: nothing on screen but the call. */
@@ -125,6 +128,7 @@ describe('VoiceSessionEffects (mounted by VoiceSessionLayer)', () => {
     });
     expect(useBackgroundVoiceKeepAlive).toHaveBeenLastCalledWith({ isConnected: true });
     expect(useWakeLock).toHaveBeenLastCalledWith(true);
+    expect(useChannelBitrate).toHaveBeenLastCalledWith('ch-1', room);
     expect(useVoiceMediaSession).toHaveBeenLastCalledWith({
       isConnected: true,
       contextName: 'general',

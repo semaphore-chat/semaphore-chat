@@ -66,6 +66,7 @@ const channel = (id: string, name: string, type: 'TEXT' | 'VOICE', position: num
   createdAt: AT,
   position,
   slowmodeSeconds: 0,
+  voiceBitrateKbps: null,
   preset: 'NORMAL',
 });
 

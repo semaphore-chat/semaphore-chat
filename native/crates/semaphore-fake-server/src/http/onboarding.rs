@@ -90,7 +90,7 @@ async fn register(State(inner): State<Arc<Inner>>, body: Bytes) -> Response {
         accounts
             .invites
             .iter()
-            .position(|invite| invite.code == code && invite.usable(now))
+            .position(|invite| invite.code == *code && invite.usable(now))
     });
     let invite = match (mode, wanted) {
         // Open with no code: no invite, and the account joins no community.
@@ -279,6 +279,7 @@ async fn public_invite(State(inner): State<Arc<Inner>>, Path(code): Path<String>
         );
     }
     let dto = PublicInviteDto {
+        allows_sign_up: Some(true),
         code: invite.code.clone(),
         created_by: invite
             .created_by
