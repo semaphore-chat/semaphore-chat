@@ -276,7 +276,8 @@ async fn run(url: String) {
     let cam = join(&url, &room, "cam", &Go::default()).await;
 
     ana.set_replay_recording(Some(options.clone()));
-    ana.set_replay_voices(true);
+    ana.set_replay_mic(true);
+    ana.set_replay_others(true);
     ana.set_replay_people(["bob".to_owned()].into());
     share(&ana).await;
     assert_eq!(ana.share_keeps_top_layer_for_test(), Some(true));

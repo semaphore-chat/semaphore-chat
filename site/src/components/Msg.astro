@@ -1,0 +1,6 @@
+---
+import Avatar from './Avatar.astro';
+interface Props { who: string; time: string }
+const { who, time } = Astro.props;
+---
+<article class="m "><Avatar name={who} size={42} /><div><p class="who"><b>{who}</b> <time>{time}</time></p><slot /></div></article>

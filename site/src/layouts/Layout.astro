@@ -1,0 +1,67 @@
+---
+import '../styles/fonts.css';
+import '../styles/base.css';
+import '../styles/controls.css';
+import '../styles/frame.css';
+import '../styles/app.css';
+import Frame from '../components/Frame.astro';
+import { PAGES, type PageKey } from '../data/pages';
+import { GH } from '../data/links';
+import { PREFIX, themesOf } from '../lib/theme';
+
+interface Props { page: PageKey; hasPicker?: boolean }
+const { page, hasPicker = false } = Astro.props;
+const { channel, topic, title, description, href } = PAGES[page];
+const url = new URL(href, Astro.site).href;
+const image = new URL('/share.png', Astro.site).href;
+const alt = 'Semaphore Chat, a self-hosted alternative to Discord. Chat, voice and screen sharing, with nothing to unlock.';
+// Private until launch: build with SITE_PUBLIC=1 to let search engines in.
+const hidden = process.env.SITE_PUBLIC !== '1';
+const missing = page === 'missing';
+const app = {
+  '@context': 'https://schema.org',
+  '@type': 'SoftwareApplication',
+  name: 'Semaphore Chat',
+  description: 'A free, self-hosted alternative to Discord: chat, voice and screen sharing on a server you run.',
+  url: new URL('/', Astro.site).href,
+  applicationCategory: 'CommunicationApplication',
+  operatingSystem: 'Windows, Linux, Android, Web',
+  softwareVersion: '0.18.0',
+  offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+  license: `${GH}/blob/main/LICENSE.md`,
+  sameAs: GH,
+};
+---
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>{title}</title>
+<meta name="description" content={description} />
+{(hidden || missing) && <meta name="robots" content="noindex" />}
+{!missing && <link rel="canonical" href={url} />}
+<meta property="og:type" content="website" />
+<meta property="og:site_name" content="Semaphore Chat" />
+<meta property="og:title" content={title} />
+<meta property="og:description" content={description} />
+{!missing && <meta property="og:url" content={url} />}
+<meta property="og:image" content={image} />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta property="og:image:alt" content={alt} />
+<meta name="twitter:card" content="summary_large_image" />
+<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+<link rel="stylesheet" href="/theme.css" />
+<script type="application/ld+json" set:html={JSON.stringify(app)} />
+</head>
+<body>
+<div class="site">
+<Frame page={page} channel={channel} topic={topic}><slot /><slot name="right" slot="right" /></Frame>
+{!hasPicker && (['dark', 'light'] as const).flatMap((m) => ['custom', ...themesOf(m).map((t) => t.id)].map((id) => <input type="radio" name={PREFIX[m]} id={`${PREFIX[m]}-${id}`} value={id} checked={id === 'custom'} hidden />))}
+</div>
+<script>
+  import '../scripts/site';
+</script>
+</body>
+</html>

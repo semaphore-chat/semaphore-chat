@@ -20,6 +20,7 @@ import { queryClient } from "../../queryClient";
 import { DEFAULT_SCREEN_SHARE_SETTINGS } from "../../utils/screenShareState";
 import { getScreenShareAudioConfig } from "../../utils/screenShareResolution";
 import { getMicPublishDefaults, type MicQuality } from "../../utils/voiceQuality";
+import { channelBitrateWithinGrace, fetchChannelBitrate } from "./channelBitrate";
 import { publishScreenShare } from "./screenSharePublish";
 import { logger } from "../../utils/logger";
 import { getCachedItem, setCachedItem, removeCachedItem } from "../../utils/storage";
@@ -305,15 +306,16 @@ function getAudioCaptureOptions(): AudioCaptureOptions {
  *   (screenShareViewQuality.ts covers a share larger than the viewer's screen).
  * - dynacast: publishers stop encoding layers nobody subscribes to, so the
  *   uncapped top layer of a screen share costs nothing until someone watches it.
- * - publishDefaults: the mic bitrate/DTX/RED from Settings → Voice & Video.
+ * - publishDefaults: the mic bitrate/DTX/RED from Settings → Voice & Video; a
+ *   voice channel's own bitrate replaces that rate.
  *   Screen shares pass their own encoding (screenSharePublish.ts).
  */
-export function getRoomOptions() {
+export function getRoomOptions(channelBitrateKbps: number | null = null) {
   const settings = getCachedItem<VoiceSettings>(VOICE_SETTINGS_KEY);
   return {
     adaptiveStream: true,
     dynacast: true,
-    publishDefaults: getMicPublishDefaults(settings?.micQuality),
+    publishDefaults: getMicPublishDefaults(settings?.micQuality, channelBitrateKbps),
   };
 }
 
@@ -479,6 +481,8 @@ async function connectToLiveKitRoom(
     pending?: PendingJoin;
     attempt?: AttemptStart;
     deps?: VoiceActionDeps;
+    /** A voice channel's bitrate; unset for DM calls. */
+    channelBitrateKbps?: number | null;
   } = {},
 ): Promise<Room> {
   logger.info('[Voice] Creating new LiveKit room instance');
@@ -496,7 +500,7 @@ async function connectToLiveKitRoom(
   // background-tab timer throttling can't starve ping/pong on mobile (#350).
   installLivekitWorkerTimers();
   throwIfCancelled(options.pending);
-  const room = new Room(getRoomOptions());
+  const room = new Room(getRoomOptions(options.channelBitrateKbps));
   if (options.pending) {
     // A hang-up from here on disconnects this room, which aborts connect().
     options.pending.room = room;
@@ -799,6 +803,9 @@ export async function joinVoiceChannel(
   try {
     dispatch({ type: VoiceActionType.SetConnecting, payload: true, channelId });
 
+    // Asked alongside the token, so it adds no time to a normal join.
+    const channelBitrate = fetchChannelBitrate(channelId);
+
     logger.info('[Voice] Requesting LiveKit token...');
     // A 401 is handled by the API client's response interceptor, which
     // refreshes the session and retries the request (api-client-config.ts).
@@ -821,7 +828,9 @@ export async function joinVoiceChannel(
     logger.info('[Voice] Connecting to LiveKit room...');
     throwIfCancelled(join);
     const isDeafened = deps.getVoiceState().isDeafened;
-    const room = await connectToLiveKitRoom(connectionInfo.url, tokenResponse.token, setRoom, dispatch, { startMuted, pending: join, attempt, deps });
+    const channelBitrateKbps = await channelBitrateWithinGrace(channelBitrate);
+    throwIfCancelled(join);
+    const room = await connectToLiveKitRoom(connectionInfo.url, tokenResponse.token, setRoom, dispatch, { startMuted, pending: join, attempt, deps, channelBitrateKbps });
     throwIfCancelled(join);
 
     dispatch({

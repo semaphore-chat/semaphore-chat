@@ -347,6 +347,7 @@ const adminChannel = (id: string, name: string, type: 'TEXT' | 'VOICE', position
   createdAt: AT,
   position,
   slowmodeSeconds,
+  voiceBitrateKbps: null as number | null,
   preset,
 });
 const ADMIN_CHANNELS = [
@@ -523,6 +524,22 @@ export const ChannelEditSlowmodeOn = channelStory('channels', { handlers: [slowm
 
 /** The editor with a slow mode another client set that is not in the list (45 seconds): shown as it is. */
 export const ChannelEditSlowmodeUnlisted = channelStory('channels', { handlers: [slowmodeChannels(45)], clicks: editGeneral });
+
+const voiceBitrate = (kbps: number | null) =>
+  channelsHandler(ADMIN_CHANNELS.map((channel) => (channel.id === 'vc-squad' ? { ...channel, voiceBitrateKbps: kbps } : channel)));
+const editVoice = (): DriverStep[] => [...rowAction('Edit Squad Up', 'Squad Up', 'Edit channel')];
+
+/** A voice channel's editor with no bitrate of its own. */
+export const ChannelEditBitrateDefault = channelStory('channels', { handlers: [voiceBitrate(null)], clicks: editVoice });
+
+/** A voice channel set to 64 kbps: what it costs each listener. */
+export const ChannelEditBitrateSet = channelStory('channels', { handlers: [voiceBitrate(64)], clicks: editVoice });
+
+/** The highest bitrate: the longest words, with what browsers really send. */
+export const ChannelEditBitrateHighest = channelStory('channels', { handlers: [voiceBitrate(384)], clicks: editVoice });
+
+/** A bitrate another client stored that is not in the list: shown as it is. */
+export const ChannelEditBitrateUnlisted = channelStory('channels', { handlers: [voiceBitrate(72)], clicks: editVoice });
 
 /** The editor's Permissions: Private and the presets (Normal stored). */
 export const ChannelEditPermissions = channelStory('channels', {

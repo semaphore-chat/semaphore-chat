@@ -199,10 +199,7 @@ impl TrimRange {
     }
 
     pub fn trim(&self) -> ReplayTrim {
-        ReplayTrim {
-            start_seconds: self.start,
-            end_seconds: self.end,
-        }
+        ReplayTrim::seconds(self.start, self.end)
     }
 
     /// Moves one handle to `seconds`, kept inside the buffer and [`MIN_TRIM`] from the other.

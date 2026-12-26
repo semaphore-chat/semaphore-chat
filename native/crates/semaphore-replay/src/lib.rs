@@ -39,7 +39,7 @@ pub use format::{
 pub use limits::{Clock, DiskSpace, Limits, OsDiskSpace, SystemClock};
 pub use preview::Preview;
 pub use recorder::{Recorder, RecorderState, Stats, StopReason};
-pub use store::{FileSpan, RecordReader, Snapshot, TrackFiles, sweep};
+pub use store::{FileSpan, RecordReader, Snapshot, Sounds, TrackFiles, sweep};
 
 /// Errors from starting a recorder or reading a file header.
 #[derive(Debug, thiserror::Error)]

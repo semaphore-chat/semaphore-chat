@@ -1,0 +1,7 @@
+---
+// attach | field | GIF, emoji | send, as the app's composer. The glyphs are a picture of it, not controls.
+import Icon from './Icon.astro';
+interface Props { placeholder: string; extras?: string[]; attach?: boolean }
+const { placeholder, extras = ['image-play', 'smile'], attach = true } = Astro.props;
+---
+<div class="composer"><div class="cbox">{attach && <span class="cg " aria-hidden="true"><Icon name="paperclip" /></span>}{Astro.slots.has('field') ? <slot name="field" /> : <span class="cph" aria-hidden="true">{placeholder}</span>}{extras.map((i) => <span class="cg " aria-hidden="true"><Icon name={i} /></span>)}</div>{Astro.slots.has('send') ? <slot name="send" /> : <span class="cg snd" aria-hidden="true"><Icon name="send" /></span>}</div>

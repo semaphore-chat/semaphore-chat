@@ -414,7 +414,7 @@ async fn a_good_public_invite_shows_what_the_join_screen_needs() {
         invite,
         json!({
             "code": "SHOW", "uses": 2, "maxUses": 5, "validUntil": null, "disabled": false,
-            "createdBy": { "username": "inviter" },
+            "createdBy": { "username": "inviter" }, "allowsSignUp": true,
         })
     );
     // An unknown code is a 404 with its own reason.

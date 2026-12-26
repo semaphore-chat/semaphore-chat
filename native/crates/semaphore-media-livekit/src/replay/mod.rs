@@ -6,7 +6,7 @@
 //! it copies into a bounded queue that the recording's worker encodes from: no encoding and no
 //! disk on an audio thread, and a full queue drops and counts.
 //!
-//! The mic's and other people's slots are installed only while voices are switched on.
+//! The mic's slot and other people's are each installed only while their own switch is on.
 
 pub(crate) mod opus;
 mod session;
@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, TryLockError, Weak};
 
-pub(crate) use session::{KeepSlot, Msg, Session};
+pub(crate) use session::{Done, KeepSlot, Msg, Session};
 
 /// The clock of everything recorded: the one the encoder tap stamps video with.
 pub(crate) fn now_us() -> i64 {
@@ -130,8 +130,9 @@ pub(crate) struct Taps {
     people: Slot,
     /// The people whose voices may be recorded. Anyone not in it is left out.
     allowed: Mutex<HashSet<String>>,
-    /// Whether voices are switched on, for the sounds already queued.
-    voices: AtomicBool,
+    /// The two switches, for the sounds already queued.
+    mic_on: AtomicBool,
+    others_on: AtomicBool,
     /// The recorder of every recording a snapshot may still hold, listed as it opens.
     recorders: Mutex<Vec<Weak<Recorder>>>,
     /// Sounds dropped because the worker was behind, since the engine began.
@@ -153,19 +154,26 @@ impl Taps {
         self.share.install(session, queue);
     }
 
-    pub(crate) fn install_voices(&self, session: u64, queue: SyncSender<Msg>) {
-        self.mic.install(session, queue.clone());
+    pub(crate) fn install_mic(&self, session: u64, queue: SyncSender<Msg>) {
+        self.mic.install(session, queue);
+    }
+
+    pub(crate) fn install_people(&self, session: u64, queue: SyncSender<Msg>) {
         self.people.install(session, queue);
     }
 
-    pub(crate) fn remove_voices(&self, session: u64) {
+    pub(crate) fn remove_mic(&self, session: u64) {
         self.mic.remove(session);
+    }
+
+    pub(crate) fn remove_people(&self, session: u64) {
         self.people.remove(session);
     }
 
     pub(crate) fn remove(&self, session: u64) {
         self.share.remove(session);
-        self.remove_voices(session);
+        self.remove_mic(session);
+        self.remove_people(session);
     }
 
     pub(crate) fn set_allowed(&self, people: HashSet<String>) {
@@ -177,17 +185,23 @@ impl Taps {
         self.set_allowed(HashSet::new());
     }
 
-    pub(crate) fn set_voices(&self, on: bool) {
-        self.voices.store(on, Ordering::Release);
+    pub(crate) fn set_mic_on(&self, on: bool) {
+        self.mic_on.store(on, Ordering::Release);
     }
 
-    /// Whether a queued sound is still to be recorded: another person's only while voices are on
-    /// and they are listed.
+    pub(crate) fn set_others_on(&self, on: bool) {
+        self.others_on.store(on, Ordering::Release);
+    }
+
+    /// Whether a queued sound is still to be recorded: a voice only while its switch is on, and
+    /// another person's only while they are listed.
     pub(crate) fn keeps(&self, voice: &Voice) -> bool {
-        let Voice::Person(person) = voice else {
-            return true;
+        let person = match voice {
+            Voice::Share => return true,
+            Voice::Mic => return self.mic_on.load(Ordering::Acquire),
+            Voice::Person(person) => person,
         };
-        self.voices.load(Ordering::Acquire)
+        self.others_on.load(Ordering::Acquire)
             && self
                 .allowed
                 .lock()
@@ -291,7 +305,8 @@ mod tests {
         let (queue, received) = sync_channel(capacity);
         taps.install_share(1, queue.clone());
         if voices {
-            taps.install_voices(1, queue);
+            taps.install_mic(1, queue.clone());
+            taps.install_people(1, queue);
         }
         (taps, received)
     }

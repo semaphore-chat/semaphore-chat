@@ -1,0 +1,20 @@
+---
+import Area from '../../components/Area.astro';
+import Chips from '../../components/Chips.astro';
+import Msg from '../../components/Msg.astro';
+import Pic from '../../components/Pic.astro';
+import Rea from '../../components/Rea.astro';
+import Shot from '../../components/Shot.astro';
+---
+<Area page="rules" title="Your server, your rules" lead="Whoever runs the server decides who gets in and what they can do. There is no company above them.">
+<section><h2>In the app</h2>
+<Shot title="Roles" caption="Give a role a name, a color and exactly the rights it needs."><Pic name="roles" alt="Editing the clip goblin role on a full page: name, name color and permissions" at={[0.44, 0]} /></Shot>
+<Shot title="Moderation log" caption="Who did what, to whom, and why."><Pic name="modlog" alt="The moderation log, one card for each action" at={[0.66, 0]} /></Shot>
+<Shot title="Storage" caption="How much each person stores, and how much they may."><Pic name="quotas" alt="User Storage: how much each person has used, and their limit" at={[0.44, 0]} /></Shot></section>
+<section><h2>Keeping order</h2>
+<Msg who="gracie" time="8:31 PM"><p>who put <span class="at">@dropbear</span> in timeout</p></Msg>
+<Msg who="Samira" time="8:31 PM"><p>it’s in the log. it was me</p><Rea list={[['⚖️', 4]]} /></Msg>
+<Chips list={['Private channels, for the people or roles you pick', 'Rights per role and per channel', 'Timeouts, kicks and bans', 'Invite links that expire or run out', 'Storage and upload limits you set', 'Messages and files stay on your machine']} /></section>
+<section id="read"><h2>Who can read it</h2><div class="note"><ul class="plain"><li>Whoever runs the server can read text messages.</li><li>Calls and messages are encrypted on the way to the server, not end to end.</li><li>Join servers run by people you trust.</li></ul></div></section>
+</Area>
+<style is:global>.plain{padding-left:20px;display:grid;gap:8px}</style>

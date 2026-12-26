@@ -9,7 +9,9 @@
 #   frontend/scripts/media/publish-media.sh             # build + force-push
 #
 # Only publishable files are included (screenshots/, video/, social.png,
-# manifest.json) — never raw/ captures, report.json or logs. Uses a temporary
+# manifest.json) — never raw/ captures, report.json or logs. The native/ folder
+# (desktop and Android pictures, added to the branch by hand) is carried over
+# from $REMOTE/media unchanged. Uses a temporary
 # index, so your working tree, index and current branch are untouched.
 #
 # Refuses to run unless report.json comes from an unfiltered shots run with no
@@ -23,7 +25,7 @@ while (($#)); do
   case "$1" in
     --dry-run|-n) DRY_RUN=1 ;;
     --remote) REMOTE="$2"; shift ;;
-    -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
   shift
@@ -76,6 +78,11 @@ if [[ "$encoded_shots" != "$catalog_shots" ]]; then
   exit 1
 fi
 
+# This pipeline doesn't make native/: take it from the published branch, so the
+# force push doesn't delete it. A failed fetch stops the script.
+git -C "$ROOT" fetch --quiet --no-tags "$REMOTE" media
+NATIVE_TREE=$(git -C "$ROOT" rev-parse --verify --quiet FETCH_HEAD:native || true)
+
 # One private temp dir holds the staged files and the temporary index. The
 # index path must not exist yet (git rejects an empty file as a corrupt index),
 # so it is a name inside a dir only we can write to, not a mktemp -u name.
@@ -96,10 +103,14 @@ Screenshots and videos used by the main README and docs.semaphorechat.app.
 Generated from the Ladle sandbox by \`frontend/scripts/media/\` at ${SOURCE_SHA} —
 do not edit by hand; see docs-site/docs/contributing/regenerating-screenshots.md.
 This branch is force-pushed as a single orphan commit on every publish.
+
+\`native/\` holds the desktop and Android pictures, added by hand (credits in
+\`native/CREDITS.md\`). \`publish-media.sh\` carries the folder over unchanged.
 EOF
 
 export GIT_INDEX_FILE="$INDEX"
 git -C "$ROOT" --work-tree="$STAGE" add -A .
+[[ -z "$NATIVE_TREE" ]] || git -C "$ROOT" read-tree --prefix=native/ "$NATIVE_TREE"
 TREE=$(git -C "$ROOT" write-tree)
 COMMIT=$(git -C "$ROOT" commit-tree "$TREE" -m "media: regenerate README/docs media (from ${SOURCE_SHA})")
 unset GIT_INDEX_FILE

@@ -43,6 +43,7 @@ import kotlinx.coroutines.selects.select
 import uniffi.semaphore.Appearance
 import uniffi.semaphore.AppearanceView
 import uniffi.semaphore.BrowserSignInView
+import uniffi.semaphore.CodeSignInView
 import uniffi.semaphore.ChannelKind
 import uniffi.semaphore.ChannelPreset
 import uniffi.semaphore.ChannelRow
@@ -231,6 +232,11 @@ class CoreStore(
     val appearanceView: StateFlow<AppearanceView> = appearanceViewState
     /** Sign in with browser's attempt (#1170), read again when core says it changed. */
     val browserSignIn: StateFlow<BrowserSignInView> = browserSignInState
+
+    private val codeSignInState = MutableStateFlow(core.codeSignIn())
+
+    /** Signing in with a code, the new device's half; read again when core says it changed. */
+    val codeSignIn: StateFlow<CodeSignInView> = codeSignInState
     val communities: StateFlow<Load<List<CommunitySummary>>> = communityState
     val notices: SharedFlow<CoreNotice> = noticeFlow
 
@@ -963,6 +969,7 @@ class CoreStore(
         val changed = ChangedViews(views)
         // Core holds one attempt: the read is always its newest state.
         if (requested || changed.browserSignIn) browserSignInState.value = core.browserSignIn()
+        if (requested || changed.codeSignIn) codeSignInState.value = core.codeSignIn()
         // The edges, the typing line and the connection line, which change without a list change.
         synchronized(conversations) { conversations.values.toList() }.forEach { it.refresh(connection, views, requested) }
         // Who may post (channel permissions, a timeout), and the mention candidates that changed.

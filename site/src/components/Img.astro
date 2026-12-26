@@ -1,0 +1,7 @@
+---
+import { picture } from '../lib/pics';
+interface Props { name: string; alt: string; class?: string; now?: boolean }
+const { name, alt, class: cls = '', now = false } = Astro.props;
+const p = picture(name);
+---
+<img src={p.src} width={p.width} height={p.height} loading={now ? undefined : 'lazy'} alt={alt} class={cls} />

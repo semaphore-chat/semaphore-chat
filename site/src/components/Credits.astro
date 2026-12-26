@@ -1,0 +1,6 @@
+---
+import credits from '../pics/credits.json';
+interface Props { keys: (keyof typeof credits)[] }
+const { keys } = Astro.props;
+---
+<ul class="cr">{keys.map((k) => { const c = credits[k]; return <li><b>{c.title}</b><span>{c.author}. <a href={c.licenseUrl}>{c.license}</a>. <a href={c.page}>Original</a>.{k === 'film' && ' Copyright 2008, Blender Foundation, www.bigbuckbunny.org.'}{k === 'game-kart' && ' A hosting site’s watermark was painted out.'}</span></li>; })}</ul>

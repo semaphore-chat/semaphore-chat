@@ -116,7 +116,10 @@ impl OnboardingBackend for FakeBackend {
         body: wire::CreateUserDto,
     ) -> BackendResult<wire::UserEntity> {
         // `code` is optional: `<no code>` keeps its absence visible in `calls`.
-        let code = body.code.clone().unwrap_or_else(|| "<no code>".into());
+        let code = body
+            .code
+            .map(String::from)
+            .unwrap_or_else(|| "<no code>".into());
         self.w3
             .run("register", &[body.username.as_str(), &code])
             .await

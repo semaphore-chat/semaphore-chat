@@ -350,14 +350,33 @@ pub enum ClipDestination {
     },
 }
 
-/// A part of the replay buffer, in seconds from the BUFFER's start (as the trim timeline shows
-/// it, from `ReplaySessionView`), not from the end of a `ReplayMinutes` window: the server keeps
-/// about 20 minutes. `end_seconds > start_seconds`, and within `ReplaySessionView::total_seconds`
-/// when that's known.
+/// The shortest trim, in milliseconds.
+pub const REPLAY_TRIM_MIN_MS: u32 = 1_000;
+
+/// A part of the replay buffer, in milliseconds from the BUFFER's start (as the trim timeline
+/// shows it, from `ReplaySessionView`), not from the end of a `ReplayMinutes` window: the server
+/// keeps about 20 minutes. At least [`REPLAY_TRIM_MIN_MS`] long, and within
+/// `ReplaySessionView::total_seconds` when that's known. A recording on this computer is cut
+/// exactly there; the server takes whole seconds, so its range is rounded outwards.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReplayTrim {
-    pub start_seconds: u32,
-    pub end_seconds: u32,
+    pub start_ms: u32,
+    pub end_ms: u32,
+}
+
+impl ReplayTrim {
+    /// A trim at whole seconds.
+    pub fn seconds(start: u32, end: u32) -> Self {
+        Self {
+            start_ms: start.saturating_mul(1_000),
+            end_ms: end.saturating_mul(1_000),
+        }
+    }
+
+    /// The whole seconds around it: the start rounded down, the end up.
+    pub fn outer_seconds(self) -> (u32, u32) {
+        (self.start_ms / 1_000, self.end_ms.div_ceil(1_000))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
