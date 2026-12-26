@@ -1621,6 +1621,7 @@ impl Rig {
         let config = AppConfig {
             secrets: self.secrets.clone(),
             data_dir: self.data_dir.clone(),
+            cache_dir: self.data_dir.join("cache"),
             watch_os: false,
             // No sound card in a container, and a rig mustn't use the machine's.
             audio: Some(self.virtual_audio()),

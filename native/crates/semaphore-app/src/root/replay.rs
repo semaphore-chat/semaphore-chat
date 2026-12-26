@@ -23,6 +23,11 @@
 
 mod jobs;
 mod local;
+#[cfg(test)]
+mod local_tests;
+
+#[cfg(test)]
+pub(crate) use local::save_clip;
 
 use super::AppRoot;
 use super::calls::call_community;
@@ -80,8 +85,8 @@ pub(super) struct Replay {
     /// Whether the last voice view had a share replay can't record: the failure toast shows once
     /// per share, not on every voice change.
     unsupported: bool,
-    /// Local replays: whether a recording's failure has been said.
-    said_local_failure: bool,
+    /// Local replays: the recording whose failure has been said.
+    said_local_failure: Option<u64>,
 }
 
 struct Capture {

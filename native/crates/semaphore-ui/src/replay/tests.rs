@@ -1987,3 +1987,44 @@ fn a_local_replay_is_downloaded_only_also_after_the_share(cx: &mut TestAppContex
     rig.click(cx, "capture-go");
     assert_eq!(rig.events().len(), 1);
 }
+
+#[gpui_kit::test]
+fn a_phone_shows_the_low_disk_line_without_scrolling(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestWindowExt as _;
+    let rig = crate::dms::rig::rig_sized(cx, 390., 844., CaptureReplayDialog::new);
+    rig.with(cx, |dialog, _, cx| {
+        dialog.update(cx, |dialog, cx| {
+            dialog.set_local(cx);
+            dialog.set_local_buffer("local-1".into(), 64, false, cx);
+            dialog.set_screen_replay_note(
+                Some(semaphore_core::model::LOCAL_REPLAY_LOW_DISK.into()),
+                cx,
+            );
+        })
+    });
+    let (line, body) = rig.with(cx, |_, window, _| {
+        assert!(
+            window.try_find("capture-screen-note").is_none(),
+            "said once"
+        );
+        (
+            window.find("capture-low-disk").bounds(),
+            window.find("capture-body").bounds(),
+        )
+    });
+    assert!(
+        line.top() >= body.top() && line.bottom() <= body.bottom(),
+        "{line:?} in {body:?}"
+    );
+    // A save that found no room says it in the same place.
+    rig.with(cx, |dialog, _, cx| {
+        dialog.update(cx, |dialog, cx| {
+            dialog.set_screen_replay_note(None, cx);
+            dialog.set_failed(
+                Some(semaphore_core::model::LOCAL_REPLAY_LOW_DISK.into()),
+                cx,
+            );
+        })
+    });
+    assert!(rig.has(cx, "capture-low-disk"));
+}

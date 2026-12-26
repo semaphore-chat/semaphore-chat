@@ -61,6 +61,8 @@ pub struct AppConfig {
     pub scrollbar: bool,
     /// Where the app keeps what isn't secret: the server signed in to last.
     pub data_dir: PathBuf,
+    /// The app's cache folder: what can be made again, or isn't kept, like replay recordings.
+    pub cache_dir: PathBuf,
     /// Listen to the OS for sleep and network changes. The rig sends its own.
     pub watch_os: bool,
     /// The call's audio: `None` for the real devices, or the rig's virtual ones.

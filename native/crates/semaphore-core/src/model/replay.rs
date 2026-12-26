@@ -36,14 +36,13 @@ pub enum LocalReplayStatus {
     /// Nothing is being recorded.
     #[default]
     Off,
-    Recording,
+    /// `recording` is the recording's own id, here and below: another share's is another.
+    Recording { recording: u64 },
     /// Too little free space to start or to go on. `buffered`: what was recorded before can
     /// still be captured until the share ends.
-    DiskFull {
-        buffered: bool,
-    },
+    DiskFull { recording: u64, buffered: bool },
     /// The recorder didn't start, or a write failed.
-    Failed,
+    Failed { recording: u64 },
 }
 
 /// Said when this computer is too short of space to record a replay.

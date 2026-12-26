@@ -8,11 +8,11 @@
 
 use super::super::server_root::{ServerEvent, ServerRoot};
 use super::{CaptureReplayDialog, screen_replay_note};
-use crate::files;
-use crate::local_replays::{Held, LocalReplays, Part, TrimSnapshot, Watch};
+use crate::files::{self, WriteError};
+use crate::local_replays::{ClipFailure, Files, Held, LocalReplays, Part, TrimSnapshot, Watch};
 use gpui_kit::*;
 use semaphore_core::Core;
-use semaphore_core::backend::FileWriter;
+use semaphore_core::backend::{FileWriteError, FileWriter};
 use semaphore_core::model::{
     LOCAL_REPLAY_FAILED, LOCAL_REPLAY_LOW_DISK, LoadState, LocalReplayStatus, ReplayMinutes,
     ReplaySessionView, ReplaySnapshot, ReplaySnapshotResult, ReplayState, ReplayTrim, VoiceRoom,
@@ -35,8 +35,6 @@ pub(in crate::root) struct LocalCapture {
     watch: Watch,
     /// The call the dialog was opened in: leaving it closes the dialog.
     call: Option<String>,
-    /// The share the buffer is of, as the voice view last named it.
-    recording: String,
     /// The snapshot the trim is set on.
     trim: Option<TrimSnapshot>,
     _updates: Task<()>,
@@ -102,7 +100,6 @@ impl ServerRoot {
             replays,
             watch,
             call,
-            recording: String::new(),
             trim: None,
             _updates: updates,
         }
@@ -127,10 +124,7 @@ impl ServerRoot {
             cx.notify();
             return;
         }
-        if let ReplayState::Recording { session_id } = &voice.replay {
-            local.recording = session_id.clone();
-        }
-        let (held, recording) = (local.watch.held(), local.recording.clone());
+        let held = local.watch.held();
         let note = if low_disk {
             Some(LOCAL_REPLAY_LOW_DISK.to_owned())
         } else {
@@ -139,9 +133,18 @@ impl ServerRoot {
         let share_over = voice.replay == ReplayState::Off;
         capture.dialog.update(cx, |dialog, cx| {
             match held {
-                Some(Held { seconds, ended, .. }) => {
-                    dialog.set_local_buffer(recording, seconds, ended || share_over, cx)
-                }
+                // Named for the recording the dialog holds, whatever is shared now: its trim
+                // stays.
+                Some(Held {
+                    recording,
+                    seconds,
+                    ended,
+                }) => dialog.set_local_buffer(
+                    format!("local-{recording}"),
+                    seconds,
+                    ended || share_over,
+                    cx,
+                ),
                 None => {
                     let session = ReplaySessionView {
                         state: LoadState::Ready,
@@ -169,7 +172,7 @@ impl ServerRoot {
         ) else {
             return;
         };
-        let Some(held) = local.watch.held() else {
+        let Some(source) = local.watch.source() else {
             dialog.update(cx, |dialog, cx| {
                 dialog.set_snapshot(generation, Err(PREVIEW_ERROR.to_owned()), cx)
             });
@@ -181,7 +184,13 @@ impl ServerRoot {
         exec.run(
             window,
             cx,
-            async move { tokio::task::spawn_blocking(move || replays.prepare_preview(&held)).await },
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    let files = source.files().ok_or(semaphore_replay::ClipError::NoVideo)?;
+                    replays.prepare_preview(files)
+                })
+                .await
+            },
             move |root, result, _, cx| {
                 let Some(capture) = root
                     .replay
@@ -209,14 +218,14 @@ impl ServerRoot {
                     }
                     Err(_) => Err(PREVIEW_ERROR.to_owned()),
                 };
-                capture.dialog.update(cx, |dialog, cx| {
-                    dialog.set_snapshot(generation, result, cx)
-                });
+                capture
+                    .dialog
+                    .update(cx, |dialog, cx| dialog.set_snapshot(generation, result, cx));
             },
         );
     }
 
-    /// "Download only": ask where, make the clip in the data folder, and copy it there.
+    /// "Download only": ask where, make the clip in the cache folder, and put it there.
     pub(super) fn save_local(
         &mut self,
         dialog: &Entity<CaptureReplayDialog>,
@@ -224,10 +233,13 @@ impl ServerRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(local) = self.local_capture() else {
+        let (Some(local), Some(exec)) = (
+            self.local_capture(),
+            self.services.as_ref().map(|services| services.exec.clone()),
+        ) else {
             return;
         };
-        // The part is chosen now: the save window may stay open for long.
+        // The part and the files are chosen now: the save window may stay open for long.
         let chosen = match trim {
             Some(trim) => local
                 .trim
@@ -240,16 +252,17 @@ impl ServerRoot {
                         end_seconds: trim.end_seconds,
                         length_seconds: held.seconds,
                     };
-                    (held.snapshot.clone(), part)
+                    let files = held.files.clone();
+                    (exec.handle().spawn_blocking(move || Some(files)), part)
                 }),
-            None => local.watch.held().map(|held| {
+            None => local.watch.source().map(|source| {
                 let part = Part::Last {
                     minutes: minutes.minutes(),
                 };
-                (held.snapshot, part)
+                (exec.handle().spawn_blocking(move || source.files()), part)
             }),
         };
-        let Some((snapshot, part)) = chosen else {
+        let Some((taking, part)) = chosen else {
             dialog.update(cx, |dialog, cx| {
                 dialog.set_failed(Some(SAVE_FAILED.to_owned()), cx)
             });
@@ -276,7 +289,7 @@ impl ServerRoot {
             };
             this.update_in(cx, |root, window, cx| {
                 if session.upgrade().is_some() {
-                    root.write_local(weak, (replays, snapshot, part), path, window, cx);
+                    root.write_local(weak, (replays, taking, part), path, window, cx);
                 }
             })
             .ok();
@@ -287,7 +300,7 @@ impl ServerRoot {
     fn write_local(
         &mut self,
         dialog: WeakEntity<CaptureReplayDialog>,
-        (replays, snapshot, part): (Arc<LocalReplays>, Arc<semaphore_replay::Snapshot>, Part),
+        (replays, taking, part): (Arc<LocalReplays>, Taking, Part),
         path: PathBuf,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -312,7 +325,7 @@ impl ServerRoot {
         let abort = exec.run_abortable(
             window,
             cx,
-            async move { save_clip(replays, snapshot, part, path, options).await },
+            async move { save_clip(replays, taking, part, path, options).await },
             move |root, result, _, cx| {
                 if session.upgrade().is_none() {
                     return;
@@ -322,20 +335,24 @@ impl ServerRoot {
                         root.close_capture(&dialog, cx);
                         root.show_toast("Replay clip downloaded successfully!", cx);
                     }
-                    Err(reason) => {
-                        log::warn!("saving the replay: {reason}");
+                    Err(failure) => {
+                        log::warn!("saving the replay: {failure:?}");
+                        let line = match failure {
+                            ClipFailure::LowDisk => LOCAL_REPLAY_LOW_DISK,
+                            ClipFailure::Other(_) => SAVE_FAILED,
+                        };
                         let open = root
                             .replay
                             .capture
                             .as_ref()
                             .is_some_and(|c| c.dialog.entity_id() == dialog.entity_id());
                         if !open {
-                            root.show_failure_toast(SAVE_FAILED, cx);
+                            root.show_failure_toast(line, cx);
                         }
                         dialog
                             .update(cx, |dialog, cx| {
                                 dialog.set_busy(false, cx);
-                                dialog.set_failed(Some(SAVE_FAILED.to_owned()), cx);
+                                dialog.set_failed(Some(line.to_owned()), cx);
                             })
                             .ok();
                     }
@@ -345,65 +362,98 @@ impl ServerRoot {
         cx.emit(ServerEvent::StopOnSignOut(abort));
     }
 
-    /// A recording that couldn't be made, or has no room to go on: said once.
+    /// The voice view changed: the recording's task looks again, and a recording that couldn't
+    /// be made, or has no room to go on, is said once.
     pub(super) fn note_local_failure(&mut self, core: &Core, cx: &mut Context<Self>) {
-        let line = match core.local_replay() {
-            Some(LocalReplayStatus::DiskFull { .. }) => Some(LOCAL_REPLAY_LOW_DISK),
-            Some(LocalReplayStatus::Failed) => Some(LOCAL_REPLAY_FAILED),
+        let Some(replays) = self.local_replays() else {
+            return;
+        };
+        replays.wake();
+        let failed = match core.local_replay() {
+            Some(LocalReplayStatus::DiskFull { recording, .. }) => {
+                Some((recording, LOCAL_REPLAY_LOW_DISK))
+            }
+            Some(LocalReplayStatus::Failed { recording }) => Some((recording, LOCAL_REPLAY_FAILED)),
             _ => None,
         };
-        match line {
-            Some(line) if !self.replay.said_local_failure => {
-                self.show_failure_toast(line, cx);
-                self.replay.said_local_failure = true;
-            }
-            Some(_) => {}
-            None => self.replay.said_local_failure = false,
+        if let Some((recording, line)) = failed
+            && core.voice().room.is_some()
+            && self.replay.said_local_failure != Some(recording)
+        {
+            self.show_failure_toast(line, cx);
+            self.replay.said_local_failure = Some(recording);
         }
     }
 }
 
-/// The clip, made in the data folder and copied to `path` the way a download is written. The
-/// reason it failed names no path.
-async fn save_clip(
+/// The files a save asked for, on their way.
+type Taking = tokio::task::JoinHandle<Option<Arc<Files>>>;
+
+/// The clip, made in the cache folder and put at `path` the way a download is written: moved
+/// there on the same disk, else copied. The reason it failed names no path.
+pub(crate) async fn save_clip(
     replays: Arc<LocalReplays>,
-    snapshot: Arc<semaphore_replay::Snapshot>,
+    taking: Taking,
     part: Part,
     path: PathBuf,
     options: files::SaveOptions,
-) -> Result<(), String> {
+) -> Result<(), ClipFailure> {
     let cancel = Arc::new(AtomicBool::new(false));
     let _off = CancelOnDrop(cancel.clone());
-    let clip = tokio::task::spawn_blocking(move || replays.write_clip(&snapshot, part, &cancel))
+    let taken = taking
         .await
-        .map_err(|_| "the writer stopped".to_owned())?
-        .map_err(|error| error.to_string())?;
-    let kind = |error: std::io::Error| error.kind().to_string();
-    let mut file = tokio::fs::File::open(clip.path()).await.map_err(kind)?;
-    let length = file.metadata().await.map_err(kind)?.len();
+        .ok()
+        .flatten()
+        .ok_or_else(|| ClipFailure::Other("nothing is recorded any more".to_owned()))?;
+    let destination = path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or(std::path::Path::new("."))
+        .to_owned();
+    let clip = tokio::task::spawn_blocking(move || {
+        replays.check_room(&taken, part, &destination)?;
+        replays.write_clip(&taken, part, &cancel)
+    })
+    .await
+    .map_err(|_| ClipFailure::Other("the writer stopped".to_owned()))??;
     let pending = files::PendingDownload::begin_at(path, options)
         .await
-        .map_err(|reason| format!("{reason:?}"))?;
-    pending
-        .set_length(Some(length))
+        .map_err(write_failure)?;
+    if !pending
+        .take_over(clip.path())
         .await
-        .map_err(|reason| format!("{reason:?}"))?;
+        .map_err(write_failure)?
+    {
+        copy(clip.path(), &pending).await?;
+    }
+    pending.commit().await.map_err(write_failure)?;
+    Ok(())
+}
+
+fn write_failure(error: WriteError) -> ClipFailure {
+    match error {
+        WriteError::Full => ClipFailure::LowDisk,
+        error => ClipFailure::Other(format!("{error:?}")),
+    }
+}
+
+async fn copy(from: &std::path::Path, to: &files::PendingDownload) -> Result<(), ClipFailure> {
+    let kind = |error: std::io::Error| ClipFailure::Other(error.kind().to_string());
+    let written = |error: FileWriteError| match error {
+        FileWriteError::Full => ClipFailure::LowDisk,
+        error => ClipFailure::Other(format!("{error:?}")),
+    };
+    let mut file = tokio::fs::File::open(from).await.map_err(kind)?;
+    let length = file.metadata().await.map_err(kind)?.len();
+    to.set_length(Some(length)).await.map_err(written)?;
     let mut piece = vec![0; PIECE];
     loop {
         let read = file.read(&mut piece).await.map_err(kind)?;
         if read == 0 {
-            break;
+            return Ok(());
         }
-        pending
-            .write(&piece[..read])
-            .await
-            .map_err(|reason| format!("{reason:?}"))?;
+        to.write(&piece[..read]).await.map_err(written)?;
     }
-    pending
-        .commit()
-        .await
-        .map_err(|reason| format!("{reason:?}"))?;
-    Ok(())
 }
 
 #[cfg(test)]

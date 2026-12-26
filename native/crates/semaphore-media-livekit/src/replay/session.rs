@@ -79,7 +79,11 @@ impl Shared {
     /// The worker's last word: everyone who still wants the files gets them.
     fn hand_over(&self, recorder: Option<&Arc<Recorder>>) {
         let keeps = self.keeps.lock().unwrap_or_else(|p| p.into_inner()).take();
-        for keep in keeps.into_iter().flatten().filter_map(|keep| keep.upgrade()) {
+        for keep in keeps
+            .into_iter()
+            .flatten()
+            .filter_map(|keep| keep.upgrade())
+        {
             keep.give(recorder.and_then(|r| r.snapshot().map(|files| (files, r.clone()))));
         }
     }

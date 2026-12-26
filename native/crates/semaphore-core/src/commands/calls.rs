@@ -1058,16 +1058,17 @@ impl State {
             };
             match status {
                 LocalReplayStatus::Off => ReplayState::Off,
-                LocalReplayStatus::Recording | LocalReplayStatus::DiskFull { buffered: true } => {
-                    let share = media_local
-                        .and_then(|local| local.screen_tracks.as_ref())
-                        .map_or("", |tracks| tracks.video_sid.as_str());
-                    ReplayState::Recording {
-                        session_id: format!("local-{share}"),
-                    }
-                }
-                LocalReplayStatus::DiskFull { buffered: false } => failed(LOCAL_REPLAY_LOW_DISK),
-                LocalReplayStatus::Failed => failed(LOCAL_REPLAY_FAILED),
+                LocalReplayStatus::Recording { recording }
+                | LocalReplayStatus::DiskFull {
+                    recording,
+                    buffered: true,
+                } => ReplayState::Recording {
+                    session_id: format!("local-{recording}"),
+                },
+                LocalReplayStatus::DiskFull {
+                    buffered: false, ..
+                } => failed(LOCAL_REPLAY_LOW_DISK),
+                LocalReplayStatus::Failed { .. } => failed(LOCAL_REPLAY_FAILED),
             }
         };
         if self.voice.replay != state {
@@ -1130,7 +1131,6 @@ impl State {
 }
 
 impl Core {
-    /// The platform's sleep inhibitor, held while a call runs.
     /// Replays are recorded on this computer: what that recording is doing now. Once said, the
     /// server is never asked to buffer a share. `ViewKey::Voice` says when it changed.
     pub fn set_local_replay(&self, status: LocalReplayStatus) {
@@ -1165,6 +1165,7 @@ impl Core {
         })
     }
 
+    /// The platform's sleep inhibitor, held while a call runs.
     pub fn set_keep_awake(&self, keep_awake: Arc<dyn KeepAwake>) {
         self.write(|state, _| state.w4_platform.keep_awake = Some(keep_awake));
     }

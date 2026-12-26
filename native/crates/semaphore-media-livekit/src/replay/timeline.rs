@@ -408,6 +408,9 @@ mod tests {
         };
         let untouched = record(None);
         assert_eq!(untouched.len(), 300);
-        assert!(record(Some(503_000)) == untouched, "the snapshots changed the sound");
+        assert!(
+            record(Some(503_000)) == untouched,
+            "the snapshots changed the sound"
+        );
     }
 }

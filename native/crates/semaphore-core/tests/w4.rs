@@ -1890,30 +1890,63 @@ async fn a_local_replay_follows_the_recording_and_never_asks_the_server() {
     rig.settle().await;
     assert_eq!(rig.core.voice().replay, ReplayState::Off, "not recording");
 
-    rig.core.set_local_replay(LocalReplayStatus::Recording);
+    let on = LocalReplayStatus::Recording { recording: 7 };
+    rig.core.set_local_replay(on);
     let recording = ReplayState::Recording {
-        session_id: "local-TR_v".into(),
+        session_id: "local-7".into(),
     };
     assert_eq!(rig.core.voice().replay, recording);
     // A full disk keeps what there is to capture, and says why when there is nothing.
-    rig.core
-        .set_local_replay(LocalReplayStatus::DiskFull { buffered: true });
+    let full = |buffered| LocalReplayStatus::DiskFull {
+        recording: 7,
+        buffered,
+    };
+    rig.core.set_local_replay(full(true));
     assert_eq!(rig.core.voice().replay, recording);
-    rig.core
-        .set_local_replay(LocalReplayStatus::DiskFull { buffered: false });
+    rig.core.set_local_replay(full(false));
     assert_eq!(
         rig.core.voice().replay,
         ReplayState::Failed {
             message: LOCAL_REPLAY_LOW_DISK.into()
         }
     );
-    rig.core.set_local_replay(LocalReplayStatus::Recording);
+    rig.core.set_local_replay(on);
     rig.core.stop_screen_share().await.unwrap();
     rig.settle().await;
     assert_eq!(rig.core.voice().replay, ReplayState::Off);
     assert_eq!(rig.backend.w4.count("replay_start"), 0);
     assert_eq!(rig.backend.w4.count("replay_stop"), 0);
     assert!(rig.core.local_replay_allowed(), "a DM has no roles");
+}
+
+/// Recording on this computer needs the right to capture in the call's community: a member known
+/// to lack it may not. Until the roles have arrived, nobody is stopped.
+#[tokio::test]
+async fn a_local_replay_needs_the_right_to_capture() {
+    let mut rig = in_channel_call(&[ME]).await;
+    let roles = |actions: &[&str]| {
+        common::w5b::user_roles_json(
+            ME,
+            COMMUNITY,
+            &[common::w5b::role_json("member", 100, actions)],
+        )
+    };
+    rig.backend
+        .w5b
+        .answer("my_roles comm", roles(&["READ_MEMBER"]));
+    assert!(rig.core.local_replay_allowed(), "not known yet");
+    rig.settle().await;
+    assert!(!rig.core.local_replay_allowed());
+
+    rig.backend
+        .w5b
+        .answer("my_roles comm", roles(&["CAPTURE_REPLAY"]));
+    rig.core.ingest(event(
+        "roleUpdated",
+        json!({ "communityId": COMMUNITY, "roleId": "member", "roleName": "member" }),
+    ));
+    rig.settle().await;
+    assert!(rig.core.local_replay_allowed());
 }
 
 #[tokio::test]

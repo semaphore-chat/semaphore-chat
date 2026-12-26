@@ -213,6 +213,8 @@ pub struct StartOptions {
     pub secrets: Arc<dyn SecretStore>,
     pub clock: Arc<dyn Clock>,
     pub data_dir: PathBuf,
+    /// Where replays recorded on this computer go.
+    pub cache_dir: PathBuf,
     pub audio: Option<Arc<dyn AudioIo>>,
     pub heartbeat: Duration,
     /// Cameras and screens: `None` for the platform's, or the rig's fakes.
@@ -233,6 +235,7 @@ pub fn start(options: StartOptions, activity: Arc<Activity>) -> Started {
         video_sources,
         screen_capture,
         system_audio,
+        cache_dir,
     } = options;
     let (events_sender, events) = async_channel::unbounded();
     let (services_sender, services) = async_channel::bounded(1);
@@ -290,10 +293,21 @@ pub fn start(options: StartOptions, activity: Arc<Activity>) -> Started {
             let core = Arc::new(stack.core().clone());
             let frames = voice::wire(&engine, &slot, &runtime, heartbeat, activity.clone());
             let local_replays = crate::local_replays::switched_on().then(|| {
-                let replays = LocalReplays::new(engine.clone(), &data_dir, activity.clone());
-                replays.start(Arc::downgrade(&core), runtime.handle());
+                let replays = LocalReplays::new(
+                    engine.clone(),
+                    &cache_dir,
+                    runtime.handle().clone(),
+                    activity.clone(),
+                );
+                replays.start(Arc::downgrade(&core));
                 replays
             });
+            if local_replays.is_none() {
+                // What was recorded while the switch was on doesn't stay.
+                runtime
+                    .handle()
+                    .spawn_blocking(move || crate::local_replays::sweep_left(&cache_dir));
+            }
             let services = Services {
                 local_replays,
                 core,

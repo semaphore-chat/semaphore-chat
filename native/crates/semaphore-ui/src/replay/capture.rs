@@ -19,8 +19,8 @@ use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{
-    CLIP_NAME_MAX_LENGTH, CaptureRequest, ClipDestination, LoadState, ReplayMinutes,
-    ReplaySessionView, ReplayState,
+    CLIP_NAME_MAX_LENGTH, CaptureRequest, ClipDestination, LOCAL_REPLAY_LOW_DISK, LoadState,
+    ReplayMinutes, ReplaySessionView, ReplayState,
 };
 use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::SPACE_SM;
@@ -772,6 +772,25 @@ impl Render for CaptureReplayDialog {
             )),
             _ => None,
         };
+        // Seen without scrolling, also on a phone: under the status line. A status line that
+        // says the same stands alone.
+        let low_disk = [&self.screen_note, &self.failed]
+            .into_iter()
+            .any(|line| line.as_deref() == Some(LOCAL_REPLAY_LOW_DISK));
+        let low_disk =
+            (low_disk && !matches!(self.status(cx), BufferStatus::Failed { .. })).then(|| {
+                div()
+                    .id("capture-low-disk")
+                    .test_support()
+                    .mb(px(SPACE_SM))
+                    .child(Alert::new(
+                        "replay-capture-low-disk",
+                        Severity::Warning,
+                        LOCAL_REPLAY_LOW_DISK,
+                    ))
+            });
+        let other =
+            |line: &Option<String>| line.clone().filter(|line| line != LOCAL_REPLAY_LOW_DISK);
         let note = (!self.trim_on).then(|| {
             div()
                 .mt(px(16.))
@@ -781,12 +800,18 @@ impl Render for CaptureReplayDialog {
                 .child(
                     text(
                         Variant::Body2,
-                        format!(
-                            "Note: The replay will be captured from your current screen share \
-                             buffer. Make sure you've been sharing your screen for at least {} \
-                             to capture the full duration.",
-                            model::preset_label(self.minutes)
-                        ),
+                        if self.ended {
+                            "Note: The replay will be captured from what was recorded before \
+                             you stopped sharing."
+                                .to_owned()
+                        } else {
+                            format!(
+                                "Note: The replay will be captured from your current screen \
+                                 share buffer. Make sure you've been sharing your screen for at \
+                                 least {} to capture the full duration.",
+                                model::preset_label(self.minutes)
+                            )
+                        },
                     )
                     .text_color(sem.role.text_secondary),
                 )
@@ -803,6 +828,7 @@ impl Render for CaptureReplayDialog {
                 self.status_line(cx)
                     .map(|line| div().mb(px(SPACE_SM)).child(line)),
             )
+            .children(low_disk)
             .when(self.processing, |body| {
                 body.child(
                     div()
@@ -932,7 +958,7 @@ impl Render for CaptureReplayDialog {
                         message,
                     ))
             }))
-            .children(self.screen_note.clone().map(|message| {
+            .children(other(&self.screen_note).map(|message| {
                 div()
                     .id("capture-screen-note")
                     .test_support()
@@ -946,7 +972,7 @@ impl Render for CaptureReplayDialog {
                     .mt(px(16.))
                     .child(Alert::new("replay-capture-busy", Severity::Info, message))
             }))
-            .children(self.failed.clone().map(|message| {
+            .children(other(&self.failed).map(|message| {
                 div().mt(px(16.)).child(Alert::new(
                     "replay-capture-alert-4",
                     Severity::Danger,

@@ -864,6 +864,7 @@ pub(super) mod tests {
             time: semaphore_ui::messages::TimeFormat::fixed(0),
             scrollbar: false,
             data_dir: std::path::PathBuf::new(),
+            cache_dir: std::path::PathBuf::new(),
             watch_os: false,
             audio: None,
             video_sources: None,
