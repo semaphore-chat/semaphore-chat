@@ -20,6 +20,7 @@ import {
 } from '../../utils/sessionRefreshPolicy';
 import { Route, Routes, useLocation } from 'react-router-dom';
 import { readDesktopSignInNotice, showDesktopSignInNotice } from '../../data/signInNotice';
+import { fakeHomeScreenApp } from '../test-utils/fakeHomeScreenApp';
 
 vi.mock('../../api-client/client.gen', async (importOriginal) => {
   const { createClient, createConfig } = await import('../../api-client/client');
@@ -1267,5 +1268,52 @@ describe('AuthGate: a page load that finds the session gone (I5)', () => {
     });
     expect(readDesktopSignInNotice()).toBe(false);
     expect(sessionStorage.getItem('semaphore-design-preview')).toBe('lounge');
+  });
+
+  // ─── iOS Home Screen app ───────────────────────────────────────
+
+  describe('a Home Screen app on iOS', () => {
+    let restore = () => {};
+    let refreshes = 0;
+    let logouts = 0;
+    beforeEach(() => {
+      clearTokens();
+      localStorage.clear();
+      endRefreshCooldown();
+      socketProviderMounted = false;
+      restore = fakeHomeScreenApp();
+      refreshes = 0;
+      logouts = 0;
+      mockOnboardingOk();
+      server.use(
+        http.post(`${BASE_URL}/api/auth/refresh`, () => {
+          refreshes++;
+          return HttpResponse.json({ accessToken: validToken() });
+        }),
+        http.post(`${BASE_URL}/api/auth/logout`, () => {
+          logouts++;
+          return HttpResponse.json({});
+        }),
+      );
+    });
+    afterEach(() => restore());
+
+    it('shows the login page on its first start, without using or ending the copied session', async () => {
+      renderAuthGate();
+
+      expect(await screen.findByTestId('login')).toBeInTheDocument();
+      expect(refreshes).toBe(0);
+      expect(logouts).toBe(0);
+      expect(socketProviderMounted).toBe(false);
+    });
+
+    it('stays signed in when it already had a session before the update', async () => {
+      localStorage.setItem('semaphore:deviceId:/api', 'from-before-the-update');
+
+      renderAuthGate();
+
+      expect(await screen.findByTestId('home')).toBeInTheDocument();
+      expect(refreshes).toBe(1);
+    });
   });
 });

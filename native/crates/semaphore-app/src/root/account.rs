@@ -11,14 +11,16 @@ use crate::settings::{InputMode, MicQuality, ShareSize};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::CoreEvent;
-use semaphore_core::model::{LoadState, SessionState, ShareResolution, ViewKey};
+use semaphore_core::model::{
+    LoadState, SessionState, ShareResolution, ViewKey, local_replay_minutes,
+};
 use semaphore_ui::kit::Severity;
 use semaphore_ui::nav::Route;
 use semaphore_ui::settings::{
     AppearanceEvent, AppearanceSettings, CameraTestEvent, DesktopAppEvent, DesktopAppSettings,
     DesktopAppState, DeviceLists, DeviceOption, EncoderOption, LinkHandler, PrivacyEvent,
-    PrivacySettings, Processing, SettingsScreen, SettingsShellEvent, SettingsTab, ShareQuality,
-    VoiceLimits, VoiceSettingsEvent, VoiceVideoSettings, VoiceVideoState,
+    PrivacySettings, Processing, ReplayRate, SettingsScreen, SettingsShellEvent, SettingsTab,
+    ShareQuality, VoiceLimits, VoiceSettingsEvent, VoiceVideoSettings, VoiceVideoState,
 };
 
 /// How often the mic test's meter is fed while a test runs.
@@ -160,6 +162,14 @@ impl AppRoot {
             CoreEvent::ViewChanged {
                 view: ViewKey::Dictionary,
             } => self.refresh_dictionary(cx),
+            CoreEvent::ViewChanged {
+                view: ViewKey::Session,
+            } => {
+                let limit = self.clip_limit(cx);
+                if let Some(tab) = self.voice_tab(cx) {
+                    tab.update(cx, |tab, cx| tab.set_replay_limit(limit, cx));
+                }
+            }
             _ => {}
         }
     }
@@ -289,7 +299,15 @@ impl AppRoot {
         let state = voice_state(&self.settings.get().voice);
         let devices = self.device_lists();
         let openh264 = self.openh264.status.clone();
+        // The Replay length setting is there only while replays are recorded here.
+        let rate = self
+            .services(cx)
+            .and_then(|services| services.local_replays.clone())
+            .map(|_| replay_rate as ReplayRate);
+        let limit = self.clip_limit(cx);
         tab.update(cx, |tab, cx| {
+            tab.set_local_replay(rate, cx);
+            tab.set_replay_limit(limit, cx);
             tab.set_devices(devices, window, cx);
             tab.set_state(state, window, cx);
             tab.set_openh264_status(openh264, cx);
@@ -315,6 +333,12 @@ impl AppRoot {
                 .ok();
         })
         .detach();
+    }
+
+    /// The largest clip this server takes from this computer, once it has said.
+    pub(super) fn clip_limit(&self, cx: &App) -> Option<u64> {
+        let core = self.core(cx)?;
+        core.takes_clip_uploads().then(|| core.max_clip_bytes())?
     }
 
     fn device_lists(&self) -> DeviceLists {
@@ -344,6 +368,16 @@ impl AppRoot {
         }
     }
 
+    /// The length and share quality that recordings on this computer go by.
+    pub(super) fn apply_replay_settings(&self, cx: &App) {
+        if let Some(replays) = self
+            .services(cx)
+            .and_then(|services| services.local_replays.clone())
+        {
+            replays.apply_settings(&self.settings.get().voice);
+        }
+    }
+
     fn on_voice_settings(
         &mut self,
         _: &Entity<VoiceVideoSettings>,
@@ -367,6 +401,7 @@ impl AppRoot {
                 if let Some(voice) = &self.voice {
                     voice.apply_settings(&self.settings.get().voice);
                 }
+                self.apply_replay_settings(cx);
                 // The in-app players play on the same output as calls.
                 if let Some(players) = &self.players {
                     players.set_output_device(self.settings.get().voice.output_device.clone());
@@ -989,6 +1024,11 @@ impl AppRoot {
     }
 }
 
+/// What a share at this quality records, for the Replay length line.
+fn replay_rate(share: &ShareQuality) -> Option<u64> {
+    crate::local_replays::quality_bits(share.resolution, share.fps, share.audio)
+}
+
 /// The voice tab's values, from the local settings.
 pub fn voice_state(voice: &crate::settings::VoiceSettings) -> VoiceVideoState {
     VoiceVideoState {
@@ -1020,6 +1060,7 @@ pub fn voice_state(voice: &crate::settings::VoiceSettings) -> VoiceVideoState {
         openh264: voice.openh264,
         video_encoder: voice.video_encoder.clone(),
         soundboard_volume: voice.soundboard_volume,
+        replay_minutes: voice.replay_minutes,
     }
 }
 
@@ -1049,6 +1090,7 @@ pub fn apply_voice_state(voice: &mut crate::settings::VoiceSettings, state: &Voi
     voice.openh264 = state.openh264;
     voice.video_encoder = state.video_encoder.clone();
     voice.soundboard_volume = state.soundboard_volume.min(100);
+    voice.replay_minutes = local_replay_minutes(u64::from(state.replay_minutes));
 }
 
 fn share_size(resolution: ShareResolution) -> ShareSize {
@@ -1074,6 +1116,7 @@ mod tests {
             push_to_talk_key: Some("f13".into()),
             openh264: false,
             video_encoder: Some("vaapi:/dev/dri/renderD128".into()),
+            replay_minutes: 20,
             ..VoiceSettings::default()
         };
         voice.screen_share.resolution = ShareSize::P720;

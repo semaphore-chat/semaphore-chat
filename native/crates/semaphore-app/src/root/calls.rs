@@ -793,6 +793,7 @@ impl AppRoot {
         if let Some(voice) = &self.voice {
             voice.apply_settings(&self.settings.get().voice);
         }
+        self.apply_replay_settings(cx);
         if let (Some(core), Some(account)) = (self.core(cx), self.people(cx)) {
             for (user_id, percent) in self.settings.get().user_volumes_of(&account) {
                 core.set_participant_volume(user_id, u32::from(percent));

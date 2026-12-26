@@ -596,11 +596,11 @@ impl ServerRoot {
                 self.local_snapshot(dialog, generation, window, cx);
             }
             CaptureEvent::DownloadOnly {
-                minutes,
+                minutes: _,
                 trim,
                 snapshot_id,
             } if self.local_capture().is_some() => {
-                let part = (minutes, trim, snapshot_id);
+                let part = (trim, snapshot_id);
                 self.save_local(dialog, part, window, cx);
             }
             CaptureEvent::NeedSnapshot(generation) => {
