@@ -396,6 +396,10 @@ describe('Uploaded clips (e2e)', () => {
     );
     // The instance owner too
     await register('owner', { fileId }).expect(404);
+    // The one answer after which an app may send the file again
+    expect((theirs.body as { errorCode: string }).errorCode).toBe(
+      'CLIP_UPLOAD_NOT_FOUND',
+    );
 
     expect((theirs.body as { message: string }).message).toBe(
       (missing.body as { message: string }).message,
@@ -627,16 +631,26 @@ describe('Uploaded clips (e2e)', () => {
     });
     const fileId = await uploaded('maker');
 
-    await register('maker', {
+    const inChannel = await register('maker', {
       fileId,
       destination: 'channel',
       targetChannelId: locked,
     }).expect(403);
-    await register('maker', {
+    const inDm = await register('maker', {
       fileId,
       destination: 'dm',
       targetDirectMessageGroupId: group,
     }).expect(403);
+    const gone = await register('maker', {
+      fileId,
+      destination: 'channel',
+      targetChannelId: randomUUID(),
+    }).expect(404);
+    for (const res of [inChannel, inDm, gone]) {
+      expect((res.body as { errorCode: string }).errorCode).toBe(
+        'CLIP_DESTINATION_REFUSED',
+      );
+    }
 
     expect(await clipsOf(fileId)).toHaveLength(0);
     expect(await messagesWith(fileId)).toHaveLength(0);

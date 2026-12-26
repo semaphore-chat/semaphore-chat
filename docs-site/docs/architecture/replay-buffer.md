@@ -47,11 +47,13 @@ The length is read from the times of the file's packets, not from the number in 
 check doesn't promise that every frame plays.
 
 Clips are checked one at a time, like other uploads. A `503` (retryable) means the server is busy: ask again. A `422`
-about the file releases the upload and its storage at once. After any other refusal the upload stays.
+about the file releases the upload and its storage at once. After any other refusal the upload stays. Two error codes
+tell an app what a refusal was about: `CLIP_UPLOAD_NOT_FOUND` (the upload is gone, so the file has to be sent again)
+and `CLIP_DESTINATION_REFUSED` (a new clip can't be posted where asked; the library still takes it).
 
 With a `channelId` the person needs permission to capture replays in that channel at the time of the request. Without
 one (a DM call), no capture permission is checked. Posting needs the same permissions as sharing any clip. An upload
 can be attached to a message only once it is a clip. One that is never registered is released after seven days.
 
-`hasVoices` is what the app says; the server can't check it. Public settings report `apiLevel` 2 or higher on a server
+`hasVoices` means anyone's voice is in the clip, the uploader's own microphone included. It is what the app says; the server can't check it. Public settings report `apiLevel` 2 or higher on a server
 that takes these uploads.

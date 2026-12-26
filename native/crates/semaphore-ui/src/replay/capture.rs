@@ -10,8 +10,11 @@ use super::model::{self, BufferStatus, Choices, DEFAULT_PRESET, PRESETS};
 use super::picker::{Picker, confirmed};
 use super::trim::{TrimEvent, TrimTimeline};
 use super::{CaptureEvent, CaptureTarget, DestinationKind};
+use crate::downloads as words;
+use crate::format::file_size;
 use crate::kit::{
-    Alert, Button, Dialog, Radio, Severity, Spinner, Switch, TextField, Variant, text, text_state,
+    Alert, AttachmentKind, AttachmentTile, Button, Dialog, Radio, Severity, Spinner, Switch,
+    TextField, Variant, text, text_state,
 };
 use crate::panel::common::is_phone;
 use crate::theme::SemTheme as _;
@@ -19,8 +22,9 @@ use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{
-    CLIP_NAME_MAX_LENGTH, CaptureRequest, ClipDestination, LOCAL_REPLAY_LOW_DISK, LoadState,
-    ReplayMinutes, ReplaySessionView, ReplayState,
+    CLIP_MAYBE_SAVED, CLIP_NAME_MAX_LENGTH, CLIP_SAVING, CaptureRequest, ClipDestination,
+    ClipUploadView, LOCAL_REPLAY_LOW_DISK, LoadState, ReplayMinutes, ReplaySessionView,
+    ReplayState,
 };
 use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::SPACE_SM;
@@ -33,6 +37,9 @@ pub const SNAPSHOT_RENEWED: &str =
 /// While a queued clip is made, as the web's snackbar says it.
 pub const PROCESSING: &str = "Making your clip. We'll let you know when it's saved.";
 
+/// Said when the dialog closes on a clip that is still being sent.
+pub const CLIP_UPLOADING: &str = "Uploading your clip. We'll let you know when it's saved.";
+
 /// What the name field says when the name is too long.
 pub(super) const NAME_TOO_LONG: &str = "A clip name is at most 100 characters.";
 
@@ -43,6 +50,8 @@ struct Saved {
     /// The switch's change is on its way.
     busy: bool,
     failed: Option<String>,
+    /// The clip is saved, and this says what didn't go: its message.
+    note: Option<String>,
 }
 
 pub struct CaptureReplayDialog {
@@ -71,9 +80,13 @@ pub struct CaptureReplayDialog {
     screen_note: Option<String>,
     /// A replay request got a busy (503) answer: the server's words while core waits to retry.
     busy_note: Option<String>,
-    /// The replay is recorded on this computer: it can be downloaded only, and the owner keeps
-    /// the buffer's length up to date.
+    /// The replay is recorded on this computer: the owner keeps the buffer's length up to date
+    /// and sends the clip itself.
     local: bool,
+    /// Local, and the server can't take a clip made here: it can be downloaded only.
+    download_only: bool,
+    /// Local: the clip on its way to the server.
+    upload: Option<ClipUploadView>,
     /// Local, and the share has ended.
     ended: bool,
     /// The buffered seconds the session view last gave and when: the status line counts from them.
@@ -132,6 +145,8 @@ impl CaptureReplayDialog {
             screen_note: None,
             busy_note: None,
             local: false,
+            download_only: false,
+            upload: None,
             ended: false,
             buffered: None,
             ticker: None,
@@ -177,12 +192,45 @@ impl CaptureReplayDialog {
         cx.notify();
     }
 
-    /// The replay is recorded on this computer: "Download only", with a line that says so.
-    /// Say it before the dialog is first drawn.
+    /// The replay is recorded on this computer. Say it before the dialog is first drawn.
     pub fn set_local(&mut self, cx: &mut Context<Self>) {
         self.local = true;
-        self.target = CaptureTarget::Download;
         cx.notify();
+    }
+
+    /// Local: whether the server takes a clip made here. While it doesn't, only "Download only"
+    /// is left, with a line that says why.
+    pub fn set_clip_server(&mut self, takes: bool, cx: &mut Context<Self>) {
+        self.download_only = !takes;
+        if self.download_only {
+            self.target = CaptureTarget::Download;
+        }
+        cx.notify();
+    }
+
+    /// Local: the clip on its way or stopped, `None` once it is over. The controls wait for
+    /// one on its way.
+    pub fn set_upload(&mut self, upload: Option<ClipUploadView>, cx: &mut Context<Self>) {
+        if upload
+            .as_ref()
+            .is_some_and(|upload| upload.failed.is_none())
+        {
+            self.busy = false;
+            self.failed = None;
+        }
+        self.upload = upload;
+        cx.notify();
+    }
+
+    fn sending(&self) -> bool {
+        self.upload
+            .as_ref()
+            .is_some_and(|upload| upload.failed.is_none())
+    }
+
+    /// The clip on its way, for rigs and the owner.
+    pub fn upload(&self) -> Option<&ClipUploadView> {
+        self.upload.as_ref()
     }
 
     /// The local recording's buffer: `seconds` of it, of the recording `recording` names (another
@@ -240,8 +288,17 @@ impl CaptureReplayDialog {
             public: false,
             busy: false,
             failed: None,
+            note: None,
         });
         cx.notify();
+    }
+
+    /// What didn't go with the saved clip.
+    pub fn set_saved_note(&mut self, note: Option<String>, cx: &mut Context<Self>) {
+        if let Some(saved) = &mut self.saved {
+            saved.note = note;
+            cx.notify();
+        }
     }
 
     /// The switch's change ended: the clip is `public` now, or `error` says why it didn't change.
@@ -353,7 +410,7 @@ impl CaptureReplayDialog {
 
     /// The controls wait: a capture on its way or a clip being made.
     fn waiting(&self) -> bool {
-        self.busy || self.processing
+        self.busy || self.processing || self.sending()
     }
 
     pub fn trim(&self) -> &Entity<TrimTimeline> {
@@ -599,7 +656,7 @@ impl CaptureReplayDialog {
                 self.target == target,
             )
             .description(caption)
-            .disabled(self.waiting())
+            .disabled(self.waiting() || (self.download_only && target != CaptureTarget::Download))
             .on_select({
                 let view = cx.weak_entity();
                 move |_, cx| {
@@ -608,6 +665,78 @@ impl CaptureReplayDialog {
                 }
             }),
         )
+    }
+
+    /// The clip on its way, drawn as an attachment on its way is: the bar, or why it stopped
+    /// and what is left to do with it.
+    fn upload_tile(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let upload = self.upload.as_ref()?;
+        let id = upload.id;
+        let detail = if upload.saving {
+            CLIP_SAVING.to_owned()
+        } else {
+            file_size(upload.size_bytes)
+        };
+        let mut tile =
+            AttachmentTile::new("capture-upload", AttachmentKind::File, upload.title.clone())
+                .detail(detail);
+        let mut below = None;
+        tile = match &upload.failed {
+            Some(error) => {
+                let view = cx.weak_entity();
+                let tile = tile.error(error.line().to_owned());
+                let tile = if error.retryable {
+                    tile.on_retry(move |_, cx| {
+                        view.update(cx, |_, cx| cx.emit(CaptureEvent::RetryUpload(id)))
+                            .ok();
+                    })
+                } else {
+                    tile
+                };
+                let download = Button::new("capture-download-instead", words::DOWNLOAD_INSTEAD)
+                    .soft()
+                    .start_icon(LoungeIcon::Download)
+                    .on_click(
+                        cx.listener(move |_, _, _, cx| cx.emit(CaptureEvent::DownloadUpload(id))),
+                    );
+                let library = upload.destination_refused.then(|| {
+                    Button::new("capture-upload-library", words::SAVE_TO_LIBRARY)
+                        .soft()
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.emit(CaptureEvent::UploadToLibrary(id))
+                        }))
+                });
+                let maybe = upload.maybe_saved.then(|| {
+                    let color = cx.sem().role.text_secondary;
+                    div()
+                        .id("capture-maybe-saved")
+                        .test_support()
+                        .child(text(Variant::Body2, CLIP_MAYBE_SAVED).text_color(color))
+                });
+                below = Some(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(SPACE_SM))
+                        .mt(px(SPACE_SM))
+                        .children(maybe)
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .gap(px(SPACE_SM))
+                                .child(download)
+                                .children(library),
+                        ),
+                );
+                tile
+            }
+            None => {
+                let fraction = upload.sent_bytes as f32 / upload.size_bytes.max(1) as f32;
+                tile.progress((fraction * 100.).clamp(0., 100.))
+            }
+        };
+        Some(div().mb(px(SPACE_SM)).child(tile).children(below))
     }
 
     fn status_line(&self, cx: &App) -> Option<AnyElement> {
@@ -678,6 +807,16 @@ impl CaptureReplayDialog {
             .gap(px(12.))
             .child(text(Variant::Subtitle1, "Recording saved").text_color(sem.role.text))
             .child(text(Variant::Body2, self.sent_name.clone()).text_color(sem.role.text_secondary))
+            .children(saved.note.clone().map(|note| {
+                div()
+                    .id("capture-not-posted")
+                    .test_support()
+                    .child(Alert::new(
+                        "replay-capture-not-posted",
+                        Severity::Warning,
+                        note,
+                    ))
+            }))
             .child(
                 Switch::new("capture-public", "Visible on profile", saved.public)
                     .disabled(saved.busy)
@@ -717,8 +856,14 @@ impl Render for CaptureReplayDialog {
         } else {
             600.
         };
-        // A phone's footer stacks its buttons, so it needs more of the height.
-        let chrome = if phone { 200. } else { 180. };
+        // A phone's footer stacks its buttons, so it needs more of the height, and more again
+        // with the clip's own Cancel or Discard.
+        let third = self.upload.as_ref().is_some_and(|upload| !upload.saving);
+        let chrome = match (phone, third) {
+            (true, true) => 248.,
+            (true, false) => 200.,
+            (false, _) => 180.,
+        };
         let body_max = (f32::from(viewport.height) - chrome).max(240.);
         let sem = cx.sem().clone();
         let can_capture = self.status(cx).can_capture();
@@ -829,6 +974,7 @@ impl Render for CaptureReplayDialog {
                     .map(|line| div().mb(px(SPACE_SM)).child(line)),
             )
             .children(low_disk)
+            .children(self.upload_tile(cx))
             .when(self.processing, |body| {
                 body.child(
                     div()
@@ -904,41 +1050,34 @@ impl Render for CaptureReplayDialog {
                     .mt(px(SPACE_SM))
                     .child(heading("What would you like to do with the clip?")),
             )
-            .when(!self.local, |body| {
-                body.child(self.target_row(
-                    CaptureTarget::Library,
-                    "Save to my library",
-                    "Access later from your profile",
-                    cx,
-                ))
-                .child(self.target_row(
-                    CaptureTarget::Channel,
-                    "Share to channel",
-                    "Post in a channel and save to your library",
-                    cx,
-                ))
-                .child(self.target_row(
-                    CaptureTarget::Dm,
-                    "Share to DM",
-                    "Send to a conversation and save to your library",
-                    cx,
-                ))
-            })
-            .when(self.local, |body| {
-                body.child(
-                    div()
-                        .id("capture-download-only")
-                        .test_support()
-                        .mb(px(SPACE_SM))
-                        .child(
-                            text(
-                                Variant::Body2,
-                                semaphore_core::model::LOCAL_REPLAY_DOWNLOAD_ONLY,
-                            )
+            .children(self.download_only.then(|| {
+                div()
+                    .id("capture-download-only")
+                    .test_support()
+                    .mb(px(SPACE_SM))
+                    .child(
+                        text(Variant::Body2, semaphore_core::model::CLIP_SERVER_TOO_OLD)
                             .text_color(sem.role.text_secondary),
-                        ),
-                )
-            })
+                    )
+            }))
+            .child(self.target_row(
+                CaptureTarget::Library,
+                "Save to my library",
+                "Access later from your profile",
+                cx,
+            ))
+            .child(self.target_row(
+                CaptureTarget::Channel,
+                "Share to channel",
+                "Post in a channel and save to your library",
+                cx,
+            ))
+            .child(self.target_row(
+                CaptureTarget::Dm,
+                "Share to DM",
+                "Send to a conversation and save to your library",
+                cx,
+            ))
             .child(self.target_row(
                 CaptureTarget::Download,
                 "Download only",
@@ -979,8 +1118,25 @@ impl Render for CaptureReplayDialog {
                     message,
                 ))
             }));
+        let uploading = self.upload.as_ref().map(|upload| upload.id);
+        // A stopped upload waits: nothing is on its way, and another clip may be captured.
+        let sending = self.sending();
+        // While the server saves it, it's too late to cancel.
+        let discard = self
+            .upload
+            .as_ref()
+            .filter(|upload| !upload.saving)
+            .map(|upload| {
+                let label = if upload.failed.is_some() {
+                    words::DISCARD_CLIP
+                } else {
+                    "Cancel upload"
+                };
+                (upload.id, label)
+            });
         let label = match (self.busy, self.target) {
             _ if self.processing => "Making clip...",
+            _ if sending => "Uploading...",
             (true, CaptureTarget::Download) => "Downloading...",
             (true, _) => "Capturing...",
             _ => "Capture",
@@ -993,11 +1149,28 @@ impl Render for CaptureReplayDialog {
             })
             .body(body)
             .action(
-                Button::new("capture-cancel", "Cancel")
-                    .ghost()
-                    .disabled(self.busy)
-                    .on_click(move |_, _, cx| close(cx)),
+                // With a clip on its way, closing leaves it going: stopping it has its own button.
+                Button::new(
+                    "capture-cancel",
+                    if uploading.is_some() {
+                        "Close"
+                    } else {
+                        "Cancel"
+                    },
+                )
+                .ghost()
+                .disabled(self.busy)
+                .on_click(move |_, _, cx| close(cx)),
             )
+            .when_some(discard, |dialog, (id, label)| {
+                dialog.action(
+                    Button::new("capture-cancel-upload", label)
+                        .ghost()
+                        .on_click(
+                            cx.listener(move |_, _, _, cx| cx.emit(CaptureEvent::CancelUpload(id))),
+                        ),
+                )
+            })
             .action(
                 // The actions row is padded 8 px, the body 24: on desktop the button ends where
                 // the body does instead of past it (a phone keeps the row's own edge).
@@ -1005,8 +1178,8 @@ impl Render for CaptureReplayDialog {
                     Button::new("capture-go", label)
                         .primary()
                         .start_icon(LoungeIcon::Video)
-                        .disabled(!can_capture)
-                        .loading(self.waiting())
+                        .disabled(!can_capture || sending)
+                        .loading(self.busy || self.processing || sending)
                         .on_click(move |_, _, cx| {
                             view.update(cx, |dialog, cx| dialog.capture(cx)).ok();
                         }),

@@ -279,6 +279,8 @@ pub mod enums {
             UploadTargetNotAllowed = "UPLOAD_TARGET_NOT_ALLOWED",
             StorageQuotaExceeded = "STORAGE_QUOTA_EXCEEDED",
             ReplayUnsupportedCodec = "REPLAY_UNSUPPORTED_CODEC",
+            ClipUploadNotFound = "CLIP_UPLOAD_NOT_FOUND",
+            ClipDestinationRefused = "CLIP_DESTINATION_REFUSED",
             InviteNotFound = "INVITE_NOT_FOUND",
             InviteExpired = "INVITE_EXPIRED",
             InviteExhausted = "INVITE_EXHAUSTED",
@@ -2214,7 +2216,8 @@ pub mod types {
             default
         )]
         pub has_thumbnail: ::std::option::Option<bool>,
-        /**Other people's voices are in it, as the app that made it said. False for
+        /**Anyone's voice is in it, its owner's own microphone included, as the app
+        that made it said. False for
         a clip the server captured. Missing on a server older than this field (below the contract's floor): None.*/
         #[serde(
             rename = "hasVoices",
@@ -7154,7 +7157,7 @@ pub mod types {
         pub destination: ::std::option::Option<semaphore_wire::enums::RegisterClipDestination>,
         #[serde(rename = "fileId")]
         pub file_id: ::uuid::Uuid,
-        ///Other people's voices are in the file.
+        ///Anyone's voice is in the file, the uploader's own microphone included.
         #[serde(rename = "hasVoices")]
         pub has_voices: bool,
         ///A name for the clip; it also names the downloaded file.
@@ -7246,7 +7249,8 @@ pub mod types {
         ///Whether /file/{fileId}/thumbnail has a picture of the clip
         #[serde(rename = "hasThumbnail")]
         pub has_thumbnail: bool,
-        /**Other people's voices are in it, as the app that made it said. False for
+        /**Anyone's voice is in it, its owner's own microphone included, as the app
+        that made it said. False for
         a clip the server captured.*/
         #[serde(rename = "hasVoices")]
         pub has_voices: bool,

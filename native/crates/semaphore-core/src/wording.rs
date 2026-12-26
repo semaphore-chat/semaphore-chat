@@ -10,6 +10,9 @@ pub const USED_UP: &str = "Used up";
 /// Asked before something would cut a running upload off: a quit, or an update's install.
 pub const UPLOAD_RUNNING: &str = "An upload is still running.";
 
+/// Asked before a quit that would delete a replay clip whose upload stopped.
+pub const CLIP_NOT_UPLOADED: &str = "A clip hasn't been uploaded. Quitting deletes it.";
+
 /// For a failure whose own words may not be shown, where the screen has no line of its own.
 pub const SERVER_ERROR: &str = "The server answered with an error. Try again in a moment.";
 
