@@ -26,14 +26,22 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.dp
 import app.semaphorechat.android.design.Tokens
 import app.semaphorechat.android.kit.Alert
 import app.semaphorechat.android.kit.AlertAction
 import app.semaphorechat.android.kit.AlertSeverity
 import app.semaphorechat.android.kit.LocalSheetWatch
 import kotlinx.coroutines.delay
+
+// The most the replay card takes of the height beside the system bars and the keyboard, the least
+// it is given, and the height under which it says its short form.
+private const val NOTICE_SHARE = 1f / 3
+private val NOTICE_LEAST = 64.dp
+private val SHORT_ROOM = 480.dp
 
 // The most of the height left beside the system bars and the keyboard that the rows take: less
 // with the keyboard up, when there is little and the page needs its header and composer.
@@ -48,6 +56,11 @@ private const val ROWS_SHARE_OVER_KEYBOARD = 1f / 3
  * its header and composer. While the page has a fullscreen overlay up ([LocalSheetWatch]), only
  * [urgent] shows, drawn over the page so what is fullscreen keeps its size; it has all the height.
  *
+ * [bar] (the call bar) stands right under [urgent] and is hidden with [chrome]. [notice] (the
+ * replay card, also shown over a fullscreen overlay) comes after both, so it can never push the
+ * bar's buttons out of view: it gets what they leave of the rows' share, and is told when height
+ * is short (the keyboard is up, or there is little of it).
+ *
  * [over] (the app's sheets) is drawn over everything and composed after the page, so its Back
  * handlers come after the page's and win.
  */
@@ -56,10 +69,12 @@ fun TopChromeLayout(
     chrome: @Composable () -> Unit,
     urgent: @Composable () -> Unit = {},
     over: @Composable () -> Unit = {},
+    bar: @Composable () -> Unit = {},
+    notice: @Composable (short: Boolean) -> Unit = {},
+    insets: WindowInsets = WindowInsets.safeDrawing,
+    keyboard: WindowInsets = WindowInsets.ime,
     content: @Composable () -> Unit,
 ) {
-    val insets = WindowInsets.safeDrawing
-    val keyboard = WindowInsets.ime
     // Read while composing: an overlay up from the first frame registers during the first measure.
     val overlaid = (LocalSheetWatch.current?.fullscreen ?: 0) > 0
     SubcomposeLayout { constraints ->
@@ -72,19 +87,25 @@ fun TopChromeLayout(
             else -> ROWS_SHARE
         }
         val room = (constraints.maxHeight - insets.getTop(this) - insets.getBottom(this)).coerceAtLeast(0)
+        val limit = (room * share).toInt()
+        val short = keyboard.getBottom(this) > 0 || room < SHORT_ROOM.roundToPx()
         val rows = subcompose(TopSlot.Chrome) {
-            Column(
-                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm),
-            ) {
-                urgent()
-                if (!overlaid) chrome()
-            }
+            RowsAroundNotice(
+                limit = limit,
+                most = (room * NOTICE_SHARE).toInt(),
+                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                above = {
+                    urgent()
+                    if (!overlaid) bar()
+                },
+                notice = { notice(short) },
+                below = { if (!overlaid) chrome() },
+            )
         }.map {
             it.measure(
                 Constraints(
                     maxWidth = (constraints.maxWidth - left - right).coerceAtLeast(0),
-                    maxHeight = (room * share).toInt(),
+                    maxHeight = limit,
                 ),
             )
         }
@@ -108,6 +129,39 @@ fun TopChromeLayout(
             page.forEach { it.place(0, below) }
             if (height > 0) rows.forEach { it.place(left, top) }
             sheets.forEach { it.place(0, 0) }
+        }
+    }
+}
+
+/**
+ * The rows, one under the other, with [notice] held to what [above] leaves of [limit] (and to
+ * [most]), so a tall card never pushes what is above it, or itself, out of the rows' share.
+ */
+@Composable
+private fun RowsAroundNotice(
+    limit: Int,
+    most: Int,
+    modifier: Modifier,
+    above: @Composable () -> Unit,
+    notice: @Composable () -> Unit,
+    below: @Composable () -> Unit,
+) {
+    Layout(contents = listOf(above, notice, below), modifier = modifier) { (first, card, rest), constraints ->
+        val gap = Tokens.Space.Sm.roundToPx()
+        val loose = constraints.copy(minHeight = 0)
+        val placeables = first.map { it.measure(loose) }.toMutableList()
+        val used = placeables.sumOf { if (it.height > 0) it.height + gap else 0 }
+        val cap = minOf(limit - used, most).coerceAtLeast(NOTICE_LEAST.roundToPx())
+        placeables += card.map { it.measure(loose.copy(maxHeight = cap)) }
+        placeables += rest.map { it.measure(loose) }
+        val shown = placeables.filter { it.height > 0 }
+        val height = shown.sumOf { it.height } + gap * (shown.size - 1).coerceAtLeast(0)
+        layout(constraints.maxWidth, height) {
+            var y = 0
+            shown.forEach {
+                it.place(0, y)
+                y += it.height + gap
+            }
         }
     }
 }

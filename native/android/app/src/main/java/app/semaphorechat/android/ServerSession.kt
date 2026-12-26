@@ -218,6 +218,8 @@ class ServerSession private constructor(
             undo += { soundboard.close() }
             // Core turns this on when a call starts connecting and off when it ends; idle otherwise.
             core.setKeepAwake(KeepAwake(app))
+            // This app shows the replay notice, so token requests say so (before any join).
+            core.setShowsReplayNotice(true)
             val online = MutableStateFlow(connectivity == null || connectivity.activeNetwork != null)
             val files = FileOpener(app, core, online)
             // What an earlier process left: opened files, saves it cut off, progress notices. Not

@@ -45,7 +45,7 @@ use semaphore_core::model::{
 };
 use semaphore_core::model::{ChannelPreset, RemovalCause, RestoreOutcome, SignOutReason};
 use semaphore_core::model::{
-    PlayingSoundView, ReplayState, ShareTracks, SoundCue, VoiceRoom, WatchedStream,
+    PlayingSoundView, ReplayNotice, ReplayState, ShareTracks, SoundCue, VoiceRoom, WatchedStream,
 };
 use semaphore_core::platform::{Clock, EventSink, ReadMark};
 use semaphore_core::{ConnectionState, Core, CoreError, CoreEvent, NetworkState, ResyncPlan};
@@ -147,6 +147,8 @@ pub struct ChannelRow {
     pub voice_users: Vec<UserView>,
     pub voice_deafened: Vec<String>,
     pub voice_server_muted: Vec<String>,
+    #[uniffi(default = [])]
+    pub voice_replays: Vec<ReplayNotice>,
     pub slowmode_seconds: u32,
     pub permissions: Option<ChannelPermissions>,
     pub preset: ChannelPreset,
@@ -523,6 +525,17 @@ pub struct ParticipantView {
     pub volume_percent: u32,
     pub screen_share_volume_percent: u32,
     pub can_moderate: Option<bool>,
+    #[uniffi(default = false)]
+    pub voice_in_replays: bool,
+    #[uniffi(default = None)]
+    pub replay_label: Option<String>,
+}
+
+#[uniffi::remote(Record)]
+pub struct ReplayNotice {
+    pub user_id: String,
+    pub name: String,
+    pub text: String,
 }
 
 #[uniffi::remote(Record)]
@@ -546,6 +559,8 @@ pub struct VoiceView {
     pub replay: ReplayState,
     pub replay_audio_wait_until_ms: Option<u64>,
     pub ended: Option<VoiceEnded>,
+    #[uniffi(default = [])]
+    pub replay_notices: Vec<ReplayNotice>,
 }
 
 #[uniffi::remote(Record)]

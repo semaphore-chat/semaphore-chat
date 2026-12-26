@@ -1072,6 +1072,20 @@ fun PrivacyScreen(model: PrivacyModel, actions: PrivacyActions, onBack: () -> Un
                 } else if (model.saveFailed) {
                     Alert(AlertSeverity.Danger, SettingsText.PRIVACY_SAVE_FAILED)
                 }
+                model.replay?.let { replay ->
+                    // Stays usable while saving: the last choice wins.
+                    Switch(
+                        checked = replay.on,
+                        onCheckedChange = actions.onKeepVoiceOut,
+                        label = replay.label,
+                        description = replay.note,
+                        enabled = replay.available,
+                    )
+                    if (replay.saving) Text(SettingsText.REPLAY_SAVING, variant = TextVariant.Small, tone = TextTone.Secondary)
+                    replay.problem?.let {
+                        Alert(if (replay.available) AlertSeverity.Danger else AlertSeverity.Info, it)
+                    }
+                }
             }
         }
     }

@@ -1392,7 +1392,8 @@ that field.
 |`secondaryAction`|a `label` and an `onClick`|none|A second text button beside `action` (Join and Decline on an incoming call). It is a choice, not a dismiss: dismissing is `onClose`. The buttons wrap onto a second line when they do not fit.|
 |`onClose`|a function|none|Adds a Dismiss button. Without it the alert cannot be dismissed.|
 |`announce`|true, false|true|Whether screen readers speak it when it appears.|
-|`oneLine`|true, false|false|One line, for the banner row while a phone's on-screen keyboard is up: the title and the text run together and are cut with an ellipsis; the actions and Dismiss stay beside them. The whole text stays in the alert for screen readers. Web kit only so far.|
+|`oneLine`|true, false|false|One line, for the banner row while a phone's on-screen keyboard is up: the title and the text run together and are cut with an ellipsis; the actions and Dismiss stay beside them. The whole text stays in the alert for screen readers. The Android kit has it too.|
+|`compact`|true, false|false|Where height is short (Android kit only so far): the text takes two lines at most, cut at its end, with `action` (drawn as its `icon` when it has one, the label said for it) and Dismiss beside it.|
 
 `warning` and `danger` interrupt screen readers when they appear. `info` and
 `success` wait for a pause. Screen readers speak a live message when it shows

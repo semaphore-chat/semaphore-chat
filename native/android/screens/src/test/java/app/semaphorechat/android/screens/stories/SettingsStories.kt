@@ -35,6 +35,7 @@ import app.semaphorechat.android.screens.AppearanceActions
 import app.semaphorechat.android.screens.PrivacyActions
 import app.semaphorechat.android.screens.PrivacyModel
 import app.semaphorechat.android.screens.PrivacyScreen
+import app.semaphorechat.android.screens.ReplayVoiceModel
 import app.semaphorechat.android.screens.AppearanceModel
 import app.semaphorechat.android.screens.AppearanceScreen
 import app.semaphorechat.android.screens.ChannelLevel
@@ -82,6 +83,9 @@ import app.semaphorechat.android.screens.UpdateState
 import app.semaphorechat.android.screens.TEST_DEVICE_WORDS
 import app.semaphorechat.android.screens.UpdatesScreen
 import app.semaphorechat.android.screens.VoiceSettingsScreen
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 
 private val none: () -> Unit = {}
 private val IN_CALL = DeviceTestModel(inCall = true)
@@ -168,6 +172,27 @@ private val SESSIONS = listOf(
     item("s2", "Firefox on Linux"),
     item("s3", "Semaphore Desktop on Windows"),
 )
+
+/** Android's largest font size. */
+@Composable
+private fun LargestFont(content: @Composable () -> Unit) {
+    val density = LocalDensity.current
+    CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f), content = content)
+}
+
+private fun replayPrivacy(available: Boolean = true, on: Boolean = false, saving: Boolean = false, problem: String? = null) =
+    PrivacyModel(
+        ready = true,
+        on = true,
+        replay = ReplayVoiceModel(
+            "Keep my voice out of replays",
+            "Semaphore Chat apps leave your voice out of replays when this is on. It can't stop someone using a changed app or another recorder.",
+            available = available,
+            on = on,
+            saving = saving,
+            problem = problem,
+        ),
+    )
 
 @Composable
 private fun Privacy(model: PrivacyModel) = PrivacyScreen(model, PrivacyActions(), none)
@@ -406,6 +431,13 @@ val SETTINGS_STORIES: List<Story> = listOf(
     Story("settings-privacy-error") { Privacy(PrivacyModel(failedRead = true)) },
     Story("settings-privacy-saving") { Privacy(PrivacyModel(ready = true, on = false, saving = true)) },
     Story("settings-privacy-held-off") { Privacy(PrivacyModel(ready = true, on = false, heldOff = true)) },
+    Story("settings-privacy-replay-on") { Privacy(replayPrivacy(on = true)) },
+    Story("settings-privacy-replay-saving") { Privacy(replayPrivacy(on = true, saving = true)) },
+    Story("settings-privacy-replay-failed") { Privacy(replayPrivacy(problem = "Couldn't save. Your setting wasn't changed.")) },
+    Story("settings-privacy-replay-unavailable") {
+        Privacy(replayPrivacy(available = false, problem = "This server needs an update before you can turn this on."))
+    },
+    Story("settings-privacy-replay-large-font") { LargestFont { Privacy(replayPrivacy(on = true)) } },
     Story("settings-privacy-save-failed") { Privacy(PrivacyModel(ready = true, on = false, saveFailed = true)) },
 
     Story("settings-sessions") { Sessions(SessionsModel(Load.Ready(SESSIONS))) },
