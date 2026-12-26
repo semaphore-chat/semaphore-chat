@@ -93,12 +93,29 @@ interface FrameReader {
     /** Whether this frame is wanted. Asked for every frame. */
     fun wants(): Boolean
 
-    /** The brightness of a wanted frame. */
-    fun read(frame: LumaFrame)
+    /** The brightness of a wanted frame; null when it could not be had from the frame. */
+    fun read(frame: LumaFrame?)
 }
 
 /** A frame's brightness plane: [height] rows of [stride] bytes, the first [width] of each used. */
 class LumaFrame(val data: ByteArray, val width: Int, val height: Int, val stride: Int)
+
+/** A copy of [buffer]'s Y plane, or null where it cannot be had; the buffer stays the camera's. */
+internal fun luma(buffer: VideoFrame.Buffer): LumaFrame? {
+    val planes = runCatching { buffer.toI420() }.getOrNull() ?: return null
+    return try {
+        runCatching {
+            val stride = planes.strideY
+            val y = planes.dataY.duplicate()
+            // The last row may end at its width rather than its stride.
+            val data = ByteArray(stride * planes.height)
+            y.get(data, 0, minOf(y.remaining(), data.size))
+            LumaFrame(data, planes.width, planes.height, stride)
+        }.getOrNull()
+    } finally {
+        planes.release()
+    }
+}
 
 /**
  * One thread's worth of work for every test: a camera opens and closes slowly, so never on the main
@@ -370,7 +387,7 @@ class AndroidCameraSource(context: Context) : CameraSource {
             )
             track = created
             events.frames()?.let { reader ->
-                sink = VideoSink { frame -> if (reader.wants()) luma(frame)?.let(reader::read) }
+                sink = VideoSink { frame -> if (reader.wants()) reader.read(luma(frame.buffer)) }
                     .also(created::addRenderer)
             }
             shown = Preview(opened, created).also { preview = it }
@@ -395,21 +412,6 @@ class AndroidCameraSource(context: Context) : CameraSource {
         sink = null
         room?.let { runCatching { it.release() } }
         room = null
-    }
-
-    /** A copy of [frame]'s Y plane: the frame itself is the camera's again after this. */
-    private fun luma(frame: VideoFrame): LumaFrame? {
-        val planes = runCatching { frame.buffer.toI420() }.getOrNull() ?: return null
-        return try {
-            val stride = planes.strideY
-            val y = planes.dataY.duplicate()
-            // The last row may end at its width rather than its stride.
-            val data = ByteArray(stride * planes.height)
-            y.get(data, 0, minOf(y.remaining(), data.size))
-            LumaFrame(data, planes.width, planes.height, stride)
-        } finally {
-            planes.release()
-        }
     }
 
     /** Lets go of its renderers before the track goes: a disposed track takes no calls. */

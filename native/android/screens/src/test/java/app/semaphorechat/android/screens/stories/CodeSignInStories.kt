@@ -107,11 +107,14 @@ private val SIGN_IN = SignInState(
 
 private fun signIn() = @Composable { SignInScreen(SIGN_IN, {}, {}, {}, {}, {}, {}, scan = SCAN) }
 
+private const val TYPE_FIRST = "To type the code, first enter your server's address."
+
 /** Signing in with a code: `screen-code-<state>`. */
 val CODE_SIGN_IN_STORIES: List<Story> = listOf(
     Story("screen-code-sign-in-button", ALL_STORY_SIZES, signIn()),
     Story("screen-code-connect-button", ALL_STORY_SIZES, connect(ConnectState())),
-    Story("screen-code-connect-type-first", connect(ConnectState(notice = "To type the code, first enter your server's address."))),
+    Story("screen-code-connect-type-first", connect(ConnectState(typeFirst = TYPE_FIRST))),
+    Story("screen-code-connect-type-first-large-text", large(connect(ConnectState(typeFirst = TYPE_FIRST)))),
     Story("screen-code-connect-button-large-text", large(connect(ConnectState()))),
     Story("screen-code-scanning", ALL_STORY_SIZES, screen(scanning)),
     Story("screen-code-scanning-not-ours", screen(scanning.copy(hint = "That isn't a Semaphore Chat code."))),

@@ -144,10 +144,10 @@ class CodeScannerTest {
         }
 
         /** A frame arrives: whether it was taken. */
-        fun frame(): Boolean {
+        fun frame(picture: LumaFrame? = LumaFrame(ByteArray(4), 2, 2, 2)): Boolean {
             val reader = reader ?: return false
             if (!reader.wants()) return false
-            reader.read(LumaFrame(ByteArray(4), 2, 2, 2))
+            reader.read(picture)
             return true
         }
     }
@@ -159,6 +159,7 @@ class CodeScannerTest {
     private var hint: String? = null
     private var busy = false
     private var now = 1_000L
+    private val logged = mutableListOf<String>()
     private val scanner = CodeScanner(
         camera,
         onText = {
@@ -173,6 +174,7 @@ class CodeScannerTest {
             harder += hard
             seen
         },
+        log = { logged += it },
     )
 
     private fun show() = scanner.update(onScreen = true, granted = true, inCall = false)
@@ -219,6 +221,47 @@ class CodeScannerTest {
         camera.frame()
         assertEquals(2, texts.size)
         assertEquals(0, camera.released)
+    }
+
+    @Test
+    fun theHintGoesOnceNoForeignCodeIsReadForAWhile() {
+        show()
+        hint = "Not a code."
+        seen = "a menu"
+        camera.frame()
+        seen = null
+        now += SCAN_HINT_MS - 1
+        camera.frame()
+        assertEquals("Not a code.", scanner.state.value.hint)
+        now += 1
+        camera.frame()
+        assertNull(scanner.state.value.hint)
+    }
+
+    @Test
+    fun framesThatCannotBeReadCountAsAFailedCamera() {
+        show()
+        repeat(UNREADABLE_LIMIT - 1) {
+            camera.frame(null)
+            later()
+        }
+        // One that reads starts the count again.
+        camera.frame()
+        later()
+        repeat(UNREADABLE_LIMIT - 1) {
+            camera.frame(null)
+            later()
+        }
+        assertNull(scanner.state.value.problem)
+        camera.frame(null)
+        assertEquals(ScanProblem.Failed, scanner.state.value.problem)
+        assertEquals(1, camera.released)
+        assertEquals(1, logged.size)
+        // The next try starts from nothing.
+        show()
+        later()
+        camera.frame(null)
+        assertNull(scanner.state.value.problem)
     }
 
     @Test

@@ -2,6 +2,8 @@
 
 package app.semaphorechat.android.kit.voice
 
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.layout.layout
 import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Handler
@@ -14,8 +16,6 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -38,7 +38,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.semaphorechat.android.design.Icons
@@ -50,6 +49,8 @@ import app.semaphorechat.android.kit.TextVariant
 import app.semaphorechat.android.kit.standOutFill
 import io.livekit.android.renderer.TextureViewRenderer
 import livekit.org.webrtc.RendererCommon
+import kotlin.math.min
+import kotlin.math.roundToInt
 
 /** Test tag of the pill of mute marks on a video tile. */
 const val VIDEO_BADGES_TAG = "video-badges"
@@ -125,8 +126,9 @@ internal fun BoxScope.PictureView(video: VideoSurface, fit: Boolean, mirror: Boo
 internal fun videoBadgeSize(bucket: GridBucket): Dp = if (bucket == GridBucket.Crowd) 16.dp else 20.dp
 
 /**
- * What the camera sees while the app looks for something in it: a 3:4 box, at most half the screen
- * high (a phone on its side keeps the buttons under it near), cropped, never mirrored, with a camera mark until [video]'s first frame. It says nothing to TalkBack: the
+ * What the camera sees while the app looks for something in it: the full width given, 3:4 where
+ * that is at most half the screen high and shorter where not (a phone on its side keeps the buttons
+ * under it near), cropped to fit, never mirrored, with a camera mark until [video]'s first frame. It says nothing to TalkBack: the
  * screen's own words say what to point at.
  */
 @Composable
@@ -135,9 +137,13 @@ fun Viewfinder(video: VideoSurface?, modifier: Modifier = Modifier) {
     val halfHigh = with(LocalDensity.current) { (LocalWindowInfo.current.containerSize.height / 2).toDp() }
     Box(
         modifier = modifier
-            .widthIn(max = min(Tokens.Layout.LeftColumn, halfHigh * VIEWFINDER_RATIO))
             .fillMaxWidth()
-            .aspectRatio(VIEWFINDER_RATIO)
+            .layout { measurable, constraints ->
+                val width = constraints.maxWidth
+                val height = min((width / VIEWFINDER_RATIO).roundToInt(), halfHigh.roundToPx())
+                val placeable = measurable.measure(Constraints.fixed(width, height))
+                layout(width, height) { placeable.place(0, 0) }
+            }
             .clip(RoundedCornerShape(Tokens.Radius.Card))
             .background(palette.standOutFill(Kit.surface))
             .clearAndSetSemantics { },

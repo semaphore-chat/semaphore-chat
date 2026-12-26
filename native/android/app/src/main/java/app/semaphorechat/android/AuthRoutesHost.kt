@@ -127,6 +127,8 @@ internal fun CodeSignInRoute(model: AppModel, state: CodeSignInScreenState) {
         )
     }
     BackHandler(onBack = store::cancel)
+    // The code and the digits stay out of screenshots and the Recents picture.
+    SecureWindow(true)
     val shown = if (state is CodeSignInScreenState.Scanning) {
         val words = remember { codeSignInWords() }
         val (view, problem) = scanCamera(model, words)

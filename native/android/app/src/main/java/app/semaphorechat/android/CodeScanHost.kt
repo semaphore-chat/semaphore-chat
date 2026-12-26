@@ -70,22 +70,29 @@ internal fun scanCamera(model: AppModel, words: CodeSignInWords): Pair<ScanView,
     val ringing by model.ringing.collectOnMain()
     var phone by remember { mutableStateOf(phoneInCall(app)) }
     PhoneModeEffect(scanner) { phone = it }
-    val inCall by rememberUpdatedState(room != null || ringing != null || phone)
+    val ourCall by rememberUpdatedState(room != null || ringing != null)
     fun granted() = context.checkSelfPermission(CAMERA_PERMISSION) == PackageManager.PERMISSION_GRANTED
     var allowed by remember { mutableStateOf(granted()) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    fun update(onScreen: Boolean) = scanner.update(onScreen, allowed, inCall)
+    fun update(onScreen: Boolean) = scanner.update(onScreen, allowed, ourCall || phone)
+    // Read again on each return: a permission given in settings, and a phone call that ended, which
+    // nothing tells us of below Android 12. A camera that failed is tried again too.
+    fun returned() {
+        allowed = granted()
+        phone = phoneInCall(app)
+        update(onScreen = true)
+    }
     // Released in the effect itself: nothing recomposes while the app is off screen.
     LifecycleStartEffect(scanner) {
-        allowed = granted()
-        update(onScreen = true)
+        returned()
         onStopOrDispose { scanner.stop() }
     }
-    // Back from the settings page, or a permission dialog of another window.
+    // Back from the settings page, a permission dialog, or the other half of a split screen.
     LifecycleResumeEffect(scanner) {
-        allowed = granted()
+        returned()
         onPauseOrDispose {}
     }
+    val inCall = room != null || ringing != null || phone
     LaunchedEffect(scanner, inCall, allowed) { update(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) }
     DisposableEffect(scanner) { onDispose { scanner.stop() } }
     val view by scanner.state.collectOnMain()

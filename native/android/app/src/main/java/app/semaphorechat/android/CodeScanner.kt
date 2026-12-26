@@ -34,6 +34,12 @@ internal const val SCAN_INTERVAL_MS = 200L
 /** Every third try looks harder. */
 private const val HARDER_EVERY = 3
 
+/** How long the word on someone else's code stays once no such code is read. */
+internal const val SCAN_HINT_MS = 3_000L
+
+/** Frames in a row that could not be read before the camera counts as failed: two seconds' worth. */
+internal const val UNREADABLE_LIMIT = 10
+
 /** What the scanner's screen shows of the camera. */
 data class ScanView(val video: VideoSurface? = null, val hint: String? = null, val problem: ScanProblem? = null)
 
@@ -62,7 +68,7 @@ private val DECODE_WORK: CoroutineDispatcher = Dispatchers.Default.limitedParall
 /**
  * The back camera looking for a QR code, while its screen is up: [update] says whether it should
  * run. One frame is read at a time, and no frame or text is kept or logged. The camera is opened
- * and released on [work], as the camera test's is.
+ * and released on [work], as the camera test's is. A camera whose frames cannot be read has failed.
  *
  * [onText] gets what a code says (on [decoding]'s thread) and answers with the hint to show while
  * scanning goes on, or null when there is nothing more to scan: the camera is then released, and
@@ -76,6 +82,7 @@ class CodeScanner(
     work: CoroutineDispatcher = DEVICE_WORK,
     decoding: CoroutineDispatcher = DECODE_WORK,
     private val decode: (LumaFrame, Boolean) -> String? = ::readQr,
+    private val log: (String) -> Unit = { AppLog.w(TAG, it) },
 ) {
     private val model = MutableStateFlow(ScanView())
     private val devices = CoroutineScope(SupervisorJob() + work)
@@ -87,6 +94,8 @@ class CodeScanner(
     private var reading = false
     private var lastRead: Long? = null
     private var tries = 0
+    private var unreadable = 0
+    private var hintedAt = 0L
 
     val state: StateFlow<ScanView> = model
 
@@ -117,7 +126,8 @@ class CodeScanner(
         if (running) return
         running = true
         val current = ++run
-        model.update { it.copy(video = null, problem = null) }
+        unreadable = 0
+        model.update { it.copy(video = null, hint = null, problem = null) }
         devices.launch {
             if (synchronized(lock) { current != run }) return@launch
             val asked = runCatching { camera.start(false, events(current)) }
@@ -154,21 +164,31 @@ class CodeScanner(
 
         override fun frames() = object : FrameReader {
             override fun wants(): Boolean = synchronized(lock) {
+                if (model.value.hint != null && clock() - hintedAt >= SCAN_HINT_MS) model.update { it.copy(hint = null) }
                 val last = lastRead
                 current == run && !reading && (last == null || clock() - last >= SCAN_INTERVAL_MS)
             }
 
-            override fun read(frame: LumaFrame) = take(current, frame)
+            override fun read(frame: LumaFrame?) = take(current, frame)
         }
     }
 
-    private fun take(current: Int, frame: LumaFrame) {
+    private fun take(current: Int, read: LumaFrame?) {
         val harder = synchronized(lock) {
             if (current != run || reading) return
-            reading = true
             lastRead = clock()
+            if (read == null) {
+                if (++unreadable >= UNREADABLE_LIMIT) {
+                    log("scanner: the camera's frames cannot be read")
+                    failed(current)
+                }
+                return
+            }
+            unreadable = 0
+            reading = true
             ++tries % HARDER_EVERY == 0
         }
+        val frame = read ?: return
         decoder.launch {
             try {
                 val text = runCatching { decode(frame, harder) }
@@ -190,6 +210,7 @@ class CodeScanner(
                 done = true
                 release()
             } else if (current == run) {
+                hintedAt = clock()
                 model.update { it.copy(hint = hint) }
             }
         }

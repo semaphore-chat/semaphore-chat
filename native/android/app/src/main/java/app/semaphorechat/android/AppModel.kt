@@ -676,7 +676,7 @@ class AppModel(
         }
         codeSignIn.cancel()
         if (navigator.top == Route.Connect) {
-            connectState.update { it.copy(notice = uniffi.semaphore.codeSignInWords().typeNeedsServer) }
+            connectState.update { it.copy(typeFirst = uniffi.semaphore.codeSignInWords().typeNeedsServer) }
         }
     }
 
@@ -724,7 +724,7 @@ class AppModel(
             return
         }
         val asked = state.scheme to state.url
-        connectState.update { it.copy(probing = true, urlError = null, failure = null, insecure = null) }
+        connectState.update { it.copy(probing = true, urlError = null, failure = null, insecure = null, typeFirst = null) }
         scope.launch {
             val outcome = try {
                 core.probeServer(url)

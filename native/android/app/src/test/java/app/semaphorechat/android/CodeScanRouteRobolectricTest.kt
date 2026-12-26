@@ -4,6 +4,9 @@ package app.semaphorechat.android
 
 import android.Manifest
 import android.app.Application
+import android.media.AudioManager
+import android.os.Looper
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
@@ -19,8 +22,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
@@ -52,9 +58,12 @@ class CodeScanRouteRobolectricTest {
         @Volatile
         var held = false
 
+        var events: CameraEvents? = null
+
         override fun canFlip() = true
 
         override fun start(front: Boolean, events: CameraEvents): Boolean {
+            this.events = events
             held = true
             return true
         }
@@ -68,6 +77,7 @@ class CodeScanRouteRobolectricTest {
     private val words = codeSignInWords()
     private val core = SemaphoreCore(Clock, Quiet)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val ringing = MutableStateFlow<Ring?>(null)
     private val model = AppModel(
         core,
         CoreStore(core, scope, EventPipe().events),
@@ -77,6 +87,7 @@ class CodeScanRouteRobolectricTest {
             override fun set(server: String, communityId: String) = Unit
         },
         null,
+        ringing = ringing,
     )
 
     @After
@@ -100,7 +111,11 @@ class CodeScanRouteRobolectricTest {
         }
     }
 
-    private fun waitForCamera(held: Boolean) = rule.waitUntil(10_000) { camera.held == held }
+    private fun waitForCamera(held: Boolean) = rule.waitUntil(10_000) {
+        // What a flow hands the screen is posted to the main looper.
+        shadowOf(Looper.getMainLooper()).idle()
+        camera.held == held
+    }
 
     private fun back() {
         rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
@@ -118,6 +133,71 @@ class CodeScanRouteRobolectricTest {
         back()
         assertNull(model.codeSignIn.state.value)
         waitForCamera(false)
+    }
+
+    private fun leaveAndReturn(to: Lifecycle.State) {
+        rule.activityRule.scenario.moveToState(to)
+        rule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+    }
+
+    private val secure: Boolean
+        get() = rule.activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0
+
+    @Test
+    fun aFailedCameraIsTriedAgainWhenTheAppGetsFocusBack() {
+        showScanner(granted = true)
+        waitForCamera(true)
+        rule.runOnUiThread { camera.events!!.failed() }
+        waitForCamera(false)
+        rule.onNode(hasText(words.cameraFailed)).assertExists()
+        // Split screen: paused and resumed, never stopped.
+        leaveAndReturn(Lifecycle.State.STARTED)
+        waitForCamera(true)
+    }
+
+    @Test
+    fun aCallThatRingsDuringAScanTakesTheCameraUntilItEnds() {
+        showScanner(granted = true)
+        waitForCamera(true)
+        ringing.value = Ring("dm", "Ana", "u1", "Ana", false, 0, 60_000)
+        waitForCamera(false)
+        rule.onNode(hasText(words.cameraInCall)).assertExists()
+        ringing.value = null
+        waitForCamera(true)
+    }
+
+    /** Below Android 12 nothing tells of the phone's mode: it is read again on each return. */
+    @Test
+    @Config(sdk = [30], application = Application::class)
+    fun aPhoneCallThatEndedIsNoticedOnReturnOnAndroid11() {
+        val audio = ApplicationProvider.getApplicationContext<Application>().getSystemService(AudioManager::class.java)
+        audio.mode = AudioManager.MODE_IN_CALL
+        showScanner(granted = true)
+        rule.onNode(hasText(words.cameraInCall)).assertExists()
+        assertEquals(false, camera.held)
+        audio.mode = AudioManager.MODE_NORMAL
+        leaveAndReturn(Lifecycle.State.STARTED)
+        waitForCamera(true)
+    }
+
+    @Test
+    fun theCodeScreensStayOutOfRecents() {
+        showScanner(granted = true)
+        rule.waitForIdle()
+        assertTrue(secure)
+        back()
+        assertFalse(secure)
+    }
+
+    @Test
+    fun typingBeforeAServerIsSaidUntilAnAddressIsEntered() {
+        model.useAnotherServer()
+        model.typeInsteadOfScanning()
+        assertEquals(words.typeNeedsServer, model.connect.value.typeFirst)
+        model.onUrlChange("127.0.0.1:1")
+        assertEquals(words.typeNeedsServer, model.connect.value.typeFirst)
+        model.connect()
+        assertNull(model.connect.value.typeFirst)
     }
 
     @Test

@@ -1157,9 +1157,10 @@ client it is this component. Stories: `kit-split-handle`,
 
 ## Viewfinder
 
-What the camera sees while the app looks for something in it: a 3:4 box, at most the left column's
-width and half the screen high, cropped and never mirrored, with a camera mark until the first frame. It has no controls and
-says nothing to a screen reader: the screen's words say what to point at.
+What the camera sees while the app looks for something in it: the full width of what holds it, 3:4
+where that is at most half the screen high and shorter where not, cropped and never mirrored, with a
+camera mark until the first frame. It has no controls and says nothing to a screen reader: the
+screen's words say what to point at.
 
 **Use it when** the screen reads something off the camera, such as a sign-in code.
 

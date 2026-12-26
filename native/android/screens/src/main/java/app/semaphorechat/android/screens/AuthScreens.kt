@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.ImeAction
@@ -194,6 +196,10 @@ fun ConnectScreen(
         Text(ConnectText.TITLE, variant = TextVariant.Title, heading = true)
         Text(ConnectText.INTRO, tone = TextTone.Secondary)
         state.notice?.let { Alert(AlertSeverity.Info, it, announce = false) }
+        // A pane title: TalkBack says it as it appears, which a live region new to the screen may not.
+        state.typeFirst?.let { words ->
+            Alert(AlertSeverity.Info, words, Modifier.semantics { paneTitle = words }, announce = false)
+        }
         Text(ConnectText.FIELD, variant = TextVariant.Meta, tone = TextTone.Secondary)
         Row(
             modifier = Modifier.fillMaxWidth(),
