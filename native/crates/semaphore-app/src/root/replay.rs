@@ -409,20 +409,14 @@ impl ServerRoot {
             return;
         }
         let dialog = cx.new(|cx| CaptureReplayDialog::new(window, cx));
-        let voice = core.voice();
-        let session = core.replay_session();
-        let note = screen_replay_note(&voice);
         let default_name = self.default_clip_name();
         let local = self.local_replays().map(|replays| {
             dialog.update(cx, |dialog, cx| dialog.set_local(cx));
             self.watch_local(replays, window, cx)
         });
-        let is_local = local.is_some();
         dialog.update(cx, |dialog, cx| {
             dialog.set_default_name(default_name, cx);
             dialog.set_players(players, cx);
-            dialog.set_state(voice.replay, session, cx);
-            dialog.set_screen_replay_note(note, cx);
         });
         let subscription = cx.subscribe_in(&dialog, window, Self::on_capture);
         self.replay.capture = Some(Capture {
@@ -434,9 +428,8 @@ impl ServerRoot {
             local,
             _subscription: subscription,
         });
-        if is_local {
-            self.refresh_capture(&core, cx);
-        }
+        // The buffer as it is now; a recording on this computer never asks the server for one.
+        self.refresh_capture(&core, cx);
         cx.notify();
     }
 

@@ -5,7 +5,7 @@
 #     no steps-file: every rigs/slice/scripts/*.steps except voice and real, in sorted order, each
 #     with a fresh fake server per run. text.steps writes <out-dir>/run-N (as it always did);
 #     any other file writes <out-dir>/<name>/run-N. A steps-file argument runs just that file.
-#   native/scripts/slice-e2e.sh --voice [out-dir]          # on the host: brings up LiveKit too
+#   native/scripts/slice-e2e.sh --voice [out-dir] [steps-file]  # on the host: brings up LiveKit too
 #   native/scripts/in-image.sh scripts/slice-e2e.sh --player [out-dir]
 #     the app built with its inline attachment players (`rig-slice --features player`), running
 #     rigs/slice/scripts/w3-player-wire.steps. The default run skips that file: it needs the feature.
@@ -71,7 +71,7 @@ if [ "${1:-}" = "--voice" ]; then
   openh264="$("$NATIVE_DIR/scripts/fetch-openh264.sh")"
   # The inner half reaches LiveKit by the same name (SLICE_LK_NAME), so it goes along.
   NATIVE_DOCKER_ARGS="${NATIVE_DOCKER_ARGS:-} -e SLICE_LK_NAME=$LK_NAME -e SLICE_OPENH264=$openh264" \
-    "$NATIVE_DIR/scripts/in-image.sh" scripts/slice-e2e.sh --voice-inner "${1:-results/slice/e2e-voice}"
+    "$NATIVE_DIR/scripts/in-image.sh" scripts/slice-e2e.sh --voice-inner "${1:-results/slice/e2e-voice}" ${2:+"$2"}
   exit $?
 fi
 
@@ -89,7 +89,12 @@ out_dir="${1:-results/slice/e2e}"
 # layout. w13-update.steps gets --update: the rig hosts a release feed on loopback for it;
 # w13-update-windows.steps gets --update-windows: the same, for the Windows installer copy.
 suites=()
-if $voice; then
+if $voice && [ -n "${2:-}" ]; then
+  # One voice steps file, while working on it.
+  flags=""
+  [ "$(basename "$2" .steps)" = voice-replay ] && flags=--local-replays
+  suites=("$2|$out_dir|$flags")
+elif $voice; then
   suites=("rigs/slice/scripts/voice.steps|$out_dir|" "rigs/slice/scripts/voice-w4.steps|$out_dir/voice-w4|" "rigs/slice/scripts/voice-w9.steps|$out_dir/voice-w9|" "rigs/slice/scripts/voice-replay.steps|$out_dir/voice-replay|--local-replays")
 elif $player; then
   suites=("rigs/slice/scripts/w3-player-wire.steps|$out_dir/w3-player-wire|")

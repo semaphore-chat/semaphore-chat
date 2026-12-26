@@ -42,6 +42,9 @@ wait core dialog capture open
 wait core element capture-download-only
 expect core no-element capture-target-library
 wait core replay buffered 18 within 60
+# Named before the trim opens: it pushes the field below the fold.
+click capture-name
+type "rig clip"
 click capture-trim
 wait core preview paused within 30
 wait core preview-frames within 15
@@ -62,8 +65,6 @@ press right
 remember trim
 tick 100
 snap 01-live-trim
-click capture-name
-type "rig clip"
 save-as replay.mp4
 click capture-go
 wait core saved replay.mp4 within 60
