@@ -91,7 +91,7 @@ fun Alert(
                 },
             ),
         horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Md),
-        verticalAlignment = if (oneLine || compact) Alignment.CenterVertically else Alignment.Top,
+        verticalAlignment = if (oneLine) Alignment.CenterVertically else Alignment.Top,
     ) {
         // Keeps the icon on the first line of text whatever the line height.
         Box(
@@ -102,10 +102,12 @@ fun Alert(
         }
         CompositionLocalProvider(LocalKitSurface provides KitSurface.Fill) {
             if (compact) {
+                // The buttons stay at the top, in view where the text is taller than the room.
                 Text(message, modifier = Modifier.weight(1f))
                 action?.let { act ->
-                    act.icon?.let { IconButton(it, label = act.label, onClick = act.onClick, size = ButtonSize.Sm) }
-                        ?: Button(act.label, act.onClick, variant = act.variant(ButtonVariant.Text), size = ButtonSize.Sm)
+                    val lifted = Modifier.offset(y = -Tokens.Space.Xs)
+                    act.icon?.let { IconButton(it, label = act.label, onClick = act.onClick, modifier = lifted, size = ButtonSize.Sm) }
+                        ?: Button(act.label, act.onClick, lifted, variant = act.variant(ButtonVariant.Text), size = ButtonSize.Sm)
                 }
             } else if (oneLine) {
                 Row(modifier = Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
@@ -139,7 +141,13 @@ fun Alert(
                     label = KitText.DISMISS,
                     onClick = onClose,
                     size = ButtonSize.Sm,
-                    modifier = Modifier.offset(y = if (oneLine || compact) Tokens.Space.None else -Tokens.Space.Sm),
+                    modifier = Modifier.offset(
+                        y = when {
+                            oneLine -> Tokens.Space.None
+                            compact -> -Tokens.Space.Xs
+                            else -> -Tokens.Space.Sm
+                        },
+                    ),
                 )
             }
         }

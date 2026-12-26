@@ -192,8 +192,9 @@ class TopChromeLayoutRobolectricTest {
             assertEquals("$button is clipped", node.size.height.toFloat(), node.boundsInRoot.height, 1f)
             assertTrue("$button is under the keyboard", node.boundsInRoot.bottom <= window.bottom - keyboard)
         }
-        // Dismiss is at the card's top, so it shows even where the card has to scroll.
-        rule.onNodeWithContentDescription(KitText.DISMISS).assertIsDisplayed()
+        // Dismiss is at the card's top, so it shows whole even where the card has to scroll.
+        val dismiss = rule.onNodeWithContentDescription(KitText.DISMISS).fetchSemanticsNode()
+        assertEquals("Dismiss is clipped", dismiss.size.height.toFloat(), dismiss.boundsInRoot.height, 1f)
         val card = bounds("card")
         assertTrue("the card takes at most a third: $card", card.height <= window.height / 3 + 1)
         // There is little height at this font size: core's one line, with or without the keyboard.
