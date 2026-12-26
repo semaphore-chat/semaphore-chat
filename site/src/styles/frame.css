@@ -54,9 +54,8 @@ aside{position:sticky;top:12px;display:flex;flex-direction:column;gap:12px;max-h
 .st3 .av{margin-left:-7px;box-shadow:0 0 0 2px var(--surface)}
 .ucard{margin-top:14px;background:var(--fill);border-radius:18px;padding:10px 8px 10px 12px;display:flex;gap:10px;align-items:center;line-height:1.2}
 .ucard small{display:block;color:var(--textSecondary);font-size:14px}
-.ucard>svg{flex:none;color:var(--textSecondary)}
-.ucard b{font-size:16px}
-.ucard small{font-size:13px}
+.ucard a{margin-left:auto;width:44px;height:44px;display:grid;place-items:center;border-radius:50%}
+.ucard a:hover{background:var(--surface)}
 .you{flex:none;border-radius:50%;background:var(--accent);color:var(--onAccent);display:grid;place-items:center;font-weight:700;line-height:1}
 main{display:block;min-width:0}
 .top{position:sticky;top:0;z-index:3;background:var(--surface);border-radius:24px 24px 0 0;display:flex;align-items:center;gap:14px;padding:12px 14px 10px 24px}
@@ -103,7 +102,6 @@ a.at:hover{text-decoration:underline}
 .new::before,.new::after{content:"";height:1px;flex:1;background:currentColor}
 .card{background:var(--fill);border-radius:20px;padding:16px;display:flex;flex-direction:column;gap:12px}
 .ct{display:flex;gap:10px;align-items:center}
-.demo{flex:none;margin-left:auto;font-size:12px;line-height:1;font-weight:600;letter-spacing:0;color:var(--textSecondary);border:1px solid var(--hairline);border-radius:99px;padding:5px 10px}
 .pic{display:block;border-radius:16px;overflow:hidden;box-shadow:0 0 0 1px var(--hairline);background:var(--fill)}
 .pic img{width:100%;height:auto}
 .pic .tall{display:none}

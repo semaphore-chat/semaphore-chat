@@ -17,7 +17,7 @@ label:has(>input:checked)>.o0{display:none}
 .vrow:hover{background:var(--fill)}
 .vrow .st3{margin-left:4px}
 .call:has(.rj:checked) .vrow{background:var(--fill)}
-.call:has(.rj:checked) .vrow .st3,.call:has(.rj:checked) .hint.join{display:none}
+.call:has(.rj:checked) .vrow .st3,.call:has(.rj:checked) .hint{display:none}
 .call:has(.rj:checked) .rj{pointer-events:none}
 .hint{font-size:14px;flex-basis:100%;padding-left:14px}
 .tb{display:flex;justify-content:flex-end;gap:2px}

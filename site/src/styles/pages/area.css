@@ -28,7 +28,6 @@ td small,th small{display:block;font-size:15px;color:var(--textSecondary);font-w
 .doc{gap:52px}
 .doc>section{gap:18px}
 .doc .pic{margin:0}
-.doc h2:has(.demo){display:flex;gap:12px;align-items:center}
 .shot{display:grid;gap:10px}
 .shots{display:grid;gap:22px}
 .seen{display:flex;gap:6px;align-items:center;font-size:14px;color:var(--textSecondary)}
