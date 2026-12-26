@@ -210,6 +210,36 @@ describe('CaptureDialog', () => {
       expect(sent).toEqual([{ startSeconds: 10, endSeconds: 183, destination: 'library', snapshotId: 'snap-1', name: DEFAULT_NAME }]);
     });
 
+    it('saves through the share sheet in an app on the Home Screen, fetching once for two taps', async () => {
+      const share = vi.fn().mockRejectedValueOnce(Object.assign(new Error('no tap'), { name: 'NotAllowedError' })).mockResolvedValue(undefined);
+      Object.defineProperty(navigator, 'standalone', { configurable: true, value: true });
+      Object.defineProperty(navigator, 'canShare', { configurable: true, value: () => true });
+      Object.defineProperty(navigator, 'share', { configurable: true, value: share });
+      const link = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+      let asked = 0;
+      server.use(
+        http.get(`${API}/livekit/replay/stream`, () => {
+          asked += 1;
+          return new HttpResponse('video', { headers: { 'Content-Type': 'video/mp4' } });
+        }),
+      );
+      try {
+        const { user, onClose } = open();
+        await user.click(screen.getByRole('radio', { name: 'Download only' }));
+        await user.click(capture());
+        expect(await screen.findByText(/Press Download again/)).toBeInTheDocument();
+        expect(onClose).not.toHaveBeenCalled();
+        await user.click(capture());
+        await waitFor(() => expect(onClose).toHaveBeenCalled());
+        expect(asked).toBe(1);
+        expect(share.mock.calls[1][0].files[0].name).toMatch(/^replay-\d+\.mp4$/);
+        expect(link).not.toHaveBeenCalled();
+      } finally {
+        for (const name of ['standalone', 'canShare', 'share']) Reflect.deleteProperty(navigator, name);
+        link.mockRestore();
+      }
+    });
+
     it('downloads with whole seconds', async () => {
       serveBuffer(183.42);
       const asked: string[] = [];

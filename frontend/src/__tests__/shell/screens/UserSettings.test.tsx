@@ -340,6 +340,14 @@ describe('User settings: Notifications', () => {
     expect(screen.getByRole('switch', { name: /Desktop notifications/ })).toBeDisabled();
   });
 
+  it('in Safari on an iPhone the switch reads off: nothing can notify there', async () => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)');
+    renderAt('/settings/notifications');
+    const toggle = await screen.findByRole('switch', { name: /^Notifications/ });
+    expect(toggle).toBeDisabled();
+    expect(toggle).not.toBeChecked();
+  });
+
   it('the bar goes with the section: leaving it is only possible after Reset or Save', async () => {
     const { user } = renderAt('/settings/notifications');
     await user.click(await screen.findByRole('switch', { name: /Direct messages/ }));

@@ -55,6 +55,18 @@ describe('saveFile', () => {
     expect(share).toHaveBeenCalledTimes(2);
   });
 
+  it('says nothing about a second tap while the sheet is still open', async () => {
+    onHomeScreen(true);
+    share.mockRejectedValue(Object.assign(new Error('busy'), { name: 'InvalidStateError' }));
+    expect(await saveFile('d', 'clip.mp4', clip)).toBe('done');
+  });
+
+  it('can name the file after what arrived', async () => {
+    onHomeScreen(true);
+    await saveFile('e', (blob) => `replay.${blob.type.split('/')[1]}`, clip);
+    expect(share.mock.calls[0][0].files[0].name).toBe('replay.mp4');
+  });
+
   it('says nothing when they close the sheet', async () => {
     onHomeScreen(true);
     share.mockRejectedValue(Object.assign(new Error('closed'), { name: 'AbortError' }));

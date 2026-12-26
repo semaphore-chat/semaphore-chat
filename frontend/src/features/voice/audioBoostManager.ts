@@ -10,6 +10,8 @@ export interface BoostableAudioTrack {
   mediaStream?: MediaStream | null;
   mediaStreamTrack?: MediaStreamTrack;
   attachedElements?: HTMLMediaElement[];
+  /** LiveKit's track events. */
+  on?(event: 'unmuted', listener: () => void): unknown;
 }
 
 /**
@@ -22,7 +24,6 @@ export function elementVolumeWorks(): boolean {
   return probe.volume === 0.5;
 }
 
-
 export interface AudioBoostManager {
   /**
    * Apply a 0-200% volume to a track.
@@ -32,7 +33,7 @@ export interface AudioBoostManager {
    * the GainNode wiring is rebuilt when the underlying mediaStream changes.
    */
   applyVolume(track: BoostableAudioTrack, key: string, volumePercent: number): void;
-  /** Silence/restore all GainNode boost paths (track volumes are handled by useDeafenEffect). */
+  /** Silence/restore all GainNode boost paths; `applyVolume` afterwards does the same for each track. */
   setDeafened(deafened: boolean): void;
   /** Tear down the boost wiring for one track key. */
   removeEntry(key: string): void;
@@ -58,7 +59,10 @@ interface BoostEntry {
 }
 
 /**
- * Creates a manager for Web Audio GainNode volume boosting (>100%).
+ * The one owner of whether a remote audio track is heard here, and how loud: deafened, volume, muted for me
+ * (volume 0). LiveKit writes the same two switches on its own (an unmute enables the track, `startAudio()` unmutes
+ * every element), so it remembers its answer for each and puts it back.
+ *
  *
  * This lives at module level (see the `audioBoostManager` singleton) rather
  * than inside a component hook on purpose: a boosted track has its LiveKit
@@ -72,6 +76,22 @@ export function createAudioBoostManager(): AudioBoostManager {
   let deafened = false;
   let volumeWorks: boolean | null = null;
   const canSetElementVolume = () => (volumeWorks ??= elementVolumeWorks());
+  const silencedTracks = new WeakMap<BoostableAudioTrack, boolean>();
+  const mutedElements = new WeakMap<EventTarget, boolean>();
+
+  function silenceTrack(track: BoostableAudioTrack, silenced: boolean) {
+    // LiveKit enables a track again when its sender unmutes (push to talk does this on every press).
+    if (!silencedTracks.has(track)) {
+      track.on?.('unmuted', () => setTrackSilenced(track, silencedTracks.get(track) ?? false));
+    }
+    silencedTracks.set(track, silenced);
+    setTrackSilenced(track, silenced);
+  }
+
+  function keepMuted({ target }: Event) {
+    const element = target as HTMLMediaElement;
+    if (mutedElements.get(element) && !element.muted) element.muted = true;
+  }
 
   /**
    * Where element volume is ignored, the element is muted while something else carries the level. A context
@@ -80,6 +100,8 @@ export function createAudioBoostManager(): AudioBoostManager {
   function muteElements(track: BoostableAudioTrack, muted: boolean) {
     if (canSetElementVolume()) return;
     track.attachedElements?.forEach((element) => {
+      if (!mutedElements.has(element)) element.addEventListener('volumechange', keepMuted);
+      mutedElements.set(element, muted);
       element.muted = muted;
     });
   }
@@ -128,7 +150,7 @@ export function createAudioBoostManager(): AudioBoostManager {
   }
 
   function applyVolume(track: BoostableAudioTrack, key: string, volumePercent: number) {
-    setTrackSilenced(track, deafened);
+    silenceTrack(track, deafened || volumePercent <= 0);
     // Below 100% the element's own volume does it, where the element has one; silence needs no GainNode.
     if (volumePercent === 100 || volumePercent <= 0 || (volumePercent < 100 && canSetElementVolume())) {
       removeEntry(key);

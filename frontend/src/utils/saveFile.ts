@@ -29,27 +29,33 @@ function byLink(blob: Blob, filename: string): void {
  * Saves the file `getBlob` returns. `'tap-again'`: the share sheet only opens straight from a tap, and fetching
  * took too long; the file is kept, and the same call on the next tap opens the sheet.
  */
-export async function saveFile(key: string, filename: string, getBlob: () => Promise<Blob>): Promise<'done' | 'tap-again'> {
+export async function saveFile(
+  key: string,
+  filename: string | ((blob: Blob) => string),
+  getBlob: () => Promise<Blob>,
+): Promise<'done' | 'tap-again'> {
+  const nameFor = (blob: Blob) => (typeof filename === 'string' ? filename : filename(blob));
   if (!usesShareSheet()) {
-    byLink(await getBlob(), filename);
+    const blob = await getBlob();
+    byLink(blob, nameFor(blob));
     return 'done';
   }
   let file = waiting?.key === key ? waiting.file : null;
   if (file === null) {
     const blob = await getBlob();
-    file = new File([blob], stripBidi(filename), { type: blob.type || 'application/octet-stream' });
+    file = new File([blob], stripBidi(nameFor(blob)), { type: blob.type || 'application/octet-stream' });
   }
   waiting = null;
   if (!navigator.canShare({ files: [file] })) {
-    byLink(file, filename);
+    byLink(file, file.name);
     return 'done';
   }
   try {
     await navigator.share({ files: [file] });
   } catch (error) {
     const name = (error as { name?: string } | null)?.name;
-    // They closed the sheet.
-    if (name === 'AbortError') return 'done';
+    // They closed the sheet; or it is still open from the tap before.
+    if (name === 'AbortError' || name === 'InvalidStateError') return 'done';
     if (name !== 'NotAllowedError') throw error;
     waiting = { key, file };
     return 'tap-again';

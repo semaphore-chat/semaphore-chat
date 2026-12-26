@@ -25,6 +25,24 @@ describe('MediaTile full screen', () => {
     expect(request.mock.contexts[0]).toBe(video());
   });
 
+  it('plays on after leaving full screen where elements have one', async () => {
+    Object.defineProperty(HTMLElement.prototype, 'requestFullscreen', { configurable: true, value: () => Promise.resolve() });
+    renderWithKit(<MediaTile kind="screen" label="Ana" videoRef={() => {}} fullScreen />);
+    const play = vi.fn(() => Promise.resolve());
+    Object.assign(video(), { play });
+    press();
+    const full = (element: Element | null) => {
+      Object.defineProperty(document, 'fullscreenElement', { configurable: true, value: element });
+      document.dispatchEvent(new Event('fullscreenchange'));
+    };
+    full(video());
+    expect(play).not.toHaveBeenCalled();
+    full(null);
+    full(null);
+    expect(play).toHaveBeenCalledTimes(1);
+    Reflect.deleteProperty(document, 'fullscreenElement');
+  });
+
   it("uses the video's own player where elements have no full screen, and plays on after it closes", () => {
     renderWithKit(<MediaTile kind="screen" label="Ana" videoRef={() => {}} fullScreen />);
     const enter = vi.fn();

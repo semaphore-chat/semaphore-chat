@@ -318,6 +318,24 @@ describe('useShellBannersModel (from the shared state)', () => {
     vi.useRealTimers();
   });
 
+  it('carries the notification card', () => {
+    const card = { iphone: true, onEnable: noop, onDismiss: noop };
+    notificationCard.card = card;
+    try {
+      expect(renderModel().result.current.notifications).toBe(card);
+    } finally {
+      notificationCard.card = null;
+    }
+  });
+
+  it("leaves the iPhone's install words to Settings > Notifications, which says them itself", () => {
+    pwa.install = { ios: true, install: async () => undefined, installing: false, dismiss: noop };
+    expect(renderModel(['/settings/notifications']).result.current.install).toBeNull();
+    expect(renderModel(['/settings/voice']).result.current.install).not.toBeNull();
+    pwa.install.ios = false;
+    expect(renderModel(['/settings/notifications']).result.current.install).not.toBeNull();
+  });
+
   it('is empty when nothing concerns the whole app', () => {
     const { result } = renderModel();
     expect(result.current).toEqual(NO_BANNERS);

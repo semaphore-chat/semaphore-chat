@@ -7,10 +7,12 @@ const m = vi.hoisted(() => ({
   permission: 'default' as NotificationPermission,
   ask: vi.fn(),
   subscribe: vi.fn(),
+  supported: true,
+  server: true,
 }));
 vi.mock('../../../hooks/useInstallPrompt', () => ({ useInstallPrompt: () => ({ isInstalled: m.installed }) }));
 vi.mock('../../../hooks/usePushNotifications', () => ({
-  usePushNotifications: () => ({ isSupported: true, isServerEnabled: true, isLoading: false, subscribe: m.subscribe }),
+  usePushNotifications: () => ({ isSupported: m.supported, isServerEnabled: m.server, isLoading: false, subscribe: m.subscribe }),
 }));
 vi.mock('../../../utils/notifications', () => ({
   supportsNotifications: () => true,
@@ -23,6 +25,8 @@ beforeEach(() => {
   localStorage.clear();
   m.installed = true;
   m.permission = 'default';
+  m.supported = true;
+  m.server = true;
   m.subscribe.mockReset().mockResolvedValue(true);
 });
 afterEach(() => localStorage.clear());
@@ -40,6 +44,15 @@ describe('useNotificationCard', () => {
   it('stays closed once closed', () => {
     const first = renderHook(() => useNotificationCard());
     act(() => first.result.current!.onDismiss());
+    expect(renderHook(() => useNotificationCard()).result.current).toBeNull();
+  });
+
+  it.each([
+    ['this device has no push', false, true],
+    ['the server has no push', true, false],
+  ])('is not shown where %s', (_name, supported, serverHasIt) => {
+    m.supported = supported;
+    m.server = serverHasIt;
     expect(renderHook(() => useNotificationCard()).result.current).toBeNull();
   });
 

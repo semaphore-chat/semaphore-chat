@@ -6,7 +6,7 @@ import { useState } from 'react';
 import { useToasts } from '../../../kit';
 import { useInstallPrompt } from '../../../hooks/useInstallPrompt';
 import { usePushNotifications } from '../../../hooks/usePushNotifications';
-import { getNotificationPermission, requestNotificationPermission, supportsNotifications } from '../../../utils/notifications';
+import { getNotificationPermission, supportsNotifications } from '../../../utils/notifications';
 import { isIPhone } from '../../../utils/iphone';
 import type { ShellBannersModel } from './shellBannersModel';
 
@@ -26,7 +26,8 @@ export function useNotificationCard(): NonNullable<ShellBannersModel['notificati
   const [done, setDone] = useState(wasDismissed);
   const eligible = isInstalled && !done && supportsNotifications() && getNotificationPermission() === 'default';
   const push = usePushNotifications({ enabled: eligible });
-  if (!eligible || push.isLoading) return null;
+  // Without push on this device and this server there is nothing the card could promise.
+  if (!eligible || push.isLoading || !push.isSupported || !push.isServerEnabled) return null;
 
   const dismiss = () => {
     try {
@@ -42,10 +43,6 @@ export function useNotificationCard(): NonNullable<ShellBannersModel['notificati
     onDismiss: dismiss,
     // Called from the press itself: an iPhone asks only then.
     onEnable: () => {
-      if (!push.isSupported || !push.isServerEnabled) {
-        void requestNotificationPermission().finally(dismiss);
-        return;
-      }
       void push.subscribe().then((subscribed) => {
         if (!subscribed && getNotificationPermission() === 'granted') {
           toasts.show({ tone: 'danger', message: "Couldn't turn on notifications. Try again in Settings > Notifications." });

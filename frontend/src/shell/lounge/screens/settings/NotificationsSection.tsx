@@ -102,6 +102,8 @@ export function NotificationsSection(): JSX.Element {
     );
 
   const showPush = push.isSupported && push.isServerEnabled;
+  // Nothing on this device could notify: the switch reads off, whatever is saved for the others.
+  const cannotNotify = !permission.isSupported || permission.isDenied || (isIOS && !isInstalled);
   const requestPermission = async () => {
     if ((await permission.requestPermission()) === 'granted') change('desktopEnabled', true);
   };
@@ -136,9 +138,9 @@ export function NotificationsSection(): JSX.Element {
       )}
       <SettingsGroup title={isIOS ? 'This device' : 'Desktop'}>
         <Switch
-          checked={values.desktopEnabled}
+          checked={!cannotNotify && values.desktopEnabled}
           onChange={(checked) => change('desktopEnabled', checked)}
-          disabled={!permission.isSupported || permission.isDenied}
+          disabled={cannotNotify}
           label={isIOS ? 'Notifications' : 'Desktop notifications'}
           description="Show notifications for new messages and mentions."
         />

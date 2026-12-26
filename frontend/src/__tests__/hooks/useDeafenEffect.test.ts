@@ -89,66 +89,21 @@ describe('useDeafenEffect', () => {
     localStorageGetSpy.mockRestore();
   });
 
-  it('mutes microphone tracks when deafened', () => {
-    const micTrack = createMockTrack('microphone');
-    addParticipant('user-1', [micTrack]);
-    mockIsDeafened = true;
-
-    renderHook(() => useDeafenEffect());
-
-    expect(micTrack.track.setVolume).toHaveBeenCalledWith(0);
-  });
-
-  it('mutes screen share audio tracks when deafened', () => {
-    const screenAudioTrack = createMockTrack('screen_share_audio');
-    addParticipant('user-1', [screenAudioTrack]);
-    mockIsDeafened = true;
-
-    renderHook(() => useDeafenEffect());
-
-    expect(screenAudioTrack.track.setVolume).toHaveBeenCalledWith(0);
-  });
-
-  it('silences GainNode boost paths when deafened', () => {
-    addParticipant('user-1', [createMockTrack('microphone')]);
-    mockIsDeafened = true;
-
-    renderHook(() => useDeafenEffect());
-
-    expect(audioBoostManager.setDeafened).toHaveBeenCalledWith(true);
-  });
-
-  it('mutes both microphone and screen share audio when deafened', () => {
+  it.each([true, false])('tells the manager (deafened: %s) and applies voice, share sound and soundboard', (deafened) => {
     const micTrack = createMockTrack('microphone');
     const screenAudioTrack = createMockTrack('screen_share_audio');
-    addParticipant('user-1', [micTrack, screenAudioTrack]);
-    mockIsDeafened = true;
+    const soundboardTrack = { ...createMockTrack('unknown'), trackName: 'soundboard' };
+    addParticipant('user-1', [micTrack, screenAudioTrack, soundboardTrack]);
+    mockIsDeafened = deafened;
 
     renderHook(() => useDeafenEffect());
 
-    expect(micTrack.track.setVolume).toHaveBeenCalledWith(0);
-    expect(screenAudioTrack.track.setVolume).toHaveBeenCalledWith(0);
-  });
-
-  it('restores volumes through the boost manager when undeafened', () => {
-    const micTrack = createMockTrack('microphone');
-    const screenAudioTrack = createMockTrack('screen_share_audio');
-    addParticipant('user-1', [micTrack, screenAudioTrack]);
-    mockIsDeafened = false;
-
-    renderHook(() => useDeafenEffect());
-
-    expect(audioBoostManager.setDeafened).toHaveBeenCalledWith(false);
-    expect(audioBoostManager.applyVolume).toHaveBeenCalledWith(
-      micTrack.track,
-      'user-1:microphone',
-      100,
-    );
-    expect(audioBoostManager.applyVolume).toHaveBeenCalledWith(
-      screenAudioTrack.track,
-      'user-1:screen_share_audio',
-      100,
-    );
+    expect(audioBoostManager.setDeafened).toHaveBeenCalledWith(deafened);
+    expect(vi.mocked(audioBoostManager.applyVolume).mock.calls).toEqual([
+      [micTrack.track, 'user-1:microphone', 100],
+      [screenAudioTrack.track, 'user-1:screen_share_audio', 100],
+      [soundboardTrack.track, 'user-1:unknown', 100],
+    ]);
   });
 
   it('restores a boosted (>100%) stored volume in full when undeafened', () => {
@@ -187,56 +142,13 @@ describe('useDeafenEffect', () => {
     );
   });
 
-  it('does not affect tracks with other sources like camera', () => {
-    const cameraTrack = createMockTrack('camera');
-    addParticipant('user-1', [cameraTrack]);
+  it('leaves cameras and unnamed Source.Unknown tracks alone', () => {
+    addParticipant('user-1', [createMockTrack('camera'), createMockTrack('unknown')]);
     mockIsDeafened = true;
 
     renderHook(() => useDeafenEffect());
 
-    expect(cameraTrack.track.setVolume).not.toHaveBeenCalled();
-  });
-
-  it('mutes soundboard tracks (Source.Unknown, matched by trackName) when deafened', () => {
-    const soundboardTrack = {
-      source: 'unknown',
-      trackName: 'soundboard',
-      track: { setVolume: vi.fn() },
-    };
-    addParticipant('user-1', [soundboardTrack as never]);
-    mockIsDeafened = true;
-
-    renderHook(() => useDeafenEffect());
-
-    expect(soundboardTrack.track.setVolume).toHaveBeenCalledWith(0);
-  });
-
-  it('restores soundboard tracks to 100% when undeafened', () => {
-    const soundboardTrack = {
-      source: 'unknown',
-      trackName: 'soundboard',
-      track: { setVolume: vi.fn() },
-    };
-    addParticipant('user-1', [soundboardTrack as never]);
-    mockIsDeafened = false;
-
-    renderHook(() => useDeafenEffect());
-
-    expect(audioBoostManager.applyVolume).toHaveBeenCalledWith(
-      soundboardTrack.track,
-      'user-1:unknown',
-      100,
-    );
-  });
-
-  it('does not mute an unnamed Source.Unknown track when deafened', () => {
-    const unknownTrack = { source: 'unknown', track: { setVolume: vi.fn() } };
-    addParticipant('user-1', [unknownTrack as never]);
-    mockIsDeafened = true;
-
-    renderHook(() => useDeafenEffect());
-
-    expect(unknownTrack.track.setVolume).not.toHaveBeenCalled();
+    expect(audioBoostManager.applyVolume).not.toHaveBeenCalled();
   });
 
   it('does nothing when no room is available', () => {
@@ -244,26 +156,5 @@ describe('useDeafenEffect', () => {
 
     // Should not throw
     renderHook(() => useDeafenEffect());
-  });
-});
-
-describe('useDeafenEffect: the tracks themselves', () => {
-  it('disables the track of someone there and of someone who joins later', () => {
-    mockRoom = buildMockRoom();
-    mockIsDeafened = true;
-    const withStream = () => {
-      const publication = createMockTrack('screen_share_audio');
-      const mediaStreamTrack = { enabled: true };
-      return { publication: { ...publication, track: { ...publication.track, mediaStreamTrack } }, mediaStreamTrack };
-    };
-    const first = withStream();
-    addParticipant('a', [first.publication]);
-    renderHook(() => useDeafenEffect());
-    expect(first.mediaStreamTrack.enabled).toBe(false);
-
-    const later = withStream();
-    addParticipant('b', [later.publication]);
-    roomEventHandlers.get('trackSubscribed')!.forEach((handler) => handler());
-    expect(later.mediaStreamTrack.enabled).toBe(false);
   });
 });
