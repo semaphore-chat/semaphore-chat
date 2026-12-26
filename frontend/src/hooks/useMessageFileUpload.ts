@@ -7,6 +7,7 @@ import { useFileCache } from "../contexts/AvatarCacheContext";
 import { describeError, sendMessageWithAttachments } from "../utils/attachmentSend";
 import { isDetachedFromLiveEdge } from "../utils/messageCacheUpdaters";
 import { findSavedByNonce, messagesQueryKeyFor, type MessagesInfiniteData } from "../utils/optimisticSend";
+import { recordSlowmodeSavedSend } from "../data/slowmode";
 import { isDeletedWhileSending, isQuoteTargetGone } from "../utils/sendAck";
 import { beginComposerSend } from "./useComposerDraft";
 import type { Span } from "../types/message.type";
@@ -96,7 +97,13 @@ export const useMessageFileUpload = ({ contextType, contextId, authorId, onError
     if (!detached || result.success || isDeletedWhileSending(result.error)) return;
     const { clientNonce } = result;
     // An ack can time out for a message the server did save.
-    if (clientNonce && findSavedByNonce(queryClient.getQueryData<MessagesInfiniteData>(queryKey), clientNonce)) return;
+    const saved = clientNonce
+      ? findSavedByNonce(queryClient.getQueryData<MessagesInfiniteData>(queryKey), clientNonce)
+      : undefined;
+    if (saved) {
+      recordSlowmodeSavedSend(contextType === VoiceSessionType.Channel ? contextId : null, saved.sentAt, msg.sentAt);
+      return;
+    }
     onError(describeError(result.error, "Failed to send message"));
     restore(messageContent, [], isQuoteTargetGone(result.error) ? undefined : replyToId);
   };
