@@ -236,23 +236,28 @@ export const CaptureToDm = dialogStory({ press: ['Share to DM'] });
 export const CaptureDownload = dialogStory({ press: ['Download only'] });
 export const Capturing = dialogStory({ answer: 'pending', press: ['Capture'] });
 /** The clip is made: its name and the profile switch. */
-const resultStory = (name: string, clipId?: string, mode: ModeName = 'dark') => () => (
-  <KitStage mode={mode}>
-    <AdaptiveDialog
-      open
-      onClose={noop}
-      title="Capture Replay"
-      size="md"
-      actions={
-        <Button variant="primary" onClick={noop}>
-          {clipId === undefined ? 'Close' : 'Done'}
-        </Button>
-      }
-    >
-      <CaptureResult name={name} clipId={clipId} />
-    </AdaptiveDialog>
-  </KitStage>
-);
+const resultStory = (name: string, clipId?: string, mode: ModeName = 'dark') =>
+  defineComponent(
+    bigCommunityScenario,
+    () => (
+      <KitStage mode={mode}>
+        <AdaptiveDialog
+          open
+          onClose={noop}
+          title="Capture Replay"
+          size="md"
+          actions={
+            <Button variant="primary" onClick={noop}>
+              {clipId === undefined ? 'Close' : 'Done'}
+            </Button>
+          }
+        >
+          <CaptureResult name={name} clipId={clipId} />
+        </AdaptiveDialog>
+      </KitStage>
+    ),
+    { maxWidth: false },
+  );
 export const CaptureMaking = resultStory('Replay, Mar 5, 3:30 PM');
 export const CaptureSaved = resultStory('Replay, Mar 5, 3:30 PM', 'clip-1');
 export const CaptureSavedLongName = resultStory('a'.repeat(100), 'clip-1', 'light');
@@ -292,7 +297,7 @@ export const TrimTookTooLong = () => <TrimDialog maxDuration={0} error={PREVIEW_
 export const TrimExpired = () => <TrimDialog error={PREVIEW_EXPIRED_MESSAGE} />;
 export const TrimTooManyRequests = () => <TrimDialog error={PREVIEW_TOO_MANY_MESSAGE} />;
 export const TrimReady = () => <TrimDialog />;
-/** A preset opened in the trim, to watch before capturing. */
+/** A preset opened in the trim, to watch before capturing. A story has no footage, so the video box says so. */
 export const CapturePreviewPreset = dialogStory({
   press: ['Preview last 5 min'],
   extra: [
