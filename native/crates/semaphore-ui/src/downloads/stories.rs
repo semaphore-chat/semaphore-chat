@@ -160,6 +160,20 @@ pub fn stories() -> Vec<Story> {
         Story::new("toast-download-no-dialog", |_, _, cx| {
             stage(no_dialog_toast, cx)
         }),
+        Story::new("upload-stack-clip", |_, _, cx| {
+            let view = stack(
+                vec![row(1, "Replay, Nov 8, 3:04 PM", 34 * MB, Some(84 * MB))],
+                false,
+                cx,
+            );
+            if let Ok(stage) = view.clone().downcast::<StackStage>() {
+                let stack = stage.read(cx).stack.clone();
+                stack.update(cx, |stack, cx| {
+                    stack.set_words(crate::downloads::UPLOAD_STACK_WORDS, cx)
+                });
+            }
+            view
+        }),
         Story::new("download-stack-one", |_, _, cx| {
             stack(some_rows(1), false, cx)
         }),

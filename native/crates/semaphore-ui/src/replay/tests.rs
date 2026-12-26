@@ -1951,18 +1951,20 @@ fn a_clips_player_is_labelled_with_its_name(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_local_replay_is_downloaded_only_also_after_the_share(cx: &mut TestAppContext) {
+fn a_local_replay_for_an_old_server_is_downloaded_only_also_after_the_share(
+    cx: &mut TestAppContext,
+) {
     let rig = rig_sized(cx, 1000., 1400., CaptureReplayDialog::new);
     rig.with(cx, |dialog, _, cx| {
         dialog.update(cx, |dialog, cx| {
             dialog.set_local(cx);
+            dialog.set_clip_server(false, cx);
             dialog.set_local_buffer("local-a".into(), 83, false, cx);
         })
     });
     assert!(rig.has(cx, "capture-download-only"));
-    for target in ["library", "channel", "dm"] {
-        assert!(!rig.has(cx, &format!("capture-target-{target}")));
-    }
+    // The other choices are there and do nothing.
+    rig.click(cx, "capture-target-library");
     rig.click(cx, "capture-go");
     assert_eq!(
         rig.events(),
@@ -2027,4 +2029,66 @@ fn a_phone_shows_the_low_disk_line_without_scrolling(cx: &mut TestAppContext) {
         })
     });
     assert!(rig.has(cx, "capture-low-disk"));
+}
+
+#[gpui_kit::test]
+fn a_clip_on_its_way_is_cancelled_retried_or_left(cx: &mut TestAppContext) {
+    let rig = rig_sized(cx, 1000., 1400., CaptureReplayDialog::new);
+    let upload = |failed: bool| semaphore_core::model::ClipUploadView {
+        id: 7,
+        title: "Ace".into(),
+        size_bytes: 100,
+        sent_bytes: 40,
+        failed: failed.then(|| semaphore_core::model::ErrorView {
+            code: "FAILED".into(),
+            message: "broke".into(),
+            retryable: true,
+            retry_after_ms: None,
+        }),
+    };
+    rig.with(cx, |dialog, _, cx| {
+        dialog.update(cx, |dialog, cx| {
+            dialog.set_local(cx);
+            dialog.set_local_buffer("local-a".into(), 83, false, cx);
+            dialog.set_upload(Some(upload(false)), cx);
+        })
+    });
+    assert!(rig.has(cx, "capture-upload-progress"));
+    assert!(!rig.has(cx, "capture-upload-retry"));
+    // Nothing else is captured meanwhile.
+    rig.click(cx, "capture-go");
+    assert_eq!(rig.events(), []);
+    rig.click(cx, "capture-cancel");
+    rig.click(cx, "capture-cancel-upload");
+    assert_eq!(
+        rig.events(),
+        [CaptureEvent::Close, CaptureEvent::CancelUpload(7)]
+    );
+    rig.clear();
+    rig.with(cx, |dialog, _, cx| {
+        dialog.update(cx, |dialog, cx| dialog.set_upload(Some(upload(true)), cx))
+    });
+    rig.click(cx, "capture-upload-retry");
+    assert_eq!(rig.events(), [CaptureEvent::RetryUpload(7)]);
+}
+
+#[gpui_kit::test]
+fn a_clip_too_large_offers_the_download(cx: &mut TestAppContext) {
+    let rig = rig_sized(cx, 1000., 1400., CaptureReplayDialog::new);
+    rig.with(cx, |dialog, _, cx| {
+        dialog.update(cx, |dialog, cx| {
+            dialog.set_local(cx);
+            dialog.set_local_buffer("local-a".into(), 83, false, cx);
+            dialog.set_too_large("too large".into(), cx);
+        })
+    });
+    rig.click(cx, "capture-download-instead");
+    assert_eq!(
+        rig.events(),
+        [CaptureEvent::DownloadOnly {
+            minutes: DEFAULT_PRESET,
+            trim: None,
+            snapshot_id: None,
+        }]
+    );
 }

@@ -117,8 +117,9 @@ pub trait Recordings: Send + Sync {
         options: &ClipOptions,
         path: &Path,
         cancel: &AtomicBool,
-    ) -> Result<(), ClipError> {
-        write_clip(snapshot, options, path, cancel).map(drop)
+    ) -> Result<bool, ClipError> {
+        // Whether other people's voices went in, as the writer found them.
+        write_clip(snapshot, options, path, cancel).map(|clip| clip.has_voices)
     }
 
     fn free_bytes(&self, path: &Path) -> std::io::Result<u64> {
@@ -224,17 +225,32 @@ pub enum Part {
 }
 
 /// A clip in the clips folder, deleted when dropped.
-pub struct ClipFile(PathBuf);
+pub struct ClipFile {
+    path: PathBuf,
+    /// Other people's voices are in it.
+    has_voices: bool,
+}
 
 impl ClipFile {
     pub fn path(&self) -> &Path {
-        &self.0
+        &self.path
+    }
+
+    pub fn has_voices(&self) -> bool {
+        self.has_voices
+    }
+
+    /// The file is someone else's to delete from here on.
+    pub fn hand_over(mut self) -> PathBuf {
+        std::mem::take(&mut self.path)
     }
 }
 
 impl Drop for ClipFile {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        if !self.path.as_os_str().is_empty() {
+            let _ = std::fs::remove_file(&self.path);
+        }
     }
 }
 
@@ -717,7 +733,7 @@ impl LocalReplays {
         &self,
         files: &Files,
         part: Part,
-        destination: &Path,
+        destination: Option<&Path>,
     ) -> Result<(), ClipFailure> {
         let (_, newest) = files.video().ok_or(ClipError::NoVideo)?;
         let options = clip_options(part, newest);
@@ -727,7 +743,10 @@ impl LocalReplays {
         // The clip's own index, and the sound encoded again.
         let needed = size + size / 10;
         self.make_clips_folder().map_err(ClipError::Io)?;
-        for folder in [self.clips.as_path(), destination] {
+        for folder in [Some(self.clips.as_path()), destination]
+            .into_iter()
+            .flatten()
+        {
             if self
                 .engine
                 .free_bytes(folder)
@@ -757,11 +776,14 @@ impl LocalReplays {
     ) -> Result<ClipFile, ClipFailure> {
         let (_, newest) = files.video().ok_or(ClipError::NoVideo)?;
         self.make_clips_folder().map_err(ClipError::Io)?;
-        let file = ClipFile(self.clips.join(format!(
-            "clip-{}.mp4",
-            self.next.fetch_add(1, Ordering::Relaxed)
-        )));
-        self.engine.write_clip(
+        let mut file = ClipFile {
+            path: self.clips.join(format!(
+                "clip-{}.mp4",
+                self.next.fetch_add(1, Ordering::Relaxed)
+            )),
+            has_voices: false,
+        };
+        file.has_voices = self.engine.write_clip(
             files.snapshot(),
             &clip_options(part, newest),
             file.path(),

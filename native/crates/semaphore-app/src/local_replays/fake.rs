@@ -102,6 +102,8 @@ pub struct Fake {
     pub free: AtomicU64,
     /// A writer that waits to be called off.
     pub slow_writer: AtomicBool,
+    /// Whether the writer says voices went into its clips.
+    pub voices_in_clip: AtomicBool,
     /// Clips begun, and clips the writer was told to stop.
     pub writes: AtomicUsize,
     pub called_off: AtomicUsize,
@@ -119,6 +121,7 @@ impl Fake {
             dropped: Arc::default(),
             free: AtomicU64::new(u64::MAX),
             slow_writer: AtomicBool::new(false),
+            voices_in_clip: AtomicBool::new(false),
             writes: AtomicUsize::new(0),
             called_off: AtomicUsize::new(0),
             clip_inode: AtomicU64::new(0),
@@ -233,7 +236,7 @@ impl Recordings for Fake {
         _: &ClipOptions,
         path: &Path,
         cancel: &AtomicBool,
-    ) -> Result<(), ClipError> {
+    ) -> Result<bool, ClipError> {
         self.writes.fetch_add(1, Ordering::SeqCst);
         if self.slow_writer.load(Ordering::SeqCst) {
             let deadline = Instant::now() + LIMIT;
@@ -241,7 +244,7 @@ impl Recordings for Fake {
                 if Instant::now() > deadline {
                     // Never called off: the clip is finished, as a real writer would.
                     std::fs::write(path, b"clip")?;
-                    return Ok(());
+                    return Ok(self.voices_in_clip.load(Ordering::SeqCst));
                 }
                 std::thread::sleep(Duration::from_millis(5));
             }
@@ -255,7 +258,7 @@ impl Recordings for Fake {
             self.clip_inode
                 .store(std::fs::metadata(path)?.ino(), Ordering::SeqCst);
         }
-        Ok(())
+        Ok(self.voices_in_clip.load(Ordering::SeqCst))
     }
 
     fn free_bytes(&self, _: &Path) -> std::io::Result<u64> {

@@ -349,6 +349,7 @@ impl AppRoot {
             ServerEvent::InviteCardDismissed => self.keep_invite_dismissed(cx),
             ServerEvent::ClipDownload(download) => self.download(download.clone(), cx),
             ServerEvent::StopOnSignOut(abort) => self.downloads.stop_on_sign_out(abort.clone()),
+            ServerEvent::ClipRows => self.show_downloads(cx),
         }
     }
 

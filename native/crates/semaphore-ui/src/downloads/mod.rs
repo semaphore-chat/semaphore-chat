@@ -50,6 +50,20 @@ pub const STACK_WORDS: TransferWords = TransferWords {
     more: and_more,
 };
 
+/// The same stack while it holds replay clips on their way up, alone or with downloads.
+pub const UPLOAD_STACK_WORDS: TransferWords = TransferWords {
+    title: "Uploading",
+    cancel: CANCEL,
+    hide: HIDE,
+    more: and_more,
+};
+pub const TRANSFER_STACK_WORDS: TransferWords = TransferWords {
+    title: "Transfers",
+    cancel: CANCEL,
+    hide: HIDE,
+    more: and_more,
+};
+
 pub fn and_more(count: usize) -> String {
     format!("and {count} more")
 }

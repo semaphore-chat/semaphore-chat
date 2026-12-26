@@ -36,11 +36,11 @@ wait core replay recording within 20
 wait core element voice-capture
 wait core element voice-recording-dot
 
-# The dialog offers the download only, and says so. Trim: the start 9 s in, the end 2 s back.
+# The dialog offers every destination, as with the server's recorder. Trim: the start 9 s in, the end 2 s back.
 click voice-capture
 wait core dialog capture open
-wait core element capture-download-only
-expect core no-element capture-target-library
+wait core element capture-target-library
+expect core no-element capture-download-only
 wait core replay buffered 18 within 60
 # The dialog stays open while the share records: its counting must leave the sound whole.
 remember buffered
@@ -68,6 +68,7 @@ press right
 remember trim
 tick 100
 snap 01-live-trim
+click capture-target-download
 save-as replay.mp4
 click capture-go
 wait core saved replay.mp4 within 60
@@ -77,6 +78,41 @@ expect clip replay.mp4 trimmed
 expect clip replay.mp4 unbroken
 tick 5000
 wait core no-element replay-toast
+
+# Uploaded, registered and posted: to a text channel, then to a DM.
+click voice-capture
+wait core dialog capture open
+wait core replay buffered 5 within 30
+click capture-name
+type "rig to channel"
+click capture-target-channel
+wait core element capture-channel
+click capture-channel
+press down
+press enter
+wait idle
+click capture-go
+wait core element capture-saved within 60
+snap 03-live-posted-channel
+click capture-done
+wait core dialog capture closed within 15
+
+click voice-capture
+wait core dialog capture open
+wait core replay buffered 5 within 30
+click capture-name
+type "rig to dm"
+click capture-target-dm
+wait core element capture-dm within 15
+click capture-dm
+press down
+press enter
+wait idle
+click capture-go
+wait core element capture-saved within 60
+snap 04-live-posted-dm
+click capture-done
+wait core dialog capture closed within 15
 
 # The dialog holds what it recorded after the share ends, and can still save it.
 click voice-capture
@@ -91,6 +127,7 @@ wait core replay share-over within 15
 expect core dialog capture open
 tick 100
 snap 02-live-share-over
+click capture-target-download
 save-as after.mp4
 click capture-go
 wait core saved after.mp4 within 60
@@ -105,4 +142,4 @@ wait core voice disconnected within 15
 wait core label "Join voice"
 wait core surface hidden
 wait idle
-shot 03-left
+shot 05-left

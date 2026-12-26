@@ -1,24 +1,32 @@
 //! The capture dialog when the replay is recorded on this computer (`local_replays`): the buffer's
-//! length and the trim's preview come from the recording's files, and "Download only" makes the
-//! clip here and saves it as a download is saved. The server is asked for nothing.
+//! length and the trim's preview come from the recording's files, and the clip is made here.
+//! "Download only" saves it as a download is saved; the library, a channel or a DM get it sent
+//! ([`Core::run_clip_upload`]).
 //!
 //! The dialog's hold on the recording outlasts the share and goes with the dialog, which closes
-//! with the call and with the session. A save the user has chosen a place for finishes after the
-//! dialog closes, and says how it went; a sign-out calls it off.
+//! with the call and with the session. A save or a send asked for finishes after the dialog
+//! closes, and says how it went; a sign-out calls it off. A clip on its way with no dialog to show
+//! it is a row of the transfer stack, with Cancel; one that stopped is said with Retry, and the
+//! next capture dialog shows it.
 
 use super::super::server_root::{ServerEvent, ServerRoot};
 use super::{CaptureReplayDialog, screen_replay_note};
 use crate::files::{self, WriteError};
-use crate::local_replays::{ClipFailure, Files, Held, LocalReplays, Part, TrimSnapshot, Watch};
+use crate::local_replays::{
+    ClipFailure, ClipFile, Files, Held, LocalReplays, Part, TrimSnapshot, Watch,
+};
+use crate::runtime::Exec;
 use gpui_kit::*;
 use semaphore_core::Core;
 use semaphore_core::backend::{FileWriteError, FileWriter};
 use semaphore_core::model::{
-    LOCAL_REPLAY_FAILED, LOCAL_REPLAY_LOW_DISK, LoadState, LocalReplayStatus, ReplayMinutes,
-    ReplaySessionView, ReplaySnapshot, ReplaySnapshotResult, ReplayState, ReplayTrim, VoiceRoom,
-    VoiceStatus,
+    CaptureRequest, ClipUpload, ClipUploadEnd, ClipUploadView, LOCAL_REPLAY_FAILED,
+    LOCAL_REPLAY_LOW_DISK, LoadState, LocalReplayStatus, ReplayMinutes, ReplaySessionView,
+    ReplaySnapshot, ReplaySnapshotResult, ReplayState, ReplayTrim, VoiceRoom, VoiceStatus,
+    clip_not_posted_line,
 };
-use semaphore_ui::replay::PREVIEW_ERROR;
+use semaphore_ui::kit::{ToastRequest, TransferRow};
+use semaphore_ui::replay::{CLIP_UPLOADING, PREVIEW_ERROR};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -27,6 +35,8 @@ use tokio::io::AsyncReadExt as _;
 
 /// What a save that failed says.
 const SAVE_FAILED: &str = "Failed to download replay clip";
+/// What a clip that couldn't be made to send says.
+const CLIP_FAILED: &str = "Failed to save the clip";
 /// How much of the finished clip is copied at a time.
 const PIECE: usize = 1 << 20;
 
@@ -35,10 +45,57 @@ pub(in crate::root) struct LocalCapture {
     watch: Watch,
     /// The call the dialog was opened in: leaving it closes the dialog.
     call: Option<String>,
+    /// That call's voice channel; none for a DM call. A clip is saved as recorded there.
+    channel: Option<String>,
     /// The snapshot the trim is set on.
     trim: Option<TrimSnapshot>,
     _updates: Task<()>,
 }
+
+impl LocalCapture {
+    /// The files and the part of them a capture asks for, chosen now. `None`: a trim of a
+    /// preview that is no longer held, or nothing recorded.
+    fn choose(
+        &self,
+        exec: &Exec,
+        (minutes, trim, snapshot_id): (ReplayMinutes, Option<ReplayTrim>, Option<String>),
+    ) -> Option<(Taking, Part)> {
+        match trim {
+            Some(trim) => self
+                .trim
+                .as_ref()
+                .filter(|held| Some(&held.id) == snapshot_id.as_ref())
+                .map(|held| {
+                    let part = Part::Trim {
+                        start_us: held.start_us,
+                        start_seconds: trim.start_seconds,
+                        end_seconds: trim.end_seconds,
+                        length_seconds: held.seconds,
+                    };
+                    let files = held.files.clone();
+                    (exec.handle().spawn_blocking(move || Some(files)), part)
+                }),
+            None => self.watch.source().map(|source| {
+                let part = Part::Last {
+                    minutes: minutes.minutes(),
+                };
+                (exec.handle().spawn_blocking(move || source.files()), part)
+            }),
+        }
+    }
+}
+
+/// A clip this session is sending.
+pub(super) struct Sending {
+    id: u64,
+    /// The dialog that shows it, while it is the open one.
+    dialog: WeakEntity<CaptureReplayDialog>,
+    /// Its failure has been said with no dialog to show it.
+    said: bool,
+}
+
+/// Marks a transfer row as a clip's: downloads count up from 1.
+pub(in crate::root) const CLIP_ROW: u64 = 1 << 63;
 
 /// Calls a clip being written off when the save that wanted it is gone.
 struct CancelOnDrop(Arc<AtomicBool>);
@@ -92,14 +149,19 @@ impl ServerRoot {
                 }
             }
         });
-        let call = self.core().and_then(|core| {
-            let voice = core.voice();
-            call_of(&voice.room, voice.status)
+        let voice = self.core().map(|core| core.voice());
+        let call = voice
+            .as_ref()
+            .and_then(|voice| call_of(&voice.room, voice.status));
+        let channel = voice.and_then(|voice| match voice.room {
+            Some(VoiceRoom::Channel { channel_id, .. }) => Some(channel_id),
+            _ => None,
         });
         LocalCapture {
             replays,
             watch,
             call,
+            channel,
             trim: None,
             _updates: updates,
         }
@@ -122,6 +184,7 @@ impl ServerRoot {
             // Out of that call: what the dialog held goes with it.
             self.replay.capture = None;
             cx.notify();
+            self.sync_clip_uploads(cx);
             return;
         }
         let held = local.watch.held();
@@ -131,7 +194,9 @@ impl ServerRoot {
             screen_replay_note(&voice)
         };
         let share_over = voice.replay == ReplayState::Off;
+        let takes = core.takes_clip_uploads();
         capture.dialog.update(cx, |dialog, cx| {
+            dialog.set_clip_server(takes, cx);
             match held {
                 // Named for the recording the dialog holds, whatever is shared now: its trim
                 // stays.
@@ -240,29 +305,7 @@ impl ServerRoot {
             return;
         };
         // The part and the files are chosen now: the save window may stay open for long.
-        let chosen = match trim {
-            Some(trim) => local
-                .trim
-                .as_ref()
-                .filter(|held| Some(&held.id) == snapshot_id.as_ref())
-                .map(|held| {
-                    let part = Part::Trim {
-                        start_us: held.start_us,
-                        start_seconds: trim.start_seconds,
-                        end_seconds: trim.end_seconds,
-                        length_seconds: held.seconds,
-                    };
-                    let files = held.files.clone();
-                    (exec.handle().spawn_blocking(move || Some(files)), part)
-                }),
-            None => local.watch.source().map(|source| {
-                let part = Part::Last {
-                    minutes: minutes.minutes(),
-                };
-                (exec.handle().spawn_blocking(move || source.files()), part)
-            }),
-        };
-        let Some((taking, part)) = chosen else {
+        let Some((taking, part)) = local.choose(&exec, (minutes, trim, snapshot_id)) else {
             dialog.update(cx, |dialog, cx| {
                 dialog.set_failed(Some(SAVE_FAILED.to_owned()), cx)
             });
@@ -362,6 +405,309 @@ impl ServerRoot {
         cx.emit(ServerEvent::StopOnSignOut(abort));
     }
 
+    /// "Capture" to the library, a channel or a DM: make the clip, then send it.
+    pub(super) fn send_local(
+        &mut self,
+        dialog: &Entity<CaptureReplayDialog>,
+        request: CaptureRequest,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(core), Some(local), Some(exec)) = (
+            self.core(),
+            self.local_capture(),
+            self.services.as_ref().map(|services| services.exec.clone()),
+        ) else {
+            return;
+        };
+        let asked = (request.minutes, request.trim, request.snapshot_id);
+        let Some((taking, part)) = local.choose(&exec, asked) else {
+            dialog.update(cx, |dialog, cx| {
+                dialog.set_failed(Some(CLIP_FAILED.to_owned()), cx)
+            });
+            return;
+        };
+        let replays = local.replays.clone();
+        let title = request
+            .name
+            .clone()
+            .unwrap_or_else(|| self.default_clip_name());
+        dialog.update(cx, |dialog, cx| {
+            dialog.set_sent_name(title.clone());
+            dialog.set_failed(None, cx);
+            dialog.set_busy(true, cx);
+        });
+        // Whom it goes as is settled now, whatever happens while it is written.
+        let clip = ClipUpload {
+            path: PathBuf::new(),
+            size_bytes: 0,
+            title,
+            name: request.name,
+            channel_id: local.channel.clone(),
+            has_voices: false,
+            destination: request.destination,
+        };
+        let clips_session = core.clip_session();
+        let session = Rc::downgrade(&self.replay.session);
+        // Quitting asks first from here on.
+        let preparing = crate::root::quit::preparing(cx);
+        let weak = dialog.downgrade();
+        let abort = exec.run_abortable(
+            window,
+            cx,
+            async move {
+                let written = make_clip(replays, taking, part).await?;
+                let size = tokio::fs::metadata(written.path())
+                    .await
+                    .map_err(|error| ClipFailure::Other(error.kind().to_string()))?
+                    .len();
+                Ok((written, size))
+            },
+            move |root, result: Result<(ClipFile, u64), ClipFailure>, window, cx| {
+                let _preparing = preparing;
+                if session.upgrade().is_none() {
+                    return;
+                }
+                let added = result.map(|(written, size)| {
+                    if let Some(line) = core.clip_too_large(size) {
+                        return Err((line, true));
+                    }
+                    let clip = ClipUpload {
+                        size_bytes: size,
+                        has_voices: written.has_voices(),
+                        path: written.hand_over(),
+                        ..clip
+                    };
+                    core.add_clip_upload(clip, clips_session)
+                        .map_err(|_| (CLIP_FAILED.to_owned(), false))
+                });
+                match added {
+                    Ok(Ok(id)) => root.follow_clip(id, weak, window, cx),
+                    Ok(Err((line, too_large))) => root.clip_not_sent(&weak, line, too_large, cx),
+                    Err(failure) => {
+                        log::warn!("making the clip: {failure:?}");
+                        let line = match failure {
+                            ClipFailure::LowDisk => LOCAL_REPLAY_LOW_DISK,
+                            ClipFailure::Other(_) => CLIP_FAILED,
+                        };
+                        root.clip_not_sent(&weak, line.to_owned(), false, cx);
+                    }
+                }
+            },
+        );
+        cx.emit(ServerEvent::StopOnSignOut(abort));
+    }
+
+    fn open_dialog(
+        &self,
+        dialog: &WeakEntity<CaptureReplayDialog>,
+    ) -> Option<Entity<CaptureReplayDialog>> {
+        self.replay
+            .capture
+            .as_ref()
+            .filter(|capture| capture.dialog.entity_id() == dialog.entity_id())
+            .map(|capture| capture.dialog.clone())
+    }
+
+    /// A clip that never got on its way.
+    fn clip_not_sent(
+        &mut self,
+        dialog: &WeakEntity<CaptureReplayDialog>,
+        line: String,
+        too_large: bool,
+        cx: &mut Context<Self>,
+    ) {
+        match self.open_dialog(dialog) {
+            Some(dialog) => dialog.update(cx, |dialog, cx| {
+                dialog.set_busy(false, cx);
+                if too_large {
+                    dialog.set_too_large(line, cx);
+                } else {
+                    dialog.set_failed(Some(line), cx);
+                }
+            }),
+            None => self.show_failure_toast(&line, cx),
+        }
+    }
+
+    fn follow_clip(
+        &mut self,
+        id: u64,
+        dialog: WeakEntity<CaptureReplayDialog>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(core), Some(exec)) = (
+            self.core(),
+            self.services.as_ref().map(|services| services.exec.clone()),
+        ) else {
+            return;
+        };
+        self.replay.sending.push(Sending {
+            id,
+            dialog,
+            said: false,
+        });
+        self.sync_clip_uploads(cx);
+        let session = Rc::downgrade(&self.replay.session);
+        exec.run(
+            window,
+            cx,
+            async move { core.run_clip_upload(id).await },
+            move |root, end, _, cx| {
+                if session.upgrade().is_some() {
+                    root.clip_ended(id, end, cx);
+                }
+            },
+        );
+    }
+
+    fn clip_ended(&mut self, id: u64, end: ClipUploadEnd, cx: &mut Context<Self>) {
+        let Some(at) = self.replay.sending.iter().position(|sent| sent.id == id) else {
+            return;
+        };
+        let sent = self.replay.sending.remove(at);
+        let dialog = self.open_dialog(&sent.dialog);
+        if let Some(dialog) = &dialog {
+            dialog.update(cx, |dialog, cx| dialog.set_upload(None, cx));
+        }
+        match end {
+            ClipUploadEnd::Saved {
+                clip_id,
+                not_posted,
+                ..
+            } => {
+                let note = not_posted.as_deref().map(clip_not_posted_line);
+                match dialog {
+                    Some(dialog) => dialog.update(cx, |dialog, cx| {
+                        dialog.set_saved(clip_id, cx);
+                        dialog.set_saved_note(note, cx);
+                    }),
+                    None => match note {
+                        Some(note) => self.show_failure_toast(&note, cx),
+                        None => self.show_toast("Recording saved", cx),
+                    },
+                }
+            }
+            ClipUploadEnd::Refused { message } => match dialog {
+                Some(dialog) => {
+                    dialog.update(cx, |dialog, cx| dialog.set_failed(Some(message), cx))
+                }
+                None => self.show_failure_toast(&message, cx),
+            },
+            ClipUploadEnd::Cancelled => {}
+        }
+        self.sync_clip_uploads(cx);
+    }
+
+    /// The clips on their way changed, or the dialog did: each is shown in its dialog, or as a
+    /// row of the transfer stack, or (stopped) said once with Retry.
+    pub(super) fn sync_clip_uploads(&mut self, cx: &mut Context<Self>) {
+        let Some(core) = self.core() else {
+            return;
+        };
+        let uploads = core.clip_uploads();
+        let takes = core.takes_clip_uploads();
+        if let Some(capture) = self.replay.capture.as_ref().filter(|c| c.local.is_some()) {
+            capture
+                .dialog
+                .update(cx, |dialog, cx| dialog.set_clip_server(takes, cx));
+        }
+        let mut rows = Vec::new();
+        let mut stopped = Vec::new();
+        for index in 0..self.replay.sending.len() {
+            let id = self.replay.sending[index].id;
+            let dialog = self.open_dialog(&self.replay.sending[index].dialog);
+            // Cancelled: its end is on the way.
+            let view = uploads.iter().find(|upload| upload.id == id).cloned();
+            if let Some(dialog) = dialog {
+                self.replay.sending[index].said = false;
+                dialog.update(cx, |dialog, cx| dialog.set_upload(view, cx));
+                continue;
+            }
+            let Some(view) = view else {
+                continue;
+            };
+            match &view.failed {
+                None => {
+                    self.replay.sending[index].said = false;
+                    if id > self.replay.rows_hidden_up_to {
+                        rows.push(clip_row(&view));
+                    }
+                }
+                Some(error) => {
+                    if !self.replay.sending[index].said {
+                        self.replay.sending[index].said = true;
+                        stopped.push((id, error.line().to_owned()));
+                    }
+                }
+            }
+        }
+        for (id, reason) in stopped {
+            let root = cx.weak_entity();
+            let request = ToastRequest::new(format!("Couldn't upload your clip: {reason}"))
+                .id(format!("clip-upload-{id}"))
+                .danger()
+                .action("Retry", move |_, cx| {
+                    root.update(cx, |root, _| {
+                        if let Some(core) = root.core() {
+                            core.retry_clip_upload(id);
+                        }
+                    })
+                    .ok();
+                });
+            self.toasts().show(request, cx);
+        }
+        if self.replay.rows != rows {
+            self.replay.rows = rows;
+            cx.emit(ServerEvent::ClipRows);
+        }
+    }
+
+    /// A new capture dialog takes a clip that stopped with no dialog, so it can be retried or
+    /// cancelled.
+    pub(super) fn adopt_stopped_clip(&mut self, cx: &mut Context<Self>) {
+        let (Some(core), Some(capture)) = (self.core(), self.replay.capture.as_ref()) else {
+            return;
+        };
+        let dialog = capture.dialog.downgrade();
+        let stopped: Vec<u64> = core
+            .clip_uploads()
+            .iter()
+            .filter(|upload| upload.failed.is_some())
+            .map(|upload| upload.id)
+            .collect();
+        let adopted = self
+            .replay
+            .sending
+            .iter_mut()
+            .rev()
+            .find(|sent| stopped.contains(&sent.id))
+            .map(|sent| {
+                sent.dialog = dialog;
+                sent.id
+            });
+        if let Some(id) = adopted {
+            self.toasts().dismiss(&format!("clip-upload-{id}"), cx);
+        }
+        self.sync_clip_uploads(cx);
+    }
+
+    /// The dialog was closed by the user: say that its clip goes on.
+    pub(super) fn note_closed_on_clip(
+        &mut self,
+        dialog: &Entity<CaptureReplayDialog>,
+        cx: &mut Context<Self>,
+    ) {
+        let going = dialog
+            .read(cx)
+            .upload()
+            .is_some_and(|upload| upload.failed.is_none());
+        if going {
+            self.show_toast(CLIP_UPLOADING, cx);
+        }
+    }
+
     /// The voice view changed: the recording's task looks again, and a recording that couldn't
     /// be made, or has no room to go on, is said once.
     pub(super) fn note_local_failure(&mut self, core: &Core, cx: &mut Context<Self>) {
@@ -398,24 +744,12 @@ pub(crate) async fn save_clip(
     path: PathBuf,
     options: files::SaveOptions,
 ) -> Result<(), ClipFailure> {
-    let cancel = Arc::new(AtomicBool::new(false));
-    let _off = CancelOnDrop(cancel.clone());
-    let taken = taking
-        .await
-        .ok()
-        .flatten()
-        .ok_or_else(|| ClipFailure::Other("nothing is recorded any more".to_owned()))?;
     let destination = path
         .parent()
         .filter(|dir| !dir.as_os_str().is_empty())
         .unwrap_or(std::path::Path::new("."))
         .to_owned();
-    let clip = tokio::task::spawn_blocking(move || {
-        replays.check_room(&taken, part, &destination)?;
-        replays.write_clip(&taken, part, &cancel)
-    })
-    .await
-    .map_err(|_| ClipFailure::Other("the writer stopped".to_owned()))??;
+    let clip = make_clip_at(replays, taking, part, Some(destination)).await?;
     let pending = files::PendingDownload::begin_at(path, options)
         .await
         .map_err(write_failure)?;
@@ -428,6 +762,47 @@ pub(crate) async fn save_clip(
     }
     pending.commit().await.map_err(write_failure)?;
     Ok(())
+}
+
+/// The clip in the cache folder, deleted when dropped.
+async fn make_clip(
+    replays: Arc<LocalReplays>,
+    taking: Taking,
+    part: Part,
+) -> Result<ClipFile, ClipFailure> {
+    make_clip_at(replays, taking, part, None).await
+}
+
+/// As [`make_clip`], checking there is room for it at `destination` too.
+async fn make_clip_at(
+    replays: Arc<LocalReplays>,
+    taking: Taking,
+    part: Part,
+    destination: Option<PathBuf>,
+) -> Result<ClipFile, ClipFailure> {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let _off = CancelOnDrop(cancel.clone());
+    let taken = taking
+        .await
+        .ok()
+        .flatten()
+        .ok_or_else(|| ClipFailure::Other("nothing is recorded any more".to_owned()))?;
+    tokio::task::spawn_blocking(move || {
+        replays.check_room(&taken, part, destination.as_deref())?;
+        replays.write_clip(&taken, part, &cancel)
+    })
+    .await
+    .map_err(|_| ClipFailure::Other("the writer stopped".to_owned()))?
+}
+
+fn clip_row(upload: &ClipUploadView) -> TransferRow {
+    let total = upload.size_bytes.max(1);
+    TransferRow {
+        id: CLIP_ROW | upload.id,
+        name: upload.title.clone().into(),
+        percent: Some((upload.sent_bytes as f32 / total as f32 * 100.).clamp(0., 100.)),
+        detail: semaphore_ui::downloads::amount(upload.sent_bytes, Some(upload.size_bytes)).into(),
+    }
 }
 
 fn write_failure(error: WriteError) -> ClipFailure {

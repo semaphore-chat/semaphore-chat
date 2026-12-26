@@ -144,6 +144,28 @@ impl ReplayBackend for FakeBackend {
         let body = serde_json::to_string(&body).unwrap();
         self.w4.run("capture_async", &[&body]).await
     }
+    async fn livekit_controller_register_clip(
+        &self,
+        body: wire::RegisterClipDto,
+    ) -> BackendResult<wire::RegisterClipResponseDto> {
+        let not_posted = self.clip_not_posted.lock().unwrap().clone();
+        let posted = body.target_channel_id.is_some() && not_posted.is_none();
+        self.clip_registers.lock().unwrap().push(body.clone());
+        let mut answer = serde_json::json!({
+            "id": "clip-made", "fileId": body.file_id, "channelId": body.channel_id,
+            "durationSeconds": 3, "isPublic": false, "capturedAt": "2026-09-22T18:00:00.000Z",
+            "downloadUrl": "/file/x", "sizeBytes": 4, "filename": "replay.mp4", "name": null,
+            "hasThumbnail": false, "hasVoices": body.has_voices,
+        });
+        if posted {
+            answer["messageId"] = "m-clip".into();
+        }
+        if let Some(reason) = not_posted {
+            answer["notPosted"] = reason.into();
+        }
+        Ok(serde_json::from_value(answer).expect("a clip"))
+    }
+
     async fn livekit_controller_get_my_clips(&self) -> BackendResult<Vec<wire::ClipResponseDto>> {
         self.w4.run("clips", &[]).await
     }

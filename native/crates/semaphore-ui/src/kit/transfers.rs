@@ -65,6 +65,13 @@ impl TransferStack {
         &self.rows
     }
 
+    pub fn set_words(&mut self, words: TransferWords, cx: &mut Context<Self>) {
+        if self.words.title != words.title {
+            self.words = words;
+            cx.notify();
+        }
+    }
+
     pub fn set_rows(&mut self, rows: Vec<TransferRow>, cx: &mut Context<Self>) {
         if self.rows != rows {
             self.rows = rows;

@@ -13,9 +13,10 @@ use async_trait::async_trait;
 use common::until;
 use semaphore_core::lifecycle::ConnectionState;
 use semaphore_core::model::{
-    CaptureRequest, ClipDestination, LoadState, LocalMediaView, LocalShare, MediaDiagnostics,
-    ReplayClipResult, ReplayMinutes, ReplayState, ScreenShareRequest, SessionState, ShareTracks,
-    SoundCue, VideoDemand, VoiceRoom, VoiceStatus, VoiceView, WatchedStream,
+    CaptureRequest, ClipDestination, ClipUpload, ClipUploadEnd, LoadState, LocalMediaView,
+    LocalShare, MediaDiagnostics, ReplayClipResult, ReplayMinutes, ReplayState, ScreenShareRequest,
+    SessionState, ShareTracks, SoundCue, VideoDemand, VoiceRoom, VoiceStatus, VoiceView,
+    WatchedStream,
 };
 use semaphore_core::platform::{
     Clock, CoreError, CoreEvent, EventSink, MediaEngine, MicStart, ScreenShareStarted, SecretStore,
@@ -916,5 +917,247 @@ async fn a_buffer_previews_a_snapshot_and_queues_its_clips() {
                 message: "Encoding failed".into()
             }
         )]
+    );
+}
+
+// --- Clips the app made itself ---
+
+/// A finished clip on disk, standing in for what the writer makes.
+fn clip_file(label: &str) -> std::path::PathBuf {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let path = std::env::temp_dir().join(format!(
+        "w4-clip-{}-{}-{label}.mp4",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::write(&path, b"not really an mp4").unwrap();
+    path
+}
+
+fn clip(path: &std::path::Path, destination: ClipDestination) -> ClipUpload {
+    ClipUpload {
+        path: path.to_owned(),
+        size_bytes: std::fs::metadata(path).unwrap().len(),
+        title: "Ace round".into(),
+        name: Some("Ace round".into()),
+        channel_id: Some(id("vc-squad")),
+        has_voices: false,
+        destination,
+    }
+}
+
+fn to_channel() -> ClipDestination {
+    ClipDestination::Channel {
+        channel_id: id("cc-clips"),
+    }
+}
+
+/// Adds the clip and runs it on its own task.
+fn send(core: &Core, upload: ClipUpload) -> (u64, tokio::task::JoinHandle<ClipUploadEnd>) {
+    let session = core.clip_session();
+    let id = core.add_clip_upload(upload, session).unwrap();
+    let core = core.clone();
+    (
+        id,
+        tokio::spawn(async move { core.run_clip_upload(id).await }),
+    )
+}
+
+async fn ended(task: tokio::task::JoinHandle<ClipUploadEnd>) -> ClipUploadEnd {
+    tokio::time::timeout(Duration::from_secs(20), task)
+        .await
+        .expect("the upload never ended")
+        .unwrap()
+}
+
+const UPLOAD: &str = "FileUploadController_uploadFile";
+const REGISTER: &str = "LivekitController_registerClip";
+
+fn stopped(core: &Core) -> Option<String> {
+    core.clip_uploads()
+        .first()
+        .and_then(|upload| upload.failed.as_ref())
+        .map(|error| error.line().to_owned())
+}
+
+#[tokio::test]
+async fn a_clip_made_here_is_uploaded_registered_and_posted_to_a_channel_and_a_dm() {
+    let server = server().await;
+    let client = signed_in(&server).await;
+    let core = &client.core;
+    for destination in [
+        to_channel(),
+        ClipDestination::Dm {
+            dm_group_id: id("dm-priya"),
+        },
+    ] {
+        let path = clip_file("posted");
+        let (_, task) = send(core, clip(&path, destination));
+        let ClipUploadEnd::Saved {
+            message_id: Some(message),
+            not_posted: None,
+            ..
+        } = ended(task).await
+        else {
+            panic!("not posted");
+        };
+        let message = server.message(&message).expect("the message");
+        assert_eq!(message.attachments.len(), 1);
+        assert_eq!(message.attachments[0].filename, "Ace round.mp4");
+        assert!(!path.exists(), "the clip file goes");
+        assert!(core.clip_uploads().is_empty());
+    }
+    assert_eq!(statuses(&server, UPLOAD), [201, 201]);
+    assert_eq!(statuses(&server, REGISTER), [201, 201]);
+}
+
+#[tokio::test]
+async fn a_lost_answer_registers_the_same_file_again_for_one_clip_and_one_message() {
+    let server = server().await;
+    let client = signed_in(&server).await;
+    let core = &client.core;
+    server.lose_clip_answers(1);
+    let path = clip_file("lost");
+    let (upload, task) = send(core, clip(&path, to_channel()));
+    until("the failure", || stopped(core).is_some()).await;
+    assert!(path.exists(), "kept for the retry");
+    core.retry_clip_upload(upload);
+    let ClipUploadEnd::Saved { message_id, .. } = ended(task).await else {
+        panic!("not saved");
+    };
+    assert_eq!(statuses(&server, UPLOAD), [201], "not sent again");
+    assert_eq!(statuses(&server, REGISTER), [502, 201]);
+    core.clips();
+    until("one clip", || core.clips().clips.len() == 1).await;
+    let message = server.message(&message_id.expect("posted")).unwrap();
+    assert_eq!(message.attachments.len(), 1);
+    assert!(!path.exists());
+}
+
+#[tokio::test]
+async fn a_busy_server_is_waited_out() {
+    let server = server().await;
+    let client = signed_in(&server).await;
+    server.fail_route_with_retry_after(REGISTER, 503, "INTERNAL", 1000);
+    let path = clip_file("busy");
+    let (_, task) = send(&client.core, clip(&path, ClipDestination::Library));
+    assert!(matches!(ended(task).await, ClipUploadEnd::Saved { .. }));
+    assert_eq!(statuses(&server, REGISTER), [503, 201]);
+    assert_eq!(statuses(&server, UPLOAD), [201]);
+}
+
+#[tokio::test]
+async fn a_message_that_does_not_go_leaves_the_clip_saved_with_the_reason() {
+    let server = server().await;
+    let client = signed_in(&server).await;
+    server.clip_not_posted(Some("Slow mode is on."));
+    let path = clip_file("slow");
+    let (_, task) = send(&client.core, clip(&path, to_channel()));
+    let ClipUploadEnd::Saved {
+        message_id,
+        not_posted,
+        ..
+    } = ended(task).await
+    else {
+        panic!("not saved");
+    };
+    assert_eq!(message_id, None);
+    assert_eq!(not_posted.as_deref(), Some("Slow mode is on."));
+}
+
+#[tokio::test]
+async fn a_register_refused_for_good_says_why_and_drops_the_clip() {
+    let server = server().await;
+    let client = signed_in(&server).await;
+    server.fail_route(REGISTER, 403, "FORBIDDEN");
+    let path = clip_file("refused");
+    let (_, task) = send(&client.core, clip(&path, to_channel()));
+    let ClipUploadEnd::Refused { message } = ended(task).await else {
+        panic!("not refused");
+    };
+    assert!(!message.is_empty());
+    assert!(client.core.clip_uploads().is_empty());
+    assert!(!path.exists());
+    assert_eq!(statuses(&server, REGISTER), [403]);
+}
+
+#[tokio::test]
+async fn cancelling_stops_the_upload_and_deletes_the_file() {
+    let server = server().await;
+    let client = signed_in(&server).await;
+    let core = &client.core;
+    server.hold_responses(UPLOAD, Some(Duration::from_secs(20)));
+    let path = clip_file("cancelled");
+    let (upload, task) = send(core, clip(&path, to_channel()));
+    until("the upload", || server.held_responses() == 1).await;
+    core.cancel_clip_upload(upload);
+    assert_eq!(ended(task).await, ClipUploadEnd::Cancelled);
+    assert!(!path.exists());
+    assert!(core.clip_uploads().is_empty());
+    assert_eq!(count(&server, REGISTER), 0);
+}
+
+#[tokio::test]
+async fn signing_out_calls_the_clip_off_and_nothing_goes_as_the_next_account() {
+    let server = server().await;
+    server.sign_in_as("aiko", &id("u-aiko"));
+    let client = signed_in(&server).await;
+    let core = &client.core;
+    let made_in = core.clip_session();
+    server.hold_responses(UPLOAD, Some(Duration::from_secs(20)));
+    let path = clip_file("signed-out");
+    let (_, task) = send(core, clip(&path, to_channel()));
+    until("the upload", || server.held_responses() == 1).await;
+    core.sign_out().await.unwrap();
+    assert_eq!(ended(task).await, ClipUploadEnd::Cancelled);
+    assert!(!path.exists());
+
+    server.hold_responses(UPLOAD, None);
+    core.sign_in(server.base_url(), "aiko".into(), "pw".into())
+        .await
+        .unwrap();
+    // A clip made before, handed over now.
+    let late = clip_file("late");
+    assert!(
+        core.add_clip_upload(clip(&late, to_channel()), made_in)
+            .is_err()
+    );
+    assert!(!late.exists());
+    assert!(core.clip_uploads().is_empty());
+    assert_eq!(count(&server, REGISTER), 0);
+}
+
+#[tokio::test]
+async fn a_server_without_the_route_is_said_so_and_takes_no_more() {
+    let server = server().await;
+    let client = signed_in(&server).await;
+    let core = &client.core;
+    assert!(core.takes_clip_uploads());
+    server.set_old_server(true);
+    let path = clip_file("old-pod");
+    let (upload, _task) = send(core, clip(&path, ClipDestination::Library));
+    until("the failure", || stopped(core).is_some()).await;
+    assert_eq!(
+        stopped(core).as_deref(),
+        Some("Update the server to save clips there.")
+    );
+    assert!(!core.takes_clip_uploads());
+    core.cancel_clip_upload(upload);
+}
+
+#[tokio::test]
+async fn an_older_server_and_a_small_size_limit_are_known_before_anything_is_sent() {
+    let server = server().await;
+    server.set_public_setting("apiLevel", serde_json::json!(1));
+    server.set_public_setting("maxFileSizeBytes", serde_json::json!(1024 * 1024));
+    let client = signed_in(&server).await;
+    let core = &client.core;
+    core.probe_server(server.base_url()).await.unwrap();
+    assert!(!core.takes_clip_uploads());
+    assert_eq!(core.clip_too_large(1024 * 1024), None);
+    assert_eq!(
+        core.clip_too_large(1024 * 1024 + 1).as_deref(),
+        Some("This clip is 2 MB, and this server takes files up to 1 MB. Download it, or trim it.")
     );
 }

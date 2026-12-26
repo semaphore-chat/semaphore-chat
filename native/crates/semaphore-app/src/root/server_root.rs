@@ -62,6 +62,8 @@ pub(super) enum ServerEvent {
     ClipDownload(Download),
     /// A save under way here: a sign-out stops it, as it does the app's own downloads.
     StopOnSignOut(tokio::task::AbortHandle),
+    /// The clips on their way changed: the transfer stack is the app's to draw.
+    ClipRows,
 }
 
 /// The inbox's views, data and notifications for one session with one server.

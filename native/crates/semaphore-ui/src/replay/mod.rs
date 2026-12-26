@@ -25,7 +25,7 @@ pub(crate) mod stories;
 mod tests;
 mod trim;
 
-pub use capture::{CaptureReplayDialog, PROCESSING, SNAPSHOT_RENEWED};
+pub use capture::{CLIP_UPLOADING, CaptureReplayDialog, PROCESSING, SNAPSHOT_RENEWED};
 pub use library::ClipLibrary;
 pub use model::{Choices, PickOption};
 pub use preview::{PREVIEW_ERROR, PreviewEvent, TrimPreview, VIDEO_ONLY};
@@ -80,7 +80,12 @@ pub enum CaptureEvent {
     /// "Visible on profile" on the saved clip: `Core::set_clip_public`, answered with
     /// `set_public_result`.
     SetPublic { clip_id: String, public: bool },
-    /// Cancel, Done, Escape or the backdrop: the owner drops the dialog.
+    /// Local: Retry on the clip that stopped: `Core::retry_clip_upload`.
+    RetryUpload(u64),
+    /// Local: give up on the clip on its way: `Core::cancel_clip_upload`.
+    CancelUpload(u64),
+    /// Cancel, Done, Escape or the backdrop: the owner drops the dialog. A clip on its way goes
+    /// on.
     Close,
 }
 

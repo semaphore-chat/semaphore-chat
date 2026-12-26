@@ -101,6 +101,14 @@ struct Capture {
     local: Option<(u32, bool)>,
     /// The note about this computer's recording.
     note: Option<&'static str>,
+    /// The clip on its way: percent sent, and why it stopped.
+    upload: Option<(u64, Option<&'static str>)>,
+    /// The server won't take a clip this size.
+    too_large: bool,
+    /// Saved, and the message didn't go.
+    not_posted: Option<&'static str>,
+    /// The server can't take a clip made here.
+    old_server: bool,
 }
 
 /// The trim's preview on a fake player: what opening finds, the state the engine then reports,
@@ -142,6 +150,10 @@ impl Capture {
             saved: None,
             local: None,
             note: None,
+            upload: None,
+            too_large: false,
+            not_posted: None,
+            old_server: false,
         }
     }
 
@@ -212,6 +224,7 @@ impl Capture {
                     trim.set_handle(Handle::End, end, cx);
                 });
             }
+            dialog.set_clip_server(!self.old_server, cx);
             dialog.set_busy(self.busy, cx);
             dialog.set_failed(self.failed.map(str::to_owned), cx);
             if self.processing {
@@ -221,6 +234,35 @@ impl Capture {
                 dialog.set_sent_name(self.name.unwrap_or("Replay, Nov 8, 3:04 PM").to_owned());
                 dialog.set_saved("c1".to_owned(), cx);
                 dialog.set_public_result(public, None, cx);
+                dialog.set_saved_note(
+                    self.not_posted
+                        .map(semaphore_core::model::clip_not_posted_line),
+                    cx,
+                );
+            }
+            if let Some((percent, failed)) = self.upload {
+                let size_bytes = 84 * 1024 * 1024;
+                dialog.set_upload(
+                    Some(semaphore_core::model::ClipUploadView {
+                        id: 1,
+                        title: self.name.unwrap_or("Replay, Nov 8, 3:04 PM").to_owned(),
+                        size_bytes,
+                        sent_bytes: size_bytes * percent / 100,
+                        failed: failed.map(|message| semaphore_core::model::ErrorView {
+                            code: "FAILED".into(),
+                            message: message.into(),
+                            retryable: true,
+                            retry_after_ms: None,
+                        }),
+                    }),
+                    cx,
+                );
+            }
+            if self.too_large {
+                dialog.set_too_large(
+                    semaphore_core::model::clip_too_large_line(612 << 20, 500 << 20),
+                    cx,
+                );
             }
             dialog
         });
@@ -445,9 +487,49 @@ pub fn stories() -> Vec<Story> {
         Story::new("replay-capture", |_, window, cx| {
             Capture::new().story(window, cx)
         }),
-        // Recorded on this computer: download only, and what the dialog then says.
+        // Recorded on this computer: the same choices, and what sending the clip then says.
         Story::new("replay-capture-local", |_, window, cx| {
             Capture::local(252, false).story(window, cx)
+        }),
+        Story::new("replay-capture-local-uploading", |_, window, cx| {
+            Capture {
+                upload: Some((40, None)),
+                ..Capture::local(252, false)
+            }
+            .story(window, cx)
+        }),
+        Story::new("replay-capture-local-upload-failed", |_, window, cx| {
+            Capture {
+                name: Some(LONG_NAME),
+                upload: Some((
+                    40,
+                    Some("Upload would exceed storage quota. 12 MB remaining"),
+                )),
+                ..Capture::local(252, false)
+            }
+            .story(window, cx)
+        }),
+        Story::new("replay-capture-local-too-large", |_, window, cx| {
+            Capture {
+                too_large: true,
+                ..Capture::local(252, false)
+            }
+            .story(window, cx)
+        }),
+        Story::new("replay-capture-local-not-posted", |_, window, cx| {
+            Capture {
+                saved: Some(false),
+                not_posted: Some("Slow mode is on. Wait 30 seconds."),
+                ..Capture::local(252, false)
+            }
+            .story(window, cx)
+        }),
+        Story::new("replay-capture-local-old-server", |_, window, cx| {
+            Capture {
+                old_server: true,
+                ..Capture::local(252, false)
+            }
+            .story(window, cx)
         }),
         Story::new("replay-capture-local-warming-up", |_, window, cx| {
             Capture::local(0, false).story(window, cx)

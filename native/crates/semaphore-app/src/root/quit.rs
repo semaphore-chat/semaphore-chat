@@ -94,6 +94,8 @@ impl AppRoot {
                     .files
                     .iter()
                     .any(|file| !matches!(file.state, OutgoingState::Failed { .. }))
+                    // A replay clip made here, on its way to the server.
+                    || core.clip_uploads().iter().any(|clip| clip.failed.is_none())
             })
     }
 

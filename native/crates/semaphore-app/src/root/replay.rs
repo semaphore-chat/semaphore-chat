@@ -23,6 +23,7 @@
 
 mod jobs;
 mod local;
+pub(super) use local::CLIP_ROW;
 #[cfg(test)]
 mod local_tests;
 
@@ -87,6 +88,11 @@ pub(super) struct Replay {
     unsupported: bool,
     /// Local replays: the recording whose failure has been said.
     said_local_failure: Option<u64>,
+    /// Local replays: the clips on their way.
+    sending: Vec<local::Sending>,
+    /// Their rows in the transfer stack, and the last one there when it was hidden.
+    rows: Vec<semaphore_ui::kit::TransferRow>,
+    rows_hidden_up_to: u64,
 }
 
 struct Capture {
@@ -295,6 +301,7 @@ impl ServerRoot {
             }
             ViewKey::ReplaySession => self.refresh_capture(&core, cx),
             ViewKey::Clips => {
+                self.sync_clip_uploads(cx);
                 if let Some(library) = self.replay.library.as_ref().filter(|l| l.own) {
                     let view = core.clips();
                     library
@@ -378,8 +385,25 @@ impl ServerRoot {
 
     /// Signed out: no dialog, library or timer of this session stays, and nothing on its way
     /// lands in the next one.
+    /// Hide on the transfer stack: these rows stay away, newer ones show.
+    pub(super) fn hide_clip_rows(&mut self) {
+        let newest = self
+            .replay
+            .rows
+            .iter()
+            .map(|row| row.id & !local::CLIP_ROW)
+            .max();
+        self.replay.rows_hidden_up_to = newest.unwrap_or(self.replay.rows_hidden_up_to);
+        self.replay.rows.clear();
+    }
+
     pub(super) fn drop_replay(&mut self) {
         self.replay = Replay::default();
+    }
+
+    /// The clips' rows in the transfer stack.
+    pub(super) fn clip_rows(&self) -> &[semaphore_ui::kit::TransferRow] {
+        &self.replay.rows
     }
 
     /// The capture and share dialogs over the shell.
@@ -435,6 +459,7 @@ impl ServerRoot {
         });
         // The buffer as it is now; a recording on this computer never asks the server for one.
         self.refresh_capture(&core, cx);
+        self.adopt_stopped_clip(cx);
         cx.notify();
     }
 
@@ -579,6 +604,11 @@ impl ServerRoot {
                     },
                 );
             }
+            CaptureEvent::RetryUpload(id) => core.retry_clip_upload(id),
+            CaptureEvent::CancelUpload(id) => core.cancel_clip_upload(id),
+            CaptureEvent::Capture(request) if self.local_capture().is_some() => {
+                self.send_local(dialog, request, window, cx);
+            }
             CaptureEvent::Capture(request) => {
                 self.queue_capture(dialog, request, window, cx);
             }
@@ -625,7 +655,9 @@ impl ServerRoot {
                 if let Some(line) = jobs::closing_toast(dialog.read(cx).processing()) {
                     self.show_toast(line, cx);
                 }
-                self.close_capture(&dialog.downgrade(), cx)
+                self.note_closed_on_clip(dialog, cx);
+                self.close_capture(&dialog.downgrade(), cx);
+                self.sync_clip_uploads(cx);
             }
         }
     }
