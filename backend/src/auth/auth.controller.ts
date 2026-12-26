@@ -13,7 +13,6 @@ import {
   Res,
   UnauthorizedException,
   NotFoundException,
-  ForbiddenException,
   Logger,
   ParseUUIDPipe,
 } from '@nestjs/common';
@@ -69,7 +68,6 @@ import {
 import { databaseNow } from './db-clock.util';
 import {
   accountBannedException,
-  passwordSignInOffException,
   accountDeletedException,
 } from './account-status.util';
 
@@ -98,6 +96,7 @@ import {
 } from './dto/password-reset-request.dto';
 import { Public } from './public.decorator';
 import { bearerSession } from './bearer-session';
+import { proveItsYou } from './prove-its-you';
 import { OidcApprovalService } from '@/oidc/oidc-approval.service';
 import { CheckedElsewhere } from '@/auth/checked-elsewhere.decorator';
 
@@ -187,29 +186,19 @@ export class AuthController {
       this.jwtService,
       'Approving a desktop sign-in needs the Authorization header',
     );
-    // A session alone isn't enough to sign in a new device: script running in
-    // the page, or a browser left open, has a session and not the password,
-    // and can't sign in at the provider.
-    // Forbidden, not Unauthorized: the session is fine, and clients answer a
-    // 401 by refreshing it.
-    if (dto.oidcFlow) {
-      if (dto.password !== undefined) {
-        throw new BadRequestException('Send a password or oidcFlow, not both');
-      }
-      await this.oidcApprovalService.consume(
-        dto.oidcFlow,
-        { userId: req.user.id, sessionId: claims.sid },
-        dto.codeChallenge,
-      );
-    } else {
-      // A password can't start a session then, on any device
-      if (!(await this.instanceService.getSettings()).passwordSignIn) {
-        throw passwordSignInOffException();
-      }
-      if (!(await this.authService.checkPassword(req.user.id, dto.password!))) {
-        throw new ForbiddenException('Wrong password');
-      }
-    }
+    await proveItsYou(
+      {
+        authService: this.authService,
+        instanceService: this.instanceService,
+        oidcApprovalService: this.oidcApprovalService,
+      },
+      { userId: req.user.id, sessionId: claims.sid },
+      {
+        password: dto.password,
+        oidcFlow: dto.oidcFlow,
+        nonce: dto.codeChallenge,
+      },
+    );
     const grant = await this.deviceLoginGrantService.createApproved(
       dto.codeChallenge,
       claims,

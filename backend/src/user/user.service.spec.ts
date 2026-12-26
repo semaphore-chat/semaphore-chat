@@ -58,6 +58,7 @@ function instanceSettings(
     vapidPrivateKey: null,
     vapidSubject: null,
     passwordSignIn: true,
+    deviceLinkSignIn: true,
   };
 }
 
