@@ -53,7 +53,7 @@ export class ClipLibraryService {
   /**
    * Map database clip to response DTO
    */
-  private mapClipToResponse(clip: {
+  toResponse(clip: {
     id: string;
     fileId: string;
     channelId: string | null;
@@ -61,6 +61,7 @@ export class ClipLibraryService {
     isPublic: boolean;
     capturedAt: Date;
     name: string | null;
+    hasVoices: boolean;
     file: {
       id: string;
       filename: string;
@@ -80,6 +81,7 @@ export class ClipLibraryService {
       filename: stripBidiControls(clip.file.filename),
       name: clip.name,
       hasThumbnail: !!clip.file.thumbnailPath,
+      hasVoices: clip.hasVoices,
     };
   }
 
@@ -100,7 +102,7 @@ export class ClipLibraryService {
       orderBy: { capturedAt: 'desc' },
     });
 
-    return clips.map((clip) => this.mapClipToResponse(clip));
+    return clips.map((clip) => this.toResponse(clip));
   }
 
   /**
@@ -125,7 +127,7 @@ export class ClipLibraryService {
 
     // A public clip carries no channel id
     return clips.map((clip) => ({
-      ...this.mapClipToResponse(clip),
+      ...this.toResponse(clip),
       channelId: null,
     }));
   }
@@ -191,7 +193,7 @@ export class ClipLibraryService {
 
     this.logger.log(`Updated clip ${clipId}: isPublic=${updatedClip.isPublic}`);
 
-    return this.mapClipToResponse(updatedClip);
+    return this.toResponse(updatedClip);
   }
 
   /**
@@ -212,6 +214,7 @@ export class ClipLibraryService {
             id: true,
             size: true,
             storagePath: true,
+            storageType: true,
             thumbnailPath: true,
           },
         },
@@ -238,7 +241,10 @@ export class ClipLibraryService {
     for (const stored of [clip.file.storagePath, clip.file.thumbnailPath]) {
       if (!stored) continue;
       try {
-        await this.storageService.deleteFile(stored);
+        // Where this file was stored: an uploaded clip can be in S3
+        await this.storageService
+          .getProvider(clip.file.storageType)
+          .deleteFile(stored);
         this.logger.log(`Deleted file from storage: ${stored}`);
       } catch (error) {
         this.logger.warn(

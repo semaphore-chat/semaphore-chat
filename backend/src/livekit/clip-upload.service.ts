@@ -1,0 +1,360 @@
+import {
+  ForbiddenException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  UnprocessableEntityException,
+} from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import {
+  File,
+  RbacActions,
+  ReplayClip,
+  ResourceType,
+  StorageType,
+} from '@prisma/client';
+import { createHash, randomUUID } from 'crypto';
+import { createWriteStream } from 'fs';
+import { rm } from 'fs/promises';
+import * as os from 'os';
+import * as path from 'path';
+import { pipeline } from 'stream/promises';
+import { ErrorCode } from '@semaphore-chat/shared';
+import { MEDIA_MAX_PIXELS } from '@/common/constants/media-limits.constant';
+import { getErrorMessage } from '@/common/utils/error.utils';
+import { DatabaseService } from '@/database/database.service';
+import { ThumbnailService } from '@/file/thumbnail.service';
+import { PermissionsService } from '@/roles/permissions.service';
+import { StorageService } from '@/storage/storage.service';
+import { ClipLibraryService } from './clip-library.service';
+import { clipFileName } from './clip-name';
+import { assertMayPostClip, postClipMessage } from './clip-posting';
+import {
+  RegisterClipDto,
+  RegisterClipResponseDto,
+} from './dto/register-clip.dto';
+import { runFfmpeg } from './ffmpeg-exec';
+
+/**
+ * The longest clip: the ten minutes an app keeps, and room for the keyframe
+ * before the chosen start.
+ */
+export const UPLOADED_CLIP_MAX_SECONDS = 610;
+const PROBE_TIMEOUT_MS = 30_000;
+const VIDEO_CODECS = ['h264'];
+const AUDIO_CODECS = ['opus', 'aac'];
+
+/** Clips an app made itself and uploaded, rather than the server capturing. */
+@Injectable()
+export class ClipUploadService {
+  private readonly logger = new Logger(ClipUploadService.name);
+
+  constructor(
+    private readonly databaseService: DatabaseService,
+    private readonly storageService: StorageService,
+    private readonly permissionsService: PermissionsService,
+    private readonly thumbnailService: ThumbnailService,
+    private readonly eventEmitter: EventEmitter2,
+    private readonly clipLibraryService: ClipLibraryService,
+  ) {}
+
+  /**
+   * Makes a clip of the caller's uploaded MP4 and posts it if asked. Asking
+   * again for the same file gives the same clip and the same message.
+   */
+  async registerClip(
+    userId: string,
+    dto: RegisterClipDto,
+  ): Promise<RegisterClipResponseDto> {
+    // Someone else's file answers like a missing one
+    const file = await this.databaseService.file.findFirst({
+      where: {
+        id: dto.fileId,
+        uploadedById: userId,
+        deletedAt: null,
+        resourceType: ResourceType.REPLAY_CLIP,
+      },
+    });
+    if (!file) throw uploadNotFound();
+
+    const destination = dto.destination ?? 'library';
+    let clip = await this.databaseService.replayClip.findFirst({
+      where: { fileId: file.id },
+    });
+    if (!clip) {
+      // Both before anything is made, so a refusal leaves no clip behind.
+      // A repeat skips them: the message path checks what it posts.
+      if (dto.channelId) {
+        await this.assertMayCapture(userId, dto.channelId);
+      }
+      await assertMayPostClip(
+        this.databaseService,
+        this.permissionsService,
+        userId,
+        { ...dto, destination },
+      );
+      clip = await this.createClip(userId, file, dto);
+    }
+
+    const posted =
+      destination === 'library' ? {} : await this.post(clip, file.size, dto);
+
+    const saved = await this.databaseService.replayClip.findUnique({
+      where: { id: clip.id },
+      include: {
+        file: {
+          select: {
+            id: true,
+            filename: true,
+            size: true,
+            thumbnailPath: true,
+          },
+        },
+      },
+    });
+    // Deleted while this ran
+    if (!saved) throw uploadNotFound();
+
+    return { ...this.clipLibraryService.toResponse(saved), ...posted };
+  }
+
+  /**
+   * The call may be over, so this asks whether the caller may capture in that
+   * channel now.
+   */
+  private async assertMayCapture(
+    userId: string,
+    channelId: string,
+  ): Promise<void> {
+    const allowed = await this.permissionsService.userHasChannelActions(
+      userId,
+      channelId,
+      [RbacActions.CAPTURE_REPLAY],
+    );
+    const channel = allowed
+      ? await this.databaseService.channel.findUnique({
+          where: { id: channelId },
+          select: { type: true },
+        })
+      : null;
+    if (channel?.type !== 'VOICE') {
+      throw new ForbiddenException(
+        "You don't have permission to capture replays in this channel",
+      );
+    }
+  }
+
+  private async createClip(
+    userId: string,
+    file: File,
+    dto: RegisterClipDto,
+  ): Promise<ReplayClip> {
+    const local = await this.localCopy(file);
+    try {
+      const seconds = await this.clipSeconds(
+        local.path,
+        file.mimeType,
+        dto.hasVoices,
+      );
+      // An upload normally has its picture already. Before the message, so it
+      // carries hasThumbnail.
+      const thumbnailPath = file.thumbnailPath
+        ? null
+        : await this.thumbnailService.generateVideoThumbnail(
+            local.path,
+            file.id,
+            file.storageType,
+          );
+
+      return await this.databaseService.$transaction(async (tx) => {
+        // The user's row, then the file's, as where uploads are released: the
+        // clean-up can't take the file from under the clip, and two requests
+        // for one file make one clip
+        await tx.$queryRaw`
+          SELECT "id" FROM "User" WHERE "id" = ${userId} FOR NO KEY UPDATE`;
+        await tx.$queryRaw`
+          SELECT "id" FROM "File" WHERE "id" = ${file.id} FOR UPDATE`;
+        const live = await tx.file.findFirst({
+          where: { id: file.id, deletedAt: null },
+          select: { id: true },
+        });
+        if (!live) throw uploadNotFound();
+        const existing = await tx.replayClip.findFirst({
+          where: { fileId: file.id },
+        });
+        if (existing) return existing;
+
+        // A message that already carries the file keeps the name it shows
+        await tx.file.updateMany({
+          where: { id: file.id, messageAttachments: { none: {} } },
+          data: {
+            filename: dto.name
+              ? clipFileName(dto.name)
+              : `replay-${Date.now()}.mp4`,
+          },
+        });
+        await tx.file.update({
+          where: { id: file.id },
+          data: {
+            fileUserId: userId,
+            ...(thumbnailPath && { thumbnailPath }),
+          },
+        });
+        return tx.replayClip.create({
+          data: {
+            userId,
+            fileId: file.id,
+            channelId: dto.channelId ?? null,
+            durationSeconds: seconds,
+            name: dto.name,
+            hasVoices: dto.hasVoices,
+          },
+        });
+      });
+    } finally {
+      await local.remove();
+    }
+  }
+
+  /** The file on local disk, where ffmpeg can read it. */
+  private async localCopy(
+    file: File,
+  ): Promise<{ path: string; remove: () => Promise<void> }> {
+    if (file.storageType === StorageType.LOCAL) {
+      return { path: file.storagePath, remove: async () => {} };
+    }
+    const scratch = path.join(os.tmpdir(), `clip-${file.id}-${randomUUID()}`);
+    const remove = () => rm(scratch, { force: true });
+    try {
+      const provider = this.storageService.getProvider(file.storageType);
+      await pipeline(
+        await provider.getReadStream(file.storagePath),
+        createWriteStream(scratch),
+      );
+    } catch (error) {
+      await remove();
+      throw error;
+    }
+    return { path: scratch, remove };
+  }
+
+  /**
+   * The clip's length in whole seconds, after checking with ffprobe that the
+   * file is an MP4 with one H.264 video track and at most one sound track.
+   * Nothing the request says about the file is trusted.
+   */
+  private async clipSeconds(
+    filePath: string,
+    mimeType: string,
+    hasVoices: boolean,
+  ): Promise<number> {
+    let probed: {
+      streams?: { codec_type?: string; codec_name?: string }[];
+      format?: { duration?: string };
+    };
+    try {
+      probed = JSON.parse(
+        await runFfmpeg(
+          [
+            '-v',
+            'error',
+            '-max_pixels',
+            String(MEDIA_MAX_PIXELS),
+            // Only ever read as an MP4, whatever the bytes look like
+            '-f',
+            'mp4',
+            '-show_entries',
+            'stream=codec_type,codec_name:format=duration',
+            '-of',
+            'json',
+            filePath,
+          ],
+          { timeoutMs: PROBE_TIMEOUT_MS, binary: 'ffprobe' },
+        ),
+      ) as typeof probed;
+    } catch (error) {
+      this.logger.warn(`Could not read a clip: ${getErrorMessage(error)}`);
+      throw notAClip('This file could not be read as an MP4 video.');
+    }
+
+    const streams = probed.streams ?? [];
+    const video = streams.filter((s) => s.codec_type === 'video');
+    const audio = streams.filter((s) => s.codec_type === 'audio');
+    if (
+      mimeType !== 'video/mp4' ||
+      video.length !== 1 ||
+      audio.length > 1 ||
+      video.length + audio.length !== streams.length ||
+      !VIDEO_CODECS.includes(video[0].codec_name ?? '') ||
+      !audio.every((s) => AUDIO_CODECS.includes(s.codec_name ?? ''))
+    ) {
+      throw notAClip(
+        'A clip is an MP4 with one H.264 video track and at most one Opus or AAC sound track.',
+      );
+    }
+    if (hasVoices && audio.length === 0) {
+      throw notAClip('A clip with voices needs a sound track.');
+    }
+
+    const seconds = Number(probed.format?.duration);
+    if (!(seconds > 0)) {
+      throw notAClip('This video has no length.');
+    }
+    if (seconds > UPLOADED_CLIP_MAX_SECONDS) {
+      throw notAClip('A clip can be at most 10 minutes long.');
+    }
+    return Math.max(1, Math.round(seconds));
+  }
+
+  private async post(
+    clip: ReplayClip,
+    sizeBytes: number,
+    dto: RegisterClipDto,
+  ): Promise<{ messageId?: string; notPosted?: string }> {
+    const destination = dto.destination as 'channel' | 'dm';
+    const target =
+      destination === 'channel'
+        ? dto.targetChannelId!
+        : dto.targetDirectMessageGroupId!;
+    const clientNonce = clipPostNonce(clip.id, target);
+    // Posted and then deleted: asking again must not bring it back
+    const deleted = await this.databaseService.messageNonceTombstone.findUnique(
+      {
+        where: {
+          authorId_clientNonce: { authorId: clip.userId, clientNonce },
+        },
+      },
+    );
+    if (deleted) return {};
+
+    return postClipMessage(this.eventEmitter, this.logger, clip.id, {
+      authorId: clip.userId,
+      fileId: clip.fileId,
+      durationSeconds: clip.durationSeconds,
+      sizeMB: Math.round(sizeBytes / 1024 / 1024),
+      destination,
+      targetChannelId: dto.targetChannelId,
+      targetDirectMessageGroupId: dto.targetDirectMessageGroupId,
+      clientNonce,
+    });
+  }
+}
+
+/** The send id of a clip's post to one place: a UUID made from both. */
+export function clipPostNonce(clipId: string, targetId: string): string {
+  const hex = createHash('sha256')
+    .update(`clip-post:${clipId}:${targetId}`)
+    .digest('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
+function uploadNotFound() {
+  return new NotFoundException('That upload could not be found.', {
+    description: 'Not Found',
+    errorCode: ErrorCode.NOT_FOUND,
+  });
+}
+
+function notAClip(message: string) {
+  return new UnprocessableEntityException(message);
+}

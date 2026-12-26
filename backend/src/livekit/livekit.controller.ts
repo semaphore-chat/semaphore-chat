@@ -34,6 +34,11 @@ import { FULL_PUBLISH_GRANT, publishGrantFor } from './publish-grant.util';
 import { LivekitReplayService } from './livekit-replay.service';
 import { ReplayBusyException } from './exceptions/replay-busy.exception';
 import { ClipLibraryService } from './clip-library.service';
+import { ClipUploadService } from './clip-upload.service';
+import {
+  RegisterClipDto,
+  RegisterClipResponseDto,
+} from './dto/register-clip.dto';
 import { VoicePresenceService } from '@/voice-presence/voice-presence.service';
 import { CreateTokenDto } from './dto/create-token.dto';
 import { MuteParticipantDto } from './dto/mute-participant.dto';
@@ -103,6 +108,7 @@ export class LivekitController {
     private readonly livekitService: LivekitService,
     private readonly livekitReplayService: LivekitReplayService,
     private readonly clipLibraryService: ClipLibraryService,
+    private readonly clipUploadService: ClipUploadService,
     private readonly storageService: StorageService,
     private readonly voicePresenceService: VoicePresenceService,
     private readonly jwtService: JwtService,
@@ -577,6 +583,25 @@ export class LivekitController {
     @Req() req: AuthenticatedRequest,
   ): Promise<CaptureReplayResponseDto> {
     return this.livekitReplayService.captureReplay(req.user.id, dto);
+  }
+
+  /**
+   * Make a clip of an MP4 the app made and uploaded, and post it if asked
+   */
+  @Post('clips')
+  @Throttle({
+    short: { limit: 10, ttl: 60000 },
+    long: { limit: 60, ttl: 3600000 },
+  })
+  @ApiCreatedResponse({ type: RegisterClipResponseDto })
+  @CheckedElsewhere(
+    'own upload; CAPTURE_REPLAY and the destination checked in the service',
+  )
+  async registerClip(
+    @Body() dto: RegisterClipDto,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<RegisterClipResponseDto> {
+    return this.clipUploadService.registerClip(req.user.id, dto);
   }
 
   /**

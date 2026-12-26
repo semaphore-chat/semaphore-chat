@@ -266,6 +266,12 @@ describe('ClipLibraryService', () => {
   });
 
   describe('deleteClip', () => {
+    const provider = { deleteFile: jest.fn() };
+    beforeEach(() => {
+      provider.deleteFile.mockReset().mockResolvedValue(undefined);
+      storageService.getProvider.mockReturnValue(provider as never);
+    });
+
     it('should delete clip and associated file', async () => {
       const clip = {
         id: 'clip-1',
@@ -274,6 +280,7 @@ describe('ClipLibraryService', () => {
         file: {
           id: 'file-1',
           storagePath: '/uploads/replays/user-123/clip.mp4',
+          storageType: 'S3',
           thumbnailPath: '/uploads/thumbnails/file-1.jpg',
         },
       };
@@ -281,8 +288,6 @@ describe('ClipLibraryService', () => {
       mockDatabaseService.replayClip.findFirst.mockResolvedValue(clip);
       mockDatabaseService.replayClip.delete.mockResolvedValue(clip);
       mockDatabaseService.file.delete.mockResolvedValue(clip.file);
-      storageService.deleteFile.mockResolvedValue(undefined);
-
       await service.deleteClip('user-123', 'clip-1');
 
       expect(mockDatabaseService.replayClip.delete).toHaveBeenCalledWith({
@@ -291,10 +296,11 @@ describe('ClipLibraryService', () => {
       expect(mockDatabaseService.file.delete).toHaveBeenCalledWith({
         where: { id: 'file-1' },
       });
-      expect(storageService.deleteFile).toHaveBeenCalledWith(
+      expect(storageService.getProvider).toHaveBeenCalledWith('S3');
+      expect(provider.deleteFile).toHaveBeenCalledWith(
         '/uploads/replays/user-123/clip.mp4',
       );
-      expect(storageService.deleteFile).toHaveBeenCalledWith(
+      expect(provider.deleteFile).toHaveBeenCalledWith(
         '/uploads/thumbnails/file-1.jpg',
       );
     });
@@ -321,7 +327,7 @@ describe('ClipLibraryService', () => {
       mockDatabaseService.replayClip.findFirst.mockResolvedValue(clip);
       mockDatabaseService.replayClip.delete.mockResolvedValue(clip);
       mockDatabaseService.file.delete.mockResolvedValue(clip.file);
-      storageService.deleteFile.mockRejectedValue(new Error('File not found'));
+      provider.deleteFile.mockRejectedValue(new Error('File not found'));
 
       // Should not throw, file might already be deleted
       await expect(
