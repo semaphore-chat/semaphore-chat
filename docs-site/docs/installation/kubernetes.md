@@ -268,7 +268,7 @@ webhook:
     LiveKit's `video.codec_regression_threshold` (default 5) makes the server switch a share to its backup codec for every subscriber, the replay recorder included, when a viewer that can't decode H.264 joins a room with fewer participants than the threshold. Screen shares are published in H.264 with a VP8 backup, so with the default a single older client in a small call turns the rest of that share into VP8 and its replay stops. `1` keeps H.264 for everyone else and sends VP8 only to the viewers that need it.
 
 !!! tip "Users on restricted networks can't join voice"
-    Direct WebRTC uses UDP 7882 (and TCP 7881). If some users are behind firewalls that only allow 80/443, enable LiveKit's built-in TURN server and expose its relay UDP range on the LoadBalancer. See [TURN behind a reverse proxy](livekit-turn.md).
+    Direct WebRTC uses UDP 7882 (and TCP 7881). If some users are behind firewalls that only allow 80/443, enable LiveKit's built-in TURN server. Its relay ports need no exposing. See [TURN behind a reverse proxy](livekit-turn.md).
 
 !!! note "Replay capture with LiveKit Cloud"
     Replay needs the replay recorder (`recorder.enabled`) and a volume shared with the backend. LiveKit Cloud needs no other change: the recorder subscribes over the normal WebRTC API.
@@ -298,10 +298,10 @@ Both media ports must work: a client whose UDP is blocked falls back to TCP `788
 1. **Direct.** Open `chrome://webrtc-internals`, select the peer connection and find its selected candidate pair: it should be a `host` or `srflx` candidate on UDP `7882`.
 2. **TCP fallback.** Relaunch Chrome with `--force-webrtc-ip-handling-policy=disable_non_proxied_udp` — the WebRTC IP handling policy "disable non-proxied UDP", the same value used by the `WebRtcIPHandlingPolicy` enterprise policy — so it won't use direct UDP. The pair should fall to TCP `7881` on the LiveKit host. Still on UDP means the flag didn't apply; never connecting means `7881` isn't reachable. (Chrome only; on Firefox block inbound UDP 7882 with a firewall rule instead.)
 3. **Relay (TURN/TLS).** With TURN enabled, block UDP `7882` and TCP `7881` for the client: the selected pair must be a `relay` candidate on `turns:turn.example.com:443?transport=tcp`. If no relay candidate ever appears, TURN itself is misconfigured — see the [TURN page's Verify section](livekit-turn.md#verify).
-4. **Close the loop.** `kubectl get svc -n <namespace> <livekit-service>` should show `7881`, `7882` and any relay ports, at the address your clients resolve. A client that only ever connects over `7881` usually means the UDP port isn't reachable from outside.
+4. **Close the loop.** `kubectl get svc -n <namespace> <livekit-service>` should show `7881` and `7882`, at the address your clients resolve. A client that only ever connects over `7881` usually means the UDP port isn't reachable from outside.
 
 !!! tip "TURN is opt-in"
-    TURN/TLS on 443 is the last resort, for clients that allow nothing but HTTPS. Enable it in the LiveKit config and expose its relay range on the LoadBalancer Service — the full walkthrough is in [TURN behind a reverse proxy](livekit-turn.md), including the `turnLoadbalancer` Service the LiveKit chart exposes (only `443` → `tls_port` by default).
+    TURN/TLS on 443 is the last resort, for clients that allow nothing but HTTPS. Enable it in the LiveKit config; the relay ports need no Service entries. The full walkthrough is in [TURN behind a reverse proxy](livekit-turn.md), including the `turnLoadbalancer` Service the LiveKit chart exposes (only `443` → `tls_port` by default).
 
 ### File storage
 
