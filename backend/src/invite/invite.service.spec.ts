@@ -399,7 +399,7 @@ describe('InviteService', () => {
       return {
         invite,
         tx: {
-          $queryRaw: jest.fn().mockResolvedValue([]),
+          $queryRaw: jest.fn().mockResolvedValue([{ id: 'u1' }]),
           instanceInvite: {
             findUnique: jest.fn().mockResolvedValue(invite),
             update: jest.fn().mockResolvedValue(invite),
@@ -605,9 +605,8 @@ describe('InviteService', () => {
       );
 
       expect(result).toBeNull();
-      expect(loggerWarnSpy).toHaveBeenCalledWith(
-        expect.stringContaining('Invalid invite code'),
-      );
+      // The text that was sent is not repeated in the log
+      expect(loggerWarnSpy.mock.calls).toEqual([['Unknown invite code']]);
 
       loggerWarnSpy.mockRestore();
     });
@@ -684,6 +683,39 @@ describe('InviteService', () => {
 
       expect(result).toBeNull();
     });
+
+    it.each([
+      ['disabled', { disabled: true }, null],
+      ['already used', { disabled: false }, { id: 'usage' }],
+    ])(
+      'logs the id of a %s invite and not its code',
+      async (_name, patch, usage) => {
+        const invite = InstanceInviteFactory.build({
+          code: 'SECRET-CODE',
+          maxUses: null,
+          validUntil: null,
+          ...patch,
+        });
+        const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+        await service.redeemInviteWithTx(
+          {
+            $queryRaw: jest.fn().mockResolvedValue([]),
+            instanceInvite: {
+              findUnique: jest.fn().mockResolvedValue(invite),
+            },
+            instanceInviteUsage: {
+              findUnique: jest.fn().mockResolvedValue(usage),
+            },
+          } as any,
+          invite.code,
+          'user-123',
+        );
+        const logged = warn.mock.calls.flat().join(' ');
+        expect(logged).toContain(invite.id);
+        expect(logged).not.toContain('SECRET-CODE');
+        warn.mockRestore();
+      },
+    );
 
     it('should return null when user already redeemed invite', async () => {
       const userId = 'user-123';

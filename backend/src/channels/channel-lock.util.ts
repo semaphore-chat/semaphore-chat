@@ -22,6 +22,11 @@ import { Prisma } from '@prisma/client';
  * quoted message, webhook, mentioned community, channel and alias group,
  * emoji); and the attached files last (FOR SHARE).
  *
+ * InstanceInvite rows come after the User and Membership rows, in id order.
+ * A redemption locks its invite (an existing account's User row, key share,
+ * first); account bans and deletion, community bans and community deletion
+ * lock the invites they change (invite-lifecycle.util).
+ *
  * UserRoles rows: rights rechecks share-lock one user's rows of one community
  * (lockUserRoles, in id order) after that user's membership. Leaving and
  * taking a role lock every top-role holder's row (assertKeepsTopHolder), so

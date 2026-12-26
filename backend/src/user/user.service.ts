@@ -58,6 +58,7 @@ import { lockOidcSettings } from '@/auth/session-lock.util';
 import { linkedOwnersWhere } from '@/oidc/provider-proof';
 import { ErrorCode } from '@semaphore-chat/shared';
 import { lockCommunityShared } from '@/channels/channel-lock.util';
+import { disableInvitesOfAccount } from '@/invite/invite-lifecycle.util';
 import {
   HashedPassword,
   hashPassword,
@@ -805,13 +806,18 @@ export class UserService {
 
     await this.assertMayManageUser(actingUserId, targetUserId);
 
-    const updatedUser = await this.databaseService.user.update({
-      where: { id: targetUserId },
-      data: {
-        banned,
-        bannedAt: banned ? new Date() : null,
-        bannedById: banned ? actingUserId : null,
-      },
+    const updatedUser = await this.databaseService.$transaction(async (tx) => {
+      const user = await tx.user.update({
+        where: { id: targetUserId },
+        data: {
+          banned,
+          bannedAt: banned ? new Date() : null,
+          bannedById: banned ? actingUserId : null,
+        },
+      });
+      // Unbanning leaves them disabled
+      if (banned) await disableInvitesOfAccount(tx, targetUserId);
+      return user;
     });
 
     // Authentication rejects banned users from now on; end the live sockets
@@ -993,6 +999,8 @@ export class UserService {
       await tx.$queryRaw`
         SELECT "id" FROM "User" WHERE "id" = ${targetUserId} FOR UPDATE`;
       await releaseOwnedFiles(tx, { userId: targetUserId });
+      // Before the delete, which clears the invites' creator
+      await disableInvitesOfAccount(tx, targetUserId);
       await tx.user.delete({ where: { id: targetUserId } });
     }, BULK_DELETE_TRANSACTION);
 

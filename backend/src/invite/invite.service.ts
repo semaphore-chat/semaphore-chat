@@ -20,6 +20,7 @@ import {
   Prisma,
   RbacActions,
 } from '@prisma/client';
+import { lockUserShared } from '@/channels/channel-lock.util';
 
 export type InstanceInviteWithRelations = InstanceInvite & {
   defaultCommunities: InstanceInviteDefaultCommunity[];
@@ -133,7 +134,7 @@ export class InviteService {
       })
     ) {
       // If it does, generate a new one
-      this.logger.warn(`Short code ${shortCode} collision! Generating new one`);
+      this.logger.warn('Invite code collision, generating a new one');
       shortCode = generateInviteCode();
     }
 
@@ -210,6 +211,9 @@ export class InviteService {
     inviteCode: string,
     userId: string,
   ): Promise<'redeemed' | 'already_used' | 'unusable'> {
+    // The User row before the invite (channel-lock.util): the use recorded
+    // below refers to it
+    if (!(await lockUserShared(tx, userId))) return 'unusable';
     await this.lockInvite(tx, inviteCode);
     const invite = await tx.instanceInvite.findUnique({
       where: { code: inviteCode },
@@ -251,7 +255,7 @@ export class InviteService {
     });
 
     if (!invite) {
-      this.logger.warn(`Invalid invite code: ${inviteCode}`);
+      this.logger.warn('Unknown invite code');
       return null;
     }
 
@@ -261,7 +265,7 @@ export class InviteService {
       (invite.validUntil && now > invite.validUntil) ||
       (invite.maxUses !== null && invite.uses >= invite.maxUses)
     ) {
-      this.logger.warn(`Invalid or already used invite: ${invite.code}`);
+      this.logger.warn(`Unusable invite: ${invite.id}`);
       return null;
     }
 
@@ -276,7 +280,7 @@ export class InviteService {
     });
 
     if (existingUsage) {
-      this.logger.warn(`Invalid or already used invite: ${invite.code}`);
+      this.logger.warn(`Invite already used by this account: ${invite.id}`);
       return null;
     }
 

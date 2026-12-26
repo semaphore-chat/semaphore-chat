@@ -22,6 +22,7 @@ import {
 export class CreateUserDto {
   @IsOptional()
   @IsString()
+  @MaxLength(64)
   @ApiPropertyOptional({
     description:
       'Invite code. Required when the instance is invite-only; optional when registration is open.',
