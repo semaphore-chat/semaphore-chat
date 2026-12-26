@@ -10,7 +10,7 @@ const HEX = /^#[0-9a-fA-F]{6}$/;
 
 function channels(colour: string): [number, number, number] {
   if (!HEX.test(colour)) {
-    throw new RangeError(`mix() expects #rrggbb colours, got ${JSON.stringify(colour)}`);
+    throw new RangeError(`mix() expects #rrggbb colors, got ${JSON.stringify(colour)}`);
   }
   return [
     parseInt(colour.slice(1, 3), 16),

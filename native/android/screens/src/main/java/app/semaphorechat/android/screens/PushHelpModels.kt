@@ -118,7 +118,7 @@ class SetupActions(
 enum class PushCheckId(val title: String) {
     Permission("Notifications allowed"),
     Channels("Message notifications on"),
-    Battery("Battery optimisation"),
+    Battery("Battery optimization"),
     DistributorInstalled("Push app installed"),
     DistributorChosen("Push app chosen"),
     ServerPush("Server supports push"),
@@ -211,8 +211,8 @@ object PushHelpText {
     const val CHANNELS_ALL_OFF = "All message notifications are turned off in system settings."
     fun channelsSomeOff(names: List<String>) = "Turned off in system settings: ${names.joinToString(", ")}."
     const val BATTERY_NOT_NEEDED = "Not needed: push delivers without the background connection."
-    const val BATTERY_OK = "The background connection isn't limited by battery optimisation."
-    const val BATTERY_ON = "Battery optimisation may stop the background connection. Turn it off for this app."
+    const val BATTERY_OK = "The background connection isn't limited by battery optimization."
+    const val BATTERY_ON = "Battery optimization may stop the background connection. Turn it off for this app."
     fun installed(labels: List<String>) = "Installed: ${labels.joinToString(", ")}."
     const val NONE_INSTALLED = "No push app is installed. Notifications use the background connection."
     const val NEEDS_APP = "Needs a push app first."
@@ -229,7 +229,7 @@ object PushHelpText {
     const val TEST_WAITING = "Waiting for it to arrive (up to 30 seconds)…"
     fun testReceived(distributor: String) = "Received through $distributor."
     const val TEST_LOCAL = "Shown. This phone uses the background connection, which the server can't send a test over, so this checks the app can show notifications."
-    const val TEST_NOT_ARRIVED = "Didn't arrive within 30 seconds. Open your push app and check it's connected, turn off battery optimisation for it, then register again."
+    const val TEST_NOT_ARRIVED = "Didn't arrive within 30 seconds. Open your push app and check it's connected, turn off battery optimization for it, then register again."
     const val TEST_NO_SUBSCRIPTION = "The server has no push registration for this phone, so nothing was sent."
     const val TEST_PUSH_SERVICE_DOWN = "The server found this phone but couldn't reach your push app's server. Open your push app and check it's connected, then send another test."
     const val TEST_THROTTLED = "Too many tests. Wait a minute and try again."

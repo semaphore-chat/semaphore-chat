@@ -56,7 +56,7 @@ export function retryAfterMs(header: string | null, now = Date.now()): number {
 }
 
 function abortError(): DOMException {
-  return new DOMException('The replay request was cancelled.', 'AbortError');
+  return new DOMException('The replay request was canceled.', 'AbortError');
 }
 
 /** Waits `ms`, or rejects with an AbortError as soon as `signal` aborts. */

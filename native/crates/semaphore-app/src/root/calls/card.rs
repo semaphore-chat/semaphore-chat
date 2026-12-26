@@ -93,7 +93,7 @@ pub(super) fn stored_card(place: &CardPlace) -> StoredCallCard {
 fn card_announcement(label: &str, minimised: bool) -> String {
     if minimised {
         format!(
-            "{label} is minimised to a pill. The picture is hidden. Tab to it and press Enter to show it"
+            "{label} is minimized to a pill. The picture is hidden. Tab to it and press Enter to show it"
         )
     } else {
         format!("{label} plays in a card. Tab to it to move it")
@@ -517,7 +517,7 @@ mod tests {
         );
         assert_eq!(
             card_announcement("dropbear · Screen", true),
-            "dropbear · Screen is minimised to a pill. The picture is hidden. Tab to it and press Enter to show it"
+            "dropbear · Screen is minimized to a pill. The picture is hidden. Tab to it and press Enter to show it"
         );
     }
 

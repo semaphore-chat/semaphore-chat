@@ -209,7 +209,7 @@ test.describe('The Lounge community settings', () => {
     try {
       const editor = page.getByRole('dialog', { name: `Edit ${name}` });
       const grouping = editor.getByRole('switch', { name: 'Show members separately in the member list' });
-      const hex = editor.getByRole('textbox', { name: 'Name colour (hex)' });
+      const hex = editor.getByRole('textbox', { name: 'Name color (hex)' });
       const open = () => page.getByRole('button', { name: `Edit ${name}` }).click();
       const save = async () => {
         await editor.getByRole('button', { name: 'Save changes' }).click();
@@ -217,7 +217,7 @@ test.describe('The Lounge community settings', () => {
       };
 
       await open();
-      await expect(editor.getByRole('radio', { name: 'No colour' })).toBeChecked();
+      await expect(editor.getByRole('radio', { name: 'No color' })).toBeChecked();
       await editor.getByRole('radio', { name: 'Blue' }).check();
       await grouping.click();
       await shot(page, testInfo, 'role-colour');
@@ -228,7 +228,7 @@ test.describe('The Lounge community settings', () => {
       await open();
       await expect(hex).toHaveValue('#6fb1f5', EVENTUAL);
       await expect(grouping).toBeChecked();
-      await editor.getByRole('radio', { name: 'No colour' }).check();
+      await editor.getByRole('radio', { name: 'No color' }).check();
       await grouping.click();
       await save();
       expect(await stored()).toEqual({ colour: null, hoist: false });

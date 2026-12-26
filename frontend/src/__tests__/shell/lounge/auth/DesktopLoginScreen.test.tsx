@@ -232,7 +232,7 @@ describe('DesktopLoginScreen', () => {
     expect(redirect).toHaveBeenCalledWith(
       `http://127.0.0.1:51234/callback?error=access_denied&state=${state}`,
     );
-    expect(screen.getByRole('heading', { name: 'Sign-in cancelled' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Sign-in canceled' })).toBeInTheDocument();
   });
 
   it('signing out to use another account comes back to this link', async () => {
@@ -257,7 +257,7 @@ describe('DesktopLoginScreen', () => {
   it('cancelled says the app was not signed in', () => {
     renderScreen(query, { initialPhase: 'cancelled' });
 
-    expect(screen.getByRole('heading', { name: 'Sign-in cancelled' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Sign-in canceled' })).toBeInTheDocument();
     expect(screen.getByText(/wasn't signed in/i)).toBeInTheDocument();
   });
 
@@ -347,7 +347,7 @@ describe('DesktopLoginScreen', () => {
       await user.click(screen.getByRole('button', { name: 'Cancel' }));
 
       expect(redirect).toHaveBeenCalledWith(intent(`error=access_denied&state=${state}`));
-      expect(screen.getByRole('heading', { name: 'Sign-in cancelled' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Sign-in canceled' })).toBeInTheDocument();
       expect(screen.getByText("The Android app wasn't signed in. You can go back to the app.")).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Return to the app' })).toBeNull();
     });

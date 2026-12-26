@@ -503,7 +503,7 @@ impl AppRoot {
             ),
             FriendsEvent::Cancel { friendship_id } => self.u9_friend_change(
                 failed,
-                "cancelling a friend request",
+                "canceling a friend request",
                 async move { core.cancel_friend_request(friendship_id).await },
                 window,
                 cx,

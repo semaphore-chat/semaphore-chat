@@ -569,7 +569,7 @@ async fn update(
                 return Err(refuse(
                     400,
                     "BAD_REQUEST",
-                    "The Member role has no colour and is not shown separately",
+                    "The Member role has no color and is not shown separately",
                 ));
             }
             let colour = to_store(&existing.colour, role_colour(&body, "baseColour")?, next)?;

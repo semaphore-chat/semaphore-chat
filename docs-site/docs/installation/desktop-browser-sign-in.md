@@ -80,7 +80,7 @@ between the app and its own server:
    For the Android app (`return=android` instead of a port) it sends it to an
    `intent:` URL for the app's package, which opens
    `app.semaphorechat.android://sign-in?code=…&state=…` in the app. Chrome, and
-   other browsers that honour the intent's `package=`, hand the link to this app
+   other browsers that honor the intent's `package=`, hand the link to this app
    only. A browser that ignores `package=` resolves the scheme like any other
    link, so the code could reach another app that claims it, which can do no
    more than spend it: redeeming it needs the verifier that only the app that

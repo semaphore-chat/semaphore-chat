@@ -207,7 +207,7 @@ it('shows error on failure', async () => {
 
 ### Stories for UI Changes
 
-Unit tests check behaviour; sandbox stories show what the UI looks like. A
+Unit tests check behavior; sandbox stories show what the UI looks like. A
 change that builds or changes frontend UI adds or updates Ladle stories in the
 same pull request, covering the states it introduces or touches (loading,
 empty, error, long content, narrow phone width, permission variants). The [UI review](ui-review.md) screenshots them for the PR.
@@ -268,7 +268,7 @@ scripts/test-stack.sh ls                                         # all tickets' 
   ticket-prefixed container names (`DATABASE_URL=...@<ticket>-pg:5432/semaphore_test`,
   `REDIS_HOST=<ticket>-redis`, `S3_ENDPOINT=http://<ticket>-s3:9000`),
   never by generic names such as `postgres` or `redis`: other tickets share the
-  network. Every container is labelled with its ticket, so tickets can run at
+  network. Every container is labeled with its ticket, so tickets can run at
   the same time and `down` only removes its own.
 - `run`, `run-backend` and `run-frontend` bind-mount this checkout's
   `backend/`, `frontend/` and `shared/` the way `docker-compose.yml` does, on

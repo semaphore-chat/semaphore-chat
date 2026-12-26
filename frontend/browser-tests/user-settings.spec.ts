@@ -47,7 +47,7 @@ for (const view of VIEWS) {
 
   test(`user-settings--appearance at ${view.width}: the swatches wrap inside the island, arrows move between them`, async ({ page }) => {
     await openStory(page, 'user-settings--appearance', view);
-    const swatches = page.getByRole('radiogroup', { name: /ready-made colours/ });
+    const swatches = page.getByRole('radiogroup', { name: /ready-made colors/ });
     await expect(swatches).toBeVisible();
     const group = await swatches.boundingBox();
     const main = await page.locator('main').boundingBox();
@@ -58,7 +58,7 @@ for (const view of VIEWS) {
     await teal.focus();
     await page.keyboard.press('ArrowRight');
     await expect(page.getByRole('radio', { name: 'Blue' })).toBeChecked();
-    await expect(page.getByRole('textbox', { name: 'Colour (hex)' })).toHaveValue('#3b82f6');
+    await expect(page.getByRole('textbox', { name: 'Color (hex)' })).toHaveValue('#3b82f6');
   });
 
   test(`user-settings--sessions-long-names at ${view.width}: long names stay in their rows, the sign-out button in reach`, async ({ page }) => {

@@ -182,7 +182,7 @@ class UpdateInstaller(
                     "Uninstall this app and install the new version from the release page."
             }
             return when (status) {
-                PackageInstaller.STATUS_FAILURE_ABORTED -> "The install was cancelled."
+                PackageInstaller.STATUS_FAILURE_ABORTED -> "The install was canceled."
                 PackageInstaller.STATUS_FAILURE_BLOCKED -> "Android blocked the install."
                 PackageInstaller.STATUS_FAILURE_CONFLICT -> "The update conflicts with the installed app."
                 PackageInstaller.STATUS_FAILURE_INVALID -> "Android says the downloaded APK isn't valid."

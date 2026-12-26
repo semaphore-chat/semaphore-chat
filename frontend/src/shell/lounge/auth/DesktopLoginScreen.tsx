@@ -124,7 +124,7 @@ export function DesktopLoginScreen({
 
   if (phase === 'cancelled') {
     return (
-      <SingleColumn brand={brand} title="Sign-in cancelled">
+      <SingleColumn brand={brand} title="Sign-in canceled">
         <Text variant="body" tone="secondary" as="p">
           {params.app === 'android'
             ? "The Android app wasn't signed in. You can go back to the app."

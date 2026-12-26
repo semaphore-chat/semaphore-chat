@@ -109,7 +109,7 @@ gh workflow run docker-publish.yml --ref hotfix/1.0.1
 git tag -a v1.0.1 -m "v1.0.1" && git push origin v1.0.1
 ```
 
-Afterwards copy the changelog section to `main`. The next full release has no `Parts:` line.
+Afterward copy the changelog section to `main`. The next full release has no `Parts:` line.
 
 If a tag's run fails for a code reason, use the next number, and list in it every part that isn't published yet (or ship everything).
 

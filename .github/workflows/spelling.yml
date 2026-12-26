@@ -1,0 +1,23 @@
+name: Spelling
+
+# American spelling in what people read: app strings, the README, the docs site and the
+# comments of the Helm values and env samples. Standard library only, a few seconds.
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  spelling:
+    name: American spelling
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: python3 -B native/scripts/check-spelling.py
