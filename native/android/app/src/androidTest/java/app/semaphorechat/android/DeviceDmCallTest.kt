@@ -437,7 +437,7 @@ class DeviceDmCallTest {
             val denied = checkNotNull(posted(scoped(IncomingCallNotification.tag(dm))))
             Log.i(TAG, "full-screen intent denied: call style ${if (IncomingCallNotification.isCallStyle(denied)) "kept" else "refused, plain heads-up"}")
             assertEquals(NotifyChannels.INCOMING_CALLS, denied.channelId)
-            IncomingCallNotification.withdraw(context, dm)
+            IncomingCallNotification.withdraw(context, dm, deviceServerId())
             assertFalse(scoped(dm) in ActiveRings.shown.value)
         } finally {
             runCatching { scenario.close() }
