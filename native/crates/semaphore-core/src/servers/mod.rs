@@ -17,6 +17,7 @@
 //! Fields a later build adds are kept, a later `version` is left alone, and a file that doesn't
 //! read is set aside as `servers.json.corrupt` and rebuilt from `last-server`.
 
+mod account;
 mod call_slot;
 mod file;
 mod id;
@@ -24,6 +25,7 @@ pub mod merge;
 #[cfg(test)]
 mod tests;
 
+pub use account::{account_key, person_key, person_of};
 pub use call_slot::{CallHandle, CallSlot};
 pub use id::{ServerId, scoped_tag, split_tag};
 

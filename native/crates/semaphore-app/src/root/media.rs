@@ -88,7 +88,7 @@ impl AppRoot {
             return None;
         };
         let url = self.services.as_ref()?.backend.server_url()?;
-        Some(format!("{url} {}", me.id))
+        Some(semaphore_core::servers::account_key(&url, &me.id))
     }
 
     /// Whether a refused "off" for the signed-in account waits on the device.
