@@ -66,8 +66,8 @@ class CallEndReasonCoreJvmTest {
         override fun ingestMediaReport(call: ULong, report: MediaReport) {
             slot?.ingestMediaReport(call, report)
         }
-        override suspend fun voiceToken(): String = slot!!.voiceToken()
-        override fun roomCloseEndsCall(): Boolean = slot!!.roomCloseEndsCall()
+        override suspend fun voiceToken(call: ULong): String = slot!!.voiceToken(call)
+        override fun roomCloseEndsCall(call: ULong): Boolean = slot!!.roomCloseEndsCall(call)
     }
 
     private fun until(what: String, condition: () -> Boolean) {

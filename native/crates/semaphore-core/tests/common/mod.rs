@@ -61,11 +61,18 @@ impl Clock for FakeClock {
 }
 
 #[derive(Default)]
-pub struct Recorder(pub Mutex<Vec<CoreEvent>>);
+pub struct Recorder(pub Mutex<Vec<CoreEvent>>, pub Hook);
+
+/// Run once, inside the next event's delivery.
+pub type Hook = Mutex<Option<Box<dyn FnOnce() + Send>>>;
 
 impl EventSink for Recorder {
     fn on_event(&self, event: CoreEvent) {
         self.0.lock().unwrap().push(event);
+        let hook = self.1.lock().unwrap().take();
+        if let Some(hook) = hook {
+            hook();
+        }
     }
 }
 
@@ -1434,6 +1441,10 @@ pub struct FakeMedia {
     pub connect_fails: Mutex<bool>,
     /// The number `connect` was last given.
     pub last_call: Mutex<u64>,
+    /// The number of the last `start_with` that no `connect` has had yet.
+    pub started: Mutex<Option<u64>>,
+    /// The slot this engine is behind, for what it reports by itself.
+    pub slot: Mutex<Option<std::sync::Weak<semaphore_core::servers::CallSlot>>>,
     /// Reported to `core` while `connect` runs, as an engine whose call drops at once would.
     pub report_during_connect: Mutex<Option<VoiceView>>,
     /// `connect` leaves the call through `core` before it returns, as a user who hangs up while
@@ -1484,15 +1495,28 @@ impl MediaEngine for FakeMedia {
             .lock()
             .unwrap()
             .push(format!("connect {url} {token}"));
-        *self.last_call.lock().unwrap() = call;
+        assert_eq!(
+            self.started.lock().unwrap().take(),
+            Some(call),
+            "connect has the number of its start_with"
+        );
+        let last = std::mem::replace(&mut *self.last_call.lock().unwrap(), call);
+        assert!(call > last, "call {call} connected after call {last}");
         let hold = self.hold_connect.lock().unwrap().take();
         if let Some(hold) = hold {
             let _ = hold.await;
         }
-        if let Some(report) = self.report_during_connect.lock().unwrap().take()
-            && let Some(core) = self.core.lock().unwrap().clone()
-        {
-            core.ingest_media(call, report);
+        let report = self.report_during_connect.lock().unwrap().take();
+        if let Some(report) = report {
+            let slot = self
+                .slot
+                .lock()
+                .unwrap()
+                .as_ref()
+                .and_then(|slot| slot.upgrade());
+            if let Some(slot) = slot {
+                slot.ingest_media(call, report);
+            }
         }
         let leave = *self.leave_during_connect.lock().unwrap();
         let core = self.core.lock().unwrap().clone();
@@ -1520,7 +1544,8 @@ impl MediaEngine for FakeMedia {
         self.calls.lock().unwrap().push("room muted".into());
     }
     /// Recorded as the setters it amounts to, which is what the join tests read.
-    fn start_with(&self, _call: u64, start: MicStart) {
+    fn start_with(&self, call: u64, start: MicStart) {
+        *self.started.lock().unwrap() = Some(call);
         self.set_deafened(start.deafened);
         self.set_muted(start.muted);
         if start.room_muted && !start.muted {
@@ -1700,6 +1725,8 @@ pub struct Rig {
     pub realtime: Arc<FakeRealtime>,
     pub media: Arc<FakeMedia>,
     pub rows: Vec<MessageRow>,
+    /// The call slot a `with_media` rig's engine is behind.
+    pub slot: Option<Arc<semaphore_core::servers::CallSlot>>,
 }
 
 impl Rig {
@@ -1707,12 +1734,24 @@ impl Rig {
         Self::build(None)
     }
 
+    /// A core and its engine as an app has them: through a call slot, with one handle.
     pub fn with_media() -> Self {
         let media = Arc::new(FakeMedia::default());
-        let mut rig = Self::build(Some(media.clone()));
+        let slot = semaphore_core::servers::CallSlot::new(media.clone() as Arc<dyn MediaEngine>);
+        let mut rig = Self::through(&slot);
         *media.core.lock().unwrap() = Some(rig.core.clone());
+        *media.slot.lock().unwrap() = Some(Arc::downgrade(&slot));
         rig.media = media;
+        rig.slot = Some(slot);
         rig
+    }
+
+    /// The engine's report of the call it was told to number `call`.
+    pub fn report(&self, call: u64, media: VoiceView) {
+        self.slot
+            .as_ref()
+            .expect("a with_media rig")
+            .ingest_media(call, media);
     }
 
     /// A core whose engine is its own handle on `slot`, as an app builds each server's. `media`
@@ -1747,6 +1786,7 @@ impl Rig {
             realtime,
             media,
             rows: Vec::new(),
+            slot: None,
         }
     }
 

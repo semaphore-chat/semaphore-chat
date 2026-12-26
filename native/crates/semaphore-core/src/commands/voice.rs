@@ -459,6 +459,7 @@ impl Core {
             state.voice.local = LocalMediaView::default();
             state.media = None;
             state.call += 1;
+            media.joining(state.call);
             state.call_ended_early = None;
             if let Some(options) = options {
                 state.voice.muted = options.muted;
@@ -805,10 +806,13 @@ impl Core {
     }
 
     /// Another server's core is taking the engine (`servers::CallSlot`): leaves this core's call
-    /// here and now. Its server hears from the background, so one that can't be reached holds
-    /// nobody up.
-    pub(crate) fn leave_for_takeover(&self) {
+    /// here and now, unless a join since `call` replaced it. Its server hears from the background,
+    /// so one that can't be reached holds nobody up.
+    pub(crate) fn leave_for_takeover(&self, call: u64) {
         let room = self.write(|state, _| {
+            if state.call != call {
+                return None;
+            }
             state.voice.room.as_ref()?;
             let (channel_id, room) = state.leave_call();
             if let Some(channel_id) = channel_id {

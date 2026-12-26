@@ -1,21 +1,28 @@
 //! The one media engine, shared by every server's core (#1575).
 //!
 //! Each core gets a [`CallHandle`], which is a [`MediaEngine`] to it. One handle holds the slot: the
-//! last one to `connect`. Taking it from another core leaves that core's call, at once and on this
-//! device; its server hears of it in the background, so one that can't be reached holds nobody up.
-//! A core whose token is refused never connects, so the call it would have replaced goes on.
+//! one the engine was last connected for. Taking it from another core leaves that core's call, at
+//! once and on this device; its server hears of it in the background, so one that can't be reached
+//! holds nobody up. A core whose token is refused never connects, so the call it would have replaced
+//! goes on.
 //!
+//! - **The last join pressed wins.** Every press takes a ticket ([`MediaEngine::joining`]). Only the
+//!   newest may `connect`; an older one's core is left instead. Takeovers run one at a time, up to
+//!   the engine hearing its `connect`.
 //! - **Orders** reach the engine from the holder, and from any handle while nobody holds it. Another
 //!   handle's are kept: what its next call starts with, and its per-person volumes, which are applied
-//!   in place of the previous holder's when it takes over.
-//! - **Call numbers** are the slot's own, since every core counts from its own start. The host hands
-//!   the engine's reports to [`CallSlot::ingest_media`] and takes rejoin tokens from
-//!   [`CallSlot::voice_token`]: both go to the holder alone.
+//!   in place of the previous holder's when it takes over. A holder closed during its call is muted,
+//!   and the others' orders stay held until one of them connects.
+//! - **Call numbers** are the slot's own, since every core counts from its own start, and rise with
+//!   each `connect`. The host hands the engine's reports to [`CallSlot::ingest_media`] and takes
+//!   rejoin tokens from [`CallSlot::voice_token`]: each names its call, and only the holder's is
+//!   answered.
 //!
 //! A handle holds no strong reference to its core, so the slot keeps no core alive.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::task::{Context, Poll, Waker};
 
 use async_trait::async_trait;
 
@@ -34,10 +41,21 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[derive(Clone, Default)]
 struct Member {
     core: Option<WeakCore>,
+    /// The ticket of its latest press, and the core's number for that join.
+    ticket: u64,
+    joining: u64,
     /// The core's number for its latest call, and the slot's.
     number: Option<(u64, u64)>,
-    /// What that call starts with, held back while another handle has the slot.
+    /// What that call starts with, and whether the engine has heard it.
     start: Option<MicStart>,
+    start_sent: bool,
+    /// It disconnected since its latest `start_with`.
+    left: bool,
+    /// The engine was connected for it, and it hasn't disconnected.
+    on: bool,
+    /// It has asked for the camera or a screen share in this call, and not stopped it.
+    camera: bool,
+    screen: bool,
     volumes: HashMap<String, u32>,
     screen_volumes: HashMap<String, u32>,
     board_muted: HashMap<String, bool>,
@@ -52,6 +70,8 @@ struct State {
     holder: Option<u64>,
     last_member: u64,
     last_call: u64,
+    /// The newest ticket.
+    press: u64,
 }
 
 impl State {
@@ -64,10 +84,13 @@ impl State {
         self.holder.is_none_or(|holder| holder == id)
     }
 
-    /// The slot's number for `id`'s call `call`.
+    /// The slot's number for `id`'s call `call`: a new one once another has been handed out, so the
+    /// engine's connects are numbered in order.
     fn number(&mut self, id: u64, call: u64) -> u64 {
+        let last = self.last_call;
         if let Some((known, number)) = self.member(id).number
             && known == call
+            && number == last
         {
             return number;
         }
@@ -85,6 +108,9 @@ impl State {
 /// The app's one call: see the module.
 pub struct CallSlot {
     engine: Arc<dyn MediaEngine>,
+    /// One takeover at a time, from the change of holder until the engine has been asked to connect:
+    /// it hears the connects in the order the holders changed. Taken before `order`.
+    turn: Mutex<()>,
     /// Held from deciding what the engine hears until it has heard it, so a press and a change of
     /// holder can't cross. Never held across a wait, a report or a call into a core.
     order: Mutex<()>,
@@ -95,6 +121,7 @@ impl CallSlot {
     pub fn new(engine: Arc<dyn MediaEngine>) -> Arc<Self> {
         Arc::new(Self {
             engine,
+            turn: Mutex::default(),
             order: Mutex::default(),
             state: Mutex::default(),
         })
@@ -113,39 +140,49 @@ impl CallSlot {
     }
 
     /// The core that has the slot, if it is still there.
-    pub fn holder(&self) -> Option<Core> {
+    fn holder(&self) -> Option<Core> {
         let weak = lock(&self.state).holding()?.core.clone()?;
         weak.upgrade()
+    }
+
+    /// The core that has the slot, with its number for the call, if the call the slot numbered
+    /// `call` is the holder's.
+    fn holder_of(&self, call: u64) -> Option<(Core, u64)> {
+        let (weak, core_call) = {
+            let state = lock(&self.state);
+            let member = state.holding()?;
+            let (core_call, number) = member.number?;
+            (number == call).then_some(())?;
+            (member.core.clone()?, core_call)
+        };
+        Some((weak.upgrade()?, core_call))
     }
 
     /// The engine's report of the call it numbered `call`, for the core that has the slot. One from
     /// an earlier call, its own or another core's, is dropped.
     pub fn ingest_media(&self, call: u64, media: VoiceView) {
-        let target = {
-            let state = lock(&self.state);
-            state.holding().and_then(|member| {
-                let (core_call, number) = member.number?;
-                (number == call).then(|| Some((member.core.clone()?, core_call)))?
-            })
-        };
-        if let Some((weak, core_call)) = target
-            && let Some(core) = weak.upgrade()
-        {
+        if let Some((core, core_call)) = self.holder_of(call) {
             core.ingest_media(core_call, media);
         }
     }
 
-    /// A new token for the holder's call, for the engine to rejoin with ([`Core::voice_token`]).
-    pub async fn voice_token(&self) -> Result<String, CoreError> {
-        let core = self.holder().ok_or_else(|| CoreError::Unavailable {
+    /// The core whose call the slot numbered `call`, if it has the slot.
+    pub fn core_of(&self, call: u64) -> Option<Core> {
+        self.holder_of(call).map(|(core, _)| core)
+    }
+
+    /// A new token for the call numbered `call`, for the engine to rejoin with
+    /// ([`Core::voice_token`]). Unavailable unless that call is the holder's.
+    pub async fn voice_token(&self, call: u64) -> Result<String, CoreError> {
+        let core = self.core_of(call).ok_or_else(|| CoreError::Unavailable {
             what: "a voice token outside a call".into(),
         })?;
         core.voice_token().await
     }
 
-    /// [`Core::room_close_ends_call`] of the holder's call.
-    pub fn room_close_ends_call(&self) -> bool {
-        self.holder()
+    /// [`Core::room_close_ends_call`] of the call numbered `call`, if it is the holder's.
+    pub fn room_close_ends_call(&self, call: u64) -> bool {
+        self.core_of(call)
             .is_some_and(|core| core.room_close_ends_call())
     }
 
@@ -156,13 +193,40 @@ impl CallSlot {
         }
     }
 
+    /// Makes `id` the holder and tells the engine what its call `call` starts with: the number to
+    /// connect with, or `None` if a newer press has the slot.
+    fn take(&self, id: u64, call: u64) -> Option<u64> {
+        let _order = lock(&self.order);
+        let (number, start, replaces) = {
+            let mut state = lock(&self.state);
+            let ticket = state.member(id).ticket;
+            if state.holder != Some(id) && state.holding().is_some_and(|held| held.ticket > ticket)
+            {
+                return None;
+            }
+            let previous = state.holder.replace(id).filter(|previous| *previous != id);
+            let number = state.number(id, call);
+            let several = state.members.len() > 1;
+            let member = state.member(id);
+            (member.on, member.camera, member.screen) = (true, false, false);
+            let sent = member.start_sent;
+            // With other handles, one may have sent its own since.
+            let start = member.start.take().filter(|_| several || !sent);
+            (number, start, several || previous.is_some())
+        };
+        if replaces {
+            self.apply(id);
+        }
+        if let Some(start) = start {
+            self.engine.start_with(number, start);
+        }
+        Some(number)
+    }
+
     /// Puts `id`'s volumes and tiles in the engine, in place of the other handles'.
     fn apply(&self, id: u64) {
         let (mine, others) = {
             let mut state = lock(&self.state);
-            if state.members.len() < 2 {
-                return;
-            }
             let mine = state.member(id).clone();
             let mut others = Member::default();
             for (_, member) in state.members.iter().filter(|(other, _)| **other != id) {
@@ -226,6 +290,24 @@ impl CallHandle {
         lock(&self.slot.state).member(self.id).core = Some(core.downgrade());
     }
 
+    /// A newer press replaced this handle's join `call`: its core is left, and so is the call the
+    /// engine still has for it.
+    async fn refuse(&self, call: u64) -> CoreError {
+        let core = lock(&self.slot.state)
+            .members
+            .get(&self.id)
+            .and_then(|member| member.core.clone());
+        if let Some(core) = core.and_then(|core| core.upgrade()) {
+            core.leave_for_takeover(call);
+        }
+        if lock(&self.slot.state).holder == Some(self.id) {
+            self.disconnect().await;
+        }
+        CoreError::Failed {
+            message: "the call was left while joining".into(),
+        }
+    }
+
     /// Records an order, and passes it on if this handle's orders are heard now.
     fn order(&self, record: impl FnOnce(&mut Member), send: impl FnOnce(&dyn MediaEngine)) {
         let _order = lock(&self.slot.order);
@@ -243,6 +325,20 @@ impl CallHandle {
         lock(&self.slot.state).live(self.id)
     }
 
+    /// Records what this handle asks of the call, if its orders are heard now.
+    fn ask(&self, record: impl FnOnce(&mut Member)) -> Result<(), CoreError> {
+        let mut state = lock(&self.slot.state);
+        if !state.live(self.id) {
+            return Err(Self::elsewhere());
+        }
+        record(state.member(self.id));
+        Ok(())
+    }
+
+    fn holder_has(&self, what: impl FnOnce(&Member) -> bool) -> bool {
+        lock(&self.slot.state).holding().is_some_and(what)
+    }
+
     fn elsewhere() -> CoreError {
         CoreError::Unavailable {
             what: "voice: the call is on another server".into(),
@@ -253,21 +349,28 @@ impl CallHandle {
 impl Drop for CallHandle {
     fn drop(&mut self) {
         let _order = lock(&self.slot.order);
-        let gone = {
+        let (gone, live, held, others) = {
             let mut state = lock(&self.slot.state);
-            if state.holder == Some(self.id) {
+            let live = state.live(self.id);
+            let Some(gone) = state.members.remove(&self.id) else {
+                return;
+            };
+            let held = state.holder == Some(self.id);
+            // Closed during its call, it stays the holder: nobody else's orders are heard until
+            // one of them connects.
+            if held && !gone.on {
                 state.holder = None;
             }
-            state
-                .members
-                .remove(&self.id)
-                .filter(|_| !state.members.is_empty())
+            (gone, live, held, !state.members.is_empty())
         };
-        let Some(gone) = gone else {
-            return;
-        };
-        // Its volumes must not stay on ids another server may use too.
         let engine = &self.slot.engine;
+        if held && gone.on {
+            engine.set_muted(true);
+        }
+        // Its volumes must not stay on ids another server may use too. Another holder's are its own.
+        if !live || !others {
+            return;
+        }
         for identity in gone.volumes.into_keys() {
             engine.set_participant_volume(identity, 100);
         }
@@ -282,48 +385,65 @@ impl Drop for CallHandle {
 
 #[async_trait]
 impl MediaEngine for CallHandle {
+    fn joining(&self, call: u64) {
+        let mut state = lock(&self.slot.state);
+        state.press += 1;
+        let ticket = state.press;
+        let member = state.member(self.id);
+        (member.ticket, member.joining) = (ticket, call);
+    }
+
     async fn connect(&self, url: String, token: String, call: u64) -> Result<(), CoreError> {
         let slot = &self.slot;
-        let (changed, previous) = {
+        let others = {
             let mut state = lock(&slot.state);
-            let changed = state.holder != Some(self.id);
-            let previous = state.holder.filter(|_| changed);
-            state.holder = Some(self.id);
-            let previous = previous.and_then(|holder| state.members.get(&holder)?.core.clone());
-            (changed, previous)
+            let elsewhere = state.holder.is_some_and(|holder| holder != self.id);
+            let press = state.press;
+            let member = state.member(self.id);
+            if member.ticket < press || (member.left && elsewhere) {
+                None
+            } else {
+                let others = state.members.iter().filter(|(id, _)| **id != self.id);
+                Some(
+                    others
+                        .filter_map(|(_, member)| Some((member.core.clone()?, member.joining)))
+                        .collect::<Vec<_>>(),
+                )
+            }
+        };
+        let Some(others) = others else {
+            return Err(self.refuse(call).await);
         };
         // With no lock held: it calls back into the slot.
-        if let Some(core) = previous.as_ref().and_then(WeakCore::upgrade) {
-            core.leave_for_takeover();
+        for (core, joining) in others {
+            if let Some(core) = core.upgrade() {
+                core.leave_for_takeover(joining);
+            }
         }
-        let number = {
-            let _order = lock(&slot.order);
-            let (number, start) = {
-                let mut state = lock(&slot.state);
-                // Another core took the slot meanwhile, and left this one's call.
-                if state.holder != Some(self.id) {
-                    return Ok(());
-                }
-                (
-                    state.number(self.id, call),
-                    state.member(self.id).start.take(),
-                )
-            };
-            if changed {
-                slot.apply(self.id);
-            }
-            if let Some(start) = start {
-                slot.engine.start_with(number, start);
-            }
-            number
+        let asked = {
+            let _turn = lock(&slot.turn);
+            slot.take(self.id, call).map(|number| {
+                let mut connecting = slot.engine.connect(url, token, number);
+                // The engine counts the connect from its first poll.
+                let first = connecting
+                    .as_mut()
+                    .poll(&mut Context::from_waker(Waker::noop()));
+                (connecting, first)
+            })
         };
-        slot.engine.connect(url, token, number).await
+        match asked {
+            None => Err(self.refuse(call).await),
+            Some((_, Poll::Ready(result))) => result,
+            Some((connecting, Poll::Pending)) => connecting.await,
+        }
     }
 
     async fn disconnect(&self) {
         let live = {
             let mut state = lock(&self.slot.state);
-            state.member(self.id).start = None;
+            let member = state.member(self.id);
+            (member.left, member.on) = (true, false);
+            (member.camera, member.screen) = (false, false);
             state.live(self.id)
         };
         if live {
@@ -369,13 +489,10 @@ impl MediaEngine for CallHandle {
         let _order = lock(&self.slot.order);
         let number = {
             let mut state = lock(&self.slot.state);
-            if state.live(self.id) {
-                state.member(self.id).start = None;
-                Some(state.number(self.id, call))
-            } else {
-                state.member(self.id).start = Some(start);
-                None
-            }
+            let live = state.live(self.id);
+            let member = state.member(self.id);
+            (member.start, member.start_sent, member.left) = (Some(start), live, false);
+            live.then(|| state.number(self.id, call))
         };
         if let Some(number) = number {
             self.slot.engine.start_with(number, start);
@@ -402,24 +519,38 @@ impl MediaEngine for CallHandle {
     }
 
     async fn set_camera(&self, on: bool) -> Result<(), CoreError> {
-        if !self.live() {
-            return Err(Self::elsewhere());
+        self.ask(|member| member.camera = on)?;
+        let result = self.slot.engine.set_camera(on).await;
+        if !on || result.is_err() || self.live() {
+            return result;
         }
-        self.slot.engine.set_camera(on).await
+        // It started after another handle took the slot.
+        if !self.holder_has(|member| member.camera)
+            && let Err(error) = self.slot.engine.set_camera(false).await
+        {
+            log::warn!("stopping the camera of a call that ended failed: {error}");
+        }
+        Err(Self::elsewhere())
     }
 
     async fn start_screen_share(
         &self,
         request: ScreenShareRequest,
     ) -> Result<ScreenShareStarted, CoreError> {
-        if !self.live() {
-            return Err(Self::elsewhere());
+        self.ask(|member| member.screen = true)?;
+        let result = self.slot.engine.start_screen_share(request).await;
+        if result.is_err() || self.live() {
+            return result;
         }
-        self.slot.engine.start_screen_share(request).await
+        // As the camera above.
+        if !self.holder_has(|member| member.screen) {
+            self.slot.engine.stop_screen_share().await;
+        }
+        Err(Self::elsewhere())
     }
 
     async fn stop_screen_share(&self) {
-        if self.live() {
+        if self.ask(|member| member.screen = false).is_ok() {
             self.slot.engine.stop_screen_share().await;
         }
     }

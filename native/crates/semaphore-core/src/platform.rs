@@ -368,6 +368,10 @@ pub struct MicStart {
 /// `Starting` while a start runs, and `Failed` with why.
 #[async_trait]
 pub trait MediaEngine: Send + Sync {
+    /// A join was just pressed, as `call`: before its token is asked for, unlike `connect`. An app's
+    /// shared engine orders joins by it (`servers::CallSlot`); an engine of one core's ignores it.
+    /// Must not call back into core.
+    fn joining(&self, _call: u64) {}
     /// `call` numbers this join. Every report the engine makes from here until the next `connect`
     /// carries it, so core can tell this call's end from an earlier call's.
     async fn connect(&self, url: String, token: String, call: u64) -> Result<(), CoreError>;

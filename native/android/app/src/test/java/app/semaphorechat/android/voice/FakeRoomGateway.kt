@@ -542,9 +542,13 @@ class FakeCore : MediaEngineCore {
     /** Whether core says the call is a DM's. */
     var dm = false
 
-    override fun roomCloseEndsCall(): Boolean = dm
+    override fun roomCloseEndsCall(call: ULong): Boolean = dm
 
-    override suspend fun voiceToken(): String {
+    /** The call each [voiceToken] named. */
+    val tokenCalls = mutableListOf<ULong>()
+
+    override suspend fun voiceToken(call: ULong): String {
+        tokenCalls += call
         val token = "token-${tokens.size + 1}"
         tokens += token
         if (failTokens > 0) {

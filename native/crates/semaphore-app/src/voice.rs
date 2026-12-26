@@ -34,17 +34,17 @@ struct SlotTokens {
 }
 
 impl TokenSource for SlotTokens {
-    fn room_close_ends_call(&self) -> bool {
+    fn room_close_ends_call(&self, call: u64) -> bool {
         self.slot
             .upgrade()
-            .is_some_and(|slot| slot.room_close_ends_call())
+            .is_some_and(|slot| slot.room_close_ends_call(call))
     }
 
-    fn token(&self) -> Pin<Box<dyn Future<Output = Result<String, CoreError>> + Send>> {
+    fn token(&self, call: u64) -> Pin<Box<dyn Future<Output = Result<String, CoreError>> + Send>> {
         let slot = self.slot.upgrade();
         let task = self.net.spawn(async move {
             match slot {
-                Some(slot) => slot.voice_token().await,
+                Some(slot) => slot.voice_token(call).await,
                 None => Err(CoreError::Unavailable {
                     what: "voice".into(),
                 }),

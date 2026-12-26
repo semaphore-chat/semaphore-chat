@@ -1,5 +1,5 @@
 //! Voice media, supplied by the host: a Swift or Kotlin `MediaEngineHost` behind core's
-//! `MediaEngine`, and the report it hands back with `SemaphoreCore::ingest_media_report`.
+//! `MediaEngine`, and the report it hands back with `SemaphoreCallSlot::ingest_media_report`.
 //!
 //! Core asks the engine to join, mute, publish a camera or a share, and never sees a frame: the
 //! host's LiveKit SDK keeps the tracks. What core needs from it is [`MediaReport`], which says what
@@ -56,9 +56,9 @@ impl From<MediaError> for CoreError {
 /// The host's voice engine: core's `MediaEngine`, over UniFFI.
 ///
 /// The setters are called from a UI's thread and must not block. `connect` numbers each join with
-/// `call`; every [`MediaReport`] handed to `SemaphoreCore::ingest_media_report` carries the number
+/// `call`; every [`MediaReport`] handed to `SemaphoreCallSlot::ingest_media_report` carries the number
 /// of the `connect` it belongs to. A dropped connection is the engine's to rejoin: core hands it
-/// `SemaphoreCore::voice_token` for the fresh token that takes.
+/// `SemaphoreCallSlot::voice_token` for the fresh token that takes.
 ///
 /// A setter that fails returns the `Err`: core's `MediaEngine` setters return nothing, so
 /// [`ForeignMedia`] logs it and carries on. `ingest_media_report` may be called from any thread,
@@ -188,7 +188,7 @@ pub struct MediaLocal {
     pub soundboard: Option<String>,
 }
 
-/// The engine's view of the call, handed to `SemaphoreCore::ingest_media_report`.
+/// The engine's view of the call, handed to `SemaphoreCallSlot::ingest_media_report`.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct MediaReport {
     pub status: MediaStatus,
@@ -438,15 +438,6 @@ impl MediaEngine for ForeignMedia {
     }
 }
 
-#[uniffi::export]
-impl SemaphoreCore {
-    /// Hands core the engine's view of the call numbered `call`, the number its `connect` got.
-    /// A report carrying another call's number is ignored: that call is over.
-    pub fn ingest_media_report(&self, call: u64, report: MediaReport) {
-        self.sync(move |core| core.ingest_media(call, report.into_voice_view()));
-    }
-}
-
 /// The app's one call, for a networked host (`semaphore_core::servers::CallSlot`): the engine's
 /// reports and token requests go through it, to the core the call belongs to. A report's `call` is
 /// the number `connect` got, which is the slot's and not any core's.
@@ -461,17 +452,20 @@ impl SemaphoreCallSlot {
         Arc::new(Self { slot, runtime })
     }
 
-    /// As `SemaphoreCore::run`, on the core that has the call.
-    async fn run<F, Fut, R>(&self, command: F) -> Result<R, CoreError>
+    /// As `SemaphoreCore::run`, on the core whose call `call` is.
+    async fn run<F, Fut, R>(&self, call: u64, command: F) -> Result<R, CoreError>
     where
         F: FnOnce(Core) -> Fut,
         Fut: std::future::Future<Output = Result<R, CoreError>> + Send + 'static,
         R: Send + 'static,
         Result<R, CoreError>: Abandoned,
     {
-        let core = self.slot.holder().ok_or_else(|| CoreError::Unavailable {
-            what: "a voice token outside a call".into(),
-        })?;
+        let core = self
+            .slot
+            .core_of(call)
+            .ok_or_else(|| CoreError::Unavailable {
+                what: "a voice token outside a call".into(),
+            })?;
         SemaphoreCore::with_runtime(core, self.runtime.clone())
             .run(command)
             .await
@@ -480,21 +474,22 @@ impl SemaphoreCallSlot {
 
 #[uniffi::export]
 impl SemaphoreCallSlot {
-    /// As `SemaphoreCore::ingest_media_report`.
+    /// Hands the core whose call `call` is the engine's view of it. A report carrying another
+    /// call's number is ignored: that call is over.
     pub fn ingest_media_report(&self, call: u64, report: MediaReport) {
         let _entered = self.runtime.enter();
         self.slot.ingest_media(call, report.into_voice_view());
     }
 
     /// As `SemaphoreCore::voice_token`.
-    pub async fn voice_token(&self) -> Result<String, CoreError> {
-        self.run(|core| async move { core.voice_token().await })
+    pub async fn voice_token(&self, call: u64) -> Result<String, CoreError> {
+        self.run(call, |core| async move { core.voice_token().await })
             .await
     }
 
     /// As `SemaphoreCore::room_close_ends_call`.
-    pub fn room_close_ends_call(&self) -> bool {
-        self.slot.room_close_ends_call()
+    pub fn room_close_ends_call(&self, call: u64) -> bool {
+        self.slot.room_close_ends_call(call)
     }
 }
 
@@ -518,6 +513,15 @@ mod tests {
     use semaphore_wire::types as wire;
     use serde_json::json;
     use std::sync::{Mutex, Weak};
+
+    /// For this crate's tests, whose engine is a core's own: a host reports through
+    /// [`SemaphoreCallSlot`].
+    impl SemaphoreCore {
+        /// The engine's report, straight to this core.
+        pub fn ingest_media_report(&self, call: u64, report: MediaReport) {
+            self.sync(move |core| core.ingest_media(call, report.into_voice_view()));
+        }
+    }
 
     /// Every call core's join makes reaches the host, in order.
     #[derive(Default)]

@@ -4339,7 +4339,7 @@ async fn a_dm_call_whose_room_closed_just_ended() {
     for reconnecting in [false, true] {
         let rig = in_dm_call(&["me"]).await;
         if reconnecting {
-            rig.core.ingest_media(
+            rig.report(
                 *rig.media.last_call.lock().unwrap(),
                 VoiceView {
                     status: VoiceStatus::Reconnecting,
@@ -4354,7 +4354,7 @@ async fn a_dm_call_whose_room_closed_just_ended() {
                 Some(VoiceEndReason::Other)
             );
         }
-        rig.core.ingest_media(
+        rig.report(
             *rig.media.last_call.lock().unwrap(),
             ended_report("RoomClosed"),
         );

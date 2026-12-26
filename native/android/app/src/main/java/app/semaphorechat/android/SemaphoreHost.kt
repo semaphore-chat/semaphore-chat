@@ -868,9 +868,10 @@ private class PendingMediaCore : MediaEngineCore {
         slot?.ingestMediaReport(call, report)
     }
 
-    override suspend fun voiceToken(): String = checkNotNull(slot) { "core is starting" }.voiceToken()
+    override suspend fun voiceToken(call: ULong): String =
+        checkNotNull(slot) { "core is starting" }.voiceToken(call)
 
-    override fun roomCloseEndsCall(): Boolean = slot?.roomCloseEndsCall() == true
+    override fun roomCloseEndsCall(call: ULong): Boolean = slot?.roomCloseEndsCall(call) == true
 }
 
 /**

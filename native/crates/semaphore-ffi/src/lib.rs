@@ -82,7 +82,7 @@ mod voice_w4;
 mod wording;
 
 /// The host's voice engine (Kotlin or Swift), plugged into a networked core as its media engine
-/// (`semaphore-mobile`'s `start`). `SemaphoreCore::ingest_media_report` takes what it sees.
+/// (`semaphore-mobile`'s `start`). `SemaphoreCallSlot` takes what it sees.
 pub use media::{ForeignMedia, MediaEngineHost, SemaphoreCallSlot};
 
 #[uniffi::remote(Enum)]
