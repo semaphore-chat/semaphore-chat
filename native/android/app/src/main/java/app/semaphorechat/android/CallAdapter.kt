@@ -31,6 +31,7 @@ import app.semaphorechat.android.kit.voice.CallQuality
 import uniffi.semaphore.VoiceView
 import uniffi.semaphore.WatchKind
 import uniffi.semaphore.WatchedStream
+import app.semaphorechat.android.screens.ReplayNoticeItem
 
 /** Core's connection quality, as the tiles and the header draw it. */
 fun callQuality(quality: ConnectionQuality): CallQuality = when (quality) {
@@ -129,6 +130,7 @@ fun voiceCallModel(
                 muted = participant.muted,
                 deafened = participant.deafened,
                 serverMuted = participant.serverMuted,
+                replay = participant.replayLabel,
                 mayModerate = participant.canModerate != false,
                 cameraTrack = participant.camera?.trackSid,
                 video = participant.camera
@@ -170,5 +172,6 @@ fun voiceCallModel(
         onHold = host.onHold && view.room is VoiceRoom.Dm,
         hasSoundboard = view.room is VoiceRoom.Channel,
         micAllowed = host.micAllowed,
+        replayNotices = view.replayNotices.map { ReplayNoticeItem(it.userId, it.text) },
     )
 }

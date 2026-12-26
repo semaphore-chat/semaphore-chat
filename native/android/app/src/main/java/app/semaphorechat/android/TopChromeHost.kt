@@ -43,6 +43,7 @@ import app.semaphorechat.android.screens.busy
 import app.semaphorechat.android.screens.callBarStatus
 import app.semaphorechat.android.screens.micOff
 import app.semaphorechat.android.screens.VoiceCallModel
+import app.semaphorechat.android.screens.ReplayNotices
 
 @Composable
 internal fun CallBarRow(current: VoiceCallModel, model: AppModel, voice: VoiceStore, onMute: () -> Unit) {
@@ -183,6 +184,17 @@ internal fun TopChromeHost(
                     picture = ringing.picture,
                 )
             }
+        }
+        // Who keeps the call's voices for a replay, on every screen until dismissed.
+        current?.let {
+            ReplayNotices(
+                it.replayNotices,
+                onSettings = {
+                    model.openSettings()
+                    model.openSettingsSection(SettingsSection.Privacy)
+                },
+                onDismiss = voice::dismissReplayNotice,
+            )
         }
         // A join without the pre-join sheet (a DM call, a ring's Answer) fails here; one from the
         // sheet shows in the sheet.

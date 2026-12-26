@@ -62,36 +62,19 @@ impl State {
             .collect()
     }
 
-    /// Forgets dismissals once the call is over, and of anyone whose mark went off, so it is
-    /// said again if it comes back. Nothing is forgotten while the call reconnects or its list
-    /// isn't known.
+    /// Forgets dismissals once the call is over: a dismissed notice stays closed for the whole
+    /// call, whatever that person's mark does meanwhile.
     pub(crate) fn w4_replay_notices(&mut self) {
-        let room = self.voice.room.clone();
-        let Some(room) = room.filter(|room| {
-            self.voice.status != VoiceStatus::Disconnected
-                && room.id() == self.w4_platform.replay_dismissed.0
-        }) else {
+        let dismissed = &self.w4_platform.replay_dismissed.0;
+        let same_call = self.voice.status != VoiceStatus::Disconnected
+            && self
+                .voice
+                .room
+                .as_ref()
+                .is_some_and(|room| room.id() == dismissed);
+        if !same_call {
             self.w4_platform.replay_dismissed = Default::default();
-            return;
-        };
-        if self.voice.status != VoiceStatus::Connected
-            || self.w4_platform.replay_dismissed.1.is_empty()
-        {
-            return;
         }
-        let Some(recording) = self.room_presence(&room).map(|users| {
-            users
-                .into_iter()
-                .filter(|user| user.records_voices)
-                .map(|user| user.id.to_owned())
-                .collect::<std::collections::BTreeSet<_>>()
-        }) else {
-            return;
-        };
-        self.w4_platform
-            .replay_dismissed
-            .1
-            .retain(|id| recording.contains(id));
     }
 
     fn set_cached_keep_voice_out(&mut self, on: bool, now: u64) {
@@ -186,12 +169,10 @@ impl Core {
         loop {
             let result = services
                 .backend
-                .appearance_settings_controller_update_settings(
-                    wire::UpdateAppearanceSettingsDto {
-                        keep_voice_out_of_replays: Some(send),
-                        ..Default::default()
-                    },
-                )
+                .appearance_settings_controller_update_settings(wire::UpdateAppearanceSettingsDto {
+                    keep_voice_out_of_replays: Some(send),
+                    ..Default::default()
+                })
                 .await
                 .map_err(|error| self.backend_failed(error));
             let confirmed = result

@@ -95,12 +95,7 @@ async fn feed(rig: &mut Rig, event: RealtimeEvent) {
 
 #[tokio::test]
 async fn joining_later_shows_one_notice_per_person_and_absent_marks_mean_no() {
-    let rig = rig_in_call(vec![
-        user("mike", true),
-        user("ana", true),
-        old_user("ben"),
-    ])
-    .await;
+    let rig = rig_in_call(vec![user("mike", true), user("ana", true), old_user("ben")]).await;
     assert_eq!(
         notices(&rig),
         [
@@ -125,27 +120,31 @@ async fn my_own_mark_says_your() {
 }
 
 #[tokio::test]
-async fn a_dismissed_notice_returns_only_after_the_mark_went_off_and_on() {
+async fn a_notice_left_open_goes_with_the_mark_and_returns_with_it() {
     let mut rig = rig_in_call(vec![user("mike", false)]).await;
     assert!(notices(&rig).is_empty());
-    feed(&mut rig, updated("mike", true)).await;
-    assert_eq!(notices(&rig).len(), 1);
-    rig.core.dismiss_replay_notice("mike".into());
-    assert!(notices(&rig).is_empty());
-    feed(&mut rig, updated("mike", true)).await;
-    assert!(notices(&rig).is_empty(), "once per call");
-    feed(&mut rig, updated("mike", false)).await;
-    feed(&mut rig, updated("mike", true)).await;
-    assert_eq!(notices(&rig).len(), 1);
+    for _ in 0..2 {
+        feed(&mut rig, updated("mike", true)).await;
+        assert_eq!(notices(&rig).len(), 1);
+        feed(&mut rig, updated("mike", false)).await;
+        assert!(notices(&rig).is_empty());
+    }
 }
 
 #[tokio::test]
-async fn someone_who_leaves_and_comes_back_recording_is_said_again() {
+async fn a_dismissed_notice_stays_closed_for_the_call() {
     let mut rig = rig_in_call(vec![user("mike", true)]).await;
     rig.core.dismiss_replay_notice("mike".into());
+    feed(&mut rig, updated("mike", false)).await;
+    feed(&mut rig, updated("mike", true)).await;
+    assert!(notices(&rig).is_empty());
     feed(&mut rig, left("mike")).await;
     feed(&mut rig, joined("mike", true)).await;
-    assert_eq!(notices(&rig).len(), 1);
+    assert!(notices(&rig).is_empty());
+    // The mark in the people list still says it.
+    let voice = rig.core.voice();
+    let mike = voice.participants.iter().find(|p| p.identity == "mike");
+    assert!(mike.unwrap().replay_label.is_some());
 }
 
 #[tokio::test]
@@ -235,7 +234,7 @@ async fn a_server_that_does_not_know_the_setting_makes_it_unavailable() {
     assert!(!view.available && !view.on);
     assert_eq!(
         view.problem.as_deref(),
-        Some("This server doesn't support this setting yet.")
+        Some("This server needs an update before you can turn this on.")
     );
     assert!(rig.core.set_keep_voice_out_of_replays(true).await.is_err());
     assert_eq!(rig.backend.w3.count("update_appearance"), 0);
@@ -257,9 +256,7 @@ async fn a_confirmed_save_is_saved() {
 async fn an_answer_without_the_new_value_is_not_saved() {
     for answer in [None, Some(false)] {
         let rig = with_setting(Some(false)).await;
-        rig.backend
-            .w3
-            .answer("update_appearance", settings(answer));
+        rig.backend.w3.answer("update_appearance", settings(answer));
         assert!(rig.core.set_keep_voice_out_of_replays(true).await.is_err());
         let view = rig.core.replay_voice_setting();
         assert!(!view.on && !view.saving);

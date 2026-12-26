@@ -32,7 +32,8 @@ pub const KEEP_VOICE_OUT: &str = "Keep my voice out of replays";
 pub const KEEP_VOICE_OUT_NOTE: &str = "Semaphore Chat apps leave your voice out of replays when this is on. It can't stop someone using a changed app or another recorder.";
 
 /// [`KEEP_VOICE_OUT`] on a server that doesn't know it.
-pub const KEEP_VOICE_OUT_UNAVAILABLE: &str = "This server doesn't support this setting yet.";
+pub const KEEP_VOICE_OUT_UNAVAILABLE: &str =
+    "This server needs an update before you can turn this on.";
 
 /// A change of [`KEEP_VOICE_OUT`] that wasn't saved.
 pub const KEEP_VOICE_OUT_NOT_SAVED: &str = "Couldn't save. Your setting wasn't changed.";

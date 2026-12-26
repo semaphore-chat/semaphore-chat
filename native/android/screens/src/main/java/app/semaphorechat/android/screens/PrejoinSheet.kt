@@ -32,6 +32,10 @@ import app.semaphorechat.android.kit.Text
 import app.semaphorechat.android.kit.TextTone
 import app.semaphorechat.android.kit.TextVariant
 import app.semaphorechat.android.kit.voice.SpeakingAvatar
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 
 /** `VoiceJoinMode`: which join controls the channel offers. */
 enum class JoinMode { None, ListenOnly, Full }
@@ -46,6 +50,8 @@ data class PrejoinPerson(
     val avatarFileId: String? = null,
     val deafened: Boolean = false,
     val serverMuted: Boolean = false,
+    /** Core's sentence while their replay keeps the room's voices. */
+    val replay: String? = null,
     /** The reader themselves: their row says so. */
     val you: Boolean = false,
 )
@@ -127,6 +133,7 @@ fun ColumnScope.PrejoinContent(
     model.people?.takeIf { it.isNotEmpty() }?.let { people ->
         Column(Modifier.fillMaxWidth().heightIn(max = 152.dp).verticalScroll(rememberScrollState())) {
             people.forEach { person ->
+                var replayShown by remember(person.id) { mutableStateOf(false) }
                 ListRow(
                     person.name,
                     primarySuffix = SharedWords.YOU_SUFFIX.trim().takeIf { person.you },
@@ -134,8 +141,14 @@ fun ColumnScope.PrejoinContent(
                     // One stop for TalkBack: the name, then the marks.
                     modifier = Modifier.semantics(mergeDescendants = true) {},
                     leading = { SpeakingAvatar(person.name, colourId = person.id, size = AvatarSize.Md, picture = person.avatarFileId) },
-                    trailing = { VoiceMarks(PersonItem(person.id, person.name, deafened = person.deafened, serverMuted = person.serverMuted), isLive = false) },
+                    trailing = {
+                        VoiceMarks(
+                            PersonItem(person.id, person.name, deafened = person.deafened, serverMuted = person.serverMuted, replay = person.replay),
+                            isLive = false,
+                        ) { replayShown = !replayShown }
+                    },
                 )
+                ReplayLine(person.replay.takeIf { replayShown })
             }
         }
     }

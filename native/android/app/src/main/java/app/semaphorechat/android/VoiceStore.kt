@@ -119,6 +119,9 @@ interface VoiceCore {
 
     suspend fun setDeafened(deafened: Boolean)
 
+    /** Closes someone's replay notice for this call. */
+    fun dismissReplayNotice(userId: String) {}
+
     /** A person's own press on Mute or Unmute: unlike [setMuted], an unmute undeafens too. */
     suspend fun pressMute(muted: Boolean)
 
@@ -172,6 +175,7 @@ interface VoiceCore {
 /** [VoiceCore] over the generated [SemaphoreCore]. */
 class AndroidVoiceCore(private val core: SemaphoreCore) : VoiceCore {
     override fun view(): VoiceView = core.voice()
+    override fun dismissReplayNotice(userId: String) = core.dismissReplayNotice(userId)
 
     override fun prejoin(communityId: String, channelId: String): PrejoinRead =
         prejoinRead(core.voicePrejoin(communityId, channelId), core.channels(communityId))
@@ -1584,6 +1588,10 @@ class VoiceStore(
             deferredStart = null
             if (callState.value != null) startService(start.room, start.micAllowed, start.muted)
         }
+    }
+
+    fun dismissReplayNotice(userId: String) {
+        work.launch { runCatching { core.dismissReplayNotice(userId) } }
     }
 
     fun dismissEnded() {

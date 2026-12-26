@@ -22,6 +22,8 @@ import app.semaphorechat.android.screens.PrejoinContent
 import app.semaphorechat.android.screens.PrejoinModel
 import app.semaphorechat.android.screens.JoinFailureAlert
 import app.semaphorechat.android.screens.JoinFailureNotice
+import app.semaphorechat.android.screens.ReplayNoticeItem
+import app.semaphorechat.android.screens.ReplayNotices
 
 private val none: () -> Unit = {}
 
@@ -59,7 +61,30 @@ private val SERVER_UNREACHABLE = failed(
     "Check your internet connection. If it's working, the voice server may be down or blocked: ask your admin.",
 )
 
+private const val LONG_NAME = "A person with a very long display name that cannot fit on one line"
+
+@Composable
+private fun Replay(vararg names: String) {
+    Box(Modifier.fillMaxSize().padding(Tokens.Space.Md)) {
+        ReplayNotices(names.map { ReplayNoticeItem(it, "$it's replay includes voices") }, none, {})
+    }
+}
+
 val CALL_NOTICE_STORIES: List<Story> = listOf(
+    Story("screen-voice-replay-notice") { Replay("Mike") },
+    Story("screen-voice-replay-notice-two") { Replay("Mike", LONG_NAME) },
+    Story("screen-voice-prejoin-replay") {
+        Prejoin(
+            PrejoinModel(
+                "Lounge",
+                listOf(
+                    PrejoinPerson("u-1", "Priya Raman", deafened = true, replay = "Priya Raman's replay includes voices"),
+                    PrejoinPerson("u-4", LONG_NAME, replay = "$LONG_NAME's replay includes voices"),
+                ),
+                JoinMode.Full,
+            ),
+        )
+    },
     Story("screen-voice-prejoin") {
         Prejoin(PrejoinModel("Lounge", PEOPLE, JoinMode.Full))
     },

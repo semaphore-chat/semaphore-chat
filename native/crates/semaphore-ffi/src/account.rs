@@ -4,8 +4,9 @@ use crate::SemaphoreCore;
 use semaphore_core::CoreError;
 use semaphore_core::model::{
     AccentColor, Appearance, AppearancePatch, AppearanceView, CustomLook, CustomPick,
-    InstancePermissionsView, LoadState, PendingOff, PrivacyView, ReplayVoiceSetting, Rgb, SessionRow, SessionsView,
-    SignInMethodsView, ThemeIntensity, ThemeMode, ThemePick, ThemeSettings,
+    InstancePermissionsView, LoadState, PendingOff, PrivacyView, ReplayVoiceSetting, Rgb,
+    SessionRow, SessionsView, SignInMethodsView, ThemeIntensity, ThemeMode, ThemePick,
+    ThemeSettings,
 };
 
 #[uniffi::remote(Record)]

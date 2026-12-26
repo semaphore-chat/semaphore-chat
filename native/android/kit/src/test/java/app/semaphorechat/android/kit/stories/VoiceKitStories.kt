@@ -311,6 +311,18 @@ val VOICE_KIT_STORIES: List<Story> = listOf(
     Story("kit-participant-grid-quality-12") {
         Grid(12, voiceRoom(12).mapIndexed { i, p -> p.copy(quality = if (i % 4 == 1) CallQuality.Poor else if (i % 4 == 3) CallQuality.Lost else p.quality) })
     },
+    Story("kit-participant-grid-replay") {
+        Grid(
+            4,
+            voiceRoom(4).mapIndexed { i, p ->
+                when (i) {
+                    1 -> p.copy(replay = "${p.name}'s replay includes voices", muted = true)
+                    2 -> p.copy(name = "A person with a very long display name", replay = "A person with a very long display name's replay includes voices")
+                    else -> p
+                }
+            },
+        )
+    },
     Story("kit-participant-grid-sound") {
         Grid(
             4,

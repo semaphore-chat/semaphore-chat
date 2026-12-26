@@ -520,8 +520,7 @@ impl Core {
                 return stale(false, false);
             }
             let notice = self.read(|state| state.w4_platform.shows_replay_notice);
-            let request =
-                voice_token_request(&me, room.id(), media.plays_sound_events(), notice);
+            let request = voice_token_request(&me, room.id(), media.plays_sound_events(), notice);
             let asked_for_sounds = request.sound_events == Some(true);
             let token = match &room {
                 VoiceRoom::Channel { .. } => {

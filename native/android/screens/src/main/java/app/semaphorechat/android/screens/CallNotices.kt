@@ -23,6 +23,7 @@ import app.semaphorechat.android.kit.ButtonVariant
 import app.semaphorechat.android.kit.Sheet
 import app.semaphorechat.android.kit.Text
 import app.semaphorechat.android.kit.TextTone
+import androidx.compose.runtime.key
 
 /**
  * A call notice's words, as core has them (`call_ended_notice`, `join_failed_notice`), so both
@@ -86,6 +87,37 @@ fun CameraSettingsSheet(open: Boolean, onOpenSettings: () -> Unit, onClose: () -
         text = CAMERA_SETTINGS_TEXT,
     )
 }
+
+/** Someone whose replay includes voices: core's sentence (`VoiceView.replay_notices`). */
+data class ReplayNoticeItem(val userId: String, val text: String)
+
+/**
+ * One notice a person whose replay includes voices: the sentence, Settings (where to keep your
+ * voice out) and Dismiss. Announced politely; no sound and nothing to answer.
+ */
+@Composable
+fun ReplayNotices(
+    notices: List<ReplayNoticeItem>,
+    onSettings: () -> Unit,
+    onDismiss: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (notices.isEmpty()) return
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+        notices.forEach { notice ->
+            key(notice.userId) {
+                Alert(
+                    severity = AlertSeverity.Info,
+                    message = notice.text,
+                    action = AlertAction(REPLAY_NOTICE_SETTINGS, onSettings),
+                    onClose = { onDismiss(notice.userId) },
+                )
+            }
+        }
+    }
+}
+
+const val REPLAY_NOTICE_SETTINGS = "Settings"
 
 /** A failed join, as the alert shows it. */
 data class JoinFailureNotice(val notice: CallNoticeModel)
