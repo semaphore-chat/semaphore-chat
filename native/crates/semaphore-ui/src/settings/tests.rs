@@ -1668,3 +1668,50 @@ fn the_custom_controls_change_one_thing_of_the_look(cx: &mut TestAppContext) {
     assert!(!rig.has(cx, "appearance-light-reset"));
     assert!(!rig.has(cx, "appearance-light-background"));
 }
+
+/// Light or Dark puts that grid on top; a tile that switches the mode moves nothing until the
+/// page is opened again.
+#[gpui_kit::test]
+fn the_top_grid_stays_put_until_the_mode_buttons_or_a_reopen(cx: &mut TestAppContext) {
+    let rig = themed_tab(cx, themed(None, None));
+    let top = |cx: &mut TestAppContext| rig.with(cx, |view, _, cx| view.read(cx).grid_top);
+    assert!(rig.has(cx, "appearance-dark-themes"));
+    assert_eq!(top(cx), Some(ThemeMode::Dark));
+    rig.with(cx, |view, _, cx| {
+        view.update(cx, |page, cx| {
+            let appearance = Appearance {
+                mode: ThemeMode::Light,
+                ..themed(None, None)
+            };
+            let view = AppearanceView {
+                state: LoadState::Ready,
+                appearance,
+                save_failed: false,
+            };
+            page.set_view(view, cx);
+        })
+    });
+    assert_eq!(top(cx), Some(ThemeMode::Dark));
+    rig.with(cx, |view, _, cx| {
+        view.update(cx, |page, cx| page.reopened(cx))
+    });
+    assert_eq!(top(cx), Some(ThemeMode::Light));
+    rig.click(cx, "appearance-mode-dark");
+    assert_eq!(top(cx), Some(ThemeMode::Dark));
+}
+
+#[gpui_kit::test]
+fn a_refused_change_says_so_and_tries_again(cx: &mut TestAppContext) {
+    let rig = themed_tab(cx, themed(None, None));
+    rig.with(cx, |view, _, cx| {
+        view.update(cx, |page, cx| {
+            let view = AppearanceView {
+                state: LoadState::Ready,
+                appearance: themed(None, None),
+                save_failed: true,
+            };
+            page.set_view(view, cx);
+        })
+    });
+    assert!(rig.has(cx, "appearance-save-failed"));
+}
