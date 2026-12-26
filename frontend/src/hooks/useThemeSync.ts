@@ -150,9 +150,11 @@ export function useThemeSync(): void {
     latestSettings.current = settings;
   }, [settings]);
 
-  // Apply server settings on initial load (server wins)
+  // Apply server settings on initial load (server wins), and again when the server turns out to have themes after all
+  // (it was upgraded while the app was open): picks are only sent once its theme fields are known.
   useEffect(() => {
-    if (isSuccess && serverSettings && !hasAppliedServerSettings.current) {
+    const gainedThemes = serverSettings?.customBaseColor !== undefined && syncedSettings.current?.themed === false;
+    if (isSuccess && serverSettings && (!hasAppliedServerSettings.current || gainedThemes)) {
       hasAppliedServerSettings.current = true;
       const applied = settingsFromServer(serverSettings, latestSettings.current);
       syncedSettings.current = applied;
@@ -166,15 +168,21 @@ export function useThemeSync(): void {
     // made while a request is in flight is sent when it settles.
     let syncing = false;
     let queued: ThemeSettings | null = null;
+    // A settings save belongs to the session that made it: once this hook goes, an answer still on its way sends and
+    // applies nothing.
+    let stopped = false;
 
     const flush = () => {
-      if (syncing) return;
+      if (syncing || stopped) return;
       const next = queued;
       const previous = syncedSettings.current;
       if (!next || !previous) return;
       const body = changedFields(previous, next);
       if (Object.keys(body).length === 0) {
         queued = null;
+        // Nothing is left to save, so an earlier failure no longer stands (the person went back).
+        const cache = queryClient.getMutationCache();
+        cache.findAll({ mutationKey: APPEARANCE_SAVE_KEY, status: 'error' }).forEach((failed) => cache.remove(failed));
         return;
       }
 
@@ -182,6 +190,7 @@ export function useThemeSync(): void {
       queued = null;
       void updateSettings({ body })
         .then((answer) => {
+          if (stopped) return;
           const acknowledged = acknowledgedSettings(syncedSettings.current ?? previous, body);
           syncing = false;
           if (queued) {
@@ -199,7 +208,7 @@ export function useThemeSync(): void {
           // The server kept its old values: leave the acknowledged settings
           // behind, so the next change (or the one already queued) resends them.
           syncing = false;
-          if (latestSettings.current !== next) {
+          if (!stopped && latestSettings.current !== next) {
             queued = latestSettings.current;
             flush();
           }
@@ -213,6 +222,10 @@ export function useThemeSync(): void {
       flush();
     });
 
-    return unregister;
-  }, [registerOnChange, applyServerSettings, updateSettings]);
+    return () => {
+      stopped = true;
+      queued = null;
+      unregister();
+    };
+  }, [registerOnChange, applyServerSettings, updateSettings, queryClient]);
 }

@@ -64,6 +64,10 @@ export interface ThemeContextValue {
   setCustomLook: (mode: ThemeMode, look: CustomLook | null) => void;
   /** Sends the settings again, after a save that failed. */
   resync: () => void;
+  /** `settings` with the preview over them: what the themed screens draw. */
+  drawn: ThemeSettings;
+  /** Draws `patch` over the settings without keeping or saving it (a color being dragged); null ends it. */
+  preview: (patch: Partial<ThemeSettings> | null) => void;
   // Server sync methods
   applyServerSettings: (settings: ThemeSettings) => void;
   registerOnChange: (callback: OnSettingsChangeCallback) => () => void;
@@ -122,6 +126,16 @@ function sanitizeSettings(candidate: ThemeSettings, fallback: ThemeSettings): Th
     matchSystem: typeof candidate.matchSystem === 'boolean' ? candidate.matchSystem : fallback.matchSystem,
     ...lookFields(candidate),
   };
+}
+
+/** Equal values, whatever the order of their keys. */
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
+  const one = a as Record<string, unknown>;
+  const other = b as Record<string, unknown>;
+  const keys = Object.keys(one);
+  return keys.length === Object.keys(other).length && keys.every((key) => key in other && sameValue(one[key], other[key]));
 }
 
 function loadSettings(): ThemeSettings {
@@ -191,7 +205,10 @@ export function ThemeProvider({ children, initialSettings }: ThemeProviderProps)
   const [settings, setSettings] = useState<ThemeSettings>(() => initialSettings ?? loadSettings());
   const stored = initialSettings === undefined;
   const onChangeCallbacksRef = useRef<Set<OnSettingsChangeCallback>>(new Set());
-  const isApplyingServerSettingsRef = useRef(false);
+  // What the server last put here: it is not a change to save back.
+  const appliedRef = useRef<ThemeSettings | null>(null);
+  const notifiedRef = useRef(settings);
+  const [previewed, setPreviewed] = useState<Partial<ThemeSettings> | null>(null);
 
   // Save to localStorage whenever settings change
   useEffect(() => {
@@ -200,7 +217,9 @@ export function ThemeProvider({ children, initialSettings }: ThemeProviderProps)
 
   // Notify callbacks when settings change (but not when applying server settings)
   useEffect(() => {
-    if (!isApplyingServerSettingsRef.current) {
+    if (settings === notifiedRef.current) return;
+    notifiedRef.current = settings;
+    if (settings !== appliedRef.current) {
       onChangeCallbacksRef.current.forEach((callback) => callback(settings));
     }
   }, [settings]);
@@ -263,12 +282,12 @@ export function ThemeProvider({ children, initialSettings }: ThemeProviderProps)
 
   // Apply settings from server (doesn't trigger onChange callbacks)
   const applyServerSettings = useCallback((serverSettings: ThemeSettings) => {
-    isApplyingServerSettingsRef.current = true;
-    setSettings((previous) => sanitizeSettings(serverSettings, previous));
-    // Reset flag after state update
-    setTimeout(() => {
-      isApplyingServerSettingsRef.current = false;
-    }, 0);
+    setSettings((previous) => {
+      const next = sanitizeSettings(serverSettings, previous);
+      // The same settings keep their object, so nothing is derived or drawn again.
+      appliedRef.current = sameValue(previous, next) ? previous : next;
+      return appliedRef.current;
+    });
   }, []);
 
   // Register a callback to be called when settings change
@@ -278,6 +297,8 @@ export function ThemeProvider({ children, initialSettings }: ThemeProviderProps)
       onChangeCallbacksRef.current.delete(callback);
     };
   }, []);
+
+  const drawn = useMemo(() => (previewed ? { ...settings, ...previewed } : settings), [settings, previewed]);
 
   const prefersDark = useSystemPrefersDark(settings.matchSystem);
   const effectiveMode: ThemeMode = settings.matchSystem ? (prefersDark ? 'dark' : 'light') : settings.mode;
@@ -309,6 +330,8 @@ export function ThemeProvider({ children, initialSettings }: ThemeProviderProps)
       pickTheme,
       setCustomLook,
       resync,
+      drawn,
+      preview: setPreviewed,
       applyServerSettings,
       registerOnChange,
     }),
@@ -324,6 +347,7 @@ export function ThemeProvider({ children, initialSettings }: ThemeProviderProps)
       pickTheme,
       setCustomLook,
       resync,
+      drawn,
       applyServerSettings,
       registerOnChange,
     ]

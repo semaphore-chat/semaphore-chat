@@ -39,10 +39,10 @@ export function editableLook(settings: ThemeSettings, mode: ThemeMode): CustomLo
 
 /**
  * Whether the picker says the accent was made lighter or darker: only for an accent the person chose themselves, so not
- * for one that is still a named theme's (a copy, "Start from this theme").
+ * for one that is still a named theme's (a copy, "Start from this theme") or still the one color it started as.
  */
 export function accentNote(settings: ThemeSettings, mode: ThemeMode): AccentMoved | null {
   const look = customLookOf(settings, mode);
-  if (!look || namedThemes.some((theme) => theme.mode === mode && theme.accent === look.accent)) return null;
+  if (!look || look.accent === settings.baseColor || namedThemes.some((theme) => theme.mode === mode && theme.accent === look.accent)) return null;
   return deriveCustomPalette(look.base, look.accent, mode, look.tint, look.shade).accentMoved;
 }

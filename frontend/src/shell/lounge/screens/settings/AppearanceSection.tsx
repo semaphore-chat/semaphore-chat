@@ -34,6 +34,7 @@ function ColorAndIntensity({ appearance }: { appearance: AppearanceSettings }): 
           labelHidden
           value={appearance.baseColor}
           onChange={(hex) => void appearance.setBaseColor(hex)}
+          onPreview={appearance.previewBaseColor}
           swatches={ACCENT_SWATCHES}
           helper="Any color works: the app keeps text readable on it."
         />

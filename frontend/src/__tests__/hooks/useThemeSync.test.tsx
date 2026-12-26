@@ -370,3 +370,123 @@ describe('useThemeSync with a server that has themes', () => {
     });
   });
 });
+
+describe('useThemeSync and saves that are still on their way', () => {
+  const themedRow = () => ({
+    customBaseColor: ACCENT_PRIMARY.teal,
+    customIntensity: 'minimal' as const,
+    darkTheme: null,
+    lightTheme: null,
+    customDark: null,
+    customLight: null,
+  });
+  const rest = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 50)));
+
+  beforeEach(() => {
+    localStorage.clear();
+    patches = [];
+    modesSeenWithMatchSystem = [];
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const tree = (client: ReturnType<typeof createTestQueryClient>, session: string | null) => (
+    <QueryClientProvider client={client}>
+      <ThemeProvider>
+        {session === null ? null : <Probe key={session} />}
+      </ThemeProvider>
+    </QueryClientProvider>
+  );
+
+  /** Holds the next PATCH until `release`; later ones go to the handler before it. */
+  function holdNextPatch() {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      http.patch(
+        `${BASE_URL}/api/appearance-settings`,
+        async ({ request }) => {
+          const body = (await request.json()) as UpdateAppearanceSettingsDto;
+          patches.push(body);
+          await gate;
+          return HttpResponse.json({ ...serverRow, ...body });
+        },
+        { once: true },
+      ),
+    );
+    return { release: () => release() };
+  }
+  let serverRow: AppearanceSettingsResponseDto;
+
+  it.each([
+    ['with another pick waiting', true],
+    ['alone', false],
+  ])('a settings save belongs to the session that made it (%s)', async (_name, another) => {
+    serverRow = serverAppearance(themedRow());
+    const client = createTestQueryClient();
+    const view = render(tree(client, 'first'));
+    await waitFor(() => expect(latest.settings.themed).toBe(true));
+    const held = holdNextPatch();
+    act(() => latest.pickTheme('dark', 'midnight'));
+    await waitFor(() => expect(patches).toHaveLength(1));
+    if (another) act(() => latest.pickTheme('dark', 'ember'));
+
+    view.rerender(tree(client, null));
+    client.clear();
+    serverRow = serverAppearance({ ...themedRow(), darkTheme: 'chalkboard' });
+    view.rerender(tree(client, 'second'));
+    await waitFor(() => expect(latest.settings.darkTheme).toBe('chalkboard'));
+    held.release();
+    await rest();
+
+    expect(patches).toHaveLength(1);
+    expect(latest.settings.darkTheme).toBe('chalkboard');
+    expect(serverRow.darkTheme).toBe('chalkboard');
+  });
+
+  it('saves a pick made right after the previous answer is drawn', async () => {
+    serverRow = serverAppearance(themedRow());
+    render(tree(createTestQueryClient(), 'first'));
+    await waitFor(() => expect(latest.settings.themed).toBe(true));
+    // The theme provider's zero-delay timers are held back, as they are by a long redraw.
+    const real = globalThis.setTimeout;
+    vi.stubGlobal('setTimeout', (run: () => void, ms?: number) =>
+      ms === 0 && String(new Error().stack).includes('ThemeContext') ? 0 : real(run, ms),
+    );
+    act(() => latest.pickTheme('dark', 'midnight'));
+    await waitFor(() => expect(patches).toHaveLength(1));
+    await rest();
+    act(() => latest.pickTheme('dark', 'ember'));
+    await waitFor(() => expect(serverRow.darkTheme).toBe('ember'));
+  });
+
+  it('sends picks once a server without themes turns out to have them', async () => {
+    serverRow = serverAppearance();
+    const client = createTestQueryClient();
+    render(tree(client, 'first'));
+    await waitFor(() => expect(latest.baseColor).toBe(ACCENT_PRIMARY.teal));
+    serverRow = serverAppearance(themedRow());
+    await act(() => client.invalidateQueries());
+    await waitFor(() => expect(latest.settings.themed).toBe(true));
+    expect(patches).toEqual([]);
+    act(() => latest.pickTheme('dark', 'ember'));
+    await waitFor(() => expect(patches).toEqual([{ darkTheme: 'ember' }]));
+  });
+
+  it('keeps the settings object when the server answers with what is already shown', async () => {
+    serverRow = serverAppearance(themedRow());
+    render(tree(createTestQueryClient(), 'first'));
+    await waitFor(() => expect(latest.settings.themed).toBe(true));
+    const held = holdNextPatch();
+    act(() => latest.pickTheme('dark', 'midnight'));
+    await waitFor(() => expect(patches).toHaveLength(1));
+    const shown = latest.settings;
+    held.release();
+    await rest();
+    expect(latest.settings).toBe(shown);
+  });
+});

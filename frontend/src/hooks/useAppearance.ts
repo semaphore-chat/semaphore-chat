@@ -6,6 +6,7 @@
  */
 
 import { useMemo } from 'react';
+import { nearestAccent } from '@semaphore-chat/shared';
 import { useTheme } from '../contexts/ThemeContext';
 import type { AccentMoved, IntensityName, ModeName, Palette } from '../theme/derive/derivePalette';
 import type { CustomLook } from '../theme/constants';
@@ -23,12 +24,12 @@ export interface Appearance {
 }
 
 export function useAppearance(): Appearance {
-  const { baseColor, effectiveMode, settings } = useTheme();
+  const { effectiveMode, drawn } = useTheme();
   const palettes = useMemo(
-    () => ({ dark: lookPalette(settings, 'dark'), light: lookPalette(settings, 'light') }),
-    [settings],
+    () => ({ dark: lookPalette(drawn, 'dark'), light: lookPalette(drawn, 'light') }),
+    [drawn],
   );
-  return { baseColor, mode: effectiveMode, intensity: settings.intensity, palettes };
+  return { baseColor: drawn.baseColor, mode: effectiveMode, intensity: drawn.intensity, palettes };
 }
 
 export interface ModeThemes {
@@ -64,6 +65,10 @@ export interface AppearanceSettings {
   setCustomLook(mode: ModeName, look: CustomLook | null): void;
   /** Sends the settings again, after a save that failed. */
   resync(): void;
+  /** Draws a base color without keeping or saving it (the color picker being dragged); null ends it. */
+  previewBaseColor(hex: string | null): void;
+  /** The same for `mode`'s custom look. */
+  previewCustomLook(mode: ModeName, look: CustomLook | null): void;
 }
 
 /**
@@ -71,20 +76,20 @@ export interface AppearanceSettings {
  * app's ThemeProvider, so `useThemeSync` stays the one path to the server.
  */
 export function useAppearanceSettings(): AppearanceSettings {
-  const { settings, baseColor, effectiveMode, matchSystem, setMode, setMatchSystem, setBaseColor, setIntensity, pickTheme, setCustomLook, resync } =
+  const { settings, drawn, effectiveMode, matchSystem, setMode, setMatchSystem, setBaseColor, setIntensity, pickTheme, setCustomLook, resync, preview } =
     useTheme();
   const of = (mode: ModeName): ModeThemes => ({
-    id: themeIdOf(settings, mode),
-    custom: customLookOf(settings, mode),
-    look: editableLook(settings, mode),
-    customPalette: customPalette(settings, mode),
-    accentNote: accentNote(settings, mode),
+    id: themeIdOf(drawn, mode),
+    custom: customLookOf(drawn, mode),
+    look: editableLook(drawn, mode),
+    customPalette: customPalette(drawn, mode),
+    accentNote: accentNote(drawn, mode),
   });
   return {
     mode: settings.mode,
     matchSystem,
     effectiveMode,
-    baseColor,
+    baseColor: drawn.baseColor,
     intensity: settings.intensity,
     setMode,
     setMatchSystem,
@@ -94,5 +99,9 @@ export function useAppearanceSettings(): AppearanceSettings {
     pickTheme,
     setCustomLook,
     resync,
+    previewBaseColor: (hex: string | null) =>
+      preview(hex === null ? null : { baseColor: hex, accentColor: nearestAccent(hex) }),
+    previewCustomLook: (mode: ModeName, look: CustomLook | null) =>
+      preview(look === null ? null : mode === 'dark' ? { darkTheme: null, customDark: look } : { lightTheme: null, customLight: look }),
   };
 }

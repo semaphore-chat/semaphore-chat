@@ -4,7 +4,7 @@
  */
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { delay, http, HttpResponse } from 'msw';
 import { Route, Routes, useLocation, useParams } from 'react-router-dom';
 import { nearestAccent } from '@semaphore-chat/shared';
@@ -471,6 +471,17 @@ describe('User settings: Appearance on a server without themes', () => {
     expect(screen.getByTestId('classic')).toHaveTextContent(`${nearestAccent('#123456')} #123456`);
   });
 
+  it('the color picker saves the color it rests on, once', async () => {
+    renderAt('/settings/appearance');
+    const picker = await screen.findByLabelText('Color picker');
+    fireEvent.input(picker, { target: { value: '#102030' } });
+    fireEvent.input(picker, { target: { value: '#123456' } });
+    expect(screen.getByRole('textbox', { name: /Color \(hex\)/ })).toHaveValue('#123456');
+    expect(requests).toEqual([]);
+    fireEvent.blur(picker);
+    await waitFor(() => expect(requests.map((r) => r.body)).toEqual([{ baseColor: '#123456' }]));
+  });
+
   it('Match system turns the mode choice off; picking a mode turns it back on', async () => {
     const { user } = renderAt('/settings/appearance');
     await waitFor(() => expect(screen.getByTestId('classic')).toHaveTextContent('dark'));
@@ -603,6 +614,48 @@ describe('User settings: themes', () => {
     await waitFor(() => expect(last()?.body).toEqual({ darkTheme: 'ember' }));
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull());
   });
+
+  it('the "not saved" line goes when the person goes back to what is saved', async () => {
+    server.use(
+      http.patch(`${API}/appearance-settings`, () => new HttpResponse(null, { status: 500 }), { once: true }),
+    );
+    const { user } = open();
+    await user.click(within(await grid('Dark')).getByRole('radio', { name: 'Ember' }));
+    expect(await screen.findByText("Your change wasn't saved.")).toBeInTheDocument();
+    await user.click(within(await grid('Dark')).getByRole('radio', { name: 'Custom' }));
+    await waitFor(() => expect(screen.queryByText("Your change wasn't saved.")).toBeNull());
+    expect(requests).toEqual([]);
+  });
+
+  it('says nothing about an accent the person has not changed', async () => {
+    appearance = createAppearanceSettings({ customBaseColor: '#1e3a5f' });
+    const { user } = open();
+    const background = await screen.findByRole('textbox', { name: /Background \(hex\)/ });
+    await user.clear(background);
+    await user.type(background, '#14b8a6');
+    await waitFor(() => expect(last()?.body).toMatchObject({ customDark: { base: '#14b8a6', accent: '#1e3a5f' } }));
+    expect(screen.queryByText(/so it stands out/)).toBeNull();
+  });
+
+  it('dragging the accent picker draws each color and saves once', async () => {
+    const { user } = open();
+    const picker = await screen.findByLabelText('Accent picker');
+    for (const hex of ['#201000', '#402000', '#050505']) fireEvent.input(picker, { target: { value: hex } });
+    expect(screen.getByRole('textbox', { name: /Accent \(hex\)/ })).toHaveValue('#050505');
+    expect(screen.getByText('Made lighter so it stands out.')).toBeInTheDocument();
+    expect(requests).toEqual([]);
+    await waitFor(() => expect(requests).toHaveLength(1), { timeout: 3000 });
+    expect(last()?.body).toEqual({
+      darkTheme: null,
+      customDark: { base: '#8e75ff', accent: '#050505', tint: 1, shade: 'normal' },
+    });
+    // Typing still works beside it.
+    const accent = screen.getByRole('textbox', { name: /Accent \(hex\)/ });
+    await user.clear(accent);
+    await user.type(accent, '#22c55e');
+    await waitFor(() => expect(last()?.body).toMatchObject({ customDark: { accent: '#22c55e' } }));
+  });
+
 });
 
 describe('User settings: Privacy', () => {

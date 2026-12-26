@@ -27,6 +27,8 @@ export type { TextFieldProps } from './fields/TextField';
 export { PasswordField } from './fields/PasswordField';
 export type { PasswordFieldProps } from './fields/PasswordField';
 export { ColourField } from './fields/ColourField';
+export { ColourPicker, PICKER_SETTLE_MS } from './fields/ColourPicker';
+export type { ColourPickerProps } from './fields/ColourPicker';
 export { parseHex } from './fields/parseHex';
 export type { ColourFieldProps, ColourSwatch } from './fields/ColourField';
 export { PictureField } from './fields/PictureField';

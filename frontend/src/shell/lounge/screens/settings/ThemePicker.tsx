@@ -38,11 +38,18 @@ function CustomControls({ mode, themes, appearance }: { mode: Mode; themes: Mode
   const set = (patch: Partial<typeof look>) => appearance.setCustomLook(mode, { ...look, ...patch });
   return (
     <Stack gap="md">
-      <ColourField label="Background" value={look.base} onChange={(base) => set({ base })} swatches={ACCENT_SWATCHES} />
+      <ColourField
+        label="Background"
+        value={look.base}
+        onChange={(base) => set({ base })}
+        onPreview={(base) => appearance.previewCustomLook(mode, base === null ? null : { ...look, base })}
+        swatches={ACCENT_SWATCHES}
+      />
       <ColourField
         label="Accent"
         value={look.accent}
         onChange={(accent) => set({ accent })}
+        onPreview={(accent) => appearance.previewCustomLook(mode, accent === null ? null : { ...look, accent })}
         swatches={ACCENT_SWATCHES}
         helper="Any color works: the app keeps text readable on it."
       />
