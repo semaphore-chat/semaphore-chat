@@ -38,13 +38,13 @@ function SystemBack(): null {
 }
 
 export default function LoungeRoot({ choice }: LoungeRootProps): JSX.Element {
-  const { baseColor, mode, intensity } = useAppearance();
+  const { baseColor, mode, intensity, palettes } = useAppearance();
   const root = useRef<HTMLDivElement>(null);
   // A page without the shell shows next: the Lounge paths shown before are no longer what Back returns to. Here and not in
   // the frame, whose screens suspend (and clean their effects up) while a screen's module loads.
   useEffect(() => leftLounge, []);
   return (
-    <KitProvider base={baseColor} mode={mode} intensity={intensity}>
+    <KitProvider base={baseColor} mode={mode} intensity={intensity} palettes={palettes}>
       <SystemBack />
       {/* `display: contents`: a marker for tests and the bundle check, with no box of its own. */}
       <div ref={root} data-shell="lounge" data-lounge-root={LOUNGE_ROOT_MARKER} style={{ display: 'contents' }}>

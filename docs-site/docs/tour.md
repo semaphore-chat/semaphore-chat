@@ -104,7 +104,7 @@ The same app on your phone: install it to your home screen as a PWA and get push
 
 ## Themes
 
-Light and dark modes, twelve accent colors and three intensity levels.
+Light and dark modes, 33 named themes, and custom background and accent colors.
 
 <div class="grid tour-desktop" markdown>
 

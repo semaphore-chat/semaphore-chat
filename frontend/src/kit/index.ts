@@ -14,6 +14,8 @@ export { Switch } from './controls/Switch';
 export type { SwitchProps } from './controls/Switch';
 export { Checkbox } from './controls/Checkbox';
 export type { CheckboxProps } from './controls/Checkbox';
+export { ThemeGrid } from './controls/ThemeGrid';
+export type { ThemeGridProps, ThemeOption } from './controls/ThemeGrid';
 export { RadioGroup } from './controls/RadioGroup';
 export type { RadioGroupProps, RadioOption } from './controls/RadioGroup';
 export { TriState } from './controls/TriState';

@@ -36,9 +36,12 @@ function Probe() {
   return null;
 }
 
-/** Serve `GET /api/appearance-settings` and record every PATCH body. */
+/**
+ * Serve `GET /api/appearance-settings` and record every PATCH body. The server is one without themes (no `custom*`
+ * fields) unless the overrides bring them.
+ */
 function serverAppearance(overrides: Partial<AppearanceSettingsResponseDto> = {}) {
-  const appearance: AppearanceSettingsResponseDto = {
+  const appearance = {
     id: 'appearance-1',
     userId: 'user-1',
     themeMode: 'dark',
@@ -49,14 +52,12 @@ function serverAppearance(overrides: Partial<AppearanceSettingsResponseDto> = {}
     lightTheme: null,
     customDark: null,
     customLight: null,
-    customBaseColor: ACCENT_PRIMARY.teal,
-    customIntensity: 'minimal',
     matchSystem: false,
     loadRemoteContent: true,
     createdAt: '2025-01-01T00:00:00Z',
     updatedAt: '2025-01-01T00:00:00Z',
     ...overrides,
-  };
+  } as AppearanceSettingsResponseDto;
   server.use(
     http.get(`${BASE_URL}/api/appearance-settings`, () => HttpResponse.json(appearance)),
     http.patch(`${BASE_URL}/api/appearance-settings`, async ({ request }) => {
@@ -298,5 +299,74 @@ describe('useThemeSync with the appearance fields', () => {
     act(() => releases[1]());
     await waitFor(() => expect(patches).toHaveLength(2));
     expect(latest.baseColor).toBe('#123456');
+  });
+});
+
+describe('useThemeSync with a server that has themes', () => {
+  const themed = (overrides: Partial<AppearanceSettingsResponseDto> = {}) =>
+    serverAppearance({ customBaseColor: ACCENT_PRIMARY.teal, customIntensity: 'minimal', ...overrides });
+
+  async function ready(overrides: Partial<AppearanceSettingsResponseDto> = {}) {
+    themed(overrides);
+    renderSync();
+    await waitFor(() => expect(latest.settings.themed).toBe(true));
+  }
+
+  beforeEach(() => {
+    localStorage.clear();
+    patches = [];
+  });
+
+  it('takes the own color from custom*, not from what older apps are served', async () => {
+    await ready({ darkTheme: 'midnight', baseColor: '#1d4ed8', intensity: 'vibrant' });
+    expect(latest.settings.darkTheme).toBe('midnight');
+    expect(latest.baseColor).toBe(ACCENT_PRIMARY.teal);
+    expect(latest.settings.intensity).toBe('minimal');
+    expect(latest.settings.served).toEqual({ mode: 'dark', baseColor: '#1d4ed8', intensity: 'vibrant' });
+    expect(patches).toEqual([]);
+    // The theme is in storage for the next first paint.
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!).darkTheme).toBe('midnight');
+  });
+
+  it('a tile of the other mode sends its theme and the mode', async () => {
+    await ready();
+    act(() => latest.pickTheme('light', 'lemonade'));
+    await waitFor(() => expect(patches).toEqual([{ themeMode: 'light', lightTheme: 'lemonade' }]));
+  });
+
+  it('with Match system on a tile sets only its column', async () => {
+    await ready({ matchSystem: true });
+    act(() => latest.pickTheme('light', 'lemonade'));
+    await waitFor(() => expect(patches).toEqual([{ lightTheme: 'lemonade' }]));
+    expect(latest.settings.mode).toBe('dark');
+  });
+
+  it('a custom look goes with its theme column as null, and Reset sends both as null', async () => {
+    await ready({ darkTheme: 'midnight' });
+    const look = { base: '#102030', accent: '#ffcc00', tint: 4, shade: 'deep' } as const;
+    act(() => latest.setCustomLook('dark', look));
+    await waitFor(() => expect(patches).toEqual([{ darkTheme: null, customDark: look }]));
+    await waitFor(() => expect(latest.settings.customDark).toEqual(look));
+    act(() => latest.setCustomLook('dark', null));
+    await waitFor(() => expect(patches[1]).toEqual({ darkTheme: null, customDark: null }));
+  });
+
+  it('a mode change sends no color', async () => {
+    await ready({ darkTheme: 'midnight' });
+    act(() => latest.setMode('light'));
+    await waitFor(() => expect(patches).toEqual([{ themeMode: 'light' }]));
+  });
+
+  it('resync sends what a failed save left behind', async () => {
+    await ready();
+    server.use(
+      http.patch(`${BASE_URL}/api/appearance-settings`, () => new HttpResponse(null, { status: 500 }), { once: true }),
+    );
+    act(() => latest.pickTheme('dark', 'ember'));
+    await waitFor(() => expect(patches).toEqual([]));
+    await waitFor(() => {
+      act(() => latest.resync());
+      expect(patches).toEqual([{ darkTheme: 'ember' }]);
+    });
   });
 });

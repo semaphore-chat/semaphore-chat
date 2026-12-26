@@ -597,6 +597,29 @@ Stories: `kit-colour-field--default`, `kit-colour-field--custom`,
 `kit-colour-field--light`, `kit-colour-field--tinted`,
 `kit-colour-field--none`. Desktop also `--invalid`.
 
+## ThemeGrid
+
+A grid of looks to pick one of: each tile is a small drawing of the app (frame,
+two islands, accent bar, lines of text, composer) in the look's own colors, with
+its name below. Web only so far; the desktop and Android kits follow.
+
+**Use it when** the user picks a whole look: the themes in Settings > Appearance.
+
+**Do not use it when** the choice is one color (ColourField) or a few named
+options (RadioGroup).
+
+|Prop|Values|Default|Meaning|
+|---|---|---|---|
+|`label`|text|none (required)|Names the radio group. Say it in a heading too: it is not drawn.|
+|`value`|an option's `value` or none (`null` on the web)|none (required)|The picked tile.|
+|`onChange`|a function|none (required)|Called with the picked option's `value`.|
+|`options`|a list of `value`, `name`, `line`, `highContrast` and `palette`|none (required)|The tiles. A tile reads its name, then its line, then "High contrast." where it applies.|
+
+Tiles are native radios, so the arrows move and pick. A grid has at least three
+columns, and tiles of 132 px or more where there is room. The picked tile has a
+2 px ring in `text` with a gap, a check and a heavier name: never color alone.
+Stories: `kit-theme-grid--dark`, `--light`, `--none-picked`.
+
 ## PictureField
 
 A profile's or a community's picture or banner: how it looks now, Upload (or
@@ -707,7 +730,7 @@ whichever theme is on now.
 |`name`|text|none (required)|The name drawn. A long one is cut with an ellipsis.|
 |`colour`|`#rrggbb` or none (`null` on the web)|none (required)|The chosen colour; none draws `text`.|
 
-Both themes are derived from the colour and intensity in use. It is a group named
+The two halves use the palettes of the dark and the light look in use (a named theme or a custom look). It is a group named
 "Name preview"; each half says which theme it shows. Stories:
 `kit-colour-field--preview`; desktop also `--preview-light`.
 
@@ -2866,7 +2889,8 @@ a member list. Every part of a screen sits on an island.
 **Do not use it when** you want a block inside an island. Use Card. Do not put
 an island inside an island.
 
-An island has no border and is lifted by a shadow. It does not set the gap to
+An island is lifted by a shadow. It has no border, except in a high contrast
+theme, where the web draws its `edge` outline. It does not set the gap to
 the next island. The layout does. In a row of islands, give each one its width
 from the layout, because an island is only as wide as its content.
 
