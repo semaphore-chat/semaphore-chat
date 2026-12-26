@@ -176,7 +176,7 @@ class SidePanelMovesRobolectricTest {
     @Test
     fun theSearchKeepsItsTextAndScrollPlaceAsItMovesBetweenPanelAndPage() {
         model.navigator.replace(Route.Community("c1"), Route.Channel("c1", "general"), Route.Search("c1", "general"))
-        val palette = KitPalette.fromPacked(List(16) { 0x808080FFL }, dark = true)
+        val palette = KitPalette.fromPacked(List(17) { 0x808080FFL }, dark = true)
         try {
             rule.setContent { SemaphoreTheme(palette) { KitRoot { Lounge() } } }
             rule.onNode(hasSetTextAction()).performTextInput("found")
@@ -214,7 +214,7 @@ class SidePanelMovesRobolectricTest {
     @Test
     fun theMembersKeepTheirScrollPlaceAsTheyMoveBetweenPanelAndSheet() {
         model.navigator.replace(Route.Community("c1"))
-        val palette = KitPalette.fromPacked(List(16) { 0x808080FFL }, dark = true)
+        val palette = KitPalette.fromPacked(List(17) { 0x808080FFL }, dark = true)
         try {
             rule.setContent { SemaphoreTheme(palette) { KitRoot { Lounge() } } }
             waitFor(MembersText.LIST_TAG)

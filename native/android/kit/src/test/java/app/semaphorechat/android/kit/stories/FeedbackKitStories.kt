@@ -119,7 +119,7 @@ internal val FEEDBACK_KIT_STORIES: List<Story> = listOf(
         ) {
             Alert(AlertSeverity.Info, "A new version is ready.", title = "Update", action = AlertAction("Restart", none), onClose = none)
             Alert(AlertSeverity.Success, "Your profile was saved.")
-            Alert(AlertSeverity.Info, "dropbear is calling you.", action = AlertAction("Join", none, positive = true))
+            Alert(AlertSeverity.Info, "dropbear is calling you.", action = AlertAction("Join", positive = true, onClick = none))
             Alert(
                 AlertSeverity.Warning,
                 "You are offline. Messages you send now go out when the connection is back, which can take a while.",

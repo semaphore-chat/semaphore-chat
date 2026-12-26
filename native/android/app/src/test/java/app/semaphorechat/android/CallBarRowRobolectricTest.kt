@@ -68,7 +68,7 @@ class CallBarRowRobolectricTest {
         val host = callHost(talkHeld = false.takeIf { pushToTalk }, micFailed = failed, onlyLeave = !failed)
         val model = voiceCallModel(shown, "Squad", host = host)!!.copy(pushToTalk = pushToTalk)
         rule.setContent {
-            SemaphoreTheme(KitPalette.fromPacked(List(16) { 0x808080FFL }, dark = true)) {
+            SemaphoreTheme(KitPalette.fromPacked(List(17) { 0x808080FFL }, dark = true)) {
                 KitRoot {
                     CallBarRow(model, onMute = { mutes++ }, onOpen = {}, onDeafen = {}, onLeave = {}, onPushToTalk = {}, onFlipCamera = {}, onResume = {})
                 }

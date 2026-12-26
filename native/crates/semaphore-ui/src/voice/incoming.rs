@@ -7,8 +7,8 @@
 
 use crate::dms::face::user_face;
 use crate::dms::names::user_name;
-use crate::kit::look::{ButtonVariant, Surface, button_look, c};
 use crate::kit::{Action, Icon, LiveElement, Spinner, Variant, reduced_motion, text, with_tip};
+use crate::kit::{ButtonVariant, Surface, button_look, token};
 use crate::theme::SemTheme;
 use gpui_kit::accesskit::Live;
 use gpui_kit::base::TestSupportExt as _;
@@ -73,10 +73,7 @@ fn round_action(
                 .color(ink)
                 .into_any_element()
         } else {
-            Icon::new(glyph)
-                .size(24.)
-                .color(ink)
-                .into_any_element()
+            Icon::new(glyph).size(24.).color(ink).into_any_element()
         });
     let button = if disabled {
         button.opacity(0.6)
@@ -99,7 +96,11 @@ pub fn incoming_call_banner(
     let success = sem.role.positive;
     // Accept is the kit's `positive` button, drawn round.
     let look = button_look(&sem.roles, ButtonVariant::Positive, Surface::Surface);
-    let answer = (c(look.resting()), c(look.label), c(look.hover(&sem.roles)));
+    let answer = (
+        token(look.resting()),
+        token(look.label),
+        token(look.hover(&sem.roles)),
+    );
     let white = gpui_kit::white();
     let refuse = (sem.role.danger, white, sem.role.danger.opacity(0.85));
     let size = if props.touch { 44. } else { 40. };

@@ -68,7 +68,7 @@ class TopChromeLayoutRobolectricTest {
 
     @Composable
     private fun Page() {
-        SemaphoreTheme(KitPalette.fromPacked(List(16) { 0x808080FFL }, dark = true)) {
+        SemaphoreTheme(KitPalette.fromPacked(List(17) { 0x808080FFL }, dark = true)) {
             KitRoot {
                 TopChromeLayout(
                     chrome = {
@@ -127,7 +127,7 @@ class TopChromeLayoutRobolectricTest {
 
     @Composable
     private fun Themed(content: @Composable () -> Unit) {
-        SemaphoreTheme(KitPalette.fromPacked(List(16) { 0x808080FFL }, dark = true)) { KitRoot { content() } }
+        SemaphoreTheme(KitPalette.fromPacked(List(17) { 0x808080FFL }, dark = true)) { KitRoot { content() } }
     }
 
     // A phone on its side with the keyboard up has little height: the rows scroll in their share.

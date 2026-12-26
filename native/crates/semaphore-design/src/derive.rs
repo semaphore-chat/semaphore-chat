@@ -137,7 +137,7 @@ pub struct Palette {
 
 impl Palette {
     /// The roles in `design/gen/colour_ref.py`'s `ROLES` order.
-    pub fn roles(&self) -> [Rgba; 19] {
+    pub fn roles(&self) -> [Rgba; 20] {
         [
             self.ground,
             self.surface,

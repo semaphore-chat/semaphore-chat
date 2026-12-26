@@ -521,7 +521,7 @@ fn map_onto_kit(sem: &Sem, theme: &mut Theme) {
 }
 
 /// The role names in `design/gen/colour_ref.py`'s `ROLES` order, for the roles story and tests.
-pub const ROLE_NAMES: [&str; 19] = [
+pub const ROLE_NAMES: [&str; 20] = [
     "ground",
     "surface",
     "fill",

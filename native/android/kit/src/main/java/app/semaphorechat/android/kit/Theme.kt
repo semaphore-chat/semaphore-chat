@@ -21,7 +21,7 @@ import androidx.compose.ui.unit.Dp
 import app.semaphorechat.android.design.Tokens
 
 /**
- * One mode's 19 colour roles, as the core has them for the appearance's theme or custom look
+ * One mode's 20 colour roles, as the core has them for the appearance's theme or custom look
  * (`semaphore-design`, through the FFI). The kit reads these roles, never Material's.
  */
 @Immutable

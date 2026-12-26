@@ -25,7 +25,7 @@ class ThemeMemoryTest {
 
     private fun palette(from: UInt) = DerivedPalette(
         from, from + 1u, from + 2u, from + 3u, from + 4u, from + 5u, from + 6u, from + 7u, from + 8u, from + 9u,
-        from + 10u, from + 11u, from + 12u, from + 13u, from + 14u, from + 15u, from + 16u, from + 17u, from + 18u,
+        from + 10u, from + 11u, from + 12u, from + 13u, from + 14u, from + 15u, from + 16u, from + 17u, from + 18u, from + 19u,
     )
 
     private fun readable(from: UInt) =
@@ -56,7 +56,7 @@ class ThemeMemoryTest {
             return memory.load()
         }
         assertEquals(good, kept(good)?.light)
-        val zeros = DerivedPalette(0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u)
+        val zeros = DerivedPalette(0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u)
         assertNull("nothing solid", kept(zeros))
         assertNull("see-through text", kept(good.copy(text = 0xFFFFFF80u)))
         assertNull("see-through ground", kept(good.copy(ground = 0x10141800u)))

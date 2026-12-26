@@ -33,7 +33,9 @@ enum class AlertSeverity { Info, Success, Warning, Danger }
  * An alert's action: a label and what it does. [positive] draws it as a filled positive button
  * (answering a call) instead of a text button (the web's `action.variant`).
  */
-data class AlertAction(val label: String, val onClick: () -> Unit, val positive: Boolean = false) {
+data class AlertAction(val label: String, val positive: Boolean, val onClick: () -> Unit) {
+    constructor(label: String, onClick: () -> Unit) : this(label, false, onClick)
+
     internal fun variant(plain: ButtonVariant) = if (positive) ButtonVariant.Positive else plain
 }
 
