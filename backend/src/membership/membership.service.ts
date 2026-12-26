@@ -33,6 +33,7 @@ import { ChannelAccessService } from '@/roles/channel-access.service';
 import { RoleDto } from '@/roles/dto/user-roles-response.dto';
 import { WebsocketService } from '@/websocket/websocket.service';
 import { InviteService } from '@/invite/invite.service';
+import { CustomLinkService } from '@/invite/custom-link.service';
 import {
   AcceptInviteResponseDto,
   InviteCommunityDto,
@@ -72,6 +73,7 @@ export class MembershipService {
     private readonly permissionsService: PermissionsService,
     private readonly websocketService: WebsocketService,
     private readonly inviteService: InviteService,
+    private readonly customLinkService: CustomLinkService,
     private readonly channelAccessService: ChannelAccessService,
     private readonly presenceService: PresenceService,
   ) {}
@@ -263,15 +265,16 @@ export class MembershipService {
    * membership. A banned user is skipped for that community only. No use is
    * spent when there is nothing to join: already in or banned from every
    * community the invite opens.
+   *
+   * A code no invite can be used for may be a community's custom link.
    */
   async acceptInvite(
     code: string,
     userId: string,
   ): Promise<AcceptInviteResponseDto> {
     const invite = await this.inviteService.validateInviteCode(code);
-    if (!invite) {
-      throw new NotFoundException('No invite found for the provided code.');
-    }
+    // An unusable invite stays refused: no custom link can be given its code
+    if (!invite) return this.acceptCustomLink(code, userId);
 
     const communityIds = invite.defaultCommunities.map(
       (entry) => entry.communityId,
@@ -292,7 +295,6 @@ export class MembershipService {
     });
     const bannedFrom = new Set(bans.map((row) => row.communityId));
 
-    const joined: InviteCommunityDto[] = [];
     const skipped: SkippedInviteCommunityDto[] = [];
     const pending: InviteCommunityDto[] = [];
     for (const community of communities) {
@@ -306,7 +308,7 @@ export class MembershipService {
     }
     if (pending.length === 0) {
       // Nothing to join: no use is consumed.
-      return { joined, skipped };
+      return { joined: [], skipped };
     }
 
     // Redeem first, atomically (the invite row is locked in the transaction),
@@ -341,8 +343,66 @@ export class MembershipService {
       throw new NotFoundException('No invite found for the provided code.');
     }
 
+    const result = await this.joinEach(
+      userId,
+      pending.filter(({ id }) => open.includes(id)),
+    );
+
+    return {
+      joined: result.joined,
+      skipped: [...skipped, ...result.skipped],
+    };
+  }
+
+  /**
+   * Join a custom link's one community. It has no limit to spend; the join is
+   * counted once it has happened.
+   */
+  private async acceptCustomLink(
+    name: string,
+    userId: string,
+  ): Promise<AcceptInviteResponseDto> {
+    const link = await this.customLinkService.findByName(name);
+    const community =
+      link &&
+      (await this.databaseService.community.findUnique({
+        where: { id: link.communityId },
+        select: { id: true, name: true },
+      }));
+    if (!link || !community) {
+      throw new NotFoundException('No invite found for the provided code.');
+    }
+
+    const membership = await this.databaseService.membership.findUnique({
+      where: { userId_communityId: { userId, communityId: community.id } },
+      select: { id: true },
+    });
+    if (membership) {
+      return {
+        joined: [],
+        skipped: [{ ...community, reason: 'already_member' }],
+      };
+    }
+
+    const result = await this.joinEach(userId, [community]);
+    if (result.joined.length > 0) {
+      await this.customLinkService.countJoin(this.databaseService, link);
+    }
+    return result;
+  }
+
+  /**
+   * Join each community through `create()`. One that bans the user, or that
+   * they are in by now, is skipped.
+   */
+  private async joinEach(
+    userId: string,
+    communities: InviteCommunityDto[],
+  ): Promise<AcceptInviteResponseDto> {
+    const joined: InviteCommunityDto[] = [];
+    const skipped: SkippedInviteCommunityDto[] = [];
     let gone: NotFoundException | undefined;
-    for (const community of pending.filter(({ id }) => open.includes(id))) {
+    for (const community of communities) {
       try {
         await this.create({ userId, communityId: community.id });
         joined.push(community);
