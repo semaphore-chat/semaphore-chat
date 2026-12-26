@@ -381,11 +381,12 @@ export async function releaseUnusedProfilePictures(
   );
 }
 
-/** How long an upload no message took is left before it is released. */
+/** How long an upload nothing took is left before it is released. */
 export const UNUSED_UPLOAD_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
- * SQL over `"File" f`: a message upload from before `cutoff` that nothing uses.
+ * SQL over `"File" f`: a message or clip upload from before `cutoff` that
+ * nothing uses.
  * Every table and column that can point at a File has to be listed here; this
  * deletes users' files.
  */
@@ -394,7 +395,10 @@ export function unusedUpload(cutoff: Date): Prisma.Sql {
   const before = cutoff.toISOString().replace('Z', '');
   return Prisma.sql`
     f."deletedAt" IS NULL
-    AND f."resourceType" = ${ResourceType.MESSAGE_ATTACHMENT}::"ResourceType"
+    AND f."resourceType" IN (
+      ${ResourceType.MESSAGE_ATTACHMENT}::"ResourceType",
+      ${ResourceType.REPLAY_CLIP}::"ResourceType"
+    )
     AND f."uploadedAt" < ${before}::timestamp(3)
     AND NOT EXISTS (SELECT 1 FROM "MessageAttachment" x WHERE x."fileId" = f."id")
     AND NOT EXISTS (SELECT 1 FROM "ReplayClip" x WHERE x."fileId" = f."id")

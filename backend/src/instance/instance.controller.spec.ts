@@ -65,7 +65,7 @@ describe('InstanceController', () => {
 
       expect(result).toEqual({
         name: 'Test Instance',
-        apiLevel: 1,
+        apiLevel: 2,
         registrationMode: RegistrationMode.OPEN,
         maxFileSizeBytes: 524288000,
         attachmentTypeCaps: {

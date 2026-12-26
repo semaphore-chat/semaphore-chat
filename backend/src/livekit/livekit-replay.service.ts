@@ -24,10 +24,7 @@ import { WebsocketService } from '@/websocket/websocket.service';
 import { ServerEvents } from '@semaphore-chat/shared';
 import { RoomName } from '@/common/utils/room-name.util';
 import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
-import {
-  ClipMessageCreateEvent,
-  emitClipMessageCreate,
-} from '@/common/events/clip-message.events';
+import { ClipMessageCreateEvent } from '@/common/events/clip-message.events';
 import {
   VOICE_USER_LEFT,
   VoiceUserLeftEvent,
@@ -53,6 +50,7 @@ import {
 import { SNAPSHOT_PREVIEW } from './replay-media';
 import type { PreviewFile } from './replay-preview-response';
 import { clipFileName } from './clip-name';
+import { assertMayPostClip, postClipMessage } from './clip-posting';
 import { SlotWaitTimeoutError } from '@/common/utils/process-slots.util';
 import { ReplayBusyException } from './exceptions/replay-busy.exception';
 import { assertH264Codec } from './replay-recorder.util';
@@ -283,52 +281,6 @@ export class LivekitReplayService implements OnModuleDestroy {
       throw new ForbiddenException(
         "You don't have permission to capture replays in this channel",
       );
-    }
-  }
-
-  /**
-   * The clip's destination has to be postable before the clip is encoded or
-   * recorded, so a 403/404 leaves no file row, clip row or quota charge.
-   */
-  private async assertMayPostToDestination(
-    userId: string,
-    dto: {
-      destination: string;
-      targetChannelId?: string;
-      targetDirectMessageGroupId?: string;
-    },
-  ): Promise<void> {
-    if (dto.destination === 'channel' && dto.targetChannelId) {
-      const channel = await this.databaseService.channel.findUnique({
-        where: { id: dto.targetChannelId },
-      });
-      if (!channel) {
-        throw new NotFoundException('That channel could not be found.');
-      }
-      // Posting a clip is sending a message with a file: the same channel
-      // permissions as any message (overwrites, timeouts, private channels).
-      const allowed = await this.permissionsService.userHasChannelActions(
-        userId,
-        dto.targetChannelId,
-        [RbacActions.CREATE_MESSAGE, RbacActions.ATTACH_FILES],
-      );
-      if (!allowed) {
-        throw new ForbiddenException(
-          "You don't have permission to post in that channel.",
-        );
-      }
-    }
-
-    if (dto.destination === 'dm' && dto.targetDirectMessageGroupId) {
-      const dmMember =
-        await this.databaseService.directMessageGroupMember.findFirst({
-          where: { groupId: dto.targetDirectMessageGroupId, userId },
-        });
-      if (!dmMember) {
-        throw new ForbiddenException(
-          "You don't have permission to post in that conversation.",
-        );
-      }
     }
   }
 
@@ -679,7 +631,12 @@ export class LivekitReplayService implements OnModuleDestroy {
 
     // Check the destination before copying anything: a refused capture must
     // not leave an orphan clip behind or charge the quota.
-    await this.assertMayPostToDestination(userId, dto);
+    await assertMayPostClip(
+      this.databaseService,
+      this.permissionsService,
+      userId,
+      dto,
+    );
 
     // Already at the quota: don't copy a clip that can't be kept
     if (!(await this.storageQuotaService.fitsQuota(userId, 0))) {
@@ -826,9 +783,6 @@ export class LivekitReplayService implements OnModuleDestroy {
     if (destination === 'channel' || destination === 'dm') {
       const sizeMB = Math.round(stats.size / 1024 / 1024);
 
-      // Delegate message creation + broadcast to the messages module via a
-      // domain event (avoids importing MessagesModule, which would create a
-      // circular module dependency).
       const eventPayload: ClipMessageCreateEvent = {
         authorId: userId,
         fileId: file.id,
@@ -839,26 +793,12 @@ export class LivekitReplayService implements OnModuleDestroy {
         targetDirectMessageGroupId,
       };
 
-      this.logger.log(`Requesting clip message for file: ${file.id}`);
-      try {
-        ({ messageId } = await emitClipMessageCreate(
-          this.eventEmitter,
-          eventPayload,
-        ));
-        this.logger.log(
-          `Posted replay clip message ${messageId} to ${destination}`,
-        );
-      } catch (error) {
-        // The clip is saved and counted: a failed post (slow mode, say)
-        // must not report it as failed
-        notPosted =
-          error instanceof HttpException
-            ? error.message
-            : 'The message could not be sent.';
-        this.logger.warn(
-          `Clip ${clip.id} not posted to ${destination}: ${getErrorMessage(error)}`,
-        );
-      }
+      ({ messageId, notPosted } = await postClipMessage(
+        this.eventEmitter,
+        this.logger,
+        clip.id,
+        eventPayload,
+      ));
     } else {
       this.logger.log(
         `Clip saved to library only (destination: ${destination})`,
@@ -1027,7 +967,12 @@ export class LivekitReplayService implements OnModuleDestroy {
     dto: CaptureReplayDto,
   ): Promise<{ jobId: string }> {
     const session = await this.activeSessionForCapture(userId);
-    await this.assertMayPostToDestination(userId, dto);
+    await assertMayPostClip(
+      this.databaseService,
+      this.permissionsService,
+      userId,
+      dto,
+    );
     if (!(await this.storageQuotaService.fitsQuota(userId, 0))) {
       throw this.quotaExceeded();
     }
@@ -1143,7 +1088,12 @@ export class LivekitReplayService implements OnModuleDestroy {
     let destination = data.destination;
     let notPosted: string | undefined;
     try {
-      await this.assertMayPostToDestination(data.userId, data);
+      await assertMayPostClip(
+        this.databaseService,
+        this.permissionsService,
+        data.userId,
+        data,
+      );
     } catch (error) {
       if (!(error instanceof HttpException)) throw error;
       destination = 'library';
