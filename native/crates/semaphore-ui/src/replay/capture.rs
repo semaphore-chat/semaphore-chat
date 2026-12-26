@@ -829,7 +829,12 @@ impl CaptureReplayDialog {
                     .items_center()
                     .gap(px(8.))
                     .child(div().size(px(8.)).rounded_full().bg(dot))
-                    .child(text(Variant::Body2, line).text_color(sem.role.text_secondary))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(text(Variant::Body2, line).text_color(sem.role.text_secondary)),
+                    )
                     .into_any_element()
             }
             BufferStatus::Failed { .. } | BufferStatus::CantRecord { .. } => {

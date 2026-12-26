@@ -80,7 +80,7 @@ fn the_status_follows_the_buffer_and_only_recording_can_capture() {
     assert!(BufferStatus::Recording { seconds: None }.can_capture());
     assert_eq!(
         BufferStatus::Recording { seconds: Some(252) }.line(),
-        "Recording. 4:12 buffered."
+        "Recording. 4:12 kept."
     );
 }
 
@@ -132,7 +132,7 @@ fn a_share_the_encoder_could_not_encode_cannot_be_captured() {
 fn the_buffer_line_counts_up_between_session_views() {
     let status = buffer_status(&recording(), &session(42), Duration::from_secs(7));
     assert_eq!(status, BufferStatus::Recording { seconds: Some(49) });
-    assert_eq!(status.line(), "Recording. 0:49 buffered.");
+    assert_eq!(status.line(), "Recording. 0:49 kept.");
 }
 
 #[test]
@@ -1412,7 +1412,7 @@ fn a_local_replay_for_an_old_server_is_downloaded_only_also_after_the_share(
     });
     assert_eq!(
         BufferStatus::Stopped { seconds: 83 }.line(),
-        "Sharing stopped. 1:23 buffered."
+        "Sharing stopped. 1:23 kept."
     );
     rig.click(cx, "capture-go");
     assert_eq!(rig.events().len(), 1);

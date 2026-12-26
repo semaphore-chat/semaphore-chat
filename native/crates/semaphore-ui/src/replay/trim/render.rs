@@ -88,7 +88,7 @@ impl TrimTimeline {
                 .items_center()
                 .justify_center()
                 .min_h(px(36.))
-                .px(px(6.))
+                .px(px(2.))
                 .rounded_full()
                 .cursor_pointer()
                 .whitespace_nowrap()
@@ -104,8 +104,10 @@ impl TrimTimeline {
                 .child(text(Variant::Subtitle2, label))
                 .on_click(cx.listener(move |view, _, window, cx| view.last(seconds, window, cx)))
         });
+        // With large text the lengths go under their heading, side by side still.
         div()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap(px(12.))
             .child(text(Variant::Subtitle2, "Last").text_color(sem.role.text))
@@ -117,9 +119,8 @@ impl TrimTimeline {
                     .aria_label("Last")
                     .flex_1()
                     .flex()
-                    .flex_wrap()
-                    .gap(px(4.))
-                    .p(px(4.))
+                    .gap(px(2.))
+                    .p(px(3.))
                     .rounded(px(26.))
                     .bg(sem.role.fill)
                     .children(choices),

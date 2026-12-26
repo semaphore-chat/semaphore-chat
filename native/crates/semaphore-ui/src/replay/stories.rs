@@ -395,6 +395,7 @@ fn trimmer() -> Capture {
     Capture {
         session: session(600),
         snapshot: snapshot(600),
+        preview: Some(Preview::at(570, PlaybackState::Paused)),
         film: true,
         ..Capture::new()
     }

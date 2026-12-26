@@ -100,12 +100,12 @@ impl BufferStatus {
                 "Getting your replay ready — keep sharing your screen for a few seconds.".into()
             }
             Self::Recording { seconds: Some(s) } => {
-                format!("Recording. {} buffered.", clock(*s))
+                format!("Recording. {} kept.", clock(*s))
             }
             Self::Recording { seconds: None } => "Recording.".into(),
             Self::Failed { message } => format!("The replay buffer stopped: {message}"),
             Self::Stopped { seconds } => {
-                format!("Sharing stopped. {} buffered.", clock(*seconds))
+                format!("Sharing stopped. {} kept.", clock(*seconds))
             }
             Self::CantRecord { format } => replay_unsupported_line(*format),
         }
