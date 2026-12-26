@@ -10,6 +10,7 @@ use super::admin::AdminArea;
 use super::community::CommunityAdmin;
 use super::downloads::Download;
 use super::inbox::{mention_tag, popup_tag};
+use super::media::MediaArea;
 use super::moderation::Moderation;
 use super::prejoin::PreJoinArea;
 use super::rejoin::CallMemory;
@@ -102,6 +103,8 @@ pub struct ServerRoot {
     pub(super) admin: AdminArea,
     pub(super) account: ServerAccount,
     pub(super) calls: ServerCalls,
+    /// What is known of the server's GIF service, and a refused privacy "off" sent again.
+    pub(super) media_area: MediaArea,
     pub(super) prejoin: PreJoinArea,
     pub(super) replay: Replay,
     /// The call to rejoin after a restart. Outlives the session: looked for once a run.
@@ -176,6 +179,7 @@ impl ServerRoot {
             admin: AdminArea::default(),
             account: ServerAccount::default(),
             calls: ServerCalls::default(),
+            media_area: MediaArea::default(),
             prejoin: PreJoinArea::default(),
             replay: Replay::default(),
             call_memory: CallMemory::default(),

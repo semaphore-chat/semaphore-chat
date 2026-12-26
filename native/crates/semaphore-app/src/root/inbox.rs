@@ -939,7 +939,6 @@ pub(super) mod tests {
             account: super::super::account::Account::default(),
             onboarding: super::super::onboarding::Onboarding::default(),
             calls: super::super::calls::Calls::default(),
-            media_area: super::super::media::MediaArea::default(),
             u9: super::super::u9::U9Area::default(),
             updates: super::super::update::Updates::default(),
             openh264: super::super::openh264::Openh264::default(),

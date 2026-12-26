@@ -222,8 +222,6 @@ pub struct AppRoot {
     calls: calls::Calls,
     /// UI freeze hubs: WA, WM, WU, WP (each lane reads its own).
     #[allow(dead_code)]
-    media_area: media::MediaArea,
-    #[allow(dead_code)]
     u9: u9::U9Area,
     #[allow(dead_code)]
     /// W13: the updater, the update card and the settings row (`update`).
@@ -425,7 +423,6 @@ impl AppRoot {
             onboarding: onboarding::Onboarding::default(),
             calls: calls::Calls::default(),
             call_live,
-            media_area: media::MediaArea::default(),
             u9: u9::U9Area::default(),
             updates,
             openh264: openh264::Openh264::default(),

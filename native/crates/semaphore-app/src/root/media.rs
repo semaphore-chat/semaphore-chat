@@ -14,16 +14,16 @@ use semaphore_core::model::{AppearancePatch, LoadState, SessionState, ViewKey};
 pub(crate) use semaphore_core::model::{PendingOff, pending_off_step, remote_content_allowed};
 use semaphore_ui::nav::Route;
 
-/// WM's state. Gone with the session.
+/// WM's state for one server. Gone with the session.
 #[derive(Default)]
 pub struct MediaArea {
     /// Whether the server offers GIFs, from WM's own read of its public settings: a restored
     /// session never probes the server, so nothing else tells core or the app.
-    gif_search: Option<bool>,
+    pub(super) gif_search: Option<bool>,
     /// That read is on its way.
-    probing: bool,
+    pub(super) probing: bool,
     /// A refused "off" kept on the device was saved again this session (`media_settle_pending_off`).
-    pending_off_resent: bool,
+    pub(super) pending_off_resent: bool,
 }
 
 /// Whether the GIF button shows: what the sign-in probe learnt, else WM's own read. `None`: not
@@ -139,13 +139,17 @@ impl AppRoot {
         if !self.settings.get().remote_off_pending.contains(&key) {
             return;
         }
-        match pending_off_step(&core.privacy(), self.media_area.pending_off_resent) {
+        match pending_off_step(
+            &core.privacy(),
+            self.server_root.read(cx).media_area.pending_off_resent,
+        ) {
             PendingOff::Wait => {}
             PendingOff::Done => self.update_settings(cx, |settings| {
                 settings.remote_off_pending.remove(&key);
             }),
             PendingOff::Resend => {
-                self.media_area.pending_off_resent = true;
+                self.server_root
+                    .update(cx, |server, _| server.media_area.pending_off_resent = true);
                 log::info!("saving a refused remote-content \"off\" again");
                 self.media_save_remote_content(false, cx);
             }
@@ -176,11 +180,13 @@ impl AppRoot {
             return;
         };
         if !matches!(core.session(), SessionState::SignedIn { .. }) {
-            self.media_area = MediaArea::default();
+            self.server_root
+                .update(cx, |server, _| server.media_area = MediaArea::default());
             return;
         }
         let known = self.server_info.as_ref().map(|info| info.gif_search);
-        if gif_search(known, self.media_area.gif_search).is_some() || self.media_area.probing {
+        let area = &self.server_root.read(cx).media_area;
+        if gif_search(known, area.gif_search).is_some() || area.probing {
             return;
         }
         let Some(services) = self.services(cx) else {
@@ -189,7 +195,8 @@ impl AppRoot {
         let Some(url) = services.backend.server_url() else {
             return;
         };
-        self.media_area.probing = true;
+        self.server_root
+            .update(cx, |server, _| server.media_area.probing = true);
         let probe = services
             .exec
             .handle()
@@ -197,9 +204,12 @@ impl AppRoot {
         cx.spawn(async move |root, cx| {
             let answer = probe.await;
             root.update(cx, |root, cx| {
-                root.media_area.probing = false;
+                root.server_root
+                    .update(cx, |server, _| server.media_area.probing = false);
                 match answer {
-                    Ok(Ok(info)) => root.media_area.gif_search = Some(info.gif_search),
+                    Ok(Ok(info)) => root.server_root.update(cx, |server, _| {
+                        server.media_area.gif_search = Some(info.gif_search)
+                    }),
                     Ok(Err(error)) => log::info!("reading the server's GIF service: {error}"),
                     Err(error) => log::info!("reading the server's GIF service: {error}"),
                 }
@@ -213,7 +223,8 @@ impl AppRoot {
     /// The pane's composers follow what is known about the GIF service.
     fn media_tell_pane(&mut self, cx: &mut Context<Self>) {
         let known = self.server_info.as_ref().map(|info| info.gif_search);
-        let enabled = gif_search(known, self.media_area.gif_search).unwrap_or(false);
+        let own = self.server_root.read(cx).media_area.gif_search;
+        let enabled = gif_search(known, own).unwrap_or(false);
         let Some(pane) = self.pane(cx) else {
             return;
         };
