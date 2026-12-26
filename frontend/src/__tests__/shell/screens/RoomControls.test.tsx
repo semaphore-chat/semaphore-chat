@@ -129,7 +129,10 @@ describe('RoomControlsView on a phone', () => {
     const { user, openSoundboard } = setup();
     await user.click(screen.getByRole('button', { name: 'More' }));
     const sheet = await screen.findByRole('dialog', { name: 'More' });
-    expect(within(sheet).getByRole('button', { name: 'Share your screen' })).toBeInTheDocument();
+    // Its row says what a share can upload, before it is started.
+    expect(
+      within(sheet).getByRole('button', { name: /^Share your screen.*up to about 11 Mbps of your upload\./ }),
+    ).toBeInTheDocument();
     expect(within(sheet).getByRole('button', { name: 'Voice settings' })).toBeInTheDocument();
     const soundboard = within(sheet).getByRole('button', { name: 'Soundboard' });
     await user.click(soundboard);
@@ -162,7 +165,7 @@ describe('RoomControlsView on a phone', () => {
   it('the More row for sharing runs at once, within the press (the browser picker needs it)', () => {
     const { share } = setup();
     fireEvent.click(screen.getByRole('button', { name: 'More' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Share your screen' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Share your screen/ }));
     expect(share!.toggle).toHaveBeenCalledTimes(1);
   });
 

@@ -123,8 +123,9 @@ test.describe('Screen share quality over real LiveKit', () => {
       expect(layer.maxFramerate ?? 0).toBeLessThanOrEqual(30);
     }
 
-    // --- A watched share is on stage by itself. To see it as a small tile, the
-    // viewer puts something else there: the sharer's camera, once watched.
+    // --- A share never changes the layout: Sidebar puts it large. To see it as a
+    // small tile, the viewer puts something else there: the sharer's camera, once watched.
+    await viewer.page.getByRole('button', { name: 'Sidebar layout' }).click();
     const onStage = viewer.page.getByRole('button', { name: /^Show .+ on stage/ });
     await setCameraEnabled(sharer, true);
     await expect

@@ -254,3 +254,25 @@ export const OpenActions = () => (
     </Row>
   </KitStage>
 );
+
+const DetailBody = () => (
+  <Row label="What is arriving, top left: over the picture, so nothing moves when it comes">
+    <div style={grid}>
+      <Tile kind="screen" label="dropbear's screen" video hue={200} detail="1080p 60" />
+      <Tile kind="screen" label="pri's screen" video hue={30} detail="4K" status={['deafened']} />
+      <Tile kind="screen" label="Squad Up: dropbear with an extremely long display name" video hue={90} detail="1440p 30" />
+    </div>
+  </Row>
+);
+
+export const Detail = () => (
+  <KitStage mode="dark">
+    <DetailBody />
+  </KitStage>
+);
+
+export const DetailLight = () => (
+  <KitStage mode="light">
+    <DetailBody />
+  </KitStage>
+);

@@ -51,6 +51,11 @@ interface MediaTileBaseProps {
   /** Mirror the video left to right: your own camera, as in a mirror. Picture only; the stream is untouched. */
   mirrored?: boolean;
   /**
+   * A few words about the picture in the top-left corner (a shared screen's "1080p 60"). Drawn over the picture, so
+   * it comes and goes without moving anything. Not for a tile with a `sound`, which has that corner.
+   */
+  detail?: string;
+  /**
    * The context menu on the tile (a right-click, or the menu key): called with the viewport point, and the browser's
    * own menu is kept back so the screen can open the kit's actions menu there. From the keyboard it is the tile's
    * bottom-left corner. The tile is not made a second button; give the screen a visible actions button too.
@@ -271,6 +276,9 @@ const SoundChip = styled('span')(({ theme }) => {
   };
 });
 
+/** The picture's detail: the sound chip's corner and look. */
+const DetailChip = styled(SoundChip)({ fontVariantNumeric: 'tabular-nums' });
+
 /** Below FITS_MD the label no longer fits beside the avatar: it goes (the group's name still carries it). */
 const CentreLabel = styled('span', { shouldForwardProp: transientProps })<{ $absent?: boolean }>(({ theme, $absent }) => ({
   ...labelStyle(theme),
@@ -305,6 +313,7 @@ export function MediaTile({
   kind,
   speaking = false,
   sound,
+  detail,
   videoRef,
   avatarSrc,
   status = [],
@@ -393,6 +402,7 @@ export function MediaTile({
             {`${sound.emoji?.trim() || '🔊'} ${sound.name}`}
           </SoundChip>
         )}
+        {detail && !sound && <DetailChip data-testid="media-tile-detail">{detail}</DetailChip>}
         {status.length > 0 && (
           <StatusChip>
             {status.map((key) => (

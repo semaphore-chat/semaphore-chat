@@ -25,6 +25,9 @@ import { useVoiceConnection } from '../../../../hooks/useVoiceConnection';
 import { useLocalMediaState } from '../../../../hooks/useLocalMediaState';
 import { useVoicePublishPermissions } from '../../../../hooks/useVoicePublishPermissions';
 import { logger } from '../../../../utils/logger';
+import { screenShareUploadMbps } from '../../../../utils/screenShareQuality';
+import { getResolutionConfig } from '../../../../utils/screenShareResolution';
+import { DEFAULT_SCREEN_SHARE_SETTINGS } from '../../../../utils/screenShareState';
 import { MicControl, MicNotice } from '../../pieces/call/MicControl';
 import { RoomOverlay } from './RoomOverlay';
 import { RoomSoundboard } from './RoomSoundboard';
@@ -95,6 +98,15 @@ export interface RoomControlsViewProps {
 }
 
 const UNAVAILABLE_WHILE_RECONNECTING = 'Unavailable while reconnecting';
+
+/** What a share can upload, said where one is started: every web share gets the default settings. */
+function uploadLine(): string {
+  const { resolution, fps } = DEFAULT_SCREEN_SHARE_SETTINGS;
+  const size = getResolutionConfig(resolution, fps);
+  const mbps = screenShareUploadMbps(size.width ?? 1920, size.height ?? 1080, fps);
+  return `Sharing uses up to about ${mbps} Mbps of your upload.`;
+}
+export const SCREEN_SHARE_UPLOAD_LINE = uploadLine();
 
 export function RoomControlsView({
   model,
@@ -172,7 +184,7 @@ export function RoomControlsView({
           icon="ScreenShare"
           label={share.on ? 'Stop sharing' : 'Share your screen'}
           selected={share.on}
-          tip={unavailableTip}
+          tip={unavailableTip ?? (share.on ? undefined : `Share your screen. ${SCREEN_SHARE_UPLOAD_LINE}`)}
           aria-disabled={reconnecting}
           onClick={share.toggle}
           onUnavailablePress={share.toggle}
@@ -231,12 +243,13 @@ export function RoomControlsView({
           <Stack gap="xs">
             {more.map((action) => {
               const off = reconnecting && action.id === 'share';
+              const starting = action.id === 'share' && !share?.on;
               return (
                 <ListRow
                   key={action.id}
                   size="lg"
                   primary={action.label}
-                  secondary={off ? UNAVAILABLE_WHILE_RECONNECTING : undefined}
+                  secondary={off ? UNAVAILABLE_WHILE_RECONNECTING : starting ? SCREEN_SHARE_UPLOAD_LINE : undefined}
                   disabled={off}
                   leading={<Icon name={action.icon} size="md" tone="secondary" />}
                   onClick={() => chooseMore(action)}

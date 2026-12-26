@@ -101,6 +101,8 @@ export interface StageTilesInput {
 }
 
 export interface StageTiles {
+  /** Every tile in grid order (shares, people, absent members, you): what the layouts arrange. */
+  tiles: StageTile[];
   focus: StageTile | null;
   strip: StageTile[];
   grid: StageTile[];
@@ -250,10 +252,11 @@ export function stageTiles({ people, remote, local, youId, focusId, absent = [] 
     (focusId !== null ? tiles.find((tile) => tile.id === focusId) : undefined) ??
     screens.find((tile) => !tile.isLocal && tile.watched) ??
     null;
+  const all = [...screens, ...personTiles, ...absent, ...mine];
   if (focus === null) {
-    return { focus: null, strip: [], grid: [...screens, ...personTiles, ...absent, ...mine] };
+    return { tiles: all, focus: null, strip: [], grid: all };
   }
-  return { focus, strip: tiles.filter((tile) => tile.id !== focus.id), grid: [] };
+  return { tiles: all, focus, strip: tiles.filter((tile) => tile.id !== focus.id), grid: [] };
 }
 
 const NOOP_WATCH: CallVideo['watch'] = () => {};

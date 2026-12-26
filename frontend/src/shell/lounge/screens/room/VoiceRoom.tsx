@@ -19,6 +19,7 @@ import { useJoinVoiceRoom, useVoiceRoomPeople } from '../../../../data/voiceRoom
 import { VoiceSessionType } from '../../../../contexts/VoiceContext';
 import { useChannelPermissions } from '../../../../hooks/useChannelPermissions';
 import { useVoiceConnection } from '../../../../hooks/useVoiceConnection';
+import { useVoiceSettings } from '../../../../hooks/useVoiceSettings';
 import type { Channel } from '../../../../types/channel.type';
 import type { LoungeScreenProps } from '../../screen';
 import { useRouteChannel } from '../chat/channelTitle';
@@ -29,8 +30,11 @@ import { RoomPreJoin } from './RoomPreJoin';
 
 function ConnectedCall({ channel, communityId, joining }: { channel: Channel; communityId: string; joining: boolean }): JSX.Element {
   const stage = useVoiceStage(channel);
+  const { callLayout, setCallLayout } = useVoiceSettings();
   return (
     <RoomCall
+      layout={callLayout}
+      onLayoutChange={setCallLayout}
       name={channel.name}
       stage={stage}
       controls={<RoomControls joining={joining} />}

@@ -14,6 +14,7 @@ import type { CallVideo } from '../../data/callVideo';
 import type { ConnectionStats } from '../../data/connectionQuality';
 import { describeConnectionQuality, type QualityInfo } from '../../features/voice/connectionQuality';
 import { stageTiles, type VoiceStage } from '../../data/voiceStage';
+import type { CallLayout } from '../../data/callLayout';
 import type { VoiceRoomPeople, VoiceRoomPerson } from '../../data/voiceRoom';
 import { RoomCall } from '../../shell/lounge/screens/room/RoomCall';
 import { RoomConnectionView } from '../../shell/lounge/screens/room/RoomConnection';
@@ -147,6 +148,8 @@ interface CallProps {
   camera?: boolean;
   share?: boolean;
   focusId?: string | null;
+  /** The layout the call starts on. */
+  layout?: CallLayout;
   peopleOpen?: boolean;
   cameraOn?: boolean;
   soundboard?: boolean;
@@ -256,6 +259,7 @@ function Call({
   camera = false,
   share = false,
   focusId = null,
+  layout: initialLayout = 'grid',
   peopleOpen = false,
   cameraOn = camera,
   soundboard = false,
@@ -272,6 +276,7 @@ function Call({
   connection = <Connection info={describeConnectionQuality('good')} stats={DIRECT} />,
 }: CallProps): JSX.Element {
   const [focus, setFocus] = useState<string | null>(focusId);
+  const [layout, setLayout] = useState(initialLayout);
   const [boardAnchor, setBoardAnchor] = useState<HTMLElement | null>(null);
   const [settingsAnchor, setSettingsAnchor] = useState<HTMLElement | null>(null);
   useEffect(() => {
@@ -307,6 +312,8 @@ function Call({
         <RoomCall
           name={name}
           stage={stage}
+          layout={layout}
+          onLayoutChange={setLayout}
           connection={connection}
           communityId="c-story"
           peopleOpen={peopleOpen}
@@ -374,10 +381,10 @@ export const CallGridLight = () => <Call mode="light" speaking={['u-aiko']} />;
 export const CallGridOfNine = () => <Call people={NINE} speaking={['u-mo']} />;
 /** dropbear's share on stage, everyone else in the strip, a camera watched. */
 export const CallFocusedShareWithStrip = () => (
-  <Call people={SHARE_PEOPLE} remote={[SHARE, cameraOf('pri', '#7E5C2B')]} speaking={['u-drop']} />
+  <Call layout="sidebar" people={SHARE_PEOPLE} remote={[SHARE, cameraOf('pri', '#7E5C2B')]} speaking={['u-drop']} />
 );
 export const CallFocusedShareLight = () => (
-  <Call mode="light" people={SHARE_PEOPLE} remote={[SHARE, cameraOf('pri', '#7E5C2B')]} />
+  <Call mode="light" layout="sidebar" people={SHARE_PEOPLE} remote={[SHARE, cameraOf('pri', '#7E5C2B')]} />
 );
 /** A share nobody watches yet: the Watch action on its tile (nothing is received until pressed). */
 export const CallOfferedShare = () => <Call people={SHARE_PEOPLE} remote={[fakeTile({ watched: false })]} />;
@@ -403,11 +410,93 @@ export const CallPeopleOpen = () => <Call peopleOpen speaking={['u-aiko']} />;
 /** The longest room name, a share, and the strip. */
 export const CallLongName = () => (
   <Call
+    layout="sidebar"
     name={LONG_PLACE.name}
     people={SHARE_PEOPLE}
     remote={[SHARE, cameraOf('pri', '#7E5C2B'), cameraOf('aiko', '#2B7E4C')]}
   />
 );
+
+// --- layouts ------------------------------------------------------------------------------------------------
+// Sizes and frame rates are the fake tracks' own, so each share's tile says what it would really say.
+
+const LONG_NAMES = ['maximiliana-the-extremely-long-named-screen-sharer', 'bartholomew-of-the-unreasonably-long-handle'];
+
+const screenOf = (
+  name: string,
+  { colour = '#2B4C7E', watched = true, ...size }: { colour?: string; watched?: boolean; width?: number; height?: number; fps?: number } = {},
+) =>
+  fakeTile({
+    id: `u-${name}:screen`,
+    identity: `u-${name}`,
+    name,
+    watched,
+    track: watched ? canvasTrack(colour, `${name}'s screen`, { width: 1920, height: 1080, ...size }) : null,
+  });
+
+const ONE_SHARE = [screenOf('drop', { fps: 60 })];
+const TWO_SHARES = [screenOf('drop', { fps: 60 }), screenOf('pri', { colour: '#7E5C2B', width: 3840, height: 2160, fps: 60 })];
+const MANY_SHARES = [
+  ...TWO_SHARES,
+  // No frame rate yet: the size alone.
+  screenOf('aiko', { colour: '#2B7E4C', width: 2560, height: 1440 }),
+  // A portrait window, and one of an unusual height.
+  screenOf('mo', { colour: '#7E2B5C', width: 720, height: 1280, fps: 30 }),
+  screenOf('lune', { colour: '#4C2B7E', width: 1234, height: 678, fps: 15 }),
+];
+const SHARERS = [YOU, ...['drop', 'pri', 'aiko', 'mo', 'lune'].map((name) => person(`u-${name}`, name))];
+
+const shared = (layout: CallLayout, remote: CallVideo['tiles']) => (
+  <Call layout={layout} people={SHARERS.slice(0, Math.max(4, remote.length + 1))} remote={remote} />
+);
+
+export const LayoutGridOneShare = () => shared('grid', ONE_SHARE);
+export const LayoutGridTwoShares = () => shared('grid', TWO_SHARES);
+export const LayoutGridManyShares = () => shared('grid', MANY_SHARES);
+export const LayoutSidebarOneShare = () => shared('sidebar', ONE_SHARE);
+export const LayoutSidebarTwoShares = () => shared('sidebar', TWO_SHARES);
+export const LayoutSidebarManyShares = () => shared('sidebar', MANY_SHARES);
+export const LayoutSpotlightOneShare = () => shared('spotlight', ONE_SHARE);
+export const LayoutSpotlightTwoShares = () => shared('spotlight', TWO_SHARES);
+export const LayoutSpotlightManyShares = () => shared('spotlight', MANY_SHARES);
+export const LayoutSidebarLight = () => <Call mode="light" layout="sidebar" people={SHARERS} remote={MANY_SHARES} />;
+
+/** Spotlight names a share nobody watches yet, over the picture. */
+export const LayoutSpotlightOffered = () =>
+  shared('spotlight', [screenOf('drop', { fps: 60 }), screenOf('pri', { watched: false })]);
+/** More shares than two: "and N more", which shows them all. */
+export const LayoutSpotlightOfferedMany = () => (
+  <Call
+    layout="spotlight"
+    people={SHARERS}
+    remote={[screenOf('drop', { fps: 60 }), ...['pri', 'aiko', 'mo', 'lune'].map((name) => screenOf(name, { watched: false }))]}
+  />
+);
+/** Long names on the tiles, the offered rows and the labels. */
+export const LayoutSpotlightLongNames = () => (
+  <Call
+    layout="spotlight"
+    people={[YOU, ...LONG_NAMES.map((name) => person(`u-${name}`, name))]}
+    remote={[screenOf(LONG_NAMES[0], { fps: 60 }), screenOf(LONG_NAMES[1], { watched: false })]}
+  />
+);
+export const LayoutSidebarLongNames = () => (
+  <Call
+    layout="sidebar"
+    people={[YOU, ...LONG_NAMES.map((name) => person(`u-${name}`, name, { deafened: true }))]}
+    remote={LONG_NAMES.map((name) => screenOf(name, { fps: 60 }))}
+  />
+);
+
+/** The share button's tooltip (keyboard focus): what sharing can cost, before it starts. */
+export const ControlsShareTooltip = () => {
+  useEffect(() => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+    document.querySelector<HTMLElement>('[aria-label="Share your screen"]')?.focus();
+  }, []);
+  return <Call people={SHARE_PEOPLE} />;
+};
+ControlsShareTooltip.meta = { viewports: ['tablet', 'desktop'] };
 
 /** The stage while its join runs (started from a card): the controls say "Joining…", never an enabled Join. */
 export const CallJoining = () => <Call people={SHARE_PEOPLE} joining />;

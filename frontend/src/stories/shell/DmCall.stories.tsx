@@ -158,6 +158,8 @@ function DmCall({
               variant="inline"
               name={name}
               stage={stage}
+              layout="grid"
+              onLayoutChange={noop}
               communityId={null}
               headerActions={toggles}
               controls={<RoomControlsView model={fakeCallBarModel({ mic: MIC.live })} camera={{ on: false, toggle: noop }} share={{ on: false, toggle: noop }} />}
