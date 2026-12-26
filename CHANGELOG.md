@@ -28,7 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 #### Themes
 
-- **33 named themes and your own colors** in Settings > Appearance on web, desktop and Android, one choice for dark mode and one for light. Custom colors set your own background and accent, and you can start from a theme. (#1759, #1768, #1782, #DESKTOPTHEMES, #ANDROIDTHEMES)
+- **33 named themes and your own colors** in Settings > Appearance on web, desktop and Android, one choice for dark mode and one for light. Custom colors set your own background and accent, and you can start from a theme. (#1759, #1768, #1782, #1788, #ANDROIDTHEMES)
 - **A color picker** beside the color fields on the web. (#1782)
 - **New accounts start on Blue Hour, with Fresh Paint for light.** Existing accounts look the same as before. (#1768, #1782)
 
@@ -81,13 +81,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 #### Web app on iPhone and iPad
 
-- Tapping a text field no longer zooms the page, and the message box stays above the keyboard if the page is zoomed. (#IPHONEWEB)
-- Deafen and per-person volume hold, including above 100%. (#IPHONEWEB)
-- The installed app offers to turn notifications on, and says when the app has to be added to the Home Screen first. In Safari, Settings > Notifications shows one install note, and the notifications switch reads off. (#IPHONEWEB)
-- In the installed app, saving a clip, a replay or a picture opens the share sheet. (#IPHONEWEB)
-- A watched shared screen can be shown full screen, and plays on after you leave full screen. (#IPHONEWEB)
-- The microphone is checked again when you return to the app, and starting without a network says you are offline and carries on when the network returns. (#IPHONEWEB)
-- A voice room you have not joined has a back button on phones, and voice memos (.m4a) can be attached to messages. (#IPHONEWEB)
+- Tapping a text field no longer zooms the page, and the message box stays above the keyboard if the page is zoomed. (#1790)
+- Deafen and per-person volume hold, including above 100%. (#1790)
+- The installed app offers to turn notifications on, and says when the app has to be added to the Home Screen first. In Safari, Settings > Notifications shows one install note, and the notifications switch reads off. (#1790)
+- In the installed app, saving a clip, a replay or a picture opens the share sheet. (#1790)
+- A watched shared screen can be shown full screen, and plays on after you leave full screen. (#1790)
+- The microphone is checked again when you return to the app, and starting without a network says you are offline and carries on when the network returns. (#1790)
+- A voice room you have not joined has a back button on phones, and voice memos (.m4a) can be attached to messages. (#1790)
 
 #### Desktop app
 
