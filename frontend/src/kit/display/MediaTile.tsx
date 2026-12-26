@@ -7,6 +7,7 @@ import { transientProps } from '../theme/transientProps';
 import { Avatar, type AvatarSize } from './Avatar';
 import { Icon, type IconProps } from './Icon';
 import { IconButton } from '../controls/IconButton';
+import { InfoMark } from '../controls/InfoMark';
 import { enterFullScreen } from './fullScreen';
 import { focusRing } from '../theme/states';
 import { UNNAMED } from './unnamed';
@@ -59,6 +60,11 @@ interface MediaTileBaseProps {
   avatarSrc?: string;
   /** Small marks in the top corner (deafened, server muted), each with an accessible label. */
   status?: readonly MediaTileStatus[];
+  /**
+   * Their app keeps the call's voices for a replay: a mark beside the status marks that says this sentence. On a
+   * tile that is not a button it can be pressed to read it; a pressable tile says it in its name.
+   */
+  replayNote?: string;
   /** Mirror the video left to right: your own camera, as in a mirror. Picture only; the stream is untouched. */
   mirrored?: boolean;
   /**
@@ -363,6 +369,7 @@ export function MediaTile({
   fullScreen = false,
   avatarSrc,
   status = [],
+  replayNote,
   mirrored = false,
   onOpenActions,
   absent,
@@ -392,9 +399,8 @@ export function MediaTile({
   const hasFullScreen = fullScreen && hasVideo && !pressable;
   const pressName = pressable && pressLabel?.trim() ? pressLabel : name;
   // A button's children are presentational and its own label wins, so a pressable tile says its marks in its name.
-  const accessibleName = pressable && status.length > 0
-    ? [pressName, ...status.map((key) => STATUS[key].label.toLowerCase())].join(', ')
-    : pressName;
+  const marks = [...status.map((key) => STATUS[key].label.toLowerCase()), ...(replayNote ? [replayNote] : [])];
+  const accessibleName = pressable && marks.length > 0 ? [pressName, ...marks].join(', ') : pressName;
   const absentOn = absent !== undefined && kind === 'avatar';
   const presentName = absentOn ? `${accessibleName}, ${absent.note.replace(/…$/, '').toLowerCase()}` : accessibleName;
   const fullName = sound ? `${presentName}, playing ${sound.name}` : presentName;
@@ -466,7 +472,7 @@ export function MediaTile({
         )}
         {detail && !sound && <DetailChip data-testid="media-tile-detail">{detail}</DetailChip>}
       </Frame>
-      {(hasFullScreen || hasCorner || status.length > 0) && (
+      {(hasFullScreen || hasCorner || status.length > 0 || replayNote) && (
         <TopEnd>
           {hasFullScreen && (
             <Reveal data-kit-reveal>
@@ -480,8 +486,14 @@ export function MediaTile({
             </Reveal>
           )}
           {hasCorner && <Reveal data-kit-reveal>{cornerAction}</Reveal>}
-          {status.length > 0 && (
+          {(status.length > 0 || replayNote) && (
             <StatusChip>
+              {replayNote &&
+                (pressable ? (
+                  <Icon name="History" size="sm" tip={replayNote} />
+                ) : (
+                  <InfoMark icon="History" label={replayNote} />
+                ))}
               {status.map((key) => (
                 <Icon key={key} name={STATUS[key].icon} size="sm" label={pressable ? undefined : STATUS[key].label} tip={STATUS[key].label} />
               ))}

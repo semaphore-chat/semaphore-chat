@@ -309,3 +309,39 @@ describe('voiceHandlers — DM', () => {
   });
 
 });
+
+describe('the replay fields', () => {
+  const channelId = 'ch-1';
+  const dmGroupId = 'dm-1';
+  const marked = () => ({ ...makeVoiceUser(), recordsVoices: true, voiceInReplays: true });
+  const channelKey = voicePresenceControllerGetChannelPresenceQueryKey({ path: { channelId } });
+  const dmKey = dmVoicePresenceControllerGetDmPresenceQueryKey({ path: { dmGroupId } });
+
+  it.each([
+    ['updated', handleVoiceUserUpdated, channelKey, { channelId }],
+    ['joined', handleVoiceUserJoined, channelKey, { channelId }],
+    ['DM updated', handleDmVoiceUserUpdated, dmKey, { dmGroupId }],
+    ['DM joined', handleDmVoiceUserJoined, dmKey, { dmGroupId }],
+  ] as const)('%s: set on a listed user, and cleared when the event leaves them out', (_name, handle, key, ids) => {
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(key, { users: [makeVoiceUser()], count: 1 });
+    const send = (user: unknown) => handle({ ...ids, userId: 'user-1', user } as never, queryClient);
+    const cached = () => queryClient.getQueryData<{ users: VoicePresenceUserDto[] }>(key)!.users;
+
+    send(marked());
+    expect(cached()).toEqual([expect.objectContaining({ recordsVoices: true, voiceInReplays: true })]);
+    send(makeVoiceUser());
+    expect(cached()).toHaveLength(1);
+    expect(cached()[0].recordsVoices).toBeFalsy();
+    expect(cached()[0].voiceInReplays).toBeFalsy();
+  });
+
+  it('a read still in flight is started again, so it cannot write over the event', async () => {
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(channelKey, { users: [makeVoiceUser()], count: 1 });
+    void queryClient.fetchQuery({ queryKey: channelKey, queryFn: () => new Promise(() => {}), staleTime: 0 }).catch(() => {});
+    const spy = vi.spyOn(queryClient, 'invalidateQueries');
+    handleVoiceUserUpdated({ channelId, userId: 'user-1', user: marked() } as never, queryClient);
+    expect(spy).toHaveBeenCalledWith({ queryKey: channelKey, exact: true });
+  });
+});

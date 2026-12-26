@@ -10,12 +10,13 @@
  * reading the room's events while mounted and preloading the room's chunk while the slot shows a call.
  */
 import { lazy, Suspense, useEffect, type JSX } from 'react';
-import { CallStack, useWidthRange } from '../../../../kit';
+import { CallStack, Stack, useWidthRange } from '../../../../kit';
 import { useCallBarModel } from '../../../../data/callBar';
 import { useVoiceNotice } from '../../../../data/voiceNotice';
 import { useCallVideo } from '../../../../data/callVideo';
 import { useTouchFirst } from '../../../../data/touchFirst';
 import { CallBar } from './CallBar';
+import { ReplayNotice } from './ReplayNotice';
 import { VoiceDebugHost } from './VoiceDebugHost';
 import { VoiceNoticeBar } from './VoiceNoticeBar';
 import { CallSurfaceSummary } from './CallSurfaceSummary';
@@ -56,7 +57,13 @@ export function ShellCall(): JSX.Element | null {
     return (
       <>
         <CallStack
-          bar={<CallBar model={model} />}
+          bar={
+            // The notice is null when there is nothing to say; the bar keeps its place either way.
+            <Stack gap="sm">
+              <ReplayNotice />
+              <CallBar model={model} />
+            </Stack>
+          }
           surface={
             showSurface ? (
               <Suspense fallback={null}>

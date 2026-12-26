@@ -6,6 +6,7 @@
 import type { JSX } from 'react';
 import { Button, IconButton, Stack, StageLayout, Text } from '../../../../kit';
 import type { VoiceJoinMode } from '../../../../data/voiceJoin';
+import { replayMarkLine } from '../../../../data/replayNotice';
 import type { VoiceRoomPerson } from '../../../../data/voiceRoom';
 import { AvatarPersonTile } from './RoomTile';
 import { hereLine } from './RoomCall';
@@ -13,6 +14,8 @@ import { hereLine } from './RoomCall';
 export interface RoomPreJoinProps {
   name: string;
   people: readonly VoiceRoomPerson[];
+  /** Your user id: your own replay mark says "Your". */
+  youId?: string | null;
   count: number;
   mode: VoiceJoinMode;
   /** A saved connection is being recovered into this room: nothing to join meanwhile. */
@@ -31,6 +34,7 @@ export interface RoomPreJoinProps {
 export function RoomPreJoin({
   name,
   people,
+  youId = null,
   count,
   mode,
   rejoining,
@@ -98,6 +102,7 @@ export function RoomPreJoin({
                 avatarFileId={person.avatarFileId}
                 deafened={person.deafened}
                 serverMuted={person.serverMuted}
+                replayNote={replayMarkLine(person, youId)}
               />
             ))}
           </div>

@@ -6,7 +6,7 @@
  *
  * Headless: no UI imports (see the `src/data` lint block in eslint.config.js).
  */
-import { useCallback } from 'react';
+import { useCallback, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   appearanceSettingsControllerGetSettingsOptions,
@@ -60,5 +60,75 @@ export function usePrivacySettings(): PrivacySettings {
     saving,
     saveFailed,
     setLoadRemoteContent,
+  };
+}
+
+export const KEEP_VOICE_SAVE_SCOPE = 'keep-voice-out-of-replays';
+
+export interface ReplayVoiceSetting {
+  /** The choice on screen: the one being saved, else the server's. */
+  keepOut: boolean;
+  /** False when the server is too old to know the setting. */
+  supported: boolean;
+  saving: boolean;
+  /** The last choice was not saved (the switch went back). */
+  saveFailed: boolean;
+  setKeepOut(value: boolean): void;
+}
+
+/**
+ * Settings > Privacy, "Keep my voice out of replays" (`keepVoiceOutOfReplays`). It must never look saved when it
+ * isn't: a save counts only when the answer carries the new value (a server that does not know the field answers
+ * 200 and saves nothing). Saves run one after another, so quick presses end at the last one.
+ */
+export function useReplayVoiceSetting(): ReplayVoiceSetting {
+  const queryClient = useQueryClient();
+  const queryKey = appearanceSettingsControllerGetSettingsQueryKey();
+  const { data } = useQuery(appearanceSettingsControllerGetSettingsOptions());
+  const [choice, setChoice] = useState<boolean | null>(null);
+  const [saveFailed, setSaveFailed] = useState(false);
+  // `mutate`'s own callbacks run for the last press only; these run for every save.
+  const { mutate } = useMutation({
+    ...appearanceSettingsControllerUpdateSettingsMutation(),
+    scope: { id: KEEP_VOICE_SAVE_SCOPE },
+    onSuccess: async (answer, { body }) => {
+      // A read from before the save must not write over its answer.
+      await queryClient.cancelQueries({ queryKey });
+      const saved = answer.keepVoiceOutOfReplays;
+      if (saved !== undefined && saved === body?.keepVoiceOutOfReplays) {
+        queryClient.setQueryData<AppearanceSettingsResponseDto>(
+          queryKey,
+          (old) => old && { ...old, keepVoiceOutOfReplays: saved },
+        );
+      }
+    },
+    onSettled: () => void queryClient.invalidateQueries({ queryKey }),
+  });
+
+  const setKeepOut = useCallback(
+    (value: boolean) => {
+      setChoice(value);
+      setSaveFailed(false);
+      const done = (saved: boolean) => {
+        setChoice(null);
+        setSaveFailed(!saved);
+      };
+      mutate(
+        { body: { keepVoiceOutOfReplays: value } },
+        {
+          onSuccess: (answer) => done(answer.keepVoiceOutOfReplays === value),
+          onError: () => done(false),
+        },
+      );
+    },
+    [mutate],
+  );
+
+  return {
+    keepOut: choice ?? data?.keepVoiceOutOfReplays ?? false,
+    supported: typeof data?.keepVoiceOutOfReplays === 'boolean',
+    saving: choice !== null,
+    saveFailed,
+    setKeepOut,
   };
 }

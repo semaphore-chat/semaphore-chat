@@ -82,6 +82,7 @@ vi.mock('../../../hooks/useVoicePublishPermissions', () => ({ useVoicePublishPer
 vi.mock('../../../hooks/useChannelPermissions', () => ({
   useChannelPermissions: () => ({ can: (capability: string) => m.can[capability] ?? true }),
 }));
+vi.mock('../../../hooks/useCurrentUser', () => ({ useCurrentUser: () => ({ user: { id: 'me' } }) }));
 vi.mock('../../../hooks/useAuthenticatedImage', () => ({ useAuthenticatedImage: () => ({ blobUrl: null }) }));
 vi.mock('../../../hooks/useSound', () => ({ playSound: vi.fn(), Sounds: { error: 'error' } }));
 vi.mock('../../../utils/logger', () => ({

@@ -22,6 +22,7 @@ import { VoiceSessionType } from '../contexts/VoiceContext';
 import { useVoiceConnection, type VoiceJoinOptions } from '../hooks/useVoiceConnection';
 import { useServerMutedVoiceUsers } from '../hooks/useServerMutedVoiceUsers';
 import { useSpeaking } from '../hooks/useSpeaking';
+import { useCallPresenceUsers } from '../hooks/useCallPresenceUsers';
 import { playSound, Sounds } from '../hooks/useSound';
 import { ROOM_EVENT } from '../features/voice/livekitEvents';
 import { getUserInfo } from '../features/users/userApiHelpers';
@@ -36,6 +37,8 @@ export interface VoiceRoomPerson {
   avatarFileId: string | null;
   deafened: boolean;
   serverMuted: boolean;
+  /** Their app keeps the call's voices for a replay; absent means no. */
+  recordsVoices?: boolean;
 }
 
 export interface VoiceRoomPeople {
@@ -63,6 +66,7 @@ export function toVoiceRoomPerson(user: VoicePresenceUserDto): VoiceRoomPerson {
     avatarFileId: user.avatarUrl ?? null,
     deafened: user.isDeafened,
     serverMuted: user.isServerMuted,
+    ...(user.recordsVoices && { recordsVoices: true }),
   };
 }
 
@@ -195,14 +199,26 @@ export function useCallPeople(place: CallPlaceRef): VoiceRoomPeople {
     };
   }, [youAreHere, voiceState.room]);
 
+  // The replay mark is the server's too, in a channel's room and a DM's
+  const presenceUsers = useCallPresenceUsers(
+    youAreHere ? { kind: place.kind, id: place.kind === 'channel' ? place.channel.id : place.dmGroupId } : null,
+  );
+  const recording = useMemo(
+    () => new Set(presenceUsers.filter((u) => u.recordsVoices === true).map((u) => u.id)),
+    [presenceUsers],
+  );
   // Server mute (a channel's room only) is the server's: the presence cache the socket hub keeps current
   const serverMuted = useServerMutedVoiceUsers(place.kind === 'channel' && youAreHere ? place.channel.id : null);
   const users = useMemo(
     () =>
       youAreHere
-        ? livekitParticipants.map((p) => ({ ...p, isServerMuted: serverMuted.has(p.id) }))
+        ? livekitParticipants.map((p) => ({
+            ...p,
+            isServerMuted: serverMuted.has(p.id),
+            recordsVoices: recording.has(p.id),
+          }))
         : (backendPresence?.users ?? []),
-    [youAreHere, livekitParticipants, serverMuted, backendPresence],
+    [youAreHere, livekitParticipants, serverMuted, recording, backendPresence],
   );
   const people = useMemo(() => users.map(toVoiceRoomPerson), [users]);
 
