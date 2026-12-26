@@ -84,6 +84,11 @@ impl RtpSender {
     pub fn set_video_encoder_backend(&self, backend: VideoEncoderBackend) {
         self.sys_handle.set_video_encoder_backend(backend.into());
     }
+
+    // Semaphore patch: see native/encoder_tap.rs.
+    pub fn set_video_encoder_backend_tapped(&self, backend: VideoEncoderBackend, tap: u64) {
+        self.sys_handle.set_video_encoder_backend_tapped(backend.into(), tap);
+    }
 }
 
 impl From<VideoEncoderBackend> for sys_webrtc::ffi::VideoEncoderBackend {

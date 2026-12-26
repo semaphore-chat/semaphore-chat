@@ -44,6 +44,8 @@
 #include "rtc_base/synchronization/mutex.h"
 #include "rtc_base/time_utils.h"
 #include "rust/cxx.h"
+// Semaphore patch: the encoded-frame tap.
+#include "webrtc-sys/src/encoder_tap.rs.h"
 
 // Semaphore patch: the software encoders are libvpx VP8 and Cisco's OpenH264 binary, loaded at
 // runtime (src/openh264). The template lists VP8 only: listing libwebrtc's OpenH264, libaom AV1
@@ -79,6 +81,10 @@ namespace livekit_ffi {
 namespace {
 
 constexpr char kBackendParameter[] = "x-livekit-video-encoder-backend";
+// A tapped encoder's top layer is asked for a keyframe this often, and again
+// sooner while the tap waits for one that has not come: after 1 s, then 2 s.
+constexpr int64_t kTapKeyframeIntervalUs = 4000000;
+constexpr int64_t kTapKeyframeRetryUs = 1000000;
 constexpr char kPreferredHwEncoderEnv[] = "LIVEKIT_PREFERRED_HW_ENCODER";
 
 // Semaphore patch: the encoder diagnostic ring (see livekit/diagnostics.h).
@@ -218,6 +224,7 @@ webrtc::SdpVideoFormat StripBackendParameter(
     const webrtc::SdpVideoFormat& format) {
   webrtc::SdpVideoFormat stripped = format;
   stripped.parameters.erase(kBackendParameter);
+  stripped.parameters.erase(kEncoderTapParameter);
   return stripped;
 }
 
@@ -984,7 +991,13 @@ class VideoEncoderWrapper final : public webrtc::VideoEncoder,
  public:
   explicit VideoEncoderWrapper(std::unique_ptr<webrtc::VideoEncoder> encoder,
                                webrtc::SdpVideoFormat format)
-      : format_(std::move(format)), encoder_(std::move(encoder)) {}
+      : format_(std::move(format)), encoder_(std::move(encoder)) {
+    // Semaphore patch: the tap this encoder was created for.
+    auto tag = format_.parameters.find(kEncoderTapParameter);
+    if (tag != format_.parameters.end()) {
+      tap_id_ = std::strtoull(tag->second.c_str(), nullptr, 10);
+    }
+  }
 
   ~VideoEncoderWrapper() override { Release(); }
 
@@ -997,6 +1010,10 @@ class VideoEncoderWrapper final : public webrtc::VideoEncoder,
                  const Settings& settings) override {
     const int result = encoder_->InitEncode(codec_settings, settings);
     if (codec_settings) {
+      // Semaphore patch: the tap takes the largest configured layer only. Its
+      // index can be either end: livekit's SDK orders them high to low.
+      top_layer_ = LargestStream(*codec_settings);
+      tap_generation_ = 0;
       EncoderDiagnostic(Name() + ": InitEncode " +
                         DescribeInit(*codec_settings));
     }
@@ -1037,6 +1054,7 @@ class VideoEncoderWrapper final : public webrtc::VideoEncoder,
     callback_ = nullptr;
     webrtc::MutexLock lock(&timestamps_mutex_);
     timestamps_.clear();
+    tap_times_.clear();
     return result;
   }
 
@@ -1066,6 +1084,46 @@ class VideoEncoderWrapper final : public webrtc::VideoEncoder,
     if (frame_types && !frame_types->empty() &&
         (*frame_types)[0] == webrtc::VideoFrameType::kVideoFrameKey) {
       EncoderDiagnostic(Name() + ": keyframe requested");
+    }
+    // Semaphore patch: remember the capture time for the tap, and ask the top
+    // layer for a keyframe when a sink starts and every 4 s after.
+    std::vector<webrtc::VideoFrameType> tapped_types;
+    if (tap_id_ != 0) {
+      const uint64_t generation = encoder_tap_generation(tap_id_);
+      if (generation != 0) {
+        const int64_t now_us = frame.timestamp_us();
+        {
+          webrtc::MutexLock lock(&timestamps_mutex_);
+          tap_times_.emplace_back(frame.rtp_timestamp(), now_us);
+          if (tap_times_.size() > kMaxTimestampEntries) {
+            tap_times_.pop_front();
+          }
+        }
+        const bool fresh =
+            generation != tap_generation_ ||
+            now_us - last_tap_keyframe_us_ >= kTapKeyframeIntervalUs;
+        const bool wanted = encoder_tap_wants_keyframe(tap_id_);
+        if (!wanted) {
+          tap_retry_us_ = kTapKeyframeRetryUs;
+        }
+        if (fresh ||
+            (wanted && now_us - last_tap_keyframe_us_ >= tap_retry_us_)) {
+          tap_retry_us_ =
+              fresh ? kTapKeyframeRetryUs
+                    : std::min(tap_retry_us_ * 2, kTapKeyframeIntervalUs);
+          tap_generation_ = generation;
+          last_tap_keyframe_us_ = now_us;
+          if (frame_types) {
+            tapped_types = *frame_types;
+          }
+          if (tapped_types.size() <= static_cast<size_t>(top_layer_)) {
+            tapped_types.resize(top_layer_ + 1,
+                                webrtc::VideoFrameType::kVideoFrameDelta);
+          }
+          tapped_types[top_layer_] = webrtc::VideoFrameType::kVideoFrameKey;
+          frame_types = &tapped_types;
+        }
+      }
     }
     const int32_t result = encoder_->Encode(frame, frame_types);
     if (result != WEBRTC_VIDEO_CODEC_OK) {
@@ -1126,6 +1184,7 @@ class VideoEncoderWrapper final : public webrtc::VideoEncoder,
       }
       EncoderDiagnostic(line);
     }
+    TapImage(image);
     return callback_->OnEncodedImage(output, codec_specific_info);
   }
 
@@ -1134,6 +1193,50 @@ class VideoEncoderWrapper final : public webrtc::VideoEncoder,
     ++dropped_;
     callback_->OnFrameDropped(rtp_timestamp, spatial_id,
                               is_end_of_temporal_unit);
+  }
+
+  // Semaphore patch: the simulcast index of the layer with the most pixels.
+  static int LargestStream(const webrtc::VideoCodec& codec) {
+    int largest = 0;
+    for (int i = 1; i < codec.numberOfSimulcastStreams; ++i) {
+      const auto& stream = codec.simulcastStream[i];
+      const auto& best = codec.simulcastStream[largest];
+      if (static_cast<int>(stream.width) * stream.height >
+          static_cast<int>(best.width) * best.height) {
+        largest = i;
+      }
+    }
+    return largest;
+  }
+
+  // Semaphore patch: copies the top layer's frame to the tap. It never blocks
+  // or fails the send (src/encoder_tap.rs).
+  void TapImage(const webrtc::EncodedImage& image) {
+    if (tap_id_ == 0 || image.SimulcastIndex().value_or(0) != top_layer_ ||
+        encoder_tap_generation(tap_id_) == 0) {
+      return;
+    }
+    std::optional<int64_t> capture_time_us;
+    {
+      webrtc::MutexLock lock(&timestamps_mutex_);
+      auto it = std::find_if(tap_times_.rbegin(), tap_times_.rend(),
+                             [&image](const auto& entry) {
+                               return entry.first == image.RtpTimestamp();
+                             });
+      if (it != tap_times_.rend()) {
+        capture_time_us = it->second;
+      }
+    }
+    // Encoded before the sink attached.
+    if (!capture_time_us) {
+      return;
+    }
+    encoder_tap_deliver(
+        tap_id_, rust::Slice<const uint8_t>(image.data(), image.size()),
+        *capture_time_us,
+        image._frameType == webrtc::VideoFrameType::kVideoFrameKey,
+        image._encodedWidth, image._encodedHeight,
+        rust::Str(format_.name.data(), format_.name.size()));
   }
 
   std::string Name() const { return "encoder " + format_.name; }
@@ -1214,6 +1317,14 @@ class VideoEncoderWrapper final : public webrtc::VideoEncoder,
   webrtc::EncodedImageCallback* callback_ = nullptr;
   webrtc::Mutex timestamps_mutex_;
   std::deque<std::pair<uint32_t, webrtc::Timestamp>> timestamps_;
+  // Semaphore patch: the tap. `top_layer_` is set in InitEncode, the rest
+  // used on the encoding thread; `tap_times_` is guarded like `timestamps_`.
+  uint64_t tap_id_ = 0;
+  int top_layer_ = 0;
+  uint64_t tap_generation_ = 0;
+  int64_t last_tap_keyframe_us_ = 0;
+  int64_t tap_retry_us_ = kTapKeyframeRetryUs;
+  std::deque<std::pair<uint32_t, int64_t>> tap_times_;
   static constexpr size_t kMaxTimestampEntries = 300;
   // Semaphore patch: what the 10 s diagnostic line reports.
   bool initialized_ = false;

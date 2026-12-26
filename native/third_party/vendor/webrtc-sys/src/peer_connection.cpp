@@ -28,6 +28,8 @@
 #include "livekit/media_stream.h"
 #include "livekit/rtc_error.h"
 #include "livekit/rtp_transceiver.h"
+#include "livekit/video_encoder_factory.h"
+#include "pc/session_description.h"
 #include "rtc_base/logging.h"
 
 namespace livekit_ffi {
@@ -173,6 +175,27 @@ void PeerConnection::set_local_description(
   peer_connection_->SetLocalDescription(desc->clone()->release(), observer);
 }
 
+namespace {
+
+// Semaphore patch: the tap tag is only read from our own encoder selector. The
+// encoder's format is built from the remote description, so it must not carry
+// one.
+void strip_encoder_tap(webrtc::SessionDescriptionInterface& description) {
+  for (auto& content : description.description()->contents()) {
+    auto* media = content.media_description();
+    auto codecs = media->codecs();
+    size_t erased = 0;
+    for (auto& codec : codecs) {
+      erased += codec.params.erase(kEncoderTapParameter);
+    }
+    if (erased > 0) {
+      media->set_codecs(codecs);
+    }
+  }
+}
+
+}  // namespace
+
 void PeerConnection::set_remote_description(
     std::unique_ptr<SessionDescription> desc,
     rust::Box<PeerContext> ctx,
@@ -181,7 +204,9 @@ void PeerConnection::set_remote_description(
       webrtc::make_ref_counted<NativeSetRemoteSdpObserver>(std::move(ctx),
                                                         on_complete);
 
-  peer_connection_->SetRemoteDescription(desc->clone()->release(), observer);
+  auto description = desc->clone()->release();
+  strip_encoder_tap(*description);
+  peer_connection_->SetRemoteDescription(std::move(description), observer);
 }
 
 void PeerConnection::restart_ice() const {

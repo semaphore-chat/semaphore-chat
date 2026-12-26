@@ -66,6 +66,9 @@ class RtpSender {
   void set_parameters(RtpParameters params) const;
 
   void set_video_encoder_backend(VideoEncoderBackend backend) const;
+  // Semaphore patch: the same, and the encoder marked for a tap.
+  void set_video_encoder_backend_tapped(VideoEncoderBackend backend,
+                                        uint64_t tap) const;
 
   webrtc::scoped_refptr<webrtc::RtpSenderInterface> rtc_sender() const {
     return sender_;

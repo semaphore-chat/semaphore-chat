@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+#include "livekit/video_encoder_factory.h"
 #include "livekit/rtp_sender.h"
 #include "livekit/jsep.h"
 
@@ -31,6 +32,7 @@ namespace livekit_ffi {
 namespace {
 
 constexpr char kBackendParameter[] = "x-livekit-video-encoder-backend";
+// Semaphore patch: see video_encoder_factory.cpp.
 
 const char* BackendName(VideoEncoderBackend backend) {
   switch (backend) {
@@ -91,12 +93,16 @@ webrtc::SdpVideoFormat WithBackend(
 class FixedVideoEncoderSelector final
     : public webrtc::VideoEncoderFactory::EncoderSelectorInterface {
  public:
-  explicit FixedVideoEncoderSelector(VideoEncoderBackend backend)
-      : backend_(backend) {}
+  // Semaphore patch: `tap` (0 = none) marks the encoder for the encoded-frame
+  // tap, on its own or with a backend choice.
+  FixedVideoEncoderSelector(VideoEncoderBackend backend, uint64_t tap)
+      : backend_(backend), tap_(tap) {}
 
   void OnCurrentEncoder(const webrtc::SdpVideoFormat& format) override {
     current_encoder_ = format;
-    requested_ = BackendFromFormat(format) == backend_;
+    requested_ = (backend_ == VideoEncoderBackend::Auto ||
+                  BackendFromFormat(format) == backend_) &&
+                 (tap_ == 0 || HasTap(format));
   }
 
   std::optional<webrtc::SdpVideoFormat> OnAvailableBitrate(
@@ -115,11 +121,12 @@ class FixedVideoEncoderSelector final
     // when the initial untagged encoder could not even be created — request
     // the preferred backend explicitly instead of giving up, so the sender
     // recovers onto the right encoder.
-    if (!current_encoder_) {
+    // Semaphore patch: with only a tap, libwebrtc's own fallback decides.
+    if (!current_encoder_ || backend_ == VideoEncoderBackend::Auto) {
       return std::nullopt;
     }
     requested_ = true;
-    return WithBackend(*current_encoder_, backend_);
+    return Tagged(*current_encoder_);
   }
 
  private:
@@ -129,10 +136,27 @@ class FixedVideoEncoderSelector final
     }
 
     requested_ = true;
-    return WithBackend(*current_encoder_, backend_);
+    return Tagged(*current_encoder_);
+  }
+
+  // Semaphore patch: the format with the backend choice and the tap on it.
+  webrtc::SdpVideoFormat Tagged(const webrtc::SdpVideoFormat& format) const {
+    webrtc::SdpVideoFormat tagged = backend_ == VideoEncoderBackend::Auto
+                                        ? format
+                                        : WithBackend(format, backend_);
+    if (tap_ != 0) {
+      tagged.parameters[kEncoderTapParameter] = std::to_string(tap_);
+    }
+    return tagged;
+  }
+
+  bool HasTap(const webrtc::SdpVideoFormat& format) const {
+    auto it = format.parameters.find(kEncoderTapParameter);
+    return it != format.parameters.end() && it->second == std::to_string(tap_);
   }
 
   VideoEncoderBackend backend_;
+  uint64_t tap_;
   bool requested_ = false;
   std::optional<webrtc::SdpVideoFormat> current_encoder_;
 };
@@ -213,20 +237,26 @@ void RtpSender::set_parameters(RtpParameters params) const {
 }
 
 void RtpSender::set_video_encoder_backend(VideoEncoderBackend backend) const {
+  set_video_encoder_backend_tapped(backend, 0);
+}
+
+// Semaphore patch: the same, and the encoder marked for the tap `tap`.
+void RtpSender::set_video_encoder_backend_tapped(VideoEncoderBackend backend,
+                                                 uint64_t tap) const {
   if (sender_->media_type() != webrtc::MediaType::VIDEO) {
     RTC_LOG(LS_WARNING)
         << "Ignoring video encoder backend preference on non-video sender.";
     return;
   }
 
-  if (backend == VideoEncoderBackend::Auto) {
+  if (backend == VideoEncoderBackend::Auto && tap == 0) {
     sender_->SetEncoderSelector(
         std::unique_ptr<webrtc::VideoEncoderFactory::EncoderSelectorInterface>());
     return;
   }
 
   sender_->SetEncoderSelector(
-      std::make_unique<FixedVideoEncoderSelector>(backend));
+      std::make_unique<FixedVideoEncoderSelector>(backend, tap));
 }
 
 }  // namespace livekit_ffi
