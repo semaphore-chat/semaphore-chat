@@ -208,48 +208,49 @@ fun TextField(
                 endControl?.invoke()
             }
         }
+        val keyboardOptions = if (type == TextFieldType.Url) {
+            // A host is neither a sentence nor a word: no auto-capitalisation, no autocorrect.
+            KeyboardOptions(
+                keyboardType = type.keyboard,
+                imeAction = imeAction,
+                autoCorrectEnabled = false,
+                capitalization = KeyboardCapitalization.None,
+            )
+        } else if (type == TextFieldType.Code) {
+            // Letters off another screen: capitals. [CodeInput] stops guessing and learning.
+            KeyboardOptions(
+                keyboardType = type.keyboard,
+                imeAction = imeAction,
+                autoCorrectEnabled = false,
+                capitalization = KeyboardCapitalization.Characters,
+            )
+        } else {
+            KeyboardOptions(keyboardType = type.keyboard, imeAction = imeAction)
+        }
+        val keyboardActions = if (onImeAction != null) {
+            KeyboardActions(onAny = { onImeAction() })
+        } else {
+            KeyboardActions.Default
+        }
+        val visualTransformation = if (type == TextFieldType.Password && !visible) {
+            PasswordVisualTransformation()
+        } else if (type == TextFieldType.Code) {
+            InFours
+        } else {
+            VisualTransformation.None
+        }
         if (type == TextFieldType.Code) {
             CodeInput(value, onValueChange, clean) { shown, change ->
                 BasicTextField(
                     value = shown,
                     onValueChange = change,
                     enabled = enabled,
-                    singleLine = lines <= 1,
-                    minLines = lines.coerceAtLeast(1),
-                    maxLines = if (lines <= 1) 1 else lines * 2,
+                    singleLine = true,
                     textStyle = text.copy(color = palette.text),
                     cursorBrush = SolidColor(palette.accent),
-                    keyboardOptions = if (type == TextFieldType.Url) {
-                        // A host is neither a sentence nor a word: no auto-capitalisation, no autocorrect.
-                        KeyboardOptions(
-                            keyboardType = type.keyboard,
-                            imeAction = imeAction,
-                            autoCorrectEnabled = false,
-                            capitalization = KeyboardCapitalization.None,
-                        )
-                    } else if (type == TextFieldType.Code) {
-                        // Letters off another screen: capitals. [CodeInput] stops guessing and learning.
-                        KeyboardOptions(
-                            keyboardType = type.keyboard,
-                            imeAction = imeAction,
-                            autoCorrectEnabled = false,
-                            capitalization = KeyboardCapitalization.Characters,
-                        )
-                    } else {
-                        KeyboardOptions(keyboardType = type.keyboard, imeAction = imeAction)
-                    },
-                    keyboardActions = if (onImeAction != null) {
-                        KeyboardActions(onAny = { onImeAction() })
-                    } else {
-                        KeyboardActions.Default
-                    },
-                    visualTransformation = if (type == TextFieldType.Password && !visible) {
-                        PasswordVisualTransformation()
-                    } else if (type == TextFieldType.Code) {
-                        InFours
-                    } else {
-                        VisualTransformation.None
-                    },
+                    keyboardOptions = keyboardOptions,
+                    keyboardActions = keyboardActions,
+                    visualTransformation = visualTransformation,
                     interactionSource = interaction,
                     modifier = inputModifier,
                     decorationBox = box,
@@ -265,37 +266,9 @@ fun TextField(
                 maxLines = if (lines <= 1) 1 else lines * 2,
                 textStyle = text.copy(color = palette.text),
                 cursorBrush = SolidColor(palette.accent),
-                keyboardOptions = if (type == TextFieldType.Url) {
-                    // A host is neither a sentence nor a word: no auto-capitalisation, no autocorrect.
-                    KeyboardOptions(
-                        keyboardType = type.keyboard,
-                        imeAction = imeAction,
-                        autoCorrectEnabled = false,
-                        capitalization = KeyboardCapitalization.None,
-                    )
-                } else if (type == TextFieldType.Code) {
-                    // Letters off another screen: capitals. [CodeInput] stops guessing and learning.
-                    KeyboardOptions(
-                        keyboardType = type.keyboard,
-                        imeAction = imeAction,
-                        autoCorrectEnabled = false,
-                        capitalization = KeyboardCapitalization.Characters,
-                    )
-                } else {
-                    KeyboardOptions(keyboardType = type.keyboard, imeAction = imeAction)
-                },
-                keyboardActions = if (onImeAction != null) {
-                    KeyboardActions(onAny = { onImeAction() })
-                } else {
-                    KeyboardActions.Default
-                },
-                visualTransformation = if (type == TextFieldType.Password && !visible) {
-                    PasswordVisualTransformation()
-                } else if (type == TextFieldType.Code) {
-                    InFours
-                } else {
-                    VisualTransformation.None
-                },
+                keyboardOptions = keyboardOptions,
+                keyboardActions = keyboardActions,
+                visualTransformation = visualTransformation,
                 interactionSource = interaction,
                 modifier = inputModifier,
                 decorationBox = box,
