@@ -10,6 +10,7 @@ use super::admin::AdminArea;
 use super::community::CommunityAdmin;
 use super::inbox::{mention_tag, popup_tag};
 use super::moderation::Moderation;
+use super::prejoin::PreJoinArea;
 use super::roles::Roles;
 use super::server_account::ServerAccount;
 use crate::conversation::ConversationPane;
@@ -94,6 +95,7 @@ pub struct ServerRoot {
     pub(super) moderation: Moderation,
     pub(super) admin: AdminArea,
     pub(super) account: ServerAccount,
+    pub(super) prejoin: PreJoinArea,
     /// How times are shown, and core's clock.
     pub(super) time: TimeFormat,
     pub(super) clock: Arc<dyn Clock>,
@@ -163,6 +165,7 @@ impl ServerRoot {
             moderation: Moderation::default(),
             admin: AdminArea::default(),
             account: ServerAccount::default(),
+            prejoin: PreJoinArea::default(),
             time,
             clock,
             notifier,
@@ -200,6 +203,7 @@ impl ServerRoot {
         self.drop_roles();
         self.drop_moderation();
         self.drop_admin();
+        self.drop_prejoin();
     }
 
     pub(super) fn go_back(&mut self, cx: &mut Context<Self>) {

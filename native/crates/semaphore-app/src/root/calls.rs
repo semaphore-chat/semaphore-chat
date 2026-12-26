@@ -818,8 +818,7 @@ impl AppRoot {
         let (core, exec) = (services.core.clone(), services.exec.clone());
         let options = options.unwrap_or_else(|| self.join_options(&core));
         self.prepare_join(cx);
-        self.prejoin.joins += 1;
-        let join = self.prejoin.joins;
+        let join = self.next_join(cx);
         let joining = core;
         let failed_dm = dm_group_id.clone();
         let mark = join_failure_mark(&joining);
@@ -844,7 +843,7 @@ impl AppRoot {
                 let idle = this
                     .core(cx)
                     .is_none_or(|core| core.voice().status == VoiceStatus::Disconnected);
-                if this.prejoin.joins != join || was_left(&error) || !idle {
+                if this.joins(cx) != join || was_left(&error) || !idle {
                     return;
                 }
                 let class = join_failure_class(&judge, mark);

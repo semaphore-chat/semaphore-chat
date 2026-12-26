@@ -352,7 +352,7 @@ impl AppRoot {
         let Some(exec) = self.services(cx).map(|services| services.exec.clone()) else {
             return;
         };
-        let joins = self.prejoin.joins;
+        let joins = self.joins(cx);
         let dm_group_id = call.room_id.clone();
         exec.run(
             window,
@@ -365,7 +365,7 @@ impl AppRoot {
                     .is_some_and(|core| core.voice().status == VoiceStatus::Disconnected);
                 if !still_going(others)
                     || !idle
-                    || this.prejoin.joins != joins
+                    || this.joins(cx) != joins
                     || this.last_channel_scope(cx).as_ref() != Some(&scope)
                 {
                     return;

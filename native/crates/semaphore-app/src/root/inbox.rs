@@ -942,7 +942,6 @@ pub(super) mod tests {
             replay: super::super::replay::Replay::default(),
             media_area: super::super::media::MediaArea::default(),
             u9: super::super::u9::U9Area::default(),
-            prejoin: super::super::prejoin::PreJoinArea::default(),
             updates: super::super::update::Updates::default(),
             openh264: super::super::openh264::Openh264::default(),
             ptt_held: false,

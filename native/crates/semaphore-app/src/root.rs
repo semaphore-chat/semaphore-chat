@@ -228,7 +228,6 @@ pub struct AppRoot {
     #[allow(dead_code)]
     u9: u9::U9Area,
     #[allow(dead_code)]
-    prejoin: prejoin::PreJoinArea,
     /// W13: the updater, the update card and the settings row (`update`).
     updates: update::Updates,
     /// Cisco's OpenH264: its background job and status (`openh264`).
@@ -432,7 +431,6 @@ impl AppRoot {
             replay: replay::Replay::default(),
             media_area: media::MediaArea::default(),
             u9: u9::U9Area::default(),
-            prejoin: prejoin::PreJoinArea::default(),
             updates,
             openh264: openh264::Openh264::default(),
             ptt_held: false,
@@ -2269,9 +2267,12 @@ fn content(
         }
         // UI freeze: WP's pre-join, when it has one.
         (_, Some(channel))
-            if let Some(element) = root
-                .upgrade()
-                .and_then(|root| root.read(cx).prejoin_voice_channel(channel, cx)) =>
+            if let Some(element) = root.upgrade().and_then(|root| {
+                root.read(cx)
+                    .server_root
+                    .read(cx)
+                    .prejoin_voice_channel(channel, cx)
+            }) =>
         {
             element
         }
