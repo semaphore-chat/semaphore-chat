@@ -366,7 +366,13 @@ impl Inner {
                 Some(room) => {
                     let publish = async {
                         self.held(TestPoint::VideoPublish).await;
-                        publish_video(&room, name, source, options.clone(), &sid).await
+                        let published =
+                            publish_video(&room, name, source, options.clone(), &sid).await;
+                        // At once: with nobody watching, a share not kept on sends nothing.
+                        if published.is_ok() && options.encoder_tap.is_some() {
+                            self.replay_apply_top_layer();
+                        }
+                        published
                     };
                     tokio::select! {
                         biased;
@@ -442,6 +448,9 @@ impl Inner {
     pub(super) fn drop_local_captures(&self) {
         // First, so a start either sees this or has put its capture where it is taken below.
         self.captures_dropped.send_modify(|drops| *drops += 1);
+        self.replay_stop();
+        // Who may be recorded is for one call.
+        self.replay_taps.clear_allowed();
         if let Some(share) = lock(&self.system_audio).take() {
             share.pump.abort();
         }

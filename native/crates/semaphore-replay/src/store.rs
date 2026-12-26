@@ -239,10 +239,19 @@ impl Store {
 
     /// Remove every file of one person, held or not.
     pub fn forget_person(&mut self, person: &str) {
-        let track = Track::Person(person.to_owned());
+        let person = Track::Person(person.to_owned());
+        self.forget_where(|track| *track == person);
+    }
+
+    /// Remove every file of every other person, held or not.
+    pub fn forget_people(&mut self) {
+        self.forget_where(|track| matches!(track, Track::Person(_)));
+    }
+
+    fn forget_where(&mut self, goes: impl Fn(&Track) -> bool) {
         let mut remaining = Vec::with_capacity(self.entries.len());
         for entry in self.entries.drain(..) {
-            if entry.track == track {
+            if goes(&entry.track) {
                 let _ = std::fs::remove_file(&entry.path);
             } else {
                 remaining.push(entry);

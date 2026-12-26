@@ -136,9 +136,12 @@ impl Inner {
             let mut ring = SpeakingIndicator::default();
             let speaking = self.local_speaking.clone();
             let speaking_changed = self.local_speaking_changed.clone();
+            let replay = self.replay_taps.clone();
             self.io.open_input(
                 device,
                 Box::new(move |samples, capture_latency| {
+                    // Each frame's capture time, while the mic is recorded.
+                    let mut recorded_at = replay.mic_start(samples.len(), capture_latency);
                     let delay = capture_latency + render_latency.load(Ordering::Relaxed);
                     chunker.push(samples, |frame| {
                         // Always through the APM, so the echo canceller stays converged during mute.
@@ -156,7 +159,12 @@ impl Inner {
                         if speaking.swap(shown, Ordering::Relaxed) != shown {
                             speaking_changed.notify_one();
                         }
+                        let at = recorded_at;
+                        recorded_at = at.map(|at| at + 10_000);
                         if open && voiced {
+                            if let Some(at) = at {
+                                replay.mic_sound(frame, at);
+                            }
                             // Never block the device thread: a full queue drops 10 ms instead.
                             let _ = mic_tx.try_send(frame.to_vec());
                         }

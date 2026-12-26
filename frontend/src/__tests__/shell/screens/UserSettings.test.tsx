@@ -4,11 +4,12 @@
  */
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { delay, http, HttpResponse } from 'msw';
 import { Route, Routes, useLocation, useParams } from 'react-router-dom';
 import { nearestAccent } from '@semaphore-chat/shared';
 import { server } from '../../msw/server';
+import { namedThemes } from '@semaphore-chat/shared';
 import { createAppearanceSettings, renderWithProviders } from '../../test-utils';
 import { KitProvider } from '../../../kit';
 import { FileCacheProvider } from '../../../contexts/AvatarCacheContext';
@@ -461,7 +462,12 @@ describe('User settings: Notifications in Safari on an iPhone', () => {
   });
 });
 
-describe('User settings: Appearance', () => {
+describe('User settings: Appearance on a server without themes', () => {
+  beforeEach(() => {
+    const { customBaseColor: _color, customIntensity: _intensity, ...old } = createAppearanceSettings();
+    appearance = old;
+  });
+
   it('a ready-made colour saves as its primary; the old shell shows that accent', async () => {
     const { user } = renderAt('/settings/appearance');
     await waitFor(() => expect(screen.getByTestId('classic')).toHaveTextContent('purple'));
@@ -481,6 +487,17 @@ describe('User settings: Appearance', () => {
     await user.type(hex, '6');
     await waitFor(() => expect(last()).toEqual({ method: 'PATCH', path: 'appearance', body: { baseColor: '#123456' } }));
     expect(screen.getByTestId('classic')).toHaveTextContent(`${nearestAccent('#123456')} #123456`);
+  });
+
+  it('the color picker saves the color it rests on, once', async () => {
+    renderAt('/settings/appearance');
+    const picker = await screen.findByLabelText('Color picker');
+    fireEvent.input(picker, { target: { value: '#102030' } });
+    fireEvent.input(picker, { target: { value: '#123456' } });
+    expect(screen.getByRole('textbox', { name: /Color \(hex\)/ })).toHaveValue('#123456');
+    expect(requests).toEqual([]);
+    fireEvent.blur(picker);
+    await waitFor(() => expect(requests.map((r) => r.body)).toEqual([{ baseColor: '#123456' }]));
   });
 
   it('Match system turns the mode choice off; picking a mode turns it back on', async () => {
@@ -508,6 +525,155 @@ describe('User settings: Appearance', () => {
     await user.click(await screen.findByRole('radio', { name: /Vibrant/ }));
     await waitFor(() => expect(last()?.body).toEqual({ intensity: 'vibrant' }));
   });
+});
+
+describe('User settings: themes', () => {
+  const open = () => renderAt('/settings/appearance');
+  const grid = (mode: 'Dark' | 'Light') => screen.findByRole('radiogroup', { name: `${mode} themes` });
+  const order = () => screen.getAllByRole('radiogroup', { name: / themes$/ }).map((g) => g.getAttribute('aria-label'));
+
+  it('shows both grids, the mode in use first, and no grid on a server without them', async () => {
+    const view = open();
+    expect(within(await grid('Dark')).getByRole('radio', { name: 'Custom' })).toBeChecked();
+    expect(order()).toEqual(['Dark themes', 'Light themes']);
+    const light = within(await grid('Light'));
+    expect(light.queryByRole('radio', { checked: true })).toBeNull();
+    expect(within(await grid('Dark')).getAllByRole('radio')).toHaveLength(19);
+    expect(light.getAllByRole('radio')).toHaveLength(16);
+    view.unmount();
+    const { customBaseColor: _color, ...old } = createAppearanceSettings();
+    appearance = old;
+    open();
+    expect(await screen.findByRole('textbox', { name: /Color \(hex\)/ })).toBeInTheDocument();
+    expect(screen.queryByRole('radiogroup', { name: / themes$/ })).toBeNull();
+  });
+
+  it('a tile reads its name, line and high contrast', async () => {
+    open();
+    expect(within(await grid('Dark')).getByRole('radio', { name: 'Chalkboard' })).toHaveAccessibleDescription(
+      /outlines\. High contrast\.$/,
+    );
+  });
+
+  it('picking a tile of the other mode switches the mode and keeps the grids where they are', async () => {
+    const { user } = open();
+    await user.click(within(await grid('Light')).getByRole('radio', { name: 'Lemonade' }));
+    await waitFor(() => expect(last()?.body).toEqual({ themeMode: 'light', lightTheme: 'lemonade' }));
+    expect(order()).toEqual(['Dark themes', 'Light themes']);
+    expect(within(await grid('Dark')).queryByRole('radio', { checked: true })).toBeNull();
+    // The mode buttons move the chosen mode's grid to the top.
+    await user.click(screen.getByRole('radio', { name: 'Dark' }));
+    await user.click(screen.getByRole('radio', { name: 'Light' }));
+    expect(order()).toEqual(['Light themes', 'Dark themes']);
+  });
+
+  it('arrow keys move through a grid and pick', async () => {
+    const { user } = open();
+    within(await grid('Dark')).getByRole('radio', { name: 'Custom' }).focus();
+    await user.keyboard('{ArrowRight}');
+    await waitFor(() => expect(last()?.body).toEqual({ darkTheme: 'midnight' }));
+    expect(within(await grid('Dark')).getByRole('radio', { name: 'Midnight' })).toBeChecked();
+  });
+
+  it('with Match system on both grids show a pick, captioned', async () => {
+    appearance = createAppearanceSettings({ matchSystem: true, darkTheme: 'ember', lightTheme: 'peach' });
+    open();
+    expect(within(await grid('Dark')).getByRole('radio', { name: 'Ember' })).toBeChecked();
+    expect(within(await grid('Light')).getByRole('radio', { name: 'Peach' })).toBeChecked();
+    expect(screen.getByText('Used when your device is dark.')).toBeInTheDocument();
+    expect(screen.getByText('Used when your device is light.')).toBeInTheDocument();
+  });
+
+  it('Start from this theme copies its colors into Custom, with no moved-accent line; Reset clears it', async () => {
+    appearance = createAppearanceSettings({ themeMode: 'light', lightTheme: 'peach' });
+    const { user } = open();
+    await user.click(await screen.findByRole('button', { name: 'Start from this theme' }));
+    const peach = namedThemes.find((t) => t.id === 'peach')!;
+    await waitFor(() =>
+      expect(last()?.body).toEqual({
+        lightTheme: null,
+        customLight: { base: peach.base, accent: peach.accent, tint: peach.tint, shade: peach.shade },
+      }),
+    );
+    expect(within(await grid('Light')).getByRole('radio', { name: 'Custom' })).toBeChecked();
+    expect(screen.queryByText(/so it stands out/)).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Reset' }));
+    await waitFor(() => expect(last()?.body).toEqual({ lightTheme: null, customLight: null }));
+  });
+
+  it('says what a copy leaves out', async () => {
+    appearance = createAppearanceSettings({ darkTheme: 'arcade' });
+    open();
+    expect(await screen.findByText('Your copy comes without the colored frame.')).toBeInTheDocument();
+  });
+
+  it('says when the chosen accent was made lighter', async () => {
+    const { user } = open();
+    const accent = await screen.findByRole('textbox', { name: /Accent \(hex\)/ });
+    await user.clear(accent);
+    await user.type(accent, '#050505');
+    expect(await screen.findByText('Made lighter so it stands out.')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(last()?.body).toEqual({
+        darkTheme: null,
+        customDark: { base: '#8e75ff', accent: '#050505', tint: 1, shade: 'normal' },
+      }),
+    );
+  });
+
+  it('a save that failed says so, and Try again sends it', async () => {
+    server.use(
+      http.patch(`${API}/appearance-settings`, () => new HttpResponse(null, { status: 500 }), { once: true }),
+    );
+    const { user } = open();
+    await user.click(within(await grid('Dark')).getByRole('radio', { name: 'Ember' }));
+    expect(await screen.findByText("Your change wasn't saved.")).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(last()?.body).toEqual({ darkTheme: 'ember' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull());
+  });
+
+  it('the "not saved" line goes when the person goes back to what is saved', async () => {
+    server.use(
+      http.patch(`${API}/appearance-settings`, () => new HttpResponse(null, { status: 500 }), { once: true }),
+    );
+    const { user } = open();
+    await user.click(within(await grid('Dark')).getByRole('radio', { name: 'Ember' }));
+    expect(await screen.findByText("Your change wasn't saved.")).toBeInTheDocument();
+    await user.click(within(await grid('Dark')).getByRole('radio', { name: 'Custom' }));
+    await waitFor(() => expect(screen.queryByText("Your change wasn't saved.")).toBeNull());
+    expect(requests).toEqual([]);
+  });
+
+  it('says nothing about an accent the person has not changed', async () => {
+    appearance = createAppearanceSettings({ customBaseColor: '#1e3a5f' });
+    const { user } = open();
+    const background = await screen.findByRole('textbox', { name: /Background \(hex\)/ });
+    await user.clear(background);
+    await user.type(background, '#14b8a6');
+    await waitFor(() => expect(last()?.body).toMatchObject({ customDark: { base: '#14b8a6', accent: '#1e3a5f' } }));
+    expect(screen.queryByText(/so it stands out/)).toBeNull();
+  });
+
+  it('dragging the accent picker draws each color and saves once', async () => {
+    const { user } = open();
+    const picker = await screen.findByLabelText('Accent picker');
+    for (const hex of ['#201000', '#402000', '#050505']) fireEvent.input(picker, { target: { value: hex } });
+    expect(screen.getByRole('textbox', { name: /Accent \(hex\)/ })).toHaveValue('#050505');
+    expect(screen.getByText('Made lighter so it stands out.')).toBeInTheDocument();
+    expect(requests).toEqual([]);
+    await waitFor(() => expect(requests).toHaveLength(1), { timeout: 3000 });
+    expect(last()?.body).toEqual({
+      darkTheme: null,
+      customDark: { base: '#8e75ff', accent: '#050505', tint: 1, shade: 'normal' },
+    });
+    // Typing still works beside it.
+    const accent = screen.getByRole('textbox', { name: /Accent \(hex\)/ });
+    await user.clear(accent);
+    await user.type(accent, '#22c55e');
+    await waitFor(() => expect(last()?.body).toMatchObject({ customDark: { accent: '#22c55e' } }));
+  });
+
 });
 
 describe('User settings: Privacy', () => {

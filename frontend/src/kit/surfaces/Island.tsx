@@ -53,7 +53,8 @@ const Root = styled('div', { shouldForwardProp: (prop) => prop !== 'as' && trans
       color: palette.text,
       borderRadius: `${tokens.radius.island}px`,
       boxShadow: shadow(lounge, 'island'),
-      border: 'none',
+      // High-contrast themes outline the islands; elsewhere `edge` is the surface itself and nothing is drawn.
+      border: palette.edge === palette.surface ? 'none' : `${tokens.border.hairline}px solid ${palette.edge}`,
       ...($scroll && !$split
         ? { height: '100%', minHeight: 0, overflowY: 'auto', overflowX: 'hidden', overscrollBehavior: 'contain' }
         : { overflow: 'hidden', ...($scroll && { height: '100%', minHeight: 0 }) }),

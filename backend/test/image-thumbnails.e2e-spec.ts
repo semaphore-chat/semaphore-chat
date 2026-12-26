@@ -316,4 +316,44 @@ describe('Image attachment thumbnails (e2e)', () => {
       );
     });
   });
+
+  it('validates a download: strong ETags, If-Range, 304, and the same access as before', async () => {
+    const fileId = await imageOnMessage('owner', { channelId: hidden });
+    const get = (path: string, who: Who = 'owner') =>
+      http().get(`/api/file/${path}`).set('Authorization', auth(who));
+
+    const whole = await get(fileId).expect(200);
+    const etag = whole.headers['etag'];
+    expect(etag).toBe(`"${fileId}-${BIG_PNG.length}"`);
+
+    const rest = await get(fileId)
+      .set('Range', 'bytes=100-')
+      .set('If-Range', etag)
+      .expect(206);
+    expect(rest.body).toEqual(BIG_PNG.subarray(100));
+    const again = await get(fileId)
+      .set('Range', 'bytes=100-')
+      .set('If-Range', '"another"')
+      .expect(200);
+    expect(again.body).toEqual(BIG_PNG);
+
+    const unchanged = await get(fileId).set('If-None-Match', etag).expect(304);
+    expect(unchanged.headers['content-type']).toBe('image/png');
+    expect(unchanged.headers['content-length']).toBeUndefined();
+
+    const thumb = await get(`${fileId}/thumbnail`).expect(200);
+    expect(thumb.headers['etag']).toBe(`"${fileId}-thumbnail"`);
+    await get(`${fileId}/thumbnail`)
+      .set('If-None-Match', thumb.headers['etag'])
+      .expect(304);
+
+    // Guards run first: knowing the ETag gets nobody anything.
+    for (const path of [fileId, `${fileId}/thumbnail`]) {
+      await get(path, 'outsider').set('If-None-Match', '*').expect(403);
+      await http()
+        .get(`/api/file/${path}`)
+        .set('If-None-Match', '*')
+        .expect(401);
+    }
+  });
 });

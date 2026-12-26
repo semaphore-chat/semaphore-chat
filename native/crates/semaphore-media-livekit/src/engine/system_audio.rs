@@ -71,7 +71,9 @@ impl Inner {
         let (frames_tx, frames_rx) = mpsc::channel::<Vec<i16>>(16);
         let mut chunker = StereoChunker::new();
         let dropped = self.system_audio_dropped.clone();
+        let replay = self.replay_taps.clone();
         let on_audio = Box::new(move |samples: &[f32]| {
+            replay.share_sound(samples);
             chunker.push(samples, |frame| {
                 // Full means the pump is behind by 160 ms: dropping 10 ms beats growing latency.
                 if frames_tx.try_send(frame.to_vec()).is_err() {

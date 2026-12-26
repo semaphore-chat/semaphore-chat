@@ -10,7 +10,8 @@ import { server } from '../../../msw/server';
 import CaptureDialog from '../../../../shell/lounge/pieces/replay/CaptureDialog';
 import { resetClipJobs, useReplayClipJobs } from '../../../../data/replayClipJobs';
 import { handleReconnect } from '../../../../socket-hub/handlers/reconnectHandlers';
-import { API, renderInKit } from './replaySetup';
+import { API, renderInKit, setHandle } from './replaySetup';
+import { tokens } from '../../../../theme/generated/tokens';
 
 const layout = vi.hoisted(() => ({ range: 'wide' as 'phone' | 'wide' }));
 vi.mock('../../../../kit', async (importOriginal) => ({
@@ -38,6 +39,8 @@ beforeEach(() => {
   layout.range = 'wide';
   sent = [];
   server.use(
+    // The dialog's "Recording. m:ss buffered." line
+    http.get(`${API}/livekit/replay/session-info`, () => HttpResponse.json({ hasActiveSession: true })),
     // Read when a clip is queued, to know it by if its event is lost
     http.get(`${API}/livekit/clips`, () => HttpResponse.json([])),
     http.post(`${API}/livekit/replay/capture-async`, async ({ request }) => {
@@ -192,7 +195,7 @@ describe('CaptureDialog', () => {
       serveBuffer(length);
       const { user } = open();
       await user.click(screen.getByRole('button', { name: 'Custom Trim' }));
-      await screen.findByRole('slider', { name: 'End' });
+      await screen.findByRole('slider', { name: 'Trim end time' });
       await user.click(capture());
       await screen.findByText(/Making your clip/);
       expect(sent).toEqual([{ startSeconds: 123, endSeconds: 183, destination: 'library', snapshotId: 'snap-1', name: DEFAULT_NAME }]);
@@ -202,9 +205,9 @@ describe('CaptureDialog', () => {
       serveBuffer(183.6);
       const { user } = open();
       await user.click(screen.getByRole('button', { name: 'Custom Trim' }));
-      fireEvent.change(await screen.findByRole('slider', { name: 'Start' }), { target: { value: '10' } });
-      fireEvent.change(screen.getByRole('slider', { name: 'End' }), { target: { value: '100' } });
-      fireEvent.change(screen.getByRole('slider', { name: 'End' }), { target: { value: '184' } });
+      setHandle(await screen.findByRole('slider', { name: 'Trim start time' }), 10);
+      setHandle(screen.getByRole('slider', { name: 'Trim end time' }), 100);
+      setHandle(screen.getByRole('slider', { name: 'Trim end time' }), 184);
       await user.click(capture());
       await screen.findByText(/Making your clip/);
       expect(sent).toEqual([{ startSeconds: 10, endSeconds: 183, destination: 'library', snapshotId: 'snap-1', name: DEFAULT_NAME }]);
@@ -251,7 +254,7 @@ describe('CaptureDialog', () => {
       );
       const { user } = open();
       await user.click(screen.getByRole('button', { name: 'Custom Trim' }));
-      await screen.findByRole('slider', { name: 'End' });
+      await screen.findByRole('slider', { name: 'Trim end time' });
       await user.click(screen.getByRole('radio', { name: 'Download only' }));
       await user.click(capture());
       await waitFor(() => expect(asked).toEqual(['?startSeconds=123&endSeconds=183&snapshotId=snap-1']));
@@ -270,11 +273,11 @@ describe('CaptureDialog', () => {
       const snapshots = serveBuffer(120);
       const { user } = open();
       await user.click(screen.getByRole('button', { name: 'Custom Trim' }));
-      fireEvent.change(await screen.findByRole('slider', { name: 'Start' }), { target: { value: '10' } });
+      setHandle(await screen.findByRole('slider', { name: 'Trim start time' }), 10);
       layout.range = 'phone';
       // Any state change renders the dialog again.
       await user.click(screen.getByRole('radio', { name: 'Download only' }));
-      expect(screen.getByRole('slider', { name: 'Start' })).toHaveValue('10');
+      expect(screen.getByRole('slider', { name: 'Trim start time' })).toHaveAttribute('aria-valuenow', '10');
       expect(snapshots.taken).toBe(1);
     });
   });
@@ -295,18 +298,18 @@ describe('CaptureDialog', () => {
       const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
       const { user, bus } = open();
       await user.click(screen.getByRole('button', { name: 'Custom Trim' }));
-      fireEvent.change(await screen.findByRole('slider', { name: 'Start' }), { target: { value: '10' } });
-      fireEvent.change(screen.getByRole('slider', { name: 'End' }), { target: { value: '40' } });
+      setHandle(await screen.findByRole('slider', { name: 'Trim start time' }), 10);
+      setHandle(screen.getByRole('slider', { name: 'Trim end time' }), 40);
       pause.mockClear();
       await user.click(capture());
       await screen.findByText(/Making your clip/);
       // Out of sight, and not playing on
-      expect(screen.queryByRole('slider', { name: 'Start' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('slider', { name: 'Trim start time' })).not.toBeInTheDocument();
       expect(pause).toHaveBeenCalled();
 
       act(() => bus.emit(ServerEvents.REPLAY_CLIP_FAILED, failed));
-      expect(await screen.findByRole('slider', { name: 'Start' })).toHaveValue('10');
-      expect(screen.getByRole('slider', { name: 'End' })).toHaveValue('40');
+      expect(await screen.findByRole('slider', { name: 'Trim start time' })).toHaveAttribute('aria-valuenow', '10');
+      expect(screen.getByRole('slider', { name: 'Trim end time' })).toHaveAttribute('aria-valuenow', '40');
       expect(taken).toBe(1);
       pause.mockRestore();
     });
@@ -384,6 +387,41 @@ describe('CaptureDialog', () => {
     });
   });
 
+  it('says how much is buffered while recording', async () => {
+    server.use(
+      http.get(`${API}/livekit/replay/session-info`, () =>
+        HttpResponse.json({ hasActiveSession: true, totalDurationSeconds: 252 }),
+      ),
+    );
+    open();
+    expect(await screen.findByText('Recording. 4:12 buffered.')).toBeInTheDocument();
+  });
+
+  it('captures the range dragged on the timeline', async () => {
+    server.use(
+      http.get(`${API}/livekit/replay/session-info`, () => HttpResponse.json({ hasActiveSession: true })),
+      http.post(`${API}/livekit/replay/preview/snapshot`, () =>
+        HttpResponse.json({ snapshotId: 'snap-1', durationSeconds: 200, bufferStartTime: new Date(0).toISOString() }),
+      ),
+    );
+    const { user } = open();
+    await user.click(screen.getByRole('button', { name: 'Custom Trim' }));
+    await screen.findByRole('slider', { name: 'Trim start time' });
+    vi.spyOn(screen.getByTestId('trim-track'), 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 200, 80));
+    const area = screen.getByTestId('trim-press-area');
+    const at = (clientX: number) => ({ clientX, pointerId: 1, button: 0, pointerType: 'mouse' });
+    // The start handle is at 140 s, the end at 200 s
+    fireEvent.pointerDown(area, at(140));
+    fireEvent.pointerMove(area, at(30));
+    fireEvent.pointerUp(area, at(30));
+    fireEvent.pointerDown(area, at(200));
+    fireEvent.pointerMove(area, at(75));
+    fireEvent.pointerUp(area, at(75));
+    await user.click(capture());
+    await screen.findByText(/Making your clip/);
+    expect(sent).toEqual([{ startSeconds: 30, endSeconds: 75, destination: 'library', snapshotId: 'snap-1', name: DEFAULT_NAME }]);
+  });
+
   it('previews a preset in the trim, from that far before the end', async () => {
     server.use(
       http.get(`${API}/livekit/replay/session-info`, () => HttpResponse.json({ hasActiveSession: true })),
@@ -394,7 +432,85 @@ describe('CaptureDialog', () => {
     const { user } = open();
     await user.click(screen.getByRole('radio', { name: '2 min' }));
     await user.click(screen.getByRole('button', { name: 'Preview last 2 min' }));
-    expect(await screen.findByRole('slider', { name: 'Start' })).toHaveValue('132');
-    expect(screen.getByRole('slider', { name: 'End' })).toHaveValue('252');
+    expect(await screen.findByRole('slider', { name: 'Trim start time' })).toHaveAttribute('aria-valuenow', '132');
+    expect(screen.getByRole('slider', { name: 'Trim end time' })).toHaveAttribute('aria-valuenow', '252');
+  });
+
+  describe('once the recording has ended', () => {
+    it('turns Capture off', async () => {
+      server.use(http.get(`${API}/livekit/replay/session-info`, () => HttpResponse.json({ hasActiveSession: false })));
+      open();
+      await waitFor(() => expect(capture()).toBeDisabled());
+    });
+  });
+
+  it('counts the buffer line up between the server answers', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    server.use(
+      http.get(`${API}/livekit/replay/session-info`, () =>
+        HttpResponse.json({ hasActiveSession: true, totalDurationSeconds: 252 }),
+      ),
+    );
+    open();
+    expect(await screen.findByText('Recording. 4:12 buffered.')).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    expect(screen.getByText('Recording. 4:17 buffered.')).toBeInTheDocument();
+    vi.useRealTimers();
+  });
+
+  describe('turning Custom Trim off and on', () => {
+    let taken: number;
+    beforeEach(() => {
+      taken = 0;
+      server.use(
+        http.get(`${API}/livekit/replay/session-info`, () => HttpResponse.json({ hasActiveSession: true })),
+        http.post(`${API}/livekit/replay/preview/snapshot`, () => {
+          taken += 1;
+          return HttpResponse.json({ snapshotId: `snap-${taken}`, durationSeconds: 200, bufferStartTime: new Date(0).toISOString() });
+        }),
+      );
+    });
+    const toggle = () => screen.getByRole('button', { name: /Custom Trim/ });
+
+    it('keeps the range and its snapshot', async () => {
+      const { user } = open();
+      await user.click(toggle());
+      setHandle(await screen.findByRole('slider', { name: 'Trim start time' }), 150);
+      await user.click(toggle());
+      expect(screen.queryByRole('slider', { name: 'Trim start time' })).not.toBeInTheDocument();
+      await user.click(toggle());
+      expect(screen.getByRole('slider', { name: 'Trim start time' })).toHaveAttribute('aria-valuenow', '150');
+      expect(taken).toBe(1);
+      await user.click(capture());
+      await screen.findByText(/Making your clip/);
+      expect(sent).toEqual([{ startSeconds: 150, endSeconds: 200, destination: 'library', snapshotId: 'snap-1', name: DEFAULT_NAME }]);
+    });
+
+    it('starts a new trim for a previewed preset', async () => {
+      const { user } = open();
+      await user.click(toggle());
+      setHandle(await screen.findByRole('slider', { name: 'Trim start time' }), 150);
+      await user.click(toggle());
+      await user.click(screen.getByRole('radio', { name: '2 min' }));
+      await user.click(screen.getByRole('button', { name: 'Preview last 2 min' }));
+      await waitFor(() => expect(screen.getByRole('slider', { name: 'Trim start time' })).toHaveAttribute('aria-valuenow', '80'));
+      expect(taken).toBe(2);
+    });
+  });
+
+  it('widens for Custom Trim and goes back', async () => {
+    server.use(
+      http.post(`${API}/livekit/replay/preview/snapshot`, async () => {
+        await delay('infinite');
+        return new HttpResponse(null);
+      }),
+    );
+    const { user } = open();
+    const dialog = () => screen.getByRole('dialog');
+    expect(getComputedStyle(dialog()).maxWidth).toBe(`${tokens.layout.dialogMd}px`);
+    await user.click(screen.getByRole('button', { name: /Custom Trim/ }));
+    expect(getComputedStyle(dialog()).maxWidth).toBe(`${tokens.layout.dialogLg}px`);
+    await user.click(screen.getByRole('button', { name: /Custom Trim/ }));
+    expect(getComputedStyle(dialog()).maxWidth).toBe(`${tokens.layout.dialogMd}px`);
   });
 });

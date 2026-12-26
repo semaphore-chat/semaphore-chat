@@ -169,7 +169,7 @@ Web Push notifications require VAPID keys. Each instance needs its own unique ke
 |----------|------------|---------|
 | `VAPID_PUBLIC_KEY` | VAPID public key | *(generate with command below)* |
 | `VAPID_PRIVATE_KEY` | VAPID private key | *(generate with command below)* |
-| `VAPID_SUBJECT` | Contact email for VAPID | `mailto:admin@your-instance.com` |
+| `VAPID_SUBJECT` | Contact sent to push services, a `mailto:` or `https:` address. Apple's (iPhone) needs a real one. Unset: the server's https address (`PUBLIC_APP_URL`, else the one saved on the [Sign-in page](sign-in-provider.md)), read when the server starts | that address, else `mailto:admin@localhost` |
 | `PUSH_PRIVATE_HOSTS` | Push service hosts allowed on a private network (a self-hosted ntfy for UnifiedPush). Comma-separated exact host names with an optional `:port`. See [Push notifications](push-notifications.md#self-hosted-ntfy-on-a-private-network) | *(empty: public push services only)* |
 
 Generate VAPID keys:

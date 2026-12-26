@@ -12,6 +12,7 @@ import {
 } from '@nestjs/common';
 import { ApiOkResponse } from '@nestjs/swagger';
 import { Request, Response } from 'express';
+import { Readable } from 'stream';
 import { FileService } from './file.service';
 import { SignedUrlService } from './signed-url.service';
 import { StorageService } from '@/storage/storage.service';
@@ -30,7 +31,17 @@ import {
   dispositionFor,
   normaliseMimeType,
 } from './file-disposition';
+import { fileEtag, ifNoneMatches, thumbnailEtag } from './file-etag';
 import { CheckedElsewhere } from '@/auth/checked-elsewhere.decorator';
+
+/**
+ * 304. An empty stream rather than an empty buffer: that would be given a `Content-Length: 0`, which a cache may take
+ * as the file's. The caller sets `Content-Type` first, or the cached one is replaced by octet-stream.
+ */
+function notModified(res: Response): StreamableFile {
+  res.status(304);
+  return new StreamableFile(Readable.from([]));
+}
 
 @Controller('file')
 export class FileController {
@@ -97,6 +108,7 @@ export class FileController {
   })
   async getFileThumbnail(
     @Param('id', ParseUUIDPipe) id: string,
+    @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ): Promise<StreamableFile> {
     const file = await this.fileService.findOne(id);
@@ -108,18 +120,24 @@ export class FileController {
       throw new NotFoundException('No thumbnail available for this file');
     }
 
-    // Per-record provider resolution: a mixed instance can have both
-    // LOCAL and S3 files, each served by its own storageType's provider.
-    const provider = this.storageService.getProvider(file.storageType);
-    const stream = await provider.getReadStream(file.thumbnailPath);
+    const etag = thumbnailEtag(file);
+    const unchanged = ifNoneMatches(req.headers['if-none-match'], etag);
 
     res.set({
+      ETag: etag,
       'Content-Type': 'image/jpeg',
       'X-Content-Type-Options': 'nosniff',
       'Content-Security-Policy': STORED_FILE_CSP,
       'Cache-Control': 'private, max-age=86400', // Thumbnails are immutable, cache 24h in user's browser
       'Cross-Origin-Resource-Policy': 'cross-origin', // Allow Electron (different origin) to load
     });
+
+    if (unchanged) return notModified(res);
+
+    // Per-record provider resolution: a mixed instance can have both
+    // LOCAL and S3 files, each served by its own storageType's provider.
+    const provider = this.storageService.getProvider(file.storageType);
+    const stream = await provider.getReadStream(file.thumbnailPath);
 
     return new StreamableFile(stream);
   }
@@ -155,15 +173,22 @@ export class FileController {
     const provider = this.storageService.getProvider(file.storageType);
 
     // Stored types are client-declared: normalise, and force download for
-    // anything that can run script.
+    // anything that can run script. `?download=1` (the web client's download
+    // link) forces it for any type: it can only make a response stricter.
     const contentType = normaliseMimeType(file.mimeType);
-    const disposition = dispositionFor(contentType);
+    const disposition =
+      req.query?.download === '1' ? 'attachment' : dispositionFor(contentType);
 
     const fileSize = file.size;
-    const rangeHeader = req.headers.range;
+    const etag = fileEtag(file);
+    // A range is of the file `If-Range` names; another one gets all of this one
+    const ifRange = req.headers['if-range'];
+    const rangeHeader =
+      ifRange === undefined || ifRange === etag ? req.headers.range : undefined;
 
     res.set({
       'Accept-Ranges': 'bytes',
+      ETag: etag,
       'X-Content-Type-Options': 'nosniff',
       'Content-Security-Policy': STORED_FILE_CSP,
       'Content-Disposition': contentDispositionHeader(
@@ -172,6 +197,12 @@ export class FileController {
       ),
       'Cross-Origin-Resource-Policy': 'cross-origin', // Allow Electron (different origin) to load
     });
+
+    // Comes before Range (RFC 9110 13.2.2)
+    if (ifNoneMatches(req.headers['if-none-match'], etag)) {
+      res.set({ 'Content-Type': contentType });
+      return notModified(res);
+    }
 
     // Handle Range requests for streaming
     if (rangeHeader) {

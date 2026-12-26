@@ -83,6 +83,27 @@ export interface DmCallCancelPushPayload {
   };
 }
 
+/**
+ * This user answered or declined the call on a device. Sent in place of the
+ * cancel to Apple's push service only, where every push has to show
+ * something.
+ */
+export interface DmCallHandledPushPayload {
+  title: string;
+  body: string;
+  /** `dmCallPushTag(dmGroupId)` */
+  tag: string;
+  data: {
+    type: 'DM_CALL_HANDLED';
+    v: number;
+    directMessageGroupId: string;
+    reason: 'answered' | 'declined';
+    callerName: string;
+    /** As on the cancel */
+    startedAt?: number;
+  };
+}
+
 export type DmCallPushPayload = DmCallRingPushPayload | DmCallCancelPushPayload;
 
 /** Current version of the notification read push payload. */

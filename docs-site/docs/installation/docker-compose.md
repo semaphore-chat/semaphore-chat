@@ -67,6 +67,8 @@ Copy the Compose file for your chosen setup:
           JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
           JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?Set JWT_REFRESH_SECRET in .env}
           LIVEKIT_URL: wss://lk.${HOST:?Set HOST in .env}
+          # The contact push services see. Apple's (iPhone) refuses a server without a real one.
+          VAPID_SUBJECT: ${VAPID_SUBJECT:-https://${HOST}}
           LIVEKIT_INTERNAL_URL: http://livekit:7880
           LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:?Set LIVEKIT_API_KEY in .env}
           LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:?Set LIVEKIT_API_SECRET in .env}
@@ -239,6 +241,8 @@ Copy the Compose file for your chosen setup:
           JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
           JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?Set JWT_REFRESH_SECRET in .env}
           LIVEKIT_URL: wss://lk.${HOST:?Set HOST in .env}
+          # The contact push services see. Apple's (iPhone) refuses a server without a real one.
+          VAPID_SUBJECT: ${VAPID_SUBJECT:-https://${HOST}}
           LIVEKIT_INTERNAL_URL: http://livekit:7880
           LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:?Set LIVEKIT_API_KEY in .env}
           LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:?Set LIVEKIT_API_SECRET in .env}

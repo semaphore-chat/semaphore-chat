@@ -410,6 +410,16 @@ describe('DmCallPushService', () => {
       expect(cancels()[0][0]).toBe('bob');
       expect(cancels()[0][1].data).toMatchObject({ reason: 'answered' });
       expect(cancels()[0][1].title).toBe('Call ended');
+      expect(cancels()[0][2]).toEqual({
+        urgency: 'high',
+        ttlSeconds: 24 * 60 * 60,
+        applePayload: {
+          title: 'Call answered on another device',
+          body: expect.stringMatching(/^Call from .+/) as string,
+          tag: cancels()[0][1].tag,
+          data: { ...cancels()[0][1].data, type: 'DM_CALL_HANDLED' },
+        },
+      });
     });
 
     it('tells a member who declined to stop ringing on their other devices', async () => {
@@ -420,6 +430,16 @@ describe('DmCallPushService', () => {
 
       expect(cancels()).toHaveLength(1);
       expect(cancels()[0][1].data).toMatchObject({ reason: 'declined' });
+      expect(cancels()[0][2]).toEqual({
+        urgency: 'high',
+        ttlSeconds: 24 * 60 * 60,
+        applePayload: {
+          title: 'Call declined on another device',
+          body: expect.stringMatching(/^Call from .+/) as string,
+          tag: cancels()[0][1].tag,
+          data: { ...cancels()[0][1].data, type: 'DM_CALL_HANDLED' },
+        },
+      });
     });
 
     it('sends no cancel to someone who was never rung', async () => {

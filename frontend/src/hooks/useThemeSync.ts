@@ -26,6 +26,8 @@ import type {
   AppearanceSettingsResponseDto,
   UpdateAppearanceSettingsDto,
 } from '../api-client/types.gen';
+import { normalizeCustomLook, normalizeThemeId } from '../theme/looks';
+import { APPEARANCE_SAVE_KEY } from '../data/appearanceSave';
 import { byOperation } from '../utils/operationKey';
 
 /**
@@ -34,35 +36,70 @@ import { byOperation } from '../utils/operationKey';
  *
  * A valid `baseColor` always wins the accent too, as the server keeps the two
  * in step.
+ *
+ * A server with themes (`customBaseColor` is there) holds the person's own color in the `custom*` fields, and serves in
+ * `baseColor` what an app without themes draws.
  */
 function settingsFromServer(server: AppearanceSettingsResponseDto, local: ThemeSettings): ThemeSettings {
   const mode = isThemeMode(server.themeMode) ? server.themeMode : local.mode;
   const intensity = isThemeIntensity(server.intensity) ? server.intensity : local.intensity;
   const matchSystem = typeof server.matchSystem === 'boolean' ? server.matchSystem : local.matchSystem;
 
-  const baseColor = normalizeBaseColor(server.baseColor);
-  if (baseColor) {
-    return { mode, accentColor: nearestAccent(baseColor), intensity, baseColor, matchSystem };
-  }
-
-  return {
+  const themed = server.customBaseColor !== undefined;
+  const ownColor = normalizeBaseColor(themed ? server.customBaseColor : server.baseColor);
+  const baseColor = ownColor ?? local.baseColor;
+  const common = {
     mode,
-    accentColor: local.accentColor,
-    intensity,
-    baseColor: local.baseColor,
+    accentColor: ownColor ? nearestAccent(ownColor) : local.accentColor,
+    baseColor,
     matchSystem,
+  };
+  if (!themed) return { ...common, intensity, themed };
+
+  const servedColor = normalizeBaseColor(server.baseColor);
+  return {
+    ...common,
+    intensity: isThemeIntensity(server.customIntensity) ? server.customIntensity : local.intensity,
+    themed,
+    darkTheme: normalizeThemeId(server.darkTheme),
+    lightTheme: normalizeThemeId(server.lightTheme),
+    customDark: normalizeCustomLook(server.customDark, 'dark'),
+    customLight: normalizeCustomLook(server.customLight, 'light'),
+    served: servedColor ? { mode, baseColor: servedColor, intensity } : null,
   };
 }
 
-/** The fields that differ, never both colour fields: the base colour carries the accent with it. */
+const MODE_FIELDS = [
+  ['darkTheme', 'customDark'],
+  ['lightTheme', 'customLight'],
+] as const;
+
+const sameLook = (a: ThemeSettings['customDark'], b: ThemeSettings['customDark']) =>
+  JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+/**
+ * The fields that differ, never both colour fields: the base colour carries the accent with it. To a server with themes
+ * the person's color goes as `custom*`, and a changed custom look sends its mode's theme (null) with it, so the server
+ * never takes this app for one without themes.
+ */
 function changedFields(previous: ThemeSettings, next: ThemeSettings): UpdateAppearanceSettingsDto {
   const body: UpdateAppearanceSettingsDto = {};
   if (next.mode !== previous.mode) body.themeMode = next.mode;
-  if (next.intensity !== previous.intensity) body.intensity = next.intensity;
-  if (next.baseColor !== previous.baseColor) {
-    body.baseColor = next.baseColor;
-  } else if (next.accentColor !== previous.accentColor) {
-    body.accentColor = next.accentColor;
+  if (next.themed) {
+    if (next.intensity !== previous.intensity) body.customIntensity = next.intensity;
+    if (next.baseColor !== previous.baseColor) body.customBaseColor = next.baseColor;
+    for (const [theme, custom] of MODE_FIELDS) {
+      const lookChanged = !sameLook(previous[custom], next[custom]);
+      if (lookChanged) body[custom] = next[custom] ?? null;
+      if (lookChanged || (next[theme] ?? null) !== (previous[theme] ?? null)) body[theme] = next[theme] ?? null;
+    }
+  } else {
+    if (next.intensity !== previous.intensity) body.intensity = next.intensity;
+    if (next.baseColor !== previous.baseColor) {
+      body.baseColor = next.baseColor;
+    } else if (next.accentColor !== previous.accentColor) {
+      body.accentColor = next.accentColor;
+    }
   }
   if (next.matchSystem !== previous.matchSystem) body.matchSystem = next.matchSystem;
   return body;
@@ -81,6 +118,15 @@ function acknowledgedSettings(base: ThemeSettings, body: UpdateAppearanceSetting
     next.baseColor = ACCENT_PRIMARY[body.accentColor];
   }
   if (body.matchSystem !== undefined) next.matchSystem = body.matchSystem;
+  if (body.customIntensity !== undefined) next.intensity = body.customIntensity;
+  if (body.customBaseColor !== undefined) {
+    next.baseColor = body.customBaseColor;
+    next.accentColor = nearestAccent(body.customBaseColor);
+  }
+  if (body.darkTheme !== undefined) next.darkTheme = body.darkTheme;
+  if (body.lightTheme !== undefined) next.lightTheme = body.lightTheme;
+  if (body.customDark !== undefined) next.customDark = normalizeCustomLook(body.customDark, 'dark');
+  if (body.customLight !== undefined) next.customLight = normalizeCustomLook(body.customLight, 'light');
   return next;
 }
 
@@ -90,6 +136,7 @@ export function useThemeSync(): void {
   const { data: serverSettings, isSuccess } = useQuery(appearanceSettingsControllerGetSettingsOptions());
   const { mutateAsync: updateSettings } = useMutation({
     ...appearanceSettingsControllerUpdateSettingsMutation(),
+    mutationKey: APPEARANCE_SAVE_KEY,
     onSuccess: () => queryClient.invalidateQueries({ queryKey: byOperation('appearanceSettingsControllerGetSettings') }),
   });
   const hasAppliedServerSettings = useRef(false);
@@ -103,9 +150,11 @@ export function useThemeSync(): void {
     latestSettings.current = settings;
   }, [settings]);
 
-  // Apply server settings on initial load (server wins)
+  // Apply server settings on initial load (server wins), and again when the server turns out to have themes after all
+  // (it was upgraded while the app was open): picks are only sent once its theme fields are known.
   useEffect(() => {
-    if (isSuccess && serverSettings && !hasAppliedServerSettings.current) {
+    const gainedThemes = serverSettings?.customBaseColor !== undefined && syncedSettings.current?.themed === false;
+    if (isSuccess && serverSettings && (!hasAppliedServerSettings.current || gainedThemes)) {
       hasAppliedServerSettings.current = true;
       const applied = settingsFromServer(serverSettings, latestSettings.current);
       syncedSettings.current = applied;
@@ -119,15 +168,21 @@ export function useThemeSync(): void {
     // made while a request is in flight is sent when it settles.
     let syncing = false;
     let queued: ThemeSettings | null = null;
+    // A settings save belongs to the session that made it: once this hook goes, an answer still on its way sends and
+    // applies nothing.
+    let stopped = false;
 
     const flush = () => {
-      if (syncing) return;
+      if (syncing || stopped) return;
       const next = queued;
       const previous = syncedSettings.current;
       if (!next || !previous) return;
       const body = changedFields(previous, next);
       if (Object.keys(body).length === 0) {
         queued = null;
+        // Nothing is left to save, so an earlier failure no longer stands (the person went back).
+        const cache = queryClient.getMutationCache();
+        cache.findAll({ mutationKey: APPEARANCE_SAVE_KEY, status: 'error' }).forEach((failed) => cache.remove(failed));
         return;
       }
 
@@ -135,6 +190,7 @@ export function useThemeSync(): void {
       queued = null;
       void updateSettings({ body })
         .then((answer) => {
+          if (stopped) return;
           const acknowledged = acknowledgedSettings(syncedSettings.current ?? previous, body);
           syncing = false;
           if (queued) {
@@ -152,7 +208,7 @@ export function useThemeSync(): void {
           // The server kept its old values: leave the acknowledged settings
           // behind, so the next change (or the one already queued) resends them.
           syncing = false;
-          if (latestSettings.current !== next) {
+          if (!stopped && latestSettings.current !== next) {
             queued = latestSettings.current;
             flush();
           }
@@ -166,6 +222,10 @@ export function useThemeSync(): void {
       flush();
     });
 
-    return unregister;
-  }, [registerOnChange, applyServerSettings, updateSettings]);
+    return () => {
+      stopped = true;
+      queued = null;
+      unregister();
+    };
+  }, [registerOnChange, applyServerSettings, updateSettings, queryClient]);
 }

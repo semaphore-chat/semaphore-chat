@@ -3,14 +3,14 @@
  * as a kit toast (contexts/noticeChannel.ts) and paints the browser's `theme-color` with its ground. All
  * undone when it goes.
  */
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { useKitPalette, useToasts, type ToastTone } from '../../../kit';
 import {
   dismissNotice,
   useNotice,
   type NotificationSeverity,
 } from '../../../contexts/noticeChannel';
-import { setThemeColorOverride } from '../../../hooks/useThemeColorMeta';
+import { useThemeColorOverride } from '../../../hooks/useThemeColorMeta';
 import { useReplayClipJobs } from '../../../data/replayClipJobs';
 
 /** The kit's toast has three tones: a warning reads as a plain notice, an error as danger. */
@@ -45,16 +45,13 @@ function useNoticePresenter(): void {
 }
 
 export function ShellEffects(): null {
-  const { ground } = useKitPalette();
+  const { frame } = useKitPalette();
 
   useNoticePresenter();
   // A clip asked for here is made in the background: its ready or failed notice, wherever you are by then.
   useReplayClipJobs();
 
-  useLayoutEffect(() => {
-    setThemeColorOverride(ground);
-  }, [ground]);
-  useLayoutEffect(() => () => setThemeColorOverride(null), []);
+  useThemeColorOverride(frame);
 
   return null;
 }

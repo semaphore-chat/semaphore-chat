@@ -15,8 +15,8 @@ hyphens. The export `States` in `KitButton.stories.tsx` is `kit-button--states`.
 The stories show each component in dark, light and tinted colour, and in its
 states. Copy from them, not from a picture.
 
-Sixty-two components exist so far: Text, Button, Icon, IconButton, PillButton (native kit only so far), KeyCap,
-Tabs, Switch, Checkbox, RadioGroup, Slider, TextField, SelectField, Avatar,
+Sixty-four components exist so far: Text, Button, Icon, IconButton, PillButton (native kit only so far), KeyCap,
+Tabs, Switch, Checkbox, RadioGroup, Slider, TrimTimeline (web kit only so far), TextField, SelectField, Avatar,
 AvatarStack, MediaTile, SplitHandle (native kit only), VideoPreview, Badge, Pill, Spinner, LinearProgress, SignalBars,
 MediaLoading, LevelMeter, Skeleton, Alert, LoadState,
 Toast, ListRow, ActionArea (web kit only so far), PickerGrid, Table, Menu, Popover, Tooltip, Dialog, ConfirmDialog, MediaViewer, Island,
@@ -105,7 +105,7 @@ with the `text` variant.
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
 |`variant`|`title`, `section`, `name`, `body`, `bodyStrong`, `meta`, `small`, `tag`|`body`|The type style. The sizes are in the Tokens and colour chapter.|
-|`tone`|`default`, `secondary`, `dim`, `accent`, `danger`|`default`|The colour role of the words.|
+|`tone`|`default`, `secondary`, `dim`, `accent`, `positive` (web), `danger`|`default`|The colour role of the words.|
 |`as`|`span`, `p`, `div`, `label`, `h1` to `h6`|none|The page element, for structure. It does not change the look.|
 |`truncate`|true, false|false|Cuts long text to one line with an ellipsis.|
 |`preserveSpaces`|true, false|false|Web. Shows runs of spaces as they are (a name to be typed back); lines still wrap. GPUI and Compose text does already.|
@@ -408,11 +408,12 @@ single on or off (use Switch or Checkbox).
 |`labelHidden`|true, false|false|Hides the group label from the eye. It still names the group.|
 |`options`|a list of `value`, `label`, and optionally `description` and `disabled`|none (required)|The choices.|
 |`orientation`|`vertical`, `horizontal`|`vertical`|How the options are laid out.|
+|`appearance`|`list`, `tiles`|`list`|`tiles`: boxes in a row (two across on a phone), each label over its description, the chosen one filled. For a few short choices compared side by side, such as how much to capture; not for long labels. Web kit only so far: the desktop dialog draws its own ([#1778](https://github.com/semaphore-chat/semaphore-chat/issues/1778)).|
 |`disabled`|true, false|false|The whole group is not available.|
 
 Stories: `kit-radio-group--states`, `kit-radio-group--focused`,
 `kit-radio-group--long-label`, `kit-radio-group--radio-group-light`,
-`kit-radio-group--radio-group-tinted`.
+`kit-radio-group--radio-group-tinted`, `kit-radio-group--tiles`.
 
 ## TriState
 
@@ -473,6 +474,38 @@ Stories: `kit-slider--states`, `kit-slider--focused`,
 `kit-slider--focused-at-min`, `kit-slider--focused-at-max`,
 `kit-slider--formatted`, `kit-slider--long-label`,
 `kit-slider--slider-light`, `kit-slider--slider-tinted`.
+
+## TrimTimeline
+
+A start and an end handle over one bar with a time ruler, the selection between
+them, and "Start", "Duration" and "End" under it.
+
+**Use it when** the user cuts a stretch out of a recording.
+
+**Do not use it when** one number is chosen (use Slider).
+
+|Prop|Values|Default|Meaning|
+|---|---|---|---|
+|`max`|whole seconds|none (required)|The recording's length.|
+|`start`, `end`|whole seconds|none (required)|The selection, at least a second long.|
+|`onStartChange`, `onEndChange`|functions|none (required)|A handle moved.|
+|`onSeek`|a function|none|A press away from the handles seeks the preview. Without it the press moves the nearer handle there.|
+|`playhead`|seconds|none|The preview's position, drawn as a line.|
+|`formatValue`|a function from seconds to text|none (required)|The ruler, the times and what each handle is read as.|
+|`hint`|text|none|A line under the times.|
+
+The handles are sliders named "Trim start time" and "Trim end time": arrows
+move 1 s (Shift or Page Up and Down: 10 s), Home and End go as far as the
+handle can. The ruler labels every 30 s, every minute past 5 minutes, fewer on
+a phone or wherever the labels would not fit. A finger takes a handle from 22 px
+away and the drag does not scroll.
+
+Web kit only so far: the desktop client draws its own timeline in
+`replay/trim.rs`
+([#1778](https://github.com/semaphore-chat/semaphore-chat/issues/1778)).
+
+Stories: `kit--trim-timeline--states`, `kit--trim-timeline--trim-timeline-light`,
+`kit--trim-timeline--trim-timeline-tinted`, `kit--trim-timeline--narrow`.
 
 ## TextField
 
@@ -569,6 +602,7 @@ picked).
 |`swatches`|a list of `value` (`#rrggbb`) and `label`|none (required)|The ready-made colours. `label` names each swatch for screen readers and as its tooltip.|
 |`helper`|text|none|A line of help under the hex field.|
 |`disabled`|true, false|false|Nothing can change it.|
+|`onPreview`|a function|none|Web only so far. Adds a ColourPicker at the end of the hex field, named "`label` picker". Called with each color passed over while it is dragged and with none when that ends: draw it without saving. `onChange` gets the settled color once.|
 |`labelHidden`|true, false|false|Hides the label from the eye (a heading above already says it). It still names the group.|
 
 On a touch screen (a coarse pointer) each swatch takes a press over
@@ -595,7 +629,55 @@ draws a name in a colour on the dark and light themes, and `ColourDot` marks a r
 Stories: `kit-colour-field--default`, `kit-colour-field--custom`,
 `kit-colour-field--disabled`, `kit-colour-field--narrow`,
 `kit-colour-field--light`, `kit-colour-field--tinted`,
-`kit-colour-field--none`. Desktop also `--invalid`.
+`kit-colour-field--none`, `kit-colour-field--picker`,
+`kit-colour-field--picker-narrow-light`. Desktop also `--invalid`.
+
+## ColourPicker
+
+The browser's own color picker (`input type="color"`) behind a round swatch of
+the current color, with the tooltip "Pick a color". Web only so far; the desktop
+and Android kits follow.
+
+**Use it when** a color that can be anything is worth finding by eye. It is
+normally part of a ColourField (`onPreview`), beside the hex field.
+
+**Do not use it when** the choice is one of a fixed few (RadioGroup, or a
+ColourField's swatches alone), or alone where someone must be able to type the
+color.
+
+|Prop|Values|Default|Meaning|
+|---|---|---|---|
+|`label`|text|none (required)|The accessible name.|
+|`value`|`#rrggbb`|none (required)|The color the swatch shows.|
+|`onPreview`|a function|none|Each color passed over while picking, then none once the choice is made.|
+|`onChange`|a function|none (required)|Called once with the color the picker rested on for 600 ms, or had when it lost focus or went away. Not called when that is the color it started on.|
+|`disabled`|true, false|false|Nothing can change it.|
+
+On a touch screen it takes a press over `layout.touchTarget`. Stories:
+`kit-colour-field--picker`, `kit-colour-field--picker-narrow-light`.
+
+## ThemeGrid
+
+A grid of looks to pick one of: each tile is a small drawing of the app (frame,
+two islands, accent bar, lines of text, composer) in the look's own colors, with
+its name below. Web only so far; the desktop and Android kits follow.
+
+**Use it when** the user picks a whole look: the themes in Settings > Appearance.
+
+**Do not use it when** the choice is one color (ColourField) or a few named
+options (RadioGroup).
+
+|Prop|Values|Default|Meaning|
+|---|---|---|---|
+|`label`|text|none (required)|Names the radio group. Say it in a heading too: it is not drawn.|
+|`value`|an option's `value` or none (`null` on the web)|none (required)|The picked tile.|
+|`onChange`|a function|none (required)|Called with the picked option's `value`.|
+|`options`|a list of `value`, `name`, `line`, `highContrast` and `palette`|none (required)|The tiles. A tile reads its name, then its line, then "High contrast." where it applies.|
+
+Tiles are native radios, so the arrows move and pick. A grid has at least three
+columns, and tiles of 132 px or more where there is room. The picked tile has a
+2 px ring in `text` with a gap, a check and a heavier name: never color alone.
+Stories: `kit-theme-grid--dark`, `--light`, `--none-picked`.
 
 ## PictureField
 
@@ -687,7 +769,8 @@ name goes beside it. For a person, use Avatar.
 
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
-|`colour`|`#rrggbb`; on the web also `null`|none (required)|The role's stored colour, drawn through the role-colour rule ([Role colours](tokens-and-colour.md#role-colours)); anything else is `text`.|
+|`colour`|`#rrggbb`; on the web also `null`|none|The role's stored colour, drawn through the role-colour rule ([Role colours](tokens-and-colour.md#role-colours)); anything else is `text`.|
+|`tone`|`positive`|none|Web. A status instead of a colour: the green dot beside "Recording", with the words next to it.|
 
 It is hidden from screen readers. Stories: `kit-colour-field--dots`; desktop also
 `--dots-light`.
@@ -707,7 +790,7 @@ whichever theme is on now.
 |`name`|text|none (required)|The name drawn. A long one is cut with an ellipsis.|
 |`colour`|`#rrggbb` or none (`null` on the web)|none (required)|The chosen colour; none draws `text`.|
 
-Both themes are derived from the colour and intensity in use. It is a group named
+The two halves use the palettes of the dark and the light look in use (a named theme or a custom look). It is a group named
 "Name preview"; each half says which theme it shows. Stories:
 `kit-colour-field--preview`; desktop also `--preview-light`.
 
@@ -1026,7 +1109,8 @@ client it is this component. Stories: `kit-split-handle`,
 
 ## VideoPreview
 
-A 16:9 box holding a video the screen drives itself. It draws no controls and has no source of its own: the owner
+A 16:9 box holding a video the screen drives itself, at most 40% of the window high (the picture is letterboxed
+then; web kit). It draws no controls and has no source of its own: the owner
 sets both through `videoRef`, and its buttons are the player.
 
 **Use it when** the screen has to play, seek and loop a video from its own controls, such as the replay trim.
@@ -1646,15 +1730,16 @@ optional `inset`.
 |`fill`|true, false|false|In a row: this Stack takes the room the others leave, and text in it can cut with an ellipsis (`truncate`). Use it for the name and line beside an avatar. It is for a child of a row only.|
 |`align`|`stretch`, `start`|`stretch`|In a column: `start` keeps each child its own width (a Pill under a name), never wider than the Stack.|
 |`wrap`|true, false|false|In a row: children that do not fit go to the next line, each no wider than the row (a row of buttons or fields on a phone).|
+|`justify`|`start`, `center`|`start`|In a row: `center` puts the children in the middle of the width (a video's controls).|
 |`inset`|`xs`, `sm`, `md`, `lg`, `xl`|none|Space at both sides, from the space tokens. Use it to line text or a button up with inset content beside it (the reason and Stop under a soundboard's PickerGrid). Not for padding a whole panel: the Card, Popover or Sheet does that.|
 
 A row is for a few pieces that belong together on one line: an avatar, a name with
 its line under it, and a control at the end (a header, the user's card, a voice
 room's title). A list of things is still ListRows. A row centres its children on the
-cross axis; there is no justify. `wrap` lets a row of controls (two time fields, a
+cross axis; `justify` `center` puts them in the middle of the width. `wrap` lets a row of controls (two time fields, a
 few buttons) break onto more lines on a phone instead of overflowing.
 
-`direction`, `fill`, `align`, `wrap` and `inset` are web kit only so far; the native kit has not
+`direction`, `fill`, `align`, `wrap`, `justify` and `inset` are web kit only so far; the native kit has not
 caught up (see [Extending the system](extending.md#the-native-kit-is-catching-up)).
 
 Web kit only so far; the native kit has not caught up (see
@@ -2691,13 +2776,13 @@ confirmation too; keep the safe action first.
 |`children`|content|none|The body, such as a field. It sits between the description and the actions.|
 |`actions`|Buttons|none (required)|The buttons, safe action first.|
 |`initialFocus`|a ref|none|Where focus starts instead of the first action, for a dialog whose first step is in its body (a field to type in). GPUI: `focus_body()`, and `aria_note` adds a body line to what describes the dialog.|
-|`size`|`sm`, `md`|`sm`|The width. `sm` is 400 pixels and `md` is 560. On a narrow screen the dialog keeps the page gutter on both sides.|
+|`size`|`sm`, `md`, `lg`|`sm`|The width. `sm` is 400 pixels, `md` is 560 and `lg` is 1000 (a dialog built around a video or a timeline; web kit only so far). On a narrow screen the dialog keeps the page gutter on both sides.|
 |`scroll`|`dialog`, `body`|`dialog`|What scrolls when the content is taller than the screen: the whole box, or (`body`) only the content, so the title and the actions stay in view. Use `body` for a long form with a Save. Web only so far.|
 
 Stories: `kit-dialog--confirm`, `kit-dialog--with-content`,
 `kit-dialog--phone`, `kit-dialog--confirm-light`,
 `kit-dialog--confirm-tinted`, `kit-dialog--with-select`,
-`kit-dialog--from-card`, `kit-dialog--long-content`.
+`kit-dialog--from-card`, `kit-dialog--long-content`, `kit-dialog--large`.
 
 ## ConfirmDialog
 
@@ -2871,7 +2956,8 @@ a member list. Every part of a screen sits on an island.
 **Do not use it when** you want a block inside an island. Use Card. Do not put
 an island inside an island.
 
-An island has no border and is lifted by a shadow. It does not set the gap to
+An island is lifted by a shadow. It has no border, except in a high contrast
+theme, where the web draws its `edge` outline. It does not set the gap to
 the next island. The layout does. In a row of islands, give each one its width
 from the layout, because an island is only as wide as its content.
 
