@@ -108,13 +108,15 @@ impl Session {
         });
         let (queue, sounds) = sync_channel(SOUND_QUEUE);
         let worker = shared.clone();
-        let thread = std::thread::Builder::new()
-            .name("replay-sound".into())
-            .spawn(move || work(worker, &folder, limits, frames, sounds))?;
+        // Before the worker runs: a recording that ends at once must find them to take out.
         taps.install_share(id, queue.clone());
         if voices {
             taps.install_voices(id, queue.clone());
         }
+        let thread = std::thread::Builder::new()
+            .name("replay-sound".into())
+            .spawn(move || work(worker, &folder, limits, frames, sounds))
+            .inspect_err(|_| taps.remove(id))?;
         Ok(Self {
             shared,
             queue,
@@ -146,7 +148,9 @@ impl Session {
     pub(crate) fn set_voices(&self, on: bool) -> Option<Receiver<()>> {
         let shared = &self.shared;
         if on {
-            if shared.state() == ReplayState::Recording {
+            // Held over the install, so an ending can't come between and leave them in.
+            let state = shared.state.lock().unwrap_or_else(|p| p.into_inner());
+            if *state == ReplayState::Recording {
                 shared.taps.install_voices(shared.id, self.queue.clone());
             }
             return None;
