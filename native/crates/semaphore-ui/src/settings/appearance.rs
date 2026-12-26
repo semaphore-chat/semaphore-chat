@@ -80,7 +80,11 @@ fn custom(look: &CustomLook, mode: ThemeMode) -> ThemeInput {
 
 /// What `mode` is drawn in.
 pub fn input_of(appearance: &Appearance, mode: ThemeMode) -> ThemeInput {
-    match appearance.look(mode) {
+    input_of_look(appearance, mode, appearance.look(mode))
+}
+
+fn input_of_look(appearance: &Appearance, mode: ThemeMode, look: ThemeLook) -> ThemeInput {
+    match look {
         ThemeLook::Theme { id } => themes::named_theme(&id, mode).map_or_else(
             || plain(appearance.base, mode, appearance.intensity),
             ThemeInput::named,
@@ -224,32 +228,9 @@ fn custom_patch(mode: ThemeMode, pick: CustomPick) -> AppearancePatch {
     }
 }
 
-/// A tile picked in `mode`'s grid. With the system's mode not followed, it also switches to the
-/// tile's mode.
-fn theme_patch(appearance: &Appearance, mode: ThemeMode, pick: ThemePick) -> AppearancePatch {
-    let mut patch = AppearancePatch {
-        mode: (!appearance.match_system).then_some(mode),
-        ..AppearancePatch::default()
-    };
-    match mode {
-        ThemeMode::Dark => patch.dark_theme = Some(pick),
-        ThemeMode::Light => patch.light_theme = Some(pick),
-    }
-    patch
-}
-
 /// `mode`'s tiles: Custom first, then the named themes. With the place of the chosen one.
 pub(super) fn tiles(appearance: &Appearance, mode: ThemeMode) -> (Vec<ThemeTile>, Option<usize>) {
-    let own = appearance
-        .themes
-        .as_ref()
-        .and_then(|own| own.custom(mode))
-        .map(|look| custom(look, mode))
-        .or_else(|| {
-            let own = appearance.themes.as_ref()?;
-            Some(plain(own.custom_base, mode, own.custom_intensity))
-        })
-        .unwrap_or_else(|| input_of(appearance, mode));
+    let own = input_of_look(appearance, mode, appearance.custom_tile(mode));
     let mut tiles = vec![ThemeTile {
         key: "custom".into(),
         name: themes::CUSTOM.into(),
@@ -257,11 +238,7 @@ pub(super) fn tiles(appearance: &Appearance, mode: ThemeMode) -> (Vec<ThemeTile>
         input: own,
     }];
     tiles.extend(themes::themes_of(mode).map(|theme| {
-        let description = if theme.high_contrast {
-            format!("{} {}.", theme.line, themes::HIGH_CONTRAST)
-        } else {
-            theme.line.to_owned()
-        };
+        let description = themes::tile_description(theme);
         ThemeTile {
             key: theme.id.into(),
             name: theme.name.into(),
@@ -269,14 +246,10 @@ pub(super) fn tiles(appearance: &Appearance, mode: ThemeMode) -> (Vec<ThemeTile>
             input: ThemeInput::named(theme),
         }
     }));
-    let pick = appearance.themes.as_ref().and_then(|own| own.pick(mode));
-    let selected = match pick {
-        None => Some(0),
-        Some(id) => tiles
-            .iter()
-            .skip(1)
-            .position(|t| t.key == id)
-            .map(|i| i + 1),
+    let selected = match appearance.shown_pick(mode) {
+        None => None,
+        Some(ThemePick::Custom) => Some(0),
+        Some(ThemePick::Named { id }) => tiles.iter().position(|t| t.key == id),
     };
     (tiles, selected)
 }
@@ -612,9 +585,8 @@ impl AppearanceSettings {
         };
         // Without "Match system" only the mode in use shows a pick: a tile in the other grid
         // picks it and switches the mode.
-        let active = appearance.match_system || appearance.mode == mode;
         let (tiles, selected) = tiles(appearance, mode);
-        let selected = selected.filter(|_| active);
+        let shown = appearance.shown_pick(mode);
         let keys: Vec<SharedString> = tiles.iter().map(|tile| tile.key.clone()).collect();
         let view = cx.weak_entity();
         let grid = ThemeGrid::new(id, name, tiles, selected, move |index, _, cx| {
@@ -627,17 +599,15 @@ impl AppearanceSettings {
                 };
                 // The chosen tile again changes nothing.
                 if selected != Some(index) {
-                    this.update(theme_patch(&this.view.appearance, mode, pick), cx);
+                    this.update(this.view.appearance.pick_patch(mode, pick), cx);
                 }
             })
             .ok();
         });
-        let theme = appearance
-            .themes
-            .as_ref()
-            .and_then(|own| own.pick(mode))
-            .filter(|_| active)
-            .and_then(|id| themes::named_theme(id, mode));
+        let theme = match &shown {
+            Some(ThemePick::Named { id }) => themes::named_theme(id, mode),
+            _ => None,
+        };
         let start = theme.map(|theme| {
             let view = cx.weak_entity();
             let button = Button::new(
@@ -659,11 +629,8 @@ impl AppearanceSettings {
                 .child(button)
                 .children(themes::copy_note(theme).map(|note| caption(note, cx)))
         });
-        let controls = appearance
-            .themes
-            .as_ref()
-            .filter(|own| active && own.pick(mode).is_none())
-            .map(|_| self.custom_controls(mode, window, cx));
+        let controls =
+            (shown == Some(ThemePick::Custom)).then(|| self.custom_controls(mode, window, cx));
         section(name, cx)
             .when(appearance.match_system, |section| {
                 section.child(caption(used, cx))

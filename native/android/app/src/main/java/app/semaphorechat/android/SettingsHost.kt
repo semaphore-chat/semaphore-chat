@@ -22,6 +22,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import app.semaphorechat.android.kit.UiDispatcher
@@ -31,7 +32,9 @@ import app.semaphorechat.android.screens.AboutActions
 import app.semaphorechat.android.screens.AboutModel
 import app.semaphorechat.android.screens.AboutScreen
 import app.semaphorechat.android.screens.AboutText
+import app.semaphorechat.android.screens.AppearanceLoad
 import app.semaphorechat.android.screens.LicencesScreen
+import app.semaphorechat.android.screens.ModeChoice
 import app.semaphorechat.android.screens.PrivacyActions
 import app.semaphorechat.android.screens.PrivacyScreen
 import app.semaphorechat.android.screens.AppearanceActions
@@ -168,17 +171,36 @@ fun SettingsHost(
             )
         }
         SettingsSection.Appearance -> {
-            val appearance by model.store.appearance.collectOnMain()
+            val appearance by model.store.appearanceView.collectOnMain()
             val systemDark = isSystemInDarkTheme()
+            // Which grid is on top: the mode in use when the section opened or was last chosen
+            // here. A tile that switches the mode leaves the order, so the grid stays put.
+            var chosen by rememberSaveable { mutableStateOf<ModeChoice?>(null) }
+            // Remembered: the grids are two calls into Rust and every tile's colours.
+            val view = remember(appearance, systemDark, chosen) { appearanceModel(appearance, systemDark, chosen) }
+            val ready = view.load == AppearanceLoad.Ready
+            LaunchedEffect(ready, view.matchSystem) {
+                if (ready && !view.matchSystem && chosen == null) chosen = view.mode
+                if (view.matchSystem) chosen = null
+            }
             val actions = remember(settings) {
                 AppearanceActions(
-                    onMode = settings.appearance::setMode,
+                    onMode = {
+                        chosen = it
+                        settings.appearance.setMode(it)
+                    },
                     onMatchSystem = settings.appearance::setMatchSystem,
                     onColour = settings.appearance::setColour,
                     onIntensity = settings.appearance::setIntensity,
+                    onTheme = settings.appearance::pickTheme,
+                    onStart = settings.appearance::startFromTheme,
+                    onCustom = settings.appearance::changeCustom,
+                    onReset = settings.appearance::resetCustom,
+                    onRetrySave = settings.appearance::retrySave,
+                    onRetryRead = settings.appearance::retryRead,
                 )
             }
-            AppearanceScreen(appearanceModel(appearance, systemDark), actions, onBack = model::back)
+            AppearanceScreen(view, actions, onBack = model::back)
         }
         SettingsSection.Privacy -> model.remoteContent?.let { remote ->
             val privacy by remote.privacy.collectOnMain()

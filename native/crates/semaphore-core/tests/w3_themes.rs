@@ -393,6 +393,8 @@ async fn saves_go_one_at_a_time_and_what_waits_is_sent_after() {
         }
         assert_eq!(saves(&rig), 1);
         assert_eq!(shown_theme(&rig, ThemeMode::Light).as_deref(), Some("taxi"));
+        // Shown, and not yet the server's: an app keeps it only once this clears.
+        assert!(rig.core.appearance().saving);
         hold.send(()).unwrap();
         first.await.unwrap().unwrap();
         assert_eq!(saves(&rig), 2);
@@ -403,6 +405,7 @@ async fn saves_go_one_at_a_time_and_what_waits_is_sent_after() {
         );
         assert_eq!(shown_theme(&rig, ThemeMode::Light).as_deref(), Some("taxi"));
         assert!(!rig.core.appearance().save_failed);
+        assert!(!rig.core.appearance().saving);
     })
     .await;
 }
@@ -441,6 +444,7 @@ async fn try_again_sends_the_newest_of_what_was_refused() {
         hold.send(()).unwrap();
         assert!(first.await.unwrap().is_err());
         assert!(rig.core.appearance().save_failed);
+        assert!(!rig.core.appearance().saving);
         assert_eq!(shown_theme(&rig, ThemeMode::Dark).as_deref(), Some("ember"));
         rig.backend.w3.always_errors.lock().unwrap().clear();
         rig.core.retry_appearance_save().await.unwrap();

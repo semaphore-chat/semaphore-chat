@@ -307,6 +307,7 @@ private fun RoleAppearance(form: RoleEditForm, actions: RoleEditActions, editabl
                     noneLabel = RoleText.NO_COLOUR,
                     helper = RoleText.COLOUR_HELP,
                     enabled = editable,
+                    formDraft = true,
                     onInvalidChange = actions.onColourInvalid,
                     modifier = Modifier.testTag(RoleSettingsTags.COLOUR),
                 )

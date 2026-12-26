@@ -2,6 +2,9 @@
 
 package app.semaphorechat.android.screens
 
+import app.semaphorechat.android.kit.stories.themeOptions
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import app.semaphorechat.android.screens.SignInMethodsModel
 import app.semaphorechat.android.screens.SignInMethodsContent
 import androidx.activity.ComponentActivity
@@ -18,6 +21,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
+import app.semaphorechat.android.kit.RadioOption
+import app.semaphorechat.android.kit.SelectOption
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.runtime.getValue
@@ -581,5 +587,85 @@ class SettingsScreensTest {
         rule.onNodeWithContentDescription("Play Camera on and off").performClick()
         rule.onNodeWithText(VoiceSettingsText.PREVIEW_SILENT).assertDoesNotExist()
         assertEquals(listOf(CallSoundRow.Errors, CallSoundRow.Camera), played)
+    }
+
+    private fun grid(dark: Boolean, selected: String?) = ThemeGridModel(
+        if (dark) ModeChoice.Dark else ModeChoice.Light,
+        themeOptions(dark).take(3),
+        selected = selected,
+        canStart = selected != null && selected != "custom",
+    )
+
+    @Test
+    fun aTileIsPickedOnceAndANamedOneCanBeCopied() {
+        val picked = mutableListOf<Pair<ModeChoice, String>>()
+        val started = mutableListOf<ModeChoice>()
+        val themes = ThemesModel(listOf(grid(true, "midnight"), grid(false, null)), emptyList())
+        themed {
+            AppearanceScreen(
+                AppearanceModel(themes = themes),
+                AppearanceActions(onTheme = { mode, key -> picked += mode to key }, onStart = { started += it }),
+                onBack = {},
+            )
+        }
+        val chosen = themeOptions(true)[1]
+        rule.onNodeWithContentDescription("${chosen.name}. ${chosen.line}").performScrollTo().assertIsSelected().performClick()
+        rule.onNodeWithText(SharedWords.START_FROM_THEME).performScrollTo().performClick()
+        val light = themeOptions(false)[1]
+        rule.onNodeWithContentDescription("${light.name}. ${light.line}").performScrollTo().assertIsNotSelected().performClick()
+        assertEquals(listOf(ModeChoice.Light to light.key), picked)
+        assertEquals(listOf(ModeChoice.Dark), started)
+    }
+
+    @Test
+    fun eachCustomControlAndResetSendItsOwnChangeForItsMode() {
+        val changes = mutableListOf<Pair<ModeChoice, CustomChange>>()
+        val resets = mutableListOf<ModeChoice>()
+        val custom = ThemeCustomModel(
+            background = "#101418",
+            accent = "#8e75ff",
+            strength = "100",
+            shade = "soft",
+            shades = listOf(SelectOption("soft", "Soft"), SelectOption("deep", "Deep")),
+            stored = true,
+        )
+        val light = grid(false, "custom").copy(custom = custom)
+        val themes = ThemesModel(listOf(light), listOf(RadioOption("100", "Calm"), RadioOption("500", "Loud")))
+        themed {
+            AppearanceScreen(
+                AppearanceModel(mode = ModeChoice.Light, themes = themes),
+                AppearanceActions(onCustom = { mode, change -> changes += mode to change }, onReset = { resets += it }),
+                onBack = {},
+            )
+        }
+        rule.onNodeWithContentDescription("${SharedWords.BACKGROUND} (hex)").performScrollTo().performTextReplacement("#123456")
+        rule.onNodeWithContentDescription("${SharedWords.ACCENT} (hex)").performScrollTo().performTextReplacement("#654321")
+        rule.onNodeWithText("Loud").performScrollTo().performClick()
+        rule.onNodeWithContentDescription(SharedWords.SHADE).performScrollTo().performClick()
+        rule.onNodeWithText("Deep").performClick()
+        rule.onNodeWithText(SharedWords.RESET).performScrollTo().performClick()
+        assertEquals(
+            listOf(
+                CustomChange.Background("#123456"),
+                CustomChange.Accent("#654321"),
+                CustomChange.Strength("500"),
+                CustomChange.Shade("deep"),
+            ).map { ModeChoice.Light to it },
+            changes,
+        )
+        assertEquals(listOf(ModeChoice.Light), resets)
+    }
+
+    @Test
+    fun aFailedSaveAndAFailedReadOfferToTryAgain() {
+        var saves = 0
+        var reads = 0
+        var model by mutableStateOf(AppearanceModel(saveFailed = true))
+        themed { AppearanceScreen(model, AppearanceActions(onRetrySave = { saves++ }, onRetryRead = { reads++ }), onBack = {}) }
+        rule.onNodeWithText("Try again").performClick()
+        model = AppearanceModel(load = AppearanceLoad.Failed)
+        rule.onNodeWithText(SharedWords.THEMES_LOAD_FAILED).assertExists()
+        rule.onNodeWithText("Try again").performClick()
+        assertEquals(1 to 1, saves to reads)
     }
 }

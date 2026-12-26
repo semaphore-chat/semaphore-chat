@@ -309,6 +309,8 @@ pub struct AppearanceView {
     /// A change of mode or look was refused or never arrived. It stays as picked, not saved:
     /// `Core::retry_appearance_save`, or the next change, sends everything not saved.
     pub save_failed: bool,
+    /// A change of mode or look is on its way: `appearance` shows it, the server may yet refuse it.
+    pub saving: bool,
 }
 
 /// `Core::privacy`: the settings page's Privacy section. `ViewKey::Appearance` says when to read

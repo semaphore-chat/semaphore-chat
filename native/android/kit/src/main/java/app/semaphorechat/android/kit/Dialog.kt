@@ -93,7 +93,7 @@ private fun DialogBody(
                 .widthIn(max = DIALOG_WIDTH)
                 .fillMaxWidth()
                 .background(palette.surface, shape)
-                .border(Tokens.Border.Hairline, palette.hairline, shape)
+                .border(Tokens.Border.Hairline, if (palette.edged) palette.edge else palette.hairline, shape)
                 // Swallow taps so they don't reach the scrim.
                 .clickable(remember { MutableInteractionSource() }, indication = null, onClick = {})
                 .semantics { paneTitle = title }

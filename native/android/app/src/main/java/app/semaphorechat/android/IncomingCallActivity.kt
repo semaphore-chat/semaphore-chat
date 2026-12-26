@@ -78,7 +78,7 @@ class IncomingCallActivity : ComponentActivity() {
                 .collect { if (nothingLeft()) finish() }
         }
         setContent {
-            CoreTheme(DEFAULT_APPEARANCE) {
+            CoreTheme(rememberThemePicks(null)) {
                 KitRoot {
                     val answer by Answers.answer.collectOnMain()
                     val rung by ring.collectOnMain()

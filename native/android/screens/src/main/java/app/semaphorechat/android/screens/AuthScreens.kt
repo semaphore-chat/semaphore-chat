@@ -7,6 +7,7 @@
 
 package app.semaphorechat.android.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,6 +33,7 @@ import app.semaphorechat.android.kit.Button
 import app.semaphorechat.android.kit.ButtonSize
 import app.semaphorechat.android.kit.ButtonVariant
 import app.semaphorechat.android.kit.Island
+import app.semaphorechat.android.kit.Kit
 import app.semaphorechat.android.kit.SelectField
 import app.semaphorechat.android.kit.SelectOption
 import app.semaphorechat.android.kit.Spinner
@@ -111,6 +113,8 @@ private fun AuthFrame(content: @Composable ColumnScope.() -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxSize()
+            // The wordmark sits on the page itself, so the page is the ground, not a theme's frame.
+            .background(Kit.palette.ground)
             .safeDrawingPadding()
             .imePadding()
             .verticalScroll(rememberScrollState())
@@ -684,7 +688,7 @@ fun hostOf(url: String): String = url.substringAfter("://").trimEnd('/')
 @Composable
 fun StartScreen(state: StartState, onRetry: () -> Unit, onOtherServer: () -> Unit) {
     Box(
-        modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(Tokens.Layout.Gutter),
+        modifier = Modifier.fillMaxSize().background(Kit.palette.ground).safeDrawingPadding().padding(Tokens.Layout.Gutter),
         contentAlignment = Alignment.Center,
     ) {
         Column(
