@@ -3,6 +3,7 @@ import { useFileCache } from "../contexts/AvatarCacheContext";
 import { getAccessToken } from "../utils/tokenService";
 import { fetchWithSession } from "../utils/authenticatedFetch";
 import { getApiUrl } from "../config/env";
+import { MAX_ORIGINAL_PREVIEW_BYTES } from "../constants/messages";
 import type { FileMetadata } from "../types/message.type";
 
 interface FileState {
@@ -36,7 +37,9 @@ const requestKeyOf = (
  * original: images show a bounded preview while the full file is fetched
  * only when it is actually opened (the lightbox). If the thumbnail request
  * fails, the hook falls back to the original, so a missing or broken
- * thumbnail never leaves a blank attachment.
+ * thumbnail never leaves a blank attachment. Only an original whose
+ * `originalSize` is known and at most `MAX_ORIGINAL_PREVIEW_BYTES` stands in;
+ * otherwise `error` is set and the caller shows a file tile.
  *
  * The starting state for a file id (loading, or an already-cached blob) is
  * derived during render, not set from the effect: the effect only ever
@@ -53,13 +56,16 @@ export const useAuthenticatedFile = (
     fetchBlob?: boolean; // Default: true
     fetchMetadata?: boolean; // Default: false
     fetchThumbnail?: boolean; // Default: false; supersedes fetchBlob, with original fallback
+    originalSize?: number; // Bytes; needed for the original to stand in for a thumbnail
   }
 ) => {
   const {
     fetchBlob = true,
     fetchMetadata = false,
     fetchThumbnail = false,
+    originalSize,
   } = options || {};
+  const originalFits = originalSize !== undefined && originalSize <= MAX_ORIGINAL_PREVIEW_BYTES;
   const fileCache = useFileCache();
   const key = requestKeyOf(fileId, fetchBlob, fetchMetadata, fetchThumbnail);
 
@@ -116,7 +122,8 @@ export const useAuthenticatedFile = (
     const fetchData = async () => {
       try {
         if (fetchThumbnail) {
-          const url = await fileCache.fetchThumbnail(fileId).catch(async () => {
+          const url = await fileCache.fetchThumbnail(fileId).catch(async (thumbnailError: unknown) => {
+            if (!originalFits) throw thumbnailError;
             // The original stands in: hold that one too (unless this request is already over).
             if (!isCancelled) releases.push(fileCache.hold(fileId));
             return fileCache.getBlob(fileId) ?? (await fileCache.fetchBlob(fileId));
@@ -155,7 +162,7 @@ export const useAuthenticatedFile = (
       isCancelled = true;
       releases.forEach((release) => release());
     };
-  }, [key, fileId, fetchBlob, fetchMetadata, fetchThumbnail, fileCache]);
+  }, [key, fileId, fetchBlob, fetchMetadata, fetchThumbnail, originalFits, fileCache]);
 
   return {
     blobUrl: state.blobUrl,

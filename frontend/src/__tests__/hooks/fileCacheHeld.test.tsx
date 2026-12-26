@@ -67,7 +67,7 @@ describe('a file on screen', () => {
 
   it('keeps the whole file it fell back to when there is no thumbnail', async () => {
     failing.add('/thumbnail');
-    const view = setup({ fetchThumbnail: true });
+    const view = setup({ fetchThumbnail: true, originalSize: 1000 });
     await waitFor(() => expect(view.result.current.file.blobUrl).not.toBeNull());
     const url = view.result.current.file.blobUrl;
 

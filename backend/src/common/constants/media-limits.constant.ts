@@ -30,3 +30,9 @@ export const MEDIA_SLOT_WAIT_MS = 10_000;
  * size counts as unknown and the `-max_pixels` cap still applies.
  */
 export const IMAGE_HEADER_MAX_BYTES = 512 * 1024;
+
+/**
+ * Largest image file handed to ffprobe/ffmpeg, which read a whole image into
+ * memory. A bigger one is stored without dimensions or a thumbnail.
+ */
+export const IMAGE_DECODE_MAX_BYTES = 50 * 1024 * 1024;

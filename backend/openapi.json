@@ -12687,7 +12687,7 @@
             "format": "int64"
           },
           "attachmentTypeCaps": {
-            "description": "Per-MIME-type attachment caps; the effective cap is the smaller of these and maxFileSizeBytes.",
+            "description": "Per-MIME-type attachment caps, each equal to maxFileSizeBytes: there is\none limit. Kept for apps that read them.",
             "allOf": [
               {
                 "$ref": "#/components/schemas/AttachmentTypeCapsDto"
@@ -12825,9 +12825,9 @@
           },
           "maxFileSizeBytes": {
             "type": "integer",
-            "description": "Maximum file size allowed for uploads in bytes.\nExample: 524288000 = 500MB",
+            "description": "Maximum file size allowed for uploads in bytes.\nExample: 1073741824 = 1GB",
             "minimum": 1048576,
-            "maximum": 1073741824,
+            "maximum": 2146435072,
             "format": "int64"
           },
           "name": {

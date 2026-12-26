@@ -76,7 +76,7 @@ metadata:
   labels:
     {{- include "semaphore-chat.labels" . | nindent 4 }}
   annotations:
-    {{- toYaml (merge (dict "nginx.ingress.kubernetes.io/proxy-request-buffering" "off") (deepCopy (.Values.ingress.annotations | default dict))) | nindent 4 }}
+    {{- toYaml (merge (dict "nginx.ingress.kubernetes.io/proxy-request-buffering" "off" "nginx.ingress.kubernetes.io/proxy-body-size" (.Values.ingress.uploadBodySize | default "2048m")) (deepCopy (.Values.ingress.annotations | default dict))) | nindent 4 }}
 spec:
   ingressClassName: {{ .Values.ingress.className }}
   rules:

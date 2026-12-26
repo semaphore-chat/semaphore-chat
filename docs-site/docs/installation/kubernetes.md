@@ -147,7 +147,7 @@ The chart configures path-based routing through an NGINX ingress with annotation
 | `/api` | Backend | REST API |
 | `/socket.io` | Backend | WebSocket real-time events |
 
-**Uploads:** when `ingress.className` contains `nginx`, the chart adds a second Ingress (`<release>-semaphore-chat-upload`, the exact path `/api/file-upload`) with `nginx.ingress.kubernetes.io/proxy-request-buffering: "off"`, so a large upload streams to the backend and an expired sign-in is refused before the file is sent. It copies `ingress.annotations`, including `proxy-body-size`. With another ingress controller, make sure it does not cut requests that take long to arrive (Traefik does after 60 seconds by default: `respondingTimeouts.readTimeout`), allows bodies of 512 MB, and does not buffer them. See [Large uploads behind your own proxy](docker-compose.md#large-uploads-behind-your-own-proxy).
+**Uploads:** when `ingress.className` contains `nginx`, the chart adds a second Ingress (`<release>-semaphore-chat-upload`, the exact path `/api/file-upload`) with `nginx.ingress.kubernetes.io/proxy-request-buffering: "off"`, so a large upload streams to the backend and an expired sign-in is refused before the file is sent. It copies `ingress.annotations`, except that its `proxy-body-size` is `ingress.uploadBodySize` (`2048m`); the main Ingress keeps the `512m` of the annotations. With another ingress controller, make sure it does not cut requests that take long to arrive (Traefik does after 60 seconds by default: `respondingTimeouts.readTimeout`), allows bodies of 2048 MB (or at least your **Max file size**), and does not buffer them. See [Large uploads behind your own proxy](docker-compose.md#large-uploads-behind-your-own-proxy).
 
 **TLS modes:**
 

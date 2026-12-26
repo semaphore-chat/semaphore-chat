@@ -302,8 +302,11 @@ export const mediaChannel = addChannel('media', 'media', (ctx) => [
   makeMsg(ctx, cy.id, 40, text(''), { attachments: [file(sizedImageId('tiny', 16, 16), 'favicon.png', 'image/png', 'IMAGE', 900)] }),
 ]);
 
-/** One image backed by a server thumbnail, one without, and one below the bound. */
-addChannel('thumbs', 'image-thumbnails', (ctx) => [
+/**
+ * One image backed by a server thumbnail, one without, one below the bound, and one too large to
+ * load without a thumbnail (a file tile).
+ */
+export const thumbsChannel = addChannel('thumbs', 'image-thumbnails', (ctx) => [
   ...filler(ctx, 90),
   makeMsg(ctx, ava.id, 50, text('dashboard, served from its thumbnail'), {
     attachments: [file(sizedImageId('thumb-land', 1600, 900), 'dashboard.jpg', 'image/jpeg', 'IMAGE', 2_400_000, true)],
@@ -313,6 +316,9 @@ addChannel('thumbs', 'image-thumbnails', (ctx) => [
   }),
   makeMsg(ctx, cy.id, 40, text('below the 480 px bound, so there is no thumbnail'), {
     attachments: [file(sizedImageId('thumb-tiny', 16, 16), 'favicon.png', 'image/png', 'IMAGE', 900)],
+  }),
+  makeMsg(ctx, di.id, 35, text('the full survey scan'), {
+    attachments: [file('edge-chat-file-huge', 'survey-scan-full-resolution.png', 'image/png', 'IMAGE', 60_000_000)],
   }),
 ]);
 
@@ -672,6 +678,8 @@ export function chatHandlers(scenario: Scenario = edgeChatScenario, opts: ChatHa
       if (!m) return undefined;
       return svgResponse(placeholderPhoto(id, Number(m[1]), Number(m[2]), `${m[1]}×${m[2]}`));
     }),
+
+    http.get('/api/file/edge-chat-file-huge/thumbnail', () => new HttpResponse(null, { status: 404 })),
 
     // External media the app loads straight from the web (GIF embeds, link-preview og:images/favicons).
     http.get('https://media.giphy.com/*', () => svgResponse(placeholderPhoto('giphy', 480, 270, 'GIF'))),

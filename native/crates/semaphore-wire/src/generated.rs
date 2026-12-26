@@ -6251,7 +6251,8 @@ pub mod types {
         don't send it: the app hides the button for them.*/
         #[serde(rename = "appBrowserLogin")]
         pub app_browser_login: bool,
-        ///Per-MIME-type attachment caps; the effective cap is the smaller of these and maxFileSizeBytes.
+        /**Per-MIME-type attachment caps, each equal to maxFileSizeBytes: there is
+        one limit. Kept for apps that read them.*/
         #[serde(rename = "attachmentTypeCaps")]
         pub attachment_type_caps: AttachmentTypeCapsDto,
         /**The desktop app can sign in through the browser (POST
@@ -8757,7 +8758,7 @@ pub mod types {
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
         pub description: ::std::option::Option<UpdateInstanceSettingsDtoDescription>,
         /**Maximum file size allowed for uploads in bytes.
-        Example: 524288000 = 500MB*/
+        Example: 1073741824 = 1GB*/
         #[serde(
             rename = "maxFileSizeBytes",
             skip_serializing_if = "::std::option::Option::is_none",

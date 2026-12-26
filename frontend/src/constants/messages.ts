@@ -37,3 +37,6 @@ export const ACCEPTED_FILE_TYPES = [
   'application/zip',
   'text/*',
 ].join(',');
+
+/** The largest original a picture tile shows in place of a missing thumbnail. */
+export const MAX_ORIGINAL_PREVIEW_BYTES = 25 * 1024 * 1024;

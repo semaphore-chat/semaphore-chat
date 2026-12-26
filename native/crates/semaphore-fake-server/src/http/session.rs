@@ -273,13 +273,6 @@ async fn public_settings(State(inner): State<Arc<Inner>>) -> Response {
         "name": "Semaphore fake server",
         "registrationMode": "INVITE_ONLY",
         "maxFileSizeBytes": 10 * 1024 * 1024,
-        // The backend's `attachmentCapFor` numbers.
-        "attachmentTypeCaps": {
-            "imageBytes": 25 * 1024 * 1024,
-            "videoBytes": 500 * 1024 * 1024,
-            "audioBytes": 50 * 1024 * 1024,
-            "documentBytes": 100 * 1024 * 1024,
-        },
         "maxMessageLength": 4000,
         "gifSearchEnabled": false,
         "passwordResetEnabled": false,
@@ -297,6 +290,14 @@ async fn public_settings(State(inner): State<Arc<Inner>>) -> Response {
         let accounts = crate::lock(&inner.accounts);
         for (key, value) in &accounts.public_settings {
             object.insert(key.clone(), value.clone());
+        }
+        // As the backend sends them: each is the one limit, unless a control sets its own.
+        if !object.contains_key("attachmentTypeCaps") {
+            let limit = object["maxFileSizeBytes"].clone();
+            let caps = json!({
+                "imageBytes": limit, "videoBytes": limit, "audioBytes": limit, "documentBytes": limit,
+            });
+            object.insert("attachmentTypeCaps".into(), caps);
         }
         if accounts.old_server {
             object.insert("apiLevel".into(), serde_json::Value::Null);

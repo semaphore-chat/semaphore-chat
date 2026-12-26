@@ -191,8 +191,8 @@ async fn an_update_out_of_bounds_is_a_validation_failure() {
             "maxFileSizeBytes must not be less than 1048576",
         ),
         (
-            json!({ "maxFileSizeBytes": 1_073_741_825i64 }),
-            "maxFileSizeBytes must not be greater than 1073741824",
+            json!({ "maxFileSizeBytes": 2_146_435_073i64 }),
+            "maxFileSizeBytes must not be greater than 2146435072",
         ),
         (
             json!({ "registrationMode": "SOMETIMES" }),

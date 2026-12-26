@@ -766,6 +766,9 @@ impl AppMedia {
 
     /// An image attachment at full size, for the viewer.
     pub fn full_image(&self, attachment: &AttachmentView) -> MediaRef {
+        if too_large_to_draw(attachment) {
+            return MediaRef::Missing;
+        }
         self.fetch_file(
             file_path(&self.server, &attachment.file_id, false),
             attachment.file_id.clone(),
@@ -805,6 +808,9 @@ impl MediaSource for AppMedia {
             return MediaRef::Missing;
         }
         let thumbnail = attachment.has_thumbnail;
+        if !thumbnail && too_large_to_draw(attachment) {
+            return MediaRef::Missing;
+        }
         self.fetch_file(
             file_path(&self.server, &attachment.file_id, thumbnail),
             attachment.file_id.clone(),
@@ -868,6 +874,12 @@ impl MediaSource for AppMedia {
     fn gif(&self, url: &str) -> MediaRef {
         self.third_party(ThirdPartyKind::Gif, url)
     }
+}
+
+/// Whether the file itself is over what is decoded ([`MAX_IMAGE_BYTES`]), so it isn't fetched
+/// to be drawn.
+fn too_large_to_draw(attachment: &AttachmentView) -> bool {
+    attachment.size_bytes > MAX_IMAGE_BYTES as u64
 }
 
 /// Creates `directory` (and its parents) for this user only: mode 0700 on Unix. Used for files
@@ -1248,6 +1260,64 @@ mod tests {
             decodable(&huge),
             Err(Refusal::TooManyBytes(MAX_IMAGE_BYTES + 1))
         );
+    }
+
+    #[test]
+    fn a_picture_over_the_decode_limit_is_not_fetched() {
+        struct Stopped;
+        impl semaphore_core::platform::Clock for Stopped {
+            fn now_ms(&self) -> u64 {
+                0
+            }
+        }
+        impl semaphore_core::platform::EventSink for Stopped {
+            fn on_event(&self, _: semaphore_core::CoreEvent) {}
+        }
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("runtime");
+        let media = AppMedia {
+            server: semaphore_ui::kit::story_server(),
+            core: Arc::new(Core::new(Arc::new(Stopped), Arc::new(Stopped))),
+            exec: Exec::new(runtime.handle().clone(), Arc::default()),
+            store: Arc::default(),
+            previews: Arc::new(PreviewFetcher::new(false)),
+            arrived: async_channel::unbounded().0,
+            community: RefCell::new(None),
+            upload_previews: Default::default(),
+        };
+        let picture = |file_id: &str, size_bytes, has_thumbnail| AttachmentView {
+            file_id: file_id.into(),
+            filename: "a.png".into(),
+            mime_type: "image/png".into(),
+            size_bytes,
+            kind: AttachmentKind::Image,
+            has_thumbnail,
+            width: None,
+            height: None,
+        };
+        let over = MAX_IMAGE_BYTES as u64 + 1;
+
+        let large = picture("large", over, false);
+        assert!(matches!(media.attachment(&large), MediaRef::Missing));
+        assert!(matches!(media.full_image(&large), MediaRef::Missing));
+        assert!(matches!(
+            media.store.have(&file_path(&media.server, "large", false)),
+            Have::Nothing
+        ));
+
+        let with_thumbnail = picture("thumbed", over, true);
+        assert!(matches!(
+            media.attachment(&with_thumbnail),
+            MediaRef::Pending
+        ));
+        assert!(matches!(
+            media.full_image(&with_thumbnail),
+            MediaRef::Missing
+        ));
+
+        let fits = picture("fits", over - 1, false);
+        assert!(matches!(media.full_image(&fits), MediaRef::Pending));
     }
 
     fn passing() -> Result<Vec<u8>, FetchFailure> {

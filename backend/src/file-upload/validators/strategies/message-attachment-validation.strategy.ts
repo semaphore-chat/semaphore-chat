@@ -1,9 +1,10 @@
-import { attachmentCapFor } from '@/common/constants/storage-limits.constant';
+import { MAX_FILE_SIZE_BYTES } from '@/common/constants/storage-limits.constant';
 import { IFileValidationStrategy } from './file-validation-strategy.interface';
 
 /**
  * Validation strategy for message attachments
- * Supports images, videos, documents, and audio with generous limits
+ * Supports images, videos, documents, and audio. Their one size limit is the
+ * instance's "Max file size", checked by `StorageQuotaService.canUploadFile`.
  */
 export class MessageAttachmentValidationStrategy implements IFileValidationStrategy {
   private readonly allowedMimeTypes = [
@@ -56,11 +57,11 @@ export class MessageAttachmentValidationStrategy implements IFileValidationStrat
     return this.allowedMimeTypes;
   }
 
-  getMaxFileSize(mimeType: string): number {
-    return attachmentCapFor(mimeType);
+  getMaxFileSize(): number {
+    return MAX_FILE_SIZE_BYTES;
   }
 
   getValidationDescription(): string {
-    return 'Images (25MB), Videos (500MB), Documents/Archives (100MB), Audio (50MB)';
+    return 'Images, videos, audio, documents and archives';
   }
 }

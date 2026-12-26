@@ -50,7 +50,7 @@ export class UpdateInstanceSettingsDto {
 
   /**
    * Maximum file size allowed for uploads in bytes.
-   * Example: 524288000 = 500MB
+   * Example: 1073741824 = 1GB
    */
   @IsOptional()
   @Type(() => Number)

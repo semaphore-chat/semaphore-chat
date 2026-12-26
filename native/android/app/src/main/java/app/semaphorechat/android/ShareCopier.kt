@@ -23,7 +23,7 @@ import kotlinx.coroutines.isActive
 
 /** All of one share's copies together may take no more than this on disk: the largest limit a
  * server can set. */
-const val SHARE_TOTAL_BYTES = 1024L * 1024 * 1024
+const val SHARE_TOTAL_BYTES = 2L * 1024 * 1024 * 1024
 
 /** Free space kept on the phone beyond a copy's own size. */
 const val SHARE_FREE_MARGIN_BYTES = 50L * 1024 * 1024
