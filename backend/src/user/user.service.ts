@@ -21,6 +21,7 @@ import {
   RbacActions,
   ResourceType,
 } from '@prisma/client';
+import { NEW_ACCOUNT_APPEARANCE } from '@/appearance-settings/new-account-appearance.constant';
 import { assertOwnFiles } from '@/common/utils/attachable-files.utils';
 import { escapeLikePattern } from '@/common/utils/escape-like.util';
 import { lockUserPair } from '@/common/utils/user-pair-lock.util';
@@ -242,6 +243,7 @@ export class UserService {
             hashedPassword,
             verified,
             role,
+            appearanceSettings: { create: NEW_ACCOUNT_APPEARANCE },
           },
         });
         if (identity) {

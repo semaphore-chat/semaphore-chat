@@ -5,6 +5,7 @@ import {
   Inject,
   OnApplicationBootstrap,
 } from '@nestjs/common';
+import { NEW_ACCOUNT_APPEARANCE } from '@/appearance-settings/new-account-appearance.constant';
 import { DatabaseService } from '@/database/database.service';
 import { REDIS_CLIENT } from '@/redis/redis.constants';
 import Redis from 'ioredis';
@@ -288,6 +289,7 @@ export class OnboardingService implements OnApplicationBootstrap {
           hashedPassword,
           verified: true, // First user is auto-verified
           role: InstanceRole.OWNER,
+          appearanceSettings: { create: NEW_ACCOUNT_APPEARANCE },
         },
       });
 

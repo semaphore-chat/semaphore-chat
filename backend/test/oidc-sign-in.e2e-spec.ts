@@ -256,6 +256,12 @@ describe('OIDC sign-in (e2e)', () => {
         email: 'newcomer@provider.test',
         displayName: 'Name of newcomer',
       });
+      await expect(
+        db.userAppearanceSettings.findUnique({ where: { userId: user.id } }),
+      ).resolves.toMatchObject({
+        darkTheme: 'blue-hour',
+        lightTheme: 'fresh-paint',
+      });
       await expect(identities(user.id)).resolves.toMatchObject([
         { issuer: fake.issuer, subject: 'newcomer' },
       ]);
