@@ -62,19 +62,22 @@ export class ThumbnailService {
    * @param filePath - Absolute path to the uploaded video file (always local — multer staging)
    * @param fileId - Database file ID (used for naming the thumbnail)
    * @param storageType - Where the parent `File` record lives; defaults to LOCAL
+   * @param options.inSlot - The caller already holds the media process slot
    * @returns The thumbnail path/key on success, or null on failure (non-fatal)
    */
   async generateVideoThumbnail(
     filePath: string,
     fileId: string,
     storageType: StorageType = StorageType.LOCAL,
+    { inSlot = false } = {},
   ): Promise<string | null> {
     return this.generateThumbnail(
       filePath,
       fileId,
       storageType,
       (inputPath, outputPath) =>
-        this.runThumbnailExtraction([
+        this.runThumbnailExtraction(
+[
           '-ss',
           '1', // Seek to 1 second (fast, before decoding)
           '-max_pixels',
@@ -91,7 +94,7 @@ export class ThumbnailService {
           '-q:v',
           '5', // JPEG quality (2=best, 31=worst)
           outputPath,
-        ]),
+], { inSlot }),
     );
   }
 
@@ -272,11 +275,13 @@ export class ThumbnailService {
     }
   }
 
-  private runThumbnailExtraction(args: string[]): Promise<void> {
+  private runThumbnailExtraction(
+    args: string[],
+    { inSlot = false } = {},
+  ): Promise<void> {
+    const extract = () => this.ffmpegProvider.run(args, THUMBNAIL_TIMEOUT_MS);
     // One slot bounds how many decodes run at once; it is released when
     // ffmpeg ends, fails or is killed at the timeout.
-    return mediaProcessSlots.run(() =>
-      this.ffmpegProvider.run(args, THUMBNAIL_TIMEOUT_MS),
-    );
+    return inSlot ? extract() : mediaProcessSlots.run(extract);
   }
 }

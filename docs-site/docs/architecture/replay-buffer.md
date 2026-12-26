@@ -40,10 +40,18 @@ The server also takes a clip an app made itself, with no recorder involved:
 2. `POST /livekit/clips` with the `fileId`, an optional `channelId` (the voice channel of the call) and `name`,
    `hasVoices`, and where to post it besides the library. The server checks with ffprobe that the file has one H.264
    video track, at most one Opus or AAC sound track, and is at most ten minutes long. Asking again for the same file
-   returns the same clip and posts nothing twice.
+   returns the same clip and posts nothing twice. A repeat with a different `name` or `hasVoices` keeps the first
+   values; the response shows the stored ones.
 
-With a `channelId` the person needs permission to capture replays in that channel at the time of the request. Posting
-needs the same permissions as sharing any clip. An upload that is never registered is released after seven days.
+The length is read from the times of the file's packets, not from the number in its header. Nothing is decoded, so the
+check doesn't promise that every frame plays.
+
+Clips are checked one at a time, like other uploads. A `503` (retryable) means the server is busy: ask again. A `422`
+about the file releases the upload and its storage at once. After any other refusal the upload stays.
+
+With a `channelId` the person needs permission to capture replays in that channel at the time of the request. Without
+one (a DM call), no capture permission is checked. Posting needs the same permissions as sharing any clip. An upload
+can be attached to a message only once it is a clip. One that is never registered is released after seven days.
 
 `hasVoices` is what the app says; the server can't check it. Public settings report `apiLevel` 2 or higher on a server
 that takes these uploads.

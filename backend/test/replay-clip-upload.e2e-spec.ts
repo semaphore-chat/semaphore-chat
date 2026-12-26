@@ -7,7 +7,10 @@ import { randomUUID } from 'crypto';
 import { mkdtemp, readFile, rm } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { DatabaseService } from '@/database/database.service';
+import { FileUploadService } from '@/file-upload/file-upload.service';
 import { FileService } from '@/file/file.service';
+import { ClipUploadService } from '@/livekit/clip-upload.service';
 import { runFfmpeg } from '@/livekit/ffmpeg-exec';
 import { authzFixture, AuthzFixture } from './helpers/authz-fixture';
 
@@ -72,6 +75,16 @@ describe('Uploaded clips (e2e)', () => {
     videos[name] = await readFile(out);
   }
 
+  /** The file with its movie header (version 0 `mvhd`) saying `seconds`. */
+  function withHeaderSeconds(file: Buffer, seconds: number) {
+    const copy = Buffer.from(file);
+    const box = copy.indexOf('mvhd');
+    expect(copy[box + 4]).toBe(0);
+    const timescale = copy.readUInt32BE(box + 16);
+    copy.writeUInt32BE(seconds * timescale, box + 20);
+    return copy;
+  }
+
   beforeAll(async () => {
     previousDest = process.env.FILE_UPLOAD_DEST;
     dir = await mkdtemp(join(tmpdir(), 'clip-upload-'));
@@ -89,6 +102,20 @@ describe('Uploaded clips (e2e)', () => {
     await make('twoSounds', { tracks: 2 });
     // Eleven minutes of one frame a second: small, and over the length
     await make('long', { seconds: 660, rate: 1, sound: null });
+    await make('ac3', { sound: 'ac3' });
+    // A timecode makes a data track beside the video and the sound
+    await make('dataTrack', {
+      video: [
+        '-c:v',
+        'libx264',
+        '-pix_fmt',
+        'yuv420p',
+        '-timecode',
+        '00:00:00:00',
+      ],
+    });
+    // The same eleven minutes, with a movie header that says five seconds
+    videos.shortHeader = withHeaderSeconds(videos.long, 5);
 
     const community = await f.community();
     communityId = community.id;
@@ -275,6 +302,7 @@ describe('Uploaded clips (e2e)', () => {
       .expect(204);
     const after = await register('maker', body).expect(201);
     expect((after.body as Registered).messageId).toBeUndefined();
+    expect((after.body as Registered).notPosted).toBeUndefined();
     expect(await messagesWith(fileId)).toHaveLength(0);
   });
 
@@ -363,7 +391,11 @@ describe('Uploaded clips (e2e)', () => {
     ['a VP9 video', 'vp9'],
     ['two sound tracks', 'twoSounds'],
     ['eleven minutes', 'long'],
-  ])('refuses %s as a clip', async (_, name) => {
+    ['eleven minutes behind a header saying five seconds', 'shortHeader'],
+    ['an AC-3 sound track', 'ac3'],
+    ['a data track', 'dataTrack'],
+  ])('refuses %s as a clip and releases the upload', async (_, name) => {
+    const before = await used('maker');
     const body =
       name === 'garbage'
         ? Buffer.concat([
@@ -376,12 +408,107 @@ describe('Uploaded clips (e2e)', () => {
     await register('maker', { fileId }).expect(422);
 
     expect(await clipsOf(fileId)).toHaveLength(0);
+    expect(await used('maker')).toBe(before);
+    await register('maker', { fileId }).expect(404);
   });
 
   it('refuses voices in a file without sound', async () => {
     const fileId = await uploaded('maker', videos.silent);
 
     await register('maker', { fileId, hasVoices: true }).expect(422);
+
+    // The request was wrong, not the file: the upload is still there
+    await register('maker', { fileId }).expect(201);
+  });
+
+  it('keeps the first name and voices mark on a repeat, and says so', async () => {
+    const fileId = await uploaded('maker');
+    await register('maker', { fileId, name: 'first' }).expect(201);
+
+    const res = await register('maker', {
+      fileId,
+      name: 'second',
+      hasVoices: true,
+    }).expect(201);
+
+    expect(res.body).toMatchObject({ name: 'first', hasVoices: false });
+  });
+
+  /** What deleting the upload itself does: file marked, storage given back. */
+  const release = (fileId: string) =>
+    f.app.get(FileUploadService).remove(fileId, f.id.maker);
+
+  it('gives the storage back once when the file was already released', async () => {
+    const before = await used('maker');
+    await uploaded('maker');
+    const fileId = await uploaded('maker');
+    const res = await register('maker', { fileId }).expect(201);
+    await release(fileId);
+
+    await f
+      .http()
+      .delete(`/api/livekit/clips/${(res.body as Registered).id}`)
+      .set('Authorization', f.bearer('maker'))
+      .expect(200);
+
+    expect(await used('maker')).toBe(before + videos.good.length);
+  });
+
+  it('makes no clip of an upload released just before it is saved', async () => {
+    const fileId = await uploaded('maker');
+    const db = f.app.get(DatabaseService);
+    const transaction = db.$transaction.bind(db);
+    const spy = jest.spyOn(db, '$transaction').mockImplementationOnce((async (
+      ...args: Parameters<typeof transaction>
+    ) => {
+      await release(fileId);
+      return transaction(...args);
+    }) as never);
+    try {
+      await register('maker', { fileId }).expect(404);
+    } finally {
+      spy.mockRestore();
+    }
+
+    expect(await clipsOf(fileId)).toHaveLength(0);
+  });
+
+  it('answers not found when the upload is released while it is read', async () => {
+    const fileId = await uploaded('maker');
+    const spy = jest
+      .spyOn(
+        f.app.get(ClipUploadService) as unknown as {
+          localCopy: () => Promise<unknown>;
+        },
+        'localCopy',
+      )
+      .mockImplementationOnce(async () => {
+        await release(fileId);
+        return { path: join(dir, 'gone.mp4'), remove: async () => {} };
+      });
+    try {
+      await register('maker', { fileId }).expect(404);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('does not attach a clip upload that is not a clip yet', async () => {
+    const fileId = await uploaded('maker');
+    const send = () =>
+      f
+        .http()
+        .post('/api/messages')
+        .set('Authorization', f.bearer('maker'))
+        .send({
+          channelId: text,
+          spans: [{ type: 'PLAINTEXT', text: 'look' }],
+          attachments: [fileId],
+        });
+
+    await send().expect(403);
+    await register('maker', { fileId }).expect(201);
+    await send().expect(201);
   });
 
   it.each([

@@ -3,6 +3,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  ServiceUnavailableException,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
@@ -22,6 +23,14 @@ import { pipeline } from 'stream/promises';
 import { ErrorCode } from '@semaphore-chat/shared';
 import { MEDIA_MAX_PIXELS } from '@/common/constants/media-limits.constant';
 import { getErrorMessage } from '@/common/utils/error.utils';
+import {
+  releaseUnusedUploads,
+  UNUSED_UPLOAD_AGE_MS,
+} from '@/common/utils/file-release.utils';
+import {
+  mediaProcessSlots,
+  SlotWaitTimeoutError,
+} from '@/common/utils/process-slots.util';
 import { DatabaseService } from '@/database/database.service';
 import { ThumbnailService } from '@/file/thumbnail.service';
 import { PermissionsService } from '@/roles/permissions.service';
@@ -41,8 +50,17 @@ import { runFfmpeg } from './ffmpeg-exec';
  */
 export const UPLOADED_CLIP_MAX_SECONDS = 610;
 const PROBE_TIMEOUT_MS = 30_000;
+/** Ten minutes of 240 frames a second, and its sound. */
+const MAX_PACKETS = 200_000;
+/** The slot is held while a file is fetched from storage, so that is limited. */
+const COPY_TIMEOUT_MS = 120_000;
+/** ffprobe failures that say nothing about the file. */
+const NOT_THE_FILE =
+  /Cannot allocate memory|Input\/output error|No such file or directory|Permission denied/;
 const VIDEO_CODECS = ['h264'];
 const AUDIO_CODECS = ['opus', 'aac'];
+
+type CheckedFile = { seconds: number; thumbnailPath: string | null };
 
 /** Clips an app made itself and uploaded, rather than the server capturing. */
 @Injectable()
@@ -149,70 +167,123 @@ export class ClipUploadService {
     file: File,
     dto: RegisterClipDto,
   ): Promise<ReplayClip> {
-    const local = await this.localCopy(file);
+    let checked: CheckedFile;
     try {
-      const seconds = await this.clipSeconds(
-        local.path,
-        file.mimeType,
-        dto.hasVoices,
-      );
-      // An upload normally has its picture already. Before the message, so it
-      // carries hasThumbnail.
-      const thumbnailPath = file.thumbnailPath
-        ? null
-        : await this.thumbnailService.generateVideoThumbnail(
-            local.path,
-            file.id,
-            file.storageType,
-          );
-
-      return await this.databaseService.$transaction(async (tx) => {
-        // The user's row, then the file's, as where uploads are released: the
-        // clean-up can't take the file from under the clip, and two requests
-        // for one file make one clip
-        await tx.$queryRaw`
-          SELECT "id" FROM "User" WHERE "id" = ${userId} FOR NO KEY UPDATE`;
-        await tx.$queryRaw`
-          SELECT "id" FROM "File" WHERE "id" = ${file.id} FOR UPDATE`;
-        const live = await tx.file.findFirst({
-          where: { id: file.id, deletedAt: null },
-          select: { id: true },
-        });
-        if (!live) throw uploadNotFound();
-        const existing = await tx.replayClip.findFirst({
-          where: { fileId: file.id },
-        });
-        if (existing) return existing;
-
-        // A message that already carries the file keeps the name it shows
-        await tx.file.updateMany({
-          where: { id: file.id, messageAttachments: { none: {} } },
-          data: {
-            filename: dto.name
-              ? clipFileName(dto.name)
-              : `replay-${Date.now()}.mp4`,
-          },
-        });
-        await tx.file.update({
-          where: { id: file.id },
-          data: {
-            fileUserId: userId,
-            ...(thumbnailPath && { thumbnailPath }),
-          },
-        });
-        return tx.replayClip.create({
-          data: {
-            userId,
-            fileId: file.id,
-            channelId: dto.channelId ?? null,
-            durationSeconds: seconds,
-            name: dto.name,
-            hasVoices: dto.hasVoices,
-          },
-        });
+      checked = await this.checkFile(file, dto.hasVoices);
+    } catch (error) {
+      // Deleted or released while it was read: the file isn't at fault
+      const live = await this.databaseService.file.findFirst({
+        where: { id: file.id, deletedAt: null },
+        select: { id: true },
       });
-    } finally {
-      await local.remove();
+      if (!live) throw uploadNotFound();
+      if (error instanceof BadClipFile) await this.releaseRefused(file.id);
+      throw error;
+    }
+    const { seconds, thumbnailPath } = checked;
+
+    return await this.databaseService.$transaction(async (tx) => {
+      // The user's row, then the file's, as where uploads are released: the
+      // clean-up can't take the file from under the clip, and two requests
+      // for one file make one clip
+      await tx.$queryRaw`
+          SELECT "id" FROM "User" WHERE "id" = ${userId} FOR NO KEY UPDATE`;
+      await tx.$queryRaw`
+          SELECT "id" FROM "File" WHERE "id" = ${file.id} FOR UPDATE`;
+      const live = await tx.file.findFirst({
+        where: { id: file.id, deletedAt: null },
+        select: { id: true },
+      });
+      if (!live) throw uploadNotFound();
+      const existing = await tx.replayClip.findFirst({
+        where: { fileId: file.id },
+      });
+      if (existing) return existing;
+
+      // A message that already carries the file keeps the name it shows
+      await tx.file.updateMany({
+        where: { id: file.id, messageAttachments: { none: {} } },
+        data: {
+          filename: dto.name
+            ? clipFileName(dto.name)
+            : `replay-${Date.now()}.mp4`,
+        },
+      });
+      await tx.file.update({
+        where: { id: file.id },
+        data: {
+          fileUserId: userId,
+          ...(thumbnailPath && { thumbnailPath }),
+        },
+      });
+      return tx.replayClip.create({
+        data: {
+          userId,
+          fileId: file.id,
+          channelId: dto.channelId ?? null,
+          durationSeconds: seconds,
+          name: dto.name,
+          hasVoices: dto.hasVoices,
+        },
+      });
+    });
+  }
+
+  /**
+   * Checks the file and makes its picture if it has none. Clips are checked
+   * one at a time, like other uploads, so at most one copy of a stored file
+   * is on disk.
+   */
+  private async checkFile(
+    file: File,
+    hasVoices: boolean,
+  ): Promise<CheckedFile> {
+    try {
+      return await mediaProcessSlots.run(async () => {
+        const local = await this.localCopy(file);
+        try {
+          const seconds = await this.clipSeconds(
+            local.path,
+            file.mimeType,
+            hasVoices,
+          );
+          // An upload normally has its picture already. Before the message,
+          // so it carries hasThumbnail.
+          const thumbnailPath = file.thumbnailPath
+            ? null
+            : await this.thumbnailService.generateVideoThumbnail(
+                local.path,
+                file.id,
+                file.storageType,
+                { inSlot: true },
+              );
+          return { seconds, thumbnailPath };
+        } finally {
+          await local.remove();
+        }
+      });
+    } catch (error) {
+      if (error instanceof SlotWaitTimeoutError) throw tryAgain();
+      throw error;
+    }
+  }
+
+  /**
+   * A file that can never be a clip is released at once, with its storage,
+   * unless something uses it.
+   */
+  private async releaseRefused(fileId: string): Promise<void> {
+    // The age an unused upload must have doesn't apply here
+    const cutoff = new Date(Date.now() + UNUSED_UPLOAD_AGE_MS);
+    try {
+      await this.databaseService.$transaction((tx) =>
+        releaseUnusedUploads(tx, [fileId], cutoff),
+      );
+    } catch (error) {
+      // The nightly clean-up gets it
+      this.logger.warn(
+        `Could not release a refused clip: ${getErrorMessage(error)}`,
+      );
     }
   }
 
@@ -230,6 +301,7 @@ export class ClipUploadService {
       await pipeline(
         await provider.getReadStream(file.storagePath),
         createWriteStream(scratch),
+        { signal: AbortSignal.timeout(COPY_TIMEOUT_MS) },
       );
     } catch (error) {
       await remove();
@@ -241,43 +313,23 @@ export class ClipUploadService {
   /**
    * The clip's length in whole seconds, after checking with ffprobe that the
    * file is an MP4 with one H.264 video track and at most one sound track.
-   * Nothing the request says about the file is trusted.
+   * The length is where the packets end, as their times say: the movie header
+   * and edit lists aren't believed. Nothing is decoded, so this doesn't
+   * promise that every frame is good.
    */
   private async clipSeconds(
     filePath: string,
     mimeType: string,
     hasVoices: boolean,
   ): Promise<number> {
-    let probed: {
-      streams?: { codec_type?: string; codec_name?: string }[];
-      format?: { duration?: string };
-    };
-    try {
-      probed = JSON.parse(
-        await runFfmpeg(
-          [
-            '-v',
-            'error',
-            '-max_pixels',
-            String(MEDIA_MAX_PIXELS),
-            // Only ever read as an MP4, whatever the bytes look like
-            '-f',
-            'mp4',
-            '-show_entries',
-            'stream=codec_type,codec_name:format=duration',
-            '-of',
-            'json',
-            filePath,
-          ],
-          { timeoutMs: PROBE_TIMEOUT_MS, binary: 'ffprobe' },
-        ),
-      ) as typeof probed;
-    } catch (error) {
-      this.logger.warn(`Could not read a clip: ${getErrorMessage(error)}`);
-      throw notAClip('This file could not be read as an MP4 video.');
-    }
-
-    const streams = probed.streams ?? [];
+    const { streams = [] } = JSON.parse(
+      await this.probe(filePath, [
+        '-show_entries',
+        'stream=codec_type,codec_name',
+        '-of',
+        'json',
+      ]),
+    ) as { streams?: { codec_type?: string; codec_name?: string }[] };
     const video = streams.filter((s) => s.codec_type === 'video');
     const audio = streams.filter((s) => s.codec_type === 'audio');
     if (
@@ -288,22 +340,65 @@ export class ClipUploadService {
       !VIDEO_CODECS.includes(video[0].codec_name ?? '') ||
       !audio.every((s) => AUDIO_CODECS.includes(s.codec_name ?? ''))
     ) {
-      throw notAClip(
+      throw new BadClipFile(
         'A clip is an MP4 with one H.264 video track and at most one Opus or AAC sound track.',
       );
     }
-    if (hasVoices && audio.length === 0) {
-      throw notAClip('A clip with voices needs a sound track.');
-    }
 
-    const seconds = Number(probed.format?.duration);
+    const seconds = packetSpan(
+      await this.probe(filePath, [
+        '-ignore_editlist',
+        '1',
+        // One more than the limit, to tell that there were more
+        '-read_intervals',
+        `%+#${MAX_PACKETS + 1}`,
+        '-show_entries',
+        'packet=pts_time,duration_time',
+        '-of',
+        'csv=p=0',
+      ]),
+    );
     if (!(seconds > 0)) {
-      throw notAClip('This video has no length.');
+      throw new BadClipFile('This video has no length.');
     }
     if (seconds > UPLOADED_CLIP_MAX_SECONDS) {
-      throw notAClip('A clip can be at most 10 minutes long.');
+      throw new BadClipFile('A clip can be at most 10 minutes long.');
+    }
+    // What the request says, not the file: the upload stays
+    if (hasVoices && audio.length === 0) {
+      throw new UnprocessableEntityException(
+        'A clip with voices needs a sound track.',
+      );
     }
     return Math.max(1, Math.round(seconds));
+  }
+
+  private async probe(filePath: string, show: string[]): Promise<string> {
+    try {
+      return await runFfmpeg(
+        [
+          '-v',
+          'error',
+          '-max_pixels',
+          String(MEDIA_MAX_PIXELS),
+          // Only ever read as an MP4, whatever the bytes look like
+          '-f',
+          'mp4',
+          ...show,
+          filePath,
+        ],
+        { timeoutMs: PROBE_TIMEOUT_MS, binary: 'ffprobe' },
+      );
+    } catch (error) {
+      const message = getErrorMessage(error);
+      this.logger.warn(`Could not read a clip: ${message}`);
+      // Only ffprobe giving up on the file counts against it, not a time
+      // limit or a kill
+      if (/exited with \d+:/.test(message) && !NOT_THE_FILE.test(message)) {
+        throw new BadClipFile('This file could not be read as an MP4 video.');
+      }
+      throw tryAgain();
+    }
   }
 
   private async post(
@@ -355,6 +450,30 @@ function uploadNotFound() {
   });
 }
 
-function notAClip(message: string) {
-  return new UnprocessableEntityException(message);
+/** The file itself can't be a clip, whatever the request says. */
+class BadClipFile extends UnprocessableEntityException {}
+
+function tryAgain() {
+  return new ServiceUnavailableException(
+    'The server is busy. Try again in a moment.',
+  );
+}
+
+/** Seconds from the first packet's start to the last one's end. */
+function packetSpan(csv: string): number {
+  let count = 0;
+  let start = Infinity;
+  let end = -Infinity;
+  for (const line of csv.split('\n')) {
+    const [pts, duration] = line.split(',');
+    const at = Number.parseFloat(pts);
+    if (!Number.isFinite(at)) continue;
+    count++;
+    start = Math.min(start, at);
+    end = Math.max(end, at + (Number.parseFloat(duration) || 0));
+  }
+  if (count > MAX_PACKETS) {
+    throw new BadClipFile('This video has too many frames for a clip.');
+  }
+  return end - start;
 }
