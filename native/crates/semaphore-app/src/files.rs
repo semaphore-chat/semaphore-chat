@@ -19,8 +19,9 @@
 //!   kept: GPUI decodes every frame of a GIF or WebP up front, whoever sent it.
 //! - **Video posters** are the server's thumbnails, through the same store ([`poster_resolver`]).
 //! - **Saving** a download asks where with the system's save dialog ([`ask_save_path`]), then
-//!   writes off the UI thread ([`write_file`]). The rigs' headless platform never answers that
-//!   dialog, so nothing is saved, or shown, on the machine running them.
+//!   streams the bytes off the UI thread into a temporary file ([`PendingDownload`]), fsynced
+//!   and renamed into place. The rigs' headless platform never answers that dialog, so nothing
+//!   is saved, or shown, on the machine running them.
 
 pub mod budget;
 
@@ -45,6 +46,7 @@ use semaphore_ui::messages::{MediaRef, MediaSource};
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 // The fetcher's tests below count requests.
@@ -969,6 +971,250 @@ fn write_error(error: &std::io::Error) -> WriteError {
         ErrorKind::StorageFull | ErrorKind::QuotaExceeded => WriteError::Full,
         _ => WriteError::Other,
     }
+}
+
+/// Called as a streamed save writes bytes, from the runtime thread: bytes written so far, and the
+/// whole length when the server has said.
+pub type SaveProgress = Arc<dyn Fn(u64, Option<u64>) + Send + Sync>;
+
+/// Why a streamed write stopped.
+fn file_write_error(error: &std::io::Error) -> semaphore_core::backend::FileWriteError {
+    use semaphore_core::backend::FileWriteError;
+    use std::io::ErrorKind;
+    match error.kind() {
+        ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem => FileWriteError::Permission,
+        ErrorKind::StorageFull | ErrorKind::QuotaExceeded => FileWriteError::Full,
+        _ => FileWriteError::Other,
+    }
+}
+
+/// A download being written to a temporary file beside its final name. Dropping it before
+/// [`Self::commit`] removes the temporary file (and a reserved Downloads name), so a failure,
+/// cancel or sign-out leaves nothing behind.
+pub struct PendingDownload {
+    inner: tokio::sync::Mutex<PendingInner>,
+    progress: Option<SaveProgress>,
+    cleanup: Cleanup,
+}
+
+struct PendingInner {
+    file: Option<tokio::fs::File>,
+    written: u64,
+    length: Option<u64>,
+}
+
+struct Cleanup {
+    temp: PathBuf,
+    final_path: PathBuf,
+    reserved: Option<PathBuf>,
+    armed: std::sync::atomic::AtomicBool,
+}
+
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        if !self.armed.load(std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
+        let _ = std::fs::remove_file(&self.temp);
+        if let Some(reserved) = &self.reserved {
+            let _ = std::fs::remove_file(reserved);
+        }
+    }
+}
+
+impl PendingDownload {
+    /// Starts a save at `path`, replacing what is there once the whole file is written. `path`'s
+    /// folder must exist.
+    pub async fn begin_at(
+        path: PathBuf,
+        progress: Option<SaveProgress>,
+    ) -> Result<Self, WriteError> {
+        let dir = path
+            .parent()
+            .filter(|dir| !dir.as_os_str().is_empty())
+            .unwrap_or(std::path::Path::new("."))
+            .to_owned();
+        Self::begin_in(&dir, path, None, progress).await
+    }
+
+    /// Starts a "Save to Downloads" save under a free name for `name` in `dir`: never replaces a
+    /// file. A name that can't be reserved is a write failure.
+    pub async fn begin_new(
+        dir: PathBuf,
+        name: String,
+        progress: Option<SaveProgress>,
+    ) -> Result<Self, WriteError> {
+        let reserving = dir.clone();
+        let reserved = tokio::task::spawn_blocking(move || reserve_name(&reserving, &name))
+            .await
+            .unwrap_or_else(|_| Err(std::io::ErrorKind::Other.into()))
+            .map_err(|error| {
+                log::warn!("choosing a name in Downloads: {:?}", error.kind());
+                write_error(&error)
+            })?;
+        let parent = reserved
+            .parent()
+            .filter(|dir| !dir.as_os_str().is_empty())
+            .unwrap_or(std::path::Path::new("."))
+            .to_owned();
+        match Self::begin_in(&parent, reserved.clone(), Some(reserved.clone()), progress).await {
+            Ok(pending) => Ok(pending),
+            Err(reason) => {
+                let _ = std::fs::remove_file(&reserved);
+                Err(reason)
+            }
+        }
+    }
+
+    async fn begin_in(
+        dir: &std::path::Path,
+        final_path: PathBuf,
+        reserved: Option<PathBuf>,
+        progress: Option<SaveProgress>,
+    ) -> Result<Self, WriteError> {
+        let (temp, file) = create_temp(dir).await.map_err(|error| {
+            log::warn!("saving a download: {:?}", error.kind());
+            write_error(&error)
+        })?;
+        Ok(Self {
+            inner: tokio::sync::Mutex::new(PendingInner {
+                file: Some(file),
+                written: 0,
+                length: None,
+            }),
+            progress,
+            cleanup: Cleanup {
+                temp,
+                final_path,
+                reserved,
+                armed: std::sync::atomic::AtomicBool::new(true),
+            },
+        })
+    }
+
+    fn report(&self, written: u64, length: Option<u64>) {
+        if let Some(progress) = &self.progress {
+            progress(written, length);
+        }
+    }
+
+    /// Finishes the file: flushes and fsyncs it, marks it as downloaded, and renames it into place.
+    pub async fn commit(&self) -> Result<PathBuf, WriteError> {
+        use tokio::io::AsyncWriteExt as _;
+        let mut inner = self.inner.lock().await;
+        let Some(mut file) = inner.file.take() else {
+            return Err(WriteError::Other);
+        };
+        drop(inner);
+        if let Err(error) = file.flush().await {
+            log::warn!("saving a download: {:?}", error.kind());
+            return Err(write_error(&error));
+        }
+        if let Err(error) = file.sync_all().await {
+            log::warn!("saving a download: {:?}", error.kind());
+            return Err(write_error(&error));
+        }
+        drop(file);
+        let temp = self.cleanup.temp.clone();
+        let marked = tokio::task::spawn_blocking(move || {
+            semaphore_platform_desktop::download_mark::mark_downloaded(&temp)
+        })
+        .await;
+        match marked {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                log::warn!("a download is saved without its downloaded mark: {error}");
+            }
+            Err(error) => {
+                log::warn!("a download is saved without its downloaded mark: {error}");
+            }
+        }
+        let final_path = self.cleanup.final_path.clone();
+        if let Err(error) = tokio::fs::rename(&self.cleanup.temp, &final_path).await {
+            log::warn!("saving a download: {:?}", error.kind());
+            return Err(write_error(&error));
+        }
+        self.cleanup
+            .armed
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        Ok(final_path)
+    }
+}
+
+#[async_trait::async_trait]
+impl semaphore_core::backend::FileWriter for PendingDownload {
+    async fn set_length(
+        &self,
+        length: Option<u64>,
+    ) -> Result<(), semaphore_core::backend::FileWriteError> {
+        let (written, length) = {
+            let mut inner = self.inner.lock().await;
+            inner.length = length;
+            (inner.written, inner.length)
+        };
+        self.report(written, length);
+        Ok(())
+    }
+
+    async fn write(&self, bytes: &[u8]) -> Result<(), semaphore_core::backend::FileWriteError> {
+        use tokio::io::AsyncWriteExt as _;
+        let (written, length) = {
+            let mut inner = self.inner.lock().await;
+            let file = inner
+                .file
+                .as_mut()
+                .ok_or(semaphore_core::backend::FileWriteError::Other)?;
+            file.write_all(bytes)
+                .await
+                .map_err(|error| file_write_error(&error))?;
+            inner.written += bytes.len() as u64;
+            (inner.written, inner.length)
+        };
+        self.report(written, length);
+        Ok(())
+    }
+
+    async fn restart(&self) -> Result<(), semaphore_core::backend::FileWriteError> {
+        use tokio::io::{AsyncSeekExt as _, AsyncWriteExt as _};
+        let (written, length) = {
+            let mut inner = self.inner.lock().await;
+            let file = inner
+                .file
+                .as_mut()
+                .ok_or(semaphore_core::backend::FileWriteError::Other)?;
+            file.flush()
+                .await
+                .map_err(|error| file_write_error(&error))?;
+            file.set_len(0)
+                .await
+                .map_err(|error| file_write_error(&error))?;
+            file.seek(std::io::SeekFrom::Start(0))
+                .await
+                .map_err(|error| file_write_error(&error))?;
+            inner.written = 0;
+            (inner.written, inner.length)
+        };
+        self.report(written, length);
+        Ok(())
+    }
+}
+
+/// A temporary file beside `path`, created with `create_new` and a random name.
+async fn create_temp(dir: &std::path::Path) -> std::io::Result<(PathBuf, tokio::fs::File)> {
+    for _ in 0..8 {
+        let path = dir.join(format!(".semaphore-{}.part", uuid::Uuid::new_v4()));
+        match tokio::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .await
+        {
+            Ok(file) => return Ok((path, file)),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Err(std::io::ErrorKind::AlreadyExists.into())
 }
 
 /// The folder a save starts in, and "Save to Downloads" writes to: the user's Downloads, or their

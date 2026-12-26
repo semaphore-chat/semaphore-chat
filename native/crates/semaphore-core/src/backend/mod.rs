@@ -41,7 +41,7 @@ pub use admin_users::AdminUsersBackend;
 pub use communities::CommunitiesBackend;
 pub use community_admin::CommunityAdminBackend;
 pub use dms::DmsBackend;
-pub use files::FilesBackend;
+pub use files::{FileDownloadError, FileWriteError, FileWriter, FilesBackend};
 pub use gifs::GifsBackend;
 pub use instance_admin::InstanceAdminBackend;
 pub use instance_roles::InstanceRolesBackend;

@@ -2,8 +2,8 @@
 //! A toast is a floating panel, so each story sets it on a page-coloured stage.
 
 use super::{
-    NO_DIALOG, OPEN_FOLDER, SAVE_TO_DOWNLOADS, SaveReason, download_failed, open_failed,
-    save_failed, saved,
+    CANCEL, NO_DIALOG, OPEN_FOLDER, SAVE_TO_DOWNLOADS, SaveReason, download_failed, downloading,
+    downloading_amount, open_failed, save_failed, saved,
 };
 use crate::kit::{Toast, ToastTone};
 use crate::stories::Story;
@@ -79,12 +79,26 @@ fn no_dialog_toast() -> Vec<Toast> {
     ]
 }
 
+fn progress_toasts() -> Vec<Toast> {
+    vec![
+        Toast::new("progress", downloading("holiday.mp4", 42)).action(CANCEL, |_, _| {}),
+        Toast::new(
+            "progress-amount",
+            downloading_amount(LONG_NAME, 12 * 1024 * 1024),
+        )
+        .action(CANCEL, |_, _| {}),
+    ]
+}
+
 pub fn stories() -> Vec<Story> {
     vec![
         Story::new("toast-download-saved", |_, _, cx| stage(saved_toasts, cx)),
         Story::new("toast-download-failed", |_, _, cx| stage(failed_toasts, cx)),
         Story::new("toast-download-no-dialog", |_, _, cx| {
             stage(no_dialog_toast, cx)
+        }),
+        Story::new("toast-download-progress", |_, _, cx| {
+            stage(progress_toasts, cx)
         }),
     ]
 }

@@ -1,18 +1,22 @@
 //! Saving a download: one test for each row of the outcome table, a cancelled dialog being
 //! silent, the system's dialog starting in Downloads, and the fetch-and-write path itself.
 
-use super::downloads::{Download, SaveOutcome, Target, fetch_and_write};
+use super::downloads::{Download, ProgressGate, Running, SaveOutcome, Target, fetch_and_write};
 use super::inbox::tests::{AppRig, app_rig};
 use crate::files::{self, WriteError};
 use crate::{OpenPath, SavePath, Seams};
 use core::prelude::v1::test;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::*;
+use semaphore_core::backend::FileWriteError;
+use semaphore_core::platform::CoreError;
+use semaphore_core::uploads::FileSaveError;
 use semaphore_ui::downloads as words;
 use semaphore_ui::kit::Toasts;
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 fn download(id: &str, name: &str) -> Download {
     let mut download = Download::new(name, "file-1");
@@ -203,7 +207,7 @@ impl Drop for Folder {
     }
 }
 
-fn run<T>(future: impl std::future::Future<Output = T>) -> T {
+fn run<T>(future: impl Future<Output = T>) -> T {
     tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap()
@@ -211,16 +215,23 @@ fn run<T>(future: impl std::future::Future<Output = T>) -> T {
 }
 
 #[test]
-fn a_fetched_file_is_written_where_the_user_chose() {
+fn a_streamed_file_is_written_where_the_user_chose() {
     let folder = Folder::new();
     let path = folder.0.join("picked.png");
     let outcome = run(fetch_and_write(
-        async { Ok(b"bytes".to_vec()) },
+        |writer| async move {
+            for piece in b"bytes".chunks(2) {
+                writer.write(piece).await.map_err(FileSaveError::Write)?;
+            }
+            Ok(())
+        },
         "holiday.png",
         Target::Chosen(path.clone()),
+        None,
     ));
     assert_eq!(outcome, SaveOutcome::Saved(path.clone()));
     assert_eq!(std::fs::read(path).unwrap(), b"bytes");
+    assert_eq!(std::fs::read_dir(&folder.0).unwrap().count(), 1);
 }
 
 #[test]
@@ -229,12 +240,18 @@ fn a_fetch_that_fails_writes_nothing_and_keeps_the_old_file() {
     let path = folder.0.join("picked.png");
     std::fs::write(&path, b"old").unwrap();
     let outcome = run(fetch_and_write(
-        async { Err("the connection dropped".to_owned()) },
+        |_writer| async {
+            Err::<(), _>(FileSaveError::Download(CoreError::Failed {
+                message: "the connection dropped".to_owned(),
+            }))
+        },
         "holiday.png",
         Target::Chosen(path.clone()),
+        None,
     ));
     assert_eq!(outcome, SaveOutcome::DownloadFailed);
     assert_eq!(std::fs::read(path).unwrap(), b"old");
+    assert_eq!(std::fs::read_dir(&folder.0).unwrap().count(), 1);
 }
 
 #[test]
@@ -242,11 +259,141 @@ fn a_write_that_fails_is_not_saved_and_names_a_reason() {
     let folder = Folder::new();
     let path = folder.0.join("missing-folder").join("picked.png");
     let outcome = run(fetch_and_write(
-        async { Ok(Vec::new()) },
+        |_writer| async { Ok::<(), FileSaveError>(()) },
         "holiday.png",
         Target::Chosen(path),
+        None,
     ));
     assert_eq!(outcome, SaveOutcome::NotSaved(WriteError::Other));
+}
+
+#[test]
+fn a_disk_write_error_leaves_no_file_behind() {
+    let folder = Folder::new();
+    let path = folder.0.join("picked.png");
+    let outcome = run(fetch_and_write(
+        |writer| async move {
+            writer
+                .write(b"half a file")
+                .await
+                .map_err(FileSaveError::Write)?;
+            Err(FileSaveError::Write(FileWriteError::Full))
+        },
+        "holiday.png",
+        Target::Chosen(path.clone()),
+        None,
+    ));
+    assert_eq!(outcome, SaveOutcome::NotSaved(WriteError::Full));
+    assert!(!path.exists());
+    assert_eq!(
+        std::fs::read_dir(&folder.0).unwrap().count(),
+        0,
+        "no temporary file is left"
+    );
+
+    let folder = Folder::new();
+    let outcome = run(fetch_and_write(
+        |writer| async move {
+            writer
+                .write(b"half a file")
+                .await
+                .map_err(FileSaveError::Write)?;
+            Err(FileSaveError::Write(FileWriteError::Full))
+        },
+        "report.pdf",
+        Target::Downloads(folder.0.clone()),
+        None,
+    ));
+    assert_eq!(outcome, SaveOutcome::NotSaved(WriteError::Full));
+    assert_eq!(
+        std::fs::read_dir(&folder.0).unwrap().count(),
+        0,
+        "no reserved name is left"
+    );
+}
+
+#[test]
+fn a_cancelled_fetch_leaves_nothing_behind() {
+    let folder = Folder::new();
+    let path = folder.0.join("picked.bin");
+    let outcome = run(fetch_and_write(
+        |writer| async move {
+            writer
+                .write(b"partial")
+                .await
+                .map_err(FileSaveError::Write)?;
+            Err(FileSaveError::Write(FileWriteError::Cancelled))
+        },
+        "holiday.bin",
+        Target::Chosen(path.clone()),
+        None,
+    ));
+    assert_eq!(outcome, SaveOutcome::Cancelled);
+    assert!(!path.exists());
+    assert_eq!(std::fs::read_dir(&folder.0).unwrap().count(), 0);
+}
+
+#[test]
+fn a_dropped_download_removes_its_temporary_file() {
+    let folder = Folder::new();
+    let path = folder.0.join("picked.bin");
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let (started, hearing) = tokio::sync::oneshot::channel();
+        let target = path.clone();
+        let task = tokio::spawn(async move {
+            fetch_and_write(
+                move |writer| async move {
+                    writer
+                        .write(b"some bytes")
+                        .await
+                        .map_err(FileSaveError::Write)?;
+                    let _ = started.send(());
+                    std::future::pending::<()>().await;
+                    Ok::<(), FileSaveError>(())
+                },
+                "big.bin",
+                Target::Chosen(target),
+                None,
+            )
+            .await
+        });
+        let _ = tokio::time::timeout(Duration::from_secs(5), hearing)
+            .await
+            .expect("some bytes were written");
+        assert!(std::fs::read_dir(&folder.0).unwrap().next().is_some());
+        task.abort();
+        let _ = task.await;
+        tokio::task::yield_now().await;
+        assert!(!path.exists());
+        assert_eq!(
+            std::fs::read_dir(&folder.0).unwrap().count(),
+            0,
+            "no temporary file is left"
+        );
+    });
+}
+
+#[test]
+fn progress_updates_at_most_four_times_a_second() {
+    let start = Instant::now();
+    let mut gate = ProgressGate::new();
+    assert!(gate.due(start));
+    assert!(!gate.due(start + Duration::from_millis(249)));
+    assert!(gate.due(start + Duration::from_millis(250)));
+    assert!(!gate.due(start + Duration::from_millis(499)));
+    assert!(gate.due(start + Duration::from_millis(500)));
+    let mut sent = 0;
+    let mut gate = ProgressGate::new();
+    for ms in 0..1000 {
+        if gate.due(start + Duration::from_millis(ms)) {
+            sent += 1;
+        }
+    }
+    assert!(sent <= 4, "{sent} updates in a second");
 }
 
 #[test]
@@ -254,14 +401,126 @@ fn save_to_downloads_takes_a_free_name_and_cleans_the_server_name() {
     let folder = Folder::new();
     std::fs::write(folder.0.join("report.pdf"), b"mine").unwrap();
     let outcome = run(fetch_and_write(
-        async { Ok(b"theirs".to_vec()) },
+        |writer| async move {
+            writer
+                .write(b"theirs")
+                .await
+                .map_err(FileSaveError::Write)?;
+            Ok(())
+        },
         "../../etc/report.pdf",
         Target::Downloads(folder.0.clone()),
+        None,
     ));
     let expected = folder.0.join("report (1).pdf");
     assert_eq!(outcome, SaveOutcome::Saved(expected.clone()));
     assert_eq!(std::fs::read(expected).unwrap(), b"theirs");
     assert_eq!(std::fs::read(folder.0.join("report.pdf")).unwrap(), b"mine");
+}
+
+/// A download writing into `path` and waiting there, for the app's Cancel and sign-out paths.
+fn live_download(path: PathBuf) -> (tokio::runtime::Runtime, tokio::task::AbortHandle) {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    let (started, hearing) = tokio::sync::oneshot::channel();
+    let abort = runtime.block_on(async move {
+        let task = tokio::spawn(async move {
+            let _ = fetch_and_write(
+                move |writer| async move {
+                    writer
+                        .write(b"some bytes")
+                        .await
+                        .map_err(FileSaveError::Write)?;
+                    let _ = started.send(());
+                    std::future::pending::<()>().await;
+                    Ok::<(), FileSaveError>(())
+                },
+                "big.bin",
+                Target::Chosen(path),
+                None,
+            )
+            .await;
+        });
+        let abort = task.abort_handle();
+        let _ = tokio::time::timeout(Duration::from_secs(5), hearing)
+            .await
+            .expect("some bytes were written");
+        abort
+    });
+    (runtime, abort)
+}
+
+fn wait_empty(runtime: &tokio::runtime::Runtime, dir: &std::path::Path) {
+    runtime.block_on(async {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while std::fs::read_dir(dir).unwrap().next().is_some() {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "a temporary file was left behind"
+            );
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    });
+}
+
+#[gpui_kit::test]
+fn cancelling_a_download_from_the_toast_stops_it_and_leaves_nothing(cx: &mut TestAppContext) {
+    let rig = app_rig(cx, false);
+    let folder = Folder::new();
+    let path = folder.0.join("big.bin");
+    let (runtime, abort) = live_download(path.clone());
+    let subject = download("cancel-me", "big.bin");
+    rig.root.update(cx, |root, cx| {
+        root.downloads.insert(
+            subject.id,
+            Running {
+                abort,
+                download: subject.clone(),
+            },
+        );
+        root.download_progress(&subject, 11 * 1024 * 1024, Some(20 * 1024 * 1024), cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        said(cx, &rig, "cancel-me").as_deref(),
+        Some("Downloading big.bin, 55%")
+    );
+    cx.update_window(rig.window, |_, window, cx| {
+        window.click("cancel-me-action", cx)
+    })
+    .expect("window");
+    cx.run_until_parked();
+    wait_empty(&runtime, &folder.0);
+    assert!(!path.exists());
+    assert_eq!(said(cx, &rig, "cancel-me"), None);
+}
+
+#[gpui_kit::test]
+fn signing_out_stops_a_download_and_leaves_nothing(cx: &mut TestAppContext) {
+    let rig = app_rig(cx, false);
+    let folder = Folder::new();
+    let path = folder.0.join("big.bin");
+    let (runtime, abort) = live_download(path.clone());
+    let subject = download("sign-out", "big.bin");
+    rig.root.update(cx, |root, cx| {
+        root.downloads.insert(
+            subject.id,
+            Running {
+                abort,
+                download: subject.clone(),
+            },
+        );
+        root.download_progress(&subject, 11 * 1024 * 1024, Some(20 * 1024 * 1024), cx);
+    });
+    cx.run_until_parked();
+    rig.root.update(cx, |root, cx| root.sign_out(cx));
+    cx.run_until_parked();
+    wait_empty(&runtime, &folder.0);
+    assert!(!path.exists());
+    assert_eq!(said(cx, &rig, "sign-out"), None);
 }
 
 #[test]

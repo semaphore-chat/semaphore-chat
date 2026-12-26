@@ -20,6 +20,8 @@ pub enum SaveReason {
 
 /// The action on a saved file's toast.
 pub const OPEN_FOLDER: &str = "Open folder";
+/// The action on a download in progress: stops it and leaves nothing behind.
+pub const CANCEL: &str = "Cancel";
 /// The action on the toast that says there was no save window.
 pub const SAVE_TO_DOWNLOADS: &str = "Save to Downloads";
 /// The system's save window couldn't open.
@@ -27,6 +29,16 @@ pub const NO_DIALOG: &str = "Couldn't open the save window.";
 
 pub fn saved(name: &str) -> String {
     format!("Saved {name}")
+}
+
+/// A download in progress with a known length: the percent written so far.
+pub fn downloading(name: &str, percent: u8) -> String {
+    format!("Downloading {name}, {}%", percent.min(100))
+}
+
+/// A download in progress with no length from the server: the amount written so far.
+pub fn downloading_amount(name: &str, written: u64) -> String {
+    format!("Downloading {name}, {}", crate::format::file_size(written))
 }
 
 pub fn download_failed(name: &str) -> String {

@@ -29,12 +29,14 @@ use crate::files;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use jobs::{ClipEnd, ClipJobs};
+use semaphore_core::backend::{FileWriteError, FileWriter};
 use semaphore_core::model::{
     ChannelKind, ClipDestination, LoadState, QueuedCapture, ReplayClipResult, ReplayMinutes,
     ReplayState, ReplayTrim, ReplayWait, ShareVp8Reason, ViewKey, VoiceRoom,
     replay_unsupported_line,
 };
 use semaphore_core::platform::CoreError;
+use semaphore_core::uploads::FileSaveError;
 use semaphore_core::{Core, CoreEvent};
 use semaphore_ui::kit::ToastRequest;
 use semaphore_ui::profile::ProfilePage;
@@ -717,12 +719,41 @@ impl AppRoot {
             window,
             cx,
             async move {
-                let download = core
-                    .download_replay_waiting(minutes, trim, snapshot_id, &task_wait)
-                    .await?;
+                let pending = Arc::new(
+                    files::PendingDownload::begin_at(path.clone(), None)
+                        .await
+                        .map_err(|reason| CoreError::Failed {
+                            message: format!("couldn't save the replay: {reason:?}"),
+                        })?,
+                );
+                let writer: Arc<dyn FileWriter> = pending.clone();
+                let content_type = match core
+                    .download_replay_to_waiting(
+                        minutes,
+                        trim,
+                        snapshot_id,
+                        &task_wait,
+                        writer,
+                    )
+                    .await
+                {
+                    Ok(content_type) => content_type,
+                    Err(FileSaveError::Write(FileWriteError::Cancelled))
+                    | Err(FileSaveError::Download(CoreError::Cancelled { .. })) => {
+                        return Err(CoreError::Cancelled {
+                            what: "the replay download".to_owned(),
+                        });
+                    }
+                    Err(FileSaveError::Write(reason)) => {
+                        return Err(CoreError::Failed {
+                            message: format!("couldn't save the replay: {reason:?}"),
+                        });
+                    }
+                    Err(FileSaveError::Download(error)) => return Err(error),
+                };
                 // The name came from the share's codec, so the server should agree. If it
                 // doesn't, keep the path the user confirmed: it's theirs to choose.
-                if let Some(content_type) = download.content_type.as_deref()
+                if let Some(content_type) = content_type.as_deref()
                     && !files::replay_content_type_matches(&path, content_type)
                 {
                     log::warn!(
@@ -730,18 +761,16 @@ impl AppRoot {
                         path.display()
                     );
                 }
-                files::write_file(path, download.bytes)
-                    .await
-                    .map_err(|reason| CoreError::Failed {
-                        message: format!("couldn't save the replay: {reason:?}"),
-                    })
+                pending.commit().await.map_err(|reason| CoreError::Failed {
+                    message: format!("couldn't save the replay: {reason:?}"),
+                })
             },
             move |root, result, _, cx| {
                 if session.upgrade().is_none() {
                     return;
                 }
                 match result {
-                    Ok(()) => {
+                    Ok(_) => {
                         root.close_capture(&dialog, cx);
                         root.show_toast("Replay clip downloaded successfully!", cx);
                     }

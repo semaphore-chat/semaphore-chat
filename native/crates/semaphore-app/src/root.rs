@@ -212,6 +212,8 @@ pub struct AppRoot {
     /// The picture viewer while it is open; it owns the decodes it draws from.
     viewer: Option<Entity<PictureViewer>>,
     viewer_subscription: Option<Subscription>,
+    /// Downloads running now: Cancel stops one, and signing out stops them all.
+    downloads: downloads::Active,
     /// W2: DMs, friends, notifications, links and idle (`inbox`).
     inbox: inbox::Inbox,
     /// W3: profiles, settings, Home, creating a community (`account`).
@@ -424,6 +426,7 @@ impl AppRoot {
             players: None,
             viewer: None,
             viewer_subscription: None,
+            downloads: downloads::Active::default(),
             inbox: inbox::Inbox::default(),
             account: account::Account::default(),
             onboarding: onboarding::Onboarding::default(),
@@ -1129,28 +1132,36 @@ impl AppRoot {
             return;
         };
         let directory = files::open_directory(&services.data_dir, &self.server_id(cx));
-        let path = directory.join(name);
+        let path = directory.join(&name);
         let (core, handle) = (services.core.clone(), services.exec.handle().clone());
         cx.spawn(async move |this, cx| {
             let file_id = attachment.file_id.clone();
             let target = path.clone();
-            let written = handle
+            let saved = handle
                 .spawn(async move {
-                    let bytes = core.file(file_id, false).await.map_err(|e| e.to_string())?;
-                    tokio::task::spawn_blocking(move || {
-                        files::create_private_dir(&directory).map_err(|e| e.to_string())?;
-                        std::fs::write(&target, bytes).map_err(|e| e.to_string())?;
-                        // Without the mark the OS would trust it as the user's own file: not
-                        // opened then.
-                        semaphore_platform_desktop::download_mark::mark_downloaded(&target)
-                            .map_err(|e| format!("marking it as downloaded: {e}"))
-                    })
+                    let making = directory.clone();
+                    match tokio::task::spawn_blocking(move || files::create_private_dir(&making))
+                        .await
+                    {
+                        Ok(Ok(())) => {}
+                        other => {
+                            log::warn!("preparing where to open a file externally: {other:?}");
+                            return downloads::SaveOutcome::NotSaved(files::WriteError::Other);
+                        }
+                    }
+                    let fetch_core = core.clone();
+                    let fetch_id = file_id.clone();
+                    downloads::fetch_and_write(
+                        move |writer| async move { fetch_core.file_to(fetch_id, writer).await },
+                        &name,
+                        downloads::Target::Chosen(target),
+                        None,
+                    )
                     .await
-                    .map_err(|e| e.to_string())?
                 })
                 .await;
-            match written {
-                Ok(Ok(())) => {
+            match saved {
+                Ok(downloads::SaveOutcome::Saved(_)) => {
                     cx.update(|cx| crate::open_path(&path, cx));
                 }
                 other => {
@@ -1396,6 +1407,7 @@ impl AppRoot {
                 if matches!(session, SessionState::SignedOut) {
                     self.record_server(None, cx);
                 }
+                self.cancel_downloads(cx);
                 // Nothing of the last session's files stays in memory, or keeps playing.
                 if matches!(session, SessionState::SignedOut) {
                     self.server_root
@@ -1874,6 +1886,7 @@ impl AppRoot {
     }
 
     fn sign_out(&mut self, cx: &mut Context<Self>) {
+        self.cancel_downloads(cx);
         if let Some(services) = self.services(cx) {
             let core = services.core.clone();
             services.exec.fire(async move {

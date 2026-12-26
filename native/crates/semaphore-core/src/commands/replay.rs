@@ -7,7 +7,7 @@
 //! started again for the same share; `egressSegmentsReady` reads the session again. The start
 //! itself is in `State::w4_replay` (`calls.rs`).
 
-use crate::backend::BackendError;
+use crate::backend::{BackendError, FileDownloadError, FileWriter};
 use crate::cache::keys;
 use crate::client::{Core, State};
 use crate::model::{
@@ -22,6 +22,7 @@ use semaphore_wire::enums::{
     CaptureReplayDestination, ReplayDurationMinutes, ShareClipDestination,
 };
 use std::future::Future;
+use std::sync::Arc;
 
 /// A name the server would refuse for its length.
 const CLIP_NAME_REFUSED: &str = "A clip name is 1 to 100 characters.";
@@ -479,6 +480,92 @@ impl Core {
         })
         .await
         .map_err(|failure| self.replay_error(failure, "the replay download"))
+    }
+
+    /// [`Core::download_replay_waiting`] streaming the clip into `writer`, returning the
+    /// response's `Content-Type`. A busy server (503) is asked once more after its `Retry-After`.
+    pub async fn download_replay_to_waiting(
+        &self,
+        minutes: ReplayMinutes,
+        trim: Option<ReplayTrim>,
+        snapshot_id: Option<String>,
+        wait: &ReplayWait,
+        writer: Arc<dyn FileWriter>,
+    ) -> Result<Option<String>, crate::uploads::FileSaveError> {
+        use crate::uploads::FileSaveError;
+        let services = self
+            .services()
+            .ok_or_else(|| FileSaveError::Download(unavailable("downloading a replay")))?;
+        let duration_minutes = trim.is_none().then(|| wire_minutes(minutes));
+        let end_seconds =
+            trim.and_then(|trim| std::num::NonZeroU64::new(u64::from(trim.end_seconds)));
+        let start_seconds = trim.map(|trim| u64::from(trim.start_seconds));
+        let snapshot_id = match (&snapshot_id, trim) {
+            (Some(id), Some(_)) => {
+                Some(uuid(id, "the replay preview").map_err(FileSaveError::Download)?)
+            }
+            _ => None,
+        };
+        let attempt = || {
+            let writer = writer.clone();
+            let services = services.clone();
+            let duration_minutes = duration_minutes.clone();
+            async move {
+                services
+                    .backend
+                    .livekit_controller_stream_replay_to(
+                        duration_minutes,
+                        end_seconds,
+                        start_seconds,
+                        snapshot_id,
+                        writer,
+                    )
+                    .await
+            }
+        };
+        let error = match attempt().await {
+            Ok(content_type) => return Ok(content_type),
+            Err(FileDownloadError::Write(reason)) => return Err(FileSaveError::Write(reason)),
+            Err(FileDownloadError::Backend(error)) if error.status == 503 => error,
+            Err(FileDownloadError::Backend(error)) => {
+                return Err(FileSaveError::Download(self.replay_failure(error)));
+            }
+        };
+        let wait_ms = crate::model::replay_busy_wait_ms(error.retry_after_ms);
+        let notice = ReplayBusyNotice(self.clone());
+        self.set_replay_busy(true);
+        let wait_for = std::time::Duration::from_millis(wait_ms);
+        log::info!("replay request busy; trying once more in {wait_for:?}");
+        tokio::select! {
+            biased;
+            () = wait.wait() => {
+                drop(notice);
+                log::info!("the dialog closed; the busy replay isn't tried again");
+                return Err(FileSaveError::Download(CoreError::Cancelled {
+                    what: "the replay download".to_owned(),
+                }));
+            }
+            () = tokio::time::sleep(wait_for) => {}
+        }
+        drop(notice);
+        wait.settled();
+        if !self.read(|state| matches!(state.session, crate::model::SessionState::SignedIn { .. }))
+        {
+            return Err(FileSaveError::Download(CoreError::Server {
+                code: "UNAUTHENTICATED".into(),
+                status: 401,
+                message: "the session ended while the replay was busy".into(),
+                retryable: false,
+                retry_after_ms: None,
+            }));
+        }
+        match attempt().await {
+            Ok(content_type) => Ok(content_type),
+            Err(FileDownloadError::Write(reason)) => Err(FileSaveError::Write(reason)),
+            Err(FileDownloadError::Backend(error)) => {
+                Err(FileSaveError::Download(self.replay_failure(error)))
+            }
+        }
     }
 
     /// The capture's body, checked: a trim must end after it starts, and (against the buffer's
