@@ -28,6 +28,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 import uniffi.semaphore.ChannelKind
 import uniffi.semaphore.MediaReport
+import uniffi.semaphore.SemaphoreCallSlot
 import uniffi.semaphore.VoiceEndReason
 import uniffi.semaphore.VoiceJoinOptions
 import uniffi.semaphore.VoiceStatus
@@ -93,18 +94,19 @@ class CallEndReasonCoreJvmTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val engine = LiveKitMediaEngine(gateway, late, scope, VoiceLog { _, _ -> }, clock = { System.nanoTime() / 1_000_000 })
         val pipe = EventPipe()
+        val slot = SemaphoreCallSlot(engine)
+        late.slot = SlotMediaCore(slot)
         val host = runBlocking {
             start(
                 MobileConfig(Files.createTempDirectory("semaphore-ends").toFile().path, "Semaphore-Android/0.0.0 (JVM test)", "JVM end test", "0.0.0"),
                 MemorySecrets(),
                 Clock,
                 pipe,
-                engine,
+                slot,
             )
         }
         try {
             val core = host.core()
-            late.slot = SlotMediaCore(host.callSlot()!!)
             runBlocking { core.signIn(server!!, "me", "pw") }
             fun room() = core.communities().flatMap { core.channels(it.id) }.firstOrNull { it.kind == ChannelKind.VOICE }
             until("a voice channel") { room() != null }

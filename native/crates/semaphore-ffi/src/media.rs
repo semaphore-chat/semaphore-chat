@@ -14,8 +14,9 @@ use semaphore_core::model::{
     WatchedStream,
 };
 use semaphore_core::platform::{CoreError, MediaEngine, MicStart, ScreenShareStarted};
-use semaphore_core::servers::CallSlot;
-use std::sync::Arc;
+use semaphore_core::servers::{CallHandle, CallSlot};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 #[uniffi::remote(Record)]
 pub struct MicStart {
@@ -438,18 +439,41 @@ impl MediaEngine for ForeignMedia {
     }
 }
 
-/// The app's one call, for a networked host (`semaphore_core::servers::CallSlot`): the engine's
+/// The app's one call, for networked hosts (`semaphore_core::servers::CallSlot`): made once, with
+/// the engine, and handed to every server's start (`semaphore-mobile`'s `start`). The engine's
 /// reports and token requests go through it, to the core the call belongs to. A report's `call` is
 /// the number `connect` got, which is the slot's and not any core's.
 #[derive(uniffi::Object)]
 pub struct SemaphoreCallSlot {
     slot: Arc<CallSlot>,
-    runtime: tokio::runtime::Handle,
+    /// Each member's core runs on its host's runtime, by [`CallHandle::id`].
+    runtimes: Mutex<HashMap<u64, tokio::runtime::Handle>>,
 }
 
 impl SemaphoreCallSlot {
-    pub fn new(slot: Arc<CallSlot>, runtime: tokio::runtime::Handle) -> Arc<Self> {
-        Arc::new(Self { slot, runtime })
+    /// A new core's engine, on the runtime that core runs on: give it to the core as its media,
+    /// then [`CallHandle::attach`] the core.
+    pub fn member(&self, runtime: tokio::runtime::Handle) -> Arc<CallHandle> {
+        let member = self.slot.handle();
+        self.runtimes().insert(member.id(), runtime);
+        member
+    }
+
+    /// A member that has left the slot: its runtime is let go.
+    pub fn forget(&self, member: &CallHandle) {
+        self.runtimes().remove(&member.id());
+    }
+
+    fn runtimes(&self) -> MutexGuard<'_, HashMap<u64, tokio::runtime::Handle>> {
+        self.runtimes
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// The runtime of the core whose call `call` is.
+    fn runtime_of(&self, call: u64) -> Option<tokio::runtime::Handle> {
+        let id = self.slot.member_of(call)?;
+        self.runtimes().get(&id).cloned()
     }
 
     /// As `SemaphoreCore::run`, on the core whose call `call` is.
@@ -460,13 +484,12 @@ impl SemaphoreCallSlot {
         R: Send + 'static,
         Result<R, CoreError>: Abandoned,
     {
-        let core = self
-            .slot
-            .core_of(call)
-            .ok_or_else(|| CoreError::Unavailable {
+        let (Some(core), Some(runtime)) = (self.slot.core_of(call), self.runtime_of(call)) else {
+            return Err(CoreError::Unavailable {
                 what: "a voice token outside a call".into(),
-            })?;
-        SemaphoreCore::with_runtime(core, self.runtime.clone())
+            });
+        };
+        SemaphoreCore::with_runtime(core, runtime)
             .run(command)
             .await
     }
@@ -474,10 +497,21 @@ impl SemaphoreCallSlot {
 
 #[uniffi::export]
 impl SemaphoreCallSlot {
+    #[uniffi::constructor]
+    pub fn new(engine: Arc<dyn MediaEngineHost>) -> Arc<Self> {
+        Arc::new(Self {
+            slot: CallSlot::new(Arc::new(ForeignMedia::new(engine))),
+            runtimes: Mutex::default(),
+        })
+    }
+
     /// Hands the core whose call `call` is the engine's view of it. A report carrying another
     /// call's number is ignored: that call is over.
     pub fn ingest_media_report(&self, call: u64, report: MediaReport) {
-        let _entered = self.runtime.enter();
+        let Some(runtime) = self.runtime_of(call) else {
+            return;
+        };
+        let _entered = runtime.enter();
         self.slot.ingest_media(call, report.into_voice_view());
     }
 

@@ -72,16 +72,18 @@ struct State {
     last_call: u64,
     /// The newest ticket.
     press: u64,
+    /// What a handle that left the slot still writes to: nobody reads it.
+    gone: Member,
 }
 
 impl State {
     fn member(&mut self, id: u64) -> &mut Member {
-        self.members.entry(id).or_default()
+        self.members.get_mut(&id).unwrap_or(&mut self.gone)
     }
 
     /// Whether `id`'s orders go to the engine now.
     fn live(&self, id: u64) -> bool {
-        self.holder.is_none_or(|holder| holder == id)
+        self.members.contains_key(&id) && self.holder.is_none_or(|holder| holder == id)
     }
 
     /// The slot's number for `id`'s call `call`: a new one once another has been handed out, so the
@@ -132,7 +134,7 @@ impl CallSlot {
         let mut state = lock(&self.state);
         state.last_member += 1;
         let id = state.last_member;
-        state.member(id);
+        state.members.insert(id, Member::default());
         Arc::new(CallHandle {
             slot: self.clone(),
             id,
@@ -156,6 +158,15 @@ impl CallSlot {
             (member.core.clone()?, core_call)
         };
         Some((weak.upgrade()?, core_call))
+    }
+
+    /// The handle ([`CallHandle::id`]) with the slot, if the call the slot numbered `call` is its
+    /// latest: for a host that keeps something of its own per handle.
+    pub fn member_of(&self, call: u64) -> Option<u64> {
+        let state = lock(&self.state);
+        let id = state.holder?;
+        let (_, number) = state.members.get(&id)?.number?;
+        (number == call).then_some(id)
     }
 
     /// The engine's report of the call it numbered `call`, for the core that has the slot. One from
@@ -199,6 +210,9 @@ impl CallSlot {
         let _order = lock(&self.order);
         let (number, start, replaces) = {
             let mut state = lock(&self.state);
+            if !state.members.contains_key(&id) {
+                return None;
+            }
             let ticket = state.member(id).ticket;
             if state.holder != Some(id) && state.holding().is_some_and(|held| held.ticket > ticket)
             {
@@ -290,6 +304,61 @@ impl CallHandle {
         lock(&self.slot.state).member(self.id).core = Some(core.downgrade());
     }
 
+    /// This handle's number in its slot.
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// The core is going: a call it holds is left, once the engine has heard it, and the handle is
+    /// out of the slot. Another holder's call is not touched.
+    pub async fn close(&self) {
+        let holds = {
+            let state = lock(&self.slot.state);
+            state.holder == Some(self.id) && state.members.get(&self.id).is_some_and(|m| m.on)
+        };
+        if holds {
+            self.disconnect().await;
+        }
+        self.retire();
+    }
+
+    /// Takes the handle out of the slot without waiting for the engine, as dropping it does; what
+    /// it asks for afterwards goes nowhere. For a [`CallHandle::close`] given up on.
+    pub fn retire(&self) {
+        let _order = lock(&self.slot.order);
+        let (gone, live, held, others) = {
+            let mut state = lock(&self.slot.state);
+            let live = state.live(self.id);
+            let Some(gone) = state.members.remove(&self.id) else {
+                return;
+            };
+            let held = state.holder == Some(self.id);
+            // Closed during its call, it stays the holder: nobody else's orders are heard until
+            // one of them connects.
+            if held && !gone.on {
+                state.holder = None;
+            }
+            (gone, live, held, !state.members.is_empty())
+        };
+        let engine = &self.slot.engine;
+        if held && gone.on {
+            engine.set_muted(true);
+        }
+        // Its volumes must not stay on ids another server may use too. Another holder's are its own.
+        if !live || !others {
+            return;
+        }
+        for identity in gone.volumes.into_keys() {
+            engine.set_participant_volume(identity, 100);
+        }
+        for identity in gone.screen_volumes.into_keys() {
+            engine.set_screen_share_volume(identity, 100);
+        }
+        for identity in gone.board_muted.into_keys() {
+            engine.set_soundboard_muted(identity, false);
+        }
+    }
+
     /// A newer press replaced this handle's join `call`: its core is left, and so is the call the
     /// engine still has for it.
     async fn refuse(&self, call: u64) -> CoreError {
@@ -348,38 +417,7 @@ impl CallHandle {
 
 impl Drop for CallHandle {
     fn drop(&mut self) {
-        let _order = lock(&self.slot.order);
-        let (gone, live, held, others) = {
-            let mut state = lock(&self.slot.state);
-            let live = state.live(self.id);
-            let Some(gone) = state.members.remove(&self.id) else {
-                return;
-            };
-            let held = state.holder == Some(self.id);
-            // Closed during its call, it stays the holder: nobody else's orders are heard until
-            // one of them connects.
-            if held && !gone.on {
-                state.holder = None;
-            }
-            (gone, live, held, !state.members.is_empty())
-        };
-        let engine = &self.slot.engine;
-        if held && gone.on {
-            engine.set_muted(true);
-        }
-        // Its volumes must not stay on ids another server may use too. Another holder's are its own.
-        if !live || !others {
-            return;
-        }
-        for identity in gone.volumes.into_keys() {
-            engine.set_participant_volume(identity, 100);
-        }
-        for identity in gone.screen_volumes.into_keys() {
-            engine.set_screen_share_volume(identity, 100);
-        }
-        for identity in gone.board_muted.into_keys() {
-            engine.set_soundboard_muted(identity, false);
-        }
+        self.retire();
     }
 }
 

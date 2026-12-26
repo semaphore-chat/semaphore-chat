@@ -69,7 +69,7 @@ class DeviceCallTeardownTest {
     }
 
     /** Closes the room at the first ICE candidate after a description, once [arm]ed. */
-    private class CloseMidNegotiation(private val session: SemaphoreHost.Session) : LKLog.Logger {
+    private class CloseMidNegotiation(private val session: ServerSession) : LKLog.Logger {
         @Volatile private var armed = false
         @Volatile private var sawDescription = false
         @Volatile private var jitterNanos = 0L

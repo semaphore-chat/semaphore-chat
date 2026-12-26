@@ -54,8 +54,8 @@ class UpdateController(
     private val check: suspend (String, String?, String, String, String) -> UpdateInfo? = ::checkWithCore,
     private val downloader: UpdateDownloader = UpdateDownloader(context),
     /** A running call, as the update row sees it: installing ends the process, and the call with it. */
-    private val inCall: () -> Boolean = { SemaphoreHost.current()?.voice?.call?.value != null },
-    private val uploading: () -> Boolean = { SemaphoreHost.current()?.uploads?.uploading() == true },
+    private val inCall: () -> Boolean = { SemaphoreHost.servers().any { it.voice.call.value != null } },
+    private val uploading: () -> Boolean = { SemaphoreHost.servers().any { it.uploads.uploading() } },
     private val fetch: suspend (UpdateInfo, String, (Long, Long) -> Unit) -> File = downloader::download,
     private val verify: (File, UpdateInfo) -> String? = UpdateFiles::problem,
     private val handOver: suspend (UpdateInstaller, File) -> Unit = { installer, file ->

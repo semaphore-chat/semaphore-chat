@@ -396,6 +396,9 @@ class LiveKitMediaEngine(
         cameraFacing = CameraFacing.Front
     }
 
+    /** The number of the call the engine is in or joining, null outside one. For tests. */
+    internal suspend fun callForTest(): ULong? = onEngine { call }
+
     /**
      * The call's numbers for the call details sheet, from the room's WebRTC stats
      * ([StatsSummary]). Null outside a connected call, or when the stats could not be read.
