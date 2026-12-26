@@ -1,7 +1,16 @@
 use super::*;
+use crate::{TwoOwners, standing};
+use ed25519_dalek::VerifyingKey;
 use proptest::prelude::*;
+use sha2::{Digest, Sha256};
 
-const SCOPE: &[u8] = b"chat.example\0user-1";
+fn scope() -> Scope {
+    Scope::new("https://chat.example", "user-1").unwrap()
+}
+
+fn other_scope() -> Scope {
+    Scope::new("https://chat.example", "user-2").unwrap()
+}
 
 fn key(n: u16) -> DeviceKey {
     let mut seed = [7; 32];
@@ -9,18 +18,54 @@ fn key(n: u16) -> DeviceKey {
     DeviceKey::from_seed(&seed)
 }
 
+fn first(n: u16) -> DeviceLog {
+    DeviceLog::first(&scope(), &key(n), None).unwrap().0
+}
+
+/// What `new` signs to be added by `by` after `log`.
+fn proven<'a>(
+    log: &'a DeviceLog,
+    head: &'a Hash,
+    approver: &'a PublicKey,
+    subject: &'a PublicKey,
+) -> Proven<'a> {
+    Proven {
+        scope: &log.scope,
+        attempt: AttemptId([9; 16]),
+        identity: &log.identity,
+        seen: log.number(),
+        head,
+        approver,
+        subject,
+    }
+}
+
+fn signed(new: u16, what: Proven) -> Proof {
+    Proof {
+        seen: what.seen,
+        attempt: what.attempt,
+        signature: key(new).sign(&what.message()),
+    }
+}
+
+fn proof(log: &DeviceLog, by: u16, new: u16) -> Proof {
+    let (head, approver, subject) = (log.head(), key(by).public(), key(new).public());
+    signed(new, proven(log, &head, &approver, &subject))
+}
+
 fn add(log: &DeviceLog, by: u16, new: u16) -> DeviceLog {
-    log.add(&key(by), key(new).public(), log.prove(&key(new)))
+    log.add(&key(by), key(new).public(), proof(log, by, new))
         .unwrap()
+}
+
+fn remove(log: &DeviceLog, by: u16, gone: u16) -> DeviceLog {
+    log.remove(&key(by), key(gone).public()).unwrap().0
 }
 
 /// Devices 1, 2, 3 added, 2 removed, 4 added.
 fn sample() -> DeviceLog {
-    let log = DeviceLog::first(SCOPE, &key(1));
-    let log = add(&log, 1, 2);
-    let log = add(&log, 2, 3);
-    let log = log.remove(&key(3), key(2).public()).unwrap();
-    add(&log, 3, 4)
+    let log = add(&add(&first(1), 1, 2), 2, 3);
+    add(&remove(&log, 3, 2), 3, 4)
 }
 
 fn entries(log: &DeviceLog) -> Vec<Vec<u8>> {
@@ -30,7 +75,7 @@ fn entries(log: &DeviceLog) -> Vec<Vec<u8>> {
 }
 
 fn check(bytes: &[u8]) -> Result<DeviceLog, LogError> {
-    DeviceLog::verify(SCOPE, bytes)
+    DeviceLog::verify(&scope(), bytes)
 }
 
 /// An entry that would come next after `log`, with any fields, correctly signed by `by`.
@@ -43,11 +88,11 @@ fn forge(log: &DeviceLog, by: u16, kind: Kind, subject: PublicKey) -> Entry {
         signer: key(by).public(),
         signature: [0; 64],
     }
-    .sign(SCOPE, &key(by))
+    .sign(&log.scope, &key(by))
 }
 
-fn with(log: &DeviceLog, entry: &Entry) -> Result<DeviceLog, LogError> {
-    check(&[log.bytes(), &entry.encode()].concat())
+fn with(log: &DeviceLog, entry: &Entry) -> Result<(), LogError> {
+    check_entry(&scope(), log.bytes(), &entry.encode())
 }
 
 #[test]
@@ -78,35 +123,67 @@ fn a_log_reads_back_and_answers() {
 }
 
 #[test]
-fn standing_needs_the_id_and_the_key() {
+fn standing_needs_the_id_and_the_key_and_names_the_owner() {
     let log = sample();
     let (one, two, nine) = (key(1), key(2), key(9));
-    assert_eq!(log.standing(&one.id(), &one.public()), Standing::Active);
-    assert_eq!(log.standing(&two.id(), &two.public()), Standing::Revoked);
+    let active = Standing::Active { owner: scope() };
+    let revoked = Standing::Revoked { owner: scope() };
+    assert_eq!(log.standing(&one.id(), &one.public()), active);
+    assert_eq!(log.standing(&two.id(), &two.public()), revoked);
     assert_eq!(log.standing(&nine.id(), &nine.public()), Standing::Unknown);
     assert_eq!(log.standing(&two.id(), &one.public()), Standing::Unknown);
-    let other = DeviceLog::first(b"someone else", &nine);
-    let all = |k: &DeviceKey| crate::standing([&other, &log], &k.id(), &k.public());
-    assert_eq!(all(&nine), Standing::Active);
-    assert_eq!(all(&two), Standing::Revoked);
-    assert_eq!(all(&key(8)), Standing::Unknown);
+    let other = DeviceLog::first(&other_scope(), &nine, None).unwrap().0;
+    let all = |k: &DeviceKey| standing([&other, &log], &k.id(), &k.public());
+    assert_eq!(
+        all(&nine),
+        Ok(Standing::Active {
+            owner: other_scope()
+        })
+    );
+    assert_eq!(all(&two), Ok(revoked.clone()));
+    assert_eq!(all(&key(8)), Ok(Standing::Unknown));
+    // An older copy of the same log does not undo a removal, in either order.
+    let older = check(&entries(&log)[..3].concat()).unwrap();
+    for logs in [[&older, &log], [&log, &older]] {
+        assert_eq!(
+            standing(logs, &two.id(), &two.public()),
+            Ok(revoked.clone())
+        );
+    }
+}
+
+#[test]
+fn a_key_on_two_peoples_logs_is_an_error() {
+    let log = sample();
+    let thief = DeviceLog::first(&other_scope(), &key(50), None).unwrap().0;
+    // Active here and active there, and revoked here and active there.
+    for n in [1, 2] {
+        let thief = add(&thief, 50, n);
+        for logs in [[&log, &thief], [&thief, &log]] {
+            assert_eq!(
+                standing(logs, &key(n).id(), &key(n).public()),
+                Err(TwoOwners)
+            );
+        }
+    }
 }
 
 #[test]
 fn another_scope_is_refused() {
     let log = sample();
-    for scope in [
-        &b"chat.example\0user-2"[..],
-        b"other.example\0user-1",
-        b"",
-        b"chat.example\0user-1\0",
+    for (server, user) in [
+        ("https://chat.example", "user-2"),
+        ("https://other.example", "user-1"),
+        ("http://chat.example", "user-1"),
+        ("https://chat.example:8443", "user-1"),
     ] {
+        let scope = Scope::new(server, user).unwrap();
         assert_eq!(
-            DeviceLog::verify(scope, log.bytes()),
+            DeviceLog::verify(&scope, log.bytes()),
             Err(LogError::Signature)
         );
     }
-    let same_key = DeviceLog::first(b"other", &key(1));
+    let same_key = DeviceLog::first(&other_scope(), &key(1), None).unwrap().0;
     assert_ne!(same_key.identity(), log.identity());
     assert_ne!(same_key.identity_code(), log.identity_code());
 }
@@ -117,15 +194,15 @@ fn a_removed_or_unknown_device_cannot_sign() {
     for by in [2, 9] {
         let removal = forge(&log, by, Kind::Remove, key(1).public());
         assert_eq!(with(&log, &removal), Err(LogError::SignerNotActive));
-        let adding = forge(&log, by, Kind::Add(log.prove(&key(5))), key(5).public());
+        let adding = forge(&log, by, Kind::Add(proof(&log, by, 5)), key(5).public());
         assert_eq!(with(&log, &adding), Err(LogError::SignerNotActive));
         assert_eq!(
-            log.remove(&key(by), key(1).public()),
-            Err(LogError::SignerNotActive)
+            log.remove(&key(by), key(1).public()).err(),
+            Some(LogError::SignerNotActive)
         );
     }
     // A device can't add itself back, or in.
-    let own = forge(&log, 9, Kind::Add(log.prove(&key(9))), key(9).public());
+    let own = forge(&log, 9, Kind::Add(proof(&log, 9, 9)), key(9).public());
     assert_eq!(with(&log, &own), Err(LogError::SignerNotActive));
 }
 
@@ -133,12 +210,7 @@ fn a_removed_or_unknown_device_cannot_sign() {
 fn a_key_is_added_once_ever() {
     let log = sample();
     for used in [1, 2, 3] {
-        let again = forge(
-            &log,
-            1,
-            Kind::Add(log.prove(&key(used))),
-            key(used).public(),
-        );
+        let again = forge(&log, 1, Kind::Add(proof(&log, 1, used)), key(used).public());
         assert_eq!(with(&log, &again), Err(LogError::KeyUsedBefore));
     }
 }
@@ -154,14 +226,12 @@ fn only_an_active_device_can_be_removed() {
 
 #[test]
 fn the_last_device_can_leave_and_then_nothing_is_accepted() {
-    let log = DeviceLog::first(SCOPE, &key(1));
-    let log = add(&log, 1, 2);
-    let log = log.remove(&key(2), key(1).public()).unwrap();
-    let dead = log.remove(&key(2), key(2).public()).unwrap();
+    let log = add(&first(1), 1, 2);
+    let dead = remove(&remove(&log, 2, 1), 2, 2);
     assert!(dead.active_devices().is_empty());
     assert_eq!(check(dead.bytes()), Ok(dead.clone()));
     for by in [1, 2, 3] {
-        for kind in [Kind::Remove, Kind::Add(dead.prove(&key(3)))] {
+        for kind in [Kind::Remove, Kind::Add(proof(&dead, by, 3))] {
             let entry = forge(&dead, by, kind, key(3).public());
             assert_eq!(with(&dead, &entry), Err(LogError::SignerNotActive));
         }
@@ -176,12 +246,12 @@ fn the_shape_of_the_chain_is_checked() {
     let changed = |f: &dyn Fn(&mut Entry)| {
         let mut entry = good.clone();
         f(&mut entry);
-        with(&log, &entry.sign(SCOPE, &key(1)))
+        with(&log, &entry.sign(&scope(), &key(1)))
     };
     assert_eq!(changed(&|e| e.number = 5), Err(LogError::Number));
     assert_eq!(changed(&|e| e.number = 7), Err(LogError::Number));
     assert_eq!(
-        changed(&|e| e.previous = [0; 32]),
+        changed(&|e| e.previous = Hash([0; 32])),
         Err(LogError::PreviousHash)
     );
     assert_eq!(
@@ -194,8 +264,8 @@ fn the_shape_of_the_chain_is_checked() {
 #[test]
 fn the_first_entry_is_checked() {
     let one = key(1).public();
-    let empty = DeviceLog::empty(SCOPE);
-    for kind in [Kind::Remove, Kind::Add(sample().prove(&key(1)))] {
+    let empty = DeviceLog::empty(&scope());
+    for kind in [Kind::Remove, Kind::Add(proof(&sample(), 1, 1))] {
         assert_eq!(
             with(&empty, &forge(&empty, 1, kind, one)),
             Err(LogError::First)
@@ -205,80 +275,263 @@ fn the_first_entry_is_checked() {
     let other = forge(&empty, 2, Kind::First, one);
     assert_eq!(with(&empty, &other), Err(LogError::First));
     let mut first = forge(&empty, 1, Kind::First, one);
-    first.previous = [1; 32];
+    assert_eq!(with(&empty, &first), Ok(()));
+    first.previous = Hash([1; 32]);
     assert_eq!(
-        with(&empty, &first.sign(SCOPE, &key(1))),
+        with(&empty, &first.sign(&scope(), &key(1))),
         Err(LogError::PreviousHash)
     );
 }
 
 #[test]
-fn an_added_device_must_hold_its_key() {
+fn an_added_device_must_hold_its_key_and_agree_to_this_signer() {
     let log = sample();
-    let five = key(5).public();
-    let refused = |proof: Proof| with(&log, &forge(&log, 1, Kind::Add(proof), five));
-    assert!(refused(log.prove(&key(5))).is_ok());
+    let refused = |proof: Proof| with(&log, &forge(&log, 1, Kind::Add(proof), key(5).public()));
+    assert_eq!(refused(proof(&log, 1, 5)), Ok(()));
     // Another key's signature.
-    assert_eq!(refused(log.prove(&key(6))), Err(LogError::Proof));
-    // For another scope, identity, head or number.
-    let n = log.number();
-    for proof in [
-        Proof::sign(&key(5), b"other", &log.identity(), n, &log.head()),
-        Proof::sign(&key(5), SCOPE, &[0; 32], n, &log.head()),
-        Proof::sign(&key(5), SCOPE, &log.identity(), n, &[0; 32]),
-        Proof::sign(&key(5), SCOPE, &log.identity(), n - 1, &log.head()),
-        Proof::sign(&key(5), SCOPE, &log.identity(), n + 1, &log.head()),
-        Proof::sign(&key(5), SCOPE, &log.identity(), 0, &[0; 32]),
-    ] {
-        assert_eq!(refused(proof), Err(LogError::Proof));
+    assert_eq!(refused(proof(&log, 1, 6)), Err(LogError::Proof));
+    // Signed about something else: each thing the proof covers in turn.
+    let (head, one, five) = (log.head(), key(1).public(), key(5).public());
+    let scope = other_scope();
+    let zero = Hash([0; 32]);
+    let (three, six) = (key(3).public(), key(6).public());
+    let honest = proven(&log, &head, &one, &five);
+    let changes = [
+        Proven {
+            scope: &scope,
+            ..honest
+        },
+        Proven {
+            identity: &zero,
+            ..honest
+        },
+        Proven {
+            head: &zero,
+            ..honest
+        },
+        Proven {
+            approver: &three,
+            ..honest
+        },
+        Proven {
+            subject: &six,
+            ..honest
+        },
+        Proven {
+            seen: honest.seen - 1,
+            ..honest
+        },
+        Proven {
+            attempt: AttemptId([8; 16]),
+            ..honest
+        },
+    ];
+    for (i, what) in changes.into_iter().enumerate() {
+        let mut made = signed(5, what);
+        // The entry carries these two itself: keep the honest ones there.
+        (made.seen, made.attempt) = (log.number(), AttemptId([9; 16]));
+        assert_eq!(refused(made), Err(LogError::Proof), "change {i}");
+    }
+    // A head the log does not have.
+    for seen in [0, log.number() + 1] {
+        let mut made = proof(&log, 1, 5);
+        made.seen = seen;
+        assert_eq!(refused(made), Err(LogError::Proof));
     }
     // An older head is fine: the log may have grown while the person compared digits.
     let old = check(&entries(&log)[..2].concat()).unwrap();
-    assert!(refused(old.prove(&key(5))).is_ok());
+    assert_eq!(refused(proof(&old, 1, 5)), Ok(()));
+}
+
+/// Every other spelling of a point: y is p = 2^255 - 19 more than it need be.
+fn other_spellings() -> impl Iterator<Item = [u8; 32]> {
+    (0..19u8).flat_map(|y| {
+        [0x7f, 0xff].map(|top| {
+            let mut bytes = [0xff; 32];
+            (bytes[0], bytes[31]) = (0xed + y, top);
+            bytes
+        })
+    })
+}
+
+/// A point outside the prime-order subgroup, not of small order, written the normal way.
+fn mixed_order() -> [u8; 32] {
+    (0..200u32)
+        .map(|i| <[u8; 32]>::from(Sha256::digest(i.to_be_bytes())))
+        .find(|bytes| {
+            VerifyingKey::from_bytes(bytes).is_ok_and(|k| {
+                let point = k.to_edwards();
+                !k.is_weak() && !point.is_torsion_free() && point.compress().to_bytes() == *bytes
+            })
+        })
+        .unwrap()
 }
 
 #[test]
 fn a_bad_key_is_refused() {
     let log = sample();
-    // The neutral point, a point of order two, and y = p (another spelling of y = 0).
+    // The neutral point and a point of order two.
     let mut neutral = [0; 32];
     neutral[0] = 1;
     let mut order_two = [0xff; 32];
     order_two[0] = 0xec;
     order_two[31] = 0x7f;
-    let mut unreduced = order_two;
-    unreduced[0] = 0xed;
-    for bad in [neutral, order_two, unreduced, [0; 32]] {
-        assert!(parse_key(&bad).is_none());
-        let entry = forge(&log, 1, Kind::Add(log.prove(&key(5))), bad);
+    let mut bad = vec![neutral, order_two, [0; 32], mixed_order()];
+    bad.extend(other_spellings());
+    for bad in bad.into_iter().map(PublicKey) {
+        assert!(parse_key(&bad).is_none(), "{bad:?}");
+        let entry = forge(&log, 1, Kind::Add(proof(&log, 1, 5)), bad);
         assert_eq!(with(&log, &entry), Err(LogError::BadKey));
     }
 }
 
 #[test]
+fn an_entry_has_one_encoding() {
+    let log = sample();
+    let good = forge(&log, 1, Kind::Remove, key(4).public()).encode();
+    assert_eq!(check_entry(&scope(), log.bytes(), &good), Ok(()));
+    // One more byte, counted in the length.
+    let mut longer = [&good[..], &[0]].concat();
+    longer[1] += 1;
+    assert_eq!(
+        check_entry(&scope(), log.bytes(), &longer),
+        Err(LogError::Encoding)
+    );
+    assert_eq!(
+        check(&[log.bytes(), &longer].concat()),
+        Err(LogError::Encoding)
+    );
+}
+
+#[test]
+fn a_newer_version_is_named() {
+    let log = sample();
+    let mut entry = forge(&log, 1, Kind::Remove, key(4).public()).encode();
+    entry[2] = 2;
+    assert_eq!(
+        check_entry(&scope(), log.bytes(), &entry),
+        Err(LogError::UnknownVersion)
+    );
+    assert_eq!(
+        check(&[log.bytes(), &entry].concat()),
+        Err(LogError::UnknownVersion)
+    );
+    // Also when its entries are longer than any of this version.
+    let mut long = vec![0; 2 + 400];
+    long[..3].copy_from_slice(&[1, 144, 2]);
+    assert_eq!(check(&long), Err(LogError::UnknownVersion));
+}
+
+#[test]
+fn ten_devices_and_no_more() {
+    let mut log = first(1);
+    for n in 2..=MAX_ACTIVE_DEVICES as u16 {
+        log = add(&log, 1, n);
+    }
+    assert_eq!(check(log.bytes()), Ok(log.clone()));
+    let eleventh = forge(&log, 1, Kind::Add(proof(&log, 1, 11)), key(11).public());
+    assert_eq!(with(&log, &eleventh), Err(LogError::TooManyDevices));
+    let log = remove(&log, 1, 2);
+    add(&log, 1, 11);
+}
+
+/// Device 1 alone, after adding and removing `pairs` others.
+fn worn(pairs: u16) -> DeviceLog {
+    let mut log = first(1);
+    for n in 0..pairs {
+        log = remove(&add(&log, 1, n + 2), 1, n + 2);
+    }
+    log
+}
+
+#[test]
+fn there_is_always_room_to_remove_every_device() {
+    let log = worn(510);
+    let log = add(&log, 1, 5000);
+    let dead = remove(&remove(&log, 1, 5000), 1, 1);
+    assert_eq!(dead.number() as usize, MAX_ENTRIES);
+    assert_eq!(check(dead.bytes()), Ok(dead.clone()));
+    // Two entries later there is room for the new device, but not for both removals.
+    let log = worn(511);
+    let entry = forge(&log, 1, Kind::Add(proof(&log, 1, 5000)), key(5000).public());
+    assert_eq!(with(&log, &entry), Err(LogError::TooLong));
+    remove(&log, 1, 1);
+}
+
+#[test]
+fn only_a_log_the_server_took_counts() {
+    let log = sample();
+    let proposed = log.remove(&key(1), key(4).public()).unwrap();
+    let sent = [log.bytes(), proposed.entry()].concat();
+    let (taken, pin) = proposed.taken(&sent).unwrap();
+    assert_eq!(pin, taken.pin());
+    assert!(taken.was_removed(&key(4).public()));
+    // The log has grown since.
+    let grown = add(&taken, 1, 6);
+    assert_eq!(proposed.taken(grown.bytes()).unwrap().1, grown.pin());
+    // Not there, or another device wrote that number first.
+    let raced = add(&log, 1, 6);
+    for server in [log.bytes(), raced.bytes()] {
+        assert_eq!(proposed.taken(server).err(), Some(OpenError::NotTaken));
+    }
+    assert_eq!(
+        proposed.taken(&[]).err(),
+        Some(OpenError::Log(LogError::Empty))
+    );
+    // A new identity is taken the same way.
+    let new = DeviceLog::first(&scope(), &key(20), None).unwrap();
+    assert_eq!(new.taken(new.entry()).unwrap().0.number(), 1);
+    assert_eq!(new.taken(log.bytes()).err(), Some(OpenError::NotTaken));
+}
+
+#[test]
+fn starting_again_wants_a_new_key() {
+    let log = sample();
+    // Active and removed keys of the old log.
+    for used in [1, 2] {
+        assert_eq!(
+            DeviceLog::first(&scope(), &key(used), Some(&log)).err(),
+            Some(LogError::KeyUsedBefore)
+        );
+    }
+    let new = DeviceLog::first(&scope(), &key(20), Some(&log)).unwrap();
+    assert_eq!(
+        DeviceLog::open(&scope(), new.entry(), Known::Pin(&log.pin())).err(),
+        Some(OpenError::Pin(PinError::OtherIdentity))
+    );
+}
+
+#[test]
+fn the_servers_check_takes_one_entry_at_a_time() {
+    let log = sample();
+    let all = entries(&log);
+    for i in 0..all.len() {
+        let before = all[..i].concat();
+        assert_eq!(check_entry(&scope(), &before, &all[i]), Ok(()));
+    }
+    let two = all[..2].concat();
+    assert_eq!(
+        check_entry(&scope(), &all[..1].concat(), &two),
+        Err(LogError::Encoding)
+    );
+    assert_eq!(
+        check_entry(&scope(), &[0, 1, 1], &all[0]),
+        Err(LogError::Encoding)
+    );
+}
+
+#[test]
 fn caps_are_checked_before_the_work() {
     assert_eq!(check(&[]), Err(LogError::Empty));
-    assert_eq!(check(&vec![0; MAX_LOG_BYTES + 1]), Err(LogError::TooLong));
+    // Refused for its size, not for what its first bytes say.
+    assert_eq!(
+        check(&vec![0xff; MAX_LOG_BYTES + 1]),
+        Err(LogError::TooLong)
+    );
     // 1025 empty frames: refused for their number, not for what is in them.
     assert_eq!(check(&[0; 2 * (MAX_ENTRIES + 1)]), Err(LogError::TooLong));
     assert_eq!(check(&[0; 2 * MAX_ENTRIES]), Err(LogError::Encoding));
     assert_eq!(check(&[0xff, 0xff, 0]), Err(LogError::Encoding));
-}
-
-#[test]
-fn a_full_log_takes_nothing_more() {
-    let mut log = DeviceLog::first(SCOPE, &key(1));
-    for n in 0..(MAX_ENTRIES as u16 - 1) / 2 {
-        log = add(&log, 1, n + 2);
-        log = log.remove(&key(1), key(n + 2).public()).unwrap();
-    }
-    log = add(&log, 1, 5000);
-    assert_eq!(log.number() as usize, MAX_ENTRIES);
-    assert_eq!(check(log.bytes()), Ok(log.clone()));
-    assert_eq!(
-        log.remove(&key(1), key(5000).public()),
-        Err(LogError::TooLong)
-    );
 }
 
 #[test]
@@ -353,20 +606,41 @@ fn a_pin_refuses_older_different_and_other_logs() {
     let log = sample();
     let all = entries(&log);
     let older = check(&all[..3].concat()).unwrap();
-    assert_eq!(log.check(&log.pin()), Ok(Seen::Same));
-    assert_eq!(log.check(&older.pin()), Ok(Seen::Longer(log.pin())));
-    assert_eq!(older.check(&log.pin()), Err(PinError::Shorter));
+    let open =
+        |bytes: &[u8], known: Known| DeviceLog::open(&scope(), bytes, known).map(|(_, pin)| pin);
+    let against = |new: &DeviceLog, old: &DeviceLog| open(new.bytes(), Known::Pin(&old.pin()));
+    assert_eq!(open(log.bytes(), Known::First), Ok(log.pin()));
+    assert_eq!(against(&log, &log), Ok(log.pin()));
+    assert_eq!(against(&log, &older), Ok(log.pin()));
+    let refused = |e| Err(OpenError::Pin(e));
+    assert_eq!(against(&older, &log), refused(PinError::Shorter));
     // Two versions: the same start, another fourth entry, as long or longer.
-    let fork = older.remove(&key(1), key(3).public()).unwrap();
+    let fork = remove(&older, 1, 3);
     let four = check(&all[..4].concat()).unwrap();
-    assert_eq!(fork.check(&four.pin()), Err(PinError::Different));
+    assert_eq!(against(&fork, &four), refused(PinError::Different));
     let longer_fork = add(&add(&fork, 1, 6), 1, 7);
-    assert_eq!(longer_fork.check(&log.pin()), Err(PinError::Different));
-    assert_eq!(longer_fork.check(&four.pin()), Err(PinError::Different));
+    assert_eq!(against(&longer_fork, &log), refused(PinError::Different));
+    assert_eq!(against(&longer_fork, &four), refused(PinError::Different));
     // Starting again is another identity, however long.
-    let again = add(&DeviceLog::first(SCOPE, &key(9)), 9, 10);
-    assert_eq!(again.check(&log.pin()), Err(PinError::OtherIdentity));
-    assert_eq!(again.check(&older.pin()), Err(PinError::OtherIdentity));
+    let again = add(&first(9), 9, 10);
+    assert_eq!(against(&again, &log), refused(PinError::OtherIdentity));
+    assert_eq!(against(&again, &older), refused(PinError::OtherIdentity));
+}
+
+/// The limit of a pin: a removed device can continue the log from before its removal, and only
+/// someone who saw the removal notices.
+#[test]
+fn a_fork_by_a_removed_device_passes_an_older_pin() {
+    let two = add(&first(1), 1, 2);
+    let truth = remove(&two, 1, 2);
+    let fork = add(&remove(&two, 2, 1), 2, 66);
+    let (seen, _) = DeviceLog::open(&scope(), fork.bytes(), Known::Pin(&two.pin())).unwrap();
+    assert_eq!(seen.identity_code(), truth.identity_code());
+    assert_ne!(seen.head(), truth.head());
+    assert_eq!(
+        DeviceLog::open(&scope(), fork.bytes(), Known::Pin(&truth.pin())).err(),
+        Some(OpenError::Pin(PinError::Different))
+    );
 }
 
 proptest! {
@@ -375,7 +649,7 @@ proptest! {
     /// Random histories agree with a plain model, read back the same, and keep their pins.
     #[test]
     fn random_logs(steps in prop::collection::vec((any::<bool>(), any::<prop::sample::Index>(), any::<prop::sample::Index>()), 0..30)) {
-        let mut log = DeviceLog::first(SCOPE, &key(0));
+        let mut log = first(0);
         let mut active = vec![0u16];
         let mut removed = Vec::new();
         let mut next = 1u16;
@@ -385,13 +659,13 @@ proptest! {
                 break;
             }
             let by = active[who.index(active.len())];
-            if adding {
+            if adding && active.len() < MAX_ACTIVE_DEVICES {
                 log = add(&log, by, next);
                 active.push(next);
                 next += 1;
             } else {
                 let gone = active.remove(whom.index(active.len()));
-                log = log.remove(&key(by), key(gone).public()).unwrap();
+                log = remove(&log, by, gone);
                 removed.push(gone);
             }
             pins.push(log.pin());

@@ -12,6 +12,7 @@ ed25519-dalek = { version = "3", default-features = false, features = ["fast", "
 sha2 = "0.11"
 subtle = "2.6"
 thiserror.workspace = true
+url = "2.5"
 zeroize = "1.9"
 
 [dev-dependencies]

@@ -5,10 +5,12 @@
 //! # What it promises
 //!
 //! - A [`DeviceLog`] only exists if every entry in it was signed by a device that was on the log
-//!   at that point, every device on it proved that it holds its key, and it was made for this
-//!   scope (server and user). A server can't write in it.
-//! - Against a [`Pinned`] copy, a log that is shorter, different, or someone else's is refused.
-//!   A new identity is reported, never taken over.
+//!   at that point, every added device proved that it holds its key and agreed to be added by
+//!   that signer, and it was made for this [`Scope`] (server and user). A server can't write in
+//!   it.
+//! - A log is only handed out against what the app already knows ([`Known`]): one that is
+//!   shorter than, different from, or of another identity than the [`Pinned`] one is refused. A
+//!   new identity is reported, never taken over.
 //! - The [`approval`] digits of two devices agree only if both saw the same keys, identity and
 //!   log head, except with a chance of one in a million per attempt.
 //!
@@ -16,28 +18,65 @@
 //!
 //! - The first time a log is seen there is nothing to compare it with. Only people comparing
 //!   [`DeviceLog::identity_code`] closes that.
-//! - A server can hold back new entries, so a removed device can look active for as long as it
-//!   does. A pin only stops going back.
+//! - A removed device together with the server can continue the log from before its removal,
+//!   toward anyone who has not seen the removal. It can even take the other devices off that
+//!   copy. The identity and its code stay the same. The group layer has to close this: devices
+//!   in a group send each other the head (number and hash) they hold for each person, inside the
+//!   encrypted group, and a difference stops sending and warns.
+//! - A server can hold back new entries. A pin only stops going back.
 //! - It encrypts nothing.
-//! - [`approval::Joiner::accept`] alone does not show that a person approved anything: see
-//!   [`approval`].
 //! - Our own code here has had no outside review.
+//!
+//! # Starting again
+//!
+//! A person who has lost every device starts a new log with a **new** device key. The same key
+//! would make the same first entry, so the same identity, and others would see a log that got
+//! shorter. [`DeviceLog::first`] refuses a key of the log it replaces when it is given that log.
 
 pub mod approval;
 mod log;
+mod scope;
 
 pub use log::{
-    DeviceLog, LogError, MAX_ENTRIES, MAX_ENTRY_BYTES, MAX_LOG_BYTES, PinError, Pinned, Proof, Seen,
+    DeviceLog, Known, LogError, MAX_ACTIVE_DEVICES, MAX_ENTRIES, MAX_ENTRY_BYTES, MAX_LOG_BYTES,
+    OpenError, PinError, Pinned, Proposed, check_entry,
 };
+pub use scope::{Scope, ScopeError};
 
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use sha2::{Digest, Sha256};
-use zeroize::Zeroizing;
+use std::fmt;
+use zeroize::{Zeroize, Zeroizing};
 
 /// An Ed25519 public key.
-pub type PublicKey = [u8; 32];
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PublicKey(pub [u8; 32]);
+
 /// A SHA-256 hash.
-pub type Hash = [u8; 32];
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Hash(pub [u8; 32]);
+
+/// Names one approval attempt: 16 random bytes from the new device.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AttemptId(pub [u8; 16]);
+
+/// 32 random bytes that go into one approval attempt. Secret until its owner sends it. Erased
+/// from memory when dropped.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Random(pub [u8; 32]);
+
+impl fmt::Debug for Random {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Random(..)")
+    }
+}
+
+impl Drop for Random {
+    fn drop(&mut self) {
+        self.0.zeroize();
+    }
+}
+
 /// A device's name: the first 16 bytes of a hash of its key, so a new key is a new device.
 pub type DeviceId = [u8; 16];
 
@@ -48,7 +87,8 @@ mod label {
     pub const PROOF: &[u8] = b"semaphore e2ee v1 key proof\0";
     pub const IDENTITY: &[u8] = b"semaphore e2ee v1 identity\0";
     pub const DEVICE: &[u8] = b"semaphore e2ee v1 device id\0";
-    pub const COMMITMENT: &[u8] = b"semaphore e2ee v1 approval commitment\0";
+    pub const NEW_COMMITMENT: &[u8] = b"semaphore e2ee v1 approval new device commitment\0";
+    pub const OLD_COMMITMENT: &[u8] = b"semaphore e2ee v1 approval old device commitment\0";
     pub const DIGITS: &[u8] = b"semaphore e2ee v1 approval digits\0";
 }
 
@@ -57,27 +97,28 @@ fn hash(parts: &[&[u8]]) -> Hash {
     for part in parts {
         h.update(part);
     }
-    h.finalize().into()
+    Hash(h.finalize().into())
 }
 
 /// The scope with its length in front, so it can't run into what follows.
-fn framed(scope: &[u8]) -> Vec<u8> {
-    let mut out = (scope.len() as u64).to_be_bytes().to_vec();
-    out.extend_from_slice(scope);
+fn framed(scope: &Scope) -> Vec<u8> {
+    let bytes = scope.as_bytes();
+    let mut out = (bytes.len() as u64).to_be_bytes().to_vec();
+    out.extend_from_slice(bytes);
     out
 }
 
 pub fn device_id(key: &PublicKey) -> DeviceId {
     let mut id = [0; 16];
-    id.copy_from_slice(&hash(&[label::DEVICE, key])[..16]);
+    id.copy_from_slice(&hash(&[label::DEVICE, &key.0]).0[..16]);
     id
 }
 
 /// The one accepted form of a key: canonically encoded, and in the prime-order subgroup.
 fn parse_key(key: &PublicKey) -> Option<VerifyingKey> {
-    let parsed = VerifyingKey::from_bytes(key).ok()?;
+    let parsed = VerifyingKey::from_bytes(&key.0).ok()?;
     let point = parsed.to_edwards();
-    (!parsed.is_weak() && point.is_torsion_free() && point.compress().to_bytes() == *key)
+    (!parsed.is_weak() && point.is_torsion_free() && point.compress().to_bytes() == key.0)
         .then_some(parsed)
 }
 
@@ -103,7 +144,7 @@ impl DeviceKey {
     }
 
     pub fn public(&self) -> PublicKey {
-        self.0.verifying_key().to_bytes()
+        PublicKey(self.0.verifying_key().to_bytes())
     }
 
     pub fn id(&self) -> DeviceId {
@@ -116,28 +157,43 @@ impl DeviceKey {
 }
 
 /// What the device logs say about a device and the key it shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Standing {
-    Active,
+    Active {
+        /// Whose log it is on. Take a member's owner only from here.
+        owner: Scope,
+    },
     /// Really that device's key, since taken off its log.
-    Revoked,
+    Revoked { owner: Scope },
     /// Not in any log given. The copy may be old: fetch it again before refusing.
     Unknown,
 }
+
+/// One key is on the logs of two people, so it says nothing about whose device it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("one key is on the logs of two people")]
+pub struct TwoOwners;
 
 /// The standing of a device over the logs of everyone concerned.
 pub fn standing<'a>(
     logs: impl IntoIterator<Item = &'a DeviceLog>,
     id: &DeviceId,
     key: &PublicKey,
-) -> Standing {
+) -> Result<Standing, TwoOwners> {
     let mut found = Standing::Unknown;
     for log in logs {
-        match log.standing(id, key) {
-            Standing::Active => return Standing::Active,
-            Standing::Revoked => found = Standing::Revoked,
-            Standing::Unknown => {}
-        }
+        let next = log.standing(id, key);
+        found = match (found, next) {
+            (found, Standing::Unknown) => found,
+            (Standing::Unknown, next) => next,
+            (
+                Standing::Active { owner } | Standing::Revoked { owner },
+                Standing::Active { owner: other } | Standing::Revoked { owner: other },
+            ) if owner != other => return Err(TwoOwners),
+            // Two copies of one person's log: a removal is for good.
+            (revoked @ Standing::Revoked { .. }, _) => revoked,
+            (_, next) => next,
+        };
     }
-    found
+    Ok(found)
 }

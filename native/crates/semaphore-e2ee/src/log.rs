@@ -13,20 +13,33 @@
 //! | 32 | SHA-256 of the previous entry, all of its bytes; zeros for entry 1 |
 //! | 32 | subject's key |
 //! | 32 | signer's key |
-//! | 4  | add only: the entry number the new device saw as the head when it signed |
-//! | 64 | add only: the new device's proof that it holds its key |
+//! | 4  | add only: the number of the head the new device was shown |
+//! | 16 | add only: the approval attempt |
+//! | 64 | add only: the new device's proof |
 //! | 64 | signer's signature |
 //!
 //! The signature covers the entry label, the scope with its length (8 bytes), and the entry from
 //! the version up to the signature. The scope is not stored: the reader knows whose log it asked
-//! for. The proof covers the proof label, the scope with its length, the identity, the number and
-//! hash of the entry the new device saw, and its key. It does not fix the new entry's own number:
-//! the log may grow while a person compares digits. A key can be added once only, so a proof
-//! can't be used twice.
+//! for. The proof covers the proof label, the scope with its length, the attempt, the identity,
+//! the number and hash of the head the new device was shown, the approving device's key (the
+//! entry's signer) and the new key. So only that device can use it. It does not fix the new
+//! entry's own number: the log may grow while a person compares digits. A key can be added once
+//! only.
+//!
+//! # Limits
+//!
+//! At most [`MAX_ACTIVE_DEVICES`] devices are active at a time and a log has at most
+//! [`MAX_ENTRIES`] entries. A device is only added while there stays room to remove every active
+//! one.
+//!
+//! # For the server
+//!
+//! It takes a new entry only if [`check_entry`] accepts it after the log it holds, so it needs
+//! the same rules. `tests/vectors.json` has entries it must take and entries it must refuse.
 
 use crate::{
-    DeviceId, DeviceKey, Hash, PublicKey, Standing, device_id, framed, hash, label, parse_key,
-    verify,
+    AttemptId, DeviceId, DeviceKey, Hash, PublicKey, Scope, Standing, device_id, framed, hash,
+    label, parse_key, verify,
 };
 
 const VERSION: u8 = 1;
@@ -35,8 +48,9 @@ const ADD: u8 = 2;
 const REMOVE: u8 = 3;
 
 /// The longest entry (an add), with its two length bytes.
-pub const MAX_ENTRY_BYTES: usize = 236;
-/// Ten devices at a time, added and removed about fifty times each.
+pub const MAX_ENTRY_BYTES: usize = 252;
+pub const MAX_ACTIVE_DEVICES: usize = 10;
+/// Room for about five hundred devices added and removed again.
 pub const MAX_ENTRIES: usize = 1024;
 pub const MAX_LOG_BYTES: usize = MAX_ENTRIES * MAX_ENTRY_BYTES;
 
@@ -49,6 +63,10 @@ pub enum LogError {
     Empty,
     #[error("an entry is cut off or not encoded as version 1")]
     Encoding,
+    #[error("the log was written by a newer version of the app")]
+    UnknownVersion,
+    #[error("the account has as many devices as it can have")]
+    TooManyDevices,
     #[error("an entry is out of place")]
     Number,
     #[error("an entry does not follow the one before")]
@@ -69,45 +87,40 @@ pub enum LogError {
     Proof,
 }
 
-/// A new device's signature saying it wants to be on this log.
+/// A new device's signature saying it wants to be added by this approving device.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Proof {
-    pub(crate) seen: u32,
-    pub(crate) signature: [u8; 64],
+pub(crate) struct Proof {
+    pub seen: u32,
+    pub attempt: AttemptId,
+    pub signature: [u8; 64],
 }
 
-impl Proof {
-    pub(crate) fn sign(
-        key: &DeviceKey,
-        scope: &[u8],
-        identity: &Hash,
-        seen: u32,
-        head: &Hash,
-    ) -> Self {
-        let message = proof_message(scope, identity, seen, head, &key.public());
-        Self {
-            seen,
-            signature: key.sign(&message),
-        }
+/// What a [`Proof`] is about.
+#[derive(Clone, Copy)]
+pub(crate) struct Proven<'a> {
+    pub scope: &'a Scope,
+    pub attempt: AttemptId,
+    pub identity: &'a Hash,
+    pub seen: u32,
+    pub head: &'a Hash,
+    pub approver: &'a PublicKey,
+    pub subject: &'a PublicKey,
+}
+
+impl Proven<'_> {
+    pub(crate) fn message(&self) -> Vec<u8> {
+        [
+            label::PROOF,
+            &framed(self.scope),
+            &self.attempt.0,
+            &self.identity.0,
+            &self.seen.to_be_bytes(),
+            &self.head.0,
+            &self.approver.0,
+            &self.subject.0,
+        ]
+        .concat()
     }
-}
-
-pub(crate) fn proof_message(
-    scope: &[u8],
-    identity: &Hash,
-    seen: u32,
-    head: &Hash,
-    subject: &PublicKey,
-) -> Vec<u8> {
-    [
-        label::PROOF,
-        &framed(scope),
-        identity,
-        &seen.to_be_bytes(),
-        head,
-        subject,
-    ]
-    .concat()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -137,11 +150,12 @@ impl Entry {
         };
         let mut out = vec![VERSION, kind];
         out.extend(self.number.to_be_bytes());
-        out.extend(self.previous);
-        out.extend(self.subject);
-        out.extend(self.signer);
+        out.extend(self.previous.0);
+        out.extend(self.subject.0);
+        out.extend(self.signer.0);
         if let Kind::Add(proof) = &self.kind {
             out.extend(proof.seen.to_be_bytes());
+            out.extend(proof.attempt.0);
             out.extend(proof.signature);
         }
         out
@@ -163,16 +177,17 @@ impl Entry {
         let [version] = r.take()?;
         let [kind] = r.take()?;
         if version != VERSION {
-            return Err(LogError::Encoding);
+            return Err(LogError::UnknownVersion);
         }
         let number = u32::from_be_bytes(r.take()?);
-        let previous = r.take()?;
-        let subject = r.take()?;
-        let signer = r.take()?;
+        let previous = Hash(r.take()?);
+        let subject = PublicKey(r.take()?);
+        let signer = PublicKey(r.take()?);
         let kind = match kind {
             FIRST => Kind::First,
             ADD => Kind::Add(Proof {
                 seen: u32::from_be_bytes(r.take()?),
+                attempt: AttemptId(r.take()?),
                 signature: r.take()?,
             }),
             REMOVE => Kind::Remove,
@@ -192,11 +207,11 @@ impl Entry {
         Ok(entry)
     }
 
-    pub(crate) fn signed_message(&self, scope: &[u8]) -> Vec<u8> {
+    pub(crate) fn signed_message(&self, scope: &Scope) -> Vec<u8> {
         [label::ENTRY, &framed(scope), &self.body()].concat()
     }
 
-    pub(crate) fn sign(mut self, scope: &[u8], key: &DeviceKey) -> Self {
+    pub(crate) fn sign(mut self, scope: &Scope, key: &DeviceKey) -> Self {
         self.signature = key.sign(&self.signed_message(scope));
         self
     }
@@ -224,7 +239,14 @@ fn split(mut bytes: &[u8]) -> Result<Vec<&[u8]>, LogError> {
         }
         let length = bytes.first_chunk::<2>().ok_or(LogError::Encoding)?;
         let end = 2 + usize::from(u16::from_be_bytes(*length));
-        if end > MAX_ENTRY_BYTES || end > bytes.len() {
+        if end > bytes.len() {
+            return Err(LogError::Encoding);
+        }
+        // Before the length: a later version may write longer entries.
+        if end > 2 && bytes[2] != VERSION {
+            return Err(LogError::UnknownVersion);
+        }
+        if end > MAX_ENTRY_BYTES {
             return Err(LogError::Encoding);
         }
         let (entry, rest) = bytes.split_at(end);
@@ -255,12 +277,12 @@ pub struct Pinned {
     pub head: Hash,
 }
 
-/// A log that agrees with the pin.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Seen {
-    Same,
-    /// Save the new pin.
-    Longer(Pinned),
+/// What the app knows about a person's log when it opens one.
+#[derive(Clone, Copy, Debug)]
+pub enum Known<'a> {
+    /// Nothing: it has never seen one of this person. Never to get past a [`PinError`].
+    First,
+    Pin(&'a Pinned),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -274,11 +296,64 @@ pub enum PinError {
     OtherIdentity,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum OpenError {
+    #[error(transparent)]
+    Log(#[from] LogError),
+    #[error(transparent)]
+    Pin(#[from] PinError),
+    #[error("the server's log does not hold the entry written")]
+    NotTaken,
+}
+
+/// An entry this device wrote and the server has not yet taken. It answers nothing and gives no
+/// pin: another device may have written first.
+///
+/// A server that refuses an entry still has it, and it stays valid: after a refused removal or
+/// approval, a dishonest server can put it in the log later.
+#[derive(Debug)]
+pub struct Proposed(DeviceLog);
+
+impl Proposed {
+    pub(crate) fn new(log: DeviceLog) -> Self {
+        Self(log)
+    }
+
+    /// The bytes to send.
+    pub fn entry(&self) -> &[u8] {
+        self.0
+            .entry(self.0.number())
+            .expect("a proposed log ends in the new entry")
+    }
+
+    /// The server says it took the entry: check its log, which may have grown since, and get the
+    /// pin to save.
+    pub fn taken(&self, server_log: &[u8]) -> Result<(DeviceLog, Pinned), OpenError> {
+        let log = DeviceLog::verify(&self.0.scope, server_log)?;
+        // The entry names the hash of the one before, so this covers all before it too.
+        if log.entry(self.0.number()) != Some(self.entry()) {
+            return Err(OpenError::NotTaken);
+        }
+        let pin = log.pin();
+        Ok((log, pin))
+    }
+}
+
+/// Whether `entry` may be written after `log`, which is empty for a first entry. For the server.
+pub fn check_entry(scope: &Scope, log: &[u8], entry: &[u8]) -> Result<(), LogError> {
+    let mut log = if log.is_empty() {
+        DeviceLog::empty(scope)
+    } else {
+        DeviceLog::verify(scope, log)?
+    };
+    log.push(entry)
+}
+
 /// A checked log. It is only made by checking, so everything it answers can be trusted as far as
 /// the crate's promises go.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeviceLog {
-    scope: Vec<u8>,
+    scope: Scope,
     bytes: Vec<u8>,
     entries: Vec<Checked>,
     identity: Hash,
@@ -287,20 +362,29 @@ pub struct DeviceLog {
 }
 
 impl DeviceLog {
-    fn empty(scope: &[u8]) -> Self {
+    fn empty(scope: &Scope) -> Self {
         Self {
-            scope: scope.to_vec(),
+            scope: scope.clone(),
             bytes: Vec::new(),
             entries: Vec::new(),
-            identity: [0; 32],
+            identity: Hash([0; 32]),
             active: Vec::new(),
             removed: Vec::new(),
         }
     }
 
-    /// Check a whole log. `scope` says whose it is meant to be (server and user id), in whatever
-    /// bytes the caller always uses for that.
-    pub fn verify(scope: &[u8], bytes: &[u8]) -> Result<Self, LogError> {
+    /// Check a whole log of the person `scope` against what is known of it, and get the pin to
+    /// save.
+    pub fn open(scope: &Scope, bytes: &[u8], known: Known) -> Result<(Self, Pinned), OpenError> {
+        let log = Self::verify(scope, bytes)?;
+        if let Known::Pin(pin) = known {
+            log.check(pin)?;
+        }
+        let pin = log.pin();
+        Ok((log, pin))
+    }
+
+    pub(crate) fn verify(scope: &Scope, bytes: &[u8]) -> Result<Self, LogError> {
         let entries = split(bytes)?;
         let mut log = Self::empty(scope);
         for raw in entries {
@@ -309,17 +393,25 @@ impl DeviceLog {
         Ok(log)
     }
 
-    /// The only way a log grows, when reading and when writing.
-    fn push(&mut self, raw: &[u8]) -> Result<(), LogError> {
-        if self.entries.len() == MAX_ENTRIES {
+    /// Whether one more device may be added.
+    pub(crate) fn room(&self) -> Result<(), LogError> {
+        if self.active.len() >= MAX_ACTIVE_DEVICES {
+            return Err(LogError::TooManyDevices);
+        }
+        // The new entry, then one removal for every device, the new one too.
+        if self.entries.len() + 1 + self.active.len() + 1 > MAX_ENTRIES {
             return Err(LogError::TooLong);
         }
+        Ok(())
+    }
+
+    /// The only way a log grows, when reading and when writing.
+    fn push(&mut self, raw: &[u8]) -> Result<(), LogError> {
         let entry = Entry::decode(raw)?;
         if entry.number as usize != self.entries.len() + 1 {
             return Err(LogError::Number);
         }
-        let previous = self.entries.last().map_or([0; 32], |last| last.hash);
-        if entry.previous != previous {
+        if entry.previous != self.head() {
             return Err(LogError::PreviousHash);
         }
         if self.entries.is_empty() {
@@ -336,9 +428,11 @@ impl DeviceLog {
                 return Err(LogError::NotActive);
             }
             Kind::Add(_) if self.has_key(&entry.subject) => return Err(LogError::KeyUsedBefore),
+            Kind::Add(_) => self.room()?,
             _ => {}
         }
-        if parse_key(&entry.subject).is_none() || parse_key(&entry.signer).is_none() {
+        // The signer is the subject or an active device, so its key was checked here before.
+        if parse_key(&entry.subject).is_none() {
             return Err(LogError::BadKey);
         }
         if !verify(
@@ -350,13 +444,16 @@ impl DeviceLog {
         }
         if let Kind::Add(proof) = &entry.kind {
             let head = self.hash_at(proof.seen).ok_or(LogError::Proof)?;
-            let message = proof_message(
-                &self.scope,
-                &self.identity,
-                proof.seen,
-                &head,
-                &entry.subject,
-            );
+            let message = Proven {
+                scope: &self.scope,
+                attempt: proof.attempt,
+                identity: &self.identity,
+                seen: proof.seen,
+                head: &head,
+                approver: &entry.signer,
+                subject: &entry.subject,
+            }
+            .message();
             if !verify(&entry.subject, &message, &proof.signature) {
                 return Err(LogError::Proof);
             }
@@ -386,7 +483,7 @@ impl DeviceLog {
     fn append(&self, signer: &DeviceKey, kind: Kind, subject: PublicKey) -> Result<Self, LogError> {
         let entry = Entry {
             number: self.number() + 1,
-            previous: self.entries.last().map_or([0; 32], |last| last.hash),
+            previous: self.head(),
             kind,
             subject,
             signer: signer.public(),
@@ -398,16 +495,23 @@ impl DeviceLog {
         Ok(next)
     }
 
-    /// A new identity: the log with its first device.
-    pub fn first(scope: &[u8], key: &DeviceKey) -> Self {
+    /// A new identity: the log with its first device. `key` is a new one; `replaces` is the log
+    /// being given up, if the app has it.
+    pub fn first(
+        scope: &Scope,
+        key: &DeviceKey,
+        replaces: Option<&DeviceLog>,
+    ) -> Result<Proposed, LogError> {
+        if replaces.is_some_and(|old| old.has_key(&key.public())) {
+            return Err(LogError::KeyUsedBefore);
+        }
         Self::empty(scope)
             .append(key, Kind::First, key.public())
-            .expect("a first entry signed by its own key is valid")
+            .map(Proposed)
     }
 
-    /// The log with `subject` added. Approving a new device goes through
-    /// [`crate::approval::Approver::approve`].
-    pub fn add(
+    /// The log with `subject` added. Only approval does this.
+    pub(crate) fn add(
         &self,
         signer: &DeviceKey,
         subject: PublicKey,
@@ -416,19 +520,13 @@ impl DeviceLog {
         self.append(signer, Kind::Add(proof), subject)
     }
 
-    /// The log with `subject` removed. A device may remove itself. Once none is left, nothing
-    /// more can be written.
-    pub fn remove(&self, signer: &DeviceKey, subject: PublicKey) -> Result<Self, LogError> {
-        self.append(signer, Kind::Remove, subject)
+    /// Remove `subject`. A device may remove itself. Once none is left, nothing more can be
+    /// written.
+    pub fn remove(&self, signer: &DeviceKey, subject: PublicKey) -> Result<Proposed, LogError> {
+        self.append(signer, Kind::Remove, subject).map(Proposed)
     }
 
-    /// The proof a device signs to be added after this log.
-    pub fn prove(&self, key: &DeviceKey) -> Proof {
-        let head = self.head();
-        Proof::sign(key, &self.scope, &self.identity, self.number(), &head)
-    }
-
-    pub fn scope(&self) -> &[u8] {
+    pub fn scope(&self) -> &Scope {
         &self.scope
     }
 
@@ -452,7 +550,7 @@ impl DeviceLog {
 
     /// The hash of the last entry.
     pub fn head(&self) -> Hash {
-        self.entries.last().map_or([0; 32], |last| last.hash)
+        self.entries.last().map_or(Hash([0; 32]), |last| last.hash)
     }
 
     pub fn hash_at(&self, number: u32) -> Option<Hash> {
@@ -463,13 +561,12 @@ impl DeviceLog {
     pub fn identity(&self) -> Hash {
         self.identity
     }
-
     /// The identity as 30 digits for two people to compare: six groups of five, each from five
     /// bytes of the identity hash. That is 99.6 bits. A server faking someone needs a second
     /// first entry with the same code, about 2^99 tries. The unevenness of each group is below
     /// one part in ten million.
     pub fn identity_code(&self) -> String {
-        let (groups, _) = self.identity.as_chunks::<5>();
+        let (groups, _) = self.identity.0.as_chunks::<5>();
         groups
             .iter()
             .map(|chunk| {
@@ -505,19 +602,20 @@ impl DeviceLog {
     }
 
     pub fn standing(&self, id: &DeviceId, key: &PublicKey) -> Standing {
+        let owner = || self.scope.clone();
         if *id != device_id(key) {
             Standing::Unknown
         } else if self.is_active(key) {
-            Standing::Active
+            Standing::Active { owner: owner() }
         } else if self.was_removed(key) {
-            Standing::Revoked
+            Standing::Revoked { owner: owner() }
         } else {
             Standing::Unknown
         }
     }
 
     /// What to remember about this log.
-    pub fn pin(&self) -> Pinned {
+    pub(crate) fn pin(&self) -> Pinned {
         Pinned {
             identity: self.identity,
             number: self.number(),
@@ -525,7 +623,7 @@ impl DeviceLog {
         }
     }
 
-    pub fn check(&self, pin: &Pinned) -> Result<Seen, PinError> {
+    fn check(&self, pin: &Pinned) -> Result<(), PinError> {
         if self.identity != pin.identity {
             return Err(PinError::OtherIdentity);
         }
@@ -535,11 +633,7 @@ impl DeviceLog {
         if self.hash_at(pin.number) != Some(pin.head) {
             return Err(PinError::Different);
         }
-        Ok(if self.number() == pin.number {
-            Seen::Same
-        } else {
-            Seen::Longer(self.pin())
-        })
+        Ok(())
     }
 }
 

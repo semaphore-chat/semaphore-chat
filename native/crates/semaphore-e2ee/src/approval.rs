@@ -1,60 +1,66 @@
 //! Approving a new device (N) from one already on the log (A), over a server that may lie.
 //!
 //! 1. N to A, [`Request`]: N's key, and a commitment to a random number rN.
-//! 2. A to N, [`Reply`]: A's key, the identity, the head of the log, and a random number rA.
-//! 3. N to A, [`Reveal`]: rN, and N's proof that it holds its key.
+//! 2. A to N, [`Reply`]: A's key, the identity, the head of the log, and a commitment to a random
+//!    number rA that covers all of this and message 1.
+//! 3. N to A, [`Reveal`]: rN. A checks N's commitment.
+//! 4. A to N, [`Opening`]: rA. A shows its digits; N checks A's commitment and shows its own.
+//! 5. N to A, [`Confirmed`]: the person on N said the digits match. It holds N's proof, which
+//!    names this attempt, A, N, the identity and the head.
 //!
-//! Both then show six digits made from all of it, and **both** ask the person whether they match.
-//! A yes on A writes the "add" entry ([`Approver::approve`]); a yes on N lets it take the log
-//! ([`Joiner::confirm`]).
+//! **Both** devices ask the person whether the digits match. A writes the "add" entry only with a
+//! yes on both ([`Approver::approve`] takes message 5); N takes the log only as
+//! [`Expected::accept`] allows.
 //!
-//! # Why one commitment is enough
+//! # Why both commit
 //!
 //! A server in the middle wants both screens to show the same digits although the two saw
-//! different things. Each screen's digits hang on a number the server does not know when it has
-//! to fix everything else that goes into them:
+//! different things. Each screen's digits hang on a number that is still hidden when the server
+//! has to fix what it puts into them:
 //!
-//! - Toward A, the server commits (to its own number, or passes N's commitment on) before A
-//!   draws rA. So it fixes A's other inputs before it knows the last one.
-//! - Toward N, whatever the server says in message 2, its own rA included, is fixed before N
-//!   reveals rN.
+//! - N's digits need rN. The server sends its message 2, with its commitment to rA, before it
+//!   learns rN.
+//! - A's digits need rA. The server sends its message 1, with its commitment to rN, before it
+//!   learns rA.
 //!
-//! So whichever side the server talks to first, the second screen's digits are a fresh draw, and
-//! match with a chance of one in a million. A need not commit: its number is fixed before N
-//! reveals. A second message 2 or 3 is refused, so one attempt draws once.
+//! And the server learns neither side's digits before that side can show them: A's come with
+//! message 4, and N's only exist once it has message 4. So whichever side the server talks to
+//! first, the other's digits are a fresh draw and match with a chance of one in a million, and
+//! dropping an attempt gives no free second draw.
 //!
-//! The library keeps nothing between attempts. The app must show each request as its own prompt
-//! and limit how often one may come.
+//! # What the apps must do
 //!
-//! # Why N asks too
+//! The library keeps nothing between attempts.
 //!
-//! N can't tell from the messages or the log that a person approved it: a server can answer N
-//! with a log of its own making, and add N to it. Only the person sees that no other screen shows
-//! N's digits. So [`Joiner::accept`] refuses until [`Joiner::confirm`] was called. If the digits
-//! differ, or no other screen shows any, drop the attempt.
+//! - N starts an attempt only when the person asks. An attempt that ends for any reason needs a
+//!   new press; N never retries by itself.
+//! - A shows every attempt, and the app limits how many may come in an hour.
+//! - A device that shows no digits on the other screen, or different ones, gets a no.
+//!
+//! A yes on N is what stops a server alone: it can answer N with a log of its own making, and
+//! only the person sees that no other screen shows N's digits.
 
+use crate::log::{Proof, Proven};
 use crate::{
-    DeviceKey, DeviceLog, Hash, LogError, MAX_ENTRIES, Pinned, Proof, PublicKey, framed, hash,
-    label, log::proof_message, parse_key, verify,
+    AttemptId, DeviceKey, DeviceLog, Hash, LogError, MAX_ENTRIES, Pinned, Proposed, PublicKey,
+    Random, Scope, framed, hash, label, parse_key,
 };
 use std::fmt;
 use subtle::ConstantTimeEq;
-use zeroize::Zeroizing;
 
 const VERSION: u8 = 1;
 
-/// Names one attempt: 16 random bytes from N.
-pub type AttemptId = [u8; 16];
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ApprovalError {
-    #[error("not an approval message of this version")]
+    #[error("not an approval message")]
     Encoding,
+    #[error("the message is from a newer version of the app")]
+    UnknownVersion,
     #[error("this attempt does not expect that now")]
     OutOfOrder,
     #[error("the message is for another attempt")]
     WrongAttempt,
-    #[error("that is not the key of this step")]
+    #[error("that is not the key of this attempt")]
     WrongKey,
     #[error("a key is not a new device's valid key")]
     BadKey,
@@ -62,10 +68,8 @@ pub enum ApprovalError {
     NotActive,
     #[error("the message names no possible log head")]
     Head,
-    #[error("the new device's number is not the one it committed to")]
+    #[error("a random number is not the one committed to")]
     Commitment,
-    #[error("the new device did not prove that it holds its key")]
-    Proof,
     #[error("the log is of another identity")]
     OtherIdentity,
     #[error("the log does not contain the head shown during approval")]
@@ -92,14 +96,27 @@ pub struct Reply {
     pub identity: Hash,
     pub number: u32,
     pub head: Hash,
-    pub random: [u8; 32],
+    pub commitment: Hash,
 }
 
-/// Message 3, N to A.
+/// Message 3, N to A: rN.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reveal {
     pub attempt: AttemptId,
-    pub random: [u8; 32],
+    pub random: Random,
+}
+
+/// Message 4, A to N: rA.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Opening {
+    pub attempt: AttemptId,
+    pub random: Random,
+}
+
+/// Message 5, N to A: the person on N said yes. It holds N's proof.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Confirmed {
+    pub attempt: AttemptId,
     pub proof: [u8; 64],
 }
 
@@ -118,7 +135,8 @@ struct Fields<'a>(&'a [u8]);
 impl<'a> Fields<'a> {
     fn open(bytes: &'a [u8], message: u8, length: usize) -> Result<Self, ApprovalError> {
         match bytes.split_first_chunk::<2>() {
-            Some((&[VERSION, m], rest)) if m == message && rest.len() == length => Ok(Self(rest)),
+            Some((&[version, _], _)) if version != VERSION => Err(ApprovalError::UnknownVersion),
+            Some((&[_, m], rest)) if m == message && rest.len() == length => Ok(Self(rest)),
             _ => Err(ApprovalError::Encoding),
         }
     }
@@ -135,15 +153,15 @@ impl<'a> Fields<'a> {
 
 impl Request {
     pub fn to_bytes(&self) -> Vec<u8> {
-        encode(1, &[&self.attempt, &self.key, &self.commitment])
+        encode(1, &[&self.attempt.0, &self.key.0, &self.commitment.0])
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, ApprovalError> {
         let mut f = Fields::open(bytes, 1, 80)?;
         Ok(Self {
-            attempt: f.take()?,
-            key: f.take()?,
-            commitment: f.take()?,
+            attempt: AttemptId(f.take()?),
+            key: PublicKey(f.take()?),
+            commitment: Hash(f.take()?),
         })
     }
 }
@@ -153,12 +171,12 @@ impl Reply {
         encode(
             2,
             &[
-                &self.attempt,
-                &self.key,
-                &self.identity,
+                &self.attempt.0,
+                &self.key.0,
+                &self.identity.0,
                 &self.number.to_be_bytes(),
-                &self.head,
-                &self.random,
+                &self.head.0,
+                &self.commitment.0,
             ],
         )
     }
@@ -166,26 +184,53 @@ impl Reply {
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, ApprovalError> {
         let mut f = Fields::open(bytes, 2, 148)?;
         Ok(Self {
-            attempt: f.take()?,
-            key: f.take()?,
-            identity: f.take()?,
+            attempt: AttemptId(f.take()?),
+            key: PublicKey(f.take()?),
+            identity: Hash(f.take()?),
             number: u32::from_be_bytes(f.take()?),
-            head: f.take()?,
-            random: f.take()?,
+            head: Hash(f.take()?),
+            commitment: Hash(f.take()?),
         })
     }
 }
 
 impl Reveal {
     pub fn to_bytes(&self) -> Vec<u8> {
-        encode(3, &[&self.attempt, &self.random, &self.proof])
+        encode(3, &[&self.attempt.0, &self.random.0])
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, ApprovalError> {
-        let mut f = Fields::open(bytes, 3, 112)?;
+        let mut f = Fields::open(bytes, 3, 48)?;
         Ok(Self {
-            attempt: f.take()?,
-            random: f.take()?,
+            attempt: AttemptId(f.take()?),
+            random: Random(f.take()?),
+        })
+    }
+}
+
+impl Opening {
+    pub fn to_bytes(&self) -> Vec<u8> {
+        encode(4, &[&self.attempt.0, &self.random.0])
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, ApprovalError> {
+        let mut f = Fields::open(bytes, 4, 48)?;
+        Ok(Self {
+            attempt: AttemptId(f.take()?),
+            random: Random(f.take()?),
+        })
+    }
+}
+
+impl Confirmed {
+    pub fn to_bytes(&self) -> Vec<u8> {
+        encode(5, &[&self.attempt.0, &self.proof])
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, ApprovalError> {
+        let mut f = Fields::open(bytes, 5, 80)?;
+        Ok(Self {
+            attempt: AttemptId(f.take()?),
             proof: f.take()?,
         })
     }
@@ -206,7 +251,7 @@ impl fmt::Display for Digits {
 fn six_digits(mut seed: Hash) -> Digits {
     const LIMIT: u32 = u32::MAX / 1_000_000 * 1_000_000;
     loop {
-        let (words, _) = seed.as_chunks::<4>();
+        let (words, _) = seed.0.as_chunks::<4>();
         if let Some(word) = words
             .iter()
             .map(|w| u32::from_be_bytes(*w))
@@ -214,244 +259,380 @@ fn six_digits(mut seed: Hash) -> Digits {
         {
             return Digits(word % 1_000_000);
         }
-        seed = hash(&[label::DIGITS, &seed]);
+        seed = hash(&[label::DIGITS, &seed.0]);
     }
 }
 
-fn commitment(attempt: &AttemptId, scope: &[u8], key: &PublicKey, random: &[u8; 32]) -> Hash {
-    hash(&[label::COMMITMENT, attempt, &framed(scope), key, random])
+/// N's commitment to rN.
+fn new_commitment(scope: &Scope, attempt: AttemptId, key: &PublicKey, random: &Random) -> Hash {
+    hash(&[
+        label::NEW_COMMITMENT,
+        &attempt.0,
+        &framed(scope),
+        &key.0,
+        &random.0,
+    ])
 }
 
-fn digits(scope: &[u8], new_key: &PublicKey, reply: &Reply, new_random: &[u8; 32]) -> Digits {
+/// A's commitment to rA: everything it says in message 2, and all of message 1. The commitment
+/// in `reply` itself is not read.
+fn old_commitment(scope: &Scope, request: &Request, reply: &Reply, random: &Random) -> Hash {
+    hash(&[
+        label::OLD_COMMITMENT,
+        &reply.attempt.0,
+        &framed(scope),
+        &request.to_bytes(),
+        &reply.key.0,
+        &reply.identity.0,
+        &reply.number.to_be_bytes(),
+        &reply.head.0,
+        &random.0,
+    ])
+}
+
+fn digits(
+    scope: &Scope,
+    new_key: &PublicKey,
+    reply: &Reply,
+    new_random: &Random,
+    old_random: &Random,
+) -> Digits {
     six_digits(hash(&[
         label::DIGITS,
-        &reply.attempt,
+        &reply.attempt.0,
         &framed(scope),
-        new_key,
-        &reply.key,
-        &reply.identity,
+        &new_key.0,
+        &reply.key.0,
+        &reply.identity.0,
         &reply.number.to_be_bytes(),
-        &reply.head,
-        new_random,
-        &reply.random,
+        &reply.head.0,
+        &new_random.0,
+        &old_random.0,
     ]))
+}
+
+fn same(a: &Hash, b: &Hash) -> bool {
+    a.0.ct_eq(&b.0).into()
 }
 
 enum JoinerState {
     Waiting,
+    Replied(Reply),
     Shown(Reply),
-    Confirmed(Reply),
-    Failed,
+    Over,
 }
 
 /// The new device's side of one attempt.
 pub struct Joiner {
-    scope: Vec<u8>,
-    attempt: AttemptId,
-    key: PublicKey,
-    random: Zeroizing<[u8; 32]>,
+    scope: Scope,
+    request: Request,
+    random: Random,
     state: JoinerState,
 }
 
 impl Joiner {
-    /// `attempt` and `random` are fresh random bytes.
+    /// Call only when the person asks, on this device, to have it approved. `attempt` and
+    /// `random` are fresh random bytes.
     pub fn start(
-        scope: &[u8],
+        scope: &Scope,
         key: &DeviceKey,
         attempt: AttemptId,
-        random: [u8; 32],
+        random: Random,
     ) -> (Self, Request) {
         let request = Request {
             attempt,
             key: key.public(),
-            commitment: commitment(&attempt, scope, &key.public(), &random),
+            commitment: new_commitment(scope, attempt, &key.public(), &random),
         };
         let joiner = Self {
-            scope: scope.to_vec(),
-            attempt,
-            key: key.public(),
-            random: Zeroizing::new(random),
+            scope: scope.clone(),
+            request: request.clone(),
+            random,
             state: JoinerState::Waiting,
         };
         (joiner, request)
     }
 
-    /// Take message 2: message 3 to send, and the digits to show.
-    pub fn reply(
-        &mut self,
-        key: &DeviceKey,
-        reply: &Reply,
-    ) -> Result<(Reveal, Digits), ApprovalError> {
-        if reply.attempt != self.attempt {
+    /// Take message 2: message 3 to send.
+    pub fn reply(&mut self, reply: &Reply) -> Result<Reveal, ApprovalError> {
+        if reply.attempt != self.request.attempt {
             return Err(ApprovalError::WrongAttempt);
         }
         if !matches!(self.state, JoinerState::Waiting) {
             return Err(ApprovalError::OutOfOrder);
         }
-        if key.public() != self.key {
-            return Err(ApprovalError::WrongKey);
-        }
-        self.state = JoinerState::Failed;
-        if parse_key(&reply.key).is_none() || reply.key == self.key {
+        self.state = JoinerState::Over;
+        if parse_key(&reply.key).is_none() || reply.key == self.request.key {
             return Err(ApprovalError::BadKey);
         }
         if reply.number == 0 || reply.number as usize >= MAX_ENTRIES {
             return Err(ApprovalError::Head);
         }
-        let proof = Proof::sign(key, &self.scope, &reply.identity, reply.number, &reply.head);
-        let reveal = Reveal {
-            attempt: self.attempt,
-            random: *self.random,
-            proof: proof.signature,
+        self.state = JoinerState::Replied(reply.clone());
+        Ok(Reveal {
+            attempt: reply.attempt,
+            random: self.random.clone(),
+        })
+    }
+
+    /// Take message 4: the digits to show.
+    pub fn opening(&mut self, opening: &Opening) -> Result<Digits, ApprovalError> {
+        if opening.attempt != self.request.attempt {
+            return Err(ApprovalError::WrongAttempt);
+        }
+        let JoinerState::Replied(reply) = &self.state else {
+            return Err(ApprovalError::OutOfOrder);
         };
-        let digits = digits(&self.scope, &self.key, reply, &self.random);
-        self.state = JoinerState::Shown(reply.clone());
-        Ok((reveal, digits))
+        let reply = reply.clone();
+        self.state = JoinerState::Over;
+        let expected = old_commitment(&self.scope, &self.request, &reply, &opening.random);
+        if !same(&expected, &reply.commitment) {
+            return Err(ApprovalError::Commitment);
+        }
+        let shown = digits(
+            &self.scope,
+            &self.request.key,
+            &reply,
+            &self.random,
+            &opening.random,
+        );
+        self.state = JoinerState::Shown(reply);
+        Ok(shown)
     }
 
     /// Call only when the person says, on this device, that both screens show the same digits.
-    pub fn confirm(&mut self) -> Result<(), ApprovalError> {
+    /// Gives message 5 to send, and what to save until the log with this device arrives.
+    pub fn confirm(&mut self, key: &DeviceKey) -> Result<(Confirmed, Expected), ApprovalError> {
         let JoinerState::Shown(reply) = &self.state else {
             return Err(ApprovalError::OutOfOrder);
         };
-        self.state = JoinerState::Confirmed(reply.clone());
-        Ok(())
+        if key.public() != self.request.key {
+            return Err(ApprovalError::WrongKey);
+        }
+        let proven = Proven {
+            scope: &self.scope,
+            attempt: reply.attempt,
+            identity: &reply.identity,
+            seen: reply.number,
+            head: &reply.head,
+            approver: &reply.key,
+            subject: &self.request.key,
+        };
+        let confirmed = Confirmed {
+            attempt: reply.attempt,
+            proof: key.sign(&proven.message()),
+        };
+        let expected = Expected {
+            scope: self.scope.clone(),
+            key: self.request.key,
+            approver: reply.key,
+            identity: reply.identity,
+            number: reply.number,
+            head: reply.head,
+            used: false,
+        };
+        self.state = JoinerState::Over;
+        Ok((confirmed, expected))
+    }
+}
+
+/// The log a new device waits for after its person said yes. It holds no secret, so it can be
+/// saved and read back after a restart. Delete the saved copy once [`Expected::accept`] worked.
+#[derive(Debug)]
+pub struct Expected {
+    scope: Scope,
+    key: PublicKey,
+    approver: PublicKey,
+    identity: Hash,
+    number: u32,
+    head: Hash,
+    used: bool,
+}
+
+impl Expected {
+    /// The scope is not saved: the app knows its server and user.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        encode(
+            6,
+            &[
+                &self.key.0,
+                &self.approver.0,
+                &self.identity.0,
+                &self.number.to_be_bytes(),
+                &self.head.0,
+            ],
+        )
     }
 
-    /// Whether `log` is the one of this attempt with this device added by A. It returns the pin
-    /// to save. It may be asked again with a newer log, and refuses before [`Self::confirm`].
-    pub fn accept(&self, log: &DeviceLog) -> Result<Pinned, ApprovalError> {
-        let JoinerState::Confirmed(reply) = &self.state else {
+    pub fn from_bytes(scope: &Scope, bytes: &[u8]) -> Result<Self, ApprovalError> {
+        let mut f = Fields::open(bytes, 6, 132)?;
+        Ok(Self {
+            scope: scope.clone(),
+            key: PublicKey(f.take()?),
+            approver: PublicKey(f.take()?),
+            identity: Hash(f.take()?),
+            number: u32::from_be_bytes(f.take()?),
+            head: Hash(f.take()?),
+            used: false,
+        })
+    }
+
+    /// Whether `log` is the one of the attempt, with this device added by the approving device.
+    /// It gives the log and the pin to save. A refused log may be followed by a newer one; after
+    /// a yes it refuses, and the pin is used from then on.
+    pub fn accept(&mut self, log: &[u8]) -> Result<(DeviceLog, Pinned), ApprovalError> {
+        if self.used {
             return Err(ApprovalError::OutOfOrder);
-        };
-        if log.scope() != self.scope || log.identity() != reply.identity {
+        }
+        let log = DeviceLog::verify(&self.scope, log)?;
+        if log.identity() != self.identity {
             return Err(ApprovalError::OtherIdentity);
         }
-        if log.hash_at(reply.number) != Some(reply.head) {
+        if log.hash_at(self.number) != Some(self.head) {
             return Err(ApprovalError::NotTheSameLog);
         }
         match log.added(&self.key) {
             Some((number, signer))
-                if number > reply.number && signer == reply.key && log.is_active(&self.key) =>
+                if number > self.number && signer == self.approver && log.is_active(&self.key) =>
             {
-                Ok(log.pin())
+                self.used = true;
+                let pin = log.pin();
+                Ok((log, pin))
             }
             _ => Err(ApprovalError::NotAdded),
         }
     }
 }
 
-enum ApproverState {
-    Waiting,
-    Shown(Proof),
-    Done,
-    Failed,
-}
-
-/// The approving device's side of one attempt.
-pub struct Approver {
-    scope: Vec<u8>,
+struct Attempt {
+    scope: Scope,
     request: Request,
     reply: Reply,
-    state: ApproverState,
+    random: Random,
+    revealed: bool,
+}
+
+/// The approving device's side. It holds at most one open attempt: keep one of these.
+#[derive(Default)]
+pub struct Approver {
+    open: Option<Attempt>,
 }
 
 impl Approver {
-    /// Take message 1: message 2 to send. `random` is fresh random bytes.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Take message 1: message 2 to send. It ends the attempt that was open, also when it fails.
+    /// `random` is fresh random bytes.
     pub fn start(
+        &mut self,
         key: &DeviceKey,
         log: &DeviceLog,
         request: &Request,
-        random: [u8; 32],
-    ) -> Result<(Self, Reply), ApprovalError> {
+        random: Random,
+    ) -> Result<Reply, ApprovalError> {
+        self.cancel();
         if !log.is_active(&key.public()) {
             return Err(ApprovalError::NotActive);
         }
         if parse_key(&request.key).is_none() || log.has_key(&request.key) {
             return Err(ApprovalError::BadKey);
         }
-        if log.number() as usize >= MAX_ENTRIES {
-            return Err(LogError::TooLong.into());
-        }
-        let reply = Reply {
+        log.room()?;
+        let mut reply = Reply {
             attempt: request.attempt,
             key: key.public(),
             identity: log.identity(),
             number: log.number(),
             head: log.head(),
-            random,
+            commitment: Hash([0; 32]),
         };
-        let approver = Self {
-            scope: log.scope().to_vec(),
+        reply.commitment = old_commitment(log.scope(), request, &reply, &random);
+        self.open = Some(Attempt {
+            scope: log.scope().clone(),
             request: request.clone(),
             reply: reply.clone(),
-            state: ApproverState::Waiting,
-        };
-        Ok((approver, reply))
+            random,
+            revealed: false,
+        });
+        Ok(reply)
     }
 
-    /// Take message 3: the digits to show. A wrong one ends the attempt.
-    pub fn reveal(&mut self, reveal: &Reveal) -> Result<Digits, ApprovalError> {
-        if reveal.attempt != self.request.attempt {
+    /// Take message 3: message 4 to send, and the digits to show. They come together because the
+    /// server can work out the digits from message 4: show them whether or not it arrives. A
+    /// wrong message 3 ends the attempt.
+    pub fn reveal(&mut self, reveal: &Reveal) -> Result<(Opening, Digits), ApprovalError> {
+        let attempt = self.open.as_mut().ok_or(ApprovalError::OutOfOrder)?;
+        if reveal.attempt != attempt.request.attempt {
             return Err(ApprovalError::WrongAttempt);
         }
-        if !matches!(self.state, ApproverState::Waiting) {
+        if attempt.revealed {
             return Err(ApprovalError::OutOfOrder);
         }
-        self.state = ApproverState::Failed;
-        let expected = commitment(
-            &self.request.attempt,
-            &self.scope,
-            &self.request.key,
+        let expected = new_commitment(
+            &attempt.scope,
+            attempt.request.attempt,
+            &attempt.request.key,
             &reveal.random,
         );
-        if !bool::from(expected.ct_eq(&self.request.commitment)) {
+        if !same(&expected, &attempt.request.commitment) {
+            self.cancel();
             return Err(ApprovalError::Commitment);
         }
-        let message = proof_message(
-            &self.scope,
-            &self.reply.identity,
-            self.reply.number,
-            &self.reply.head,
-            &self.request.key,
-        );
-        if !verify(&self.request.key, &message, &reveal.proof) {
-            return Err(ApprovalError::Proof);
-        }
-        self.state = ApproverState::Shown(Proof {
-            seen: self.reply.number,
-            signature: reveal.proof,
-        });
-        Ok(digits(
-            &self.scope,
-            &self.request.key,
-            &self.reply,
+        attempt.revealed = true;
+        let opening = Opening {
+            attempt: attempt.request.attempt,
+            random: attempt.random.clone(),
+        };
+        let shown = digits(
+            &attempt.scope,
+            &attempt.request.key,
+            &attempt.reply,
             &reveal.random,
-        ))
+            &attempt.random,
+        );
+        Ok((opening, shown))
     }
 
-    /// Call only when the person says the digits match: the log with the new device added. `log`
-    /// may have grown since message 2.
+    /// Call only when the person says, on this device, that the digits match, with message 5 from
+    /// the new device: the entry that adds it. `log` may have grown since message 2. If the
+    /// server did not take the entry, call again with the newer log.
     pub fn approve(
-        &mut self,
+        &self,
         key: &DeviceKey,
         log: &DeviceLog,
-    ) -> Result<DeviceLog, ApprovalError> {
-        let ApproverState::Shown(proof) = &self.state else {
+        confirmed: &Confirmed,
+    ) -> Result<Proposed, ApprovalError> {
+        let attempt = self.open.as_ref().ok_or(ApprovalError::OutOfOrder)?;
+        if !attempt.revealed {
             return Err(ApprovalError::OutOfOrder);
-        };
-        if key.public() != self.reply.key {
+        }
+        if confirmed.attempt != attempt.request.attempt {
+            return Err(ApprovalError::WrongAttempt);
+        }
+        if key.public() != attempt.reply.key {
             return Err(ApprovalError::WrongKey);
         }
-        if log.scope() != self.scope || log.identity() != self.reply.identity {
+        // The identity covers the scope.
+        if log.identity() != attempt.reply.identity {
             return Err(ApprovalError::OtherIdentity);
         }
-        if log.hash_at(self.reply.number) != Some(self.reply.head) {
+        if log.hash_at(attempt.reply.number) != Some(attempt.reply.head) {
             return Err(ApprovalError::NotTheSameLog);
         }
-        let next = log.add(key, self.request.key, proof.clone())?;
-        self.state = ApproverState::Done;
-        Ok(next)
+        let proof = Proof {
+            seen: attempt.reply.number,
+            attempt: confirmed.attempt,
+            signature: confirmed.proof,
+        };
+        let next = log.add(key, attempt.request.key, proof)?;
+        Ok(Proposed::new(next))
+    }
+
+    /// Drop the open attempt: the person said no, or closed it, or it took too long.
+    pub fn cancel(&mut self) {
+        self.open = None;
     }
 }
 
