@@ -11864,7 +11864,7 @@
           "oidcFlow": {
             "type": "string",
             "pattern": "^[A-Za-z0-9_-]{43}$",
-            "description": "Instead of the password: the `flow` of a `confirm` sign-in at the provider made for `proofNonce`, in this session, in the last 5 minutes."
+            "description": "Instead of the password: the `flow` of a `confirm` sign-in at the provider made with `confirmFor: makeCode` for `proofNonce`, in this session, in the last 5 minutes."
           },
           "proofNonce": {
             "type": "string",
@@ -13579,6 +13579,14 @@
           "flow"
         ]
       },
+      "OidcProofPurpose": {
+        "type": "string",
+        "enum": [
+          "approveApp",
+          "makeCode"
+        ],
+        "description": "`confirm`: the one thing this sign-in can then prove. `approveApp` (the default) is `POST /auth/desktop/authorize`, `makeCode` is `POST /auth/device-link`."
+      },
       "OidcStartLinkedRequestDto": {
         "type": "object",
         "properties": {
@@ -13597,7 +13605,15 @@
           "codeChallenge": {
             "type": "string",
             "pattern": "^[A-Za-z0-9_-]{43}$",
-            "description": "`confirm`: PKCE S256 challenge of the app to approve."
+            "description": "`confirm`: PKCE S256 challenge of the app to approve, or, for a sign-in code, the random `proofNonce`."
+          },
+          "confirmFor": {
+            "description": "`confirm`: the one thing this sign-in can then prove. `approveApp` (the default) is `POST /auth/desktop/authorize`, `makeCode` is `POST /auth/device-link`.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/OidcProofPurpose"
+              }
+            ]
           }
         },
         "required": [
