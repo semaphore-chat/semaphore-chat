@@ -8,7 +8,7 @@ use crate::{OpenPath, SavePath, Seams};
 use core::prelude::v1::test;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::*;
-use semaphore_core::backend::FileWriteError;
+use semaphore_core::backend::{DownloadPause, FileWriteError};
 use semaphore_core::platform::CoreError;
 use semaphore_core::uploads::FileSaveError;
 use semaphore_ui::downloads as words;
@@ -22,6 +22,18 @@ fn download(id: &str, name: &str) -> Download {
     let mut download = Download::new(name, "file-1");
     download.toast_id = Some(id.to_owned());
     download
+}
+
+/// What each row of the stack of running downloads says under its bar.
+fn details(cx: &mut TestAppContext, rig: &AppRig) -> Vec<String> {
+    cx.run_until_parked();
+    rig.root.update(cx, |root, _| {
+        root.downloads
+            .rows()
+            .into_iter()
+            .map(|row| row.detail.to_string())
+            .collect()
+    })
 }
 
 /// The save dialog and the opener the app would use, replaced by fakes; returns what was opened.
@@ -227,7 +239,7 @@ fn a_streamed_file_is_written_where_the_user_chose() {
         },
         "holiday.png",
         Target::Chosen(path.clone()),
-        None,
+        files::SaveOptions::default(),
     ));
     assert_eq!(outcome, SaveOutcome::Saved(path.clone()));
     assert_eq!(std::fs::read(path).unwrap(), b"bytes");
@@ -247,7 +259,7 @@ fn a_fetch_that_fails_writes_nothing_and_keeps_the_old_file() {
         },
         "holiday.png",
         Target::Chosen(path.clone()),
-        None,
+        files::SaveOptions::default(),
     ));
     assert_eq!(outcome, SaveOutcome::DownloadFailed);
     assert_eq!(std::fs::read(path).unwrap(), b"old");
@@ -262,7 +274,7 @@ fn a_write_that_fails_is_not_saved_and_names_a_reason() {
         |_writer| async { Ok::<(), FileSaveError>(()) },
         "holiday.png",
         Target::Chosen(path),
-        None,
+        files::SaveOptions::default(),
     ));
     assert_eq!(outcome, SaveOutcome::NotSaved(WriteError::Other));
 }
@@ -281,7 +293,7 @@ fn a_disk_write_error_leaves_no_file_behind() {
         },
         "holiday.png",
         Target::Chosen(path.clone()),
-        None,
+        files::SaveOptions::default(),
     ));
     assert_eq!(outcome, SaveOutcome::NotSaved(WriteError::Full));
     assert!(!path.exists());
@@ -302,7 +314,7 @@ fn a_disk_write_error_leaves_no_file_behind() {
         },
         "report.pdf",
         Target::Downloads(folder.0.clone()),
-        None,
+        files::SaveOptions::default(),
     ));
     assert_eq!(outcome, SaveOutcome::NotSaved(WriteError::Full));
     assert_eq!(
@@ -326,7 +338,7 @@ fn a_cancelled_fetch_leaves_nothing_behind() {
         },
         "holiday.bin",
         Target::Chosen(path.clone()),
-        None,
+        files::SaveOptions::default(),
     ));
     assert_eq!(outcome, SaveOutcome::Cancelled);
     assert!(!path.exists());
@@ -357,7 +369,7 @@ fn a_dropped_download_removes_its_temporary_file() {
                 },
                 "big.bin",
                 Target::Chosen(target),
-                None,
+                files::SaveOptions::default(),
             )
             .await
         });
@@ -410,7 +422,7 @@ fn save_to_downloads_takes_a_free_name_and_cleans_the_server_name() {
         },
         "../../etc/report.pdf",
         Target::Downloads(folder.0.clone()),
-        None,
+        files::SaveOptions::default(),
     ));
     let expected = folder.0.join("report (1).pdf");
     assert_eq!(outcome, SaveOutcome::Saved(expected.clone()));
@@ -440,7 +452,7 @@ fn live_download(path: PathBuf) -> (tokio::runtime::Runtime, tokio::task::AbortH
                 },
                 "big.bin",
                 Target::Chosen(path),
-                None,
+                files::SaveOptions::default(),
             )
             .await;
         });
@@ -467,35 +479,37 @@ fn wait_empty(runtime: &tokio::runtime::Runtime, dir: &std::path::Path) {
 }
 
 #[gpui_kit::test]
-fn cancelling_a_download_from_the_toast_stops_it_and_leaves_nothing(cx: &mut TestAppContext) {
+fn cancelling_a_download_from_its_row_stops_it_and_leaves_nothing(cx: &mut TestAppContext) {
     let rig = app_rig(cx, false);
     let folder = Folder::new();
     let path = folder.0.join("big.bin");
     let (runtime, abort) = live_download(path.clone());
     let subject = download("cancel-me", "big.bin");
     rig.root.update(cx, |root, cx| {
-        root.downloads.insert(
+        root.downloads
+            .insert(subject.id, Running::new(abort, subject.clone()));
+        root.download_progress(
             subject.id,
-            Running {
-                abort,
-                download: subject.clone(),
-            },
+            11 * 1024 * 1024,
+            Some(20 * 1024 * 1024),
+            None,
+            cx,
         );
-        root.download_progress(&subject, 11 * 1024 * 1024, Some(20 * 1024 * 1024), cx);
     });
     cx.run_until_parked();
-    assert_eq!(
-        said(cx, &rig, "cancel-me").as_deref(),
-        Some("Downloading big.bin, 55%")
-    );
+    assert_eq!(details(cx, &rig), ["11 MB of 20 MB"]);
     cx.update_window(rig.window, |_, window, cx| {
-        window.click("cancel-me-action", cx)
+        window.render_frame(cx);
+        window.click(
+            SharedString::from(format!("transfer-{}-cancel", subject.id)),
+            cx,
+        )
     })
     .expect("window");
     cx.run_until_parked();
     wait_empty(&runtime, &folder.0);
     assert!(!path.exists());
-    assert_eq!(said(cx, &rig, "cancel-me"), None);
+    assert!(details(cx, &rig).is_empty());
 }
 
 #[gpui_kit::test]
@@ -506,21 +520,22 @@ fn signing_out_stops_a_download_and_leaves_nothing(cx: &mut TestAppContext) {
     let (runtime, abort) = live_download(path.clone());
     let subject = download("sign-out", "big.bin");
     rig.root.update(cx, |root, cx| {
-        root.downloads.insert(
+        root.downloads
+            .insert(subject.id, Running::new(abort, subject.clone()));
+        root.download_progress(
             subject.id,
-            Running {
-                abort,
-                download: subject.clone(),
-            },
+            11 * 1024 * 1024,
+            Some(20 * 1024 * 1024),
+            None,
+            cx,
         );
-        root.download_progress(&subject, 11 * 1024 * 1024, Some(20 * 1024 * 1024), cx);
     });
     cx.run_until_parked();
     rig.root.update(cx, |root, cx| root.sign_out(cx));
     cx.run_until_parked();
     wait_empty(&runtime, &folder.0);
     assert!(!path.exists());
-    assert_eq!(said(cx, &rig, "sign-out"), None);
+    assert!(details(cx, &rig).is_empty());
 }
 
 #[test]
@@ -549,4 +564,260 @@ fn a_reconnect_lets_failed_pictures_be_asked_for_again(cx: &mut TestAppContext) 
     assert_eq!(store.have(path), files::Have::Unavailable);
     connection(cx, ConnectionState::Connected);
     assert_eq!(store.have(path), files::Have::Nothing);
+}
+
+const MB: u64 = 1024 * 1024;
+
+/// A download in the app's list that never ends by itself.
+fn track(
+    cx: &mut TestAppContext,
+    rig: &AppRig,
+    runtime: &tokio::runtime::Runtime,
+    id: &str,
+) -> u64 {
+    let abort = runtime.spawn(std::future::pending::<()>()).abort_handle();
+    let subject = download(id, &format!("{id}.bin"));
+    let number = subject.id;
+    rig.root.update(cx, |root, _| {
+        root.downloads
+            .insert(number, Running::new(abort, subject.clone()));
+    });
+    number
+}
+
+fn progress(
+    cx: &mut TestAppContext,
+    rig: &AppRig,
+    id: u64,
+    written: u64,
+    length: Option<u64>,
+    pause: Option<DownloadPause>,
+) {
+    rig.root.update(cx, |root, cx| {
+        root.download_progress(id, written, length, pause, cx)
+    });
+}
+
+fn click(cx: &mut TestAppContext, rig: &AppRig, element: &'static str) {
+    cx.update_window(rig.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(element, cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn a_hidden_stack_comes_back_only_for_a_new_download(cx: &mut TestAppContext) {
+    let rig = app_rig(cx, false);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let first = track(cx, &rig, &runtime, "first");
+    progress(cx, &rig, first, 11 * MB, Some(200 * MB), None);
+    assert_eq!(details(cx, &rig), ["11 MB of 200 MB"]);
+    click(cx, &rig, "transfers-hide");
+    progress(cx, &rig, first, 12 * MB, Some(200 * MB), None);
+    assert!(details(cx, &rig).is_empty(), "it came back");
+    let second = track(cx, &rig, &runtime, "second");
+    progress(cx, &rig, second, 1, Some(200 * MB), None);
+    assert_eq!(details(cx, &rig).len(), 2);
+}
+
+#[gpui_kit::test]
+fn other_toasts_show_during_a_long_download(cx: &mut TestAppContext) {
+    let rig = app_rig(cx, false);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let id = track(cx, &rig, &runtime, "big");
+    progress(cx, &rig, id, 11 * MB, Some(400 * MB), None);
+    rig.root
+        .update(cx, |root, cx| root.say_open_failed("other.mp4", cx));
+    progress(cx, &rig, id, 12 * MB, Some(400 * MB), None);
+    cx.run_until_parked();
+    let showing = cx
+        .update_window(rig.window, |_, window, cx| {
+            window.render_frame(cx);
+            let stack = window.try_find("transfer-stack").is_some();
+            (stack, Toasts::of(window, cx).and_then(|t| t.showing(cx)))
+        })
+        .expect("window");
+    assert_eq!(showing, (true, Some("Couldn't open other.mp4.".to_owned())));
+}
+
+#[gpui_kit::test]
+fn a_row_says_amount_waiting_and_reconnecting(cx: &mut TestAppContext) {
+    let rig = app_rig(cx, false);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let id = track(cx, &rig, &runtime, "big");
+    progress(cx, &rig, id, 12 * MB, None, None);
+    assert_eq!(details(cx, &rig), ["12 MB"]);
+    progress(cx, &rig, id, 12 * MB, None, Some(DownloadPause::Waiting));
+    assert_eq!(details(cx, &rig), [words::WAITING]);
+    progress(
+        cx,
+        &rig,
+        id,
+        12 * MB,
+        None,
+        Some(DownloadPause::Reconnecting),
+    );
+    assert_eq!(details(cx, &rig), [words::RECONNECTING]);
+}
+
+#[gpui_kit::test]
+fn three_rows_are_drawn_and_the_rest_counted(cx: &mut TestAppContext) {
+    let rig = app_rig(cx, false);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let ids: Vec<u64> = ["a", "b", "c", "d", "e"]
+        .into_iter()
+        .map(|name| {
+            let id = track(cx, &rig, &runtime, name);
+            progress(cx, &rig, id, 11 * MB, Some(20 * MB), None);
+            id
+        })
+        .collect();
+    cx.run_until_parked();
+    let drawn = cx
+        .update_window(rig.window, |_, window, cx| {
+            window.render_frame(cx);
+            ids.iter()
+                .filter(|id| {
+                    let cancel = SharedString::from(format!("transfer-{id}-cancel"));
+                    window.try_find(cancel).is_some()
+                })
+                .count()
+        })
+        .expect("window");
+    assert_eq!(drawn, 3);
+}
+
+/// Waits for what a download's task on another runtime sends back.
+fn settle(cx: &mut TestAppContext, mut done: impl FnMut(&mut TestAppContext) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        cx.run_until_parked();
+        if done(cx) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "the download didn't settle");
+        std::thread::yield_now();
+    }
+}
+
+/// Starts a download that writes and then waits to be released, and returns the release.
+fn start(
+    cx: &mut TestAppContext,
+    rig: &AppRig,
+    runtime: &tokio::runtime::Runtime,
+    subject: Download,
+    target: Target,
+) -> tokio::sync::oneshot::Sender<()> {
+    let (release, released) = tokio::sync::oneshot::channel::<()>();
+    let handle = runtime.handle().clone();
+    rig.root.update(cx, |root, cx| {
+        root.start_download(
+            subject,
+            target,
+            PathBuf::new(),
+            handle,
+            move |writer| async move {
+                writer.write(b"small").await.map_err(FileSaveError::Write)?;
+                let _ = released.await;
+                Ok(())
+            },
+            cx,
+        )
+    });
+    release
+}
+
+#[gpui_kit::test]
+fn a_small_download_has_a_row_only_after_two_seconds(cx: &mut TestAppContext) {
+    let rig = app_rig(cx, false);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let folder = Folder::new();
+    let path = folder.0.join("small.bin");
+    let release = start(
+        cx,
+        &rig,
+        &runtime,
+        download("small", "small.bin"),
+        Target::Chosen(path.clone()),
+    );
+    cx.executor().advance_clock(Duration::from_millis(1900));
+    assert!(details(cx, &rig).is_empty());
+    cx.executor().advance_clock(Duration::from_millis(200));
+    assert_eq!(details(cx, &rig).len(), 1);
+    release.send(()).unwrap();
+    settle(cx, |cx| said(cx, &rig, "small").is_some());
+    assert_eq!(said(cx, &rig, "small").as_deref(), Some("Saved small.bin"));
+    assert!(details(cx, &rig).is_empty());
+}
+
+#[gpui_kit::test]
+fn a_file_opened_externally_is_opened_when_it_is_whole(cx: &mut TestAppContext) {
+    let rig = app_rig(cx, false);
+    let opened = seams(cx, Rc::new(|_, _| Task::ready(Ok(None))));
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let folder = Folder::new();
+    let path = folder.0.join("open").join("a.mp4");
+    let mut subject = download("open", "a.mp4");
+    subject.open = true;
+    let release = start(cx, &rig, &runtime, subject, Target::ToOpen(path.clone()));
+    release.send(()).unwrap();
+    settle(cx, |_| !opened.borrow().is_empty());
+    assert_eq!(*opened.borrow(), [path]);
+}
+
+#[gpui_kit::test]
+fn nothing_is_opened_after_sign_out(cx: &mut TestAppContext) {
+    let rig = app_rig(cx, false);
+    let opened = seams(cx, Rc::new(|_, _| Task::ready(Ok(None))));
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let folder = Folder::new();
+    let path = folder.0.join("a.mp4");
+    let mut subject = download("open", "a.mp4");
+    subject.open = true;
+    let release = start(cx, &rig, &runtime, subject, Target::ToOpen(path.clone()));
+    let quiet = runtime.spawn(std::future::pending::<()>());
+    rig.root.update(cx, |root, cx| {
+        root.downloads.stop_on_sign_out(quiet.abort_handle());
+        root.sign_out(cx);
+    });
+    let _ = release.send(());
+    assert!(runtime.block_on(quiet).unwrap_err().is_cancelled());
+    wait_empty(&runtime, &folder.0);
+    cx.run_until_parked();
+    assert!(opened.borrow().is_empty());
+}
+
+#[gpui_kit::test]
+fn cancel_is_too_late_once_the_file_is_going_into_place(cx: &mut TestAppContext) {
+    let rig = app_rig(cx, false);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let id = track(cx, &rig, &runtime, "late");
+    progress(cx, &rig, id, 11 * MB, Some(20 * MB), None);
+    rig.root.update(cx, |root, cx| {
+        root.downloads.start_commit(id);
+        root.cancel_download(id, cx);
+    });
+    assert_eq!(details(cx, &rig).len(), 1, "it is still being saved");
+}
+
+#[test]
+fn a_server_that_asks_for_too_long_a_wait_is_said_to_be_busy() {
+    let folder = Folder::new();
+    let outcome = run(fetch_and_write(
+        |_writer| async {
+            Err::<(), _>(FileSaveError::Download(CoreError::Server {
+                code: "RATE_LIMITED".into(),
+                status: 429,
+                message: "slow down".into(),
+                retryable: true,
+                retry_after_ms: Some(61_000),
+            }))
+        },
+        "a.bin",
+        Target::Chosen(folder.0.join("a.bin")),
+        files::SaveOptions::default(),
+    ));
+    assert_eq!(outcome, SaveOutcome::AskedToWait);
 }

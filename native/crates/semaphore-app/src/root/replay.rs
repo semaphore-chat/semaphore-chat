@@ -715,12 +715,16 @@ impl AppRoot {
         let session = Rc::downgrade(&self.replay.session);
         let wait = ReplayWait::default();
         let task_wait = wait.clone();
-        exec.run(
+        let options = files::SaveOptions {
+            data_dir: self.services(cx).map(|services| services.data_dir.clone()),
+            ..files::SaveOptions::default()
+        };
+        let abort = exec.run_abortable(
             window,
             cx,
             async move {
                 let pending = Arc::new(
-                    files::PendingDownload::begin_at(path.clone(), None)
+                    files::PendingDownload::begin_at(path.clone(), options)
                         .await
                         .map_err(|reason| CoreError::Failed {
                             message: format!("couldn't save the replay: {reason:?}"),
@@ -789,6 +793,7 @@ impl AppRoot {
                 }
             },
         );
+        self.downloads.stop_on_sign_out(abort);
         if let Some(capture) = &mut self.replay.capture {
             capture.waits.register(wait);
         }

@@ -1,16 +1,16 @@
-//! The download toasts, as the app shows them: saved, failed (every reason) and no save window.
-//! A toast is a floating panel, so each story sets it on a page-coloured stage.
+//! The download toasts, as the app shows them: saved, failed (every reason) and no save window,
+//! and the stack of running downloads. A toast is a floating panel, so each story sets it on a page-coloured stage.
 
 use super::{
-    CANCEL, NO_DIALOG, OPEN_FOLDER, SAVE_TO_DOWNLOADS, SaveReason, download_failed, downloading,
-    downloading_amount, open_failed, save_failed, saved,
+    NO_DIALOG, OPEN_FOLDER, RECONNECTING, SAVE_TO_DOWNLOADS, STACK_WORDS, SaveReason, WAITING,
+    amount, download_failed, open_failed, save_failed, saved,
 };
-use crate::kit::{Toast, ToastTone};
+use crate::kit::{Toast, ToastTone, TransferRow, TransferStack};
 use crate::stories::Story;
 use crate::theme::SemTheme as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use semaphore_design::lounge::SPACE_MD;
+use semaphore_design::lounge::{LAYOUT_DIALOG_SM, SPACE_MD};
 
 /// A page with its toasts stacked, as the toast region would queue them.
 struct Stage {
@@ -79,15 +79,72 @@ fn no_dialog_toast() -> Vec<Toast> {
     ]
 }
 
-fn progress_toasts() -> Vec<Toast> {
-    vec![
-        Toast::new("progress", downloading("holiday.mp4", 42)).action(CANCEL, |_, _| {}),
-        Toast::new(
-            "progress-amount",
-            downloading_amount(LONG_NAME, 12 * 1024 * 1024),
-        )
-        .action(CANCEL, |_, _| {}),
-    ]
+/// A toast under the stack, as the two sit in the window's corner.
+struct StackStage {
+    stack: Entity<TransferStack>,
+    narrow: bool,
+}
+
+impl Render for StackStage {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let sem = cx.sem().clone();
+        let width = if self.narrow {
+            LAYOUT_DIALOG_SM * 0.6
+        } else {
+            LAYOUT_DIALOG_SM * 0.8
+        };
+        div()
+            .size_full()
+            .p(px(SPACE_MD))
+            .flex()
+            .flex_col()
+            .justify_end()
+            .items_end()
+            .gap(px(SPACE_MD))
+            .bg(sem.role.ground)
+            .child(div().w(px(width)).child(self.stack.clone()))
+            .child(Toast::new("saved", saved("holiday.png")).tone(ToastTone::Positive))
+    }
+}
+
+fn row(id: u64, name: &str, written: u64, length: Option<u64>) -> TransferRow {
+    TransferRow {
+        id,
+        name: name.to_owned().into(),
+        percent: length.map(|total| (written as f64 / total as f64 * 100.) as f32),
+        detail: amount(written, length).into(),
+    }
+}
+
+const MB: u64 = 1024 * 1024;
+
+fn some_rows(count: u64) -> Vec<TransferRow> {
+    (1..=count)
+        .map(|n| {
+            row(
+                n,
+                &format!("holiday-{n}.mp4"),
+                n * 120 * MB,
+                Some(2048 * MB),
+            )
+        })
+        .collect()
+}
+
+fn stack(rows: Vec<TransferRow>, narrow: bool, cx: &mut App) -> AnyView {
+    let stack = cx.new(|cx| {
+        let mut stack = TransferStack::new(STACK_WORDS, |_, _, _| {}, |_, _| {});
+        stack.set_rows(rows, cx);
+        stack
+    });
+    cx.new(|_| StackStage { stack, narrow }).into()
+}
+
+fn waiting_rows() -> Vec<TransferRow> {
+    let mut rows = some_rows(2);
+    rows[0].detail = WAITING.into();
+    rows[1].detail = RECONNECTING.into();
+    rows
 }
 
 pub fn stories() -> Vec<Story> {
@@ -97,8 +154,34 @@ pub fn stories() -> Vec<Story> {
         Story::new("toast-download-no-dialog", |_, _, cx| {
             stage(no_dialog_toast, cx)
         }),
-        Story::new("toast-download-progress", |_, _, cx| {
-            stage(progress_toasts, cx)
+        Story::new("download-stack-one", |_, _, cx| {
+            stack(some_rows(1), false, cx)
+        }),
+        Story::new("download-stack-three", |_, _, cx| {
+            stack(some_rows(3), false, cx)
+        }),
+        Story::new("download-stack-five", |_, _, cx| {
+            stack(some_rows(5), false, cx)
+        }),
+        Story::new("download-stack-unknown-length", |_, _, cx| {
+            stack(vec![row(1, "replay.mp4", 12 * MB, None)], false, cx)
+        }),
+        Story::new("download-stack-waiting", |_, _, cx| {
+            stack(waiting_rows(), false, cx)
+        }),
+        Story::new("download-stack-long-name", |_, _, cx| {
+            stack(
+                vec![row(1, LONG_NAME, 120 * MB, Some(2048 * MB))],
+                false,
+                cx,
+            )
+        }),
+        Story::new("download-stack-light", |_, _, cx| {
+            crate::stories::light_theme(cx);
+            stack(some_rows(3), false, cx)
+        }),
+        Story::new("download-stack-narrow", |_, _, cx| {
+            stack(vec![row(1, LONG_NAME, 120 * MB, Some(2048 * MB))], true, cx)
         }),
     ]
 }

@@ -30,6 +30,9 @@ const TOAST_GUTTER: f32 = semaphore_design::lounge::LAYOUT_GUTTER;
 /// A toast is never wider than a small dialog.
 pub(crate) const TOAST_MAX_WIDTH: f32 = semaphore_design::lounge::LAYOUT_DIALOG_SM;
 
+/// The standing view above the toasts is narrower: it sits in the corner.
+const STANDING_MAX_WIDTH: f32 = TOAST_MAX_WIDTH * 0.8;
+
 type ToastAction = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// What a screen asks for: one notice.
@@ -86,6 +89,8 @@ pub(crate) struct ToastHost {
     machine: QueueMachine,
     actions: HashMap<String, ToastAction>,
     next_id: u64,
+    /// What stays above the toasts while there is something to show ([`Toasts::set_standing`]).
+    standing: Option<AnyView>,
     /// The region's own focus: focus in it is "focus inside the toast area".
     pub(crate) region: Option<FocusHandle>,
     /// Focus was in the region when it last rendered.
@@ -103,6 +108,7 @@ impl ToastHost {
             machine: Machine::new(toast_queue::step, toast_queue::initial(&params), params),
             actions: HashMap::new(),
             next_id: 0,
+            standing: None,
             region: None,
             focus_inside: false,
             pointer: false,
@@ -200,6 +206,19 @@ impl Toasts {
             },
             cx,
         );
+    }
+
+    /// Keeps `view` above the toasts, in the window's corner, until called with `None`. It takes
+    /// no part in the queue.
+    pub fn set_standing(&self, view: Option<AnyView>, cx: &mut App) {
+        let Some(host) = self.host(cx) else {
+            return;
+        };
+        if host.read(cx).toasts.standing == view {
+            return;
+        }
+        host.update(cx, |host, _| host.toasts.standing = view);
+        cx.refresh_windows();
     }
 
     /// The toast's action was pressed: dismiss it, then run the action.
@@ -375,6 +394,19 @@ const TOAST_CONTEXT: &str = "KitToastRegion";
 struct ToastKeysBound;
 impl Global for ToastKeysBound {}
 
+/// The strip at the foot of the region's holder that the standing view and the toast sit in.
+fn foot() -> Div {
+    div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .bottom(px(24.))
+        .px(px(TOAST_GUTTER))
+        .flex()
+        .flex_col()
+        .gap(px(semaphore_design::lounge::SPACE_MD))
+}
+
 /// The window's toast area: the showing toast, centred at the foot of what holds it (put it in a
 /// `relative` element that fills the window). Draws nothing without a host or a toast.
 #[derive(IntoElement, Default)]
@@ -409,10 +441,21 @@ impl RenderOnce for ToastRegion {
             }
             toasts.state().showing.clone()
         });
+        let standing = host.read(cx).toasts.standing.clone().map(|view| {
+            div()
+                .flex()
+                .justify_end()
+                .child(div().w_full().max_w(px(STANDING_MAX_WIDTH)).child(view))
+        });
         let Some(toast) = showing else {
             // The area went with the last toast: the pointer cannot be on it any more.
             host.update(cx, |host, _| host.toasts.pointer = false);
-            return div().into_any_element();
+            return match standing {
+                Some(standing) => deferred(foot().child(standing))
+                    .with_priority(0)
+                    .into_any_element(),
+                None => div().into_any_element(),
+            };
         };
         sync_pause(&host, window, cx);
         let id = toast.id.clone();
@@ -433,57 +476,49 @@ impl RenderOnce for ToastRegion {
         // and up) and kit dialogs and sheets (10 and up), as `design/guide/layouts.md` says
         // ("Where toasts sit"). As wide as the region less a gutter each side, at most 400 px;
         // the message wraps.
-        let area = div()
-            .absolute()
-            .left_0()
-            .right_0()
-            .bottom(px(24.))
-            .px(px(TOAST_GUTTER))
-            .flex()
-            .justify_center()
-            .child(
-                div()
-                    .id("kit-toast-region")
-                    .test_support()
-                    // The region is drawn where a screen placed it, inside that screen's key
-                    // context. With focus in the toast, Escape stops here: it neither dismisses
-                    // the toast (the web's doesn't) nor reaches the pane (its Escape chain).
-                    .key_context(TOAST_CONTEXT)
-                    .on_action(|_: &ToastEscape, _, _| {})
-                    .track_focus(&region)
-                    .relative()
-                    .w_full()
-                    .max_w(px(TOAST_MAX_WIDTH))
-                    .flex()
-                    .justify_center()
-                    .child(piece)
-                    // The pointer on the area: from its painted bounds, as the toast's own
-                    // panel occludes the area's hitbox. A mouse or pen; GPUI has no touch here.
-                    .child(
-                        canvas(
-                            |bounds, _, _| bounds,
-                            move |_, bounds, window, _| {
-                                window.on_mouse_event(
-                                    move |event: &MouseMoveEvent, phase, _, cx| {
-                                        if phase != DispatchPhase::Capture {
-                                            return;
-                                        }
-                                        let inside = bounds.contains(&event.position);
-                                        let Some(host) = hover.upgrade() else { return };
-                                        if host.read(cx).toasts.pointer != inside {
-                                            host.update(cx, |host, _| host.toasts.pointer = inside);
-                                            cx.refresh_windows();
-                                        }
-                                    },
-                                );
-                            },
-                        )
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .size_full(),
-                    ),
-            );
-        deferred(area).with_priority(0).into_any_element()
+        let area = div().flex().justify_center().child(
+            div()
+                .id("kit-toast-region")
+                .test_support()
+                // The region is drawn where a screen placed it, inside that screen's key
+                // context. With focus in the toast, Escape stops here: it neither dismisses
+                // the toast (the web's doesn't) nor reaches the pane (its Escape chain).
+                .key_context(TOAST_CONTEXT)
+                .on_action(|_: &ToastEscape, _, _| {})
+                .track_focus(&region)
+                .relative()
+                .w_full()
+                .max_w(px(TOAST_MAX_WIDTH))
+                .flex()
+                .justify_center()
+                .child(piece)
+                // The pointer on the area: from its painted bounds, as the toast's own
+                // panel occludes the area's hitbox. A mouse or pen; GPUI has no touch here.
+                .child(
+                    canvas(
+                        |bounds, _, _| bounds,
+                        move |_, bounds, window, _| {
+                            window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                                if phase != DispatchPhase::Capture {
+                                    return;
+                                }
+                                let inside = bounds.contains(&event.position);
+                                let Some(host) = hover.upgrade() else { return };
+                                if host.read(cx).toasts.pointer != inside {
+                                    host.update(cx, |host, _| host.toasts.pointer = inside);
+                                    cx.refresh_windows();
+                                }
+                            });
+                        },
+                    )
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+                ),
+        );
+        deferred(foot().children(standing).child(area))
+            .with_priority(0)
+            .into_any_element()
     }
 }

@@ -28,12 +28,12 @@ fn each_outcome_has_its_words() {
 }
 
 #[test]
-fn progress_says_percent_or_amount() {
-    assert_eq!(downloading("a.pdf", 0), "Downloading a.pdf, 0%");
-    assert_eq!(downloading("a.pdf", 42), "Downloading a.pdf, 42%");
-    assert_eq!(downloading("a.pdf", 140), "Downloading a.pdf, 100%");
-    assert_eq!(
-        downloading_amount("a.pdf", 12 * 1024 * 1024),
-        "Downloading a.pdf, 12 MB"
-    );
+fn a_running_download_says_how_much_has_arrived() {
+    const MB: u64 = 1024 * 1024;
+    assert_eq!(amount(120 * MB, Some(2048 * MB)), "120 MB of 2 GB");
+    assert_eq!(amount(3 * MB, Some(2 * MB)), "2 MB of 2 MB");
+    assert_eq!(amount(12 * MB, None), "12 MB");
+    assert_eq!(and_more(2), "and 2 more");
+    assert_eq!(started("a.pdf"), "Downloading a.pdf");
+    assert_eq!(paused("a.pdf", WAITING), "a.pdf: Waiting for the server");
 }

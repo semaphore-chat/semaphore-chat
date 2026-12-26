@@ -559,6 +559,8 @@ impl Core {
                 retry_after_ms: None,
             }));
         }
+        // The first attempt may have written part of the clip.
+        writer.restart().await.map_err(FileSaveError::Write)?;
         match attempt().await {
             Ok(content_type) => Ok(content_type),
             Err(FileDownloadError::Write(reason)) => Err(FileSaveError::Write(reason)),

@@ -10,6 +10,8 @@ pub mod stories;
 #[cfg(test)]
 mod tests;
 
+use crate::kit::TransferWords;
+
 /// Why a file couldn't be written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SaveReason {
@@ -31,14 +33,51 @@ pub fn saved(name: &str) -> String {
     format!("Saved {name}")
 }
 
-/// A download in progress with a known length: the percent written so far.
-pub fn downloading(name: &str, percent: u8) -> String {
-    format!("Downloading {name}, {}%", percent.min(100))
+/// The heading of the stack of running downloads.
+pub const STACK_TITLE: &str = "Downloads";
+/// Puts the stack away until another download starts.
+pub const HIDE: &str = "Hide";
+/// A running download the server asked to ask again later.
+pub const WAITING: &str = "Waiting for the server";
+/// A running download whose connection broke.
+pub const RECONNECTING: &str = "Reconnecting";
+
+/// The words of the stack of running downloads.
+pub const STACK_WORDS: TransferWords = TransferWords {
+    title: STACK_TITLE,
+    cancel: CANCEL,
+    hide: HIDE,
+    more: and_more,
+};
+
+pub fn and_more(count: usize) -> String {
+    format!("and {count} more")
 }
 
-/// A download in progress with no length from the server: the amount written so far.
-pub fn downloading_amount(name: &str, written: u64) -> String {
-    format!("Downloading {name}, {}", crate::format::file_size(written))
+/// How much has arrived: "120 MB of 2 GB", or the amount alone when the length is unknown.
+pub fn amount(written: u64, length: Option<u64>) -> String {
+    use crate::format::file_size;
+    match length {
+        Some(total) if total > 0 => {
+            format!("{} of {}", file_size(written.min(total)), file_size(total))
+        }
+        _ => file_size(written),
+    }
+}
+
+/// Said to a screen reader as a download starts to show.
+pub fn started(name: &str) -> String {
+    format!("Downloading {name}")
+}
+
+/// Said to a screen reader when a download stops to wait.
+pub fn paused(name: &str, why: &str) -> String {
+    format!("{name}: {why}")
+}
+
+/// The server asked for a longer wait than a download sits through.
+pub fn asked_to_wait(name: &str) -> String {
+    format!("Couldn't download {name}. The server is busy. Try again later.")
 }
 
 pub fn download_failed(name: &str) -> String {

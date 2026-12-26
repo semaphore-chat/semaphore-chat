@@ -29,6 +29,17 @@ pub trait FileWriter: Send + Sync {
     async fn write(&self, bytes: &[u8]) -> Result<(), FileWriteError>;
     /// Throws away what was written, to start again from the file's first byte.
     async fn restart(&self) -> Result<(), FileWriteError>;
+    /// The download is waiting before another try. The next call to a method above ends it.
+    fn paused(&self, _why: DownloadPause) {}
+}
+
+/// Why a download isn't receiving bytes for now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DownloadPause {
+    /// The server asked to be asked again later.
+    Waiting,
+    /// The connection broke or couldn't be made.
+    Reconnecting,
 }
 
 /// Why a streamed file didn't arrive whole.

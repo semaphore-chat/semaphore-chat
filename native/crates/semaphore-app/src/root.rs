@@ -265,6 +265,8 @@ impl AppRoot {
         let config = Rc::new(config);
         let activity = Arc::new(Activity::default());
         let call_live = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        // Before any download of this run can start.
+        files::clean_partial_downloads(&config.data_dir);
         let server_id = server_id_of(&config.data_dir, config.settings.get());
         let started = services::start(
             StartOptions {
@@ -1132,47 +1134,10 @@ impl AppRoot {
             return;
         };
         let directory = files::open_directory(&services.data_dir, &self.server_id(cx));
-        let path = directory.join(&name);
-        let (core, handle) = (services.core.clone(), services.exec.handle().clone());
-        cx.spawn(async move |this, cx| {
-            let file_id = attachment.file_id.clone();
-            let target = path.clone();
-            let saved = handle
-                .spawn(async move {
-                    let making = directory.clone();
-                    match tokio::task::spawn_blocking(move || files::create_private_dir(&making))
-                        .await
-                    {
-                        Ok(Ok(())) => {}
-                        other => {
-                            log::warn!("preparing where to open a file externally: {other:?}");
-                            return downloads::SaveOutcome::NotSaved(files::WriteError::Other);
-                        }
-                    }
-                    let fetch_core = core.clone();
-                    let fetch_id = file_id.clone();
-                    downloads::fetch_and_write(
-                        move |writer| async move { fetch_core.file_to(fetch_id, writer).await },
-                        &name,
-                        downloads::Target::Chosen(target),
-                        None,
-                    )
-                    .await
-                })
-                .await;
-            match saved {
-                Ok(downloads::SaveOutcome::Saved(_)) => {
-                    cx.update(|cx| crate::open_path(&path, cx));
-                }
-                other => {
-                    log::warn!("opening file {} externally: {other:?}", attachment.file_id);
-                    let name = files::safe_file_name(&attachment.filename);
-                    this.update(cx, |root, cx| root.say_open_failed(&name, cx))
-                        .ok();
-                }
-            }
-        })
-        .detach();
+        let mut download = downloads::Download::new(&attachment.filename, &attachment.file_id);
+        download.open = true;
+        let target = downloads::Target::ToOpen(directory.join(name));
+        self.save_bytes(download, target, cx);
     }
 
     /// Asks where, then fetches the file and writes it there, off the UI thread.

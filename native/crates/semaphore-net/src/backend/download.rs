@@ -2,27 +2,66 @@
 //!
 //! One request has no total deadline: only the client's read deadline (`Timeouts::read`, 30 s by
 //! default), which starts over with every byte that arrives. A connection that breaks midway
-//! resumes from the bytes already written, at most [`MAX_TRIES_WITHOUT_PROGRESS`] tries in a row
-//! that add nothing. A server that ignores `Range` (answers 200) starts over from the first byte,
-//! as does one whose `Range` answer is for another file (a different ETag or length). A 429 is
-//! retried after its `Retry-After`. The whole length is checked at the end.
+//! resumes from the bytes already written. Tries that add nothing are spaced 1, 2, 4, 8, 16 and
+//! 30 s apart, and give up after about two minutes ([`Backoff`]). A server that ignores `Range`
+//! (answers 200) starts over from the first byte, as does one whose `Range` answer is for another
+//! file (a different ETag or length). A `Retry-After` of up to a minute is waited out; a longer
+//! one fails the download. The writer is told while it waits ([`FileWriter::paused`]). The whole
+//! length is checked at the end.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use reqwest::header::{CONTENT_RANGE, ETAG, RANGE};
 use semaphore_api::ClientInfo as _;
-use semaphore_core::backend::{BackendError, FileDownloadError, FileWriter};
+use semaphore_core::backend::{BackendError, DownloadPause, FileDownloadError, FileWriter};
 use semaphore_wire::enums::ErrorCode;
 
 use super::{HttpBackend, failure, is_unauthenticated, session_changed};
 
-/// Tries in a row that write no new bytes before a download gives up.
-const MAX_TRIES_WITHOUT_PROGRESS: u32 = 5;
-/// The longest a server's `Retry-After` is honored.
-const MAX_RETRY_AFTER_MS: u64 = 15 * 60_000;
-/// Wait before retrying a transient failure that gave no `Retry-After`.
-const RETRY_PAUSE: Duration = Duration::from_millis(250);
+/// The pauses between tries that add no bytes; the last repeats.
+const PAUSES_SECS: [u64; 6] = [1, 2, 4, 8, 16, 30];
+/// Time without progress after which a download gives up.
+const GIVE_UP_AFTER: Duration = Duration::from_secs(120);
+/// The most one failed try counts towards [`GIVE_UP_AFTER`]: a machine that slept through a
+/// request doesn't come back to a download already given up.
+const MOST_PER_TRY: Duration = Duration::from_secs(30);
+/// The longest a server's `Retry-After` is waited out.
+const MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
+/// Wait before resuming a connection that broke after adding bytes.
+const RESUME_PAUSE: Duration = Duration::from_millis(250);
+
+/// How long a download has gone without progress, counted in tries and pauses rather than clock
+/// time, so sleep isn't counted.
+#[derive(Default)]
+struct Backoff {
+    failures: usize,
+    spent: Duration,
+}
+
+impl Backoff {
+    /// The pause before another try, after one that `took` this long, or `None` to give up.
+    fn after_failure(
+        &mut self,
+        progressed: bool,
+        took: Duration,
+        retry_after: Option<Duration>,
+    ) -> Option<Duration> {
+        if progressed {
+            *self = Self::default();
+            return Some(retry_after.unwrap_or(RESUME_PAUSE));
+        }
+        self.spent += took.min(MOST_PER_TRY);
+        if self.spent >= GIVE_UP_AFTER {
+            return None;
+        }
+        let step = Duration::from_secs(PAUSES_SECS[self.failures.min(PAUSES_SECS.len() - 1)]);
+        let pause = step.max(retry_after.unwrap_or_default());
+        self.failures += 1;
+        self.spent += pause;
+        Some(pause)
+    }
+}
 
 impl HttpBackend {
     /// Streams `/api/file/{id}` into `writer`.
@@ -56,6 +95,7 @@ impl HttpBackend {
             }
             let url = format!("{}{}", client.baseurl(), path);
             let start = progress.written;
+            let tried = Instant::now();
             let mut restarted = false;
             let mut request = client.client().get(&url);
             if progress.written > 0 {
@@ -65,7 +105,12 @@ impl HttpBackend {
                 Ok(response) => response,
                 Err(error) => {
                     let error = transport_error(error);
-                    retry_after(&mut progress, start, restarted, error, Some(RETRY_PAUSE)).await?;
+                    let attempt = Attempt {
+                        start,
+                        tried,
+                        restarted,
+                    };
+                    retry_after(&mut progress, attempt, error, &writer).await?;
                     continue;
                 }
             };
@@ -97,8 +142,12 @@ impl HttpBackend {
                             if !retryable(&error, retry_busy) {
                                 return Err(FileDownloadError::Backend(error));
                             }
-                            retry_after(&mut progress, start, restarted, error, Some(RETRY_PAUSE))
-                                .await?;
+                            let attempt = Attempt {
+                                start,
+                                tried,
+                                restarted,
+                            };
+                            retry_after(&mut progress, attempt, error, &writer).await?;
                             continue;
                         }
                     }
@@ -130,7 +179,12 @@ impl HttpBackend {
                         progress.start_over();
                         restarted = true;
                         let error = failure("the file changed while it was downloading");
-                        retry_after(&mut progress, start, restarted, error, None).await?;
+                        let attempt = Attempt {
+                            start,
+                            tried,
+                            restarted,
+                        };
+                        retry_after(&mut progress, attempt, error, &writer).await?;
                         continue;
                     }
                     if progress.total.is_none() {
@@ -152,20 +206,33 @@ impl HttpBackend {
                             if !retryable(&error, retry_busy) {
                                 return Err(FileDownloadError::Backend(error));
                             }
-                            retry_after(&mut progress, start, restarted, error, Some(RETRY_PAUSE))
-                                .await?;
+                            let attempt = Attempt {
+                                start,
+                                tried,
+                                restarted,
+                            };
+                            retry_after(&mut progress, attempt, error, &writer).await?;
                             continue;
                         }
                     }
                 }
                 416 => {
+                    // Every byte had arrived before the connection broke.
+                    if progress.written > 0 && past_the_end(&response) == Some(progress.written) {
+                        return Ok(progress.content_type.clone());
+                    }
                     if progress.written > 0 {
                         // A range past the end: the file is shorter now, so it changed.
                         writer.restart().await.map_err(FileDownloadError::Write)?;
                         progress.start_over();
                         restarted = true;
                         let error = failure("the file changed while it was downloading");
-                        retry_after(&mut progress, start, restarted, error, None).await?;
+                        let attempt = Attempt {
+                            start,
+                            tried,
+                            restarted,
+                        };
+                        retry_after(&mut progress, attempt, error, &writer).await?;
                         continue;
                     }
                     return Err(FileDownloadError::Backend(refused(response).await));
@@ -181,16 +248,28 @@ impl HttpBackend {
                             state.refresh.is_some()
                         };
                         if can_refresh {
-                            progress.refreshed = true;
-                            self.refresh_shared(seen, None)
-                                .await
-                                .map_err(FileDownloadError::Backend)?;
+                            match self.refresh_shared(seen, None).await {
+                                Ok(_) => progress.refreshed = true,
+                                Err(error) if retryable(&error, true) => {
+                                    let attempt = Attempt {
+                                        start,
+                                        tried,
+                                        restarted,
+                                    };
+                                    retry_after(&mut progress, attempt, error, &writer).await?;
+                                }
+                                Err(error) => return Err(FileDownloadError::Backend(error)),
+                            }
                             continue;
                         }
                     }
                     if retryable(&error, retry_busy) {
-                        let wait = retry_wait(&error);
-                        retry_after(&mut progress, start, restarted, error, Some(wait)).await?;
+                        let attempt = Attempt {
+                            start,
+                            tried,
+                            restarted,
+                        };
+                        retry_after(&mut progress, attempt, error, &writer).await?;
                         continue;
                     }
                     return Err(FileDownloadError::Backend(error));
@@ -205,8 +284,7 @@ struct Progress {
     written: u64,
     total: Option<u64>,
     etag: Option<String>,
-    /// Tries in a row that added no bytes.
-    no_progress: u32,
+    backoff: Backoff,
     refreshed: bool,
     generation: Option<u64>,
     content_type: Option<String>,
@@ -220,32 +298,44 @@ impl Progress {
         self.etag = None;
         self.content_type = None;
     }
-
-    /// Whether another try is allowed after a failed attempt that started at `start`.
-    fn may_try_again(&mut self, start: u64, restarted: bool) -> bool {
-        if self.written > start && !restarted {
-            self.no_progress = 0;
-        } else {
-            self.no_progress += 1;
-        }
-        self.no_progress < MAX_TRIES_WITHOUT_PROGRESS
-    }
 }
 
-/// Decides whether to try again after a failure, waiting first when asked.
+/// One try: where it started, when, and whether it threw away what was written.
+#[derive(Clone, Copy)]
+struct Attempt {
+    start: u64,
+    tried: Instant,
+    restarted: bool,
+}
+
+/// Decides whether to try again after a failure, and waits first, telling the writer why.
 async fn retry_after(
     progress: &mut Progress,
-    start: u64,
-    restarted: bool,
+    attempt: Attempt,
     error: BackendError,
-    wait: Option<Duration>,
+    writer: &Arc<dyn FileWriter>,
 ) -> Result<(), FileDownloadError> {
-    if !progress.may_try_again(start, restarted) {
+    let asked = error.retry_after_ms.map(Duration::from_millis);
+    if asked.is_some_and(|wait| wait > MAX_RETRY_AFTER) {
         return Err(FileDownloadError::Backend(error));
     }
-    if let Some(wait) = wait {
-        tokio::time::sleep(wait).await;
+    let progressed = progress.written > attempt.start && !attempt.restarted;
+    let Some(pause) = progress
+        .backoff
+        .after_failure(progressed, attempt.tried.elapsed(), asked)
+    else {
+        return Err(FileDownloadError::Backend(error));
+    };
+    let why = if asked.is_some() || matches!(error.status, 429 | 503) {
+        DownloadPause::Waiting
+    } else {
+        DownloadPause::Reconnecting
+    };
+    // A quick resume after bytes arrived is not worth saying.
+    if pause > RESUME_PAUSE {
+        writer.paused(why);
     }
+    tokio::time::sleep(pause).await;
     Ok(())
 }
 
@@ -270,6 +360,8 @@ async fn write_body(
                     .await
                     .map_err(FileDownloadError::Write)?;
                 progress.written += chunk.len() as u64;
+                // Progress: a token that expires later may be refreshed again.
+                progress.refreshed = false;
             }
             Ok(None) => break,
             Err(error) => return Err(FileDownloadError::Backend(transport_error(error))),
@@ -291,19 +383,14 @@ async fn write_body(
 
 /// Whether a failed attempt is worth trying again.
 fn retryable(error: &BackendError, retry_busy: bool) -> bool {
+    // A busy replay is core's to ask again, with its busy notice.
+    if error.status == 503 && !retry_busy {
+        return false;
+    }
     error.status == 0
         || error.retryable
         || matches!(error.status, 408 | 429 | 502 | 504)
-        || (retry_busy && error.status == 503)
-}
-
-/// How long to wait before another try.
-fn retry_wait(error: &BackendError) -> Duration {
-    match error.retry_after_ms {
-        Some(ms) => Duration::from_millis(ms.min(MAX_RETRY_AFTER_MS)),
-        None if error.status == 429 || error.status == 503 => Duration::from_secs(1),
-        None => RETRY_PAUSE,
-    }
+        || error.status == 503
 }
 
 /// A failed transport: retryable, and a timeout as a stall.
@@ -350,6 +437,13 @@ fn response_content_type(response: &reqwest::Response) -> Option<String> {
         .get(reqwest::header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
         .map(str::to_owned)
+}
+
+/// The file's length, as a 416 gives it (`Content-Range: bytes */N`).
+fn past_the_end(response: &reqwest::Response) -> Option<u64> {
+    let value = response.headers().get(CONTENT_RANGE)?.to_str().ok()?;
+    let rest = value.trim().strip_prefix("bytes")?.trim_start();
+    rest.strip_prefix("*/")?.trim().parse().ok()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -433,6 +527,45 @@ mod tests {
         for bad in ["", "items 0-1/2", "bytes 1/2", "bytes a-b/2", "bytes 0-1/x"] {
             assert_eq!(parse_content_range(bad), None, "{bad:?}");
         }
+    }
+
+    /// Tries that fail at once are paused 1, 2, 4, 8, 16 then 30 s, and end after two minutes.
+    #[test]
+    fn tries_without_progress_back_off_and_give_up_after_two_minutes() {
+        let mut backoff = Backoff::default();
+        let pauses: Vec<u64> = std::iter::from_fn(|| {
+            backoff
+                .after_failure(false, Duration::ZERO, None)
+                .map(|pause| pause.as_secs())
+        })
+        .collect();
+        assert_eq!(pauses, [1, 2, 4, 8, 16, 30, 30, 30]);
+    }
+
+    #[test]
+    fn progress_starts_the_pauses_again_and_sleep_is_not_counted() {
+        let mut backoff = Backoff::default();
+        for _ in 0..5 {
+            backoff.after_failure(false, Duration::ZERO, None).unwrap();
+        }
+        backoff
+            .after_failure(true, Duration::from_secs(1), None)
+            .unwrap();
+        // A try the machine slept through counts as half a minute, not as hours.
+        let night = Duration::from_secs(8 * 60 * 60);
+        assert_eq!(
+            backoff.after_failure(false, night, None),
+            Some(Duration::from_secs(1))
+        );
+    }
+
+    #[test]
+    fn a_retry_after_is_the_pause() {
+        let mut backoff = Backoff::default();
+        let asked = Some(Duration::from_secs(60));
+        assert_eq!(backoff.after_failure(false, Duration::ZERO, asked), asked);
+        assert_eq!(backoff.after_failure(false, Duration::ZERO, asked), asked);
+        assert_eq!(backoff.after_failure(false, Duration::ZERO, asked), None);
     }
 
     #[test]
