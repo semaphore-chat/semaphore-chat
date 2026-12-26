@@ -28,7 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 #### Themes
 
-- **33 named themes and your own colors** in Settings > Appearance on web, desktop and Android, one choice for dark mode and one for light. Custom colors set your own background and accent, and you can start from a theme. (#1759, #1768, #1782, #1788, #ANDROIDTHEMES)
+- **33 named themes and your own colors** in Settings > Appearance on web, desktop and Android, one choice for dark mode and one for light. Custom colors set your own background and accent, and you can start from a theme. (#1759, #1768, #1782, #1788, #1792)
 - **A color picker** beside the color fields on the web. (#1782)
 - **New accounts start on Blue Hour, with Fresh Paint for light.** Existing accounts look the same as before. (#1768, #1782)
 
