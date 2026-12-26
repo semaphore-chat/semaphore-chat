@@ -1,0 +1,16 @@
+---
+import Area from '../../components/Area.astro';
+import Chips from '../../components/Chips.astro';
+import Icon from '../../components/Icon.astro';
+import Msg from '../../components/Msg.astro';
+import Phone from '../../components/Phone.astro';
+import Pic from '../../components/Pic.astro';
+import Shot from '../../components/Shot.astro';
+---
+<Area page="dms" title="Direct messages and groups" lead="Message one person or a group of up to 20, and call them from the same place.">
+<section><div class="side2"><div class="shots"><Shot title="The inbox" caption="The inbox on the left has everything unread: messages, mentions and replies."><Pic name="dms" alt="A direct message with pri: the inbox on the left, their profile on the right" /></Shot><Shot title="A group call" caption="A group call rings everyone in it."><Pic name="groupcall" alt="A group call in friday crew above its chat, with the members on the right" at={[0.42, 0]} /></Shot></div><Phone name="dmphone" alt="A direct message on a phone" /></div></section>
+<section><h2>Also</h2>
+<Msg who="pri" time="8:58 PM"><p>did you see the apartment gracie posted</p><p>the shower is in the kitchen</p><p>I think it’s perfect</p></Msg>
+<Msg who="you" time="8:59 PM"><p>put it on the list</p><p class="seen"><Icon name="eye" size={14} /> Seen by pri</p></Msg>
+<Chips list={['Friends, and who of them is online', '“Seen by” under your last message', 'Notifications for each channel, the way you set them', 'Do Not Disturb, with hours']} /></section>
+</Area>

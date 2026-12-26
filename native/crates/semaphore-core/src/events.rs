@@ -270,19 +270,35 @@ pub fn rule(name: &str) -> Option<EventRule> {
             reset: &[],
         },
         "dmVoiceUserUpdated" => EventRule {
-            invalidate: VOICE_FALLBACK,
+            // As VOICE_FALLBACK, plus the web's re-read of a fetch in flight for this group
+            invalidate: &[
+                "dmVoicePresenceControllerGetDmPresence",
+                "dmVoicePresenceControllerGetDmPresence:dmGroupId",
+                "userVoicePresenceControllerGetMyVoiceChannels",
+                "voicePresenceControllerGetChannelPresence",
+            ],
             set: &["dmVoicePresenceControllerGetDmPresence:dmGroupId"],
             remove: &[],
             reset: &[],
         },
-        "voiceChannelUserJoined" | "voiceChannelUserLeft" | "voiceChannelUserUpdated" => {
-            EventRule {
-                invalidate: VOICE_FALLBACK,
-                set: &["voicePresenceControllerGetChannelPresence:channelId"],
-                remove: &[],
-                reset: &[],
-            }
-        }
+        "voiceChannelUserJoined" | "voiceChannelUserLeft" => EventRule {
+            invalidate: VOICE_FALLBACK,
+            set: &["voicePresenceControllerGetChannelPresence:channelId"],
+            remove: &[],
+            reset: &[],
+        },
+        "voiceChannelUserUpdated" => EventRule {
+            // As VOICE_FALLBACK, plus the web's re-read soon of one channel
+            invalidate: &[
+                "dmVoicePresenceControllerGetDmPresence",
+                "userVoicePresenceControllerGetMyVoiceChannels",
+                "voicePresenceControllerGetChannelPresence",
+                "voicePresenceControllerGetChannelPresence:channelId",
+            ],
+            set: &["voicePresenceControllerGetChannelPresence:channelId"],
+            remove: &[],
+            reset: &[],
+        },
         "messagePinned" | "messageUnpinned" => PIN_RULE,
         "newMessage" | "newDirectMessage" => NEW_MESSAGE_RULE,
         "newNotification" => EventRule {
@@ -935,6 +951,7 @@ impl State {
     /// One event from the server.
     pub fn apply_event(&mut self, name: &str, payload: serde_json::Value, now: u64) {
         let event = ServerEvent::decode(name, payload);
+        self.replay_voices_event(name);
         // Sounds play and stop by these (#1309). First: a deleted sound is still listed here.
         self.w4_sound_event(&event, now);
         // W5: each lane's own handling, before the shared rules below (which only invalidate).
@@ -1114,7 +1131,9 @@ impl State {
             }
             ServerEvent::VoiceChannelUserUpdated(event) => {
                 let user = channel_presence_user(event.user);
+                let mut listed = true;
                 self.on_voice_presence(&event.channel_id, name, |users| {
+                    listed = users.iter().any(|existing| existing.id == user.id);
                     if let Some(existing) = users.iter_mut().find(|existing| existing.id == user.id)
                     {
                         // Only the REST answer says whether the caller may moderate them.
@@ -1123,6 +1142,10 @@ impl State {
                         existing.can_moderate = can_moderate;
                     }
                 });
+                // Not added from the event, which may come after they left: the server's list says.
+                if !listed {
+                    self.invalidate(&keys::scoped(keys::VOICE_PRESENCE, &event.channel_id));
+                }
             }
             // W4: the web refetches; the ring is ours.
             ServerEvent::DmVoiceCallStarted(event) => {

@@ -29,6 +29,10 @@ export type ChannelDto = {
     position: number;
     slowmodeSeconds: number;
     /**
+     * Voice channels: microphone bitrate in kbps; null = the client's default.
+     */
+    voiceBitrateKbps: number | null;
+    /**
      * Display label for the permission preset (enforcement uses overwrites).
      */
     preset: ChannelPreset;

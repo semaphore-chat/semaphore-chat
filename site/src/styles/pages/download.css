@@ -1,0 +1,35 @@
+.tw{border-radius:20px;background:var(--fill);padding:4px 18px}
+table{width:100%;border-collapse:collapse;text-align:left}
+th,td{padding:13px 14px 13px 0;vertical-align:top;border-top:1px solid var(--hairline);line-height:1.35}
+thead th{border:0;font-size:16px;color:var(--textSecondary);font-weight:600}
+tbody th{font-weight:700}
+.need tr:first-child>*,.vs thead td{border:0}
+td small,th small{display:block;font-size:15px;color:var(--textSecondary);font-weight:500}
+.doc{padding:8px 24px 30px;display:grid;gap:30px}
+.doc>section,.doc>div{display:grid;gap:14px;scroll-margin-top:80px}
+.lead{max-width:40em}
+.note{background:var(--fill);border-radius:20px;padding:18px 20px;display:grid;gap:10px;align-content:start}
+.note h3{display:flex;gap:10px;align-items:center}
+.ch2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px}
+.ch2 ul{padding-left:20px;margin:0;display:grid;gap:8px}
+.ch2 li::marker{color:var(--accentText)}
+.warn h3 svg{color:var(--warning)}
+.doc p{max-width:44em}
+.doc .spot,.doc .ends{max-width:none}
+@media(max-width:760px){.doc{padding:6px 12px 24px;gap:26px}
+.tw{padding:4px 14px}}
+.dl td:last-child{text-align:right;padding-right:0}
+.dl .btn{min-height:44px;padding:0 18px;font-size:16px}
+.dl td,.dl th{vertical-align:middle}
+.yours{display:none;color:var(--positive);font-weight:700;font-size:15px}
+.mine .yours{display:block}
+.steps{list-style:none;counter-reset:n;display:grid;gap:12px}
+.steps li{counter-increment:n;display:grid;grid-template-columns:34px minmax(0,1fr);gap:12px;align-items:start}
+.steps li::before{content:counter(n);width:34px;height:34px;border-radius:50%;background:var(--fill);display:grid;place-items:center;font-weight:700}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:12px;align-items:start}
+@media(max-width:760px){.dl thead{display:none}
+.dl tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;padding:12px 0;border-top:1px solid var(--hairline);align-items:center}
+.dl tr:first-child{border:0}
+.dl th,.dl td{border:0;padding:0}
+.dl .up{grid-column:1/-1;grid-row:2;font-size:16px;color:var(--textSecondary)}
+.dl .btn{padding:0 15px}}

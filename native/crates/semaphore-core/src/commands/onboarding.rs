@@ -159,7 +159,9 @@ impl Core {
         let body = wire::CreateUserDto {
             // `code` is optional in the contract (`UserService.createUser`): an open registration
             // sends none, rather than the empty string the old required field forced.
-            code: (!invite.is_empty()).then_some(invite),
+            code: (!invite.is_empty())
+                .then(|| invite.parse().map_err(|_| invalid("invite code")))
+                .transpose()?,
             email: form
                 .email
                 .map(|email| email.trim().to_owned())

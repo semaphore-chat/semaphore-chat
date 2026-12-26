@@ -1,0 +1,7 @@
+---
+import Icon from './Icon.astro';
+import { GETS } from '../data/downloads';
+import { DL, DOWNLOAD } from '../data/links';
+const data = Object.fromEntries(GETS.map(([os, , , , file]) => [`data-${os}`, DL + file]));
+---
+<a class="btn getone" {...data} href={DOWNLOAD}><Icon name="download" size={22} /><span>Get the app</span></a>

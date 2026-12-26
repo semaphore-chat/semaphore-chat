@@ -145,6 +145,7 @@ export function createChannel(overrides: Partial<{
   createdAt: string;
   position: number;
   slowmodeSeconds: number;
+  voiceBitrateKbps: number | null;
   preset: Channel['preset'];
 }> = {}): Channel {
   return {
@@ -156,6 +157,7 @@ export function createChannel(overrides: Partial<{
     createdAt: overrides.createdAt ?? new Date().toISOString(),
     position: overrides.position ?? 0,
     slowmodeSeconds: overrides.slowmodeSeconds ?? 0,
+    voiceBitrateKbps: overrides.voiceBitrateKbps ?? null,
     preset: overrides.preset ?? 'NORMAL',
   };
 }

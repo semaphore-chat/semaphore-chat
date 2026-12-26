@@ -1,0 +1,6 @@
+---
+import Icon from './Icon.astro';
+interface Props { href: string; quiet?: boolean; icon?: string }
+const { href, quiet = false, icon } = Astro.props;
+---
+<a class={`btn${quiet ? ' q' : ''}`} href={href}>{icon && <Icon name={icon} />}<slot /></a>

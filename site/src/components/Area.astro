@@ -1,0 +1,17 @@
+---
+// One page about one area: heading, sections, and the way to the next one.
+import Btn from './Btn.astro';
+import Icon from './Icon.astro';
+import Layout from '../layouts/Layout.astro';
+import { AREAS, PAGES } from '../data/pages';
+import { DOWNLOAD, INSTALL, OVERVIEW } from '../data/links';
+import '../styles/pages/area.css';
+interface Props { page: (typeof AREAS)[number][0]; title: string; lead: string }
+const { page, title, lead } = Astro.props;
+const k = AREAS.findIndex((a) => a[0] === page);
+const area = AREAS[k]!;
+const next = AREAS[k + 1];
+---
+<Layout page={page}>
+  <div class="doc"><section class="hd1"><h1><Icon name={area[1]} size={36} />{title}</h1><p class="lead">{lead}</p></section><slot /><p class="row nx">{next ? <Btn href={PAGES[next[0]].href} quiet>Next: {next[2]}</Btn> : <Btn href={INSTALL}>Set up a server</Btn>}{next ? <Btn href={OVERVIEW} quiet>Overview</Btn> : <Btn href={DOWNLOAD} quiet>Get the app</Btn>}</p></div>
+</Layout>

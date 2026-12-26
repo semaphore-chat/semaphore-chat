@@ -1,0 +1,11 @@
+---
+// An app picture in both looks. On a phone it shows `phone` instead, or a readable crop
+// starting at `at` (in crop widths, the picture is 2.1 wide).
+import Img from './Img.astro';
+interface Props { name: string; alt: string; phone?: string; at?: [number, number] }
+const { name, alt, phone, at = [0, 0] } = Astro.props;
+---
+<span class={`pic ${phone ? 'sw2' : 'crop'}`} style={`--x: ${at[0]}; --y: ${at[1]}`}>{(['dark', 'light'] as const).map((m) => (<>
+  <Img name={`${name}-${m}`} alt={alt} class={`${m === 'dark' ? 'pd' : 'pl'} ${phone ? 'wide' : ''}`} />
+  {phone && <Img name={`${phone}-${m}`} alt={alt} class={`${m === 'dark' ? 'pd' : 'pl'} tall`} />}
+</>))}</span>

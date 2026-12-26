@@ -109,6 +109,8 @@ import uniffi.semaphore.InstanceRolesView
 import uniffi.semaphore.InstanceInviteRow as CoreInstanceInviteRow
 import uniffi.semaphore.InstancePermissionsView
 import uniffi.semaphore.InstanceSettingsPatch
+import app.semaphorechat.android.screens.CodeSwitchModel
+import uniffi.semaphore.AdminActionKind
 import uniffi.semaphore.InstanceSettingsView
 import uniffi.semaphore.LoadState
 import uniffi.semaphore.RegistrationMode
@@ -198,6 +200,8 @@ interface InstanceAdminBackend {
     fun signInSettings(): InstanceSignInModel
     suspend fun removeProviderLink(userId: String)
     suspend fun updateSettings(patch: SettingsPatchValues)
+    /** The "Sign in with a code" switch on the Sign-in page. */
+    suspend fun setCodeSignIn(on: Boolean)
     fun now(): Long = System.currentTimeMillis()
     fun zone(): ZoneId = ZoneId.systemDefault()
 }
@@ -408,7 +412,16 @@ internal fun userRow(row: AdminUserRow, form: ChatFormat): InstanceUserRow = Ins
 /** Core's sign-in settings as the owner's page draws them, in core's words. */
 internal fun signInModel(view: SignInSettingsView, words: SignInWords): InstanceSignInModel {
     val state = view.state
+    val change = view.op.actions.firstOrNull { it.action.kind == AdminActionKind.UPDATE_INSTANCE_SETTINGS }
     return InstanceSignInModel(
+        codeSwitch = view.codeSignIn?.let { on ->
+            CodeSwitchModel(
+                label = words.codeSwitch,
+                hint = words.codeSwitchHint,
+                on = on,
+                busy = change?.busy == true,
+            )
+        },
         caption = words.settingsCaption,
         changeLabel = words.changeInBrowser,
         changeUrl = view.changeUrl,
@@ -705,6 +718,7 @@ class CoreInstanceAdmin(
             name = patch.name,
             description = patch.description,
             registration = patch.registration?.let(::registrationMode),
+            codeSignIn = null,
             defaultQuotaBytes = patch.quotaBytes?.toULong(),
             maxFileBytes = patch.maxFileBytes?.toULong(),
         ),
@@ -713,6 +727,17 @@ class CoreInstanceAdmin(
     override fun signInSettings() = signInModel(core.signInSettings(), signInWords())
 
     override suspend fun removeProviderLink(userId: String) = core.removeProviderLink(userId)
+
+    override suspend fun setCodeSignIn(on: Boolean) = core.updateInstanceSettings(
+        InstanceSettingsPatch(
+            name = null,
+            description = null,
+            registration = null,
+            defaultQuotaBytes = null,
+            maxFileBytes = null,
+            codeSignIn = on,
+        ),
+    )
 
     override fun now() = System.currentTimeMillis()
     override fun zone() = zone
@@ -805,6 +830,7 @@ class InstanceAdminStore(
     fun close(section: InstanceAdminSection) {
         synchronized(lock) {
             if (state.value.section != section) return
+            if (section == InstanceAdminSection.SignIn) codeSwitchError = null
             state.value = if (section == InstanceAdminSection.Invites) {
                 state.value.copy(section = null, invites = state.value.invites.copy(createdLink = null))
             } else {
@@ -2047,11 +2073,34 @@ class InstanceAdminStore(
     private fun readSignIn() {
         synchronized(readLock) {
             if (state.value.rights?.signIn != true) return
-            val page = backend.signInSettings()
+            val read = backend.signInSettings()
+            val page = read.copy(codeSwitch = read.codeSwitch?.copy(error = codeSwitchError))
             synchronized(lock) {
                 if (state.value.section != InstanceAdminSection.SignIn) return
                 state.value = state.value.copy(signIn = page)
             }
+        }
+    }
+
+    /**
+     * Why the switch's last change was refused, until the page is left. Core keeps one failure for
+     * every instance-settings save, so its own would show another page's here.
+     */
+    @Volatile
+    private var codeSwitchError: String? = null
+
+    /** The "Sign in with a code" switch. Core says whether it is on or busy. */
+    fun setCodeSignIn(on: Boolean) {
+        val switch = state.value.signIn?.codeSwitch ?: return
+        if (switch.busy || switch.on == on) return
+        codeSwitchError = null
+        scope.launch {
+            try {
+                backend.setCodeSignIn(on)
+            } catch (failure: CoreException) {
+                codeSwitchError = failureText(failure, InstanceSettingsText.SAVE_FAILED)
+            }
+            readSignIn()
         }
     }
 
@@ -2190,6 +2239,7 @@ class InstanceAdminStore(
 
     /** The session ended, or another account or server came: back to the state before any read. */
     fun reset(): Unit = synchronized(lock) {
+        codeSwitchError = null
         searchJob?.cancel()
         searchJob = null
         communitySearchJob?.cancel()

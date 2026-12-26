@@ -11,6 +11,11 @@ describe('getMicPublishDefaults', () => {
   it('music disables dtx', () => {
     expect(getMicPublishDefaults('music')).toEqual({ audioPreset: { maxBitrate: 128000 }, dtx: false, red: true });
   });
+  it("a channel's bitrate replaces the rate and keeps the person's DTX and RED", () => {
+    expect(getMicPublishDefaults('music', 64)).toEqual({ audioPreset: { maxBitrate: 64000 }, dtx: false, red: true });
+    expect(getMicPublishDefaults('standard', 384)).toEqual({ audioPreset: { maxBitrate: 384000 }, dtx: true, red: true });
+    expect(getMicPublishDefaults('standard', null)).toEqual(getMicPublishDefaults('standard'));
+  });
   it('falls back to high for unknown values', () => {
     const high = getMicPublishDefaults('high');
     expect(getMicPublishDefaults(undefined)).toEqual(high);

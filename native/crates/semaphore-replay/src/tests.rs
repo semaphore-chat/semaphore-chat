@@ -328,8 +328,165 @@ fn times_follow_an_uneven_frame_rate() {
     assert_eq!(played.duration.as_millis(), 2133);
 }
 
+/// Every picture that plays: its time and its brightness plane. And the sound.
+fn pictures(mut media: Media) -> (Vec<(i64, Vec<u8>)>, Vec<f32>) {
+    for i in 0..media.streams().len() {
+        media.enable(i).unwrap();
+    }
+    let (mut video, mut sound) = (Vec::new(), Vec::new());
+    while let Some(frame) = media.next_frame().unwrap() {
+        match frame {
+            Frame::Video(frame) => {
+                let luma = frame.planes[0];
+                let rows = luma.data.chunks(luma.stride);
+                let picture = rows.flat_map(|row| &row[..160]).copied().collect();
+                video.push((frame.pts_us.unwrap(), picture));
+            }
+            Frame::Audio(frame) => sound.extend_from_slice(frame.samples),
+        }
+    }
+    (video, sound)
+}
+
+/// Two seconds of video, a keyframe every half second, and share sound that is silent but for
+/// 100 ms from 1.6 s.
+fn beeped(dir: &TempDir) -> Recorder {
+    let recorder = recorder(dir);
+    push_video(&recorder, &even());
+    push_tone(&recorder, &Track::ShareSound, 0, &tone(440.0, 0.0, 80));
+    push_tone(
+        &recorder,
+        &Track::ShareSound,
+        1_600_000,
+        &tone(440.0, 0.5, 5),
+    );
+    push_tone(
+        &recorder,
+        &Track::ShareSound,
+        1_700_000,
+        &tone(440.0, 0.0, 15),
+    );
+    recorder
+}
+
+/// Seconds to the first loud sample.
+fn onset(sound: &[f32]) -> f64 {
+    let first = sound.iter().position(|s| s.abs() > 0.1).unwrap();
+    (first / 2) as f64 / 48_000.0
+}
+
 #[test]
-fn a_clip_starts_at_the_keyframe_before_its_start_and_ends_at_its_end() {
+fn a_clip_and_its_preview_play_exactly_the_chosen_part() {
+    let dir = TempDir::new();
+    let snapshot = Arc::new(beeped(&dir).snapshot().unwrap());
+    let whole = write(&snapshot, &options(0, 2 * SECOND), &dir.0.join("all.mp4")).unwrap();
+    let (all, _) = pictures(Media::open_bytes(whole).unwrap());
+    assert_eq!(all.len(), 20);
+    // Else the pictures below would prove nothing.
+    for (i, a) in all.iter().enumerate() {
+        assert!(all[..i].iter().all(|b| a.1 != b.1), "picture {i} repeats");
+    }
+    // Between keyframes, between pictures, within a keyframe's own time, and on a keyframe.
+    for (start, end) in [
+        (300_000, 1_900_000),
+        (730_000, 1_900_000),
+        (900_000, 1_900_000),
+        (530_000, 1_800_000),
+        (1_000_000, 2_000_000),
+        (1_450_000, 1_800_000),
+    ] {
+        let clip = options(start, end);
+        let file = write(&snapshot, &clip, &dir.0.join("a.mp4")).unwrap();
+        let preview = Preview::open(snapshot.clone(), &clip).unwrap();
+        assert_eq!(preview.info().start_us, T0 + start);
+        for (what, media) in [
+            ("file", Media::open_bytes(file).unwrap()),
+            ("preview", Media::open(preview).unwrap()),
+        ] {
+            let length = media.duration().unwrap().as_micros() as u64;
+            assert!(
+                length.abs_diff(end - start) <= 1_000,
+                "{what} {start}: {length}"
+            );
+            let (video, sound) = pictures(media);
+            let first = (start / 100_000) as usize;
+            let last = (end.div_ceil(100_000) - 1) as usize;
+            assert_eq!(video.len(), last - first + 1, "{what} {start}");
+            assert_eq!(video[0].0, 0, "{what} {start}");
+            assert!(video[0].1 == all[first].1, "{what} {start}: first picture");
+            assert!(
+                video.last().unwrap().1 == all[last].1,
+                "{what} {start}: last"
+            );
+            for (n, (at, _)) in video.iter().enumerate().skip(1) {
+                let want = ((first + n) as i64) * 100_000 - start as i64;
+                assert!((at - want).abs() <= 12, "{what} {start}: {at} {want}");
+            }
+            let want = (1_600_000 - start) as f64 / 1e6;
+            let got = onset(&sound);
+            assert!((got - want).abs() < 0.015, "{what} {start}: {got} {want}");
+        }
+    }
+}
+
+/// Every sample in a clip's sound, as a player that ignores the edit list decodes it. (FFmpeg
+/// still takes the encoder's delay off the front, so sample 0 is the keyframe's time.)
+fn every_sample(mut file: Vec<u8>) -> Vec<f32> {
+    for i in 0..file.len() - 4 {
+        if &file[i..i + 4] == b"edts" {
+            file[i..i + 4].copy_from_slice(b"free");
+        }
+    }
+    pictures(Media::open_bytes(file).unwrap()).1
+}
+
+#[test]
+fn nothing_of_the_sound_outside_the_chosen_part_is_in_the_file() {
+    let dir = TempDir::new();
+    let recorder = recorder(&dir);
+    push_video(&recorder, &even());
+    push_tone(&recorder, &Track::ShareSound, 0, &tone(440.0, 0.5, 100));
+    // Someone who spoke only before the chosen start.
+    push_tone(&recorder, &ana(), 500_000, &tone(1000.0, 0.3, 15));
+    let snapshot = Arc::new(recorder.snapshot().unwrap());
+    // The keyframe is at 0.5 s, so 0.4 s are hidden, and sound goes on after the end.
+    let clip = options(900_000, 1_700_000);
+    let info = write_clip(
+        &snapshot,
+        &clip,
+        &dir.0.join("a.mp4"),
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    let all = every_sample(std::fs::read(dir.0.join("a.mp4")).unwrap());
+    let (hidden, chosen) = (19_200, 38_400);
+    let (start, end) = (hidden, hidden + chosen);
+    // All the packets: the hidden stretch, the chosen one and at most one packet more.
+    assert!((end..end + 2 * PACKET_FRAMES).contains(&(all.len() / 2)));
+    let peak = |from: usize, to: usize| {
+        all[from * 2..to * 2]
+            .iter()
+            .fold(0f32, |m, s| m.max(s.abs()))
+    };
+    // The last packet before the start holds a little of the chosen sound's own onset.
+    let before = peak(0, start - PACKET_FRAMES);
+    assert!(before < 0.001, "before the start: {before}");
+    let after = peak((end + PACKET_FRAMES).min(all.len() / 2), all.len() / 2);
+    assert!(after < 0.001, "after the end: {after}");
+    // The chosen part is what the preview plays.
+    let (_, played) = pictures(Media::open(Preview::open(snapshot, &clip).unwrap()).unwrap());
+    let file = &all[(start + 480) * 2..(end - 480) * 2];
+    let want = &played[480 * 2..(chosen - 480) * 2];
+    let worst = file
+        .iter()
+        .zip(want)
+        .fold(0f32, |m, (a, b)| m.max((a - b).abs()));
+    assert!(worst < 0.05, "chosen part: {worst}");
+    assert!(!info.has_voices, "heard only in the hidden part");
+}
+
+#[test]
+fn a_clip_says_where_it_starts_and_ends() {
     let dir = TempDir::new();
     let snapshot = usual(&dir).snapshot().unwrap();
     let info = write_clip(
@@ -339,14 +496,15 @@ fn a_clip_starts_at_the_keyframe_before_its_start_and_ends_at_its_end() {
         &AtomicBool::new(false),
     )
     .unwrap();
-    assert_eq!(info.start_us, T0 + 500_000);
-    assert_eq!(info.duration, Duration::from_millis(700));
+    assert_eq!(info.start_us, T0 + 730_000);
+    assert_eq!(info.duration, Duration::from_millis(470));
+    // In the file from the keyframe at 0.5 s, which the edit list hides.
     assert_eq!(info.frames, 7);
     // Before the buffer: from its first keyframe.
     let mut early = options(0, 300_000);
     early.start_us = 0;
     let (from_first, _) = range(&snapshot, &early).unwrap();
-    assert_eq!((from_first.start, from_first.end), (T0, T0 + 300_000));
+    assert_eq!((from_first.from, from_first.end), (T0, T0 + 300_000));
 }
 
 #[test]

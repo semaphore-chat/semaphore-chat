@@ -12,8 +12,8 @@ use crate::cache::keys;
 use crate::client::{Core, State};
 use crate::model::{
     CaptureRequest, CapturedClip, Clip, ClipDestination, ClipsView, QueuedCapture,
-    ReplayClipResult, ReplayMinutes, ReplaySessionView, ReplaySnapshot, ReplaySnapshotResult,
-    ReplayState, ReplayTrim, ReplayWait, ViewKey, VoiceRoom,
+    REPLAY_TRIM_MIN_MS, ReplayClipResult, ReplayMinutes, ReplaySessionView, ReplaySnapshot,
+    ReplaySnapshotResult, ReplayState, ReplayTrim, ReplayWait, ViewKey, VoiceRoom,
 };
 use crate::platform::CoreError;
 use crate::platform::CoreEvent;
@@ -464,8 +464,8 @@ impl Core {
         // With a trim the server takes the range and ignores the preset, as a capture does.
         let duration_minutes = trim.is_none().then(|| wire_minutes(minutes));
         let end_seconds =
-            trim.and_then(|trim| std::num::NonZeroU64::new(u64::from(trim.end_seconds)));
-        let start_seconds = trim.map(|trim| u64::from(trim.start_seconds));
+            trim.and_then(|trim| std::num::NonZeroU64::new(u64::from(trim.outer_seconds().1)));
+        let start_seconds = trim.map(|trim| u64::from(trim.outer_seconds().0));
         let snapshot_id = match (&snapshot_id, trim) {
             (Some(id), Some(_)) => Some(uuid(id, "the replay preview")?),
             _ => None,
@@ -498,8 +498,8 @@ impl Core {
             .ok_or_else(|| FileSaveError::Download(unavailable("downloading a replay")))?;
         let duration_minutes = trim.is_none().then(|| wire_minutes(minutes));
         let end_seconds =
-            trim.and_then(|trim| std::num::NonZeroU64::new(u64::from(trim.end_seconds)));
-        let start_seconds = trim.map(|trim| u64::from(trim.start_seconds));
+            trim.and_then(|trim| std::num::NonZeroU64::new(u64::from(trim.outer_seconds().1)));
+        let start_seconds = trim.map(|trim| u64::from(trim.outer_seconds().0));
         let snapshot_id = match (&snapshot_id, trim) {
             (Some(id), Some(_)) => {
                 Some(uuid(id, "the replay preview").map_err(FileSaveError::Download)?)
@@ -585,12 +585,12 @@ impl Core {
                 .filter(|seconds| *seconds > 0)
         });
         if let Some(trim) = request.trim
-            && (trim.end_seconds <= trim.start_seconds
+            && (trim.end_ms < trim.start_ms.saturating_add(REPLAY_TRIM_MIN_MS)
                 || (request.snapshot_id.is_none()
-                    && buffered.is_some_and(|seconds| i64::from(trim.end_seconds) > seconds)))
+                    && buffered.is_some_and(|seconds| i64::from(trim.outer_seconds().1) > seconds)))
         {
             return Err(CoreError::Failed {
-                message: "The trim has to end after it starts, within the replay".into(),
+                message: "The trim has to be at least a second long, within the replay".into(),
             });
         }
         let (destination, channel, dm) = match &request.destination {
@@ -630,10 +630,10 @@ impl Core {
                 .trim
                 .is_none()
                 .then(|| wire_minutes(request.minutes)),
-            start_seconds: request.trim.map(|trim| u64::from(trim.start_seconds)),
+            start_seconds: request.trim.map(|trim| u64::from(trim.outer_seconds().0)),
             end_seconds: request
                 .trim
-                .and_then(|trim| std::num::NonZeroU64::new(u64::from(trim.end_seconds))),
+                .and_then(|trim| std::num::NonZeroU64::new(u64::from(trim.outer_seconds().1))),
             snapshot_id,
             target_channel_id: channel,
             target_direct_message_group_id: dm,

@@ -31,4 +31,15 @@ export class UpdateChannelDto {
   @Min(0)
   @ApiPropertyOptional({ type: 'integer' })
   position?: number;
+
+  /**
+   * Voice channels: the bitrate, in kbps, everyone's microphone is sent at.
+   * `null` goes back to each client's own default.
+   */
+  @IsOptional()
+  @IsInt()
+  @Min(8)
+  @Max(384)
+  @ApiPropertyOptional({ type: 'integer', nullable: true })
+  voiceBitrateKbps?: number | null;
 }
