@@ -5,10 +5,16 @@ import { ThumbnailService } from './thumbnail.service';
 import { StorageService, StorageType } from '@/storage/storage.service';
 import { FfmpegProvider } from '@/livekit/providers/ffmpeg.provider';
 import type { IStorageProvider } from '@/storage/interfaces/storage-provider.interface';
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'fs/promises';
+import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { MEDIA_MAX_PIXELS } from '@/common/constants/media-limits.constant';
+
+jest.mock('fs/promises', () => ({
+  ...jest.requireActual<typeof import('fs/promises')>('fs/promises'),
+  stat: jest.fn(),
+}));
+const written = jest.mocked(stat);
 
 /** A PNG signature and IHDR declaring the given size. */
 function pngHeader(width: number, height: number): Buffer {
@@ -38,6 +44,7 @@ describe('ThumbnailService', () => {
   beforeEach(async () => {
     jest.clearAllMocks();
     mockFfmpegProvider.run.mockReset().mockResolvedValue(undefined);
+    written.mockReset().mockResolvedValue({ size: 1 } as never);
     mockFfmpegProvider.probeStreams
       .mockReset()
       .mockResolvedValue({ streams: [] });
@@ -78,14 +85,27 @@ describe('ThumbnailService', () => {
     });
 
     it('takes the first picture when the video ends before the seek', async () => {
-      // ffmpeg succeeds and writes nothing then, as this mock does
-      await service.generateVideoThumbnail(filePath, fileId);
+      // ffmpeg succeeds and writes nothing then
+      written.mockRejectedValueOnce(new Error('ENOENT'));
+
+      await expect(
+        service.generateVideoThumbnail(filePath, fileId),
+      ).resolves.toBe('uploads/thumbnails/file-abc-123.jpg');
 
       const [seeked, first] = mockFfmpegProvider.run.mock.calls.map(
         ([args]) => args as string[],
       );
       expect(seeked.slice(0, 2)).toEqual(['-ss', '1']);
       expect(first).toEqual(seeked.slice(2));
+    });
+
+    it('has no thumbnail when there is no picture at all', async () => {
+      written.mockRejectedValue(new Error('ENOENT'));
+
+      await expect(
+        service.generateVideoThumbnail(filePath, fileId),
+      ).resolves.toBeNull();
+      expect(mockFfmpegProvider.run).toHaveBeenCalledTimes(2);
     });
 
     it('should return null when ensureDirectory fails', async () => {
@@ -524,8 +544,7 @@ describe('ThumbnailService', () => {
       finishFirst();
       await expect(first).resolves.toBe('uploads/thumbnails/a.jpg');
       await expect(second).resolves.toBe('uploads/thumbnails/b.jpg');
-      // Two each: this mock writes no picture, so each asks for the first one
-      expect(mockFfmpegProvider.run).toHaveBeenCalledTimes(4);
+      expect(mockFfmpegProvider.run).toHaveBeenCalledTimes(2);
     });
   });
 });

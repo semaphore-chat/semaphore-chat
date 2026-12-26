@@ -108,8 +108,11 @@ export class ThumbnailService {
         // Seek to 1 second (fast, before decoding)
         await frameAt(['-ss', '1']);
         // ffmpeg succeeds and writes nothing when the video ends before that
-        const written = await stat(outputPath).catch(() => null);
-        if (!written?.size) await frameAt([]);
+        const written = async () =>
+          !!(await stat(outputPath).catch(() => null))?.size;
+        if (await written()) return;
+        await frameAt([]);
+        if (!(await written())) throw new Error('No frame to show');
       },
     );
   }

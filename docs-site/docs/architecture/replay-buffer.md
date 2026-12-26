@@ -42,17 +42,17 @@ The server also takes a clip an app made itself, with no recorder involved:
    storage quota.
 2. `POST /livekit/clips` with the `fileId`, an optional `channelId` (the voice channel of the call) and `name`,
    `hasVoices`, and where to post it besides the library. The server checks with ffprobe that the file has one H.264
-   video track, at most one Opus or AAC sound track, and is at most ten minutes long. Asking again for the same file
+   video track, at most one Opus or AAC sound track, and is at most 20 minutes long. Asking again for the same file
    returns the same clip and posts nothing twice. A repeat with a different `name` or `hasVoices` keeps the first
    values; the response shows the stored ones.
 
 The length limit counts the times of all the file's packets, not the number in its header. The clip's listed length
-leaves out what an MP4 edit list hides at the front. Nothing is decoded, so the check doesn't promise that every frame
+leaves out what an MP4 edit list hides at the front, counted from the keyframe before the start. Nothing is decoded, so the check doesn't promise that every frame
 plays.
 
 A clip the desktop app records on the computer starts and ends exactly where chosen, through such an edit list. The sound
 outside the chosen part is silence. **The picture is not cut there: the file still holds the video from the keyframe
-before the chosen start, up to 4 s of it.** Players don't show it, but anyone with the file can get it out with a video
+before the chosen start: up to 4 s of it, or longer if nothing on screen was changing.** Players don't show it, but anyone with the file can get it out with a video
 tool.
 
 Clips are checked one at a time, like other uploads. A `503` (retryable) means the server is busy: ask again. A `422`

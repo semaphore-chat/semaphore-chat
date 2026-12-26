@@ -50,8 +50,8 @@ pub enum ClipError {
 #[derive(Clone, Default)]
 pub struct ClipOptions {
     /// Where the clip starts playing. The file holds the video from the keyframe at or before
-    /// this (up to 4 s earlier), and an edit list hides what comes before: that picture is still
-    /// in the file. The sound of that stretch is silence.
+    /// this (up to 4 s earlier, more if the picture stood still), and an edit list hides what
+    /// comes before: that picture is still in the file. The sound of that stretch is silence.
     pub start_us: u64,
     pub end_us: u64,
     /// The user's microphone and other people. Off: neither is anywhere in the file.
