@@ -271,6 +271,10 @@ model UserAppearanceSettings {
   // drop the column in 0.17.0.
   newDesign   Boolean  @default(true) @ignore
   loadRemoteContent Boolean @default(true) // pictures, site icons, GIFs and webhook avatars from other sites; false = text only
+  darkTheme   String? // named theme id; null = the custom look. baseColor and intensity stay the person's own
+  lightTheme  String?
+  customDark  Json? // {base, accent, tint, shade}; null = baseColor and intensity, accent = base
+  customLight Json?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 

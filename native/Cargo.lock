@@ -8331,6 +8331,7 @@ dependencies = [
  "ring",
  "rustls",
  "semaphore-core",
+ "semaphore-design",
  "semaphore-wire",
  "serde",
  "serde_json",

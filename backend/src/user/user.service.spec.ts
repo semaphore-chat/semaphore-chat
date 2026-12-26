@@ -285,6 +285,9 @@ describe('UserService', () => {
           hashedPassword: null,
           role: InstanceRole.USER,
           verified: false,
+          appearanceSettings: {
+            create: { darkTheme: 'blue-hour', lightTheme: 'fresh-paint' },
+          },
         }),
       });
       expect(mockDatabase.userIdentity.create).toHaveBeenCalledWith({

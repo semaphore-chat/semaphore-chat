@@ -328,8 +328,14 @@ impl Accounts {
                         .expect("the default base color is #rrggbb"),
                     base_color: DEFAULT_BASE_COLOR.to_owned(),
                     created_at: now,
+                    custom_base_color: None,
+                    custom_dark: None,
+                    custom_intensity: None,
+                    custom_light: None,
+                    dark_theme: None,
                     id,
                     intensity: "minimal".to_owned(),
+                    light_theme: None,
                     load_remote_content: true,
                     match_system: false,
                     theme_mode: "dark".to_owned(),
@@ -341,6 +347,14 @@ impl Accounts {
         self.appearance
             .get_mut(user_id)
             .expect("the row was just stored")
+    }
+
+    /// The appearance row an account is created with: the new-account themes over the defaults.
+    pub fn create_appearance(&mut self, user_id: &str, now: Timestamp) {
+        let [dark, light] = crate::appearance::NEW_ACCOUNT_THEMES;
+        let row = self.appearance_for(user_id, now);
+        row.dark_theme = Some(dark.to_owned());
+        row.light_theme = Some(light.to_owned());
     }
 
     /// Mints a grant for an approved sign-in: the 43-character code a browser would have handed

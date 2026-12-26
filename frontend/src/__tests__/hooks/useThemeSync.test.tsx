@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { act, render, waitFor } from '@testing-library/react';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { http, HttpResponse } from 'msw';
-import { ACCENT_PRIMARY } from '@semaphore-chat/shared';
+import { ACCENT_PRIMARY, nearestAccent } from '@semaphore-chat/shared';
 import { server } from '../msw/server';
 import { createTestQueryClient } from '../test-utils';
 import { ThemeProvider, useTheme, type ThemeContextValue } from '../../contexts/ThemeContext';
@@ -45,6 +45,12 @@ function serverAppearance(overrides: Partial<AppearanceSettingsResponseDto> = {}
     accentColor: 'teal',
     intensity: 'minimal',
     baseColor: ACCENT_PRIMARY.teal,
+    darkTheme: null,
+    lightTheme: null,
+    customDark: null,
+    customLight: null,
+    customBaseColor: ACCENT_PRIMARY.teal,
+    customIntensity: 'minimal',
     matchSystem: false,
     loadRemoteContent: true,
     createdAt: '2025-01-01T00:00:00Z',
@@ -54,10 +60,19 @@ function serverAppearance(overrides: Partial<AppearanceSettingsResponseDto> = {}
   server.use(
     http.get(`${BASE_URL}/api/appearance-settings`, () => HttpResponse.json(appearance)),
     http.patch(`${BASE_URL}/api/appearance-settings`, async ({ request }) => {
-      patches.push((await request.json()) as UpdateAppearanceSettingsDto);
-      return HttpResponse.json(appearance);
+      const body = (await request.json()) as UpdateAppearanceSettingsDto;
+      patches.push(body);
+      return HttpResponse.json(store(appearance, body));
     }),
   );
+  return appearance;
+}
+
+/** What the server does with a PATCH while no theme is set. */
+function store(appearance: AppearanceSettingsResponseDto, body: UpdateAppearanceSettingsDto) {
+  Object.assign(appearance, body);
+  if (body.baseColor) appearance.accentColor = nearestAccent(body.baseColor);
+  else if (body.accentColor) appearance.baseColor = ACCENT_PRIMARY[body.accentColor];
   return appearance;
 }
 
@@ -197,10 +212,11 @@ describe('useThemeSync with the appearance fields', () => {
     const appearance = serverAppearance();
     server.use(
       http.patch(`${BASE_URL}/api/appearance-settings`, async ({ request }) => {
-        attempts.push((await request.json()) as UpdateAppearanceSettingsDto);
+        const body = (await request.json()) as UpdateAppearanceSettingsDto;
+        attempts.push(body);
         return attempts.length === 1
           ? new HttpResponse(null, { status: 500 })
-          : HttpResponse.json(appearance);
+          : HttpResponse.json(store(appearance, body));
       }),
     );
     localStorage.setItem(
@@ -224,5 +240,63 @@ describe('useThemeSync with the appearance fields', () => {
     act(() => latest.setBaseColor('#123456'));
     await waitFor(() => expect(attempts).toHaveLength(3));
     expect(attempts[2]).toEqual({ baseColor: '#123456' });
+  });
+
+  // A new account: Blue Hour in dark, Fresh Paint in light. An intensity picked in an app without
+  // themes ends them and keeps the color the server serves.
+  const BLUE_HOUR = { baseColor: '#5cb8ff', accentColor: 'cyan', intensity: 'vibrant' } as const;
+  const FRESH_PAINT = { baseColor: '#1f7ae0', accentColor: 'blue', intensity: 'vibrant' } as const;
+
+  /** Serve a new account; each PATCH waits for `gate`. */
+  async function renderNewAccount(gate: () => Promise<void> = async () => {}) {
+    const appearance = serverAppearance(BLUE_HOUR);
+    server.use(
+      http.patch(`${BASE_URL}/api/appearance-settings`, async ({ request }) => {
+        const body = (await request.json()) as UpdateAppearanceSettingsDto;
+        patches.push(body);
+        await gate();
+        if (body.themeMode) {
+          Object.assign(appearance, body, body.themeMode === 'light' ? FRESH_PAINT : BLUE_HOUR);
+        } else {
+          store(appearance, body);
+        }
+        return HttpResponse.json(appearance);
+      }),
+    );
+    renderSync();
+    await waitFor(() => expect(latest.baseColor).toBe(BLUE_HOUR.baseColor));
+    return appearance;
+  }
+
+  it('shows what the server serves after a mode switch, so a later pick stores what was shown', async () => {
+    const appearance = await renderNewAccount();
+
+    act(() => latest.setMode('light'));
+    await waitFor(() => expect(latest.baseColor).toBe(FRESH_PAINT.baseColor));
+    expect(latest.settings.accentColor).toBe('blue');
+    const shown = latest.baseColor;
+
+    act(() => latest.setIntensity('minimal'));
+    await waitFor(() => expect(appearance.intensity).toBe('minimal'));
+    expect(appearance.baseColor).toBe(shown);
+    expect(latest.baseColor).toBe(shown);
+    // Applying an answer is not a change to send back.
+    expect(patches).toEqual([{ themeMode: 'light' }, { intensity: 'minimal' }]);
+  });
+
+  it('does not apply an answer that a newer change has overtaken', async () => {
+    const releases: (() => void)[] = [];
+    await renderNewAccount(() => new Promise<void>((resolve) => releases.push(resolve)));
+
+    act(() => latest.setMode('light'));
+    await waitFor(() => expect(releases).toHaveLength(1));
+    act(() => latest.setBaseColor('#123456'));
+    act(() => releases[0]());
+
+    await waitFor(() => expect(releases).toHaveLength(2));
+    expect(latest.baseColor).toBe('#123456');
+    act(() => releases[1]());
+    await waitFor(() => expect(patches).toHaveLength(2));
+    expect(latest.baseColor).toBe('#123456');
   });
 });

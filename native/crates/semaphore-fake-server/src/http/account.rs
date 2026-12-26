@@ -238,71 +238,41 @@ async fn revoke_others(State(inner): State<Arc<Inner>>, headers: HeaderMap) -> R
 async fn appearance(State(inner): State<Arc<Inner>>, headers: HeaderMap) -> Response {
     let user_id = inner.user_of(bearer_token(&headers));
     let now = inner.now();
-    let row = lock(&inner.accounts).appearance_for(&user_id, now).clone();
+    let row = crate::appearance::response(lock(&inner.accounts).appearance_for(&user_id, now));
     json_response(
         StatusCode::OK,
         serde_json::to_value(row).expect("settings serialize"),
     )
 }
 
-/// Partial: only the fields sent change. The values are checked against the lists the backend's
-/// `IsIn` allows (the generated enums accept any string, so they would pass a typo).
+/// Partial: only the fields sent change. The values are checked against what the backend's
+/// validators allow (the generated enums accept any string, so they would pass a typo), and the
+/// rules are `updateUserSettings`' (`appearance.rs`).
 async fn update_appearance(
     State(inner): State<Arc<Inner>>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    use semaphore_wire::enums::{AccentColor, ThemeIntensity, ThemeMode};
-    let Ok(dto) = typed::<UpdateAppearanceSettingsDto>(&body) else {
+    let (Ok(dto), Ok(raw)) = (
+        typed::<UpdateAppearanceSettingsDto>(&body),
+        typed::<serde_json::Value>(&body),
+    ) else {
         return invalid("The request body does not match the contract");
     };
-    if matches!(dto.theme_mode, Some(ThemeMode::Unknown(_)))
-        || matches!(dto.accent_color, Some(AccentColor::Unknown(_)))
-        || matches!(dto.intensity, Some(ThemeIntensity::Unknown(_)))
-    {
+    if !crate::appearance::valid(&dto, &raw) {
         return invalid("An appearance setting is not one of the allowed values");
     }
     let user_id = inner.user_of(bearer_token(&headers));
     let now = inner.now();
     let mut accounts = lock(&inner.accounts);
-    // `updateUserSettings` compares the accent with the one `findUnique` reads, and that finds no
-    // row before the first read: an accent in a first PATCH is then a change, and derives its
-    // primary, even when it is the accent a new row would have started with.
+    // `updateUserSettings` reads the row with `findUnique`, and that finds none before the first
+    // read: an accent in a first PATCH is then a change, and derives its primary, even when it is
+    // the accent a new row would have started with.
     let stored = accounts.appearance.contains_key(&user_id);
     let row = accounts.appearance_for(&user_id, now);
-    if let Some(mode) = dto.theme_mode {
-        row.theme_mode = mode.as_str().into_owned();
-    }
-    if let Some(intensity) = dto.intensity {
-        row.intensity = intensity.as_str().into_owned();
-    }
-    if let Some(match_system) = dto.match_system {
-        row.match_system = match_system;
-    }
-    if let Some(load_remote_content) = dto.load_remote_content {
-        row.load_remote_content = load_remote_content;
-    }
-    // `updateUserSettings` keeps the two colours in step once, here: a `baseColor` wins and
-    // derives `accentColor` (an `accentColor` beside it is ignored), while a *changed*
-    // `accentColor` derives `baseColor` from the accent's primary. An accent equal to the stored
-    // one changes nothing, so an older client's echo does not reset a custom base colour.
-    if let Some(base) = dto.base_color {
-        let base = base.to_lowercase();
-        // The generated newtype only takes the contract's `#rrggbb` pattern, so this holds.
-        let accent = crate::appearance::nearest_accent(&base)
-            .expect("the contract's pattern makes baseColor #rrggbb");
-        row.base_color = base;
-        row.accent_color = accent;
-    } else if let Some(accent) = dto.accent_color {
-        let accent = accent.as_str().into_owned();
-        if !stored || row.accent_color != accent {
-            row.base_color =
-                crate::appearance::primary(&accent).expect("a known accent has a primary color");
-            row.accent_color = accent;
-        }
-    }
+    crate::appearance::patch(row, stored, dto, &raw);
     row.updated_at = now;
-    let row = row.clone();
+    let row = crate::appearance::response(row);
     drop(accounts);
     json_response(
         StatusCode::OK,

@@ -1,6 +1,8 @@
 import { TestBed } from '@suites/unit';
 import type { Mocked } from '@suites/doubles.jest';
-import type { UserAppearanceSettings } from '@prisma/client';
+import { Prisma, type UserAppearanceSettings } from '@prisma/client';
+import { namedThemes, nearestAccent } from '@semaphore-chat/shared';
+import type { UpdateAppearanceSettingsDto } from './dto/update-appearance-settings.dto';
 import { AppearanceSettingsService } from './appearance-settings.service';
 import { DatabaseService } from '@/database/database.service';
 
@@ -12,6 +14,7 @@ type UpsertArgs = {
 
 /** The transaction client the service's interactive `$transaction` gets. */
 type TransactionClient = {
+  $executeRaw: jest.Mock;
   userAppearanceSettings: {
     findUnique: jest.Mock;
     upsert: jest.Mock<Promise<UserAppearanceSettings>, [UpsertArgs]>;
@@ -34,6 +37,10 @@ describe('AppearanceSettingsService', () => {
     baseColor: '#3b82f6',
     matchSystem: false,
     loadRemoteContent: true,
+    darkTheme: null,
+    lightTheme: null,
+    customDark: null,
+    customLight: null,
     createdAt: new Date(),
     updatedAt: new Date(),
   };
@@ -56,7 +63,10 @@ describe('AppearanceSettingsService', () => {
 
     upsert = jest.fn();
     findUnique = jest.fn().mockResolvedValue(null);
-    transactionClient = { userAppearanceSettings: { findUnique, upsert } };
+    transactionClient = {
+      $executeRaw: jest.fn(),
+      userAppearanceSettings: { findUnique, upsert },
+    };
     // The service calls `upsert` directly for reads and inside an interactive
     // `$transaction` for writes; replace the generated Prisma delegate with
     // this mock so its calls (and their payloads) can be asserted.
@@ -84,7 +94,11 @@ describe('AppearanceSettingsService', () => {
 
       const result = await service.getUserSettings('user-1');
 
-      expect(result).toBe(mockSettings);
+      expect(result).toEqual({
+        ...mockSettings,
+        customBaseColor: '#3b82f6',
+        customIntensity: 'minimal',
+      });
       expect(upsert).toHaveBeenCalledWith({
         where: { userId: 'user-1' },
         create: defaultCreate,
@@ -206,7 +220,7 @@ describe('AppearanceSettingsService', () => {
       // The stored base is '#123456', whose nearest accent is slate: an old
       // client that echoes all three fields while changing mode or intensity
       // must not reset the user's custom colour.
-      findUnique.mockResolvedValue({ accentColor: 'slate' });
+      findUnique.mockResolvedValue({ ...mockSettings, accentColor: 'slate' });
       upsert.mockResolvedValue(mockSettings);
 
       await service.updateUserSettings('user-1', {
@@ -217,7 +231,6 @@ describe('AppearanceSettingsService', () => {
 
       expect(findUnique).toHaveBeenCalledWith({
         where: { userId: 'user-1' },
-        select: { accentColor: true },
       });
       expect(upsert).toHaveBeenCalledWith({
         where: { userId: 'user-1' },
@@ -236,7 +249,7 @@ describe('AppearanceSettingsService', () => {
     });
 
     it('derives baseColor from the new accent when the accent changes', async () => {
-      findUnique.mockResolvedValue({ accentColor: 'slate' });
+      findUnique.mockResolvedValue({ ...mockSettings, accentColor: 'slate' });
       upsert.mockResolvedValue(mockSettings);
 
       await service.updateUserSettings('user-1', { accentColor: 'rose' });
@@ -264,6 +277,226 @@ describe('AppearanceSettingsService', () => {
           intensity: 'vibrant',
         },
         update: { themeMode: 'dark', intensity: 'vibrant' },
+      });
+    });
+  });
+
+  describe('themes', () => {
+    const look = {
+      base: '#101010',
+      accent: '#ff8800',
+      tint: 4,
+      shade: 'deep',
+    };
+    const row = (
+      overrides: Partial<UserAppearanceSettings> = {},
+    ): UserAppearanceSettings => ({
+      ...mockSettings,
+      darkTheme: 'midnight',
+      lightTheme: 'fresh-paint',
+      ...overrides,
+    });
+    const theme = (id: string) => {
+      const found = namedThemes.find((t) => t.id === id);
+      if (!found) throw new Error(`no theme ${id}`);
+      return found.older;
+    };
+    const written = () => upsert.mock.calls[0][0].update;
+    const patch = async (
+      stored: UserAppearanceSettings,
+      dto: UpdateAppearanceSettingsDto,
+    ) => {
+      findUnique.mockResolvedValue(stored);
+      upsert.mockResolvedValue(stored);
+      await service.updateUserSettings('user-1', dto);
+      return written();
+    };
+    const get = async (stored: UserAppearanceSettings) => {
+      upsert.mockResolvedValue(stored);
+      return service.getUserSettings('user-1');
+    };
+    const cleared = {
+      darkTheme: null,
+      lightTheme: null,
+      customDark: Prisma.DbNull,
+      customLight: Prisma.DbNull,
+    };
+
+    it('locks the user before reading the row', async () => {
+      await patch(row(), { matchSystem: true });
+      expect(
+        transactionClient.$executeRaw.mock.invocationCallOrder[0],
+      ).toBeLessThan(findUnique.mock.invocationCallOrder[0]);
+    });
+
+    describe('what an older app is served', () => {
+      it.each([
+        ['dark', 'midnight'],
+        ['light', 'fresh-paint'],
+      ])('the %s theme in that mode', async (themeMode, id) => {
+        const result = await get(row({ themeMode }));
+        expect(result).toMatchObject({
+          baseColor: theme(id).baseColor,
+          intensity: theme(id).intensity,
+          accentColor: nearestAccent(theme(id).baseColor),
+          customBaseColor: '#3b82f6',
+          customIntensity: 'minimal',
+          darkTheme: 'midnight',
+          lightTheme: 'fresh-paint',
+        });
+      });
+
+      it.each([
+        [1, 'minimal'],
+        [1.75, 'minimal'],
+        [1.8, 'balanced'],
+        [3.75, 'balanced'],
+        [4, 'vibrant'],
+        [6, 'vibrant'],
+      ])('a custom look of tint %s as %s', async (tint, intensity) => {
+        const result = await get(
+          row({ darkTheme: null, customDark: { ...look, tint } }),
+        );
+        expect(result).toMatchObject({
+          baseColor: '#101010',
+          accentColor: nearestAccent('#101010'),
+          intensity,
+          customDark: { ...look, tint },
+        });
+      });
+
+      it.each([
+        ['an unknown theme', { darkTheme: 'from-the-future' }],
+        ['no theme or look', { darkTheme: null }],
+        ['only the other mode set', { darkTheme: null, customLight: look }],
+      ])('the stored colors for %s', async (_, overrides) => {
+        expect(await get(row(overrides))).toMatchObject({
+          baseColor: '#3b82f6',
+          accentColor: 'blue',
+          intensity: 'minimal',
+        });
+      });
+    });
+
+    describe('an app that knows themes', () => {
+      it.each([[{ darkTheme: null }], [{ lightTheme: 'from-the-future' }]])(
+        'writes what it sent: %j',
+        async (dto) => {
+          expect(await patch(row(), dto)).toEqual(dto);
+        },
+      );
+
+      it('stores custom looks, and clears one with null', async () => {
+        expect(
+          await patch(row(), { customDark: look, customLight: null }),
+        ).toEqual({ customDark: look, customLight: Prisma.DbNull });
+      });
+
+      it('writes customBaseColor and customIntensity to the own color columns', async () => {
+        expect(
+          await patch(row(), {
+            customBaseColor: '#0d9488',
+            customIntensity: 'vibrant',
+          }),
+        ).toEqual({
+          baseColor: '#0d9488',
+          accentColor: 'teal',
+          intensity: 'vibrant',
+        });
+      });
+
+      it('takes a baseColor beside a theme as the own color', async () => {
+        const served = theme('midnight');
+        expect(
+          await patch(row(), {
+            darkTheme: 'midnight',
+            baseColor: served.baseColor,
+            intensity: 'balanced',
+          }),
+        ).toEqual({
+          darkTheme: 'midnight',
+          baseColor: served.baseColor,
+          accentColor: nearestAccent(served.baseColor),
+          intensity: 'balanced',
+        });
+      });
+    });
+
+    describe('an older app', () => {
+      const served = theme('midnight');
+      const echo = {
+        baseColor: served.baseColor,
+        accentColor: nearestAccent(served.baseColor),
+        intensity: served.intensity,
+      } as const;
+
+      it.each([
+        ['the mode only', { themeMode: 'light' }],
+        ['every color echoed', { themeMode: 'light', ...echo }],
+        ['the intensity echoed', { intensity: served.intensity }],
+      ])('changes no color with %s', async (_, dto) => {
+        expect(await patch(row(), dto)).toEqual(
+          'themeMode' in dto ? { themeMode: 'light' } : {},
+        );
+      });
+
+      it('changes no color with the other mode echoed after a switch', async () => {
+        const light = theme('fresh-paint');
+        expect(
+          await patch(row(), {
+            themeMode: 'light',
+            accentColor: nearestAccent(light.baseColor),
+            intensity: light.intensity,
+          }),
+        ).toEqual({ themeMode: 'light' });
+      });
+
+      it('takes a lone accent as a pick, even the served one', async () => {
+        const accentColor = echo.accentColor as 'blue';
+        expect(await patch(row(), { accentColor })).toMatchObject({
+          ...cleared,
+          accentColor,
+        });
+      });
+
+      it('that picks a base color ends every theme, keeping the served intensity', async () => {
+        expect(
+          await patch(row({ customDark: look }), { baseColor: '#0d9488' }),
+        ).toEqual({
+          ...cleared,
+          baseColor: '#0d9488',
+          accentColor: 'teal',
+          intensity: served.intensity,
+        });
+      });
+
+      it('that picks an intensity keeps the served color', async () => {
+        expect(await patch(row(), { ...echo, intensity: 'minimal' })).toEqual({
+          ...cleared,
+          baseColor: served.baseColor,
+          accentColor: nearestAccent(served.baseColor),
+          intensity: 'minimal',
+        });
+      });
+
+      it('that picks an accent gets its primary', async () => {
+        expect(await patch(row(), { accentColor: 'rose' })).toEqual({
+          ...cleared,
+          baseColor: '#f43f5e',
+          accentColor: 'rose',
+          intensity: served.intensity,
+        });
+      });
+
+      it('ends custom looks too, with no theme set', async () => {
+        const stored = row({
+          darkTheme: null,
+          lightTheme: null,
+          customDark: look,
+        });
+        expect(await patch(stored, { baseColor: '#0d9488' })).toMatchObject(
+          cleared,
+        );
       });
     });
   });

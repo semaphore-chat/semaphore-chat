@@ -131,6 +131,7 @@ async fn register(State(inner): State<Arc<Inner>>, body: Bytes) -> Response {
     let id = accounts.new_id("user");
     let user = new_user(id.clone(), &username);
     accounts.users.insert(id.clone(), user.clone());
+    accounts.create_appearance(&id, now);
     accounts.credentials.insert(
         username,
         crate::accounts::Credential {

@@ -855,14 +855,55 @@ pub mod types {
     ///`AppearanceSettingsResponseDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct AppearanceSettingsResponseDto {
+        ///What an app without themes draws, as are `intensity` and `baseColor`.
         #[serde(rename = "accentColor")]
         pub accent_color: ::std::string::String,
         #[serde(rename = "baseColor")]
         pub base_color: ::std::string::String,
         #[serde(rename = "createdAt")]
         pub created_at: ::jiff::Timestamp,
+        ///The person's own color, whatever theme is shown. Missing on a server older than this field (below the contract's floor): None.
+        #[serde(
+            rename = "customBaseColor",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub custom_base_color: ::std::option::Option<::std::string::String>,
+        ///The custom look of dark mode; null = `customBaseColor` and `customIntensity`.
+        #[serde(
+            rename = "customDark",
+            deserialize_with = "::std::option::Option::deserialize",
+            default
+        )]
+        pub custom_dark: ::std::option::Option<CustomLookDto>,
+        ///Missing on a server older than this field (below the contract's floor): None.
+        #[serde(
+            rename = "customIntensity",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub custom_intensity: ::std::option::Option<::std::string::String>,
+        #[serde(
+            rename = "customLight",
+            deserialize_with = "::std::option::Option::deserialize",
+            default
+        )]
+        pub custom_light: ::std::option::Option<CustomLookDto>,
+        ///Named theme for dark mode; null = the custom look.
+        #[serde(
+            rename = "darkTheme",
+            deserialize_with = "::std::option::Option::deserialize",
+            default
+        )]
+        pub dark_theme: ::std::option::Option<::std::string::String>,
         pub id: ::std::string::String,
         pub intensity: ::std::string::String,
+        #[serde(
+            rename = "lightTheme",
+            deserialize_with = "::std::option::Option::deserialize",
+            default
+        )]
+        pub light_theme: ::std::option::Option<::std::string::String>,
         ///Load pictures, site icons, GIFs and webhook avatars from other sites automatically.
         #[serde(rename = "loadRemoteContent")]
         pub load_remote_content: bool,
@@ -3285,6 +3326,122 @@ pub mod types {
         pub file_id: ::std::string::String,
         pub id: ::std::string::String,
         pub name: ::std::string::String,
+    }
+    ///`CustomLookDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct CustomLookDto {
+        ///Accent color; stored as lowercase #rrggbb
+        pub accent: CustomLookDtoAccent,
+        ///Background color; stored as lowercase #rrggbb
+        pub base: CustomLookDtoBase,
+        ///One of the mode's background shades
+        pub shade: ::std::string::String,
+        ///How strongly the base color tints the backgrounds
+        pub tint: f64,
+    }
+    ///Accent color; stored as lowercase #rrggbb
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct CustomLookDtoAccent(::std::string::String);
+    impl ::std::ops::Deref for CustomLookDtoAccent {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<CustomLookDtoAccent> for ::std::string::String {
+        fn from(value: CustomLookDtoAccent) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for CustomLookDtoAccent {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+                ::std::sync::LazyLock::new(|| ::regress::Regex::new("^#[0-9a-fA-F]{6}$").unwrap());
+            if PATTERN.find(value).is_none() {
+                return Err("doesn't match pattern \"^#[0-9a-fA-F]{6}$\"".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for CustomLookDtoAccent {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for CustomLookDtoAccent {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for CustomLookDtoAccent {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+    ///Background color; stored as lowercase #rrggbb
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct CustomLookDtoBase(::std::string::String);
+    impl ::std::ops::Deref for CustomLookDtoBase {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<CustomLookDtoBase> for ::std::string::String {
+        fn from(value: CustomLookDtoBase) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for CustomLookDtoBase {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+                ::std::sync::LazyLock::new(|| ::regress::Regex::new("^#[0-9a-fA-F]{6}$").unwrap());
+            if PATTERN.find(value).is_none() {
+                return Err("doesn't match pattern \"^#[0-9a-fA-F]{6}$\"".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for CustomLookDtoBase {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for CustomLookDtoBase {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for CustomLookDtoBase {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
     }
     ///`DeclineDmVoiceCallResponseDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
@@ -8407,8 +8564,47 @@ pub mod types {
             default
         )]
         pub base_color: ::std::option::Option<UpdateAppearanceSettingsDtoBaseColor>,
+        ///The person's own color, whatever theme is shown
+        #[serde(
+            rename = "customBaseColor",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub custom_base_color: ::std::option::Option<UpdateAppearanceSettingsDtoCustomBaseColor>,
+        #[serde(
+            rename = "customDark",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub custom_dark: ::std::option::Option<CustomLookDto>,
+        #[serde(
+            rename = "customIntensity",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub custom_intensity: ::std::option::Option<semaphore_wire::enums::ThemeIntensity>,
+        #[serde(
+            rename = "customLight",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub custom_light: ::std::option::Option<CustomLookDto>,
+        ///Named theme for dark mode; null = the custom look
+        #[serde(
+            rename = "darkTheme",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub dark_theme: ::std::option::Option<UpdateAppearanceSettingsDtoDarkTheme>,
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
         pub intensity: ::std::option::Option<semaphore_wire::enums::ThemeIntensity>,
+        ///Named theme for light mode; null = the custom look
+        #[serde(
+            rename = "lightTheme",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub light_theme: ::std::option::Option<UpdateAppearanceSettingsDtoLightTheme>,
         ///Load pictures, site icons, GIFs and webhook avatars from other sites automatically (false: text only)
         #[serde(
             rename = "loadRemoteContent",
@@ -8471,6 +8667,166 @@ pub mod types {
         }
     }
     impl<'de> ::serde::Deserialize<'de> for UpdateAppearanceSettingsDtoBaseColor {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+    ///The person's own color, whatever theme is shown
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct UpdateAppearanceSettingsDtoCustomBaseColor(::std::string::String);
+    impl ::std::ops::Deref for UpdateAppearanceSettingsDtoCustomBaseColor {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<UpdateAppearanceSettingsDtoCustomBaseColor> for ::std::string::String {
+        fn from(value: UpdateAppearanceSettingsDtoCustomBaseColor) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for UpdateAppearanceSettingsDtoCustomBaseColor {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+                ::std::sync::LazyLock::new(|| ::regress::Regex::new("^#[0-9a-fA-F]{6}$").unwrap());
+            if PATTERN.find(value).is_none() {
+                return Err("doesn't match pattern \"^#[0-9a-fA-F]{6}$\"".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for UpdateAppearanceSettingsDtoCustomBaseColor {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for UpdateAppearanceSettingsDtoCustomBaseColor {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for UpdateAppearanceSettingsDtoCustomBaseColor {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+    ///Named theme for dark mode; null = the custom look
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct UpdateAppearanceSettingsDtoDarkTheme(::std::string::String);
+    impl ::std::ops::Deref for UpdateAppearanceSettingsDtoDarkTheme {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<UpdateAppearanceSettingsDtoDarkTheme> for ::std::string::String {
+        fn from(value: UpdateAppearanceSettingsDtoDarkTheme) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for UpdateAppearanceSettingsDtoDarkTheme {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+                ::std::sync::LazyLock::new(|| {
+                    ::regress::Regex::new("^[a-z][a-z0-9-]{0,31}$").unwrap()
+                });
+            if PATTERN.find(value).is_none() {
+                return Err("doesn't match pattern \"^[a-z][a-z0-9-]{0,31}$\"".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for UpdateAppearanceSettingsDtoDarkTheme {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for UpdateAppearanceSettingsDtoDarkTheme {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for UpdateAppearanceSettingsDtoDarkTheme {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+    ///Named theme for light mode; null = the custom look
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct UpdateAppearanceSettingsDtoLightTheme(::std::string::String);
+    impl ::std::ops::Deref for UpdateAppearanceSettingsDtoLightTheme {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<UpdateAppearanceSettingsDtoLightTheme> for ::std::string::String {
+        fn from(value: UpdateAppearanceSettingsDtoLightTheme) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for UpdateAppearanceSettingsDtoLightTheme {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+                ::std::sync::LazyLock::new(|| {
+                    ::regress::Regex::new("^[a-z][a-z0-9-]{0,31}$").unwrap()
+                });
+            if PATTERN.find(value).is_none() {
+                return Err("doesn't match pattern \"^[a-z][a-z0-9-]{0,31}$\"".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for UpdateAppearanceSettingsDtoLightTheme {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for UpdateAppearanceSettingsDtoLightTheme {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for UpdateAppearanceSettingsDtoLightTheme {
         fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
         where
             D: ::serde::Deserializer<'de>,

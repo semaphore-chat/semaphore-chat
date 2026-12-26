@@ -17743,9 +17743,68 @@
           "userIds"
         ]
       },
+      "CustomLookDto": {
+        "type": "object",
+        "properties": {
+          "base": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "description": "Background color; stored as lowercase #rrggbb"
+          },
+          "accent": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "description": "Accent color; stored as lowercase #rrggbb"
+          },
+          "tint": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 6,
+            "description": "How strongly the base color tints the backgrounds"
+          },
+          "shade": {
+            "type": "string",
+            "description": "One of the mode's background shades"
+          }
+        },
+        "required": [
+          "base",
+          "accent",
+          "tint",
+          "shade"
+        ]
+      },
       "AppearanceSettingsResponseDto": {
         "type": "object",
         "properties": {
+          "darkTheme": {
+            "type": "string",
+            "nullable": true,
+            "description": "Named theme for dark mode; null = the custom look."
+          },
+          "lightTheme": {
+            "type": "string",
+            "nullable": true
+          },
+          "customDark": {
+            "nullable": true,
+            "description": "The custom look of dark mode; null = `customBaseColor` and `customIntensity`.",
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CustomLookDto"
+              }
+            ]
+          },
+          "customLight": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CustomLookDto"
+              }
+            ]
+          },
           "id": {
             "type": "string"
           },
@@ -17756,12 +17815,20 @@
             "type": "string"
           },
           "accentColor": {
-            "type": "string"
+            "type": "string",
+            "description": "What an app without themes draws, as are `intensity` and `baseColor`."
           },
           "intensity": {
             "type": "string"
           },
           "baseColor": {
+            "type": "string"
+          },
+          "customBaseColor": {
+            "type": "string",
+            "description": "The person's own color, whatever theme is shown."
+          },
+          "customIntensity": {
             "type": "string"
           },
           "matchSystem": {
@@ -17781,12 +17848,18 @@
           }
         },
         "required": [
+          "darkTheme",
+          "lightTheme",
+          "customDark",
+          "customLight",
           "id",
           "userId",
           "themeMode",
           "accentColor",
           "intensity",
           "baseColor",
+          "customBaseColor",
+          "customIntensity",
           "matchSystem",
           "loadRemoteContent",
           "createdAt",
@@ -17862,6 +17935,48 @@
           "loadRemoteContent": {
             "type": "boolean",
             "description": "Load pictures, site icons, GIFs and webhook avatars from other sites automatically (false: text only)"
+          },
+          "darkTheme": {
+            "type": "string",
+            "nullable": true,
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "description": "Named theme for dark mode; null = the custom look"
+          },
+          "lightTheme": {
+            "type": "string",
+            "nullable": true,
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "description": "Named theme for light mode; null = the custom look"
+          },
+          "customBaseColor": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "description": "The person's own color, whatever theme is shown"
+          },
+          "customIntensity": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ThemeIntensity"
+              }
+            ]
+          },
+          "customDark": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CustomLookDto"
+              }
+            ]
+          },
+          "customLight": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CustomLookDto"
+              }
+            ]
           }
         }
       },
