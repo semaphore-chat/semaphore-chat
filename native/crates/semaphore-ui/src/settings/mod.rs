@@ -452,6 +452,7 @@ pub struct VoiceVideoSettings {
     soundboard: Entity<SliderState>,
     /// What a share at a quality records; `Some` only while replays are recorded here.
     replay_rate: Option<ReplayRate>,
+    replay_limit: Option<u64>,
     _subscriptions: Vec<Subscription>,
 }
 

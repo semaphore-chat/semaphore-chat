@@ -429,7 +429,7 @@ fn limits(minutes: u32) -> Limits {
 }
 
 /// What a share at `width` x `height` and `fps` records, in bits a second.
-fn share_bits(width: u32, height: u32, fps: u32, audio: bool) -> u64 {
+pub(crate) fn share_bits(width: u32, height: u32, fps: u32, audio: bool) -> u64 {
     screen_share_bitrate(width, height, fps) + if audio { SHARE_SOUND_BPS } else { 0 }
 }
 

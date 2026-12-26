@@ -130,18 +130,87 @@ fn over_limit(size_bytes: u64, limit_bytes: u64) -> (String, String) {
     )
 }
 
-/// The line under the Replay length setting. `cost` is the estimate and the share quality it is
-/// for (`"1080p60"`), when that is known.
-pub fn local_replay_length_line(minutes: u32, cost: Option<(u64, &str)>) -> String {
-    let kept = format!("Keeps the last {minutes} minutes on this computer");
-    match cost {
-        Some((bytes, quality)) => {
-            format!(
-                "{kept}, up to about {} at {quality}.",
-                local_replay_size(bytes)
-            )
+/// How much of a clip from a recording the server takes, at the share's bitrate ceiling.
+enum ClipFit {
+    /// The whole length.
+    Whole,
+    /// Only about this long, as words.
+    About(String),
+    /// Not even ten seconds.
+    Nothing,
+}
+
+fn clip_fit(minutes: u32, bits_per_second: u64, limit_bytes: u64) -> ClipFit {
+    if local_replay_bytes(minutes, bits_per_second) <= limit_bytes {
+        return ClipFit::Whole;
+    }
+    // Over the limit, so the rate isn't zero.
+    let seconds = limit_bytes / (bits_per_second / 8);
+    match seconds {
+        0..10 => ClipFit::Nothing,
+        10..120 => ClipFit::About(format!("{} seconds", seconds / 10 * 10)),
+        _ => ClipFit::About(format!("{} minutes", seconds / 60)),
+    }
+}
+
+/// The first line under the Replay length setting: the disk a recording of `minutes` takes.
+/// `bits_per_second` is the share's ceiling and `quality` what it is for (`"1080p60"`); `None`
+/// when the size of what is shared isn't known.
+pub fn local_replay_disk_line(minutes: u32, cost: Option<(u64, &str)>) -> String {
+    let what = match cost {
+        Some((bits, quality)) => format!(
+            "Uses up to about {} of this computer's disk while you share at {quality}.",
+            local_replay_size(local_replay_bytes(minutes, bits))
+        ),
+        None => format!("Keeps the last {minutes} minutes on this computer."),
+    };
+    format!("{what} It's deleted after you stop.")
+}
+
+/// The second line: how long a clip can be and still fit this server. `None` while its limit
+/// isn't known.
+pub fn local_replay_limit_line(
+    minutes: u32,
+    bits_per_second: Option<u64>,
+    limit_bytes: Option<u64>,
+) -> Option<String> {
+    let limit = limit_bytes?;
+    let size = written_size(limit / MB, 0);
+    let takes = format!("This server takes files up to {size}");
+    let Some(bits) = bits_per_second else {
+        return Some(format!("{takes}."));
+    };
+    Some(match clip_fit(minutes, bits, limit) {
+        ClipFit::Whole => format!("A full {minutes}-minute clip fits this server's {size} limit."),
+        ClipFit::About(long) => {
+            format!("{takes}: about {long} at this quality. Longer clips can be downloaded.")
         }
-        None => format!("{kept}."),
+        ClipFit::Nothing => {
+            format!("{takes}, too little for a clip at this quality. Clips can be downloaded.")
+        }
+    })
+}
+
+/// The line in the share dialog, where the quality is picked.
+pub fn local_replay_share_line(
+    minutes: u32,
+    bits_per_second: Option<u64>,
+    limit_bytes: Option<u64>,
+) -> String {
+    let Some(bits) = bits_per_second else {
+        return "Replay: the space it takes depends on the size of what you share.".to_owned();
+    };
+    let disk = format!(
+        "Replay: up to about {} on this computer.",
+        local_replay_size(local_replay_bytes(minutes, bits))
+    );
+    match limit_bytes.map(|limit| clip_fit(minutes, bits, limit)) {
+        None => disk,
+        Some(ClipFit::Whole) => format!("{disk} A full {minutes}-minute clip fits this server."),
+        Some(ClipFit::About(long)) => format!("{disk} Clips up to about {long} fit this server."),
+        Some(ClipFit::Nothing) => {
+            format!("{disk} A clip at this quality is too big for this server.")
+        }
     }
 }
 
@@ -571,18 +640,105 @@ mod local_replay_length_tests {
     }
 
     #[test]
-    fn the_cost_is_said_for_the_length_and_quality() {
-        let bytes = local_replay_bytes(20, 9_128_000);
+    fn the_disk_line_is_said_for_the_length_and_quality() {
         assert_eq!(
-            local_replay_length_line(20, Some((bytes, "1080p60"))),
-            "Keeps the last 20 minutes on this computer, up to about 1.4 GB at 1080p60."
+            local_replay_disk_line(20, Some((9_128_000, "1080p60"))),
+            "Uses up to about 1.4 GB of this computer's disk while you share at 1080p60. \
+             It's deleted after you stop."
         );
         assert_eq!(
-            local_replay_length_line(5, None),
-            "Keeps the last 5 minutes on this computer."
+            local_replay_disk_line(5, None),
+            "Keeps the last 5 minutes on this computer. It's deleted after you stop."
         );
         assert_eq!(local_replay_size(675_000_000), "675 MB");
         assert_eq!(local_replay_size(999_600_000), "1.0 GB");
+    }
+
+    /// 9 128 000 bits a second is 1 141 000 bytes a second.
+    #[test]
+    fn the_limit_line_says_how_long_a_clip_fits() {
+        let line = |minutes, limit| local_replay_limit_line(minutes, Some(9_128_000), limit);
+        let gib = Some(1024 * 1024 * 1024);
+        assert_eq!(
+            line(20, gib).as_deref(),
+            Some(
+                "This server takes files up to 1.0 GB: about 15 minutes at this quality. \
+                 Longer clips can be downloaded."
+            )
+        );
+        assert_eq!(
+            line(10, gib).as_deref(),
+            Some("A full 10-minute clip fits this server's 1.0 GB limit.")
+        );
+        assert_eq!(line(20, None), None);
+        assert_eq!(
+            local_replay_limit_line(20, None, gib).as_deref(),
+            Some("This server takes files up to 1.0 GB.")
+        );
+        // Under two minutes: seconds, down to ten.
+        assert_eq!(
+            line(5, Some(1_141_000 * 119)).as_deref(),
+            Some(
+                "This server takes files up to 135 MB: about 110 seconds at this quality. \
+                 Longer clips can be downloaded."
+            )
+        );
+        assert!(
+            line(5, Some(1_141_000 * 120)).is_some_and(|line| line.contains("about 2 minutes"))
+        );
+        // Minutes are rounded down.
+        assert!(
+            line(20, Some(1_141_000 * 899)).is_some_and(|line| line.contains("about 14 minutes"))
+        );
+        for limit in [0, 1, 1_141_000 * 9] {
+            assert!(
+                line(5, Some(limit)).is_some_and(|line| line.contains("too little for a clip")),
+                "{limit}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_share_dialogs_line_agrees_with_the_settings() {
+        let gib = Some(1024 * 1024 * 1024);
+        assert_eq!(
+            local_replay_share_line(20, Some(9_128_000), gib),
+            "Replay: up to about 1.4 GB on this computer. \
+             Clips up to about 15 minutes fit this server."
+        );
+        assert_eq!(
+            local_replay_share_line(10, Some(2_000_000), gib),
+            "Replay: up to about 150 MB on this computer. \
+             A full 10-minute clip fits this server."
+        );
+        assert_eq!(
+            local_replay_share_line(20, Some(25_628_000), None),
+            "Replay: up to about 3.8 GB on this computer."
+        );
+        assert_eq!(
+            local_replay_share_line(5, Some(9_128_000), Some(0)),
+            "Replay: up to about 342 MB on this computer. \
+             A clip at this quality is too big for this server."
+        );
+        assert_eq!(
+            local_replay_share_line(5, None, gib),
+            "Replay: the space it takes depends on the size of what you share."
+        );
+    }
+
+    /// The warning before a clip is never given for a length said to fit.
+    #[test]
+    fn a_length_said_to_fit_is_never_warned_about() {
+        for limit in [1, 100_000_000, 1024 * 1024 * 1024, 2047 * 1024 * 1024] {
+            for bits in [1_128_000, 9_128_000, 25_628_000] {
+                for minutes in LOCAL_REPLAY_LENGTHS {
+                    if matches!(clip_fit(minutes, bits, limit), ClipFit::Whole) {
+                        let estimate = local_replay_bytes(minutes, bits);
+                        assert_eq!(clip_may_be_too_large_line(estimate, limit), None);
+                    }
+                }
+            }
+        }
     }
 
     #[test]

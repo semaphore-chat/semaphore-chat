@@ -24,8 +24,8 @@ use gpui_kit::component::slider::{SliderEvent, SliderState, SliderValue};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{
-    CAMERA_TEST_TRACK_SID, LOCAL_REPLAY_LENGTHS, LoadState, ShareResolution, local_replay_bytes,
-    local_replay_length_line,
+    CAMERA_TEST_TRACK_SID, LOCAL_REPLAY_LENGTHS, LoadState, ShareResolution,
+    local_replay_disk_line, local_replay_limit_line,
 };
 use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{RADIUS_FULL, RADIUS_MD, RADIUS_SM};
@@ -269,6 +269,7 @@ impl VoiceVideoSettings {
             threshold,
             soundboard,
             replay_rate: None,
+            replay_limit: None,
             _subscriptions: subscriptions,
         };
         this.sync(window, cx);
@@ -308,6 +309,14 @@ impl VoiceVideoSettings {
     pub fn set_local_replay(&mut self, rate: Option<ReplayRate>, cx: &mut Context<Self>) {
         self.replay_rate = rate;
         cx.notify();
+    }
+
+    /// The largest file this server takes, for the Replay length lines; `None` while not known.
+    pub fn set_replay_limit(&mut self, bytes: Option<u64>, cx: &mut Context<Self>) {
+        if self.replay_limit != bytes {
+            self.replay_limit = bytes;
+            cx.notify();
+        }
     }
 
     /// Where Cisco's OpenH264 stands: the line under its switch.
@@ -1199,8 +1208,17 @@ impl VoiceVideoSettings {
             })
         });
         let quality = format!("{}{}", share_size_label(share.resolution), share.fps);
-        let cost = rate(&share).map(|bits| (local_replay_bytes(minutes, bits), quality.as_str()));
-        let line = local_replay_length_line(minutes, cost);
+        let bits = rate(&share);
+        let cost = bits.map(|bits| (bits, quality.as_str()));
+        let disk = local_replay_disk_line(minutes, cost);
+        let limit = local_replay_limit_line(minutes, bits, self.replay_limit);
+        let line = |id: &'static str, line: String| {
+            text(Variant::Caption, line.clone())
+                .id(id)
+                .test_support()
+                .aria_label(line)
+                .text_color(sem.role.text_secondary)
+        };
         section("Replay length", cx)
             .child(
                 div()
@@ -1209,13 +1227,8 @@ impl VoiceVideoSettings {
                     .gap_x(spacing(1.))
                     .children(lengths),
             )
-            .child(
-                text(Variant::Caption, line.clone())
-                    .id("replay-length-cost")
-                    .test_support()
-                    .aria_label(line)
-                    .text_color(sem.role.text_secondary),
-            )
+            .child(line("replay-length-cost", disk))
+            .children(limit.map(|limit| line("replay-length-limit", limit)))
     }
 
     fn share(&self, cx: &mut Context<Self>) -> Div {

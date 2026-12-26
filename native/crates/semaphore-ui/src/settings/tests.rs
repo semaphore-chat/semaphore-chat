@@ -1765,6 +1765,13 @@ fn the_replay_length_is_offered_only_where_replays_are_recorded(cx: &mut TestApp
         })
     });
     assert!(rig.has(cx, "replay-length-cost"));
+    assert!(!rig.has(cx, "replay-length-limit"), "no limit known yet");
+    rig.with(cx, |voice, _, cx| {
+        voice.update(cx, |voice, cx| {
+            voice.set_replay_limit(Some(1024 * 1024 * 1024), cx)
+        })
+    });
+    assert!(rig.has(cx, "replay-length-limit"));
     for minutes in [20, 5, 15, 10] {
         rig.click(
             cx,
@@ -1777,4 +1784,51 @@ fn the_replay_length_is_offered_only_where_replays_are_recorded(cx: &mut TestApp
         );
         assert_eq!(last_state(&rig).replay_minutes, minutes);
     }
+}
+
+#[gpui_kit::test]
+fn the_replay_lines_follow_the_length_the_quality_and_the_limit(cx: &mut TestAppContext) {
+    let rig = voice(cx, VoiceVideoState::default());
+    rig.with(cx, |voice, _, cx| {
+        voice.update(cx, |voice, cx| {
+            voice.set_local_replay(Some(|share| Some(u64::from(share.fps) * 152_000)), cx)
+        })
+    });
+    let change = |cx: &mut TestAppContext, minutes: u32, fps: u32, limit: u64| {
+        rig.with(cx, move |voice, window, cx| {
+            voice.update(cx, |voice, cx| {
+                let mut state = VoiceVideoState {
+                    replay_minutes: minutes,
+                    ..VoiceVideoState::default()
+                };
+                state.share.fps = fps;
+                voice.set_state(state, window, cx);
+                voice.set_replay_limit(Some(limit), cx);
+            })
+        });
+        let label = |cx: &mut TestAppContext, id: &'static str| {
+            rig.with(cx, move |_, window, _| {
+                window
+                    .try_find(id)
+                    .and_then(|found| found.label().map(str::to_owned))
+                    .unwrap_or_default()
+            })
+        };
+        (
+            label(cx, "replay-length-cost"),
+            label(cx, "replay-length-limit"),
+        )
+    };
+    let gib = 1024 * 1024 * 1024;
+    let (disk, limit) = change(cx, 20, 60, gib);
+    assert!(disk.contains("1.4 GB"), "{disk}");
+    assert!(limit.contains("about 15 minutes"), "{limit}");
+    let (disk, limit) = change(cx, 10, 60, gib);
+    assert!(disk.contains("684 MB"), "{disk}");
+    assert!(limit.contains("A full 10-minute clip"), "{limit}");
+    let (disk, limit) = change(cx, 10, 30, gib);
+    assert!(disk.contains("342 MB"), "{disk}");
+    assert!(limit.contains("A full 10-minute clip"), "{limit}");
+    let (_, limit) = change(cx, 10, 30, 100_000_000);
+    assert!(limit.contains("about 2 minutes"), "{limit}");
 }

@@ -162,6 +162,14 @@ impl AppRoot {
             CoreEvent::ViewChanged {
                 view: ViewKey::Dictionary,
             } => self.refresh_dictionary(cx),
+            CoreEvent::ViewChanged {
+                view: ViewKey::Session,
+            } => {
+                let limit = self.clip_limit(cx);
+                if let Some(tab) = self.voice_tab(cx) {
+                    tab.update(cx, |tab, cx| tab.set_replay_limit(limit, cx));
+                }
+            }
             _ => {}
         }
     }
@@ -296,8 +304,10 @@ impl AppRoot {
             .services(cx)
             .and_then(|services| services.local_replays.clone())
             .map(|_| replay_rate as ReplayRate);
+        let limit = self.clip_limit(cx);
         tab.update(cx, |tab, cx| {
             tab.set_local_replay(rate, cx);
+            tab.set_replay_limit(limit, cx);
             tab.set_devices(devices, window, cx);
             tab.set_state(state, window, cx);
             tab.set_openh264_status(openh264, cx);
@@ -323,6 +333,12 @@ impl AppRoot {
                 .ok();
         })
         .detach();
+    }
+
+    /// The largest clip this server takes from this computer, once it has said.
+    pub(super) fn clip_limit(&self, cx: &App) -> Option<u64> {
+        let core = self.core(cx)?;
+        core.takes_clip_uploads().then(|| core.max_clip_bytes())?
     }
 
     fn device_lists(&self) -> DeviceLists {
