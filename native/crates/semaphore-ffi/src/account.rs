@@ -240,16 +240,21 @@ impl SemaphoreCore {
     }
 
     pub async fn set_keep_voice_out_of_replays(&self, on: bool) -> Result<(), CoreError> {
-        self.run(move |core| async move { core.set_keep_voice_out_of_replays(on).await })
+        // Core takes the choice as `run` calls this, on the caller's thread: press order holds.
+        self.run(move |core| core.set_keep_voice_out_of_replays(on))
             .await
+    }
+
+    pub fn refresh_replay_voice_setting(&self) {
+        self.sync(move |core| core.refresh_replay_voice_setting())
     }
 
     pub fn set_shows_replay_notice(&self, shows: bool) {
         self.sync(move |core| core.set_shows_replay_notice(shows))
     }
 
-    pub fn dismiss_replay_notice(&self, user_id: String) {
-        self.sync(move |core| core.dismiss_replay_notice(user_id))
+    pub fn dismiss_replay_notices(&self, user_ids: Vec<String>) {
+        self.sync(move |core| core.dismiss_replay_notices(user_ids))
     }
 
     pub async fn update_appearance(&self, patch: AppearancePatch) -> Result<(), CoreError> {

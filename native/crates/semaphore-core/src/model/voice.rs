@@ -188,7 +188,16 @@ pub struct ParticipantView {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ReplayNotice {
     pub user_id: String,
+    /// Their name as the sentence has it, for [`crate::wording`]'s one-line form.
+    pub name: String,
     pub text: String,
+}
+
+/// The call's notices where only a line fits: who they are, names last so that only names
+/// can be cut.
+pub fn replay_notice_line(notices: &[ReplayNotice]) -> String {
+    let names: Vec<&str> = notices.iter().map(|notice| notice.name.as_str()).collect();
+    crate::wording::replay_includes_voices_short(&names)
 }
 
 impl ParticipantView {
@@ -235,7 +244,7 @@ pub struct VoiceView {
     /// `Disconnected`, cleared by the next join or a leave. The call bar's voice notice reads it:
     /// `room` is gone from the view by then.
     pub ended: Option<VoiceEnded>,
-    /// The notices to show in this call, not yet dismissed (`Core::dismiss_replay_notice`).
+    /// The notices to show in this call, not yet dismissed (`Core::dismiss_replay_notices`).
     pub replay_notices: Vec<ReplayNotice>,
 }
 

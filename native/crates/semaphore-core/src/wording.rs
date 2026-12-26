@@ -25,6 +25,11 @@ pub fn replay_includes_voices(name: &str, is_self: bool) -> String {
     }
 }
 
+/// [`replay_includes_voices`] for everyone at once, where only a line fits.
+pub fn replay_includes_voices_short(names: &[&str]) -> String {
+    format!("Replay includes voices: {}", names.join(", "))
+}
+
 /// The setting that keeps this account's voice out of other people's replays.
 pub const KEEP_VOICE_OUT: &str = "Keep my voice out of replays";
 
@@ -36,7 +41,7 @@ pub const KEEP_VOICE_OUT_UNAVAILABLE: &str =
     "This server needs an update before you can turn this on.";
 
 /// A change of [`KEEP_VOICE_OUT`] that wasn't saved.
-pub const KEEP_VOICE_OUT_NOT_SAVED: &str = "Couldn't save. Your setting wasn't changed.";
+pub const KEEP_VOICE_OUT_NOT_SAVED: &str = "Couldn't save the setting. Try again.";
 
 /// A file over a size limit, by name, with the limit in words ("256 MB").
 pub fn file_too_large(name: &str, limit: &str) -> String {

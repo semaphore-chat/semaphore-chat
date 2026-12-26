@@ -6,10 +6,12 @@ mod common;
 use common::w3::appearance_json;
 use common::*;
 use semaphore_core::backend::BackendError;
-use semaphore_core::model::LoadState;
+use semaphore_core::model::{AppearancePatch, ThemeMode};
+use semaphore_core::model::{LoadState, replay_notice_line};
 use semaphore_core::realtime::RealtimeEvent;
 use semaphore_wire::enums::ErrorCode;
 use serde_json::{Value, json};
+use std::time::Duration;
 
 fn error(status: u16, code: &str) -> BackendError {
     BackendError {
@@ -114,9 +116,28 @@ async fn joining_later_shows_one_notice_per_person_and_absent_marks_mean_no() {
 }
 
 #[tokio::test]
-async fn my_own_mark_says_your() {
+async fn my_own_replay_is_marked_but_never_announced() {
     let rig = rig_in_call(vec![user(ME, true)]).await;
-    assert_eq!(notices(&rig), ["Your replay includes voices"]);
+    assert!(notices(&rig).is_empty());
+    let voice = rig.core.voice();
+    let me = voice
+        .participants
+        .iter()
+        .find(|p| p.identity == ME)
+        .unwrap();
+    assert_eq!(
+        me.replay_label.as_deref(),
+        Some("Your replay includes voices")
+    );
+}
+
+#[tokio::test]
+async fn one_line_names_everyone() {
+    let rig = rig_in_call(vec![user("mike", true), user("ana", true)]).await;
+    assert_eq!(
+        replay_notice_line(&rig.core.voice().replay_notices),
+        "Replay includes voices: mike name, ana name"
+    );
 }
 
 #[tokio::test]
@@ -134,7 +155,7 @@ async fn a_notice_left_open_goes_with_the_mark_and_returns_with_it() {
 #[tokio::test]
 async fn a_dismissed_notice_stays_closed_for_the_call() {
     let mut rig = rig_in_call(vec![user("mike", true)]).await;
-    rig.core.dismiss_replay_notice("mike".into());
+    rig.core.dismiss_replay_notices(vec!["mike".into()]);
     feed(&mut rig, updated("mike", false)).await;
     feed(&mut rig, updated("mike", true)).await;
     assert!(notices(&rig).is_empty());
@@ -150,7 +171,7 @@ async fn a_dismissed_notice_stays_closed_for_the_call() {
 #[tokio::test]
 async fn joining_again_shows_it_again() {
     let mut rig = rig_in_call(vec![user("mike", true)]).await;
-    rig.core.dismiss_replay_notice("mike".into());
+    rig.core.dismiss_replay_notices(vec!["mike".into()]);
     rig.core.leave_voice().await.unwrap();
     rig.settle().await;
     assert!(notices(&rig).is_empty());
@@ -262,7 +283,7 @@ async fn an_answer_without_the_new_value_is_not_saved() {
         assert!(!view.on && !view.saving);
         assert_eq!(
             view.problem.as_deref(),
-            Some("Couldn't save. Your setting wasn't changed.")
+            Some("Couldn't save the setting. Try again.")
         );
     }
 }
@@ -278,22 +299,26 @@ async fn a_refused_save_goes_back() {
     assert!(view.on && view.problem.is_some());
 }
 
-#[tokio::test]
-async fn toggling_while_saving_ends_at_the_last_choice() {
-    let rig = with_setting(Some(false)).await;
-    let hold = rig.backend.w3.hold("update_appearance");
-    rig.backend
-        .w3
-        .answer("update_appearance", settings(Some(true)));
-    let core = rig.core.clone();
-    let first = tokio::spawn(async move { core.set_keep_voice_out_of_replays(true).await });
-    tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        while rig.backend.w3.count("update_appearance") == 0 {
+async fn saves_sent(rig: &Rig, count: usize) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while rig.backend.w3.count("update_appearance") < count {
             tokio::task::yield_now().await;
         }
     })
     .await
     .unwrap();
+}
+
+/// Each save answers with its own value: the first is confirmed, then the last choice is sent.
+#[tokio::test]
+async fn toggling_while_saving_ends_at_the_last_choice() {
+    let rig = with_setting(Some(false)).await;
+    let hold = rig.backend.w3.hold_answer("update_appearance");
+    rig.backend
+        .w3
+        .answer("update_appearance", settings(Some(true)));
+    let first = tokio::spawn(rig.core.set_keep_voice_out_of_replays(true));
+    saves_sent(&rig, 1).await;
     assert!(rig.core.replay_voice_setting().saving);
     rig.core.set_keep_voice_out_of_replays(false).await.unwrap();
     assert!(!rig.core.replay_voice_setting().on);
@@ -301,9 +326,143 @@ async fn toggling_while_saving_ends_at_the_last_choice() {
         .w3
         .answer("update_appearance", settings(Some(false)));
     hold.send(()).unwrap();
-    // The held request answers with whatever is set at release: the retry settles it.
-    let _ = first.await.unwrap();
+    first.await.unwrap().unwrap();
     let view = rig.core.replay_voice_setting();
     assert!(!view.on && !view.saving);
+    assert_eq!(view.problem, None);
     assert_eq!(rig.backend.w3.count("update_appearance"), 2);
+}
+
+/// The choice is taken as the call is made, so futures run in any order send the last press.
+#[tokio::test]
+async fn presses_keep_their_order_whichever_future_runs_first() {
+    let rig = with_setting(Some(false)).await;
+    rig.backend
+        .w3
+        .answer("update_appearance", settings(Some(false)));
+    let first = rig.core.set_keep_voice_out_of_replays(true);
+    let second = rig.core.set_keep_voice_out_of_replays(false);
+    second.await.unwrap();
+    first.await.unwrap();
+    // The first press sends, finds that the choice moved on, and sends that.
+    assert_eq!(rig.backend.w3.count("update_appearance"), 2);
+    assert!(!rig.core.replay_voice_setting().on);
+}
+
+#[tokio::test]
+async fn a_save_whose_answer_was_lost_is_read_back_before_anything_is_said() {
+    let rig = with_setting(Some(false)).await;
+    rig.backend
+        .w3
+        .fail_next("update_appearance", error(502, "BAD_GATEWAY"));
+    rig.backend.w3.answer("appearance", settings(Some(true)));
+    rig.core.set_keep_voice_out_of_replays(true).await.unwrap();
+    let view = rig.core.replay_voice_setting();
+    assert!(view.on && !view.saving);
+    assert_eq!(view.problem, None);
+}
+
+#[tokio::test]
+async fn the_not_saved_text_goes_once_the_switch_shows_the_choice() {
+    let mut rig = with_setting(Some(false)).await;
+    rig.backend
+        .w3
+        .fail_next("update_appearance", error(502, "BAD_GATEWAY"));
+    rig.backend
+        .w3
+        .fail_next("appearance", error(502, "BAD_GATEWAY"));
+    rig.backend.w3.answer("appearance", settings(Some(true)));
+    assert!(rig.core.set_keep_voice_out_of_replays(true).await.is_err());
+    let view = rig.core.replay_voice_setting();
+    assert!(!view.on && view.problem.is_some());
+    rig.settle().await;
+    rig.core.refresh_replay_voice_setting();
+    rig.settle().await;
+    let view = rig.core.replay_voice_setting();
+    assert!(view.on);
+    assert_eq!(view.problem, None);
+}
+
+#[tokio::test]
+async fn opening_the_page_and_reconnecting_read_the_setting_again() {
+    let mut rig = with_setting(Some(true)).await;
+    rig.backend.w3.answer("appearance", settings(Some(false)));
+    rig.core.refresh_replay_voice_setting();
+    rig.settle().await;
+    assert!(!rig.core.replay_voice_setting().on);
+    rig.backend.w3.answer("appearance", settings(Some(true)));
+    rig.core.ingest(RealtimeEvent::Disconnected {
+        reason: "gone".into(),
+    });
+    rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
+    rig.core.replay_voice_setting();
+    rig.settle().await;
+    assert!(rig.core.replay_voice_setting().on);
+}
+
+#[tokio::test]
+async fn an_appearance_save_brings_the_setting_with_it() {
+    let rig = with_setting(Some(true)).await;
+    rig.backend
+        .w3
+        .answer("update_appearance", settings(Some(false)));
+    rig.core
+        .update_appearance(AppearancePatch {
+            mode: Some(ThemeMode::Light),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert!(!rig.core.replay_voice_setting().on);
+}
+
+fn dm_event(name: &str, id: &str, records: bool) -> RealtimeEvent {
+    event(
+        name,
+        json!({ "dmGroupId": DM, "userId": id, "user": user(id, records) }),
+    )
+}
+
+/// The call's first presence read fails once, with a retryable 503.
+async fn dm_call_with_a_failed_first_read() -> Rig {
+    let mut rig = Rig::with_media().signed_in().await;
+    rig.backend
+        .w4
+        .answer("dm_users", json!([user("bob", true)]));
+    let mut unavailable = error(503, "UNAVAILABLE");
+    unavailable.retryable = true;
+    rig.backend.w4.fail_next("dm_presence", unavailable);
+    rig.core.join_dm_call(DM.into()).await.unwrap();
+    rig.settle().await;
+    assert!(notices(&rig).is_empty());
+    assert_eq!(rig.backend.w4.count("dm_presence"), 1);
+    rig
+}
+
+#[tokio::test]
+async fn a_dm_calls_failed_presence_read_is_retried() {
+    let mut rig = dm_call_with_a_failed_first_read().await;
+    rig.clock.advance(61_000);
+    rig.core.retry_due_queries();
+    rig.settle().await;
+    assert_eq!(notices(&rig), ["bob name's replay includes voices"]);
+}
+
+#[tokio::test]
+async fn an_event_brings_a_dm_call_with_a_failed_read_up_to_date() {
+    let mut rig = dm_call_with_a_failed_first_read().await;
+    feed(&mut rig, dm_event("dmVoiceUserUpdated", "bob", true)).await;
+    assert_eq!(notices(&rig), ["bob name's replay includes voices"]);
+}
+
+#[tokio::test]
+async fn a_reconnect_brings_a_dm_call_with_a_failed_read_up_to_date() {
+    let mut rig = dm_call_with_a_failed_first_read().await;
+    rig.core.ingest(RealtimeEvent::Disconnected {
+        reason: "gone".into(),
+    });
+    rig.core.ingest(connected());
+    feed(&mut rig, subscribed()).await;
+    assert_eq!(notices(&rig), ["bob name's replay includes voices"]);
 }

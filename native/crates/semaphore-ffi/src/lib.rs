@@ -534,6 +534,7 @@ pub struct ParticipantView {
 #[uniffi::remote(Record)]
 pub struct ReplayNotice {
     pub user_id: String,
+    pub name: String,
     pub text: String,
 }
 
