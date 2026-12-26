@@ -582,7 +582,7 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let mut overlays = Vec::new();
-        let Some(core) = self.core() else {
+        let Some(core) = self.core(cx) else {
             return overlays;
         };
         let narrow = f32::from(window.viewport_size().width) < 600.;
@@ -605,7 +605,7 @@ impl AppRoot {
 
     /// One timer for the ring's expiry, by core's clock. See the module docs.
     fn arm_ring_timer(&mut self, cx: &mut Context<Self>) {
-        let Some(core) = self.core() else {
+        let Some(core) = self.core(cx) else {
             return;
         };
         let Some(call) = core.incoming_call() else {
@@ -632,7 +632,7 @@ impl AppRoot {
     }
 
     fn ring_due(&mut self, expires: u64, cx: &mut Context<Self>) {
-        let Some(core) = self.core() else {
+        let Some(core) = self.core(cx) else {
             return;
         };
         core.expire_incoming_call();
@@ -673,7 +673,7 @@ impl AppRoot {
                 on_decline: Rc::new(move |_, cx| {
                     decline
                         .update(cx, |root, cx| {
-                            if let Some(core) = root.core() {
+                            if let Some(core) = root.core(cx) {
                                 core.decline_incoming_call();
                             }
                             cx.notify();
@@ -695,7 +695,8 @@ impl AppRoot {
 
     /// Accept: join the ringing call and open its conversation.
     fn accept_call(&mut self, cx: &mut Context<Self>) {
-        let (Some(core), Some(call)) = (self.core(), self.core().and_then(|c| c.incoming_call()))
+        let (Some(core), Some(call)) =
+            (self.core(cx), self.core(cx).and_then(|c| c.incoming_call()))
         else {
             return;
         };
@@ -707,15 +708,17 @@ impl AppRoot {
         let failed_dm = call.dm_group_id.clone();
         let options = self.join_options(&core);
         let judge = core.clone();
-        self.prepare_join();
+        self.prepare_join(cx);
         self.shell_navigate(
             Route::DirectMessage {
                 dm_group_id: call.dm_group_id.clone(),
             },
             cx,
         );
-        let joined =
-            self.fire_and_report(Box::pin(async move { core.accept_incoming_call().await }));
+        let joined = self.fire_and_report(
+            Box::pin(async move { core.accept_incoming_call().await }),
+            cx,
+        );
         cx.spawn(async move |this, cx| {
             let result = joined.await;
             this.update(cx, |this, cx| {
@@ -753,9 +756,10 @@ impl AppRoot {
     fn fire_and_report(
         &self,
         work: std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), CoreError>> + Send>>,
+        cx: &App,
     ) -> impl std::future::Future<Output = Result<(), String>> + use<> {
         let (sender, receiver) = async_channel::bounded(1);
-        if let Some(services) = &self.services {
+        if let Some(services) = self.services(cx) {
             services.exec.fire(async move {
                 let result = work.await.map_err(|error| error.to_string());
                 let _ = sender.send(result).await;
@@ -772,12 +776,12 @@ impl AppRoot {
     // ---- Joining. ----
 
     /// Before any join: the voice settings and the volumes kept per user.
-    pub(super) fn prepare_join(&mut self) {
+    pub(super) fn prepare_join(&mut self, cx: &App) {
         self.call_memory.user_joined();
         if let Some(voice) = &self.voice {
             voice.apply_settings(&self.settings.get().voice);
         }
-        if let (Some(core), Some(account)) = (self.core(), self.people()) {
+        if let (Some(core), Some(account)) = (self.core(cx), self.people(cx)) {
             for (user_id, percent) in self.settings.get().user_volumes_of(&account) {
                 core.set_participant_volume(user_id, u32::from(percent));
             }
@@ -808,12 +812,12 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(services) = &self.services else {
+        let Some(services) = self.services(cx) else {
             return;
         };
         let (core, exec) = (services.core.clone(), services.exec.clone());
         let options = options.unwrap_or_else(|| self.join_options(&core));
-        self.prepare_join();
+        self.prepare_join(cx);
         self.prejoin.joins += 1;
         let join = self.prejoin.joins;
         let joining = core;
@@ -838,7 +842,7 @@ impl AppRoot {
                 log::warn!("starting the DM call: {error}");
                 // Another join since, a leave, or a call that's up anyway: not this one's to say.
                 let idle = this
-                    .core()
+                    .core(cx)
                     .is_none_or(|core| core.voice().status == VoiceStatus::Disconnected);
                 if this.prejoin.joins != join || was_left(&error) || !idle {
                     return;
@@ -872,12 +876,12 @@ impl AppRoot {
     ) {
         self.calls.menu_room = None;
         // Who joined since presence was last read has no `canModerate` yet.
-        if let Some(core) = self.core()
+        if let Some(core) = self.core(cx)
             && let Some(VoiceRoom::Channel { channel_id, .. }) = core.voice().room
         {
             core.reread_voice_presence(channel_id);
         }
-        let Some(model) = self.participant_menu_model(&identity) else {
+        let Some(model) = self.participant_menu_model(&identity, cx) else {
             self.calls.menu = None;
             return;
         };
@@ -898,14 +902,14 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(core) = self.core() {
+        if let Some(core) = self.core(cx) {
             core.reread_voice_presence(channel_id.clone());
         }
         self.calls.menu_room = Some(MenuRoom {
             community_id,
             channel_id,
         });
-        let Some(model) = self.participant_menu_model(&user_id) else {
+        let Some(model) = self.participant_menu_model(&user_id, cx) else {
             self.calls.menu_room = None;
             self.calls.menu = None;
             return;
@@ -917,11 +921,11 @@ impl AppRoot {
     }
 
     /// What the menu shows for `identity` now; `None` once they're not there.
-    fn participant_menu_model(&self, identity: &str) -> Option<ParticipantMenuModel> {
-        let core = self.core()?;
+    fn participant_menu_model(&self, identity: &str, cx: &App) -> Option<ParticipantMenuModel> {
+        let core = self.core(cx)?;
         let voice = core.voice();
         let now_ms = self.config.clock.now_ms() as i64;
-        let account = self.people();
+        let account = self.people(cx);
         let muted = account
             .as_ref()
             .map(|account| self.settings.get().soundboard_muted_of(account))
@@ -987,7 +991,7 @@ impl AppRoot {
         } else {
             participant.identity.clone()
         };
-        match self.participant_menu_model(&target) {
+        match self.participant_menu_model(&target, cx) {
             Some(model) => {
                 if *menu.read(cx).model() != model {
                     menu.update(cx, |menu, cx| menu.set_model(model, cx));
@@ -1008,7 +1012,7 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(core) = self.core() else {
+        let Some(core) = self.core(cx) else {
             return;
         };
         // Read before the menu closes: a channel-list menu moderates in its own room's community.
@@ -1022,7 +1026,7 @@ impl AppRoot {
             }
             ParticipantMenuEvent::SetVolume { identity, percent } => {
                 let saved = (*percent).min(200) as u8;
-                if let Some(account) = self.people() {
+                if let Some(account) = self.people(cx) {
                     self.update_settings(cx, |settings| {
                         settings.set_user_volume_of(&account, identity, saved);
                     });
@@ -1034,7 +1038,7 @@ impl AppRoot {
             }
             ParticipantMenuEvent::MuteSoundboard { user_id, muted } => {
                 let muted = *muted;
-                if let Some(account) = self.people() {
+                if let Some(account) = self.people(cx) {
                     self.update_settings(cx, |settings| {
                         settings.set_soundboard_muted_of(&account, user_id, muted);
                     });
@@ -1045,7 +1049,7 @@ impl AppRoot {
             ParticipantMenuEvent::SetScreenShareVolume { identity, percent } => {
                 core.set_screen_share_volume(identity.clone(), *percent);
                 let percent = (*percent).min(200) as u8;
-                if let Some(account) = self.people() {
+                if let Some(account) = self.people(cx) {
                     self.update_settings(cx, |settings| {
                         settings.set_screen_share_volume_of(&account, identity, percent);
                     });
@@ -1112,8 +1116,8 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         let (Some(core), Some(exec)) = (
-            self.core(),
-            self.services.as_ref().map(|services| services.exec.clone()),
+            self.core(cx),
+            self.services(cx).map(|services| services.exec.clone()),
         ) else {
             return;
         };
@@ -1147,8 +1151,8 @@ impl AppRoot {
     /// The menu's "Remove from call": the confirm comes up.
     fn ask_remove_from_call(&mut self, identity: String, name: String, cx: &mut Context<Self>) {
         let (Some(core), Some(exec)) = (
-            self.core(),
-            self.services.as_ref().map(|services| services.exec.clone()),
+            self.core(cx),
+            self.services(cx).map(|services| services.exec.clone()),
         ) else {
             return;
         };
@@ -1187,7 +1191,7 @@ impl AppRoot {
     /// The confirm goes once the call leaves the room it was asked in; unanswered, also once they
     /// left the call or you may no longer remove them. A refusal stays to be read.
     fn check_removal(&mut self, cx: &mut Context<Self>) {
-        let (Some(removal), Some(core)) = (&self.calls.removal, self.core()) else {
+        let (Some(removal), Some(core)) = (&self.calls.removal, self.core(cx)) else {
             return;
         };
         if removal.view.read(cx).working() {
@@ -1221,8 +1225,8 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         let (Some(core), Some(exec)) = (
-            self.core(),
-            self.services.as_ref().map(|services| services.exec.clone()),
+            self.core(cx),
+            self.services(cx).map(|services| services.exec.clone()),
         ) else {
             return;
         };
@@ -1270,8 +1274,8 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         let (Some(core), Some(exec)) = (
-            self.core(),
-            self.services.as_ref().map(|services| services.exec.clone()),
+            self.core(cx),
+            self.services(cx).map(|services| services.exec.clone()),
         ) else {
             return;
         };
@@ -1302,8 +1306,8 @@ impl AppRoot {
     }
 
     /// What the bar's soundboard button shows: in a community's channel call only.
-    pub(super) fn soundboard_bar(&self) -> SoundboardBar {
-        let Some(core) = self.core() else {
+    pub(super) fn soundboard_bar(&self, cx: &App) -> SoundboardBar {
+        let Some(core) = self.core(cx) else {
             return SoundboardBar::default();
         };
         let voice = core.voice();
@@ -1359,17 +1363,17 @@ impl AppRoot {
 
     /// The call ended (watched pictures go with it), or one ended on its own (the notice).
     fn call_slot_on_voice(&mut self, cx: &mut Context<Self>) {
-        let Some(core) = self.core() else {
+        let Some(core) = self.core(cx) else {
             return;
         };
         self.calls.on_voice(&core.voice());
-        self.send_watched();
+        self.send_watched(cx);
         cx.notify();
     }
 
     /// Core receives only the watched streams (and every mic): it hears of each change.
-    fn send_watched(&mut self) {
-        if let Some(core) = self.core()
+    fn send_watched(&mut self, cx: &App) {
+        if let Some(core) = self.core(cx)
             && let Some(watched) = self.calls.watched_to_send()
         {
             core.set_watched_streams(watched);
@@ -1403,8 +1407,8 @@ impl AppRoot {
     }
 
     /// The tracks watched, for the rig.
-    pub fn watched_tracks(&self) -> Vec<String> {
-        let voice = self.core().map(|core| core.voice()).unwrap_or_default();
+    pub fn watched_tracks(&self, cx: &App) -> Vec<String> {
+        let voice = self.core(cx).map(|core| core.voice()).unwrap_or_default();
         self.calls.watched_sids(&voice).into_iter().collect()
     }
 
@@ -1421,7 +1425,7 @@ impl AppRoot {
         } else {
             self.calls.unwatch(&watch);
         }
-        self.send_watched();
+        self.send_watched(cx);
         self.refresh_stage(cx);
         cx.notify();
     }
@@ -1430,14 +1434,14 @@ impl AppRoot {
     /// view opens on it in the layout last chosen (large in Sidebar, alone in Spotlight, in the
     /// grid otherwise), as Discord's mini stream returns to the call.
     pub(super) fn open_stream_by_track(&mut self, sid: &str, cx: &mut Context<Self>) {
-        let Some(voice) = self.core().map(|core| core.voice()) else {
+        let Some(voice) = self.core(cx).map(|core| core.voice()) else {
             return;
         };
         let generation = self.frames.as_ref().map_or(0, |frames| frames.generation());
         let Some(watch) = self.calls.open(&voice, sid, generation) else {
             return;
         };
-        self.send_watched();
+        self.send_watched(cx);
         self.refresh_stage(cx);
         if let Some(stage) = &self.stage {
             stage.update(cx, |stage, cx| stage.focus_stream(&watch, cx));
@@ -1461,12 +1465,12 @@ impl AppRoot {
         percent: u32,
         cx: &mut Context<Self>,
     ) {
-        let Some(core) = self.core() else {
+        let Some(core) = self.core(cx) else {
             return;
         };
         core.set_screen_share_volume(identity.clone(), percent);
         let percent = percent.min(200) as u8;
-        if let Some(account) = self.people() {
+        if let Some(account) = self.people(cx) {
             self.update_settings(cx, |settings| {
                 settings.set_screen_share_volume_of(&account, &identity, percent);
             });
@@ -1481,7 +1485,7 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<CallSlot> {
-        let model = self.stage_model();
+        let model = self.stage_model(cx);
         if stage_shown {
             // The stage asks for its own pictures; the surface asks again when it next shows.
             self.calls.surface_demands.borrow_mut().forget();
@@ -1522,7 +1526,7 @@ impl AppRoot {
         } else {
             shows_surface(&tiles, sharing)
         };
-        let call_bar = CallBar::new(bar, controller.clone()).soundboard(self.soundboard_bar());
+        let call_bar = CallBar::new(bar, controller.clone()).soundboard(self.soundboard_bar(cx));
         let mut stack = CallStack::new(call_bar).measure_top(self.calls.slot_top.clone());
         if !joining && shows {
             self.ensure_video_redraw(window, cx);
@@ -1550,7 +1554,7 @@ impl AppRoot {
                         stop_watching: Rc::new(move |sid, _, cx| {
                             stop_root
                                 .update(cx, |root, cx| {
-                                    let voice = root.core().map(|core| core.voice());
+                                    let voice = root.core(cx).map(|core| core.voice());
                                     if let Some(watch) =
                                         voice.and_then(|voice| Watch::of_track(&voice, sid))
                                     {
@@ -1654,7 +1658,7 @@ impl AppRoot {
 
     /// The call bar's room name (and the surface's See all): the call view, the room's route.
     pub(super) fn open_call_view(&mut self, cx: &mut Context<Self>) {
-        let Some(core) = self.core() else {
+        let Some(core) = self.core(cx) else {
             return;
         };
         let route = match core.voice().room {
@@ -1674,10 +1678,9 @@ impl AppRoot {
     /// The solo panel's Copy link: the web's link to the voice channel the call is in.
     pub(super) fn copy_voice_channel_link(&mut self, cx: &mut Context<Self>) {
         let server_url = self
-            .services
-            .as_ref()
+            .services(cx)
             .and_then(|services| services.backend.server_url());
-        let room = self.core().and_then(|core| core.voice().room);
+        let room = self.core(cx).and_then(|core| core.voice().room);
         let link = match (server_url, room) {
             (
                 Some(server_url),
@@ -1708,7 +1711,7 @@ impl AppRoot {
     ) -> Result<AnyElement, AnyElement> {
         let (stage, ratio, drag, live) = {
             let root = root.read(cx);
-            let in_this_call = root.core().is_some_and(|core| {
+            let in_this_call = root.core(cx).is_some_and(|core| {
                 matches!(
                     core.voice().room,
                     Some(VoiceRoom::Dm { dm_group_id }) if dm_group_id == dm_id
@@ -1819,7 +1822,10 @@ impl AppRoot {
     /// Core keeps no timer: nothing says when my timeout's time passes, so the call is drawn
     /// again then.
     pub(super) fn keep_call_timeout(&mut self, cx: &mut Context<Self>) {
-        let Some(until) = self.core().and_then(|core| core.voice_timed_out_until_ms()) else {
+        let Some(until) = self
+            .core(cx)
+            .and_then(|core| core.voice_timed_out_until_ms())
+        else {
             self.calls.timeout = None;
             return;
         };
@@ -1860,7 +1866,7 @@ impl AppRoot {
         }
         let task = cx.spawn(async move |this, cx| {
             loop {
-                let core = this.update(cx, |this, _| this.core()).ok().flatten();
+                let core = this.update(cx, |this, cx| this.core(cx)).ok().flatten();
                 let Some(core) = core else {
                     return;
                 };
@@ -1869,11 +1875,14 @@ impl AppRoot {
                     // On the core's runtime, as the panel's; `ViewKey::VoiceDiagnostics`
                     // redraws the bars when the numbers are in.
                     let refreshed = this
-                        .update(cx, |this, _| {
-                            this.fire_and_report(Box::pin(async move {
-                                core.refresh_voice_diagnostics().await;
-                                Ok(())
-                            }))
+                        .update(cx, |this, cx| {
+                            this.fire_and_report(
+                                Box::pin(async move {
+                                    core.refresh_voice_diagnostics().await;
+                                    Ok(())
+                                }),
+                                cx,
+                            )
                         })
                         .ok();
                     if let Some(refreshed) = refreshed {
@@ -1894,7 +1903,7 @@ impl AppRoot {
             return;
         }
         if !matches!(
-            self.core().map(|core| core.session()),
+            self.core(cx).map(|core| core.session()),
             Some(SessionState::SignedIn { .. })
         ) {
             return;
@@ -1902,16 +1911,19 @@ impl AppRoot {
         // While it's open: fresh stats every second.
         let task = cx.spawn(async move |this, cx| {
             loop {
-                let core = this.update(cx, |this, _| this.core()).ok().flatten();
+                let core = this.update(cx, |this, cx| this.core(cx)).ok().flatten();
                 let Some(core) = core else {
                     return;
                 };
                 let refreshed = this
-                    .update(cx, |this, _| {
-                        this.fire_and_report(Box::pin(async move {
-                            core.refresh_voice_diagnostics().await;
-                            Ok(())
-                        }))
+                    .update(cx, |this, cx| {
+                        this.fire_and_report(
+                            Box::pin(async move {
+                                core.refresh_voice_diagnostics().await;
+                                Ok(())
+                            }),
+                            cx,
+                        )
                     })
                     .ok();
                 if let Some(refreshed) = refreshed {
@@ -1932,13 +1944,13 @@ impl AppRoot {
     }
 
     fn debug_panel(&self, narrow: bool, cx: &mut Context<Self>) -> AnyElement {
-        let Some(core) = self.core() else {
+        let Some(core) = self.core(cx) else {
             return div().into_any_element();
         };
         let diagnostics = core.voice_diagnostics();
         let voice = core.voice();
         let (refresh, copy, close) = (core.clone(), core, cx.entity().downgrade());
-        let exec = self.services.as_ref().map(|services| services.exec.clone());
+        let exec = self.services(cx).map(|services| services.exec.clone());
         div()
             .absolute()
             .inset_0()

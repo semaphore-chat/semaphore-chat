@@ -236,8 +236,9 @@ impl AppRoot {
         &self,
         what: &'static str,
         work: impl Future<Output = Result<(), CoreError>> + Send + 'static,
+        cx: &App,
     ) {
-        if let Some(services) = &self.services {
+        if let Some(services) = self.services(cx) {
             services.exec.fire(async move {
                 if let Err(error) = work.await {
                     log::warn!("{what}: {error}");
@@ -255,7 +256,7 @@ impl AppRoot {
         patch: RolePatch,
         cx: &mut Context<Self>,
     ) {
-        let (Some(core), Some(services)) = (self.core(), &self.services) else {
+        let (Some(core), Some(services)) = (self.core(cx), self.services(cx)) else {
             return;
         };
         let role = role_id.clone();
@@ -363,7 +364,7 @@ impl AppRoot {
     }
 
     fn roles_feed(&mut self, feed: Feed, cx: &mut Context<Self>) {
-        let Some(core) = self.core() else {
+        let Some(core) = self.core(cx) else {
             return;
         };
         match feed {
@@ -430,7 +431,7 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyView> {
-        let core = self.core()?;
+        let core = self.core(cx)?;
         if let Some(panel) = &self.roles.panel
             && panel.community_id == community_id
         {
@@ -462,26 +463,34 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         let (Some(core), Some(community_id)) = (
-            self.core(),
+            self.core(cx),
             self.roles.panel.as_ref().map(|p| p.community_id.clone()),
         ) else {
             return;
         };
         let id = community_id.clone();
         match event.clone() {
-            RolesEvent::Create { draft } => self.w5_fire("creating a role", async move {
-                core.create_role(id, draft).await.map(|_| ())
-            }),
+            RolesEvent::Create { draft } => self.w5_fire(
+                "creating a role",
+                async move { core.create_role(id, draft).await.map(|_| ()) },
+                cx,
+            ),
             RolesEvent::Update { role_id, patch } => self.save_role(id, role_id, patch, cx),
-            RolesEvent::Delete { role_id } => self.w5_fire("deleting a role", async move {
-                core.delete_role(id, role_id).await
-            }),
-            RolesEvent::Reorder { role_ids } => self.w5_fire("reordering roles", async move {
-                core.reorder_roles(id, role_ids).await
-            }),
-            RolesEvent::ResetDefaults => self.w5_fire("resetting the default roles", async move {
-                core.reset_default_roles(id).await
-            }),
+            RolesEvent::Delete { role_id } => self.w5_fire(
+                "deleting a role",
+                async move { core.delete_role(id, role_id).await },
+                cx,
+            ),
+            RolesEvent::Reorder { role_ids } => self.w5_fire(
+                "reordering roles",
+                async move { core.reorder_roles(id, role_ids).await },
+                cx,
+            ),
+            RolesEvent::ResetDefaults => self.w5_fire(
+                "resetting the default roles",
+                async move { core.reset_default_roles(id).await },
+                cx,
+            ),
             RolesEvent::ShowMembers { role_id } => {
                 if let Some(panel) = &mut self.roles.panel {
                     panel.members_of = Some(role_id);
@@ -506,7 +515,7 @@ impl AppRoot {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyView> {
-        let core = self.core()?;
+        let core = self.core(cx)?;
         if let Some(overrides) = &self.roles.overrides
             && overrides.channel_id == channel_id
         {
@@ -534,9 +543,9 @@ impl AppRoot {
         &mut self,
         _: Entity<ChannelOverrides>,
         event: &ChannelOverridesEvent,
-        _: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) {
-        let Some(core) = self.core() else {
+        let Some(core) = self.core(cx) else {
             return;
         };
         match event.clone() {
@@ -545,9 +554,11 @@ impl AppRoot {
                 None => core.retry_failed(),
             },
             ChannelOverridesEvent::Save { draft } => {
-                self.w5_fire("saving channel permissions", async move {
-                    core.save_channel_access(*draft).await
-                });
+                self.w5_fire(
+                    "saving channel permissions",
+                    async move { core.save_channel_access(*draft).await },
+                    cx,
+                );
             }
         }
     }
@@ -560,7 +571,7 @@ impl AppRoot {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(core) = self.core() else {
+        let Some(core) = self.core(cx) else {
             return;
         };
         let name = shown_name(&member_user(&core, &community_id, &user_id));
@@ -600,11 +611,9 @@ impl AppRoot {
                 add,
                 remove,
             } => {
-                let (Some(core), Some(services), Some(assign)) = (
-                    self.core(),
-                    self.services.as_ref(),
-                    self.roles.assign.as_ref(),
-                ) else {
+                let (Some(core), Some(services), Some(assign)) =
+                    (self.core(cx), self.services(cx), self.roles.assign.as_ref())
+                else {
                     return;
                 };
                 if assign.view != dialog {
@@ -1007,7 +1016,9 @@ mod tests {
         draft.members_can_attach = false;
         draft.base.revision = Some("not-the-stored-one".into());
         rig.root.update(cx, |root, cx| {
-            root.services = Some(services);
+            root.server_root.update(cx, |server, _| {
+                server.services = Some(std::rc::Rc::new(services))
+            });
             let view = cx.new(|_| ChannelOverrides::new(channel.clone()));
             let save = ChannelOverridesEvent::Save {
                 draft: Box::new(draft),
@@ -1092,7 +1103,9 @@ mod tests {
         let view = made.expect("built");
         // What `roles_slot` wires up.
         rig.root.update(cx, |root, cx| {
-            root.services = Some(services);
+            root.server_root.update(cx, |server, _| {
+                server.services = Some(std::rc::Rc::new(services))
+            });
             let events = cx.subscribe(&view, AppRoot::on_roles_panel);
             root.roles.panel = Some(Panel {
                 community_id: community.clone(),

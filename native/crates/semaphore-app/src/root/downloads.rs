@@ -127,7 +127,7 @@ impl AppRoot {
         if download.is_stale() {
             return;
         }
-        let Some(services) = &self.services else {
+        let Some(services) = self.services(cx) else {
             return;
         };
         let (core, handle) = (services.core.clone(), services.exec.handle().clone());

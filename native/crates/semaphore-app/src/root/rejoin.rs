@@ -247,11 +247,11 @@ fn now_ms() -> u64 {
 impl AppRoot {
     /// `ViewKey::Voice`: keeps the call to rejoin up to date.
     pub(super) fn remember_call(&mut self, cx: &mut Context<Self>) {
-        let Some(core) = self.core() else {
+        let Some(core) = self.core(cx) else {
             self.call_refresh = None;
             return;
         };
-        let scope = self.last_channel_scope();
+        let scope = self.last_channel_scope(cx);
         let saved = self
             .call_memory
             .observe(&core.voice(), scope, now_ms(), &mut self.settings);
@@ -287,14 +287,14 @@ impl AppRoot {
 
     /// Refreshes the saved time if the call is connected; reconnecting leaves it alone.
     fn refresh_call(&mut self, cx: &mut Context<Self>) {
-        let Some(core) = self.core() else {
+        let Some(core) = self.core(cx) else {
             return;
         };
         let voice = core.voice();
         if voice.status != VoiceStatus::Connected {
             return;
         }
-        let scope = self.last_channel_scope();
+        let scope = self.last_channel_scope(cx);
         self.call_memory
             .observe(&voice, scope, now_ms(), &mut self.settings);
         self.call_written(cx);
@@ -311,7 +311,7 @@ impl AppRoot {
         if self.call_memory.done() {
             return;
         }
-        let (Some(core), Some(scope)) = (self.core(), self.last_channel_scope()) else {
+        let (Some(core), Some(scope)) = (self.core(cx), self.last_channel_scope(cx)) else {
             return;
         };
         self.call_memory.take(&scope, now_ms(), &mut self.settings);
@@ -349,7 +349,7 @@ impl AppRoot {
             self.call_memory.rejoined(call.room_id);
             return;
         }
-        let Some(exec) = self.services.as_ref().map(|services| services.exec.clone()) else {
+        let Some(exec) = self.services(cx).map(|services| services.exec.clone()) else {
             return;
         };
         let joins = self.prejoin.joins;
@@ -361,12 +361,12 @@ impl AppRoot {
             move |this, others, window, cx| {
                 // Signed out, or another join, while it was read.
                 let idle = this
-                    .core()
+                    .core(cx)
                     .is_some_and(|core| core.voice().status == VoiceStatus::Disconnected);
                 if !still_going(others)
                     || !idle
                     || this.prejoin.joins != joins
-                    || this.last_channel_scope().as_ref() != Some(&scope)
+                    || this.last_channel_scope(cx).as_ref() != Some(&scope)
                 {
                     return;
                 }

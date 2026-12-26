@@ -273,7 +273,7 @@ impl AppRoot {
                 // As the web's list refetching when it mounts: another device's sign-in comes with
                 // no event to this one.
                 if *tab == SettingsTab::Sessions
-                    && let Some(core) = self.core()
+                    && let Some(core) = self.core(cx)
                 {
                     core.invalidate(&semaphore_core::cache::keys::op(
                         semaphore_core::cache::keys::SESSIONS,
@@ -297,7 +297,7 @@ impl AppRoot {
                         window,
                         Self::on_profile,
                     ));
-                    let own = self.my_id().as_deref() == Some(user_id.as_str());
+                    let own = self.my_id(cx).as_deref() == Some(user_id.as_str());
                     self.replay_profile_opened(&page, user_id, own, window, cx);
                     self.account.page = Some(page);
                 }
@@ -319,7 +319,7 @@ impl AppRoot {
                     form.update(cx, |form, cx| form.set_max_file_bytes(Some(max), cx));
                 }
                 self.account.edit = Some(form);
-                if let Some(me) = self.my_id() {
+                if let Some(me) = self.my_id(cx) {
                     self.refresh_profile(&me, cx);
                 }
                 self.refresh_profile_edit(cx);
@@ -345,7 +345,7 @@ impl AppRoot {
             Route::ProfileEdit => self.account.edit.clone().map(IntoElement::into_any_element),
             Route::Invite { invite_code } => self.signed_in_invite_element(invite_code),
             Route::Home => {
-                let communities = self.home_communities();
+                let communities = self.home_communities(cx);
                 if ZeroCommunityGate::applies(&communities) {
                     self.account.gate.clone().map(IntoElement::into_any_element)
                 } else {
@@ -372,8 +372,8 @@ impl AppRoot {
         overlays
     }
 
-    fn my_id(&self) -> Option<String> {
-        match self.core()?.session() {
+    fn my_id(&self, cx: &App) -> Option<String> {
+        match self.core(cx)?.session() {
             SessionState::SignedIn { me } => Some(me.id),
             _ => None,
         }
@@ -434,7 +434,7 @@ impl AppRoot {
     /// in (`Core::members`, which loads them if they haven't been). Not there (yet): none.
     fn refresh_profile_member(&mut self, cx: &mut Context<Self>) {
         let (Some(core), Some(modal), Some(community_id)) = (
-            self.core(),
+            self.core(cx),
             self.account.modal.clone(),
             self.account.modal_community.clone(),
         ) else {
@@ -471,8 +471,8 @@ impl AppRoot {
             .map(|modal| modal.read(cx).user_id().to_owned())
     }
 
-    fn profile_actions(&self, user_id: &str) -> ProfileActions {
-        let Some(core) = self.core() else {
+    fn profile_actions(&self, user_id: &str, cx: &App) -> ProfileActions {
+        let Some(core) = self.core(cx) else {
             return ProfileActions::default();
         };
         let friends = core.friends();
@@ -495,12 +495,12 @@ impl AppRoot {
     }
 
     fn refresh_profile(&mut self, user_id: &str, cx: &mut Context<Self>) {
-        let Some(core) = self.core() else {
+        let Some(core) = self.core(cx) else {
             return;
         };
         let wanted = |id: &str| id == user_id;
         let view = || core.profile(user_id.to_owned());
-        let actions = self.profile_actions(user_id);
+        let actions = self.profile_actions(user_id, cx);
         if let Some(modal) = self.account.modal.clone()
             && wanted(modal.read(cx).user_id())
         {
@@ -520,7 +520,7 @@ impl AppRoot {
             });
         }
         if let Some(form) = self.account.edit.clone()
-            && self.my_id().as_deref() == Some(user_id)
+            && self.my_id(cx).as_deref() == Some(user_id)
         {
             let view: ProfileView = view();
             // In a frame of its own: this may run inside the window's own update (a route change).
@@ -536,7 +536,7 @@ impl AppRoot {
     }
 
     fn refresh_profile_edit(&mut self, cx: &mut Context<Self>) {
-        let (Some(core), Some(form)) = (self.core(), self.account.edit.clone()) else {
+        let (Some(core), Some(form)) = (self.core(cx), self.account.edit.clone()) else {
             return;
         };
         let edit = core.profile_edit();
@@ -551,8 +551,8 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         let (Some(core), Some(exec)) = (
-            self.core(),
-            self.services.as_ref().map(|services| services.exec.clone()),
+            self.core(cx),
+            self.services(cx).map(|services| services.exec.clone()),
         ) else {
             return;
         };
@@ -610,8 +610,8 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         let (Some(core), Some(exec)) = (
-            self.core(),
-            self.services.as_ref().map(|services| services.exec.clone()),
+            self.core(cx),
+            self.services(cx).map(|services| services.exec.clone()),
         ) else {
             return;
         };
@@ -759,7 +759,7 @@ impl AppRoot {
                 self.update_settings(cx, |settings| {
                     apply_voice_state(&mut settings.voice, &state)
                 });
-                if let Some(core) = self.core() {
+                if let Some(core) = self.core(cx) {
                     core.set_soundboard_volume(u32::from(
                         self.settings.get().voice.soundboard_volume,
                     ));
@@ -991,7 +991,7 @@ impl AppRoot {
     /// The appearance tab, and the whole app drawn in it: as soon as core has it, and on every
     /// change (core shows a change at once).
     pub(super) fn refresh_appearance(&mut self, cx: &mut Context<Self>) {
-        let Some(core) = self.core() else {
+        let Some(core) = self.core(cx) else {
             return;
         };
         if !matches!(core.session(), SessionState::SignedIn { .. }) {
@@ -1006,7 +1006,7 @@ impl AppRoot {
         // The one switch for pictures from other sites: the server's, so every client gates the
         // same content; off until it has answered for this account, and off if it can't be read.
         // Off drops what was kept and stops every fetch (`media_apply_third_party`).
-        let remote = super::media::remote_content_allowed(&view, self.media_pending_off());
+        let remote = super::media::remote_content_allowed(&view, self.media_pending_off(cx));
         if let LoadState::Failed { error } = &view.state
             && !self.account.appearance_read_failed
         {
@@ -1017,8 +1017,7 @@ impl AppRoot {
             );
         }
         if self
-            .media
-            .as_ref()
+            .media(cx)
             .is_some_and(|media| media.previews.allowed() != remote)
         {
             self.media_apply_third_party(remote, cx);
@@ -1059,14 +1058,14 @@ impl AppRoot {
 
     /// The Privacy section's switch, from the appearance settings it shares a query with.
     fn refresh_privacy(&mut self, cx: &mut Context<Self>) {
-        let (Some(core), Some(tab)) = (self.core(), self.privacy_tab(cx)) else {
+        let (Some(core), Some(tab)) = (self.core(cx), self.privacy_tab(cx)) else {
             return;
         };
         if !matches!(core.session(), SessionState::SignedIn { .. }) {
             return;
         }
         let mut view = core.privacy();
-        if view.state == LoadState::Ready && self.media_pending_off() {
+        if view.state == LoadState::Ready && self.media_pending_off(cx) {
             // A refused "off" kept on the device (maybe from an earlier run): off, held, and
             // offered again unless its save is on its way.
             view.load_remote_content = false;
@@ -1091,7 +1090,7 @@ impl AppRoot {
             // A refused "off": try it again (pictures stay off meanwhile).
             PrivacyEvent::RetrySave => self.media_set_third_party(false, cx),
             PrivacyEvent::Retry => {
-                if let Some(core) = self.core() {
+                if let Some(core) = self.core(cx) {
                     core.retry_failed();
                 }
             }
@@ -1111,8 +1110,8 @@ impl AppRoot {
             return;
         }
         let (Some(core), Some(exec)) = (
-            self.core(),
-            self.services.as_ref().map(|services| services.exec.clone()),
+            self.core(cx),
+            self.services(cx).map(|services| services.exec.clone()),
         ) else {
             return;
         };
@@ -1142,7 +1141,7 @@ impl AppRoot {
             .shell
             .as_ref()
             .is_some_and(|shell| matches!(shell.read(cx).nav().current(), Route::Settings { .. }));
-        let (Some(core), Some(tab)) = (self.core(), self.sessions_tab(cx)) else {
+        let (Some(core), Some(tab)) = (self.core(cx), self.sessions_tab(cx)) else {
             return;
         };
         if !on_settings {
@@ -1164,8 +1163,8 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         let (Some(core), Some(exec)) = (
-            self.core(),
-            self.services.as_ref().map(|services| services.exec.clone()),
+            self.core(cx),
+            self.services(cx).map(|services| services.exec.clone()),
         ) else {
             return;
         };
@@ -1228,8 +1227,7 @@ impl AppRoot {
         let settings = self.settings.get();
         let registrar = self.config.links.clone();
         let server_url = self
-            .services
-            .as_ref()
+            .services(cx)
             .and_then(|services| services.backend.server_url())
             .unwrap_or_default();
         let (update, update_enabled, update_note) = self.desktop_update_row();
@@ -1263,7 +1261,8 @@ impl AppRoot {
 
     /// Asks the OS who opens `semaphore://` links, off the UI thread.
     fn refresh_links(&mut self, cx: &mut Context<Self>) {
-        let (Some(registrar), Some(services)) = (self.config.links.clone(), &self.services) else {
+        let (Some(registrar), Some(services)) = (self.config.links.clone(), self.services(cx))
+        else {
             return;
         };
         let asked = services
@@ -1302,7 +1301,8 @@ impl AppRoot {
     /// thread — registered when on, taken away when off and it was this app's.
     pub(crate) fn set_open_links(&mut self, on: bool, cx: &mut Context<Self>) {
         self.update_settings(cx, |settings| settings.open_links = Some(on));
-        let (Some(registrar), Some(services)) = (self.config.links.clone(), &self.services) else {
+        let (Some(registrar), Some(services)) = (self.config.links.clone(), self.services(cx))
+        else {
             self.refresh_desktop_tab(cx);
             return;
         };
@@ -1459,8 +1459,8 @@ impl AppRoot {
 
     // ---- Home and creating a community. ----
 
-    fn home_communities(&self) -> Section<String> {
-        let Some(core) = self.core() else {
+    fn home_communities(&self, cx: &App) -> Section<String> {
+        let Some(core) = self.core(cx) else {
             return Section::Loading;
         };
         match core.load_state(ViewKey::Communities) {
@@ -1473,13 +1473,13 @@ impl AppRoot {
     }
 
     fn refresh_home(&mut self, cx: &mut Context<Self>) {
-        let Some(core) = self.core() else {
+        let Some(core) = self.core(cx) else {
             return;
         };
         if !matches!(core.session(), SessionState::SignedIn { .. }) {
             return;
         }
-        let communities = self.home_communities();
+        let communities = self.home_communities(cx);
         let rows = core.communities();
         let mut mentions = Vec::new();
         let mut voice = Vec::new();
@@ -1572,7 +1572,7 @@ impl AppRoot {
             HomeEvent::OpenNotifications => self.toggle_centre(cx),
             HomeEvent::OpenDms => self.shell_navigate(Route::DirectMessages, cx),
             HomeEvent::Retry(_) => {
-                if let Some(core) = self.core() {
+                if let Some(core) = self.core(cx) {
                     core.retry_failed();
                 }
             }
@@ -1636,8 +1636,8 @@ impl AppRoot {
         match event {
             InviteEvent::QuickInvite => {
                 let (Some(core), Some(exec)) = (
-                    self.core(),
-                    self.services.as_ref().map(|services| services.exec.clone()),
+                    self.core(cx),
+                    self.services(cx).map(|services| services.exec.clone()),
                 ) else {
                     return;
                 };
@@ -1725,8 +1725,7 @@ impl AppRoot {
     /// session has no server to build the link from.
     fn copy_home_invite(&self, code: &str, cx: &mut Context<Self>) -> bool {
         let Some(base) = self
-            .services
-            .as_ref()
+            .services(cx)
             .and_then(|services| services.backend.server_url())
         else {
             return false;
@@ -1755,8 +1754,8 @@ impl AppRoot {
         match event.clone() {
             CreateCommunityEvent::Submit(community) => {
                 let (Some(core), Some(exec)) = (
-                    self.core(),
-                    self.services.as_ref().map(|services| services.exec.clone()),
+                    self.core(cx),
+                    self.services(cx).map(|services| services.exec.clone()),
                 ) else {
                     return;
                 };

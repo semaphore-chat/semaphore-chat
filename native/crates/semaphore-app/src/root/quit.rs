@@ -89,7 +89,7 @@ impl AppRoot {
     fn uploading(&self, cx: &App) -> bool {
         cx.try_global::<Preparing>()
             .is_some_and(|preparing| Arc::strong_count(&preparing.held) > 1)
-            || self.core().is_some_and(|core| {
+            || self.core(cx).is_some_and(|core| {
                 core.outgoing()
                     .files
                     .iter()

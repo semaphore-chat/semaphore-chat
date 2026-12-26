@@ -219,7 +219,7 @@ impl AppRoot {
         let CoreEvent::ViewChanged { view } = event else {
             return;
         };
-        let Some(core) = self.core() else {
+        let Some(core) = self.core(cx) else {
             return;
         };
         match view {
@@ -344,7 +344,7 @@ impl AppRoot {
 
     /// The voice bar's (or the "more" sheet's) Capture: open the capture dialog.
     pub(super) fn open_capture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(core) = self.core() else {
+        let Some(core) = self.core(cx) else {
             return;
         };
         if self.replay.capture.is_some() {
@@ -383,7 +383,7 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(core) = self.core() else {
+        let Some(core) = self.core(cx) else {
             return;
         };
         let players = self.players.clone();
@@ -438,7 +438,7 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(core) = self.core() else {
+        let Some(core) = self.core(cx) else {
             return;
         };
         match event.clone() {
@@ -460,7 +460,7 @@ impl AppRoot {
                 dialog.update(cx, |dialog, cx| dialog.set_dms(choices, window, cx));
             }
             CaptureEvent::NeedSnapshot(generation) => {
-                let Some(exec) = self.services.as_ref().map(|s| s.exec.clone()) else {
+                let Some(exec) = self.services(cx).map(|s| s.exec.clone()) else {
                     return;
                 };
                 let wait = ReplayWait::default();
@@ -570,8 +570,8 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         let (Some(core), Some(exec)) = (
-            self.core(),
-            self.services.as_ref().map(|services| services.exec.clone()),
+            self.core(cx),
+            self.services(cx).map(|services| services.exec.clone()),
         ) else {
             return;
         };
@@ -699,8 +699,8 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         let (Some(core), Some(exec)) = (
-            self.core(),
-            self.services.as_ref().map(|services| services.exec.clone()),
+            self.core(cx),
+            self.services(cx).map(|services| services.exec.clone()),
         ) else {
             return;
         };
@@ -788,8 +788,8 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         let (Some(core), Some(exec)) = (
-            self.core(),
-            self.services.as_ref().map(|services| services.exec.clone()),
+            self.core(cx),
+            self.services(cx).map(|services| services.exec.clone()),
         ) else {
             return;
         };
@@ -859,7 +859,7 @@ impl AppRoot {
     // ---- Sharing. ----
 
     fn open_share(&mut self, clip_id: String, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(core) = self.core() else {
+        let Some(core) = self.core(cx) else {
             return;
         };
         let dialog = cx.new(|cx| ShareClipDialog::new(clip_id, window, cx));
@@ -884,7 +884,7 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(core) = self.core() else {
+        let Some(core) = self.core(cx) else {
             return;
         };
         match event.clone() {
@@ -908,7 +908,7 @@ impl AppRoot {
                 clip_id,
                 destination,
             } => {
-                let Some(exec) = self.services.as_ref().map(|s| s.exec.clone()) else {
+                let Some(exec) = self.services(cx).map(|s| s.exec.clone()) else {
                     return;
                 };
                 if destination == ClipDestination::Library {

@@ -1,38 +1,87 @@
-//! The inbox's data and notifications.
+//! What belongs to one server (#1575): its core and services, its id, its files, its conversation
+//! pane and its inbox's data and notifications. `AppRoot` keeps the window, the route, the dock,
+//! the engine's call and the app's settings; it calls down into its one [`ServerRoot`], which
+//! answers upward only with [`ServerEvent`]s and never updates `AppRoot` itself.
 
-use super::AppRoot;
-use super::inbox::{Inbox, popup_tag, tab_for_route};
+use super::inbox::{mention_tag, popup_tag};
 use crate::conversation::ConversationPane;
-use crate::sounds::Sounds;
-use gpui_kit::prelude::*;
+use crate::files::AppMedia;
+use crate::services::Services;
+use crate::settings::last_channel_scope;
 use gpui_kit::*;
-use semaphore_core::CoreEvent;
-use semaphore_core::commands::social::user_is_idle;
 use semaphore_core::friends::online_count;
 use semaphore_core::model::{
-    Conversation, FriendRequestAlert, LoadState, MessageLink, NotificationKind, NotifySound,
-    OsNotification, SessionState, ViewKey,
+    FriendRequestAlert, LoadState, MessageLink, NotifySound, OsNotification, SessionState, ViewKey,
 };
-use semaphore_core::platform::{CoreError, Tray as _};
-use semaphore_core::servers::scoped_tag;
-use semaphore_ui::dms::names::dm_placeholder;
-use semaphore_ui::dms::{
-    CreateDmDialog, CreateDmEvent, DmHeader, DmHeaderEvent, DmHeaderState, SEARCH_LIMIT,
-};
-use semaphore_ui::kit::ToastRequest;
+use semaphore_core::platform::{Notifier, Tray as _};
+use semaphore_core::servers::{ServerId, scoped_tag};
+use semaphore_core::{Core, CoreEvent};
+use semaphore_ui::Shell;
+use semaphore_ui::dms::{CreateDmDialog, DmHeader, DmHeaderState};
+use semaphore_ui::kit::on_core_event;
 use semaphore_ui::nav::{DeepLink, Route};
 use semaphore_ui::notifications::{
-    ChannelNotifyEvent, ChannelNotifyMenu, NotificationCenter, NotificationEvent,
-    NotificationSettingsSection, SettingsEvent,
+    ChannelNotifyMenu, NotificationCenter, NotificationSettingsSection,
 };
-use semaphore_ui::shell::lounge::{
-    DmAside, DmAsideEvent, DmAsideState, InboxLeft, InboxLeftEvent, InboxTab, dm_in_call,
-};
-use semaphore_ui::shell::{RouteSidebarProps, RouteSidebarSlot, ShellEvent};
+use semaphore_ui::shell::lounge::{DmAside, DmAsideState, InboxLeft, dm_in_call};
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+
+/// What a [`ServerRoot`] asks of the app.
+pub(super) enum ServerEvent {
+    /// A notification's sound: the app has the one player and the output's setting.
+    Sound(NotifySound),
+    /// The DM header shows this conversation: the app adds what it offers there.
+    DmHeaderShown {
+        header: Entity<DmHeader>,
+        dm_id: String,
+    },
+}
+
+/// The inbox's views, data and notifications for one session with one server.
+#[derive(Default)]
+pub(super) struct ServerInbox {
+    /// B14: the Lounge inbox's left island (All / Messages / Mentions).
+    pub(super) inbox: Option<Entity<InboxLeft>>,
+    /// B14: a conversation's right island (the other person, or the group's members).
+    pub(super) aside: Option<Entity<DmAside>>,
+    pub(super) header: Option<Entity<DmHeader>>,
+    pub(super) centre: Option<Entity<NotificationCenter>>,
+    pub(super) centre_open: bool,
+    pub(super) loading_more: bool,
+    pub(super) level: Option<Entity<ChannelNotifyMenu>>,
+    pub(super) level_channel: Option<String>,
+    pub(super) settings: Option<Entity<NotificationSettingsSection>>,
+    pub(super) create_dm: Option<Entity<CreateDmDialog>>,
+    pub(super) raised: HashMap<String, Raised>,
+    pub(super) pending_link: Option<DeepLink>,
+    /// Focus the composer when the DM is next drawn: it was just navigated to.
+    pub(super) focus_dm: Rc<Cell<bool>>,
+    pub(super) subscriptions: Vec<Subscription>,
+}
+
+/// One server: see the module.
+pub struct ServerRoot {
+    /// What this device calls this server, in events, file paths and notification tags.
+    pub(super) id: ServerId,
+    /// Core and the transports, once they're built.
+    pub(super) services: Option<Rc<Services>>,
+    /// The file store's face for this server's files.
+    pub(super) media: Option<Rc<AppMedia>>,
+    /// This session's conversation pane, and what it asks of the app.
+    pub(super) pane: Option<Entity<ConversationPane>>,
+    pub(super) pane_subscription: Option<Subscription>,
+    /// The session's shell, for the route the inbox follows.
+    pub(super) shell: Option<Entity<Shell>>,
+    pub(super) inbox: ServerInbox,
+    /// The OS's notifications, if the app has them.
+    notifier: Option<Arc<dyn Notifier>>,
+    window: AnyWindowHandle,
+}
+
+impl EventEmitter<ServerEvent> for ServerRoot {}
 
 /// An OS notification core raised, kept by its tag for a click.
 #[derive(Debug, Clone)]
@@ -58,45 +107,82 @@ pub(super) fn header_state(core: &semaphore_core::Core, dm_id: &str) -> DmHeader
     }
 }
 
-/// The tag a personal mention with `tag` is raised under.
-pub(super) fn mention_tag(tag: &str) -> String {
-    format!("{tag}:mention")
-}
+impl ServerRoot {
+    /// Hears its own server's events until it is dropped.
+    pub(super) fn new(
+        id: ServerId,
+        notifier: Option<Arc<dyn Notifier>>,
+        window: AnyWindowHandle,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        on_core_event(&id, cx.entity().downgrade(), Self::on_core, cx);
+        Self {
+            id,
+            services: None,
+            media: None,
+            pane: None,
+            pane_subscription: None,
+            shell: None,
+            inbox: ServerInbox::default(),
+            notifier,
+            window,
+        }
+    }
 
-impl AppRoot {
+    pub(super) fn core(&self) -> Option<Arc<Core>> {
+        self.services.as_ref().map(|services| services.core.clone())
+    }
+
+    /// `"<server URL> <user id>"` for the signed-in account; none while signed out.
+    pub(super) fn account_scope(&self) -> Option<String> {
+        let url = self.services.as_ref()?.backend.server_url()?;
+        let SessionState::SignedIn { me } = self.core()?.session() else {
+            return None;
+        };
+        Some(last_channel_scope(&url, &me.id))
+    }
+
+    /// Signed out: nothing of this server's files stays in memory.
+    pub(super) fn clear_files(&self) {
+        crate::files::store().clear(&self.id);
+    }
+
+    /// The session is over: its screens and notifications go. Core, the id and a link waiting for
+    /// a sign-in stay.
+    pub(super) fn end_session(&mut self) {
+        self.shell = None;
+        self.pane = None;
+        self.pane_subscription = None;
+        self.drop_inbox();
+    }
+
     /// The level menu, for the shell's header once its channel's level is known.
-    pub(super) fn level_menu(&self) -> Option<AnyView> {
+    fn level_menu(&self) -> Option<AnyView> {
         self.inbox.level.clone().map(Into::into)
     }
 
     /// Signed out: the views go with the shell, and the session's OS notifications come down (they
     /// were this user's, and a click would act for whoever signs in next). Links stay.
-    pub(super) fn drop_inbox(&mut self) {
-        let Inbox {
+    fn drop_inbox(&mut self) {
+        let ServerInbox {
             raised,
             pending_link,
-            sounds,
             focus_dm,
-            last_input,
-            idle,
             ..
         } = std::mem::take(&mut self.inbox);
-        if let Some(notifier) = &self.config.notifier {
+        if let Some(notifier) = &self.notifier {
             for tag in raised.keys() {
                 notifier.withdraw(tag);
             }
         }
-        self.inbox = Inbox {
+        self.inbox = ServerInbox {
             pending_link,
-            sounds,
             focus_dm,
-            last_input,
-            idle,
-            ..Inbox::default()
+            ..ServerInbox::default()
         };
     }
 
-    pub(super) fn inbox_on_core(&mut self, event: &CoreEvent, cx: &mut Context<Self>) {
+    pub(super) fn on_core(&mut self, event: &CoreEvent, cx: &mut Context<Self>) {
         match event {
             CoreEvent::ViewChanged {
                 view: ViewKey::DirectMessages,
@@ -133,14 +219,14 @@ impl AppRoot {
             CoreEvent::ViewChanged {
                 view: ViewKey::Badge,
             } => self.refresh_badge(cx),
-            CoreEvent::Notify { notification } => self.raise(notification),
+            CoreEvent::Notify { notification } => self.raise(notification, cx),
             CoreEvent::FriendRequestNotify { request } => self.raise_friend_request(request),
-            CoreEvent::NotificationSound { sound } => self.play(*sound),
+            CoreEvent::NotificationSound { sound } => cx.emit(ServerEvent::Sound(*sound)),
             CoreEvent::WithdrawNotifications { tag, .. } => {
                 for key in [tag.clone(), mention_tag(tag)] {
-                    let key = scoped_tag(&self.server_id, &key);
+                    let key = scoped_tag(&self.id, &key);
                     self.inbox.raised.remove(&key);
-                    if let Some(notifier) = &self.config.notifier {
+                    if let Some(notifier) = &self.notifier {
                         notifier.withdraw(&key);
                     }
                 }
@@ -149,8 +235,8 @@ impl AppRoot {
         }
     }
 
-    pub(super) fn raise(&mut self, notification: &OsNotification) {
-        let tag = scoped_tag(&self.server_id, &popup_tag(notification));
+    fn raise(&mut self, notification: &OsNotification, cx: &mut Context<Self>) {
+        let tag = scoped_tag(&self.id, &popup_tag(notification));
         self.inbox.raised.insert(
             tag.clone(),
             Raised::Message {
@@ -160,9 +246,9 @@ impl AppRoot {
             },
         );
         if let Some(sound) = notification.sound {
-            self.play(sound);
+            cx.emit(ServerEvent::Sound(sound));
         }
-        if let Some(notifier) = &self.config.notifier {
+        if let Some(notifier) = &self.notifier {
             let mut shown = notification.clone();
             shown.tag = tag;
             if let Err(error) = notifier.show(shown) {
@@ -172,13 +258,13 @@ impl AppRoot {
     }
 
     /// Silent, as on every client.
-    pub(super) fn raise_friend_request(&mut self, request: &FriendRequestAlert) {
+    fn raise_friend_request(&mut self, request: &FriendRequestAlert) {
         let mut request = request.clone();
-        request.tag = scoped_tag(&self.server_id, &request.tag);
+        request.tag = scoped_tag(&self.id, &request.tag);
         self.inbox
             .raised
             .insert(request.tag.clone(), Raised::FriendRequest);
-        if let Some(notifier) = &self.config.notifier
+        if let Some(notifier) = &self.notifier
             && let Err(error) = notifier.show_friend_request(request)
         {
             log::info!("notification not shown: {error}");
@@ -199,7 +285,10 @@ impl AppRoot {
             let state = header_state(&core, &dm_group_id);
             header.update(cx, |header, cx| header.set_state(state, cx));
             // UI freeze: WU offers a group's "Add people" and "Leave".
-            self.u9_dm_header_updated(&header, &dm_group_id, cx);
+            cx.emit(ServerEvent::DmHeaderShown {
+                header,
+                dm_id: dm_group_id,
+            });
         }
     }
 

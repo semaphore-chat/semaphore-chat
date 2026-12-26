@@ -114,7 +114,7 @@ impl super::Rig {
                 let app = self.app()?.clone();
                 let target = self.driver.cx.update(|cx| {
                     app.read(cx)
-                        .pane()
+                        .pane(cx)
                         .and_then(|pane| pane.read(cx).list().cloned())
                         .and_then(|list| list.read(cx).seen_by_target())
                 });

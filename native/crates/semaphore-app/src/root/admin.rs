@@ -327,7 +327,7 @@ impl AppRoot {
         };
         if matches!(view, ViewKey::Session)
             && !matches!(
-                self.core().map(|core| core.session()),
+                self.core(cx).map(|core| core.session()),
                 Some(SessionState::SignedIn { .. })
             )
         {
@@ -407,7 +407,7 @@ impl AppRoot {
 
     /// Builds the shell (once) and `page`'s screen, then feeds it once.
     fn open_admin_page(&mut self, page: AdminPage, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(core) = self.core() else {
+        let Some(core) = self.core(cx) else {
             return;
         };
         let caps = core.instance_permissions().admin;
@@ -458,8 +458,7 @@ impl AppRoot {
                 let time = self.config.time;
                 let clock = time.now;
                 let base = self
-                    .services
-                    .as_ref()
+                    .services(cx)
                     .and_then(|services| services.backend.server_url())
                     .unwrap_or_default();
                 screen.update(cx, |screen, cx| {
@@ -516,7 +515,7 @@ impl AppRoot {
     /// Reads core for each feed and pushes it to its page.
     fn apply_admin_feeds(&mut self, open: &OpenState, feeds: Vec<Feed>, cx: &mut Context<Self>) {
         let (Some(core), Some(shell), Some(page)) = (
-            self.core(),
+            self.core(cx),
             self.admin.shell.clone(),
             self.admin.page.clone(),
         ) else {
@@ -652,11 +651,11 @@ impl AppRoot {
 
     /// Runs a command whose outcome core reports on the view's op. A failure is already on the
     /// view for the screen to show, so it is only logged here.
-    fn admin_command<T, F>(&self, what: &'static str, work: F)
+    fn admin_command<T, F>(&self, what: &'static str, work: F, cx: &App)
     where
         F: Future<Output = Result<T, CoreError>> + Send + 'static,
     {
-        if let Some(services) = &self.services {
+        if let Some(services) = self.services(cx) {
             services.exec.fire(async move {
                 if let Err(error) = work.await {
                     log::info!("{what}: {error}");
@@ -693,7 +692,7 @@ impl AppRoot {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(core) = self.core() else {
+        let Some(core) = self.core(cx) else {
             return;
         };
         match event {
@@ -717,17 +716,19 @@ impl AppRoot {
         _: &Entity<InstanceSettingsPage>,
         event: &InstanceSettingsEvent,
         _window: &mut Window,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) {
-        let Some(core) = self.core() else {
+        let Some(core) = self.core(cx) else {
             return;
         };
         match event {
             InstanceSettingsEvent::Save(patch) => {
                 let patch = patch.clone();
-                self.admin_command("saving the instance settings", async move {
-                    core.update_instance_settings(patch).await
-                });
+                self.admin_command(
+                    "saving the instance settings",
+                    async move { core.update_instance_settings(patch).await },
+                    cx,
+                );
             }
             InstanceSettingsEvent::Retry => core.retry_failed(),
         }
@@ -743,7 +744,7 @@ impl AppRoot {
         match event {
             SignInEvent::Open { url } => crate::open_url(url, cx),
             SignInEvent::Retry => {
-                if let Some(core) = self.core() {
+                if let Some(core) = self.core(cx) {
                     core.retry_failed();
                 }
             }
@@ -757,7 +758,7 @@ impl AppRoot {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(core) = self.core() else {
+        let Some(core) = self.core(cx) else {
             return;
         };
         match event.clone() {
@@ -783,9 +784,11 @@ impl AppRoot {
                 else {
                     return;
                 };
-                self.admin_command("loading more users", async move {
-                    core.load_more_admin_users(query).await
-                });
+                self.admin_command(
+                    "loading more users",
+                    async move { core.load_more_admin_users(query).await },
+                    cx,
+                );
             }
             UsersEvent::OpenUser { user_id } => {
                 if let Some(open) = self.admin.open.as_mut() {
@@ -807,52 +810,57 @@ impl AppRoot {
                 // nothing open.
                 screen.update(cx, |screen, cx| screen.set_user(None, cx));
             }
-            UsersEvent::Ban { user_id } => {
-                self.admin_command(
-                    "banning a user",
-                    async move { core.ban_user(user_id).await },
-                )
-            }
-            UsersEvent::Unban { user_id } => {
-                self.admin_command(
-                    "unbanning a user",
-                    async move { core.unban_user(user_id).await },
-                )
-            }
-            UsersEvent::Delete { user_id } => {
-                self.admin_command(
-                    "deleting a user",
-                    async move { core.delete_user(user_id).await },
-                )
-            }
-            UsersEvent::RemoveLink { user_id } => self
-                .admin_command("removing a provider link", async move {
-                    core.remove_provider_link(user_id).await
-                }),
+            UsersEvent::Ban { user_id } => self.admin_command(
+                "banning a user",
+                async move { core.ban_user(user_id).await },
+                cx,
+            ),
+            UsersEvent::Unban { user_id } => self.admin_command(
+                "unbanning a user",
+                async move { core.unban_user(user_id).await },
+                cx,
+            ),
+            UsersEvent::Delete { user_id } => self.admin_command(
+                "deleting a user",
+                async move { core.delete_user(user_id).await },
+                cx,
+            ),
+            UsersEvent::RemoveLink { user_id } => self.admin_command(
+                "removing a provider link",
+                async move { core.remove_provider_link(user_id).await },
+                cx,
+            ),
             UsersEvent::ResetPassword {
                 user_id,
                 password: NewPassword(password),
-            } => self.admin_command("resetting a password", async move {
-                core.reset_user_password(user_id, password).await
-            }),
-            UsersEvent::SetOwner { user_id, owner } => self
-                .admin_command("changing the owner role", async move {
-                    core.set_user_owner(user_id, owner).await
-                }),
-            UsersEvent::AssignRole { user_id, role_id } => self
-                .admin_command("assigning an instance role", async move {
-                    core.assign_instance_role(user_id, role_id).await
-                }),
-            UsersEvent::UnassignRole { user_id, role_id } => self
-                .admin_command("taking an instance role", async move {
-                    core.unassign_instance_role(user_id, role_id).await
-                }),
+            } => self.admin_command(
+                "resetting a password",
+                async move { core.reset_user_password(user_id, password).await },
+                cx,
+            ),
+            UsersEvent::SetOwner { user_id, owner } => self.admin_command(
+                "changing the owner role",
+                async move { core.set_user_owner(user_id, owner).await },
+                cx,
+            ),
+            UsersEvent::AssignRole { user_id, role_id } => self.admin_command(
+                "assigning an instance role",
+                async move { core.assign_instance_role(user_id, role_id).await },
+                cx,
+            ),
+            UsersEvent::UnassignRole { user_id, role_id } => self.admin_command(
+                "taking an instance role",
+                async move { core.unassign_instance_role(user_id, role_id).await },
+                cx,
+            ),
             UsersEvent::SetQuota {
                 user_id,
                 quota_bytes,
-            } => self.admin_command("setting a user's quota", async move {
-                core.set_user_quota(user_id, quota_bytes).await
-            }),
+            } => self.admin_command(
+                "setting a user's quota",
+                async move { core.set_user_quota(user_id, quota_bytes).await },
+                cx,
+            ),
             UsersEvent::Retry => core.retry_failed(),
         }
     }
@@ -864,7 +872,7 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(core) = self.core() else {
+        let Some(core) = self.core(cx) else {
             return;
         };
         match event.clone() {
@@ -891,9 +899,11 @@ impl AppRoot {
                 else {
                     return;
                 };
-                self.admin_command("loading more communities", async move {
-                    core.load_more_admin_communities(search).await
-                });
+                self.admin_command(
+                    "loading more communities",
+                    async move { core.load_more_admin_communities(search).await },
+                    cx,
+                );
             }
             CommunitiesEvent::Open { community_id } => {
                 if let Some(open) = self.admin.open.as_mut() {
@@ -909,8 +919,7 @@ impl AppRoot {
                 // On success the community is gone: the detail closes, so nothing asks the server
                 // for it again. Its op records the end the page's confirm waits on.
                 let (screen, gone) = (screen.downgrade(), community_id.clone());
-                let Some(exec) = self.services.as_ref().map(|services| services.exec.clone())
-                else {
+                let Some(exec) = self.services(cx).map(|services| services.exec.clone()) else {
                     return;
                 };
                 exec.run(
@@ -919,7 +928,7 @@ impl AppRoot {
                     async move { core.force_delete_community(community_id).await },
                     move |root, result, _window, cx| match result {
                         Ok(()) => {
-                            let view = root.core().map(|core| core.admin_community(gone.clone()));
+                            let view = root.core(cx).map(|core| core.admin_community(gone.clone()));
                             if let Some(view) = view {
                                 screen
                                     .update(cx, |screen, cx| screen.set_detail(Some(view), cx))
@@ -950,7 +959,7 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(core) = self.core() else {
+        let Some(core) = self.core(cx) else {
             return;
         };
         match event.clone() {
@@ -960,8 +969,7 @@ impl AppRoot {
             InstanceInvitesEvent::Create(draft) => {
                 // The new link goes to the clipboard when the create succeeds, if this page is
                 // still the one shown. The log never holds it.
-                let Some(exec) = self.services.as_ref().map(|services| services.exec.clone())
-                else {
+                let Some(exec) = self.services(cx).map(|services| services.exec.clone()) else {
                     return;
                 };
                 let page = page.downgrade();
@@ -975,8 +983,7 @@ impl AppRoot {
                             Some(Page::Invites(shown)) if shown.entity_id() == page.entity_id()
                         );
                         let base = root
-                            .services
-                            .as_ref()
+                            .services(cx)
                             .and_then(|services| services.backend.server_url());
                         match (&result, link_to_copy(&result, shown, base.as_deref())) {
                             (_, Some((code, url))) => {
@@ -992,10 +999,11 @@ impl AppRoot {
                     },
                 );
             }
-            InstanceInvitesEvent::Delete { code } => self
-                .admin_command("deleting an invite", async move {
-                    core.delete_instance_invite(code).await
-                }),
+            InstanceInvitesEvent::Delete { code } => self.admin_command(
+                "deleting an invite",
+                async move { core.delete_instance_invite(code).await },
+                cx,
+            ),
             InstanceInvitesEvent::CopyLink { url } => {
                 cx.write_to_clipboard(ClipboardItem::new_string(url));
             }
@@ -1010,22 +1018,25 @@ impl AppRoot {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(core) = self.core() else {
+        let Some(core) = self.core(cx) else {
             return;
         };
         match event.clone() {
-            InstanceRolesEvent::Create(draft) => self
-                .admin_command("creating an instance role", async move {
-                    core.create_instance_role(draft).await
-                }),
-            InstanceRolesEvent::Update { role_id, draft } => self
-                .admin_command("saving an instance role", async move {
-                    core.update_instance_role(role_id, draft).await.map(|_| ())
-                }),
-            InstanceRolesEvent::Delete { role_id } => self
-                .admin_command("deleting an instance role", async move {
-                    core.delete_instance_role(role_id).await
-                }),
+            InstanceRolesEvent::Create(draft) => self.admin_command(
+                "creating an instance role",
+                async move { core.create_instance_role(draft).await },
+                cx,
+            ),
+            InstanceRolesEvent::Update { role_id, draft } => self.admin_command(
+                "saving an instance role",
+                async move { core.update_instance_role(role_id, draft).await.map(|_| ()) },
+                cx,
+            ),
+            InstanceRolesEvent::Delete { role_id } => self.admin_command(
+                "deleting an instance role",
+                async move { core.delete_instance_role(role_id).await },
+                cx,
+            ),
             InstanceRolesEvent::OpenUsers { role_id } => {
                 if let Some(open) = self.admin.open.as_mut() {
                     open.role = Some(role_id.clone());
@@ -1044,7 +1055,7 @@ impl AppRoot {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(core) = self.core() else {
+        let Some(core) = self.core(cx) else {
             return;
         };
         match event.clone() {
@@ -1070,20 +1081,25 @@ impl AppRoot {
                 else {
                     return;
                 };
-                self.admin_command("loading more storage rows", async move {
-                    core.load_more_storage(min_percent).await
-                });
+                self.admin_command(
+                    "loading more storage rows",
+                    async move { core.load_more_storage(min_percent).await },
+                    cx,
+                );
             }
             StorageEvent::SetQuota {
                 user_id,
                 quota_bytes,
-            } => self.admin_command("setting a user's quota", async move {
-                core.set_user_quota(user_id, quota_bytes).await
-            }),
-            StorageEvent::Recalculate { user_id } => self
-                .admin_command("recalculating storage", async move {
-                    core.recalculate_storage(user_id).await
-                }),
+            } => self.admin_command(
+                "setting a user's quota",
+                async move { core.set_user_quota(user_id, quota_bytes).await },
+                cx,
+            ),
+            StorageEvent::Recalculate { user_id } => self.admin_command(
+                "recalculating storage",
+                async move { core.recalculate_storage(user_id).await },
+                cx,
+            ),
             StorageEvent::Retry => core.retry_failed(),
         }
     }

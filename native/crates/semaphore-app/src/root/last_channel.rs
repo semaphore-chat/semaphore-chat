@@ -6,9 +6,8 @@
 //! saved a moment later (any other settings save in between takes it along).
 
 use super::AppRoot;
-use crate::settings::{SaveError, SettingsStore, last_channel_scope};
+use crate::settings::{SaveError, SettingsStore};
 use gpui_kit::*;
-use semaphore_core::model::SessionState;
 use semaphore_ui::settings::SettingsNotice;
 use std::collections::HashMap;
 use std::time::Duration;
@@ -29,17 +28,13 @@ pub(super) enum Saving {
 
 impl AppRoot {
     /// `"<server URL> <user id>"` for the signed-in account; none while signed out.
-    pub(super) fn last_channel_scope(&self) -> Option<String> {
-        let url = self.services.as_ref()?.backend.server_url()?;
-        let SessionState::SignedIn { me } = self.core()?.session() else {
-            return None;
-        };
-        Some(last_channel_scope(&url, &me.id))
+    pub(super) fn last_channel_scope(&self, cx: &App) -> Option<String> {
+        self.server_root.read(cx).account_scope()
     }
 
     /// The channels this account last viewed, by community, for a new shell.
-    pub(super) fn last_channels(&self) -> HashMap<String, String> {
-        self.last_channel_scope()
+    pub(super) fn last_channels(&self, cx: &App) -> HashMap<String, String> {
+        self.last_channel_scope(cx)
             .map(|scope| self.settings().last_channels_for(&scope))
             .unwrap_or_default()
     }
@@ -51,7 +46,7 @@ impl AppRoot {
         channel_id: Option<&str>,
         cx: &mut Context<Self>,
     ) {
-        let Some(scope) = self.last_channel_scope() else {
+        let Some(scope) = self.last_channel_scope(cx) else {
             return;
         };
         let mut changed = false;

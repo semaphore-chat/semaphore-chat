@@ -469,7 +469,7 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         let tab = tab.unwrap_or_else(|| {
-            self.core()
+            self.core(cx)
                 .map(|core| core.community_permissions(community_id.clone()))
                 .filter(|view| matches!(view.state, LoadState::Ready))
                 .map(|view| first_open_tab(&view.caps))
@@ -519,13 +519,12 @@ impl AppRoot {
         // Dates in the app's zone and clock; links to the server signed in to.
         let time = self.config.time;
         let clock = time.now;
-        let me = self.core().and_then(|core| match core.session() {
+        let me = self.core(cx).and_then(|core| match core.session() {
             SessionState::SignedIn { me } => Some(me.id),
             _ => None,
         });
         let server_url = self
-            .services
-            .as_ref()
+            .services(cx)
             .and_then(|services| services.backend.server_url())
             .unwrap_or_default();
         let max_file_bytes = self
@@ -655,7 +654,7 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (Some(core), Some(screen)) = (self.core(), self.community.screen.clone()) else {
+        let (Some(core), Some(screen)) = (self.core(cx), self.community.screen.clone()) else {
             return;
         };
         if self.community.community_id().as_deref() != Some(community_id) {
@@ -691,7 +690,7 @@ impl AppRoot {
                 }
             }
             CommunityShellEvent::RetryPermissions => {
-                if let Some(core) = self.core() {
+                if let Some(core) = self.core(cx) {
                     core.retry_failed();
                 }
             }
@@ -700,11 +699,11 @@ impl AppRoot {
 
     /// Runs a command whose outcome core reports on the view's op (its end in `AdminOp::finished`,
     /// which the tabs follow).
-    fn admin_fire<T, F>(&self, what: &'static str, work: F)
+    fn admin_fire<T, F>(&self, what: &'static str, work: F, cx: &App)
     where
         F: std::future::Future<Output = Result<T, CoreError>> + Send + 'static,
     {
-        if let Some(services) = &self.services {
+        if let Some(services) = self.services(cx) {
             services.exec.fire(async move {
                 if let Err(error) = work.await {
                     log::info!("{what}: {error}");
@@ -720,7 +719,8 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (Some(core), Some(community_id)) = (self.core(), self.community.community_id()) else {
+        let (Some(core), Some(community_id)) = (self.core(cx), self.community.community_id())
+        else {
             return;
         };
         match event.clone() {
@@ -739,12 +739,16 @@ impl AppRoot {
                     },
                 );
             }
-            OverviewEvent::Save { patch } => self.admin_fire("saving the community", async move {
-                core.update_community(community_id, *patch).await
-            }),
-            OverviewEvent::Delete => self.admin_fire("deleting the community", async move {
-                core.delete_community(community_id).await
-            }),
+            OverviewEvent::Save { patch } => self.admin_fire(
+                "saving the community",
+                async move { core.update_community(community_id, *patch).await },
+                cx,
+            ),
+            OverviewEvent::Delete => self.admin_fire(
+                "deleting the community",
+                async move { core.delete_community(community_id).await },
+                cx,
+            ),
             OverviewEvent::Retry => core.retry_failed(),
         }
     }
@@ -757,7 +761,7 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         let (Some(core), Some(community_id), Some(ticket)) = (
-            self.core(),
+            self.core(cx),
             self.community.community_id(),
             self.community.ticket(),
         ) else {
@@ -765,7 +769,7 @@ impl AppRoot {
         };
         match event.clone() {
             MembersEvent::Search { query } => {
-                let Some(exec) = self.services.as_ref().map(|s| s.exec.clone()) else {
+                let Some(exec) = self.services(cx).map(|s| s.exec.clone()) else {
                     return;
                 };
                 let (tab, asked) = (tab.downgrade(), query.clone());
@@ -783,9 +787,11 @@ impl AppRoot {
                     },
                 );
             }
-            MembersEvent::Add { user_id } => self.admin_fire("adding a member", async move {
-                core.add_member(community_id, user_id).await
-            }),
+            MembersEvent::Add { user_id } => self.admin_fire(
+                "adding a member",
+                async move { core.add_member(community_id, user_id).await },
+                cx,
+            ),
             MembersEvent::ManageRoles { user_id } => {
                 self.open_role_assignment(community_id, user_id, window, cx)
             }
@@ -803,30 +809,36 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         let (Some(core), Some(community_id), Some(ticket)) = (
-            self.core(),
+            self.core(cx),
             self.community.community_id(),
             self.community.ticket(),
         ) else {
             return;
         };
         match event.clone() {
-            ChannelsEvent::Create(draft) => self.admin_fire("creating a channel", async move {
-                core.create_channel(community_id, draft).await
-            }),
-            ChannelsEvent::Update { channel_id, draft } => self
-                .admin_fire("updating a channel", async move {
-                    core.update_channel(channel_id, draft).await
-                }),
-            ChannelsEvent::Delete { channel_id } => self
-                .admin_fire("deleting a channel", async move {
-                    core.delete_channel(channel_id).await
-                }),
+            ChannelsEvent::Create(draft) => self.admin_fire(
+                "creating a channel",
+                async move { core.create_channel(community_id, draft).await },
+                cx,
+            ),
+            ChannelsEvent::Update { channel_id, draft } => self.admin_fire(
+                "updating a channel",
+                async move { core.update_channel(channel_id, draft).await },
+                cx,
+            ),
+            ChannelsEvent::Delete { channel_id } => self.admin_fire(
+                "deleting a channel",
+                async move { core.delete_channel(channel_id).await },
+                cx,
+            ),
             ChannelsEvent::Move {
                 channel_id,
                 direction,
-            } => self.admin_fire("moving a channel", async move {
-                core.move_channel(channel_id, direction).await
-            }),
+            } => self.admin_fire(
+                "moving a channel",
+                async move { core.move_channel(channel_id, direction).await },
+                cx,
+            ),
             ChannelsEvent::OpenEdit { channel_id } => {
                 if let Some(open) = self.community.open.as_mut() {
                     open.edit_channel = Some(channel_id.clone());
@@ -849,7 +861,7 @@ impl AppRoot {
                 name,
                 avatar_url,
             } => {
-                let Some(exec) = self.services.as_ref().map(|s| s.exec.clone()) else {
+                let Some(exec) = self.services(cx).map(|s| s.exec.clone()) else {
                     return;
                 };
                 let (tab, for_channel) = (tab.downgrade(), channel_id.clone());
@@ -881,9 +893,11 @@ impl AppRoot {
             ChannelsEvent::DeleteWebhook {
                 channel_id,
                 webhook_id,
-            } => self.admin_fire("deleting a webhook", async move {
-                core.delete_webhook(channel_id, webhook_id).await
-            }),
+            } => self.admin_fire(
+                "deleting a webhook",
+                async move { core.delete_webhook(channel_id, webhook_id).await },
+                cx,
+            ),
             ChannelsEvent::RetryWebhooks | ChannelsEvent::Retry => core.retry_failed(),
         }
     }
@@ -910,7 +924,7 @@ impl AppRoot {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(core) = self.core() else {
+        let Some(core) = self.core(cx) else {
             return;
         };
         match event.clone() {
@@ -924,15 +938,19 @@ impl AppRoot {
             PrivateChannelsEvent::Add {
                 channel_id,
                 user_id,
-            } => self.admin_fire("adding a private channel member", async move {
-                core.add_private_member(channel_id, user_id).await
-            }),
+            } => self.admin_fire(
+                "adding a private channel member",
+                async move { core.add_private_member(channel_id, user_id).await },
+                cx,
+            ),
             PrivateChannelsEvent::Remove {
                 channel_id,
                 user_id,
-            } => self.admin_fire("removing a private channel member", async move {
-                core.remove_private_member(channel_id, user_id).await
-            }),
+            } => self.admin_fire(
+                "removing a private channel member",
+                async move { core.remove_private_member(channel_id, user_id).await },
+                cx,
+            ),
             PrivateChannelsEvent::Retry => core.retry_failed(),
         }
     }
@@ -944,7 +962,8 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (Some(core), Some(community_id)) = (self.core(), self.community.community_id()) else {
+        let (Some(core), Some(community_id)) = (self.core(cx), self.community.community_id())
+        else {
             return;
         };
         match event.clone() {
@@ -955,28 +974,35 @@ impl AppRoot {
                 let view = core.alias_group(group_id);
                 tab.update(cx, |tab, cx| tab.set_group(view, window, cx));
             }
-            MentionGroupsEvent::Create { name, member_ids } => {
-                self.admin_fire("creating a mention group", async move {
+            MentionGroupsEvent::Create { name, member_ids } => self.admin_fire(
+                "creating a mention group",
+                async move {
                     core.create_alias_group(community_id, name, member_ids)
                         .await
-                })
-            }
+                },
+                cx,
+            ),
             // A rename first, then the members, which every save sends (the tab closes its
             // editor once they're saved).
             MentionGroupsEvent::Save {
                 group_id,
                 name,
                 member_ids,
-            } => self.admin_fire("saving a mention group", async move {
-                if let Some(name) = name {
-                    core.rename_alias_group(group_id.clone(), name).await?;
-                }
-                core.set_alias_group_members(group_id, member_ids).await
-            }),
-            MentionGroupsEvent::Delete { group_id } => self
-                .admin_fire("deleting a mention group", async move {
-                    core.delete_alias_group(group_id).await
-                }),
+            } => self.admin_fire(
+                "saving a mention group",
+                async move {
+                    if let Some(name) = name {
+                        core.rename_alias_group(group_id.clone(), name).await?;
+                    }
+                    core.set_alias_group_members(group_id, member_ids).await
+                },
+                cx,
+            ),
+            MentionGroupsEvent::Delete { group_id } => self.admin_fire(
+                "deleting a mention group",
+                async move { core.delete_alias_group(group_id).await },
+                cx,
+            ),
             MentionGroupsEvent::Retry => core.retry_failed(),
         }
     }
@@ -988,7 +1014,8 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (Some(core), Some(community_id)) = (self.core(), self.community.community_id()) else {
+        let (Some(core), Some(community_id)) = (self.core(cx), self.community.community_id())
+        else {
             return;
         };
         match event.clone() {
@@ -1002,12 +1029,16 @@ impl AppRoot {
                     .ok();
                 });
             }
-            EmojiEvent::Add { name, file } => self.admin_fire("adding an emoji", async move {
-                core.add_custom_emoji(community_id, name, file).await
-            }),
-            EmojiEvent::Delete { emoji_id } => self.admin_fire("deleting an emoji", async move {
-                core.delete_custom_emoji(community_id, emoji_id).await
-            }),
+            EmojiEvent::Add { name, file } => self.admin_fire(
+                "adding an emoji",
+                async move { core.add_custom_emoji(community_id, name, file).await },
+                cx,
+            ),
+            EmojiEvent::Delete { emoji_id } => self.admin_fire(
+                "deleting an emoji",
+                async move { core.delete_custom_emoji(community_id, emoji_id).await },
+                cx,
+            ),
             EmojiEvent::Retry => core.retry_failed(),
         }
     }
@@ -1019,7 +1050,8 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (Some(core), Some(community_id)) = (self.core(), self.community.community_id()) else {
+        let (Some(core), Some(community_id)) = (self.core(cx), self.community.community_id())
+        else {
             return;
         };
         match event.clone() {
@@ -1034,13 +1066,16 @@ impl AppRoot {
                     .ok();
                 });
             }
-            SoundboardEvent::Add(draft) => self.admin_fire("adding a sound", async move {
-                core.add_sound(community_id, draft).await
-            }),
-            SoundboardEvent::Delete { sound_id } => self
-                .admin_fire("deleting a sound", async move {
-                    core.delete_sound(community_id, sound_id).await
-                }),
+            SoundboardEvent::Add(draft) => self.admin_fire(
+                "adding a sound",
+                async move { core.add_sound(community_id, draft).await },
+                cx,
+            ),
+            SoundboardEvent::Delete { sound_id } => self.admin_fire(
+                "deleting a sound",
+                async move { core.delete_sound(community_id, sound_id).await },
+                cx,
+            ),
             SoundboardEvent::Preview { file_id } => self.preview_sound(file_id, window, cx),
             SoundboardEvent::Retry => core.retry_failed(),
         }
@@ -1051,18 +1086,23 @@ impl AppRoot {
         _: &Entity<InvitesTab>,
         event: &InvitesEvent,
         _window: &mut Window,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) {
-        let (Some(core), Some(community_id)) = (self.core(), self.community.community_id()) else {
+        let (Some(core), Some(community_id)) = (self.core(cx), self.community.community_id())
+        else {
             return;
         };
         match event.clone() {
-            InvitesEvent::Create(draft) => self.admin_fire("creating an invite", async move {
-                core.create_invite(community_id, draft).await
-            }),
-            InvitesEvent::Delete { code } => self.admin_fire("deleting an invite", async move {
-                core.delete_invite(community_id, code).await
-            }),
+            InvitesEvent::Create(draft) => self.admin_fire(
+                "creating an invite",
+                async move { core.create_invite(community_id, draft).await },
+                cx,
+            ),
+            InvitesEvent::Delete { code } => self.admin_fire(
+                "deleting an invite",
+                async move { core.delete_invite(community_id, code).await },
+                cx,
+            ),
             InvitesEvent::Retry => core.retry_failed(),
         }
     }
@@ -1106,8 +1146,8 @@ impl AppRoot {
     /// The soundboard's play button: fetch, decode, play, replacing any preview playing.
     fn preview_sound(&mut self, file_id: String, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(core), Some(exec), Some(ticket)) = (
-            self.core(),
-            self.services.as_ref().map(|s| s.exec.clone()),
+            self.core(cx),
+            self.services(cx).map(|s| s.exec.clone()),
             self.community.ticket(),
         ) else {
             return;

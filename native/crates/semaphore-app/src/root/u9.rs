@@ -136,7 +136,7 @@ impl AppRoot {
             CoreEvent::ViewChanged {
                 view: ViewKey::Session,
             } => {
-                if !self.u9_signed_in() {
+                if !self.u9_signed_in(cx) {
                     self.u9_forget(cx);
                 }
             }
@@ -159,7 +159,7 @@ impl AppRoot {
             self.u9.search_pending.set(true);
         } else if self.u9.search_open {
             self.u9.search_open = false;
-            if let Some(pane) = self.pane.clone()
+            if let Some(pane) = self.pane(cx)
                 && pane.read(cx).side_panel_kind() == "search"
             {
                 pane.update(cx, |pane, cx| pane.close_side(cx));
@@ -175,13 +175,13 @@ impl AppRoot {
             Plan::Notifications => {}
             Plan::Friends => {
                 // As the old sidebar's Friends tab: requests come with no event, so read them.
-                if let Some(core) = self.core() {
+                if let Some(core) = self.core(cx) {
                     core.invalidate(&keys::op(keys::FRIENDS));
                 }
                 self.u9_open_friends(window, cx);
             }
             Plan::OwnProfile => {
-                if let Some(me) = self.u9_me() {
+                if let Some(me) = self.u9_me(cx) {
                     self.shell_navigate(Route::Profile { user_id: me }, cx);
                 }
             }
@@ -234,7 +234,7 @@ impl AppRoot {
         // the channel has given the composer the focus by then, and the panel keeps the caret.
         if self.u9.search_pending.replace(false) {
             let root = cx.entity().downgrade();
-            let pane = self.pane.clone();
+            let pane = self.pane(cx);
             cx.defer(move |cx| {
                 let Some(window) = cx.active_window() else {
                     return;
@@ -290,8 +290,8 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) -> bool {
         let (Some(core), Some(exec)) = (
-            self.core(),
-            self.services.as_ref().map(|services| services.exec.clone()),
+            self.core(cx),
+            self.services(cx).map(|services| services.exec.clone()),
         ) else {
             return false;
         };
@@ -326,7 +326,7 @@ impl AppRoot {
         dm_group_id: &str,
         cx: &mut Context<Self>,
     ) {
-        let Some(core) = self.core() else {
+        let Some(core) = self.core(cx) else {
             return;
         };
         let row = core.dm(dm_group_id.to_owned());
@@ -344,7 +344,7 @@ impl AppRoot {
         let Some(auth) = self.auth.clone() else {
             return;
         };
-        let core = self.core();
+        let core = self.core(cx);
         let notice = core
             .as_ref()
             .and_then(|core| core.server_info())
@@ -370,14 +370,14 @@ impl AppRoot {
 
     // ---- Routes to other areas. ----
 
-    fn u9_signed_in(&self) -> bool {
-        self.core()
+    fn u9_signed_in(&self, cx: &App) -> bool {
+        self.core(cx)
             .is_some_and(|core| matches!(core.session(), SessionState::SignedIn { .. }))
     }
 
     /// This user's id, while signed in.
-    fn u9_me(&self) -> Option<String> {
-        match self.core()?.session() {
+    fn u9_me(&self, cx: &App) -> Option<String> {
+        match self.core(cx)?.session() {
             SessionState::SignedIn { me } => Some(me.id),
             _ => None,
         }
@@ -409,7 +409,7 @@ impl AppRoot {
                 .as_ref()
                 .map(|(url, _)| super::server_label(url))
                 .unwrap_or_default();
-            let me: Vec<String> = self.u9_me().into_iter().collect();
+            let me: Vec<String> = self.u9_me(cx).into_iter().collect();
             panel.update(cx, |panel, cx| {
                 panel.set_clock(time.now, cx);
                 panel.set_time(time, cx);
@@ -447,7 +447,7 @@ impl AppRoot {
 
     fn u9_feed_friends(&mut self, cx: &mut Context<Self>) {
         let (Some(core), Some(page)) = (
-            self.core(),
+            self.core(cx),
             self.u9.friends.as_ref().map(|page| page.view.clone()),
         ) else {
             return;
@@ -464,8 +464,8 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         let (Some(core), Some(exec)) = (
-            self.core(),
-            self.services.as_ref().map(|services| services.exec.clone()),
+            self.core(cx),
+            self.services(cx).map(|services| services.exec.clone()),
         ) else {
             return;
         };
@@ -586,7 +586,7 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(exec) = self.services.as_ref().map(|services| services.exec.clone()) else {
+        let Some(exec) = self.services(cx).map(|services| services.exec.clone()) else {
             return;
         };
         exec.run(window, cx, work, move |this, result, _, cx| {
@@ -603,7 +603,7 @@ impl AppRoot {
     // ---- A DM group: "Add people" and "Leave group". ----
 
     fn u9_open_add_people(&mut self, dm_id: String, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(core) = self.core() else {
+        let Some(core) = self.core(cx) else {
             return;
         };
         let picker = cx.new(|cx| UserPicker::new("add-people", "People", true, window, cx));
@@ -612,7 +612,7 @@ impl AppRoot {
             .dm(dm_id.clone())
             .map(|row| row.members.iter().map(|user| user.id.clone()).collect())
             .unwrap_or_default();
-        excluded.extend(self.u9_me());
+        excluded.extend(self.u9_me(cx));
         picker.update(cx, |picker, cx| {
             picker.set_excluded(excluded, cx);
             picker.focus_field(window, cx);
@@ -635,8 +635,8 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         let (Some(core), Some(exec)) = (
-            self.core(),
-            self.services.as_ref().map(|services| services.exec.clone()),
+            self.core(cx),
+            self.services(cx).map(|services| services.exec.clone()),
         ) else {
             return;
         };
@@ -660,8 +660,8 @@ impl AppRoot {
     /// "Add": the people picked join the group, and the dialog closes when the server agrees.
     fn u9_add_people(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(core), Some(exec)) = (
-            self.core(),
-            self.services.as_ref().map(|services| services.exec.clone()),
+            self.core(cx),
+            self.services(cx).map(|services| services.exec.clone()),
         ) else {
             return;
         };
@@ -702,8 +702,8 @@ impl AppRoot {
 
     fn u9_leave_group(&mut self, dm_id: String, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(core), Some(exec)) = (
-            self.core(),
-            self.services.as_ref().map(|services| services.exec.clone()),
+            self.core(cx),
+            self.services(cx).map(|services| services.exec.clone()),
         ) else {
             return;
         };
@@ -767,8 +767,8 @@ impl AppRoot {
     }
 
     /// The push to talk key, while a push to talk call is connected.
-    fn u9_talk_key(&self) -> Option<String> {
-        (self.ptt_setting() && self.ptt_call().0)
+    fn u9_talk_key(&self, cx: &App) -> Option<String> {
+        (self.ptt_setting() && self.ptt_call(cx).0)
             .then(|| self.configured_ptt_key())
             .flatten()
     }
@@ -792,7 +792,7 @@ impl AppRoot {
     /// web's `findNavTarget` does: `direction` places, wrapping, skipping what is read when
     /// `unread_only`, and nothing when that lands on the conversation on screen.
     fn u9_step(&mut self, direction: i32, unread_only: bool, cx: &mut Context<Self>) {
-        let Some(core) = self.core() else {
+        let Some(core) = self.core(cx) else {
             return;
         };
         let Some(route) = self.u9_route(cx) else {
@@ -909,7 +909,9 @@ fn u9_behind_layer(shortcut: Shortcut, layer_open: bool) -> bool {
 /// Runs a shortcut on the app root. A keystroke's action arrives without the window, and a window
 /// cannot be borrowed again inside a frame, so this takes it once the frame is done.
 fn u9_dispatch(cx: &mut App, root: &WeakEntity<AppRoot>, shortcut: Shortcut) {
-    let talk_key = root.upgrade().and_then(|root| root.read(cx).u9_talk_key());
+    let talk_key = root
+        .upgrade()
+        .and_then(|root| root.read(cx).u9_talk_key(cx));
     if u9_is_talk_key(shortcut, talk_key.as_deref()) {
         // On to the root's key listeners, where the key talks.
         cx.propagate();

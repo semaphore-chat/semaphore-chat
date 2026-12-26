@@ -153,7 +153,7 @@ impl super::Rig {
         let app = self.app()?.clone();
         Ok(self.driver.cx.update(|cx| {
             let root = app.read(cx);
-            let Some(core) = root.core() else {
+            let Some(core) = root.core(cx) else {
                 return false;
             };
             let community = root.shell().and_then(|shell| {
@@ -195,7 +195,7 @@ impl super::Rig {
                         .any(|row| row.name == *role && held.contains(&row.id))
                 }),
                 W5::ComposerLocked(locked) => root
-                    .pane()
+                    .pane(cx)
                     .is_some_and(|pane| pane.read(cx).timed_out(cx) == *locked),
                 W5::Count(what, count) => community.is_some_and(|community| {
                     let shown = match what {
