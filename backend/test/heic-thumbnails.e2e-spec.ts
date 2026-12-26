@@ -1,7 +1,7 @@
 /**
- * Tiled HEIC dimensions and thumbnails against real ffmpeg/ffprobe. Skipped
- * where FFmpeg is older than 7 and can't read them, as in the dev image; the
- * production image has 8.
+ * Tiled HEIC dimensions and thumbnails against real ffmpeg/ffprobe. Reading
+ * the tile grid needs FFmpeg 7, and putting the tiles together needs 8, which
+ * the production image has; what an older one can't do is skipped.
  */
 import { spawnSync } from 'child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'fs/promises';
@@ -45,6 +45,12 @@ const readsTiles =
   spawnSync('ffprobe', ['-v', 'quiet', '-show_stream_groups', SAMPLE])
     .status === 0;
 
+const ffmpegMajor = Number(
+  /version (\d+)\./.exec(
+    spawnSync('ffmpeg', ['-version'], { encoding: 'utf8' }).stdout ?? '',
+  )?.[1] ?? 0,
+);
+
 (readsTiles ? describe : describe.skip)(
   'Tiled HEIC media handling (e2e)',
   () => {
@@ -77,26 +83,29 @@ const readsTiles =
       });
     });
 
-    it('makes a bounded upright JPEG thumbnail of the whole picture', async () => {
-      const dims = await dimensions.read(SAMPLE, 'image/heic');
-      const result = await thumbnails.generateImageThumbnail(
-        SAMPLE,
-        'tiled',
-        StorageType.LOCAL,
-        'image/heic',
-        dims,
-      );
+    (ffmpegMajor >= 8 ? it : it.skip)(
+      'makes a bounded upright JPEG thumbnail of the whole picture',
+      async () => {
+        const dims = await dimensions.read(SAMPLE, 'image/heic');
+        const result = await thumbnails.generateImageThumbnail(
+          SAMPLE,
+          'tiled',
+          StorageType.LOCAL,
+          'image/heic',
+          dims,
+        );
 
-      expect(result).toBe(join(dir, 'thumbnails', 'tiled.jpg'));
-      const bytes = await readFile(result as string);
-      expect(bytes[0]).toBe(0xff);
-      expect(bytes[1]).toBe(0xd8);
-      await expect(readImageSizeFromFile(result as string)).resolves.toEqual({
-        width: 480,
-        height: 360,
-      });
-      expect(hasExifSegment(bytes)).toBe(false);
-    });
+        expect(result).toBe(join(dir, 'thumbnails', 'tiled.jpg'));
+        const bytes = await readFile(result as string);
+        expect(bytes[0]).toBe(0xff);
+        expect(bytes[1]).toBe(0xd8);
+        await expect(readImageSizeFromFile(result as string)).resolves.toEqual({
+          width: 480,
+          height: 360,
+        });
+        expect(hasExifSegment(bytes)).toBe(false);
+      },
+    );
 
     it('refuses a tiled picture over the pixel cap', async () => {
       const bytes = Buffer.from(await readFile(SAMPLE));
