@@ -63,7 +63,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **Desktop and Android: servers older than 0.16.0 are no longer supported.** (#1744)
 - **American spelling** throughout the apps and documentation. (#1757)
 - **Docs:** LiveKit's built-in TURN server's relay ports need no forwarding. (#1758)
-- Internal changes: tests, refactors, groundwork and CI. (#1723, #1729, #1733, #1735, #1736, #1737, #1738, #1740, #1741, #1742, #1750, #1751, #1752, #1753, #1754, #1761, #1763, #1769, #1770, #1771, #1772, #1773, #1776, #1777, #1780, #1781)
+- Internal changes: tests, refactors, groundwork and CI. (#1723, #1729, #1733, #1735, #1736, #1737, #1738, #1740, #1741, #1742, #1750, #1751, #1752, #1753, #1754, #1761, #1763, #1769, #1770, #1771, #1772, #1773, #1776, #1777, #1780, #1781, #1794)
 
 ### Fixed
 
