@@ -114,15 +114,18 @@ private fun RowScope.Tile(option: ThemeOption, selected: Boolean, onSelect: () -
             .padding(Tokens.Space.Xs),
         verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
     ) {
-        Drawing(option.palette)
-        // Inset, so the name keeps clear of the ring.
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = Tokens.Space.TwoXs).clearAndSetSemantics { },
-            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.TwoXs),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(Modifier.weight(1f)) { Text(option.name, variant = TextVariant.Meta) }
-            if (selected) Icon(Icons.Check, size = IconSize.Sm, colour = palette.text)
+        // The check lies on the drawing, so a pick takes no room from the name.
+        Box(contentAlignment = Alignment.TopEnd) {
+            Drawing(option.palette)
+            if (selected) {
+                Box(Modifier.padding(Tokens.Space.Xs).clip(CircleShape).background(palette.text).padding(Tokens.Space.TwoXs)) {
+                    Icon(Icons.Check, size = IconSize.Sm, colour = palette.surface)
+                }
+            }
+        }
+        // Inset like the drawing's contents, so the name keeps clear of the ring.
+        Box(Modifier.fillMaxWidth().padding(horizontal = Tokens.Space.Xs).clearAndSetSemantics { }) {
+            Text(option.name, variant = TextVariant.Meta)
         }
     }
 }

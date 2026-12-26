@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import app.semaphorechat.android.kit.Kit
+import app.semaphorechat.android.kit.layout.LocalInPane
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -42,7 +44,6 @@ import app.semaphorechat.android.kit.Avatar
 import app.semaphorechat.android.kit.Button
 import app.semaphorechat.android.kit.ButtonSize
 import app.semaphorechat.android.kit.IconButton
-import app.semaphorechat.android.kit.Kit
 import app.semaphorechat.android.kit.ListRow
 import app.semaphorechat.android.kit.ListRowSize
 import app.semaphorechat.android.kit.Skeleton
@@ -55,7 +56,6 @@ import app.semaphorechat.android.kit.Text
 import app.semaphorechat.android.kit.TextField
 import app.semaphorechat.android.kit.TextFieldShape
 import app.semaphorechat.android.kit.TextTone
-import app.semaphorechat.android.kit.layout.LocalInPane
 import app.semaphorechat.android.kit.personColour
 
 private const val SKELETON_ROWS = 4

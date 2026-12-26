@@ -7,9 +7,6 @@
 
 package app.semaphorechat.android
 
-import android.graphics.BitmapFactory
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import app.semaphorechat.android.kit.RadioOption
 import app.semaphorechat.android.kit.SelectOption
 import app.semaphorechat.android.kit.ThemeOption
@@ -33,11 +30,11 @@ import app.semaphorechat.android.screens.ProfileForm
 import app.semaphorechat.android.screens.SessionConfirm
 import app.semaphorechat.android.screens.SessionItem
 import app.semaphorechat.android.screens.SessionsModel
+import app.semaphorechat.android.screens.SignInMethodsContent
+import app.semaphorechat.android.screens.SignInMethodsModel
 import app.semaphorechat.android.screens.SettingsNotice
 import app.semaphorechat.android.screens.SettingsSection
 import app.semaphorechat.android.screens.SettingsText
-import app.semaphorechat.android.screens.SignInMethodsContent
-import app.semaphorechat.android.screens.SignInMethodsModel
 import app.semaphorechat.android.screens.SignOutPhase
 import app.semaphorechat.android.screens.ThemeCustomModel
 import app.semaphorechat.android.screens.ThemeGridModel
@@ -45,8 +42,11 @@ import app.semaphorechat.android.screens.ThemesModel
 import app.semaphorechat.android.screens.sessionDetail
 import app.semaphorechat.android.screens.validTime
 import app.semaphorechat.android.screens.validateProfile
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import android.graphics.BitmapFactory
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -72,10 +72,10 @@ import uniffi.semaphore.SessionsView
 import uniffi.semaphore.SignInMethodsView
 import uniffi.semaphore.SignInWords
 import uniffi.semaphore.ThemeMode
-import uniffi.semaphore.ViewKey
 import uniffi.semaphore.customLookPatch
 import uniffi.semaphore.shadeChoices
 import uniffi.semaphore.signInWords
+import uniffi.semaphore.ViewKey
 import uniffi.semaphore.strengthChoices
 import uniffi.semaphore.themeGrid
 import uniffi.semaphore.themePickPatch

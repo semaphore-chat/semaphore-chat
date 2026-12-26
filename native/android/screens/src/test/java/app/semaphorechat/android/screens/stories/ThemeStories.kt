@@ -2,6 +2,8 @@
 
 package app.semaphorechat.android.screens.stories
 
+import app.semaphorechat.android.kit.Sheet
+import app.semaphorechat.android.kit.Text
 import app.semaphorechat.android.kit.layout.PhonePane
 import app.semaphorechat.android.kit.stories.InNamedTheme
 import app.semaphorechat.android.kit.stories.STORY_SIZES
@@ -46,6 +48,12 @@ internal val THEME_STORIES: List<Story> = listOf(
     call("screen-theme-sherbet-call", "sherbet"),
     Story("screen-theme-sherbet-dialog") {
         InNamedTheme("sherbet") { SignOutDialog(SignOutPhase.Confirming, none, none) }
+    },
+    Story("screen-theme-northern-lights-sheet", SIZES) {
+        InNamedTheme("northern-lights") {
+            WideLounge()
+            Sheet(open = true, onClose = none, title = "Invite people") { Text("A sheet over a gradient frame.") }
+        }
     },
     Story("screen-theme-fire-truck-ring") {
         InNamedTheme("fire-truck") { IncomingCallScreen("Priya Raman", isGroup = false, onAnswer = none, onDecline = none) }

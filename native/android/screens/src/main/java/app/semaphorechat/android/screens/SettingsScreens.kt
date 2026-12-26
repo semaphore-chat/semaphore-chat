@@ -33,11 +33,11 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,6 +55,10 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import app.semaphorechat.android.design.Icons
 import app.semaphorechat.android.design.Tokens
+import app.semaphorechat.android.kit.ColourField
+import app.semaphorechat.android.kit.ColourSwatch
+import app.semaphorechat.android.kit.PillTone
+import app.semaphorechat.android.kit.Pill
 import app.semaphorechat.android.kit.Alert
 import app.semaphorechat.android.kit.AlertAction
 import app.semaphorechat.android.kit.AlertSeverity
@@ -63,8 +67,6 @@ import app.semaphorechat.android.kit.AvatarSize
 import app.semaphorechat.android.kit.Button
 import app.semaphorechat.android.kit.ButtonVariant
 import app.semaphorechat.android.kit.Card
-import app.semaphorechat.android.kit.ColourField
-import app.semaphorechat.android.kit.ColourSwatch
 import app.semaphorechat.android.kit.ConfirmDialog
 import app.semaphorechat.android.kit.Icon
 import app.semaphorechat.android.kit.IconButton
@@ -73,8 +75,6 @@ import app.semaphorechat.android.kit.Island
 import app.semaphorechat.android.kit.IslandFrame
 import app.semaphorechat.android.kit.Kit
 import app.semaphorechat.android.kit.ListRow
-import app.semaphorechat.android.kit.Pill
-import app.semaphorechat.android.kit.PillTone
 import app.semaphorechat.android.kit.RadioGroup
 import app.semaphorechat.android.kit.RadioOption
 import app.semaphorechat.android.kit.SelectField
@@ -85,15 +85,15 @@ import app.semaphorechat.android.kit.SurfacePadding
 import app.semaphorechat.android.kit.Switch
 import app.semaphorechat.android.kit.Text
 import app.semaphorechat.android.kit.TextField
-import app.semaphorechat.android.kit.TextTone
-import app.semaphorechat.android.kit.TextVariant
 import app.semaphorechat.android.kit.ThemeGrid
-import app.semaphorechat.android.kit.layout.LocalDetailBeside
-import app.semaphorechat.android.kit.layout.LocalInPane
-import app.semaphorechat.android.kit.personColour
 import app.semaphorechat.android.kit.voice.GridBucket
 import app.semaphorechat.android.kit.voice.VideoTile
 import app.semaphorechat.android.kit.voice.VoiceParticipant
+import app.semaphorechat.android.kit.TextTone
+import app.semaphorechat.android.kit.TextVariant
+import app.semaphorechat.android.kit.layout.LocalDetailBeside
+import app.semaphorechat.android.kit.layout.LocalInPane
+import app.semaphorechat.android.kit.personColour
 
 /** Test tags of the settings' controls, for the device test. */
 object SettingsTags {

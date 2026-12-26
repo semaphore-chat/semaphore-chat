@@ -693,7 +693,7 @@ check on its drawing: never color alone. Tiles wrap; arrows move and choose.
 **Android.** `ThemeGrid` with a `ThemeOption` for each choice: equal-width tiles,
 three in a row on a phone (two with a large font), more on a tablet or an
 unfolded phone. The whole tile is the touch target. Stories: `kit-theme-grid-*`,
-`screen-settings-appearance-themes*`.
+`settings-appearance-themes*`.
 
 ## PictureField
 
