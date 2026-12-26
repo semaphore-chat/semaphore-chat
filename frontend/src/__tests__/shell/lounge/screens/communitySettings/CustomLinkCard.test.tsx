@@ -211,7 +211,7 @@ describe('setting and changing', () => {
     const dialog = within(screen.getByRole('dialog', { name: 'Change the custom link' }));
 
     expect(dialog.getByRole('textbox', { name: 'Link name' })).toHaveValue('old-name');
-    expect(dialog.getByText('"old-name" stops working at once, and another community can take it.')).toBeInTheDocument();
+    expect(dialog.getByText('“old-name” stops working at once, and another community can take it.')).toBeInTheDocument();
     expect(dialog.getByRole('button', { name: 'Save link' })).toBeDisabled();
     await user.type(dialog.getByRole('textbox', { name: 'Link name' }), '2');
     expect(dialog.getByRole('button', { name: 'Save link' })).toBeEnabled();

@@ -127,7 +127,7 @@ function NameDialog({
         </Text>
         {current !== null && (
           <Alert severity="warning" announce={false}>
-            <span style={{ overflowWrap: 'anywhere' }}>{`"${current}" stops working at once, and another community can take it.`}</span>
+            <span style={{ overflowWrap: 'anywhere' }}>{`“${current}” stops working at once, and another community can take it.`}</span>
           </Alert>
         )}
         {failed && <Alert severity="danger">Couldn&apos;t save the link. Try again.</Alert>}
