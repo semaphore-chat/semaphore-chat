@@ -38,6 +38,7 @@ const clip = (i: number, filename = `replay-${i}.mp4`, isPublic = i % 2 === 0) =
   // A clip from before names, or from an older app, has none
   name: filename.startsWith('replay-') ? null : filename,
   hasThumbnail: i % 3 !== 0,
+  hasVoices: false,
 });
 
 /** The first has a picture, the second none. */

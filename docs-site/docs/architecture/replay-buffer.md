@@ -30,3 +30,28 @@ graph TD
 - **Storage**: a ReadWriteMany volume shared by the recorder and the backend, at the backend's `REPLAY_SEGMENTS_PATH`. Cleanup: while a share runs, the backend deletes (every 5 minutes) the chunks older than the newest 12.5 minutes of recorded media (the 10-minute buffer plus a margin), and finished chunk files from before them that have no record; the stop path and a recorder event delete a session's directory; an hourly orphan sweep deletes directories no active session references; the backend tidies snapshot and clip work files itself. A preview adds under 1 MB; on storage without hard links it copies the chunks instead, which is slow (logged).
 - **Access control**: `ENABLE_REPLAY_BUFFER` permission + per-user storage quota (default 5 GB)
 - **LiveKit setting**: `video.codec_regression_threshold: 1`. Screen shares are H.264 with a VP8 backup; with LiveKit's default (5), one older viewer in a small call moves the whole share to VP8 and its replay stops.
+
+## Clips an app uploads
+
+The server also takes a clip an app made itself, with no recorder involved:
+
+1. `POST /file-upload` with `resourceType=REPLAY_CLIP`. MP4 only, under the server's "Max file size" and the person's
+   storage quota.
+2. `POST /livekit/clips` with the `fileId`, an optional `channelId` (the voice channel of the call) and `name`,
+   `hasVoices`, and where to post it besides the library. The server checks with ffprobe that the file has one H.264
+   video track, at most one Opus or AAC sound track, and is at most ten minutes long. Asking again for the same file
+   returns the same clip and posts nothing twice. A repeat with a different `name` or `hasVoices` keeps the first
+   values; the response shows the stored ones.
+
+The length is read from the times of the file's packets, not from the number in its header. Nothing is decoded, so the
+check doesn't promise that every frame plays.
+
+Clips are checked one at a time, like other uploads. A `503` (retryable) means the server is busy: ask again. A `422`
+about the file releases the upload and its storage at once. After any other refusal the upload stays.
+
+With a `channelId` the person needs permission to capture replays in that channel at the time of the request. Without
+one (a DM call), no capture permission is checked. Posting needs the same permissions as sharing any clip. An upload
+can be attached to a message only once it is a clip. One that is never registered is released after seven days.
+
+`hasVoices` is what the app says; the server can't check it. Public settings report `apiLevel` 2 or higher on a server
+that takes these uploads.
