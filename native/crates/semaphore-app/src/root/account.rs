@@ -192,7 +192,17 @@ impl AppRoot {
             server.account_navigated(route, max_file_bytes, window, cx)
         });
         if let Some(opened) = opened {
-            self.replay_profile_opened(&opened.page, &opened.user_id, opened.own, window, cx);
+            let players = self.players.clone();
+            self.server_root.update(cx, |server, cx| {
+                server.replay_profile_opened(
+                    &opened.page,
+                    &opened.user_id,
+                    opened.own,
+                    players,
+                    window,
+                    cx,
+                )
+            });
         }
         match route {
             Route::Settings { .. } => {

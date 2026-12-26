@@ -775,7 +775,7 @@ impl AppRoot {
 
     /// A dialog or menu is open. The participant menu is no kit layer, so it is asked for here.
     pub(super) fn u9_layer_open(&self, window: &Window, cx: &App) -> bool {
-        semaphore_ui::kit::layer_open(window, cx) || self.calls.menu.is_some()
+        semaphore_ui::kit::layer_open(window, cx) || self.server_root.read(cx).calls.menu.is_some()
     }
 
     fn u9_run_shortcut(&mut self, shortcut: Shortcut, window: &mut Window, cx: &mut Context<Self>) {
