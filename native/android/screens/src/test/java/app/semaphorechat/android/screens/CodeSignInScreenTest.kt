@@ -11,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
@@ -169,4 +170,24 @@ class CodeSignInScreenTest {
         press("Type the code")
         assertEquals(listOf("code"), calls)
     }
+
+    @Test
+    fun theAdminSwitchAsksForTheOtherValueAndIsAbsentWithoutTheFeature() {
+        var switch by mutableStateOf<CodeSwitchModel?>(null)
+        compose.setContent {
+            themed {
+                InstanceSignInScreen(
+                    InstanceSignInModel("Caption", "Change", "https://x", "Failed", Load.Ready(emptyList()), codeSwitch = switch),
+                    onOpen = {}, onRetry = {}, onBack = {},
+                    onCodeSignIn = { calls += "switch $it" },
+                )
+            }
+        }
+        assertFalse(exists("Sign in with a code"))
+        switch = CodeSwitchModel("Sign in with a code", "Hint", on = true)
+        compose.waitForIdle()
+        compose.onNode(isToggleable()).performClick()
+        assertEquals(listOf("switch false"), calls)
+    }
 }
+

@@ -143,7 +143,12 @@ private val LINKED = ADA.copy(
     ),
 )
 
-private fun signInPage(rows: Load<List<InfoLine>>) = InstanceSignInModel(
+private fun signInPage(
+    rows: Load<List<InfoLine>>,
+    on: Boolean = true,
+    busy: Boolean = false,
+    error: String? = null,
+) = InstanceSignInModel(
     caption = "Let people sign in with your own identity provider, using OpenID Connect (OIDC).",
     changeLabel = "Change in browser",
     changeUrl = "https://chat.lumen.studio/#/admin/sign-in",
@@ -152,7 +157,9 @@ private fun signInPage(rows: Load<List<InfoLine>>) = InstanceSignInModel(
     codeSwitch = CodeSwitchModel(
         "Sign in with a code",
         "People can sign in on a phone by scanning a code on a device where they're already signed in.",
-        on = true,
+        on = on,
+        busy = busy,
+        error = error,
     ),
 )
 
@@ -373,6 +380,12 @@ val INSTANCE_ADMIN_STORIES: List<Story> = listOf(
     Story("instance-admin-list") { InstanceAdminListScreen(ALL, onOpen = {}, onBack = {}) },
     Story("instance-admin-list-sign-in") { InstanceAdminListScreen(ALL.copy(signIn = true), onOpen = {}, onBack = {}) },
     Story("instance-admin-sign-in") { signInScreen(signInPage(Load.Ready(SIGN_IN_ROWS))) },
+    Story("instance-admin-sign-in-code-saving") { signInScreen(signInPage(Load.Ready(SIGN_IN_ROWS), on = false, busy = true)) },
+    Story("instance-admin-sign-in-code-refused") {
+        signInScreen(signInPage(Load.Ready(SIGN_IN_ROWS), on = false, error = "You don't have permission to do that."))
+    },
+    // A server without sign-in by code has no switch.
+    Story("instance-admin-sign-in-no-code") { signInScreen(signInPage(Load.Ready(SIGN_IN_ROWS)).copy(codeSwitch = null)) },
     Story("instance-admin-sign-in-long") {
         signInScreen(
             signInPage(
