@@ -169,6 +169,8 @@ const MEDIA_SIGNATURES: Record<string, (b: Buffer) => boolean> = {
   'audio/webm': isEbml,
   // ADTS, an ID3-tagged ADTS stream, or an M4A some systems label audio/aac
   'audio/aac': (b) => isAdts(b) || hasId3Tag(b) || isIsoMedia(b),
+  'audio/mp4': isIsoMedia,
+  'audio/x-m4a': isIsoMedia,
 };
 
 /**

@@ -6,6 +6,7 @@ import {
   matchesDeclaredMediaType,
   readFileHeader,
 } from './magic-bytes.util';
+import { MessageAttachmentValidationStrategy } from './strategies/message-attachment-validation.strategy';
 
 const JPEG_HEADER = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
 const PNG_HEADER = Buffer.from([
@@ -337,3 +338,19 @@ describe('readFileHeader', () => {
     expect(header.length).toBe(0);
   });
 });
+
+describe('iPhone voice memos (.m4a)', () => {
+  const M4A_HEADER = Buffer.concat([
+    Buffer.from([0x00, 0x00, 0x00, 0x1c]),
+    Buffer.from('ftypM4A ', 'ascii'),
+  ]);
+
+  it.each(['audio/mp4', 'audio/x-m4a'])('accepts an M4A declared as %s', (type) => {
+    expect(matchesDeclaredMediaType(M4A_HEADER, type)).toBe(true);
+    expect(matchesDeclaredMediaType(EXE_HEADER, type)).toBe(false);
+    expect(
+      new MessageAttachmentValidationStrategy().getAllowedMimeTypes(),
+    ).toContain(type);
+  });
+});
+

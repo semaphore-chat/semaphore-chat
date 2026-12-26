@@ -51,6 +51,8 @@ export class MessageAttachmentValidationStrategy implements IFileValidationStrat
     'audio/ogg',
     'audio/webm',
     'audio/aac',
+    'audio/mp4', // .m4a (iPhone voice memos)
+    'audio/x-m4a',
   ];
 
   getAllowedMimeTypes(): string[] {
