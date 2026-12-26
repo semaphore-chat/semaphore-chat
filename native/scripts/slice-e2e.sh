@@ -5,7 +5,7 @@
 #     no steps-file: every rigs/slice/scripts/*.steps except voice and real, in sorted order, each
 #     with a fresh fake server per run. text.steps writes <out-dir>/run-N (as it always did);
 #     any other file writes <out-dir>/<name>/run-N. A steps-file argument runs just that file.
-#   native/scripts/slice-e2e.sh --voice [out-dir]          # on the host: brings up LiveKit too
+#   native/scripts/slice-e2e.sh --voice [out-dir] [steps-file]  # on the host: brings up LiveKit too
 #   native/scripts/in-image.sh scripts/slice-e2e.sh --player [out-dir]
 #     the app built with its inline attachment players (`rig-slice --features player`), running
 #     rigs/slice/scripts/w3-player-wire.steps. The default run skips that file: it needs the feature.
@@ -67,9 +67,11 @@ if [ "${1:-}" = "--voice" ]; then
     done
   done
   set -- ${out_arg[@]+"${out_arg[@]}"}
+  # voice-replay.steps records the rig's share, which takes an H.264 encoder.
+  openh264="$("$NATIVE_DIR/scripts/fetch-openh264.sh")"
   # The inner half reaches LiveKit by the same name (SLICE_LK_NAME), so it goes along.
-  NATIVE_DOCKER_ARGS="${NATIVE_DOCKER_ARGS:-} -e SLICE_LK_NAME=$LK_NAME" \
-    "$NATIVE_DIR/scripts/in-image.sh" scripts/slice-e2e.sh --voice-inner "${1:-results/slice/e2e-voice}"
+  NATIVE_DOCKER_ARGS="${NATIVE_DOCKER_ARGS:-} -e SLICE_LK_NAME=$LK_NAME -e SLICE_OPENH264=$openh264" \
+    "$NATIVE_DIR/scripts/in-image.sh" scripts/slice-e2e.sh --voice-inner "${1:-results/slice/e2e-voice}" ${2:+"$2"}
   exit $?
 fi
 
@@ -87,8 +89,13 @@ out_dir="${1:-results/slice/e2e}"
 # layout. w13-update.steps gets --update: the rig hosts a release feed on loopback for it;
 # w13-update-windows.steps gets --update-windows: the same, for the Windows installer copy.
 suites=()
-if $voice; then
-  suites=("rigs/slice/scripts/voice.steps|$out_dir|" "rigs/slice/scripts/voice-w4.steps|$out_dir/voice-w4|" "rigs/slice/scripts/voice-w9.steps|$out_dir/voice-w9|")
+if $voice && [ -n "${2:-}" ]; then
+  # One voice steps file, while working on it.
+  flags=""
+  [ "$(basename "$2" .steps)" = voice-replay ] && flags=--local-replays
+  suites=("$2|$out_dir|$flags")
+elif $voice; then
+  suites=("rigs/slice/scripts/voice.steps|$out_dir|" "rigs/slice/scripts/voice-w4.steps|$out_dir/voice-w4|" "rigs/slice/scripts/voice-w9.steps|$out_dir/voice-w9|" "rigs/slice/scripts/voice-replay.steps|$out_dir/voice-replay|--local-replays")
 elif $player; then
   suites=("rigs/slice/scripts/w3-player-wire.steps|$out_dir/w3-player-wire|")
 elif [ -n "${2:-}" ]; then
@@ -101,7 +108,7 @@ else
     name="$(basename "$f" .steps)"
     # voice.steps needs --voice; real.steps a real backend (scripts/slice-real.sh); w3-player-wire
     # the player feature (--player).
-    case "$name" in voice | voice-w4 | voice-w9 | real | w3-player-wire) continue ;; esac
+    case "$name" in voice | voice-w4 | voice-w9 | voice-replay | real | w3-player-wire) continue ;; esac
     flags=""
     [ "$name" = w13-update ] && flags=--update
     [ "$name" = w13-update-windows ] && flags=--update-windows
@@ -162,7 +169,13 @@ total_compared=0
 for suite in "${suites[@]}"; do
   IFS='|' read -r steps suite_dir suite_flags <<<"$suite"
   suite_args=()
-  [ -n "$suite_flags" ] && suite_args=($suite_flags)
+  suite_env=()
+  # Not a rig flag: the app's own switch, and the encoder a recorded share needs.
+  if [ "$suite_flags" = --local-replays ]; then
+    suite_env=(env SEMAPHORE_LOCAL_REPLAYS=1 "SEMAPHORE_OPENH264_PATH=$SLICE_OPENH264")
+  elif [ -n "$suite_flags" ]; then
+    suite_args=($suite_flags)
+  fi
   echo "== $steps" >&2
   for run in 1 2; do
     dir="$suite_dir/run-$run"
@@ -173,7 +186,7 @@ for suite in "${suites[@]}"; do
     run_started="$(date +%s%3N)"
     # The rig's own log (the app's, at SEMAPHORE_LOG) lands in the run directory too: it is where
     # a socket that dropped says why ("socket disconnected: ping timeout").
-    { "$target/rig-slice" \
+    { ${suite_env[@]+"${suite_env[@]}"} "$target/rig-slice" \
       --server "http://127.0.0.1:$port" \
       --scenario "fixtures/scenarios/$scenario.json" \
       --script "$steps" \

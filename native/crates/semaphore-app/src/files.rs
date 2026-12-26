@@ -1258,6 +1258,28 @@ impl PendingDownload {
         }
     }
 
+    /// Makes `source`, a finished file, what this save holds, by moving it: `false` when it
+    /// can't be moved there (another disk), and it is to be written as usual.
+    pub async fn take_over(&self, source: &Path) -> Result<bool, WriteError> {
+        let mut inner = self.inner.lock().await;
+        // Closed for the move: Windows replaces no open file.
+        if inner.file.take().is_none() {
+            return Err(WriteError::Other);
+        }
+        // The guard goes along, so a save dropped meanwhile removes the file after the move.
+        let (source, cleanup) = (source.to_owned(), self.cleanup.clone());
+        let (moved, file) = tokio::task::spawn_blocking(move || {
+            let moved = std::fs::rename(&source, &cleanup.temp).is_ok();
+            let file = std::fs::OpenOptions::new().write(true).open(&cleanup.temp);
+            (moved, file)
+        })
+        .await
+        .map_err(|_| WriteError::Other)?;
+        let file = file.map_err(|error| write_error(&error))?;
+        inner.file = Some(tokio::fs::File::from_std(file));
+        Ok(moved)
+    }
+
     /// Finishes the file: flushes and fsyncs it, marks it as downloaded, and renames it into place.
     pub async fn commit(&self) -> Result<PathBuf, WriteError> {
         use tokio::io::AsyncWriteExt as _;

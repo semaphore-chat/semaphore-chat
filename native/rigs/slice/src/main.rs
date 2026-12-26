@@ -119,6 +119,7 @@
 //! replies), `thread-box open|closed` (the thread's composer), `webhook S NAME` (the newest row
 //! containing S is a webhook post shown as NAME with its APP tag).
 
+mod clip;
 mod heap;
 mod thumbs;
 mod w13;
@@ -517,6 +518,12 @@ enum W4 {
     StageMode(semaphore_ui::voice::StageMode),
     /// `saved NAME`: a download reached `<data dir>/saved/NAME`, not empty.
     Saved(String),
+    /// `replay buffered N`: the open capture dialog counts at least this many seconds.
+    Buffered(u32),
+    /// `replay grown N`: it counts N seconds more than `remember buffered` noted.
+    Grown(u32),
+    /// `replay share-over`: the open capture dialog holds a buffer whose share has ended.
+    ShareOver,
 }
 
 /// The sound cue a `cue NAME` names.
@@ -641,6 +648,16 @@ enum Step {
     ExpectStoredSession(bool),
     /// Notes the stored refresh token, for `expect stored-session rotated` and the replay.
     RememberStoredSession,
+    /// `remember trim`: the open capture dialog's handles, for `expect clip NAME trimmed`.
+    RememberTrim,
+    /// `remember buffered`: what the open capture dialog counts now.
+    RememberBuffered,
+    /// `expect clip NAME unbroken`: the saved clip's sound, the share's tone, has no gap.
+    ExpectClipUnbroken(String),
+    /// `video end screen`: the shared screen goes away, as when its window closes.
+    VideoEndScreen,
+    /// `expect clip NAME trimmed`: the saved clip against the remembered trim (`clip.rs`).
+    ExpectClip(String),
     /// The stored refresh token is not the one remembered: the server rotated it.
     ExpectStoredSessionRotated,
     /// Presents the remembered (rotated-out) refresh token to the server's refresh endpoint, as
@@ -953,6 +970,13 @@ fn condition(words: &[&str]) -> Result<Condition> {
             count.parse().map_err(|_| anyhow!("watching N"))?,
         )),
         ["saved", name] => Condition::W4(W4::Saved((*name).into())),
+        ["replay", "buffered", seconds] => Condition::W4(W4::Buffered(
+            seconds.parse().map_err(|_| anyhow!("replay buffered N"))?,
+        )),
+        ["replay", "grown", seconds] => Condition::W4(W4::Grown(
+            seconds.parse().map_err(|_| anyhow!("replay grown N"))?,
+        )),
+        ["replay", "share-over"] => Condition::W4(W4::ShareOver),
         ["dialog", name, state @ ("open" | "closed")] => {
             dialog_element(name)?;
             Condition::W4(W4::Dialog((*name).into(), *state == "open"))
@@ -1055,6 +1079,7 @@ fn parse(source: &str) -> Result<Vec<Step>> {
                 room: (*room).into(),
                 identity: (*identity).into(),
             },
+            ["video", "end", "screen"] => Step::VideoEndScreen,
             ["video", "fail-next", what @ ("camera" | "screen"), why] => Step::VideoFailNext {
                 screen: *what == "screen",
                 why: (*why).into(),
@@ -1062,6 +1087,10 @@ fn parse(source: &str) -> Result<Vec<Step>> {
             ["expect", "stored-session", "yes"] => Step::ExpectStoredSession(true),
             ["expect", "stored-session", "no"] => Step::ExpectStoredSession(false),
             ["remember", "stored-session"] => Step::RememberStoredSession,
+            ["remember", "trim"] => Step::RememberTrim,
+            ["remember", "buffered"] => Step::RememberBuffered,
+            ["expect", "clip", name, "unbroken"] => Step::ExpectClipUnbroken((*name).into()),
+            ["expect", "clip", name, "trimmed"] => Step::ExpectClip((*name).into()),
             ["expect", "stored-session", "rotated"] => Step::ExpectStoredSessionRotated,
             ["expect", "old-refresh-token", "refused"] => Step::ExpectOldRefreshRefused,
             ["exec", command] => Step::Exec((*command).into()),
@@ -1274,6 +1303,12 @@ fn parse_rfc3339_ms(text: &str) -> Result<i64> {
     Ok(((days * 24 + hour) * 60 + minute) * 60_000 + second * 1000 + millis)
 }
 
+fn rig_system_audio() -> Arc<dyn semaphore_media_livekit::audio::system::SystemAudioCapture> {
+    let audio = semaphore_media_livekit::testing::FakeSystemAudio::default();
+    *audio.tone.lock().unwrap() = Some(440.);
+    Arc::new(audio)
+}
+
 struct Rig {
     driver: Driver,
     server: String,
@@ -1292,6 +1327,10 @@ struct Rig {
     screens: Arc<RigScreens>,
     /// The refresh token `remember stored-session` noted.
     remembered: Option<String>,
+    /// The trim `remember trim` noted.
+    trim: Option<clip::Trim>,
+    /// The seconds `remember buffered` noted.
+    buffered: Option<u32>,
     /// What the app raised and took down, instead of the desktop's notifications.
     notifier: Arc<RigNotifier>,
     /// Samples the virtual speaker played that weren't silence, since `forget sounds`.
@@ -1489,6 +1528,8 @@ impl Rig {
             video: Arc::default(),
             screens: Arc::new(RigScreens),
             remembered: None,
+            trim: None,
+            buffered: None,
             notifier: Arc::default(),
             heard: Arc::default(),
             opened: Rc::default(),
@@ -1594,11 +1635,15 @@ impl Rig {
         let config = AppConfig {
             secrets: self.secrets.clone(),
             data_dir: self.data_dir.clone(),
+            cache_dir: self.data_dir.join("cache"),
             watch_os: false,
             // No sound card in a container, and a rig mustn't use the machine's.
             audio: Some(self.virtual_audio()),
             video_sources: Some(self.video.clone()),
             screen_capture: Some(self.screens.clone()),
+            // Local replays record the share's sound: a tone, without PipeWire. Off, the
+            // platform's, which fails here as it always has.
+            system_audio: semaphore_app::local_replays::switched_on().then(rig_system_audio),
             heartbeat: self.heartbeat,
             // On disk in the run's data directory, so a restart reads what the settings saved.
             settings: SettingsStore::load(&self.data_dir),
@@ -1760,6 +1805,28 @@ impl Rig {
             let path = self.data_dir.join("saved").join(name);
             return Ok(std::fs::metadata(path).is_ok_and(|meta| meta.len() > 0));
         }
+        if matches!(condition, W4::Buffered(_) | W4::Grown(_) | W4::ShareOver) {
+            use semaphore_ui::replay::model::BufferStatus;
+            let app = self.app()?.clone();
+            let status = self
+                .driver
+                .cx
+                .update(|cx| app.read(cx).capture_status(cx).map(|seen| seen.status));
+            return Ok(match condition {
+                W4::Buffered(at_least) => matches!(
+                    status,
+                    Some(BufferStatus::Recording { seconds: Some(s) }) if s >= *at_least
+                ),
+                W4::Grown(more) => {
+                    let since = self.buffered.context("remember buffered first")?;
+                    matches!(
+                        status,
+                        Some(BufferStatus::Recording { seconds: Some(s) }) if s >= since + more
+                    )
+                }
+                _ => matches!(status, Some(BufferStatus::Stopped { .. })),
+            });
+        }
         if let W4::KeepAwake(on) = condition {
             return Ok(self
                 .keep_awake
@@ -1910,7 +1977,10 @@ impl Rig {
                 | W4::SurfaceFrames
                 | W4::Spotlit(_)
                 | W4::StageMode(_)
-                | W4::Saved(_) => {
+                | W4::Saved(_)
+                | W4::Buffered(_)
+                | W4::Grown(_)
+                | W4::ShareOver => {
                     unreachable!("answered above")
                 }
             })
@@ -3140,6 +3210,45 @@ impl Rig {
                     );
                     Ok(())
                 }
+                Step::VideoEndScreen => {
+                    self.video
+                        .last_screen()
+                        .ok_or_else(|| anyhow!("no screen was shared"))?
+                        .end("the shared window closed");
+                    Ok(())
+                }
+                Step::RememberTrim => {
+                    let app = self.app()?.clone();
+                    let (start, end, length) = self
+                        .driver
+                        .cx
+                        .update(|cx| app.read(cx).capture_status(cx).and_then(|seen| seen.trim))
+                        .ok_or_else(|| anyhow!("no capture dialog with a trim"))?;
+                    self.trim = Some(clip::Trim { start, end, length });
+                    Ok(())
+                }
+                Step::RememberBuffered => {
+                    let app = self.app()?.clone();
+                    let status = self
+                        .driver
+                        .cx
+                        .update(|cx| app.read(cx).capture_status(cx).map(|seen| seen.status));
+                    let Some(semaphore_ui::replay::model::BufferStatus::Recording {
+                        seconds: Some(seconds),
+                    }) = status
+                    else {
+                        bail!("no capture dialog that counts: {status:?}");
+                    };
+                    self.buffered = Some(seconds);
+                    Ok(())
+                }
+                Step::ExpectClipUnbroken(name) => {
+                    clip::expect_unbroken(&self.data_dir.join("saved").join(name))
+                }
+                Step::ExpectClip(name) => clip::expect_trimmed(
+                    &self.data_dir.join("saved").join(name),
+                    self.trim.ok_or_else(|| anyhow!("remember trim first"))?,
+                ),
                 Step::ExpectStoredSessionRotated => {
                     let remembered = self
                         .remembered

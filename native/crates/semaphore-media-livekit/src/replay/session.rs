@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -27,8 +27,36 @@ pub(crate) enum Msg {
     Forget(String, SyncSender<()>),
     /// Voices were switched off: delete every other person's.
     VoicesOff(SyncSender<()>),
-    /// Write what waits, and hand out the files with the recorder that holds them.
+    /// Write the whole packets that wait, and hand out the files with the recorder that holds
+    /// them.
     Snapshot(SyncSender<Option<(Snapshot, Arc<Recorder>)>>),
+}
+
+/// The files of a recording and the recorder that holds them.
+pub(crate) type Files = Option<(Snapshot, Arc<Recorder>)>;
+
+/// Where a recording leaves its files for one who wants them when it ends: `None` until then.
+#[derive(Default)]
+pub(crate) struct KeepSlot {
+    files: Mutex<Option<Files>>,
+    ended: Condvar,
+}
+
+impl KeepSlot {
+    fn give(&self, files: Files) {
+        *self.files.lock().unwrap_or_else(|p| p.into_inner()) = Some(files);
+        self.ended.notify_all();
+    }
+
+    /// The files the recording's end left, waiting `wait` at most. Once.
+    pub(crate) fn take(&self, wait: Duration) -> Files {
+        let files = self.files.lock().unwrap_or_else(|p| p.into_inner());
+        let (mut files, _) = self
+            .ended
+            .wait_timeout_while(files, wait, |files| files.is_none())
+            .unwrap_or_else(|p| p.into_inner());
+        files.take().flatten()
+    }
 }
 
 struct Shared {
@@ -43,9 +71,23 @@ struct Shared {
     stopped: AtomicBool,
     /// Called when the recording ends by itself.
     on_end: Box<dyn Fn() + Send + Sync>,
+    /// Who wants the files when the worker ends; `None` once it has.
+    keeps: Mutex<Option<Vec<Weak<KeepSlot>>>>,
 }
 
 impl Shared {
+    /// The worker's last word: everyone who still wants the files gets them.
+    fn hand_over(&self, recorder: Option<&Arc<Recorder>>) {
+        let keeps = self.keeps.lock().unwrap_or_else(|p| p.into_inner()).take();
+        for keep in keeps
+            .into_iter()
+            .flatten()
+            .filter_map(|keep| keep.upgrade())
+        {
+            keep.give(recorder.and_then(|r| r.snapshot().map(|files| (files, r.clone()))));
+        }
+    }
+
     fn state(&self) -> ReplayState {
         let state = self.state.lock().unwrap_or_else(|p| p.into_inner()).clone();
         if state != ReplayState::Recording {
@@ -85,14 +127,13 @@ impl Session {
     /// Starts recording into a new folder under `folder`. Returns at once: the disk is the
     /// worker's business.
     pub(crate) fn start(
+        id: u64,
         taps: Arc<Taps>,
         folder: PathBuf,
         limits: Limits,
         voices: bool,
         on_end: Box<dyn Fn() + Send + Sync>,
     ) -> std::io::Result<Self> {
-        static NEXT: AtomicU64 = AtomicU64::new(1);
-        let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let tap = EncoderTap::new();
         // Before the share is published, so its first keyframe is caught.
         let frames = tap.attach(VIDEO_QUEUE);
@@ -105,6 +146,7 @@ impl Session {
             video_gaps: AtomicU64::new(0),
             stopped: AtomicBool::new(false),
             on_end,
+            keeps: Mutex::new(Some(Vec::new())),
         });
         let (queue, sounds) = sync_channel(SOUND_QUEUE);
         let worker = shared.clone();
@@ -122,6 +164,25 @@ impl Session {
             queue,
             thread,
         })
+    }
+
+    pub(crate) fn id(&self) -> u64 {
+        self.shared.id
+    }
+
+    /// The files are to be left here when the recording ends, for as long as the slot lives.
+    pub(crate) fn keep(&self) -> Arc<KeepSlot> {
+        let slot = Arc::new(KeepSlot::default());
+        match &mut *self.shared.keeps.lock().unwrap_or_else(|p| p.into_inner()) {
+            Some(keeps) => keeps.push(Arc::downgrade(&slot)),
+            None => slot.give(None),
+        }
+        slot
+    }
+
+    /// The first and last times of the recorded picture.
+    pub(crate) fn video_span(&self) -> Option<(u64, u64)> {
+        self.shared.recorder.get()?.video_span()
     }
 
     pub(crate) fn tap(&self) -> EncoderTap {
@@ -185,10 +246,12 @@ fn work(
         Ok(recorder) => Arc::new(recorder),
         Err(semaphore_replay::Error::LowSpace { .. }) => {
             shared.end(ReplayState::DiskFull);
+            shared.hand_over(None);
             return;
         }
         Err(error) => {
             shared.end(ReplayState::Failed(error.to_string()));
+            shared.hand_over(None);
             return;
         }
     };
@@ -205,6 +268,7 @@ fn work(
         Ok(video) => video,
         Err(error) => {
             shared.end(ReplayState::Failed(error.to_string()));
+            shared.hand_over(None);
             recorder.stop();
             return;
         }
@@ -226,7 +290,7 @@ fn work(
                 let _ = done.send(());
             }
             Ok(Msg::Snapshot(answer)) => {
-                voices.flush(Duration::ZERO);
+                voices.write_whole_packets();
                 let files = recorder.snapshot();
                 let _ = answer.send(files.map(|files| (files, recorder.clone())));
             }
@@ -238,6 +302,9 @@ fn work(
     // The tap is detached by now, or never will be fed again.
     shared.tap.detach();
     let _ = video.join();
+    // Nothing more comes, so the last packets are filled up and written.
+    voices.flush(Duration::ZERO);
+    shared.hand_over(Some(&recorder));
     recorder.stop();
 }
 
@@ -345,6 +412,19 @@ impl<'a> Voices<'a> {
         }
     }
 
+    /// For a snapshot of a running recording, which must not change what is recorded: only whole
+    /// packets are written and the unfinished one stays. A person's track can have two sources,
+    /// whose sound is still to be mixed, so theirs waits as it does anyway.
+    fn write_whole_packets(&mut self) {
+        for (voice, line) in &mut self.lines {
+            if !matches!(voice, Voice::Person(_)) {
+                let mut packets = Vec::new();
+                line.timeline.write_whole_packets(&mut packets);
+                write(self.recorder, voice, packets);
+            }
+        }
+    }
+
     fn forget(&mut self, person: &str) {
         self.lines.remove(&Voice::Person(person.to_owned()));
         self.people.remove(person);
@@ -371,6 +451,83 @@ fn write(recorder: &Recorder, voice: &Voice, packets: Vec<Packet>) {
             crate::audio::SAMPLE_RATE,
             channels,
             &packet.data,
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WAIT: Duration = Duration::from_secs(20);
+
+    /// The share's sound as the worker records it, with a snapshot asked every `every` chunks.
+    fn record(every: Option<i64>) -> Vec<(u64, Vec<u8>)> {
+        let folder = std::env::temp_dir().join(format!(
+            "replay-worker-{}-{}",
+            std::process::id(),
+            every.unwrap_or(0)
+        ));
+        let limits = Limits {
+            min_free_to_start: 0,
+            min_free_after: 0,
+            ..Limits::default()
+        };
+        let session = Session::start(
+            1,
+            Arc::default(),
+            folder.clone(),
+            limits,
+            false,
+            Box::new(|| {}),
+        )
+        .unwrap();
+        let keep = session.keep();
+        let queue = session.queue();
+        let source: Arc<str> = Arc::from("");
+        let began = crate::replay::now_us();
+        // 10 ms chunks of a ramp, so a sample moved or dropped changes the packets.
+        for i in 0..300i64 {
+            queue
+                .send(Msg::Sound(Sound {
+                    voice: Voice::Share,
+                    source: source.clone(),
+                    at_us: began + i * 10_000,
+                    samples: Samples::Share(
+                        (0..960)
+                            .map(|n| ((i * 960 + n) % 4_000) as f32 / 8_000.)
+                            .collect(),
+                    ),
+                }))
+                .unwrap();
+            if every.is_some_and(|every| i % every == every - 1) {
+                let (answer, files) = sync_channel(1);
+                queue.send(Msg::Snapshot(answer)).unwrap();
+                files.recv_timeout(WAIT).unwrap();
+            }
+        }
+        drop(queue);
+        let thread = session.stop();
+        let (files, recorder) = keep.take(WAIT).expect("the files of the end");
+        thread.join().unwrap();
+        let packets = files
+            .records(&Track::ShareSound, 0)
+            .map(|record| (record.time - began as u64, record.data))
+            .collect();
+        drop((files, recorder));
+        let _ = std::fs::remove_dir_all(&folder);
+        packets
+    }
+
+    /// An open capture dialog takes snapshots while the sound runs: what is recorded must be as
+    /// if it had not.
+    #[test]
+    fn snapshots_of_a_running_recording_leave_the_sound_as_it_is() {
+        let untouched = record(None);
+        assert_eq!(untouched.len(), 150);
+        assert!(
+            record(Some(51)) == untouched,
+            "the snapshots changed the sound"
         );
     }
 }
