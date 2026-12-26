@@ -2528,7 +2528,7 @@ impl Rig {
                     }
                 }
                 Condition::ProfileOpen(id) => root.profile_open(cx).as_deref() == Some(id.as_str()),
-                Condition::DesktopSignIn(shown) => root.desktop_sign_in().is_some() == *shown,
+                Condition::DesktopSignIn(shown) => root.desktop_sign_in(cx).is_some() == *shown,
                 _ => return None,
             })
         }))

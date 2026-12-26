@@ -188,7 +188,7 @@ impl super::Rig {
             let Some(core) = root.core(cx) else {
                 return false;
             };
-            let open = root.admin_open();
+            let open = root.admin_open(cx);
             match condition {
                 W6::Page(page) => root.shell().is_some_and(|shell| {
                     matches!(

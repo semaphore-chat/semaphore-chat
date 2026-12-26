@@ -1784,7 +1784,9 @@ impl AppRoot {
             ShellEvent::Retry => core.retry_failed(),
             ShellEvent::MarkCommunityRead { .. }
             | ShellEvent::MarkChannelRead { .. }
-            | ShellEvent::SetChannelLevel { .. } => self.channel_action(event, window, cx),
+            | ShellEvent::SetChannelLevel { .. } => self
+                .server_root
+                .update(cx, |server, cx| server.channel_action(event, window, cx)),
             ShellEvent::SignOut => self.sign_out(cx),
             ShellEvent::OpenShortcuts => self.u9_toggle_sheet(window, cx),
             ShellEvent::OpenAbout => self.open_about(window, cx),
@@ -1845,7 +1847,9 @@ impl AppRoot {
                 self.open_profile(user_id.clone(), ProfileFrom::Here, window, cx)
             }
             ShellEvent::WatchStream { watch, on } => self.set_watching(watch.clone(), *on, cx),
-            ShellEvent::OpenNotifications => self.toggle_centre(cx),
+            ShellEvent::OpenNotifications => self
+                .server_root
+                .update(cx, |server, cx| server.toggle_centre(cx)),
             ShellEvent::OpenInbox => self.inbox_opened(cx),
             // A voice room row's press, for a room you aren't in: join it; the row opens its
             // route as well, so the call view follows.
@@ -1864,7 +1868,8 @@ impl AppRoot {
             }
             ShellEvent::CloseSidePanel => {
                 if self.centre_open(cx) {
-                    self.close_centre(cx);
+                    self.server_root
+                        .update(cx, |server, cx| server.close_centre(cx));
                 } else if let Some(pane) = self.pane(cx) {
                     pane.update(cx, |pane, cx| pane.close_side(cx));
                 }
@@ -2351,7 +2356,10 @@ fn content(
             InboxHome::new()
                 .on_new_message(move |window, cx| {
                     open_root
-                        .update(cx, |root, cx| root.open_create_dm(window, cx))
+                        .update(cx, |root, cx| {
+                            root.server_root
+                                .update(cx, |server, cx| server.open_create_dm(window, cx))
+                        })
                         .ok();
                 })
                 .into_any_element()

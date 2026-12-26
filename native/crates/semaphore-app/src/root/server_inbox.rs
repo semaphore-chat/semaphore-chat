@@ -1,9 +1,9 @@
 //! The inbox's handlers that need only one server (#1575): the notification centre, the level
 //! menu, the inbox's list, a conversation's right island and a new message's dialog.
 
-use super::AppRoot;
 use super::account::ProfileFrom;
 use super::inbox::{community_read_toast, log_failure};
+use super::server_root::ServerRoot;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{Conversation, MessageLink};
@@ -16,7 +16,7 @@ use semaphore_ui::notifications::{
 use semaphore_ui::shell::ShellEvent;
 use semaphore_ui::shell::lounge::{DmAside, DmAsideEvent, InboxLeft, InboxLeftEvent, InboxTab};
 
-impl AppRoot {
+impl ServerRoot {
     /// The community menu's and a channel row's menu's actions. Core shows each at once and
     /// takes it back if the server refuses.
     pub(super) fn channel_action(
@@ -26,8 +26,8 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         let (Some(core), Some(exec)) = (
-            self.core(cx),
-            self.services(cx).map(|services| services.exec.clone()),
+            self.core(),
+            self.services.as_ref().map(|services| services.exec.clone()),
         ) else {
             return;
         };
@@ -61,22 +61,17 @@ impl AppRoot {
     }
 
     pub(super) fn toggle_centre(&mut self, cx: &mut Context<Self>) {
-        if self.server_root.read(cx).inbox.centre_open {
+        if self.inbox.centre_open {
             self.close_centre(cx);
             return;
         }
-        let (Some(shell), Some(centre)) = (
-            self.shell.clone(),
-            self.server_root.read(cx).inbox.centre.clone(),
-        ) else {
+        let (Some(shell), Some(centre)) = (self.shell.clone(), self.inbox.centre.clone()) else {
             return;
         };
-        self.server_root
-            .update(cx, |server, _| server.inbox.centre_open = true);
-        self.server_root
-            .update(cx, |server, cx| server.refresh_centre(cx));
+        self.inbox.centre_open = true;
+        self.refresh_centre(cx);
         // The pane's panel makes way; its "closed" that follows is ignored while the centre shows.
-        if let Some(pane) = self.pane(cx) {
+        if let Some(pane) = self.pane.clone() {
             pane.update(cx, |pane, cx| pane.close_side(cx));
         }
         shell.update(cx, |shell, cx| {
@@ -85,11 +80,10 @@ impl AppRoot {
     }
 
     pub(super) fn close_centre(&mut self, cx: &mut Context<Self>) {
-        if !self.server_root.read(cx).inbox.centre_open {
+        if !self.inbox.centre_open {
             return;
         }
-        self.server_root
-            .update(cx, |server, _| server.inbox.centre_open = false);
+        self.inbox.centre_open = false;
         if let Some(shell) = self.shell.clone() {
             shell.update(cx, |shell, cx| shell.set_side_panel(None, cx));
         }
@@ -113,8 +107,8 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         let (Some(core), Some(exec)) = (
-            self.core(cx),
-            self.services(cx).map(|services| services.exec.clone()),
+            self.core(),
+            self.services.as_ref().map(|services| services.exec.clone()),
         ) else {
             return;
         };
@@ -176,7 +170,7 @@ impl AppRoot {
             conversation,
             message_id,
         } = link;
-        if let (Some(message_id), Some(pane)) = (message_id, self.pane(cx)) {
+        if let (Some(message_id), Some(pane)) = (message_id, self.pane.clone()) {
             pane.update(cx, |pane, cx| {
                 pane.jump(
                     conversation,
@@ -213,9 +207,9 @@ impl AppRoot {
     ) {
         let ChannelNotifyEvent::SetLevel(wanted) = *event;
         let (Some(core), Some(exec), Some(channel_id)) = (
-            self.core(cx),
-            self.services(cx).map(|services| services.exec.clone()),
-            self.server_root.read(cx).inbox.level_channel.clone(),
+            self.core(),
+            self.services.as_ref().map(|services| services.exec.clone()),
+            self.inbox.level_channel.clone(),
         ) else {
             return;
         };
@@ -228,8 +222,7 @@ impl AppRoot {
             move |this, result, _, cx| {
                 log_failure("setting the channel's notifications", result);
                 level.update(cx, |level, cx| level.set_busy(false, cx)).ok();
-                this.server_root
-                    .update(cx, |server, cx| server.refresh_level(cx));
+                this.refresh_level(cx);
             },
         );
     }
@@ -242,8 +235,8 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         let (Some(core), Some(exec)) = (
-            self.core(cx),
-            self.services(cx).map(|services| services.exec.clone()),
+            self.core(),
+            self.services.as_ref().map(|services| services.exec.clone()),
         ) else {
             return;
         };
@@ -296,19 +289,17 @@ impl AppRoot {
 
     /// The inbox's "Load more" spinner, and the notification centre's, which share the one load.
     pub(super) fn set_inbox_loading_more(&mut self, loading: bool, cx: &mut Context<Self>) {
-        self.server_root
-            .update(cx, |server, _| server.inbox.loading_more = loading);
-        if let Some(inbox) = self.server_root.read(cx).inbox.inbox.clone() {
+        self.inbox.loading_more = loading;
+        if let Some(inbox) = self.inbox.inbox.clone() {
             inbox.update(cx, |inbox, cx| inbox.set_loading_more(loading, cx));
         }
-        self.server_root
-            .update(cx, |server, cx| server.refresh_centre(cx));
+        self.refresh_centre(cx);
     }
 
     /// A tab: Mentions is the `/notifications` route (as the web's tab paths); the others leave it
     /// for `/direct-messages`.
     pub(super) fn choose_inbox_tab(&mut self, tab: InboxTab, cx: &mut Context<Self>) {
-        let current = self.server_root.read(cx).route(cx);
+        let current = self.route(cx);
         match tab {
             InboxTab::Mentions => {
                 if current != Some(Route::Notifications) {
@@ -322,7 +313,7 @@ impl AppRoot {
                 }
             }
         }
-        if let Some(inbox) = self.server_root.read(cx).inbox.inbox.clone() {
+        if let Some(inbox) = self.inbox.inbox.clone() {
             inbox.update(cx, |inbox, cx| inbox.set_tab(tab, cx));
         }
     }
@@ -339,7 +330,7 @@ impl AppRoot {
                 self.open_profile(user_id.clone(), ProfileFrom::Nowhere, window, cx)
             }
             DmAsideEvent::RetryPresence => {
-                if let Some(core) = self.core(cx) {
+                if let Some(core) = self.core() {
                     core.retry_failed();
                 }
             }
@@ -350,11 +341,8 @@ impl AppRoot {
         let dialog = cx.new(|cx| CreateDmDialog::new(window, cx));
         dialog.update(cx, |dialog, cx| dialog.focus_field(window, cx));
         let subscription = cx.subscribe_in(&dialog, window, Self::on_create_dm);
-        self.server_root.update(cx, |server, _| {
-            server.inbox.subscriptions.push(subscription)
-        });
-        self.server_root
-            .update(cx, |server, _| server.inbox.create_dm = Some(dialog));
+        self.inbox.subscriptions.push(subscription);
+        self.inbox.create_dm = Some(dialog);
         cx.notify();
     }
 
@@ -366,8 +354,8 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         let (Some(core), Some(exec)) = (
-            self.core(cx),
-            self.services(cx).map(|services| services.exec.clone()),
+            self.core(),
+            self.services.as_ref().map(|services| services.exec.clone()),
         ) else {
             return;
         };
@@ -395,8 +383,7 @@ impl AppRoot {
                     async move { core.create_dm(user_ids, name).await },
                     move |this, result, _, cx| match result {
                         Ok(dm_id) => {
-                            this.server_root
-                                .update(cx, |server, _| server.inbox.create_dm = None);
+                            this.inbox.create_dm = None;
                             this.navigate(Route::DirectMessage { dm_group_id: dm_id }, cx);
                             cx.notify();
                         }
@@ -408,8 +395,7 @@ impl AppRoot {
                 );
             }
             CreateDmEvent::Cancel => {
-                self.server_root
-                    .update(cx, |server, _| server.inbox.create_dm = None);
+                self.inbox.create_dm = None;
                 cx.notify();
             }
         }

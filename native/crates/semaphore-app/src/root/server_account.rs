@@ -713,7 +713,7 @@ impl ServerRoot {
                 },
                 cx,
             ),
-            HomeEvent::OpenNotifications => cx.emit(ServerEvent::NotificationsAsked),
+            HomeEvent::OpenNotifications => self.toggle_centre(cx),
             HomeEvent::OpenDms => self.navigate(Route::DirectMessages, cx),
             HomeEvent::Retry(_) => {
                 if let Some(core) = self.core() {

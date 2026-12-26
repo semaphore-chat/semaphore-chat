@@ -68,7 +68,7 @@ fn dismissing_the_invite_card_is_saved_on_this_device(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn homes_notifications_link_opens_the_apps_centre(cx: &mut TestAppContext) {
+fn homes_notifications_link_opens_the_servers_centre(cx: &mut TestAppContext) {
     let rig = app_rig(cx, true);
     let open = |cx: &mut TestAppContext| rig.root.read_with(cx, |root, cx| root.centre_open(cx));
     assert!(!open(cx));

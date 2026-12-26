@@ -51,8 +51,6 @@ pub(super) enum ServerEvent {
     SoundPreviewStopped,
     /// Home's invite card was dismissed: the app saves that on this device.
     InviteCardDismissed,
-    /// Home's notifications link: the app opens the centre.
-    NotificationsAsked,
 }
 
 /// The inbox's views, data and notifications for one session with one server.

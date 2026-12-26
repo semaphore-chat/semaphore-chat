@@ -239,13 +239,16 @@ impl AppRoot {
         let time = self.config.time;
         inbox.update(cx, |inbox, cx| inbox.set_time(time, cx));
         centre.update(cx, |centre, cx| centre.set_clock(time.now, cx));
-        let subscriptions = vec![
-            cx.subscribe_in(&inbox, window, Self::on_inbox_left),
-            cx.subscribe_in(&aside, window, Self::on_dm_aside),
-            cx.subscribe_in(&header, window, Self::on_dm_header),
-            cx.subscribe_in(&centre, window, Self::on_centre),
-            cx.subscribe_in(&level, window, Self::on_level),
-        ];
+        let mut subscriptions = self.server_root.update(cx, |_, cx| {
+            vec![
+                cx.subscribe_in(&inbox, window, ServerRoot::on_inbox_left),
+                cx.subscribe_in(&aside, window, ServerRoot::on_dm_aside),
+                cx.subscribe_in(&centre, window, ServerRoot::on_centre),
+                cx.subscribe_in(&level, window, ServerRoot::on_level),
+            ]
+        });
+        // The header's buttons start calls and dialogs of the app's.
+        subscriptions.push(cx.subscribe_in(&header, window, Self::on_dm_header));
         self.server_root
             .update(cx, |server, _| server.inbox.subscriptions = subscriptions);
         self.server_root
@@ -344,7 +347,6 @@ impl AppRoot {
             }
             ServerEvent::SoundPreviewStopped => self.stop_playing_preview(),
             ServerEvent::InviteCardDismissed => self.keep_invite_dismissed(cx),
-            ServerEvent::NotificationsAsked => self.toggle_centre(cx),
         }
     }
 
@@ -510,7 +512,9 @@ impl AppRoot {
                 }
             });
         }
-        self.open_message_link(link, parent_message_id, window, cx);
+        self.server_root.update(cx, |server, cx| {
+            server.open_message_link(link, parent_message_id, window, cx)
+        });
     }
 
     pub fn centre_open(&self, cx: &App) -> bool {
