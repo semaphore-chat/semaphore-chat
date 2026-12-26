@@ -83,6 +83,7 @@
     "livekit-client": "2.22.3",
     "msw": "^3.0.10",
     "pixelmatch": "^7.2.0",
+    "qr": "0.7.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.7",

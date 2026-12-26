@@ -71,6 +71,8 @@ export { LinearProgress } from './display/LinearProgress';
 export type { LinearProgressProps, LinearProgressTone } from './display/LinearProgress';
 export { SignalBars } from './display/SignalBars';
 export type { SignalBarCount, SignalBarsProps, SignalTone } from './display/SignalBars';
+export { QrCode } from './display/QrCode';
+export type { QrCodeProps, QrCodeSize } from './display/QrCode';
 export { LevelMeter } from './display/LevelMeter';
 export type { LevelMeterProps } from './display/LevelMeter';
 export { LoadState } from './display/LoadState';
