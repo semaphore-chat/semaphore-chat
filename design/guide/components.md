@@ -289,6 +289,22 @@ Stories: `kit-icon-button--variants`, `kit-icon-button--states`,
 `kit-icon-button--hold-light`, `kit-icon-button--unavailable`,
 `kit-icon-button--unavailable-light`.
 
+## InfoMark
+
+A small icon mark that stands for one sentence: the sentence is its name and its tooltip, and a press shows it in a
+popover, so it can be read on touch.
+
+- Use it when a person or a row has a standing fact to mark and no room for the words ("Mike's replay includes
+  voices").
+- Do not use it for an action (that is an IconButton), for a fact that needs no words on touch (a labelled Icon), or
+  inside another button (say the sentence in that button's name).
+
+```tsx
+<InfoMark icon="History" label="Mike's replay includes voices" />
+```
+
+Web only so far.
+
 ## KeyCap
 
 A small key shape that shows one keyboard key, such as a shortcut hint.
@@ -1070,6 +1086,9 @@ Stories: `kit-media-tile--kinds`, `kit-media-tile--kinds-light`,
 `kit-media-tile--sound-light`, `kit-media-tile--speaking-cropped`,
 `kit-media-tile--speaking-cropped-light`, `kit-media-tile--blank-label`,
 `kit-media-tile--blank-label-light` and `kit-media-tile--long-label-light`.
+
+`replayNote` marks a person whose replay keeps the call's voices: a mark beside the status marks that says the
+sentence (an InfoMark; on a pressable tile an icon, with the sentence in the tile's name). Web only so far.
 
 **In the native kit** the tile is `MediaTile::new(id, label, kind)` with
 `.speaking(..)`, `.sound(emoji, name)`, `.controls(elements, wrap)`,

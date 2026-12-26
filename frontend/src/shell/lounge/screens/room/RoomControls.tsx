@@ -16,7 +16,7 @@
  */
 import { useReplayNotice } from '../../../../data/replayNotice';
 import { ReplayNotice } from '../../pieces/call/ReplayNotice';
-import { useEffect, useRef, useState, type JSX, type Ref } from 'react';
+import { useEffect, useRef, useState, type JSX, type Ref, type ReactNode } from 'react';
 import { Icon, IconButton, ListRow, Sheet, Spinner, Stack, Text, useWidthRange, type IconName } from '../../../../kit';
 import { useStageCallControls } from '../../screen';
 import { useCallBarModel, type CallBarModel } from '../../../../data/callBar';
@@ -277,10 +277,17 @@ function RoomReplayNotice(): JSX.Element | null {
   const { people } = useReplayNotice();
   if (people.length === 0) return null;
   return (
+    <RoomNoticeRow>
+      <ReplayNotice />
+    </RoomNoticeRow>
+  );
+}
+
+/** A full row over the call controls, centred (stories use it too). */
+export function RoomNoticeRow({ children }: { children: ReactNode }): JSX.Element {
+  return (
     <div style={{ flexBasis: '100%', display: 'flex', justifyContent: 'center' }}>
-      <div style={{ width: '100%', maxWidth: NOTICE_WIDTH }}>
-        <ReplayNotice />
-      </div>
+      <div style={{ width: '100%', maxWidth: NOTICE_WIDTH }}>{children}</div>
     </div>
   );
 }
