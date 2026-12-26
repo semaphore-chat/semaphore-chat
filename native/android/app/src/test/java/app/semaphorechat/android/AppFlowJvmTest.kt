@@ -999,6 +999,16 @@ class AppFlowJvmTest {
     }
 
     @Test
+    fun aSignInLinkHeldWhileTheServerCantBeReachedIsSaidAndOpensOnLeaving() = unreachableStart { run, _ ->
+        run.model.openSignInLink("$SIGN_IN_LINK?server=https%3A%2F%2Fchat.example.com&v=1&s=${"a".repeat(43)}")
+        assertTrue("said on the start screen", run.model.signInLinkWaiting.value)
+        assertNull(run.model.codeSignIn.state.value)
+        run.model.useAnotherServer()
+        assertFalse(run.model.signInLinkWaiting.value)
+        assertNotNull(run.model.codeSignIn.state.value)
+    }
+
+    @Test
     fun signingInAgainStopsTheRetries() = unreachableStart { run, scheduler ->
         run.model.useAnotherServer()
         scheduler.advanceTimeBy(120_000)

@@ -12,6 +12,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
+import uniffi.semaphore.formatTypedCode
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -33,7 +34,8 @@ import app.semaphorechat.android.screens.StartScreen
 @Composable
 internal fun StartRoute(model: AppModel) {
     val start by model.start.collectOnMain()
-    StartScreen(start, onRetry = model::retryRestore, onOtherServer = model::useAnotherServer)
+    val linkWaiting by model.signInLinkWaiting.collectOnMain()
+    StartScreen(start, onRetry = model::retryRestore, onOtherServer = model::useAnotherServer, linkWaiting = linkWaiting)
 }
 
 @Composable
@@ -97,6 +99,7 @@ internal fun CodeSignInRoute(model: AppModel, state: CodeSignInScreenState) {
         CodeSignInActions(
             onLettersChange = store::onLettersChange,
             onSubmit = store::submit,
+            clean = ::formatTypedCode,
             onConfirm = store::confirm,
             onRetry = store::retry,
             onPassword = store::usePassword,

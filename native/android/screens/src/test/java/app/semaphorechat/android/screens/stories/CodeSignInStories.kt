@@ -7,10 +7,14 @@
 
 package app.semaphorechat.android.screens.stories
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import app.semaphorechat.android.PrivateText
 import app.semaphorechat.android.kit.stories.ALL_STORY_SIZES
 import app.semaphorechat.android.kit.stories.Story
@@ -88,6 +92,7 @@ val CODE_SIGN_IN_STORIES: List<Story> = listOf(
     Story("screen-code-typing", screen(typing)),
     Story("screen-code-typed", ALL_STORY_SIZES, screen(typed)),
     Story("screen-code-typed-wrong", screen(wrong)),
+    Story("screen-code-pasted-wrong", screen(typing.copy(error = "That isn't a Semaphore Chat code."))),
     Story("screen-code-question", ALL_STORY_SIZES, screen(question(SERVER, insecure = false))),
     Story("screen-code-question-insecure", screen(question("http://192.168.1.20:3000", insecure = true))),
     Story("screen-code-connecting", screen(CodeSignInScreenState.Progress("Connecting to $SERVER"))),
@@ -105,4 +110,5 @@ val CODE_SIGN_IN_STORIES: List<Story> = listOf(
     Story("screen-code-question-large-text", large(screen(question(LONG_SERVER, insecure = false)))),
     Story("screen-code-waiting-large-text", ALL_STORY_SIZES, large(screen(waiting()))),
     Story("screen-code-refused-large-text", large(screen(refused))),
+    Story("screen-code-waiting-320-large-text", large { Box(Modifier.width(320.dp)) { screen(waiting())() } }),
 )

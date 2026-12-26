@@ -35,7 +35,9 @@ class CodeSignInStoreTest {
 
         override fun view() = views.value
         override fun words() = CodeSignInWords("Scan", "Hint", "Type the code", "Prompt", "Enter", "Again", "Use a password")
-        override fun format(letters: String) = letters.uppercase()
+        override fun format(letters: String) = if (letters.length > 9) "" else letters.uppercase()
+        override fun notACode() = "That isn't a code."
+        override fun serverUrl(): String? = "https://chat.example.com"
 
         override fun openLink(url: String): Boolean {
             calls += "link"
@@ -138,6 +140,36 @@ class CodeSignInStoreTest {
         assertEquals(listOf("Signed in as Ana"), welcomes)
         assertEquals("cancel", core.calls.last())
         assertNull(state)
+    }
+
+    /** The store's own collector may run before the session's: the server is kept, and given once. */
+    @Test
+    fun theCodesServerIsKeptAfterTheStoreHasClearedTheAttempt() {
+        assertNull(store.takeServer())
+        type()
+        core.set(CodeSignInStep.SigningIn("chat.example.com"))
+        core.set(CodeSignInStep.SignedIn, "Signed in as Ana")
+        assertEquals("cancel", core.calls.last())
+        assertEquals("https://chat.example.com", store.takeServer())
+        assertNull("only once", store.takeServer())
+    }
+
+    /** The other order: the session's collector first, then the store's. */
+    @Test
+    fun theCodesServerGivenWhileSigningInIsNotKeptForTheNextSession() {
+        type()
+        core.set(CodeSignInStep.SigningIn("chat.example.com"))
+        assertEquals("https://chat.example.com", store.takeServer())
+        core.set(CodeSignInStep.SignedIn, "Signed in as Ana")
+        assertNull(store.takeServer())
+    }
+
+    @Test
+    fun pastedTextWithoutOneCodeSaysItIsNotOne() {
+        store.openTyping()
+        store.onLettersChange("chat.example.com")
+        assertEquals("", (state as CodeSignInScreenState.Typing).letters.text)
+        assertEquals("That isn't a code.", (state as CodeSignInScreenState.Typing).error)
     }
 
     @Test

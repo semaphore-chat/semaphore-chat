@@ -420,7 +420,6 @@ internal fun signInModel(view: SignInSettingsView, words: SignInWords): Instance
                 hint = words.codeSwitchHint,
                 on = on,
                 busy = change?.busy == true,
-                error = change?.error?.let(::viewErrorText),
             )
         },
         caption = words.settingsCaption,
@@ -831,6 +830,7 @@ class InstanceAdminStore(
     fun close(section: InstanceAdminSection) {
         synchronized(lock) {
             if (state.value.section != section) return
+            if (section == InstanceAdminSection.SignIn) codeSwitchError = null
             state.value = if (section == InstanceAdminSection.Invites) {
                 state.value.copy(section = null, invites = state.value.invites.copy(createdLink = null))
             } else {
@@ -2073,7 +2073,8 @@ class InstanceAdminStore(
     private fun readSignIn() {
         synchronized(readLock) {
             if (state.value.rights?.signIn != true) return
-            val page = backend.signInSettings()
+            val read = backend.signInSettings()
+            val page = read.copy(codeSwitch = read.codeSwitch?.copy(error = codeSwitchError))
             synchronized(lock) {
                 if (state.value.section != InstanceAdminSection.SignIn) return
                 state.value = state.value.copy(signIn = page)
@@ -2081,15 +2082,23 @@ class InstanceAdminStore(
         }
     }
 
-    /** The "Sign in with a code" switch. Core says whether it is on, busy or failed. */
+    /**
+     * Why the switch's last change was refused, until the page is left. Core keeps one failure for
+     * every instance-settings save, so its own would show another page's here.
+     */
+    @Volatile
+    private var codeSwitchError: String? = null
+
+    /** The "Sign in with a code" switch. Core says whether it is on or busy. */
     fun setCodeSignIn(on: Boolean) {
         val switch = state.value.signIn?.codeSwitch ?: return
         if (switch.busy || switch.on == on) return
+        codeSwitchError = null
         scope.launch {
             try {
                 backend.setCodeSignIn(on)
-            } catch (_: CoreException) {
-                // The view holds the refusal.
+            } catch (failure: CoreException) {
+                codeSwitchError = failureText(failure, InstanceSettingsText.SAVE_FAILED)
             }
             readSignIn()
         }
@@ -2230,6 +2239,7 @@ class InstanceAdminStore(
 
     /** The session ended, or another account or server came: back to the state before any read. */
     fun reset(): Unit = synchronized(lock) {
+        codeSwitchError = null
         searchJob?.cancel()
         searchJob = null
         communitySearchJob?.cancel()

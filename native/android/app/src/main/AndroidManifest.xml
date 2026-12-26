@@ -149,12 +149,15 @@
         <!-- A sign-in code opened from outside: the server's /#/link page sends the browser to an
              intent for this package, app.semaphorechat.android://link?server=…&v=1&s=…. Any app may
              send one, so core asks "Sign in to …?" before anything is sent. As the receiver above:
-             it shows nothing and brings MainActivity up. -->
+             it shows nothing and brings MainActivity up.
+             No task affinity: as the root of a cold start it would take the app's task out of
+             Recents with it, and leave the link in the task's own intent. -->
         <activity
             android:name=".LinkSignInActivity"
             android:exported="true"
             android:excludeFromRecents="true"
             android:noHistory="true"
+            android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

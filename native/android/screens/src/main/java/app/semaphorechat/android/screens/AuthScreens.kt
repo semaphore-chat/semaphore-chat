@@ -105,6 +105,9 @@ object StartText {
     const val CHANGE_SERVER = "Change server"
 
     fun signingIn(server: String) = "Signing in to $server"
+
+    /** A sign-in link opened while this screen waits for a server: [button] is how to leave it. */
+    fun linkWaiting(button: String) = "To use the sign-in link you opened, choose \"$button\"."
 }
 
 /** The signed-out screens' frame: the wordmark, then one island, centred and scrolling. */
@@ -689,7 +692,7 @@ fun hostOf(url: String): String = url.substringAfter("://").trimEnd('/')
  * (and starts the core again to get there). An unreachable server keeps the stored session.
  */
 @Composable
-fun StartScreen(state: StartState, onRetry: () -> Unit, onOtherServer: () -> Unit) {
+fun StartScreen(state: StartState, onRetry: () -> Unit, onOtherServer: () -> Unit, linkWaiting: Boolean = false) {
     Box(
         modifier = Modifier.fillMaxSize().background(Kit.palette.ground).safeDrawingPadding().padding(Tokens.Layout.Gutter),
         contentAlignment = Alignment.Center,
@@ -725,6 +728,7 @@ fun StartScreen(state: StartState, onRetry: () -> Unit, onOtherServer: () -> Uni
                         modifier = Modifier.fillMaxWidth(),
                     )
                     val leave = if (state.code == StartState.STORE_UNREADABLE) StartText.SIGN_IN_AGAIN else StartText.OTHER_SERVER
+                    if (linkWaiting) Text(StartText.linkWaiting(leave), centred = true)
                     Row { Button(leave, onClick = onOtherServer, variant = ButtonVariant.Text) }
                 }
                 is StartState.TooOld -> {
@@ -735,6 +739,7 @@ fun StartScreen(state: StartState, onRetry: () -> Unit, onOtherServer: () -> Uni
                         action = AlertAction(StartText.TRY_AGAIN, onRetry),
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    if (linkWaiting) Text(StartText.linkWaiting(StartText.CHANGE_SERVER), centred = true)
                     Row { Button(StartText.CHANGE_SERVER, onClick = onOtherServer, variant = ButtonVariant.Text) }
                 }
             }

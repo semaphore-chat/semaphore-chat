@@ -258,6 +258,14 @@ val SCREEN_STORIES: List<Story> = listOf(
             none,
         )
     },
+    Story("screen-start-unreachable-link-waiting") {
+        StartScreen(
+            StartState.Unreachable("https://chat.lumen.studio", "CLIENT_UNREACHABLE", "Can't reach the server."),
+            none,
+            none,
+            linkWaiting = true,
+        )
+    },
     Story("screen-start-tls-refused") {
         StartScreen(
             StartState.Unreachable("https://chat.lumen.studio", "CLIENT_TLS", TLS.message, TLS.title),

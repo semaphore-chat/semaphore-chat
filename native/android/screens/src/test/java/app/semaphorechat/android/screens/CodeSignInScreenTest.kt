@@ -23,6 +23,30 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import android.text.InputType
+import android.view.inputmethod.EditorInfo
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.platform.InterceptPlatformTextInput
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.performTextInputSelection
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.text.TextRange
+import kotlinx.coroutines.awaitCancellation
+import org.junit.Assert.assertTrue
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import app.semaphorechat.android.kit.Text
+import app.semaphorechat.android.kit.TextVariant
+import org.robolectric.annotation.GraphicsMode
 import app.semaphorechat.android.PrivateText
 import app.semaphorechat.android.kit.KitRoot
 import app.semaphorechat.android.kit.SemaphoreTheme
@@ -120,6 +144,102 @@ class CodeSignInScreenTest {
         compose.onNode(hasText("Can't reach it.")).assertExists()
         press(CodeSignInText.CANCEL)
         assertEquals(listOf("cancel"), calls)
+    }
+
+    /** TalkBack hears the screen change, and the digits arrive. */
+    @Test
+    fun theWaitAndEveryEndOfItAreSaid() {
+        var state by mutableStateOf<CodeSignInScreenState>(CodeSignInScreenState.Progress("Connecting to x"))
+        compose.setContent { themed { CodeSignInScreen(state, actions) } }
+        fun pane(title: String) = compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, title)).assertExists()
+        pane("Connecting to x")
+        state = CodeSignInScreenState.Waiting("Approve", "Same", PrivateText("482 913"), "x")
+        compose.waitForIdle()
+        pane("Approve")
+        compose.onNode(
+            hasContentDescription("4 8 2 9 1 3") and
+                SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite),
+        ).assertExists()
+        for (title in listOf("The sign-in was refused.", "This code has expired.", "This code was already used.")) {
+            state = CodeSignInScreenState.Failed(title, "")
+            compose.waitForIdle()
+            pane(title)
+        }
+    }
+
+    /** A letter core drops, or one typed in the middle, leaves the cursor where it was. */
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun theCursorStaysWhereItIsTyped() {
+        var letters by mutableStateOf("KXRT-WMP")
+        val format = { typed: String ->
+            typed.uppercase().filter { it in "BCDFGHJKLMNPQRSTVWXZ" }.take(8).chunked(4).joinToString("-")
+        }
+        compose.setContent {
+            themed {
+                CodeSignInScreen(
+                    CodeSignInScreenState.Typing("Type the code", "Enter it.", PrivateText(letters)),
+                    CodeSignInActions(onLettersChange = { letters = format(it) }, clean = format),
+                )
+            }
+        }
+        val field = compose.onNode(hasSetTextAction())
+        field.performClick()
+        field.performTextInputSelection(TextRange(2))
+        for (letter in "abd") field.performTextInput(letter.toString())
+        compose.waitForIdle()
+        assertEquals("KXBD-RTWM", letters)
+    }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test
+    fun theKeyboardNeitherSuggestsNorLearnsTheLetters() {
+        var info: EditorInfo? = null
+        compose.setContent {
+            themed {
+                InterceptPlatformTextInput({ request, _ ->
+                    info = EditorInfo().also { request.createInputConnection(it) }
+                    awaitCancellation()
+                }) {
+                    CodeSignInScreen(CodeSignInScreenState.Typing("T", "B", PrivateText("")), actions)
+                }
+            }
+        }
+        compose.onNode(hasSetTextAction()).performClick()
+        compose.waitForIdle()
+        val asked = info!!
+        assertTrue(asked.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0)
+        assertTrue(asked.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0)
+        assertTrue(asked.inputType and InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS != 0)
+    }
+
+    @Test
+    fun theStartScreenSaysALinkIsWaiting() {
+        var waiting by mutableStateOf(false)
+        compose.setContent {
+            themed { StartScreen(StartState.Unreachable("https://x", "CLIENT_UNREACHABLE", ""), {}, {}, linkWaiting = waiting) }
+        }
+        val said = hasText("To use the sign-in link you opened, choose \"Use another server\".")
+        compose.onNode(said).assertDoesNotExist()
+        waiting = true
+        compose.waitForIdle()
+        compose.onNode(said).assertExists()
+    }
+
+    /** A 320dp phone leaves the island about 260dp; the digits stay whole, on one line. */
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test
+    fun theDigitsStayOnOneLineOnANarrowPhoneWithLargeText() {
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+                themed { Text("482 913", Modifier.width(240.dp), variant = TextVariant.Digits) }
+            }
+        }
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNode(hasText("482 913")).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        val laid = layouts.single()
+        assertEquals(1, laid.lineCount)
+        assertFalse(laid.didOverflowWidth)
     }
 
     @Test

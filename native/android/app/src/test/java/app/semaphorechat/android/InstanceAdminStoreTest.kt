@@ -62,6 +62,13 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.semaphore.AdminUserActions
+import uniffi.semaphore.AdminAction
+import uniffi.semaphore.AdminActionKind
+import uniffi.semaphore.AdminActionState
+import uniffi.semaphore.AdminOp
+import uniffi.semaphore.ErrorView
+import uniffi.semaphore.SignInSettingsView
+import uniffi.semaphore.signInWords
 import uniffi.semaphore.AdminUserQuery
 import uniffi.semaphore.AdminUserRow
 import uniffi.semaphore.CoreException
@@ -132,6 +139,7 @@ class InstanceAdminStoreTest {
 
     private inner class FakeBackend : InstanceAdminBackend {
         var heldRead: HeldRead? = null
+        var codeSignInFails = false
         private val heldCalls = AtomicInteger(0)
         val firstHeld = CountDownLatch(1)
         val releaseHeld = CountDownLatch(1)
@@ -400,6 +408,7 @@ class InstanceAdminStoreTest {
 
         override suspend fun setCodeSignIn(on: Boolean) {
             codeSignIns += on
+            if (codeSignInFails) throw CoreException.Refused("FORBIDDEN", "Not yours to change")
             signIn = signIn.copy(codeSwitch = signIn.codeSwitch?.copy(on = on))
         }
 
@@ -696,6 +705,46 @@ class InstanceAdminStoreTest {
         testScheduler.runCurrent()
         assertEquals(listOf(false), core.codeSignIns.toList())
         assertEquals(false, store.model.value.signIn?.codeSwitch?.on)
+    }
+
+    @Test
+    fun aRefusedSwitchSaysSoUntilThePageIsLeft() = runTest {
+        val core = FakeBackend()
+        core.rights = all.copy(signIn = true)
+        core.signIn = core.signIn.copy(codeSwitch = CodeSwitchModel("Sign in with a code", "Hint", on = true))
+        core.codeSignInFails = true
+        val store = InstanceAdminStore(core, this)
+        store.read()
+        store.open(InstanceAdminSection.SignIn)
+        store.setCodeSignIn(false)
+        testScheduler.runCurrent()
+        val switch = { store.model.value.signIn!!.codeSwitch!! }
+        assertEquals("Not yours to change", switch().error)
+        assertEquals(true, switch().on)
+        store.refresh(setOf(ViewKey.InstanceSettings), requested = false)
+        assertEquals("kept over a read", "Not yours to change", switch().error)
+        store.close(InstanceAdminSection.SignIn)
+        store.open(InstanceAdminSection.SignIn)
+        assertNull(switch().error)
+    }
+
+    /** Core keeps one failure for every instance-settings save: the switch shows only its own. */
+    @Test
+    fun aSaveThatFailedOnAnotherPageIsNotTheSwitchs() {
+        val failed = AdminActionState(
+            AdminAction(AdminActionKind.UPDATE_INSTANCE_SETTINGS, null),
+            false,
+            null,
+            ErrorView("FORBIDDEN", "That name is taken", false, null),
+        )
+        val view = SignInSettingsView(
+            LoadState.Ready,
+            emptyList(),
+            "https://x",
+            true,
+            AdminOp(false, null, null, null, listOf(failed), emptyList()),
+        )
+        assertNull(signInModel(view, signInWords()).codeSwitch!!.error)
     }
 
     @Test

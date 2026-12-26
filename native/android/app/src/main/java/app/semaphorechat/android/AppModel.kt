@@ -189,6 +189,11 @@ class AppModel(
         welcomeState.value = null
     }
 
+    private val linkWaitingState = MutableStateFlow(false)
+
+    /** A sign-in link is held until the start screen is left. */
+    val signInLinkWaiting: StateFlow<Boolean> = linkWaitingState
+
     /** Signing in with a code, over the signed-out screens. */
     val codeSignIn by lazy {
         CodeSignInStore(
@@ -646,17 +651,24 @@ class AppModel(
      * does anything with it, and says so when there is a session already. Never logged.
      */
     fun openSignInLink(url: String) {
-        synchronized(linkLock) { pendingSignInLink = url }
+        synchronized(linkLock) {
+            pendingSignInLink = url
+            linkWaitingState.value = true
+        }
         if (wasSignedIn || navigator.top != Route.Start) deliverSignInLink()
     }
 
     private fun deliverSignInLink() {
-        synchronized(linkLock) { pendingSignInLink.also { pendingSignInLink = null } }?.let(codeSignIn::openLink)
+        synchronized(linkLock) {
+            linkWaitingState.value = false
+            pendingSignInLink.also { pendingSignInLink = null }
+        }?.let(codeSignIn::openLink)
     }
 
     /** "Use a password" for a code from outside: [server]'s sign-in screen, unless it is showing. */
     private fun passwordSignInOn(server: String) {
-        if (signInState.value?.server?.url?.removePrefix("https://") == server) return
+        // The server's sign-in stays behind the connect screen after Back and "Use another server".
+        if (navigator.top == Route.SignIn && signInState.value?.server?.url?.removePrefix("https://") == server) return
         toConnect("", notice = null)
         onUrlChange(server)
         connect()
@@ -835,7 +847,7 @@ class AppModel(
             is SessionState.SignedIn -> if (!wasSignedIn) {
                 stopAutomaticRetry(resetFailures = true)
                 // A code can sign in to another server than the screen under it is for.
-                server = codeServer() ?: signInState.value?.server?.url ?: lastServer ?: connectState.value.url
+                server = codeSignIn.takeServer() ?: signInState.value?.server?.url ?: lastServer ?: connectState.value.url
                 remoteContent?.serverChanged(server)
                 store.communityAdd.server = server
                 voice?.server = server
@@ -928,9 +940,6 @@ class AppModel(
             else -> Unit
         }
     }
-
-    /** The server a code is signing in to, else null. */
-    private fun codeServer(): String? = if (codeSignIn.signingIn()) core.serverInfo()?.url else null
 
     /**
      * The Lounge opened before the communities had: pick the one last opened here, else the

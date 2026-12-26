@@ -30,6 +30,12 @@ interface CodeSignInBackend {
     fun words(): CodeSignInWords
     fun format(letters: String): String
 
+    /** The server core is on: while a code signs in, the code's. */
+    fun serverUrl(): String?
+
+    /** Core's words for a text that holds no sign-in code. */
+    fun notACode(): String
+
     /** Whether [url] was a sign-in link; throws with why it started nothing. */
     fun openLink(url: String): Boolean
     fun type(letters: String)
@@ -44,6 +50,8 @@ class CoreCodeSignIn(private val core: SemaphoreCoreInterface) : CodeSignInBacke
     override fun view(): CodeSignInView = core.codeSignIn()
     override fun words(): CodeSignInWords = uniffi.semaphore.codeSignInWords()
     override fun format(letters: String): String = uniffi.semaphore.formatTypedCode(letters)
+    override fun serverUrl(): String? = core.serverInfo()?.url
+    override fun notACode(): String = uniffi.semaphore.notASignInCode()
     override fun openLink(url: String): Boolean = core.openSignInLink(url)
     override fun type(letters: String) = core.typeSignInCode(letters)
     override fun proceed() = core.continueCodeSignIn()
@@ -78,6 +86,12 @@ class CodeSignInStore(
     /** The attempt was typed here: its server's sign-in is underneath, and it can be typed again. */
     private var typed = false
 
+    /** The server of a code that signed in, kept until the session takes it ([takeServer]). */
+    private var signedInServer: String? = null
+
+    /** The session took this attempt's server before the store saw it signed in. */
+    private var taken = false
+
     init {
         scope.launch { views.collect { publish() } }
     }
@@ -92,13 +106,17 @@ class CodeSignInStore(
 
     @Synchronized
     fun onLettersChange(letters: String) {
-        typing = typing?.copy(letters = PrivateText(backend.format(letters)), error = null)
+        val kept = backend.format(letters)
+        // A pasted text with no one code in it leaves the field empty, and says why.
+        val error = backend.notACode().takeIf { kept.isEmpty() && letters.length > 1 }
+        typing = typing?.copy(letters = PrivateText(kept), error = error)
         publish()
     }
 
     @Synchronized
     fun submit() {
         val entry = typing ?: return
+        forgetServer()
         try {
             backend.type(entry.letters.text)
             typing = null
@@ -115,6 +133,7 @@ class CodeSignInStore(
         // Core leaves an attempt under way alone, and so does this.
         if (backend.view().step.underWay()) return
         try {
+            forgetServer()
             if (!backend.openLink(url)) return
             typing = null
             typed = false
@@ -125,7 +144,9 @@ class CodeSignInStore(
     }
 
     /** "Sign in" and "Continue", on the question. */
+    @Synchronized
     fun confirm() {
+        forgetServer()
         backend.proceed()
         publish()
     }
@@ -163,8 +184,27 @@ class CodeSignInStore(
 
     fun setShown(shown: Boolean) = backend.shown(shown)
 
-    /** Whether core is signing in: the session that opens is on the code's server. */
-    fun signingIn(): Boolean = backend.view().step.let { it is CodeSignInStep.SigningIn || it == CodeSignInStep.SignedIn }
+    /**
+     * For the session that opens: the code's server, once, or null when no code is signing in. The
+     * session and the store's own view of core arrive on different threads, in either order: this
+     * answers from core while the attempt is there, else from what the store kept of it.
+     */
+    @Synchronized
+    fun takeServer(): String? {
+        signedInServer?.let {
+            signedInServer = null
+            return it
+        }
+        val step = backend.view().step
+        if (step !is CodeSignInStep.SigningIn && step != CodeSignInStep.SignedIn) return null
+        taken = true
+        return backend.serverUrl()
+    }
+
+    private fun forgetServer() {
+        signedInServer = null
+        taken = false
+    }
 
     /** The screen for core's view as it is now, which may be newer than the one that was sent. */
     @Synchronized
@@ -184,6 +224,8 @@ class CodeSignInStore(
                 CodeSignInScreenState.Waiting(view.title, view.body, step.digits, step.server, view.alert)
             CodeSignInStep.SignedIn -> {
                 typing = null
+                if (!taken) signedInServer = backend.serverUrl()
+                taken = false
                 onSignedIn(view.title)
                 backend.cancel()
                 null

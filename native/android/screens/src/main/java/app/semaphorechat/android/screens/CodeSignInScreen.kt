@@ -12,6 +12,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import app.semaphorechat.android.PrivateText
 import app.semaphorechat.android.kit.Alert
@@ -82,6 +86,8 @@ sealed interface CodeSignInScreenState {
 class CodeSignInActions(
     val onLettersChange: (String) -> Unit = {},
     val onSubmit: () -> Unit = {},
+    /** What the caller keeps of a typed text (core's formatting). */
+    val clean: (String) -> String = { it },
     val onConfirm: () -> Unit = {},
     val onRetry: () -> Unit = {},
     val onPassword: () -> Unit = {},
@@ -104,6 +110,7 @@ fun CodeSignInScreen(state: CodeSignInScreenState, actions: CodeSignInActions) {
                     label = state.title,
                     labelHidden = true,
                     type = TextFieldType.Code,
+                    clean = { actions.clean(it).replace("-", "") },
                     error = state.error,
                     imeAction = ImeAction.Done,
                     onImeAction = { if (full) actions.onSubmit() },
@@ -130,9 +137,12 @@ fun CodeSignInScreen(state: CodeSignInScreenState, actions: CodeSignInActions) {
                 val spoken = state.digits.text.filter(Char::isDigit).toList().joinToString(" ")
                 Text(
                     state.digits.text,
-                    variant = TextVariant.Title,
+                    variant = TextVariant.Digits,
                     centred = true,
-                    modifier = Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = spoken },
+                    modifier = Modifier.fillMaxWidth().clearAndSetSemantics {
+                        contentDescription = spoken
+                        liveRegion = LiveRegionMode.Polite
+                    },
                 )
                 Text(state.body, centred = true, modifier = Modifier.fillMaxWidth())
                 Text(state.server, tone = TextTone.Secondary, centred = true, modifier = Modifier.fillMaxWidth())
@@ -157,7 +167,9 @@ fun CodeSignInScreen(state: CodeSignInScreenState, actions: CodeSignInActions) {
 }
 
 @Composable
-private fun Heading(title: String) = Text(title, variant = TextVariant.Title, heading = true)
+private fun Heading(title: String) =
+    // A pane title: TalkBack says it each time the screen moves on, to the wait's end too.
+    Text(title, variant = TextVariant.Title, heading = true, modifier = Modifier.semantics { paneTitle = title })
 
 @Composable
 private fun Primary(label: String, onClick: () -> Unit, enabled: Boolean = true) =

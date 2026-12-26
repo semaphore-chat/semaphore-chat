@@ -8,7 +8,10 @@
 package app.semaphorechat.android
 
 import app.semaphorechat.android.screens.CodeSignInScreenState
+import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.Route
+import kotlinx.coroutines.runBlocking
+import uniffi.semaphore.Conversation
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URI
@@ -74,7 +77,7 @@ class CodeSignInFlowJvmTest {
         val secrets = MemorySecrets()
     }
 
-    private fun launch(device: Device): Run {
+    private fun launch(device: Device, last: MemoryLastCommunity = MemoryLastCommunity()): Run {
         val pipe = EventPipe()
         val host = runBlocking {
             start(
@@ -87,7 +90,7 @@ class CodeSignInFlowJvmTest {
         }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val store = CoreStore(host.core(), scope, pipe.events)
-        return Run(host, AppModel(host.core(), store, scope, MemoryLastCommunity(), host.lastServer()), scope, pipe)
+        return Run(host, AppModel(host.core(), store, scope, last, host.lastServer()), scope, pipe)
     }
 
     private val timeoutMs: Long = if (System.getenv("CI") == "true") 60_000 else 20_000
@@ -257,6 +260,89 @@ class CodeSignInFlowJvmTest {
             run.model.codeSignIn.usePassword()
             assertNull(run.screen())
             until("the probe") { run.model.connect.value.insecure != null }
+        } finally {
+            run.close()
+        }
+    }
+
+    /** The ids of `me`'s communities, as a password sign-in lists them. */
+    private fun communityIds(): List<String> {
+        val run = launch(Device())
+        try {
+            runBlocking { run.host.core().signIn(server!!, "me", "pw") }
+            fun listed() = (run.model.store.communities.value as? Load.Ready)?.value.orEmpty()
+            until("the communities") { listed().isNotEmpty() }
+            return listed().map { it.id }
+        } finally {
+            run.close()
+        }
+    }
+
+    /**
+     * A link approved through to signed in: the session, a message link and the remembered
+     * community are the link's server's, whatever screen was underneath ([under] sets one up).
+     */
+    private fun aLinkSignsInToItsOwnServer(under: (AppModel) -> Unit) {
+        assumeTrue("android.sh passes the fake server", server != null)
+        val last = MemoryLastCommunity()
+        val computer = Computer()
+        val remembered = communityIds().also { assertEquals(true, it.size > 1) }.last()
+        last.values[server!!] = remembered
+        val run = launch(Device(), last)
+        try {
+            under(run.model)
+            run.model.openSignInLink(computer.link)
+            run.model.codeSignIn.confirm()
+            run.waiting()
+            computer.approve()
+            run.signedIn()
+            until("a community") { (run.model.navigator.top as? Route.Community)?.id != null }
+            assertEquals(server, run.model.server)
+            assertEquals(remembered, (run.model.navigator.top as Route.Community).id)
+            val message = run.model.messageLink(Conversation.Channel("c"), remembered, "m")!!
+            assertEquals(message, true, message.startsWith("$server/"))
+            run.model.openCommunity(remembered)
+            assertEquals(setOf(server), last.values.keys)
+        } finally {
+            run.close()
+        }
+    }
+
+    @Test
+    fun aLinkWithNothingUnderneathSignsInToItsOwnServer() = aLinkSignsInToItsOwnServer {}
+
+    @Test
+    fun aLinkOverAnotherServersSignInSignsInToItsOwnServer() = aLinkSignsInToItsOwnServer { model ->
+        // The same fake server under another name: another server to the app.
+        val other = server!!.replace("127.0.0.1", "localhost")
+        assertEquals(false, other == server)
+        model.onUrlChange(other)
+        model.connect()
+        until("the probe") { !model.connect.value.probing }
+        model.continueInsecure()
+        assertEquals(other, model.signIn.value!!.server.url)
+    }
+
+    @Test
+    fun aPasswordAfterALinkLandsOnSignInWhenItsSignInWasLeft() {
+        assumeTrue("android.sh passes the fake server", server != null)
+        val run = launch(Device())
+        try {
+            toSignIn(run.model)
+            run.model.changeServer()
+            assertEquals(Route.Connect, run.model.navigator.top)
+            // Another address half typed: nothing of the first server's connect screen is left.
+            run.model.onUrlChange("chat.example.org")
+            val computer = Computer()
+            run.model.openSignInLink(computer.link)
+            run.model.codeSignIn.confirm()
+            run.waiting()
+            computer.refuse()
+            until("the refusal") { run.screen() is CodeSignInScreenState.Failed }
+            run.model.codeSignIn.usePassword()
+            until("the probe") { run.model.connect.value.insecure != null || run.model.navigator.top == Route.SignIn }
+            run.model.continueInsecure()
+            assertEquals(Route.SignIn, run.model.navigator.top)
         } finally {
             run.close()
         }

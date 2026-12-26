@@ -144,6 +144,18 @@ class DeviceLinkSignInTest {
         runBlocking { SemaphoreHost.shutdownForTest() }
     }
 
+    /** The task a cold link made is the app's own: listed in Recents, and started by no link. */
+    private fun appIsInRecentsWithoutTheSecret(secret: String) {
+        val tasks = context.getSystemService(android.app.ActivityManager::class.java).appTasks.map { it.taskInfo.baseIntent }
+        assertEquals("a task's base intent holds the secret", 0, tasks.count { secret in it.toUri(0) })
+        val listed = tasks.filter { it.flags and android.content.Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS == 0 }
+        assertEquals(
+            "the app's task, listed in Recents: $listed",
+            listOf(MainActivity::class.java.name),
+            listed.mapNotNull { it.component?.className }.distinct(),
+        )
+    }
+
     @Test
     fun aTypedCodeSignsIn() {
         val server = server()
@@ -192,6 +204,7 @@ class DeviceLinkSignInTest {
                 "am start -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -p ${context.packageName} -d $link",
             ).close()
             waitFor(hasText("You opened a sign-in code from another app."))
+            appIsInRecentsWithoutTheSecret(computer.secret)
             assertEquals("nothing was sent yet", "waiting", field(computer.status(), "status"))
             press(SignInText.SIGN_IN)
             waitFor(hasText("Now approve on your computer"))
