@@ -1564,7 +1564,7 @@ pub(super) mod tests {
         let settings = config.settings.clone();
         AppRoot {
             server_id: semaphore_ui::kit::story_server(),
-            legacy_address: None,
+            volumes_of: None,
             config: Rc::new(config),
             activity: Arc::new(crate::runtime::Activity::default()),
             services: None,

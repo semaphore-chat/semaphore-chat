@@ -891,3 +891,132 @@ fn signing_out_forgets_the_system_choice(cx: &mut TestAppContext) {
     app.pump(cx);
     assert!(forgotten() >= 1);
 }
+
+/// Signs out, and in again as `user` on the same address.
+fn change_account(app: &mut App, cx: &mut TestAppContext, user: &str) {
+    app.runtime
+        .block_on(app.core.core.sign_out())
+        .expect("signed out");
+    app.pump(cx);
+    app.core.backend.w3.answer(
+        "profile",
+        crate::conversation::reopen_tests::common::user_json(user),
+    );
+    app.runtime
+        .block_on(
+            app.core
+                .core
+                .sign_in("http://server".into(), user.into(), "pw".into()),
+        )
+        .expect("signed in");
+    app.pump(cx);
+}
+
+/// What the engine was last told about `identity`, of the orders that start with `what`.
+fn engine_has(app: &App, what: &str, identity: &str) -> Option<String> {
+    asked(app, &format!("{what} {identity} ")).pop()
+}
+
+#[gpui_kit::test]
+fn the_next_account_hears_none_of_the_last_ones_volumes_or_mutes(cx: &mut TestAppContext) {
+    // Saved by an older build: the first account's from its first sign-in, and nobody else's.
+    let mut app = sound_app(cx, |settings| {
+        settings.user_volumes.insert("u-bob".into(), 40);
+        settings.screen_share_volumes.insert("u-bob".into(), 30);
+        settings.soundboard_muted.insert("u-ann".into());
+    });
+    let join = |app: &App, cx: &mut TestAppContext| {
+        app.app.root.update(cx, |root, _| root.prepare_join());
+    };
+    join(&app, cx);
+    let has = |app: &App| {
+        [
+            engine_has(app, "volume", "u-bob"),
+            engine_has(app, "share-volume", "u-bob"),
+            engine_has(app, "board-muted", "u-ann"),
+        ]
+        .map(Option::unwrap)
+    };
+    assert_eq!(
+        has(&app),
+        [
+            "volume u-bob 40",
+            "share-volume u-bob 30",
+            "board-muted u-ann true"
+        ]
+    );
+    let lifted = [
+        "volume u-bob 100",
+        "share-volume u-bob 100",
+        "board-muted u-ann false",
+    ];
+
+    change_account(&mut app, cx, "u-two");
+    join(&app, cx);
+    assert_eq!(has(&app), lifted);
+    assert!(app.core.core.soundboard_muted().is_empty());
+    app.app.root.read_with(cx, |root, _| {
+        let account = root.people().expect("signed in");
+        assert!(account.scope.ends_with(" u-two"), "{}", account.scope);
+        let settings = root.settings.get();
+        assert!(settings.user_volumes_of(&account).is_empty());
+        assert_eq!(settings.user_volumes["u-bob"], 40);
+    });
+}
+
+/// A view that draws one picture from the cache.
+struct Probe(Entity<semaphore_ui::messages::LruImageCache>);
+
+impl Render for Probe {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let resource = Resource::Embedded("semaphore-file/none".into());
+        img(ImageSource::Resource(resource))
+            .image_cache(&self.0)
+            .size(px(10.))
+    }
+}
+
+/// A change of server in one run keeps the run's id: no decoded picture stays under it.
+#[gpui_kit::test]
+fn a_sign_out_releases_the_avatar_pictures(cx: &mut TestAppContext) {
+    let mut app = sound_app(cx, |_| {});
+    let cache = cx.update(|cx| cx.global::<semaphore_ui::kit::AvatarImages>().cache.clone());
+    let (_, probe) = cx.add_window_view(|_, _| Probe(cache.clone()));
+    probe.run_until_parked();
+    assert_eq!(cache.read_with(probe, |cache, _| cache.entries()), 1);
+    // Gone, or a redraw would load the picture again.
+    probe.update(|window, _| window.remove_window());
+    probe.run_until_parked();
+    app.runtime
+        .block_on(app.core.core.sign_out())
+        .expect("signed out");
+    app.pump(cx);
+    assert_eq!(cache.read_with(cx, |cache, _| cache.entries()), 0);
+}
+
+/// A download on its way when its server's files are cleared is not put back.
+#[gpui_kit::test]
+fn a_file_that_lands_after_a_sign_out_is_dropped(cx: &mut TestAppContext) {
+    use semaphore_ui::messages::MediaSource as _;
+    let mut app = sound_app(cx, |_| {});
+    // A store of this test's own: other tests clear the process's.
+    let media = app.app.root.read_with(cx, |root, _| {
+        let media = root.media.as_ref().expect("the media");
+        crate::files::AppMedia {
+            server: media.server.clone(),
+            core: media.core.clone(),
+            exec: media.exec.clone(),
+            store: Default::default(),
+            previews: media.previews.clone(),
+            arrived: media.arrived.clone(),
+            community: Default::default(),
+            upload_previews: Default::default(),
+        }
+    });
+    let path = crate::files::file_path(&media.server, "late", false);
+    media.avatar("late");
+    assert_eq!(media.store.fetching(), 1);
+    media.store.clear(&media.server);
+    app.pump(cx);
+    assert_eq!(media.store.have(&path), crate::files::Have::Nothing);
+}

@@ -177,6 +177,8 @@ struct StoreInner {
     slots: HashMap<String, Slot>,
     bytes: usize,
     tick: u64,
+    /// How often each server was cleared, by [`server_prefix`].
+    cleared: HashMap<String, u64>,
 }
 
 /// What the store has for a path.
@@ -290,8 +292,37 @@ impl FileStore {
         fetched: Result<Vec<u8>, FetchFailure>,
         now: Instant,
     ) -> Stored {
+        let accepted = Self::accept(fetched);
+        Self::put(&mut self.lock(), path, accepted, now)
+    }
+
+    /// How often `server` was cleared: a fetch takes it along, for [`Self::finish_since`].
+    pub fn generation(&self, server: &ServerId) -> u64 {
+        let of = server_prefix(server);
+        self.lock().cleared.get(&of).copied().unwrap_or(0)
+    }
+
+    /// [`Self::finish`] for a fetch begun at `generation`. `None`: the server was cleared since,
+    /// and the answer is dropped, leaving a later fetch of the same path as it is.
+    pub fn finish_since(
+        &self,
+        server: &ServerId,
+        generation: u64,
+        path: &str,
+        fetched: Result<Vec<u8>, FetchFailure>,
+    ) -> Option<Stored> {
+        let accepted = Self::accept(fetched);
+        let of = server_prefix(server);
+        let mut inner = self.lock();
+        (inner.cleared.get(&of).copied().unwrap_or(0) == generation)
+            .then(|| Self::put(&mut inner, path, accepted, Instant::now()))
+    }
+
+    fn accept(
+        fetched: Result<Vec<u8>, FetchFailure>,
+    ) -> Result<(Vec<u8>, budget::Plan), FetchFailure> {
         // Bytes that arrived and can't be drawn are a refusal: they'd be the same next time.
-        let accepted = fetched
+        fetched
             .and_then(|bytes| {
                 decodable(&bytes)
                     .map_err(|refusal| format!("{refusal:?}"))
@@ -303,8 +334,15 @@ impl FileStore {
                 // file and not counted by the budget.
                 bytes.shrink_to_fit();
                 (bytes, plan)
-            });
-        let mut inner = self.lock();
+            })
+    }
+
+    fn put(
+        inner: &mut StoreInner,
+        path: &str,
+        accepted: Result<(Vec<u8>, budget::Plan), FetchFailure>,
+        now: Instant,
+    ) -> Stored {
         match accepted {
             Ok((bytes, plan)) => {
                 inner.tick += 1;
@@ -320,7 +358,7 @@ impl FileStore {
                 if let Some(Slot::Ready { bytes, .. }) = previous {
                     inner.bytes -= bytes.len();
                 }
-                Self::evict(&mut inner, path);
+                Self::evict(inner, path);
                 match plan {
                     budget::Plan::FirstFrame => Stored::FirstFrame,
                     _ => Stored::Kept,
@@ -470,6 +508,7 @@ impl FileStore {
     pub fn clear(&self, server: &ServerId) {
         let of = server_prefix(server);
         let mut inner = self.lock();
+        *inner.cleared.entry(of.clone()).or_default() += 1;
         inner.slots.retain(|path, _| !path.starts_with(&of));
         let kept = inner
             .slots
@@ -581,6 +620,7 @@ pub fn third_party(
         let (previews, store, arrived) = (previews.clone(), store.clone(), arrived.clone());
         let handle = exec.handle().clone();
         let url = url.to_owned();
+        let (server, generation) = (server.clone(), store.generation(server));
         exec.fire(async move {
             let report = previews.fetch_report(&url, kind.max_bytes()).await;
             let (kept, fetched_path) = (store.clone(), path.clone());
@@ -588,10 +628,14 @@ pub fn third_party(
                 .spawn_blocking(move || {
                     let mut report = report;
                     let result = third_party_answer(&mut report);
-                    let outcome = if previews.allowed() {
+                    let outcome = if store.generation(&server) != generation {
+                        "dropped: signed out meanwhile".into()
+                    } else if previews.allowed() {
                         // The budget reads the header, and may decode one frame: off the workers.
                         // A failed fetch comes back as "not drawn: <why>".
-                        store.finish(&path, result).label()
+                        store
+                            .finish_since(&server, generation, &path, result)
+                            .map_or_else(|| "dropped: signed out meanwhile".into(), |s| s.label())
                     } else {
                         store.forget(&path);
                         "dropped: images from other sites were turned off meanwhile".into()
@@ -691,6 +735,7 @@ impl AppMedia {
             let (core, store, arrived) =
                 (self.core.clone(), self.store.clone(), self.arrived.clone());
             let handle = self.exec.handle().clone();
+            let (server, generation) = (self.server.clone(), store.generation(&self.server));
             self.exec.fire(async move {
                 let fetched = core
                     .file_or_failure(file_id, thumbnail)
@@ -705,8 +750,10 @@ impl AppMedia {
                 // The header check reads a little of the image: off the async workers.
                 let _ = handle
                     .spawn_blocking(move || {
-                        let stored = store.finish(&path, fetched);
-                        if stored != Stored::Kept {
+                        if let Some(stored) =
+                            store.finish_since(&server, generation, &path, fetched)
+                            && stored != Stored::Kept
+                        {
                             log::info!("{path}: {}", stored.label());
                         }
                     })
@@ -1414,6 +1461,42 @@ mod tests {
         assert!(is_missing(&parts.get(ThirdPartyKind::Gif, &busy)));
         assert!(!parts.store.begin(&path), "asked for again");
         assert!(is_missing(&parts.get(ThirdPartyKind::Gif, &gone)));
+    }
+
+    #[test]
+    fn an_answer_from_before_a_clear_is_dropped_and_leaves_the_next_fetch_alone() {
+        let store = FileStore::default();
+        let path = file_path(&here(), "f", false);
+        let other = file_path(&there(), "f", false);
+        assert!(store.begin(&path) && store.begin(&other));
+        let (before, theirs) = (store.generation(&here()), store.generation(&there()));
+        store.clear(&here());
+        assert!(store.begin(&path), "the next session asks again");
+        let late = store.finish_since(&here(), before, &path, Ok(png_header(2, 2)));
+        assert_eq!(late, None);
+        assert_eq!(store.have(&path), Have::Fetching);
+        assert_eq!(store.bytes(), 0);
+        let now = store.generation(&here());
+        let landed = store.finish_since(&here(), now, &path, Ok(png_header(2, 2)));
+        assert_eq!(landed, Some(Stored::Kept));
+        // Another server's fetch is its own.
+        let landed = store.finish_since(&there(), theirs, &other, Ok(png_header(2, 2)));
+        assert_eq!(landed, Some(Stored::Kept));
+    }
+
+    #[tokio::test]
+    async fn a_picture_from_another_site_that_lands_after_a_clear_is_dropped() {
+        semaphore_net::install_crypto_provider();
+        let (base, _) = serve_bytes(vec![answer("200 OK", "image/png", "x").into_bytes()]).await;
+        let parts = Parts::new(true);
+        for kind in KINDS {
+            let url = format!("{base}/{}.png", kind.folder());
+            assert!(matches!(parts.get(kind, &url), MediaRef::Pending));
+            parts.store.clear(&here());
+            parts.landed.recv().await.unwrap();
+            let path = third_party_path(&here(), kind, &url);
+            assert_eq!(parts.store.have(&path), Have::Nothing);
+        }
     }
 
     #[test]

@@ -139,8 +139,10 @@ fn share_settings_of(model: &ShareDialogModel) -> ShareSettings {
     }
 }
 
-/// The list's id for the server this run starts on, else a new one.
-fn server_id_of(data_dir: &std::path::Path) -> ServerId {
+/// The list's id for the server this run starts on, else a new one. `servers.json` first comes
+/// to name what `last-server` does, so that the id used is the one saved.
+fn server_id_of(data_dir: &std::path::Path, settings: &crate::settings::Settings) -> ServerId {
+    servers::start(data_dir, |url| settings.name_for(url).map(str::to_owned));
     let last = servers::read_last_server(data_dir);
     let list = servers::ServerList::load(data_dir, last.as_deref());
     last.and_then(|url| list.entry(&url).map(|entry| entry.id.clone()))
@@ -158,12 +160,13 @@ pub struct AppRoot {
     /// The server the sign-in step is for, once one answered.
     server: Option<(String, String)>,
     /// What this device calls the server of this app's one core, in events, file paths and
-    /// notification tags. Fixed for the run, also through a change of server, which signs out
-    /// first.
+    /// notification tags. Fixed for the run, also through a change of server, although the new
+    /// server's entry has its own id: every view subscribed with this one. A change of server
+    /// signs out first, which releases the files and pictures kept under it (`reconcile`). Brief
+    /// 5a of the several-instances design replaces this.
     server_id: ServerId,
-    /// The address at the start of the run: volumes and soundboard mutes saved without an account
-    /// are that server's (`people`). `None`: there was none yet.
-    legacy_address: Option<String>,
+    /// Whose saved volumes core and the engine were given: put back at sign-out.
+    volumes_of: Option<Account>,
     auth: Option<Entity<AuthScreen>>,
     shell: Option<Entity<Shell>>,
     /// The settings write waiting after a last-channel change (`last_channel.rs`).
@@ -272,8 +275,7 @@ impl AppRoot {
         );
         let activity = Arc::new(Activity::default());
         let call_live = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let server_id = server_id_of(&config.data_dir);
-        let legacy_address = servers::legacy_address(&config.data_dir);
+        let server_id = server_id_of(&config.data_dir, config.settings.get());
         let started = services::start(
             StartOptions {
                 secrets: config.secrets.clone(),
@@ -401,7 +403,7 @@ impl AppRoot {
             services: None,
             server: None,
             server_id,
-            legacy_address,
+            volumes_of: None,
             auth: None,
             shell: None,
             settings_save: None,
@@ -458,11 +460,36 @@ impl AppRoot {
 
     /// The signed-in account, for what is kept per person ([`crate::settings::Account`]).
     pub(super) fn people(&self) -> Option<Account> {
-        let url = self.services.as_ref()?.backend.server_url()?;
         Some(Account {
             scope: self.last_channel_scope()?,
-            legacy: self.legacy_address.as_ref().is_none_or(|old| *old == url),
         })
+    }
+
+    /// At sign-in: what was saved before keys named an account becomes this account's, if this
+    /// is its server (`Settings::move_bare_entries`).
+    fn move_bare_entries(&mut self, cx: &mut Context<Self>) {
+        if self.settings.get().bare_moved {
+            return;
+        }
+        let url = self.services.as_ref().and_then(|s| s.backend.server_url());
+        if let (Some(url), Some(account)) = (url, self.people()) {
+            self.update_settings(cx, |settings| settings.move_bare_entries(&account, &url));
+        }
+    }
+
+    /// Core and the engine keep a volume until told another: at sign-out, everything the account
+    /// that just left had set goes back to 100, or the next one would hear it.
+    fn reset_volumes(&mut self) {
+        let (Some(account), Some(core)) = (self.volumes_of.take(), self.core()) else {
+            return;
+        };
+        let settings = self.settings.get();
+        for user_id in settings.user_volumes_of(&account).into_keys() {
+            core.set_participant_volume(user_id, 100);
+        }
+        for user_id in settings.screen_share_volumes_of(&account).into_keys() {
+            core.set_screen_share_volume(user_id, 100);
+        }
     }
 
     /// Core's muted soundboard people become this account's, and no one else's.
@@ -614,11 +641,13 @@ impl AppRoot {
             cache: small,
         });
         self.media = Some(media.clone());
-        // Before anything signs in: `servers.json` comes to name what `last-server` does.
-        servers::start(&services.data_dir, |url| {
-            self.settings.get().name_for(url).map(str::to_owned)
-        });
         let last_server = services.last_server.clone();
+        // Before anything can change the server: whose the bare volume and mute entries are.
+        let settings = self.settings.get();
+        if !settings.bare_moved && settings.bare_server.is_none() && last_server.is_some() {
+            let url = last_server.clone();
+            self.update_settings(cx, |settings| settings.bare_server = url);
+        }
         // Voice: frames for this window, the controls, and the stage, made once.
         let frames = VideoFrames::for_window(window);
         services.frames.attach(frames.clone());
@@ -1326,6 +1355,8 @@ impl AppRoot {
                 self.drop_onboarding_pages();
                 self.drop_connect_test();
                 self.remember_server(cx);
+                self.move_bare_entries(cx);
+                self.volumes_of = self.people();
                 if self.shell.is_none() {
                     self.apply_soundboard_mutes(&core);
                     self.pane = Some(self.build_pane(window, cx));
@@ -1345,6 +1376,12 @@ impl AppRoot {
                 // Nothing of the last session's files stays in memory, or keeps playing.
                 if matches!(session, SessionState::SignedOut) {
                     files::store().clear(&self.server_id);
+                    // The next server's files may have the same paths (`server_id`).
+                    if let Some(images) = cx.try_global::<semaphore_ui::kit::AvatarImages>() {
+                        let cache = images.cache.clone();
+                        cache.update(cx, |cache, cx| cache.release(Some(window), cx));
+                    }
+                    self.reset_volumes();
                     // A call isn't rejoined after signing out.
                     self.forget_call(cx);
                     // Nor is what this account last shared offered to the next one.
