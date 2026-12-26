@@ -23,6 +23,8 @@ use semaphore_wire::enums::{
 };
 use std::future::Future;
 
+/// A name the server would refuse for its length.
+const CLIP_NAME_REFUSED: &str = "A clip name is 1 to 100 characters.";
 /// Ends of queued clips kept for a job not known yet (`W4State::clip_results`).
 pub(crate) const CLIP_RESULTS_KEPT: usize = 16;
 /// While the buffer records but has no seconds yet, `session-info` is read this often.
@@ -47,9 +49,10 @@ fn clip_view(dto: &wire::ClipResponseDto) -> Clip {
         download_url: dto.download_url.clone(),
         size_bytes: dto.size_bytes.max(0) as u64,
         filename: dto.filename.clone(),
-        // `ClipResponseDto` names no type and no thumbnail: every clip the server makes is MP4.
+        // `ClipResponseDto` names no type: every clip the server makes is MP4.
         mime_type: "video/mp4".into(),
-        has_thumbnail: false,
+        has_thumbnail: dto.has_thumbnail.unwrap_or(false),
+        name: dto.name.clone(),
     }
 }
 
@@ -512,7 +515,17 @@ impl Core {
             (Some(id), Some(_)) => Some(uuid(id, "the replay preview")?),
             _ => None,
         };
+        // Blank is no name: the server then gives the file one of its own.
+        let name = match request.name.as_deref().map(str::trim) {
+            Some(name) if !name.is_empty() => {
+                Some(name.parse().map_err(|_| CoreError::Failed {
+                    message: CLIP_NAME_REFUSED.into(),
+                })?)
+            }
+            _ => None,
+        };
         Ok(wire::CaptureReplayDto {
+            name,
             destination,
             // With a range the server ignores the preset, and checks the range only without one
             // (by truthiness, #669: a start of 0 counts as absent there, but the range is still
@@ -731,18 +744,39 @@ impl Core {
     }
 
     pub async fn set_clip_public(&self, clip_id: String, public: bool) -> Result<(), CoreError> {
+        let change = wire::UpdateClipDto {
+            is_public: Some(public),
+            name: None,
+        };
+        self.update_clip(clip_id, change).await
+    }
+
+    /// Renames one of my clips. The server checks the name, and names the clip's file after it.
+    pub async fn rename_clip(&self, clip_id: String, name: String) -> Result<(), CoreError> {
+        let name = name.trim().parse().map_err(|_| CoreError::Failed {
+            message: CLIP_NAME_REFUSED.into(),
+        })?;
+        let change = wire::UpdateClipDto {
+            is_public: None,
+            name: Some(name),
+        };
+        self.update_clip(clip_id, change).await
+    }
+
+    async fn update_clip(
+        &self,
+        clip_id: String,
+        change: wire::UpdateClipDto,
+    ) -> Result<(), CoreError> {
         let services = self
             .services()
             .ok_or_else(|| unavailable("updating a clip"))?;
         let updated = self
             .clip_change(
                 &clip_id,
-                services.backend.livekit_controller_update_clip(
-                    clip_id.clone(),
-                    wire::UpdateClipDto {
-                        is_public: Some(public),
-                    },
-                ),
+                services
+                    .backend
+                    .livekit_controller_update_clip(clip_id.clone(), change),
             )
             .await?;
         self.write(|state, _| {

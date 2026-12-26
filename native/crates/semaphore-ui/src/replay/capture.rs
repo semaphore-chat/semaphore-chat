@@ -3,19 +3,24 @@
 //!
 //! A clip is made after the request returns (`capture-async`): the dialog then says so
 //! ([`CaptureReplayDialog::set_processing`]) until the clip's ready or failed event, and Cancel
-//! closes it while the clip is still made (the owner says when it's saved).
+//! closes it while the clip is still made (the owner says when it's saved). Saved with the
+//! dialog open, it offers "Visible on profile" ([`CaptureReplayDialog::set_saved`]).
 
 use super::model::{self, BufferStatus, Choices, DEFAULT_PRESET, PRESETS};
 use super::picker::{Picker, confirmed};
 use super::trim::{TrimEvent, TrimTimeline};
 use super::{CaptureEvent, CaptureTarget, DestinationKind};
-use crate::kit::{Alert, Button, Dialog, Radio, Severity, Spinner, Variant, text};
+use crate::kit::{
+    Alert, Button, Dialog, Radio, Severity, Spinner, Switch, TextField, Variant, text, text_state,
+};
 use crate::panel::common::is_phone;
 use crate::theme::SemTheme as _;
+use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{
-    CaptureRequest, ClipDestination, LoadState, ReplayMinutes, ReplaySessionView, ReplayState,
+    CLIP_NAME_MAX_LENGTH, CaptureRequest, ClipDestination, LoadState, ReplayMinutes,
+    ReplaySessionView, ReplayState,
 };
 use semaphore_design::LoungeIcon;
 use std::time::{Duration, Instant};
@@ -27,7 +32,26 @@ pub const SNAPSHOT_RENEWED: &str =
 /// While a queued clip is made, as the web's snackbar says it.
 pub const PROCESSING: &str = "Making your clip. We'll let you know when it's saved.";
 
+/// What the name field says when the name is too long.
+pub(super) const NAME_TOO_LONG: &str = "A clip name is at most 100 characters.";
+
+/// The saved clip the dialog offers to show on the profile.
+struct Saved {
+    clip_id: String,
+    public: bool,
+    /// The switch's change is on its way.
+    busy: bool,
+    failed: Option<String>,
+}
+
 pub struct CaptureReplayDialog {
+    /// The clip's name, as typed; empty takes the default.
+    name: Entity<InputState>,
+    /// The default name now, shown in the empty field.
+    default_name: String,
+    /// The name the queued capture was sent with.
+    sent_name: String,
+    saved: Option<Saved>,
     state: ReplayState,
     session: ReplaySessionView,
     minutes: ReplayMinutes,
@@ -83,6 +107,10 @@ impl CaptureReplayDialog {
             }),
         ];
         Self {
+            name: text_state(window, cx, false),
+            default_name: String::new(),
+            sent_name: String::new(),
+            saved: None,
             state: ReplayState::Off,
             session: ReplaySessionView::default(),
             minutes: DEFAULT_PRESET,
@@ -136,6 +164,70 @@ impl CaptureReplayDialog {
         });
         self.tick(cx);
         cx.notify();
+    }
+
+    /// The default name, for the empty field.
+    pub fn set_default_name(&mut self, name: String, cx: &mut Context<Self>) {
+        self.default_name = name;
+        cx.notify();
+    }
+
+    /// What the capture was sent to be called.
+    pub fn set_sent_name(&mut self, name: String) {
+        self.sent_name = name;
+    }
+
+    /// Types a name (stories and tests).
+    pub fn type_name(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let name = name.to_owned();
+        self.name
+            .update(cx, |field, cx| field.set_value(name, window, cx));
+        cx.notify();
+    }
+
+    /// The clip this dialog waited for was saved.
+    pub fn set_saved(&mut self, clip_id: String, cx: &mut Context<Self>) {
+        self.processing = false;
+        self.saved = Some(Saved {
+            clip_id,
+            public: false,
+            busy: false,
+            failed: None,
+        });
+        cx.notify();
+    }
+
+    /// The switch's change ended: the clip is `public` now, or `error` says why it didn't change.
+    pub fn set_public_result(
+        &mut self,
+        public: bool,
+        error: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(saved) = &mut self.saved {
+            saved.busy = false;
+            match error {
+                Some(error) => saved.failed = Some(error),
+                None => saved.public = public,
+            }
+            cx.notify();
+        }
+    }
+
+    pub(super) fn set_public(&mut self, public: bool, cx: &mut Context<Self>) {
+        let Some(saved) = self.saved.as_mut().filter(|saved| !saved.busy) else {
+            return;
+        };
+        saved.busy = true;
+        saved.failed = None;
+        let clip_id = saved.clip_id.clone();
+        cx.emit(CaptureEvent::SetPublic { clip_id, public });
+        cx.notify();
+    }
+
+    fn typed_name(&self, cx: &App) -> Option<String> {
+        let name = self.name.read(cx).value().trim().to_owned();
+        (!name.is_empty()).then_some(name)
     }
 
     /// The current community's text channels, as `#name`; `None` while they load.
@@ -305,6 +397,14 @@ impl CaptureReplayDialog {
             return;
         }
         self.notice = None;
+        let name = self.typed_name(cx);
+        if self.target != CaptureTarget::Download
+            && name
+                .as_ref()
+                .is_some_and(|name| name.chars().count() > CLIP_NAME_MAX_LENGTH)
+        {
+            return self.refuse(NAME_TOO_LONG, cx);
+        }
         let destination = match self.target {
             CaptureTarget::Download => {
                 let trim = if self.trim_on {
@@ -358,6 +458,7 @@ impl CaptureReplayDialog {
             trim,
             destination,
             snapshot_id,
+            name,
         }));
     }
 
@@ -496,8 +597,56 @@ impl CaptureTarget {
     }
 }
 
+impl CaptureReplayDialog {
+    /// The dialog once its clip is saved: its name, "Visible on profile" and Done.
+    fn saved_dialog(&self, saved: &Saved, cx: &mut Context<Self>) -> Dialog {
+        let sem = cx.sem().clone();
+        let view = cx.weak_entity();
+        let close = {
+            let view = view.clone();
+            move |cx: &mut App| {
+                view.update(cx, |_, cx| cx.emit(CaptureEvent::Close)).ok();
+            }
+        };
+        let done = close.clone();
+        let body = div()
+            .id("capture-saved")
+            .test_support()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(text(Variant::Subtitle1, "Recording saved").text_color(sem.role.text))
+            .child(text(Variant::Body2, self.sent_name.clone()).text_color(sem.role.text_secondary))
+            .child(
+                Switch::new("capture-public", "Visible on profile", saved.public)
+                    .disabled(saved.busy)
+                    .on_change(move |on, _, cx| {
+                        view.update(cx, |dialog, cx| dialog.set_public(on, cx)).ok();
+                    }),
+            )
+            .children(
+                saved
+                    .failed
+                    .clone()
+                    .map(|message| Alert::new("replay-capture-public", Severity::Danger, message)),
+            );
+        Dialog::new("capture-replay-dialog", "Capture Replay")
+            .width(600.)
+            .on_close(move |_, cx| close(cx))
+            .body(body)
+            .action(
+                Button::new("capture-done", "Done")
+                    .primary()
+                    .on_click(move |_, _, cx| done(cx)),
+            )
+    }
+}
+
 impl Render for CaptureReplayDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(saved) = &self.saved {
+            return self.saved_dialog(saved, cx);
+        }
         let phone = is_phone(window);
         let viewport = window.viewport_size();
         let width = if phone {
@@ -608,9 +757,42 @@ impl Render for CaptureReplayDialog {
             })
             .child(heading("How much time would you like to capture?"))
             .child(self.presets(phone, cx))
+            .when(!self.trim_on, |body| {
+                let seconds = self.minutes.minutes() * 60;
+                body.child(
+                    div().mt(px(8.)).child(
+                        Button::new(
+                            "capture-preview",
+                            format!("Preview last {}", model::preset_label(self.minutes)),
+                        )
+                        .text()
+                        .start_icon(LoungeIcon::Play)
+                        .full_width()
+                        .disabled(self.waiting())
+                        .on_click(cx.listener(move |dialog, _, _, cx| {
+                            dialog
+                                .trim
+                                .update(cx, |trim, cx| trim.start_with(seconds, cx));
+                            dialog.set_trim_on(true, cx);
+                        })),
+                    ),
+                )
+            })
             .child(div().mt(px(8.)).child(trim_button))
             .when(self.trim_on, |body| {
                 body.child(div().mt(px(16.)).child(self.trim.clone()))
+            })
+            .when(self.target != CaptureTarget::Download, |body| {
+                let mut field = TextField::new("capture-name", &self.name, "Clip name")
+                    .disabled(self.waiting())
+                    .helper("Leave empty to use the date and time.");
+                if !self.default_name.is_empty() {
+                    field = field.placeholder(self.default_name.clone());
+                }
+                if self.name.read(cx).value().trim().chars().count() > CLIP_NAME_MAX_LENGTH {
+                    field = field.helper(NAME_TOO_LONG).error(true);
+                }
+                body.child(div().mt(px(24.)).child(field))
             })
             .child(
                 div()

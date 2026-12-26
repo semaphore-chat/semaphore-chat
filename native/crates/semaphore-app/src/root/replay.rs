@@ -336,6 +336,12 @@ impl AppRoot {
         trim.read(cx).preview_entity().cloned()
     }
 
+    /// What a clip captured now is called when it is given no name.
+    fn default_clip_name(&self) -> String {
+        let now_ms = i64::try_from(self.config.clock.now_ms()).unwrap_or(i64::MAX);
+        semaphore_ui::replay::model::default_name(&self.config.time, now_ms)
+    }
+
     /// The voice bar's (or the "more" sheet's) Capture: open the capture dialog.
     pub(super) fn open_capture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(core) = self.core() else {
@@ -349,7 +355,9 @@ impl AppRoot {
         let session = core.replay_session();
         let note = screen_replay_note(&voice);
         let players = self.players.clone();
+        let default_name = self.default_clip_name();
         dialog.update(cx, |dialog, cx| {
+            dialog.set_default_name(default_name, cx);
             dialog.set_players(players, cx);
             dialog.set_state(voice.replay, session, cx);
             dialog.set_screen_replay_note(note, cx);
@@ -484,6 +492,24 @@ impl AppRoot {
                     capture.waits.register(wait);
                 }
             }
+            CaptureEvent::SetPublic { clip_id, public } => {
+                let Some(exec) = self.services.as_ref().map(|s| s.exec.clone()) else {
+                    return;
+                };
+                let weak = dialog.downgrade();
+                exec.run(
+                    window,
+                    cx,
+                    async move { core.set_clip_public(clip_id, public).await },
+                    move |_, result, _, cx| {
+                        let error = result
+                            .err()
+                            .map(|error| refusal("Failed to update clip visibility", &error));
+                        weak.update(cx, |dialog, cx| dialog.set_public_result(public, error, cx))
+                            .ok();
+                    },
+                );
+            }
             CaptureEvent::Capture(request) => {
                 self.queue_capture(dialog, request, window, cx);
             }
@@ -534,7 +560,7 @@ impl AppRoot {
     fn queue_capture(
         &mut self,
         dialog: &Entity<CaptureReplayDialog>,
-        request: semaphore_core::model::CaptureRequest,
+        mut request: semaphore_core::model::CaptureRequest,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -544,7 +570,10 @@ impl AppRoot {
         ) else {
             return;
         };
+        let default_name = self.default_clip_name();
+        let name = request.name.get_or_insert(default_name).clone();
         dialog.update(cx, |dialog, cx| {
+            dialog.set_sent_name(name);
             dialog.set_failed(None, cx);
             dialog.set_busy(true, cx);
         });
@@ -631,9 +660,11 @@ impl AppRoot {
             .as_ref()
             .map(|capture| capture.dialog.clone());
         match (jobs::route(job_id, result, waiting.as_deref()), dialog) {
-            (ClipEnd::CloseSaved, Some(dialog)) => {
-                self.close_capture(&dialog.downgrade(), cx);
-                self.show_toast("Recording saved", cx);
+            (ClipEnd::ShowSaved(clip_id), Some(dialog)) => {
+                if let Some(capture) = &mut self.replay.capture {
+                    capture.job = None;
+                }
+                dialog.update(cx, |dialog, cx| dialog.set_saved(clip_id, cx));
             }
             (ClipEnd::DialogFailed(message), Some(dialog)) => {
                 if let Some(capture) = &mut self.replay.capture {
@@ -644,7 +675,7 @@ impl AppRoot {
                     dialog.set_failed(Some(message), cx);
                 });
             }
-            (ClipEnd::CloseSaved | ClipEnd::SavedToast, _) => {
+            (ClipEnd::ShowSaved(_) | ClipEnd::SavedToast, _) => {
                 self.show_toast("Recording saved", cx)
             }
             (ClipEnd::DialogFailed(message) | ClipEnd::FailureToast(message), _) => {
@@ -763,6 +794,12 @@ impl AppRoot {
                 // A failure shows in the library (`ClipsView::error`).
                 if let Err(error) = core.set_clip_public(clip_id, public).await {
                     log::warn!("changing a clip's visibility: {error}");
+                }
+            }),
+            ClipEvent::Rename { clip_id, name } => exec.fire(async move {
+                // A failure shows in the library (`ClipsView::error`).
+                if let Err(error) = core.rename_clip(clip_id, name).await {
+                    log::warn!("renaming a clip: {error}");
                 }
             }),
             ClipEvent::Delete { clip_id } => exec.fire(async move {

@@ -4,7 +4,7 @@
 use crate::messages::TimeFormat;
 use semaphore_core::model::{
     AttachmentKind, AttachmentView, Clip, LoadState, ReplayMinutes, ReplaySessionView, ReplayState,
-    ReplayTrim, ShareVideoFormat, replay_unsupported_line,
+    ReplayTrim, ShareVideoFormat, default_clip_name, replay_unsupported_line,
 };
 use std::time::Duration;
 
@@ -150,9 +150,15 @@ pub struct TrimRange {
 impl TrimRange {
     /// The last [`DEFAULT_TRIM`] seconds of a buffer `max` long. `None` for an empty buffer.
     pub fn new(max: u32) -> Option<Self> {
+        Self::last(max, DEFAULT_TRIM)
+    }
+
+    /// The last `seconds` of a buffer `max` long (a previewed preset), or all of it when
+    /// shorter. `None` for an empty buffer.
+    pub fn last(max: u32, seconds: u32) -> Option<Self> {
         (max > 0).then(|| Self {
             max,
-            start: max.saturating_sub(DEFAULT_TRIM),
+            start: max.saturating_sub(seconds),
             end: max,
         })
     }
@@ -282,6 +288,18 @@ impl PickOption {
 
 /// A picker's list: `None` while it loads.
 pub type Choices = Option<Vec<PickOption>>;
+
+/// The default name of a clip captured at `ms`, in `time`'s zone.
+pub fn default_name(time: &TimeFormat, ms: i64) -> String {
+    default_clip_name(&time.format_at(ms, "%b %-d, %-I:%M %p"))
+}
+
+/// A clip's name on screen; one captured before clips had names gets the default for its time.
+pub fn clip_title(time: &TimeFormat, clip: &Clip) -> String {
+    clip.name
+        .clone()
+        .unwrap_or_else(|| default_name(time, clip.captured_at_ms))
+}
 
 /// The clip as an attachment, for `Players::create`.
 pub fn clip_attachment(clip: &Clip) -> AttachmentView {

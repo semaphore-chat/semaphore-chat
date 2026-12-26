@@ -74,11 +74,11 @@ describe('Clip names (e2e)', () => {
   it('renames the owner’s clip, and the download takes the name', async () => {
     const { clipId, fileId } = await oldClip();
 
-    const { body } = await rename('owner', clipId, ' Last corner: won? ').expect(
+    const renamed = await rename('owner', clipId, ' Last corner: won? ').expect(
       200,
     );
 
-    expect(body).toMatchObject({
+    expect(renamed.body).toMatchObject({
       name: 'Last corner: won?',
       filename: 'Last corner. won_.mp4',
     });

@@ -22,8 +22,8 @@ use std::time::Duration;
 /// 2026-11-08 15:04 UTC.
 const CAPTURED: i64 = 1_794_150_240_000;
 
-const LONG_NAME: &str = "replay-2026-11-08 ranked finals, overtime round with the comeback and \
-                         the whole lobby screaming in voice (keep this one forever).mp4";
+const LONG_NAME: &str = "2026-11-08 ranked finals, overtime round with the comeback and \
+                         the whole lobby screaming in voice (keep this one forever)";
 
 fn recording() -> ReplayState {
     ReplayState::Recording {
@@ -93,6 +93,10 @@ struct Capture {
     processing: bool,
     /// The trim's wait has gone on a while.
     slow: bool,
+    /// The clip's name as typed.
+    name: Option<&'static str>,
+    /// The clip was saved; true: and is visible on the profile.
+    saved: Option<bool>,
 }
 
 /// The trim's preview on a fake player: what opening finds, the state the engine then reports,
@@ -130,6 +134,8 @@ impl Capture {
             snapshot: None,
             processing: false,
             slow: false,
+            name: None,
+            saved: None,
         }
     }
 
@@ -153,6 +159,10 @@ impl Capture {
             .map(|fake| Players::new(std::rc::Rc::new(fake), VideoFrames::for_window(window)));
         let dialog = cx.new(|cx| {
             let mut dialog = CaptureReplayDialog::new(window, cx);
+            dialog.set_default_name("Replay, Nov 8, 3:04 PM".to_owned(), cx);
+            if let Some(name) = self.name {
+                dialog.type_name(name, window, cx);
+            }
             dialog.set_players(players, cx);
             dialog.set_state(self.state, self.session, cx);
             dialog.set_target(self.target, cx);
@@ -180,6 +190,11 @@ impl Capture {
             dialog.set_failed(self.failed.map(str::to_owned), cx);
             if self.processing {
                 dialog.set_processing(true, cx);
+            }
+            if let Some(public) = self.saved {
+                dialog.set_sent_name(self.name.unwrap_or("Replay, Nov 8, 3:04 PM").to_owned());
+                dialog.set_saved("c1".to_owned(), cx);
+                dialog.set_public_result(public, None, cx);
             }
             dialog
         });
@@ -219,14 +234,27 @@ pub(crate) fn clip(id: &str, name: &str, seconds: u32, public: bool, age_hours: 
         filename: name.into(),
         mime_type: "video/mp4".into(),
         has_thumbnail: false,
+        name: None,
+    }
+}
+
+/// The clip with the name its owner gave it, and a thumbnail.
+fn named(clip: Clip, name: &str) -> Clip {
+    Clip {
+        name: Some(name.into()),
+        has_thumbnail: true,
+        ..clip
     }
 }
 
 pub(crate) fn clips() -> Vec<Clip> {
     vec![
         clip("c1", "replay-1762614240.mp4", 60, true, 0),
-        clip("c2", LONG_NAME, 300, false, 5),
-        clip("c3", "boss-fight-no-hit.mp4", 134, true, 26),
+        named(clip("c2", LONG_NAME, 300, false, 5), LONG_NAME),
+        named(
+            clip("c3", "boss-fight-no-hit.mp4", 134, true, 26),
+            "Boss fight, no hit",
+        ),
         clip("c4", "replay-1762400000.mp4", 600, false, 60),
     ]
 }
@@ -253,6 +281,8 @@ pub(crate) struct Library {
     view: ClipsView,
     downloading: Vec<String>,
     confirm: Option<(&'static str, bool)>,
+    /// The clip the rename dialog is open for.
+    renaming: Option<&'static str>,
     /// The clip that plays.
     playing: Option<&'static str>,
 }
@@ -264,6 +294,7 @@ impl Library {
             view,
             downloading: Vec::new(),
             confirm: None,
+            renaming: None,
             playing: None,
         }
     }
@@ -288,11 +319,19 @@ impl Library {
     pub(crate) fn entity(self, window: &mut Window, cx: &mut App) -> Entity<ClipLibrary> {
         let (opener, _) = FakeOpener::rc(Script::video());
         let players = Players::new(opener, VideoFrames::for_window(window));
+        players.set_posters(std::rc::Rc::new(|attachment| {
+            attachment
+                .has_thumbnail
+                .then(|| crate::player::stories::poster(320, 180))
+        }));
         cx.new(|cx| {
             let mut library = ClipLibrary::new(self.own, Some(players), cx);
             library.set_time(TimeFormat::fixed(CAPTURED), cx);
             library.set_view(self.view, cx);
             library.set_downloading(self.downloading, cx);
+            if let Some(id) = self.renaming {
+                library.ask_rename(id, window, cx);
+            }
             if let Some(id) = self.playing {
                 library.play(id, cx);
             }
@@ -636,6 +675,28 @@ pub fn stories() -> Vec<Story> {
             }
             .story(window, cx)
         }),
+        Story::new("replay-capture-named", |_, window, cx| {
+            Capture {
+                name: Some("Top of the mountain"),
+                ..Capture::new()
+            }
+            .story(window, cx)
+        }),
+        Story::new("replay-capture-saved", |_, window, cx| {
+            Capture {
+                saved: Some(false),
+                ..Capture::new()
+            }
+            .story(window, cx)
+        }),
+        Story::new("replay-capture-saved-public", |_, window, cx| {
+            Capture {
+                name: Some(LONG_NAME),
+                saved: Some(true),
+                ..Capture::new()
+            }
+            .story(window, cx)
+        }),
         // The library.
         Story::new("replay-library-loading", |_, window, cx| {
             Library::new(true, ClipsView::default()).story(window, cx)
@@ -686,6 +747,13 @@ pub fn stories() -> Vec<Story> {
                 false,
                 clips().into_iter().filter(|clip| clip.is_public).collect(),
             )
+            .story(window, cx)
+        }),
+        Story::new("replay-library-rename", |_, window, cx| {
+            Library {
+                renaming: Some("c3"),
+                ..Library::ready(true, clips())
+            }
             .story(window, cx)
         }),
         Story::new("replay-library-delete", |_, window, cx| {

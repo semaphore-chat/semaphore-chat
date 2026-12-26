@@ -1949,6 +1949,7 @@ async fn a_capture_is_checked_then_posted() {
         }),
         destination: ClipDestination::Library,
         snapshot_id: None,
+        name: None,
     };
     assert!(rig.core.capture_replay(bad).await.is_err());
     assert_eq!(rig.backend.w4.count("capture"), 0);
@@ -1971,6 +1972,7 @@ async fn a_capture_is_checked_then_posted() {
                 channel_id: VOICE.into(),
             },
             snapshot_id: None,
+            name: None,
         })
         .await
         .unwrap();
@@ -2004,6 +2006,23 @@ async fn the_clip_library_updates_deletes_and_shares() {
     rig.backend.w4.answer("update_clip", clip_json("c1", true));
     rig.core.set_clip_public("c1".into(), true).await.unwrap();
     assert!(rig.core.clips().clips[0].is_public);
+    let mut renamed = clip_json("c1", true);
+    renamed["name"] = json!("Last corner");
+    renamed["hasThumbnail"] = json!(true);
+    rig.backend.w4.answer("update_clip", renamed);
+    rig.core
+        .rename_clip("c1".into(), "Last corner".into())
+        .await
+        .unwrap();
+    let clip = rig.core.clips().clips.remove(0);
+    assert_eq!(clip.name.as_deref(), Some("Last corner"));
+    assert!(clip.has_thumbnail);
+    assert!(
+        rig.core
+            .rename_clip("c1".into(), "x".repeat(101))
+            .await
+            .is_err()
+    );
     rig.backend
         .w4
         .answer("delete_clip", json!({ "success": true }));
@@ -2900,6 +2919,7 @@ fn trim(start_seconds: u32, end_seconds: u32) -> CaptureRequest {
         }),
         destination: ClipDestination::Library,
         snapshot_id: None,
+        name: None,
     }
 }
 
@@ -2945,6 +2965,7 @@ async fn a_preset_capture_sends_its_minutes_only() {
             trim: None,
             destination: ClipDestination::Library,
             snapshot_id: None,
+            name: None,
         })
         .await
         .unwrap();
@@ -3104,6 +3125,7 @@ async fn a_busy_capture_and_snapshot_are_retried_too() {
             trim: None,
             destination: ClipDestination::Library,
             snapshot_id: None,
+            name: None,
         })
         .await
         .expect("the capture goes through on the retry");
@@ -3580,6 +3602,7 @@ async fn a_preset_queued_sends_no_snapshot_and_a_failure_says_why() {
             trim: None,
             destination: ClipDestination::Library,
             snapshot_id: Some(SNAPSHOT_ID.into()),
+            name: None,
         })
         .await
         .unwrap();

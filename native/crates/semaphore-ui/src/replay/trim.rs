@@ -20,7 +20,7 @@
 //!   - A capture that finds the snapshot gone (expired, or of an earlier share) takes a fresh
 //!     one ([`TrimTimeline::renew_snapshot`]).
 
-use super::model::{self, Handle, TrimRange};
+use super::model::{self, DEFAULT_TRIM, Handle, TrimRange};
 use super::preview::{PreviewEvent, TrimPreview, loading_view, loading_words, stage_height};
 use crate::kit::{Alert, Button, IconButton, Severity, Variant, live_node, text};
 use crate::panel::common::is_phone;
@@ -81,6 +81,8 @@ pub struct TrimTimeline {
     /// The timeline is on screen (the dialog's trim is open): only then is a preview open.
     shown: bool,
     preview: Option<(Entity<TrimPreview>, [Subscription; 2])>,
+    /// How much of the buffer's end a fresh range takes, in seconds.
+    initial: u32,
     /// The buffer's snapshot, which the range and the preview are of.
     snapshot: Option<ReplaySnapshot>,
     /// A snapshot is on its way.
@@ -112,6 +114,7 @@ impl TrimTimeline {
             session_id: None,
             shown: false,
             preview: None,
+            initial: DEFAULT_TRIM,
             snapshot: None,
             fetching: false,
             snapshot_error: None,
@@ -120,6 +123,21 @@ impl TrimTimeline {
             busy_wait: None,
             slow: false,
             slow_timer: None,
+        }
+    }
+
+    /// Selects the last `seconds` of the buffer (a preset to preview): now when there is a
+    /// snapshot, which is kept, and else once one comes.
+    pub fn start_with(&mut self, seconds: u32, cx: &mut Context<Self>) {
+        self.initial = seconds;
+        if let Some(range) = self
+            .range
+            .and_then(|range| TrimRange::last(range.max, seconds))
+        {
+            self.range = Some(range);
+            cx.emit(TrimEvent::Changed(range.trim()));
+            self.sync_selection(cx);
+            cx.notify();
         }
     }
 
@@ -217,7 +235,7 @@ impl TrimTimeline {
                     end: max,
                 }
             }
-            None => TrimRange::new(max).expect("a snapshot has a length"),
+            None => TrimRange::last(max, self.initial).expect("a snapshot has a length"),
         };
         self.range = Some(range);
         let snapshot_id = snapshot.snapshot_id.clone();
