@@ -5,6 +5,7 @@ import { kitTheme } from '../theme/KitProvider';
 import { focusRing } from '../theme/states';
 import { FieldLabelText } from './fieldLabel';
 import { TextField } from './TextField';
+import { ColourPicker } from './ColourPicker';
 import { Icon } from '../display/Icon';
 import { readableBackground } from '../theme/readable';
 import { transientProps } from '../theme/transientProps';
@@ -45,6 +46,11 @@ interface ColourFieldBase {
   swatches: readonly ColourSwatch[];
   helper?: string;
   disabled?: boolean;
+  /**
+   * Adds a color picker at the end of the hex field. Called with each color passed over while it is dragged and with
+   * null when that ends: draw it without saving. `onChange` gets the settled color once.
+   */
+  onPreview?: (value: string | null) => void;
   /** Hides the label visually (a heading above already says it); it still names the group. */
   labelHidden?: boolean;
 }
@@ -141,6 +147,7 @@ export function ColourField({
   labelHidden = false,
   noneLabel,
   onInvalidChange,
+  onPreview,
 }: ColourFieldProps): JSX.Element {
   const uid = useId();
   const labelId = `${uid}-label`;
@@ -231,6 +238,20 @@ export function ColourField({
           if (event.key === 'Enter') commitText();
         }}
         placeholder="#8e75ff"
+        endAdornment={
+          onPreview && (
+            <ColourPicker
+              label={`${label} picker`}
+              value={current || palette.fill}
+              onPreview={onPreview}
+              onChange={(hex) => {
+                setText(hex);
+                choose(hex);
+              }}
+              disabled={disabled}
+            />
+          )
+        }
         helper={helper}
         error={invalid ? 'Enter a color like #8e75ff.' : undefined}
         disabled={disabled}

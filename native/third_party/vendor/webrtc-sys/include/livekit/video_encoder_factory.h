@@ -89,4 +89,7 @@ class VideoEncoderFactory : public webrtc::VideoEncoderFactory {
   // Semaphore patch: OpenH264 behind hardware H264 encoders, per layer.
   std::unique_ptr<webrtc::VideoEncoderFactory> software_fallback_factory_;
 };
+// Semaphore patch: the clock of the tap's capture times (src/encoder_tap.rs).
+int64_t webrtc_time_micros();
+
 }  // namespace livekit_ffi

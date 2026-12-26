@@ -13,6 +13,12 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 #[cxx::bridge(namespace = "livekit_ffi")]
 pub mod ffi {
+    unsafe extern "C++" {
+        include!("livekit/video_encoder_factory.h");
+
+        fn webrtc_time_micros() -> i64;
+    }
+
     extern "Rust" {
         /// Which attachment the tap has, or 0 while no sink is attached.
         fn encoder_tap_generation(id: u64) -> u64;
@@ -48,6 +54,12 @@ pub struct EncodedFrame {
     /// Frames before this one were lost because the sink was behind. Such a frame is always a
     /// keyframe, so the stream decodes from here.
     pub after_gap: bool,
+}
+
+/// libwebrtc's monotonic clock now, in microseconds (`webrtc::TimeMicros`): the clock of
+/// [`EncodedFrame::capture_time_us`], for whoever stamps sound next to the video.
+pub fn now_micros() -> i64 {
+    ffi::webrtc_time_micros()
 }
 
 struct Sink {

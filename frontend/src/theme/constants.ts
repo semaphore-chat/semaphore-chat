@@ -5,7 +5,7 @@
  * to comply with React Fast Refresh requirements.
  */
 
-import { ACCENT_NAMES, ACCENT_PRIMARY } from '@semaphore-chat/shared';
+import { ACCENT_NAMES, ACCENT_PRIMARY, type ThemeShade } from '@semaphore-chat/shared';
 
 export type ThemeMode = 'dark' | 'light';
 export type AccentColor =
@@ -23,6 +23,15 @@ export type AccentColor =
   | 'slate';
 export type ThemeIntensity = 'minimal' | 'balanced' | 'vibrant';
 
+/** A person's own colors for one mode. */
+export interface CustomLook {
+  /** Background color, lower-case `#rrggbb`, as is `accent`. */
+  base: string;
+  accent: string;
+  tint: number;
+  shade: ThemeShade;
+}
+
 export interface ThemeSettings {
   mode: ThemeMode;
   accentColor: AccentColor;
@@ -31,6 +40,16 @@ export interface ThemeSettings {
   baseColor: string;
   /** Follow the operating system's light/dark preference. */
   matchSystem: boolean;
+  /** The server has themes. The fields below are only set then; absent is the same as null. */
+  themed?: boolean;
+  /** Named theme of each mode; null = the custom look. */
+  darkTheme?: string | null;
+  lightTheme?: string | null;
+  /** The custom look of each mode; null = `baseColor` and `intensity`. */
+  customDark?: CustomLook | null;
+  customLight?: CustomLook | null;
+  /** What the server serves apps without themes, for a theme this app does not know. */
+  served?: { mode: ThemeMode; baseColor: string; intensity: ThemeIntensity } | null;
 }
 
 const BASE_COLOR_PATTERN = /^#[0-9a-f]{6}$/i;
@@ -75,6 +94,7 @@ export const accentColors: AccentColorInfo[] = [
 ];
 
 export const STORAGE_KEY = 'semaphore-theme';
+
 
 export const defaultSettings: ThemeSettings = {
   mode: 'dark',

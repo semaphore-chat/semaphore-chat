@@ -7,6 +7,7 @@
 
 import type {
   DmCallCancelPushPayload,
+  DmCallHandledPushPayload,
   DmCallRingPushPayload,
   FriendRequestPushPayload,
 } from '@semaphore-chat/shared';
@@ -49,6 +50,7 @@ export const RING_CLOCK_SKEW_MS = 30_000;
 export type ClassifiedPush =
   | { kind: 'ring'; payload: DmCallRingPushPayload }
   | { kind: 'cancel'; payload: DmCallCancelPushPayload }
+  | { kind: 'handled'; payload: DmCallHandledPushPayload }
   | { kind: 'friendRequest'; payload: FriendRequestPushPayload }
   | { kind: 'notification'; payload: PushNotificationData };
 
@@ -72,6 +74,9 @@ export function classifyPush(raw: unknown): ClassifiedPush | null {
     }
     if (data?.type === 'DM_CALL_CANCEL') {
       return { kind: 'cancel', payload: raw as DmCallCancelPushPayload };
+    }
+    if (data?.type === 'DM_CALL_HANDLED') {
+      return { kind: 'handled', payload: raw as DmCallHandledPushPayload };
     }
   }
   if (
@@ -108,26 +113,6 @@ export function buildFriendRequestOptions(payload: FriendRequestPushPayload): No
     data: payload.data,
     silent: true,
   };
-}
-
-/** The worker's handling of a friend request push. */
-export async function handleFriendRequestPush(
-  payload: FriendRequestPushPayload,
-  worker: {
-    hasVisibleClient: () => Promise<boolean>;
-    show: (title: string, options: NotificationOptions) => Promise<unknown>;
-    setBadge: () => Promise<unknown>;
-  },
-): Promise<void> {
-  const [visible, ended] = await Promise.all([
-    worker.hasVisibleClient(),
-    swDbGet<string[]>(SW_DB_KEYS.endedFriendRequests),
-  ]);
-  if (!shouldShowFriendRequest(payload, visible, ended)) return;
-  await Promise.all([
-    worker.show(payload.title, buildFriendRequestOptions(payload)),
-    worker.setBadge(),
-  ]);
 }
 
 /**
@@ -354,4 +339,236 @@ export function getMarkReadRequest(
       body: JSON.stringify({ token }),
     },
   };
+}
+
+/**
+ * Whether a subscription is with Apple's push service (a copy of the
+ * backend's `isApplePushEndpoint`): the host is read, never matched as a
+ * substring.
+ */
+export function isApplePushEndpoint(endpoint: string | undefined): boolean {
+  if (!endpoint || !URL.canParse(endpoint)) return false;
+  const host = new URL(endpoint).hostname.toLowerCase();
+  return host === 'push.apple.com' || host.endsWith('.push.apple.com');
+}
+
+/** A notification to show. */
+export interface Shown {
+  title: string;
+  options: NotificationOptions & {
+    vibrate?: number[];
+    renotify?: boolean;
+    actions?: { action: string; title: string }[];
+  };
+}
+
+/** A notification the worker's registration reports as showing. */
+export interface OpenNotification {
+  title: string;
+  body: string;
+  tag: string;
+  data: unknown;
+  close(): void;
+}
+
+export interface PushWorker {
+  show(title: string, options: NotificationOptions): Promise<unknown>;
+  getNotifications(filter: { tag: string }): Promise<readonly OpenNotification[]>;
+  hasVisibleClient(): Promise<boolean>;
+  setBadge(): Promise<unknown>;
+  /** Whether this subscription is with Apple's push service. */
+  isApple(): Promise<boolean>;
+  supportsActions: boolean;
+}
+
+/** What a kind of push asks for. */
+interface PushPlan {
+  /** What every browser shows, or null for nothing. */
+  show: Shown | null;
+  /** Flag the app icon along with `show`. */
+  badge?: boolean;
+  /**
+   * What to show where a push may not be silent, when `show` is null. A kind
+   * that leaves it out gets the payload's own title and text.
+   */
+  instead?: () => Shown | null | Promise<Shown | null>;
+}
+
+/** No sound, no renotify, no vibration (with `silent` it throws), goes away by itself. */
+function quietly({ title, options }: Shown): Shown {
+  const rest = { ...options };
+  delete rest.vibrate;
+  return {
+    title,
+    options: { ...rest, silent: true, renotify: false, requireInteraction: false },
+  };
+}
+
+const ICONS = { icon: '/pwa-192x192.png', badge: '/pwa-192x192.png' };
+
+/** A notification made of whatever a payload has to say. */
+function plainNotice(raw: unknown): Shown {
+  const payload = (raw ?? {}) as Partial<PushNotificationData>;
+  return {
+    title: typeof payload.title === 'string' && payload.title ? payload.title : 'Semaphore Chat',
+    options: {
+      ...ICONS,
+      body: typeof payload.body === 'string' ? payload.body : '',
+      tag: payload.tag,
+      data: payload.data,
+    },
+  };
+}
+
+/** The ring of a call later than `startedAt` that is showing under `tag`, to show again. */
+async function newerRing(
+  worker: PushWorker,
+  tag: string,
+  startedAt: number | undefined,
+): Promise<Shown | null> {
+  if (typeof startedAt !== 'number') return null;
+  const startOf = (n: OpenNotification) => {
+    const value = (n.data as { startedAt?: unknown } | null | undefined)?.startedAt;
+    return typeof value === 'number' ? value : -Infinity;
+  };
+  const [newest] = (await worker.getNotifications({ tag }))
+    .filter((n) => startOf(n) > startedAt)
+    .sort((a, b) => startOf(b) - startOf(a));
+  if (!newest) return null;
+  const { title, body, data } = newest;
+  if ((data as { type?: unknown }).type === 'DM_CALL_RING') {
+    const ring = { title, body, tag, data } as DmCallRingPushPayload;
+    return { title, options: buildCallRingOptions(ring, worker.supportsActions) };
+  }
+  return { title, options: { ...ICONS, body, tag, data } };
+}
+
+async function planRing(ring: DmCallRingPushPayload, worker: PushWorker): Promise<PushPlan> {
+  const now = Date.now();
+  const visible = await worker.hasVisibleClient();
+  const asRing = (): Shown => ({
+    title: ring.title,
+    options: buildCallRingOptions(ring, worker.supportsActions),
+  });
+  if (shouldShowRing(ring, now, visible)) return { show: asRing() };
+  return {
+    show: null,
+    instead: async () => {
+      const newer = await newerRing(worker, ring.tag, ring.data.startedAt);
+      if (newer) return newer;
+      // Not shown only because a window is visible
+      if (shouldShowRing(ring, now, false)) return asRing();
+      return {
+        title: `Missed call from ${ring.data.callerName}`,
+        options: {
+          ...ICONS,
+          body: 'Tap to open the conversation',
+          tag: ring.tag,
+          data: ring.data,
+        },
+      };
+    },
+  };
+}
+
+/**
+ * Stops the ring. An `ended` call leaves "Missed call from X" in its place;
+ * `declined`/`answered` close it and show nothing.
+ */
+async function planCancel(cancel: DmCallCancelPushPayload, worker: PushWorker): Promise<PushPlan> {
+  const open = await worker.getNotifications({ tag: cancel.tag });
+  // A late cancel of an earlier call changes nothing
+  if (isStaleCancel(cancel, open.map((n) => n.data))) {
+    return { show: null, instead: () => newerRing(worker, cancel.tag, cancel.data.startedAt) };
+  }
+  open.forEach((notification) => notification.close());
+  const missed = buildMissedCallNotification(cancel);
+  return {
+    show: missed,
+    instead: () => ({
+      title: `Call ${cancel.data.reason} on another device`,
+      options: {
+        ...ICONS,
+        body: `Call from ${cancel.data.callerName}`,
+        tag: cancel.tag,
+        data: cancel.data,
+      },
+    }),
+  };
+}
+
+async function planFriendRequest(
+  payload: FriendRequestPushPayload,
+  worker: PushWorker,
+): Promise<PushPlan> {
+  const [visible, ended] = await Promise.all([
+    worker.hasVisibleClient(),
+    swDbGet<string[]>(SW_DB_KEYS.endedFriendRequests),
+  ]);
+  const notice = { title: payload.title, options: buildFriendRequestOptions(payload) };
+  if (shouldShowFriendRequest(payload, visible, ended)) return { show: notice, badge: true };
+  return {
+    show: null,
+    instead: () =>
+      shouldShowFriendRequest(payload, false, ended)
+        ? notice
+        : {
+            title: notice.title,
+            options: { ...notice.options, body: 'This friend request is no longer pending' },
+          },
+  };
+}
+
+async function planPush(push: ClassifiedPush, worker: PushWorker): Promise<PushPlan> {
+  switch (push.kind) {
+    case 'ring':
+      return planRing(push.payload, worker);
+    case 'cancel':
+      return planCancel(push.payload, worker);
+    case 'friendRequest':
+      return planFriendRequest(push.payload, worker);
+    case 'handled': {
+      const { title, body, tag, data } = push.payload;
+      const newer = await newerRing(worker, tag, data.startedAt);
+      return {
+        show: quietly(newer ?? { title, options: { ...ICONS, body, tag, data } }),
+      };
+    }
+    case 'notification':
+      return {
+        show: {
+          title: push.payload.title,
+          options: buildNotificationOptions(push.payload, worker.supportsActions),
+        },
+        badge: true,
+      };
+  }
+}
+
+/**
+ * The worker's handling of a push. The one place that decides what must be
+ * shown: Apple's push service withdraws the subscription after three pushes
+ * that show nothing, so there every push shows a notification, a quiet one if
+ * it is shown only for that reason. `raw` is null when there was no readable
+ * data.
+ */
+export async function handlePush(raw: unknown, worker: PushWorker): Promise<void> {
+  const push = classifyPush(raw);
+  let plan: PushPlan = { show: null };
+  try {
+    if (push) plan = await planPush(push, worker);
+  } catch (error) {
+    console.error('[SW] Failed to handle a push', error);
+  }
+  if (plan.show) {
+    await Promise.all([
+      worker.show(plan.show.title, plan.show.options),
+      plan.badge ? worker.setBadge() : undefined,
+    ]);
+    return;
+  }
+  if (!(await worker.isApple().catch(() => false))) return;
+  const instead = await Promise.resolve(plan.instead?.()).catch(() => null);
+  const shown = quietly(instead ?? plainNotice(raw));
+  await worker.show(shown.title, shown.options);
 }

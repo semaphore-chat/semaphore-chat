@@ -10,6 +10,7 @@ let mockIsDeafened = false;
 function buildMockRoom() {
   roomEventHandlers = new Map();
   return {
+    remoteParticipants: new Map(),
     on: vi.fn((event: string, handler: Handler) => {
       if (!roomEventHandlers.has(event)) roomEventHandlers.set(event, new Set());
       roomEventHandlers.get(event)!.add(handler);
@@ -148,19 +149,16 @@ describe('useRemoteVolumeEffect', () => {
     expect(audioBoostManager.applyVolume).toHaveBeenCalledWith(track, 'user-2:microphone', 100);
   });
 
-  it('skips volume application when deafened', () => {
+  it('applies while deafened too: the manager silences, so nobody is left at full volume', () => {
     localStorageGetSpy.mockReturnValue('0.5');
     mockIsDeafened = true;
 
     renderHook(() => useRemoteVolumeEffect());
 
     const track = { setVolume: vi.fn() };
-    const publication = { source: 'microphone', track };
-    const participant = { identity: 'user-2' };
+    emit('trackSubscribed', track, { source: 'microphone', track }, { identity: 'user-2' });
 
-    emit('trackSubscribed', track, publication, participant);
-
-    expect(audioBoostManager.applyVolume).not.toHaveBeenCalled();
+    expect(audioBoostManager.applyVolume).toHaveBeenCalledWith(track, 'user-2:microphone', 50);
   });
 
   it('ignores non-audio tracks (e.g., camera)', () => {

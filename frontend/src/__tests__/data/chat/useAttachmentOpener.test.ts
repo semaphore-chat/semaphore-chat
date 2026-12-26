@@ -9,6 +9,10 @@ vi.mock('../../../utils/format', async (importOriginal) => ({
   downloadBlob: download,
 }));
 
+const files = vi.hoisted(() => ({ save: vi.fn(async (_id: string, _name: string) => undefined), reach: vi.fn(async (_id: string) => undefined) }));
+vi.mock('../../../utils/fileDownload', () => ({ saveFile: files.save, ensureFileReachable: files.reach }));
+
+import { MAX_ORIGINAL_PREVIEW_BYTES } from '../../../constants/messages';
 import { TYPED_URL_LIFETIME_MS, attachmentAction, useAttachmentBusy, useAttachmentOpener } from '../../../data/chat/useAttachmentOpener';
 
 describe('attachmentAction (from the server-reported type)', () => {
@@ -71,7 +75,10 @@ describe('useAttachmentOpener', () => {
   ])('%s is downloaded, never opened or navigated to', async (_, name, mimeType) => {
     const { result } = renderHook(() => useAttachmentOpener());
     act(() => result.current.open({ id: 'f-2', name, mimeType }));
-    await waitFor(() => expect(download).toHaveBeenCalledWith('blob:cached', name));
+    // The browser's own download, by the file's address: nothing is read into memory here.
+    await waitFor(() => expect(files.save).toHaveBeenCalledWith('f-2', name));
+    expect(cache.fetchBlob).not.toHaveBeenCalled();
+    expect(cache.getBlob).not.toHaveBeenCalled();
     expect(open).not.toHaveBeenCalled();
     expect(tab.location.href).toBe('');
   });
@@ -123,10 +130,30 @@ describe('useAttachmentOpener', () => {
     expect(tab.close).toHaveBeenCalled();
   });
 
+  it('a picture too large to copy is shown from its own address', async () => {
+    const { result } = renderHook(() => useAttachmentOpener());
+    act(() => result.current.open({ id: 'f-big', name: 'big.png', mimeType: 'image/png', size: MAX_ORIGINAL_PREVIEW_BYTES + 1 }));
+    await waitFor(() => expect(tab.location.href).toMatch(/\/file\/f-big$/));
+    expect(files.reach).toHaveBeenCalledWith('f-big');
+    expect(cache.fetchBlob).not.toHaveBeenCalled();
+    expect(tab.opener).toBeNull();
+  });
+
+  it('a download that cannot start is reported, and a second press while it runs does nothing', async () => {
+    let reject: (error: Error) => void = () => undefined;
+    files.save.mockReturnValueOnce(new Promise<undefined>((_, r) => (reject = r)));
+    const onError = vi.fn();
+    const { result } = renderHook(() => useAttachmentOpener(onError));
+    act(() => result.current.download({ id: 'f-4', name: 'big.zip', mimeType: 'application/zip' }));
+    act(() => result.current.open({ id: 'f-4', name: 'big.zip', mimeType: 'application/zip' }));
+    expect(files.save).toHaveBeenCalledTimes(1);
+    await act(async () => reject(new Error('403')));
+    expect(onError).toHaveBeenCalledWith("Couldn't download big.zip");
+  });
+
   it('is the same object on every render, and busy is read per file', async () => {
     let resolve: (url: string) => void = () => undefined;
-    cache.getBlob.mockReturnValueOnce(null as never);
-    cache.fetchBlob.mockReturnValueOnce(new Promise<string>((r) => (resolve = r)));
+    files.save.mockReturnValueOnce(new Promise<undefined>((r) => (resolve = () => r(undefined))));
     const { result, rerender } = renderHook(() => {
       const opener = useAttachmentOpener();
       return { opener, busy1: useAttachmentBusy(opener, 'f-1'), busy2: useAttachmentBusy(opener, 'f-2') };
@@ -136,7 +163,7 @@ describe('useAttachmentOpener', () => {
     expect(result.current.opener).toBe(first);
     act(() => first.open({ id: 'f-1', name: 'a.txt', mimeType: 'text/plain' }));
     expect(result.current).toMatchObject({ busy1: true, busy2: false });
-    await act(async () => resolve('blob:late'));
+    await act(async () => resolve(''));
     await waitFor(() => expect(result.current.busy1).toBe(false));
   });
 });

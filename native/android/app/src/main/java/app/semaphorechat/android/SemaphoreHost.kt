@@ -273,7 +273,10 @@ object SemaphoreHost {
         AppLog.d(TAG, "app background")
         // Before the suspend decision: what is still sending keeps core connected, and the upload
         // service can only be started while the app is leaving the screen.
-        sessions.forEach { it.uploads.left() }
+        sessions.forEach {
+            it.uploads.left()
+            it.saves.left()
+        }
         var suspend = false
         var idle = false
         val started = synchronized(lifecycle) {

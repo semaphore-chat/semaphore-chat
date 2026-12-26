@@ -35,7 +35,7 @@ function renderRow(message: unknown) {
     segments: {},
     showMessage: noop,
     openPath: noop,
-    opener: { open: noop, isBusy: () => false, subscribe: () => noop },
+    opener: { open: noop, download: noop, isBusy: () => false, subscribe: () => noop },
     openActions: noop,
     pointerFirst: false,
     pickReaction: noop,

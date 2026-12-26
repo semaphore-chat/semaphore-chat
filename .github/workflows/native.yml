@@ -123,6 +123,13 @@ jobs:
         env:
           LK_STACK_NAME: ci-tap-${{ github.run_id }}
         run: native/crates/semaphore-media-livekit/proof/test-encoder-tap.sh
+      # A share recorded on this device: video and sound on one clock, a rejoin, and nothing at
+      # all with recording off.
+      - name: Replay recording against a real LiveKit
+        timeout-minutes: 15
+        env:
+          LK_STACK_NAME: ci-replay-${{ github.run_id }}
+        run: native/crates/semaphore-media-livekit/proof/test-replay.sh
       # The same for the voice calls: join, leave, mute and devices, then joins, leaves, rejoins and
       # starts that overlap.
       - name: Voice against a real LiveKit

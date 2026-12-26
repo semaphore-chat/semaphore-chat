@@ -50,6 +50,19 @@ pub const CLIENT_INVALID_RESPONSE: &str = "CLIENT_INVALID_RESPONSE";
 /// ([`crate::range::MAX_WHOLE_FILE`]). Status 0.
 pub const CLIENT_NO_RANGE: &str = "CLIENT_NO_RANGE";
 
+/// An [`ApiError`] from a refused response's status, headers and body, as [`from_progenitor`]
+/// builds it from a generated client's answer. For calls made by hand with reqwest (a streamed
+/// download), which hold the response before its body is read.
+pub fn from_response(status: u16, headers: &reqwest::header::HeaderMap, body: &str) -> ApiError {
+    let header_wait = retry_after_header_ms(headers);
+    let mut error = from_body(status, body);
+    // The body's `retryAfterMs` is the server's own word; the throttler only sets headers.
+    if error.retry_after_ms.is_none() {
+        error.retry_after_ms = header_wait;
+    }
+    error
+}
+
 /// Converts a generated client's error into one the rest of the app can handle.
 ///
 /// No operation declares a typed error (the contract's `default` responses are stripped

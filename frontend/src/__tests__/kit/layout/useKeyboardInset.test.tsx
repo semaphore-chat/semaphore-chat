@@ -55,4 +55,13 @@ describe('useKeyboardInset', () => {
     unmount();
     expect(viewport.listeners()).toBe(0);
   });
+
+  it('still ends at the keyboard when the page is zoomed (iOS zooms in on a small field)', () => {
+    const viewport = fakeVisualViewport(800);
+    const { result } = renderHook(() => useKeyboardInset());
+    viewport.set({ height: 470, scale: 1.07 });
+    expect(result.current).toBe(330);
+    viewport.set({ height: 470, offsetTop: 30, scale: 1.07 });
+    expect(result.current).toBe(300);
+  });
 });

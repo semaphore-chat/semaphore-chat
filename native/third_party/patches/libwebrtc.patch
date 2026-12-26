@@ -411,7 +411,7 @@ diff -ruN --unidirectional-new-file a/src/native/encoder_tap.rs b/src/native/enc
 +//! Semaphore patch: a tap on the encoded video of one published screen share, see
 +//! `webrtc-sys/src/encoder_tap.rs`.
 +
-+pub use webrtc_sys::encoder_tap::{EncodedFrame, EncoderTap};
++pub use webrtc_sys::encoder_tap::{now_micros, EncodedFrame, EncoderTap};
 diff -ruN --unidirectional-new-file a/src/native/h264_level.rs b/src/native/h264_level.rs
 --- a/src/native/h264_level.rs
 +++ b/src/native/h264_level.rs

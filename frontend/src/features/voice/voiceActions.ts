@@ -29,7 +29,7 @@ import { getApiUrl } from "../../config/env";
 import { playSound, Sounds } from "../../hooks/useSound";
 import { setUpdateDeferred } from "../../utils/swUpdate";
 import { cancelVoiceReconnect } from "./reconnectControl";
-import { chooseCallMicMuted, getCallMicChoice, isCallMicMuted, resetCallMicChoice, setCallMicMuted, setMicTurnedOff } from "./callMic";
+import { chooseCallMicMuted, getCallMicChoice, getMicIntent, isCallMicMuted, noteMicIntent, resetCallMicChoice, setCallMicMuted, setMicTurnedOff } from "./callMic";
 import { classifyJoinFailure, joinErrorMessage } from "./joinFailure";
 import { recordJoinAttempt, recentlyMediaUnreachable, setJoinAttemptIce, type JoinAttempt } from "./joinAttemptLog";
 import { reportJoinFailure } from "./joinFailureReport";
@@ -165,22 +165,6 @@ async function requestVoiceToken<T>(join: PendingJoin, request: (signal: AbortSi
     clearTimeout(timer);
     join.abort.signal.removeEventListener('abort', abort);
   }
-}
-
-// =============================================================================
-// MICROPHONE INTENT (for a mic enable that settles after its timeout)
-// =============================================================================
-
-/**
- * The mic state the user last asked for per room (toggle / undeafen). A join
- * whose mic enable times out tells the user they joined muted; if the enable
- * then succeeds late, the mic is turned off again unless the user has since
- * unmuted on purpose.
- */
-const micIntent = new WeakMap<Room, boolean>();
-
-function noteMicIntent(room: Room, enabled: boolean): void {
-  micIntent.set(room, enabled);
 }
 
 interface DevicePreferences {
@@ -476,7 +460,7 @@ export function dropExtraMics(room: Room, deps: Pick<VoiceActionDeps, 'getVoiceS
     });
   }
   const state = deps?.getVoiceState();
-  const intent = micIntent.get(room);
+  const intent = getMicIntent(room);
   if (state?.isServerMuted || intent === false || (state?.isDeafened && intent !== true)) {
     kept.mute().catch((error: unknown) => logger.error('[Voice] Failed to mute the microphone:', error));
   }
@@ -656,7 +640,7 @@ async function connectToLiveKitRoom(
         // user has unmuted since (they were told they joined muted).
         micPromise.then(
           () => {
-            if (micIntent.get(room) !== true && room.localParticipant.isMicrophoneEnabled) {
+            if (getMicIntent(room) !== true && room.localParticipant.isMicrophoneEnabled) {
               logger.info('[Voice] Late microphone enable after the timeout — turning it off again');
               room.localParticipant.setMicrophoneEnabled(false).catch(() => {});
             }

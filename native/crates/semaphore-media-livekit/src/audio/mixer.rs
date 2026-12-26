@@ -204,6 +204,23 @@ impl Mixer {
         self.deafened.store(deafened, Ordering::Relaxed);
     }
 
+    /// Whether `identity`'s `source` comes out of the speakers now: not while we're deafened, and
+    /// not at a volume of nothing.
+    pub(crate) fn hears(&self, identity: &str, source: AudioSource) -> bool {
+        let board = source == AudioSource::Soundboard;
+        let gain = self.gain_cell(
+            identity,
+            if board {
+                AudioSource::Microphone
+            } else {
+                source
+            },
+        );
+        let muted = board.then(|| self.mute_cell(identity));
+        !self.deafened.load(Ordering::Relaxed)
+            && input_gain(&gain, muted.as_deref(), &self.soundboard_volume) > 0.0
+    }
+
     /// Called from the device thread, so it only ever waits on short critical sections.
     pub fn render(&self, out: &mut [i16]) {
         let deafened = self.deafened.load(Ordering::Relaxed);

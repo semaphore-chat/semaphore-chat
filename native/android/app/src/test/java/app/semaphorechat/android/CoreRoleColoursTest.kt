@@ -26,8 +26,6 @@ class CoreRoleColoursTest {
         val asked = mutableListOf<Pair<String, ThemeMode>>()
         val derived = mutableListOf<ThemeMode>()
         val colours = CoreRoleColours(
-            base,
-            ThemeIntensity.MINIMAL,
             derive = { derived += it; derivePalette(base, it, ThemeIntensity.MINIMAL) },
             adjust = { hex, palette, mode -> asked += hex to mode; roleColour(hex, palette, mode) },
         )

@@ -153,6 +153,6 @@ class MediaSavesTest {
         assertEquals(setOf("a", "b"), saves.saving.value)
         rest.complete(Unit)
         awaitSaves()
-        assertEquals(listOf("Saved", "Saved"), said)
+        assertEquals(listOf("Already downloading", "Already downloading", "Saved", "Saved"), said)
     }
 }

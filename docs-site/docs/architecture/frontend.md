@@ -110,7 +110,7 @@ React contexts provide cross-cutting state:
 | `ReplayBufferContext` | Replay buffer session state |
 | `RoomContext` | LiveKit room instance |
 | `VideoOverlayContext` | Video overlay visibility |
-| `ThemeContext` | Theme preferences (accent color, intensity) |
+| `ThemeContext` | Theme preferences (named theme or custom look per mode) |
 | `NotificationContext` | Notification state and display |
 | `UserProfileContext` | Profile card popover state |
 

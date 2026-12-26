@@ -246,8 +246,9 @@ wait core element voice-recording-dot
 tick 100
 snap 06-live-recording
 
-# Capture: the dialog (open only while the buffer records), the last minute into my library, and
-# the web's "Recording saved". Then "Download only", saved where the (rig's) save dialog says.
+# Capture: the dialog (open only while the buffer records), the last minute into my library. Saved,
+# the dialog stays and says "Recording saved" with "Visible on profile" (`dialog capture` is its
+# choices, gone by then) until Done. Then "Download only", saved where the (rig's) save dialog says.
 server emit_segments_ready "{\"segments\": 6}"
 click voice-capture
 wait core dialog capture open
@@ -255,8 +256,13 @@ tick 100
 snap 07-live-capture-dialog
 click capture-go
 wait core requests LivekitController_captureReplayAsync >= 1
-wait core dialog capture closed
-wait core label "Recording saved"
+wait core element capture-saved
+wait core element capture-public
+tick 100
+snap 07a-live-capture-saved
+click capture-done
+wait core no-element capture-saved
+expect core dialog capture closed
 save-as replay.mp4
 # The toast sits above the stage's bar (the stage's ToastAnchor), so Capture is pressable at once.
 click voice-capture
@@ -319,7 +325,7 @@ wait core no-element voice-capture
 
 # A new share: the trim previews a snapshot of the buffer, and the clip is made after the queued
 # capture returns: the dialog says so until the socket's end. The first is held and fails (the
-# server's words in the dialog); the second is saved ("Recording saved").
+# server's words in the dialog); the second is saved, which also closes the preview.
 click voice-share
 wait core label "Screen 1"
 click share-source-screen-1
@@ -352,10 +358,11 @@ click capture-go
 wait core requests LivekitController_captureReplayAsync >= 3
 wait core element capture-processing
 server finish_clip_jobs "{}"
-wait core dialog capture closed
-wait core label "Recording saved"
+wait core element capture-saved
 wait core preview none
 wait core preview-players 0
+click capture-done
+wait core no-element capture-saved
 server hold_clip_jobs "{\"on\": false}"
 click channel-$ID(cc-general)
 wait core channel $ID(cc-general)

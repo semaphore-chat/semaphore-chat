@@ -10,6 +10,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::response::Response;
 use axum::routing::{get, post};
+use futures_util::StreamExt as _;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
@@ -230,35 +231,73 @@ async fn get_file(
     response
         .headers_mut()
         .insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
-    let Some(range) = headers
-        .get(header::RANGE)
-        .and_then(|v| v.to_str().ok())
-        .and_then(parse_range)
-    else {
-        return response;
+    if let Some(etag) = file_etag(&inner, &id)
+        && let Ok(value) = HeaderValue::from_str(&etag)
+    {
+        response.headers_mut().insert(header::ETAG, value);
+    }
+    let range = if inner.ignores_file_range() {
+        None
+    } else {
+        headers
+            .get(header::RANGE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(parse_range)
     };
     let (parts, body) = response.into_parts();
     let Ok(bytes) = axum::body::to_bytes(body, usize::MAX).await else {
         return Response::from_parts(parts, axum::body::Body::empty());
     };
     let size = bytes.len() as u64;
-    let (start, end) = range;
     let mut response = Response::from_parts(parts, axum::body::Body::empty());
-    if start >= size || end.is_some_and(|end| start > end) {
-        *response.status_mut() = StatusCode::RANGE_NOT_SATISFIABLE;
-        if let Ok(value) = HeaderValue::from_str(&format!("bytes */{size}")) {
-            response.headers_mut().insert(header::CONTENT_RANGE, value);
+    let body = match range {
+        None => bytes,
+        Some((start, end)) => {
+            if start >= size || end.is_some_and(|end| start > end) {
+                *response.status_mut() = StatusCode::RANGE_NOT_SATISFIABLE;
+                if let Ok(value) = HeaderValue::from_str(&format!("bytes */{size}")) {
+                    response.headers_mut().insert(header::CONTENT_RANGE, value);
+                }
+                return response;
+            }
+            let end = end.unwrap_or(size - 1).min(size - 1);
+            let slice = bytes.slice(start as usize..=end as usize);
+            *response.status_mut() = StatusCode::PARTIAL_CONTENT;
+            if let Ok(value) = HeaderValue::from_str(&format!("bytes {start}-{end}/{size}")) {
+                response.headers_mut().insert(header::CONTENT_RANGE, value);
+            }
+            slice
         }
-        return response;
+    };
+    let length = body.len() as u64;
+    if let Ok(value) = HeaderValue::from_str(&length.to_string()) {
+        response.headers_mut().insert(header::CONTENT_LENGTH, value);
     }
-    let end = end.unwrap_or(size - 1).min(size - 1);
-    let slice = bytes.slice(start as usize..=end as usize);
-    *response.status_mut() = StatusCode::PARTIAL_CONTENT;
-    if let Ok(value) = HeaderValue::from_str(&format!("bytes {start}-{end}/{size}")) {
-        response.headers_mut().insert(header::CONTENT_RANGE, value);
+    if let Some(after) = inner.take_file_cut().filter(|after| *after < length) {
+        let head = body.slice(..after as usize);
+        let stream = futures_util::stream::once(async move { Ok::<Bytes, std::io::Error>(head) })
+            .chain(futures_util::stream::once(async {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::ConnectionReset,
+                    "cut",
+                ))
+            }));
+        *response.body_mut() = axum::body::Body::from_stream(stream);
+    } else {
+        *response.body_mut() = axum::body::Body::from(body);
     }
-    *response.body_mut() = axum::body::Body::from(slice);
     response
+}
+
+/// The file's ETag, changed whenever `replace_file` changes its bytes.
+fn file_etag(inner: &Inner, id: &str) -> Option<String> {
+    let stored = lock(&inner.data).files.contains_key(id);
+    if !stored {
+        return None;
+    }
+    let version = lock(&inner.file_versions).get(id).copied().unwrap_or(0);
+    Some(format!("\"file-{id}-{version}\""))
 }
 
 /// `bytes` answered as Express's `sendFile` answers `Range` (the snapshot route): no or an

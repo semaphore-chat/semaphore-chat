@@ -5,7 +5,7 @@ import { tokens } from '../../theme/generated/tokens';
 import { KitStage } from '../fixtures/kitStory';
 import { PageBehind } from './kitOverlayAnchor';
 
-function ConfirmDialog({ size, withField = false }: { size?: 'sm' | 'md'; withField?: boolean }) {
+function ConfirmDialog({ size, withField = false }: { size?: 'sm' | 'md' | 'lg'; withField?: boolean }) {
   const [open, setOpen] = useState(true);
   const [name, setName] = useState('');
   const close = () => setOpen(false);
@@ -50,7 +50,7 @@ const Page = ({
   mode: ModeName;
   base?: string;
   intensity?: IntensityName;
-  size?: 'sm' | 'md';
+  size?: 'sm' | 'md' | 'lg';
   withField?: boolean;
 }) => (
   <KitStage mode={mode} base={base} intensity={intensity}>
@@ -64,6 +64,9 @@ export const Confirm = () => <Page mode="dark" />;
 
 /** The medium width, with a field inside. */
 export const WithContent = () => <Page mode="dark" size="md" withField />;
+
+/** The large width, for a dialog built around a video or a timeline. */
+export const Large = () => <Page mode="dark" size="lg" withField />;
 
 export const ConfirmLight = () => <Page mode="light" />;
 

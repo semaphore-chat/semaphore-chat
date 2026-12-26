@@ -171,6 +171,7 @@ export function RoomTile({
     label: tile.isLocal && tile.kind === 'screen' ? 'Your screen' : undefined,
     onOpenActions,
     showQuality: tile.kind === 'screen' && !tile.isLocal,
+    fullScreen: tile.kind === 'screen' && !tile.isLocal,
   };
   const pressable = onPress ? <VideoTile {...video} onPress={onPress} pressLabel={pressLabel} /> : <VideoTile {...video} />;
   if (tile.isLocal) return pressable;

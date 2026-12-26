@@ -43,6 +43,8 @@ struct QueueState {
     bytes: usize,
     video_dropping: bool,
     forbidden: HashSet<String>,
+    /// Set by [`Recorder::forget_everyone`]: nothing more of other people is taken.
+    no_people: bool,
     closed: bool,
 }
 
@@ -50,6 +52,7 @@ enum Event {
     Push(Item),
     Flush(SyncSender<()>),
     Forget(String, SyncSender<()>),
+    ForgetEveryone(SyncSender<()>),
     Stop(SyncSender<()>),
 }
 
@@ -126,6 +129,7 @@ impl Recorder {
                 bytes: 0,
                 video_dropping: false,
                 forbidden: HashSet::new(),
+                no_people: false,
                 closed: false,
             }),
             cv: Condvar::new(),
@@ -236,6 +240,29 @@ impl Recorder {
         }
     }
 
+    /// [`Recorder::forget`] for every other person, for good: nothing more of theirs is taken,
+    /// also after [`Recorder::allow`]. For a recording that is over.
+    pub fn forget_everyone(&self) {
+        let mut queue = match self.shared.queue.lock() {
+            Ok(queue) => queue,
+            Err(_) => return,
+        };
+        queue.no_people = true;
+        drain(&mut queue, |track| matches!(track, Track::Person(_)));
+        if queue.closed {
+            drop(queue);
+        } else {
+            let (sender, receiver) = mpsc::sync_channel(1);
+            queue.events.push_front(Event::ForgetEveryone(sender));
+            self.shared.cv.notify_one();
+            drop(queue);
+            let _ = receiver.recv();
+        }
+        if let Ok(mut store) = self.shared.store.lock() {
+            store.forget_people();
+        }
+    }
+
     /// Start recording a person again after [`Recorder::forget`].
     pub fn allow(&self, person: &str) {
         if let Ok(mut queue) = self.shared.queue.lock() {
@@ -323,12 +350,17 @@ struct Writer {
 
 fn drain_person(queue: &mut QueueState, person: &str) {
     queue.forbidden.insert(person.to_owned());
-    let track = Track::Person(person.to_owned());
+    let person = Track::Person(person.to_owned());
+    drain(queue, |track| *track == person);
+}
+
+/// Drops the queued records of the tracks `goes` names.
+fn drain(queue: &mut QueueState, goes: impl Fn(&Track) -> bool) {
     let mut kept = VecDeque::with_capacity(queue.events.len());
     let mut bytes = 0usize;
     while let Some(event) = queue.events.pop_front() {
         match &event {
-            Event::Push(item) if item.track == track => {}
+            Event::Push(item) if goes(&item.track) => {}
             Event::Push(item) => {
                 bytes += item.data.len();
                 kept.push_back(event);
@@ -356,7 +388,7 @@ fn offer(
         return;
     }
     if let Track::Person(id) = &track
-        && queue.forbidden.contains(id)
+        && (queue.no_people || queue.forbidden.contains(id))
     {
         return;
     }
@@ -450,6 +482,10 @@ fn run_writer(shared: Arc<Shared>) {
             }
             Event::Forget(person, reply) => {
                 writer.forget(&person);
+                let _ = reply.send(());
+            }
+            Event::ForgetEveryone(reply) => {
+                writer.forget_everyone();
                 let _ = reply.send(());
             }
             Event::Stop(reply) => {
@@ -674,6 +710,23 @@ impl Writer {
         }
     }
 
+    fn forget_everyone(&mut self) {
+        let people: Vec<String> = self
+            .open
+            .keys()
+            .filter_map(|track| match track {
+                Track::Person(person) => Some(person.clone()),
+                _ => None,
+            })
+            .collect();
+        for person in people {
+            self.forget(&person);
+        }
+        if let Ok(mut store) = self.shared.store.lock() {
+            store.forget_people();
+        }
+    }
+
     fn fail(&mut self, reason: StopReason) {
         if self.stopped {
             return;
@@ -857,6 +910,7 @@ mod tests {
                 bytes: 0,
                 video_dropping: false,
                 forbidden: HashSet::new(),
+                no_people: false,
                 closed: false,
             }),
             cv: Condvar::new(),

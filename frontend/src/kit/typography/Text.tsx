@@ -6,7 +6,7 @@ import { useSurface, type Surface } from '../theme/onSurface';
 import { transientProps } from '../theme/transientProps';
 
 export type TextVariant = keyof typeof tokens.text;
-export type TextTone = 'default' | 'secondary' | 'dim' | 'accent' | 'danger';
+export type TextTone = 'default' | 'secondary' | 'dim' | 'accent' | 'positive' | 'danger';
 
 /** The elements kit text may render as. */
 type TextElement = 'span' | 'p' | 'div' | 'label' | 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6';
@@ -47,6 +47,7 @@ const Root = styled('span', {
     secondary: palette.textSecondary,
     dim: palette.textDim,
     accent: palette.accentText,
+    positive: palette.positive,
     danger: palette.danger,
   };
   return {

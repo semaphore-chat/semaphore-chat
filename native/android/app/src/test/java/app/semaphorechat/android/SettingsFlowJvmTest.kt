@@ -9,6 +9,7 @@ package app.semaphorechat.android
 import app.semaphorechat.android.screens.ChannelLevel
 import app.semaphorechat.android.screens.IntensityChoice
 import app.semaphorechat.android.screens.Load
+import app.semaphorechat.android.screens.CustomChange
 import app.semaphorechat.android.screens.ModeChoice
 import app.semaphorechat.android.screens.ProfileField
 import app.semaphorechat.android.screens.Route
@@ -119,6 +120,38 @@ class SettingsFlowJvmTest {
             pipe,
             null,
         )
+    }
+
+    /** Named themes and a custom look, through the same store the page uses. */
+    private fun themes(url: String, store: CoreStore, appearance: AppearanceSettings) {
+        val dark = ModeChoice.Dark
+        fun settings() = checkNotNull(store.appearance.value.themes) { "the fake server knows themes" }
+        appearance.pickTheme(dark, "northern-lights")
+        until("the theme picked") { settings().dark == "northern-lights" }
+        assertEquals(uniffi.semaphore.ThemeMode.DARK, store.appearance.value.mode)
+        val picks = picksOf(store.appearance.value)
+        assertTrue("its gradient frame", picks.dark.frame != picks.dark.frameEnd)
+
+        appearance.startFromTheme(dark)
+        until("the copy") { settings().dark == null && settings().customDark != null }
+        appearance.changeCustom(dark, CustomChange.Accent("#ff0000"))
+        until("the accent") { settings().customDark?.accent?.toHex() == "#ff0000" }
+        appearance.changeCustom(dark, CustomChange.Strength("500"))
+        until("the strength") { settings().customDark?.tintHundredths?.toInt() == 500 }
+        appearance.changeCustom(dark, CustomChange.Shade("deep"))
+        until("the shade") { settings().customDark?.shade == "deep" }
+        appearance.resetCustom(dark)
+        until("the reset") { settings().customDark == null }
+
+        // The saves before this one are answered, so the fault below is this pick's.
+        control(url, "idle", "{}")
+        control(url, "fail_route", """{"operationId":"AppearanceSettingsController_updateSettings","status":500,"code":"INTERNAL"}""")
+        appearance.pickTheme(dark, "ember")
+        until("the failed save") { store.appearanceView.value.saveFailed }
+        assertEquals("a refused pick stays on screen", "ember", settings().dark)
+        appearance.retrySave()
+        until("the retried save") { !store.appearanceView.value.saveFailed }
+        assertEquals("ember", settings().dark)
     }
 
     @Test
@@ -232,6 +265,8 @@ class SettingsFlowJvmTest {
             until("the intensity") { store.appearance.value.intensity == uniffi.semaphore.ThemeIntensity.VIBRANT }
             settings.appearance.setColour("#06b6d4")
             until("the colour") { store.appearance.value.base.toHex() == "#06b6d4" }
+
+            themes(url, store, settings.appearance)
 
             // Sign out: asked first; then the session ends with no "session ended" notice.
             model.signOut.ask()

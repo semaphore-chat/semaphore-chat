@@ -7,6 +7,7 @@ mod common;
 use common::w4::{clip_json, sound_json};
 use common::*;
 use semaphore_core::backend::BackendError;
+use semaphore_core::backend::FileWriter;
 use semaphore_core::model::{
     AttachmentKind, CaptureRequest, CapturedClip, ClipDestination, JoinFailureClass, LoadState,
     LocalMediaView, LocalShare, NotificationKind, PushedCallRing, QueuedCapture, RING_MS,
@@ -15,6 +16,7 @@ use semaphore_core::model::{
     SoundCue, VoiceEndReason, VoiceModerationCaps, VoiceRoom, VoiceStatus, VoiceView,
 };
 use semaphore_core::platform::{CoreError, CoreEvent};
+use semaphore_core::uploads::FileSaveError;
 use semaphore_wire::enums::{ErrorCode, VoiceClientPlatform, VoiceJoinErrorClass};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -4403,4 +4405,73 @@ async fn a_dm_call_whose_room_closed_just_ended() {
         let ended = rig.core.voice().ended.expect("ended");
         assert_eq!(ended.reason, VoiceEndReason::Other, "{reconnecting}");
     }
+}
+
+/// Starts a streamed replay download against a server that is busy once.
+async fn busy_stream(
+    rig: &Rig,
+) -> (
+    Arc<common::w4::Buffer>,
+    ReplayWait,
+    tokio::task::JoinHandle<Result<Option<String>, FileSaveError>>,
+) {
+    rig.backend.w4.answer("stream", json!([1, 2, 3, 4]));
+    let mut busy = refusal(503, "SERVICE_UNAVAILABLE");
+    busy.retry_after_ms = Some(2_500);
+    rig.backend.w4.fail_next("stream", busy);
+    let buffer = Arc::new(common::w4::Buffer::default());
+    let wait = ReplayWait::default();
+    let (core, task_wait) = (rig.core.clone(), wait.clone());
+    let writer: Arc<dyn FileWriter> = buffer.clone();
+    let request = tokio::spawn(async move {
+        core.download_replay_to_waiting(ReplayMinutes::One, None, None, &task_wait, writer)
+            .await
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    (buffer, wait, request)
+}
+
+/// The retry writes the clip from its first byte: nothing of the refused attempt stays.
+#[tokio::test(start_paused = true)]
+async fn a_busy_streamed_replay_is_retried_into_an_empty_file() {
+    let rig = signed_in().await;
+    let (buffer, _wait, request) = busy_stream(&rig).await;
+    request.await.unwrap().expect("the retry succeeds");
+    assert_eq!(*buffer.0.lock().unwrap(), [1, 2, 3, 4]);
+    assert_eq!(rig.backend.w4.count("stream"), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_streamed_replays_wait_called_off_sends_nothing_more() {
+    let rig = signed_in().await;
+    let (_buffer, wait, request) = busy_stream(&rig).await;
+    wait.cancel();
+    let result = request.await.unwrap();
+    assert!(
+        matches!(
+            &result,
+            Err(FileSaveError::Download(CoreError::Cancelled { .. }))
+        ),
+        "{result:?}"
+    );
+    assert_eq!(rig.backend.w4.count("stream"), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_streamed_replay_is_not_asked_again_after_sign_out() {
+    let rig = signed_in().await;
+    let (_buffer, _wait, request) = busy_stream(&rig).await;
+    rig.core.sign_out().await.expect("signs out");
+    let result = request.await.unwrap();
+    assert!(
+        matches!(
+            &result,
+            Err(FileSaveError::Download(CoreError::Server {
+                status: 401,
+                ..
+            }))
+        ),
+        "{result:?}"
+    );
+    assert_eq!(rig.backend.w4.count("stream"), 1);
 }
