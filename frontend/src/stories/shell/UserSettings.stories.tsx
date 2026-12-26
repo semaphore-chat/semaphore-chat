@@ -109,9 +109,11 @@ interface StoryOptions {
   click?: { selector: string; text?: string };
   /** Drives the story further than one click. */
   extra?: ReactNode;
+  /** The page's address, for what reads it. */
+  path?: string;
 }
 
-const settingsStory = (section: string | null, { mode = 'dark', handlers = [], inCall = false, click, extra }: StoryOptions = {}) =>
+const settingsStory = (section: string | null, { mode = 'dark', handlers = [], inCall = false, click, extra, path }: StoryOptions = {}) =>
   defineComponent(
     bigCommunityScenario,
     () => {
@@ -134,6 +136,7 @@ const settingsStory = (section: string | null, { mode = 'dark', handlers = [], i
     },
     {
       maxWidth: false,
+      path,
       extraHandlers: [...handlers, ...baseHandlers, ...loungeCommunityHandlers],
       ...(inCall ? { voiceState: inCallState } : {}),
     },
@@ -404,7 +407,7 @@ export const AppLinuxLight = onDevice(settingsStory('app', { mode: 'light' }), '
 export const AppList = onDevice(settingsStory(null), 'android');
 
 /** Notifications in Safari on an iPhone: they need the app on the Home Screen first. */
-export const NotificationsIphoneSafari = onDevice(settingsStory('notifications'), 'iphone');
+export const NotificationsIphoneSafari = onDevice(settingsStory('notifications', { path: '/settings/notifications' }), 'iphone');
 
 /** Notifications in the app on an iPhone's Home Screen: the iPhone's words. */
 export const NotificationsIphoneInstalled = onHomeScreen(onDevice(settingsStory('notifications'), 'iphone'));
