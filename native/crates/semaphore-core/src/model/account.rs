@@ -313,6 +313,22 @@ pub struct AppearanceView {
     pub saving: bool,
 }
 
+/// `Core::replay_voice_setting`: "Keep my voice out of replays", with its words.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReplayVoiceSetting {
+    pub state: LoadState,
+    /// Loaded, and the server knows the setting: the switch can be used.
+    pub available: bool,
+    pub on: bool,
+    /// A choice is on its way: `on` isn't saved yet.
+    pub saving: bool,
+    pub label: String,
+    /// Under the switch.
+    pub note: String,
+    /// Why it can't be used, or that the last choice wasn't saved.
+    pub problem: Option<String>,
+}
+
 /// `Core::privacy`: the settings page's Privacy section. `ViewKey::Appearance` says when to read
 /// again, since the setting is stored with the appearance settings.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

@@ -104,6 +104,8 @@ pub struct ServerInfo {
     /// The server's sign-in page can hand the code back to the Android app
     /// (`Core::start_app_browser_sign_in`, `appBrowserLogin`).
     pub app_browser_sign_in: bool,
+    /// The server offers signing in with a code (`deviceLinkSignIn`; missing means no).
+    pub device_link_sign_in: bool,
     /// W7: the server offers GIF search (`gifSearchEnabled`).
     pub gif_search: bool,
     /// W6: the server has no users yet and must be set up in a browser first (`GET
@@ -134,6 +136,7 @@ impl Default for ServerInfo {
             registration: RegistrationMode::default(),
             browser_sign_in: false,
             app_browser_sign_in: false,
+            device_link_sign_in: false,
             gif_search: false,
             needs_setup: false,
             password_sign_in: true,
@@ -180,6 +183,7 @@ impl ServerInfo {
             },
             browser_sign_in: settings.desktop_browser_login,
             app_browser_sign_in: settings.app_browser_login,
+            device_link_sign_in: settings.device_link_sign_in.unwrap_or(false),
             gif_search: settings.gif_search_enabled,
             needs_setup,
             password_sign_in: settings.password_sign_in.unwrap_or(true),

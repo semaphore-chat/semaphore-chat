@@ -2,6 +2,7 @@
 
 package app.semaphorechat.android.kit.stories
 
+import app.semaphorechat.android.design.Icons
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -110,6 +111,18 @@ internal val FEEDBACK_KIT_STORIES: List<Story> = listOf(
                 Spinner(label = "Loading messages")
                 Text("Loading messages", tone = TextTone.Secondary)
             }
+        }
+    },
+    Story("kit-alert-compact") {
+        Column(Modifier.padding(Tokens.Space.Md), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+            Alert(AlertSeverity.Info, "Replay includes voices: Mike", action = AlertAction("Settings", Icons.Settings, none), onClose = none, compact = true)
+            Alert(
+                AlertSeverity.Info,
+                "Replay includes voices: A person with a very long display name, Priya Raman, Sam Okafor, Noor Haddad",
+                action = AlertAction("Settings", Icons.Settings, none),
+                onClose = none,
+                compact = true,
+            )
         }
     },
     Story("kit-alert") {

@@ -649,8 +649,12 @@ export class CommunityRolesService {
   /**
    * Gets the member role for a specific community
    */
-  async getCommunityMemberRole(communityId: string): Promise<RoleDto | null> {
-    const role = await this.databaseService.role.findFirst({
+  async getCommunityMemberRole(
+    communityId: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<RoleDto | null> {
+    // Inside a transaction, read on its connection: it holds one already
+    const role = await (tx ?? this.databaseService).role.findFirst({
       where: {
         name: DEFAULT_MEMBER_ROLE.name,
         communityId,

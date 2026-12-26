@@ -6,6 +6,9 @@
 
 package app.semaphorechat.android
 
+import app.semaphorechat.android.kit.KitText
+import androidx.compose.ui.test.assertIsDisplayed
+import uniffi.semaphore.VoiceView
 import android.app.Application
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.SemanticsActions
@@ -111,7 +114,7 @@ class CallPagesRobolectricTest {
     }
 
     /** Signed in, in a call with two shares, on its page. */
-    private fun show() {
+    private fun show(shown: VoiceView = call) {
         assumeTrue("android.sh passes the fake server", server != null)
         val pipe = EventPipe()
         uniffi.semaphore.uniffiCallbackInterfaceCoreListener.register(uniffi.semaphore.UniffiLib)
@@ -130,7 +133,7 @@ class CallPagesRobolectricTest {
         }
         host = started
         // The join leaves the fake with the same call.
-        core.endsDuringJoin = call
+        core.endsDuringJoin = shown
         val real = started.core()
         voice = VoiceStore(
             core = core,
@@ -188,6 +191,18 @@ class CallPagesRobolectricTest {
         core.view = disconnected()
         events.tryEmit(CoreEvent.ViewChanged(ViewKey.Voice))
         until("the call gone") { voice.call.value == null }
+    }
+
+    // The app tells the server it shows the replay notice: this is what draws it.
+    @Test
+    fun theAppDrawsTheReplayNoticeOnTheCallPageAndOverOtherPages() {
+        val sentence = "Sam's replay includes voices"
+        show(call.copy(replayNotices = listOf(uniffi.semaphore.ReplayNotice("u-sam", "Sam", sentence))))
+        rule.onNodeWithText(sentence).assertIsDisplayed()
+        openSettingsFromTheCallMenu()
+        rule.onNodeWithText(sentence).assertIsDisplayed()
+        press(KitText.DISMISS)
+        until("core told") { core.replayDismissals == listOf(listOf("u-sam")) }
     }
 
     @Test

@@ -76,6 +76,7 @@ import app.semaphorechat.android.kit.layout.LocalWidthRange
 import app.semaphorechat.android.kit.layout.PhonePane
 import app.semaphorechat.android.kit.layout.WidthRange
 import app.semaphorechat.android.kit.voice.WatchText
+import androidx.compose.runtime.remember
 
 /** The Lounge's texts, shared with the tests. */
 object LoungeText {
@@ -564,6 +565,7 @@ private fun VoicePersonRow(person: PersonItem, isLive: Boolean, onWatchLive: ((S
     val profile = onOpenPerson?.let { open -> { open(person.id) } }
     // A muted person shows no ring: who is talking can lag their mute.
     val talking = person.speaking && !person.muted && !person.serverMuted
+    var replayShown by remember(person.id) { mutableStateOf(false) }
     ListRow(
         person.name,
         // A part of its own, so a long name cuts before it does; the row's gap is the space.
@@ -580,18 +582,31 @@ private fun VoicePersonRow(person: PersonItem, isLive: Boolean, onWatchLive: ((S
                 picture = person.avatarFileId,
             )
         },
-        trailing = { VoiceMarks(person, isLive) },
+        trailing = { VoiceMarks(person, isLive) { replayShown = !replayShown } },
         spokenState = if (talking) LoungeText.TALKING else null,
         onClick = watch?.let { { it(person.id) } } ?: profile,
         clickLabel = if (watch != null) WatchText.watchScreen(person.name) else profile?.let { VIEW_PROFILE },
         onLongClick = profile?.takeIf { watch != null },
         longClickLabel = VIEW_PROFILE.takeIf { watch != null && profile != null },
     )
+    ReplayLine(person.replay.takeIf { replayShown })
+}
+
+/** The sentence under a row, once its replay mark was pressed. */
+@Composable
+internal fun ReplayLine(text: String?) {
+    if (text == null) return
+    Text(
+        text,
+        variant = TextVariant.Small,
+        tone = TextTone.Secondary,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Tokens.Space.Md, vertical = Tokens.Space.Xs),
+    )
 }
 
 /** A person's marks at the end of their row: Live, muted (by whom) and deafened. */
 @Composable
-internal fun VoiceMarks(person: PersonItem, isLive: Boolean) {
+internal fun VoiceMarks(person: PersonItem, isLive: Boolean, onReplay: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
         if (isLive) Pill(LIVE_MARK, tone = PillTone.Danger)
         if (person.serverMuted) {
@@ -600,6 +615,7 @@ internal fun VoiceMarks(person: PersonItem, isLive: Boolean) {
             Icon(Icons.MicOff, size = IconSize.Sm, label = VoiceMarkText.MUTED)
         }
         if (person.deafened) Icon(Icons.HeadphoneOff, size = IconSize.Sm, label = VoiceMarkText.DEAFENED)
+        person.replay?.let { IconButton(Icons.History, label = it, onClick = onReplay, size = ButtonSize.Sm) }
     }
 }
 

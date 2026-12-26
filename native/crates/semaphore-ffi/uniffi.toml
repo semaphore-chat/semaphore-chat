@@ -11,3 +11,11 @@
 "CoreError.Refused.message" = "refusalMessage"
 "CoreError.RoleChanged.message" = "changedMessage"
 "CoreError.Server.message" = "serverMessage"
+
+# The digits and other private text: a Kotlin class whose text form hides them, so a logged view
+# doesn't show them.
+[bindings.kotlin.custom_types.Private]
+type_name = "PrivateText"
+imports = ["app.semaphorechat.android.PrivateText"]
+lift = "PrivateText({})"
+lower = "{}.text"

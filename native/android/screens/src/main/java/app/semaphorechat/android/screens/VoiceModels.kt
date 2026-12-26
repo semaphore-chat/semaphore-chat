@@ -59,6 +59,10 @@ data class VoiceCallModel(
     val sheet: ParticipantSheetState? = null,
     /** The community of a channel call, from the same read as [participants]; null in a DM call. */
     val communityId: String? = null,
+    /** The replay notices to show, not yet dismissed. */
+    val replayNotices: List<ReplayNoticeItem> = emptyList(),
+    /** Core's one line for those notices, for where height is little. */
+    val replayLine: String = "",
 )
 
 /**

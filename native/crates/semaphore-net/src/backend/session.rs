@@ -236,6 +236,67 @@ impl SessionBackend for HttpBackend {
             .unwrap_or_else(|_| Err(failure("the sign-out was interrupted")))
     }
 
+    async fn device_link_controller_start(
+        &self,
+        body: wire::StartDeviceLinkRequestDto,
+    ) -> BackendResult<wire::StartDeviceLinkResponseDto> {
+        let body = &body;
+        rpc!(self, c => c.device_link_controller_start(body))
+    }
+
+    async fn device_link_controller_status(
+        &self,
+        id: String,
+    ) -> BackendResult<wire::DeviceLinkResponseDto> {
+        let id = id.as_str();
+        rpc!(self, c => c.device_link_controller_status(id))
+    }
+
+    async fn device_link_controller_approve(&self, id: String) -> BackendResult<()> {
+        let id = id.as_str();
+        rpc!(self, c => c.device_link_controller_approve(id))
+    }
+
+    async fn device_link_controller_refuse(&self, id: String) -> BackendResult<()> {
+        let id = id.as_str();
+        rpc!(self, c => c.device_link_controller_refuse(id))
+    }
+
+    /// Introduces itself as the sign-in that follows it does (`auth_controller_login`).
+    async fn device_link_controller_claim(
+        &self,
+        body: wire::ClaimDeviceLinkRequestDto,
+    ) -> BackendResult<wire::ClaimDeviceLinkResponseDto> {
+        let (client, url, _) = self.anon_client()?;
+        let device_id = self
+            .inner
+            .device_id(url.as_deref().unwrap_or_default())
+            .await;
+        match client
+            .device_link_controller_claim(
+                self.inner.client_type(),
+                Some(&device_id),
+                self.inner.device_name().as_ref(),
+                &body,
+            )
+            .await
+        {
+            Ok(response) => Ok(response.into_inner()),
+            Err(error) => Err(convert(error).await),
+        }
+    }
+
+    async fn device_link_controller_poll(
+        &self,
+        body: wire::PollDeviceLinkRequestDto,
+    ) -> BackendResult<wire::PollDeviceLinkResponseDto> {
+        let (client, _, _) = self.anon_client()?;
+        match client.device_link_controller_poll(&body).await {
+            Ok(response) => Ok(response.into_inner()),
+            Err(error) => Err(convert(error).await),
+        }
+    }
+
     async fn user_controller_get_profile(&self) -> BackendResult<wire::UserEntity> {
         rpc!(self, c => c.user_controller_get_profile())
     }

@@ -466,7 +466,7 @@ pub fn clip_options(part: Part, newest: u64) -> ClipOptions {
     ClipOptions {
         start_us,
         end_us,
-        voices: false,
+        // The share's sound and nobody's voice.
         ..ClipOptions::default()
     }
 }

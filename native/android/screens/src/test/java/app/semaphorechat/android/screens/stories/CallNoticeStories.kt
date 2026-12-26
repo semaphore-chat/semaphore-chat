@@ -2,6 +2,11 @@
 
 package app.semaphorechat.android.screens.stories
 
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.WindowInsets
+import app.semaphorechat.android.kit.voice.CallBar
+import app.semaphorechat.android.screens.TopChromeLayout
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,6 +27,11 @@ import app.semaphorechat.android.screens.PrejoinContent
 import app.semaphorechat.android.screens.PrejoinModel
 import app.semaphorechat.android.screens.JoinFailureAlert
 import app.semaphorechat.android.screens.JoinFailureNotice
+import app.semaphorechat.android.screens.ReplayNoticeItem
+import app.semaphorechat.android.screens.ReplayNotices
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 
 private val none: () -> Unit = {}
 
@@ -59,7 +69,48 @@ private val SERVER_UNREACHABLE = failed(
     "Check your internet connection. If it's working, the voice server may be down or blocked: ask your admin.",
 )
 
+private const val LONG_NAME = "A person with a very long display name that cannot fit on one line"
+
+/** The card as the app places it: under the call bar, above the page. */
+@Composable
+private fun Replay(vararg names: String, keyboard: Boolean = false) {
+    val items = names.map { ReplayNoticeItem(it, "$it's replay includes voices") }
+    TopChromeLayout(
+        chrome = {},
+        bar = { CallBar("Lounge", "Connected", muted = false, deafened = false, onMute = none, onDeafen = none, onLeave = none, onResume = none) },
+        notice = { short -> ReplayNotices(items, "Replay includes voices: " + names.joinToString(), none, {}, short = short) },
+        keyboard = if (keyboard) WindowInsets(bottom = 300.dp) else WindowInsets(0),
+        insets = WindowInsets(bottom = if (keyboard) 300.dp else 0.dp),
+    ) {
+        Box(Modifier.fillMaxSize().padding(Tokens.Space.Md)) { Text("The page under the call bar") }
+    }
+}
+
+/** Android's largest font size. */
+@Composable
+private fun LargestFont(content: @Composable () -> Unit) {
+    val density = LocalDensity.current
+    CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f), content = content)
+}
+
 val CALL_NOTICE_STORIES: List<Story> = listOf(
+    Story("screen-voice-replay-notice") { Replay("Mike") },
+    Story("screen-voice-replay-notice-two") { Replay("Mike", LONG_NAME) },
+    Story("screen-voice-replay-notice-large-font") { LargestFont { Replay("Mike", LONG_NAME) } },
+    Story("screen-voice-replay-notice-keyboard") { Replay("Mike", LONG_NAME, keyboard = true) },
+    Story("screen-voice-replay-notice-keyboard-large-font") { LargestFont { Replay("Mike", LONG_NAME, keyboard = true) } },
+    Story("screen-voice-prejoin-replay") {
+        Prejoin(
+            PrejoinModel(
+                "Lounge",
+                listOf(
+                    PrejoinPerson("u-1", "Priya Raman", deafened = true, replay = "Priya Raman's replay includes voices"),
+                    PrejoinPerson("u-4", LONG_NAME, replay = "$LONG_NAME's replay includes voices"),
+                ),
+                JoinMode.Full,
+            ),
+        )
+    },
     Story("screen-voice-prejoin") {
         Prejoin(PrejoinModel("Lounge", PEOPLE, JoinMode.Full))
     },

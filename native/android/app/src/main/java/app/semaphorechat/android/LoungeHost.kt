@@ -377,7 +377,7 @@ internal fun withLive(channels: Load<CommunityChannels>, callRoom: CallRoomRef?,
             if (item.id != room.channelId) return@map item
             val people = item.people.map { person ->
                 val now = participants[person.id] ?: return@map person
-                person.copy(speaking = now.speaking, muted = now.muted, deafened = now.deafened, serverMuted = now.serverMuted)
+                person.copy(speaking = now.speaking, muted = now.muted, deafened = now.deafened, serverMuted = now.serverMuted, replay = now.replay)
             }
             item.copy(people = people, live = live)
         },

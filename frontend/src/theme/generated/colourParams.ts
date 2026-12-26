@@ -67,6 +67,7 @@ export const colourParams = {
     danger: '#FF6B7D',
   },
   people: ['#FF8FB8', '#FFA366', '#E0C060', '#A6D36A', '#5FD49A', '#5ED1D1', '#6FB1F5', '#9AA0FF', '#C792F0'],
+  code: { ink: '#000000', paper: '#FFFFFF' },
   modes: {
     dark: {
       ground: [0.183, 0.004],
