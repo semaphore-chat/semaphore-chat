@@ -1906,6 +1906,8 @@ pub struct Alert {
     title: Option<SharedString>,
     message: SharedString,
     action: Option<(SharedString, Handler)>,
+    /// `action` is a filled positive button.
+    action_positive: bool,
     secondary_action: Option<(SharedString, Handler)>,
     on_close: Option<Handler>,
     announce: bool,
@@ -1926,6 +1928,7 @@ impl Alert {
             title: None,
             message: message.into(),
             action: None,
+            action_positive: false,
             secondary_action: None,
             on_close: None,
             announce: true,
@@ -1946,6 +1949,18 @@ impl Alert {
         handler: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Self {
         self.action = Some((label.into(), Rc::new(handler)));
+        self
+    }
+
+    /// `action` drawn as a filled positive button (answering a call): the web's
+    /// `action.variant: 'positive'`.
+    pub fn positive_action(
+        mut self,
+        label: impl Into<SharedString>,
+        handler: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.action = Some((label.into(), Rc::new(handler)));
+        self.action_positive = true;
         self
     }
 
@@ -2004,9 +2019,15 @@ impl RenderOnce for Alert {
         .into_iter()
         .flatten()
         .map(|(label, handler, name)| {
-            action_button(format!("{base}-{name}").into(), label, handler)
+            let button = action_button(format!("{base}-{name}").into(), label, handler);
+            if name == "action" && self.action_positive {
+                button.positive()
+            } else {
+                button
+            }
         })
         .collect();
+        let filled_first = self.action_positive;
         let body = div()
             .flex_1()
             .min_w_0()
@@ -2026,7 +2047,9 @@ impl RenderOnce for Alert {
                         .gap_x(px(SPACE_SM))
                         .gap_y(px(SPACE_XS))
                         .mt(px(SPACE_SM))
-                        .ml(px(-BUTTON_PADDING_SM))
+                        // A text button lines its label up with the text above; a filled one
+                        // lines up by its fill.
+                        .when(!filled_first, |row| row.ml(px(-BUTTON_PADDING_SM)))
                         .max_w_full()
                         .children(actions.into_iter().map(|button| {
                             div().min_w_0().max_w_full().overflow_hidden().child(button)

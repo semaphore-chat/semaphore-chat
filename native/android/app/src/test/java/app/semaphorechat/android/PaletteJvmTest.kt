@@ -30,7 +30,7 @@ class PaletteJvmTest {
 
     private val roles = listOf(
         "ground", "surface", "fill", "hairline", "text", "textSecondary", "textDim", "accent",
-        "onAccent", "accentText", "focus", "positive", "warning", "danger", "onDanger", "scrim",
+        "onAccent", "accentText", "focus", "positive", "warning", "danger", "onDanger", "onPositive", "scrim",
     )
 
     /** The cases, parsed with a pattern: the file is generated and flat, and the JVM test has no JSON library. */
@@ -72,13 +72,13 @@ class PaletteJvmTest {
             val gotRoles = listOf(
                 got.ground, got.surface, got.fill, got.hairline, got.text, got.textSecondary,
                 got.textDim, got.accent, got.onAccent, got.accentText, got.focus, got.positive,
-                got.warning, got.danger, got.onDanger, got.scrim,
+                got.warning, got.danger, got.onDanger, got.onPositive, got.scrim,
             ).map { it.toLong() }
             assertEquals("$key", roles.map { packed(want.getValue(it)) }, gotRoles)
             val kitRoles = listOf(
                 kit.ground, kit.surface, kit.fill, kit.hairline, kit.text, kit.textSecondary,
                 kit.textDim, kit.accent, kit.onAccent, kit.accentText, kit.focus, kit.positive,
-                kit.warning, kit.danger, kit.onDanger, kit.scrim,
+                kit.warning, kit.danger, kit.onDanger, kit.onPositive, kit.scrim,
             ).map { it.toArgb() }
             val wantKit = roles.map { packed(want.getValue(it)) }.map {
                 // 0xRRGGBBAA to ARGB.

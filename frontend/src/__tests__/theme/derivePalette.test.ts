@@ -1,4 +1,5 @@
 import { it, expect } from 'vitest';
+import { namedThemes } from '@semaphore-chat/shared';
 import { colourIntensities, colourModes } from '../../theme/generated/colourParams';
 import { colourVectors } from '../../theme/generated/colourVectors';
 import { derivePalette } from '../../theme/derive/derivePalette';
@@ -102,6 +103,7 @@ it('keeps text readable for every hue', () => {
         check('accent', 'surface', 3);
         check('onAccent', 'accent', 4.5);
         check('onDanger', 'danger', 4.5);
+        check('onPositive', 'positive', 4.5);
       }
     }
   }
@@ -118,4 +120,14 @@ it('rejects an intensity that is not a colour intensity', () => {
 it('exports the valid colour mode and intensity names', () => {
   expect(colourModes).toEqual(['dark', 'light']);
   expect(colourIntensities).toEqual(['minimal', 'balanced', 'vibrant']);
+});
+
+it('labels the positive fill readably in every named theme', () => {
+  expect(namedThemes).toHaveLength(33);
+  for (const { id, palette } of namedThemes) {
+    expect(
+      contrastRatio(parseHex(palette.onPositive), parseHex(palette.positive)),
+      id,
+    ).toBeGreaterThanOrEqual(4.5);
+  }
 });

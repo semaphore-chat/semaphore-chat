@@ -135,6 +135,7 @@ fn sem_holds_the_derived_roles() {
             sem.role.warning,
             sem.role.danger,
             sem.role.on_danger,
+            sem.role.on_positive,
             sem.role.scrim,
         ];
         for ((colour, role), name) in derived.roles().into_iter().zip(gpui).zip(ROLE_NAMES) {

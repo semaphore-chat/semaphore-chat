@@ -1,4 +1,5 @@
 import type { JSX, ReactNode } from 'react';
+import { namedThemes } from '@semaphore-chat/shared';
 import { KitProvider, KitRoot, Text } from '../../kit';
 import type { IntensityName, ModeName } from '../../theme/derive/derivePalette';
 import { tokens } from '../../theme/generated/tokens';
@@ -9,7 +10,14 @@ export interface KitStageProps {
   mode?: ModeName;
   base?: string;
   intensity?: IntensityName;
+  /** The id of a named theme (`design/themes.json`): it replaces `base` and `intensity` and sets the mode. */
+  themeId?: string;
   children: ReactNode;
+}
+
+function themed(themeId: string | undefined, mode: ModeName) {
+  const theme = namedThemes.find((t) => t.id === themeId);
+  return theme ? { mode: theme.mode, palettes: { dark: theme.palette, light: theme.palette } } : { mode };
 }
 
 /**
@@ -21,10 +29,11 @@ export function KitStage({
   mode = 'dark',
   base = DEFAULT_BASE,
   intensity = 'minimal',
+  themeId,
   children,
 }: KitStageProps): JSX.Element {
   return (
-    <KitProvider base={base} mode={mode} intensity={intensity}>
+    <KitProvider base={base} intensity={intensity} {...themed(themeId, mode)}>
       <KitRoot
         style={{
           minHeight: '100dvh',
@@ -49,10 +58,11 @@ export function KitFrameStage({
   mode = 'dark',
   base = DEFAULT_BASE,
   intensity = 'minimal',
+  themeId,
   children,
 }: KitStageProps): JSX.Element {
   return (
-    <KitProvider base={base} mode={mode} intensity={intensity}>
+    <KitProvider base={base} intensity={intensity} {...themed(themeId, mode)}>
       {children}
     </KitProvider>
   );

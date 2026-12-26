@@ -122,6 +122,13 @@ fn derive_keeps_text_readable_for_every_hue() {
                 }
                 check("onAccent", palette.on_accent, "accent", palette.accent, 4.5);
                 check("onDanger", palette.on_danger, "danger", palette.danger, 4.5);
+                check(
+                    "onPositive",
+                    palette.on_positive,
+                    "positive",
+                    palette.positive,
+                    4.5,
+                );
             }
         }
     }
@@ -182,6 +189,7 @@ fn assert_promises(p: &Palette, what: &str) {
     }
     check("onAccent", p.on_accent, p.accent, 4.5);
     check("onDanger", p.on_danger, p.danger, 4.5);
+    check("onPositive", p.on_positive, p.positive, 4.5);
     for (role, value) in [("text", p.text), ("textSecondary", p.text_secondary)] {
         check(&format!("{role} on a mention"), value, tinted(p, 0.08), 4.5);
         check(
@@ -317,5 +325,14 @@ fn shade_from_name_knows_every_shade_and_takes_the_rest_as_normal() {
     }
     for unknown in ["", "Deep", "deep ", "neon"] {
         assert_eq!(Shade::from_name(unknown), Shade::Normal, "{unknown:?}");
+    }
+}
+
+#[test]
+fn every_named_theme_labels_its_positive_fill_readably() {
+    for theme in THEMES {
+        let p = theme.palette;
+        let got = contrast_ratio(p.on_positive, p.positive);
+        assert!(got >= 4.5, "{}: onPositive is {got:.3}:1", theme.id);
     }
 }

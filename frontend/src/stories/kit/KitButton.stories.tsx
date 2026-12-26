@@ -2,7 +2,7 @@ import { useEffect, useRef, type RefObject } from 'react';
 import { Button, Icon, type ButtonSize, type ButtonVariant } from '../../kit';
 import { KitStage, Row } from '../fixtures/kitStory';
 
-const VARIANTS: ButtonVariant[] = ['primary', 'soft', 'ghost', 'danger', 'quietDanger', 'text'];
+const VARIANTS: ButtonVariant[] = ['primary', 'soft', 'ghost', 'positive', 'danger', 'quietDanger', 'text'];
 const SIZES: ButtonSize[] = ['sm', 'md', 'lg'];
 
 const VariantGrid = () => (
@@ -19,7 +19,7 @@ const VariantGrid = () => (
   </>
 );
 
-/** Six variants in three sizes, dark mode. */
+/** Seven variants in three sizes, dark mode. */
 export const Variants = () => (
   <KitStage mode="dark">
     <VariantGrid />
@@ -146,3 +146,32 @@ export const FocusedDanger = () => {
     </KitStage>
   );
 };
+
+/** Keyboard focus ring on a positive button. */
+export const FocusedPositive = () => {
+  const ref = useFocusedRef<HTMLButtonElement>();
+  return (
+    <KitStage mode="dark">
+      <Row label="positive, focused">
+        <Button ref={ref} variant="positive">
+          Answer
+        </Button>
+      </Row>
+    </KitStage>
+  );
+};
+
+/** Answering a call beside declining it in a red theme: positive stays green, apart from the accent and danger. */
+const Ringing = ({ themeId }: { themeId: string }) => (
+  <KitStage themeId={themeId}>
+    <Row label={themeId}>
+      <Button variant="positive">Answer</Button>
+      <Button variant="danger">Decline</Button>
+      <Button variant="primary">Accent</Button>
+    </Row>
+  </KitStage>
+);
+
+export const PositiveFireTruck = () => <Ringing themeId="fire-truck" />;
+export const PositiveCherryCola = () => <Ringing themeId="cherry-cola" />;
+export const PositivePine = () => <Ringing themeId="pine" />;

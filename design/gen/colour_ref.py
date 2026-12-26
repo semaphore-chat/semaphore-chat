@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 
 PARAMS = json.loads((Path(__file__).resolve().parents[1] / "colour.json").read_text(encoding="utf-8"))
-ROLES = ['ground','surface','fill','hairline','text','textSecondary','textDim','accent','onAccent','accentText','focus','positive','warning','danger','onDanger','scrim','frame','frameEnd','edge']
+ROLES = ['ground','surface','fill','hairline','text','textSecondary','textDim','accent','onAccent','accentText','focus','positive','warning','danger','onDanger','onPositive','scrim','frame','frameEnd','edge']
 
 
 def lin(c):
@@ -122,6 +122,7 @@ def _derive(mode, base, accent, tint, shade, accent_range, frame=(), high=False,
         Ls, Cs, hs = to_oklch(parse(PARAMS['status'][name]))
         out[name] = ensure(Ls, Cs, hs, surfaces, body, direction, (ink, paper))
     out['onDanger'] = on(out['danger'])
+    out['onPositive'] = on(out['positive'])
     res = {k: hexs(v) for k, v in out.items()}
     L, C, a = p['scrim']
     res['scrim'] = hexs(to_rgb(L, C * scale, h), a)
@@ -190,6 +191,7 @@ def promises(palette, high=False):
             ('focus', worst('focus', S + frames), 3.0)]
     rows += [(n, worst(n, S), body) for n in ('positive', 'warning', 'danger')]
     rows.append(('onDanger', contrast(c['onDanger'], c['danger']), 4.5))
+    rows.append(('onPositive', contrast(c['onPositive'], c['positive']), 4.5))
     rows += [(f'{role} on a {name}', contrast(c[role], mix(c['accent'], c['surface'], a)), 4.5)
              for role in ('text', 'textSecondary') for name, a in ROW_TINTS.items()]
     if high:

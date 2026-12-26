@@ -7,7 +7,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, renderHook, screen, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
-import { KitProvider } from '../../../kit';
+import { Button, KitProvider } from '../../../kit';
 import { renderWithKit } from '../../test-utils/renderWithKit';
 import { ShellBanners } from '../../../shell/lounge/pieces/ShellBanners';
 import {
@@ -122,6 +122,11 @@ describe('ShellBanners (the view)', () => {
     const alert = screen.getByRole('status');
     expect(alert).toHaveTextContent('pri is calling');
     expect(alert).toHaveTextContent('Voice call in Weekend Plans');
+    // Answering is the positive variant: the same fill as a reference button, whatever the accent.
+    renderWithKit(<Button variant="positive">Reference</Button>);
+    const fill = (name: string) => getComputedStyle(screen.getByRole('button', { name })).backgroundColor;
+    expect(fill('Join')).toBe(fill('Reference'));
+    expect(fill('Decline')).not.toBe(fill('Reference'));
     await user.click(within(alert).getByRole('button', { name: 'Join' }));
     await user.click(within(alert).getByRole('button', { name: 'Decline' }));
     expect(onJoin).toHaveBeenCalledTimes(1);

@@ -125,7 +125,7 @@ setting on or off. Use Switch.
 
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
-|`variant`|`primary`, `soft`, `ghost`, `danger`, `quietDanger`, `text`|`soft`|How loud the button is. See the guide below.|
+|`variant`|`primary`, `soft`, `ghost`, `positive`, `danger`, `quietDanger`, `text`|`soft`|How loud the button is. See the guide below.|
 |`size`|`sm`, `md`, `lg`|`md`|The size of the button.|
 |`startIcon`|an icon|none|An icon before the label.|
 |`fullWidth`|true, false|false|Stretches the button to the width of its space.|
@@ -144,6 +144,12 @@ minimum, `layout.touchTarget`. Web kit only so far.
 - `primary`: the one main action on a surface. Use one per surface.
 - `soft`: ordinary actions.
 - `ghost`: low-emphasis actions in toolbars and rows.
+- `positive`: accepting something that is happening now, such as answering a
+  call: Answer in the full-screen ring, Join in the card or banner of a ring.
+  Green in every theme, so it stays apart from Decline when the accent is red.
+  Do not use it for saving, confirming or joining something that is not ringing
+  you: that is `primary`. The desktop client's ring draws it as a round icon
+  button.
 - `danger`: a destructive action that is the main action of a confirmation.
 - `quietDanger`: a destructive action that sits among other actions.
 - `text`: an inline action that reads like a link.
@@ -151,6 +157,8 @@ minimum, `layout.touchTarget`. Web kit only so far.
 Stories: `kit-button--variants`, `kit-button--states`,
 `kit-button--long-label`, `kit-button--focused`,
 `kit-button--focused-ghost`, `kit-button--focused-danger`,
+`kit-button--focused-positive`, `kit-button--positive-fire-truck`,
+`kit-button--positive-cherry-cola`, `kit-button--positive-pine`,
 `kit-button--variants-light`, `kit-button--variants-tinted`.
 
 ## Icon
@@ -1380,7 +1388,7 @@ that field.
 |`severity`|`info`, `success`, `warning`, `danger`|none (required)|What kind of message. It sets the icon and its colour. `danger` also has a `border.selected` border in `danger`, the invalid field's mark, so an error reads at a glance (web kit only so far).|
 |`title`|text|none|A bold first line.|
 |`children`|text or content|none (required)|The message.|
-|`action`|a `label` and an `onClick`|none|One action, shown as a text button under the message.|
+|`action`|a `label`, an `onClick` and an optional `variant` (`positive`)|none|One action, shown as a text button under the message. With `positive` it is a filled positive button, for answering a call. Android writes `positive = true` on the action; the desktop client has `positive_action`.|
 |`secondaryAction`|a `label` and an `onClick`|none|A second text button beside `action` (Join and Decline on an incoming call). It is a choice, not a dismiss: dismissing is `onClose`. The buttons wrap onto a second line when they do not fit.|
 |`onClose`|a function|none|Adds a Dismiss button. Without it the alert cannot be dismissed.|
 |`announce`|true, false|true|Whether screen readers speak it when it appears.|

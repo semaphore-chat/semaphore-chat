@@ -15,7 +15,7 @@ import org.json.JSONArray
 object StoryPalettes {
     private val ROLES = listOf(
         "ground", "surface", "fill", "hairline", "text", "textSecondary", "textDim", "accent",
-        "onAccent", "accentText", "focus", "positive", "warning", "danger", "onDanger", "scrim",
+        "onAccent", "accentText", "focus", "positive", "warning", "danger", "onDanger", "onPositive", "scrim",
     )
 
     private val cases: JSONArray by lazy {
@@ -31,7 +31,7 @@ object StoryPalettes {
         return if (digits.length == 6) (value shl 8) or 0xFF else value
     }
 
-    /** The 16 role colours of a vector, as written there (`#rrggbb[aa]`), in role order. */
+    /** The 17 role colours of a vector, as written there (`#rrggbb[aa]`), in role order. */
     fun vectorRoles(base: String, mode: String, intensity: String): List<String> {
         for (i in 0 until cases.length()) {
             val case = cases.getJSONObject(i)

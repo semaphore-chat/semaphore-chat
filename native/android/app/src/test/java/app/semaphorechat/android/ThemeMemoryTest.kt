@@ -25,7 +25,7 @@ class ThemeMemoryTest {
 
     private fun palette(from: UInt) = DerivedPalette(
         from, from + 1u, from + 2u, from + 3u, from + 4u, from + 5u, from + 6u, from + 7u, from + 8u, from + 9u,
-        from + 10u, from + 11u, from + 12u, from + 13u, from + 14u, from + 15u, from + 16u, from + 17u, from + 18u,
+        from + 10u, from + 11u, from + 12u, from + 13u, from + 14u, from + 15u, from + 16u, from + 17u, from + 18u, from + 19u,
     )
 
     private fun readable(from: UInt) =
@@ -38,6 +38,17 @@ class ThemeMemoryTest {
         assertNull(memory.load())
         memory.save(picks)
         assertEquals(picks, ThemeMemory(prefs).load())
+    }
+
+    @Test
+    fun aPaletteSavedBy018IsReadWithOnDangersInkForOnPositive() {
+        val old = "269752575,354034431,3,4,4294967295,6,7,8,9,10,11,12,13,14,15,17,18,19,20"
+        prefs.edit().putString("last_theme", "LIGHT;true;$old;$old").commit()
+        val expected = DerivedPalette(
+            269752575u, 354034431u, 3u, 4u, 4294967295u, 6u, 7u, 8u, 9u, 10u,
+            11u, 12u, 13u, 14u, 15u, onPositive = 15u, 17u, 18u, 19u, 20u,
+        )
+        assertEquals(ThemePicks(ThemeMode.LIGHT, matchSystem = true, dark = expected, light = expected), memory.load())
     }
 
     @Test
@@ -56,7 +67,7 @@ class ThemeMemoryTest {
             return memory.load()
         }
         assertEquals(good, kept(good)?.light)
-        val zeros = DerivedPalette(0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u)
+        val zeros = DerivedPalette(0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u)
         assertNull("nothing solid", kept(zeros))
         assertNull("see-through text", kept(good.copy(text = 0xFFFFFF80u)))
         assertNull("see-through ground", kept(good.copy(ground = 0x10141800u)))

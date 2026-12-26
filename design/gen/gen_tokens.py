@@ -52,6 +52,7 @@ ROLES = [
     "warning",
     "danger",
     "onDanger",
+    "onPositive",
     "scrim",
     "frame",
     "frameEnd",

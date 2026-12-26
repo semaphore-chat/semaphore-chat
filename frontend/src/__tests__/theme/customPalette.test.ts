@@ -48,6 +48,7 @@ function broken(palette: Palette): string[] {
   }
   need('onAccent', parseHex(palette.accent), 4.5, 'accent');
   need('onDanger', parseHex(palette.danger), 4.5, 'danger');
+  need('onPositive', parseHex(palette.positive), 4.5, 'positive');
   for (const role of ['text', 'textSecondary'] as const) {
     need(role, tinted(palette, 0.08), 4.5, 'a mention');
     need(role, tinted(palette, 0.16), 4.5, 'a highlight');

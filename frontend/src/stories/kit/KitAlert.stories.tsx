@@ -91,7 +91,7 @@ const CallAlerts = () => (
     <Alert
       severity="info"
       title="Incoming call"
-      action={{ label: 'Join', onClick: noop }}
+      action={{ label: 'Join', onClick: noop, variant: 'positive' }}
       secondaryAction={{ label: 'Decline', onClick: noop }}
     >
       dropbear is calling you in Squad Up.

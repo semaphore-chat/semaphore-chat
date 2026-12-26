@@ -58,7 +58,7 @@ class MediaViewerStateTest {
     @get:Rule
     val rule = createEmptyComposeRule()
 
-    private val palette = KitPalette.fromPacked(List(16) { 0x808080FFL }, dark = true)
+    private val palette = KitPalette.fromPacked(List(17) { 0x808080FFL }, dark = true)
 
     private val items = listOf(
         MediaItem("a", "sunset.png", "image/png", video = false, thumbnail = true, sizeBytes = 10),
