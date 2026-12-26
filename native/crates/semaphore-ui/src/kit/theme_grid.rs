@@ -19,6 +19,9 @@ use std::rc::Rc;
 /// The drawing's width, so three tiles fit a narrow settings pane.
 const TILE_WIDTH: f32 = 132.;
 const DRAWING_HEIGHT: f32 = 76.;
+/// The drawing's frame around its islands. The name keeps the same inset, so it stays clear of
+/// the chosen tile's ring.
+const DRAWING_PAD: f32 = 5.;
 
 /// One choice in a [`ThemeGrid`].
 #[derive(Debug, Clone, PartialEq)]
@@ -90,7 +93,7 @@ fn drawing(sem: &Sem) -> Div {
         .h(px(DRAWING_HEIGHT))
         .flex()
         .gap(px(4.))
-        .p(px(5.))
+        .p(px(DRAWING_PAD))
         .rounded(px(RADIUS_SM))
         .map(|frame| {
             if top == bottom {
@@ -198,23 +201,32 @@ impl RenderOnce for ThemeGrid {
                     transparent_black()
                 })
                 .cursor_pointer()
-                .child(drawing(&sem))
+                // The check lies on the drawing, as on the web, so a pick takes no room from the
+                // name.
+                .child(div().relative().child(drawing(&sem)).when(checked, |art| {
+                    art.child(
+                        div()
+                            .absolute()
+                            .top(px(SPACE_XS))
+                            .right(px(SPACE_XS))
+                            .flex()
+                            .p(px(SPACE_2XS))
+                            .rounded_full()
+                            .bg(ink.text)
+                            .child(
+                                Icon::new(LoungeIcon::Check)
+                                    .size(ICON_SM)
+                                    .color(ink.surface),
+                            ),
+                    )
+                }))
                 .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(SPACE_XS))
+                    styled_text(TEXT_META, tile.name.clone())
                         .min_w_0()
-                        .child(
-                            styled_text(TEXT_META, tile.name.clone())
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_color(ink.text),
-                        )
-                        .when(checked, |row| {
-                            row.child(Icon::new(LoungeIcon::Check).size(ICON_SM).color(ink.text))
-                        }),
+                        .px(px(DRAWING_PAD))
+                        .pb(px(SPACE_2XS))
+                        .truncate()
+                        .text_color(ink.text),
                 )
                 .when(ring, |radio| radio.child(outer_focus_ring(&p, RADIUS_CARD)));
             with_tip(

@@ -1,6 +1,9 @@
 //! CallStack and the three-islands call slot (`frontend/src/kit/layout/CallStack.tsx`).
 
+use crate::kit::lounge::card_paint;
+use crate::kit::surface::Surface;
 use crate::theme::Sem;
+use crate::theme::color::hsla_of;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -64,52 +67,17 @@ impl CallStack {
     }
 }
 
-/// [`corner_mask`] on the frame: its colour, or with a gradient frame the colour at the height
-/// of each pair of corners.
-fn frame_mask(sem: &Sem) -> AnyElement {
-    if sem.roles.frame == sem.roles.frame_end {
-        return corner_mask(sem.role.frame).into_any_element();
-    }
-    let sem = sem.clone();
-    canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
-            let height = window.viewport_size().height;
-            let width = px(mask_width());
-            let half = size(bounds.size.width, bounds.size.height / 2.);
-            let lower = point(bounds.origin.x, bounds.origin.y + half.height);
-            for (origin, corner) in [(bounds.origin, bounds.top()), (lower, bounds.bottom())] {
-                let colour = sem.frame_at(corner / height);
-                let clip = ContentMask {
-                    bounds: Bounds::new(origin, half),
-                };
-                window.with_content_mask(Some(clip), |window| {
-                    window.paint_quad(quad(
-                        bounds.dilate(width),
-                        px(RADIUS_CARD) + width,
-                        transparent_black(),
-                        width,
-                        colour,
-                        BorderStyle::default(),
-                    ));
-                });
-            }
-        },
-    )
-    .absolute()
-    .size_full()
-    .into_any_element()
-}
-
-fn mask_width() -> f32 {
-    (RADIUS_CARD * (std::f32::consts::SQRT_2 - 1.)).ceil() + 1.
+/// Whether the frame is a colour or a gradient of its own, not the plain ground: then no colour
+/// painted over the call's corners matches what is behind them (the islands' shadows lie on it).
+pub(crate) fn framed(sem: &Sem) -> bool {
+    sem.roles.frame != sem.roles.ground || sem.roles.frame_end != sem.roles.ground
 }
 
 /// Paints `behind` outside a `RADIUS_CARD` outline over its parent's whole box: a border whose
 /// inner edge is the rounded outline, wide enough to reach the corners, clipped to the box by the
 /// parent. Draws nothing over the inside, and takes no input.
 fn corner_mask(behind: Hsla) -> Div {
-    let width = mask_width();
+    let width = (RADIUS_CARD * (std::f32::consts::SQRT_2 - 1.)).ceil() + 1.;
     div()
         .absolute()
         .top(px(-width))
@@ -204,6 +172,12 @@ impl CallSlot {
                     .mt(px(LAYOUT_GUTTER))
                     .overflow_hidden()
                     .rounded(px(RADIUS_CARD))
+                    // On a colored frame nothing may be painted over the corners, so the fill is
+                    // drawn here, rounded, and the card inside draws none
+                    // (`Card::fill_from_call_slot`).
+                    .when(framed(sem), |slot| {
+                        slot.bg(hsla_of(card_paint(sem, Surface::Ground).0))
+                    })
                     .child(
                         div()
                             .id("kit-call-surface-scroll")
@@ -215,8 +189,9 @@ impl CallSlot {
                             .child(surface),
                     )
                     // The card inside has rounded corners; the scroll box keeps them. GPUI clips
-                    // to rectangles only, so the corners are painted over in the colour behind.
-                    .child(frame_mask(sem))
+                    // to rectangles only, so on a plain ground the corners are painted over in
+                    // the colour behind.
+                    .when(!framed(sem), |slot| slot.child(corner_mask(sem.role.frame)))
                     .children(measure())
                     .into_any_element(),
                 bar(element, SPACE_SM, false),

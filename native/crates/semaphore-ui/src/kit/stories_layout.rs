@@ -700,23 +700,26 @@ impl Demo {
                         .variant(IconButtonVariant::Danger),
                 ),
         );
-        let surface = Card::new("stack-surface").padding(Padding::Md).child(
-            column()
-                .child(meta(
-                    "Taller than two fifths of the frame: it scrolls here.",
-                    cx,
-                ))
-                .children((1..=14).map(|row| {
-                    ListRow::new(
-                        SharedString::from(format!("surface-row-{row}")),
-                        SharedString::from(format!("Surface row {row}")),
-                    )
-                    .trailing(
-                        Button::new(SharedString::from(format!("watch-{row}")), "Watch")
-                            .size(ButtonSize::Sm),
-                    )
-                })),
-        );
+        let surface = Card::new("stack-surface")
+            .padding(Padding::Md)
+            .fill_from_call_slot()
+            .child(
+                column()
+                    .child(meta(
+                        "Taller than two fifths of the frame: it scrolls here.",
+                        cx,
+                    ))
+                    .children((1..=14).map(|row| {
+                        ListRow::new(
+                            SharedString::from(format!("surface-row-{row}")),
+                            SharedString::from(format!("Surface row {row}")),
+                        )
+                        .trailing(
+                            Button::new(SharedString::from(format!("watch-{row}")), "Watch")
+                                .size(ButtonSize::Sm),
+                        )
+                    })),
+            );
         let summary = Card::new("stack-summary")
             .padding(Padding::Md)
             .child(ListRow::new(
@@ -827,6 +830,8 @@ pub fn stories() -> Vec<Story> {
     const STACK: Setup = with(Screen::CallStack);
     vec![
         theme_story!("kit-theme-northern-lights-call", "northern-lights", STACK),
+        theme_story!("kit-theme-fire-truck-call", "fire-truck", STACK),
+        theme_story!("kit-theme-sherbet-call", "sherbet", STACK),
         theme_story!("kit-theme-sherbet-chat", "sherbet", CHAT),
         theme_story!("kit-theme-chalkboard-chat", "chalkboard", CHAT),
         theme_story!("kit-theme-permanent-marker-chat", "permanent-marker", CHAT),

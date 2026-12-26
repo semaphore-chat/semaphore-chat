@@ -443,6 +443,7 @@ impl RenderOnce for CallSurface {
             .child(
                 Card::new("call-surface-card")
                     .padding(Padding::Md)
+                    .fill_from_call_slot()
                     .children(shown)
                     .children(watched_rows.into_iter().flatten())
                     .children(more)
