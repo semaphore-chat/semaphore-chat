@@ -245,6 +245,13 @@ describe('Replay voices (e2e)', () => {
     );
 
     it('is forgotten when they join again in a new session, not by the same one', async () => {
+      // LiveKit can't be asked here unless a test says otherwise, and a notice
+      // without a session is kept by every join
+      jest
+        .spyOn(f.app.get(LivekitService), 'roomSessions')
+        .mockResolvedValue(
+          new Map([[f.id.alice, { sid: 'A1', joinedAt: Date.now() }]]),
+        );
       await join(channel, 'alice', 'A1');
       await notice(`channels/${channel}`, 'alice', true).expect(201);
 
