@@ -16,6 +16,8 @@ export type VideoTileProps = {
   /** Your own camera: shown as in a mirror (the picture only). */
   mirrored?: boolean;
   status?: readonly MediaTileStatus[];
+  /** Their replay includes voices: the mark's sentence. */
+  replayNote?: string;
   /** The soundboard sound they are playing. */
   sound?: { emoji: string | null; name: string };
   /** Instead of the tile's own words ("Your screen"). */
@@ -34,6 +36,7 @@ export function VideoTile({
   tile,
   mirrored,
   status,
+  replayNote,
   sound,
   label,
   onOpenActions,
@@ -76,6 +79,7 @@ export function VideoTile({
       fullScreen={fullScreen}
       mirrored={mirrored}
       status={status}
+      replayNote={replayNote}
       sound={sound}
       detail={quality ?? undefined}
       onOpenActions={onOpenActions}

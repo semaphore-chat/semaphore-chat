@@ -15,6 +15,7 @@ import { roomMode } from '../../../../data/voiceStage';
 import { useVoiceStage } from '../../../../data/voiceStage';
 import { useRecoveryPending } from '../../../../data/voiceRecovery';
 import { usePendingVoiceJoin, voiceJoinMode } from '../../../../data/voiceJoin';
+import { useCurrentUser } from '../../../../hooks/useCurrentUser';
 import { useJoinVoiceRoom, useVoiceRoomPeople } from '../../../../data/voiceRoom';
 import { VoiceSessionType } from '../../../../contexts/VoiceContext';
 import { useChannelPermissions } from '../../../../hooks/useChannelPermissions';
@@ -50,6 +51,7 @@ function ConnectedCall({ channel, communityId, joining }: { channel: Channel; co
 function ConnectedPreJoin({ channel, communityId, rejoining }: { channel: Channel; communityId: string; rejoining: boolean }): JSX.Element {
   const { state } = useVoiceConnection();
   const people = useVoiceRoomPeople(channel);
+  const { user } = useCurrentUser();
   const { can } = useChannelPermissions(communityId, channel.id);
   const join = useJoinVoiceRoom();
   const { onBack } = useCommunityBack(communityId);
@@ -72,6 +74,7 @@ function ConnectedPreJoin({ channel, communityId, rejoining }: { channel: Channe
     <RoomPreJoin
       name={channel.name}
       people={people.people}
+      youId={user?.id}
       count={people.count}
       mode={mode}
       rejoining={rejoining}

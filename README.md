@@ -547,4 +547,4 @@ To report a vulnerability, see [SECURITY.md](./SECURITY.md).
 
 ## License
 
-Semaphore Chat is licensed under the [GNU Affero General Public License, version 3 only](./LICENSE.md) (AGPL-3.0-only). It is free to use, including commercially, and you may charge for hosting it, as long as you follow the AGPL. See the [license FAQ](./LICENSE-FAQ.md).
+Semaphore Chat is licensed under the [GNU Affero General Public License, version 3 only](./LICENSE.md) (AGPL-3.0-only). It is free to use, including commercially, and you may charge for hosting it, as long as you follow the AGPL.

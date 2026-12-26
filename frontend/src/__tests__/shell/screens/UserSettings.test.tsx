@@ -685,6 +685,27 @@ describe('User settings: Privacy', () => {
     await waitFor(() => expect(last()).toEqual({ method: 'PATCH', path: 'appearance', body: { loadRemoteContent: false } }));
     expect(toggle).toHaveAttribute('aria-checked', 'false');
   });
+
+  const replaySwitch = () => screen.findByRole('switch', { name: /Keep my voice out of replays/ });
+  const sentence =
+    "Semaphore Chat apps leave your voice out of replays when this is on. It can't stop someone using a changed app or another recorder.";
+
+  it('keeps your voice out of replays, off by default', async () => {
+    appearance = { ...appearance, keepVoiceOutOfReplays: false };
+    const { user } = renderAt('/settings/privacy');
+    const toggle = await replaySwitch();
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+    expect(screen.getByText(sentence)).toBeInTheDocument();
+    await user.click(toggle);
+    await waitFor(() => expect(last()).toEqual({ method: 'PATCH', path: 'appearance', body: { keepVoiceOutOfReplays: true } }));
+    await waitFor(() => expect(screen.queryByText('Saving…')).toBeNull());
+  });
+
+  it('on a server too old for it, the switch is off and says why', async () => {
+    renderAt('/settings/privacy');
+    expect(await replaySwitch()).toBeDisabled();
+    expect(screen.getByText('This server needs an update before you can turn this on.')).toBeInTheDocument();
+  });
 });
 
 describe('User settings: Sessions', () => {
