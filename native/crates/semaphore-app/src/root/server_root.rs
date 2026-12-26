@@ -11,6 +11,7 @@ use super::community::CommunityAdmin;
 use super::inbox::{mention_tag, popup_tag};
 use super::moderation::Moderation;
 use super::prejoin::PreJoinArea;
+use super::rejoin::CallMemory;
 use super::roles::Roles;
 use super::server_account::ServerAccount;
 use crate::conversation::ConversationPane;
@@ -96,6 +97,8 @@ pub struct ServerRoot {
     pub(super) admin: AdminArea,
     pub(super) account: ServerAccount,
     pub(super) prejoin: PreJoinArea,
+    /// The call to rejoin after a restart. Outlives the session: looked for once a run.
+    pub(super) call_memory: CallMemory,
     /// How times are shown, and core's clock.
     pub(super) time: TimeFormat,
     pub(super) clock: Arc<dyn Clock>,
@@ -166,6 +169,7 @@ impl ServerRoot {
             admin: AdminArea::default(),
             account: ServerAccount::default(),
             prejoin: PreJoinArea::default(),
+            call_memory: CallMemory::default(),
             time,
             clock,
             notifier,

@@ -173,7 +173,6 @@ pub struct AppRoot {
     saving: last_channel::Saving,
     /// What the notice about the settings says, until dismissed.
     settings_notice: Option<semaphore_ui::settings::SettingsNotice>,
-    call_memory: rejoin::CallMemory,
     /// Refreshes a connected call's saved time every minute (`rejoin.rs`).
     call_refresh: Option<Task<()>>,
     /// The session the screens were last built for.
@@ -405,7 +404,6 @@ impl AppRoot {
             settings_save: None,
             saving: Default::default(),
             settings_notice,
-            call_memory: Default::default(),
             call_refresh: None,
             shown: None,
             landed: false,
@@ -1298,7 +1296,7 @@ impl AppRoot {
             // A rejoin waits for its community's channels (`reconcile`).
             CoreEvent::ViewChanged {
                 view: ViewKey::Channels { .. },
-            } if self.call_memory.waiting() => cx.notify(),
+            } if self.server_root.read(cx).call_memory.waiting() => cx.notify(),
             // Back online: pictures that failed for want of it are asked for as they're drawn.
             CoreEvent::ConnectionChanged {
                 state: ConnectionState::Connected,

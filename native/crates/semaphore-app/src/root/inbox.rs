@@ -912,7 +912,6 @@ pub(super) mod tests {
             settings_save: None,
             saving: Default::default(),
             settings_notice: None,
-            call_memory: Default::default(),
             call_refresh: None,
             shown: None,
             landed: false,

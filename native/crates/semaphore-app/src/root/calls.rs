@@ -776,8 +776,9 @@ impl AppRoot {
     // ---- Joining. ----
 
     /// Before any join: the voice settings and the volumes kept per user.
-    pub(super) fn prepare_join(&mut self, cx: &App) {
-        self.call_memory.user_joined();
+    pub(super) fn prepare_join(&mut self, cx: &mut Context<Self>) {
+        self.server_root
+            .update(cx, |server, _| server.call_memory.user_joined());
         if let Some(voice) = &self.voice {
             voice.apply_settings(&self.settings.get().voice);
         }

@@ -251,16 +251,26 @@ impl AppRoot {
             self.call_refresh = None;
             return;
         };
-        let scope = self.last_channel_scope(cx);
-        let saved = self
-            .call_memory
-            .observe(&core.voice(), scope, now_ms(), &mut self.settings);
-        self.call_written(cx);
+        let saved = self.observe_call(&core.voice(), cx);
         self.keep_call_refreshed(saved, cx);
     }
 
+    /// The server's memory of its call, brought up to date on this device's settings.
+    fn observe_call(&mut self, voice: &VoiceView, cx: &mut Context<Self>) -> bool {
+        let scope = self.last_channel_scope(cx);
+        let settings = &mut self.settings;
+        let saved = self.server_root.update(cx, |server, _| {
+            server.call_memory.observe(voice, scope, now_ms(), settings)
+        });
+        self.call_written(cx);
+        saved
+    }
+
     fn call_written(&mut self, cx: &mut Context<Self>) {
-        if let Some(result) = self.call_memory.written.take() {
+        let written = self
+            .server_root
+            .update(cx, |server, _| server.call_memory.written.take());
+        if let Some(result) = written {
             self.settings_written(result, false, cx);
         }
     }
@@ -294,29 +304,38 @@ impl AppRoot {
         if voice.status != VoiceStatus::Connected {
             return;
         }
-        let scope = self.last_channel_scope(cx);
-        self.call_memory
-            .observe(&voice, scope, now_ms(), &mut self.settings);
-        self.call_written(cx);
+        self.observe_call(&voice, cx);
     }
 
     pub(super) fn forget_call(&mut self, cx: &mut Context<Self>) {
-        self.call_memory.signed_out(&mut self.settings);
+        let settings = &mut self.settings;
+        self.server_root
+            .update(cx, |server, _| server.call_memory.signed_out(settings));
         self.call_written(cx);
         self.call_refresh = None;
     }
 
+    fn call_rejoined(&mut self, room_id: String, cx: &mut Context<Self>) {
+        self.server_root
+            .update(cx, |server, _| server.call_memory.rejoined(room_id));
+    }
+
     /// Signed in: rejoins the call a crash or a restart cut off, if there is one.
     pub(super) fn rejoin_call(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.call_memory.done() {
+        if self.server_root.read(cx).call_memory.done() {
             return;
         }
         let (Some(core), Some(scope)) = (self.core(cx), self.last_channel_scope(cx)) else {
             return;
         };
-        self.call_memory.take(&scope, now_ms(), &mut self.settings);
+        let settings = &mut self.settings;
+        self.server_root.update(cx, |server, _| {
+            server.call_memory.take(&scope, now_ms(), settings)
+        });
         self.call_written(cx);
-        let next = self.call_memory.next(now_ms(), |call| {
+        // The call's room is named on the app's bar.
+        let name = &mut self.voice_channel_name;
+        let ready = |call: &SavedCall| {
             let Some(community_id) = &call.community_id else {
                 return true;
             };
@@ -324,13 +343,16 @@ impl AppRoot {
             // come from this list.
             let channels = core.channels(community_id.clone());
             if let Some(channel) = channels.iter().find(|channel| channel.id == call.room_id) {
-                self.voice_channel_name = channel.name.clone();
+                *name = channel.name.clone();
             }
             let view = ViewKey::Channels {
                 community_id: community_id.clone(),
             };
             core.load_state(view) != LoadState::Loading
-        });
+        };
+        let next = self
+            .server_root
+            .update(cx, |server, _| server.call_memory.next(now_ms(), ready));
         let Some(call) = next else {
             return;
         };
@@ -346,7 +368,7 @@ impl AppRoot {
         if !call.dm {
             log::info!("rejoining the call from before the restart");
             self.join_from_card_with(call.room_id.clone(), options, window, cx);
-            self.call_memory.rejoined(call.room_id);
+            self.call_rejoined(call.room_id, cx);
             return;
         }
         let Some(exec) = self.services(cx).map(|services| services.exec.clone()) else {
@@ -373,7 +395,7 @@ impl AppRoot {
                 log::info!("rejoining the DM call from before the restart");
                 let room_id = call.room_id.clone();
                 this.start_dm_call_with(call.room_id, false, Some(options), window, cx);
-                this.call_memory.rejoined(room_id);
+                this.call_rejoined(room_id, cx);
             },
         );
     }
