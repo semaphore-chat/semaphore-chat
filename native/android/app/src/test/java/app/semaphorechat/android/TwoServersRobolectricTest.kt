@@ -188,9 +188,9 @@ class TwoServersRobolectricTest {
     private fun ringPush(token: String): PushMessage {
         val now = System.currentTimeMillis()
         return PushMessage(
-            """{"title":"Priya","body":"","tag":"call","data":{"type":"INCOMING_CALL","dmGroupId":"$dm",
-               "callerId":"c","callerName":"Priya","isGroup":false,"startedAt":$now,"expiresAt":${now + 25_000},
-               "declineToken":"$token"}}""".toByteArray(),
+            """{"title":"Priya is calling","body":"Incoming voice call","tag":"dm-call:$dm",
+               "data":{"type":"DM_CALL_RING","v":1,"directMessageGroupId":"$dm","callerId":"c","callerName":"Priya",
+               "isGroup":false,"startedAt":$now,"expiresAt":${now + 25_000},"declineToken":"$token"}}""".toByteArray(),
             true,
         )
     }
