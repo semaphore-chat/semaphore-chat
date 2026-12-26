@@ -3,10 +3,12 @@
 
 use super::super::reopen_tests::{App, app_over};
 use crate::conversation::reopen_tests::common::Rig;
+use crate::conversation::reopen_tests::common::w3::appearance_json;
 use crate::conversation::reopen_tests::fake_server_on;
 use crate::local_replays::LocalReplays;
 use crate::local_replays::fake::{Fake, Folder, until};
 use core::prelude::v1::test;
+use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::*;
 use semaphore_core::backend::BackendError;
 use semaphore_core::lifecycle::NetworkState;
@@ -34,7 +36,21 @@ struct Local {
 /// In a channel call of a community where my roles hold `actions`, sharing, with a recording of
 /// three seconds.
 fn sharing(cx: &mut TestAppContext, actions: &[&'static str]) -> Local {
+    sharing_with(cx, actions, true)
+}
+
+/// [`sharing`]; `switched_on` false is the app without replays of its own.
+fn sharing_with(cx: &mut TestAppContext, actions: &[&'static str], switched_on: bool) -> Local {
     let rig = fake_server_on(Rig::with_media(), 10, 9, 0);
+    // Someone already in the call whose app keeps its voices.
+    *rig.backend.voice_users.lock().unwrap() = vec![serde_json::json!({
+        "id": "u-zed", "username": "zed", "displayName": "Zed", "avatarUrl": null,
+        "joinedAt": "2026-09-22T18:00:00.000Z", "isDeafened": false, "isServerMuted": false,
+        "recordsVoices": true, "voiceInReplays": true,
+    })];
+    let mut settings = appearance_json("dark", "blue", "balanced");
+    settings["keepVoiceOutOfReplays"] = serde_json::json!(false);
+    rig.backend.w3.answer("appearance", settings);
     rig.backend
         .channels
         .lock()
@@ -73,7 +89,7 @@ fn sharing(cx: &mut TestAppContext, actions: &[&'static str]) -> Local {
                 Arc::default(),
             );
             replays.start(Arc::downgrade(&services.core));
-            services.local_replays = Some(replays.clone());
+            services.local_replays = switched_on.then(|| replays.clone());
             made = Some(replays);
         },
     );
@@ -713,6 +729,90 @@ fn a_sign_out_while_the_clip_is_made_sends_nothing(cx: &mut TestAppContext) {
         fake.called_off.load(Ordering::SeqCst) == 1
     });
     assert_eq!((local.uploads(), local.registers()), (0, 0));
+}
+
+impl Local {
+    fn shows(&mut self, cx: &mut TestAppContext, id: &str) -> bool {
+        let id = id.to_owned();
+        self.settle(cx);
+        cx.update_window(self.app.app.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.try_find(id).is_some()
+        })
+        .expect("window")
+    }
+
+    fn click(&mut self, cx: &mut TestAppContext, id: &str) {
+        let id = id.to_owned();
+        cx.update_window(self.app.app.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click(id, cx);
+        })
+        .expect("window");
+        self.settle(cx);
+    }
+}
+
+#[gpui_kit::test]
+fn someone_keeping_voices_is_said_and_their_notice_stays_closed(cx: &mut TestAppContext) {
+    let mut local = sharing(cx, &["CAPTURE_REPLAY"]);
+    assert!(local.shows(cx, "replay-notice"));
+    let role = cx
+        .update_window(local.app.app.window, |_, window, _| {
+            window.find("replay-notice-alert").role()
+        })
+        .expect("window");
+    assert_eq!(role, Some(Role::Status), "a screen reader says it");
+    local.click(cx, "replay-notice-alert-dismiss");
+    assert!(!local.shows(cx, "replay-notice"));
+}
+
+#[gpui_kit::test]
+fn the_notices_settings_leads_to_the_switch_that_keeps_my_voice_out(cx: &mut TestAppContext) {
+    let mut local = sharing(cx, &["CAPTURE_REPLAY"]);
+    local.click(cx, "replay-notice-alert-action");
+    assert!(local.shows(cx, "privacy-keep-voice-out"));
+}
+
+#[gpui_kit::test]
+fn an_app_without_replays_of_its_own_shows_neither(cx: &mut TestAppContext) {
+    let mut local = sharing_with(cx, &["CAPTURE_REPLAY"], false);
+    assert!(!local.app.core.core.voice().replay_notices.is_empty());
+    assert!(!local.shows(cx, "replay-notice"));
+    local.app.app.root.update(cx, |root, cx| {
+        root.open_settings(semaphore_ui::settings::SettingsTab::Privacy, cx)
+    });
+    local.settle(cx);
+    assert!(local.shows(cx, "privacy-remote-content"));
+    assert!(!local.shows(cx, "privacy-keep-voice-out"));
+}
+
+#[gpui_kit::test]
+fn a_reread_that_fails_keeps_other_sites_pictures_and_the_privacy_rows(cx: &mut TestAppContext) {
+    let mut local = sharing(cx, &["CAPTURE_REPLAY"]);
+    let allowed = |local: &Local, cx: &mut TestAppContext| {
+        local.app.app.root.read_with(cx, |root, cx| {
+            root.media(cx).map(|media| media.previews.allowed())
+        })
+    };
+    assert_eq!(allowed(&local, cx), Some(true));
+    local.app.core.backend.w3.fail_always(
+        "appearance",
+        BackendError {
+            status: 502,
+            code: ErrorCode::Unknown("BAD_GATEWAY".into()),
+            message: "BAD_GATEWAY".into(),
+            retryable: false,
+            retry_after_ms: None,
+        },
+    );
+    local.app.app.root.update(cx, |root, cx| {
+        root.open_settings(semaphore_ui::settings::SettingsTab::Privacy, cx)
+    });
+    local.settle(cx);
+    assert_eq!(allowed(&local, cx), Some(true));
+    assert!(local.shows(cx, "privacy-remote-content"));
+    assert!(local.shows(cx, "privacy-keep-voice-out"));
 }
 
 // --- The length kept ---

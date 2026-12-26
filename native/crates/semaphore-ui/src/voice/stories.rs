@@ -232,6 +232,18 @@ fn server_muted(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
     stage(model(people), window, cx)
 }
 
+/// More people than a phone shows as tiles, some keeping voices while muted or deafened.
+fn replay_marks(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    let mut people: Vec<ParticipantView> = (0..8).map(person).collect();
+    for (index, someone) in people.iter_mut().enumerate().take(4) {
+        someone.replay_label = Some("Replay includes voices".into());
+        someone.muted = index == 1;
+        someone.deafened = index == 2;
+        someone.server_muted = index == 3;
+    }
+    stage(model(people), window, cx)
+}
+
 fn empty(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
     let mut m = model(Vec::new());
     m.voice.status = VoiceStatus::Connecting;
@@ -1259,6 +1271,7 @@ pub fn stories() -> Vec<Story> {
         Story::new("voice-nine", nine),
         Story::new("voice-nine-light", nine_light),
         Story::new("voice-ten", ten),
+        Story::new("voice-replay-marks", replay_marks),
         Story::new("voice-avatars", avatars),
         Story::new("voice-avatars-light", avatars_light),
         Story::new("voice-speaking", speaking),

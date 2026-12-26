@@ -300,6 +300,8 @@ pub fn start(options: StartOptions, activity: Arc<Activity>) -> Started {
                     activity.clone(),
                 );
                 replays.start(Arc::downgrade(&core));
+                // This app shows who keeps voices, so its own may be in others' replays.
+                core.set_shows_replay_notice(true);
                 replays
             });
             if local_replays.is_none() {
