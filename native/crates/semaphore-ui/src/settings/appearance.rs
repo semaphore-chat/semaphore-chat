@@ -246,14 +246,10 @@ pub(super) fn tiles(appearance: &Appearance, mode: ThemeMode) -> (Vec<ThemeTile>
             input: ThemeInput::named(theme),
         }
     }));
-    let pick = appearance.themes.as_ref().and_then(|own| own.pick(mode));
-    let selected = match pick {
-        None => Some(0),
-        Some(id) => tiles
-            .iter()
-            .skip(1)
-            .position(|t| t.key == id)
-            .map(|i| i + 1),
+    let selected = match appearance.shown_pick(mode) {
+        None => None,
+        Some(ThemePick::Custom) => Some(0),
+        Some(ThemePick::Named { id }) => tiles.iter().position(|t| t.key == id),
     };
     (tiles, selected)
 }
@@ -589,9 +585,8 @@ impl AppearanceSettings {
         };
         // Without "Match system" only the mode in use shows a pick: a tile in the other grid
         // picks it and switches the mode.
-        let active = appearance.match_system || appearance.mode == mode;
         let (tiles, selected) = tiles(appearance, mode);
-        let selected = selected.filter(|_| active);
+        let shown = appearance.shown_pick(mode);
         let keys: Vec<SharedString> = tiles.iter().map(|tile| tile.key.clone()).collect();
         let view = cx.weak_entity();
         let grid = ThemeGrid::new(id, name, tiles, selected, move |index, _, cx| {
@@ -609,12 +604,10 @@ impl AppearanceSettings {
             })
             .ok();
         });
-        let theme = appearance
-            .themes
-            .as_ref()
-            .and_then(|own| own.pick(mode))
-            .filter(|_| active)
-            .and_then(|id| themes::named_theme(id, mode));
+        let theme = match &shown {
+            Some(ThemePick::Named { id }) => themes::named_theme(id, mode),
+            _ => None,
+        };
         let start = theme.map(|theme| {
             let view = cx.weak_entity();
             let button = Button::new(
@@ -636,11 +629,8 @@ impl AppearanceSettings {
                 .child(button)
                 .children(themes::copy_note(theme).map(|note| caption(note, cx)))
         });
-        let controls = appearance
-            .themes
-            .as_ref()
-            .filter(|own| active && own.pick(mode).is_none())
-            .map(|_| self.custom_controls(mode, window, cx));
+        let controls = (shown == Some(ThemePick::Custom))
+            .then(|| self.custom_controls(mode, window, cx));
         section(name, cx)
             .when(appearance.match_system, |section| {
                 section.child(caption(used, cx))

@@ -969,6 +969,7 @@ fn appearance(
         settings.set_view(
             AppearanceView {
                 save_failed: false,
+                saving: false,
                 state,
                 appearance: Appearance::default(),
             },
@@ -1072,7 +1073,6 @@ fn ready_privacy(load_remote_content: bool) -> PrivacyView {
     PrivacyView {
         state: LoadState::Ready,
         load_remote_content,
-        saving: false,
         save_failed: false,
         held_off: false,
     }
@@ -1527,7 +1527,8 @@ fn a_named_theme_is_drawn_by_its_id_and_custom_by_the_persons_color() {
 
 #[test]
 fn the_grid_has_custom_first_and_marks_the_pick() {
-    let appearance = themed(Some("midnight"), Some("from-the-future"));
+    let mut appearance = themed(Some("midnight"), Some("from-the-future"));
+    appearance.match_system = true;
     let (tiles, selected) = appearance::tiles(&appearance, ThemeMode::Dark);
     assert_eq!(tiles.len(), 19);
     assert_eq!(tiles[0].key, "custom");
@@ -1554,6 +1555,7 @@ fn themed_tab(
         settings.set_view(
             AppearanceView {
                 save_failed: false,
+                saving: false,
                 state: LoadState::Ready,
                 appearance,
             },
@@ -1692,6 +1694,7 @@ fn the_top_grid_stays_put_until_the_mode_buttons_or_a_reopen(cx: &mut TestAppCon
                 state: LoadState::Ready,
                 appearance,
                 save_failed: false,
+                saving: false,
             };
             page.set_view(view, cx);
         })
@@ -1714,6 +1717,7 @@ fn a_refused_change_says_so_and_tries_again(cx: &mut TestAppContext) {
                 state: LoadState::Ready,
                 appearance: themed(None, None),
                 save_failed: true,
+                saving: false,
             };
             page.set_view(view, cx);
         })

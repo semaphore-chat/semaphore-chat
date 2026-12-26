@@ -688,6 +688,7 @@ impl Core {
                 state: state.query_load_state(&key),
                 appearance: state.effective_appearance(),
                 save_failed: state.w3.look_failed,
+                saving: state.w3.look_sending.is_some(),
             }
         })
     }

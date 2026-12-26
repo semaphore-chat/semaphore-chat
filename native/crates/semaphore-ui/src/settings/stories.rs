@@ -203,6 +203,7 @@ fn appearance_view(
     AppearanceView {
         state: LoadState::Ready,
         save_failed: false,
+        saving: false,
         appearance: Appearance {
             mode,
             accent,
@@ -219,7 +220,6 @@ fn sample_privacy(load_remote_content: bool) -> PrivacyView {
     PrivacyView {
         state: LoadState::Ready,
         load_remote_content,
-        saving: false,
         save_failed: false,
         held_off: false,
     }
@@ -240,7 +240,6 @@ fn sample_dictionary(words: &[&str]) -> semaphore_core::model::DictionaryView {
         state: LoadState::Ready,
         words: words.iter().map(|w| (*w).to_owned()).collect(),
         limit: 5000,
-        saving: false,
         save_failed: false,
         device_words_left: false,
     }
@@ -816,6 +815,7 @@ pub fn stories() -> Vec<Story> {
                 AppearanceView {
                     state: LoadState::Ready,
                     save_failed: false,
+                    saving: false,
                     appearance: Appearance::default(),
                 },
                 window,

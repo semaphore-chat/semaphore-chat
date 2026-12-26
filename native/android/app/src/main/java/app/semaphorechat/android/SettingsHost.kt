@@ -176,7 +176,8 @@ fun SettingsHost(
             // Which grid is on top: the mode in use when the section opened or was last chosen
             // here. A tile that switches the mode leaves the order, so the grid stays put.
             var chosen by rememberSaveable { mutableStateOf<ModeChoice?>(null) }
-            val view = appearanceModel(appearance, systemDark, chosen)
+            // Remembered: the grids are two calls into Rust and every tile's colours.
+            val view = remember(appearance, systemDark, chosen) { appearanceModel(appearance, systemDark, chosen) }
             val ready = view.load == AppearanceLoad.Ready
             LaunchedEffect(ready, view.matchSystem) {
                 if (ready && !view.matchSystem && chosen == null) chosen = view.mode
