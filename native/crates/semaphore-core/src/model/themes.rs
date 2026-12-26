@@ -3,9 +3,11 @@
 //! `semaphore-design`'s.
 
 use semaphore_design::colour_params::{DARK_SHADES, LIGHT_SHADES};
-use semaphore_design::{Mode, Moved, NamedTheme, Rgba, Shade, THEMES, derive_custom};
+use semaphore_design::{
+    Intensity, Mode, Moved, NamedTheme, Palette, Rgba, Shade, THEMES, derive_custom, derive_palette,
+};
 
-use super::{Appearance, Rgb, ThemeIntensity, ThemeMode};
+use super::{Appearance, AppearancePatch, Rgb, ThemeIntensity, ThemeMode};
 
 pub const DARK_THEMES: &str = "Dark themes";
 pub const LIGHT_THEMES: &str = "Light themes";
@@ -256,6 +258,48 @@ impl CustomLook {
     }
 }
 
+impl ThemeLook {
+    /// The colors of this look in `mode`.
+    pub fn palette(&self, mode: ThemeMode) -> Palette {
+        let drawn = design_mode(mode);
+        let plain = |base: Rgb, intensity: ThemeIntensity| {
+            let intensity = match intensity {
+                ThemeIntensity::Minimal => Intensity::Minimal,
+                ThemeIntensity::Balanced => Intensity::Balanced,
+                ThemeIntensity::Vibrant => Intensity::Vibrant,
+            };
+            derive_palette(rgba_of(base), drawn, intensity)
+        };
+        match self {
+            // `Appearance::look` only names a theme this app has.
+            Self::Theme { id } => named_theme(id, mode).map_or_else(
+                || plain(super::DEFAULT_BASE, ThemeIntensity::Minimal),
+                |theme| theme.palette,
+            ),
+            Self::Custom { look } => {
+                derive_custom(
+                    rgba_of(look.base),
+                    rgba_of(look.accent),
+                    drawn,
+                    look.tint(),
+                    Shade::from_name(&look.shade),
+                )
+                .palette
+            }
+            Self::Color { base, intensity } => plain(*base, *intensity),
+        }
+    }
+}
+
+/// What is read after a theme's name: its line, then "High contrast." where it is one.
+pub fn tile_description(theme: &NamedTheme) -> String {
+    if theme.high_contrast {
+        format!("{} {HIGH_CONTRAST}.", theme.line)
+    } else {
+        theme.line.to_owned()
+    }
+}
+
 /// What "Start from this theme" leaves out, if anything.
 pub fn copy_note(theme: &NamedTheme) -> Option<&'static str> {
     let palette = &theme.palette;
@@ -300,6 +344,51 @@ impl Appearance {
             Some(look) => ThemeLook::Custom { look: look.clone() },
             None => own,
         }
+    }
+
+    /// What the Custom tile of `mode`'s grid is drawn in: the stored look, else the person's own
+    /// color.
+    pub fn custom_tile(&self, mode: ThemeMode) -> ThemeLook {
+        match &self.themes {
+            Some(themes) => match themes.custom(mode) {
+                Some(look) => ThemeLook::Custom { look: look.clone() },
+                None => ThemeLook::Color {
+                    base: themes.custom_base,
+                    intensity: themes.custom_intensity,
+                },
+            },
+            None => self.look(mode),
+        }
+    }
+
+    /// The tile `mode`'s grid marks. Without "Match system" only the mode in use shows one. It
+    /// may name a theme this app doesn't have, which then marks no tile.
+    pub fn shown_pick(&self, mode: ThemeMode) -> Option<ThemePick> {
+        let themes = self.themes.as_ref()?;
+        if !self.match_system && self.mode != mode {
+            return None;
+        }
+        Some(
+            themes
+                .pick(mode)
+                .map_or(ThemePick::Custom, |id| ThemePick::Named {
+                    id: id.to_owned(),
+                }),
+        )
+    }
+
+    /// What picking a tile of `mode`'s grid sends. Without "Match system" it also switches to
+    /// that mode.
+    pub fn pick_patch(&self, mode: ThemeMode, pick: ThemePick) -> AppearancePatch {
+        let mut patch = AppearancePatch {
+            mode: (!self.match_system).then_some(mode),
+            ..AppearancePatch::default()
+        };
+        match mode {
+            ThemeMode::Dark => patch.dark_theme = Some(pick),
+            ThemeMode::Light => patch.light_theme = Some(pick),
+        }
+        patch
     }
 
     /// The accent line under `mode`'s Custom controls: only for a stored look.
