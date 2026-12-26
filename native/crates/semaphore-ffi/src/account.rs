@@ -151,6 +151,8 @@ pub struct AppearanceView {
     pub appearance: Appearance,
     #[uniffi(default = false)]
     pub save_failed: bool,
+    #[uniffi(default = false)]
+    pub saving: bool,
 }
 
 #[uniffi::remote(Record)]

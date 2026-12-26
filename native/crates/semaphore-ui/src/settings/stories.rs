@@ -203,6 +203,7 @@ fn appearance_view(
     AppearanceView {
         state: LoadState::Ready,
         save_failed: false,
+        saving: false,
         appearance: Appearance {
             mode,
             accent,
@@ -816,6 +817,7 @@ pub fn stories() -> Vec<Story> {
                 AppearanceView {
                     state: LoadState::Ready,
                     save_failed: false,
+                    saving: false,
                     appearance: Appearance::default(),
                 },
                 window,

@@ -126,6 +126,7 @@ private fun SheetBody(
                 .heightIn(max = maxSheet)
                 .clip(shape)
                 .background(palette.surface)
+                .islandEdge(palette, shape)
                 // Swallow taps so they don't reach the scrim.
                 .clickable(remember { MutableInteractionSource() }, indication = null, onClick = {})
                 .semantics { paneTitle = title }

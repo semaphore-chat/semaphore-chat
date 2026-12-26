@@ -5,6 +5,8 @@ package app.semaphorechat.android
 import uniffi.semaphore.SignInWords
 import uniffi.semaphore.SignInMethodsView
 import app.semaphorechat.android.screens.SignInMethodsModel
+import app.semaphorechat.android.screens.AppearanceLoad
+import app.semaphorechat.android.screens.CustomChange
 import app.semaphorechat.android.screens.ChannelLevel
 import app.semaphorechat.android.screens.IntensityChoice
 import app.semaphorechat.android.screens.Load
@@ -53,6 +55,7 @@ import uniffi.semaphore.SessionRow
 import uniffi.semaphore.SessionsView
 import uniffi.semaphore.ThemeIntensity
 import uniffi.semaphore.ThemeMode
+import uniffi.semaphore.ThemeSettings
 import uniffi.semaphore.UserView
 
 /** The settings' stores over a fake backend: no core, no clock but the test's. */
@@ -102,6 +105,14 @@ class SettingsStoreTest {
         }
 
         override fun appearance() = appearanceView
+        var appearanceRetries = 0
+        var appearanceReads = 0
+        override suspend fun retryAppearanceSave() {
+            appearanceRetries++
+        }
+        override fun retryAppearanceRead() {
+            appearanceReads++
+        }
         override suspend fun updateAppearance(patch: AppearancePatch) {
             call()
             appearancePatches += patch
@@ -996,12 +1007,69 @@ class SettingsStoreTest {
     @Test
     fun theAppearanceModelFollowsTheSystemOnlyWhenAsked() {
         val dark = anAppearance(match = true, mode = ThemeMode.DARK)
-        assertEquals(ModeChoice.Light, appearanceModel(dark, systemDark = false).mode)
-        assertEquals(ModeChoice.Dark, appearanceModel(dark, systemDark = true).mode)
+        assertEquals(ModeChoice.Light, appearanceModel(AppearanceView(LoadState.Ready, dark), systemDark = false).mode)
+        assertEquals(ModeChoice.Dark, appearanceModel(AppearanceView(LoadState.Ready, dark), systemDark = true).mode)
         val fixed = anAppearance(mode = ThemeMode.LIGHT)
-        assertEquals(ModeChoice.Light, appearanceModel(fixed, systemDark = true).mode)
-        assertEquals("#8e75ff", appearanceModel(fixed, false).colourHex)
-        assertEquals(IntensityChoice.Minimal, appearanceModel(fixed, false).intensity)
+        assertEquals(ModeChoice.Light, appearanceModel(AppearanceView(LoadState.Ready, fixed), systemDark = true).mode)
+        assertEquals("#8e75ff", appearanceModel(AppearanceView(LoadState.Ready, fixed), false).colourHex)
+        assertEquals(IntensityChoice.Minimal, appearanceModel(AppearanceView(LoadState.Ready, fixed), false).intensity)
+    }
+
+    private fun themed(mode: ThemeMode = ThemeMode.DARK, match: Boolean = false) = anAppearance(match = match, mode = mode).copy(
+        themes = ThemeSettings(
+            dark = null,
+            light = null,
+            customBase = Rgb(0x8Eu, 0x75u, 0xFFu),
+            customIntensity = ThemeIntensity.MINIMAL,
+            customDark = null,
+            customLight = null,
+        ),
+    )
+
+    @Test
+    fun aReadStillOnItsWayOrFailedShowsAsSuch() {
+        fun load(state: LoadState) = appearanceModel(AppearanceView(state, anAppearance()), systemDark = true).load
+        assertEquals(AppearanceLoad.Loading, load(LoadState.Loading))
+        assertEquals(AppearanceLoad.Failed, load(LoadState.Failed(ErrorView("UNAVAILABLE", "down", true, null))))
+        assertEquals(AppearanceLoad.Ready, load(LoadState.Ready))
+    }
+
+    @Test
+    fun theChosenModesGridIsOnTop() {
+        fun order(match: Boolean, chosen: ModeChoice?, mode: ThemeMode = ThemeMode.DARK) =
+            appearanceModel(AppearanceView(LoadState.Ready, themed(mode, match)), systemDark = false, chosen = chosen)
+                .themes!!.grids.map { it.mode }
+        val darkFirst = listOf(ModeChoice.Dark, ModeChoice.Light)
+        val lightFirst = listOf(ModeChoice.Light, ModeChoice.Dark)
+        assertEquals(darkFirst, order(match = false, chosen = null))
+        assertEquals(lightFirst, order(match = false, chosen = null, mode = ThemeMode.LIGHT))
+        assertEquals(lightFirst, order(match = false, chosen = ModeChoice.Light))
+        // Following the system (light here), the mode shown leads whatever was chosen.
+        assertEquals(lightFirst, order(match = true, chosen = ModeChoice.Dark))
+    }
+
+    @Test
+    fun aFailedReadIsTriedAgain() = runTest {
+        val backend = FakeBackend()
+        AppearanceSettings(backend, this).retryRead()
+        assertEquals(1, backend.appearanceReads)
+    }
+
+    @Test
+    fun aCustomControlSendsOnlyAChange() = runTest {
+        val backend = FakeBackend()
+        backend.appearanceView = AppearanceView(LoadState.Ready, themed())
+        val store = AppearanceSettings(backend, this)
+        val look = appearanceModel(backend.appearanceView, systemDark = true).themes!!.grids.first().custom!!
+        store.changeCustom(ModeChoice.Dark, CustomChange.Background(look.background))
+        store.changeCustom(ModeChoice.Dark, CustomChange.Accent(look.accent))
+        store.changeCustom(ModeChoice.Dark, CustomChange.Strength(look.strength))
+        store.changeCustom(ModeChoice.Dark, CustomChange.Shade(look.shade))
+        runCurrent()
+        assertEquals(emptyList<AppearancePatch>(), backend.appearancePatches)
+        store.changeCustom(ModeChoice.Dark, CustomChange.Accent("#ff0000"))
+        runCurrent()
+        assertEquals(1, backend.appearancePatches.size)
     }
 
     @Test

@@ -25,6 +25,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -32,16 +33,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
 import app.semaphorechat.android.design.Icons
 import app.semaphorechat.android.design.Tokens
 
 /** One ready-made colour: [value] is `#rrggbb`, [label] names it for TalkBack. */
 data class ColourSwatch(val value: String, val label: String)
+
+/** Six digits: what is taken while typing ("#abc" may be on its way to "#abcdef"). */
+private val FULL_HEX = Regex("#?[0-9a-fA-F]{6}")
 
 private val FULL_OR_SHORT_HEX = Regex("#?([0-9a-fA-F]{6}|[0-9a-fA-F]{3})")
 
@@ -60,8 +67,12 @@ const val COLOUR_INVALID = "Enter a color like #8e75ff."
 /**
  * A colour (the web kit's `ColourField`): a row of ready-made swatches, "no colour" when
  * [noneLabel] names it, then a hex field for any other. [value] is `#rrggbb` or null. The field
- * keeps what is typed until it is a colour; [onInvalidChange] says while it isn't, so a form can
- * hold its save.
+ * keeps what is typed until it is a colour: six digits are sent at once, the three-digit shorthand
+ * on Done or when focus leaves, and a value this field sent coming back leaves the text alone.
+ * [onInvalidChange] says while the text isn't a colour, so a form can hold its save.
+ *
+ * [formDraft]: the value is a form's draft, saved by a button that takes no focus from the field,
+ * so the shorthand and an emptied field are sent as typed.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -74,27 +85,55 @@ fun ColourField(
     noneLabel: String? = null,
     helper: String? = null,
     enabled: Boolean = true,
+    formDraft: Boolean = false,
     onInvalidChange: (Boolean) -> Unit = {},
 ) {
     val current = value?.let { parseHex(it) ?: it.lowercase() }
     var text by rememberSaveable { mutableStateOf(current.orEmpty()) }
-    // A value from outside (a swatch, a reset) replaces the text; what typed it stays as typed.
+    // What this field sent that the value hasn't caught up with: it may come back after more typing.
+    val sent = remember { mutableListOf<String?>() }
+    // A value from outside (another device, a reset) replaces the text; the field's own doesn't.
     // Saved with the text, so a rebuilt page doesn't take the unchanged value for a new one.
     var seen by rememberSaveable { mutableStateOf(current) }
     LaunchedEffect(current) {
         if (current != seen) {
             seen = current
-            if (parseHex(text) != current) text = current.orEmpty()
+            val own = sent.indexOf(current)
+            if (own >= 0) {
+                // Values skipped on the way never come back.
+                sent.subList(0, own + 1).clear()
+            } else {
+                sent.clear()
+                if (parseHex(text) != current) text = current.orEmpty()
+            }
         }
     }
     val invalid = text.isNotBlank() && parseHex(text) == null
     val report by rememberUpdatedState(onInvalidChange)
     LaunchedEffect(invalid) { report(invalid) }
     DisposableEffect(Unit) { onDispose { report(false) } }
+    val send = { colour: String? ->
+        if (colour != (if (sent.isEmpty()) current else sent.last())) {
+            sent += colour
+            onChange(colour)
+        }
+    }
     val choose = { colour: String? ->
         text = colour.orEmpty()
-        onChange(colour)
+        send(colour)
     }
+    // Done, or focus leaving the field.
+    val commit = {
+        val colour = parseHex(text)
+        when {
+            colour != null -> send(colour)
+            text.isNotBlank() -> Unit
+            noneLabel != null -> send(null)
+            else -> text = current.orEmpty()
+        }
+    }
+    val focus = LocalFocusManager.current
+    var focused by remember { mutableStateOf(false) }
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
         Text(label, variant = TextVariant.Section, tone = TextTone.Secondary)
         FlowRow(Modifier.selectableGroup().semantics { contentDescription = label }) {
@@ -109,11 +148,19 @@ fun ColourField(
             { typed ->
                 text = typed
                 val colour = parseHex(typed)
-                if (colour != null) {
-                    onChange(colour)
-                } else if (typed.isBlank() && noneLabel != null) {
-                    onChange(null)
+                when {
+                    colour != null && (formDraft || FULL_HEX.matches(typed.trim())) -> send(colour)
+                    formDraft && typed.isBlank() && noneLabel != null -> send(null)
                 }
+            },
+            modifier = Modifier.onFocusChanged {
+                if (focused && !it.hasFocus) commit()
+                focused = it.hasFocus
+            },
+            imeAction = ImeAction.Done,
+            onImeAction = {
+                commit()
+                focus.clearFocus()
             },
             label = "$label (hex)",
             placeholder = "#8e75ff",

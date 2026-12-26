@@ -21,9 +21,8 @@ import androidx.compose.ui.unit.Dp
 import app.semaphorechat.android.design.Tokens
 
 /**
- * One mode's 16 colour roles, as the core derives them from the appearance's base colour, mode
- * and intensity (`semaphore-design`'s `derive_palette`, through the FFI). The kit reads these
- * roles, never Material's.
+ * One mode's 19 colour roles, as the core has them for the appearance's theme or custom look
+ * (`semaphore-design`, through the FFI). The kit reads these roles, never Material's.
  */
 @Immutable
 data class KitPalette(
@@ -45,16 +44,29 @@ data class KitPalette(
     val scrim: Color,
     /** The palette is a dark one: the system bars and the shadows follow it. */
     val dark: Boolean,
+    /** The top of the app frame behind the islands; only `text` and `focus` are promised on it. */
+    val frame: Color = ground,
+    /** The bottom of the frame. */
+    val frameEnd: Color = ground,
+    /** The islands' outline, drawn only where it differs from [surface] (high-contrast themes). */
+    val edge: Color = surface,
 ) {
+    /** The frame is not the ground: a named theme with a colored or gradient frame. */
+    val framed: Boolean get() = frame != ground || frameEnd != ground
+
+    /** There is an island outline to draw. */
+    val edged: Boolean get() = edge != surface
+
     companion object {
         /**
-         * The palette from the 16 roles packed `0xRRGGBBAA` (the FFI's and the vectors' form),
+         * The palette from the roles packed `0xRRGGBBAA` (the FFI's and the vectors' form),
          * in `design/gen/colour_ref.py`'s order: ground, surface, fill, hairline, text,
          * textSecondary, textDim, accent, onAccent, accentText, focus, positive, warning,
-         * danger, onDanger, scrim.
+         * danger, onDanger, scrim, frame, frameEnd, edge. The first 16 alone (a derived palette of
+         * one color) draw no frame or outline.
          */
         fun fromPacked(roles: List<Long>, dark: Boolean): KitPalette {
-            require(roles.size == 16) { "a palette has 16 roles, got ${roles.size}" }
+            require(roles.size == 16 || roles.size == 19) { "a palette has 16 or 19 roles, got ${roles.size}" }
             val c = roles.map(::rgbaColour)
             return KitPalette(
                 ground = c[0], surface = c[1], fill = c[2], hairline = c[3],
@@ -62,6 +74,9 @@ data class KitPalette(
                 accent = c[7], onAccent = c[8], accentText = c[9], focus = c[10],
                 positive = c[11], warning = c[12], danger = c[13], onDanger = c[14],
                 scrim = c[15], dark = dark,
+                frame = c.getOrElse(16) { c[0] },
+                frameEnd = c.getOrElse(17) { c[0] },
+                edge = c.getOrElse(18) { c[1] },
             )
         }
     }

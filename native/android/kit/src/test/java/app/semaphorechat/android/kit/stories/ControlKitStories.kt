@@ -2,6 +2,9 @@
 
 package app.semaphorechat.android.kit.stories
 
+import app.semaphorechat.android.kit.stories.LargeText
+import app.semaphorechat.android.kit.stories.ALL_STORY_SIZES
+import app.semaphorechat.android.kit.ThemeGrid
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
@@ -20,7 +23,6 @@ import app.semaphorechat.android.kit.TriState
 import app.semaphorechat.android.kit.TriStateValue
 
 private val none: (Boolean) -> Unit = {}
-private val noneString: (String) -> Unit = {}
 private val noneFloat: (Float) -> Unit = {}
 private val noneTri: (TriStateValue) -> Unit = {}
 private const val TRI_LACK = "You need Send messages to change this."
@@ -37,6 +39,8 @@ private val LEVELS = listOf(
 )
 
 private val MODES = listOf(RadioOption("light", "Light"), RadioOption("dark", "Dark"))
+
+private val noneString: (String) -> Unit = {}
 
 private fun percent(value: Float) = "${value.toInt()}%"
 
@@ -184,4 +188,14 @@ val CONTROL_KIT_STORIES: List<Story> = listOf(
             }
         }
     },
+    // Three in a row on a phone, more where there is room; the chosen one has a ring and a check.
+    Story("kit-theme-grid-dark", ALL_STORY_SIZES) {
+        Page { ThemeGrid("Dark themes", "northern-lights", noneString, themeOptions(dark = true)) }
+    },
+    Story("kit-theme-grid-light") { Page { ThemeGrid("Light themes", "custom", noneString, themeOptions(dark = false)) } },
+    Story("kit-theme-grid-none-chosen") { Page { ThemeGrid("Dark themes", null, noneString, themeOptions(dark = true).take(5)) } },
+    Story("kit-theme-grid-large-text") {
+        LargeText { Page { ThemeGrid("Light themes", "permanent-marker", noneString, themeOptions(dark = false).takeLast(5)) } }
+    },
+    Story("kit-theme-grid-on-card") { Page { Card { ThemeGrid("Dark themes", "midnight", noneString, themeOptions(dark = true).take(4)) } } },
 )

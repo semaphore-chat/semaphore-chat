@@ -295,8 +295,8 @@ intensity.)
 
 ### Custom colors
 
-A person can also make their own look, one per mode. The web client offers this; desktop and Android
-do not yet.
+A person can also make their own look, one per mode. The web client and the native desktop and
+Android apps offer this.
 
 |Input|Values|What it sets|
 |---|---|---|
@@ -342,7 +342,7 @@ and optionally a frame of one or two colors, `"contrast": "high"` (all text at
 The generator works out every palette once and writes finished tables
 (`shared/src/theme/generated/themes.ts`,
 `native/crates/semaphore-design/src/themes.rs`). Clients look a theme up and
-derive nothing. The web client and the desktop app offer themes; Android does not yet. `shared/` also gets the shades of each mode
+derive nothing. The web client and the native desktop and Android apps offer themes. `shared/` also gets the shades of each mode
 (`themeShades`, `ThemeShade`) and `customTintRange`, so the server can check a custom look.
 
 - A theme may have a frame and high contrast, which a custom look may not.
