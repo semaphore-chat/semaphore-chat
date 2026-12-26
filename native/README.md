@@ -75,6 +75,7 @@ PNGs without a display, which is how UI changes are reviewed.
 | `semaphore-sysaudio` | System audio capture for screen sharing | media (optional) |
 | `semaphore-platform-desktop` | Desktop OS services: keyring, tray, notifications, keep-awake | core |
 | `semaphore-design` | Generated tokens and icons | Nothing |
+| `semaphore-replay` | The last ten minutes of a recording, on disk. Nothing uses it yet | Nothing |
 | `semaphore-ui` | GPUI views, one directory per feature, plus the kit | core, design, gpui-kit |
 | `semaphore-app` | The desktop binary: wires everything together | all of the above |
 | `semaphore-fake-server` | Dev only: a fake backend for tests. The app never links it | wire, core (the appearance rules it shares with the client) |

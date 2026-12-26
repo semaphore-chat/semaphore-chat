@@ -79,13 +79,13 @@ impl Track {
 
 /// Encode a person id so it is safe in a file name and the encoding can be reversed.
 ///
-/// Letters, digits and `-` stay as they are. Every other byte becomes `_` and two lowercase hex
-/// digits. An id whose encoding would not fit in a file name (over 200 bytes) becomes `_h` and
+/// Lowercase letters, digits and `-` stay as they are. Every other byte becomes `_` and two
+/// lowercase hex digits, so ids that differ only in case get different files on Windows too. An id whose encoding would not fit in a file name (over 200 bytes) becomes `_h` and
 /// 128 bits of a hash; the full id is still in each file header.
 pub fn encode_person_file(id: &str) -> String {
     let mut out = String::with_capacity(id.len());
     for byte in id.bytes() {
-        if byte.is_ascii_alphanumeric() || byte == b'-' {
+        if byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-' {
             out.push(byte as char);
         } else {
             const HEX: &[u8; 16] = b"0123456789abcdef";
@@ -300,10 +300,16 @@ pub(crate) struct FileReader {
 }
 
 impl FileReader {
-    /// Open a file and read its header.
+    /// Open a whole file and read its header.
+    #[cfg(test)]
     pub fn open(path: &Path) -> Result<Self, Error> {
+        Self::open_upto(path, u64::MAX)
+    }
+
+    /// Open a file, read its header and ignore everything past `limit` bytes.
+    pub fn open_upto(path: &Path, limit: u64) -> Result<Self, Error> {
         let mut file = File::open(path)?;
-        let file_len = file.metadata()?.len();
+        let file_len = file.metadata()?.len().min(limit);
         let (_, consumed) = read_header_bytes(&mut file)?;
         Ok(Self {
             file,

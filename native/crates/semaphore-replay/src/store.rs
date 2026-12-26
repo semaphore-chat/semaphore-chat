@@ -2,7 +2,7 @@
 
 use crate::format::{FileReader, Record, Track};
 
-use std::fs::{File, OpenOptions};
+use std::fs::{DirEntry, File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -54,6 +54,8 @@ pub(crate) struct HeldFile {
     pub path: PathBuf,
     pub first: u64,
     pub last: u64,
+    /// The file's length when the snapshot was taken.
+    pub bytes: u64,
 }
 
 struct FileEntry {
@@ -72,6 +74,8 @@ struct FileEntry {
 pub(crate) struct Store {
     entries: Vec<FileEntry>,
     next_id: u64,
+    /// The part now being recorded.
+    pub part: u32,
 }
 
 impl Store {
@@ -79,6 +83,7 @@ impl Store {
         Self {
             entries: Vec::new(),
             next_id: 1,
+            part: 0,
         }
     }
 
@@ -117,8 +122,16 @@ impl Store {
         self.entries.iter().any(|e| e.id == id)
     }
 
+    /// The newest part that still has files.
+    pub fn latest_part(&self) -> Option<u32> {
+        let live = self.entries.iter().filter(|e| !e.pending_delete);
+        live.map(|e| e.part).max()
+    }
+
+    /// Bytes that count against the size limit: not files that only wait for a snapshot.
     pub fn total_bytes(&self) -> u64 {
-        self.entries.iter().map(|e| e.bytes).sum()
+        let live = self.entries.iter().filter(|e| !e.pending_delete);
+        live.map(|e| e.bytes).sum()
     }
 
     pub fn take_snapshot(&mut self, part: u32) -> Vec<HeldFile> {
@@ -134,6 +147,7 @@ impl Store {
                     path: e.path.clone(),
                     first: e.first,
                     last: e.last,
+                    bytes: e.bytes,
                 }
             })
             .collect();
@@ -161,21 +175,13 @@ impl Store {
         let _ = std::fs::remove_file(&entry.path);
     }
 
-    /// Drop files older than `keep_micros`, keeping the newest file and active files. A held file
-    /// is marked for deletion instead.
+    /// Drop closed files older than `keep_micros`. A held file is marked for deletion instead.
     pub fn evict_age(&mut self, now: u64, keep_micros: u64) {
         let cutoff = now.saturating_sub(keep_micros);
-        let cutoff_id = self
-            .entries
-            .iter()
-            .max_by_key(|e| (e.last, e.id))
-            .map(|e| e.id);
         let mut order: Vec<(u64, u64)> = self
             .entries
             .iter()
-            .filter(|e| {
-                !e.active && !e.pending_delete && e.last < cutoff && Some(e.id) != cutoff_id
-            })
+            .filter(|e| !e.active && !e.pending_delete && e.last < cutoff)
             .map(|e| (e.first, e.id))
             .collect();
         order.sort_unstable();
@@ -318,11 +324,14 @@ impl Snapshot {
     /// Iterate the track's records in time order from `from`. For video the reader starts at the
     /// keyframe at or before `from`.
     pub fn records(&self, track: &Track, from: u64) -> RecordReader {
+        let store = self.store.lock().unwrap();
         let files = self
-            .files(track)
-            .into_iter()
-            .map(|span| span.file)
+            .held
+            .iter()
+            .filter(|h| h.track == *track && store.contains(h.id))
+            .map(|h| (h.path.clone(), h.bytes))
             .collect();
+        drop(store);
         RecordReader::new(files, matches!(track, Track::Video), from)
     }
 }
@@ -338,7 +347,8 @@ impl Drop for Snapshot {
 /// Iterates one track's records across snapshot files in time order. Stops cleanly at a torn or
 /// corrupt record.
 pub struct RecordReader {
-    files: Vec<PathBuf>,
+    /// Each file and how far to read it.
+    files: Vec<(PathBuf, u64)>,
     video: bool,
     from: u64,
     file_index: usize,
@@ -348,7 +358,7 @@ pub struct RecordReader {
 }
 
 impl RecordReader {
-    fn new(files: Vec<PathBuf>, video: bool, from: u64) -> Self {
+    fn new(files: Vec<(PathBuf, u64)>, video: bool, from: u64) -> Self {
         let mut reader = Self {
             files,
             video,
@@ -380,11 +390,11 @@ impl Iterator for RecordReader {
                 return None;
             }
             if self.cursor.is_none() {
-                let Some(path) = self.files.get(self.file_index) else {
+                let Some((path, len)) = self.files.get(self.file_index) else {
                     self.done = true;
                     return None;
                 };
-                match FileReader::open(path) {
+                match FileReader::open_upto(path, *len) {
                     Ok(mut cursor) => {
                         while self.skip > 0 {
                             if cursor.next_meta().is_none() {
@@ -422,11 +432,11 @@ impl Iterator for RecordReader {
 }
 
 /// (file index, record index) of the keyframe to start a video read from.
-fn find_video_start(files: &[PathBuf], from: u64) -> Option<(usize, usize)> {
+fn find_video_start(files: &[(PathBuf, u64)], from: u64) -> Option<(usize, usize)> {
     let mut first_keyframe = None;
     let mut last_before = None;
-    for (file_index, path) in files.iter().enumerate() {
-        let Ok(mut reader) = FileReader::open(path) else {
+    for (file_index, (path, len)) in files.iter().enumerate() {
+        let Ok(mut reader) = FileReader::open_upto(path, *len) else {
             continue;
         };
         let mut record_index = 0usize;
@@ -445,82 +455,84 @@ fn find_video_start(files: &[PathBuf], from: u64) -> Option<(usize, usize)> {
     last_before.or(first_keyframe)
 }
 
-/// Delete session folders in `base` whose lock is not held. A folder with an entry that is not
-/// ours, or whose name is not a session name, is left alone.
+/// Delete session folders in `base` whose lock is not held, or that have no lock file. A folder
+/// with an entry that is not ours, or whose name is not a session name, is left alone.
 pub fn sweep(base: &Path) -> io::Result<()> {
     let entries = match std::fs::read_dir(base) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(error),
     };
-    for entry in entries {
-        let entry = entry?;
-        let file_type = entry.file_type()?;
-        if !file_type.is_dir() {
-            continue;
-        }
-        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
-            continue;
-        };
-        if !is_session_name(&name) {
-            continue;
-        }
-        let dir = entry.path();
-        if !folder_is_ours(&dir) {
-            continue;
-        }
-        let lock_path = dir.join(LOCK_NAME);
-        let Ok(lock) = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(&lock_path)
-        else {
-            continue;
-        };
-        match lock.try_lock() {
-            Ok(()) => {}
-            Err(_) => continue,
-        }
-        drop(lock);
-        let Ok(contents) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        let mut names = Vec::new();
-        for item in contents.flatten() {
-            names.push(item.path());
-        }
-        for path in &names {
-            let _ = std::fs::remove_file(path);
-        }
-        let _ = std::fs::remove_dir(&dir);
-    }
+    sweep_entries(entries, |_| {});
     Ok(())
 }
 
-fn folder_is_ours(dir: &Path) -> bool {
-    let Ok(contents) = std::fs::read_dir(dir) else {
-        return false;
-    };
-    let mut found_lock = false;
-    for item in contents {
-        let Ok(item) = item else {
-            return false;
-        };
-        if !item.file_type().map(|t| t.is_file()).unwrap_or(false) {
-            return false;
+/// `before_delete` lets tests look at a folder just before its files go.
+fn sweep_entries(
+    entries: impl Iterator<Item = io::Result<DirEntry>>,
+    mut before_delete: impl FnMut(&Path),
+) {
+    // One entry that can't be read must not keep the others.
+    for entry in entries.flatten() {
+        if !entry.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
         }
-        let Some(name) = item.file_name().to_str().map(str::to_owned) else {
-            return false;
-        };
-        if name == LOCK_NAME {
-            found_lock = true;
-        } else if !is_track_file_name(&name) {
-            return false;
+        if !entry.file_name().to_str().is_some_and(is_session_name) {
+            continue;
         }
+        sweep_folder(&entry.path(), &mut before_delete);
     }
-    found_lock
+}
+
+fn sweep_folder(dir: &Path, before_delete: &mut impl FnMut(&Path)) {
+    let Some(files) = our_recordings(dir) else {
+        return;
+    };
+    let lock_path = dir.join(LOCK_NAME);
+    // Held until the folder is gone: its creator waits for the lock, then finds the file missing.
+    let lock = match OpenOptions::new().read(true).write(true).open(&lock_path) {
+        Ok(lock) if lock.try_lock().is_ok() => Some(lock),
+        Ok(_) => return,
+        // No lock file: a clean-up that stopped halfway, or a folder being made right now. The
+        // lock comes before any recording, so look again after the listing above.
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            if lock_path.exists() {
+                return;
+            }
+            None
+        }
+        Err(_) => return,
+    };
+    before_delete(dir);
+    for path in &files {
+        let _ = std::fs::remove_file(path);
+    }
+    if lock.is_some() {
+        let _ = std::fs::remove_file(&lock_path);
+    }
+    // Fails, harmlessly, if the folder is not empty.
+    let _ = std::fs::remove_dir(dir);
+}
+
+/// The recordings in a folder, or `None` when it holds anything that is not ours.
+fn our_recordings(dir: &Path) -> Option<Vec<PathBuf>> {
+    let mut files = Vec::new();
+    for item in std::fs::read_dir(dir).ok()? {
+        let item = item.ok()?;
+        if !item.file_type().ok()?.is_file() {
+            return None;
+        }
+        let name = item.file_name();
+        let name = name.to_str()?;
+        if name == LOCK_NAME {
+            continue;
+        }
+        if !is_track_file_name(name) {
+            return None;
+        }
+        files.push(item.path());
+    }
+    Some(files)
 }
 
 fn is_session_name(name: &str) -> bool {
@@ -649,5 +661,26 @@ mod tests {
         assert!(!path.exists());
         assert!(!store.contains(id));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sweep_holds_the_lock_while_it_deletes_and_skips_unreadable_entries() {
+        let base =
+            std::env::temp_dir().join(format!("semaphore-replay-sweep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let dir = base.join("999999-aaaaaaaaaaaaaaaa");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(LOCK_NAME), b"").unwrap();
+        std::fs::write(dir.join("v-0.rec"), b"x").unwrap();
+        let unreadable = std::iter::once(Err(io::Error::other("unreadable")));
+        let mut seen = 0;
+        sweep_entries(unreadable.chain(std::fs::read_dir(&base).unwrap()), |dir| {
+            let lock = File::open(dir.join(LOCK_NAME)).unwrap();
+            assert!(lock.try_lock().is_err(), "the sweep let go of the lock");
+            seen += 1;
+        });
+        assert_eq!(seen, 1);
+        assert!(!dir.exists());
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

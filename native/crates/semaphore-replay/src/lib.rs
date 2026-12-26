@@ -7,8 +7,9 @@
 //!
 //! - Every file starts with a small header (magic, version, track kind, codec parameters and part
 //!   number), then records of length, time in monotonic microseconds, flags and bytes.
-//! - Files roll every 30 seconds of recording time. A video file starts at a keyframe. A change
-//!   of video size or codec parameters starts a new part.
+//! - The caller stamps every frame and packet with its capture time on one monotonic clock.
+//! - Files roll every 30 seconds of recording time. A video file starts at a keyframe, so it
+//!   grows until one comes. A change of video size or codec parameters starts a new part.
 //! - The writer thread never makes callers wait. When its byte queue is full, video is dropped
 //!   until the next keyframe and audio packets are dropped; both are counted.
 //! - A [`Snapshot`] keeps its files alive through rolling and stop. Dropping it deletes what is
