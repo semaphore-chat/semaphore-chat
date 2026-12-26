@@ -11,7 +11,10 @@ import { Prisma } from '@prisma/client';
  * them keeps to that order, so these paths can't deadlock each other. Two
  * users' memberships are taken in user id order.
  *
- * Posting a message locks, in this order: the channel or DM group (key share);
+ * Posting a message locks, in this order: in a channel with slow mode, first of
+ * all, an advisory lock on the channel and the sender (lockSlowmodeSender;
+ * only posts take it, so nothing that holds a row waits for it); the channel or
+ * DM group (key share);
  * the users (the author, for a reply the parent's author, and those its spans
  * mention, by id; key share); for a reply the parent message (FOR NO KEY
  * UPDATE, before the reply is inserted); then, through the insert's foreign
@@ -82,6 +85,20 @@ export async function lockChannel(
         : await tx.$queryRaw<{ isPrivate: boolean }[]>`
     SELECT "isPrivate" FROM "Channel" WHERE "id" = ${channelId} FOR KEY SHARE`;
   return rows[0] ?? null;
+}
+
+/**
+ * Serialises one user's posts to one channel for the rest of the transaction: a
+ * transaction-scoped Postgres advisory lock. Call it before any other lock.
+ */
+export async function lockSlowmodeSender(
+  tx: Prisma.TransactionClient,
+  channelId: string,
+  userId: string,
+): Promise<void> {
+  const key = `slowmode:${channelId}:${userId}`;
+  // $executeRaw: pg_advisory_xact_lock returns `void`, which $queryRaw cannot deserialise.
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
 }
 
 /**

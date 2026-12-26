@@ -12,6 +12,7 @@ import {
   lockChannel,
   lockDirectMessageGroupShared,
   lockParentMessage,
+  lockSlowmodeSender,
   lockUserShared,
 } from '@/channels/channel-lock.util';
 import { assertFilesAttachable } from '@/common/utils/attachable-files.utils';
@@ -43,6 +44,13 @@ import type {
   PostTarget,
   PreparedContent,
 } from './post.types';
+
+/** What the write's transaction ends with. */
+interface Written {
+  message: MessageDto;
+  /** Stored by an earlier send with this nonce, not by this one. */
+  alreadySent: boolean;
+}
 
 /**
  * The message a reply hangs from. Throws if it can't take one: it is gone or
@@ -102,7 +110,10 @@ export class MessagePostService {
     let message: MessageDto;
     try {
       await this.assertMayPost(post, place);
-      message = await this.write(post, place);
+      const written = await this.write(post, place);
+      // A concurrent send with this nonce stored it, and announces it
+      if (written.alreadySent) return written.message;
+      message = written.message;
     } catch (error) {
       // A concurrent send with this nonce may be why: it takes the place in
       // slow mode, and the nonce itself
@@ -177,18 +188,14 @@ export class MessagePostService {
   private async findSent(
     { by, clientNonce }: MessagePost,
     place: Place,
+    db: Prisma.TransactionClient = this.databaseService,
   ): Promise<MessageDto | null> {
     if (!('userId' in by)) return null;
-    const sent = await findSentMessage(
-      this.databaseService,
-      by.userId,
-      clientNonce,
-      {
-        channelId: place.channelId,
-        directMessageGroupId: place.directMessageGroupId,
-        parentMessageId: place.parent?.id,
-      },
-    );
+    const sent = await findSentMessage(db, by.userId, clientNonce, {
+      channelId: place.channelId,
+      directMessageGroupId: place.directMessageGroupId,
+      parentMessageId: place.parent?.id,
+    });
     return sent && toMessageDto(sent);
   }
 
@@ -214,7 +221,8 @@ export class MessagePostService {
         [RbacActions.CREATE_MESSAGE],
       );
       if (!allowed) throw new ForbiddenException('Forbidden resource');
-      await this.assertNotInSlowmode(channelId, userId);
+      const seconds = await this.slowmodeSeconds(channelId);
+      await this.assertNotInSlowmode(channelId, userId, seconds);
     }
 
     // A message lives in exactly one place. Callers authorize one target, so
@@ -259,18 +267,16 @@ export class MessagePostService {
     }
   }
 
-  private async assertNotInSlowmode(channelId: string, userId: string) {
-    const channel = await this.databaseService.channel.findUnique({
-      where: { id: channelId },
-      select: { slowmodeSeconds: true },
-    });
-
-    if (!channel || !channel.slowmodeSeconds || channel.slowmodeSeconds <= 0) {
-      return; // No slowmode enabled
-    }
+  private async assertNotInSlowmode(
+    channelId: string,
+    userId: string,
+    seconds: number,
+    db: Prisma.TransactionClient = this.databaseService,
+  ) {
+    if (!seconds) return; // No slowmode enabled
 
     // Find user's last message in this channel
-    const lastMessage = await this.databaseService.message.findFirst({
+    const lastMessage = await db.message.findFirst({
       where: {
         channelId,
         authorId: userId,
@@ -285,9 +291,7 @@ export class MessagePostService {
 
     const timeSinceLastMessage =
       (Date.now() - lastMessage.sentAt.getTime()) / 1000;
-    const remainingSeconds = Math.ceil(
-      channel.slowmodeSeconds - timeSinceLastMessage,
-    );
+    const remainingSeconds = Math.ceil(seconds - timeSinceLastMessage);
 
     if (remainingSeconds > 0) {
       throw new ForbiddenException({
@@ -298,6 +302,44 @@ export class MessagePostService {
         retryAfterMs: remainingSeconds * 1000,
       });
     }
+  }
+
+  /** The channel's slow mode interval, or 0 if it has none. */
+  private async slowmodeSeconds(
+    channelId: string,
+    db: Prisma.TransactionClient = this.databaseService,
+  ): Promise<number> {
+    const channel = await db.channel.findUnique({
+      where: { id: channelId },
+      select: { slowmodeSeconds: true },
+    });
+    return Math.max(channel?.slowmodeSeconds ?? 0, 0);
+  }
+
+  /**
+   * In a channel with slow mode, checks it together with the write: waits for
+   * the sender's other posts to the channel to commit, then checks again. Takes
+   * the transaction's first lock. Under READ COMMITTED the reads that follow
+   * see what those posts committed.
+   * @returns The message a send with this nonce stored meanwhile, if any
+   */
+  private async recheckSlowmode(
+    tx: Prisma.TransactionClient,
+    post: MessagePost,
+    place: Place,
+  ): Promise<MessageDto | null> {
+    const { by } = post;
+    const { channelId } = place;
+    if (!('userId' in by) || !channelId) return null;
+    const seconds = await this.slowmodeSeconds(channelId, tx);
+    if (!seconds) return null;
+
+    await lockSlowmodeSender(tx, channelId, by.userId);
+    // A retry gets its message, never a slow mode refusal
+    const sent = await this.findSent(post, place, tx);
+    if (sent) return sent;
+    await this.assertNotInSlowmode(channelId, by.userId, seconds, tx);
+    return null;
   }
 
   /** A quoted message must be in the same channel or DM group. */
@@ -323,7 +365,7 @@ export class MessagePostService {
   }
 
   /** Prepares the content and writes it, with everything that goes with it. */
-  private async write(post: MessagePost, place: Place): Promise<MessageDto> {
+  private async write(post: MessagePost, place: Place): Promise<Written> {
     const prepare = () =>
       prepareContent(
         {
@@ -356,10 +398,14 @@ export class MessagePostService {
   /** Locks in the order of channel-lock.util, then the rows. */
   private async insert(
     tx: Prisma.TransactionClient,
-    { by, content, clientNonce }: MessagePost,
+    post: MessagePost,
     place: Place,
     prepared: PreparedContent,
-  ): Promise<MessageDto> {
+  ): Promise<Written> {
+    const sent = await this.recheckSlowmode(tx, post, place);
+    if (sent) return { message: sent, alreadySent: true };
+
+    const { by, content, clientNonce } = post;
     const { channelId, directMessageGroupId, parent } = place;
     const authorId = 'userId' in by ? by.userId : null;
 
@@ -425,7 +471,7 @@ export class MessagePostService {
       await assertFilesStillLive(tx, prepared.attachments);
     }
 
-    return message;
+    return { message, alreadySent: false };
   }
 
   /** 404 for whichever of a message's targets no longer exists. */

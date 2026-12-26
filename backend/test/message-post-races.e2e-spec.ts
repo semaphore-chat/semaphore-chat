@@ -1,6 +1,9 @@
 import { randomUUID } from 'crypto';
 import * as request from 'supertest';
+import { ErrorCode } from '@semaphore-chat/shared';
+import { lockSlowmodeSender } from '@/channels/channel-lock.util';
 import { DatabaseService } from '@/database/database.service';
+import { MessagePostService } from '@/messages/posting/message-post.service';
 import { ModerationService } from '@/moderation/moderation.service';
 import {
   createE2eApp,
@@ -254,6 +257,176 @@ describe('Posting while rows are deleted (e2e)', () => {
       ]);
     },
   );
+
+  describe('posts to a channel with slow mode, all at once', () => {
+    async function slowChannel(slowmodeSeconds = 3600) {
+      const channelId = await newChannel();
+      await db.channel.update({
+        where: { id: channelId },
+        data: { slowmodeSeconds },
+      });
+      return channelId;
+    }
+
+    /** Not sent: a send would use up the sender's turn. */
+    async function parentIn(channelId: string) {
+      const author = await newMember();
+      const parent = await db.message.create({
+        data: { channelId, authorId: author.id },
+      });
+      return parent.id;
+    }
+
+    /** Ten posts, channel messages and thread replies in turn. */
+    const burst = (
+      auth: string,
+      channelId: string,
+      parentId: string,
+      nonce: () => string,
+    ) =>
+      Array.from({ length: 10 }, async (_, i) => {
+        const body = { spans, clientNonce: nonce() };
+        if (i % 2) {
+          const ack = await threadReply(app, auth, parentId, body);
+          return ack.ok
+            ? { id: ack.messageId }
+            : { refused: ack.error.errorCode };
+        }
+        const res = await send(auth, channelId, body);
+        const { id, errorCode } = res.body as Record<string, string>;
+        return res.status === 201 ? { id } : { refused: errorCode };
+      });
+
+    /**
+     * Holds each post between its checks and its write until `count` are
+     * there, so that all have passed the check made before the write.
+     */
+    function writeTogether(count: number) {
+      type Write = (...args: unknown[]) => Promise<unknown>;
+      const posting = app.get<MessagePostService>(
+        MessagePostService,
+      ) as unknown as {
+        write: Write;
+      };
+      const original = posting.write;
+      let waiting = 0;
+      let open!: () => void;
+      const all = new Promise<void>((resolve) => (open = resolve));
+      return jest
+        .spyOn(posting, 'write')
+        .mockImplementation(async (...args) => {
+          if (++waiting === count) open();
+          await all;
+          const written: unknown = await Reflect.apply(original, posting, args);
+          return written;
+        });
+    }
+
+    it('stores one of ten messages and replies from one person', async () => {
+      const member = await newMember();
+      const channelId = await slowChannel();
+      const parentId = await parentIn(channelId);
+      const spy = writeTogether(10);
+      try {
+        const results = await Promise.all(
+          burst(member.auth, channelId, parentId, randomUUID),
+        );
+        expect(results.filter((r) => 'id' in r)).toHaveLength(1);
+        expect(results.filter((r) => 'refused' in r)).toEqual(
+          Array(9).fill({ refused: ErrorCode.SLOWMODE }),
+        );
+      } finally {
+        spy.mockRestore();
+      }
+      expect(await db.message.count({ where: { authorId: member.id } })).toBe(
+        1,
+      );
+    });
+
+    it.each(['messages', 'replies'])(
+      'answers ten retries of one of the %s with the same message',
+      async (kind) => {
+        const member = await newMember();
+        const channelId = await slowChannel();
+        const parentId = await parentIn(channelId);
+        const clientNonce = randomUUID();
+        const spy = writeTogether(10);
+        let results: object[];
+        try {
+          results = await Promise.all(
+            Array.from({ length: 10 }, async () => {
+              if (kind === 'replies') {
+                const ack = await threadReply(app, member.auth, parentId, {
+                  spans,
+                  clientNonce,
+                });
+                return ack.ok ? { id: ack.messageId } : ack.error;
+              }
+              const res = await send(member.auth, channelId, { clientNonce });
+              return res.status === 201
+                ? { id: (res.body as { id: string }).id }
+                : (res.body as object);
+            }),
+          );
+        } finally {
+          spy.mockRestore();
+        }
+        const stored = await db.message.findMany({
+          where: { authorId: member.id },
+        });
+        expect(stored).toHaveLength(1);
+        expect(results).toEqual(Array(10).fill({ id: stored[0].id }));
+      },
+    );
+
+    it('stores one message from each of two people', async () => {
+      const one = await newMember();
+      const two = await newMember();
+      const channelId = await slowChannel();
+      const spy = writeTogether(2);
+      try {
+        await Promise.all([
+          send(one.auth, channelId).expect(201),
+          send(two.auth, channelId).expect(201),
+        ]);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it('does not make one person wait for another', async () => {
+      const one = await newMember();
+      const two = await newMember();
+      const channelId = await slowChannel();
+      // As if a post of the first person's were still being written
+      const blocker = locks.hold((tx) =>
+        lockSlowmodeSender(tx, channelId, one.id),
+      );
+      await blocker.locked;
+      const waiting = start(send(one.auth, channelId));
+      await locks.waitBlocked(1);
+
+      await send(two.auth, channelId).expect(201);
+
+      await blocker.release();
+      expect((await waiting).status).toBe(201);
+    });
+
+    it('refuses nothing without slow mode', async () => {
+      const member = await newMember();
+      const channelId = await slowChannel(0);
+      const parentId = await parentIn(channelId);
+      const spy = writeTogether(10);
+      try {
+        const results = await Promise.all(
+          burst(member.auth, channelId, parentId, randomUUID),
+        );
+        expect(results.filter((r) => 'id' in r)).toHaveLength(10);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+  });
 
   it('a retry refused by slow mode gets the message its twin wrote', async () => {
     const member = await newMember();

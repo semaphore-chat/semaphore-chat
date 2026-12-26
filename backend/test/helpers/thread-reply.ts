@@ -17,8 +17,12 @@ const sockets = new WeakMap<E2eApp, Map<string, Promise<Socket>>>();
 async function socketFor(app: E2eApp, authorization: string): Promise<Socket> {
   const open = sockets.get(app) ?? new Map<string, Promise<Socket>>();
   sockets.set(app, open);
-  const cached = await open.get(authorization);
-  if (cached?.connected) return cached;
+  // Awaited only if there is one: replies sent at once share one connection
+  const pending = open.get(authorization);
+  if (pending) {
+    const cached = await pending;
+    if (cached.connected) return cached;
+  }
 
   const connecting = (async () => {
     const server = app.getHttpServer() as unknown as Server;

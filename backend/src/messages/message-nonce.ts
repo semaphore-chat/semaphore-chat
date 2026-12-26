@@ -3,10 +3,10 @@ import {
   ConflictException,
   GoneException,
 } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { ErrorCode } from '@semaphore-chat/shared';
 import { isUUID } from 'class-validator';
 import { isPrismaError } from '@/common/utils/prisma.utils';
-import { DatabaseService } from '@/database/database.service';
 import { MESSAGE_INCLUDE_WITH_REPLY } from './message.mapper';
 
 /** Where a send is going. A nonce only ever refers to one place. */
@@ -34,7 +34,7 @@ export function isNonceCollision(error: unknown): boolean {
  * the very message it's retrying.
  */
 export async function findSentMessage(
-  db: DatabaseService,
+  db: Pick<Prisma.TransactionClient, 'message' | 'messageNonceTombstone'>,
   authorId: string,
   clientNonce: string | null | undefined,
   target: SendTarget,
