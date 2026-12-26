@@ -111,6 +111,8 @@ impl LiveKitEngine {
                 screen_codec_mismatch: Mutex::new(None),
                 share_bitrate_log: Mutex::default(),
                 screen_codec: Mutex::new(None),
+                replay: Mutex::default(),
+                replay_taps: Arc::default(),
             }),
         }
     }

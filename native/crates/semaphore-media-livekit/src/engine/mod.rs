@@ -87,6 +87,7 @@ mod publishing;
 mod rejoin;
 mod release;
 mod remote;
+mod replay;
 mod room_events;
 mod screen;
 mod snapshot;
@@ -109,6 +110,8 @@ use publishing::PublishError;
 use publishing::*;
 use rejoin::*;
 use remote::*;
+use replay::ReplayControl;
+pub use replay::{ReplayOptions, ReplaySnapshot, ReplayStatus};
 use room_events::*;
 use screen::*;
 use sounds::*;
@@ -416,6 +419,10 @@ struct Inner {
     /// What the running screen share actually sends, as the codec choice and the first frame's
     /// top layer decided it, then as the outbound stats see it. `None` without a share.
     screen_codec: Mutex<Option<ScreenShareCodec>>,
+    /// Local replay recording: the switches and the running recording.
+    replay: Mutex<ReplayControl>,
+    /// The sound taps its audio callbacks and track pumps hold.
+    replay_taps: Arc<crate::replay::Taps>,
 }
 
 pub struct LiveKitEngine {
@@ -430,6 +437,7 @@ impl Default for LiveKitEngine {
 
 impl Drop for LiveKitEngine {
     fn drop(&mut self) {
+        self.inner.replay_shutdown();
         self.inner.runtime.shut_down();
     }
 }

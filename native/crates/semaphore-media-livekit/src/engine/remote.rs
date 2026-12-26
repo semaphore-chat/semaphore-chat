@@ -1,6 +1,7 @@
 //! Other people's tracks: subscribing, playing and drawing them.
 
 use super::*;
+use crate::replay::PersonTap;
 
 pub(super) struct VideoPump {
     pub(super) identity: String,
@@ -88,10 +89,11 @@ pub(super) fn remote_view(
     }
 }
 
-async fn pump_track_audio(track: RemoteAudioTrack, mut input: MixerInput) {
+async fn pump_track_audio(track: RemoteAudioTrack, mut input: MixerInput, replay: PersonTap) {
     let mut stream = NativeAudioStream::new(track.rtc_track(), SAMPLE_RATE as i32, 1);
     while let Some(frame) = stream.next().await {
         input.push(&frame.data);
+        replay.frame(&frame.data);
     }
 }
 
@@ -105,7 +107,14 @@ impl Inner {
     ) {
         let identity = participant.identity().to_string();
         let input = self.mixer.add_input(&sid, &identity, source);
-        let task = tokio::spawn(pump_track_audio(track, input));
+        let replay = PersonTap {
+            taps: self.replay_taps.clone(),
+            mixer: self.mixer.clone(),
+            identity,
+            sid: Arc::from(sid.as_str()),
+            source,
+        };
+        let task = tokio::spawn(pump_track_audio(track, input, replay));
         if let Some(old) = lock(&self.audio_tasks).insert(sid, task) {
             old.abort();
         }

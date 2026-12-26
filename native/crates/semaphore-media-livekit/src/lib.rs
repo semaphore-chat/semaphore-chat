@@ -10,6 +10,7 @@ mod input_test;
 pub mod openh264;
 #[cfg(target_os = "linux")]
 pub mod pipewire_stubs;
+mod replay;
 pub mod soundboard;
 pub mod testing;
 mod video;
@@ -17,9 +18,11 @@ mod video;
 pub use camera_test::CameraTest;
 pub use engine::{
     ConnectionQualityView, EngineChoices, EngineOptions, LiveKitEngine, MediaSnapshot, MicPreset,
-    RejoinPolicy, ShareLayerStats, ShareSendStats, TestHold, TestPoint, TokenSource,
+    RejoinPolicy, ReplayOptions, ReplaySnapshot, ReplayStatus, ShareLayerStats, ShareSendStats,
+    TestHold, TestPoint, TokenSource,
 };
 pub use input_test::InputTest;
+pub use replay::ReplayState;
 pub use video::encoder_choice::{EncoderOption, Selection};
 pub use video::local::{
     Capturing, Ended, NoVideoSources, OnEnded, OnFrame, SourceFrame, VideoCaptureSource,

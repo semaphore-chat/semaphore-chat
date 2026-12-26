@@ -1,0 +1,367 @@
+//! One share's recording: the encoder tap, the recorder and the two threads that feed it. The
+//! worker (`replay-sound`) opens the recorder, encodes the sound and ends it all; `replay-video`
+//! writes the tap's frames. Nothing here runs on an encoder or audio thread.
+
+use super::timeline::{Packet, Timeline};
+use super::{ReplayState, Samples, Sound, Taps, Voice};
+use livekit::webrtc::native::encoder_tap::{EncodedFrame, EncoderTap};
+use semaphore_replay::{Limits, Recorder, RecorderState, Snapshot, StopReason, Track};
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+/// Encoded frames waiting for the writer: two seconds at 60 fps.
+const VIDEO_QUEUE: usize = 120;
+/// Sounds waiting for the worker: about a second of a busy call.
+const SOUND_QUEUE: usize = 512;
+/// A voice that sends nothing for this long has its tail written.
+const IDLE: Duration = Duration::from_millis(200);
+
+pub(crate) enum Msg {
+    Sound(Sound),
+    /// Delete one person's voice.
+    Forget(String, SyncSender<()>),
+    /// Voices were switched off: delete every other person's.
+    VoicesOff(SyncSender<()>),
+    /// Write what waits, and hand out the files.
+    Snapshot(SyncSender<Option<Snapshot>>),
+}
+
+struct Shared {
+    id: u64,
+    taps: Arc<Taps>,
+    tap: EncoderTap,
+    state: Mutex<ReplayState>,
+    recorder: OnceLock<Arc<Recorder>>,
+    /// Times the video lost frames because the writer was behind the encoder.
+    video_gaps: AtomicU64,
+    /// Told to stop: what ends from here on is no news.
+    stopped: AtomicBool,
+    /// Called when the recording ends by itself.
+    on_end: Box<dyn Fn() + Send + Sync>,
+}
+
+impl Shared {
+    fn state(&self) -> ReplayState {
+        let state = self.state.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        if state != ReplayState::Recording {
+            return state;
+        }
+        match self.recorder.get().map(|recorder| recorder.state()) {
+            Some(RecorderState::Stopped(StopReason::LowSpace)) => ReplayState::DiskFull,
+            Some(RecorderState::Stopped(StopReason::WriteError(why))) => ReplayState::Failed(why),
+            _ => ReplayState::Recording,
+        }
+    }
+
+    /// One of the recording's own threads ends it: the taps go, and `why` is what the status says.
+    fn end(&self, why: ReplayState) {
+        {
+            let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+            if *state != ReplayState::Recording || self.stopped.load(Ordering::SeqCst) {
+                return;
+            }
+            log::warn!(target: "voice", "replay: recording ended: {why:?}");
+            *state = why;
+        }
+        self.taps.remove(self.id);
+        self.tap.detach();
+        (self.on_end)();
+    }
+}
+
+/// A recording while its share runs.
+pub(crate) struct Session {
+    shared: Arc<Shared>,
+    queue: SyncSender<Msg>,
+    thread: JoinHandle<()>,
+}
+
+impl Session {
+    /// Starts recording into a new folder under `folder`. Returns at once: the disk is the
+    /// worker's business.
+    pub(crate) fn start(
+        taps: Arc<Taps>,
+        folder: PathBuf,
+        limits: Limits,
+        voices: bool,
+        on_end: Box<dyn Fn() + Send + Sync>,
+    ) -> std::io::Result<Self> {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let tap = EncoderTap::new();
+        // Before the share is published, so its first keyframe is caught.
+        let frames = tap.attach(VIDEO_QUEUE);
+        let shared = Arc::new(Shared {
+            id,
+            taps: taps.clone(),
+            tap,
+            state: Mutex::new(ReplayState::Recording),
+            recorder: OnceLock::new(),
+            video_gaps: AtomicU64::new(0),
+            stopped: AtomicBool::new(false),
+            on_end,
+        });
+        let (queue, sounds) = sync_channel(SOUND_QUEUE);
+        let worker = shared.clone();
+        let thread = std::thread::Builder::new()
+            .name("replay-sound".into())
+            .spawn(move || work(worker, &folder, limits, frames, sounds))?;
+        taps.install_share(id, queue.clone());
+        if voices {
+            taps.install_voices(id, queue.clone());
+        }
+        Ok(Self {
+            shared,
+            queue,
+            thread,
+        })
+    }
+
+    pub(crate) fn tap(&self) -> EncoderTap {
+        self.shared.tap.clone()
+    }
+
+    pub(crate) fn state(&self) -> ReplayState {
+        self.shared.state()
+    }
+
+    pub(crate) fn recorder(&self) -> Option<Arc<Recorder>> {
+        self.shared.recorder.get().cloned()
+    }
+
+    pub(crate) fn video_gaps(&self) -> u64 {
+        self.shared.video_gaps.load(Ordering::Relaxed)
+    }
+
+    /// For the messages that wait for the worker's answer.
+    pub(crate) fn queue(&self) -> SyncSender<Msg> {
+        self.queue.clone()
+    }
+
+    pub(crate) fn set_voices(&self, on: bool) -> Option<Receiver<()>> {
+        let shared = &self.shared;
+        if on {
+            if shared.state() == ReplayState::Recording {
+                shared.taps.install_voices(shared.id, self.queue.clone());
+            }
+            return None;
+        }
+        shared.taps.remove_voices(shared.id);
+        let (done, answer) = sync_channel(1);
+        self.queue.send(Msg::VoicesOff(done)).ok()?;
+        Some(answer)
+    }
+
+    /// Takes the taps out at once and lets the threads finish on their own: the caller never
+    /// waits for the disk. The handle is for whoever must know they're gone.
+    pub(crate) fn stop(self) -> JoinHandle<()> {
+        self.shared.stopped.store(true, Ordering::SeqCst);
+        self.shared.taps.remove(self.shared.id);
+        self.shared.tap.detach();
+        // Dropping the last sender ends the worker.
+        drop(self.queue);
+        self.thread
+    }
+}
+
+fn work(
+    shared: Arc<Shared>,
+    folder: &Path,
+    limits: Limits,
+    frames: Receiver<EncodedFrame>,
+    sounds: Receiver<Msg>,
+) {
+    if let Err(error) = semaphore_replay::sweep(folder) {
+        log::warn!(target: "voice", "replay: old recordings weren't cleared: {error}");
+    }
+    let recorder = match Recorder::open(folder, limits) {
+        Ok(recorder) => Arc::new(recorder),
+        Err(semaphore_replay::Error::LowSpace { .. }) => {
+            shared.end(ReplayState::DiskFull);
+            return;
+        }
+        Err(error) => {
+            shared.end(ReplayState::Failed(error.to_string()));
+            return;
+        }
+    };
+    let _ = shared.recorder.set(recorder.clone());
+    let video = {
+        let (shared, recorder) = (shared.clone(), recorder.clone());
+        std::thread::Builder::new()
+            .name("replay-video".into())
+            .spawn(move || write_video(&shared, &recorder, frames))
+    };
+    let video = match video {
+        Ok(video) => video,
+        Err(error) => {
+            shared.end(ReplayState::Failed(error.to_string()));
+            recorder.stop();
+            return;
+        }
+    };
+    let mut voices = Voices::new(&recorder);
+    loop {
+        match sounds.recv_timeout(IDLE) {
+            Ok(Msg::Sound(sound)) => voices.add(sound),
+            Ok(Msg::Forget(person, done)) => {
+                voices.forget(&person);
+                let _ = done.send(());
+            }
+            Ok(Msg::VoicesOff(done)) => {
+                voices.forget_all();
+                let _ = done.send(());
+            }
+            Ok(Msg::Snapshot(answer)) => {
+                voices.flush(Duration::ZERO);
+                let _ = answer.send(recorder.snapshot());
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+        voices.flush(IDLE);
+    }
+    // The tap is detached by now, or never will be fed again.
+    shared.tap.detach();
+    let _ = video.join();
+    recorder.stop();
+}
+
+fn write_video(shared: &Shared, recorder: &Recorder, frames: Receiver<EncodedFrame>) {
+    while let Ok(frame) = frames.recv() {
+        if !frame.codec.eq_ignore_ascii_case("H264") {
+            shared.end(ReplayState::NotH264(None));
+            recorder.stop();
+            return;
+        }
+        if frame.after_gap {
+            shared.video_gaps.fetch_add(1, Ordering::Relaxed);
+        }
+        recorder.push_video(
+            frame.capture_time_us.max(0) as u64,
+            frame.width,
+            frame.height,
+            frame.keyframe,
+            &frame.data,
+        );
+        match recorder.state() {
+            RecorderState::Recording => {}
+            RecorderState::Stopped(StopReason::LowSpace) => {
+                shared.end(ReplayState::DiskFull);
+                return;
+            }
+            RecorderState::Stopped(StopReason::WriteError(why)) => {
+                shared.end(ReplayState::Failed(why));
+                return;
+            }
+        }
+    }
+}
+
+struct Line {
+    timeline: Timeline,
+    last: Instant,
+}
+
+/// The worker's encoders, one per voice.
+struct Voices<'a> {
+    recorder: &'a Recorder,
+    lines: HashMap<Voice, Line>,
+    /// Other people with anything stored, or once stored.
+    people: HashSet<String>,
+}
+
+impl<'a> Voices<'a> {
+    fn new(recorder: &'a Recorder) -> Self {
+        Self {
+            recorder,
+            lines: HashMap::new(),
+            people: HashSet::new(),
+        }
+    }
+
+    fn add(&mut self, sound: Sound) {
+        let (channels, bitrate) = match sound.voice {
+            Voice::Share => (2, 128_000),
+            _ => (1, 48_000),
+        };
+        if let Voice::Person(person) = &sound.voice
+            && self.people.insert(person.clone())
+        {
+            // A sound from after a `forget` means they may be recorded again.
+            self.recorder.allow(person);
+        }
+        let line = match self.lines.entry(sound.voice.clone()) {
+            std::collections::hash_map::Entry::Occupied(line) => line.into_mut(),
+            std::collections::hash_map::Entry::Vacant(free) => {
+                match Timeline::new(channels, bitrate) {
+                    Ok(timeline) => free.insert(Line {
+                        timeline,
+                        last: Instant::now(),
+                    }),
+                    Err(error) => {
+                        log::warn!(target: "voice", "replay: {error}");
+                        return;
+                    }
+                }
+            }
+        };
+        line.last = Instant::now();
+        let samples = match sound.samples {
+            Samples::Voice(samples) => samples,
+            Samples::Share(samples) => samples
+                .iter()
+                .map(|sample| (sample.clamp(-1.0, 1.0) * f32::from(i16::MAX)) as i16)
+                .collect(),
+        };
+        let mut packets = Vec::new();
+        line.timeline
+            .add(&sound.source, sound.at_us, &samples, &mut packets);
+        write(self.recorder, &sound.voice, packets);
+    }
+
+    /// Writes the tail of every voice quiet for `idle`.
+    fn flush(&mut self, idle: Duration) {
+        for (voice, line) in &mut self.lines {
+            if line.last.elapsed() >= idle {
+                let mut packets = Vec::new();
+                line.timeline.flush(&mut packets);
+                write(self.recorder, voice, packets);
+            }
+        }
+    }
+
+    fn forget(&mut self, person: &str) {
+        self.lines.remove(&Voice::Person(person.to_owned()));
+        self.people.remove(person);
+        self.recorder.forget(person);
+    }
+
+    fn forget_all(&mut self) {
+        for person in std::mem::take(&mut self.people) {
+            self.forget(&person);
+        }
+    }
+}
+
+fn write(recorder: &Recorder, voice: &Voice, packets: Vec<Packet>) {
+    let (track, channels) = match voice {
+        Voice::Share => (Track::ShareSound, 2),
+        Voice::Mic => (Track::Mic, 1),
+        Voice::Person(person) => (Track::Person(person.clone()), 1),
+    };
+    for packet in packets {
+        recorder.push_audio(
+            packet.time_us,
+            track.clone(),
+            crate::audio::SAMPLE_RATE,
+            channels,
+            &packet.data,
+        );
+    }
+}
