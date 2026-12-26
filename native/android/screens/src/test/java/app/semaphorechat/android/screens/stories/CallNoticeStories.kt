@@ -24,6 +24,9 @@ import app.semaphorechat.android.screens.JoinFailureAlert
 import app.semaphorechat.android.screens.JoinFailureNotice
 import app.semaphorechat.android.screens.ReplayNoticeItem
 import app.semaphorechat.android.screens.ReplayNotices
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 
 private val none: () -> Unit = {}
 
@@ -70,9 +73,17 @@ private fun Replay(vararg names: String) {
     }
 }
 
+/** Android's largest font size. */
+@Composable
+private fun LargestFont(content: @Composable () -> Unit) {
+    val density = LocalDensity.current
+    CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f), content = content)
+}
+
 val CALL_NOTICE_STORIES: List<Story> = listOf(
     Story("screen-voice-replay-notice") { Replay("Mike") },
     Story("screen-voice-replay-notice-two") { Replay("Mike", LONG_NAME) },
+    Story("screen-voice-replay-notice-large-font") { LargestFont { Replay("Mike", LONG_NAME) } },
     Story("screen-voice-prejoin-replay") {
         Prejoin(
             PrejoinModel(

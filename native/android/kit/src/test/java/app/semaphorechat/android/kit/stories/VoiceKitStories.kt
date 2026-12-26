@@ -42,6 +42,9 @@ import app.semaphorechat.android.kit.voice.SpeakingAvatar
 import app.semaphorechat.android.kit.voice.VideoTile
 import app.semaphorechat.android.kit.voice.VoiceParticipant
 import app.semaphorechat.android.kit.voice.gridBucket
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 
 private val none: () -> Unit = {}
 private val hold: (Boolean) -> Unit = {}
@@ -79,6 +82,27 @@ private fun Grid(count: Int, people: List<VoiceParticipant> = voiceRoom(count)) 
     Card(Modifier.fillMaxSize().padding(Tokens.Space.Sm)) {
         Box(Modifier.fillMaxSize()) { ParticipantGrid(people) }
     }
+}
+
+/** Android's largest font size. */
+@Composable
+private fun LargestFont(content: @Composable () -> Unit) {
+    val density = LocalDensity.current
+    CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f), content = content)
+}
+
+@Composable
+private fun ReplayGrid() {
+    Grid(
+        4,
+        voiceRoom(4).mapIndexed { i, p ->
+            when (i) {
+                1 -> p.copy(replay = "${p.name}'s replay includes voices", muted = true)
+                2 -> p.copy(name = "A person with a very long display name", replay = "A person with a very long display name's replay includes voices")
+                else -> p
+            }
+        },
+    )
 }
 
 private val OUTPUTS = listOf(
@@ -311,18 +335,8 @@ val VOICE_KIT_STORIES: List<Story> = listOf(
     Story("kit-participant-grid-quality-12") {
         Grid(12, voiceRoom(12).mapIndexed { i, p -> p.copy(quality = if (i % 4 == 1) CallQuality.Poor else if (i % 4 == 3) CallQuality.Lost else p.quality) })
     },
-    Story("kit-participant-grid-replay") {
-        Grid(
-            4,
-            voiceRoom(4).mapIndexed { i, p ->
-                when (i) {
-                    1 -> p.copy(replay = "${p.name}'s replay includes voices", muted = true)
-                    2 -> p.copy(name = "A person with a very long display name", replay = "A person with a very long display name's replay includes voices")
-                    else -> p
-                }
-            },
-        )
-    },
+    Story("kit-participant-grid-replay") { ReplayGrid() },
+    Story("kit-participant-grid-replay-large-font") { LargestFont { ReplayGrid() } },
     Story("kit-participant-grid-sound") {
         Grid(
             4,

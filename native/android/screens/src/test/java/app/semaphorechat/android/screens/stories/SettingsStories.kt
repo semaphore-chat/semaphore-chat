@@ -83,6 +83,9 @@ import app.semaphorechat.android.screens.UpdateState
 import app.semaphorechat.android.screens.TEST_DEVICE_WORDS
 import app.semaphorechat.android.screens.UpdatesScreen
 import app.semaphorechat.android.screens.VoiceSettingsScreen
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 
 private val none: () -> Unit = {}
 private val IN_CALL = DeviceTestModel(inCall = true)
@@ -171,6 +174,13 @@ private val SESSIONS = listOf(
 )
 
 @Composable
+/** Android's largest font size. */
+@Composable
+private fun LargestFont(content: @Composable () -> Unit) {
+    val density = LocalDensity.current
+    CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f), content = content)
+}
+
 private fun replayPrivacy(available: Boolean = true, on: Boolean = false, saving: Boolean = false, problem: String? = null) =
     PrivacyModel(
         ready = true,
@@ -428,6 +438,7 @@ val SETTINGS_STORIES: List<Story> = listOf(
     Story("settings-privacy-replay-unavailable") {
         Privacy(replayPrivacy(available = false, problem = "This server needs an update before you can turn this on."))
     },
+    Story("settings-privacy-replay-large-font") { LargestFont { Privacy(replayPrivacy(on = true)) } },
     Story("settings-privacy-save-failed") { Privacy(PrivacyModel(ready = true, on = false, saveFailed = true)) },
 
     Story("settings-sessions") { Sessions(SessionsModel(Load.Ready(SESSIONS))) },
