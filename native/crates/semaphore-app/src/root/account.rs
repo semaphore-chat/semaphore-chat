@@ -616,7 +616,12 @@ impl AppRoot {
         }
         self.media_settle_pending_off(cx);
         let system = semaphore_ui::theme::system_mode(cx);
-        let choice = semaphore_ui::settings::theme_input(view.appearance, system);
+        let choice = semaphore_ui::settings::theme_input(&view.appearance, system);
+        let picked = semaphore_ui::settings::picked_themes(&view.appearance);
+        if cx.try_global::<semaphore_ui::theme::PickedThemes>() != Some(&picked) {
+            cx.set_global(picked);
+            cx.refresh_windows();
+        }
         let current = cx
             .try_global::<semaphore_ui::theme::Sem>()
             .map(|sem| sem.input);
@@ -704,12 +709,15 @@ impl AppRoot {
         ) else {
             return;
         };
-        match *event {
-            AppearanceEvent::Update(patch) => exec.fire(async move {
-                if let Err(error) = core.update_appearance(patch).await {
-                    log::warn!("saving the appearance failed: {error}");
-                }
-            }),
+        match event {
+            AppearanceEvent::Update(patch) => {
+                let patch = patch.clone();
+                exec.fire(async move {
+                    if let Err(error) = core.update_appearance(patch).await {
+                        log::warn!("saving the appearance failed: {error}");
+                    }
+                })
+            }
             AppearanceEvent::Retry => core.retry_failed(),
             AppearanceEvent::SetZoom(_) => {}
         }

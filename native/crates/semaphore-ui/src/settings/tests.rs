@@ -3,11 +3,11 @@
 
 use super::desktop::link_note;
 use super::voice::{device_rows, transmitting};
+use super::{appearance, picked_themes};
 use super::{camera_test, *};
-use crate::dms::rig::{Rig, rig};
+use crate::dms::rig::{Rig, rig, rig_sized};
 use crate::theme::ThemeInput;
 use core::prelude::v1::test;
-use gpui_kit::TestAppContext;
 use gpui_kit::component::select::SelectEvent;
 use gpui_kit::component::slider::{SliderEvent, SliderValue};
 use gpui_kit::test::TestWindowExt as _;
@@ -15,10 +15,12 @@ use gpui_kit::{
     AppContext as _, Bounds, Context, EventEmitter, Point, Render, Window, WindowBounds,
     WindowOptions, px, size,
 };
+use gpui_kit::{ElementId, TestAppContext};
 use semaphore_core::model::{
     AccentColor, Appearance, AppearancePatch, AppearanceView, ErrorView, PrivacyView, SessionRow,
     ThemeIntensity, ThemeMode,
 };
+use semaphore_core::model::{CustomLook, CustomPick, Rgb, ThemePick, ThemeSettings};
 use semaphore_design::{Intensity, Mode, Rgba};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -107,15 +109,15 @@ fn every_appearance_maps_to_its_theme() {
                 );
                 let expected = ThemeInput::new(packed, expected_mode, expected_intensity);
                 // The system's mode is ignored unless the appearance follows it.
-                assert_eq!(theme_input(appearance, Mode::Light), expected);
-                assert_eq!(theme_input(appearance, Mode::Dark), expected);
+                assert_eq!(theme_input(&appearance, Mode::Light), expected);
+                assert_eq!(theme_input(&appearance, Mode::Dark), expected);
                 let following = Appearance {
                     match_system: true,
                     ..appearance
                 };
                 for system in Mode::ALL {
                     assert_eq!(
-                        theme_input(following, system),
+                        theme_input(&following, system),
                         ThemeInput {
                             mode: system,
                             ..expected
@@ -127,7 +129,7 @@ fn every_appearance_maps_to_its_theme() {
     }
     // The server's defaults are the design default.
     assert_eq!(
-        theme_input(Appearance::default(), Mode::Light),
+        theme_input(&Appearance::default(), Mode::Light),
         ThemeInput::default()
     );
     assert_eq!(accent_name(AccentColor::Slate), "Slate Gray");
@@ -1488,4 +1490,178 @@ fn the_sign_in_methods_open_the_web_page_and_hide_without_a_provider(cx: &mut Te
     assert!(rig.has(cx, "sign-in-methods"));
     rig.click(cx, "sign-in-methods-change");
     assert_eq!(rig.events(), [SessionsEvent::ChangeSignIn { url }]);
+}
+
+/// A server with themes: the picks of each mode, and the custom looks.
+fn themed(dark: Option<&str>, light: Option<&str>) -> Appearance {
+    Appearance {
+        themes: Some(ThemeSettings {
+            dark: dark.map(str::to_owned),
+            light: light.map(str::to_owned),
+            custom_base: Rgb::parse("#112233").expect("a color"),
+            custom_intensity: ThemeIntensity::Balanced,
+            custom_dark: None,
+            custom_light: None,
+        }),
+        ..Appearance::default()
+    }
+}
+
+#[test]
+fn a_named_theme_is_drawn_by_its_id_and_custom_by_the_persons_color() {
+    let appearance = themed(Some("midnight"), None);
+    let dark = theme_input(&appearance, Mode::Light);
+    assert_eq!(dark.name(), "theme:midnight");
+    let picked = picked_themes(&appearance);
+    assert_eq!(picked.dark, dark);
+    assert_eq!(picked.light.name(), "light-balanced-112233");
+    // Following the system, its mode picks the column.
+    let following = Appearance {
+        match_system: true,
+        ..appearance
+    };
+    assert_eq!(theme_input(&following, Mode::Light), picked.light);
+}
+
+#[test]
+fn the_grid_has_custom_first_and_marks_the_pick() {
+    let appearance = themed(Some("midnight"), Some("from-the-future"));
+    let (tiles, selected) = appearance::tiles(&appearance, ThemeMode::Dark);
+    assert_eq!(tiles.len(), 19);
+    assert_eq!(tiles[0].key, "custom");
+    assert_eq!(
+        selected.map(|i| tiles[i].key.to_string()),
+        Some("midnight".into())
+    );
+    let (light, selected) = appearance::tiles(&appearance, ThemeMode::Light);
+    assert_eq!(light.len(), 16);
+    // A theme this app doesn't have marks nothing.
+    assert_eq!(selected, None);
+    assert_eq!(
+        appearance::tiles(&themed(None, None), ThemeMode::Dark).1,
+        Some(0)
+    );
+}
+
+fn themed_tab(
+    cx: &mut TestAppContext,
+    appearance: Appearance,
+) -> Rig<AppearanceSettings, AppearanceEvent> {
+    rig_sized(cx, 900., 6000., move |window, cx| {
+        let mut settings = AppearanceSettings::new(window, cx);
+        settings.set_view(
+            AppearanceView {
+                state: LoadState::Ready,
+                appearance,
+            },
+            cx,
+        );
+        settings
+    })
+}
+
+/// With the system's mode not followed, a tile also switches to its mode.
+#[gpui_kit::test]
+fn a_tile_picks_its_theme_and_its_mode(cx: &mut TestAppContext) {
+    let rig = themed_tab(cx, themed(Some("midnight"), None));
+    rig.click(cx, "appearance-light-themes-taxi");
+    rig.click(cx, "appearance-dark-themes-custom");
+    // The chosen tile again sends nothing.
+    rig.click(cx, "appearance-dark-themes-midnight");
+    assert_eq!(
+        rig.events(),
+        [
+            AppearanceEvent::Update(AppearancePatch {
+                mode: Some(ThemeMode::Light),
+                light_theme: Some(ThemePick::Named { id: "taxi".into() }),
+                ..AppearancePatch::default()
+            }),
+            AppearanceEvent::Update(AppearancePatch {
+                mode: Some(ThemeMode::Dark),
+                dark_theme: Some(ThemePick::Custom),
+                ..AppearancePatch::default()
+            }),
+        ]
+    );
+    assert!(!rig.has(cx, "appearance-base-f59e0b"));
+}
+
+#[gpui_kit::test]
+fn following_the_system_a_tile_picks_only_its_column(cx: &mut TestAppContext) {
+    let appearance = Appearance {
+        match_system: true,
+        ..themed(None, None)
+    };
+    let rig = themed_tab(cx, appearance);
+    rig.click(cx, "appearance-light-themes-taxi");
+    assert_eq!(
+        rig.events(),
+        [AppearanceEvent::Update(AppearancePatch {
+            light_theme: Some(ThemePick::Named { id: "taxi".into() }),
+            ..AppearancePatch::default()
+        })]
+    );
+}
+
+#[gpui_kit::test]
+fn start_from_this_theme_copies_it_into_custom(cx: &mut TestAppContext) {
+    let rig = themed_tab(cx, themed(Some("ember"), Some("taxi")));
+    rig.click(cx, "appearance-dark-themes-start");
+    let ember = semaphore_core::model::themes::named_theme("ember", ThemeMode::Dark)
+        .expect("a named theme");
+    assert_eq!(
+        rig.events(),
+        [AppearanceEvent::Update(AppearancePatch {
+            custom_dark: Some(CustomPick::Look {
+                look: CustomLook::from_theme(ember),
+            }),
+            ..AppearancePatch::default()
+        })]
+    );
+}
+
+#[gpui_kit::test]
+fn the_custom_controls_change_one_thing_of_the_look(cx: &mut TestAppContext) {
+    let mut appearance = themed(None, Some("taxi"));
+    let own = appearance.themes.as_mut().expect("themes");
+    own.custom_dark = Some(CustomLook {
+        base: Rgb::parse("#101418").expect("a color"),
+        accent: Rgb::parse("#ff0000").expect("a color"),
+        tint_hundredths: 260,
+        shade: "rich".into(),
+    });
+    let stored = own.custom_dark.clone().expect("just set");
+    let rig = themed_tab(cx, appearance);
+    // Strength is radio 2 of 3 ("Strong"), shade radio 0 ("Normal").
+    for (group, index) in [("strength", 2), ("shade", 0)] {
+        let id = ElementId::named_usize(format!("appearance-dark-{group}-radio"), index);
+        rig.with(cx, move |_, window, cx| window.click(id, cx));
+    }
+    rig.click(cx, "appearance-dark-reset");
+    let look = |change: CustomLook| {
+        AppearanceEvent::Update(AppearancePatch {
+            custom_dark: Some(CustomPick::Look { look: change }),
+            ..AppearancePatch::default()
+        })
+    };
+    assert_eq!(
+        rig.events(),
+        [
+            look(CustomLook {
+                tint_hundredths: 500,
+                ..stored.clone()
+            }),
+            look(CustomLook {
+                shade: "normal".into(),
+                ..stored.clone()
+            }),
+            AppearanceEvent::Update(AppearancePatch {
+                custom_dark: Some(CustomPick::Reset),
+                ..AppearancePatch::default()
+            }),
+        ]
+    );
+    // Only the mode on Custom has controls.
+    assert!(!rig.has(cx, "appearance-light-reset"));
+    assert!(!rig.has(cx, "appearance-light-background"));
 }

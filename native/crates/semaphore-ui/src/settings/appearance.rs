@@ -6,9 +6,12 @@
 
 use super::shell::{caption, section, segmented, tab_page};
 use super::{AppearanceEvent, AppearanceSettings};
-use crate::kit::{SelectField, Skeleton, Variant, spacing, text};
+use crate::kit::{
+    Button, ColourField, ColourFieldEvent, ColourSwatch, Orientation, RadioGroup, RadioOption,
+    SelectField, Skeleton, ThemeGrid, ThemeTile, Variant, spacing, text,
+};
 use crate::panel::common::{design_icon, error_block};
-use crate::theme::{Sem, SemTheme, ThemeInput, system_mode};
+use crate::theme::{PickedThemes, Sem, SemTheme, ThemeInput, system_mode};
 use crate::zoom::ZOOM_STEPS;
 use gpui_kit::base;
 use gpui_kit::base::TestSupportExt as _;
@@ -16,11 +19,12 @@ use gpui_kit::component::select::{SelectEvent, SelectState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{
-    AccentColor, Appearance, AppearancePatch, DEFAULT_BASE, LoadState, Rgb, ThemeIntensity,
-    ThemeMode,
+    AccentColor, Appearance, AppearancePatch, CustomLook, CustomPick, DEFAULT_BASE, LoadState, Rgb,
+    ThemeIntensity, ThemeLook, ThemeMode, ThemePick, ThemeStrength, themes,
 };
 use semaphore_design::lounge::{RADIUS_FULL, RADIUS_MD, RADIUS_SM};
-use semaphore_design::{Intensity, LoungeIcon, Mode, Rgba};
+use semaphore_design::{Intensity, LoungeIcon, Mode, Rgba, Shade};
+use std::rc::Rc;
 
 /// The base colours offered: the design default, then the old accents' primaries, so a colour
 /// picked on an older client shows as picked here.
@@ -42,25 +46,195 @@ enum ModeChoice {
     System,
 }
 
-/// The theme the appearance settings stand for, with `system` the operating system's mode (used
-/// when `matchSystem` is on).
-pub fn theme_input(appearance: Appearance, system: Mode) -> ThemeInput {
-    let mode = if appearance.match_system {
-        system
-    } else {
-        match appearance.mode {
-            ThemeMode::Dark => Mode::Dark,
-            ThemeMode::Light => Mode::Light,
-        }
-    };
-    let intensity = match appearance.intensity {
+fn token(Rgb { r, g, b }: Rgb) -> Rgba {
+    Rgba(u32::from_be_bytes([r, g, b, 0xff]))
+}
+
+fn core_mode(mode: Mode) -> ThemeMode {
+    match mode {
+        Mode::Dark => ThemeMode::Dark,
+        Mode::Light => ThemeMode::Light,
+    }
+}
+
+fn plain(base: Rgb, mode: ThemeMode, intensity: ThemeIntensity) -> ThemeInput {
+    let intensity = match intensity {
         ThemeIntensity::Minimal => Intensity::Minimal,
         ThemeIntensity::Balanced => Intensity::Balanced,
         ThemeIntensity::Vibrant => Intensity::Vibrant,
     };
-    let Rgb { r, g, b } = appearance.base;
-    let base = Rgba(u32::from(r) << 24 | u32::from(g) << 16 | u32::from(b) << 8 | 0xff);
-    ThemeInput::new(base, mode, intensity)
+    ThemeInput::new(token(base), themes::design_mode(mode), intensity)
+}
+
+fn custom(look: &CustomLook, mode: ThemeMode) -> ThemeInput {
+    ThemeInput::custom(
+        token(look.base),
+        token(look.accent),
+        themes::design_mode(mode),
+        look.tint_hundredths,
+        Shade::from_name(&look.shade),
+    )
+}
+
+/// What `mode` is drawn in.
+pub fn input_of(appearance: &Appearance, mode: ThemeMode) -> ThemeInput {
+    match appearance.look(mode) {
+        ThemeLook::Theme { id } => themes::named_theme(&id, mode).map_or_else(
+            || plain(appearance.base, mode, appearance.intensity),
+            ThemeInput::named,
+        ),
+        ThemeLook::Custom { look } => custom(&look, mode),
+        ThemeLook::Color { base, intensity } => plain(base, mode, intensity),
+    }
+}
+
+/// The theme the appearance settings stand for, with `system` the operating system's mode (used
+/// when `matchSystem` is on).
+pub fn theme_input(appearance: &Appearance, system: Mode) -> ThemeInput {
+    input_of(appearance, appearance.shown_mode(core_mode(system)))
+}
+
+/// Each mode's theme, for what is shown in both.
+pub fn picked_themes(appearance: &Appearance) -> PickedThemes {
+    PickedThemes {
+        dark: input_of(appearance, ThemeMode::Dark),
+        light: input_of(appearance, ThemeMode::Light),
+    }
+}
+
+/// What a radio of the custom controls does to the look.
+type LookChange = Rc<dyn Fn(usize, &mut CustomLook)>;
+
+/// The custom color fields of one mode.
+pub(super) struct CustomFields {
+    mode: ThemeMode,
+    background: Entity<ColourField>,
+    accent: Entity<ColourField>,
+}
+
+impl CustomFields {
+    pub(super) fn new(
+        mode: ThemeMode,
+        window: &mut Window,
+        cx: &mut Context<AppearanceSettings>,
+    ) -> (Self, [Subscription; 2]) {
+        let prefix = match mode {
+            ThemeMode::Dark => "appearance-dark",
+            ThemeMode::Light => "appearance-light",
+        };
+        let swatches = || {
+            base_presets()
+                .into_iter()
+                .map(|(colour, label)| ColourSwatch {
+                    value: colour.to_hex().into(),
+                    label: label.into(),
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut field = |part: &str, label: &'static str| {
+            let entity = cx.new(|cx| {
+                ColourField::new(format!("{prefix}-{part}"), label, swatches(), window, cx)
+            });
+            let background = part == "background";
+            let subscription = cx.subscribe(&entity, move |this, _, event, cx| {
+                let ColourFieldEvent::Changed(Some(hex)) = event else {
+                    return;
+                };
+                let (Some(colour), Some(mut look)) =
+                    (Rgb::parse(hex), this.view.appearance.editable_look(mode))
+                else {
+                    return;
+                };
+                if background {
+                    look.base = colour;
+                } else {
+                    look.accent = colour;
+                }
+                this.update(custom_patch(mode, CustomPick::Look { look }), cx);
+            });
+            (entity, subscription)
+        };
+        let (background, one) = field("background", themes::BACKGROUND_COLOR);
+        let (accent, two) = field("accent", themes::ACCENT_COLOR);
+        (
+            Self {
+                mode,
+                background,
+                accent,
+            },
+            [one, two],
+        )
+    }
+}
+
+fn custom_patch(mode: ThemeMode, pick: CustomPick) -> AppearancePatch {
+    match mode {
+        ThemeMode::Dark => AppearancePatch {
+            custom_dark: Some(pick),
+            ..AppearancePatch::default()
+        },
+        ThemeMode::Light => AppearancePatch {
+            custom_light: Some(pick),
+            ..AppearancePatch::default()
+        },
+    }
+}
+
+/// A tile picked in `mode`'s grid. With the system's mode not followed, it also switches to the
+/// tile's mode.
+fn theme_patch(appearance: &Appearance, mode: ThemeMode, pick: ThemePick) -> AppearancePatch {
+    let mut patch = AppearancePatch {
+        mode: (!appearance.match_system).then_some(mode),
+        ..AppearancePatch::default()
+    };
+    match mode {
+        ThemeMode::Dark => patch.dark_theme = Some(pick),
+        ThemeMode::Light => patch.light_theme = Some(pick),
+    }
+    patch
+}
+
+/// `mode`'s tiles: Custom first, then the named themes. With the place of the chosen one.
+pub(super) fn tiles(appearance: &Appearance, mode: ThemeMode) -> (Vec<ThemeTile>, Option<usize>) {
+    let own = appearance
+        .themes
+        .as_ref()
+        .and_then(|own| own.custom(mode))
+        .map(|look| custom(look, mode))
+        .or_else(|| {
+            let own = appearance.themes.as_ref()?;
+            Some(plain(own.custom_base, mode, own.custom_intensity))
+        })
+        .unwrap_or_else(|| input_of(appearance, mode));
+    let mut tiles = vec![ThemeTile {
+        key: "custom".into(),
+        name: themes::CUSTOM.into(),
+        description: themes::CUSTOM_LINE.into(),
+        input: own,
+    }];
+    tiles.extend(themes::themes_of(mode).map(|theme| {
+        let description = if theme.high_contrast {
+            format!("{} {}.", theme.line, themes::HIGH_CONTRAST)
+        } else {
+            theme.line.to_owned()
+        };
+        ThemeTile {
+            key: theme.id.into(),
+            name: theme.name.into(),
+            description: description.into(),
+            input: ThemeInput::named(theme),
+        }
+    }));
+    let pick = appearance.themes.as_ref().and_then(|own| own.pick(mode));
+    let selected = match pick {
+        None => Some(0),
+        Some(id) => tiles
+            .iter()
+            .skip(1)
+            .position(|t| t.key == id)
+            .map(|i| i + 1),
+    };
+    (tiles, selected)
 }
 
 /// `accentColors[].name` in `theme/constants.ts`.
@@ -134,7 +308,7 @@ impl AppearanceSettings {
 }
 
 impl Render for AppearanceSettings {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let body: AnyElement = match &self.view.state {
             LoadState::Loading => div()
                 .id("appearance-loading")
@@ -155,12 +329,19 @@ impl Render for AppearanceSettings {
                 cx.listener(|_, _, _, cx| cx.emit(AppearanceEvent::Retry)),
                 cx,
             ),
-            LoadState::Ready => self.form(cx).into_any_element(),
+            LoadState::Ready => self.form(window, cx).into_any_element(),
         };
         tab_page(
             "appearance-settings",
             "Appearance",
-            Some("Pick a color and the app works out the rest. Changes apply as you go.".into()),
+            Some(
+                if self.view.appearance.themes.is_some() {
+                    "Pick a theme for dark and for light. Changes apply as you go."
+                } else {
+                    "Pick a color and the app works out the rest. Changes apply as you go."
+                }
+                .into(),
+            ),
             Vec::new(),
             div()
                 .flex()
@@ -174,9 +355,9 @@ impl Render for AppearanceSettings {
 }
 
 impl AppearanceSettings {
-    fn form(&self, cx: &mut Context<Self>) -> Div {
+    fn form(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let sem = cx.sem().clone();
-        let appearance = self.view.appearance;
+        let appearance = self.view.appearance.clone();
         let system = system_mode(cx);
         let view = cx.weak_entity();
         let send = move |patch: AppearancePatch, cx: &mut App| {
@@ -220,12 +401,33 @@ impl AppearanceSettings {
             },
         ));
 
-        let effective = theme_input(appearance, system);
+        if appearance.themes.is_some() {
+            let shown = appearance.shown_mode(core_mode(system));
+            let other = match shown {
+                ThemeMode::Dark => ThemeMode::Light,
+                ThemeMode::Light => ThemeMode::Dark,
+            };
+            return div()
+                .flex()
+                .flex_col()
+                .gap(spacing(3.))
+                .child(mode)
+                .child(self.theme_section(shown, window, cx))
+                .child(self.theme_section(other, window, cx));
+        }
+
+        let effective = theme_input(&appearance, system);
         let ring = sem.role.text;
         let swatches = base_presets().into_iter().map(|(base, name)| {
             let send = send.clone();
             // The accent the base gives in the current mode and intensity: what the user gets.
-            let tile = Sem::new(theme_input(Appearance { base, ..appearance }, system));
+            let tile = Sem::new(theme_input(
+                &Appearance {
+                    base,
+                    ..appearance.clone()
+                },
+                system,
+            ));
             let selected = appearance.base == base;
             base::Button::new(SharedString::from(format!(
                 "appearance-base-{}",
@@ -311,6 +513,183 @@ impl AppearanceSettings {
             .child(colour)
             .child(intensity)
             .child(section("Preview", cx).child(preview(effective)))
+    }
+}
+
+impl AppearanceSettings {
+    /// One mode's grid, and under it what goes with the choice: the custom controls, or "Start
+    /// from this theme".
+    fn theme_section(&self, mode: ThemeMode, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let appearance = &self.view.appearance;
+        let (name, id, used) = match mode {
+            ThemeMode::Dark => (
+                themes::DARK_THEMES,
+                "appearance-dark-themes",
+                themes::USED_WHEN_DARK,
+            ),
+            ThemeMode::Light => (
+                themes::LIGHT_THEMES,
+                "appearance-light-themes",
+                themes::USED_WHEN_LIGHT,
+            ),
+        };
+        let (tiles, selected) = tiles(appearance, mode);
+        let keys: Vec<SharedString> = tiles.iter().map(|tile| tile.key.clone()).collect();
+        let view = cx.weak_entity();
+        let grid = ThemeGrid::new(id, name, tiles, selected, move |index, _, cx| {
+            view.update(cx, |this, cx| {
+                let pick = match index {
+                    0 => ThemePick::Custom,
+                    _ => ThemePick::Named {
+                        id: keys[index].to_string(),
+                    },
+                };
+                // The chosen tile again changes nothing.
+                if selected != Some(index) {
+                    this.update(theme_patch(&this.view.appearance, mode, pick), cx);
+                }
+            })
+            .ok();
+        });
+        let theme = appearance
+            .themes
+            .as_ref()
+            .and_then(|own| own.pick(mode))
+            .and_then(|id| themes::named_theme(id, mode));
+        let start = theme.map(|theme| {
+            let view = cx.weak_entity();
+            let button = Button::new(
+                SharedString::from(format!("{id}-start")),
+                themes::START_FROM_THEME,
+            )
+            .on_click(move |_, _, cx| {
+                let look = CustomLook::from_theme(theme);
+                view.update(cx, |this, cx| {
+                    this.update(custom_patch(mode, CustomPick::Look { look }), cx)
+                })
+                .ok();
+            });
+            div()
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap(spacing(0.5))
+                .child(button)
+                .children(themes::copy_note(theme).map(|note| caption(note, cx)))
+        });
+        let controls = appearance
+            .themes
+            .as_ref()
+            .filter(|own| own.pick(mode).is_none())
+            .map(|_| self.custom_controls(mode, window, cx));
+        section(name, cx)
+            .child(grid)
+            .when(appearance.match_system, |section| {
+                section.child(caption(used, cx))
+            })
+            .children(start)
+            .children(controls)
+    }
+
+    fn custom_controls(&self, mode: ThemeMode, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let appearance = &self.view.appearance;
+        let (Some(look), Some(own)) = (appearance.editable_look(mode), &appearance.themes) else {
+            return div();
+        };
+        let (own_base, stored) = (own.custom_base, own.custom(mode).is_some());
+        let fields = &self.custom[usize::from(mode == ThemeMode::Light)];
+        debug_assert_eq!(fields.mode, mode);
+        for (field, colour) in [
+            (&fields.background, look.base),
+            (&fields.accent, look.accent),
+        ] {
+            field.update(cx, |field, cx| {
+                field.set_value(Some(&colour.to_hex()), window, cx)
+            });
+        }
+        let prefix = match mode {
+            ThemeMode::Dark => "appearance-dark",
+            ThemeMode::Light => "appearance-light",
+        };
+        let pick = |id: String,
+                    label: &'static str,
+                    names: Vec<String>,
+                    selected: Option<usize>,
+                    change: LookChange,
+                    cx: &mut Context<Self>| {
+            let view = cx.weak_entity();
+            let current = look.clone();
+            RadioGroup::new(
+                SharedString::from(id),
+                label,
+                names.into_iter().map(RadioOption::new).collect(),
+                selected,
+            )
+            .orientation(Orientation::Horizontal)
+            .on_change(move |index, _, cx| {
+                let mut look = current.clone();
+                change(index, &mut look);
+                view.update(cx, |this, cx| {
+                    this.update(custom_patch(mode, CustomPick::Look { look }), cx)
+                })
+                .ok();
+            })
+        };
+        let strength = pick(
+            format!("{prefix}-strength"),
+            themes::STRENGTH,
+            ThemeStrength::ALL.map(|s| s.name().to_owned()).to_vec(),
+            ThemeStrength::of(look.tint_hundredths)
+                .and_then(|chosen| ThemeStrength::ALL.iter().position(|s| *s == chosen)),
+            Rc::new(|index, look| {
+                look.tint_hundredths = ThemeStrength::ALL[index].tint_hundredths()
+            }),
+            cx,
+        );
+        let shades = themes::shades(mode);
+        let chosen_shade = shades.iter().position(|shade| *shade == look.shade);
+        let shade_names = shades.iter().map(|s| themes::shade_label(s)).collect();
+        let shade = pick(
+            format!("{prefix}-shade"),
+            themes::SHADE,
+            shade_names,
+            chosen_shade,
+            Rc::new(move |index, look| look.shade = shades[index].to_owned()),
+            cx,
+        );
+        let reset = stored.then(|| {
+            let view = cx.weak_entity();
+            div().flex().child(
+                Button::new(SharedString::from(format!("{prefix}-reset")), themes::RESET).on_click(
+                    move |_, _, cx| {
+                        view.update(cx, |this, cx| {
+                            this.update(custom_patch(mode, CustomPick::Reset), cx)
+                        })
+                        .ok();
+                    },
+                ),
+            )
+        });
+        let note = look.accent_note(mode, own_base);
+        div()
+            .flex()
+            .flex_col()
+            .gap(spacing(2.))
+            .min_w_0()
+            .child(fields.background.clone())
+            .child(fields.accent.clone())
+            .child(strength)
+            .child(shade)
+            .child(preview(input_of(appearance, mode)))
+            .children(note.map(|note| {
+                div()
+                    .id(SharedString::from(format!("{prefix}-note")))
+                    .test_support()
+                    .role(Role::Status)
+                    .aria_label(note)
+                    .child(caption(note, cx))
+            }))
+            .children(reset)
     }
 }
 

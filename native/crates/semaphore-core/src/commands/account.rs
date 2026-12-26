@@ -11,9 +11,9 @@ use std::collections::HashMap;
 use crate::cache::{CacheValue, keys};
 use crate::client::{Core, State};
 use crate::model::{
-    AccentColor, Appearance, AppearancePatch, AppearanceView, ErrorView, InstancePermissionsView,
-    LoadState, PrivacyView, ProfileUpload, Rgb, SessionRow, SessionsView, SignInMethodsView,
-    ThemeIntensity, ThemeMode, ViewKey,
+    AccentColor, Appearance, AppearancePatch, AppearanceView, CustomLook, CustomPick, ErrorView,
+    InstancePermissionsView, LoadState, PrivacyView, ProfileUpload, Rgb, SessionRow, SessionsView,
+    SignInMethodsView, ThemeIntensity, ThemeMode, ThemePick, ThemeSettings, ViewKey,
 };
 use crate::platform::CoreError;
 use crate::wording;
@@ -116,6 +116,193 @@ fn session_row(session: &wire::SessionInfoDto, busy: bool) -> SessionRow {
     }
 }
 
+fn wire_look(look: &CustomLook) -> wire::CustomLookDto {
+    let hex = |colour: Rgb| colour.to_hex();
+    wire::CustomLookDto {
+        accent: hex(look.accent)
+            .try_into()
+            .expect("`Rgb::to_hex` writes #rrggbb"),
+        base: hex(look.base)
+            .try_into()
+            .expect("`Rgb::to_hex` writes #rrggbb"),
+        shade: look.shade.clone(),
+        tint: look.tint(),
+    }
+}
+
+/// `None` for a look with an unreadable color.
+fn look_of(dto: &wire::CustomLookDto) -> Option<CustomLook> {
+    Some(CustomLook {
+        base: Rgb::parse(&dto.base)?,
+        accent: Rgb::parse(&dto.accent)?,
+        tint_hundredths: (dto.tint.clamp(1., 6.) * 100.).round() as u16,
+        shade: dto.shade.clone(),
+    })
+}
+
+/// A server that answers `customBaseColor` knows themes; one that doesn't drops what it would
+/// be sent.
+fn themes_of(dto: &wire::AppearanceSettingsResponseDto, base: Rgb) -> Option<ThemeSettings> {
+    let own = dto.custom_base_color.as_deref()?;
+    Some(ThemeSettings {
+        dark: dto.dark_theme.clone(),
+        light: dto.light_theme.clone(),
+        custom_base: Rgb::parse(own).unwrap_or(base),
+        custom_intensity: intensity(dto.custom_intensity.as_deref().unwrap_or(&dto.intensity)),
+        custom_dark: dto.custom_dark.as_ref().and_then(look_of),
+        custom_light: dto.custom_light.as_ref().and_then(look_of),
+    })
+}
+
+/// What is sent for `patch`, given what is shown now. With themes, every change of a look carries
+/// one of their fields, so the server never takes this for an older app: a lone color, accent or
+/// intensity (an app that doesn't pick themes yet) becomes the custom color of both modes, as the
+/// server reads one from an older app, unless it only repeats what is shown.
+fn normalize(mut patch: AppearancePatch, now: &Appearance) -> AppearancePatch {
+    if now.themes.is_none() {
+        patch.dark_theme = None;
+        patch.light_theme = None;
+        patch.custom_dark = None;
+        patch.custom_light = None;
+        return patch;
+    }
+    if patch.custom_dark.is_some() {
+        patch.dark_theme.get_or_insert(ThemePick::Custom);
+    }
+    if patch.custom_light.is_some() {
+        patch.light_theme.get_or_insert(ThemePick::Custom);
+    }
+    let accent = patch.accent.take().filter(|accent| *accent != now.accent);
+    let base = patch
+        .base
+        .take()
+        .or_else(|| accent.map(AccentColor::primary))
+        .filter(|base| *base != now.base);
+    let intensity = patch.intensity.take().filter(|i| *i != now.intensity);
+    if base.is_some() || intensity.is_some() {
+        patch.base = Some(base.unwrap_or(now.base));
+        patch.intensity = Some(intensity.unwrap_or(now.intensity));
+        patch.dark_theme.get_or_insert(ThemePick::Custom);
+        patch.light_theme.get_or_insert(ThemePick::Custom);
+        patch.custom_dark.get_or_insert(CustomPick::Reset);
+        patch.custom_light.get_or_insert(CustomPick::Reset);
+    }
+    patch
+}
+
+/// The request of a [`normalize`]d patch. `themed`: the server has themes, so the color and
+/// intensity are the person's own.
+fn update_body(patch: &AppearancePatch, themed: bool) -> wire::UpdateAppearanceSettingsDto {
+    let hex = patch.base.map(Rgb::to_hex);
+    fn theme(pick: &ThemePick) -> Option<&str> {
+        match pick {
+            ThemePick::Custom => None,
+            ThemePick::Named { id } => Some(id),
+        }
+    }
+    let look = |pick: &CustomPick| match pick {
+        CustomPick::Reset => None,
+        CustomPick::Look { look } => Some(wire_look(look)),
+    };
+    let mut body = wire::UpdateAppearanceSettingsDto {
+        load_remote_content: patch.load_remote_content,
+        match_system: patch.match_system,
+        theme_mode: patch.mode.map(wire_mode),
+        // An id the contract's pattern refuses is not one of ours: left out.
+        dark_theme: patch
+            .dark_theme
+            .as_ref()
+            .and_then(|pick| theme(pick).map(str::parse).transpose().ok()),
+        // An id the contract's pattern refuses is not one of ours: left out.
+        light_theme: patch
+            .light_theme
+            .as_ref()
+            .and_then(|pick| theme(pick).map(str::parse).transpose().ok()),
+        custom_dark: patch.custom_dark.as_ref().map(look),
+        custom_light: patch.custom_light.as_ref().map(look),
+        ..Default::default()
+    };
+    if themed {
+        body.custom_base_color = hex.map(|hex| hex.try_into().expect("#rrggbb"));
+        body.custom_intensity = patch.intensity.map(wire_intensity);
+    } else {
+        // A base wins over an accent beside it: the server derives the accent from it.
+        body.accent_color = patch.accent.map(wire_accent);
+        body.base_color = hex.map(|hex| hex.try_into().expect("#rrggbb"));
+        body.intensity = patch.intensity.map(wire_intensity);
+    }
+    body
+}
+
+/// A [`normalize`]d patch over `appearance`, as the server will answer it.
+fn overlay(appearance: &mut Appearance, patch: &AppearancePatch) {
+    if let Some(mode) = patch.mode {
+        appearance.mode = mode;
+    }
+    if let Some(match_system) = patch.match_system {
+        appearance.match_system = match_system;
+    }
+    if let Some(load_remote_content) = patch.load_remote_content {
+        appearance.load_remote_content = load_remote_content;
+    }
+    if let Some(themes) = &mut appearance.themes {
+        let id = |pick: &ThemePick| match pick {
+            ThemePick::Custom => None,
+            ThemePick::Named { id } => Some(id.clone()),
+        };
+        let look = |pick: &CustomPick| match pick {
+            CustomPick::Reset => None,
+            CustomPick::Look { look } => Some(look.clone()),
+        };
+        if let Some(pick) = &patch.dark_theme {
+            themes.dark = id(pick);
+        }
+        if let Some(pick) = &patch.light_theme {
+            themes.light = id(pick);
+        }
+        if let Some(pick) = &patch.custom_dark {
+            themes.custom_dark = look(pick);
+        }
+        if let Some(pick) = &patch.custom_light {
+            themes.custom_light = look(pick);
+        }
+        if let Some(base) = patch.base {
+            themes.custom_base = base;
+        }
+        if let Some(intensity) = patch.intensity {
+            themes.custom_intensity = intensity;
+        }
+        let changes_colors = patch.mode.is_some()
+            || patch.base.is_some()
+            || patch.intensity.is_some()
+            || patch.dark_theme.is_some()
+            || patch.light_theme.is_some()
+            || patch.custom_dark.is_some()
+            || patch.custom_light.is_some();
+        if changes_colors && let Some((base, intensity)) = themes.served(appearance.mode) {
+            appearance.base = base;
+            appearance.intensity = intensity;
+            appearance.accent = AccentColor::nearest_to(base);
+        }
+        return;
+    }
+    if let Some(intensity) = patch.intensity {
+        appearance.intensity = intensity;
+    }
+    // The server's `updateUserSettings` rules, so the pair shown now is the pair it will answer
+    // with: a base wins (the request drops an accent beside it) and derives the nearest accent, a
+    // *changed* accent derives its primary, and an echo changes neither.
+    if let Some(base) = patch.base {
+        appearance.base = base;
+        appearance.accent = AccentColor::nearest_to(base);
+    } else if let Some(accent) = patch.accent
+        && appearance.accent != accent
+    {
+        appearance.accent = accent;
+        appearance.base = accent.primary();
+    }
+}
+
 /// The server's row as the model shows it. An unreadable base colour falls back to the accent's
 /// primary, as the web's `useThemeSync`.
 fn appearance_of(dto: &wire::AppearanceSettingsResponseDto) -> Appearance {
@@ -127,6 +314,10 @@ fn appearance_of(dto: &wire::AppearanceSettingsResponseDto) -> Appearance {
         base: Rgb::parse(&dto.base_color).unwrap_or_else(|| accent.primary()),
         match_system: dto.match_system,
         load_remote_content: dto.load_remote_content,
+        themes: themes_of(
+            dto,
+            Rgb::parse(&dto.base_color).unwrap_or_else(|| accent.primary()),
+        ),
     }
 }
 
@@ -139,30 +330,7 @@ impl State {
             .map(|dto| appearance_of(dto))
             .unwrap_or_default();
         for (_, patch) in &self.w3.appearance_overlays {
-            if let Some(mode) = patch.mode {
-                appearance.mode = mode;
-            }
-            if let Some(intensity) = patch.intensity {
-                appearance.intensity = intensity;
-            }
-            // The server's `updateUserSettings` rules, so the pair shown now is the pair it will
-            // answer with: a base wins (the request drops an accent beside it) and derives the
-            // nearest accent, a *changed* accent derives its primary, and an echo changes neither.
-            if let Some(base) = patch.base {
-                appearance.base = base;
-                appearance.accent = AccentColor::nearest_to(base);
-            } else if let Some(accent) = patch.accent
-                && appearance.accent != accent
-            {
-                appearance.accent = accent;
-                appearance.base = accent.primary();
-            }
-            if let Some(match_system) = patch.match_system {
-                appearance.match_system = match_system;
-            }
-            if let Some(load_remote_content) = patch.load_remote_content {
-                appearance.load_remote_content = load_remote_content;
-            }
+            overlay(&mut appearance, patch);
         }
         if self.w3.remote_off_held {
             appearance.load_remote_content = false;
@@ -423,32 +591,18 @@ impl Core {
     /// refused "off" for `load_remote_content`, which stays off for the session (`held_off`).
     pub async fn update_appearance(&self, patch: AppearancePatch) -> Result<(), CoreError> {
         let (services, epoch) = self.begin("appearance settings")?;
-        let base = patch
-            .base
-            .map(|base| wire::UpdateAppearanceSettingsDtoBaseColor::try_from(base.to_hex()))
-            .transpose()
-            .expect("`Rgb::to_hex` writes the #rrggbb the contract's pattern takes");
-        let body = wire::UpdateAppearanceSettingsDto {
-            // A base wins over an accent beside it: the server derives the accent from it.
-            accent_color: patch.accent.map(wire_accent),
-            base_color: base,
-            intensity: patch.intensity.map(wire_intensity),
-            load_remote_content: patch.load_remote_content,
-            match_system: patch.match_system,
-            theme_mode: patch.mode.map(wire_mode),
-            // Themes and custom looks are not sent yet.
-            ..Default::default()
-        };
         let privacy = patch.load_remote_content;
-        let change = self.write(|state, _| {
+        let (change, body) = self.write(|state, _| {
+            let patch = normalize(patch, &state.effective_appearance());
             let change = state.next_change();
             if privacy.is_some() {
                 state.w3.privacy_saving += 1;
                 state.w3.privacy_failed = false;
             }
+            let body = update_body(&patch, state.effective_appearance().themes.is_some());
             state.w3.appearance_overlays.push((change, patch));
             state.view_changed(ViewKey::Appearance);
-            change
+            (change, body)
         });
         let result = services
             .backend

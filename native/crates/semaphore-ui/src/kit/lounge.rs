@@ -190,6 +190,10 @@ impl RenderOnce for Island {
             .bg(sem.role.surface)
             .text_color(sem.role.text)
             .rounded(px(RADIUS_ISLAND))
+            // Only a high-contrast theme's edge differs from the surface.
+            .when(sem.role.edge != sem.role.surface, |root| {
+                root.border(px(BORDER_HAIRLINE)).border_color(sem.role.edge)
+            })
             .shadow(shadow(sem, ShadowKind::Island));
         let root = match self.footer {
             None => root

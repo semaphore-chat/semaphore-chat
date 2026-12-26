@@ -8,7 +8,7 @@ use super::controls::{field_label, radio_tab_stop, roving_target};
 use super::look::{c, focus_handle, outer_focus_ring, shows_focus, styled_text};
 use super::{Icon, TextField, with_tip};
 use crate::theme::color::hsla_of;
-use crate::theme::{SemTheme, ThemeInput};
+use crate::theme::{SemTheme, ThemeInput, input_for};
 use gpui_kit::base::{self, TestSupportExt as _};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
@@ -18,7 +18,7 @@ use semaphore_design::lounge::{
     BORDER_HAIRLINE, BORDER_SELECTED, CONTROL_MD, ICON_MD, RADIUS_CARD, RADIUS_FULL, SPACE_2XS,
     SPACE_MD, SPACE_SM, STATE_DISABLED, TEXT_BODY_STRONG, TEXT_META,
 };
-use semaphore_design::{LoungeIcon, Mode, Rgba, derive_palette, readable_background, role_colour};
+use semaphore_design::{LoungeIcon, Mode, Rgba, readable_background, role_colour};
 
 /// The names of the nine people colours, in the table's order.
 const PEOPLE_NAMES: [&str; 9] = [
@@ -466,20 +466,20 @@ impl NameColourPreview {
 }
 
 /// The ink the preview draws the name in on one theme.
-pub(crate) fn preview_ink(input: ThemeInput, mode: Mode, colour: Option<&str>) -> Hsla {
-    let palette = derive_palette(input.base, mode, input.intensity);
+pub(crate) fn preview_ink(input: ThemeInput, colour: Option<&str>) -> Hsla {
+    let palette = input.palette();
     colour
-        .and_then(|hex| role_colour(hex, &palette, mode))
+        .and_then(|hex| role_colour(hex, &palette, input.mode))
         .map_or_else(|| hsla_of(palette.text), hsla_of)
 }
 
 impl RenderOnce for NameColourPreview {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let input = cx.sem().input;
         let halves =
             [(Mode::Dark, "Dark theme"), (Mode::Light, "Light theme")].map(|(mode, label)| {
-                let palette = derive_palette(input.base, mode, input.intensity);
-                let ink = preview_ink(input, mode, self.colour.as_deref());
+                let input = input_for(mode, cx);
+                let palette = input.palette();
+                let ink = preview_ink(input, self.colour.as_deref());
                 div()
                     .id(SharedString::from(format!("name-preview-{label}")))
                     .test_support()

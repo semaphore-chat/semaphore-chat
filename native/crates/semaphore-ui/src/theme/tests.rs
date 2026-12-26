@@ -521,3 +521,91 @@ fn every_role_has_its_name() {
     let names: Vec<&str> = list.split('\'').skip(1).step_by(2).collect();
     assert_eq!(names, super::ROLE_NAMES);
 }
+
+#[test]
+fn every_named_theme_round_trips_and_draws_its_table_row() {
+    for theme in &semaphore_design::THEMES {
+        let input = ThemeInput::named(theme);
+        assert_eq!(input.name(), format!("theme:{}", theme.id));
+        assert_eq!(ThemeInput::parse(&input.name()), Some(input));
+        let sem = Sem::new(input);
+        assert_eq!(sem.roles, theme.palette, "{}", theme.id);
+        assert_eq!(sem.is_dark, theme.mode == Mode::Dark, "{}", theme.id);
+    }
+    assert_eq!(ThemeInput::parse("theme:from-the-future"), None);
+    assert_eq!(ThemeInput::parse("theme:"), None);
+}
+
+#[test]
+fn custom_names_round_trip_in_every_mode_shade_and_tint() {
+    use semaphore_design::Shade;
+    let colors = [0x000000ff, 0xffffffff, 0x8e75ffff, 0x0d9488ff];
+    for mode in Mode::ALL {
+        for shade in Shade::ALL {
+            for tint in [100, 250, 260, 600] {
+                for base in colors {
+                    for accent in colors {
+                        let input =
+                            ThemeInput::custom(Token(base), Token(accent), mode, tint, shade);
+                        assert_eq!(ThemeInput::parse(&input.name()), Some(input), "{input:?}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn bad_named_and_custom_forms_are_refused() {
+    for name in [
+        "custom:",
+        "custom:dark-000000-ffffff-250",
+        "custom:dim-000000-ffffff-250-rich",
+        "custom:dark-000000-FFFFFF-250-rich",
+        "custom:dark-000000-ffffff-99-rich",
+        "custom:dark-000000-ffffff-601-rich",
+        "custom:dark-000000-ffffff-250-velvet",
+        "custom:dark-00000-ffffff-250-rich",
+    ] {
+        assert_eq!(ThemeInput::parse(name), None, "{name}");
+    }
+}
+
+#[test]
+fn a_frame_color_is_mixed_between_its_ends() {
+    let theme = semaphore_design::THEMES
+        .iter()
+        .find(|theme| theme.id == "northern-lights")
+        .expect("a named theme");
+    let sem = Sem::new(ThemeInput::named(theme));
+    assert_ne!(sem.role.frame, sem.role.frame_end);
+    assert_eq!(sem.frame_at(0.), sem.role.frame);
+    assert_eq!(sem.frame_at(1.), sem.role.frame_end);
+    assert_eq!(sem.frame_at(2.), sem.role.frame_end);
+    assert_ne!(sem.frame_at(0.5), sem.role.frame);
+}
+
+#[gpui_kit::test]
+fn the_other_modes_theme_is_the_pick_for_the_one_applied(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        let dark = ThemeInput::named(
+            semaphore_design::THEMES
+                .iter()
+                .find(|theme| theme.id == "midnight")
+                .expect("a named theme"),
+        );
+        let light = ThemeInput::new(DEFAULT_BASE, Mode::Light, Intensity::Vibrant);
+        super::apply(dark, cx);
+        cx.set_global(super::PickedThemes { dark, light });
+        assert_eq!(super::input_for(Mode::Light, cx), light);
+        assert_eq!(super::input_for(Mode::Dark, cx), dark);
+        // Picks that don't belong to what is shown (a story, the signed-out screens) are left.
+        let shown = ThemeInput::new(DEFAULT_BASE, Mode::Dark, Intensity::Minimal);
+        super::apply(shown, cx);
+        assert_eq!(
+            super::input_for(Mode::Light, cx),
+            ThemeInput::new(DEFAULT_BASE, Mode::Light, Intensity::Minimal)
+        );
+    });
+}

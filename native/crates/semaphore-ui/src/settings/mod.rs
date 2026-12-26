@@ -19,7 +19,7 @@
 //!
 //! Like every view here they emit what the user asked for; the owner calls core.
 
-mod appearance;
+pub(crate) mod appearance;
 mod camera_test;
 mod change_server;
 #[cfg(test)]
@@ -37,7 +37,7 @@ pub(crate) mod stories;
 mod tests;
 mod voice;
 
-pub use appearance::{accent_name, base_presets, theme_input};
+pub use appearance::{accent_name, base_presets, input_of, picked_themes, theme_input};
 pub use camera_test::{CameraTestEvent, CameraTestState};
 pub use change_server::{ChangeServerDialog, ChangeServerEvent, ChangeServerPhase};
 pub use key_capture::{Capture, ptt_key_from, ptt_key_label};
@@ -57,7 +57,7 @@ use gpui_kit::component::slider::SliderState;
 use gpui_kit::*;
 use semaphore_core::model::{
     AppearancePatch, AppearanceView, LoadState, PrivacyView, SessionsView, ShareResolution,
-    SignInMethodsView,
+    SignInMethodsView, ThemeMode,
 };
 use std::sync::Arc;
 
@@ -459,7 +459,7 @@ impl VoiceVideoSettings {
 
 // ---- Appearance. ----
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AppearanceEvent {
     /// One pick: `Core::update_appearance(patch)`, which shows it at once.
     Update(AppearancePatch),
@@ -474,6 +474,9 @@ pub struct AppearanceSettings {
     zoom_percent: u16,
     zoom: Entity<SelectState<Vec<SharedString>>>,
     _zoom_changes: Subscription,
+    /// The custom color fields, dark then light.
+    custom: [appearance::CustomFields; 2],
+    _custom_changes: Vec<Subscription>,
 }
 
 impl EventEmitter<AppearanceEvent> for AppearanceSettings {}
@@ -490,7 +493,11 @@ impl AppearanceSettings {
             cx,
         );
         let changes = cx.subscribe_in(&zoom, window, Self::on_zoom);
+        let (dark, dark_changes) = appearance::CustomFields::new(ThemeMode::Dark, window, cx);
+        let (light, light_changes) = appearance::CustomFields::new(ThemeMode::Light, window, cx);
         Self {
+            custom: [dark, light],
+            _custom_changes: dark_changes.into_iter().chain(light_changes).collect(),
             view: AppearanceView::default(),
             zoom_percent: crate::zoom::DEFAULT_ZOOM,
             zoom,

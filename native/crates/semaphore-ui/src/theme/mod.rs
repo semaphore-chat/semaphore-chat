@@ -1,7 +1,7 @@
 //! The design system's theme on GPUI.
 //!
-//! A theme is a base colour, a mode and an intensity ([`ThemeInput`]). `semaphore_design::derive`
-//! turns them into the 16 colour roles (`design/guide/tokens-and-colour.md`), and [`Sem`] holds
+//! A theme ([`ThemeInput`]) is a named theme, a custom background and accent, or a base colour,
+//! mode and intensity. `semaphore_design` has or derives its colour roles (`design/guide/tokens-and-colour.md`), and [`Sem`] holds
 //! them, as [`Sem::roles`] and [`Sem::role`]. [`apply`] installs a theme at runtime, onto
 //! gpui-kit's `Theme` for the kit's own components, and as the [`Sem`] global for ours, so a
 //! switch shows at once.
@@ -15,7 +15,8 @@ use gpui_kit::*;
 use semaphore_core::model::AccentColor;
 use semaphore_design::lounge::STATE_HOVER_ON_FILL;
 use semaphore_design::{
-    Intensity, Mode, Palette, Rgba as Token, derive_palette, parse_base, role_colour,
+    Intensity, Mode, NamedTheme, Palette, Rgba as Token, Shade, THEMES, derive_custom,
+    derive_palette, parse_base, role_colour,
 };
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -45,13 +46,31 @@ pub const FONTS: [&[u8]; 6] = [
 /// The design system's default base colour, `#8e75ff` (the server's default `baseColor`).
 pub const DEFAULT_BASE: Token = Token(0x8e75ffff);
 
-/// What a theme is derived from: a base colour, a mode and an intensity.
+/// Where a theme's colours come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    /// Derived from `base` and `intensity` alone.
+    Plain,
+    /// The named theme with this id, from the generated table.
+    Named(&'static str),
+    /// A custom look: `base` is its background.
+    Custom {
+        accent: Token,
+        /// 100 to 600.
+        tint_hundredths: u16,
+        shade: Shade,
+    },
+}
+
+/// What the app is drawn in. For a [`Source::Named`] one, `base` and `intensity` are what an app
+/// without themes draws.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ThemeInput {
     /// Opaque `0xRRGGBBff`.
     pub base: Token,
     pub mode: Mode,
     pub intensity: Intensity,
+    pub source: Source,
 }
 
 impl Default for ThemeInput {
@@ -83,23 +102,95 @@ impl ThemeInput {
             base: Token(base.0 | 0xff),
             mode,
             intensity,
+            source: Source::Plain,
         }
     }
 
-    /// `<mode>-<intensity>-<rrggbb>`, e.g. `dark-minimal-8e75ff`: how the app remembers the last
-    /// theme it showed, and how the screenshot rig names one.
-    pub fn name(self) -> String {
-        format!(
-            "{}-{}-{:06x}",
-            mode_name(self.mode),
-            intensity_name(self.intensity),
-            self.base.0 >> 8
-        )
+    pub fn named(theme: &NamedTheme) -> Self {
+        Self {
+            source: Source::Named(theme.id),
+            ..Self::new(theme.older_base, theme.mode, theme.older_intensity)
+        }
     }
 
-    /// [`ThemeInput::name`]'s form, or the old `<mode>-<accent>-<intensity>` one (`dark-teal-minimal`),
-    /// read as that accent's primary as the base, as the server migrated accents to base colours.
+    /// A custom look; the tint is held to 100..=600.
+    pub fn custom(
+        base: Token,
+        accent: Token,
+        mode: Mode,
+        tint_hundredths: u16,
+        shade: Shade,
+    ) -> Self {
+        let tint_hundredths = tint_hundredths.clamp(100, 600);
+        let intensity = match tint_hundredths {
+            ..=175 => Intensity::Minimal,
+            176..=375 => Intensity::Balanced,
+            _ => Intensity::Vibrant,
+        };
+        Self {
+            source: Source::Custom {
+                accent: Token(accent.0 | 0xff),
+                tint_hundredths,
+                shade,
+            },
+            ..Self::new(base, mode, intensity)
+        }
+    }
+
+    pub fn palette(self) -> Palette {
+        match self.source {
+            Source::Plain => derive_palette(self.base, self.mode, self.intensity),
+            Source::Named(id) => THEMES.iter().find(|theme| theme.id == id).map_or_else(
+                || derive_palette(self.base, self.mode, self.intensity),
+                |theme| theme.palette,
+            ),
+            Source::Custom {
+                accent,
+                tint_hundredths,
+                shade,
+            } => {
+                let tint = f64::from(tint_hundredths) / 100.;
+                derive_custom(self.base, accent, self.mode, tint, shade).palette
+            }
+        }
+    }
+
+    /// How the app remembers the last theme it showed, and how the screenshot rig names one:
+    /// `<mode>-<intensity>-<rrggbb>` (`dark-minimal-8e75ff`), `theme:<id>`, or
+    /// `custom:<mode>-<background>-<accent>-<tint in hundredths>-<shade>`.
+    pub fn name(self) -> String {
+        match self.source {
+            Source::Plain => format!(
+                "{}-{}-{:06x}",
+                mode_name(self.mode),
+                intensity_name(self.intensity),
+                self.base.0 >> 8
+            ),
+            Source::Named(id) => format!("theme:{id}"),
+            Source::Custom {
+                accent,
+                tint_hundredths,
+                shade,
+            } => format!(
+                "custom:{}-{:06x}-{:06x}-{tint_hundredths}-{}",
+                mode_name(self.mode),
+                self.base.0 >> 8,
+                accent.0 >> 8,
+                shade.name()
+            ),
+        }
+    }
+
+    /// [`ThemeInput::name`]'s forms, or the old `<mode>-<accent>-<intensity>` one
+    /// (`dark-teal-minimal`), read as that accent's primary as the base, as the server migrated
+    /// accents to base colours. `None` for a theme this app doesn't have.
     pub fn parse(name: &str) -> Option<Self> {
+        if let Some(id) = name.strip_prefix("theme:") {
+            return THEMES.iter().find(|theme| theme.id == id).map(Self::named);
+        }
+        if let Some(custom) = name.strip_prefix("custom:") {
+            return Self::parse_custom(custom);
+        }
         let parts: Vec<&str> = name.split('-').collect();
         let [mode, second, third] = parts[..] else {
             return None;
@@ -111,10 +202,7 @@ impl ThemeInput {
                 .find(|i| intensity_name(*i) == text)
         };
         if let Some(intensity) = intensity_of(second) {
-            if third.len() != 6 || third.bytes().any(|b| b.is_ascii_uppercase()) {
-                return None;
-            }
-            let base = parse_base(&format!("#{third}"))?;
+            let base = parse_colour(third)?;
             return Some(Self::new(base, mode, intensity));
         }
         let accent = AccentColor::parse(second)?;
@@ -122,9 +210,34 @@ impl ThemeInput {
         let base = parse_base(&accent.primary().to_hex())?;
         Some(Self::new(base, mode, intensity))
     }
+
+    fn parse_custom(rest: &str) -> Option<Self> {
+        let parts: Vec<&str> = rest.split('-').collect();
+        let [mode, base, accent, tint, shade] = parts[..] else {
+            return None;
+        };
+        let mode = Mode::ALL.into_iter().find(|m| mode_name(*m) == mode)?;
+        let tint: u16 = tint.parse().ok().filter(|t| (100..=600).contains(t))?;
+        let shade = Shade::ALL.into_iter().find(|s| s.name() == shade)?;
+        Some(Self::custom(
+            parse_colour(base)?,
+            parse_colour(accent)?,
+            mode,
+            tint,
+            shade,
+        ))
+    }
 }
 
-/// The 16 roles as GPUI colours, named as `design/guide/tokens-and-colour.md` names them.
+/// Six lower-case hex digits.
+fn parse_colour(digits: &str) -> Option<Token> {
+    if digits.len() != 6 || digits.bytes().any(|b| b.is_ascii_uppercase()) {
+        return None;
+    }
+    parse_base(&format!("#{digits}"))
+}
+
+/// The roles as GPUI colours, named as `design/guide/tokens-and-colour.md` names them.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Roles {
     pub ground: Hsla,
@@ -143,6 +256,9 @@ pub struct Roles {
     pub danger: Hsla,
     pub on_danger: Hsla,
     pub scrim: Hsla,
+    pub frame: Hsla,
+    pub frame_end: Hsla,
+    pub edge: Hsla,
 }
 
 impl Roles {
@@ -164,6 +280,9 @@ impl Roles {
             danger: hsla_of(palette.danger),
             on_danger: hsla_of(palette.on_danger),
             scrim: hsla_of(palette.scrim),
+            frame: hsla_of(palette.frame),
+            frame_end: hsla_of(palette.frame_end),
+            edge: hsla_of(palette.edge),
         }
     }
 }
@@ -213,13 +332,48 @@ impl Sem {
     }
 
     pub fn new(input: ThemeInput) -> Self {
-        let p = derive_palette(input.base, input.mode, input.intensity);
+        let p = input.palette();
         Self {
             input,
             is_dark: input.mode == Mode::Dark,
             roles: p,
             role: Roles::of(&p),
         }
+    }
+}
+
+impl Sem {
+    /// The frame's colour `down` of the way from its top to its bottom, blended in sRGB as the
+    /// frame's gradient is.
+    pub fn frame_at(&self, down: f32) -> Hsla {
+        let down = down.clamp(0., 1.);
+        hsla_of(blend(self.roles.frame_end, self.roles.frame, down))
+    }
+}
+
+/// The theme each mode would be drawn in: what something shown in both (a name's color) uses.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PickedThemes {
+    pub dark: ThemeInput,
+    pub light: ThemeInput,
+}
+
+impl Global for PickedThemes {}
+
+/// `mode`'s theme beside the one in use: the person's pick for it, as last set for the theme now
+/// applied, else the one in use in the other mode.
+pub fn input_for(mode: Mode, cx: &App) -> ThemeInput {
+    let shown = cx.sem().input;
+    if shown.mode == mode {
+        return shown;
+    }
+    let of = |themes: &PickedThemes, mode| match mode {
+        Mode::Dark => themes.dark,
+        Mode::Light => themes.light,
+    };
+    match cx.try_global::<PickedThemes>() {
+        Some(themes) if of(themes, shown.mode) == shown => of(themes, mode),
+        _ => ThemeInput::new(shown.base, mode, shown.intensity),
     }
 }
 

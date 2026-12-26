@@ -32,6 +32,7 @@ mod row_facts;
 mod session;
 mod social;
 mod soundboard;
+pub mod themes;
 mod voice;
 
 pub use account::*;
@@ -61,4 +62,5 @@ pub use row_facts::*;
 pub use session::*;
 pub use social::*;
 pub use soundboard::*;
+pub use themes::{CustomLook, CustomPick, ThemeLook, ThemePick, ThemeSettings, ThemeStrength};
 pub use voice::*;

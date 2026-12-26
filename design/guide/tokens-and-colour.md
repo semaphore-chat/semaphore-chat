@@ -341,7 +341,7 @@ and optionally a frame of one or two colors, `"contrast": "high"` (all text at
 The generator works out every palette once and writes finished tables
 (`shared/src/theme/generated/themes.ts`,
 `native/crates/semaphore-design/src/themes.rs`). Clients look a theme up and
-derive nothing. No client offers themes yet. `shared/` also gets the shades of each mode
+derive nothing. The native desktop app offers them. `shared/` also gets the shades of each mode
 (`themeShades`, `ThemeShade`) and `customTintRange`, so the server can check a custom look.
 
 - A theme may have a frame and high contrast, which a custom look may not.

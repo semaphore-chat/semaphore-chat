@@ -630,6 +630,17 @@ Stories: `kit-colour-field--default`, `kit-colour-field--custom`,
 `kit-colour-field--light`, `kit-colour-field--tinted`,
 `kit-colour-field--none`. Desktop also `--invalid`.
 
+## ThemeGrid
+
+The named themes and the custom look as tiles, one radio group named "Dark themes" or "Light
+themes". A tile is a small drawing of the app in that theme's colors (frame, two islands, accent
+bar, text lines, composer) with the name under it; it reads name, then the theme's line, then
+"High contrast" where it applies. The chosen tile has a 2 px ring in `text` with a gap, and a
+check: never color alone. Tiles wrap; arrows move and choose.
+
+**Desktop.** `kit::ThemeGrid` with a `ThemeTile` for each choice. Stories:
+`settings-appearance-themes*`.
+
 ## PictureField
 
 A profile's or a community's picture or banner: how it looks now, Upload (or
