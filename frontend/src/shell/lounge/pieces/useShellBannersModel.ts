@@ -10,6 +10,7 @@ import { useBrowserOnline } from '../../../data/pwa';
 import { openInNewTab, useNativeAppNudge } from '../../../data/nativeAppNudge';
 import type { ConnectionProblem, ShellBannersModel } from './shellBannersModel';
 import { useBrowserBanners } from './useBrowserBanners';
+import { useNotificationCard } from './useNotificationCard';
 
 /** The connection problem, after the grace period for the server ones; the browser offline at once. */
 function useConnectionProblem(): ConnectionProblem | null {
@@ -38,6 +39,7 @@ export function useShellBannersModel(): ShellBannersModel {
   const signIn = useDesktopSignInBanner();
   const browser = useBrowserBanners();
   const nativeApp = useNativeAppNudge();
+  const notifications = useNotificationCard();
   return {
     incomingCall: call && {
       callerName: call.callerName,
@@ -58,6 +60,7 @@ export function useShellBannersModel(): ShellBannersModel {
     connection,
     signIn: signIn && { message: signIn.message, onDismiss: signIn.dismiss },
     ...browser,
+    notifications,
     nativeApp: nativeApp && {
       title: nativeApp.download.title,
       text: nativeApp.download.text,

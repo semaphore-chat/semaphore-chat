@@ -12,9 +12,13 @@ import type { NativeAppPlatform } from '../../utils/nativeApps';
 import type { LadleStoryComponent } from './screenStory';
 
 /** `mac` has no native app. */
-type Device = NativeAppPlatform | 'mac';
+type Device = NativeAppPlatform | 'mac' | 'iphone';
 
 const DEVICES: Record<Device, { userAgent: string; platform: string }> = {
+  iphone: {
+    userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+    platform: 'iPhone',
+  },
   windows: {
     userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36',
     platform: 'Win32',
@@ -88,4 +92,16 @@ export function onDevice(
   DeviceStory.msw = Story.msw;
   DeviceStory.path = Story.path;
   return DeviceStory;
+}
+
+/** As the app on an iPhone's Home Screen (`navigator.standalone`). */
+export function onHomeScreen(Story: LadleStoryComponent): LadleStoryComponent {
+  const HomeScreenStory: LadleStoryComponent = () => {
+    useState(() => Object.defineProperty(navigator, 'standalone', { configurable: true, get: () => true }));
+    useEffect(() => () => void delete (navigator as unknown as Record<string, unknown>).standalone, []);
+    return <Story />;
+  };
+  HomeScreenStory.msw = Story.msw;
+  HomeScreenStory.path = Story.path;
+  return HomeScreenStory;
 }

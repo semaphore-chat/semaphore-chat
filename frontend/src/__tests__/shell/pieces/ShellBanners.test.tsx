@@ -74,10 +74,14 @@ vi.mock('../../../data/nativeAppNudge', () => ({
   openInNewTab: native.open,
 }));
 
+const notificationCard = vi.hoisted(() => ({ card: null as null | { iphone: boolean; onEnable(): void; onDismiss(): void } }));
+vi.mock('../../../shell/lounge/pieces/useNotificationCard', () => ({ useNotificationCard: () => notificationCard.card }));
+
 const noop = () => undefined;
 const nativeApp = { title: 'Get the desktop app', text: 'Download it.', onDownload: noop, onDismiss: noop };
 const call = { callerName: 'Priya Diallo', groupName: 'Priya Diallo', onJoin: noop, onDecline: noop };
 const SIX: ShellBannersModel = {
+  notifications: null,
   incomingCall: call,
   connection: 'unreachable',
   signIn: { message: 'Your account was signed in to on another device.', onDismiss: noop },
@@ -427,5 +431,25 @@ describe('useShellBannersModel (from the shared state)', () => {
     });
     expect(navigate).not.toHaveBeenCalled();
     expect(accept).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the notifications card', () => {
+  it('asks only on the press, names an iPhone, and can be closed', async () => {
+    const onEnable = vi.fn();
+    const onDismiss = vi.fn();
+    const { user } = renderBanners({ notifications: { iphone: true, onEnable, onDismiss } });
+    expect(screen.getByRole('note')).toHaveTextContent('Hear about messages and calls on this iPhone');
+    expect(onEnable).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Turn on' }));
+    expect(onEnable).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it('is a quiet note: a louder banner comes without it', () => {
+    const card = { iphone: false, onEnable: noop, onDismiss: noop };
+    expect(visibleBanners({ ...NO_BANNERS, notifications: card, connection: 'offline' }, 'wide')).toEqual(['connection']);
+    expect(visibleBanners({ ...NO_BANNERS, notifications: card }, 'phone')).toEqual(['notifications']);
   });
 });

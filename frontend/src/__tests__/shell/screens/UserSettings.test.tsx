@@ -443,6 +443,16 @@ describe('User settings: Notifications', () => {
   });
 });
 
+describe('User settings: Notifications in Safari on an iPhone', () => {
+  it('says to add the app to the Home Screen first', async () => {
+    const userAgent = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)');
+    renderAt('/settings/notifications');
+    expect(await screen.findByText('Add to your Home Screen first')).toBeInTheDocument();
+    expect(screen.getByText(/iPhone notifications work only in the installed app/)).toBeInTheDocument();
+    userAgent.mockRestore();
+  });
+});
+
 describe('User settings: Appearance', () => {
   it('a ready-made colour saves as its primary; the old shell shows that accent', async () => {
     const { user } = renderAt('/settings/appearance');

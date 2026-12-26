@@ -18,7 +18,7 @@ import { SpeakingProvider } from '../../contexts/SpeakingContext';
 import { channelVoiceState, createMediaRoom } from '../fixtures/edge/voice';
 import { useDriver, wait } from '../fixtures/edge/chat';
 import { avatarFileId, bannerFileId } from '../fixtures/avatars';
-import { onDevice, withWebInstall } from '../fixtures/device';
+import { onDevice, onHomeScreen, withWebInstall } from '../fixtures/device';
 import { oidcSettings } from '../fixtures/oidcSettings';
 
 const listRoute = LOUNGE_ROUTES.find((route) => route.path === USER_SETTINGS_PATH)!;
@@ -402,3 +402,9 @@ export const AppLinuxLight = onDevice(settingsStory('app', { mode: 'light' }), '
 
 /** A phone's list with the Get the app row. */
 export const AppList = onDevice(settingsStory(null), 'android');
+
+/** Notifications in Safari on an iPhone: they need the app on the Home Screen first. */
+export const NotificationsIphoneSafari = onDevice(settingsStory('notifications'), 'iphone');
+
+/** Notifications in the app on an iPhone's Home Screen: the iPhone's words. */
+export const NotificationsIphoneInstalled = onHomeScreen(onDevice(settingsStory('notifications'), 'iphone'));
