@@ -8,6 +8,7 @@ import android.media.AudioManager
 import android.os.Looper
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -112,6 +113,10 @@ class CodeScanRouteRobolectricTest {
     }
 
     private fun waitForCamera(held: Boolean) = rule.waitUntil(10_000) {
+        // A write to the screen's state recomposes it once it is applied. Compose posts that to the
+        // main looper on a dispatcher all tests of the JVM share, which posts nothing more after a
+        // test that ended with a post still waiting: applied here, whatever ran before.
+        Snapshot.sendApplyNotifications()
         // What a flow hands the screen is posted to the main looper.
         shadowOf(Looper.getMainLooper()).idle()
         camera.held == held
