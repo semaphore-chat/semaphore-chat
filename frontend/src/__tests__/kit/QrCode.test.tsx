@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { screen } from '@testing-library/react';
-import sharp from 'sharp';
 import { decodeQR } from 'qr/decode.js';
 import { QrCode } from '../../kit';
 import { tokens } from '../../theme/generated/tokens';
+import { rasterizeSvg } from '../test-utils/rasterizeSvg.mjs';
 import { renderWithKit } from '../test-utils/renderWithKit';
 
 const LINK = 'https://chat.example.com/#/link?v=1&s=Zk3qP9sVbN1xT7mR4cW8yH2jL6dF0aGeUiOoKtBnQwE';
@@ -11,14 +11,10 @@ const LABEL = 'Code for your phone';
 
 /** The drawn SVG as pixels, at a device pixel ratio, read back with a QR reader. */
 async function read(svg: Element, ratio: number): Promise<string> {
-  const source = Buffer.from(new XMLSerializer().serializeToString(svg));
-  const { data, info } = await sharp(source, { density: 72 * ratio })
-    .ensureAlpha()
-    .raw()
-    .toBuffer({ resolveWithObject: true });
-  expect(info.width).toBe(Math.round(Number(svg.getAttribute('width')) * ratio));
+  const { width, height, data } = await rasterizeSvg(new XMLSerializer().serializeToString(svg), ratio);
+  expect(width).toBe(Math.round(Number(svg.getAttribute('width')) * ratio));
   // A copy made here: the Buffer comes from Node, outside the test environment's own typed arrays.
-  return decodeQR({ width: info.width, height: info.height, data: Uint8Array.from(data) });
+  return decodeQR({ width, height, data: Uint8Array.from(data) });
 }
 
 describe('QrCode', () => {
