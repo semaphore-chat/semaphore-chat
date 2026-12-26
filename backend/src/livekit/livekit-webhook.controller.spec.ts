@@ -261,7 +261,7 @@ describe('LivekitWebhookController', () => {
       expect(livekitService.removeParticipant).not.toHaveBeenCalled();
       expect(
         voicePresenceService.handleWebhookParticipantJoined,
-      ).toHaveBeenCalledWith('room-1', 'user-1', undefined, undefined);
+      ).toHaveBeenCalledWith('room-1', 'user-1', undefined, undefined, false);
     });
 
     it('passes the participant sid through to presence', async () => {
@@ -284,7 +284,7 @@ describe('LivekitWebhookController', () => {
 
       expect(
         voicePresenceService.handleWebhookParticipantJoined,
-      ).toHaveBeenCalledWith('room-1', 'user-1', undefined, 'LK_1');
+      ).toHaveBeenCalledWith('room-1', 'user-1', undefined, 'LK_1', false);
     });
 
     it.each([
@@ -546,7 +546,7 @@ describe('LivekitWebhookController', () => {
 
       expect(
         voicePresenceService.handleWebhookParticipantJoined,
-      ).toHaveBeenCalledWith('room-1', 'user-1', undefined, undefined);
+      ).toHaveBeenCalledWith('room-1', 'user-1', undefined, undefined, false);
     });
 
     it('does not check other events', async () => {

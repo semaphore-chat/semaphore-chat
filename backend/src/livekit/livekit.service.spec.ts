@@ -101,6 +101,16 @@ describe('LivekitService', () => {
       },
     );
 
+    it.each([true, false, undefined])(
+      'marks a token only when its app shows the replay notice (%s)',
+      async (replayNotice) => {
+        await service.generateToken({ ...dto, replayNotice });
+        expect(attributesOfLastToken()['semaphore.replayNotice']).toBe(
+          replayNotice ? '1' : undefined,
+        );
+      },
+    );
+
     const capable = (identity: string) => ({
       identity,
       kind: 0,

@@ -47,4 +47,12 @@ export class CreateTokenDto {
   @IsOptional()
   @IsBoolean()
   soundEvents?: boolean;
+
+  /**
+   * This client shows everyone in the call when a replay keeps voices. Send
+   * true only then: voices of people whose app doesn't are left out.
+   */
+  @IsOptional()
+  @IsBoolean()
+  replayNotice?: boolean;
 }

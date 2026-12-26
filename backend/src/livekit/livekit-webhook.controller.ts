@@ -23,6 +23,7 @@ import {
   hasRecorderIdentity,
   isReplayRecorderParticipant,
 } from './replay-recorder.util';
+import { LIVEKIT_REPLAY_NOTICE_ATTRIBUTE } from './livekit-token-attributes.util';
 import {
   LiveKitWebhookDto,
   LiveKitWebhookEvent,
@@ -195,6 +196,8 @@ export class LivekitWebhookController {
         participant.identity,
         participant.metadata,
         participant.sid,
+        event.participant?.attributes?.[LIVEKIT_REPLAY_NOTICE_ATTRIBUTE] ===
+          '1',
       );
     } catch (error) {
       this.logger.error(

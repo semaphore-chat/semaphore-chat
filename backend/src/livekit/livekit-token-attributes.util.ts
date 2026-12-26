@@ -15,8 +15,8 @@ import { createHmac, timingSafeEqual } from 'crypto';
  * forged or copied from another user even if a token ever let a client change
  * its own attributes (ours grant no `canUpdateOwnMetadata`).
  *
- * LIVEKIT_SOUND_EVENTS_ATTRIBUTE is the exception: it is what the client says
- * it can do, and needs no signature.
+ * LIVEKIT_SOUND_EVENTS_ATTRIBUTE and LIVEKIT_REPLAY_NOTICE_ATTRIBUTE are the
+ * exceptions: they are what the client says it can do, and need no signature.
  */
 
 /** When the backend issued the token (epoch ms). */
@@ -27,6 +27,9 @@ export const LIVEKIT_SESSION_ATTRIBUTE = 'semaphore.sessionId';
 
 /** "1" when the client plays soundboard sounds from socket events. */
 export const LIVEKIT_SOUND_EVENTS_ATTRIBUTE = 'semaphore.soundEvents';
+
+/** "1" when the client shows the notice of a replay that keeps voices. */
+export const LIVEKIT_REPLAY_NOTICE_ATTRIBUTE = 'semaphore.replayNotice';
 
 const ISSUED_AT_CONTEXT = 'semaphore-livekit-issued-at:v1';
 const SESSION_CONTEXT = 'semaphore-livekit-session:v1';

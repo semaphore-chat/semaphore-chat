@@ -98,6 +98,15 @@ export class UpdateAppearanceSettingsDto {
   })
   loadRemoteContent?: boolean;
 
+  @ValidateIf((_, value) => value !== undefined)
+  @IsBoolean()
+  @ApiPropertyOptional({
+    type: Boolean,
+    description:
+      "Keep my voice out of other people's replays (our apps obey it; the server can't enforce it)",
+  })
+  keepVoiceOutOfReplays?: boolean;
+
   @ValidateIf((_, value) => value !== undefined && value !== null)
   @IsString()
   @Matches(THEME_ID, { message: 'darkTheme must be a theme id' })

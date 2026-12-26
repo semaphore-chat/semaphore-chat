@@ -927,7 +927,9 @@ describe('VoicePresenceService', () => {
       if (restoring) await service.refreshDmPresence('d', 'user-1');
       else await service.handleWebhookParticipantJoined('d', 'user-1');
 
-      expect(mockRedis.eval).toHaveBeenCalledTimes(restoring ? 0 : 1);
+      // Removal scripts only (the one-key script forgets an old recording mark)
+      const removals = mockRedis.eval.mock.calls.filter(([, keys]) => keys > 1);
+      expect(removals).toHaveLength(restoring ? 0 : 1);
     });
 
     it('is found by the reconcile in channels and DM calls', async () => {
@@ -1225,16 +1227,18 @@ describe('VoicePresenceService', () => {
 
       expect(mockRedis.eval).toHaveBeenCalledWith(
         expect.any(String),
-        6,
+        7,
         `dm_voice_presence:user:${dmGroupId}:${userId}`,
         `dm_voice_presence:dm:${dmGroupId}:members`,
         `dm_voice_presence:user_dms:${userId}`,
         `dm_voice_presence:call_id:${dmGroupId}`,
         `dm_voice_presence:call_start:${dmGroupId}`,
         `dm_voice_presence:declines:${dmGroupId}`,
+        `voice_replay_recording:${dmGroupId}:${userId}`,
         userId,
         dmGroupId,
         JSON.stringify(userData),
+        '0',
       );
       expect(websocketService.sendToRoom).toHaveBeenCalledWith(
         `dm:${dmGroupId}`,
@@ -1718,7 +1722,10 @@ describe('VoicePresenceService', () => {
       mockDatabaseService.directMessageGroup.findUnique.mockResolvedValue({
         id: dmGroupId,
       });
-      mockRedis.mget.mockResolvedValueOnce(['call-1', 'call-1:1700000000000']);
+      mockRedis.mget
+        .mockResolvedValueOnce([null]) // who records voices
+        .mockResolvedValueOnce([null]) // and again, after the event
+        .mockResolvedValueOnce(['call-1', 'call-1:1700000000000']);
       mockDatabaseService.user.findUnique.mockResolvedValue(mockUser);
       mockMulti.exec.mockResolvedValueOnce([
         [null, 'OK'],
@@ -2064,6 +2071,7 @@ describe('VoicePresenceService', () => {
       const updatedRecord = mockRedis.set.mock.calls[0][1] as string;
       mockRedis.get.mockResolvedValue(updatedRecord);
       mockPipeline.del.mockClear();
+      mockRedis.eval.mockClear();
 
       await service.handleWebhookParticipantLeft(dmGroupId, userId, 'LK_old');
 
@@ -2165,6 +2173,209 @@ describe('VoicePresenceService', () => {
         dmGroupId,
         ...named,
       });
+    });
+  });
+
+  describe('replay voices', () => {
+    let keptOut: jest.Mock;
+    let recording: Map<string, string>;
+    const entry = (extra: object = {}) =>
+      JSON.stringify({
+        id: 'user-1',
+        username: 'u',
+        joinedAt: 0,
+        isDeafened: false,
+        isServerMuted: false,
+        sid: 'LK_1',
+        ...extra,
+      });
+    const stored = (extra: object = {}) =>
+      mockRedis.get.mockResolvedValue(entry(extra));
+    const sentUsers = () =>
+      websocketService.sendToRoom.mock.calls.map(([room, event, payload]) => ({
+        room,
+        event,
+        user: (payload as { user: Record<string, unknown> }).user,
+      }));
+
+    beforeEach(() => {
+      keptOut = jest.fn().mockResolvedValue([]);
+      mockDatabaseService.userAppearanceSettings = { findMany: keptOut };
+      recording = new Map();
+      mockRedis.mget
+        .mockReset()
+        .mockImplementation((keys: string[]) =>
+          Promise.resolve(keys.map((key) => recording.get(key) ?? null)),
+        );
+      mockRedis.set.mockImplementation((key: string, value: string) => {
+        if (key.startsWith('voice_replay_recording:')) {
+          recording.set(key, value);
+        }
+        return Promise.resolve('OK');
+      });
+      mockRedis.del.mockImplementation((key: string) => {
+        recording.delete(key);
+        return Promise.resolve(1);
+      });
+    });
+
+    afterEach(() => {
+      mockRedis.get.mockReset();
+      mockRedis.mget.mockReset();
+    });
+
+    const channelUser = async () => {
+      mockRedis.smembers.mockResolvedValue(['user-1']);
+      mockRedis.mget.mockResolvedValueOnce([entry({ replayNotice: true })]);
+      const [user] = await service.getChannelPresence('ch');
+      return user;
+    };
+
+    it('lists someone whose app shows the notice and who has not opted out', async () => {
+      await expect(channelUser()).resolves.toMatchObject({
+        voiceInReplays: true,
+        recordsVoices: false,
+      });
+      expect(keptOut).toHaveBeenCalledWith({
+        where: { userId: { in: ['user-1'] }, keepVoiceOutOfReplays: true },
+        select: { userId: true },
+      });
+    });
+
+    it('leaves out someone who opted out', async () => {
+      keptOut.mockResolvedValue([{ userId: 'user-1' }]);
+      await expect(channelUser()).resolves.toMatchObject({
+        voiceInReplays: false,
+      });
+    });
+
+    it('leaves out someone when the setting cannot be read', async () => {
+      keptOut.mockRejectedValue(new Error('db down'));
+      await expect(channelUser()).resolves.toMatchObject({
+        voiceInReplays: false,
+      });
+    });
+
+    it('leaves out an app that cannot show the notice, whatever the setting', async () => {
+      mockRedis.smembers.mockResolvedValue(['user-1']);
+      mockRedis.mget.mockResolvedValueOnce([entry()]);
+      const [user] = await service.getChannelPresence('ch');
+      expect(user.voiceInReplays).toBe(false);
+      expect(user).not.toHaveProperty('replayNotice');
+      expect(keptOut).not.toHaveBeenCalled();
+    });
+
+    it('refuses the notice of someone who is not in the call', async () => {
+      mockRedis.get.mockResolvedValue(null);
+      await expect(
+        service.setRecordsVoices('channel', 'ch', 'user-1', true),
+      ).rejects.toThrow(ConflictException);
+      expect(recording.size).toBe(0);
+    });
+
+    it('refuses the notice when LiveKit does not have them', async () => {
+      stored();
+      inRoom();
+      await expect(
+        service.setRecordsVoices('channel', 'ch', 'user-1', true),
+      ).rejects.toThrow(ConflictException);
+    });
+
+    it.each([
+      ['channel', 'ch', ServerEvents.VOICE_CHANNEL_USER_UPDATED],
+      ['dm', 'dm:ch', ServerEvents.DM_VOICE_USER_UPDATED],
+    ] as const)('tells a %s call who records', async (kind, room, event) => {
+      stored();
+      await service.setRecordsVoices(kind, 'ch', 'user-1', true);
+
+      expect(recording.get('voice_replay_recording:ch:user-1')).toBe(
+        'LK_user-1',
+      );
+      expect(sentUsers()).toEqual([
+        {
+          room,
+          event,
+          user: expect.objectContaining({ recordsVoices: true }),
+        },
+      ]);
+
+      websocketService.sendToRoom.mockClear();
+      await service.setRecordsVoices(kind, 'ch', 'user-1', false);
+      expect(recording.size).toBe(0);
+      expect(sentUsers()[0].user).toMatchObject({ recordsVoices: false });
+    });
+
+    it('sends a correction when the setting changed while an event went out', async () => {
+      stored({ replayNotice: true });
+      keptOut
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{ userId: 'user-1' }]);
+
+      await service.updateServerMuteState('ch', 'user-1', true);
+
+      expect(sentUsers().map((s) => s.user.voiceInReplays)).toEqual([
+        true,
+        false,
+      ]);
+    });
+
+    it('tells every call of a user whose setting changed', async () => {
+      stored({ replayNotice: true });
+      keptOut.mockResolvedValue([{ userId: 'user-1' }]);
+      mockRedis.smembers.mockImplementation((key: string) =>
+        Promise.resolve(
+          key === 'voice_presence:user_channels:user-1' ? ['ch'] : ['d'],
+        ),
+      );
+
+      await service.onReplayVoiceSettingChanged({ userId: 'user-1' });
+
+      expect(sentUsers()).toEqual([
+        expect.objectContaining({
+          room: 'ch',
+          event: ServerEvents.VOICE_CHANNEL_USER_UPDATED,
+          user: expect.objectContaining({ voiceInReplays: false }),
+        }),
+        expect.objectContaining({
+          room: 'dm:d',
+          event: ServerEvents.DM_VOICE_USER_UPDATED,
+          user: expect.objectContaining({ voiceInReplays: false }),
+        }),
+      ]);
+    });
+
+    it('updates an entry registered before the webhook told what the app can do', async () => {
+      stored();
+      mockDatabaseService.directMessageGroup.findUnique.mockResolvedValue(null);
+
+      await service.handleWebhookParticipantJoined(
+        'ch',
+        'user-1',
+        undefined,
+        'LK_1',
+        true,
+      );
+
+      expect(mockRedis.set).toHaveBeenCalledWith(
+        'voice_presence:user:ch:user-1',
+        expect.stringContaining('"replayNotice":true'),
+        'EX',
+        90,
+      );
+      expect(sentUsers()).toEqual([
+        expect.objectContaining({
+          event: ServerEvents.VOICE_CHANNEL_USER_UPDATED,
+        }),
+      ]);
+    });
+
+    it('keeps the recording mark alive on a heartbeat', async () => {
+      mockRedis.expire.mockResolvedValue(1);
+      await service.refreshPresence('ch', 'user-1');
+      expect(mockRedis.expire).toHaveBeenCalledWith(
+        'voice_replay_recording:ch:user-1',
+        86_400,
+      );
     });
   });
 });

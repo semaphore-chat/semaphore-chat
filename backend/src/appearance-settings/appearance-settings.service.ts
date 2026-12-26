@@ -1,4 +1,9 @@
 import { Injectable } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import {
+  REPLAY_VOICE_SETTING_CHANGED,
+  ReplayVoiceSettingChangedEvent,
+} from '@/common/events/replay-voice.events';
 import { DatabaseService } from '@/database/database.service';
 import { Prisma, UserAppearanceSettings } from '@prisma/client';
 import { ACCENT_PRIMARY, nearestAccent } from '@semaphore-chat/shared';
@@ -13,7 +18,10 @@ const DEFAULT_BASE_COLOR = '#8e75ff';
 
 @Injectable()
 export class AppearanceSettingsService {
-  constructor(private readonly databaseService: DatabaseService) {}
+  constructor(
+    private readonly databaseService: DatabaseService,
+    private readonly eventEmitter: EventEmitter2,
+  ) {}
 
   /**
    * Get user appearance settings (creates default if missing)
@@ -58,6 +66,12 @@ export class AppearanceSettingsService {
         update: data,
       });
     });
+    // After the commit: the calls they are in read the setting again
+    if (dto.keepVoiceOutOfReplays !== undefined) {
+      this.eventEmitter.emit(REPLAY_VOICE_SETTING_CHANGED, {
+        userId,
+      } satisfies ReplayVoiceSettingChangedEvent);
+    }
     return toResponse(row);
   }
 }
