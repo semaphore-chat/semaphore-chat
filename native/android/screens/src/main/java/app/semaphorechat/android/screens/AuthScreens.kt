@@ -109,7 +109,7 @@ object StartText {
 
 /** The signed-out screens' frame: the wordmark, then one island, centred and scrolling. */
 @Composable
-private fun AuthFrame(content: @Composable ColumnScope.() -> Unit) {
+internal fun AuthFrame(content: @Composable ColumnScope.() -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -135,11 +135,8 @@ private fun AuthFrame(content: @Composable ColumnScope.() -> Unit) {
 internal fun connectFailureText(failure: ConnectFailure): Pair<String, String>? = when (failure) {
     ConnectFailure.Unreachable ->
         "Can't reach that server" to "Check the address and your connection, then try again."
-    ConnectFailure.TlsRefused ->
-        "The connection isn't secure" to
-            "This device doesn't trust the server's certificate, or the server doesn't use HTTPS at that address."
-    ConnectFailure.NotSemaphore ->
-        "That isn't a Semaphore Chat server" to "Something answered at that address, but not Semaphore Chat. Check the address."
+    is ConnectFailure.TlsRefused -> failure.title to failure.message
+    is ConnectFailure.NotSemaphore -> failure.title to failure.message
     is ConnectFailure.ServerTooOld -> failure.title to failure.message
     is ConnectFailure.NeedsSetup ->
         "This server isn't set up yet" to "Finish setting it up in a web browser, then come back here to sign in."
@@ -152,7 +149,7 @@ internal fun connectFailureText(failure: ConnectFailure): Pair<String, String>? 
  * connection. The session is kept in every case.
  */
 internal fun startUnreachableText(state: StartState.Unreachable): Pair<String, String> = when (state.code) {
-    "CLIENT_TLS" -> connectFailureText(ConnectFailure.TlsRefused)!!
+    "CLIENT_TLS" -> state.title.orEmpty() to state.message
     "CLIENT_UNREACHABLE" ->
         "Can't reach ${hostOf(state.server)}" to
             "Check your connection. You're still signed in: try again when you're back online."
@@ -178,6 +175,7 @@ fun ConnectScreen(
     onOpenWeb: (String) -> Unit,
 ) {
     AuthFrame {
+        // "Scan a code", with core's hint under it and a divider, goes here once the app can scan.
         Text(ConnectText.TITLE, variant = TextVariant.Title, heading = true)
         Text(ConnectText.INTRO, tone = TextTone.Secondary)
         state.notice?.let { Alert(AlertSeverity.Info, it, announce = false) }
@@ -265,6 +263,7 @@ fun SignInScreen(
     browser: BrowserSignIn = BrowserSignIn.Idle,
     onBrowser: () -> Unit = {},
     onCancelBrowser: () -> Unit = {},
+    onTypeCode: () -> Unit = {},
     /** An opened invite link waits for this sign-in. */
     inviteWaiting: Boolean = false,
 ) {
@@ -325,6 +324,10 @@ fun SignInScreen(
                 onBrowser,
                 onCancelBrowser,
             )
+        }
+        // Signing in with a code from another device. "Scan a code" goes above it once the app can.
+        state.server.codeLabel?.let {
+            Button(it, onClick = onTypeCode, size = ButtonSize.Lg, fullWidth = true, enabled = !busy)
         }
         Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
             if (state.server.canRegister) {

@@ -1624,11 +1624,27 @@ private fun InviteCreateDialog(create: InviteCreateModel, page: InstanceInvitesP
  * changed on the web page, which the button opens.
  */
 @Composable
-fun InstanceSignInScreen(model: InstanceSignInModel?, onOpen: (String) -> Unit, onRetry: () -> Unit, onBack: () -> Unit) {
+fun InstanceSignInScreen(
+    model: InstanceSignInModel?,
+    onOpen: (String) -> Unit,
+    onRetry: () -> Unit,
+    onBack: () -> Unit,
+    onCodeSignIn: (Boolean) -> Unit = {},
+) {
     SettingsFrame(InstanceAdminSection.SignIn.title, onBack) {
         if (model == null) {
             SectionSkeleton(InstanceAdminText.SIGN_IN, 5)
             return@SettingsFrame
+        }
+        model.codeSwitch?.let { switch ->
+            Switch(
+                checked = switch.on,
+                onCheckedChange = onCodeSignIn,
+                label = switch.label,
+                description = switch.hint,
+                enabled = !switch.busy,
+            )
+            switch.error?.let { Alert(AlertSeverity.Danger, it) }
         }
         Text(model.caption, tone = TextTone.Secondary)
         when (val rows = model.rows) {

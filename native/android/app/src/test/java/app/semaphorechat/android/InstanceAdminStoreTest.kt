@@ -395,6 +395,13 @@ class InstanceAdminStoreTest {
         var signInReads = 0
         var signIn = InstanceSignInModel("Caption", "Change", "https://c.example/#/admin/sign-in", "Failed", Load.Loading)
         val removedLinks = mutableListOf<String>()
+        val codeSignIns = java.util.concurrent.CopyOnWriteArrayList<Boolean>()
+
+        override suspend fun setCodeSignIn(on: Boolean) {
+            codeSignIns += on
+            signIn = signIn.copy(codeSwitch = signIn.codeSwitch?.copy(on = on))
+        }
+
         override fun signInSettings(): InstanceSignInModel {
             signInReads++
             return signIn

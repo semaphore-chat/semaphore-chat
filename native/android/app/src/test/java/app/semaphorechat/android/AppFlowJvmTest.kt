@@ -466,8 +466,9 @@ class AppFlowJvmTest {
         assertNull(probe(model, "not a url"))
         assertEquals("A server address can't contain spaces", model.connect.value.urlError)
         assertEquals(ConnectFailure.Unreachable, probe(model, "http://127.0.0.1:${closedPort()}"))
-        assertEquals(ConnectFailure.TlsRefused, probe(model, url.replaceFirst("http://", "https://")))
-        assertEquals(ConnectFailure.NotSemaphore, probe(model, notSemaphore()))
+        val words = uniffi.semaphore.serverTroubleWords()
+        assertEquals(ConnectFailure.TlsRefused(words.tlsTitle, words.tlsBody), probe(model, url.replaceFirst("http://", "https://")))
+        assertEquals(ConnectFailure.NotSemaphore(words.notSemaphoreTitle, words.notSemaphoreBody), probe(model, notSemaphore()))
         control("onboarding", """{"needsSetup":true}""")
         try {
             assertEquals(ConnectFailure.NeedsSetup(url), probe(model, url))

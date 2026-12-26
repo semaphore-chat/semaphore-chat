@@ -109,6 +109,8 @@ import uniffi.semaphore.InstanceRolesView
 import uniffi.semaphore.InstanceInviteRow as CoreInstanceInviteRow
 import uniffi.semaphore.InstancePermissionsView
 import uniffi.semaphore.InstanceSettingsPatch
+import app.semaphorechat.android.screens.CodeSwitchModel
+import uniffi.semaphore.AdminActionKind
 import uniffi.semaphore.InstanceSettingsView
 import uniffi.semaphore.LoadState
 import uniffi.semaphore.RegistrationMode
@@ -198,6 +200,8 @@ interface InstanceAdminBackend {
     fun signInSettings(): InstanceSignInModel
     suspend fun removeProviderLink(userId: String)
     suspend fun updateSettings(patch: SettingsPatchValues)
+    /** The "Sign in with a code" switch on the Sign-in page. */
+    suspend fun setCodeSignIn(on: Boolean)
     fun now(): Long = System.currentTimeMillis()
     fun zone(): ZoneId = ZoneId.systemDefault()
 }
@@ -408,7 +412,17 @@ internal fun userRow(row: AdminUserRow, form: ChatFormat): InstanceUserRow = Ins
 /** Core's sign-in settings as the owner's page draws them, in core's words. */
 internal fun signInModel(view: SignInSettingsView, words: SignInWords): InstanceSignInModel {
     val state = view.state
+    val change = view.op.actions.firstOrNull { it.action.kind == AdminActionKind.UPDATE_INSTANCE_SETTINGS }
     return InstanceSignInModel(
+        codeSwitch = view.codeSignIn?.let { on ->
+            CodeSwitchModel(
+                label = words.codeSwitch,
+                hint = words.codeSwitchHint,
+                on = on,
+                busy = change?.busy == true,
+                error = change?.error?.let(::viewErrorText),
+            )
+        },
         caption = words.settingsCaption,
         changeLabel = words.changeInBrowser,
         changeUrl = view.changeUrl,
@@ -705,6 +719,7 @@ class CoreInstanceAdmin(
             name = patch.name,
             description = patch.description,
             registration = patch.registration?.let(::registrationMode),
+            codeSignIn = null,
             defaultQuotaBytes = patch.quotaBytes?.toULong(),
             maxFileBytes = patch.maxFileBytes?.toULong(),
         ),
@@ -713,6 +728,17 @@ class CoreInstanceAdmin(
     override fun signInSettings() = signInModel(core.signInSettings(), signInWords())
 
     override suspend fun removeProviderLink(userId: String) = core.removeProviderLink(userId)
+
+    override suspend fun setCodeSignIn(on: Boolean) = core.updateInstanceSettings(
+        InstanceSettingsPatch(
+            name = null,
+            description = null,
+            registration = null,
+            defaultQuotaBytes = null,
+            maxFileBytes = null,
+            codeSignIn = on,
+        ),
+    )
 
     override fun now() = System.currentTimeMillis()
     override fun zone() = zone
@@ -2052,6 +2078,20 @@ class InstanceAdminStore(
                 if (state.value.section != InstanceAdminSection.SignIn) return
                 state.value = state.value.copy(signIn = page)
             }
+        }
+    }
+
+    /** The "Sign in with a code" switch. Core says whether it is on, busy or failed. */
+    fun setCodeSignIn(on: Boolean) {
+        val switch = state.value.signIn?.codeSwitch ?: return
+        if (switch.busy || switch.on == on) return
+        scope.launch {
+            try {
+                backend.setCodeSignIn(on)
+            } catch (_: CoreException) {
+                // The view holds the refusal.
+            }
+            readSignIn()
         }
     }
 

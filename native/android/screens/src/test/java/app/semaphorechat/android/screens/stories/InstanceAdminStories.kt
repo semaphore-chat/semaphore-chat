@@ -4,6 +4,7 @@ package app.semaphorechat.android.screens.stories
 
 import app.semaphorechat.android.screens.RemoveLinkModel
 import app.semaphorechat.android.screens.InstanceSignInModel
+import app.semaphorechat.android.screens.CodeSwitchModel
 import androidx.compose.runtime.Composable
 import app.semaphorechat.android.kit.stories.ALL_STORY_SIZES
 import app.semaphorechat.android.kit.stories.Story
@@ -148,6 +149,11 @@ private fun signInPage(rows: Load<List<InfoLine>>) = InstanceSignInModel(
     changeUrl = "https://chat.lumen.studio/#/admin/sign-in",
     failed = "Couldn't load the sign-in settings",
     rows = rows,
+    codeSwitch = CodeSwitchModel(
+        "Sign in with a code",
+        "People can sign in on a phone by scanning a code on a device where they're already signed in.",
+        on = true,
+    ),
 )
 
 private val SIGN_IN_ROWS = listOf(

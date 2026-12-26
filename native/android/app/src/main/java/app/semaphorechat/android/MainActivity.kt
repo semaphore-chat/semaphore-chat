@@ -390,6 +390,18 @@ internal fun Screens(
             }
         }
     }
+    // Signing in with a code ends with a short word on who is in.
+    LaunchedEffect(model) {
+        withContext(UiDispatcher) {
+            model.welcome.collect { text ->
+                if (text != null) {
+                    Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+                    model.welcomeShown()
+                }
+            }
+        }
+    }
+    val codeSignIn by model.codeSignIn.state.collectOnMain()
     SignedInNotifications(model)
     // The permission dialog. The join (or mic) it was asked for is kept in `voice`, which outlives
     // this activity: a rotation during the dialog still joins as the button said.
@@ -599,7 +611,11 @@ internal fun Screens(
             )
         },
     ) {
-        when (route) {
+        val entry = codeSignIn
+        if (entry != null) {
+            // Over whichever signed-out screen is up, and before its Back.
+            CodeSignInRoute(model, entry)
+        } else when (route) {
             Route.Start -> StartRoute(model)
             Route.Connect -> ConnectRoute(model, openWeb)
             Route.SignIn -> SignInRoute(model)

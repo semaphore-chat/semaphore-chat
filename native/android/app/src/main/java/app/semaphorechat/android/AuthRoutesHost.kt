@@ -12,7 +12,12 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
+import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import app.semaphorechat.android.screens.CodeSignInActions
+import app.semaphorechat.android.screens.CodeSignInScreen
+import app.semaphorechat.android.screens.CodeSignInScreenState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
@@ -80,8 +85,26 @@ internal fun SignInRoute(model: AppModel) {
                 }
             },
             onCancelBrowser = model.auth::cancelBrowserSignIn,
+            onTypeCode = model.codeSignIn::openTyping,
         )
     }
+}
+
+@Composable
+internal fun CodeSignInRoute(model: AppModel, state: CodeSignInScreenState) {
+    val store = model.codeSignIn
+    val actions = remember(store) {
+        CodeSignInActions(
+            onLettersChange = store::onLettersChange,
+            onSubmit = store::submit,
+            onConfirm = store::confirm,
+            onRetry = store::retry,
+            onPassword = store::usePassword,
+            onCancel = store::cancel,
+        )
+    }
+    BackHandler(onBack = store::cancel)
+    CodeSignInScreen(state, actions)
 }
 
 @Composable

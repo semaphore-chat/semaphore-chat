@@ -146,6 +146,24 @@
             </intent-filter>
         </activity>
 
+        <!-- A sign-in code opened from outside: the server's /#/link page sends the browser to an
+             intent for this package, app.semaphorechat.android://link?server=…&v=1&s=…. Any app may
+             send one, so core asks "Sign in to …?" before anything is sent. As the receiver above:
+             it shows nothing and brings MainActivity up. -->
+        <activity
+            android:name=".LinkSignInActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="app.semaphorechat.android" android:host="link" />
+            </intent-filter>
+        </activity>
+
         <!-- Share into the app from other apps (#1178): text, pictures, videos, audio and files
              (no */*, which would put the app in every share sheet, contacts and events included).
              It shows nothing: it checks the share and hands it to MainActivity in the app's own

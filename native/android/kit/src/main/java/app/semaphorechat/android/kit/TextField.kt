@@ -47,6 +47,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.VisualTransformation
 import app.semaphorechat.android.design.Icons
 import app.semaphorechat.android.design.Tokens
@@ -73,6 +76,20 @@ enum class TextFieldType(val keyboard: KeyboardType) {
     Search(KeyboardType.Text),
     Url(KeyboardType.Uri),
     Number(KeyboardType.Number),
+    /** A code read off another screen: capitals, shown in groups of four with a dash between. */
+    Code(KeyboardType.Ascii),
+}
+
+/** `KXRTWMPB` shown as `KXRT-WMPB`: the dash is drawn, not typed, so the cursor stays put. */
+private val InFours = VisualTransformation { text ->
+    val dashes = { letters: Int -> if (letters == 0) 0 else (letters - 1) / 4 }
+    TransformedText(
+        AnnotatedString(text.text.chunked(4).joinToString("-")),
+        object : OffsetMapping {
+            override fun originalToTransformed(offset: Int) = offset + dashes(offset)
+            override fun transformedToOriginal(offset: Int) = offset - offset / 5
+        },
+    )
 }
 
 /** `field` for forms, `round` for search and the composer. */
@@ -153,6 +170,14 @@ fun TextField(
                     autoCorrectEnabled = false,
                     capitalization = KeyboardCapitalization.None,
                 )
+            } else if (type == TextFieldType.Code) {
+                // Letters off another screen: capitals, and nothing that guesses or learns words.
+                KeyboardOptions(
+                    keyboardType = type.keyboard,
+                    imeAction = imeAction,
+                    autoCorrectEnabled = false,
+                    capitalization = KeyboardCapitalization.Characters,
+                )
             } else {
                 KeyboardOptions(keyboardType = type.keyboard, imeAction = imeAction)
             },
@@ -163,6 +188,8 @@ fun TextField(
             },
             visualTransformation = if (type == TextFieldType.Password && !visible) {
                 PasswordVisualTransformation()
+            } else if (type == TextFieldType.Code) {
+                InFours
             } else {
                 VisualTransformation.None
             },
@@ -176,7 +203,7 @@ fun TextField(
                     if (error != null) error(error)
                     if (contentType != null) {
                         this.contentType = contentType.autofill
-                    } else if (type == TextFieldType.Password) {
+                    } else if (type == TextFieldType.Password || type == TextFieldType.Code) {
                         // No hint is not enough: a password-type field would still be guessed at.
                         this.contentDataType = ContentDataType.None
                     }
