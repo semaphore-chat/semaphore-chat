@@ -25,6 +25,7 @@ import {
   EpochBump,
   PermissionsCacheService,
 } from '@/roles/permissions-cache.service';
+import { deleteInvitesOnlyFor } from '@/invite/invite-lifecycle.util';
 
 @Injectable()
 export class CommunityService {
@@ -431,9 +432,14 @@ export class CommunityService {
         lockChannels: () => tx.$queryRaw`
           SELECT "id" FROM "Channel" WHERE "communityId" = ${id}
           ORDER BY "id" FOR UPDATE`,
-        lockMemberships: () => tx.$queryRaw`
+        lockMemberships: async () => {
+          await tx.$queryRaw`
           SELECT "id" FROM "Membership" WHERE "communityId" = ${id}
-          ORDER BY "id" FOR UPDATE`,
+          ORDER BY "id" FOR UPDATE`;
+          // The invites next: deleting the account of a creator who is no
+          // longer a member takes them without waiting for anything here
+          await deleteInvitesOnlyFor(tx, id);
+        },
       });
 
       // Delete records that depend on channels/messages
@@ -467,7 +473,6 @@ export class CommunityService {
       // sounds), would cascade with these rows; release them first
       await releaseMessageFiles(tx, doomed);
       await releaseOwnedFiles(tx, { communityId: id });
-
       await tx.message.deleteMany({
         where: { channel: { communityId: id } },
       });

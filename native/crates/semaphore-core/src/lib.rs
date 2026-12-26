@@ -31,6 +31,7 @@ pub mod password;
 mod pkce;
 pub mod platform;
 pub mod player;
+pub mod qr;
 pub mod realtime;
 pub mod reception;
 pub mod redact;

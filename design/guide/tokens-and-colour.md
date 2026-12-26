@@ -131,6 +131,8 @@ The [Layouts](layouts.md) chapter says what changes at each width.
 |gutter|8|The gap between islands and the padding around the screen|
 |messageGutter|62|Width of the avatar column in a message row: wide enough for "12:59 PM" at `text.small`|
 |settingsColumn|820|Widest the settings content column gets (the section and its footer)|
+|codeSm|160|A small QrCode|
+|codeMd|200|A QrCode in a dialog|
 |touchTarget|44|The least a control takes a press over on the web on a touch screen|
 |leftColumn|288|Width of the left column|
 |rightColumn|264|Width of the right column|
@@ -265,6 +267,13 @@ not drawn. No client draws them yet.
 Use text on accent, danger and positive only through onAccent, onDanger and
 onPositive. Use
 accentText, not accent, when you want accent-coloured text.
+
+### The scannable code is not themed
+
+A QrCode is black on white in every theme, mode and intensity
+(`colour.code` in `design/colour.json`). A camera needs the contrast, and many
+scanners cannot read an inverted code. These two colours are not roles: nothing
+but the QrCode uses them.
 
 ### What the palette promises
 
