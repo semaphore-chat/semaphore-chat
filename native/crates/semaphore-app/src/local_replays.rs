@@ -262,6 +262,15 @@ struct Watching {
     changed: async_channel::Sender<()>,
 }
 
+impl Watching {
+    /// Lets go of the recording's files on `drop_on`, since that waits for the disk. The
+    /// follower's channel closes here, on the thread it listens on.
+    fn end(self, drop_on: &Handle) {
+        let bound = self.bound;
+        drop_on.spawn_blocking(move || drop(bound));
+    }
+}
+
 struct Bound {
     hold: Arc<Hold>,
     seconds: u32,
@@ -327,7 +336,7 @@ impl Drop for Watch {
             watching.take_if(|watching| watching.number == self.number)
         };
         if let Some(gone) = gone {
-            self.replays.drop_on.spawn_blocking(move || drop(gone));
+            gone.end(&self.replays.drop_on);
         }
     }
 }
@@ -666,7 +675,7 @@ impl LocalReplays {
             changed,
         });
         if let Some(last) = last {
-            self.drop_on.spawn_blocking(move || drop(last));
+            last.end(&self.drop_on);
         }
         self.wake();
         let watch = Watch {
