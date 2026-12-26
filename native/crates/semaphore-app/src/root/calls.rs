@@ -406,6 +406,15 @@ pub(super) struct Removal {
     _closed: Subscription,
 }
 
+/// The call's community (for "Share to channel", the voice menu's Timeout and Ban); `None` in a
+/// DM call or out of one.
+pub(super) fn call_community(core: &Core) -> Option<String> {
+    match core.voice().room {
+        Some(VoiceRoom::Channel { community_id, .. }) => community_id,
+        _ => None,
+    }
+}
+
 /// A tile's menu: its participant from the current call.
 pub(super) fn call_menu_model(
     core: &Core,
@@ -1016,7 +1025,7 @@ impl AppRoot {
             return;
         };
         // Read before the menu closes: a channel-list menu moderates in its own room's community.
-        let community = menu_community(self.calls.menu_room.as_ref(), Self::call_community(&core));
+        let community = menu_community(self.calls.menu_room.as_ref(), call_community(&core));
         match event {
             ParticipantMenuEvent::ViewProfile { user_id } => {
                 self.calls.menu = None;

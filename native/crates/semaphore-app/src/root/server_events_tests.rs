@@ -80,6 +80,30 @@ fn homes_notifications_link_opens_the_servers_centre(cx: &mut TestAppContext) {
     assert!(open(cx));
 }
 
+#[gpui_kit::test]
+fn a_clips_download_asks_the_app_where_to_save_it(cx: &mut TestAppContext) {
+    let rig = app_rig(cx, false);
+    let asked = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen = asked.clone();
+    cx.update(|cx| {
+        cx.set_global(crate::Seams {
+            pick_files: Rc::new(|_, _| gpui_kit::Task::ready(None)),
+            save_path: Rc::new(move |name, _| {
+                seen.borrow_mut().push(name.to_owned());
+                gpui_kit::Task::ready(Ok(None))
+            }),
+            open_url: Rc::new(|_, _| {}),
+            open_path: Rc::new(|_, _| {}),
+        })
+    });
+    on_server(&rig, cx, |_, _, cx| {
+        cx.emit(ServerEvent::ClipDownload(super::downloads::Download::new(
+            "clip.mp4", "file-1",
+        )))
+    });
+    assert_eq!(*asked.borrow(), ["clip.mp4"]);
+}
+
 struct NoSecrets;
 impl SecretStore for NoSecrets {
     fn load(&self, _: String) -> Result<Option<String>, CoreError> {

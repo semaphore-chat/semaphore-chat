@@ -8,10 +8,12 @@
 use super::AppRoot;
 use super::admin::AdminArea;
 use super::community::CommunityAdmin;
+use super::downloads::Download;
 use super::inbox::{mention_tag, popup_tag};
 use super::moderation::Moderation;
 use super::prejoin::PreJoinArea;
 use super::rejoin::CallMemory;
+use super::replay::Replay;
 use super::roles::Roles;
 use super::server_account::ServerAccount;
 use crate::conversation::ConversationPane;
@@ -53,6 +55,8 @@ pub(super) enum ServerEvent {
     SoundPreviewStopped,
     /// Home's invite card was dismissed: the app saves that on this device.
     InviteCardDismissed,
+    /// A clip of the library is to be saved: the app asks where, and writes it.
+    ClipDownload(Download),
 }
 
 /// The inbox's views, data and notifications for one session with one server.
@@ -97,6 +101,7 @@ pub struct ServerRoot {
     pub(super) admin: AdminArea,
     pub(super) account: ServerAccount,
     pub(super) prejoin: PreJoinArea,
+    pub(super) replay: Replay,
     /// The call to rejoin after a restart. Outlives the session: looked for once a run.
     pub(super) call_memory: CallMemory,
     /// How times are shown, and core's clock.
@@ -169,6 +174,7 @@ impl ServerRoot {
             admin: AdminArea::default(),
             account: ServerAccount::default(),
             prejoin: PreJoinArea::default(),
+            replay: Replay::default(),
             call_memory: CallMemory::default(),
             time,
             clock,
@@ -208,6 +214,7 @@ impl ServerRoot {
         self.drop_moderation();
         self.drop_admin();
         self.drop_prejoin();
+        self.drop_replay();
     }
 
     pub(super) fn go_back(&mut self, cx: &mut Context<Self>) {
@@ -231,6 +238,7 @@ impl ServerRoot {
     /// What these areas do about a core event, called by the app at the point of its own handling
     /// where it always was.
     pub(super) fn manage_on_core(&mut self, event: &CoreEvent, cx: &mut Context<Self>) {
+        self.replay_on_core(event, cx);
         self.community_on_core(event, cx);
         self.roles_on_core(event, cx);
         self.moderation_on_core(event, cx);

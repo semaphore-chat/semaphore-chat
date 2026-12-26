@@ -219,8 +219,6 @@ pub struct AppRoot {
     onboarding: onboarding::Onboarding,
     /// W4: incoming calls, DM calls, the participant menu, soundboard, the call slot, debug panel.
     calls: calls::Calls,
-    /// W4: capture, the clip library and sharing (`replay`).
-    replay: replay::Replay,
     /// UI freeze hubs: WA, WM, WU, WP (each lane reads its own).
     #[allow(dead_code)]
     media_area: media::MediaArea,
@@ -426,7 +424,6 @@ impl AppRoot {
             onboarding: onboarding::Onboarding::default(),
             calls: calls::Calls::default(),
             call_live,
-            replay: replay::Replay::default(),
             media_area: media::MediaArea::default(),
             u9: u9::U9Area::default(),
             updates,
@@ -1309,7 +1306,6 @@ impl AppRoot {
         self.account_on_core(event, cx);
         self.onboarding_on_core(event, cx);
         self.calls_on_core(event, cx);
-        self.replay_on_core(event, cx);
         self.server_root
             .update(cx, |server, cx| server.manage_on_core(event, cx));
         self.media_on_core(event, cx);
@@ -1423,7 +1419,6 @@ impl AppRoot {
                 // this one's switch carries over.
                 self.media_apply_third_party(false, cx);
                 self.drop_calls();
-                self.drop_replay();
                 // A change of server still asking in Settings has no session to leave any more.
                 self.close_change_server(cx);
                 // This session's notices go with it: none waits on the sign-in screen.
@@ -2513,7 +2508,7 @@ impl AppRoot {
                     .update(cx, |server, cx| server.account_overlays(cx)),
             );
             overlays.extend(self.calls_overlays(window, cx));
-            overlays.extend(self.replay_overlays(cx));
+            overlays.extend(self.server_root.read(cx).replay_overlays());
             overlays.extend(self.server_root.update(cx, |server, cx| {
                 let mut overlays = server.community_overlays(cx);
                 overlays.extend(server.roles_overlays(cx));
