@@ -31,7 +31,7 @@ mod preview;
 mod recorder;
 mod store;
 
-pub use clip::{ClipError, ClipInfo, ClipOptions, sweep_clips, write_clip};
+pub use clip::{ClipError, ClipInfo, ClipOptions, ClipSound, sweep_clips, write_clip};
 pub use format::{
     CodecParams, Header, MAGIC, MAX_RECORD_BYTES, Record, Track, VERSION, decode_person_file,
     encode_person_file,
