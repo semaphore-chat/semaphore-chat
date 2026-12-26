@@ -340,7 +340,7 @@ impl Core {
             return Ok(());
         }
         if let Err(error) = self.close_show_code().await {
-            log::warn!("closing the sign-in code on sign-out: {error}");
+            log::debug!("closing the sign-in code on sign-out: {error}");
         }
         // Before the session goes: leaving tells the server, and a call mustn't outlive a sign-out.
         if self.read(|state| state.voice.channel_id.is_some() || state.voice.room.is_some())

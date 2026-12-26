@@ -972,8 +972,7 @@ impl Core {
         deadline_ms: u64,
     ) -> Option<(Secret, Secret, u64)> {
         let server = server_name(&pending.server_url);
-        let secrets = pkce::random_token();
-        let Ok(verifier) = secrets else {
+        let Ok(verifier) = pkce::random_token() else {
             self.fail_code_sign_in(
                 number,
                 CodeSignInFailure::DidNotFinish,
