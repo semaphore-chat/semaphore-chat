@@ -40,6 +40,8 @@ import app.semaphorechat.android.kit.voice.SoundTile
 import app.semaphorechat.android.kit.voice.SoundTileState
 import app.semaphorechat.android.kit.voice.SpeakingAvatar
 import app.semaphorechat.android.kit.voice.VideoTile
+import androidx.compose.ui.Alignment
+import app.semaphorechat.android.kit.voice.Viewfinder
 import app.semaphorechat.android.kit.voice.VoiceParticipant
 import app.semaphorechat.android.kit.voice.gridBucket
 import androidx.compose.runtime.CompositionLocalProvider
@@ -413,6 +415,12 @@ val VOICE_KIT_STORIES: List<Story> = listOf(
         Box(Modifier.fillMaxSize().padding(Tokens.Space.Md)) {
             VideoTile(person, gridBucket(1), person.video, Modifier.fillMaxSize())
         }
+    },
+    Story("kit-viewfinder") {
+        Box(Modifier.fillMaxSize().padding(Tokens.Space.Md)) { Viewfinder(FakeVideoSurface, Modifier.align(Alignment.Center)) }
+    },
+    Story("kit-viewfinder-waiting") {
+        Box(Modifier.fillMaxSize().padding(Tokens.Space.Md)) { Viewfinder(null, Modifier.align(Alignment.Center)) }
     },
     Story("kit-video-tile-badges") {
         // Every mark over a video tile, across the buckets that size the chips.

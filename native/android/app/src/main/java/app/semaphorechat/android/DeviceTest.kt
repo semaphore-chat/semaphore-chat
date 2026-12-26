@@ -26,6 +26,8 @@ import io.livekit.android.LiveKit
 import io.livekit.android.renderer.TextureViewRenderer
 import io.livekit.android.room.Room
 import io.livekit.android.room.track.LocalVideoTrack
+import io.livekit.android.room.track.LocalVideoTrackOptions
+import io.livekit.android.room.track.VideoPreset169
 import java.nio.FloatBuffer
 import kotlin.concurrent.thread
 import kotlinx.coroutines.CoroutineDispatcher
@@ -39,6 +41,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import livekit.org.webrtc.Camera2Enumerator
 import livekit.org.webrtc.CameraVideoCapturer
+import livekit.org.webrtc.VideoFrame
+import livekit.org.webrtc.VideoSink
 
 private const val TAG = "SemaphoreDeviceTest"
 
@@ -79,14 +83,29 @@ interface CameraEvents {
 
     /** It closed without being asked to. */
     fun stopped()
+
+    /** Who reads the frames' pixels, asked once per start; null for a preview alone. */
+    fun frames(): FrameReader? = null
 }
+
+/** A reader of a camera's frames, called on the camera's own thread. */
+interface FrameReader {
+    /** Whether this frame is wanted. Asked for every frame. */
+    fun wants(): Boolean
+
+    /** The brightness of a wanted frame. */
+    fun read(frame: LumaFrame)
+}
+
+/** A frame's brightness plane: [height] rows of [stride] bytes, the first [width] of each used. */
+class LumaFrame(val data: ByteArray, val width: Int, val height: Int, val stride: Int)
 
 /**
  * One thread's worth of work for every test: a camera opens and closes slowly, so never on the main
  * thread, and in order, so one page's release is over before the next page's open.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
-private val DEVICE_WORK: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(1)
+internal val DEVICE_WORK: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(1)
 
 /**
  * Settings > Voice & video's mic and camera test. It runs only while its page is on screen (see
@@ -309,6 +328,7 @@ class AndroidCameraSource(context: Context) : CameraSource {
     private var room: Room? = null
     private var track: LocalVideoTrack? = null
     private var preview: Preview? = null
+    private var sink: VideoSink? = null
 
     override fun canFlip(): Boolean {
         val manager = app.getSystemService(CameraManager::class.java) ?: return false
@@ -343,8 +363,16 @@ class AndroidCameraSource(context: Context) : CameraSource {
                     override fun onCameraClosed() = events.stopped()
                 },
             )
-            val created = opened.localParticipant.createVideoTrack(name = "camera-test", capturer = capturer)
+            val created = opened.localParticipant.createVideoTrack(
+                name = "camera-test",
+                capturer = capturer,
+                options = LocalVideoTrackOptions(captureParams = VideoPreset169.H720.capture),
+            )
             track = created
+            events.frames()?.let { reader ->
+                sink = VideoSink { frame -> if (reader.wants()) luma(frame)?.let(reader::read) }
+                    .also(created::addRenderer)
+            }
             shown = Preview(opened, created).also { preview = it }
             created.startCapture()
             true
@@ -359,12 +387,29 @@ class AndroidCameraSource(context: Context) : CameraSource {
         preview?.close()
         preview = null
         track?.let {
+            sink?.let { reading -> runCatching { it.removeRenderer(reading) } }
             runCatching { it.stopCapture() }
             runCatching { it.dispose() }
         }
         track = null
+        sink = null
         room?.let { runCatching { it.release() } }
         room = null
+    }
+
+    /** A copy of [frame]'s Y plane: the frame itself is the camera's again after this. */
+    private fun luma(frame: VideoFrame): LumaFrame? {
+        val planes = runCatching { frame.buffer.toI420() }.getOrNull() ?: return null
+        return try {
+            val stride = planes.strideY
+            val y = planes.dataY.duplicate()
+            // The last row may end at its width rather than its stride.
+            val data = ByteArray(stride * planes.height)
+            y.get(data, 0, minOf(y.remaining(), data.size))
+            LumaFrame(data, planes.width, planes.height, stride)
+        } finally {
+            planes.release()
+        }
     }
 
     /** Lets go of its renderers before the track goes: a disposed track takes no calls. */

@@ -15,9 +15,9 @@ hyphens. The export `States` in `KitButton.stories.tsx` is `kit-button--states`.
 The stories show each component in dark, light and tinted colour, and in its
 states. Copy from them, not from a picture.
 
-Sixty-five components exist so far: Text, Button, Icon, IconButton, PillButton (native kit only so far), KeyCap,
+Sixty-six components exist so far: Text, Button, Icon, IconButton, PillButton (native kit only so far), KeyCap,
 Tabs, Switch, Checkbox, RadioGroup, Slider, TrimTimeline (web kit only so far), TextField, SelectField, Avatar,
-AvatarStack, MediaTile, SplitHandle (native kit only), VideoPreview, Badge, Pill, Spinner, LinearProgress, SignalBars,
+AvatarStack, MediaTile, SplitHandle (native kit only), VideoPreview, Viewfinder (Android kit only), Badge, Pill, Spinner, LinearProgress, SignalBars,
 MediaLoading, LevelMeter, QrCode, Skeleton, Alert, LoadState,
 Toast, TransferStack (native only), ListRow, ActionArea (web kit only so far), PickerGrid, Table, Menu, Popover, Tooltip, Dialog, ConfirmDialog, MediaViewer, Island,
 Card, Sheet, Dock, DockDivider, DockItem, Stack, CallStack, CallFooter, PanelPane, and the chat pieces
@@ -1154,6 +1154,19 @@ height". The pointer drag is the screen's (it measures the panes), begun by
 On the web the separator is part of ChatPane (`onCallRatio`); in the native
 client it is this component. Stories: `kit-split-handle`,
 `kit-split-handle-light`.
+
+## Viewfinder
+
+What the camera sees while the app looks for something in it: a 3:4 box, at most the left column's
+width, cropped and never mirrored, with a camera mark until the first frame. It has no controls and
+says nothing to a screen reader: the screen's words say what to point at.
+
+**Use it when** the screen reads something off the camera, such as a sign-in code.
+
+**Do not use it when** you show a call participant (MediaTile).
+
+**In the native kit** it is Android's `Viewfinder` (`kit/voice/VideoTile.kt`): only the phone scans,
+so the web and desktop kits have none yet. Stories: `kit-viewfinder`, `kit-viewfinder-waiting`.
 
 ## VideoPreview
 

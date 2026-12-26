@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -118,6 +120,35 @@ internal fun BoxScope.PictureView(video: VideoSurface, fit: Boolean, mirror: Boo
 
 /** A mute mark's size on a video tile. */
 internal fun videoBadgeSize(bucket: GridBucket): Dp = if (bucket == GridBucket.Crowd) 16.dp else 20.dp
+
+/**
+ * What the camera sees while the app looks for something in it: a 3:4 box, cropped, never
+ * mirrored, with a camera mark until [video]'s first frame. It says nothing to TalkBack: the
+ * screen's own words say what to point at.
+ */
+@Composable
+fun Viewfinder(video: VideoSurface?, modifier: Modifier = Modifier) {
+    val palette = Kit.palette
+    Box(
+        modifier = modifier
+            .widthIn(max = Tokens.Layout.LeftColumn)
+            .fillMaxWidth()
+            .aspectRatio(VIEWFINDER_RATIO)
+            .clip(RoundedCornerShape(Tokens.Radius.Card))
+            .background(palette.standOutFill(Kit.surface))
+            .clearAndSetSemantics { },
+    ) {
+        Icon(
+            Icons.Video,
+            contentDescription = null,
+            tint = palette.text,
+            modifier = Modifier.align(Alignment.Center).size(Tokens.Icon.Xl).alpha(Tokens.State.Disabled),
+        )
+        if (video != null && !LocalPicturesOff.current) PictureView(video, fit = false)
+    }
+}
+
+private const val VIEWFINDER_RATIO = 3f / 4f
 
 /**
  * One person's tile with their video (the web's video `MediaTile`): the camera filling the tile,

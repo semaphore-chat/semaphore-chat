@@ -665,6 +665,21 @@ class AppModel(
         }?.let(codeSignIn::openLink)
     }
 
+    /**
+     * "Type the code" from the scanner. The letters are for one server: on its sign-in screen the
+     * field opens, and before a server is chosen the connect screen says to enter its address.
+     */
+    fun typeInsteadOfScanning() {
+        if (navigator.top == Route.SignIn && signInState.value?.server?.codeLabel != null) {
+            codeSignIn.openTyping()
+            return
+        }
+        codeSignIn.cancel()
+        if (navigator.top == Route.Connect) {
+            connectState.update { it.copy(notice = uniffi.semaphore.codeSignInWords().typeNeedsServer) }
+        }
+    }
+
     /** "Use a password" for a code from outside: [server]'s sign-in screen, unless it is showing. */
     private fun passwordSignInOn(server: String) {
         // The server's sign-in stays behind the connect screen after Back and "Use another server".

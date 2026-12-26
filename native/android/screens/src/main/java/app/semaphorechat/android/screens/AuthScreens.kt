@@ -26,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.ImeAction
 import app.semaphorechat.android.design.Tokens
+import app.semaphorechat.android.kit.Divider
 import app.semaphorechat.android.kit.Alert
 import app.semaphorechat.android.kit.AlertAction
 import app.semaphorechat.android.kit.AlertSeverity
@@ -162,6 +163,9 @@ internal fun startUnreachableText(state: StartState.Unreachable): Pair<String, S
     else -> "${hostOf(state.server)} had a problem" to state.message
 }
 
+/** The way to the scanner: core's words for it. */
+data class ScanEntry(val label: String, val hint: String, val onScan: () -> Unit)
+
 /**
  * Connect: the server's address and a probe of it. The scheme is chosen beside the host field;
  * a pasted full URL fills both. A `https://` server that answers goes on to sign-in by itself; a
@@ -176,9 +180,17 @@ fun ConnectScreen(
     onConnect: () -> Unit,
     onContinue: () -> Unit,
     onOpenWeb: (String) -> Unit,
+    /** "Scan a code", or null on a phone with no camera. */
+    scan: ScanEntry? = null,
 ) {
     AuthFrame {
-        // "Scan a code", with core's hint under it and a divider, goes here once the app can scan.
+        scan?.let {
+            Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+                Button(it.label, onClick = it.onScan, variant = ButtonVariant.Primary, size = ButtonSize.Lg, fullWidth = true)
+                Text(it.hint, variant = TextVariant.Meta, tone = TextTone.Secondary)
+            }
+            Divider()
+        }
         Text(ConnectText.TITLE, variant = TextVariant.Title, heading = true)
         Text(ConnectText.INTRO, tone = TextTone.Secondary)
         state.notice?.let { Alert(AlertSeverity.Info, it, announce = false) }
@@ -238,7 +250,7 @@ fun ConnectScreen(
         Button(
             label = if (state.insecure != null) ConnectText.CONTINUE else ConnectText.CONNECT,
             onClick = if (state.insecure != null) onContinue else onConnect,
-            variant = ButtonVariant.Primary,
+            variant = if (scan == null) ButtonVariant.Primary else ButtonVariant.Soft,
             size = ButtonSize.Lg,
             fullWidth = true,
             loading = state.probing,
@@ -267,6 +279,8 @@ fun SignInScreen(
     onBrowser: () -> Unit = {},
     onCancelBrowser: () -> Unit = {},
     onTypeCode: () -> Unit = {},
+    /** "Scan a code", or null on a phone with no camera; shown only where codes are offered. */
+    scan: ScanEntry? = null,
     /** An opened invite link waits for this sign-in. */
     inviteWaiting: Boolean = false,
 ) {
@@ -328,8 +342,11 @@ fun SignInScreen(
                 onCancelBrowser,
             )
         }
-        // Signing in with a code from another device. "Scan a code" goes above it once the app can.
+        // Signing in with a code from another device.
         state.server.codeLabel?.let {
+            scan?.let { entry ->
+                Button(entry.label, onClick = entry.onScan, size = ButtonSize.Lg, fullWidth = true, enabled = !busy)
+            }
             Button(it, onClick = onTypeCode, size = ButtonSize.Lg, fullWidth = true, enabled = !busy)
         }
         Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {

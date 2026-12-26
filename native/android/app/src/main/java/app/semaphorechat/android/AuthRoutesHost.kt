@@ -12,6 +12,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
+import uniffi.semaphore.codeSignInWords
 import uniffi.semaphore.formatTypedCode
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
@@ -25,6 +26,7 @@ import androidx.compose.ui.platform.LocalContext
 import app.semaphorechat.android.kit.UiDispatcher
 import app.semaphorechat.android.kit.collectOnMain
 import app.semaphorechat.android.screens.ConnectScreen
+import app.semaphorechat.android.screens.ScanEntry
 import app.semaphorechat.android.screens.SignInScreen
 import app.semaphorechat.android.screens.RegisterScreen
 import app.semaphorechat.android.screens.ForgotPasswordScreen
@@ -41,6 +43,7 @@ internal fun StartRoute(model: AppModel) {
 @Composable
 internal fun ConnectRoute(model: AppModel, openWeb: (String) -> Unit) {
     val state by model.connect.collectOnMain()
+    val scan = scanEntry(model)
     ConnectScreen(
         state,
         onSchemeChange = model::onSchemeChange,
@@ -48,6 +51,7 @@ internal fun ConnectRoute(model: AppModel, openWeb: (String) -> Unit) {
         onConnect = model::connect,
         onContinue = model::continueInsecure,
         onOpenWeb = openWeb,
+        scan = scan,
     )
 }
 
@@ -58,6 +62,7 @@ internal fun SignInRoute(model: AppModel) {
     val state by model.signIn.collectOnMain()
     val browser by model.auth.browser.collectOnMain()
     val inviteWaiting by model.inviteWaiting.collectOnMain()
+    val scan = scanEntry(model)
     state?.let {
         SignInScreen(
             it,
@@ -88,13 +93,26 @@ internal fun SignInRoute(model: AppModel) {
             },
             onCancelBrowser = model.auth::cancelBrowserSignIn,
             onTypeCode = model.codeSignIn::openTyping,
+            scan = scan,
         )
+    }
+}
+
+/** "Scan a code" for the signed-out screens, or null on a phone with no camera. */
+@Composable
+private fun scanEntry(model: AppModel): ScanEntry? {
+    val context = LocalContext.current
+    val onScan = rememberScanTap(model.codeSignIn::openScanning)
+    return remember(context) { canScan(context) }.takeIf { it }?.let {
+        val words = remember { codeSignInWords() }
+        ScanEntry(words.scanACode, words.scanACodeHint, onScan)
     }
 }
 
 @Composable
 internal fun CodeSignInRoute(model: AppModel, state: CodeSignInScreenState) {
     val store = model.codeSignIn
+    val context = LocalContext.current
     val actions = remember(store) {
         CodeSignInActions(
             onLettersChange = store::onLettersChange,
@@ -103,11 +121,20 @@ internal fun CodeSignInRoute(model: AppModel, state: CodeSignInScreenState) {
             onConfirm = store::confirm,
             onRetry = store::retry,
             onPassword = store::usePassword,
+            onType = model::typeInsteadOfScanning,
+            onSettings = { PushIntents.open(context, PushIntents.appDetails(context)) },
             onCancel = store::cancel,
         )
     }
     BackHandler(onBack = store::cancel)
-    CodeSignInScreen(state, actions)
+    val shown = if (state is CodeSignInScreenState.Scanning) {
+        val words = remember { codeSignInWords() }
+        val (view, problem) = scanCamera(model, words)
+        state.copy(video = view.video, hint = view.hint, problem = problem)
+    } else {
+        state
+    }
+    CodeSignInScreen(shown, actions)
 }
 
 @Composable

@@ -477,7 +477,7 @@ fun voiceSettingsModel(settings: MediaSettings, mic: MicState?) = VoiceSettingsM
 
 private const val METER_REFRESH_MS = 100L
 
-private val NO_ROOM = kotlinx.coroutines.flow.MutableStateFlow<CallRoomRef?>(null)
+internal val NO_ROOM = kotlinx.coroutines.flow.MutableStateFlow<CallRoomRef?>(null)
 
 private val NO_CALL_SOUNDS = kotlinx.coroutines.flow.MutableStateFlow(app.semaphorechat.android.screens.CallSoundsModel())
 

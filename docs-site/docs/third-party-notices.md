@@ -11,6 +11,11 @@ The native apps carry their notices with them:
 | Windows portable zip | `LICENSE.md` and `THIRD-PARTY-LICENCES.txt` in the zip |
 | Android | In the app's settings, **Third-party licenses** |
 
+## ZXing (Android)
+
+The Android app reads sign-in QR codes with [ZXing](https://github.com/zxing/zxing) core, under the
+[Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0).
+
 ## FFmpeg (LGPL)
 
 The Windows and Linux apps statically include libwebrtc, in the prebuilt form published by
