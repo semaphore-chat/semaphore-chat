@@ -324,6 +324,41 @@ export const ThemeGradientLight = story({ looks: { mode: 'light', lightTheme: 's
 /** A high contrast theme: outlined islands and stronger text. */
 export const ThemeHighContrast = story({ looks: { mode: 'light', lightTheme: 'permanent-marker' } });
 
+/* One ordinary chat in every named theme, one story each, so the UI review shows them all. */
+export const ThemeMidnightChat = story({ looks: { darkTheme: 'midnight' } });
+export const ThemeBlueHourChat = story({ looks: { darkTheme: 'blue-hour' } });
+export const ThemeLightsOutChat = story({ looks: { darkTheme: 'lights-out' } });
+export const ThemeGlowStickChat = story({ looks: { darkTheme: 'glow-stick' } });
+export const ThemeEmberChat = story({ looks: { darkTheme: 'ember' } });
+export const ThemeCherryColaChat = story({ looks: { darkTheme: 'cherry-cola' } });
+export const ThemeEspressoChat = story({ looks: { darkTheme: 'espresso' } });
+export const ThemePineChat = story({ looks: { darkTheme: 'pine' } });
+export const ThemeDeepSeaChat = story({ looks: { darkTheme: 'deep-sea' } });
+export const ThemeNorthernLightsChat = story({ looks: { darkTheme: 'northern-lights' } });
+export const ThemeLastCallChat = story({ looks: { darkTheme: 'last-call' } });
+export const ThemeArcadeChat = story({ looks: { darkTheme: 'arcade' } });
+export const ThemeGraphiteChat = story({ looks: { darkTheme: 'graphite' } });
+export const ThemeThunderChat = story({ looks: { darkTheme: 'thunder' } });
+export const ThemeOldPennyChat = story({ looks: { darkTheme: 'old-penny' } });
+export const ThemeSwampChat = story({ looks: { darkTheme: 'swamp' } });
+export const ThemeGrapeSodaChat = story({ looks: { darkTheme: 'grape-soda' } });
+export const ThemeChalkboardChat = story({ looks: { darkTheme: 'chalkboard' } });
+export const ThemeFreshPaintChat = story({ looks: { mode: 'light', lightTheme: 'fresh-paint' } });
+export const ThemeNewsprintChat = story({ looks: { mode: 'light', lightTheme: 'newsprint' } });
+export const ThemeFireTruckChat = story({ looks: { mode: 'light', lightTheme: 'fire-truck' } });
+export const ThemeLemonadeChat = story({ looks: { mode: 'light', lightTheme: 'lemonade' } });
+export const ThemeTaxiChat = story({ looks: { mode: 'light', lightTheme: 'taxi' } });
+export const ThemeMintChipChat = story({ looks: { mode: 'light', lightTheme: 'mint-chip' } });
+export const ThemeMatchaChat = story({ looks: { mode: 'light', lightTheme: 'matcha' } });
+export const ThemePeachChat = story({ looks: { mode: 'light', lightTheme: 'peach' } });
+export const ThemeBubblegumChat = story({ looks: { mode: 'light', lightTheme: 'bubblegum' } });
+export const ThemeBeachDayChat = story({ looks: { mode: 'light', lightTheme: 'beach-day' } });
+export const ThemeSherbetChat = story({ looks: { mode: 'light', lightTheme: 'sherbet' } });
+export const ThemePoolPartyChat = story({ looks: { mode: 'light', lightTheme: 'pool-party' } });
+export const ThemeCloudyChat = story({ looks: { mode: 'light', lightTheme: 'cloudy' } });
+export const ThemeLilacChat = story({ looks: { mode: 'light', lightTheme: 'lilac' } });
+export const ThemePermanentMarkerChat = story({ looks: { mode: 'light', lightTheme: 'permanent-marker' } });
+
 /** A conversation in #general: day and unread separators, quote, image and file, reactions, replies, a mention of you. */
 export const Phone = story();
 

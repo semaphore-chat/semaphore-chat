@@ -569,6 +569,7 @@ picked).
 |`swatches`|a list of `value` (`#rrggbb`) and `label`|none (required)|The ready-made colours. `label` names each swatch for screen readers and as its tooltip.|
 |`helper`|text|none|A line of help under the hex field.|
 |`disabled`|true, false|false|Nothing can change it.|
+|`onPreview`|a function|none|Web only so far. Adds a ColourPicker at the end of the hex field, named "`label` picker". Called with each color passed over while it is dragged and with none when that ends: draw it without saving. `onChange` gets the settled color once.|
 |`labelHidden`|true, false|false|Hides the label from the eye (a heading above already says it). It still names the group.|
 
 On a touch screen (a coarse pointer) each swatch takes a press over
@@ -595,7 +596,32 @@ draws a name in a colour on the dark and light themes, and `ColourDot` marks a r
 Stories: `kit-colour-field--default`, `kit-colour-field--custom`,
 `kit-colour-field--disabled`, `kit-colour-field--narrow`,
 `kit-colour-field--light`, `kit-colour-field--tinted`,
-`kit-colour-field--none`. Desktop also `--invalid`.
+`kit-colour-field--none`, `kit-colour-field--picker`,
+`kit-colour-field--picker-narrow-light`. Desktop also `--invalid`.
+
+## ColourPicker
+
+The browser's own color picker (`input type="color"`) behind a round swatch of
+the current color, with the tooltip "Pick a color". Web only so far; the desktop
+and Android kits follow.
+
+**Use it when** a color that can be anything is worth finding by eye. It is
+normally part of a ColourField (`onPreview`), beside the hex field.
+
+**Do not use it when** the choice is one of a fixed few (RadioGroup, or a
+ColourField's swatches alone), or alone where someone must be able to type the
+color.
+
+|Prop|Values|Default|Meaning|
+|---|---|---|---|
+|`label`|text|none (required)|The accessible name.|
+|`value`|`#rrggbb`|none (required)|The color the swatch shows.|
+|`onPreview`|a function|none|Each color passed over while picking, then none once the choice is made.|
+|`onChange`|a function|none (required)|Called once with the color the picker rested on for 600 ms, or had when it lost focus or went away. Not called when that is the color it started on.|
+|`disabled`|true, false|false|Nothing can change it.|
+
+On a touch screen it takes a press over `layout.touchTarget`. Stories:
+`kit-colour-field--picker`, `kit-colour-field--picker-narrow-light`.
 
 ## ThemeGrid
 
