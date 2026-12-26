@@ -10,6 +10,7 @@
     "check": "astro check",
     "build": "astro build",
     "check:site": "node scripts/check.mjs dist",
+    "smoke": "node scripts/smoke.mjs dist",
     "serve": "node scripts/serve.mjs dist 4321"
   },
   "dependencies": {
@@ -21,6 +22,7 @@
     "@astrojs/check": "^0.9.12",
     "@types/node": "^26.6.12",
     "node-html-parser": "^9.0.22",
+    "playwright-core": "1.65.2",
     "typescript": "~5.9"
   }
 }

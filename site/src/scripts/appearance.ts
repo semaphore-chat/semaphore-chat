@@ -31,6 +31,13 @@ export function appearance() {
   match();
   lt.addEventListener('change', match);
   lt.addEventListener('change', syncMode);
+  system.addEventListener('change', () => {
+    if (choices.light !== 'system') return;
+    lt.checked = system.matches;
+    syncMode();
+    match();
+    paint();
+  });
 
   const roles = Object.keys(derivePalette(BLUE, 'dark', 'balanced'));
   const setVars = (el: HTMLElement, palette: Record<string, string> | null, pre = '--') =>

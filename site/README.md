@@ -11,6 +11,7 @@ The app's colors and icons come straight from the repository (`shared/src/theme/
 Run from the repository root:
 
 ```bash
+PORTS=()
 site() { docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e ASTRO_TELEMETRY_DISABLED=1 \
   -e SITE_PUBLIC -e SITE_VIDEO_DIR=${VIDEOS:+/video} ${VIDEOS:+-v "$VIDEOS:/video:ro"} \
   -v "$PWD:/repo" -w /repo/site "${PORTS[@]}" node:24-alpine "$@"; }
@@ -19,14 +20,17 @@ site npm ci              # install from the lock file
 site npm run check       # types
 site npm run build       # into site/dist/
 site npm run check:site  # links, titles, descriptions, other domains, text without JavaScript
+site npm run smoke       # every page in Chrome (needs Chrome and playwright-core)
 PORTS=(-p 4321:4321); site npm run serve   # dist/ with its headers on http://localhost:4321
 ```
 
 ## Not public yet
 
-By default every page carries `noindex` and `robots.txt` blocks everything. **To launch, build
-with `SITE_PUBLIC=1`**: pages lose `noindex` and `robots.txt` allows search engines and AI
-crawlers. Go through `CLAIMS.md` ("Open before launch") first.
+By default every page carries a `noindex` meta tag, `dist/_headers` sends `X-Robots-Tag: noindex`
+for `/*`, and there is no sitemap. `robots.txt` still allows crawling so search engines read the
+`noindex` tag. **To launch, build with `SITE_PUBLIC=1`**: pages lose `noindex`, the header and
+sitemap rules change to the public ones (`robots.txt` links the sitemap and the sitemap is
+written). Go through `CLAIMS.md` ("Open before launch") first.
 
 ## Videos
 

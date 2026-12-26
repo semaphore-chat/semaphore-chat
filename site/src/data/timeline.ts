@@ -1,5 +1,5 @@
-// The why-leave page's dated lines and their sources, from the preview's TIMELINE.md and
-// PAYWALL-HISTORY.md. Open every source and check the wording before launch (CLAIMS.md).
+// The why-leave page's dated lines and their sources, from the preview's notes.
+// Open every source and check the wording before launch (CLAIMS.md).
 export type Links = [name: string, url: string][];
 export const PRIVACY: [date: string, what: string, sources: Links][] = [
   ["April 2024", "A site called Spy Pet is caught scraping Discord servers and selling access to the messages; Discord bans its accounts.", [["404 Media", "https://www.404media.co/discord-shuts-down-spy-pet-bots-that-scraped-sold-user-messages/"]]],

@@ -7,7 +7,7 @@ import { $$ } from './dom';
 import { load } from './video';
 
 export function trimmer() {
-for(const box of $$('.rep')){const R=box.shadowRoot;
+for(const box of $$('.rep')){const R=box.shadowRoot;if(!R)continue;
 const $=q=>R.querySelector(q),dlg=$('#dlg'),V=$('#v'),pic=$('#pic'),tl=$('#tl'),cv=$('#cv'),find=$('#find'),HS=$('#hs'),HE=$('#he');
 const MIN=1,LOOP=20,HW=22,G=28,EDGE=56,PIC=.12,calm=matchMedia('(prefers-reduced-motion:reduce)'); // G: room at both sides where the ends stand at 0:00 and at the newest moment. EDGE: room the clip keeps from the sides when zoomed in
 const BLEED=16; // the timeline element is this much wider than what is drawn, on each side, so an end at the very edge keeps 44 px
@@ -83,7 +83,7 @@ function draw(){
  const k=held&&(held.k=='a'||held.k=='b')&&held.k;$('#bigt').textContent=mm(k=='b'?b:h);$('#bigs').textContent=k?(k=='a'?'Start':'End')+' · clip is '+span(b-a):ago(h);
  find.setAttribute('aria-valuemax',max);find.setAttribute('aria-valuenow',r1(h));find.setAttribute('aria-valuetext',mm(h)+', '+ago(h)+(h>=a&&h<=b?', in your clip':''));
  for(const[e,v,l,u]of[[HS,a,0,b-MIN],[HE,b,a+MIN,max]]){e.setAttribute('aria-valuemin',r1(l));e.setAttribute('aria-valuemax',r1(u));e.setAttribute('aria-valuenow',r1(v));e.setAttribute('aria-valuetext',mm(v)+', clip is '+span(b-a))}
- for(const i of document.querySelectorAll('[name=q]'))i.checked=Math.abs(b-max)<.05&&Math.abs(b-a-i.value)<.05}
+ for(const i of R.querySelectorAll('[name=q]'))i.checked=Math.abs(b-max)<.05&&Math.abs(b-a-i.value)<.05}
 let bigT=0;const flash=ms=>{pic.classList.add('scrub');clearTimeout(bigT);if(ms)bigT=setTimeout(()=>pic.classList.remove('scrub'),ms)};
 const tell=t=>{note=t;$('#note').textContent=t;pic.classList.toggle('noted',!!t)};
 const blink=l=>{for(const k of['a','b']){const e=$(k=='a'?'#sh':'#eh');e.classList.remove('pop');if(l.includes(k)){void e.offsetWidth;e.classList.add('pop')}}};

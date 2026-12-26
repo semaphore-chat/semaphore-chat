@@ -4,9 +4,8 @@ One line per statement about the app: where the site says it, and what proves it
 app that makes a line untrue changes the site in the same PR; a new statement on the site gets a
 line here.
 
-The evidence comes from the preview's notes (`UX-PARITY.md`, `PAYWALL.md`, `TO-CHECK.md`,
-`LAUNCH.md`) and from a search of this repository. "Check" means the file named is where to
-look, not that the sentence was tested in the running app.
+The evidence comes from the preview's notes and from a search of this repository. "Check" means
+the file named is where to look, not that the sentence was tested in the running app.
 
 Status: **ok** = in 0.18.0 by those notes; **main** = on main, not released; **open** = must be
 confirmed or made true before the site goes public.
@@ -15,13 +14,14 @@ confirmed or made true before the site goes public.
 
 | Statement | Page | Proof or what is missing | Status |
 |---|---|---|---|
-| Replay: the desktop app keeps the last ten minutes on your own computer (not the server), up to twenty if you set it | welcome, replay clips, overview | `native/crates/semaphore-app/src/local_replays.rs`, `local_replay_minutes` in semaphore-core (#1781, #1799, #1803, #1810) | main |
-| Replay sound: system audio, your microphone, other people's voices, any mix; everyone is told and can keep their voice out | replay clips | `backend/src/appearance-settings/`, #1795, #1804, #1809 | main |
-| The trim dialog on the site matches the app's (sound switches, zoom) | welcome, replay clips | `native/crates/semaphore-ui/src/replay/`; compare again at launch (LAUNCH.md) | open |
+| Replay: the desktop app keeps the last ten minutes on your own computer (not the server), up to twenty if you set it | welcome, replay clips, overview | `native/crates/semaphore-app/src/local_replays.rs`, `local_replay_minutes` in semaphore-core (#1781, #1799, #1803, #1810); not on by default yet | open |
+| Replay sound: system audio, your microphone, other people's voices, any mix; everyone is told and can keep their voice out | replay clips | `backend/src/appearance-settings/`, #1795, #1804, #1809; voices aren't recorded yet | open |
+| The trim dialog on the site matches the app's (sound switches, zoom) | welcome, replay clips | `native/crates/semaphore-ui/src/replay/`; compare again at launch | open |
+| Doesn't: "Capture from a browser or the Android app" | replay clips | The server's recorder (`recorder/`, `backend/src/livekit/livekit-replay.service.ts`) can still capture from a browser; true only once it is gone | open |
 | The "In the app" trimming picture (`trim-*.webp`, also the overview card) is a render of the site's own demo, not of the app: **replace with a real app picture before launch**, once the desktop app ships the new trimmer | replay clips, overview, welcome without script | `src/pics/trim-dark.webp`, `trim-light.webp` | open |
 | "Upload anything until you capture. The recording ... is deleted when you stop sharing" | replay clips | `native/crates/semaphore-app/src/local_replays.rs`; not checked | open |
 | "Semaphore has nowhere to upload an ID" | why-leave | No ID field or upload in the code read; check in the running app | open |
-| "Semaphore started because sharing your screen in good quality on Discord takes a subscription" | why-leave | The owner's line; needs his okay | open |
+| "Semaphore started because sharing your screen in good quality on Discord takes a subscription" | why-leave | The owner's line; to confirm before launch | open |
 | "A company that has to grow every quarter ..." (marked as opinion) | why-leave | Opinion | open |
 | Every dated line about Discord, and its limits and prices | why-leave, welcome | Sources linked on the page (`src/data/timeline.ts`); open each one and check the wording the week of launch | open |
 | Sign-up never asks for an age | why-leave (implied) | Check in the running app | open |
