@@ -4,6 +4,7 @@ package app.semaphorechat.android
 
 import app.semaphorechat.android.screens.RemoveLinkModel
 import app.semaphorechat.android.screens.InstanceSignInModel
+import app.semaphorechat.android.screens.CodeSwitchModel
 import app.semaphorechat.android.screens.AttentionLevel
 import app.semaphorechat.android.screens.AttentionRow
 import app.semaphorechat.android.screens.AttentionTarget
@@ -675,6 +676,26 @@ class InstanceAdminStoreTest {
         core.signIn = core.signIn.copy(rows = Load.Ready(listOf(InfoLine("Issuer URL", "https://id.example"))))
         store.refresh(setOf(ViewKey.InstanceSettings), requested = false)
         assertEquals(core.signIn, store.model.value.signIn)
+    }
+
+    @Test
+    fun theCodeSignInSwitchSendsOnlyAChangeAndOnlyWhereThereIsOne() = runTest {
+        val core = FakeBackend()
+        core.rights = all.copy(signIn = true)
+        val store = InstanceAdminStore(core, this)
+        store.read()
+        store.open(InstanceAdminSection.SignIn)
+        store.setCodeSignIn(false)
+        testScheduler.runCurrent()
+        assertEquals("a server without the feature", emptyList<Boolean>(), core.codeSignIns.toList())
+
+        core.signIn = core.signIn.copy(codeSwitch = CodeSwitchModel("Sign in with a code", "Hint", on = true))
+        store.refresh(setOf(ViewKey.InstanceSettings), requested = false)
+        store.setCodeSignIn(true)
+        store.setCodeSignIn(false)
+        testScheduler.runCurrent()
+        assertEquals(listOf(false), core.codeSignIns.toList())
+        assertEquals(false, store.model.value.signIn?.codeSwitch?.on)
     }
 
     @Test
