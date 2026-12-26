@@ -219,7 +219,17 @@ diff -ruN a/src/room/mod.rs b/src/room/mod.rs
 diff -ruN a/src/room/options.rs b/src/room/options.rs
 --- a/src/room/options.rs
 +++ b/src/room/options.rs
-@@ -164,6 +164,46 @@
+@@ -22,6 +22,9 @@
+ 
+ /// Preferred backend for video encoding when publishing a video track.
+ pub use libwebrtc::rtp_sender::VideoEncoderBackend;
++// Semaphore patch.
++#[cfg(not(target_arch = "wasm32"))]
++pub use libwebrtc::native::encoder_tap::{EncodedFrame, EncoderTap};
+ 
+ #[derive(Debug, Copy, Clone, PartialEq, Eq)]
+ pub enum VideoCodec {
+@@ -164,6 +167,50 @@
      /// - Screen share: `MaintainResolution` (clarity is critical for text/UI)
      /// - Other/unknown: `Balanced`
      pub degradation_preference: Option<DegradationPreference>,
@@ -231,6 +241,10 @@ diff -ruN a/src/room/options.rs b/src/room/options.rs
 +    pub backup_codec: Option<VideoCodec>,
 +    /// Semaphore patch: what the SFU does once a backup exists.
 +    pub backup_codec_policy: BackupCodecPolicy,
++    /// Semaphore patch: marks a screen share's primary encoder for this tap,
++    /// which copies its top layer while a sink is attached. Ignored for any
++    /// other source, and never applied to a backup codec.
++    pub encoder_tap: Option<EncoderTap>,
 +}
 +
 +/// Semaphore patch: livekit-client's `BackupCodecPolicy`.
@@ -266,16 +280,17 @@ diff -ruN a/src/room/options.rs b/src/room/options.rs
  }
  
  impl Default for TrackPublishOptions {
-@@ -183,6 +223,8 @@
+@@ -183,6 +230,9 @@
              video_encoder: VideoEncoderBackend::Auto,
              scalability_mode: None,
              degradation_preference: None,
 +            backup_codec: None,
 +            backup_codec_policy: BackupCodecPolicy::PreferRegression,
++            encoder_tap: None,
          }
      }
  }
-@@ -738,4 +780,5 @@
+@@ -738,4 +788,5 @@
              DegradationPreference::MaintainFramerateAndResolution
          );
      }
@@ -359,7 +374,7 @@ diff -ruN a/src/room/participant/local_participant.rs b/src/room/participant/loc
              let remove_result = {
                  let sender = track.transceiver().unwrap().sender();
                  self.inner.rtc_engine.remove_track(sender)
-@@ -724,6 +778,166 @@
+@@ -724,6 +778,167 @@
          }
      }
  
@@ -443,6 +458,7 @@ diff -ruN a/src/room/participant/local_participant.rs b/src/room/participant/loc
 +        let mut backup_options = publication.publish_options();
 +        backup_options.video_codec = codec;
 +        backup_options.backup_codec = None;
++        backup_options.encoder_tap = None;
 +        // Any encoder that makes the backup codec: the primary's backend
 +        // choice was for the primary's codec.
 +        backup_options.video_encoder = options::VideoEncoderBackend::Auto;
@@ -526,7 +542,7 @@ diff -ruN a/src/room/participant/local_participant.rs b/src/room/participant/loc
      /** internal */
      pub async fn publish_raw_data(
          self,
-@@ -1250,4 +1464,5 @@
+@@ -1250,4 +1465,5 @@
  
          assert!(!needs_video_sender_transformer(&options, false));
      }
@@ -734,7 +750,19 @@ diff -ruN a/src/room/participant/remote_participant.rs b/src/room/participant/re
 diff -ruN a/src/room/track/local_video_track.rs b/src/room/track/local_video_track.rs
 --- a/src/room/track/local_video_track.rs
 +++ b/src/room/track/local_video_track.rs
-@@ -32,7 +32,7 @@
+@@ -15,7 +15,10 @@
+ use std::{
+     fmt::{Debug, Display},
+     pin::Pin,
+-    sync::Arc,
++    sync::{
++        atomic::{AtomicBool, Ordering},
++        Arc,
++    },
+     task::{Context, Poll},
+ };
+ 
+@@ -32,7 +35,7 @@
  use tokio_stream::{wrappers::BroadcastStream, Stream};
  
  use super::TrackInner;
@@ -743,12 +771,14 @@ diff -ruN a/src/room/track/local_video_track.rs b/src/room/track/local_video_tra
  
  pub use libwebrtc::native::packet_trailer::{PublishTimingEvent, PublishTimingStage};
  
-@@ -109,6 +109,32 @@
+@@ -109,6 +112,34 @@
      publish_timing_tx: Arc<Mutex<Option<broadcast::Sender<PublishTimingEvent>>>>,
      /// Last qualities requested by dynacast, re-applied after renegotiation.
      subscribed_qualities: Arc<Mutex<Option<Vec<proto::SubscribedQuality>>>>,
 +    /// Semaphore patch: the backup codec's sender, once the SFU asked for it.
 +    backup: Arc<Mutex<BackupState>>,
++    /// Semaphore patch: see [`LocalVideoTrack::set_keep_top_layer`].
++    keep_top_layer: Arc<AtomicBool>,
 +}
 +
 +/// Semaphore patch: the backup codec's own track and sender. The track is a
@@ -776,15 +806,16 @@ diff -ruN a/src/room/track/local_video_track.rs b/src/room/track/local_video_tra
  }
  
  impl Debug for LocalVideoTrack {
-@@ -155,6 +181,7 @@
+@@ -155,6 +186,8 @@
              packet_trailer_handler: Arc::new(Mutex::new(None)),
              publish_timing_tx: Arc::new(Mutex::new(None)),
              subscribed_qualities: Arc::new(Mutex::new(None)),
 +            backup: Arc::new(Mutex::new(BackupState::default())),
++            keep_top_layer: Arc::new(AtomicBool::new(false)),
          }
      }
  
-@@ -199,10 +226,12 @@
+@@ -199,10 +232,12 @@
  
      pub fn enable(&self) {
          self.inner.rtc_track.set_enabled(true);
@@ -797,7 +828,7 @@ diff -ruN a/src/room/track/local_video_track.rs b/src/room/track/local_video_tra
      }
  
      pub fn is_muted(&self) -> bool {
-@@ -211,10 +240,112 @@
+@@ -211,10 +246,130 @@
  
      pub fn mute(&self) {
          super::set_muted(&self.inner, &Track::LocalVideo(self.clone()), true);
@@ -906,19 +937,51 @@ diff -ruN a/src/room/track/local_video_track.rs b/src/room/track/local_video_tra
 +        else {
 +            return Ok(());
 +        };
-+        apply_layers_to_sender(&transceiver.sender(), qualities, "backup")
++        apply_layers_to_sender(&transceiver.sender(), qualities, "backup", false)
++    }
++
++    /// Semaphore patch: keeps the primary codec's top simulcast layer publishing even when
++    /// dynacast asks for it to be off (nobody watching), so a recorder gets it at full quality.
++    /// Off by default. Holds across reconnects. Costs the upload of that layer.
++    pub fn set_keep_top_layer(&self, keep: bool) -> RoomResult<()> {
++        // Held while applying, so a dynacast update can't interleave with this.
++        let subscribed = self.subscribed_qualities.lock();
++        self.keep_top_layer.store(keep, Ordering::Release);
++        if self.transceiver().is_none() {
++            return Ok(());
++        }
++        self.apply_publishing_layers(subscribed.as_deref().unwrap_or_default())
++    }
++
++    /// Semaphore patch: whether [`Self::set_keep_top_layer`] is on.
++    pub fn keeps_top_layer(&self) -> bool {
++        self.keep_top_layer.load(Ordering::Acquire)
      }
  
      pub fn rtc_track(&self) -> RtcVideoTrack {
-@@ -369,63 +500,26 @@
+@@ -363,69 +518,39 @@
+         &self,
+         qualities: &[proto::SubscribedQuality],
+     ) -> RoomResult<()> {
+-        merge_qualities(self.subscribed_qualities.lock().get_or_insert_with(Vec::new), qualities);
++        // Semaphore patch: the lock is held while applying, see `set_keep_top_layer`.
++        let mut subscribed = self.subscribed_qualities.lock();
++        merge_qualities(subscribed.get_or_insert_with(Vec::new), qualities);
+         self.apply_publishing_layers(qualities)
+     }
  
      /// Re-applies the last dynacast qualities, since renegotiation re-enables paused layers.
      pub(crate) fn refresh_publishing_layers(&self) -> RoomResult<()> {
 -        let Some(qualities) = self.subscribed_qualities.lock().clone() else {
 -            return Ok(());
-+        let primary = match self.subscribed_qualities.lock().clone() {
-+            Some(qualities) => self.apply_publishing_layers(&qualities),
-+            None => Ok(()),
++        // Semaphore patch: also with no qualities yet when the top layer is kept.
++        let primary = {
++            let subscribed = self.subscribed_qualities.lock();
++            match subscribed.as_deref() {
++                Some(qualities) => self.apply_publishing_layers(qualities),
++                None if self.keeps_top_layer() => self.apply_publishing_layers(&[]),
++                None => Ok(()),
++            }
          };
 -        self.apply_publishing_layers(&qualities)
 +        // Semaphore patch: the backup's too, after the primary; its failure
@@ -983,11 +1046,11 @@ diff -ruN a/src/room/track/local_video_track.rs b/src/room/track/local_video_tra
 -        }
 -
 -        Ok(())
-+        apply_layers_to_sender(&transceiver.sender(), qualities, "primary")
++        apply_layers_to_sender(&transceiver.sender(), qualities, "primary", self.keeps_top_layer())
      }
  
      /// Applies publishing-layer quality state for end-to-end tests.
-@@ -447,6 +541,59 @@
+@@ -447,6 +572,76 @@
  }
  
  /// Merges `update` into `cached` by quality, leaving qualities missing from an update untouched.
@@ -997,6 +1060,7 @@ diff -ruN a/src/room/track/local_video_track.rs b/src/room/track/local_video_tra
 +    sender: &RtpSender,
 +    qualities: &[proto::SubscribedQuality],
 +    which: &str,
++    keep_top: bool,
 +) -> RoomResult<()> {
 +    let mut params = sender.parameters();
 +    if params.encodings.is_empty() {
@@ -1004,21 +1068,32 @@ diff -ruN a/src/room/track/local_video_track.rs b/src/room/track/local_video_tra
 +        return Ok(());
 +    }
 +
++    // Semaphore patch: the highest layer this sender has, kept on if asked.
++    let top = params
++        .encodings
++        .iter()
++        .map(|encoding| layer_quality(&encoding.rid) as i32)
++        .max();
++
 +    let mut changed = false;
 +    for encoding in &mut params.encodings {
 +        // The SFU addresses layers by spatial index (0 = Low), so a
 +        // single rid-less encoding is addressed as Low, not High.
-+        let rid = if encoding.rid.is_empty() { "q" } else { encoding.rid.as_str() };
-+        let quality = crate::options::video_quality_for_rid_or_default(rid);
++        let quality = layer_quality(&encoding.rid);
 +
 +        // A quality missing from the update is left untouched.
-+        let Some(subscribed) = qualities.iter().find(|q| q.quality == quality as i32) else {
-+            continue;
++        let enabled = if keep_top && Some(quality as i32) == top {
++            true
++        } else {
++            match qualities.iter().find(|q| q.quality == quality as i32) {
++                Some(subscribed) => subscribed.enabled,
++                None => continue,
++            }
 +        };
 +
-+        if encoding.active != subscribed.enabled {
++        if encoding.active != enabled {
 +            changed = true;
-+            encoding.active = subscribed.enabled;
++            encoding.active = enabled;
 +        }
 +    }
 +
@@ -1042,6 +1117,11 @@ diff -ruN a/src/room/track/local_video_track.rs b/src/room/track/local_video_tra
 +    }
 +
 +    Ok(())
++}
++
++/// Semaphore patch: the SFU addresses a single rid-less encoding as Low.
++fn layer_quality(rid: &str) -> proto::VideoQuality {
++    crate::options::video_quality_for_rid_or_default(if rid.is_empty() { "q" } else { rid })
 +}
 +
  fn merge_qualities(
@@ -1301,7 +1381,7 @@ diff -ruN a/src/rtc_engine/rtc_session.rs b/src/rtc_engine/rtc_session.rs
              let ultimate_bps: Option<u64> = {
                  let sum: u64 = encodings.iter().filter_map(|e| e.max_bitrate).sum();
                  (sum > 0).then_some(sum)
-@@ -2061,10 +2131,9 @@
+@@ -2061,11 +2131,19 @@
              send_encodings: encodings,
          };
  
@@ -1310,11 +1390,22 @@ diff -ruN a/src/rtc_engine/rtc_session.rs b/src/rtc_engine/rtc_session.rs
 +        let transceiver = self.publisher_pc.peer_connection().add_transceiver(rtc_track, init)?;
  
 -        if track.kind() == TrackKind::Video {
+-            transceiver.sender().set_video_encoder_backend(options.video_encoder);
 +        if kind == TrackKind::Video {
-             transceiver.sender().set_video_encoder_backend(options.video_encoder);
++            // Semaphore patch: only a screen share's primary encoder is tapped, never a
++            // camera's or a backup codec's.
++            match options
++                .encoder_tap
++                .as_ref()
++                .filter(|_| !is_backup && options.source == TrackSource::Screenshare)
++            {
++                Some(tap) => transceiver.sender().set_video_encoder_tap(options.video_encoder, tap),
++                None => transceiver.sender().set_video_encoder_backend(options.video_encoder),
++            }
  
              // LocalParticipant already settled on a codec this sender can
-@@ -2108,6 +2177,30 @@
+             // produce. Offer only that codec, and never fall back to an empty
+@@ -2108,6 +2186,30 @@
                      "no sender capability for {requested_mime_type}; offering the codecs this sender can produce"
                  );
                  matched = producible_codecs;
@@ -1345,7 +1436,7 @@ diff -ruN a/src/rtc_engine/rtc_session.rs b/src/rtc_engine/rtc_session.rs
              }
  
              transceiver.set_codec_preferences(matched)?;
-@@ -2582,12 +2675,17 @@
+@@ -2582,12 +2684,17 @@
          log::debug!("publisher_negotiation_needed: fast_publish={}", fast_publish);
  
          if fast_publish {
@@ -1366,7 +1457,7 @@ diff -ruN a/src/rtc_engine/rtc_session.rs b/src/rtc_engine/rtc_session.rs
              self.queue_negotiation();
          } else {
              self.debounce_negotiation();
-@@ -2612,7 +2710,9 @@
+@@ -2612,7 +2719,9 @@
                  let session = self.clone();
                  tokio::spawn(async move {
                      session.execute_negotiation_with_retry().await;
@@ -1377,7 +1468,7 @@ diff -ruN a/src/rtc_engine/rtc_session.rs b/src/rtc_engine/rtc_session.rs
                  });
              }
              NegotiationState::InProgress => {
-@@ -2663,6 +2763,9 @@
+@@ -2663,6 +2772,9 @@
                  _ => {
                      log::debug!("negotiation completed");
                      *state = NegotiationState::Idle;
@@ -1387,7 +1478,7 @@ diff -ruN a/src/rtc_engine/rtc_session.rs b/src/rtc_engine/rtc_session.rs
                      break;
                  }
              }
-@@ -3037,3 +3140,75 @@
+@@ -3037,3 +3149,75 @@
          assert_eq!(parse_sdp_max_message_size("a=max-message-size:\r\n"), None);
      }
  }

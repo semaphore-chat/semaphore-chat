@@ -59,6 +59,8 @@ fn main() {
         // Semaphore patch: Cisco's OpenH264 at runtime, and the encoder probe (src/openh264).
         "src/openh264.rs",
         "src/video_encoder_probe.rs",
+        // Semaphore patch: the encoded-frame tap (src/encoder_tap.rs).
+        "src/encoder_tap.rs",
         "src/video_decoder_probe.rs",
         // Semaphore patch: the VA-API encoder, probed only when asked (src/vaapi).
         "src/vaapi.rs",

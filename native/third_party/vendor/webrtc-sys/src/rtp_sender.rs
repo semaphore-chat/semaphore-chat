@@ -51,6 +51,12 @@ pub mod ffi {
         fn get_parameters(self: &RtpSender) -> RtpParameters;
         fn set_parameters(self: &RtpSender, parameters: RtpParameters) -> Result<()>;
         fn set_video_encoder_backend(self: &RtpSender, backend: VideoEncoderBackend);
+        // Semaphore patch: see src/encoder_tap.rs.
+        fn set_video_encoder_backend_tapped(
+            self: &RtpSender,
+            backend: VideoEncoderBackend,
+            tap: u64,
+        );
 
         fn _shared_rtp_sender() -> SharedPtr<RtpSender>;
     }

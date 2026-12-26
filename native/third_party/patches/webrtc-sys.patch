@@ -1,13 +1,15 @@
 diff -ruN --unidirectional-new-file a/build.rs b/build.rs
 --- a/build.rs
 +++ b/build.rs
-@@ -56,14 +56,42 @@
+@@ -56,14 +56,44 @@
          "src/apm.rs",
          "src/audio_mixer.rs",
          "src/packet_trailer.rs",
 +        // Semaphore patch: Cisco's OpenH264 at runtime, and the encoder probe (src/openh264).
 +        "src/openh264.rs",
 +        "src/video_encoder_probe.rs",
++        // Semaphore patch: the encoded-frame tap (src/encoder_tap.rs).
++        "src/encoder_tap.rs",
 +        "src/video_decoder_probe.rs",
 +        // Semaphore patch: the VA-API encoder, probed only when asked (src/vaapi).
 +        "src/vaapi.rs",
@@ -44,7 +46,7 @@ diff -ruN --unidirectional-new-file a/build.rs b/build.rs
      builder.files(&[
          "src/peer_connection.cpp",
          "src/peer_connection_factory.cpp",
-@@ -99,11 +127,27 @@
+@@ -99,11 +129,27 @@
          "src/av1_bitstream.cpp",
          "src/packet_trailer.cpp",
          "src/packet_trailer_av1.cpp",
@@ -72,7 +74,7 @@ diff -ruN --unidirectional-new-file a/build.rs b/build.rs
  
      let webrtc_dir = webrtc_sys_build::webrtc_dir();
      let webrtc_include = webrtc_dir.join("include");
-@@ -151,6 +195,13 @@
+@@ -151,6 +197,13 @@
              println!("cargo:rustc-link-lib=dylib=dxgi");
              println!("cargo:rustc-link-lib=dylib=dwmapi");
              println!("cargo:rustc-link-lib=dylib=shcore");
@@ -86,7 +88,7 @@ diff -ruN --unidirectional-new-file a/build.rs b/build.rs
  
              //let path = env::current_dir().unwrap();
              //println!("cargo:rustc-link-search=native={}/vaapi-windows/x64/lib", path.display());
-@@ -165,6 +216,10 @@
+@@ -165,6 +218,10 @@
                  //.file("src/vaapi/vaapi_h264_encoder_wrapper.cpp")
                  //.file("src/vaapi/vaapi_encoder_factory.cpp")
                  //.file("src/vaapi/h264_encoder_impl.cpp")
@@ -97,7 +99,7 @@ diff -ruN --unidirectional-new-file a/build.rs b/build.rs
                  .flag("/std:c++20")
                  //.flag("/wd4819")
                  //.flag("/wd4068")
-@@ -200,28 +255,35 @@
+@@ -200,28 +257,35 @@
              let x86 = target_arch == "x86_64" || target_arch == "i686";
              let arm = target_arch == "aarch64" || target_arch.contains("arm");
  
@@ -152,7 +154,7 @@ diff -ruN --unidirectional-new-file a/build.rs b/build.rs
              if arm {
                  println!("cargo:rerun-if-env-changed=LK_JETSON_MMAPI_DIR");
                  let jetson_mmapi_dir = PathBuf::from(match env::var("LK_JETSON_MMAPI_DIR") {
-@@ -300,6 +362,7 @@
+@@ -300,6 +364,7 @@
                          .file("src/nvidia/h265_decoder_impl.cpp")
                          .file("src/nvidia/nvidia_decoder_factory.cpp")
                          .file("src/nvidia/nvidia_encoder_factory.cpp")
@@ -160,7 +162,7 @@ diff -ruN --unidirectional-new-file a/build.rs b/build.rs
                          .file("src/nvidia/cuda_context.cpp")
                          .flag("-Wno-deprecated-declarations")
                          .flag("-DUSE_NVIDIA_VIDEO_CODEC=1");
-@@ -408,6 +471,11 @@
+@@ -408,6 +473,11 @@
          println!("cargo:rerun-if-changed={}", entry.unwrap().display());
      }
  
@@ -173,8 +175,8 @@ diff -ruN --unidirectional-new-file a/build.rs b/build.rs
          println!("cargo:rerun-if-changed={}", entry.unwrap().display());
      }
 diff -ruN --unidirectional-new-file a/include/livekit/camera_capturer.h b/include/livekit/camera_capturer.h
---- a/include/livekit/camera_capturer.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/include/livekit/camera_capturer.h	2026-12-08 16:07:35.517882900 -0800
+--- a/include/livekit/camera_capturer.h
++++ b/include/livekit/camera_capturer.h
 @@ -0,0 +1,78 @@
 +/*
 + * Semaphore patch: libwebrtc's VideoCaptureModule (cameras) for Rust. PipeWire or V4L2 on
@@ -255,8 +257,8 @@ diff -ruN --unidirectional-new-file a/include/livekit/camera_capturer.h b/includ
 +
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/include/livekit/desktop_capturer.h b/include/livekit/desktop_capturer.h
---- a/include/livekit/desktop_capturer.h	2026-12-08 16:07:27.645680824 -0800
-+++ b/include/livekit/desktop_capturer.h	2026-12-08 16:07:35.517975746 -0800
+--- a/include/livekit/desktop_capturer.h
++++ b/include/livekit/desktop_capturer.h
 @@ -34,7 +34,7 @@
  class DesktopCapturer : public webrtc::DesktopCapturer::Callback {
   public:
@@ -283,8 +285,8 @@ diff -ruN --unidirectional-new-file a/include/livekit/desktop_capturer.h b/inclu
  
  class DesktopFrame {
 diff -ruN --unidirectional-new-file a/include/livekit/diagnostics.h b/include/livekit/diagnostics.h
---- a/include/livekit/diagnostics.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/include/livekit/diagnostics.h	2026-12-08 16:07:35.518005730 -0800
+--- a/include/livekit/diagnostics.h
++++ b/include/livekit/diagnostics.h
 @@ -0,0 +1,28 @@
 +// Semaphore patch: encoder diagnostics for the app's voice log.
 +//
@@ -315,8 +317,8 @@ diff -ruN --unidirectional-new-file a/include/livekit/diagnostics.h b/include/li
 +
 +#endif  // LIVEKIT_DIAGNOSTICS_H_
 diff -ruN --unidirectional-new-file a/include/livekit/h264_level.h b/include/livekit/h264_level.h
---- a/include/livekit/h264_level.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/include/livekit/h264_level.h	2026-12-08 16:07:35.519265016 -0800
+--- a/include/livekit/h264_level.h
++++ b/include/livekit/h264_level.h
 @@ -0,0 +1,51 @@
 +// Semaphore patch: the H.264 level a stream needs (ITU-T H.264 Annex A, Table
 +// A-1: MaxFS, MaxMBPS and MaxBR), and the level an encoder must initialize
@@ -370,8 +372,8 @@ diff -ruN --unidirectional-new-file a/include/livekit/h264_level.h b/include/liv
 +
 +#endif  // LIVEKIT_H264_LEVEL_H_
 diff -ruN --unidirectional-new-file a/include/livekit/mediafoundation.h b/include/livekit/mediafoundation.h
---- a/include/livekit/mediafoundation.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/include/livekit/mediafoundation.h	2026-12-08 16:07:35.518297220 -0800
+--- a/include/livekit/mediafoundation.h
++++ b/include/livekit/mediafoundation.h
 @@ -0,0 +1,60 @@
 +// Semaphore patch: the Media Foundation H.264 encoder (Windows only). See
 +// src/mediafoundation.rs.
@@ -483,8 +485,8 @@ diff -ruN --unidirectional-new-file a/include/livekit/network_filter.h b/include
 +
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/include/livekit/nvenc.h b/include/livekit/nvenc.h
---- a/include/livekit/nvenc.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/include/livekit/nvenc.h	2026-12-08 16:07:35.518328508 -0800
+--- a/include/livekit/nvenc.h
++++ b/include/livekit/nvenc.h
 @@ -0,0 +1,17 @@
 +// Semaphore patch: the NVENC H.264 encoder, probed only when asked. See src/nvenc.rs.
 +
@@ -504,8 +506,8 @@ diff -ruN --unidirectional-new-file a/include/livekit/nvenc.h b/include/livekit/
 +                           rust::Slice<const rust::String> library_dirs);
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/include/livekit/openh264.h b/include/livekit/openh264.h
---- a/include/livekit/openh264.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/include/livekit/openh264.h	2026-12-08 16:07:35.518402998 -0800
+--- a/include/livekit/openh264.h
++++ b/include/livekit/openh264.h
 @@ -0,0 +1,17 @@
 +// Semaphore patch: Cisco's OpenH264 binary, loaded at runtime. See
 +// src/openh264/openh264_library.h.
@@ -524,9 +526,22 @@ diff -ruN --unidirectional-new-file a/include/livekit/openh264.h b/include/livek
 +rust::String openh264_version();
 +
 +}  // namespace livekit_ffi
+diff -ruN --unidirectional-new-file a/include/livekit/rtp_sender.h b/include/livekit/rtp_sender.h
+--- a/include/livekit/rtp_sender.h
++++ b/include/livekit/rtp_sender.h
+@@ -66,6 +66,9 @@
+   void set_parameters(RtpParameters params) const;
+ 
+   void set_video_encoder_backend(VideoEncoderBackend backend) const;
++  // Semaphore patch: the same, and the encoder marked for a tap.
++  void set_video_encoder_backend_tapped(VideoEncoderBackend backend,
++                                        uint64_t tap) const;
+ 
+   webrtc::scoped_refptr<webrtc::RtpSenderInterface> rtc_sender() const {
+     return sender_;
 diff -ruN --unidirectional-new-file a/include/livekit/vaapi.h b/include/livekit/vaapi.h
---- a/include/livekit/vaapi.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/include/livekit/vaapi.h	2026-12-08 16:07:35.518886807 -0800
+--- a/include/livekit/vaapi.h
++++ b/include/livekit/vaapi.h
 @@ -0,0 +1,27 @@
 +// Semaphore patch: the VA-API H.264 encoder, probed only when asked. See
 +// src/vaapi.rs.
@@ -556,8 +571,8 @@ diff -ruN --unidirectional-new-file a/include/livekit/vaapi.h b/include/livekit/
 +void vaapi_set_preferred_device(rust::String device);
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/include/livekit/video_decoder_factory.h b/include/livekit/video_decoder_factory.h
---- a/include/livekit/video_decoder_factory.h	2026-12-08 16:07:27.646007218 -0800
-+++ b/include/livekit/video_decoder_factory.h	2026-12-08 16:07:35.518923407 -0800
+--- a/include/livekit/video_decoder_factory.h
++++ b/include/livekit/video_decoder_factory.h
 @@ -20,6 +20,12 @@
  #include "api/video_codecs/video_decoder_factory.h"
  #include "absl/strings/match.h"
@@ -582,8 +597,8 @@ diff -ruN --unidirectional-new-file a/include/livekit/video_decoder_factory.h b/
  };
  }  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/include/livekit/video_decoder_probe.h b/include/livekit/video_decoder_probe.h
---- a/include/livekit/video_decoder_probe.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/include/livekit/video_decoder_probe.h	2026-12-08 16:07:35.518962240 -0800
+--- a/include/livekit/video_decoder_probe.h
++++ b/include/livekit/video_decoder_probe.h
 @@ -0,0 +1,14 @@
 +// Semaphore patch: decodes frames through the decoder factory the peer
 +// connections use (NVDEC and its software fallback), and returns every decoded
@@ -600,8 +615,8 @@ diff -ruN --unidirectional-new-file a/include/livekit/video_decoder_probe.h b/in
 +DecoderProbeResult decode_probe(const DecoderProbeConfig& config);
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/include/livekit/video_encoder_factory.h b/include/livekit/video_encoder_factory.h
---- a/include/livekit/video_encoder_factory.h	2026-12-08 16:07:27.646102716 -0800
-+++ b/include/livekit/video_encoder_factory.h	2026-12-08 16:07:35.518998469 -0800
+--- a/include/livekit/video_encoder_factory.h
++++ b/include/livekit/video_encoder_factory.h
 @@ -51,6 +51,9 @@
  
      std::vector<std::string> BackendCodecs(VideoEncoderBackend backend) const;
@@ -621,9 +636,9 @@ diff -ruN --unidirectional-new-file a/include/livekit/video_encoder_factory.h b/
  };
  }  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/include/livekit/video_encoder_probe.h b/include/livekit/video_encoder_probe.h
---- a/include/livekit/video_encoder_probe.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/include/livekit/video_encoder_probe.h	2026-12-08 16:07:35.519034457 -0800
-@@ -0,0 +1,15 @@
+--- a/include/livekit/video_encoder_probe.h
++++ b/include/livekit/video_encoder_probe.h
+@@ -0,0 +1,19 @@
 +// Semaphore patch: encodes synthetic frames through the encoder factory the
 +// peer connections use (backend selection, SimulcastEncoderAdapter and all),
 +// and returns the bitstream. For tests and diagnostics; see
@@ -638,10 +653,14 @@ diff -ruN --unidirectional-new-file a/include/livekit/video_encoder_probe.h b/in
 +struct EncoderProbeResult;
 +
 +EncoderProbeResult encode_probe(const EncoderProbeConfig& config);
++EncoderProbeResult encode_probe_tapped(
++    const EncoderProbeConfig& config,
++    uint64_t tap,
++    rust::Slice<const uint32_t> inactive_layers);
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/include/livekit/webrtc.h b/include/livekit/webrtc.h
---- a/include/livekit/webrtc.h	2026-12-08 16:07:27.646195358 -0800
-+++ b/include/livekit/webrtc.h	2026-12-08 16:07:35.519187222 -0800
+--- a/include/livekit/webrtc.h
++++ b/include/livekit/webrtc.h
 @@ -21,6 +21,8 @@
  #include "api/media_stream_interface.h"
  #include "api/rtp_receiver_interface.h"
@@ -664,8 +683,8 @@ diff -ruN --unidirectional-new-file a/src/audio_track.cpp b/src/audio_track.cpp
  
  bool AudioTrackSource::InternalSource::capture_frame(
 diff -ruN --unidirectional-new-file a/src/camera_capturer.cpp b/src/camera_capturer.cpp
---- a/src/camera_capturer.cpp	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/camera_capturer.cpp	2026-12-08 16:07:35.521716568 -0800
+--- a/src/camera_capturer.cpp
++++ b/src/camera_capturer.cpp
 @@ -0,0 +1,173 @@
 +/*
 + * Semaphore patch: see include/livekit/camera_capturer.h.
@@ -841,8 +860,8 @@ diff -ruN --unidirectional-new-file a/src/camera_capturer.cpp b/src/camera_captu
 +
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/src/camera_capturer.rs b/src/camera_capturer.rs
---- a/src/camera_capturer.rs	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/camera_capturer.rs	2026-12-08 16:07:35.521756128 -0800
+--- a/src/camera_capturer.rs
++++ b/src/camera_capturer.rs
 @@ -0,0 +1,57 @@
 +// Semaphore patch: libwebrtc's VideoCaptureModule (cameras). See include/livekit/camera_capturer.h.
 +// Licensed under the Apache License, Version 2.0, like the rest of this crate.
@@ -902,8 +921,8 @@ diff -ruN --unidirectional-new-file a/src/camera_capturer.rs b/src/camera_captur
 +
 +impl_thread_safety!(ffi::CameraCapturer, Send + Sync);
 diff -ruN --unidirectional-new-file a/src/desktop_capturer.cpp b/src/desktop_capturer.cpp
---- a/src/desktop_capturer.cpp	2026-12-08 16:07:27.646379392 -0800
-+++ b/src/desktop_capturer.cpp	2026-12-08 16:07:35.521940937 -0800
+--- a/src/desktop_capturer.cpp
++++ b/src/desktop_capturer.cpp
 @@ -33,10 +33,10 @@
  #ifdef _WIN64
    switch (options.source_type) {
@@ -929,8 +948,8 @@ diff -ruN --unidirectional-new-file a/src/desktop_capturer.cpp b/src/desktop_cap
  
    // prefer_cursor_embedded indicate that the capturer should try to include the
 diff -ruN --unidirectional-new-file a/src/desktop_capturer.rs b/src/desktop_capturer.rs
---- a/src/desktop_capturer.rs	2026-12-08 16:07:27.646439282 -0800
-+++ b/src/desktop_capturer.rs	2026-12-08 16:07:35.521979880 -0800
+--- a/src/desktop_capturer.rs
++++ b/src/desktop_capturer.rs
 @@ -38,6 +38,13 @@
          source_type: SourceType,
          include_cursor: bool,
@@ -955,6 +974,169 @@ diff -ruN --unidirectional-new-file a/src/desktop_capturer.rs b/src/desktop_capt
          fn start(self: Pin<&mut DesktopCapturer>, callback: Box<DesktopCapturerCallbackWrapper>);
  
          fn width(self: &DesktopFrame) -> i32;
+diff -ruN --unidirectional-new-file a/src/encoder_tap.rs b/src/encoder_tap.rs
+--- a/src/encoder_tap.rs
++++ b/src/encoder_tap.rs
+@@ -0,0 +1,159 @@
++// Semaphore patch: a tap on the encoded video of one published track, for a recorder that keeps
++// what is already being sent. `VideoEncoderWrapper` (video_encoder_factory.cpp) copies the top
++// simulcast layer of an encoder whose format carries the tap's id, and hands it here. Nothing here
++// runs the sink's code on the encoder's thread: frames go into a bounded channel with `try_send`,
++// so a slow or vanished consumer drops frames and the share goes on. The lock is only held to
++// look a tap up and to queue.
++
++use std::collections::BTreeMap;
++use std::sync::atomic::{AtomicU64, Ordering};
++use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
++use std::sync::{Arc, Mutex, MutexGuard};
++
++#[cxx::bridge(namespace = "livekit_ffi")]
++pub mod ffi {
++    extern "Rust" {
++        /// Which attachment the tap has, or 0 while no sink is attached.
++        fn encoder_tap_generation(id: u64) -> u64;
++
++        fn encoder_tap_deliver(
++            id: u64,
++            data: &[u8],
++            capture_time_us: i64,
++            keyframe: bool,
++            width: u32,
++            height: u32,
++            codec: &str,
++        );
++    }
++}
++
++/// One encoded frame of the tapped layer, before packetization and encryption.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct EncodedFrame {
++    /// The bitstream (Annex B for H264).
++    pub data: Vec<u8>,
++    /// When the frame was captured, on libwebrtc's monotonic clock (`webrtc::TimeMicros`).
++    pub capture_time_us: i64,
++    pub keyframe: bool,
++    pub width: u32,
++    pub height: u32,
++    /// The SDP codec name, "H264" or "VP8".
++    pub codec: String,
++    /// Frames before this one were lost because the sink was behind. Such a frame is always a
++    /// keyframe, so the stream decodes from here.
++    pub after_gap: bool,
++}
++
++struct Sink {
++    sender: SyncSender<EncodedFrame>,
++    generation: u64,
++    /// Nothing is queued until a keyframe: at the start, and after a drop.
++    waiting_for_keyframe: bool,
++    dropped: bool,
++}
++
++static SINKS: Mutex<BTreeMap<u64, Sink>> = Mutex::new(BTreeMap::new());
++
++fn sinks() -> MutexGuard<'static, BTreeMap<u64, Sink>> {
++    // A panic here would abort the process from C++; the map stays usable after a poisoning.
++    SINKS.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
++}
++
++#[derive(Debug)]
++struct Id(u64);
++
++impl Drop for Id {
++    fn drop(&mut self) {
++        sinks().remove(&self.0);
++    }
++}
++
++/// Names one tapped track. Clones share it; the last one dropped detaches the sink.
++#[derive(Debug, Clone)]
++pub struct EncoderTap(Arc<Id>);
++
++impl Default for EncoderTap {
++    fn default() -> Self {
++        Self::new()
++    }
++}
++
++impl EncoderTap {
++    pub fn new() -> Self {
++        static NEXT: AtomicU64 = AtomicU64::new(1);
++        Self(Arc::new(Id(NEXT.fetch_add(1, Ordering::Relaxed))))
++    }
++
++    /// What goes on the encoder's video format.
++    pub fn id(&self) -> u64 {
++        self.0 .0
++    }
++
++    /// Starts copying frames into a queue of `capacity` frames, replacing any earlier sink. The
++    /// first frame is a keyframe, and while attached one is asked for every 4 s.
++    pub fn attach(&self, capacity: usize) -> Receiver<EncodedFrame> {
++        static GENERATION: AtomicU64 = AtomicU64::new(1);
++        let (sender, receiver) = sync_channel(capacity.max(1));
++        let sink = Sink {
++            sender,
++            generation: GENERATION.fetch_add(1, Ordering::Relaxed),
++            waiting_for_keyframe: true,
++            dropped: false,
++        };
++        sinks().insert(self.id(), sink);
++        receiver
++    }
++
++    /// Stops copying. The receiver gets what was queued, then disconnects.
++    pub fn detach(&self) {
++        sinks().remove(&self.id());
++    }
++}
++
++fn encoder_tap_generation(id: u64) -> u64 {
++    sinks().get(&id).map_or(0, |sink| sink.generation)
++}
++
++fn encoder_tap_deliver(
++    id: u64,
++    data: &[u8],
++    capture_time_us: i64,
++    keyframe: bool,
++    width: u32,
++    height: u32,
++    codec: &str,
++) {
++    // Copied before the lock, so attaching never waits for it.
++    let mut frame = EncodedFrame {
++        data: data.to_vec(),
++        capture_time_us,
++        keyframe,
++        width,
++        height,
++        codec: codec.to_owned(),
++        after_gap: false,
++    };
++    let mut sinks = sinks();
++    let Some(sink) = sinks.get_mut(&id) else {
++        return;
++    };
++    if sink.waiting_for_keyframe && !keyframe {
++        return;
++    }
++    frame.after_gap = sink.dropped;
++    match sink.sender.try_send(frame) {
++        Ok(()) => {
++            sink.waiting_for_keyframe = false;
++            sink.dropped = false;
++        }
++        Err(TrySendError::Full(_)) => {
++            sink.waiting_for_keyframe = true;
++            sink.dropped = true;
++        }
++        // The receiver is gone: the sink is too.
++        Err(TrySendError::Disconnected(_)) => {
++            sinks.remove(&id);
++        }
++    }
++}
 diff -ruN --unidirectional-new-file a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
@@ -985,18 +1167,20 @@ diff -ruN --unidirectional-new-file a/src/lib.rs b/src/lib.rs
  pub mod packet_trailer;
  pub mod peer_connection;
  pub mod peer_connection_factory;
-@@ -38,6 +51,8 @@
+@@ -38,6 +51,10 @@
  pub mod rtp_sender;
  pub mod rtp_transceiver;
  pub mod video_frame;
 +pub mod video_encoder_probe;
++// Semaphore patch: the encoded-frame tap for a recorder.
++pub mod encoder_tap;
 +pub mod video_decoder_probe;
  pub mod video_frame_buffer;
  pub mod video_track;
  pub mod webrtc;
 diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_common.cpp b/src/mediafoundation/mediafoundation_common.cpp
---- a/src/mediafoundation/mediafoundation_common.cpp	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/mediafoundation/mediafoundation_common.cpp	2026-12-08 16:07:35.526897363 -0800
+--- a/src/mediafoundation/mediafoundation_common.cpp
++++ b/src/mediafoundation/mediafoundation_common.cpp
 @@ -0,0 +1,1440 @@
 +// Semaphore patch: see mediafoundation_common.h.
 +
@@ -2439,8 +2623,8 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_common
 +}  // namespace mediafoundation
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_common.h b/src/mediafoundation/mediafoundation_common.h
---- a/src/mediafoundation/mediafoundation_common.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/mediafoundation/mediafoundation_common.h	2026-12-08 16:07:35.526937250 -0800
+--- a/src/mediafoundation/mediafoundation_common.h
++++ b/src/mediafoundation/mediafoundation_common.h
 @@ -0,0 +1,216 @@
 +// Semaphore patch: shared Media Foundation H.264 encoder plumbing (Windows
 +// only).
@@ -2659,8 +2843,8 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_common
 +
 +#endif  // MEDIAFOUNDATION_MEDIAFOUNDATION_COMMON_H_
 diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_encoder_factory.cpp b/src/mediafoundation/mediafoundation_encoder_factory.cpp
---- a/src/mediafoundation/mediafoundation_encoder_factory.cpp	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/mediafoundation/mediafoundation_encoder_factory.cpp	2026-12-08 16:07:35.526965684 -0800
+--- a/src/mediafoundation/mediafoundation_encoder_factory.cpp
++++ b/src/mediafoundation/mediafoundation_encoder_factory.cpp
 @@ -0,0 +1,62 @@
 +// Semaphore patch: see mediafoundation_encoder_factory.h.
 +
@@ -2725,8 +2909,8 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_encode
 +
 +}  // namespace webrtc
 diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_encoder_factory.h b/src/mediafoundation/mediafoundation_encoder_factory.h
---- a/src/mediafoundation/mediafoundation_encoder_factory.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/mediafoundation/mediafoundation_encoder_factory.h	2026-12-08 16:07:35.526993688 -0800
+--- a/src/mediafoundation/mediafoundation_encoder_factory.h
++++ b/src/mediafoundation/mediafoundation_encoder_factory.h
 @@ -0,0 +1,38 @@
 +// Semaphore patch: the Media Foundation H.264 encoder's factory (Windows only).
 +// See mediafoundation_common.h.
@@ -2767,8 +2951,8 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_encode
 +
 +#endif  // MEDIAFOUNDATION_MEDIAFOUNDATION_ENCODER_FACTORY_H_
 diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_h264_encoder.cpp b/src/mediafoundation/mediafoundation_h264_encoder.cpp
---- a/src/mediafoundation/mediafoundation_h264_encoder.cpp	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/mediafoundation/mediafoundation_h264_encoder.cpp	2026-12-08 16:07:35.527019380 -0800
+--- a/src/mediafoundation/mediafoundation_h264_encoder.cpp
++++ b/src/mediafoundation/mediafoundation_h264_encoder.cpp
 @@ -0,0 +1,1337 @@
 +// Semaphore patch: see mediafoundation_h264_encoder.h.
 +
@@ -4108,8 +4292,8 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_h264_e
 +
 +}  // namespace webrtc
 diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_h264_encoder.h b/src/mediafoundation/mediafoundation_h264_encoder.h
---- a/src/mediafoundation/mediafoundation_h264_encoder.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/mediafoundation/mediafoundation_h264_encoder.h	2026-12-08 16:07:35.527060683 -0800
+--- a/src/mediafoundation/mediafoundation_h264_encoder.h
++++ b/src/mediafoundation/mediafoundation_h264_encoder.h
 @@ -0,0 +1,188 @@
 +// Semaphore patch: a Media Foundation H.264 encoder (Windows only).
 +//
@@ -4300,8 +4484,8 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation/mediafoundation_h264_e
 +
 +#endif  // MEDIAFOUNDATION_MEDIAFOUNDATION_H264_ENCODER_H_
 diff -ruN --unidirectional-new-file a/src/mediafoundation.cpp b/src/mediafoundation.cpp
---- a/src/mediafoundation.cpp	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/mediafoundation.cpp	2026-12-08 16:07:35.526829486 -0800
+--- a/src/mediafoundation.cpp
++++ b/src/mediafoundation.cpp
 @@ -0,0 +1,88 @@
 +// Semaphore patch: the cxx side of src/mediafoundation.rs.
 +
@@ -4392,8 +4576,8 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation.cpp b/src/mediafoundat
 +
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/src/mediafoundation.rs b/src/mediafoundation.rs
---- a/src/mediafoundation.rs	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/mediafoundation.rs	2026-12-08 16:07:35.526853515 -0800
+--- a/src/mediafoundation.rs
++++ b/src/mediafoundation.rs
 @@ -0,0 +1,98 @@
 +// Semaphore patch: the Media Foundation H.264 encoder on Windows, probed only
 +// when asked.
@@ -4637,8 +4821,8 @@ diff -ruN --unidirectional-new-file a/src/network_filter.rs b/src/network_filter
 +    }
 +}
 diff -ruN --unidirectional-new-file a/src/nvenc.cpp b/src/nvenc.cpp
---- a/src/nvenc.cpp	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/nvenc.cpp	2026-12-08 16:07:35.527116025 -0800
+--- a/src/nvenc.cpp
++++ b/src/nvenc.cpp
 @@ -0,0 +1,102 @@
 +// Semaphore patch: the cxx side of src/nvenc.rs.
 +
@@ -4743,8 +4927,8 @@ diff -ruN --unidirectional-new-file a/src/nvenc.cpp b/src/nvenc.cpp
 +
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/src/nvenc.rs b/src/nvenc.rs
---- a/src/nvenc.rs	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/nvenc.rs	2026-12-08 16:07:35.527153750 -0800
+--- a/src/nvenc.rs
++++ b/src/nvenc.rs
 @@ -0,0 +1,62 @@
 +// Semaphore patch: the NVENC H.264 encoder (x86 Linux and Windows), probed only when asked.
 +// The encoder factory lists no NVIDIA format until `nvenc_probe` has found a GPU that encodes
@@ -4809,8 +4993,8 @@ diff -ruN --unidirectional-new-file a/src/nvenc.rs b/src/nvenc.rs
 +    }
 +}
 diff -ruN --unidirectional-new-file a/src/nvidia/h264_decoder_impl.cpp b/src/nvidia/h264_decoder_impl.cpp
---- a/src/nvidia/h264_decoder_impl.cpp	2026-12-08 16:07:27.647600204 -0800
-+++ b/src/nvidia/h264_decoder_impl.cpp	2026-12-08 16:07:35.527854186 -0800
+--- a/src/nvidia/h264_decoder_impl.cpp
++++ b/src/nvidia/h264_decoder_impl.cpp
 @@ -5,6 +5,8 @@
  #include <modules/video_coding/include/video_error_codes.h>
  #include <third_party/libyuv/include/libyuv/convert.h>
@@ -4900,8 +5084,8 @@ diff -ruN --unidirectional-new-file a/src/nvidia/h264_decoder_impl.cpp b/src/nvi
  
    // Pass on color space from input frame if explicitly specified.
 diff -ruN --unidirectional-new-file a/src/nvidia/h264_encoder_impl.cpp b/src/nvidia/h264_encoder_impl.cpp
---- a/src/nvidia/h264_encoder_impl.cpp	2026-12-08 16:07:27.647679705 -0800
-+++ b/src/nvidia/h264_encoder_impl.cpp	2026-12-08 16:07:35.527899499 -0800
+--- a/src/nvidia/h264_encoder_impl.cpp
++++ b/src/nvidia/h264_encoder_impl.cpp
 @@ -6,6 +6,7 @@
  #include <string>
  
@@ -5005,8 +5189,8 @@ diff -ruN --unidirectional-new-file a/src/nvidia/h264_encoder_impl.cpp b/src/nvi
    info.supports_simulcast = false;
    info.preferred_pixel_formats = {VideoFrameBuffer::Type::kI420};
 diff -ruN --unidirectional-new-file a/src/nvidia/h265_decoder_impl.cpp b/src/nvidia/h265_decoder_impl.cpp
---- a/src/nvidia/h265_decoder_impl.cpp	2026-12-08 16:07:27.647749539 -0800
-+++ b/src/nvidia/h265_decoder_impl.cpp	2026-12-08 16:07:35.527947121 -0800
+--- a/src/nvidia/h265_decoder_impl.cpp
++++ b/src/nvidia/h265_decoder_impl.cpp
 @@ -5,6 +5,8 @@
  #include <modules/video_coding/include/video_error_codes.h>
  #include <third_party/libyuv/include/libyuv/convert.h>
@@ -5064,8 +5248,8 @@ diff -ruN --unidirectional-new-file a/src/nvidia/h265_decoder_impl.cpp b/src/nvi
    is_configured_decoder_ = true;
  
 diff -ruN --unidirectional-new-file a/src/nvidia/nvenc_probe.cpp b/src/nvidia/nvenc_probe.cpp
---- a/src/nvidia/nvenc_probe.cpp	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/nvidia/nvenc_probe.cpp	2026-12-08 16:07:35.528058716 -0800
+--- a/src/nvidia/nvenc_probe.cpp
++++ b/src/nvidia/nvenc_probe.cpp
 @@ -0,0 +1,396 @@
 +// Semaphore patch: NVENC's probe, split out of the encoder factory (see nvenc_probe.h).
 +//
@@ -5464,8 +5648,8 @@ diff -ruN --unidirectional-new-file a/src/nvidia/nvenc_probe.cpp b/src/nvidia/nv
 +
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/src/nvidia/nvenc_probe.h b/src/nvidia/nvenc_probe.h
---- a/src/nvidia/nvenc_probe.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/nvidia/nvenc_probe.h	2026-12-08 16:07:35.528081710 -0800
+--- a/src/nvidia/nvenc_probe.h
++++ b/src/nvidia/nvenc_probe.h
 @@ -0,0 +1,53 @@
 +// Semaphore patch: NVENC's probe, split out of the encoder factory so that building the factory
 +// list never initialises CUDA. See src/nvenc.rs and third_party/PATCHES.md.
@@ -5521,8 +5705,8 @@ diff -ruN --unidirectional-new-file a/src/nvidia/nvenc_probe.h b/src/nvidia/nven
 +
 +#endif  // WEBRTC_NVIDIA_NVENC_PROBE_H_
 diff -ruN --unidirectional-new-file a/src/nvidia/nvidia_decoder_factory.cpp b/src/nvidia/nvidia_decoder_factory.cpp
---- a/src/nvidia/nvidia_decoder_factory.cpp	2026-12-08 16:07:27.647966063 -0800
-+++ b/src/nvidia/nvidia_decoder_factory.cpp	2026-12-08 16:07:35.528102280 -0800
+--- a/src/nvidia/nvidia_decoder_factory.cpp
++++ b/src/nvidia/nvidia_decoder_factory.cpp
 @@ -3,11 +3,11 @@
  #include <modules/video_coding/codecs/h264/include/h264.h>
  
@@ -5785,8 +5969,8 @@ diff -ruN --unidirectional-new-file a/src/nvidia/nvidia_decoder_factory.cpp b/sr
    }
    return nullptr;
 diff -ruN --unidirectional-new-file a/src/nvidia/nvidia_decoder_factory.h b/src/nvidia/nvidia_decoder_factory.h
---- a/src/nvidia/nvidia_decoder_factory.h	2026-12-08 16:07:27.648025554 -0800
-+++ b/src/nvidia/nvidia_decoder_factory.h	2026-12-08 16:07:35.528123518 -0800
+--- a/src/nvidia/nvidia_decoder_factory.h
++++ b/src/nvidia/nvidia_decoder_factory.h
 @@ -8,14 +8,13 @@
  #include "api/environment/environment.h"
  #include "api/video_codecs/sdp_video_format.h"
@@ -5812,8 +5996,8 @@ diff -ruN --unidirectional-new-file a/src/nvidia/nvidia_decoder_factory.h b/src/
  
  }  // namespace webrtc
 diff -ruN --unidirectional-new-file a/src/nvidia/nvidia_encoder_factory.cpp b/src/nvidia/nvidia_encoder_factory.cpp
---- a/src/nvidia/nvidia_encoder_factory.cpp	2026-12-08 16:07:27.648109313 -0800
-+++ b/src/nvidia/nvidia_encoder_factory.cpp	2026-12-08 16:07:35.528143628 -0800
+--- a/src/nvidia/nvidia_encoder_factory.cpp
++++ b/src/nvidia/nvidia_encoder_factory.cpp
 @@ -5,6 +5,7 @@
  #include <map>
  #include <memory>
@@ -6246,8 +6430,8 @@ diff -ruN --unidirectional-new-file a/src/nvidia/nvidia_encoder_factory.cpp b/sr
  
  }  // namespace webrtc
 diff -ruN --unidirectional-new-file a/src/nvidia/nvidia_encoder_factory.h b/src/nvidia/nvidia_encoder_factory.h
---- a/src/nvidia/nvidia_encoder_factory.h	2026-12-08 16:07:27.648191561 -0800
-+++ b/src/nvidia/nvidia_encoder_factory.h	2026-12-08 16:07:35.528164968 -0800
+--- a/src/nvidia/nvidia_encoder_factory.h
++++ b/src/nvidia/nvidia_encoder_factory.h
 @@ -8,7 +8,6 @@
  #include "api/environment/environment.h"
  #include "api/video_codecs/sdp_video_format.h"
@@ -6265,8 +6449,8 @@ diff -ruN --unidirectional-new-file a/src/nvidia/nvidia_encoder_factory.h b/src/
  
  }  // namespace webrtc
 diff -ruN --unidirectional-new-file a/src/openh264/openh264_encoder.cpp b/src/openh264/openh264_encoder.cpp
---- a/src/openh264/openh264_encoder.cpp	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/openh264/openh264_encoder.cpp	2026-12-08 16:07:35.528285336 -0800
+--- a/src/openh264/openh264_encoder.cpp
++++ b/src/openh264/openh264_encoder.cpp
 @@ -0,0 +1,400 @@
 +// Semaphore patch: see openh264_encoder.h. Adapted from libwebrtc's
 +// modules/video_coding/codecs/h264/h264_encoder_impl.cc (BSD licence), with
@@ -6669,8 +6853,8 @@ diff -ruN --unidirectional-new-file a/src/openh264/openh264_encoder.cpp b/src/op
 +
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/src/openh264/openh264_encoder.h b/src/openh264/openh264_encoder.h
---- a/src/openh264/openh264_encoder.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/openh264/openh264_encoder.h	2026-12-08 16:07:35.528308770 -0800
+--- a/src/openh264/openh264_encoder.h
++++ b/src/openh264/openh264_encoder.h
 @@ -0,0 +1,36 @@
 +// Semaphore patch: an H.264 Constrained Baseline encoder over Cisco's OpenH264
 +// binary, loaded at runtime (openh264_library.h).
@@ -6709,8 +6893,8 @@ diff -ruN --unidirectional-new-file a/src/openh264/openh264_encoder.h b/src/open
 +
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/src/openh264/openh264_library.cpp b/src/openh264/openh264_library.cpp
---- a/src/openh264/openh264_library.cpp	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/openh264/openh264_library.cpp	2026-12-08 16:07:35.528329022 -0800
+--- a/src/openh264/openh264_library.cpp
++++ b/src/openh264/openh264_library.cpp
 @@ -0,0 +1,140 @@
 +// Semaphore patch: see openh264_library.h.
 +
@@ -6853,8 +7037,8 @@ diff -ruN --unidirectional-new-file a/src/openh264/openh264_library.cpp b/src/op
 +
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/src/openh264/openh264_library.h b/src/openh264/openh264_library.h
---- a/src/openh264/openh264_library.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/openh264/openh264_library.h	2026-12-08 16:07:35.528353989 -0800
+--- a/src/openh264/openh264_library.h
++++ b/src/openh264/openh264_library.h
 @@ -0,0 +1,35 @@
 +// Semaphore patch: Cisco's OpenH264 binary, loaded at runtime by full path.
 +//
@@ -6892,8 +7076,8 @@ diff -ruN --unidirectional-new-file a/src/openh264/openh264_library.h b/src/open
 +
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/src/openh264/wels/LICENSE b/src/openh264/wels/LICENSE
---- a/src/openh264/wels/LICENSE	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/openh264/wels/LICENSE	2026-12-08 16:07:35.528386364 -0800
+--- a/src/openh264/wels/LICENSE
++++ b/src/openh264/wels/LICENSE
 @@ -0,0 +1,23 @@
 +Copyright (c) 2013, Cisco Systems
 +All rights reserved.
@@ -6920,8 +7104,8 @@ diff -ruN --unidirectional-new-file a/src/openh264/wels/LICENSE b/src/openh264/w
 +SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 \ No newline at end of file
 diff -ruN --unidirectional-new-file a/src/openh264/wels/codec_api.h b/src/openh264/wels/codec_api.h
---- a/src/openh264/wels/codec_api.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/openh264/wels/codec_api.h	2026-12-08 16:07:35.528408476 -0800
+--- a/src/openh264/wels/codec_api.h
++++ b/src/openh264/wels/codec_api.h
 @@ -0,0 +1,592 @@
 +/*!
 + *@page License
@@ -7516,8 +7700,8 @@ diff -ruN --unidirectional-new-file a/src/openh264/wels/codec_api.h b/src/openh2
 +
 +#endif//WELS_VIDEO_CODEC_SVC_API_H__
 diff -ruN --unidirectional-new-file a/src/openh264/wels/codec_app_def.h b/src/openh264/wels/codec_app_def.h
---- a/src/openh264/wels/codec_app_def.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/openh264/wels/codec_app_def.h	2026-12-08 16:07:35.528437858 -0800
+--- a/src/openh264/wels/codec_app_def.h
++++ b/src/openh264/wels/codec_app_def.h
 @@ -0,0 +1,820 @@
 +/*!
 + * \copy
@@ -8340,8 +8524,8 @@ diff -ruN --unidirectional-new-file a/src/openh264/wels/codec_app_def.h b/src/op
 +
 +#endif//WELS_VIDEO_CODEC_APPLICATION_DEFINITION_H__
 diff -ruN --unidirectional-new-file a/src/openh264/wels/codec_def.h b/src/openh264/wels/codec_def.h
---- a/src/openh264/wels/codec_def.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/openh264/wels/codec_def.h	2026-12-08 16:07:35.528466499 -0800
+--- a/src/openh264/wels/codec_def.h
++++ b/src/openh264/wels/codec_def.h
 @@ -0,0 +1,216 @@
 +/*!
 + * \copy
@@ -8560,8 +8744,8 @@ diff -ruN --unidirectional-new-file a/src/openh264/wels/codec_def.h b/src/openh2
 +
 +#endif//WELS_VIDEO_CODEC_DEFINITION_H__
 diff -ruN --unidirectional-new-file a/src/openh264/wels/codec_ver.h b/src/openh264/wels/codec_ver.h
---- a/src/openh264/wels/codec_ver.h	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/openh264/wels/codec_ver.h	2026-12-08 16:07:35.528487492 -0800
+--- a/src/openh264/wels/codec_ver.h
++++ b/src/openh264/wels/codec_ver.h
 @@ -0,0 +1,15 @@
 +//The current file is auto-generated by script: generate_codec_ver.sh
 +#ifndef CODEC_VER_H
@@ -8579,8 +8763,8 @@ diff -ruN --unidirectional-new-file a/src/openh264/wels/codec_ver.h b/src/openh2
 +
 +#endif  // CODEC_VER_H
 diff -ruN --unidirectional-new-file a/src/openh264.cpp b/src/openh264.cpp
---- a/src/openh264.cpp	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/openh264.cpp	2026-12-08 16:07:35.528233497 -0800
+--- a/src/openh264.cpp
++++ b/src/openh264.cpp
 @@ -0,0 +1,20 @@
 +// Semaphore patch: the cxx side of src/openh264.rs.
 +
@@ -8603,8 +8787,8 @@ diff -ruN --unidirectional-new-file a/src/openh264.cpp b/src/openh264.cpp
 +
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/src/openh264.rs b/src/openh264.rs
---- a/src/openh264.rs	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/openh264.rs	2026-12-08 16:07:35.528252781 -0800
+--- a/src/openh264.rs
++++ b/src/openh264.rs
 @@ -0,0 +1,19 @@
 +// Semaphore patch: Cisco's OpenH264 binary, loaded at runtime. While one is
 +// loaded, the software encoder backend also produces H264 Constrained
@@ -8668,9 +8852,130 @@ diff -ruN --unidirectional-new-file a/src/peer_connection_factory.cpp b/src/peer
    if (zero_playout_delay) {
      RTC_LOG(LS_INFO) << "WebRTC zero playout delay enabled with field trial: "
                       << kForcePlayoutDelayFieldTrial;
+diff -ruN --unidirectional-new-file a/src/rtp_sender.cpp b/src/rtp_sender.cpp
+--- a/src/rtp_sender.cpp
++++ b/src/rtp_sender.cpp
+@@ -31,6 +31,8 @@
+ namespace {
+ 
+ constexpr char kBackendParameter[] = "x-livekit-video-encoder-backend";
++// Semaphore patch: see video_encoder_factory.cpp.
++constexpr char kTapParameter[] = "x-semaphore-encoder-tap";
+ 
+ const char* BackendName(VideoEncoderBackend backend) {
+   switch (backend) {
+@@ -91,12 +93,16 @@
+ class FixedVideoEncoderSelector final
+     : public webrtc::VideoEncoderFactory::EncoderSelectorInterface {
+  public:
+-  explicit FixedVideoEncoderSelector(VideoEncoderBackend backend)
+-      : backend_(backend) {}
++  // Semaphore patch: `tap` (0 = none) marks the encoder for the encoded-frame
++  // tap, on its own or with a backend choice.
++  FixedVideoEncoderSelector(VideoEncoderBackend backend, uint64_t tap)
++      : backend_(backend), tap_(tap) {}
+ 
+   void OnCurrentEncoder(const webrtc::SdpVideoFormat& format) override {
+     current_encoder_ = format;
+-    requested_ = BackendFromFormat(format) == backend_;
++    requested_ = (backend_ == VideoEncoderBackend::Auto ||
++                  BackendFromFormat(format) == backend_) &&
++                 (tap_ == 0 || HasTap(format));
+   }
+ 
+   std::optional<webrtc::SdpVideoFormat> OnAvailableBitrate(
+@@ -115,11 +121,12 @@
+     // when the initial untagged encoder could not even be created — request
+     // the preferred backend explicitly instead of giving up, so the sender
+     // recovers onto the right encoder.
+-    if (!current_encoder_) {
++    // Semaphore patch: with only a tap, libwebrtc's own fallback decides.
++    if (!current_encoder_ || backend_ == VideoEncoderBackend::Auto) {
+       return std::nullopt;
+     }
+     requested_ = true;
+-    return WithBackend(*current_encoder_, backend_);
++    return Tagged(*current_encoder_);
+   }
+ 
+  private:
+@@ -129,10 +136,27 @@
+     }
+ 
+     requested_ = true;
+-    return WithBackend(*current_encoder_, backend_);
++    return Tagged(*current_encoder_);
++  }
++
++  // Semaphore patch: the format with the backend choice and the tap on it.
++  webrtc::SdpVideoFormat Tagged(const webrtc::SdpVideoFormat& format) const {
++    webrtc::SdpVideoFormat tagged = backend_ == VideoEncoderBackend::Auto
++                                        ? format
++                                        : WithBackend(format, backend_);
++    if (tap_ != 0) {
++      tagged.parameters[kTapParameter] = std::to_string(tap_);
++    }
++    return tagged;
++  }
++
++  bool HasTap(const webrtc::SdpVideoFormat& format) const {
++    auto it = format.parameters.find(kTapParameter);
++    return it != format.parameters.end() && it->second == std::to_string(tap_);
+   }
+ 
+   VideoEncoderBackend backend_;
++  uint64_t tap_;
+   bool requested_ = false;
+   std::optional<webrtc::SdpVideoFormat> current_encoder_;
+ };
+@@ -213,20 +237,26 @@
+ }
+ 
+ void RtpSender::set_video_encoder_backend(VideoEncoderBackend backend) const {
++  set_video_encoder_backend_tapped(backend, 0);
++}
++
++// Semaphore patch: the same, and the encoder marked for the tap `tap`.
++void RtpSender::set_video_encoder_backend_tapped(VideoEncoderBackend backend,
++                                                 uint64_t tap) const {
+   if (sender_->media_type() != webrtc::MediaType::VIDEO) {
+     RTC_LOG(LS_WARNING)
+         << "Ignoring video encoder backend preference on non-video sender.";
+     return;
+   }
+ 
+-  if (backend == VideoEncoderBackend::Auto) {
++  if (backend == VideoEncoderBackend::Auto && tap == 0) {
+     sender_->SetEncoderSelector(
+         std::unique_ptr<webrtc::VideoEncoderFactory::EncoderSelectorInterface>());
+     return;
+   }
+ 
+   sender_->SetEncoderSelector(
+-      std::make_unique<FixedVideoEncoderSelector>(backend));
++      std::make_unique<FixedVideoEncoderSelector>(backend, tap));
+ }
+ 
+ }  // namespace livekit_ffi
+diff -ruN --unidirectional-new-file a/src/rtp_sender.rs b/src/rtp_sender.rs
+--- a/src/rtp_sender.rs
++++ b/src/rtp_sender.rs
+@@ -51,6 +51,12 @@
+         fn get_parameters(self: &RtpSender) -> RtpParameters;
+         fn set_parameters(self: &RtpSender, parameters: RtpParameters) -> Result<()>;
+         fn set_video_encoder_backend(self: &RtpSender, backend: VideoEncoderBackend);
++        // Semaphore patch: see src/encoder_tap.rs.
++        fn set_video_encoder_backend_tapped(
++            self: &RtpSender,
++            backend: VideoEncoderBackend,
++            tap: u64,
++        );
+ 
+         fn _shared_rtp_sender() -> SharedPtr<RtpSender>;
+     }
 diff -ruN --unidirectional-new-file a/src/vaapi/h264_encoder_impl.cpp b/src/vaapi/h264_encoder_impl.cpp
---- a/src/vaapi/h264_encoder_impl.cpp	2026-12-08 16:07:27.649009600 -0800
-+++ b/src/vaapi/h264_encoder_impl.cpp	2026-12-08 16:07:35.529028744 -0800
+--- a/src/vaapi/h264_encoder_impl.cpp
++++ b/src/vaapi/h264_encoder_impl.cpp
 @@ -1,5 +1,7 @@
  #include "h264_encoder_impl.h"
  
@@ -8727,8 +9032,8 @@ diff -ruN --unidirectional-new-file a/src/vaapi/h264_encoder_impl.cpp b/src/vaap
    info.supports_simulcast = false;
    info.preferred_pixel_formats = {VideoFrameBuffer::Type::kI420};
 diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_display_drm.cpp b/src/vaapi/vaapi_display_drm.cpp
---- a/src/vaapi/vaapi_display_drm.cpp	2026-12-08 16:07:27.649166328 -0800
-+++ b/src/vaapi/vaapi_display_drm.cpp	2026-12-08 16:07:35.529079307 -0800
+--- a/src/vaapi/vaapi_display_drm.cpp
++++ b/src/vaapi/vaapi_display_drm.cpp
 @@ -1,10 +1,17 @@
  #include "vaapi_display_drm.h"
  
@@ -9310,8 +9615,8 @@ diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_display_drm.cpp b/src/vaap
    }
    return true;
 diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_display_drm.h b/src/vaapi/vaapi_display_drm.h
---- a/src/vaapi/vaapi_display_drm.h	2026-12-08 16:07:27.649238164 -0800
-+++ b/src/vaapi/vaapi_display_drm.h	2026-12-08 16:07:35.529102207 -0800
+--- a/src/vaapi/vaapi_display_drm.h
++++ b/src/vaapi/vaapi_display_drm.h
 @@ -4,8 +4,72 @@
  #include <stdio.h>
  #include <va/va.h>
@@ -9396,8 +9701,8 @@ diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_display_drm.h b/src/vaapi/
  
    // Check if the VAAPI display is open
 diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_encoder_factory.cpp b/src/vaapi/vaapi_encoder_factory.cpp
---- a/src/vaapi/vaapi_encoder_factory.cpp	2026-12-08 16:07:27.649312322 -0800
-+++ b/src/vaapi/vaapi_encoder_factory.cpp	2026-12-08 16:07:35.529162760 -0800
+--- a/src/vaapi/vaapi_encoder_factory.cpp
++++ b/src/vaapi/vaapi_encoder_factory.cpp
 @@ -2,7 +2,6 @@
  
  #include <memory>
@@ -9490,8 +9795,8 @@ diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_encoder_factory.cpp b/src/
  
  }  // namespace webrtc
 diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_h264_encoder_wrapper.cpp b/src/vaapi/vaapi_h264_encoder_wrapper.cpp
---- a/src/vaapi/vaapi_h264_encoder_wrapper.cpp	2026-12-08 16:07:27.649438761 -0800
-+++ b/src/vaapi/vaapi_h264_encoder_wrapper.cpp	2026-12-08 16:07:35.529202828 -0800
+--- a/src/vaapi/vaapi_h264_encoder_wrapper.cpp
++++ b/src/vaapi/vaapi_h264_encoder_wrapper.cpp
 @@ -37,10 +37,14 @@
  
  #define BITSTREAM_ALLOCATE_STEPPING 4096
@@ -9598,8 +9903,8 @@ diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_h264_encoder_wrapper.cpp b
    context_->requested_entrypoint = context_->selected_entrypoint = -1;
  
 diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_h264_encoder_wrapper.h b/src/vaapi/vaapi_h264_encoder_wrapper.h
---- a/src/vaapi/vaapi_h264_encoder_wrapper.h	2026-12-08 16:07:27.649555115 -0800
-+++ b/src/vaapi/vaapi_h264_encoder_wrapper.h	2026-12-08 16:07:35.529240611 -0800
+--- a/src/vaapi/vaapi_h264_encoder_wrapper.h
++++ b/src/vaapi/vaapi_h264_encoder_wrapper.h
 @@ -37,6 +37,9 @@
    int intra_idr_period;
    int ip_period;
@@ -9633,8 +9938,8 @@ diff -ruN --unidirectional-new-file a/src/vaapi/vaapi_h264_encoder_wrapper.h b/s
    // Encode a frame and return the encoded data.
    bool Encode(int fourcc,
 diff -ruN --unidirectional-new-file a/src/vaapi.cpp b/src/vaapi.cpp
---- a/src/vaapi.cpp	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/vaapi.cpp	2026-12-08 16:07:35.528974101 -0800
+--- a/src/vaapi.cpp
++++ b/src/vaapi.cpp
 @@ -0,0 +1,121 @@
 +// Semaphore patch: the cxx side of src/vaapi.rs.
 +
@@ -9758,8 +10063,8 @@ diff -ruN --unidirectional-new-file a/src/vaapi.cpp b/src/vaapi.cpp
 +
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/src/vaapi.rs b/src/vaapi.rs
---- a/src/vaapi.rs	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/vaapi.rs	2026-12-08 16:07:35.528994535 -0800
+--- a/src/vaapi.rs
++++ b/src/vaapi.rs
 @@ -0,0 +1,80 @@
 +// Semaphore patch: the VA-API H.264 encoder (src/vaapi), probed only when asked.
 +// The encoder factory lists no VA-API format until `vaapi_probe` has found a
@@ -9842,8 +10147,8 @@ diff -ruN --unidirectional-new-file a/src/vaapi.rs b/src/vaapi.rs
 +    }
 +}
 diff -ruN --unidirectional-new-file a/src/video_decoder_factory.cpp b/src/video_decoder_factory.cpp
---- a/src/video_decoder_factory.cpp	2026-12-08 16:07:27.649718850 -0800
-+++ b/src/video_decoder_factory.cpp	2026-12-08 16:07:35.529266836 -0800
+--- a/src/video_decoder_factory.cpp
++++ b/src/video_decoder_factory.cpp
 @@ -17,9 +17,11 @@
  #include "livekit/video_decoder_factory.h"
  
@@ -9936,8 +10241,8 @@ diff -ruN --unidirectional-new-file a/src/video_decoder_factory.cpp b/src/video_
      }
    }
 diff -ruN --unidirectional-new-file a/src/video_decoder_probe.cpp b/src/video_decoder_probe.cpp
---- a/src/video_decoder_probe.cpp	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/video_decoder_probe.cpp	2026-12-08 16:07:35.529290870 -0800
+--- a/src/video_decoder_probe.cpp
++++ b/src/video_decoder_probe.cpp
 @@ -0,0 +1,139 @@
 +// Semaphore patch: see src/video_decoder_probe.rs.
 +
@@ -10079,8 +10384,8 @@ diff -ruN --unidirectional-new-file a/src/video_decoder_probe.cpp b/src/video_de
 +
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/src/video_decoder_probe.rs b/src/video_decoder_probe.rs
---- a/src/video_decoder_probe.rs	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/video_decoder_probe.rs	2026-12-08 16:07:35.529311659 -0800
+--- a/src/video_decoder_probe.rs
++++ b/src/video_decoder_probe.rs
 @@ -0,0 +1,49 @@
 +// Semaphore patch: decodes frames through the same decoder factory the peer
 +// connections use (NVDEC and its software fallback), and returns every decoded
@@ -10132,8 +10437,8 @@ diff -ruN --unidirectional-new-file a/src/video_decoder_probe.rs b/src/video_dec
 +    }
 +}
 diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_encoder_factory.cpp
---- a/src/video_encoder_factory.cpp	2026-12-08 16:07:27.649921990 -0800
-+++ b/src/video_encoder_factory.cpp	2026-12-08 16:07:35.529331762 -0800
+--- a/src/video_encoder_factory.cpp
++++ b/src/video_encoder_factory.cpp
 @@ -21,7 +21,9 @@
  #include <cctype>
  #include <cstdlib>
@@ -10152,12 +10457,14 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
  #include "livekit/objc_video_factory.h"
  #include "livekit/passthrough_video_encoder.h"
  #include "livekit/webrtc.h"
-@@ -39,16 +42,15 @@
+@@ -39,16 +42,17 @@
  #include "modules/video_coding/include/video_error_codes.h"
  #include "rtc_base/logging.h"
  #include "rtc_base/synchronization/mutex.h"
 +#include "rtc_base/time_utils.h"
  #include "rust/cxx.h"
++// Semaphore patch: the encoded-frame tap.
++#include "webrtc-sys/src/encoder_tap.rs.h"
  
 -#if defined(RTC_USE_LIBAOM_AV1_ENCODER)
 -#include "api/video_codecs/video_encoder_factory_template_libaom_av1_adapter.h"
@@ -10175,7 +10482,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
  
  #ifdef WEBRTC_ANDROID
  #include "livekit/android.h"
-@@ -59,6 +61,7 @@
+@@ -59,6 +63,7 @@
  #endif
  
  #if defined(USE_VAAPI_VIDEO_CODEC)
@@ -10183,7 +10490,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
  #include "vaapi/vaapi_encoder_factory.h"
  #endif
  
-@@ -66,6 +69,11 @@
+@@ -66,13 +71,78 @@
  #include "jetson/jetson_encoder_factory.h"
  #endif
  
@@ -10195,8 +10502,13 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
  namespace livekit_ffi {
  
  namespace {
-@@ -73,6 +81,61 @@
+ 
  constexpr char kBackendParameter[] = "x-livekit-video-encoder-backend";
++// Semaphore patch: an encoder whose format carries this is tapped (src/encoder_tap.rs). Added by
++// the sender's encoder selector (rtp_sender.cpp), and stripped before any backend sees it.
++constexpr char kTapParameter[] = "x-semaphore-encoder-tap";
++// A tapped encoder's top layer is asked for a keyframe this often.
++constexpr int64_t kTapKeyframeIntervalUs = 4000000;
  constexpr char kPreferredHwEncoderEnv[] = "LIVEKIT_PREFERRED_HW_ENCODER";
  
 +// Semaphore patch: the encoder diagnostic ring (see livekit/diagnostics.h).
@@ -10257,7 +10569,15 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
  enum class PreferredHwEncoder {
    kNvenc,
    kVaapi,
-@@ -221,6 +284,47 @@
+@@ -155,6 +225,7 @@
+     const webrtc::SdpVideoFormat& format) {
+   webrtc::SdpVideoFormat stripped = format;
+   stripped.parameters.erase(kBackendParameter);
++  stripped.parameters.erase(kTapParameter);
+   return stripped;
+ }
+ 
+@@ -221,6 +292,47 @@
    factories.push_back(VideoEncoderBackendFactory{backend, std::move(factory)});
  }
  
@@ -10305,7 +10625,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
  void AddJetsonFactory(
      std::vector<VideoEncoderBackendFactory>& factories) {
  #if defined(USE_JETSON_VIDEO_CODEC)
-@@ -229,8 +333,10 @@
+@@ -229,8 +341,10 @@
          factories,
          VideoEncoderBackend::Hardware,
          std::make_unique<webrtc::JetsonVideoEncoderFactory>());
@@ -10316,7 +10636,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
  #else
    (void)factories;
  #endif
-@@ -245,9 +351,11 @@
+@@ -245,9 +359,11 @@
          factories,
          VideoEncoderBackend::Nvenc,
          std::make_unique<webrtc::NvidiaVideoEncoderFactory>());
@@ -10328,7 +10648,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
    if (preferred) {
      RTC_LOG(LS_WARNING)
          << "LIVEKIT_PREFERRED_HW_ENCODER=nvenc requested, but NVENC "
-@@ -255,6 +363,7 @@
+@@ -255,6 +371,7 @@
    }
  #else
    (void)factories;
@@ -10336,7 +10656,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
    if (preferred) {
      RTC_LOG(LS_WARNING)
          << "LIVEKIT_PREFERRED_HW_ENCODER=nvenc requested, but NVENC support "
-@@ -267,21 +376,31 @@
+@@ -267,21 +384,31 @@
      std::vector<VideoEncoderBackendFactory>& factories,
      bool preferred) {
  #if defined(USE_VAAPI_VIDEO_CODEC)
@@ -10380,7 +10700,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
    if (preferred) {
      RTC_LOG(LS_WARNING)
          << "LIVEKIT_PREFERRED_HW_ENCODER=vaapi requested, but VAAPI support "
-@@ -292,15 +411,88 @@
+@@ -292,15 +419,88 @@
  
  }  // namespace
  
@@ -10478,7 +10798,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
  
  rust::Vec<VideoEncoderBackend> video_encoder_backend_list() {
    rust::Vec<VideoEncoderBackend> backends;
-@@ -342,6 +534,14 @@
+@@ -342,6 +542,14 @@
    }
  #endif
  
@@ -10493,7 +10813,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
    if (has_hardware_backend && !hardware_backend_listed) {
      backends.push_back(VideoEncoderBackend::Hardware);
    }
-@@ -360,6 +560,7 @@
+@@ -360,6 +568,7 @@
        factories_,
        VideoEncoderBackend::VideoToolbox,
        livekit_ffi::CreateObjCVideoEncoderFactory());
@@ -10501,7 +10821,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
  #endif
  
  #ifdef WEBRTC_ANDROID
-@@ -367,9 +568,11 @@
+@@ -367,9 +576,11 @@
        factories_,
        VideoEncoderBackend::Hardware,
        CreateAndroidVideoEncoderFactory());
@@ -10513,7 +10833,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
  
    const PreferredHwEncoderConfig preferred_hw_encoder =
        GetPreferredHwEncoderConfig();
-@@ -380,6 +583,18 @@
+@@ -380,6 +591,18 @@
      AddNvencFactory(factories_, preferred_hw_encoder.explicitly_set);
      AddVaapiFactory(factories_, false);
    }
@@ -10532,7 +10852,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
  }
  
  std::vector<webrtc::SdpVideoFormat>
-@@ -390,9 +605,14 @@
+@@ -390,9 +613,14 @@
      if (backend_factory.backend == VideoEncoderBackend::PreEncoded) {
        continue;
      }
@@ -10550,7 +10870,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
    }
  
    // Pre-encoded publishing forwards access units the application already
-@@ -597,12 +817,24 @@
+@@ -597,12 +825,24 @@
    auto stripped_format = StripBackendParameter(format);
    bool requested_backend_unavailable = false;
  
@@ -10576,7 +10896,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
        if (encoder) {
          return encoder;
        }
-@@ -655,8 +887,17 @@
+@@ -655,8 +895,17 @@
      }
      for (const auto& supported_format :
           backend_factory.factory->GetSupportedFormats()) {
@@ -10596,7 +10916,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
      }
    }
  
-@@ -665,7 +906,8 @@
+@@ -665,7 +914,8 @@
                                         stripped_format);
  
    if (original_format) {
@@ -10606,7 +10926,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
    }
  
    RTC_LOG(LS_ERROR) << "No VideoEncoder found for " << stripped_format.name;
-@@ -674,6 +916,34 @@
+@@ -674,6 +924,34 @@
  
  VideoEncoderFactory::VideoEncoderFactory() {
    internal_factory_ = std::make_unique<InternalFactory>();
@@ -10641,7 +10961,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
  }
  
  std::vector<webrtc::SdpVideoFormat> VideoEncoderFactory::GetSupportedFormats()
-@@ -712,8 +982,9 @@
+@@ -712,8 +990,15 @@
  class VideoEncoderWrapper final : public webrtc::VideoEncoder,
                                    private webrtc::EncodedImageCallback {
   public:
@@ -10649,17 +10969,27 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
 -      : encoder_(std::move(encoder)) {}
 +  explicit VideoEncoderWrapper(std::unique_ptr<webrtc::VideoEncoder> encoder,
 +                               webrtc::SdpVideoFormat format)
-+      : format_(std::move(format)), encoder_(std::move(encoder)) {}
++      : format_(std::move(format)), encoder_(std::move(encoder)) {
++    // Semaphore patch: the tap this encoder was created for.
++    auto tag = format_.parameters.find(kTapParameter);
++    if (tag != format_.parameters.end()) {
++      tap_id_ = std::strtoull(tag->second.c_str(), nullptr, 10);
++    }
++  }
  
    ~VideoEncoderWrapper() override { Release(); }
  
-@@ -724,7 +995,28 @@
+@@ -724,7 +1009,32 @@
  
    int InitEncode(const webrtc::VideoCodec* codec_settings,
                   const Settings& settings) override {
 -    return encoder_->InitEncode(codec_settings, settings);
 +    const int result = encoder_->InitEncode(codec_settings, settings);
 +    if (codec_settings) {
++      // Semaphore patch: the tap takes the largest configured layer only. Its
++      // index can be either end: livekit's SDK orders them high to low.
++      top_layer_ = LargestStream(*codec_settings);
++      tap_generation_ = 0;
 +      EncoderDiagnostic(Name() + ": InitEncode " +
 +                        DescribeInit(*codec_settings));
 +    }
@@ -10683,7 +11013,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
    }
  
    int32_t RegisterEncodeCompleteCallback(
-@@ -737,6 +1029,10 @@
+@@ -737,10 +1047,15 @@
      // Release and unregister the backend before clearing local state.
      // The backend holds only a non-owning pointer to this wrapper.
      const int32_t result = encoder_->Release();
@@ -10694,7 +11024,12 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
      encoder_->RegisterEncodeCompleteCallback(nullptr);
      callback_ = nullptr;
      webrtc::MutexLock lock(&timestamps_mutex_);
-@@ -766,10 +1062,22 @@
+     timestamps_.clear();
++    tap_times_.clear();
+     return result;
+   }
+ 
+@@ -766,10 +1081,52 @@
          timestamps_.pop_front();
        }
      }
@@ -10703,6 +11038,36 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
 +    if (frame_types && !frame_types->empty() &&
 +        (*frame_types)[0] == webrtc::VideoFrameType::kVideoFrameKey) {
 +      EncoderDiagnostic(Name() + ": keyframe requested");
++    }
++    // Semaphore patch: remember the capture time for the tap, and ask the top
++    // layer for a keyframe when a sink starts and every 4 s after.
++    std::vector<webrtc::VideoFrameType> tapped_types;
++    if (tap_id_ != 0) {
++      const uint64_t generation = encoder_tap_generation(tap_id_);
++      if (generation != 0) {
++        const int64_t now_us = frame.timestamp_us();
++        {
++          webrtc::MutexLock lock(&timestamps_mutex_);
++          tap_times_.emplace_back(frame.rtp_timestamp(), now_us);
++          if (tap_times_.size() > kMaxTimestampEntries) {
++            tap_times_.pop_front();
++          }
++        }
++        if (generation != tap_generation_ ||
++            now_us - last_tap_keyframe_us_ >= kTapKeyframeIntervalUs) {
++          tap_generation_ = generation;
++          last_tap_keyframe_us_ = now_us;
++          if (frame_types) {
++            tapped_types = *frame_types;
++          }
++          if (tapped_types.size() <= static_cast<size_t>(top_layer_)) {
++            tapped_types.resize(top_layer_ + 1,
++                                webrtc::VideoFrameType::kVideoFrameDelta);
++          }
++          tapped_types[top_layer_] = webrtc::VideoFrameType::kVideoFrameKey;
++          frame_types = &tapped_types;
++        }
++      }
 +    }
 +    const int32_t result = encoder_->Encode(frame, frame_types);
 +    if (result != WEBRTC_VIDEO_CODEC_OK) {
@@ -10718,7 +11083,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
      encoder_->SetRates(parameters);
    }
  
-@@ -803,20 +1111,119 @@
+@@ -803,20 +1160,171 @@
          output.SetPresentationTimestamp(it->second);
        }
      }
@@ -10737,6 +11102,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
 +      }
 +      EncoderDiagnostic(line);
 +    }
++    TapImage(image);
      return callback_->OnEncodedImage(output, codec_specific_info);
    }
  
@@ -10747,6 +11113,50 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
                                is_end_of_temporal_unit);
    }
  
++  // Semaphore patch: the simulcast index of the layer with the most pixels.
++  static int LargestStream(const webrtc::VideoCodec& codec) {
++    int largest = 0;
++    for (int i = 1; i < codec.numberOfSimulcastStreams; ++i) {
++      const auto& stream = codec.simulcastStream[i];
++      const auto& best = codec.simulcastStream[largest];
++      if (static_cast<int>(stream.width) * stream.height >
++          static_cast<int>(best.width) * best.height) {
++        largest = i;
++      }
++    }
++    return largest;
++  }
++
++  // Semaphore patch: copies the top layer's frame to the tap. It never blocks
++  // or fails the send (src/encoder_tap.rs).
++  void TapImage(const webrtc::EncodedImage& image) {
++    if (tap_id_ == 0 || image.SimulcastIndex().value_or(0) != top_layer_ ||
++        encoder_tap_generation(tap_id_) == 0) {
++      return;
++    }
++    std::optional<int64_t> capture_time_us;
++    {
++      webrtc::MutexLock lock(&timestamps_mutex_);
++      auto it = std::find_if(tap_times_.rbegin(), tap_times_.rend(),
++                             [&image](const auto& entry) {
++                               return entry.first == image.RtpTimestamp();
++                             });
++      if (it != tap_times_.rend()) {
++        capture_time_us = it->second;
++      }
++    }
++    // Encoded before the sink attached.
++    if (!capture_time_us) {
++      return;
++    }
++    encoder_tap_deliver(
++        tap_id_, rust::Slice<const uint8_t>(image.data(), image.size()),
++        *capture_time_us,
++        image._frameType == webrtc::VideoFrameType::kVideoFrameKey,
++        image._encodedWidth, image._encodedHeight,
++        rust::Str(format_.name.data(), format_.name.size()));
++  }
++
 +  std::string Name() const { return "encoder " + format_.name; }
 +
 +  static std::string LayerText(int width,
@@ -10825,6 +11235,13 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
    webrtc::EncodedImageCallback* callback_ = nullptr;
    webrtc::Mutex timestamps_mutex_;
    std::deque<std::pair<uint32_t, webrtc::Timestamp>> timestamps_;
++  // Semaphore patch: the tap. `top_layer_` is set in InitEncode, the rest
++  // used on the encoding thread; `tap_times_` is guarded like `timestamps_`.
++  uint64_t tap_id_ = 0;
++  int top_layer_ = 0;
++  uint64_t tap_generation_ = 0;
++  int64_t last_tap_keyframe_us_ = 0;
++  std::deque<std::pair<uint32_t, int64_t>> tap_times_;
    static constexpr size_t kMaxTimestampEntries = 300;
 +  // Semaphore patch: what the 10 s diagnostic line reports.
 +  bool initialized_ = false;
@@ -10838,7 +11255,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
    // Destroy the backend before the state its callbacks can access.
    std::unique_ptr<webrtc::VideoEncoder> encoder_;
  };
-@@ -828,12 +1235,21 @@
+@@ -828,12 +1336,21 @@
      const webrtc::SdpVideoFormat& format) {
    std::unique_ptr<webrtc::VideoEncoder> encoder;
    if (format.IsCodecInList(internal_factory_->GetSupportedFormats())) {
@@ -10863,9 +11280,9 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
  
    return encoder;
 diff -ruN --unidirectional-new-file a/src/video_encoder_probe.cpp b/src/video_encoder_probe.cpp
---- a/src/video_encoder_probe.cpp	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/video_encoder_probe.cpp	2026-12-08 16:07:35.529374800 -0800
-@@ -0,0 +1,288 @@
+--- a/src/video_encoder_probe.cpp
++++ b/src/video_encoder_probe.cpp
+@@ -0,0 +1,308 @@
 +// Semaphore patch: see src/video_encoder_probe.rs.
 +
 +#include "livekit/video_encoder_probe.h"
@@ -10995,6 +11412,13 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_probe.cpp b/src/video_en
 +}  // namespace
 +
 +EncoderProbeResult encode_probe(const EncoderProbeConfig& config) {
++  return encode_probe_tapped(config, 0, {});
++}
++
++EncoderProbeResult encode_probe_tapped(
++    const EncoderProbeConfig& config,
++    uint64_t tap,
++    rust::Slice<const uint32_t> inactive_layers) {
 +  // VideoCodec::simulcastStream holds kMaxSimulcastStreams entries and
 +  // stores sizes as uint16_t; the frame timestamps divide by the frame rate.
 +  if (config.layers.empty() ||
@@ -11049,6 +11473,9 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_probe.cpp b/src/video_en
 +  if (const char* tag = BackendTag(config.backend)) {
 +    format->parameters["x-livekit-video-encoder-backend"] = tag;
 +  }
++  if (tap != 0) {
++    format->parameters["x-semaphore-encoder-tap"] = std::to_string(tap);
++  }
 +  // What SDP negotiation would have produced, for a test that needs a level
 +  // other than the factory's 3.1.
 +  if (!config.profile_level_id.empty()) {
@@ -11063,7 +11490,13 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_probe.cpp b/src/video_en
 +                             " encoder");
 +  }
 +
-+  const EncoderProbeLayer& top = config.layers.back();
++  // The largest layer, at whichever end it is.
++  const EncoderProbeLayer& top = *std::max_element(
++      config.layers.begin(), config.layers.end(),
++      [](const EncoderProbeLayer& a, const EncoderProbeLayer& b) {
++        return static_cast<uint64_t>(a.width) * a.height <
++               static_cast<uint64_t>(b.width) * b.height;
++      });
 +  webrtc::VideoCodec codec;
 +  codec.codecType = codec_type;
 +  codec.width = static_cast<uint16_t>(top.width);
@@ -11097,7 +11530,9 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_probe.cpp b/src/video_en
 +    stream.targetBitrate = kbps;
 +    stream.minBitrate = std::min<uint32_t>(kbps, 30);
 +    stream.qpMax = codec.qpMax;
-+    stream.active = true;
++    stream.active =
++        std::find(inactive_layers.begin(), inactive_layers.end(), i) ==
++        inactive_layers.end();
 +  }
 +  codec.startBitrate = total_kbps;
 +  codec.maxBitrate = total_kbps;
@@ -11115,7 +11550,9 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_probe.cpp b/src/video_en
 +
 +  webrtc::VideoBitrateAllocation allocation;
 +  for (size_t i = 0; i < layer_count; ++i) {
-+    allocation.SetBitrate(i, 0, config.layers[i].max_bitrate_bps);
++    if (codec.numberOfSimulcastStreams == 0 || codec.simulcastStream[i].active) {
++      allocation.SetBitrate(i, 0, config.layers[i].max_bitrate_bps);
++    }
 +  }
 +  encoder->SetRates(webrtc::VideoEncoder::RateControlParameters(
 +      allocation, static_cast<double>(top.max_framerate)));
@@ -11155,9 +11592,9 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_probe.cpp b/src/video_en
 +
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/src/video_encoder_probe.rs b/src/video_encoder_probe.rs
---- a/src/video_encoder_probe.rs	1969-12-31 16:00:00.000000000 -0800
-+++ b/src/video_encoder_probe.rs	2026-12-08 16:07:35.529396189 -0800
-@@ -0,0 +1,65 @@
+--- a/src/video_encoder_probe.rs
++++ b/src/video_encoder_probe.rs
+@@ -0,0 +1,73 @@
 +// Semaphore patch: encodes synthetic frames through the same encoder factory
 +// the peer connections use, and returns every encoded frame. Tests check the
 +// bitstream with it (profile, frame types, keyframes on request) without a
@@ -11165,7 +11602,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_probe.rs b/src/video_enc
 +
 +#[cxx::bridge(namespace = "livekit_ffi")]
 +pub mod ffi {
-+    /// One simulcast layer. Layers go low to high, like RTP encodings.
++    /// One simulcast layer, in the order the encoder is given them.
 +    #[derive(Debug, Clone)]
 +    pub struct EncoderProbeLayer {
 +        pub width: u32,
@@ -11221,11 +11658,19 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_probe.rs b/src/video_enc
 +        include!("livekit/video_encoder_probe.h");
 +
 +        fn encode_probe(config: &EncoderProbeConfig) -> Result<EncoderProbeResult>;
++
++        /// `encode_probe` for an encoder marked for the tap `tap`, with the
++        /// layers at the indices in `inactive_layers` switched off.
++        fn encode_probe_tapped(
++            config: &EncoderProbeConfig,
++            tap: u64,
++            inactive_layers: &[u32],
++        ) -> Result<EncoderProbeResult>;
 +    }
 +}
 diff -ruN --unidirectional-new-file a/src/webrtc.cpp b/src/webrtc.cpp
---- a/src/webrtc.cpp	2026-12-08 16:07:27.650219762 -0800
-+++ b/src/webrtc.cpp	2026-12-08 16:07:35.529543655 -0800
+--- a/src/webrtc.cpp
++++ b/src/webrtc.cpp
 @@ -103,6 +103,8 @@
  
  std::shared_ptr<MediaStreamTrack> RtcRuntime::get_or_create_media_stream_track(
@@ -11336,8 +11781,8 @@ diff -ruN --unidirectional-new-file a/src/webrtc.cpp b/src/webrtc.cpp
 +
  }  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/src/webrtc.rs b/src/webrtc.rs
---- a/src/webrtc.rs	2026-12-08 16:07:27.650275356 -0800
-+++ b/src/webrtc.rs	2026-12-08 16:07:35.529569403 -0800
+--- a/src/webrtc.rs
++++ b/src/webrtc.rs
 @@ -74,6 +74,27 @@
          fn create_random_uuid() -> String;
          fn video_encoder_backend_list() -> Vec<VideoEncoderBackend>;

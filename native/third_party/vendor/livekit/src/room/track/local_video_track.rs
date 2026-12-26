@@ -15,7 +15,10 @@
 use std::{
     fmt::{Debug, Display},
     pin::Pin,
-    sync::Arc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     task::{Context, Poll},
 };
 
@@ -111,6 +114,8 @@ pub struct LocalVideoTrack {
     subscribed_qualities: Arc<Mutex<Option<Vec<proto::SubscribedQuality>>>>,
     /// Semaphore patch: the backup codec's sender, once the SFU asked for it.
     backup: Arc<Mutex<BackupState>>,
+    /// Semaphore patch: see [`LocalVideoTrack::set_keep_top_layer`].
+    keep_top_layer: Arc<AtomicBool>,
 }
 
 /// Semaphore patch: the backup codec's own track and sender. The track is a
@@ -182,6 +187,7 @@ impl LocalVideoTrack {
             publish_timing_tx: Arc::new(Mutex::new(None)),
             subscribed_qualities: Arc::new(Mutex::new(None)),
             backup: Arc::new(Mutex::new(BackupState::default())),
+            keep_top_layer: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -345,7 +351,25 @@ impl LocalVideoTrack {
         else {
             return Ok(());
         };
-        apply_layers_to_sender(&transceiver.sender(), qualities, "backup")
+        apply_layers_to_sender(&transceiver.sender(), qualities, "backup", false)
+    }
+
+    /// Semaphore patch: keeps the primary codec's top simulcast layer publishing even when
+    /// dynacast asks for it to be off (nobody watching), so a recorder gets it at full quality.
+    /// Off by default. Holds across reconnects. Costs the upload of that layer.
+    pub fn set_keep_top_layer(&self, keep: bool) -> RoomResult<()> {
+        // Held while applying, so a dynacast update can't interleave with this.
+        let subscribed = self.subscribed_qualities.lock();
+        self.keep_top_layer.store(keep, Ordering::Release);
+        if self.transceiver().is_none() {
+            return Ok(());
+        }
+        self.apply_publishing_layers(subscribed.as_deref().unwrap_or_default())
+    }
+
+    /// Semaphore patch: whether [`Self::set_keep_top_layer`] is on.
+    pub fn keeps_top_layer(&self) -> bool {
+        self.keep_top_layer.load(Ordering::Acquire)
     }
 
     pub fn rtc_track(&self) -> RtcVideoTrack {
@@ -494,15 +518,22 @@ impl LocalVideoTrack {
         &self,
         qualities: &[proto::SubscribedQuality],
     ) -> RoomResult<()> {
-        merge_qualities(self.subscribed_qualities.lock().get_or_insert_with(Vec::new), qualities);
+        // Semaphore patch: the lock is held while applying, see `set_keep_top_layer`.
+        let mut subscribed = self.subscribed_qualities.lock();
+        merge_qualities(subscribed.get_or_insert_with(Vec::new), qualities);
         self.apply_publishing_layers(qualities)
     }
 
     /// Re-applies the last dynacast qualities, since renegotiation re-enables paused layers.
     pub(crate) fn refresh_publishing_layers(&self) -> RoomResult<()> {
-        let primary = match self.subscribed_qualities.lock().clone() {
-            Some(qualities) => self.apply_publishing_layers(&qualities),
-            None => Ok(()),
+        // Semaphore patch: also with no qualities yet when the top layer is kept.
+        let primary = {
+            let subscribed = self.subscribed_qualities.lock();
+            match subscribed.as_deref() {
+                Some(qualities) => self.apply_publishing_layers(qualities),
+                None if self.keeps_top_layer() => self.apply_publishing_layers(&[]),
+                None => Ok(()),
+            }
         };
         // Semaphore patch: the backup's too, after the primary; its failure
         // is only logged.
@@ -519,7 +550,7 @@ impl LocalVideoTrack {
         let transceiver = self.transceiver().ok_or_else(|| {
             RoomError::Internal("cannot set publishing layers: no transceiver".into())
         })?;
-        apply_layers_to_sender(&transceiver.sender(), qualities, "primary")
+        apply_layers_to_sender(&transceiver.sender(), qualities, "primary", self.keeps_top_layer())
     }
 
     /// Applies publishing-layer quality state for end-to-end tests.
@@ -547,6 +578,7 @@ fn apply_layers_to_sender(
     sender: &RtpSender,
     qualities: &[proto::SubscribedQuality],
     which: &str,
+    keep_top: bool,
 ) -> RoomResult<()> {
     let mut params = sender.parameters();
     if params.encodings.is_empty() {
@@ -554,21 +586,32 @@ fn apply_layers_to_sender(
         return Ok(());
     }
 
+    // Semaphore patch: the highest layer this sender has, kept on if asked.
+    let top = params
+        .encodings
+        .iter()
+        .map(|encoding| layer_quality(&encoding.rid) as i32)
+        .max();
+
     let mut changed = false;
     for encoding in &mut params.encodings {
         // The SFU addresses layers by spatial index (0 = Low), so a
         // single rid-less encoding is addressed as Low, not High.
-        let rid = if encoding.rid.is_empty() { "q" } else { encoding.rid.as_str() };
-        let quality = crate::options::video_quality_for_rid_or_default(rid);
+        let quality = layer_quality(&encoding.rid);
 
         // A quality missing from the update is left untouched.
-        let Some(subscribed) = qualities.iter().find(|q| q.quality == quality as i32) else {
-            continue;
+        let enabled = if keep_top && Some(quality as i32) == top {
+            true
+        } else {
+            match qualities.iter().find(|q| q.quality == quality as i32) {
+                Some(subscribed) => subscribed.enabled,
+                None => continue,
+            }
         };
 
-        if encoding.active != subscribed.enabled {
+        if encoding.active != enabled {
             changed = true;
-            encoding.active = subscribed.enabled;
+            encoding.active = enabled;
         }
     }
 
@@ -592,6 +635,11 @@ fn apply_layers_to_sender(
     }
 
     Ok(())
+}
+
+/// Semaphore patch: the SFU addresses a single rid-less encoding as Low.
+fn layer_quality(rid: &str) -> proto::VideoQuality {
+    crate::options::video_quality_for_rid_or_default(if rid.is_empty() { "q" } else { rid })
 }
 
 fn merge_qualities(

@@ -22,6 +22,9 @@ pub use libwebrtc::rtp_parameters::DegradationPreference;
 
 /// Preferred backend for video encoding when publishing a video track.
 pub use libwebrtc::rtp_sender::VideoEncoderBackend;
+// Semaphore patch.
+#[cfg(not(target_arch = "wasm32"))]
+pub use libwebrtc::native::encoder_tap::{EncodedFrame, EncoderTap};
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum VideoCodec {
@@ -172,6 +175,10 @@ pub struct TrackPublishOptions {
     pub backup_codec: Option<VideoCodec>,
     /// Semaphore patch: what the SFU does once a backup exists.
     pub backup_codec_policy: BackupCodecPolicy,
+    /// Semaphore patch: marks a screen share's primary encoder for this tap,
+    /// which copies its top layer while a sink is attached. Ignored for any
+    /// other source, and never applied to a backup codec.
+    pub encoder_tap: Option<EncoderTap>,
 }
 
 /// Semaphore patch: livekit-client's `BackupCodecPolicy`.
@@ -225,6 +232,7 @@ impl Default for TrackPublishOptions {
             degradation_preference: None,
             backup_codec: None,
             backup_codec_policy: BackupCodecPolicy::PreferRegression,
+            encoder_tap: None,
         }
     }
 }

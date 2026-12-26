@@ -116,6 +116,13 @@ jobs:
         env:
           LK_STACK_NAME: ci-backup-${{ github.run_id }}
         run: native/crates/semaphore-media-livekit/proof/test-backup-codec.sh
+      # The encoder tap with nobody watching: without this a rebase of livekit.patch that drops
+      # "keep the top layer on" still passes Verify.
+      - name: Encoder tap against a real LiveKit
+        timeout-minutes: 15
+        env:
+          LK_STACK_NAME: ci-tap-${{ github.run_id }}
+        run: native/crates/semaphore-media-livekit/proof/test-encoder-tap.sh
       # The same for the voice calls: join, leave, mute and devices, then joins, leaves, rejoins and
       # starts that overlap.
       - name: Voice against a real LiveKit

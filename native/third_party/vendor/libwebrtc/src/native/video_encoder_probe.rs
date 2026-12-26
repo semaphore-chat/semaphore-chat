@@ -15,7 +15,8 @@ pub struct EncoderProbe {
     pub backend: VideoEncoderBackend,
     /// Screen-share content mode rather than camera.
     pub screenshare: bool,
-    /// Low to high, like RTP encodings.
+    /// In the order the encoder is given them: low to high, or high to low as
+    /// livekit's SDK does.
     pub layers: Vec<EncoderProbeLayer>,
     pub frames: u32,
     /// Frame indices at which every layer is asked for a keyframe, as a PLI
@@ -56,6 +57,24 @@ pub fn validate(probe: &EncoderProbe) -> Result<(), String> {
 /// Windows the failure carries the encoder's last step and HRESULT when the
 /// Media Foundation backend set one.
 pub fn encode(probe: &EncoderProbe) -> Result<EncoderProbeResult, String> {
+    encode_with(probe, 0, &[])
+}
+
+/// [`encode`] through an encoder marked for `tap`, with the layers at the
+/// indices in `inactive_layers` switched off as dynacast does.
+pub fn encode_tapped(
+    probe: &EncoderProbe,
+    tap: &super::encoder_tap::EncoderTap,
+    inactive_layers: &[u32],
+) -> Result<EncoderProbeResult, String> {
+    encode_with(probe, tap.id(), inactive_layers)
+}
+
+fn encode_with(
+    probe: &EncoderProbe,
+    tap: u64,
+    inactive_layers: &[u32],
+) -> Result<EncoderProbeResult, String> {
     validate(probe)?;
     let config = sys_probe::EncoderProbeConfig {
         codec: probe.codec.clone(),
@@ -66,7 +85,7 @@ pub fn encode(probe: &EncoderProbe) -> Result<EncoderProbeResult, String> {
         keyframe_requests: probe.keyframe_requests.clone(),
         profile_level_id: probe.profile_level_id.clone(),
     };
-    sys_probe::encode_probe(&config).map_err(|e| {
+    sys_probe::encode_probe_tapped(&config, tap, inactive_layers).map_err(|e| {
         let message = e.what().to_owned();
         #[cfg(target_os = "windows")]
         let message = {

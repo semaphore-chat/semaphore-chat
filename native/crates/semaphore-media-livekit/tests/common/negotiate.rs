@@ -12,10 +12,12 @@
 #![allow(dead_code)]
 
 use std::collections::HashMap;
+use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use livekit::webrtc::MediaType;
 use livekit::webrtc::media_stream_track::MediaStreamTrack;
+use livekit::webrtc::native::encoder_tap::{EncodedFrame, EncoderTap};
 use livekit::webrtc::peer_connection::{AnswerOptions, OfferOptions, PeerConnection};
 use livekit::webrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
 use livekit::webrtc::peer_connection_factory::{PeerConnectionFactory, RtcConfiguration};
@@ -109,6 +111,33 @@ pub async fn offer_and_loopback(
     requested: &str,
     backup: Option<&str>,
 ) -> Result<Negotiation, String> {
+    negotiate(requested, backup, None).await
+}
+
+/// [`offer_and_loopback`] with the sender marked for an encoder tap. Goes on
+/// pushing frames until the tap delivers one, then appends a second offer, made
+/// after the encoder was switched to the tagged format, to `offer`.
+pub async fn offer_and_loopback_tapped(
+    requested: &str,
+    tap: &EncoderTap,
+) -> Result<(Negotiation, Option<EncodedFrame>), String> {
+    let frames = tap.attach(64);
+    let mut tapped = None;
+    let negotiation = negotiate(requested, None, Some((tap, &frames, &mut tapped))).await?;
+    Ok((negotiation, tapped))
+}
+
+type Tapped<'a> = (
+    &'a EncoderTap,
+    &'a Receiver<EncodedFrame>,
+    &'a mut Option<EncodedFrame>,
+);
+
+async fn negotiate(
+    requested: &str,
+    backup: Option<&str>,
+    mut tapped: Option<Tapped<'_>>,
+) -> Result<Negotiation, String> {
     let factory = PeerConnectionFactory::default();
     let local = factory
         .create_peer_connection(RtcConfiguration::default())
@@ -144,9 +173,14 @@ pub async fn offer_and_loopback(
         )
         .map_err(|error| format!("adding the video transceiver: {error:?}"))?;
     // Auto is what a screen share publishes with.
-    transceiver
-        .sender()
-        .set_video_encoder_backend(VideoEncoderBackend::Auto);
+    match &tapped {
+        Some((tap, ..)) => transceiver
+            .sender()
+            .set_video_encoder_tap(VideoEncoderBackend::Auto, tap),
+        None => transceiver
+            .sender()
+            .set_video_encoder_backend(VideoEncoderBackend::Auto),
+    }
     transceiver
         .set_codec_preferences(codec_preferences(&factory, requested, backup))
         .map_err(|error| format!("setting the codec preferences: {error:?}"))?;
@@ -206,9 +240,24 @@ pub async fn offer_and_loopback(
             last.codec = Some(outbound.mime_type);
             last.encoder = Some(outbound.encoder);
             last.frames_encoded = outbound.frames_encoded;
-            if outbound.frames_encoded > 0 {
+            if outbound.frames_encoded > 0 && tapped.is_none() {
                 break;
             }
+        }
+        if let Some((_, frames, got)) = &mut tapped
+            && let Ok(frame) = frames.try_recv()
+        {
+            **got = Some(frame);
+            let again = local
+                .create_offer(OfferOptions {
+                    ice_restart: false,
+                    offer_to_receive_audio: None,
+                    offer_to_receive_video: None,
+                })
+                .await
+                .map_err(|error| format!("creating the second offer: {error:?}"))?;
+            last.offer.push_str(&again.to_string());
+            break;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
