@@ -1,0 +1,43 @@
+---
+// The app's call view (voice/stage.rs, voice/bar.rs): layout buttons, tiles, the voice bar.
+// On the welcome page you are the one sharing; on the voice page three others are. Joining is
+// clicking the room's row, as in the app.
+import Avatar from './Avatar.astro';
+import Footage from './Footage.astro';
+import Icon from './Icon.astro';
+import { videos } from '../lib/pics';
+import { REPLAY, VOICE } from '../data/links';
+interface Props { home?: boolean; mode?: 'grid' | 'side' | 'spot' }
+const { home = false, mode = 'side' } = Astro.props;
+type Share = [who: string, game: string, alt: string];
+const shares: Share[] = home
+  ? [['you', 'shooter', 'a shooter in an arena by the sea']]
+  : [['dropbear', 'game', 'a kart race on a snowy track at night'], ['pri', 'shooter', 'a shooter in an arena by the sea'], ['kwam3', 'game-fantasy', 'a rider on a ridge under an orange sky']];
+const people: [string, string][] = [['dropbear', ''], ['pri', 'on d2'], ['gracie', 'on'], ['kwam3', '']];
+const id = (i: string) => (home ? i : undefined);
+const shareOf = (who: string) => (home ? undefined : shares.find((s) => s[0] === who));
+const layouts = [['grid', 'layout-grid', 'Grid layout'], ['side', 'panel-right', 'Sidebar layout'], ['spot', 'monitor', 'Spotlight layout']] as const;
+const soundboard = `${VOICE}#soundboard`, noise = `${VOICE}#noise`;
+type Item = { who: string; cls?: string; share?: Share; k?: number };
+const person = (who: string, cls = ''): Item => ({ who, cls });
+const screen = (k: number, share: Share): Item => ({ who: share[0], share, k });
+const column = people.map(([w, c]) => (shareOf(w) ? screen(shares.indexOf(shareOf(w)!), shareOf(w)!) : person(w, c)));
+// with you sharing, your screen is the large tile and dropbear is in the column
+const main: Item[] = home ? [screen(0, shares[0]!), person('dropbear', 'dbm')] : [column[0]!];
+const strip: Item[] = home ? [person('dropbear', 'dbs'), ...column.slice(1), person('you', 'me')] : [...column.slice(1), person('you', 'me')];
+---
+<form class="stage call" id={home ? 'couch' : 'rooms-view'} aria-label={`The voice room called Couch${home ? ', with you sharing your screen' : ''}`}>
+<div class="vr">{home && <input type="checkbox" class="sh" id="sharing" checked hidden />}<label class="vrow"><input type="checkbox" class="rj" id={id('join')} aria-label="Join Couch" checked={home} /><Icon name="volume-2" size={18} /><b>Couch</b><span class="st3">{people.map(([w]) => <Avatar name={w} size={24} />)}</span></label><span class="soft hint">Click the room to join, as in the app.</span></div>
+<div class="tb"><label class="lb2 only"><input type="checkbox" aria-label="Only show people sharing" /><Icon name="users" size={18} /></label>{layouts.map(([v, i, t]) => <label class={`lb2 l-${v}`}><input type="radio" name="lay" aria-label={t} checked={v === mode} /><Icon name={i} size={18} /></label>)}</div>
+<div class="tiles">{[main, strip].map((list, part) => {
+  const tiles = list.map(({ who, cls, share, k }) => share ? (
+    share[0] === 'you'
+      ? <div class="tile scr mine main"><Footage game={share[1]} alt={`Your shared screen: ${share[2]}`} /><span class="badges"><span class="mut"><Icon name="mic-off" size={15} /></span><span class="dfn"><Icon name="headphone-off" size={15} /></span></span><b class="name">you (You) - Screen</b></div>
+      : <div class={`tile scr ${k === 0 ? 'main' : ''}`}><Footage game={share[1]} alt={`${who}’s shared screen: ${share[2]}`} /><b class="name">{who} - Screen</b>{k === 0 && <label class="vol"><input type="checkbox" aria-label={`Screen volume for ${who}`} /><span class="o0"><Icon name="volume-2" size={18} /></span><span class="o1"><Icon name="volume-x" size={18} /></span></label>}</div>
+  ) : (
+    <div class={`tile ${cls}`}><Avatar name={who} size={56} />{who === 'you' && <span class="badges"><span class="mut"><Icon name="mic-off" size={15} /></span><span class="dfn"><Icon name="headphone-off" size={15} /></span></span>}<b class="name">{who}{who === 'you' ? ' (You)' : ''}</b></div>
+  ));
+  return part === 0 ? tiles : <div class="strip"><div>{tiles}</div></div>;
+})}</div>
+<div class="vbar"><p class="vinfo"><Icon name="volume-2" size={26} /><span><b>Couch</b><small><span class="off">Not in a voice channel</span><span class="onn">Voice Connected</span><span class="shg">Sharing your screen</span></small></span><svg class="sig" aria-label="Connection good" role="img" width="20" height="18" viewBox="0 0 20 18"><path d="M2 16v-4M10 16V8M18 16V3" stroke="currentColor" stroke-width="4" stroke-linecap="round" /></svg></p>
+<div class="bar"><label class="rb mu"><input type="checkbox" id={id('mute')} aria-label="Mute yourself" /><span class="o0"><Icon name="mic" /></span><span class="o1"><Icon name="mic-off" /></span></label><label class="rb df"><input type="checkbox" id={id('deaf')} aria-label="Deafen yourself" /><span class="o0"><Icon name="headphones" /></span><span class="o1"><Icon name="headphone-off" /></span></label><label class="rb "><input type="checkbox" id={id('cam')} aria-label="Turn on camera" /><span class="o0"><Icon name="video-off" /></span><span class="o1"><Icon name="video" /></span></label><a class="rb wide shr" href={VOICE} aria-label="About screen sharing"><Icon name="screen-share" /></a>{/* Capture replay is there only for the person sharing (voice/bar.rs): on the welcome call that is you */}{home && <a class="rb wide cap" href={REPLAY} aria-label="About replay clips"><Icon name="image-play" /></a>}<a class="rb " href={soundboard} aria-label="About the soundboard"><Icon name="music" /></a><a class="rb wide" href={noise} aria-label="About voice settings"><Icon name="settings" /></a><details class="more2"><summary class="rb" aria-label="More call options"><Icon name="ellipsis" /></summary><div><a href={VOICE}><Icon name="screen-share" size={18} />{home ? <><span class="shg">Stop sharing screen</span><span class="nsh">Share screen</span></> : 'Share screen'}</a>{home && <a class="cap" href={REPLAY}><Icon name="image-play" size={18} />Capture replay</a>}<a href={noise}><Icon name="settings" size={18} />Voice and video settings</a></div></details><button type={home ? 'button' : 'reset'} class="rb leave" aria-label="Leave call"><Icon name="phone-off" /></button></div></div></form>{shares.some((s) => videos(s[1]).length > 0) && <button type="button" class="vstop">Pause video</button>}

@@ -1,0 +1,14 @@
+---
+// What costs money there. Every value is from the preview's PAYWALL.md (see CLAIMS.md).
+import Icon from './Icon.astro';
+type Cell = [string, string];
+const PAY: [string, string, Cell, Cell, Cell][] = [
+  ['Screen sharing', 'monitor', ['720p 30', ''], ['4K 60', ''], ['4K 60', 'desktop app. 1080p&nbsp;60 in a browser']],
+  ['Replay clips', 'clapperboard', ['Not yet', 'planned for 2027'], ['2 minutes', 'early access, Windows only'], ['20 minutes', 'desktop app. Keeps 10 unless you change it']],
+  ['Biggest upload', 'file-up', ['20 MB', ''], ['1 GB', ''], ['1 GB', 'the default. Whoever runs the server can change it']],
+  ['Longest message', 'message-square', ['2,000', 'characters'], ['4,000', 'characters'], ['4,000', 'characters']],
+  ['Emoji and sounds', 'smile', ['50 and 8', 'slots, more with boosts'], ['50 and 8', 'slots, but yours work in every server'], ['No slots', 'as many as your server can hold']],
+];
+const COLS = [['fr0', 'Free'], ['ni0', 'Nitro'], ['us0', 'Here']] as const;
+---
+<div class="pay"><div class="seg paysw" role="radiogroup" aria-label="Compare with"><label><input type="radio" name="pay" checked />Discord, free</label><label><input type="radio" name="pay" class="wn" />With Nitro, $9.99 a month</label></div><table><thead><tr><td></td><th scope="col" class="fr0">Discord<small>free</small></th><th scope="col" class="ni0">Discord<small>Nitro, $9.99 a month</small></th><th scope="col" class="us0">Semaphore<small>free, on your server</small></th></tr></thead><tbody>{PAY.map(([name, icon, ...cells]) => <tr><th scope="row"><span><Icon name={icon} />{name}</span></th>{cells.map(([value, note], i) => <td class={COLS[i]![0]}><span class="lb">{COLS[i]![1]}</span><b>{value}</b>{note && <small set:html={note} />}</td>)}</tr>)}</tbody></table></div>

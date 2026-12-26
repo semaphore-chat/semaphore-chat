@@ -1,0 +1,8 @@
+---
+// The header, with the Dark/Light switch.
+import Mark from './Mark.astro';
+import { HOME } from '../data/links';
+interface Props { channel: string; topic: string }
+const { channel, topic } = Astro.props;
+---
+<header class="top"><a class="lg ho" href={HOME} aria-label="Semaphore Chat, home"><Mark size={28} /></a><p class="cn"># {channel}</p><span class="tp">{topic}</span><label class="sw"><input type="checkbox" id="lt" role="switch" aria-label="Light theme" /><span class="s1" aria-hidden="true">Dark</span><span class="s2" aria-hidden="true">Light</span></label></header>

@@ -1,0 +1,11 @@
+---
+// The same profile pictures as in the app pictures; aiko has none there, so the app's own initials.
+import { picture } from '../lib/pics';
+interface Props { name: string; size: number }
+const { name, size } = Astro.props;
+const FACE: Record<string, string> = { Samira: 'plant', dropbear: 'redpanda', pri: 'frog', alexk: 'mountains', gracie: 'cat', kwam3: 'moon', tomatillo: 'mushrooms', chlo: 'coffee' };
+const face = FACE[name];
+---
+{name === 'you' ? <span class="you" aria-hidden="true" style={`width: ${size}px; height: ${size}px; font-size: ${Math.round(size * 0.34)}px`}>you</span>
+  : face ? <img class="av" src={picture(`av-${face}`).src} width={size} height={size} alt="" />
+  : <span class="av ini" aria-hidden="true" style={`width:${size}px;height:${size}px;font-size:${Math.round(size * 0.34)}px`}>{name.slice(0, 2).toUpperCase()}</span>}

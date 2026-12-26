@@ -1,0 +1,14 @@
+---
+import Avatar from './Avatar.astro';
+import Icon from './Icon.astro';
+import Mark from './Mark.astro';
+import Rail from './Rail.astro';
+import type { PageKey } from '../data/pages';
+import { DOCS, GH, HOME, LOOKS } from '../data/links';
+interface Props { current: PageKey }
+const { current } = Astro.props;
+const home = current === 'home';
+---
+<aside><nav class="dock isl" aria-label="Site"><a class="lg" href={HOME} aria-label="Semaphore Chat, home"><Mark size={34} /></a><a href={DOCS}><Icon name="book" /><span>Docs</span></a><a href={GH}><Icon name="code" /><span>GitHub</span></a></nav>
+  <div class="side isl"><a class="com" href={HOME}>Semaphore Chat</a><nav aria-label="Channels"><Rail current={current} /><h2>Voice rooms</h2><a class="ch" href="/#couch"><Icon name="volume-2" /><span>Couch</span></a>{['dropbear', 'pri', 'gracie', 'kwam3'].map((n) => <a class="ch vp" href="/#couch"><Avatar name={n} size={22} /><span>{n}</span>{n === 'dropbear' && !home && <em class="pill"><Icon name="eye" size={13} />Live</em>}</a>)}{home && <a class="ch vp me" href="/#couch"><Avatar name="you" size={22} /><span>you</span><em class="pill"><Icon name="eye" size={13} />Live</em></a>}</nav>
+    <div class="ucard"><Avatar name="you" size={38} /><span><b>you</b><small>new here</small></span><a href={LOOKS} aria-label="Change the colors"><Icon name="settings" /></a></div></div></aside>

@@ -1,0 +1,9 @@
+---
+// The small figure with a light wand in each hand. Colors are CSS variables.
+interface Props { trail?: boolean }
+const { trail = false } = Astro.props;
+const beam = (c: string, col: string, o = 1, delay = 0) => `<g class="${c} e${delay}" opacity="${o}"><path class="b1" d="M0 20V92" stroke="${col}" stroke-width="16" stroke-linecap="round"/><path class="b2" d="M0 22V90" stroke="${col}" stroke-width="8" stroke-linecap="round"/><path d="M0 24V88" stroke="#fff" stroke-width="3" stroke-linecap="round"/></g>`;
+const arm = (x: number, c: string, col: string) => `<g transform="translate(${x} 0)">${trail ? beam(c, col, 0.25, 2) + beam(c, col, 0.45, 1) : ''}${beam(c, col)}</g>`;
+const svg = '<circle cx="0" cy="-26" r="13" fill="var(--man)"/><path d="M-20 74V6a20 20 0 0 1 40 0V74Z" fill="var(--man)"/>' + arm(-13, 'aL', 'var(--w2)') + arm(13, 'aR', 'var(--w1)');
+---
+<Fragment set:html={svg} />

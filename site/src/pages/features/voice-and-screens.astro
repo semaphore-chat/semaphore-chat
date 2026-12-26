@@ -1,0 +1,16 @@
+---
+import Area from '../../components/Area.astro';
+import CallStage from '../../components/CallStage.astro';
+import Chips from '../../components/Chips.astro';
+import Msg from '../../components/Msg.astro';
+import Quality from '../../components/Quality.astro';
+import Soundboard from '../../components/Soundboard.astro';
+---
+<Area page="voice" title="Voice rooms and screen sharing" lead="A voice room is always open. Click it and you’re in, click another and you’ve moved, and you stay connected while you read. Screens go up to 4K 60 with their sound from the desktop app, 1080p60 from a browser.">
+<section><h2>Shared screens</h2><CallStage mode="grid" /><p class="cap2">Three people sharing at once. Pick a grid, a sidebar or one big picture, with the buttons on top.</p></section>
+<section id="noise"><h2>Picture and noise</h2><div class="duo"><Quality /><Soundboard /></div></section>
+<section id="rooms"><h2>Voice rooms</h2>
+<Msg who="kwam3" time="8:04 PM"><p>what happens if my internet is bad</p></Msg>
+<Msg who="dropbear" time="8:05 PM"><p>you get a smaller picture and we keep the big one</p></Msg>
+<Chips list={['Cameras, alone or next to a shared screen', 'Push to talk, or let it listen for your voice', 'Noise suppression and echo cancellation', 'A volume for each person, and one for their stream', 'Voice at 48, 96 or 128 kbps, you choose']} /></section>
+</Area>

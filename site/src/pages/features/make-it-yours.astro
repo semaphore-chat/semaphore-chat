@@ -1,0 +1,18 @@
+---
+import Icon from '../../components/Icon.astro';
+import Btn from '../../components/Btn.astro';
+import Msg from '../../components/Msg.astro';
+import Pic from '../../components/Pic.astro';
+import Picker from '../../components/Picker.astro';
+import Layout from '../../layouts/Layout.astro';
+import { PAGES } from '../../data/pages';
+import { OVERVIEW } from '../../data/links';
+import '../../styles/pages/area.css';
+---
+<Layout page="looks" hasPicker>
+<div class="doc"><section class="hd1"><h1><Icon name="swatch-book" size={36} />Make it yours</h1><p class="lead">33 themes, or your own colors, with one pick for dark and one for light. Try them here; the page is painted with the app’s own.</p></section>
+<section><Picker /></section>
+<Msg who="gracie" time="8:11 PM"><p>red, light, vibrant. my eyes are fine</p></Msg>
+<section><h2>In the app</h2><figure><Pic name="appearance" alt="Appearance settings in the app: mode, and a grid of themes for dark and one for light" at={[0.5, 0]} /><figcaption>The same settings in the app.</figcaption></figure></section>
+<p class="row nx"><Btn href={PAGES.phone.href} quiet>Next: Phone</Btn><Btn href={OVERVIEW} quiet>Overview</Btn></p></div>
+</Layout>
