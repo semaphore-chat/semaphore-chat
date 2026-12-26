@@ -2,7 +2,7 @@
  * Keys, labels, hashes and signatures for the encrypted DM formats (design 2.0
  * and 2.1). SHA-256 and Ed25519 use WebCrypto, so these are async.
  */
-import { concat, equal, hexToBytes } from './bytes';
+import { concat, copyBytes, equal, hexToBytes } from './bytes';
 import type { DeviceId, Hash, SealKey, SignKey } from './types';
 
 /** Every label of design 2.0; each is used in one place only. */
@@ -162,12 +162,13 @@ function scalarInRange(scalar: Uint8Array): boolean {
   return false;
 }
 
-function isUnsupported(error: unknown): boolean {
+/** The engine refuses the key itself: its bytes are no point on the curve. */
+function isBadKey(error: unknown): boolean {
   return (
     typeof error === 'object' &&
     error !== null &&
     'name' in error &&
-    error.name === 'NotSupportedError'
+    error.name === 'DataError'
   );
 }
 
@@ -178,8 +179,8 @@ export type SignatureResult =
 /**
  * Check a signature in the order of 2.1: the key, the signature's first half
  * as a sign key, its last half below the group order, then WebCrypto Ed25519
- * over L(label) || message. Throws only where WebCrypto or its Ed25519 is
- * missing: that says nothing about the signature.
+ * over L(label) || message. Throws when WebCrypto is missing or fails by
+ * itself: that says nothing about the signature.
  */
 export async function verifySignature(
   key: Uint8Array,
@@ -187,25 +188,28 @@ export async function verifySignature(
   message: Uint8Array,
   signature: Uint8Array,
 ): Promise<SignatureResult> {
-  const keyCheck = checkSignKey(key);
+  // Copied before the first await: what is checked is what was given.
+  const keyBytes = copyBytes(key);
+  const signatureBytes = copyBytes(signature);
+  const signed = concat(labelBytes(label), message);
+  const keyCheck = checkSignKey(keyBytes);
   if (!keyCheck.ok) return { ok: false, check: 1, reason: keyCheck.reason };
-  const first = checkSignKey(signature.subarray(0, 32));
+  const first = checkSignKey(signatureBytes.subarray(0, 32));
   if (!first.ok) return { ok: false, check: 2, reason: first.reason };
-  if (signature.length !== 64) return { ok: false, check: 2, reason: 'length' };
-  if (!scalarInRange(signature.subarray(32, 64))) {
+  if (signatureBytes.length !== 64) return { ok: false, check: 2, reason: 'length' };
+  if (!scalarInRange(signatureBytes.subarray(32, 64))) {
     return { ok: false, check: 3, reason: 'order' };
   }
   const webCrypto = subtle();
+  let imported: unknown;
   try {
-    const imported = await webCrypto.importKey('raw', key, 'Ed25519', false, ['verify']);
-    const signed = concat(labelBytes(label), message);
-    const verified = await webCrypto.verify('Ed25519', imported, signature, signed);
-    return verified ? { ok: true } : { ok: false, check: 4, reason: 'verify' };
+    imported = await webCrypto.importKey('raw', keyBytes, 'Ed25519', false, ['verify']);
   } catch (error) {
-    // Some engines refuse a key that is not a point on the curve only here.
-    if (isUnsupported(error)) throw error;
+    if (!isBadKey(error)) throw error;
     return { ok: false, check: 4, reason: 'verify' };
   }
+  const verified = await webCrypto.verify('Ed25519', imported, signatureBytes, signed);
+  return verified ? { ok: true } : { ok: false, check: 4, reason: 'verify' };
 }
 
 /** The first 16 bytes of `H("device id"; sign key)`. */

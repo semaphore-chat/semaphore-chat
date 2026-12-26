@@ -68,6 +68,27 @@ function expectGood(result: DeviceList | ListRefusal, context: string): DeviceLi
   return result;
 }
 
+/** The active devices by walking the raw entries, without the reader. */
+function activeByHand(data: Uint8Array): string[] {
+  const active = new Map<string, { seal: string; role: string }>();
+  for (let at = 0; at < data.length; at += readU16BE(data, at)) {
+    const kind = data[at + 3];
+    const role = data[at + 4] === 2 ? 'recovery' : 'app';
+    const sign = bytesToHex(data.subarray(at + 46, at + 78));
+    const seal = bytesToHex(data.subarray(at + 78, at + 110));
+    if (kind === 3) active.delete(sign);
+    else active.set(sign, { seal, role });
+  }
+  return [...active].map(([sign, { seal, role }]) => `${sign} ${seal} ${role}`).sort();
+}
+
+function checkActive(list: DeviceList, data: Uint8Array, name: string): void {
+  const found = list.active.map(
+    ({ sign, seal, role }) => `${bytesToHex(sign)} ${bytesToHex(seal)} ${role}`,
+  );
+  expectEqual(found.sort().join('\n'), activeByHand(data).join('\n'), `${name}: active devices`);
+}
+
 async function checkGoodList(
   list: DeviceList,
   data: Uint8Array,
@@ -88,6 +109,7 @@ async function checkGoodList(
   if (list.entries.length === 0 || !equal(list.bytes, data)) {
     throw new Error(`${name}: list bytes differ`);
   }
+  checkActive(list, data, name);
   let offset = 0;
   for (let index = 0; index < list.entries.length; index++) {
     const number = index + 1;
@@ -145,6 +167,22 @@ export function vectorTests(vectors: VectorsFile): VectorTest[] {
   const tests: VectorTest[] = [];
   const builtCache = new Map<string, Promise<BuiltList>>();
 
+  tests.push({
+    name: 'the file has every group of cases',
+    run: async () => {
+      const least = {
+        lists: 8,
+        list_errors: 55,
+        compare: 15,
+        sign_key_checks: 14,
+        seal_key_checks: 9,
+      } as const;
+      for (const group of Object.keys(least) as (keyof typeof least)[]) {
+        if (vectors[group].length < least[group]) throw new Error(`${group}: cases are missing`);
+      }
+    },
+  });
+
   const built = (name: string, limit?: number): Promise<BuiltList> => {
     const recipe = vectors.recipes[name];
     if (recipe === undefined) throw new Error(`missing recipe ${name}`);
@@ -200,7 +238,7 @@ export function vectorTests(vectors: VectorsFile): VectorTest[] {
         } else if (testCase.recipe !== undefined) {
           const rebuilt = await built(testCase.recipe);
           const list = expectGood(await readList(rebuilt.user, rebuilt.bytes), testCase.name);
-          expectEqual(list.user, rebuilt.user, `${testCase.name}: user`);
+          sameBytes(list.user, rebuilt.user, `${testCase.name}: user`);
           await checkGoodList(list, rebuilt.bytes, testCase.out, testCase.name);
         } else {
           if (testCase.user === undefined || testCase.bytes === undefined) {
@@ -399,8 +437,15 @@ export function vectorTests(vectors: VectorsFile): VectorTest[] {
       expectEqual(nextGeneration(0xfffffffe, 0), 0xffffffff, 'top generation');
       expectEqual(nextGeneration(5, 0xffffffff), 0xffffffff, 'time at the top');
       expectEqual(nextGeneration(0xffffffff, 100), null, 'no next generation');
-      expectEqual(nextGeneration(-1, 100), null, 'bad highest known');
-      expectEqual(nextGeneration(1, -1), null, 'bad time');
+      for (const [highest, now] of [[-1, 100], [1, -1], [1, 1.5], [1, 1_798_000_000_000]]) {
+        let threw = false;
+        try {
+          nextGeneration(highest, now);
+        } catch (error) {
+          threw = error instanceof RangeError;
+        }
+        if (!threw) throw new Error(`next generation took ${highest}, ${now}`);
+      }
     },
   });
 
@@ -442,10 +487,12 @@ export function vectorTests(vectors: VectorsFile): VectorTest[] {
         'continue list',
       );
       sameBytes(continued.bytes, full.bytes, 'continued bytes');
+      checkActive(continued, full.bytes, 'continued');
       expectEqual(continued.entries.length, full.entries.length, 'continued entries');
       expectEqual(bytesToHex(headBytes(continued.head)), bytesToHex(full.head), 'continued head');
       expectEqual(bytesToHex(continued.identity), bytesToHex(full.identity), 'continued identity');
       sameBytes(original.bytes, beforeBytes, 'original bytes');
+      checkActive(original, beforeBytes, 'original after continuing');
       expectEqual(original.entries.length, 2, 'original entries');
       expectEqual(bytesToHex(headBytes(original.head)), bytesToHex(originalHead), 'original head');
       const empty = expectGood(await continueList(original, new Uint8Array(0)), 'continue empty');

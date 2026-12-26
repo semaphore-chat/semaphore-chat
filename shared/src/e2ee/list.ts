@@ -5,6 +5,7 @@
  */
 import {
   concat,
+  copyBytes,
   equal,
   readU16BE,
   readU32BE,
@@ -128,11 +129,11 @@ function makeList(state: InternalState): DeviceList {
   const list: DeviceList = {
     user: state.user,
     bytes: state.bytes,
-    entries: state.entries,
+    entries: Object.freeze(state.entries.map((entry) => Object.freeze({ ...entry }))),
     identity: state.identity,
     generation: state.generation,
     head,
-    active: state.active,
+    active: Object.freeze(state.active.map((active) => Object.freeze({ ...active }))),
     hashAt(number: number): Hash | undefined {
       if (!Number.isInteger(number) || number < 1 || number > state.entries.length) {
         return undefined;
@@ -162,6 +163,13 @@ function cloneState(state: InternalState): InternalState {
     everSeal: state.everSeal.slice(),
     everDevice: state.everDevice.slice(),
   };
+}
+
+/** What a list was read into; only this module's readers make one. */
+function stateOf(list: DeviceList): InternalState {
+  const state = states.get(list);
+  if (state === undefined) throw new TypeError('not a list this reader made');
+  return state;
 }
 
 type PushResult = { ok: true; used: number } | ListRefusal;
@@ -420,16 +428,16 @@ async function pushOne(
 
 /**
  * Read a whole list for `userId`; one bad entry refuses all of it. Never
- * throws on bad bytes; throws where WebCrypto has no Ed25519.
+ * throws on bad bytes; throws where WebCrypto is missing or fails.
  */
 export async function readList(
   userId: UserId,
   bytes: Uint8Array,
 ): Promise<ListReadResult> {
-  if (bytes.length === 0) return refusal('damaged', 1, 'empty list');
-  const data = bytes.slice();
+  const data = copyBytes(bytes);
+  if (data.length === 0) return refusal('damaged', 1, 'empty list');
   const state: InternalState = {
-    user: userId,
+    user: copyBytes(userId) as UserId,
     bytes: data,
     entries: [],
     identity: ZERO_HASH,
@@ -450,17 +458,16 @@ export async function readList(
 
 /**
  * Continue an already read list with more entries, without checking the old
- * ones again. Returns a new list; the original is left untouched.
+ * ones again. Returns a new list; the original is left untouched. Throws for
+ * a list that `readList` or `continueList` did not make.
  */
 export async function continueList(
   list: DeviceList,
   bytes: Uint8Array,
 ): Promise<ListReadResult> {
-  const old = states.get(list);
-  if (old === undefined) return refusal('damaged', 1, 'not a read list');
+  const old = stateOf(list);
   const state = cloneState(old);
-  if (bytes.length === 0) return makeList(state);
-  const data = concat(old.bytes, bytes);
+  const data = concat(old.bytes, copyBytes(bytes));
   state.bytes = data;
   let position = old.bytes.length;
   while (position < data.length) {
@@ -486,21 +493,31 @@ export function readHead(bytes: Uint8Array): Head | null {
   return {
     generation: readU32BE(bytes, 0),
     number: readU32BE(bytes, 4),
-    hash: bytes.slice(8, 40) as Hash,
+    hash: copyBytes(bytes.subarray(8, 40)) as Hash,
   };
 }
 
-/** The generation for a new first entry: max(highest known + 1, time in seconds), or null at the top. */
+/**
+ * The generation for a new first entry: max(highest known + 1, time in whole
+ * seconds), or null at the top. Throws for numbers that aren't unsigned 32-bit.
+ */
 export function nextGeneration(highestKnown: number, now: number): number | null {
-  if (!Number.isInteger(highestKnown) || !Number.isInteger(now)) return null;
-  if (highestKnown < 0 || highestKnown > 0xffffffff) return null;
-  if (now < 0 || now > 0xffffffff) return null;
+  for (const value of [highestKnown, now]) {
+    if (!Number.isInteger(value) || value < 0 || value > 0xffffffff) {
+      throw new RangeError('not an unsigned 32-bit number');
+    }
+  }
   if (highestKnown === 0xffffffff) return null;
   return Math.max(highestKnown + 1, now);
 }
 
-/** Compare the newest accepted list (`known`) with a newer-looking server list (`server`). */
+/**
+ * Compare the newest accepted list (`known`) with a newer-looking server list
+ * (`server`). Throws for a list this reader did not make.
+ */
 export function compareLists(known: DeviceList, server: DeviceList): ListComparison {
+  stateOf(known);
+  stateOf(server);
   if (!equal(known.user, server.user)) {
     return { result: 'DifferentUsers' };
   }

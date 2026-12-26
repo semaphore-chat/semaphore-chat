@@ -19,9 +19,10 @@ describe('e2ee bytes', () => {
   it('round-trips hex and refuses bad text', () => {
     const bytes = new Uint8Array([0x00, 0x0f, 0xa5, 0xff]);
     expect(bytesToHex(bytes)).toBe('000fa5ff');
-    expect(Array.from(hexToBytes('000fA5Ff') ?? [])).toEqual([0, 15, 165, 255]);
+    expect(Array.from(hexToBytes('000fa5ff') ?? [])).toEqual([0, 15, 165, 255]);
     expect(hexToBytes('0')).toBeNull();
     expect(hexToBytes('0g')).toBeNull();
+    expect(hexToBytes('000FA5FF')).toBeNull();
     expect(hexToBytes(' 00')).toBeNull();
   });
 
@@ -91,6 +92,7 @@ describe('e2ee bytes', () => {
     expect(bytesToUuid(bytes ?? new Uint8Array(0))).toBe(text);
     expect(bytesToUuid(new Uint8Array(15))).toBeNull();
     expect(uuidToBytes('not a uuid')).toBeNull();
+    expect(uuidToBytes(text.toUpperCase())).toBeNull();
     expect(uuidToBytes('3f2504e04f8941d39a0c0305e82c3301')).toBeNull();
     expect(uuidToBytes('3f2504e0-4f89-41d3-9a0c-0305e82c330z')).toBeNull();
   });

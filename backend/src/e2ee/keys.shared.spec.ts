@@ -20,10 +20,20 @@ describe('e2ee signature check', () => {
     });
   });
 
-  it('throws where the platform has no Ed25519', async () => {
+  it.each(['NotSupportedError', 'OperationError'])(
+    'throws when the platform fails with %s',
+    async (name) => {
+      jest
+        .spyOn(globalThis.crypto.subtle, 'importKey')
+        .mockRejectedValue(new DOMException('no luck', name));
+      await expect(check()).rejects.toThrow('no luck');
+    },
+  );
+
+  it('throws when the check itself fails', async () => {
     jest
-      .spyOn(globalThis.crypto.subtle, 'importKey')
-      .mockRejectedValue(new DOMException('no Ed25519', 'NotSupportedError'));
-    await expect(check()).rejects.toThrow('no Ed25519');
+      .spyOn(globalThis.crypto.subtle, 'verify')
+      .mockRejectedValue(new DOMException('no luck', 'OperationError'));
+    await expect(check()).rejects.toThrow('no luck');
   });
 });

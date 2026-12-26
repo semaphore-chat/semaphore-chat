@@ -10,7 +10,6 @@ const BASE64URL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz012345678
 function hexValue(code: number): number {
   if (code >= 48 && code <= 57) return code - 48;
   if (code >= 97 && code <= 102) return code - 87;
-  if (code >= 65 && code <= 70) return code - 55;
   return -1;
 }
 
@@ -131,6 +130,17 @@ export function writeU32BE(value: number): Uint8Array {
   ]);
 }
 
+/**
+ * The bytes in memory of their own, so that nothing the caller does later
+ * changes them. (`slice()` of a Node Buffer shares its memory.)
+ */
+export function copyBytes(bytes: Uint8Array): Uint8Array {
+  if (!ArrayBuffer.isView(bytes) || bytes.BYTES_PER_ELEMENT !== 1) {
+    throw new TypeError('not bytes');
+  }
+  return new Uint8Array(bytes);
+}
+
 /** One new array holding every part in order. */
 export function concat(...parts: readonly Uint8Array[]): Uint8Array {
   let length = 0;
@@ -152,7 +162,7 @@ export function equal(a: Uint8Array, b: Uint8Array): boolean {
   return difference === 0;
 }
 
-/** Canonical UUID text to its 16 bytes; null if malformed. */
+/** Canonical UUID text, in lower case, to its 16 bytes; null if malformed. */
 export function uuidToBytes(text: string): Uint8Array | null {
   if (typeof text !== 'string' || text.length !== 36) return null;
   if (
