@@ -2,6 +2,8 @@
 
 package app.semaphorechat.android.kit
 
+import android.text.InputType
+import android.view.inputmethod.EditorInfo
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -27,6 +29,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.platform.InterceptPlatformTextInput
+import androidx.compose.ui.platform.PlatformTextInputMethodRequest
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentDataType
 import androidx.compose.ui.autofill.ContentType
@@ -129,6 +136,11 @@ fun TextField(
     visible: Boolean = false,
     /** A control after the input, inside the box (the [PasswordField]'s reveal toggle). */
     endControl: (@Composable () -> Unit)? = null,
+    /**
+     * [TextFieldType.Code]: what the caller keeps of a typed text. With it the cursor stays where
+     * it was typed when letters are dropped.
+     */
+    clean: (String) -> String = { it },
 ) {
     val palette = Kit.palette
     val interaction = remember { MutableInteractionSource() }
@@ -139,7 +151,12 @@ fun TextField(
         focused -> palette.focus
         else -> Color.Transparent
     }
-    val text = kitTextStyle(TextVariant.Body)
+    // A code is compared letter by letter with another screen: one step larger.
+    val text = if (type == TextFieldType.Code) {
+        kitTextStyle(TextVariant.Title).copy(fontFeatureSettings = "tnum")
+    } else {
+        kitTextStyle(TextVariant.Body)
+    }
     Column(
         modifier = modifier.fillMaxWidth().alpha(if (enabled) 1f else Tokens.State.Disabled),
         verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
@@ -153,86 +170,137 @@ fun TextField(
                 ),
             )
         }
-        BasicTextField(
-            value = value,
-            onValueChange = onValueChange,
-            enabled = enabled,
-            singleLine = lines <= 1,
-            minLines = lines.coerceAtLeast(1),
-            maxLines = if (lines <= 1) 1 else lines * 2,
-            textStyle = text.copy(color = palette.text),
-            cursorBrush = SolidColor(palette.accent),
-            keyboardOptions = if (type == TextFieldType.Url) {
-                // A host is neither a sentence nor a word: no auto-capitalisation, no autocorrect.
-                KeyboardOptions(
-                    keyboardType = type.keyboard,
-                    imeAction = imeAction,
-                    autoCorrectEnabled = false,
-                    capitalization = KeyboardCapitalization.None,
-                )
-            } else if (type == TextFieldType.Code) {
-                // Letters off another screen: capitals, and nothing that guesses or learns words.
-                KeyboardOptions(
-                    keyboardType = type.keyboard,
-                    imeAction = imeAction,
-                    autoCorrectEnabled = false,
-                    capitalization = KeyboardCapitalization.Characters,
-                )
-            } else {
-                KeyboardOptions(keyboardType = type.keyboard, imeAction = imeAction)
-            },
-            keyboardActions = if (onImeAction != null) {
-                KeyboardActions(onAny = { onImeAction() })
-            } else {
-                KeyboardActions.Default
-            },
-            visualTransformation = if (type == TextFieldType.Password && !visible) {
-                PasswordVisualTransformation()
-            } else if (type == TextFieldType.Code) {
-                InFours
-            } else {
-                VisualTransformation.None
-            },
-            interactionSource = interaction,
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-                .semantics {
-                    contentDescription = label
-                    if (required) stateDescription = KitText.REQUIRED
-                    if (error != null) error(error)
-                    if (contentType != null) {
-                        this.contentType = contentType.autofill
-                    } else if (type == TextFieldType.Password || type == TextFieldType.Code) {
-                        // No hint is not enough: a password-type field would still be guessed at.
-                        this.contentDataType = ContentDataType.None
-                    }
-                },
-            decorationBox = { inner ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = Kit.density.controlLg)
-                        .clip(boxShape)
-                        .background(palette.standOutFill(Kit.surface))
-                        .border(Tokens.Border.Selected, edge, boxShape)
-                        .padding(horizontal = Tokens.Space.Lg),
-                    horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm),
-                    verticalAlignment = if (lines > 1) Alignment.Top else Alignment.CenterVertically,
-                ) {
-                    if (startIcon != null) {
-                        Icon(startIcon, contentDescription = null, tint = palette.textDim, modifier = Modifier.size(Tokens.Icon.Md))
-                    }
-                    Box(modifier = Modifier.weight(1f).padding(vertical = Tokens.Space.Sm)) {
-                        if (value.isEmpty() && placeholder != null) {
-                            BasicText(text = placeholder, style = text.copy(color = palette.textDim), maxLines = 1)
-                        }
-                        inner()
-                    }
-                    endControl?.invoke()
+        val inputModifier = Modifier
+            .fillMaxWidth()
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+            .semantics {
+                contentDescription = label
+                if (required) stateDescription = KitText.REQUIRED
+                if (error != null) error(error)
+                if (contentType != null) {
+                    this.contentType = contentType.autofill
+                } else if (type == TextFieldType.Password || type == TextFieldType.Code) {
+                    // No hint is not enough: a password-type field would still be guessed at.
+                    this.contentDataType = ContentDataType.None
                 }
-            },
-        )
+            }
+        val box: @Composable (@Composable () -> Unit) -> Unit = { inner ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = Kit.density.controlLg)
+                    .clip(boxShape)
+                    .background(palette.standOutFill(Kit.surface))
+                    .border(Tokens.Border.Selected, edge, boxShape)
+                    .padding(horizontal = Tokens.Space.Lg),
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm),
+                verticalAlignment = if (lines > 1) Alignment.Top else Alignment.CenterVertically,
+            ) {
+                if (startIcon != null) {
+                    Icon(startIcon, contentDescription = null, tint = palette.textDim, modifier = Modifier.size(Tokens.Icon.Md))
+                }
+                Box(modifier = Modifier.weight(1f).padding(vertical = Tokens.Space.Sm)) {
+                    if (value.isEmpty() && placeholder != null) {
+                        BasicText(text = placeholder, style = text.copy(color = palette.textDim), maxLines = 1)
+                    }
+                    inner()
+                }
+                endControl?.invoke()
+            }
+        }
+        if (type == TextFieldType.Code) {
+            CodeInput(value, onValueChange, clean) { shown, change ->
+                BasicTextField(
+                    value = shown,
+                    onValueChange = change,
+                    enabled = enabled,
+                    singleLine = lines <= 1,
+                    minLines = lines.coerceAtLeast(1),
+                    maxLines = if (lines <= 1) 1 else lines * 2,
+                    textStyle = text.copy(color = palette.text),
+                    cursorBrush = SolidColor(palette.accent),
+                    keyboardOptions = if (type == TextFieldType.Url) {
+                        // A host is neither a sentence nor a word: no auto-capitalisation, no autocorrect.
+                        KeyboardOptions(
+                            keyboardType = type.keyboard,
+                            imeAction = imeAction,
+                            autoCorrectEnabled = false,
+                            capitalization = KeyboardCapitalization.None,
+                        )
+                    } else if (type == TextFieldType.Code) {
+                        // Letters off another screen: capitals. [CodeInput] stops guessing and learning.
+                        KeyboardOptions(
+                            keyboardType = type.keyboard,
+                            imeAction = imeAction,
+                            autoCorrectEnabled = false,
+                            capitalization = KeyboardCapitalization.Characters,
+                        )
+                    } else {
+                        KeyboardOptions(keyboardType = type.keyboard, imeAction = imeAction)
+                    },
+                    keyboardActions = if (onImeAction != null) {
+                        KeyboardActions(onAny = { onImeAction() })
+                    } else {
+                        KeyboardActions.Default
+                    },
+                    visualTransformation = if (type == TextFieldType.Password && !visible) {
+                        PasswordVisualTransformation()
+                    } else if (type == TextFieldType.Code) {
+                        InFours
+                    } else {
+                        VisualTransformation.None
+                    },
+                    interactionSource = interaction,
+                    modifier = inputModifier,
+                    decorationBox = box,
+                )
+            }
+        } else {
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                enabled = enabled,
+                singleLine = lines <= 1,
+                minLines = lines.coerceAtLeast(1),
+                maxLines = if (lines <= 1) 1 else lines * 2,
+                textStyle = text.copy(color = palette.text),
+                cursorBrush = SolidColor(palette.accent),
+                keyboardOptions = if (type == TextFieldType.Url) {
+                    // A host is neither a sentence nor a word: no auto-capitalisation, no autocorrect.
+                    KeyboardOptions(
+                        keyboardType = type.keyboard,
+                        imeAction = imeAction,
+                        autoCorrectEnabled = false,
+                        capitalization = KeyboardCapitalization.None,
+                    )
+                } else if (type == TextFieldType.Code) {
+                    // Letters off another screen: capitals. [CodeInput] stops guessing and learning.
+                    KeyboardOptions(
+                        keyboardType = type.keyboard,
+                        imeAction = imeAction,
+                        autoCorrectEnabled = false,
+                        capitalization = KeyboardCapitalization.Characters,
+                    )
+                } else {
+                    KeyboardOptions(keyboardType = type.keyboard, imeAction = imeAction)
+                },
+                keyboardActions = if (onImeAction != null) {
+                    KeyboardActions(onAny = { onImeAction() })
+                } else {
+                    KeyboardActions.Default
+                },
+                visualTransformation = if (type == TextFieldType.Password && !visible) {
+                    PasswordVisualTransformation()
+                } else if (type == TextFieldType.Code) {
+                    InFours
+                } else {
+                    VisualTransformation.None
+                },
+                interactionSource = interaction,
+                modifier = inputModifier,
+                decorationBox = box,
+            )
+        }
         val note = error ?: helper
         if (showNote && note != null) {
             BasicText(
@@ -241,6 +309,46 @@ fun TextField(
                     color = if (error != null) palette.danger else palette.textDim,
                 ),
             )
+        }
+    }
+}
+
+/**
+ * The input of a code field. It keeps the selection itself, so a letter [clean] drops doesn't move
+ * the cursor, and asks the keyboard to neither suggest nor learn what is typed.
+ */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun CodeInput(
+    value: String,
+    onValueChange: (String) -> Unit,
+    clean: (String) -> String,
+    input: @Composable (TextFieldValue, (TextFieldValue) -> Unit) -> Unit,
+) {
+    var field by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
+    val shown = if (field.text == value) field else TextFieldValue(value, TextRange(value.length))
+    InterceptPlatformTextInput(
+        interceptor = { request, next ->
+            next.startInputMethod(
+                PlatformTextInputMethodRequest { attributes ->
+                    request.createInputConnection(attributes).also {
+                        attributes.inputType = attributes.inputType or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                        attributes.imeOptions = attributes.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+                    }
+                },
+            )
+        },
+    ) {
+        input(shown) { typed ->
+            if (typed.text == shown.text) {
+                field = typed
+            } else {
+                val kept = clean(typed.text)
+                // As many letters before the cursor as are kept of what was before it.
+                val cursor = clean(typed.text.take(typed.selection.end)).length.coerceAtMost(kept.length)
+                field = if (kept == typed.text) typed else TextFieldValue(kept, TextRange(cursor))
+                onValueChange(typed.text)
+            }
         }
     }
 }

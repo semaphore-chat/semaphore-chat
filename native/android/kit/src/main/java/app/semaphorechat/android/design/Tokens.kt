@@ -95,6 +95,13 @@ object Tokens {
     }
 
     object Text {
+        /** `text.digits`, sp size and line height, font weight. */
+        val Digits: TokenTextStyle = TokenTextStyle(
+            family = "Bricolage Grotesque",
+            size = 40.sp,
+            lineHeight = 48.sp,
+            weight = FontWeight.W700,
+        )
         /** `text.title`, sp size and line height, font weight. */
         val Title: TokenTextStyle = TokenTextStyle(
             family = "Bricolage Grotesque",

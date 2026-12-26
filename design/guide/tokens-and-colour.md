@@ -68,6 +68,7 @@ px. Weight is a plain number (400 is normal, 700 is bold).
 
 |Style|Font|Size|Line|Weight|Use it for|
 |---|---|---|---|---|---|
+|digits|heading|40|48|700|A number people compare between two screens, such as the six digits of signing in with a code|
 |title|heading|20|26|700|The title of a screen or panel|
 |section|heading|15|20|600|Section headings|
 |name|heading|15|20|700|People's names and room names|
@@ -76,6 +77,12 @@ px. Weight is a plain number (400 is normal, 700 is bold).
 |meta|body|13|18|400|Secondary details such as times and counts|
 |small|body|12|16|400|Small print and captions|
 |tag|body|11|16|600|Labels inside small tags|
+
+`digits` is drawn with tabular figures and 0.08em of letter spacing, so two
+groups of three read apart, and always on one line: where it does not fit (a
+narrow phone with large text) it is drawn smaller, never wrapped or cut. Android
+has it today. Web and desktop use the same size and settings for the digits
+when their sign-in-with-a-code dialogs are built.
 
 ### Shadows
 
