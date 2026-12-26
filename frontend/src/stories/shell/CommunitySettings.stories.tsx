@@ -144,6 +144,16 @@ const click = (selector: string, text?: string): DriverStep => () => {
   return true;
 };
 
+/** Types into the field with this placeholder (a search field hides its label visually). */
+const fill = (placeholder: string, text: string): DriverStep => () => {
+  const field = Array.from(document.querySelectorAll<HTMLInputElement>('input')).find((input) => input.placeholder === placeholder);
+  if (!field) return false;
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+  setter?.call(field, text);
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  return true;
+};
+
 function Clicks({ steps }: { steps: DriverStep[] }): null {
   useDriver([...steps, wait(400)]);
   return null;
@@ -983,16 +993,6 @@ const NEW_ACCOUNTS = [
   account('u-nightowl', 'nightowl', 'The Night Owl'),
   account('u-jo', 'jo', 'Jo'),
 ];
-
-/** Types into the field with this placeholder (the search fields hide their label visually). */
-const fill = (placeholder: string, text: string): DriverStep => () => {
-  const field = Array.from(document.querySelectorAll<HTMLInputElement>('input')).find((input) => input.placeholder === placeholder);
-  if (!field) return false;
-  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-  setter?.call(field, text);
-  field.dispatchEvent(new Event('input', { bubbles: true }));
-  return true;
-};
 
 /** A role row's Edit/Delete: its own button at compact and wide; on a phone, its More menu (the first step passes at once once open). */
 const roleRowAction = (row: string, item: string): DriverStep[] => [
