@@ -460,6 +460,7 @@ async fn an_update_sends_only_the_fields_given() {
             registration: Some(RegistrationMode::Closed),
             default_quota_bytes: Some(1_073_741_824),
             max_file_bytes: Some(1_048_576),
+            code_sign_in: None,
         })
         .await
         .unwrap();
@@ -479,6 +480,46 @@ async fn an_update_sends_only_the_fields_given() {
         (RegistrationMode::Closed, None),
         "an empty description clears it"
     );
+}
+
+/// The "Sign in with a code" switch: read from the instance's settings, absent on a server
+/// without the feature, and changed by itself.
+#[tokio::test]
+async fn the_code_sign_in_switch_follows_the_instance_settings() {
+    let mut rig = Rig::new().signed_in().await;
+    rig.backend
+        .w4
+        .answer("w6a_settings", settings_json("Semaphore Chat"));
+    rig.core.sign_in_settings();
+    rig.settle().await;
+    assert_eq!(rig.core.sign_in_settings().code_sign_in, None);
+
+    let mut on = settings_json("Semaphore Chat");
+    on["deviceLinkSignIn"] = json!(true);
+    rig.backend.w4.answer("w6a_update_settings", on.clone());
+    rig.core
+        .update_instance_settings(InstanceSettingsPatch {
+            code_sign_in: Some(true),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        update_bodies(&rig),
+        vec![json!({ "deviceLinkSignIn": true })]
+    );
+    assert_eq!(rig.core.sign_in_settings().code_sign_in, Some(true));
+
+    on["deviceLinkSignIn"] = json!(false);
+    rig.backend.w4.answer("w6a_update_settings", on);
+    rig.core
+        .update_instance_settings(InstanceSettingsPatch {
+            code_sign_in: Some(false),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(rig.core.sign_in_settings().code_sign_in, Some(false));
 }
 
 /// The message a refusal before the send shows on `UpdateInstanceSettings`.

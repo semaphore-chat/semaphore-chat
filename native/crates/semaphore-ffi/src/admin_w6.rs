@@ -179,6 +179,7 @@ pub struct InstanceSettingsPatch {
     pub registration: Option<RegistrationMode>,
     pub default_quota_bytes: Option<u64>,
     pub max_file_bytes: Option<u64>,
+    pub code_sign_in: Option<bool>,
 }
 
 #[uniffi::remote(Record)]
@@ -589,4 +590,6 @@ pub struct SignInSettingsView {
     pub state: LoadState,
     pub rows: Vec<SignInSettingsRow>,
     pub change_url: String,
+    pub code_sign_in: Option<bool>,
+    pub op: AdminOp,
 }

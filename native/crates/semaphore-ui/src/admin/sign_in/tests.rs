@@ -8,6 +8,8 @@ const URL: &str = "https://chat.example.com/#/admin/sign-in";
 
 fn view(state: LoadState) -> SignInSettingsView {
     SignInSettingsView {
+        code_sign_in: None,
+        op: Default::default(),
         state,
         rows: vec![SignInSettingsRow {
             label: "Issuer URL".into(),
