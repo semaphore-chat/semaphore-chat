@@ -167,6 +167,18 @@ fn channels() -> Vec<ChannelRow> {
     ]
 }
 
+fn slowmode_channels(seconds: u32) -> Vec<ChannelRow> {
+    channels()
+        .into_iter()
+        .map(|mut row| {
+            if row.id == "c-general" {
+                row.slowmode_seconds = seconds;
+            }
+            row
+        })
+        .collect()
+}
+
 fn long_channels() -> Vec<ChannelRow> {
     let mut rows = channels();
     rows.push(channel(
@@ -1447,6 +1459,48 @@ pub(crate) fn stories() -> Vec<Story> {
                 |tab, window, cx| tab.open_edit("c-lounge", false, window, cx),
             )
         }),
+        (
+            "community-settings-channels-edit-slowmode-off",
+            |_, w, cx| {
+                channels_tab(
+                    LoadState::Ready,
+                    slowmode_channels(0),
+                    caps_owner(),
+                    AdminOp::default(),
+                    w,
+                    cx,
+                    |tab, window, cx| tab.open_edit("c-general", false, window, cx),
+                )
+            },
+        ),
+        (
+            "community-settings-channels-edit-slowmode-on",
+            |_, w, cx| {
+                channels_tab(
+                    LoadState::Ready,
+                    slowmode_channels(30),
+                    caps_owner(),
+                    AdminOp::default(),
+                    w,
+                    cx,
+                    |tab, window, cx| tab.open_edit("c-general", false, window, cx),
+                )
+            },
+        ),
+        (
+            "community-settings-channels-edit-slowmode-unlisted",
+            |_, w, cx| {
+                channels_tab(
+                    LoadState::Ready,
+                    slowmode_channels(90),
+                    caps_owner(),
+                    AdminOp::default(),
+                    w,
+                    cx,
+                    |tab, window, cx| tab.open_edit("c-general", false, window, cx),
+                )
+            },
+        ),
         (
             "community-settings-channels-edit-permissions",
             |_, w, cx| {

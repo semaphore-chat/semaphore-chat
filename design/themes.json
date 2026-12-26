@@ -1,0 +1,38 @@
+{
+  "themes": [
+    { "id": "midnight", "name": "Midnight", "mode": "dark", "base": "#1d4ed8", "accent": "#ffb547", "tint": 4, "shade": "deep", "line": "Navy rooms with one warm lamp on." },
+    { "id": "blue-hour", "name": "Blue Hour", "mode": "dark", "base": "#3b82f6", "accent": "#5cb8ff", "tint": 3, "shade": "rich", "line": "Sky blue on dusk blue, soft all the way through." },
+    { "id": "lights-out", "name": "Lights Out", "mode": "dark", "base": "#808080", "accent": "#e8e8e8", "tint": 1, "shade": "black", "line": "True black and silver. No color at all." },
+    { "id": "glow-stick", "name": "Glow Stick", "mode": "dark", "base": "#16a34a", "accent": "#7dff3a", "tint": 1.5, "shade": "black", "line": "True black with an acid green that means it." },
+    { "id": "ember", "name": "Ember", "mode": "dark", "base": "#c2410c", "accent": "#ff7a2f", "tint": 2, "shade": "normal", "frame": ["#7a2410", "#1a0a06"], "line": "Charcoal with a fire still going behind it." },
+    { "id": "cherry-cola", "name": "Cherry Cola", "mode": "dark", "base": "#b3123c", "accent": "#ff4d5e", "tint": 4.5, "shade": "deep", "line": "Dark, sweet and very red." },
+    { "id": "espresso", "name": "Espresso", "mode": "dark", "base": "#a8622a", "accent": "#e9c9a0", "tint": 2.6, "shade": "rich", "line": "Brown leather, milk foam." },
+    { "id": "pine", "name": "Pine", "mode": "dark", "base": "#15803d", "accent": "#f2d16b", "tint": 3.6, "shade": "deep", "line": "Deep woods with a cabin window lit." },
+    { "id": "deep-sea", "name": "Deep Sea", "mode": "dark", "base": "#0e7490", "accent": "#ff8a70", "tint": 5, "shade": "deep", "frame": ["#0f6b7a", "#0a1a3a"], "line": "Teal going down to navy, coral on the way." },
+    { "id": "northern-lights", "name": "Northern Lights", "mode": "dark", "base": "#1e3a5f", "accent": "#5ef2b8", "tint": 3, "shade": "normal", "frame": ["#118a5e", "#4b2a9a"], "line": "Green into violet around a quiet night." },
+    { "id": "last-call", "name": "Last Call", "mode": "dark", "base": "#9d174d", "accent": "#ff9f6e", "tint": 3, "shade": "normal", "frame": ["#b2461f", "#5b1a6e"], "line": "Orange sky, plum shadows, nobody going home." },
+    { "id": "arcade", "name": "Arcade", "mode": "dark", "base": "#4338ca", "accent": "#ff4fb8", "tint": 4, "shade": "deep", "frame": ["#a3147a", "#1b3fb8"], "line": "Hot pink on indigo, coins on the glass." },
+    { "id": "graphite", "name": "Graphite", "mode": "dark", "base": "#64748b", "accent": "#6aa5ff", "tint": 2, "shade": "soft", "line": "Plain mid gray and blue. The easy one." },
+    { "id": "thunder", "name": "Thunder", "mode": "dark", "base": "#475f7d", "accent": "#ffe14a", "tint": 6, "shade": "rich", "line": "Storm-cloud blue-gray, one yellow strike." },
+    { "id": "old-penny", "name": "Old Penny", "mode": "dark", "base": "#0f766e", "accent": "#f09a62", "tint": 3.6, "shade": "rich", "older": ["#0f766e", "vibrant"], "line": "Weathered green copper with the shine rubbed back." },
+    { "id": "swamp", "name": "Swamp", "mode": "dark", "base": "#84a016", "accent": "#c3e84a", "tint": 3.2, "shade": "rich", "line": "Olive and lime. Home for frogs." },
+    { "id": "grape-soda", "name": "Grape Soda", "mode": "dark", "base": "#7c3aed", "accent": "#d3a4ff", "tint": 4.5, "shade": "rich", "line": "The purple one, if you want purple." },
+    { "id": "chalkboard", "name": "Chalkboard", "mode": "dark", "base": "#808080", "accent": "#ffe600", "tint": 1, "shade": "black", "contrast": "high", "line": "High contrast: white and yellow on black, with outlines." },
+
+    { "id": "fresh-paint", "name": "Fresh Paint", "mode": "light", "base": "#3b82f6", "accent": "#1f7ae0", "tint": 5, "shade": "white", "line": "White walls, clean blue. Nothing in the way." },
+    { "id": "newsprint", "name": "Newsprint", "mode": "light", "base": "#b08d57", "accent": "#d0212b", "tint": 2.6, "shade": "paper", "line": "Warm paper with a red headline." },
+    { "id": "fire-truck", "name": "Fire Truck", "mode": "light", "base": "#ef4444", "accent": "#dc2626", "tint": 2, "shade": "normal", "frame": ["#f0524a"], "line": "Bright red frame, white inside, sirens optional." },
+    { "id": "lemonade", "name": "Lemonade", "mode": "light", "base": "#facc15", "accent": "#d6247a", "tint": 5, "shade": "sorbet", "older": ["#eab308", "vibrant"], "line": "Pale yellow with a pink straw." },
+    { "id": "taxi", "name": "Taxi", "mode": "light", "base": "#808080", "accent": "#262626", "tint": 1, "shade": "white", "frame": ["#ffc91f"], "older": ["#f5b800", "vibrant"], "line": "Loud yellow frame, black buttons." },
+    { "id": "mint-chip", "name": "Mint Chip", "mode": "light", "base": "#10b981", "accent": "#5a3420", "tint": 4.5, "shade": "candy", "older": ["#10b981", "vibrant"], "line": "Mint ice cream, chocolate buttons." },
+    { "id": "matcha", "name": "Matcha", "mode": "light", "base": "#84a03a", "accent": "#3f6b1d", "tint": 4.5, "shade": "paper", "line": "Milky green tea. Calm." },
+    { "id": "peach", "name": "Peach", "mode": "light", "base": "#f97316", "accent": "#0f7f83", "tint": 3.5, "shade": "candy", "older": ["#f97316", "vibrant"], "line": "Ripe peach with a teal leaf." },
+    { "id": "bubblegum", "name": "Bubblegum", "mode": "light", "base": "#ec4899", "accent": "#d1127c", "tint": 5, "shade": "candy", "line": "Pink on pink on pink." },
+    { "id": "beach-day", "name": "Beach Day", "mode": "light", "base": "#d6a35c", "accent": "#0a70ac", "tint": 1.6, "shade": "normal", "frame": ["#6cc6f2", "#f6d58e"], "line": "Blue sky down to sand." },
+    { "id": "sherbet", "name": "Sherbet", "mode": "light", "base": "#fb7185", "accent": "#cf3328", "tint": 2, "shade": "normal", "frame": ["#ffb35c", "#ff8fc0"], "line": "Orange melting into raspberry." },
+    { "id": "pool-party", "name": "Pool Party", "mode": "light", "base": "#06b6d4", "accent": "#f0562b", "tint": 4, "shade": "paper", "frame": ["#2cc7e0"], "older": ["#06b6d4", "vibrant"], "line": "Bright water, orange float." },
+    { "id": "cloudy", "name": "Cloudy", "mode": "light", "base": "#64748b", "accent": "#2f4a7a", "tint": 4, "shade": "cloud", "line": "Overcast gray for eyes that hate white." },
+    { "id": "lilac", "name": "Lilac", "mode": "light", "base": "#8b5cf6", "accent": "#2f7d4f", "tint": 4, "shade": "candy", "older": ["#8b5cf6", "vibrant"], "line": "Spring flowers with green stems." },
+    { "id": "permanent-marker", "name": "Permanent Marker", "mode": "light", "base": "#808080", "accent": "#0038c7", "tint": 1, "shade": "white", "contrast": "high", "line": "High contrast: black on white, with outlines." }
+  ]
+}

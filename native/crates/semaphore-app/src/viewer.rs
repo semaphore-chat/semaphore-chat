@@ -307,6 +307,7 @@ mod tests {
         let (arrived, _) = async_channel::unbounded();
         let store = Arc::new(FileStore::default());
         let media = Rc::new(AppMedia {
+            server: semaphore_ui::kit::story_server(),
             core,
             exec,
             store: store.clone(),
@@ -405,7 +406,10 @@ mod tests {
         press(cx, "right");
         assert_eq!(shown_name(cx).as_deref(), Some("b.png"));
         // a.png's file lands after the step.
-        let stored = rig.store.finish(&file_path("file-a.png", false), Ok(png()));
+        let stored = rig.store.finish(
+            &file_path(&semaphore_ui::kit::story_server(), "file-a.png", false),
+            Ok(png()),
+        );
         assert_eq!(stored, crate::files::Stored::Kept);
         draw(cx);
         draw(cx);
@@ -503,7 +507,7 @@ mod tests {
             "on its way first"
         );
         let stored = rig.store.finish(
-            &file_path("file-a.png", false),
+            &file_path(&semaphore_ui::kit::story_server(), "file-a.png", false),
             Err(crate::files::FetchFailure::refused("gone")),
         );
         assert!(matches!(stored, crate::files::Stored::Unavailable(_)));

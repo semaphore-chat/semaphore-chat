@@ -27,7 +27,8 @@ fn quitting_app(cx: &mut TestAppContext) -> App {
     // What `AppRoot::new` wires and the rig's root leaves out.
     app.app.root.update(cx, |_, cx| {
         crate::menu::target(cx);
-        on_core_event(cx.entity().downgrade(), AppRoot::on_core, cx);
+        let server = semaphore_ui::kit::story_server();
+        on_core_event(&server, cx.entity().downgrade(), AppRoot::on_core, cx);
     });
     app
 }

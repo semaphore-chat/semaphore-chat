@@ -40,10 +40,8 @@ use semaphore_core::platform::{
     Clock, CoreError, CoreEvent, EventSink, MediaEngine, SecretStore as CoreSecretStore,
 };
 use semaphore_core::servers;
-use semaphore_core::servers::CallSlot;
-use semaphore_ffi::{
-    CoreListener, ForeignMedia, MediaEngineHost, SemaphoreCallSlot, SemaphoreCore, WallClock,
-};
+use semaphore_core::servers::CallHandle;
+use semaphore_ffi::{CoreListener, SemaphoreCallSlot, SemaphoreCore, WallClock};
 use semaphore_net::third_party::PreviewFetcher;
 pub use semaphore_net::third_party::ThirdPartyKind;
 #[cfg(feature = "test-support")]
@@ -167,8 +165,8 @@ const REFRESH_WAIT: Duration = Duration::from_secs(3);
 #[derive(uniffi::Object)]
 pub struct MobileHost {
     core: Arc<SemaphoreCore>,
-    /// `None` without voice.
-    call_slot: Option<Arc<SemaphoreCallSlot>>,
+    /// This core's place in the app's call slot: `None` without voice.
+    call: Option<(Arc<SemaphoreCallSlot>, Arc<CallHandle>)>,
     stack: ServerStack,
     remember: Arc<Remember>,
     runtime: Mutex<Option<tokio::runtime::Runtime>>,
@@ -207,21 +205,21 @@ pub enum ThirdPartyError {
 /// Reading the device id and the last server's refresh token waits on `secrets`, so this does its
 /// work on a thread of its own and is safe to await from the UI thread's coroutine scope.
 ///
-/// `media` is the host's voice engine, or `None` for a build without voice (`join_voice` is then
-/// unavailable).
+/// `call` is the app's call slot, over its voice engine, the same one for every server; `None` for
+/// a build without voice (`join_voice` is then unavailable).
 #[uniffi::export]
 pub async fn start(
     config: MobileConfig,
     secrets: Arc<dyn SecretStore>,
     clock: Arc<dyn WallClock>,
     listener: Arc<dyn CoreListener>,
-    media: Option<Arc<dyn MediaEngineHost>>,
+    call: Option<Arc<SemaphoreCallSlot>>,
 ) -> Result<Arc<MobileHost>, StartError> {
     let (sender, receiver) = tokio::sync::oneshot::channel();
     std::thread::Builder::new()
         .name("semaphore-start".into())
         .spawn(move || {
-            let _ = sender.send(build(config, secrets, clock, listener, media));
+            let _ = sender.send(build(config, secrets, clock, listener, call));
         })
         .map_err(|error| StartError::Failed {
             reason: format!("cannot start a thread: {error}"),
@@ -238,7 +236,7 @@ fn build(
     secrets: Arc<dyn SecretStore>,
     clock: Arc<dyn WallClock>,
     listener: Arc<dyn CoreListener>,
-    media: Option<Arc<dyn MediaEngineHost>>,
+    call: Option<Arc<SemaphoreCallSlot>>,
 ) -> Result<Arc<MobileHost>, StartError> {
     semaphore_net::install_crypto_provider();
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -278,9 +276,11 @@ fn build(
         remembered: Mutex::new(last_server.clone()),
         writing: Mutex::new(()),
     });
-    // Every core of the app goes through one call slot to the one engine.
-    let slot = media.map(|host| CallSlot::new(Arc::new(ForeignMedia::new(host))));
-    let handle = slot.as_ref().map(CallSlot::handle);
+    // Every core of the app goes through the app's one call slot to the one engine.
+    let call = call.map(|slot| {
+        let member = slot.member(runtime.handle().clone());
+        (slot, member)
+    });
     let stack = open_server(
         &shared,
         ServerAt::Movable {
@@ -290,20 +290,25 @@ fn build(
             listener,
             remember: remember.clone(),
         }),
-        handle.clone().map(|handle| handle as Arc<dyn MediaEngine>),
+        call.as_ref()
+            .map(|(_, member)| member.clone() as Arc<dyn MediaEngine>),
     )
-    .map_err(|error| StartError::Failed {
-        reason: error.to_string(),
+    .map_err(|error| {
+        if let Some((slot, member)) = &call {
+            slot.forget(member);
+        }
+        StartError::Failed {
+            reason: error.to_string(),
+        }
     })?;
-    if let Some(handle) = &handle {
-        handle.attach(stack.core());
+    if let Some((_, member)) = &call {
+        member.attach(stack.core());
     }
-    let call_slot = slot.map(|slot| SemaphoreCallSlot::new(slot, runtime.handle().clone()));
     *lock(&remember.stack) = Some((stack.core().clone(), stack.backend().clone()));
     let core = SemaphoreCore::with_runtime(stack.core().clone(), runtime.handle().clone());
     Ok(Arc::new(MobileHost {
         core,
-        call_slot,
+        call,
         stack,
         remember,
         runtime: Mutex::new(Some(runtime)),
@@ -319,11 +324,6 @@ impl MobileHost {
     /// The core: every command and every view.
     pub fn core(&self) -> Arc<SemaphoreCore> {
         self.core.clone()
-    }
-
-    /// Where the media engine hands its reports and asks for tokens: `None` without voice.
-    pub fn call_slot(&self) -> Option<Arc<SemaphoreCallSlot>> {
-        self.call_slot.clone()
     }
 
     /// The server signed in to last, as it was at start: pass it to `restore_session`.
@@ -453,12 +453,25 @@ impl MobileHost {
     }
 }
 
+/// How long [`MobileHost::shutdown`] waits for the engine to leave this server's call.
+const LEAVE_WAIT: Duration = Duration::from_secs(5);
+
 impl MobileHost {
     fn shutdown_outside_runtime(&self) {
         let runtime = lock(&self.runtime).take();
         let Some(runtime) = runtime else {
             return;
         };
+        // A call this server holds is left first, while its core still runs.
+        if let Some((slot, member)) = &self.call {
+            let left =
+                runtime.block_on(async { tokio::time::timeout(LEAVE_WAIT, member.close()).await });
+            if left.is_err() {
+                log::warn!("the engine didn't leave a closing server's call in time");
+                member.retire();
+            }
+            slot.forget(member);
+        }
         self.core.core().shutdown();
         let backend = self.stack.backend();
         let paused = runtime.block_on(backend.pause_refreshes(REFRESH_WAIT));

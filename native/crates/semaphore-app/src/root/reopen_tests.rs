@@ -21,7 +21,7 @@ pub(super) struct App {
 
 /// Signed in, with the app's own pane and shell, on the channel.
 pub(super) fn app(cx: &mut TestAppContext, width: f32) -> App {
-    app_over(cx, width, fake_server(10, 9, 0), |_| {})
+    app_over(cx, width, fake_server(10, 9, 0), None, |_| {})
 }
 
 /// [`app`] over `rig`, started with `saved` already in the settings.
@@ -29,6 +29,7 @@ fn app_over(
     cx: &mut TestAppContext,
     width: f32,
     rig: Rig,
+    server_url: Option<&str>,
     saved: impl FnOnce(&mut crate::settings::Settings),
 ) -> App {
     rig.backend.set_messages(history("m", 10));
@@ -44,6 +45,10 @@ fn app_over(
         Arc::new(TestClock),
         activity.clone(),
     );
+    if let Some(url) = server_url {
+        use semaphore_core::backend::SessionBackend as _;
+        services.backend.set_server_url(url.into());
+    }
     services.core = Arc::new(core.core.clone());
     services.exec = Exec::new(runtime.handle().clone(), activity);
     // Nothing a test writes lands in the source tree.
@@ -78,7 +83,8 @@ impl App {
             });
             cx.run_until_parked();
             for event in self.core.events.take() {
-                cx.update(|cx| semaphore_ui::kit::emit_core_event(&event, cx));
+                let server = semaphore_ui::kit::story_server();
+                cx.update(|cx| semaphore_ui::kit::emit_core_event(&server, &event, cx));
             }
             cx.update_window(self.app.window, |_, window, cx| window.render_frame(cx))
                 .expect("window");
@@ -252,9 +258,35 @@ fn a_pick_that_changes_nothing_writes_nothing(cx: &mut TestAppContext) {
     assert!(!file.exists());
 }
 
+/// Avatars are looked up by server and file: another server's same file id is not this one's.
+#[gpui_kit::test]
+fn an_avatar_is_the_drawn_servers_file(cx: &mut TestAppContext) {
+    use semaphore_core::servers::ServerId;
+    let _app = app(cx, 900.);
+    let here = semaphore_ui::kit::story_server();
+    let there = ServerId::try_from("00000000000000b0".to_owned()).unwrap();
+    let store = crate::files::store();
+    let path = crate::files::file_path(&here, "avatar-of-two", false);
+    let mut png = Vec::new();
+    image::RgbaImage::new(1, 1)
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    assert!(store.begin(&path));
+    assert_eq!(store.finish(&path, Ok(png)), crate::files::Stored::Kept);
+    cx.update(|cx| {
+        let images = cx.global::<semaphore_ui::kit::AvatarImages>();
+        assert_eq!(
+            images.get("avatar-of-two"),
+            Some(Resource::Embedded(path.clone().into()))
+        );
+        assert_eq!((images.resolve)(&there, "avatar-of-two"), None);
+    });
+}
+
 /// An app whose core has an engine that records what it's asked.
 fn sound_app(cx: &mut TestAppContext, saved: impl FnOnce(&mut crate::settings::Settings)) -> App {
-    app_over(cx, 900., fake_server_on(Rig::with_media(), 10, 9, 0), saved)
+    let rig = fake_server_on(Rig::with_media(), 10, 9, 0);
+    app_over(cx, 900., rig, Some("https://a.example"), saved)
 }
 
 fn asked(app: &App, prefix: &str) -> Vec<String> {
@@ -325,7 +357,12 @@ fn the_menus_mute_soundboard_is_saved_and_reaches_core(cx: &mut TestAppContext) 
         });
         app.pump(cx);
         let saved = app.app.root.read_with(cx, |root, _| {
-            root.settings.get().soundboard_muted.contains("u-ann")
+            let account = root.people().expect("signed in");
+            assert!(account.scope.starts_with("https://a.example "));
+            root.settings
+                .get()
+                .soundboard_muted_of(&account)
+                .contains("u-ann")
         });
         assert_eq!(saved, muted);
         assert_eq!(app.core.core.soundboard_muted().contains("u-ann"), muted);
@@ -389,7 +426,7 @@ fn the_call_is_drawn_again_when_my_timeout_passes(cx: &mut TestAppContext) {
             "timedOutUntil": "1970-01-01T00:20:00.000Z",
         }],
     }));
-    let mut app = app_over(cx, 900., rig, |_| {});
+    let mut app = app_over(cx, 900., rig, None, |_| {});
     let clock = app.core.clock.clone();
     app.core.core.channels("comm".into());
     app.pump(cx);
@@ -853,4 +890,133 @@ fn signing_out_forgets_the_system_choice(cx: &mut TestAppContext) {
         .expect("signed out");
     app.pump(cx);
     assert!(forgotten() >= 1);
+}
+
+/// Signs out, and in again as `user` on the same address.
+fn change_account(app: &mut App, cx: &mut TestAppContext, user: &str) {
+    app.runtime
+        .block_on(app.core.core.sign_out())
+        .expect("signed out");
+    app.pump(cx);
+    app.core.backend.w3.answer(
+        "profile",
+        crate::conversation::reopen_tests::common::user_json(user),
+    );
+    app.runtime
+        .block_on(
+            app.core
+                .core
+                .sign_in("http://server".into(), user.into(), "pw".into()),
+        )
+        .expect("signed in");
+    app.pump(cx);
+}
+
+/// What the engine was last told about `identity`, of the orders that start with `what`.
+fn engine_has(app: &App, what: &str, identity: &str) -> Option<String> {
+    asked(app, &format!("{what} {identity} ")).pop()
+}
+
+#[gpui_kit::test]
+fn the_next_account_hears_none_of_the_last_ones_volumes_or_mutes(cx: &mut TestAppContext) {
+    // Saved by an older build: the first account's from its first sign-in, and nobody else's.
+    let mut app = sound_app(cx, |settings| {
+        settings.user_volumes.insert("u-bob".into(), 40);
+        settings.screen_share_volumes.insert("u-bob".into(), 30);
+        settings.soundboard_muted.insert("u-ann".into());
+    });
+    let join = |app: &App, cx: &mut TestAppContext| {
+        app.app.root.update(cx, |root, _| root.prepare_join());
+    };
+    join(&app, cx);
+    let has = |app: &App| {
+        [
+            engine_has(app, "volume", "u-bob"),
+            engine_has(app, "share-volume", "u-bob"),
+            engine_has(app, "board-muted", "u-ann"),
+        ]
+        .map(Option::unwrap)
+    };
+    assert_eq!(
+        has(&app),
+        [
+            "volume u-bob 40",
+            "share-volume u-bob 30",
+            "board-muted u-ann true"
+        ]
+    );
+    let lifted = [
+        "volume u-bob 100",
+        "share-volume u-bob 100",
+        "board-muted u-ann false",
+    ];
+
+    change_account(&mut app, cx, "u-two");
+    join(&app, cx);
+    assert_eq!(has(&app), lifted);
+    assert!(app.core.core.soundboard_muted().is_empty());
+    app.app.root.read_with(cx, |root, _| {
+        let account = root.people().expect("signed in");
+        assert!(account.scope.ends_with(" u-two"), "{}", account.scope);
+        let settings = root.settings.get();
+        assert!(settings.user_volumes_of(&account).is_empty());
+        assert_eq!(settings.user_volumes["u-bob"], 40);
+    });
+}
+
+/// A view that draws one picture from the cache.
+struct Probe(Entity<semaphore_ui::messages::LruImageCache>);
+
+impl Render for Probe {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let resource = Resource::Embedded("semaphore-file/none".into());
+        img(ImageSource::Resource(resource))
+            .image_cache(&self.0)
+            .size(px(10.))
+    }
+}
+
+/// A change of server in one run keeps the run's id: no decoded picture stays under it.
+#[gpui_kit::test]
+fn a_sign_out_releases_the_avatar_pictures(cx: &mut TestAppContext) {
+    let mut app = sound_app(cx, |_| {});
+    let cache = cx.update(|cx| cx.global::<semaphore_ui::kit::AvatarImages>().cache.clone());
+    let (_, probe) = cx.add_window_view(|_, _| Probe(cache.clone()));
+    probe.run_until_parked();
+    assert_eq!(cache.read_with(probe, |cache, _| cache.entries()), 1);
+    // Gone, or a redraw would load the picture again.
+    probe.update(|window, _| window.remove_window());
+    probe.run_until_parked();
+    app.runtime
+        .block_on(app.core.core.sign_out())
+        .expect("signed out");
+    app.pump(cx);
+    assert_eq!(cache.read_with(cx, |cache, _| cache.entries()), 0);
+}
+
+/// A download on its way when its server's files are cleared is not put back.
+#[gpui_kit::test]
+fn a_file_that_lands_after_a_sign_out_is_dropped(cx: &mut TestAppContext) {
+    use semaphore_ui::messages::MediaSource as _;
+    let mut app = sound_app(cx, |_| {});
+    // A store of this test's own: other tests clear the process's.
+    let media = app.app.root.read_with(cx, |root, _| {
+        let media = root.media.as_ref().expect("the media");
+        crate::files::AppMedia {
+            server: media.server.clone(),
+            core: media.core.clone(),
+            exec: media.exec.clone(),
+            store: Default::default(),
+            previews: media.previews.clone(),
+            arrived: media.arrived.clone(),
+            community: Default::default(),
+            upload_previews: Default::default(),
+        }
+    });
+    let path = crate::files::file_path(&media.server, "late", false);
+    media.avatar("late");
+    assert_eq!(media.store.fetching(), 1);
+    media.store.clear(&media.server);
+    app.pump(cx);
+    assert_eq!(media.store.have(&path), crate::files::Have::Nothing);
 }

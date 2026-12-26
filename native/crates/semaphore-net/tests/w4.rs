@@ -615,6 +615,7 @@ async fn the_buffer_records_previews_captures_everywhere_and_stops_with_the_shar
             trim: None,
             destination: ClipDestination::Library,
             snapshot_id: None,
+            name: None,
         })
         .await
         .unwrap();
@@ -630,6 +631,7 @@ async fn the_buffer_records_previews_captures_everywhere_and_stops_with_the_shar
                 channel_id: id("cc-clips"),
             },
             snapshot_id: None,
+            name: None,
         })
         .await
         .unwrap();
@@ -641,6 +643,7 @@ async fn the_buffer_records_previews_captures_everywhere_and_stops_with_the_shar
             dm_group_id: id("dm-priya"),
         },
         snapshot_id: None,
+        name: None,
     })
     .await
     .unwrap();
@@ -683,6 +686,18 @@ async fn the_clip_library_lists_toggles_deletes_and_shares() {
     let core = &client.core;
     until("the library", || core.clips().clips.len() == 2).await;
     core.set_clip_public(kept.clone(), true).await.unwrap();
+    core.rename_clip(kept.clone(), " Last corner ".into())
+        .await
+        .unwrap();
+    until("the new name", || {
+        core.clips().clips.iter().any(|clip| {
+            clip.id == kept
+                && clip.name.as_deref() == Some("Last corner")
+                && clip.filename == "Last corner.mp4"
+        })
+    })
+    .await;
+    assert!(core.rename_clip(kept.clone(), "  ".into()).await.is_err());
     assert!(
         core.clips()
             .clips
@@ -735,6 +750,7 @@ async fn a_trim_counts_from_the_buffers_start_and_download_only_keeps_nothing() 
         }),
         destination: ClipDestination::Library,
         snapshot_id: None,
+        name: None,
     };
     // 11:40 to 13:10, with the one-minute preset showing: the range is what's taken.
     let late = core.capture_replay(trimmed(700, 790)).await.unwrap();
@@ -835,6 +851,7 @@ async fn a_buffer_previews_a_snapshot_and_queues_its_clips() {
             }),
             destination: ClipDestination::Library,
             snapshot_id: Some(snapshot.snapshot_id.clone()),
+            name: None,
         })
         .await
         .unwrap();
@@ -882,6 +899,7 @@ async fn a_buffer_previews_a_snapshot_and_queues_its_clips() {
             trim: None,
             destination: ClipDestination::Library,
             snapshot_id: None,
+            name: None,
         })
         .await
         .unwrap();

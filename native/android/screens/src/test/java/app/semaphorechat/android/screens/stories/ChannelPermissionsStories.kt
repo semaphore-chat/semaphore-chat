@@ -275,7 +275,19 @@ val CHANNEL_PERMISSIONS_STORIES: List<Story> = listOf(
     Story("channel-permissions-advanced-loading") { Advanced(ChannelPermissionsModel(GENERAL)) },
     // The rows to it: Edit channel and Settings > Channels' sheet.
     Story("channel-edit-permissions") {
-        ChannelEditScreen(Load.Ready(ChannelEditForm(GENERAL, canEdit = true, canPermissions = true)), ChannelEditActions(), onBack = {})
+        ChannelEditScreen(
+            Load.Ready(
+                ChannelEditForm(
+                    GENERAL,
+                    canEdit = true,
+                    canPermissions = true,
+                    slowmodeOptions = SAMPLE_SLOWMODE_OPTIONS,
+                    slowmodeHelper = SAMPLE_SLOWMODE_HELPER,
+                ),
+            ),
+            ChannelEditActions(),
+            onBack = {},
+        )
     },
     Story("channel-settings-row-permissions") {
         ChannelsScreen(

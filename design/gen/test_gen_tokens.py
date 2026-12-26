@@ -70,6 +70,10 @@ class TempSource(unittest.TestCase):
         self.source.write_text(REAL.read_text(encoding="utf-8"), encoding="utf-8")
         self.colour_source = self.root / "design" / "colour.json"
         self.colour_source.write_text(REAL_COLOUR.read_text(encoding="utf-8"), encoding="utf-8")
+        self.themes_source = self.root / "design" / "themes.json"
+        self.themes_source.write_text(
+            (REPO / "design" / "themes.json").read_text(encoding="utf-8"), encoding="utf-8"
+        )
         shutil.copytree(REAL_ICONS, self.root / "design" / "icons")
         self.icons_source = self.root / "design" / "icons" / "icons.json"
         shutil.copytree(REAL_BEHAVIOUR, self.root / "design" / "behaviour")
@@ -303,6 +307,69 @@ class LoadValidationTest(TempSource):
         self.source.write_text(text, encoding="utf-8")
         with self.assertRaisesRegex(gen.TokenError, r"^space\.md"):
             self.load()
+
+
+class ThemeSourceTest(TempSource):
+    def edit_themes(self, change) -> None:
+        data = json.loads(self.themes_source.read_text(encoding="utf-8"))
+        change(data["themes"])
+        self.themes_source.write_text(json.dumps(data) + "\n", encoding="utf-8")
+
+    def run_error(self) -> str:
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(gen.TokenError) as caught:
+                gen.run(self.root, check=False)
+        return str(caught.exception)
+
+    def test_a_duplicate_id_is_an_error(self):
+        self.edit_themes(lambda themes: themes.append(dict(themes[0])))
+        self.assertRegex(self.run_error(), r"^themes\[33\]\.id: duplicate id 'midnight'$")
+
+    def test_a_duplicate_name_is_an_error(self):
+        self.edit_themes(lambda themes: themes.append(dict(themes[0], id="midnight-2")))
+        self.assertRegex(self.run_error(), r"^themes\.midnight-2\.name: duplicate name 'Midnight'$")
+
+    def test_bad_recipes_are_errors(self):
+        original = self.themes_source.read_text(encoding="utf-8")
+        for field, value in (
+            ("id", "Mid Night"),
+            ("mode", "sepia"),
+            ("accent", "red"),
+            ("tint", 0),
+            ("shade", "paper"),  # a light shade on a dark theme
+            ("frame", []),
+            ("contrast", "low"),
+            ("older", ["#000000", "loud"]),
+            ("extra", 1),
+        ):
+            with self.subTest(field=field):
+                self.themes_source.write_text(original, encoding="utf-8")
+                self.edit_themes(lambda themes: themes[0].update({field: value}))
+                self.assertIn(field, self.run_error())
+
+    def test_a_broken_promise_is_an_error_and_writes_nothing(self):
+        derive = colour_ref.derive_theme
+
+        def unreadable(theme):
+            palette = derive(theme)
+            if theme["id"] == "pine":
+                palette["text"] = palette["surface"]
+            return palette
+
+        with mock.patch.object(colour_ref, "derive_theme", unreadable):
+            self.assertRegex(self.run_error(), r"^themes\.pine: text is 1\.")
+        self.assertFalse((self.root / gen.THEMES_TS_OUTPUT).exists())
+
+    def test_the_tables_carry_every_theme(self):
+        sources = {"colour": gen.load_colour(REAL_COLOUR)}
+        sources["themes"] = gen.load_themes(self.themes_source, sources["colour"])
+        ts, rs = gen.render_themes_ts(sources), gen.render_themes_rs(sources)
+        self.assertEqual(ts.count("\n    id: '"), 33)
+        self.assertEqual(rs.count("\n    NamedTheme {"), 33)
+        self.assertIn("pub const THEMES: [NamedTheme; 33] = [", rs)
+        self.assertIn("export const customTintRange = [1, 6] as const;", ts)
+        self.assertIn("  dark: ['normal', 'black', 'soft', 'deep', 'rich'],", ts)
+        self.assertIn("  readonly shade: ThemeShade;", ts)
 
 
 class ColourLoadTest(TempSource):
@@ -759,7 +826,7 @@ class RenderColourParamsTsTest(unittest.TestCase):
             )
         )
         self.assertIn("export const colourRoles = [\n  'ground',", self.rendered)
-        self.assertIn("  'scrim',\n] as const;", self.rendered)
+        self.assertIn("  'scrim',\n  'frame',\n  'frameEnd',\n  'edge',\n] as const;", self.rendered)
 
     def test_ts_params_carry_the_scalars_and_mode_pairs(self):
         self.assertIn("export const colourParams = {", self.rendered)
@@ -841,7 +908,7 @@ class RenderColourVectorsRsTest(unittest.TestCase):
         start = self.rendered.index(head)
         row = self.rendered[start : self.rendered.index("]),", start)]
         self.assertIn("0x121214ff,", row)
-        self.assertTrue(row.rstrip().endswith("0x09081199,"), row)
+        self.assertIn("0x09081199,", row)
 
     def test_rs_render_is_deterministic_and_headed(self):
         self.assertEqual(self.rendered, gen.render_colour_vectors_rs(self.sources))
@@ -853,7 +920,7 @@ class RenderColourVectorsRsTest(unittest.TestCase):
         )
         self.assertIn(
             "pub(crate) const VECTORS: "
-            "&[(&str, crate::Mode, crate::Intensity, [u32; 16])] = &[",
+            "&[(&str, crate::Mode, crate::Intensity, [u32; 19])] = &[",
             self.rendered,
         )
 

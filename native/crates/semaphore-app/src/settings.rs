@@ -203,11 +203,13 @@ pub struct WindowState {
 pub struct Settings {
     pub version: u32,
     pub voice: VoiceSettings,
-    /// Per-user playback volume in percent (0..=200), by user id.
+    /// Per-user playback volume in percent (0..=200), by `"<server URL> <my id> <their id>"`
+    /// ([`Account`]). A key with their id alone is from before (or from an older build): it is
+    /// only moved to an account ([`Settings::move_bare_entries`]) and stays for older builds.
     pub user_volumes: BTreeMap<String, u8>,
     /// The same for the audio of a user's screen share, which the web keeps apart from the mic.
     pub screen_share_volumes: BTreeMap<String, u8>,
-    /// Whose soundboard sounds are muted here ("Mute soundboard"), by user id.
+    /// Whose soundboard sounds are muted here ("Mute soundboard"), keyed as `user_volumes`.
     pub soundboard_muted: std::collections::BTreeSet<String>,
     pub close_to_tray: bool,
     /// Settings › Desktop app, "Check for updates automatically". On by default, and missing
@@ -282,6 +284,13 @@ pub struct Settings {
     /// character, or `custom:<id>` (`semaphore_core::emoji::note_recent`).
     #[serde(deserialize_with = "lenient_recent_emoji")]
     pub recent_emoji: BTreeMap<String, Vec<String>>,
+    /// The address the install had at the first start of a build whose keys name an account:
+    /// the server the bare volume and mute entries are about. `None` with none yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bare_server: Option<String>,
+    /// The bare entries were copied to an account's keys, which happens once.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub bare_moved: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -377,7 +386,106 @@ pub fn last_channel_scope(server_url: &str, user_id: &str) -> String {
     format!("{server_url} {user_id}")
 }
 
+/// The account that what is kept per person belongs to: two servers, or two accounts, may know
+/// the same user id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Account {
+    /// [`last_channel_scope`].
+    pub scope: String,
+}
+
+impl Account {
+    fn key(&self, user_id: &str) -> String {
+        format!("{} {user_id}", self.scope)
+    }
+
+    /// Their id, if `key` is this account's.
+    fn reads<'a>(&self, key: &'a str) -> Option<&'a str> {
+        key.strip_prefix(&self.scope)?.strip_prefix(' ')
+    }
+
+    /// The account's entries, by their id.
+    fn volumes(&self, saved: &BTreeMap<String, u8>) -> BTreeMap<String, u8> {
+        saved
+            .iter()
+            .filter_map(|(key, percent)| Some((self.reads(key)?.to_owned(), *percent)))
+            .collect()
+    }
+
+    fn set_volume(&self, saved: &mut BTreeMap<String, u8>, user_id: &str, percent: u8) {
+        if percent != 100 {
+            saved.insert(self.key(user_id), percent);
+        } else {
+            saved.remove(&self.key(user_id));
+        }
+    }
+
+    /// Copies the bare entries to this account's keys; its own values win.
+    fn take_bare(&self, saved: &mut BTreeMap<String, u8>) {
+        let bare: Vec<_> = saved
+            .iter()
+            .filter(|(key, _)| !key.contains(' '))
+            .map(|(id, percent)| (self.key(id), *percent))
+            .collect();
+        for (key, percent) in bare {
+            saved.entry(key).or_insert(percent);
+        }
+    }
+}
+
 impl Settings {
+    pub fn user_volumes_of(&self, account: &Account) -> BTreeMap<String, u8> {
+        account.volumes(&self.user_volumes)
+    }
+
+    pub fn screen_share_volumes_of(&self, account: &Account) -> BTreeMap<String, u8> {
+        account.volumes(&self.screen_share_volumes)
+    }
+
+    pub fn soundboard_muted_of(&self, account: &Account) -> std::collections::BTreeSet<String> {
+        self.soundboard_muted
+            .iter()
+            .filter_map(|key| Some(account.reads(key)?.to_owned()))
+            .collect()
+    }
+
+    /// 100 is the default, and keeps no entry.
+    pub fn set_user_volume_of(&mut self, account: &Account, user_id: &str, percent: u8) {
+        account.set_volume(&mut self.user_volumes, user_id, percent);
+    }
+
+    pub fn set_screen_share_volume_of(&mut self, account: &Account, user_id: &str, percent: u8) {
+        account.set_volume(&mut self.screen_share_volumes, user_id, percent);
+    }
+
+    pub fn set_soundboard_muted_of(&mut self, account: &Account, user_id: &str, muted: bool) {
+        if muted {
+            self.soundboard_muted.insert(account.key(user_id));
+            return;
+        }
+        self.soundboard_muted.remove(&account.key(user_id));
+    }
+
+    /// At a sign-in on `url`: if that is the server the bare entries are about (none recorded: the
+    /// first signed in to, which covers values imported from Electron), they become this
+    /// account's, once. They stay in the file, for an older build. One of those that saves the
+    /// file forgets that it was done, so this may run again: what the account has wins.
+    pub fn move_bare_entries(&mut self, account: &Account, url: &str) {
+        if self.bare_moved || self.bare_server.as_deref().is_some_and(|old| old != url) {
+            return;
+        }
+        account.take_bare(&mut self.user_volumes);
+        account.take_bare(&mut self.screen_share_volumes);
+        let muted: Vec<_> = self
+            .soundboard_muted
+            .iter()
+            .filter(|key| !key.contains(' '))
+            .map(|id| account.key(id))
+            .collect();
+        self.soundboard_muted.extend(muted);
+        self.bare_moved = true;
+    }
+
     /// The channels to reopen for one server and account, by community id.
     pub fn last_channels_for(&self, scope: &str) -> std::collections::HashMap<String, String> {
         self.last_channels
@@ -492,6 +600,8 @@ impl Default for Settings {
             open_links: None,
             sounds: SoundSettings::default(),
             check_spelling: None,
+            bare_server: None,
+            bare_moved: false,
             spell_languages: Vec::new(),
             device_dictionaries: BTreeMap::new(),
             call_card: None,
@@ -733,28 +843,6 @@ impl SettingsStore {
     pub fn update_unsaved(&mut self, change: impl FnOnce(&mut Settings)) {
         change(&mut self.settings);
         self.settings.version = CURRENT_VERSION;
-    }
-
-    /// Sets one user's volume, clamped to 0..=200, and saves.
-    pub fn set_user_volume(&mut self, user_id: &str, percent: u32) -> Result<(), SaveError> {
-        let clamped =
-            u8::try_from(percent.min(u32::from(MAX_USER_VOLUME))).unwrap_or(MAX_USER_VOLUME);
-        self.update(|s| {
-            s.user_volumes.insert(user_id.to_owned(), clamped);
-        })
-    }
-
-    /// Sets the volume of one user's screen-share audio, clamped to 0..=200, and saves.
-    pub fn set_screen_share_volume(
-        &mut self,
-        user_id: &str,
-        percent: u32,
-    ) -> Result<(), SaveError> {
-        let clamped =
-            u8::try_from(percent.min(u32::from(MAX_USER_VOLUME))).unwrap_or(MAX_USER_VOLUME);
-        self.update(|s| {
-            s.screen_share_volumes.insert(user_id.to_owned(), clamped);
-        })
     }
 
     /// Writes the settings atomically. Refuses when a newer build's file is on disk.
@@ -1008,12 +1096,17 @@ mod tests {
                 });
             })
             .unwrap();
-        store.set_user_volume("u1", 150).unwrap();
-        store.set_screen_share_volume("u1", 40).unwrap();
+        let me = account("https://a.example", "me");
+        store
+            .update(|s| {
+                s.set_user_volume_of(&me, "u1", 150);
+                s.set_screen_share_volume_of(&me, "u1", 40);
+            })
+            .unwrap();
         let loaded = SettingsStore::load(&dir.0);
         assert_eq!(loaded.get(), store.get());
-        assert_eq!(loaded.get().user_volumes["u1"], 150);
-        assert_eq!(loaded.get().screen_share_volumes["u1"], 40);
+        assert_eq!(loaded.get().user_volumes_of(&me)["u1"], 150);
+        assert_eq!(loaded.get().screen_share_volumes_of(&me)["u1"], 40);
     }
 
     #[test]
@@ -1344,14 +1437,19 @@ mod tests {
     fn volumes_are_clamped_on_set_and_on_load() {
         let dir = TempDir::new();
         let mut store = SettingsStore::load(&dir.0);
-        store.set_user_volume("loud", 9000).unwrap();
-        store.set_user_volume("zero", 0).unwrap();
-        store.set_screen_share_volume("loud", 9000).unwrap();
-        store.set_screen_share_volume("zero", 0).unwrap();
-        assert_eq!(store.get().user_volumes["loud"], 200);
-        assert_eq!(store.get().user_volumes["zero"], 0);
-        assert_eq!(store.get().screen_share_volumes["loud"], 200);
-        assert_eq!(store.get().screen_share_volumes["zero"], 0);
+        let me = account("https://a.example", "me");
+        store
+            .update(|s| {
+                s.set_user_volume_of(&me, "loud", 255);
+                s.set_user_volume_of(&me, "zero", 0);
+                s.set_screen_share_volume_of(&me, "loud", 255);
+                s.set_screen_share_volume_of(&me, "zero", 0);
+            })
+            .unwrap();
+        let volumes = store.get().user_volumes_of(&me);
+        let shares = store.get().screen_share_volumes_of(&me);
+        assert_eq!((volumes["loud"], volumes["zero"]), (200, 0));
+        assert_eq!((shares["loud"], shares["zero"]), (200, 0));
         std::fs::write(
             dir.file(),
             r#"{"version":1,"user_volumes":{"a":250,"b":100},"screen_share_volumes":{"c":250,"d":100}}"#,
@@ -1597,5 +1695,95 @@ mod tests {
             .update(|settings| settings.zoom_percent = 150)
             .unwrap();
         assert_eq!(SettingsStore::load(&dir.0).get().zoom_percent, 150);
+    }
+
+    fn account(server: &str, me: &str) -> Account {
+        Account {
+            scope: last_channel_scope(server, me),
+        }
+    }
+
+    #[test]
+    fn two_servers_with_the_same_ids_keep_their_own_volumes_and_mutes() {
+        let a = account("https://a.example", "me");
+        let b = account("https://b.example", "me");
+        let mut settings = Settings::default();
+        settings.set_user_volume_of(&a, "u1", 40);
+        settings.set_screen_share_volume_of(&a, "u1", 50);
+        settings.set_soundboard_muted_of(&a, "u1", true);
+        assert!(settings.user_volumes_of(&b).is_empty());
+        assert!(settings.screen_share_volumes_of(&b).is_empty());
+        assert!(settings.soundboard_muted_of(&b).is_empty());
+
+        settings.set_user_volume_of(&b, "u1", 160);
+        settings.set_soundboard_muted_of(&b, "u1", false);
+        assert_eq!(settings.user_volumes_of(&a)["u1"], 40);
+        assert_eq!(settings.user_volumes_of(&b)["u1"], 160);
+        assert!(settings.soundboard_muted_of(&a).contains("u1"));
+        // Another account on the same server, whose id begins the same.
+        let longer = account("https://a.example", "me2");
+        assert!(settings.user_volumes_of(&longer).is_empty());
+    }
+
+    #[test]
+    fn values_saved_before_keys_named_an_account_move_once_to_their_servers_account() {
+        const A: &str = "https://a.example";
+        let dir = TempDir::new();
+        std::fs::write(
+            dir.file(),
+            r#"{"version":4,"user_volumes":{"u1":40,"u2":60},
+                "screen_share_volumes":{"u1":30},"soundboard_muted":["u1"]}"#,
+        )
+        .unwrap();
+        let mut store = SettingsStore::load(&dir.0);
+        let (old, other) = (account(A, "me"), account("https://b.example", "me"));
+        assert!(
+            store.get().user_volumes_of(&old).is_empty(),
+            "not read bare"
+        );
+        store
+            .update(|settings| {
+                settings.bare_server = Some(A.into());
+                settings.move_bare_entries(&other, "https://b.example");
+                settings.set_user_volume_of(&old, "u2", 150);
+                settings.move_bare_entries(&old, A);
+            })
+            .unwrap();
+        let mut again = SettingsStore::load(&dir.0);
+        let kept = again.get();
+        assert_eq!(kept.version, 4, "an older build still reads the file");
+        assert!(kept.bare_moved);
+        assert!(kept.user_volumes_of(&other).is_empty());
+        assert!(kept.soundboard_muted_of(&other).is_empty());
+        let both = [("u1".to_owned(), 40), ("u2".to_owned(), 150)].into();
+        assert_eq!(kept.user_volumes_of(&old), both, "its own value wins");
+        assert_eq!(kept.screen_share_volumes_of(&old)["u1"], 30);
+        assert!(kept.soundboard_muted_of(&old).contains("u1"));
+        assert_eq!(kept.user_volumes["u1"], 40, "kept for an older build");
+        assert_eq!(kept.user_volumes["u2"], 60);
+        assert!(kept.soundboard_muted.contains("u1"));
+
+        // Back to the default, and unmuted: it stays so, and the bare entry is left alone.
+        again
+            .update(|settings| {
+                settings.set_user_volume_of(&old, "u1", 100);
+                settings.set_soundboard_muted_of(&old, "u1", false);
+                settings.move_bare_entries(&old, A);
+            })
+            .unwrap();
+        assert!(!again.get().user_volumes_of(&old).contains_key("u1"));
+        assert!(again.get().soundboard_muted_of(&old).is_empty());
+        assert_eq!(again.get().user_volumes["u1"], 40);
+
+        // An older build saved the file without the new fields: moving again keeps what the
+        // account has.
+        again
+            .update(|settings| {
+                (settings.bare_moved, settings.bare_server) = (false, None);
+                settings.set_user_volume_of(&old, "u2", 170);
+                settings.move_bare_entries(&old, A);
+            })
+            .unwrap();
+        assert_eq!(again.get().user_volumes_of(&old)["u2"], 170);
     }
 }

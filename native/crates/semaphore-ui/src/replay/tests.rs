@@ -3,7 +3,8 @@
 
 use super::model::*;
 use super::*;
-use crate::dms::rig::rig;
+use crate::dms::rig::{rig, rig_sized};
+use crate::messages::TimeFormat;
 use crate::panel::PanelClock;
 use core::prelude::v1::test;
 use gpui_kit::TestAppContext;
@@ -371,6 +372,7 @@ fn clip(id: &str, public: bool) -> Clip {
         filename: format!("{id}.mp4"),
         mime_type: "video/mp4".into(),
         has_thumbnail: false,
+        name: None,
     }
 }
 
@@ -411,6 +413,7 @@ fn capture_sends_the_preset_or_the_trim(cx: &mut TestAppContext) {
             trim: None,
             destination: ClipDestination::Library,
             snapshot_id: None,
+            name: None,
         })]
     );
     rig.clear();
@@ -438,6 +441,7 @@ fn capture_sends_the_preset_or_the_trim(cx: &mut TestAppContext) {
             }),
             destination: ClipDestination::Library,
             snapshot_id: Some("snap-1".into()),
+            name: None,
         })]
     );
 }
@@ -499,13 +503,14 @@ fn a_channel_needs_its_list_and_a_pick(cx: &mut TestAppContext) {
                 channel_id: "c1".into()
             },
             snapshot_id: None,
+            name: None,
         })]
     );
 }
 
 #[gpui_kit::test]
 fn a_download_takes_the_trim_and_nothing_captures_without_a_buffer(cx: &mut TestAppContext) {
-    let rig = rig(cx, 1000., CaptureReplayDialog::new);
+    let rig = rig_sized(cx, 1000., 1400., CaptureReplayDialog::new);
     rig.click(cx, "capture-go");
     assert!(rig.events().is_empty(), "not recording");
     rig.with(cx, |dialog, _, cx| {
@@ -543,7 +548,8 @@ fn a_download_takes_the_trim_and_nothing_captures_without_a_buffer(cx: &mut Test
             trim: Some(ReplayTrim {
                 start_seconds: 30,
                 end_seconds: 90
-            })
+            }),
+            snapshot_id: Some("snap-1".into()),
         }]
     );
     rig.clear();
@@ -1436,6 +1442,7 @@ mod preview {
                 }),
                 destination: ClipDestination::Library,
                 snapshot_id: Some("snap-1".into()),
+                name: None,
             })]
         );
         rig.clear();
@@ -1448,6 +1455,7 @@ mod preview {
                 trim: None,
                 destination: ClipDestination::Library,
                 snapshot_id: None,
+                name: None,
             })]
         );
         // Queued: the dialog says it's being made and waits; Cancel still closes it.
@@ -1634,6 +1642,7 @@ mod preview {
                 }),
                 destination: ClipDestination::Library,
                 snapshot_id: Some("snap-2".into()),
+                name: None,
             })]
         );
         assert!(
@@ -1674,4 +1683,257 @@ fn with_a_preview_only_a_press_on_a_handle_grabs_it() {
     };
     assert_eq!(tight.handle_at(499., 1000.), Some(Handle::Start));
     assert_eq!(tight.handle_at(502., 1000.), Some(Handle::End));
+}
+
+#[gpui_kit::test]
+fn capture_sends_the_typed_name_and_offers_the_profile_once_saved(cx: &mut TestAppContext) {
+    let rig = rig(cx, 1000., CaptureReplayDialog::new);
+    rig.with(cx, |dialog, window, cx| {
+        dialog.update(cx, |dialog, cx| {
+            dialog.set_state(recording(), session(252), cx);
+            dialog.type_name("  Last corner ", window, cx);
+        })
+    });
+    rig.click(cx, "capture-go");
+    assert!(matches!(
+        rig.events().as_slice(),
+        [CaptureEvent::Capture(request)] if request.name.as_deref() == Some("Last corner")
+    ));
+    rig.clear();
+    rig.with(cx, |dialog, _, cx| {
+        dialog.update(cx, |dialog, cx| dialog.set_saved("c9".into(), cx))
+    });
+    rig.click(cx, "capture-public");
+    assert_eq!(
+        rig.events(),
+        [CaptureEvent::SetPublic {
+            clip_id: "c9".into(),
+            public: true
+        }]
+    );
+    rig.clear();
+    rig.with(cx, |dialog, _, cx| {
+        dialog.update(cx, |dialog, cx| dialog.set_public_result(true, None, cx))
+    });
+    rig.click(cx, "capture-done");
+    assert_eq!(rig.events(), [CaptureEvent::Close]);
+}
+
+#[gpui_kit::test]
+fn previewing_a_preset_selects_that_much_of_the_end(cx: &mut TestAppContext) {
+    let rig = rig(cx, 1000., CaptureReplayDialog::new);
+    rig.with(cx, |dialog, _, cx| {
+        dialog.update(cx, |dialog, cx| {
+            dialog.set_state(recording(), session(252), cx)
+        })
+    });
+    rig.click(cx, "capture-preset-2");
+    rig.click(cx, "capture-preview");
+    let range = rig.with(cx, |dialog, _, cx| {
+        let trim = dialog.read(cx).trim().clone();
+        let generation = trim
+            .read(cx)
+            .pending_snapshot()
+            .expect("a snapshot asked for");
+        trim.update(cx, |trim, cx| {
+            trim.set_snapshot(generation, ready_snapshot("snap-1", 252), cx)
+        });
+        trim.read(cx).range().map(|range| (range.start, range.end))
+    });
+    assert_eq!(range, Some((132, 252)));
+}
+
+#[gpui_kit::test]
+fn renaming_a_clip_takes_the_default_when_left_empty(cx: &mut TestAppContext) {
+    let rig = library_with_players(cx, 1000.);
+    rig.with(cx, |library, window, cx| {
+        library.update(cx, |library, cx| {
+            library.set_time(TimeFormat::fixed(0), cx);
+            library.set_view(ready(vec![clip("a", false)]), cx);
+            library.ask_rename("a", window, cx);
+            library.confirm_rename(cx);
+        })
+    });
+    assert_eq!(
+        rig.events(),
+        [ClipEvent::Rename {
+            clip_id: "a".into(),
+            name: model::default_name(&TimeFormat::fixed(0), 0),
+        }]
+    );
+}
+
+/// The capture dialog with players, showing a trim of the last two minutes of its first snapshot.
+fn previewing_two_minutes(
+    cx: &mut TestAppContext,
+) -> (
+    crate::dms::rig::Rig<CaptureReplayDialog, CaptureEvent>,
+    crate::player::fake::FakeOpener,
+) {
+    use crate::player::fake::{FakeOpener, Script};
+    let fake = FakeOpener::new(Script::video());
+    let opener = fake.clone();
+    let rig = rig(cx, 1000., CaptureReplayDialog::new);
+    rig.with(cx, move |dialog, window, cx| {
+        let players = crate::player::Players::new(
+            std::rc::Rc::new(opener),
+            crate::voice::VideoFrames::for_window(window),
+        );
+        dialog.update(cx, |dialog, cx| {
+            dialog.set_players(Some(players), cx);
+            dialog.set_state(recording(), session(252), cx);
+        })
+    });
+    rig.click(cx, "capture-preset-2");
+    rig.click(cx, "capture-preview");
+    answer_preview(&rig, cx, "snap-1");
+    (rig, fake)
+}
+
+fn answer_preview(
+    rig: &crate::dms::rig::Rig<CaptureReplayDialog, CaptureEvent>,
+    cx: &mut TestAppContext,
+    id: &'static str,
+) {
+    rig.with(cx, |dialog, _, cx| {
+        let trim = dialog.read(cx).trim().clone();
+        let generation = trim
+            .read(cx)
+            .pending_snapshot()
+            .expect("a snapshot asked for");
+        trim.update(cx, |trim, cx| {
+            trim.set_snapshot(generation, ready_snapshot(id, 252), cx)
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn a_saved_clip_closes_the_trim_preview(cx: &mut TestAppContext) {
+    let (rig, fake) = previewing_two_minutes(cx);
+    assert_eq!(fake.alive(), 1);
+    rig.with(cx, |dialog, _, cx| {
+        dialog.update(cx, |dialog, cx| dialog.set_saved("c9".into(), cx))
+    });
+    assert_eq!(fake.alive(), 0);
+}
+
+#[gpui_kit::test]
+fn previewing_a_preset_again_takes_the_buffer_as_it_is_now(cx: &mut TestAppContext) {
+    let (rig, fake) = previewing_two_minutes(cx);
+    rig.click(cx, "capture-preset-1");
+    rig.click(cx, "capture-preview");
+    let (pending, range) = rig.with(cx, |dialog, _, cx| {
+        let trim = dialog.read(cx).trim().read(cx);
+        (trim.pending_snapshot(), trim.range())
+    });
+    assert!(pending.is_some(), "a new snapshot is asked for");
+    assert_eq!(range, None);
+    assert_eq!(fake.alive(), 0, "the earlier preview is closed");
+    answer_preview(&rig, cx, "snap-2");
+    let shown = rig.with(cx, |dialog, _, cx| {
+        let trim = dialog.read(cx).trim().read(cx);
+        (
+            trim.snapshot_id().map(str::to_owned),
+            trim.range().map(|range| (range.start, range.end)),
+        )
+    });
+    assert_eq!(shown, (Some("snap-2".into()), Some((192, 252))));
+}
+
+#[gpui_kit::test]
+fn the_capture_dialog_fits_its_choices_at_720_high(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestWindowExt as _;
+    let rig = crate::dms::rig::rig_sized(cx, 1280., 720., CaptureReplayDialog::new);
+    rig.with(cx, |dialog, _, cx| {
+        dialog.update(cx, |dialog, cx| {
+            dialog.set_state(recording(), session(252), cx)
+        })
+    });
+    let (preview, trim, last, body) = rig.with(cx, |_, window, _| {
+        (
+            window.find("capture-preview").bounds(),
+            window.find("capture-trim").bounds(),
+            window.find("capture-target-download").bounds(),
+            window.find("capture-body").bounds(),
+        )
+    });
+    assert_eq!(preview.top(), trim.top(), "side by side");
+    assert!(
+        last.bottom() <= body.bottom(),
+        "{last:?} is below the fold of {body:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn a_phones_capture_dialog_stacks_the_preview_and_keeps_capture_on_screen(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestWindowExt as _;
+    let rig = crate::dms::rig::rig_sized(cx, 390., 844., CaptureReplayDialog::new);
+    rig.with(cx, |dialog, _, cx| {
+        dialog.update(cx, |dialog, cx| {
+            dialog.set_state(recording(), session(252), cx)
+        })
+    });
+    let (preview, trim, go) = rig.with(cx, |_, window, _| {
+        (
+            window.find("capture-preview").bounds(),
+            window.find("capture-trim").bounds(),
+            window.find("capture-go").bounds(),
+        )
+    });
+    assert!(preview.bottom() <= trim.top(), "stacked");
+    // The sheet keeps an edge of the window under its last button.
+    assert!(go.bottom() <= gpui_kit::px(832.), "{go:?}");
+}
+
+#[gpui_kit::test]
+fn a_refused_rename_keeps_the_dialog_and_says_why(cx: &mut TestAppContext) {
+    let rig = library_with_players(cx, 1000.);
+    rig.with(cx, |library, window, cx| {
+        library.update(cx, |library, cx| {
+            library.set_view(ready(vec![clip("a", false)]), cx);
+            library.ask_rename("a", window, cx);
+            library.confirm_rename(cx);
+            let mut view = ready(vec![clip("a", false)]);
+            view.busy = vec!["a".into()];
+            library.set_view(view, cx);
+            let mut view = ready(vec![clip("a", false)]);
+            view.error = Some(semaphore_core::model::ErrorView {
+                code: "BAD_REQUEST".into(),
+                message: "Not that name".into(),
+                retryable: false,
+                retry_after_ms: None,
+            });
+            library.set_view(view, cx);
+        })
+    });
+    assert!(rig.has(cx, "clip-rename-save"));
+    rig.clear();
+    rig.click(cx, "clip-rename-save");
+    assert!(matches!(
+        rig.events().as_slice(),
+        [ClipEvent::Rename { .. }]
+    ));
+}
+
+#[gpui_kit::test]
+fn a_clips_player_is_labelled_with_its_name(cx: &mut TestAppContext) {
+    let rig = library_with_players(cx, 1000.);
+    let named = |name: &str| {
+        let mut clip = clip("a", false);
+        clip.name = Some(name.into());
+        clip
+    };
+    let first = named("Boss fight");
+    // Renamed after it was posted: the file name stays.
+    let second = named("The comeback");
+    let labels = rig.with(cx, |library, _, cx| {
+        [first, second].map(|clip| {
+            library.update(cx, |library, cx| {
+                library.set_view(ready(vec![clip]), cx);
+                let video = library.play("a", cx).expect("a video");
+                video.read(cx).source().filename.clone()
+            })
+        })
+    });
+    assert_eq!(labels, ["Boss fight", "The comeback"]);
 }

@@ -6,15 +6,17 @@ use super::ClipEvent;
 use super::model::{self, clip_attachment};
 use crate::kit::IconButtonVariant;
 use crate::kit::{
-    Alert, Button, Dialog, IconButton, Severity, Skeleton, Spinner, Switch, Variant, text, with_tip,
+    Alert, Button, Dialog, IconButton, Severity, Skeleton, Spinner, Switch, TextField, Variant,
+    text, text_state, with_tip,
 };
 use crate::messages::TimeFormat;
 use crate::panel::common::{design_icon, empty_block, error_block, is_phone};
 use crate::player::{AttachmentPlayer, PlayerViewEvent, Players, file_size};
 use crate::theme::SemTheme as _;
+use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use semaphore_core::model::{Clip, ClipsView, LoadState};
+use semaphore_core::model::{CLIP_NAME_MAX_LENGTH, Clip, ClipsView, LoadState};
 use semaphore_design::LoungeIcon;
 use std::collections::HashMap;
 
@@ -24,6 +26,16 @@ const GAP: f32 = 16.;
 /// A card's border and the padding around its player, both sides.
 const CARD_INSET: f32 = 18.;
 
+/// The open rename dialog.
+struct Renaming {
+    clip_id: String,
+    name: Entity<InputState>,
+    /// The rename has been asked.
+    asked: bool,
+    /// Why the last Save was refused.
+    error: Option<String>,
+}
+
 pub struct ClipLibrary {
     own: bool,
     view: ClipsView,
@@ -32,6 +44,7 @@ pub struct ClipLibrary {
     made: HashMap<String, (AttachmentPlayer, Option<Subscription>)>,
     /// The clip the delete confirm is open for, and whether its delete has been asked.
     confirm: Option<(String, bool)>,
+    rename: Option<Renaming>,
     width: std::rc::Rc<std::cell::Cell<f32>>,
     time: TimeFormat,
 }
@@ -49,6 +62,7 @@ impl ClipLibrary {
             players,
             made: HashMap::new(),
             confirm: None,
+            rename: None,
             width: std::rc::Rc::new(std::cell::Cell::new(0.)),
             time: TimeFormat::default(),
         }
@@ -62,8 +76,17 @@ impl ClipLibrary {
 
     pub fn set_view(&mut self, view: ClipsView, cx: &mut Context<Self>) {
         // Players of clips that left go, which stops them.
-        self.made
-            .retain(|id, _| view.clips.iter().any(|clip| &clip.id == id));
+        // A renamed clip's player goes too: it downloads under the name it was made with.
+        let before = &self.view.clips;
+        self.made.retain(|id, _| {
+            let names = |clips: &[Clip]| {
+                clips
+                    .iter()
+                    .find(|clip| &clip.id == id)
+                    .map(|clip| (clip.filename.clone(), clip.name.clone()))
+            };
+            names(&view.clips).is_some_and(|new| names(before).is_none_or(|old| old == new))
+        });
         if let Some((id, asked)) = &self.confirm {
             let gone = !view.clips.iter().any(|clip| &clip.id == id);
             let settled = *asked && !view.busy.contains(id);
@@ -71,8 +94,28 @@ impl ClipLibrary {
                 self.confirm = None;
             }
         }
+        if let Some(rename) = &self.rename {
+            let gone = !view.clips.iter().any(|clip| clip.id == rename.clip_id);
+            let settled = rename.asked && !view.busy.contains(&rename.clip_id);
+            let refused = view.error.as_ref().filter(|_| settled && !gone);
+            if gone || (settled && refused.is_none()) {
+                self.rename = None;
+            } else if let Some(error) = refused
+                && let Some(rename) = &mut self.rename
+            {
+                // Kept with what was typed, to put right or try again.
+                rename.asked = false;
+                rename.error = Some(error.line().to_owned());
+            }
+        }
         self.view = view;
         cx.notify();
+    }
+
+    /// What is shown now (the stories).
+    #[cfg(feature = "stories")]
+    pub(crate) fn view(&self) -> &ClipsView {
+        &self.view
     }
 
     /// The clips whose download is on its way.
@@ -88,6 +131,50 @@ impl ClipLibrary {
     /// Opens the delete confirm for a clip (the card's Delete).
     pub fn ask_delete(&mut self, clip_id: &str, cx: &mut Context<Self>) {
         self.confirm = Some((clip_id.to_owned(), false));
+        cx.notify();
+    }
+
+    /// Opens the rename dialog for a clip (the card's Rename), with its name in the field.
+    pub fn ask_rename(&mut self, clip_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(clip) = self.view.clips.iter().find(|clip| clip.id == clip_id) else {
+            return;
+        };
+        let title = model::clip_title(&self.time, clip);
+        let name = text_state(window, cx, false);
+        name.update(cx, |field, cx| field.set_value(title, window, cx));
+        self.rename = Some(Renaming {
+            clip_id: clip_id.to_owned(),
+            name,
+            asked: false,
+            error: None,
+        });
+        cx.notify();
+    }
+
+    /// Save: an empty name takes the default for the time the clip was captured.
+    pub(crate) fn confirm_rename(&mut self, cx: &mut Context<Self>) {
+        let Some(rename) = &mut self.rename else {
+            return;
+        };
+        let mut name = rename.name.read(cx).value().trim().to_owned();
+        if rename.asked || name.chars().count() > CLIP_NAME_MAX_LENGTH {
+            return;
+        }
+        if name.is_empty() {
+            let Some(clip) = self
+                .view
+                .clips
+                .iter()
+                .find(|clip| clip.id == rename.clip_id)
+            else {
+                return;
+            };
+            name = model::default_name(&self.time, clip.captured_at_ms);
+        }
+        rename.asked = true;
+        rename.error = None;
+        let clip_id = rename.clip_id.clone();
+        cx.emit(ClipEvent::Rename { clip_id, name });
         cx.notify();
     }
 
@@ -113,7 +200,10 @@ impl ClipLibrary {
     ) -> Option<AnyElement> {
         let players = self.players.clone()?;
         let (player, _) = self.made.entry(clip.id.clone()).or_insert_with(|| {
-            let player = players.create(&clip_attachment(clip), cx);
+            // Its label is the clip's name, as the card's, not the file's.
+            let mut attachment = clip_attachment(clip);
+            attachment.filename = model::clip_title(&self.time, clip);
+            let player = players.create(&attachment, cx);
             let subscription = match &player {
                 AttachmentPlayer::Video(video) => {
                     let (clip_id, file_id, filename) =
@@ -201,6 +291,7 @@ impl ClipLibrary {
         let media = self
             .player(clip, room, cx)
             .unwrap_or_else(|| Self::still(cx));
+        let title = model::clip_title(&self.time, clip);
         let sem = cx.sem();
         let id = clip.id.clone();
         let event = |make: fn(&Clip) -> ClipEvent, clip: &Clip| {
@@ -225,7 +316,7 @@ impl ClipLibrary {
             IconButton::new(
                 SharedString::from(format!("clip-download-{id}")),
                 LoungeIcon::Download,
-                format!("Download {}", clip.filename),
+                format!("Download {title}"),
             )
             .tip(Some("Download"))
             .small()
@@ -243,7 +334,7 @@ impl ClipLibrary {
             let share = IconButton::new(
                 SharedString::from(format!("clip-share-{id}")),
                 LoungeIcon::Share2,
-                format!("Share {}", clip.filename),
+                format!("Share {title}"),
             )
             .tip(Some("Share to channel or DM"))
             .small()
@@ -254,18 +345,31 @@ impl ClipLibrary {
                 },
                 clip,
             ));
+            let rename_id = clip.id.clone();
+            let rename =
+                IconButton::new(
+                    SharedString::from(format!("clip-rename-{id}")),
+                    LoungeIcon::Pencil,
+                    format!("Rename {title}"),
+                )
+                .tip(Some("Rename"))
+                .small()
+                .disabled(busy)
+                .on_click(cx.listener(move |library, _, window, cx| {
+                    library.ask_rename(&rename_id, window, cx)
+                }));
             let delete_id = clip.id.clone();
             let delete = IconButton::new(
                 SharedString::from(format!("clip-delete-{id}")),
                 LoungeIcon::Trash2,
-                format!("Delete {}", clip.filename),
+                format!("Delete {title}"),
             )
             .tip(Some("Delete"))
             .small()
             .variant(IconButtonVariant::Danger)
             .disabled(busy)
             .on_click(cx.listener(move |library, _, _, cx| library.ask_delete(&delete_id, cx)));
-            (share, delete)
+            (rename, share, delete)
         });
         let public = self.own.then(|| {
             let (clip_id, public) = (clip.id.clone(), clip.is_public);
@@ -313,9 +417,9 @@ impl ClipLibrary {
                 ))
                 .child(text(Variant::Body2, label).text_color(sem.role.text_secondary))
         });
-        let (share, delete) = match mine {
-            Some((share, delete)) => (Some(share), Some(delete)),
-            None => (None, None),
+        let (rename, share, delete) = match mine {
+            Some((rename, share, delete)) => (Some(rename), Some(share), Some(delete)),
+            None => (None, None, None),
         };
         div()
             .id(SharedString::from(format!("clip-card-{id}")))
@@ -339,7 +443,7 @@ impl ClipLibrary {
                     .pb(px(4.))
                     .min_w_0()
                     .child(
-                        text(Variant::Subtitle2, clip.filename.clone())
+                        text(Variant::Subtitle2, title.clone())
                             .text_color(sem.role.text)
                             .truncate()
                             .mb(px(4.)),
@@ -377,6 +481,7 @@ impl ClipLibrary {
                         )
                     })
                     .child(div().flex_1())
+                    .children(rename)
                     .children(share)
                     .children(delete),
             )
@@ -452,21 +557,71 @@ impl ClipLibrary {
                         .ok();
                 }),
             );
-        let viewport = window.viewport_size();
-        Some(
-            deferred(
-                anchored().position(Point::default()).child(
-                    div()
-                        .relative()
-                        .w(viewport.width)
-                        .h(viewport.height)
-                        .child(dialog),
-                ),
-            )
-            .with_priority(2)
-            .into_any_element(),
-        )
+        Some(over_window(dialog, window))
     }
+
+    fn rename_dialog(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let rename = self.rename.as_ref()?;
+        let asked = rename.asked;
+        let too_long = rename.name.read(cx).value().trim().chars().count() > CLIP_NAME_MAX_LENGTH;
+        let view = cx.weak_entity();
+        let cancel = {
+            let view = view.clone();
+            move |cx: &mut App| {
+                view.update(cx, |library, cx| {
+                    library.rename = None;
+                    cx.notify();
+                })
+                .ok();
+            }
+        };
+        let mut field =
+            TextField::new("clip-rename-name", &rename.name, "Clip name").disabled(asked);
+        if too_long {
+            field = field.helper(super::capture::NAME_TOO_LONG).error(true);
+        } else if let Some(error) = &rename.error {
+            field = field.helper(error.clone()).error(true);
+        }
+        let dialog = Dialog::new("rename-clip-dialog", "Rename Clip")
+            .width(480.)
+            .on_close({
+                let cancel = cancel.clone();
+                move |_, cx| cancel(cx)
+            })
+            .body(field)
+            .action(
+                Button::new("clip-rename-cancel", "Cancel")
+                    .ghost()
+                    .disabled(asked)
+                    .on_click(move |_, _, cx| cancel(cx)),
+            )
+            .action(
+                Button::new("clip-rename-save", if asked { "Saving..." } else { "Save" })
+                    .primary()
+                    .disabled(asked || too_long)
+                    .on_click(move |_, _, cx| {
+                        view.update(cx, |library, cx| library.confirm_rename(cx))
+                            .ok();
+                    }),
+            );
+        Some(over_window(dialog, window))
+    }
+}
+
+/// A dialog over the whole window, wherever the library sits in its page.
+fn over_window(dialog: Dialog, window: &Window) -> AnyElement {
+    let viewport = window.viewport_size();
+    deferred(
+        anchored().position(Point::default()).child(
+            div()
+                .relative()
+                .w(viewport.width)
+                .h(viewport.height)
+                .child(dialog),
+        ),
+    )
+    .with_priority(2)
+    .into_any_element()
 }
 
 impl Render for ClipLibrary {
@@ -606,5 +761,6 @@ impl Render for ClipLibrary {
             .child(measure)
             .child(body)
             .children(self.confirm_dialog(window, cx))
+            .children(self.rename_dialog(window, cx))
     }
 }

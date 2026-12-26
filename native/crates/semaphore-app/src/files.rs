@@ -3,7 +3,8 @@
 //! - **Fetching** goes through `Core::file` (the session's auth and refresh) on the net runtime, or
 //!   for preview images through [`PreviewFetcher`], never on the UI thread.
 //! - **Encoded bytes** live in one in-memory LRU, [`FileStore`], bounded at [`STORE_BUDGET_BYTES`].
-//!   Nothing is written to disk.
+//!   Nothing is written to disk. Every path names its server (`semaphore-file/<ServerId>/…`): two
+//!   servers may hand out the same file id, and one's sign-out clears only its own.
 //! - **Decoding** is GPUI's: [`AppAssets`] serves the store's bytes under `semaphore-file/`, and
 //!   `ImageCacheItem` loads them on its background executor into the list's bounded caches.
 //! - **Untrusted images are checked before anyone decodes them**: past [`MAX_IMAGE_BYTES`] or
@@ -38,6 +39,7 @@ use crate::runtime::Exec;
 use gpui_kit::{AssetSource, RenderImage, Resource, SharedString};
 use semaphore_core::Core;
 use semaphore_core::model::{AttachmentKind, AttachmentView, ShareVideoCodec};
+use semaphore_core::servers::ServerId;
 use semaphore_ui::kit::UiAssets;
 use semaphore_ui::messages::{MediaRef, MediaSource};
 use std::borrow::Cow;
@@ -175,6 +177,8 @@ struct StoreInner {
     slots: HashMap<String, Slot>,
     bytes: usize,
     tick: u64,
+    /// How often each server was cleared, by [`server_prefix`].
+    cleared: HashMap<String, u64>,
 }
 
 /// What the store has for a path.
@@ -288,8 +292,37 @@ impl FileStore {
         fetched: Result<Vec<u8>, FetchFailure>,
         now: Instant,
     ) -> Stored {
+        let accepted = Self::accept(fetched);
+        Self::put(&mut self.lock(), path, accepted, now)
+    }
+
+    /// How often `server` was cleared: a fetch takes it along, for [`Self::finish_since`].
+    pub fn generation(&self, server: &ServerId) -> u64 {
+        let of = server_prefix(server);
+        self.lock().cleared.get(&of).copied().unwrap_or(0)
+    }
+
+    /// [`Self::finish`] for a fetch begun at `generation`. `None`: the server was cleared since,
+    /// and the answer is dropped, leaving a later fetch of the same path as it is.
+    pub fn finish_since(
+        &self,
+        server: &ServerId,
+        generation: u64,
+        path: &str,
+        fetched: Result<Vec<u8>, FetchFailure>,
+    ) -> Option<Stored> {
+        let accepted = Self::accept(fetched);
+        let of = server_prefix(server);
+        let mut inner = self.lock();
+        (inner.cleared.get(&of).copied().unwrap_or(0) == generation)
+            .then(|| Self::put(&mut inner, path, accepted, Instant::now()))
+    }
+
+    fn accept(
+        fetched: Result<Vec<u8>, FetchFailure>,
+    ) -> Result<(Vec<u8>, budget::Plan), FetchFailure> {
         // Bytes that arrived and can't be drawn are a refusal: they'd be the same next time.
-        let accepted = fetched
+        fetched
             .and_then(|bytes| {
                 decodable(&bytes)
                     .map_err(|refusal| format!("{refusal:?}"))
@@ -301,8 +334,15 @@ impl FileStore {
                 // file and not counted by the budget.
                 bytes.shrink_to_fit();
                 (bytes, plan)
-            });
-        let mut inner = self.lock();
+            })
+    }
+
+    fn put(
+        inner: &mut StoreInner,
+        path: &str,
+        accepted: Result<(Vec<u8>, budget::Plan), FetchFailure>,
+        now: Instant,
+    ) -> Stored {
         match accepted {
             Ok((bytes, plan)) => {
                 inner.tick += 1;
@@ -318,7 +358,7 @@ impl FileStore {
                 if let Some(Slot::Ready { bytes, .. }) = previous {
                     inner.bytes -= bytes.len();
                 }
-                Self::evict(&mut inner, path);
+                Self::evict(inner, path);
                 match plan {
                     budget::Plan::FirstFrame => Stored::FirstFrame,
                     _ => Stored::Kept,
@@ -443,13 +483,16 @@ impl FileStore {
 
     /// Drops every third-party picture kept or refused, leaving fetches on their way to drop
     /// themselves when they land (see [`third_party`]).
-    pub fn purge_third_party(&self) {
+    pub fn purge_third_party(&self, server: &ServerId) {
+        let of = server_prefix(server);
         let mut inner = self.lock();
         let gone: Vec<String> = inner
             .slots
             .iter()
             .filter(|(path, slot)| {
-                is_third_party_path(path) && !matches!(slot, Slot::Fetching { .. })
+                path.starts_with(&of)
+                    && is_third_party_path(path)
+                    && !matches!(slot, Slot::Fetching { .. })
             })
             .map(|(path, _)| path.clone())
             .collect();
@@ -460,11 +503,22 @@ impl FileStore {
         }
     }
 
-    /// Everything goes: a sign-out must not leave the last session's files in memory.
-    pub fn clear(&self) {
+    /// Everything of one server goes: a sign-out must not leave the last session's files in
+    /// memory.
+    pub fn clear(&self, server: &ServerId) {
+        let of = server_prefix(server);
         let mut inner = self.lock();
-        inner.slots.clear();
-        inner.bytes = 0;
+        *inner.cleared.entry(of.clone()).or_default() += 1;
+        inner.slots.retain(|path, _| !path.starts_with(&of));
+        let kept = inner
+            .slots
+            .values()
+            .map(|slot| match slot {
+                Slot::Ready { bytes, .. } => bytes.len(),
+                _ => 0,
+            })
+            .sum();
+        inner.bytes = kept;
     }
 }
 
@@ -495,18 +549,34 @@ impl AssetSource for AppAssets {
     }
 }
 
-pub(crate) fn file_path(file_id: &str, thumbnail: bool) -> String {
+/// What every path of one server's files starts with.
+fn server_prefix(server: &ServerId) -> String {
+    format!("{ASSET_PREFIX}{server}/")
+}
+
+pub fn file_path(server: &ServerId, file_id: &str, thumbnail: bool) -> String {
     format!(
-        "{ASSET_PREFIX}{}/{file_id}",
+        "{}{}/{file_id}",
+        server_prefix(server),
         if thumbnail { "thumbnail" } else { "file" }
     )
 }
 
-fn third_party_path(kind: ThirdPartyKind, url: &str) -> String {
+/// Where `server`'s files are written for the OS to open ([`open_externally_name`]).
+pub fn open_directory(data_dir: &std::path::Path, server: &ServerId) -> std::path::PathBuf {
+    data_dir.join("open").join(server.as_str())
+}
+
+fn third_party_path(server: &ServerId, kind: ThirdPartyKind, url: &str) -> String {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     url.hash(&mut hasher);
-    format!("{ASSET_PREFIX}{}/{:016x}", kind.folder(), hasher.finish())
+    format!(
+        "{}{}/{:016x}",
+        server_prefix(server),
+        kind.folder(),
+        hasher.finish()
+    )
 }
 
 fn is_third_party_path(path: &str) -> bool {
@@ -514,7 +584,8 @@ fn is_third_party_path(path: &str) -> bool {
         .iter()
         .any(|kind| {
             path.strip_prefix(ASSET_PREFIX)
-                .and_then(|rest| rest.strip_prefix(kind.folder()))
+                .and_then(|rest| rest.split_once('/'))
+                .and_then(|(_, rest)| rest.strip_prefix(kind.folder()))
                 .is_some_and(|rest| rest.starts_with('/'))
         })
 }
@@ -528,13 +599,14 @@ pub fn third_party(
     store: &Arc<FileStore>,
     exec: &Exec,
     arrived: &async_channel::Sender<()>,
+    server: &ServerId,
     kind: ThirdPartyKind,
     url: &str,
 ) -> MediaRef {
     if !previews.allowed() || !fetchable(url) {
         return MediaRef::Missing;
     }
-    let path = third_party_path(kind, url);
+    let path = third_party_path(server, kind, url);
     match store.have(&path) {
         Have::Ready => return resource(path),
         Have::Unavailable => return MediaRef::Missing,
@@ -548,6 +620,7 @@ pub fn third_party(
         let (previews, store, arrived) = (previews.clone(), store.clone(), arrived.clone());
         let handle = exec.handle().clone();
         let url = url.to_owned();
+        let (server, generation) = (server.clone(), store.generation(server));
         exec.fire(async move {
             let report = previews.fetch_report(&url, kind.max_bytes()).await;
             let (kept, fetched_path) = (store.clone(), path.clone());
@@ -555,10 +628,14 @@ pub fn third_party(
                 .spawn_blocking(move || {
                     let mut report = report;
                     let result = third_party_answer(&mut report);
-                    let outcome = if previews.allowed() {
+                    let outcome = if store.generation(&server) != generation {
+                        "dropped: signed out meanwhile".into()
+                    } else if previews.allowed() {
                         // The budget reads the header, and may decode one frame: off the workers.
                         // A failed fetch comes back as "not drawn: <why>".
-                        store.finish(&path, result).label()
+                        store
+                            .finish_since(&server, generation, &path, result)
+                            .map_or_else(|| "dropped: signed out meanwhile".into(), |s| s.label())
                     } else {
                         store.forget(&path);
                         "dropped: images from other sites were turned off meanwhile".into()
@@ -587,10 +664,10 @@ fn third_party_answer(
 
 /// The switch changed: the fetcher follows it, and turning it off drops every picture from another
 /// site kept so far.
-pub fn set_third_party(previews: &PreviewFetcher, store: &FileStore, on: bool) {
+pub fn set_third_party(previews: &PreviewFetcher, store: &FileStore, server: &ServerId, on: bool) {
     previews.set_allowed(on);
     if !on {
-        store.purge_third_party();
+        store.purge_third_party(server);
     }
 }
 
@@ -601,6 +678,8 @@ fn resource(path: String) -> MediaRef {
 /// The list's `MediaSource` over the store: what's here is a resource GPUI decodes off the UI
 /// thread; what isn't is fetched once, and `Pending` until then.
 pub struct AppMedia {
+    /// Whose files these are: `core`'s server.
+    pub server: ServerId,
     pub core: Arc<Core>,
     pub exec: Exec,
     pub store: Arc<FileStore>,
@@ -656,6 +735,7 @@ impl AppMedia {
             let (core, store, arrived) =
                 (self.core.clone(), self.store.clone(), self.arrived.clone());
             let handle = self.exec.handle().clone();
+            let (server, generation) = (self.server.clone(), store.generation(&self.server));
             self.exec.fire(async move {
                 let fetched = core
                     .file_or_failure(file_id, thumbnail)
@@ -670,8 +750,10 @@ impl AppMedia {
                 // The header check reads a little of the image: off the async workers.
                 let _ = handle
                     .spawn_blocking(move || {
-                        let stored = store.finish(&path, fetched);
-                        if stored != Stored::Kept {
+                        if let Some(stored) =
+                            store.finish_since(&server, generation, &path, fetched)
+                            && stored != Stored::Kept
+                        {
                             log::info!("{path}: {}", stored.label());
                         }
                     })
@@ -688,7 +770,7 @@ impl AppMedia {
             return MediaRef::Missing;
         }
         self.fetch_file(
-            file_path(&attachment.file_id, false),
+            file_path(&self.server, &attachment.file_id, false),
             attachment.file_id.clone(),
             false,
         )
@@ -696,7 +778,7 @@ impl AppMedia {
 
     /// The "Load images from other sites" switch: see [`set_third_party`].
     pub fn set_third_party(&self, on: bool) {
-        set_third_party(&self.previews, &self.store, on);
+        set_third_party(&self.previews, &self.store, &self.server, on);
     }
 
     fn third_party(&self, kind: ThirdPartyKind, url: &str) -> MediaRef {
@@ -705,6 +787,7 @@ impl AppMedia {
             &self.store,
             &self.exec,
             &self.arrived,
+            &self.server,
             kind,
             url,
         )
@@ -729,7 +812,7 @@ impl MediaSource for AppMedia {
             return MediaRef::Missing;
         }
         self.fetch_file(
-            file_path(&attachment.file_id, thumbnail),
+            file_path(&self.server, &attachment.file_id, thumbnail),
             attachment.file_id.clone(),
             thumbnail,
         )
@@ -744,7 +827,9 @@ impl MediaSource for AppMedia {
             .custom_emoji_by_id(community.clone(), emoji_id.to_owned())
             .map(|emoji| emoji.file_id);
         match file_id {
-            Some(file_id) => self.fetch_file(file_path(&file_id, false), file_id, false),
+            Some(file_id) => {
+                self.fetch_file(file_path(&self.server, &file_id, false), file_id, false)
+            }
             // Unknown only once the list is here: until then a row keeps the emoji's room rather
             // than flickering through its `:name:`.
             None if !self.core.custom_emojis_loaded(community) => MediaRef::Pending,
@@ -757,7 +842,7 @@ impl MediaSource for AppMedia {
             return MediaRef::Missing;
         }
         self.fetch_file(
-            file_path(&attachment.file_id, true),
+            file_path(&self.server, &attachment.file_id, true),
             attachment.file_id.clone(),
             true,
         )
@@ -775,7 +860,11 @@ impl MediaSource for AppMedia {
     }
 
     fn avatar(&self, file_id: &str) -> MediaRef {
-        self.fetch_file(file_path(file_id, false), file_id.to_owned(), false)
+        self.fetch_file(
+            file_path(&self.server, file_id, false),
+            file_id.to_owned(),
+            false,
+        )
     }
 
     fn link_image(&self, url: &str) -> MediaRef {
@@ -817,7 +906,7 @@ pub fn poster_resolver(media: &std::rc::Rc<AppMedia>) -> semaphore_ui::player::P
         let (media, file_id) = (media.clone(), attachment.file_id.clone());
         Some(gpui_kit::ImageSource::from(
             move |window: &mut gpui_kit::Window, cx: &mut gpui_kit::App| match media.fetch_file(
-                file_path(&file_id, true),
+                file_path(&media.server, &file_id, true),
                 file_id.clone(),
                 true,
             ) {
@@ -1114,6 +1203,14 @@ pub fn safe_file_name(name: &str) -> String {
 mod tests {
     use super::*;
     use std::prelude::rust_2024::test;
+
+    fn here() -> ServerId {
+        semaphore_ui::kit::story_server()
+    }
+
+    fn there() -> ServerId {
+        ServerId::try_from("00000000000000b0".to_owned()).unwrap()
+    }
 
     /// A PNG's signature and IHDR claiming `width` x `height`: enough for a header read.
     fn png_header(width: u32, height: u32) -> Vec<u8> {
@@ -1428,11 +1525,47 @@ mod tests {
         // The connection is back: only the one that might work now is asked for again, and it
         // looks as it did while that runs.
         parts.store.retry_failed();
-        let path = third_party_path(ThirdPartyKind::Gif, &busy);
+        let path = third_party_path(&here(), ThirdPartyKind::Gif, &busy);
         assert_eq!(parts.store.have(&path), Have::Nothing);
         assert!(is_missing(&parts.get(ThirdPartyKind::Gif, &busy)));
         assert!(!parts.store.begin(&path), "asked for again");
         assert!(is_missing(&parts.get(ThirdPartyKind::Gif, &gone)));
+    }
+
+    #[test]
+    fn an_answer_from_before_a_clear_is_dropped_and_leaves_the_next_fetch_alone() {
+        let store = FileStore::default();
+        let path = file_path(&here(), "f", false);
+        let other = file_path(&there(), "f", false);
+        assert!(store.begin(&path) && store.begin(&other));
+        let (before, theirs) = (store.generation(&here()), store.generation(&there()));
+        store.clear(&here());
+        assert!(store.begin(&path), "the next session asks again");
+        let late = store.finish_since(&here(), before, &path, Ok(png_header(2, 2)));
+        assert_eq!(late, None);
+        assert_eq!(store.have(&path), Have::Fetching);
+        assert_eq!(store.bytes(), 0);
+        let now = store.generation(&here());
+        let landed = store.finish_since(&here(), now, &path, Ok(png_header(2, 2)));
+        assert_eq!(landed, Some(Stored::Kept));
+        // Another server's fetch is its own.
+        let landed = store.finish_since(&there(), theirs, &other, Ok(png_header(2, 2)));
+        assert_eq!(landed, Some(Stored::Kept));
+    }
+
+    #[tokio::test]
+    async fn a_picture_from_another_site_that_lands_after_a_clear_is_dropped() {
+        semaphore_net::install_crypto_provider();
+        let (base, _) = serve_bytes(vec![answer("200 OK", "image/png", "x").into_bytes()]).await;
+        let parts = Parts::new(true);
+        for kind in KINDS {
+            let url = format!("{base}/{}.png", kind.folder());
+            assert!(matches!(parts.get(kind, &url), MediaRef::Pending));
+            parts.store.clear(&here());
+            parts.landed.recv().await.unwrap();
+            let path = third_party_path(&here(), kind, &url);
+            assert_eq!(parts.store.have(&path), Have::Nothing);
+        }
     }
 
     #[test]
@@ -1454,8 +1587,45 @@ mod tests {
         assert!(store.bytes() <= STORE_BUDGET_BYTES);
         assert_eq!(store.have("p"), Have::Nothing, "the oldest went first");
         assert_eq!(store.have("t"), Have::Ready);
-        store.clear();
-        assert_eq!(store.bytes(), 0);
+    }
+
+    #[test]
+    fn two_servers_with_the_same_file_id_keep_their_own_and_one_clears_alone() {
+        let store = FileStore::default();
+        let (mine, theirs) = (png_header(2, 2), png_header(3, 3));
+        for thumbnail in [false, true] {
+            for (server, bytes) in [(here(), &mine), (there(), &theirs)] {
+                let path = file_path(&server, "f", thumbnail);
+                store.begin(&path);
+                store.finish(&path, Ok(bytes.clone()));
+            }
+        }
+        let kept = |server| store.get(&file_path(&server, "f", false));
+        assert_eq!(kept(here()).as_deref(), Some(&mine));
+        assert_eq!(kept(there()).as_deref(), Some(&theirs));
+
+        // Pictures from other sites go for the server that turned them off, and no other.
+        let url = "http://a/x.gif";
+        let gif = |server| third_party_path(&server, ThirdPartyKind::Gif, url);
+        for server in [here(), there()] {
+            store.begin(&gif(server.clone()));
+            store.finish(&gif(server), Ok(png_header(2, 2)));
+        }
+        store.purge_third_party(&here());
+        assert_eq!(store.have(&gif(here())), Have::Nothing);
+        assert_eq!(store.have(&gif(there())), Have::Ready);
+
+        // Signing out of one.
+        store.clear(&here());
+        assert!(kept(here()).is_none());
+        assert_eq!(kept(there()).as_deref(), Some(&theirs));
+        assert_eq!(store.bytes(), 2 * theirs.len() + png_header(2, 2).len());
+
+        let data = std::path::Path::new("/data");
+        assert_ne!(
+            open_directory(data, &here()),
+            open_directory(data, &there())
+        );
     }
 
     #[test]
@@ -2135,6 +2305,7 @@ mod tests {
                 &self.store,
                 &self.exec,
                 &self.arrived,
+                &here(),
                 kind,
                 url,
             )
@@ -2148,7 +2319,7 @@ mod tests {
         }
 
         fn set(&self, on: bool) {
-            set_third_party(&self.previews, &self.store, on);
+            set_third_party(&self.previews, &self.store, &here(), on);
         }
 
         fn requests(&self) -> usize {
@@ -2221,8 +2392,8 @@ mod tests {
         assert_eq!(parts.requests(), 2);
         // The same URL as the other kind is kept apart.
         assert_ne!(
-            third_party_path(ThirdPartyKind::Gif, &gif_url),
-            third_party_path(ThirdPartyKind::LinkImage, &gif_url)
+            third_party_path(&here(), ThirdPartyKind::Gif, &gif_url),
+            third_party_path(&here(), ThirdPartyKind::LinkImage, &gif_url)
         );
     }
 
@@ -2237,7 +2408,7 @@ mod tests {
         let parts = Parts::new(true);
         let url = format!("{base}/gif-2.gif");
         assert!(is_resource(&parts.fetched(ThirdPartyKind::Gif, &url).await));
-        let path = third_party_path(ThirdPartyKind::Gif, &url);
+        let path = third_party_path(&here(), ThirdPartyKind::Gif, &url);
 
         parts.set(false);
         for _ in 0..5 {
@@ -2262,11 +2433,11 @@ mod tests {
     fn turning_off_purges_third_party_pictures_but_keeps_files() {
         let store = FileStore::default();
         let previews = local_fetcher(true);
-        let file = file_path("abc", false);
-        let gif = third_party_path(ThirdPartyKind::Gif, "http://a/x.gif");
-        let link = third_party_path(ThirdPartyKind::LinkImage, "http://a/x.png");
-        let refused = third_party_path(ThirdPartyKind::Gif, "http://a/bad.gif");
-        let fetching = third_party_path(ThirdPartyKind::Gif, "http://a/slow.gif");
+        let file = file_path(&here(), "abc", false);
+        let gif = third_party_path(&here(), ThirdPartyKind::Gif, "http://a/x.gif");
+        let link = third_party_path(&here(), ThirdPartyKind::LinkImage, "http://a/x.png");
+        let refused = third_party_path(&here(), ThirdPartyKind::Gif, "http://a/bad.gif");
+        let fetching = third_party_path(&here(), ThirdPartyKind::Gif, "http://a/slow.gif");
         for path in [&file, &gif, &link] {
             assert!(store.begin(path));
             store.finish(path, Ok(png_header(2, 2)));
@@ -2275,7 +2446,7 @@ mod tests {
         store.finish(&refused, Err(FetchFailure::refused("no")));
         assert!(store.begin(&fetching));
 
-        set_third_party(&previews, &store, false);
+        set_third_party(&previews, &store, &here(), false);
         assert!(!previews.allowed());
         assert_eq!(store.have(&file), Have::Ready, "the server's files stay");
         assert_eq!(store.have(&gif), Have::Nothing);
@@ -2289,7 +2460,7 @@ mod tests {
         assert_eq!(store.bytes(), png_header(2, 2).len());
 
         // Turning it on keeps everything.
-        set_third_party(&previews, &store, true);
+        set_third_party(&previews, &store, &here(), true);
         assert_eq!(store.have(&file), Have::Ready);
         assert!(is_third_party_path(&gif) && is_third_party_path(&link));
         assert!(!is_third_party_path(&file));
@@ -2323,7 +2494,7 @@ mod tests {
         parts.set(false);
         release.notify_one();
         parts.landed.recv().await.unwrap();
-        let path = third_party_path(ThirdPartyKind::Gif, &url);
+        let path = third_party_path(&here(), ThirdPartyKind::Gif, &url);
         assert_eq!(parts.store.have(&path), Have::Nothing);
         assert_eq!(parts.store.bytes(), 0);
         assert!(is_missing(&parts.get(ThirdPartyKind::Gif, &url)));
@@ -2505,7 +2676,7 @@ mod tests {
         ));
         let kept = parts
             .store
-            .get(&third_party_path(ThirdPartyKind::Gif, &big_url))
+            .get(&third_party_path(&here(), ThirdPartyKind::Gif, &big_url))
             .unwrap();
         assert!(
             kept.starts_with(&[0x89, b'P', b'N', b'G']),

@@ -10,6 +10,7 @@
  * reaction, Reply, Reply in thread, More actions) and a reaction's tooltip says who reacted. Touch-first keeps the
  * long press and the Sheet.
  */
+import { useVideoPoster } from '../../../../hooks/useVideoPoster';
 import {
   createContext,
   memo,
@@ -69,7 +70,6 @@ import { getMessageLoneGifUrl } from '../../../../data/chat/messageUtils';
 import { useLoadRemoteContent } from '../../../../hooks/useLoadRemoteContent';
 import { useChannelPermissions } from '../../../../hooks/useChannelPermissions';
 import { useVideoUrl } from '../../../../hooks/useVideoUrl';
-import { useFileCache } from '../../../../contexts/AvatarCacheContext';
 import { attachmentAction, useAttachmentBusy, viewableImages, type AttachmentOpener } from '../../../../data/chat/useAttachmentOpener';
 import { useIsEditing, type EditingStore } from '../../../../data/chat/editingStore';
 import { usePendingUpload } from '../../../../hooks/usePendingUpload';
@@ -264,7 +264,7 @@ function FileAttachment({ file, message }: { file: AttachmentView; message?: Mes
 function VideoAttachment({ file }: { file: AttachmentView }): JSX.Element {
   const [play, setPlay] = useState(false);
   const url = useVideoUrl(play ? file.id : null);
-  const poster = useVideoPoster(file);
+  const poster = useVideoPoster(file.id, file.hasThumbnail);
   return (
     <AttachmentTile
       kind="video"
@@ -278,31 +278,6 @@ function VideoAttachment({ file }: { file: AttachmentView }): JSX.Element {
       onOpen={() => setPlay(true)}
     />
   );
-}
-
-/**
- * A video's still: its thumbnail only, as the old `VideoPreview` (the file cache's `fetchThumbnail`, no fallback to
- * the whole file): a missing still leaves the quiet fill and never pulls the video before Play.
- */
-function useVideoPoster(file: AttachmentView): string | undefined {
-  const fileCache = useFileCache();
-  const [poster, setPoster] = useState<string | undefined>(undefined);
-  useEffect(() => {
-    if (!file.hasThumbnail) return;
-    let cancelled = false;
-    const release = fileCache.hold(`thumb:${file.id}`);
-    fileCache
-      .fetchThumbnail(file.id)
-      .then((url) => {
-        if (!cancelled) setPoster(url);
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-      release();
-    };
-  }, [file.id, file.hasThumbnail, fileCache]);
-  return poster;
 }
 
 /** An audio file: a row with Play; Play fetches it (as the old player, through the file cache) and plays it in place. */

@@ -54,6 +54,7 @@ impl ReplayBackend for FakeBackend {
         duration_minutes: Option<semaphore_wire::enums::ReplayDurationMinutes>,
         end_seconds: Option<std::num::NonZeroU64>,
         start_seconds: Option<u64>,
+        snapshot_id: Option<uuid::Uuid>,
     ) -> BackendResult<semaphore_core::model::ReplayDownload> {
         let minutes = duration_minutes
             .map(|minutes| serde_json::to_string(&minutes).unwrap())
@@ -63,6 +64,10 @@ impl ReplayBackend for FakeBackend {
         let call = match (start_seconds, end_seconds) {
             (Some(start), Some(end)) => format!("{minutes} {start} {end}"),
             _ => minutes,
+        };
+        let call = match snapshot_id {
+            Some(id) => format!("{call} {id}"),
+            None => call,
         };
         // A bare array is MP4 bytes; an object says its `contentType` too.
         let value: Value = self.w4.run("stream", &[&call]).await?;

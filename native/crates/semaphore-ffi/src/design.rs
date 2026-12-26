@@ -91,6 +91,10 @@ pub fn role_colour(hex: String, palette: DerivedPalette, mode: ThemeMode) -> Opt
         danger: Rgba(palette.danger),
         on_danger: Rgba(palette.on_danger),
         scrim: Rgba(palette.scrim),
+        // Not in `DerivedPalette` yet, and a role colour does not look at them.
+        frame: Rgba(palette.ground),
+        frame_end: Rgba(palette.ground),
+        edge: Rgba(palette.surface),
     };
     semaphore_design::role_colour(&hex, &under, design_mode(mode)).map(|colour| colour.0)
 }

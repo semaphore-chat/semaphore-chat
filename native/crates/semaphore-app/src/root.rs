@@ -7,7 +7,7 @@ use crate::conversation::{ConversationPane, Hidden, PaneEvent};
 use crate::files::{self, AppMedia, PreviewFetcher};
 use crate::runtime::Activity;
 use crate::services::{self, Services, StartOptions};
-use crate::settings::{SettingsStore, ShareSettings, ShareSize};
+use crate::settings::{Account, SettingsStore, ShareSettings, ShareSize};
 use crate::viewer::{PictureViewer, ViewerEvent};
 use crate::voice::{AppVoice, VoiceRequest};
 use account::ProfileFrom;
@@ -21,7 +21,7 @@ use semaphore_core::model::{
     ViewKey, VoiceRoom, VoiceStatus,
 };
 use semaphore_core::platform::{CaptureKind, PickerKind};
-use semaphore_core::servers;
+use semaphore_core::servers::{self, ServerId};
 use semaphore_core::{ConnectionState, Core, CoreEvent};
 use semaphore_platform_desktop::lifecycle::{self, OsEvent, OsWatcher};
 use semaphore_ui::Shell;
@@ -139,6 +139,17 @@ fn share_settings_of(model: &ShareDialogModel) -> ShareSettings {
     }
 }
 
+/// The list's id for the server this run starts on, else a new one. `servers.json` first comes
+/// to name what `last-server` does, so that the id used is the one saved.
+fn server_id_of(data_dir: &std::path::Path, settings: &crate::settings::Settings) -> ServerId {
+    servers::start(data_dir, |url| settings.name_for(url).map(str::to_owned));
+    let last = servers::read_last_server(data_dir);
+    let list = servers::ServerList::load(data_dir, last.as_deref());
+    last.and_then(|url| list.entry(&url).map(|entry| entry.id.clone()))
+        .or_else(ServerId::random)
+        .unwrap_or_else(semaphore_ui::kit::story_server)
+}
+
 /// One write to `servers.json` or `last-server`, waiting its turn.
 type ListJob = Box<dyn FnOnce() + Send>;
 
@@ -148,6 +159,14 @@ pub struct AppRoot {
     services: Option<Services>,
     /// The server the sign-in step is for, once one answered.
     server: Option<(String, String)>,
+    /// What this device calls the server of this app's one core, in events, file paths and
+    /// notification tags. Fixed for the run, also through a change of server, although the new
+    /// server's entry has its own id: every view subscribed with this one. A change of server
+    /// signs out first, which releases the files and pictures kept under it (`reconcile`). Brief
+    /// 5a of the several-instances design replaces this.
+    server_id: ServerId,
+    /// Whose saved volumes core and the engine were given: put back at sign-out.
+    volumes_of: Option<Account>,
     auth: Option<Entity<AuthScreen>>,
     shell: Option<Entity<Shell>>,
     /// The settings write waiting after a last-channel change (`last_channel.rs`).
@@ -256,6 +275,7 @@ impl AppRoot {
         );
         let activity = Arc::new(Activity::default());
         let call_live = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let server_id = server_id_of(&config.data_dir, config.settings.get());
         let started = services::start(
             StartOptions {
                 secrets: config.secrets.clone(),
@@ -270,6 +290,7 @@ impl AppRoot {
         );
         // Core's events, a batch per wake, onto the bus every view listens to.
         let events = started.events;
+        let server = server_id.clone();
         cx.spawn(async move |_, cx| {
             while let Ok(first) = events.recv().await {
                 let mut batch = vec![first];
@@ -278,7 +299,7 @@ impl AppRoot {
                 }
                 cx.update(|cx| {
                     for event in &batch {
-                        emit_core_event(event, cx);
+                        emit_core_event(&server, event, cx);
                     }
                 });
             }
@@ -292,7 +313,7 @@ impl AppRoot {
             }
         })
         .detach();
-        on_core_event(cx.entity().downgrade(), Self::on_core, cx);
+        on_core_event(&server_id, cx.entity().downgrade(), Self::on_core, cx);
         crate::memory::trim_when_idle(activity.clone(), call_live.clone(), cx);
         let activation = cx.observe_window_activation(window, |this, window, cx| {
             let active = window.is_window_active();
@@ -381,6 +402,8 @@ impl AppRoot {
             activity,
             services: None,
             server: None,
+            server_id,
+            volumes_of: None,
             auth: None,
             shell: None,
             settings_save: None,
@@ -433,6 +456,61 @@ impl AppRoot {
             window: window.window_handle(),
             _subscriptions: vec![activation, appearance, keys, focus_out],
         }
+    }
+
+    /// The signed-in account, for what is kept per person ([`crate::settings::Account`]).
+    pub(super) fn people(&self) -> Option<Account> {
+        Some(Account {
+            scope: self.last_channel_scope()?,
+        })
+    }
+
+    /// At sign-in: what was saved before keys named an account becomes this account's, if this
+    /// is its server (`Settings::move_bare_entries`).
+    fn move_bare_entries(&mut self, cx: &mut Context<Self>) {
+        if self.settings.get().bare_moved {
+            return;
+        }
+        let url = self.services.as_ref().and_then(|s| s.backend.server_url());
+        if let (Some(url), Some(account)) = (url, self.people()) {
+            self.update_settings(cx, |settings| settings.move_bare_entries(&account, &url));
+        }
+    }
+
+    /// Core and the engine keep a volume until told another: at sign-out, everything the account
+    /// that just left had set goes back to 100, or the next one would hear it.
+    fn reset_volumes(&mut self) {
+        let (Some(account), Some(core)) = (self.volumes_of.take(), self.core()) else {
+            return;
+        };
+        let settings = self.settings.get();
+        for user_id in settings.user_volumes_of(&account).into_keys() {
+            core.set_participant_volume(user_id, 100);
+        }
+        for user_id in settings.screen_share_volumes_of(&account).into_keys() {
+            core.set_screen_share_volume(user_id, 100);
+        }
+    }
+
+    /// Core's muted soundboard people become this account's, and no one else's.
+    fn apply_soundboard_mutes(&self, core: &Core) {
+        let muted = self
+            .people()
+            .map(|account| self.settings.get().soundboard_muted_of(&account))
+            .unwrap_or_default();
+        for user_id in core.soundboard_muted() {
+            if !muted.contains(&user_id) {
+                core.set_soundboard_muted(user_id, false);
+            }
+        }
+        for user_id in muted {
+            core.set_soundboard_muted(user_id, true);
+        }
+    }
+
+    /// What this run's files and notification tags name the server, for the rig.
+    pub fn server_id(&self) -> &ServerId {
+        &self.server_id
     }
 
     pub fn core(&self) -> Option<Arc<Core>> {
@@ -514,11 +592,8 @@ impl AppRoot {
         // The one third-party media switch (pictures from other sites): off until the server has
         // answered for this account (`refresh_appearance`), as the web's `useLoadRemoteContent`.
         core.set_third_party_media(false);
-        // The soundboard's volume and muted people, as saved on this device.
+        // The soundboard's volume, as saved on this device. Muted people are per account: at sign-in.
         core.set_soundboard_volume(u32::from(self.settings.get().voice.soundboard_volume));
-        for user_id in &self.settings.get().soundboard_muted {
-            core.set_soundboard_muted(user_id.clone(), true);
-        }
         // W4: the system stays awake during calls (`AppConfig::keep_awake`).
         if let Some(keep_awake) = self.config.keep_awake.clone() {
             core.set_keep_awake(keep_awake);
@@ -537,6 +612,7 @@ impl AppRoot {
         })
         .detach();
         let media = Rc::new(AppMedia {
+            server: self.server_id.clone(),
             core: core.clone(),
             exec: services.exec.clone(),
             store: files::store(),
@@ -556,15 +632,22 @@ impl AppRoot {
         let avatars = media.clone();
         let small = LruImageCache::new(semaphore_ui::messages::SMALL_BUDGET_BYTES, cx);
         cx.set_global(semaphore_ui::kit::AvatarImages {
-            resolve: Rc::new(move |file_id| avatars.avatar_resource(file_id)),
+            server: self.server_id.clone(),
+            resolve: Rc::new(move |server, file_id| {
+                (*server == avatars.server)
+                    .then(|| avatars.avatar_resource(file_id))
+                    .flatten()
+            }),
             cache: small,
         });
         self.media = Some(media.clone());
-        // Before anything signs in: `servers.json` comes to name what `last-server` does.
-        servers::start(&services.data_dir, |url| {
-            self.settings.get().name_for(url).map(str::to_owned)
-        });
         let last_server = services.last_server.clone();
+        // Before anything can change the server: whose the bare volume and mute entries are.
+        let settings = self.settings.get();
+        if !settings.bare_moved && settings.bare_server.is_none() && last_server.is_some() {
+            let url = last_server.clone();
+            self.update_settings(cx, |settings| settings.bare_server = url);
+        }
         // Voice: frames for this window, the controls, and the stage, made once.
         let frames = VideoFrames::for_window(window);
         services.frames.attach(frames.clone());
@@ -1029,7 +1112,7 @@ impl AppRoot {
         let Some(services) = &self.services else {
             return;
         };
-        let directory = services.data_dir.join("open");
+        let directory = files::open_directory(&services.data_dir, &self.server_id);
         let path = directory.join(name);
         let (core, handle) = (services.core.clone(), services.exec.handle().clone());
         cx.spawn(async move |this, cx| {
@@ -1272,7 +1355,10 @@ impl AppRoot {
                 self.drop_onboarding_pages();
                 self.drop_connect_test();
                 self.remember_server(cx);
+                self.move_bare_entries(cx);
+                self.volumes_of = self.people();
                 if self.shell.is_none() {
+                    self.apply_soundboard_mutes(&core);
                     self.pane = Some(self.build_pane(window, cx));
                     self.shell = Some(self.build_shell(core.clone(), window, cx));
                     self.build_account(window, cx);
@@ -1289,7 +1375,13 @@ impl AppRoot {
                 }
                 // Nothing of the last session's files stays in memory, or keeps playing.
                 if matches!(session, SessionState::SignedOut) {
-                    files::store().clear();
+                    files::store().clear(&self.server_id);
+                    // The next server's files may have the same paths (`server_id`).
+                    if let Some(images) = cx.try_global::<semaphore_ui::kit::AvatarImages>() {
+                        let cache = images.cache.clone();
+                        cache.update(cx, |cache, cx| cache.release(Some(window), cx));
+                    }
+                    self.reset_volumes();
                     // A call isn't rejoined after signing out.
                     self.forget_call(cx);
                     // Nor is what this account last shared offered to the next one.
@@ -1550,6 +1642,7 @@ impl AppRoot {
             .as_ref()
             .map(|(url, _)| server_label(url))
             .unwrap_or_default();
+        let server_id = self.server_id.clone();
         let shell = cx.new(|cx| {
             // The frame's call slot (B11): the call bar, with the call surface above it, wherever
             // the user is but the call's own view; the voice notice after a call.
@@ -1566,6 +1659,7 @@ impl AppRoot {
                 root.update(cx, |root, cx| root.call_card(stage_shown, window, cx))
             });
             let shell = Shell::new(
+                &server_id,
                 Rc::new(CoreSource::new(core.clone())),
                 Route::Home,
                 content,

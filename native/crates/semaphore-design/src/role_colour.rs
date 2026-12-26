@@ -11,6 +11,6 @@ pub fn role_colour(hex: &str, palette: &Palette, mode: Mode) -> Option<Rgba> {
     let (lightness, chroma, hue) = to_oklch(channels(parse_base(hex)?));
     let surfaces = [palette.ground, palette.surface, palette.fill].map(channels);
     let direction = if mode == Mode::Dark { 1.0 } else { -1.0 };
-    let rgb = ensure(lightness, chroma, hue, &surfaces, 4.5, direction, None);
+    let rgb = ensure(lightness, chroma, hue, &surfaces, 4.5, direction, None, &[]);
     Some(rgba(rgb, 0xff))
 }

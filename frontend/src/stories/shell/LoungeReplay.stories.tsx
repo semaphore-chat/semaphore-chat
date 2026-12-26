@@ -5,7 +5,7 @@
 import { useState, type JSX } from 'react';
 import { delay, http, HttpResponse, type HttpHandler } from 'msw';
 import { Button, Icon, Stack } from '../../kit';
-import CaptureDialog from '../../shell/lounge/pieces/replay/CaptureDialog';
+import CaptureDialog, { CaptureResult } from '../../shell/lounge/pieces/replay/CaptureDialog';
 import { ClipLibrary } from '../../shell/lounge/pieces/replay/ClipLibrary';
 import { CaptureUnavailable, ClipsUnavailable } from '../../shell/lounge/pieces/replay/unavailable';
 import { ReplayTrimView } from '../../shell/lounge/pieces/replay/ReplayTrim';
@@ -34,17 +34,25 @@ const clip = (i: number, filename = `replay-${i}.mp4`, isPublic = i % 2 === 0) =
   capturedAt: `2026-03-${String((i % 28) + 1).padStart(2, '0')}T15:30:00Z`,
   downloadUrl: `/file/file-${i}`,
   sizeBytes: 12_000_000 * i,
-  filename,
+  filename: `${filename}`,
+  // A clip from before names, or from an older app, has none
+  name: filename.startsWith('replay-') ? null : filename,
+  hasThumbnail: i % 3 !== 0,
 });
 
-const TWO = [clip(2, 'boss-fight.mp4'), clip(3, 'the-joke.mp4', false)];
+/** The first has a picture, the second none. */
+const TWO = [clip(2, 'boss-fight'), clip(3, 'the-joke', false)];
 const MANY = Array.from({ length: 11 }, (_, i) => clip(i + 1));
 const LONG = [
-  clip(4, 'replay-2026-03-05_Friday-game-night_that-one-ridiculous-comeback-in-the-final-round_take-two.mp4'),
-  clip(1, `${'a'.repeat(90)}.webm`),
+  clip(4, '2026-03-05 Friday game night, that one ridiculous comeback in the final round, take two'),
+  clip(1, 'a'.repeat(100)),
 ];
 
+const PICTURE =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="#456"/><circle cx="230" cy="60" r="30" fill="#e9b44c"/><path d="M0 180L110 70L220 180Z" fill="#234"/></svg>';
+
 const clips = (list: unknown[]): HttpHandler[] => [
+  http.get('/api/file/:id/thumbnail', () => new HttpResponse(PICTURE, { headers: { 'Content-Type': 'image/svg+xml' } })),
   http.get('/api/livekit/clips', () => HttpResponse.json(list)),
   http.get('/api/livekit/clips/user/:userId', () => HttpResponse.json(list)),
 ];
@@ -203,6 +211,7 @@ function TrimDialog({
               seek: noop,
               playSelection: noop,
               togglePlay: noop,
+              pause: noop,
               jumpToStart: noop,
               jumpToEnd: noop,
               retry: noop,
@@ -227,6 +236,38 @@ export const CaptureChannelMissing = dialogStory({ press: ['Share to channel', '
 export const CaptureToDm = dialogStory({ press: ['Share to DM'] });
 export const CaptureDownload = dialogStory({ press: ['Download only'] });
 export const Capturing = dialogStory({ answer: 'pending', press: ['Capture'] });
+/** The clip is made: its name and the profile switch. */
+const resultStory = (name: string, clipId?: string, mode: ModeName = 'dark', end: { error?: string; lost?: boolean } = {}) =>
+  defineComponent(
+    bigCommunityScenario,
+    () => (
+      <KitStage mode={mode}>
+        <AdaptiveDialog
+          open
+          onClose={noop}
+          title="Capture Replay"
+          size="md"
+          actions={
+            <Button variant="primary" onClick={noop}>
+              {clipId === undefined ? 'Close' : 'Done'}
+            </Button>
+          }
+        >
+          <CaptureResult name={name} clipId={clipId} {...end} />
+        </AdaptiveDialog>
+      </KitStage>
+    ),
+    { maxWidth: false },
+  );
+export const CaptureMaking = resultStory('Replay, Mar 5, 3:30 PM');
+export const CaptureSaved = resultStory('Replay, Mar 5, 3:30 PM', 'clip-1');
+export const CaptureSavedLongName = resultStory('a'.repeat(100), 'clip-1', 'light');
+/** Saved, but the channel refused the post. */
+export const CaptureSavedNotPosted = resultStory('Replay, Mar 5, 3:30 PM', 'clip-1', 'dark', {
+  error: 'Your clip was saved to your library but not posted: Slow mode is on in that channel.',
+});
+/** The connection dropped and the clip isn't in the library. */
+export const CaptureConnectionLost = resultStory('Replay, Mar 5, 3:30 PM', undefined, 'dark', { lost: true });
 /** The server has nothing recorded: its message, and the dialog stays. */
 export const CaptureFailed = dialogStory({ answer: 'failed', press: ['Capture'] });
 export const CaptureServerBusy = dialogStory({ answer: 'busy', press: ['Capture'] });
@@ -263,6 +304,16 @@ export const TrimTookTooLong = () => <TrimDialog maxDuration={0} error={PREVIEW_
 export const TrimExpired = () => <TrimDialog error={PREVIEW_EXPIRED_MESSAGE} />;
 export const TrimTooManyRequests = () => <TrimDialog error={PREVIEW_TOO_MANY_MESSAGE} />;
 export const TrimReady = () => <TrimDialog />;
+/** A preset opened in the trim, to watch before capturing. A story has no footage, so the video box says so. */
+export const CapturePreviewPreset = dialogStory({
+  press: ['Preview last 5 min'],
+  extra: [
+    http.get('/api/livekit/replay/session-info', () => HttpResponse.json({ hasActiveSession: true })),
+    http.post('/api/livekit/replay/preview/snapshot', () =>
+      HttpResponse.json({ snapshotId: 's', durationSeconds: 420, bufferStartTime: new Date(0).toISOString() }),
+    ),
+  ],
+});
 export const TrimReadyLight = () => <TrimDialog mode="light" />;
 export const TrimPreviewFailed = () => <TrimDialog error={PREVIEW_FAILED_MESSAGE} />;
 
@@ -287,8 +338,9 @@ export const LibraryLongNames = libraryStory(clips(LONG));
 export const LibraryEmpty = libraryStory(clips([]));
 export const LibraryLoading = libraryStory(pendingClips);
 export const LibraryLoadFailed = libraryStory(failedClips);
-export const LibraryDeleteConfirm = libraryStory(clips(TWO), { press: ['Delete boss-fight.mp4'] });
-export const LibraryShare = libraryStory(clips(TWO), { press: ['Share boss-fight.mp4'] });
-export const LibraryShareDm = libraryStory(clips(TWO), { press: ['Share boss-fight.mp4', 'Share to DM'] });
+export const LibraryRename = libraryStory(clips(TWO), { press: ['Rename boss-fight'] });
+export const LibraryDeleteConfirm = libraryStory(clips(TWO), { press: ['Delete boss-fight'] });
+export const LibraryShare = libraryStory(clips(TWO), { press: ['Share boss-fight'] });
+export const LibraryShareDm = libraryStory(clips(TWO), { press: ['Share boss-fight', 'Share to DM'] });
 /** Another person's public clips: play and download only. With none there is nothing to show. */
 export const LibraryReadOnly = libraryStory(clips(TWO), { own: false });

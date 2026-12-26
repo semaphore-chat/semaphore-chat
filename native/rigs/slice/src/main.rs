@@ -145,6 +145,7 @@ use semaphore_core::platform::{
     CaptureKind, CaptureSource, Clock, CoreError, Notifier, PickerKind, ScreenCapture, SecretStore,
     Thumbnail,
 };
+use semaphore_core::servers::split_tag;
 use semaphore_core::{ConnectionState, NetworkState};
 use semaphore_fake_server::livekit::LiveKit;
 use semaphore_media_livekit::audio::virtual_io::VirtualIo;
@@ -1421,13 +1422,29 @@ impl Notifier for RigNotifier {
     }
 }
 
+/// A raised tag without the server it names, as the steps write it.
+fn plain(tag: &str) -> &str {
+    split_tag(tag).map_or(tag, |(_, plain)| plain)
+}
+
 impl RigNotifier {
+    /// The tag the app raised for the steps' `tag`.
+    fn raised_as(&self, tag: &str) -> String {
+        self.shown
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|(shown, _)| plain(shown) == tag)
+            .map_or_else(|| tag.to_owned(), |(shown, _)| shown.clone())
+    }
+
     fn is_up(&self, tag: &str) -> bool {
         self.shown
             .lock()
             .unwrap()
             .iter()
-            .any(|(shown, up)| shown == tag && *up)
+            .any(|(shown, up)| plain(shown) == tag && *up)
     }
 
     fn was_shown(&self, tag: &str) -> bool {
@@ -1435,7 +1452,7 @@ impl RigNotifier {
             .lock()
             .unwrap()
             .iter()
-            .any(|(shown, _)| shown == tag)
+            .any(|(shown, _)| plain(shown) == tag)
     }
 
     fn count(&self) -> usize {
@@ -2070,7 +2087,10 @@ impl Rig {
             return Ok(self.requests(name)? == *count);
         }
         if let Condition::FileReady(file_id) = condition {
-            let path = format!("{}file/{file_id}", semaphore_app::files::ASSET_PREFIX);
+            let app = self.app()?.clone();
+            let path = self.driver.cx.update(|cx| {
+                semaphore_app::files::file_path(app.read(cx).server_id(), file_id, false)
+            });
             return Ok(
                 semaphore_app::files::store().have(&path) == semaphore_app::files::Have::Ready
             );
@@ -3136,8 +3156,9 @@ impl Rig {
                 Step::ExpectRustHeap { max_mib } => self.expect_rust_heap(*max_mib),
                 Step::NotificationClick(tag) => {
                     let app = self.app()?.clone();
+                    let tag = self.notifier.raised_as(tag);
                     self.driver.update(|window, cx| {
-                        app.update(cx, |root, cx| root.open_notification(tag, window, cx))
+                        app.update(cx, |root, cx| root.open_notification(&tag, window, cx))
                     })
                 }
                 Step::Link(url) => {
@@ -3228,7 +3249,16 @@ impl Rig {
                     )?;
                     let wanted: Value =
                         serde_json::from_str(value).unwrap_or_else(|_| Value::from(value.as_str()));
-                    match saved.pointer(pointer) {
+                    // What is kept per person has the account in its key
+                    // (`"<server> <me> <them>"`); a step names them alone.
+                    let per_account = || {
+                        let (map, id) = pointer.rsplit_once('/')?;
+                        let theirs = format!(" {id}");
+                        let entries = saved.pointer(map)?.as_object()?;
+                        let (_, found) = entries.iter().find(|(key, _)| key.ends_with(&theirs))?;
+                        Some(found)
+                    };
+                    match saved.pointer(pointer).or_else(per_account) {
                         Some(found) if *found == wanted => Ok(()),
                         found => Err(anyhow!(
                             "settings.json {pointer} is {found:?}, not {wanted}"

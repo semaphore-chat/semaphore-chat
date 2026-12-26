@@ -4021,6 +4021,16 @@
               "minimum": 1,
               "type": "integer"
             }
+          },
+          {
+            "name": "snapshotId",
+            "required": false,
+            "in": "query",
+            "description": "The preview snapshot (replay/preview/snapshot) the range is cut from, as\nfor a capture. Without it the server takes a snapshot of the buffer\nitself.",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -13930,6 +13940,11 @@
               }
             ]
           },
+          "name": {
+            "type": "string",
+            "description": "The clip's name. It also names the clip's file.",
+            "maxLength": 100
+          },
           "targetChannelId": {
             "type": "string",
             "description": "Required if destination is 'channel'\nChannel ID to post the clip to",
@@ -14013,6 +14028,11 @@
             "type": "integer",
             "format": "int64"
           },
+          "name": {
+            "type": "string",
+            "nullable": true,
+            "description": "The name its owner gave it; null for a clip that was never named"
+          },
           "id": {
             "type": "string"
           },
@@ -14035,23 +14055,34 @@
           },
           "filename": {
             "type": "string"
+          },
+          "hasThumbnail": {
+            "type": "boolean",
+            "description": "Whether /file/{fileId}/thumbnail has a picture of the clip"
           }
         },
         "required": [
           "durationSeconds",
           "sizeBytes",
+          "name",
           "id",
           "fileId",
           "channelId",
           "isPublic",
           "capturedAt",
           "downloadUrl",
-          "filename"
+          "filename",
+          "hasThumbnail"
         ]
       },
       "UpdateClipDto": {
         "type": "object",
         "properties": {
+          "name": {
+            "type": "string",
+            "description": "A new name. It also names the downloaded file. A clip that is already\nposted keeps the file name it was posted with.",
+            "maxLength": 100
+          },
           "isPublic": {
             "type": "boolean",
             "description": "Whether the clip should be publicly visible on user's profile"
@@ -19491,6 +19522,10 @@
           },
           "error": {
             "type": "string"
+          },
+          "clipId": {
+            "type": "string",
+            "description": "The clip, when it was saved to the library but not posted"
           }
         },
         "required": [

@@ -73,7 +73,7 @@ pub use behaviour::{
     confirms_phrase, escape_open_layer, layer_open, screen_escape, screen_focus_target,
     use_load_state,
 };
-pub use bus::{emit_core_event, on_core_event};
+pub use bus::{emit_core_event, on_core_event, story_server};
 pub use chat::{
     AttachmentKind, AttachmentTile, BannerKind, ChatPane, Composer, ComposerBanner, ComposerCap,
     ComposerCounter, ComposerKey, ComposerMode, ComposerNotice, JumpToLatest,

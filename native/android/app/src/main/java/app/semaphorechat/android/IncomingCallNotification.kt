@@ -438,7 +438,7 @@ object RingDecline {
         // Read now: by the time the withdraw runs, this DM may be ringing again.
         val declined = IncomingCallNotification.knownStartMs(dm)
         launch(Dispatchers.IO) { IncomingCallNotification.withdrawDeclined(context, dm, declined) }
-        val session = SemaphoreHost.current()
+        val session = SemaphoreHost.onlyServer()
         val core = session?.host?.core()
         val server = PrefsPushStore(context).owner?.server
         // Core's own ring for this DM: its decline tells the server with the session. A ring core
