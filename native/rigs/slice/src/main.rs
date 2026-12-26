@@ -520,6 +520,8 @@ enum W4 {
     Saved(String),
     /// `replay buffered N`: the open capture dialog counts at least this many seconds.
     Buffered(u32),
+    /// `replay grown N`: it counts N seconds more than `remember buffered` noted.
+    Grown(u32),
     /// `replay share-over`: the open capture dialog holds a buffer whose share has ended.
     ShareOver,
 }
@@ -648,6 +650,10 @@ enum Step {
     RememberStoredSession,
     /// `remember trim`: the open capture dialog's handles, for `expect clip NAME trimmed`.
     RememberTrim,
+    /// `remember buffered`: what the open capture dialog counts now.
+    RememberBuffered,
+    /// `expect clip NAME unbroken`: the saved clip's sound, the share's tone, has no gap.
+    ExpectClipUnbroken(String),
     /// `video end screen`: the shared screen goes away, as when its window closes.
     VideoEndScreen,
     /// `expect clip NAME trimmed`: the saved clip against the remembered trim (`clip.rs`).
@@ -967,6 +973,9 @@ fn condition(words: &[&str]) -> Result<Condition> {
         ["replay", "buffered", seconds] => Condition::W4(W4::Buffered(
             seconds.parse().map_err(|_| anyhow!("replay buffered N"))?,
         )),
+        ["replay", "grown", seconds] => Condition::W4(W4::Grown(
+            seconds.parse().map_err(|_| anyhow!("replay grown N"))?,
+        )),
         ["replay", "share-over"] => Condition::W4(W4::ShareOver),
         ["dialog", name, state @ ("open" | "closed")] => {
             dialog_element(name)?;
@@ -1079,6 +1088,8 @@ fn parse(source: &str) -> Result<Vec<Step>> {
             ["expect", "stored-session", "no"] => Step::ExpectStoredSession(false),
             ["remember", "stored-session"] => Step::RememberStoredSession,
             ["remember", "trim"] => Step::RememberTrim,
+            ["remember", "buffered"] => Step::RememberBuffered,
+            ["expect", "clip", name, "unbroken"] => Step::ExpectClipUnbroken((*name).into()),
             ["expect", "clip", name, "trimmed"] => Step::ExpectClip((*name).into()),
             ["expect", "stored-session", "rotated"] => Step::ExpectStoredSessionRotated,
             ["expect", "old-refresh-token", "refused"] => Step::ExpectOldRefreshRefused,
@@ -1318,6 +1329,8 @@ struct Rig {
     remembered: Option<String>,
     /// The trim `remember trim` noted.
     trim: Option<clip::Trim>,
+    /// The seconds `remember buffered` noted.
+    buffered: Option<u32>,
     /// What the app raised and took down, instead of the desktop's notifications.
     notifier: Arc<RigNotifier>,
     /// Samples the virtual speaker played that weren't silence, since `forget sounds`.
@@ -1516,6 +1529,7 @@ impl Rig {
             screens: Arc::new(RigScreens),
             remembered: None,
             trim: None,
+            buffered: None,
             notifier: Arc::default(),
             heard: Arc::default(),
             opened: Rc::default(),
@@ -1791,7 +1805,7 @@ impl Rig {
             let path = self.data_dir.join("saved").join(name);
             return Ok(std::fs::metadata(path).is_ok_and(|meta| meta.len() > 0));
         }
-        if matches!(condition, W4::Buffered(_) | W4::ShareOver) {
+        if matches!(condition, W4::Buffered(_) | W4::Grown(_) | W4::ShareOver) {
             use semaphore_ui::replay::model::BufferStatus;
             let app = self.app()?.clone();
             let status = self
@@ -1803,6 +1817,13 @@ impl Rig {
                     status,
                     Some(BufferStatus::Recording { seconds: Some(s) }) if s >= *at_least
                 ),
+                W4::Grown(more) => {
+                    let since = self.buffered.context("remember buffered first")?;
+                    matches!(
+                        status,
+                        Some(BufferStatus::Recording { seconds: Some(s) }) if s >= since + more
+                    )
+                }
                 _ => matches!(status, Some(BufferStatus::Stopped { .. })),
             });
         }
@@ -1958,6 +1979,7 @@ impl Rig {
                 | W4::StageMode(_)
                 | W4::Saved(_)
                 | W4::Buffered(_)
+                | W4::Grown(_)
                 | W4::ShareOver => {
                     unreachable!("answered above")
                 }
@@ -3204,6 +3226,24 @@ impl Rig {
                         .ok_or_else(|| anyhow!("no capture dialog with a trim"))?;
                     self.trim = Some(clip::Trim { start, end, length });
                     Ok(())
+                }
+                Step::RememberBuffered => {
+                    let app = self.app()?.clone();
+                    let status = self
+                        .driver
+                        .cx
+                        .update(|cx| app.read(cx).capture_status(cx).map(|seen| seen.status));
+                    let Some(semaphore_ui::replay::model::BufferStatus::Recording {
+                        seconds: Some(seconds),
+                    }) = status
+                    else {
+                        bail!("no capture dialog that counts: {status:?}");
+                    };
+                    self.buffered = Some(seconds);
+                    Ok(())
+                }
+                Step::ExpectClipUnbroken(name) => {
+                    clip::expect_unbroken(&self.data_dir.join("saved").join(name))
                 }
                 Step::ExpectClip(name) => clip::expect_trimmed(
                     &self.data_dir.join("saved").join(name),

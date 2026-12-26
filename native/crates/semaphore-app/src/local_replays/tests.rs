@@ -372,3 +372,16 @@ fn quitting_records_no_more_and_holds_nothing() {
     assert!(!rig.fake.recording_on());
     assert_eq!(watch.held(), None);
 }
+
+/// As when the trim takes a new preview: the files it had are let go.
+#[test]
+fn files_let_go_are_deleted_off_the_thread_that_let_go() {
+    let rig = Rig::new();
+    rig.fake.share(2);
+    let (watch, _changed) = rig.replays.watch();
+    rig.step();
+    let files = watch.source().unwrap().files().expect("the files");
+    drop(files);
+    until("the hold to go", || !lock(&rig.fake.dropped).is_empty());
+    assert!(!lock(&rig.fake.dropped).contains(&std::thread::current().id()));
+}

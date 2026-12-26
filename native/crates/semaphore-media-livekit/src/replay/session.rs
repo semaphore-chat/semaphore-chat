@@ -454,3 +454,80 @@ fn write(recorder: &Recorder, voice: &Voice, packets: Vec<Packet>) {
         );
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WAIT: Duration = Duration::from_secs(20);
+
+    /// The share's sound as the worker records it, with a snapshot asked every `every` chunks.
+    fn record(every: Option<i64>) -> Vec<(u64, Vec<u8>)> {
+        let folder = std::env::temp_dir().join(format!(
+            "replay-worker-{}-{}",
+            std::process::id(),
+            every.unwrap_or(0)
+        ));
+        let limits = Limits {
+            min_free_to_start: 0,
+            min_free_after: 0,
+            ..Limits::default()
+        };
+        let session = Session::start(
+            1,
+            Arc::default(),
+            folder.clone(),
+            limits,
+            false,
+            Box::new(|| {}),
+        )
+        .unwrap();
+        let keep = session.keep();
+        let queue = session.queue();
+        let source: Arc<str> = Arc::from("");
+        let began = crate::replay::now_us();
+        // 10 ms chunks of a ramp, so a sample moved or dropped changes the packets.
+        for i in 0..300i64 {
+            queue
+                .send(Msg::Sound(Sound {
+                    voice: Voice::Share,
+                    source: source.clone(),
+                    at_us: began + i * 10_000,
+                    samples: Samples::Share(
+                        (0..960)
+                            .map(|n| ((i * 960 + n) % 4_000) as f32 / 8_000.)
+                            .collect(),
+                    ),
+                }))
+                .unwrap();
+            if every.is_some_and(|every| i % every == every - 1) {
+                let (answer, files) = sync_channel(1);
+                queue.send(Msg::Snapshot(answer)).unwrap();
+                files.recv_timeout(WAIT).unwrap();
+            }
+        }
+        drop(queue);
+        let thread = session.stop();
+        let (files, recorder) = keep.take(WAIT).expect("the files of the end");
+        thread.join().unwrap();
+        let packets = files
+            .records(&Track::ShareSound, 0)
+            .map(|record| (record.time - began as u64, record.data))
+            .collect();
+        drop((files, recorder));
+        let _ = std::fs::remove_dir_all(&folder);
+        packets
+    }
+
+    /// An open capture dialog takes snapshots while the sound runs: what is recorded must be as
+    /// if it had not.
+    #[test]
+    fn snapshots_of_a_running_recording_leave_the_sound_as_it_is() {
+        let untouched = record(None);
+        assert_eq!(untouched.len(), 150);
+        assert!(
+            record(Some(51)) == untouched,
+            "the snapshots changed the sound"
+        );
+    }
+}
