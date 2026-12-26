@@ -7,13 +7,23 @@
 //! - The origin is `scheme://host[:port]`, as the WHATWG URL standard writes it: `http` or
 //!   `https`, the host in lower case (an international name in punycode, an IP address in its
 //!   shortest form), the port only if it is not the scheme's default, no slash at the end. A dot
-//!   at the end of the host is dropped. An address with a path, query, fragment or user name is
-//!   refused.
+//!   at the end of the host is dropped. An address with a path is refused.
+//! - Before it is parsed, an address with a `?`, `#`, `@` or `\`, or with white space or a
+//!   control character anywhere, is refused.
 //! - The user id is exactly what the server gives: printable ASCII without spaces, not empty.
 //!
-//! The web app must build the same bytes: `const u = new URL(address)`, refuse the same things,
-//! then `${u.protocol}//${u.hostname.replace(/\.+$/, '')}` with `:${u.port}` if `u.port` is not
-//! empty. `semaphore-core`'s `canonical_server_url`, the form a saved server has, keeps a
+//! The web app must build the same bytes:
+//!
+//! 1. Refuse `address` if `/[?#@\\\p{White_Space}\p{Cc}]/u` matches it.
+//! 2. `const u = new URL(address)`. Refuse unless `u.protocol` is `http:` or `https:` and
+//!    `u.pathname` is `/`.
+//! 3. `const host = u.hostname.replace(/\.+$/, '')`. Refuse an empty one.
+//! 4. The origin is `${u.protocol}//${host}`, with `:${u.port}` if `u.port` is not empty.
+//!
+//! The one known difference: the crate also refuses a host with a broken `xn--` label, which
+//! some URL parsers take. No native app can reach such a server, so there are never two forms.
+//!
+//! `tests/vectors.json` has addresses with their origins. `semaphore-core`'s `canonical_server_url`, the form a saved server has, keeps a
 //! default port that was typed; [`Scope::new`] drops it, so pass it that address as it is.
 //!
 //! The address is part of every identity: a server reached at another address is another scope.
@@ -32,14 +42,13 @@ pub enum ScopeError {
 impl Scope {
     /// `server` is the server's address, `user_id` the person's id on it.
     pub fn new(server: &str, user_id: &str) -> Result<Self, ScopeError> {
+        // Parsers drop or rewrite these, or read an empty part as none.
+        let odd = |c: char| "?#@\\".contains(c) || c.is_whitespace() || c.is_control();
+        if server.contains(odd) {
+            return Err(ScopeError::Server);
+        }
         let url = url::Url::parse(server).map_err(|_| ScopeError::Server)?;
-        if !matches!(url.scheme(), "http" | "https")
-            || !url.username().is_empty()
-            || url.password().is_some()
-            || url.path() != "/"
-            || url.query().is_some()
-            || url.fragment().is_some()
-        {
+        if !matches!(url.scheme(), "http" | "https") || url.path() != "/" {
             return Err(ScopeError::Server);
         }
         let host = url.host_str().unwrap_or_default().trim_end_matches('.');
@@ -104,6 +113,19 @@ mod tests {
             "https://chat.example/chat",
             "https://chat.example?a=1",
             "https://chat.example#a",
+            "https://chat.example?",
+            "https://chat.example#",
+            "https://chat.example/?",
+            "https://@chat.example",
+            "https://:@chat.example",
+            "https://chat.example\\",
+            "https:\\\\chat.example",
+            " https://chat.example",
+            "https://chat.example\n",
+            "https://chat.\texample",
+            "\u{1}https://chat.example",
+            "https://chat.example\u{7f}",
+            "https://chat.example\u{a0}",
         ] {
             assert_eq!(Scope::new(server, "u"), Err(ScopeError::Server), "{server}");
         }

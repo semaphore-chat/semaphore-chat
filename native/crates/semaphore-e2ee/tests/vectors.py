@@ -133,6 +133,8 @@ def make():
             "digits": digits,
         },
         "entry_checks": entry_checks(),
+        "first_checks": first_checks(),
+        "addresses": ADDRESSES,
     }
 
 
@@ -192,6 +194,71 @@ def entry_checks():
         full.add(Device(0x80 + i), a)
     check("an eleventh device", full.bytes(), full.next(ADD, c, a, full.proof(c, a)), "TooManyDevices")
     return checks
+
+
+def first_checks():
+    """A new first entry in place of a log: that log, the entry, and the verdict."""
+    a, b, c = Device(0x11), Device(0x22), Device(0x33)
+    old = Log(a)
+    old.add(b, a)
+    old.remove(b, a)
+    checks = []
+
+    def check(name, old_log, sent, result):
+        checks.append({"name": name, "old_log": old_log.hex(), "entry": sent.hex(), "result": result})
+
+    check("a new key", old.bytes(), Log(c).entries[0], "Ok")
+    check("no old log", b"", Log(a).entries[0], "Ok")
+    check("an active key of the old log", old.bytes(), Log(a).entries[0], "KeyUsedBefore")
+    check("a removed key of the old log", old.bytes(), Log(b).entries[0], "KeyUsedBefore")
+    check("not a first entry", old.bytes(), old.next(REMOVE, a, a), "Number")
+    return checks
+
+
+# An address and its origin, or None if it is refused. Written by hand: no URL parser here.
+ADDRESSES = [
+    ["https://chat.example", "https://chat.example"],
+    ["https://chat.example/", "https://chat.example"],
+    ["https://chat.example:443", "https://chat.example"],
+    ["https://chat.example:80", "https://chat.example:80"],
+    ["http://chat.example:80", "http://chat.example"],
+    ["http://chat.example:443", "http://chat.example:443"],
+    ["HTTPS://Chat.EXAMPLE", "https://chat.example"],
+    ["https://chat.example.", "https://chat.example"],
+    ["https://chat.example..", "https://chat.example"],
+    ["https://chat.example:", "https://chat.example"],
+    ["https://chat.example/a/..", "https://chat.example"],
+    ["https:chat.example", "https://chat.example"],
+    ["https://b\u00fccher.example", "https://xn--bcher-kva.example"],
+    ["https://fa\u00df.de", "https://xn--fa-hia.de"],
+    ["https://127.1", "https://127.0.0.1"],
+    ["https://0x7f.0.0.1", "https://127.0.0.1"],
+    ["https://[0:0::1]:3000", "https://[::1]:3000"],
+    ["https://chat.example?", None],
+    ["https://chat.example#", None],
+    ["https://chat.example/?", None],
+    ["https://chat.example?a=1", None],
+    ["https://chat.example#a", None],
+    ["https://me@chat.example", None],
+    ["https://@chat.example", None],
+    ["https://:@chat.example", None],
+    ["https://chat.example\\", None],
+    ["https:\\\\chat.example", None],
+    [" https://chat.example", None],
+    ["https://chat.example\n", None],
+    ["https://chat.\texample", None],
+    ["\u0001https://chat.example", None],
+    ["https://chat.example\u007f", None],
+    ["https://chat.example\u0085", None],
+    ["https://chat.example\u00a0", None],
+    ["https://chat.example\u3000", None],
+    ["https://chat.example/chat", None],
+    ["https://chat.example:65536", None],
+    ["ftp://chat.example", None],
+    ["chat.example", None],
+    ["https://.", None],
+    ["", None],
+]
 
 
 def main():

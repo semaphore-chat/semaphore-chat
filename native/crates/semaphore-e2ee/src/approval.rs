@@ -12,6 +12,10 @@
 //! yes on both ([`Approver::approve`] takes message 5); N takes the log only as
 //! [`Expected::accept`] allows.
 //!
+//! A yes belongs to the attempt whose digits were on the screen. The digits come only as
+//! [`Shown`], and the call that takes the yes wants that value back: it is refused for any other
+//! attempt, also one with the same attempt id.
+//!
 //! # Why both commit
 //!
 //! A server in the middle wants both screens to show the same digits although the two saw
@@ -28,13 +32,22 @@
 //! first, the other's digits are a fresh draw and match with a chance of one in a million, and
 //! dropping an attempt gives no free second draw.
 //!
+//! That chance is for **each attempt that A shows**, not for each press on N: whoever carries the
+//! messages can keep N waiting and use the time for attempts on A. So every one of them counts
+//! and is seen.
+//!
 //! # What the apps must do
 //!
 //! The library keeps nothing between attempts.
 //!
 //! - N starts an attempt only when the person asks. An attempt that ends for any reason needs a
-//!   new press; N never retries by itself.
-//! - A shows every attempt, and the app limits how many may come in an hour.
+//!   new press; N never retries by itself. It gives up when message 4 does not come within a
+//!   short time.
+//! - A shows every attempt, and each stays on its screen until the person dismisses it. The app
+//!   limits how many may come in an hour.
+//! - An [`Approver`] opens 5 attempts without a yes and then refuses
+//!   ([`ApprovalError::TooManyAttempts`]) until [`Approver::allow_more`]. Keep one for as long
+//!   as the app runs.
 //! - A device that shows no digits on the other screen, or different ones, gets a no.
 //!
 //! A yes on N is what stops a server alone: it can answer N with a log of its own making, and
@@ -42,8 +55,8 @@
 
 use crate::log::{Proof, Proven};
 use crate::{
-    AttemptId, DeviceKey, DeviceLog, Hash, LogError, MAX_ENTRIES, Pinned, Proposed, PublicKey,
-    Random, Scope, framed, hash, label, parse_key,
+    AttemptId, DeviceKey, DeviceLog, Hash, Known, LogError, MAX_ENTRIES, PinError, Pinned,
+    Proposed, PublicKey, Random, Scope, framed, hash, label, parse_key,
 };
 use std::fmt;
 use subtle::ConstantTimeEq;
@@ -76,8 +89,12 @@ pub enum ApprovalError {
     NotTheSameLog,
     #[error("the log does not hold this device as added by the approving device")]
     NotAdded,
+    #[error("too many approval attempts without a yes")]
+    TooManyAttempts,
     #[error(transparent)]
     Log(#[from] LogError),
+    #[error(transparent)]
+    Pin(#[from] PinError),
 }
 
 /// Message 1, N to A.
@@ -311,6 +328,21 @@ fn digits(
     ]))
 }
 
+/// One attempt's digits, on either device, and which attempt they are of: the reply's commitment
+/// covers both keys and messages 1 and 2. Only [`Approver::reveal`] and [`Joiner::opening`] make
+/// one. Keep it with the screen that shows it and hand it back with the person's yes.
+#[derive(Debug)]
+pub struct Shown {
+    reply: Reply,
+    digits: Digits,
+}
+
+impl Shown {
+    pub fn digits(&self) -> Digits {
+        self.digits
+    }
+}
+
 fn same(a: &Hash, b: &Hash) -> bool {
     a.0.ct_eq(&b.0).into()
 }
@@ -376,7 +408,7 @@ impl Joiner {
     }
 
     /// Take message 4: the digits to show.
-    pub fn opening(&mut self, opening: &Opening) -> Result<Digits, ApprovalError> {
+    pub fn opening(&mut self, opening: &Opening) -> Result<Shown, ApprovalError> {
         if opening.attempt != self.request.attempt {
             return Err(ApprovalError::WrongAttempt);
         }
@@ -389,23 +421,34 @@ impl Joiner {
         if !same(&expected, &reply.commitment) {
             return Err(ApprovalError::Commitment);
         }
-        let shown = digits(
-            &self.scope,
-            &self.request.key,
-            &reply,
-            &self.random,
-            &opening.random,
-        );
+        let shown = Shown {
+            digits: digits(
+                &self.scope,
+                &self.request.key,
+                &reply,
+                &self.random,
+                &opening.random,
+            ),
+            reply: reply.clone(),
+        };
         self.state = JoinerState::Shown(reply);
         Ok(shown)
     }
 
-    /// Call only when the person says, on this device, that both screens show the same digits.
-    /// Gives message 5 to send, and what to save until the log with this device arrives.
-    pub fn confirm(&mut self, key: &DeviceKey) -> Result<(Confirmed, Expected), ApprovalError> {
+    /// Call only when the person says, on this device, that both screens show the same digits:
+    /// `shown` is what was on this one. Gives message 5 to send, and what to save until the log
+    /// with this device arrives.
+    pub fn confirm(
+        &mut self,
+        key: &DeviceKey,
+        shown: &Shown,
+    ) -> Result<(Confirmed, Expected), ApprovalError> {
         let JoinerState::Shown(reply) = &self.state else {
             return Err(ApprovalError::OutOfOrder);
         };
+        if shown.reply != *reply {
+            return Err(ApprovalError::WrongAttempt);
+        }
         if key.public() != self.request.key {
             return Err(ApprovalError::WrongKey);
         }
@@ -480,11 +523,19 @@ impl Expected {
     /// Whether `log` is the one of the attempt, with this device added by the approving device.
     /// It gives the log and the pin to save. A refused log may be followed by a newer one; after
     /// a yes it refuses, and the pin is used from then on.
-    pub fn accept(&mut self, log: &[u8]) -> Result<(DeviceLog, Pinned), ApprovalError> {
+    ///
+    /// `known` is what the app has of its own user's log, checked as [`DeviceLog::open`] does, so
+    /// a saved copy read back after the pin was saved can't take the pin back.
+    pub fn accept(
+        &mut self,
+        log: &[u8],
+        known: Known,
+    ) -> Result<(DeviceLog, Pinned), ApprovalError> {
         if self.used {
             return Err(ApprovalError::OutOfOrder);
         }
         let log = DeviceLog::verify(&self.scope, log)?;
+        log.against(known)?;
         if log.identity() != self.identity {
             return Err(ApprovalError::OtherIdentity);
         }
@@ -512,10 +563,15 @@ struct Attempt {
     revealed: bool,
 }
 
+/// Attempts an [`Approver`] opens without a yes before it refuses.
+const MAX_ATTEMPTS: u32 = 5;
+
 /// The approving device's side. It holds at most one open attempt: keep one of these.
 #[derive(Default)]
 pub struct Approver {
     open: Option<Attempt>,
+    /// Attempts opened since the last yes.
+    attempts: u32,
 }
 
 impl Approver {
@@ -533,6 +589,9 @@ impl Approver {
         random: Random,
     ) -> Result<Reply, ApprovalError> {
         self.cancel();
+        if self.attempts >= MAX_ATTEMPTS {
+            return Err(ApprovalError::TooManyAttempts);
+        }
         if !log.is_active(&key.public()) {
             return Err(ApprovalError::NotActive);
         }
@@ -556,13 +615,20 @@ impl Approver {
             random,
             revealed: false,
         });
+        self.attempts += 1;
         Ok(reply)
+    }
+
+    /// Call only when the person, on this device, asks to go on after
+    /// [`ApprovalError::TooManyAttempts`].
+    pub fn allow_more(&mut self) {
+        self.attempts = 0;
     }
 
     /// Take message 3: message 4 to send, and the digits to show. They come together because the
     /// server can work out the digits from message 4: show them whether or not it arrives. A
     /// wrong message 3 ends the attempt.
-    pub fn reveal(&mut self, reveal: &Reveal) -> Result<(Opening, Digits), ApprovalError> {
+    pub fn reveal(&mut self, reveal: &Reveal) -> Result<(Opening, Shown), ApprovalError> {
         let attempt = self.open.as_mut().ok_or(ApprovalError::OutOfOrder)?;
         if reveal.attempt != attempt.request.attempt {
             return Err(ApprovalError::WrongAttempt);
@@ -585,28 +651,36 @@ impl Approver {
             attempt: attempt.request.attempt,
             random: attempt.random.clone(),
         };
-        let shown = digits(
-            &attempt.scope,
-            &attempt.request.key,
-            &attempt.reply,
-            &reveal.random,
-            &attempt.random,
-        );
+        let shown = Shown {
+            digits: digits(
+                &attempt.scope,
+                &attempt.request.key,
+                &attempt.reply,
+                &reveal.random,
+                &attempt.random,
+            ),
+            reply: attempt.reply.clone(),
+        };
         Ok((opening, shown))
     }
 
-    /// Call only when the person says, on this device, that the digits match, with message 5 from
-    /// the new device: the entry that adds it. `log` may have grown since message 2. If the
-    /// server did not take the entry, call again with the newer log.
+    /// Call only when the person says, on this device, that the digits match: `shown` is what
+    /// was on the screen. With message 5 from the new device it gives the entry that adds it.
+    /// `log` may have grown since message 2. If the server did not take the entry, call again
+    /// with the newer log.
     pub fn approve(
-        &self,
+        &mut self,
         key: &DeviceKey,
         log: &DeviceLog,
+        shown: &Shown,
         confirmed: &Confirmed,
     ) -> Result<Proposed, ApprovalError> {
         let attempt = self.open.as_ref().ok_or(ApprovalError::OutOfOrder)?;
         if !attempt.revealed {
             return Err(ApprovalError::OutOfOrder);
+        }
+        if shown.reply != attempt.reply {
+            return Err(ApprovalError::WrongAttempt);
         }
         if confirmed.attempt != attempt.request.attempt {
             return Err(ApprovalError::WrongAttempt);
@@ -627,6 +701,7 @@ impl Approver {
             signature: confirmed.proof,
         };
         let next = log.add(key, attempt.request.key, proof)?;
+        self.attempts = 0;
         Ok(Proposed::new(next))
     }
 

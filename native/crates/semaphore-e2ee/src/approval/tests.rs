@@ -15,14 +15,12 @@ fn random(n: u8) -> Random {
 
 fn first(n: u8) -> DeviceLog {
     let proposed = DeviceLog::first(&scope(), &key(n), None).unwrap();
-    proposed.taken(proposed.entry()).unwrap().0
+    proposed.taken(proposed.entry(), Known::First).unwrap().0
 }
 
 fn taken(log: &DeviceLog, proposed: &Proposed) -> DeviceLog {
-    proposed
-        .taken(&[log.bytes(), proposed.entry()].concat())
-        .unwrap()
-        .0
+    let sent = [log.bytes(), proposed.entry()].concat();
+    proposed.taken(&sent, Known::Pin(&log.pin())).unwrap().0
 }
 
 fn remove(log: &DeviceLog, by: u8, gone: u8) -> DeviceLog {
@@ -32,7 +30,11 @@ fn remove(log: &DeviceLog, by: u8, gone: u8) -> DeviceLog {
 /// `new` added by `by`, through a whole approval.
 fn add(log: &DeviceLog, by: u8, new: u8) -> DeviceLog {
     let run = run_with(log, by, new);
-    let proposed = run.a.approve(&key(by), log, &run.confirmed).unwrap();
+    let mut run = run;
+    let proposed = run
+        .a
+        .approve(&key(by), log, &run.on_old, &run.confirmed)
+        .unwrap();
     taken(log, &proposed)
 }
 
@@ -52,9 +54,16 @@ struct Run {
     a: Approver,
     expected: Expected,
     confirmed: Confirmed,
-    on_new: Digits,
-    on_old: Digits,
+    on_new: Shown,
+    on_old: Shown,
     messages: [Vec<u8>; 5],
+}
+
+/// What A's screen shows for message 1, with the random numbers of [`approver`].
+fn run_shown(log: &DeviceLog, request: &Request) -> Shown {
+    let (mut a, reply) = approver(log, request);
+    let (mut joiner, _) = Joiner::start(&scope(), &key(2), AttemptId([3; 16]), random(4));
+    a.reveal(&joiner.reply(&reply).unwrap()).unwrap().1
 }
 
 /// All five messages, honestly carried, with a yes on N.
@@ -65,7 +74,7 @@ fn run_with(log: &DeviceLog, by: u8, new: u8) -> Run {
     let reveal = joiner.reply(&reply).unwrap();
     let (opening, on_old) = a.reveal(&reveal).unwrap();
     let on_new = joiner.opening(&opening).unwrap();
-    let (confirmed, expected) = joiner.confirm(&key(new)).unwrap();
+    let (confirmed, expected) = joiner.confirm(&key(new), &on_new).unwrap();
     let messages = [
         request.to_bytes(),
         reply.to_bytes(),
@@ -92,24 +101,29 @@ fn run() -> (DeviceLog, Run) {
 #[test]
 fn an_honest_approval() {
     let (log, mut run) = run();
-    assert_eq!(run.on_new, run.on_old);
-    assert_eq!(run.on_new.to_string().len(), 6);
-    let proposed = run.a.approve(&key(1), &log, &run.confirmed).unwrap();
+    assert_eq!(run.on_new.digits(), run.on_old.digits());
+    assert_eq!(run.on_new.digits().to_string().len(), 6);
+    let proposed = run
+        .a
+        .approve(&key(1), &log, &run.on_old, &run.confirmed)
+        .unwrap();
     let next = taken(&log, &proposed);
-    let (read, pin) = run.expected.accept(next.bytes()).unwrap();
+    let (read, pin) = run.expected.accept(next.bytes(), Known::First).unwrap();
     assert_eq!(pin, next.pin());
     let n = key(2);
     assert_eq!(
-        standing([&read], &n.id(), &n.public()),
+        standing([(&read, &pin)], &n.id(), &n.public()),
         Ok(Standing::Active { owner: scope() })
     );
     assert_eq!(
-        run.expected.accept(next.bytes()).err(),
+        run.expected.accept(next.bytes(), Known::First).err(),
         Some(ApprovalError::OutOfOrder),
         "the pin is used from here on"
     );
     assert_eq!(
-        run.a.approve(&key(1), &next, &run.confirmed).err(),
+        run.a
+            .approve(&key(1), &next, &run.on_old, &run.confirmed)
+            .err(),
         Some(ApprovalError::Log(LogError::KeyUsedBefore))
     );
 }
@@ -117,22 +131,33 @@ fn an_honest_approval() {
 #[test]
 fn approval_is_repeated_when_another_device_wrote_first() {
     let (log, mut run) = run();
-    let lost = run.a.approve(&key(1), &log, &run.confirmed).unwrap();
+    let lost = run
+        .a
+        .approve(&key(1), &log, &run.on_old, &run.confirmed)
+        .unwrap();
     let grown = add(&log, 1, 7);
-    assert!(lost.taken(grown.bytes()).is_err());
-    let again = run.a.approve(&key(1), &grown, &run.confirmed).unwrap();
+    assert!(lost.taken(grown.bytes(), Known::First).is_err());
+    let again = run
+        .a
+        .approve(&key(1), &grown, &run.on_old, &run.confirmed)
+        .unwrap();
     let next = taken(&grown, &again);
-    assert!(run.expected.accept(next.bytes()).is_ok());
+    assert!(run.expected.accept(next.bytes(), Known::First).is_ok());
 }
 
 #[test]
 fn what_is_waited_for_survives_a_restart() {
-    let (log, run) = run();
+    let (log, mut run) = run();
     let saved = run.expected.to_bytes();
-    let next = taken(&log, &run.a.approve(&key(1), &log, &run.confirmed).unwrap());
+    let next = taken(
+        &log,
+        &run.a
+            .approve(&key(1), &log, &run.on_old, &run.confirmed)
+            .unwrap(),
+    );
     let mut back = Expected::from_bytes(&scope(), &saved).unwrap();
     assert_eq!(back.to_bytes(), saved);
-    assert!(back.accept(next.bytes()).is_ok());
+    assert!(back.accept(next.bytes(), Known::First).is_ok());
     for bad in [&saved[..saved.len() - 1], &run.messages[0]] {
         assert_eq!(
             Expected::from_bytes(&scope(), bad).err(),
@@ -144,8 +169,13 @@ fn what_is_waited_for_survives_a_restart() {
 #[test]
 fn accept_wants_this_log_with_this_device_added_by_a() {
     let (log, mut run) = run();
-    let ok = taken(&log, &run.a.approve(&key(1), &log, &run.confirmed).unwrap());
-    let mut not = |log: &DeviceLog| run.expected.accept(log.bytes()).unwrap_err();
+    let ok = taken(
+        &log,
+        &run.a
+            .approve(&key(1), &log, &run.on_old, &run.confirmed)
+            .unwrap(),
+    );
+    let mut not = |log: &DeviceLog| run.expected.accept(log.bytes(), Known::First).unwrap_err();
     // Not added yet; the same attempt can be asked again later.
     assert_eq!(not(&log), ApprovalError::NotAdded);
     // Removed again.
@@ -159,22 +189,29 @@ fn accept_wants_this_log_with_this_device_added_by_a() {
     let elsewhere = Scope::new("https://elsewhere.example", "user-1").unwrap();
     let elsewhere = DeviceLog::first(&elsewhere, &key(1), None).unwrap();
     assert_eq!(
-        run.expected.accept(elsewhere.entry()).unwrap_err(),
+        run.expected
+            .accept(elsewhere.entry(), Known::First)
+            .unwrap_err(),
         ApprovalError::Log(LogError::Signature)
     );
-    assert!(run.expected.accept(ok.bytes()).is_ok());
+    assert!(run.expected.accept(ok.bytes(), Known::First).is_ok());
 }
 
 #[test]
 fn accept_wants_an_entry_after_the_head_it_was_shown() {
-    let (log, run) = run();
-    let added = taken(&log, &run.a.approve(&key(1), &log, &run.confirmed).unwrap());
+    let (log, mut run) = run();
+    let added = taken(
+        &log,
+        &run.a
+            .approve(&key(1), &log, &run.on_old, &run.confirmed)
+            .unwrap(),
+    );
     // A head that already had this device.
     let later = add(&added, 1, 7);
     let mut expected = run.expected;
     (expected.number, expected.head) = (later.number(), later.head());
     assert_eq!(
-        expected.accept(later.bytes()).err(),
+        expected.accept(later.bytes(), Known::First).err(),
         Some(ApprovalError::NotAdded)
     );
 }
@@ -188,21 +225,138 @@ fn another_log_with_the_same_identity_is_refused() {
     let mut run = run_with(&shown, 1, 2);
     for wrong in [&fork, &one] {
         assert_eq!(
-            run.a.approve(&key(1), wrong, &run.confirmed).err(),
+            run.a
+                .approve(&key(1), wrong, &run.on_old, &run.confirmed)
+                .err(),
             Some(ApprovalError::NotTheSameLog)
         );
         assert_eq!(
-            run.expected.accept(wrong.bytes()).err(),
+            run.expected.accept(wrong.bytes(), Known::First).err(),
             Some(ApprovalError::NotTheSameLog)
         );
     }
     let forked_and_added = add(&fork, 1, 2);
     assert_eq!(
-        run.expected.accept(forked_and_added.bytes()).err(),
+        run.expected
+            .accept(forked_and_added.bytes(), Known::First)
+            .err(),
         Some(ApprovalError::NotTheSameLog)
     );
-    let next = run.a.approve(&key(1), &shown, &run.confirmed).unwrap();
-    assert!(run.expected.accept(taken(&shown, &next).bytes()).is_ok());
+    let next = run
+        .a
+        .approve(&key(1), &shown, &run.on_old, &run.confirmed)
+        .unwrap();
+    assert!(
+        run.expected
+            .accept(taken(&shown, &next).bytes(), Known::First)
+            .is_ok()
+    );
+}
+
+/// The attempt that was open when A showed its digits is replaced, with the same attempt id,
+/// before the yes reaches `approve`.
+#[test]
+fn a_yes_on_a_belongs_to_the_attempt_shown() {
+    let (log, mut joiner, request) = begin();
+    let (mut a, reply) = approver(&log, &request);
+    let (_, shown) = a.reveal(&joiner.reply(&reply).unwrap()).unwrap();
+
+    let (mut other, second) = Joiner::start(&scope(), &key(6), request.attempt, random(7));
+    let reply = a.start(&key(1), &log, &second, random(8)).unwrap();
+    let (opening, on_old) = a.reveal(&other.reply(&reply).unwrap()).unwrap();
+    let on_new = other.opening(&opening).unwrap();
+    let (confirmed, _) = other.confirm(&key(6), &on_new).unwrap();
+    assert_eq!(
+        a.approve(&key(1), &log, &shown, &confirmed).err(),
+        Some(ApprovalError::WrongAttempt)
+    );
+    assert!(a.approve(&key(1), &log, &on_old, &confirmed).is_ok());
+}
+
+#[test]
+fn a_yes_on_n_belongs_to_the_attempt_shown() {
+    let (log, mut joiner, request) = begin();
+    let (mut a, reply) = approver(&log, &request);
+    let (opening, _) = a.reveal(&joiner.reply(&reply).unwrap()).unwrap();
+    let earlier = joiner.opening(&opening).unwrap();
+
+    // N starts again, with the same attempt id and the same random number.
+    let (mut again, request) = Joiner::start(&scope(), &key(2), request.attempt, random(4));
+    let reply = a.start(&key(1), &log, &request, random(8)).unwrap();
+    let (opening, _) = a.reveal(&again.reply(&reply).unwrap()).unwrap();
+    let shown = again.opening(&opening).unwrap();
+    assert_eq!(
+        again.confirm(&key(2), &earlier).err(),
+        Some(ApprovalError::WrongAttempt)
+    );
+    assert!(again.confirm(&key(2), &shown).is_ok());
+}
+
+/// Opens one attempt, with message 1 number `n`.
+fn open(a: &mut Approver, log: &DeviceLog, n: u8) -> Result<Reply, ApprovalError> {
+    let (_, request) = Joiner::start(&scope(), &key(2), AttemptId([n; 16]), random(n));
+    a.start(&key(1), log, &request, random(n))
+}
+
+#[test]
+fn five_attempts_without_a_yes_and_no_more() {
+    let log = first(1);
+    let mut a = Approver::new();
+    for n in 0..5 {
+        open(&mut a, &log, n).unwrap();
+        a.cancel();
+    }
+    let refused = Some(ApprovalError::TooManyAttempts);
+    assert_eq!(open(&mut a, &log, 5).err(), refused);
+    assert_eq!(open(&mut a, &log, 6).err(), refused);
+    // A person asked to go on: five more.
+    a.allow_more();
+    for n in 0..5 {
+        open(&mut a, &log, n).unwrap();
+    }
+    assert_eq!(open(&mut a, &log, 5).err(), refused);
+}
+
+#[test]
+fn a_refused_request_is_not_an_attempt_and_a_yes_starts_the_count_again() {
+    let (log, mut joiner, request) = begin();
+    let mut a = Approver::new();
+    for _ in 0..9 {
+        assert!(a.start(&key(9), &log, &request, random(5)).is_err());
+    }
+    for n in 0..4 {
+        open(&mut a, &log, n).unwrap();
+    }
+    let reply = a.start(&key(1), &log, &request, random(5)).unwrap();
+    let (opening, on_old) = a.reveal(&joiner.reply(&reply).unwrap()).unwrap();
+    let on_new = joiner.opening(&opening).unwrap();
+    let (confirmed, _) = joiner.confirm(&key(2), &on_new).unwrap();
+    a.approve(&key(1), &log, &on_old, &confirmed).unwrap();
+    for n in 0..5 {
+        open(&mut a, &log, n).unwrap();
+    }
+    assert!(open(&mut a, &log, 5).is_err());
+}
+
+/// A saved copy read back after the newer pin was saved, with an older log from the server.
+#[test]
+fn accept_does_not_take_the_pin_back() {
+    let (log, run) = run();
+    let saved = run.expected.to_bytes();
+    let mut a = run.a;
+    let proposed = a.approve(&key(1), &log, &run.on_old, &run.confirmed);
+    let added = taken(&log, &proposed.unwrap());
+    let older = add(&added, 2, 5);
+    let newer = remove(&older, 2, 5);
+    let mut expected = run.expected;
+    let (_, pin) = expected.accept(newer.bytes(), Known::First).unwrap();
+    let mut back = Expected::from_bytes(&scope(), &saved).unwrap();
+    assert_eq!(
+        back.accept(older.bytes(), Known::Pin(&pin)).err(),
+        Some(ApprovalError::Pin(PinError::Shorter))
+    );
+    // The refusal used nothing up.
+    assert_eq!(back.accept(newer.bytes(), Known::Pin(&pin)).unwrap().1, pin);
 }
 
 /// The server puts its own key in N's place in message 1.
@@ -237,6 +391,7 @@ fn changing_what_a_says() {
     let (mut a, honest) = approver(&log, &request);
     let (mut joiner, _) = Joiner::start(&scope(), &key(2), AttemptId([3; 16]), random(4));
     let (opening, _) = a.reveal(&joiner.reply(&honest).unwrap()).unwrap();
+    let honest_shown = run_shown(&log, &request);
     let changes: [&dyn Fn(&mut Reply); 5] = [
         &|r| r.key = key(9).public(),
         &|r| r.identity = Hash([9; 32]),
@@ -254,7 +409,7 @@ fn changing_what_a_says() {
             Some(ApprovalError::Commitment)
         );
         assert_eq!(
-            joiner.confirm(&key(2)).err(),
+            joiner.confirm(&key(2), &honest_shown).err(),
             Some(ApprovalError::OutOfOrder)
         );
     }
@@ -275,7 +430,7 @@ fn neither_order_gives_the_server_matching_digits() {
     let (mut a, to_server) = approver(&log, &own);
     let own_reveal = server_n.reply(&to_server).unwrap();
     let (_, on_old) = a.reveal(&own_reveal).unwrap();
-    assert_ne!(on_old, on_new);
+    assert_ne!(on_old.digits(), on_new.digits());
 }
 
 #[test]
@@ -283,10 +438,10 @@ fn a_replayed_message_one_draws_other_digits() {
     let (log, mut joiner, request) = begin();
     let (mut a, reply) = approver(&log, &request);
     let reveal = joiner.reply(&reply).unwrap();
-    let (_, shown) = a.reveal(&reveal).unwrap();
+    let shown = a.reveal(&reveal).unwrap().1.digits();
     let mut again = Approver::new();
     again.start(&key(1), &log, &request, random(6)).unwrap();
-    assert_ne!(again.reveal(&reveal).unwrap().1, shown);
+    assert_ne!(again.reveal(&reveal).unwrap().1.digits(), shown);
     // Message 1 of an old attempt with message 3 of a new one does not open.
     let (mut later, new_request) = Joiner::start(&scope(), &key(2), AttemptId([3; 16]), random(7));
     let (_, reply) = approver(&log, &new_request);
@@ -303,31 +458,43 @@ fn each_step_comes_once_and_in_order() {
         attempt: request.attempt,
         random: random(5),
     };
+    // What an attempt with the same messages showed elsewhere.
+    let seen = run_shown(&log, &request);
     let yes = Confirmed {
         attempt: request.attempt,
         proof: [0; 64],
     };
     let out = Some(ApprovalError::OutOfOrder);
     assert_eq!(joiner.opening(&early).err(), out);
-    assert_eq!(joiner.confirm(&key(2)).err(), out);
-    assert_eq!(a.approve(&key(1), &log, &yes).err(), out);
-    assert_eq!(Approver::new().approve(&key(1), &log, &yes).err(), out);
+    assert_eq!(joiner.confirm(&key(2), &seen).err(), out);
+    assert_eq!(a.approve(&key(1), &log, &seen, &yes).err(), out);
+    assert_eq!(
+        Approver::new().approve(&key(1), &log, &seen, &yes).err(),
+        out
+    );
     let reveal = joiner.reply(&reply).unwrap();
     assert_eq!(Approver::new().reveal(&reveal).err(), out);
     assert_eq!(joiner.reply(&reply).err(), out);
-    assert_eq!(joiner.confirm(&key(2)).err(), out, "nothing shown yet");
-    let (opening, _) = a.reveal(&reveal).unwrap();
+    assert_eq!(
+        joiner.confirm(&key(2), &seen).err(),
+        out,
+        "nothing shown yet"
+    );
+    let (opening, on_old) = a.reveal(&reveal).unwrap();
     assert_eq!(a.reveal(&reveal).err(), out);
-    joiner.opening(&opening).unwrap();
+    let on_new = joiner.opening(&opening).unwrap();
     assert_eq!(joiner.opening(&opening).err(), out);
     assert_eq!(joiner.reply(&reply).err(), out);
-    assert_eq!(joiner.confirm(&key(9)).err(), Some(ApprovalError::WrongKey));
-    let (confirmed, _) = joiner.confirm(&key(2)).unwrap();
-    assert_eq!(joiner.confirm(&key(2)).err(), out);
+    assert_eq!(
+        joiner.confirm(&key(9), &on_new).err(),
+        Some(ApprovalError::WrongKey)
+    );
+    let (confirmed, _) = joiner.confirm(&key(2), &on_new).unwrap();
+    assert_eq!(joiner.confirm(&key(2), &on_new).err(), out);
     // The refusals changed nothing.
-    assert!(a.approve(&key(1), &log, &confirmed).is_ok());
+    assert!(a.approve(&key(1), &log, &on_old, &confirmed).is_ok());
     a.cancel();
-    assert_eq!(a.approve(&key(1), &log, &confirmed).err(), out);
+    assert_eq!(a.approve(&key(1), &log, &on_old, &confirmed).err(), out);
 }
 
 #[test]
@@ -414,19 +581,19 @@ fn messages_of_another_attempt_are_refused() {
         ..reveal.clone()
     };
     assert_eq!(a.reveal(&wrong).err(), error);
-    let (opening, _) = a.reveal(&reveal).unwrap();
+    let (opening, on_old) = a.reveal(&reveal).unwrap();
     let wrong = Opening {
         attempt: other,
         ..opening.clone()
     };
     assert_eq!(joiner.opening(&wrong).err(), error);
-    joiner.opening(&opening).unwrap();
-    let (confirmed, _) = joiner.confirm(&key(2)).unwrap();
+    let on_new = joiner.opening(&opening).unwrap();
+    let (confirmed, _) = joiner.confirm(&key(2), &on_new).unwrap();
     let wrong = Confirmed {
         attempt: other,
         ..confirmed
     };
-    assert_eq!(a.approve(&key(1), &log, &wrong).err(), error);
+    assert_eq!(a.approve(&key(1), &log, &on_old, &wrong).err(), error);
 }
 
 #[test]
@@ -454,11 +621,15 @@ fn what_the_approving_device_refuses() {
 
     let mut run = run_with(&log, 1, 2);
     assert_eq!(
-        run.a.approve(&key(9), &log, &run.confirmed).err(),
+        run.a
+            .approve(&key(9), &log, &run.on_old, &run.confirmed)
+            .err(),
         Some(ApprovalError::WrongKey)
     );
     assert_eq!(
-        run.a.approve(&key(1), &first(9), &run.confirmed).err(),
+        run.a
+            .approve(&key(1), &first(9), &run.on_old, &run.confirmed)
+            .err(),
         Some(ApprovalError::OtherIdentity)
     );
     let forged = Confirmed {
@@ -466,13 +637,15 @@ fn what_the_approving_device_refuses() {
         ..run.confirmed.clone()
     };
     assert_eq!(
-        run.a.approve(&key(1), &log, &forged).err(),
+        run.a.approve(&key(1), &log, &run.on_old, &forged).err(),
         Some(ApprovalError::Log(LogError::Proof))
     );
     // A was removed while the person looked.
     let gone = remove(&add(&log, 1, 7), 7, 1);
     assert_eq!(
-        run.a.approve(&key(1), &gone, &run.confirmed).err(),
+        run.a
+            .approve(&key(1), &gone, &run.on_old, &run.confirmed)
+            .err(),
         Some(ApprovalError::Log(LogError::SignerNotActive))
     );
     run.a.cancel();
@@ -486,13 +659,14 @@ fn a_server_alone_cannot_get_a_device_to_accept() {
     let fake = first(9);
     let mut server = Approver::new();
     let reply = server.start(&key(9), &fake, &request, random(6)).unwrap();
-    let (opening, _) = server.reveal(&joiner.reply(&reply).unwrap()).unwrap();
-    joiner.opening(&opening).unwrap();
+    let (opening, on_server) = server.reveal(&joiner.reply(&reply).unwrap()).unwrap();
+    let on_new = joiner.opening(&opening).unwrap();
     // Without a yes there is no message 5, so nothing to add N with, and nothing to accept a
     // log with: both come only from `confirm`.
-    let (confirmed, mut expected) = joiner.confirm(&key(2)).unwrap();
-    let added = taken(&fake, &server.approve(&key(9), &fake, &confirmed).unwrap());
-    assert!(expected.accept(added.bytes()).is_ok());
+    let (confirmed, mut expected) = joiner.confirm(&key(2), &on_new).unwrap();
+    let proposed = server.approve(&key(9), &fake, &on_server, &confirmed);
+    let added = taken(&fake, &proposed.unwrap());
+    assert!(expected.accept(added.bytes(), Known::First).is_ok());
 }
 
 #[test]

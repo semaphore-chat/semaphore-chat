@@ -1,5 +1,5 @@
 use super::*;
-use crate::{TwoOwners, standing};
+use crate::{StandingError, standing};
 use ed25519_dalek::VerifyingKey;
 use proptest::prelude::*;
 use sha2::{Digest, Sha256};
@@ -133,7 +133,8 @@ fn standing_needs_the_id_and_the_key_and_names_the_owner() {
     assert_eq!(log.standing(&nine.id(), &nine.public()), Standing::Unknown);
     assert_eq!(log.standing(&two.id(), &one.public()), Standing::Unknown);
     let other = DeviceLog::first(&other_scope(), &nine, None).unwrap().0;
-    let all = |k: &DeviceKey| standing([&other, &log], &k.id(), &k.public());
+    let (pin, other_pin) = (log.pin(), other.pin());
+    let all = |k: &DeviceKey| standing([(&other, &other_pin), (&log, &pin)], &k.id(), &k.public());
     assert_eq!(
         all(&nine),
         Ok(Standing::Active {
@@ -144,7 +145,9 @@ fn standing_needs_the_id_and_the_key_and_names_the_owner() {
     assert_eq!(all(&key(8)), Ok(Standing::Unknown));
     // An older copy of the same log does not undo a removal, in either order.
     let older = check(&entries(&log)[..3].concat()).unwrap();
-    for logs in [[&older, &log], [&log, &older]] {
+    let older_pin = older.pin();
+    let (older, log) = ((&older, &older_pin), (&log, &pin));
+    for logs in [[older, log], [log, older]] {
         assert_eq!(
             standing(logs, &two.id(), &two.public()),
             Ok(revoked.clone())
@@ -159,13 +162,81 @@ fn a_key_on_two_peoples_logs_is_an_error() {
     // Active here and active there, and revoked here and active there.
     for n in [1, 2] {
         let thief = add(&thief, 50, n);
-        for logs in [[&log, &thief], [&thief, &log]] {
+        let (pin, thief_pin) = (log.pin(), thief.pin());
+        let (log, thief) = ((&log, &pin), (&thief, &thief_pin));
+        for logs in [[log, thief], [thief, log]] {
             assert_eq!(
                 standing(logs, &key(n).id(), &key(n).public()),
-                Err(TwoOwners)
+                Err(StandingError::TwoOwners)
             );
         }
     }
+}
+
+#[test]
+fn standing_refuses_a_log_that_is_not_the_one_pinned() {
+    let log = sample();
+    let again = DeviceLog::first(&scope(), &key(20), Some(&log)).unwrap().0;
+    let older = check(&entries(&log)[..3].concat()).unwrap();
+    let one = key(1);
+    let ask = |a: &DeviceLog, pin: &Pinned| standing([(a, pin)], &one.id(), &one.public());
+    // The log of the identity given up, against the pin held now.
+    assert_eq!(
+        ask(&log, &again.pin()),
+        Err(StandingError::Pin(PinError::OtherIdentity))
+    );
+    assert_eq!(
+        ask(&older, &log.pin()),
+        Err(StandingError::Pin(PinError::Shorter))
+    );
+}
+
+#[test]
+fn a_saved_pin_keeps_taken_from_going_back() {
+    let log = sample();
+    let proposed = log.remove(&key(1), key(4).public()).unwrap();
+    let after = [log.bytes(), proposed.entry()].concat();
+    let (taken, pin) = proposed.taken(&after, Known::Pin(&log.pin())).unwrap();
+    // The app saw a longer log since.
+    let longer = add(&taken, 1, 6).pin();
+    assert_eq!(
+        proposed.taken(&after, Known::Pin(&longer)).err(),
+        Some(OpenError::Pin(PinError::Shorter))
+    );
+    // Or another one of the same length: device 3 wrote first.
+    let theirs = remove(&log, 3, 4).pin();
+    assert_eq!(theirs.number, pin.number);
+    assert_eq!(
+        proposed.taken(&after, Known::Pin(&theirs)).err(),
+        Some(OpenError::Pin(PinError::Different))
+    );
+}
+
+#[test]
+fn a_new_first_entry_needs_a_key_the_old_log_never_had() {
+    let log = sample();
+    let first_of = |n| {
+        DeviceLog::first(&scope(), &key(n), None)
+            .unwrap()
+            .entry()
+            .to_vec()
+    };
+    // Keys 1 and 3 are active, 2 was removed.
+    for used in [1, 2, 3] {
+        assert_eq!(
+            check_first(&scope(), log.bytes(), &first_of(used)),
+            Err(LogError::KeyUsedBefore)
+        );
+    }
+    assert_eq!(check_first(&scope(), log.bytes(), &first_of(20)), Ok(()));
+    assert_eq!(check_first(&scope(), &[], &first_of(1)), Ok(()));
+    // Only a first entry, and only over a log that reads.
+    let next = log.remove(&key(1), key(4).public()).unwrap();
+    assert!(check_first(&scope(), log.bytes(), next.entry()).is_err());
+    assert_eq!(
+        check_first(&scope(), &log.bytes()[1..], &first_of(20)),
+        check(&log.bytes()[1..]).map(|_| ())
+    );
 }
 
 #[test]
@@ -463,25 +534,34 @@ fn only_a_log_the_server_took_counts() {
     let log = sample();
     let proposed = log.remove(&key(1), key(4).public()).unwrap();
     let sent = [log.bytes(), proposed.entry()].concat();
-    let (taken, pin) = proposed.taken(&sent).unwrap();
+    let (taken, pin) = proposed.taken(&sent, Known::First).unwrap();
     assert_eq!(pin, taken.pin());
     assert!(taken.was_removed(&key(4).public()));
     // The log has grown since.
     let grown = add(&taken, 1, 6);
-    assert_eq!(proposed.taken(grown.bytes()).unwrap().1, grown.pin());
+    assert_eq!(
+        proposed.taken(grown.bytes(), Known::First).unwrap().1,
+        grown.pin()
+    );
     // Not there, or another device wrote that number first.
     let raced = add(&log, 1, 6);
     for server in [log.bytes(), raced.bytes()] {
-        assert_eq!(proposed.taken(server).err(), Some(OpenError::NotTaken));
+        assert_eq!(
+            proposed.taken(server, Known::First).err(),
+            Some(OpenError::NotTaken)
+        );
     }
     assert_eq!(
-        proposed.taken(&[]).err(),
+        proposed.taken(&[], Known::First).err(),
         Some(OpenError::Log(LogError::Empty))
     );
     // A new identity is taken the same way.
     let new = DeviceLog::first(&scope(), &key(20), None).unwrap();
-    assert_eq!(new.taken(new.entry()).unwrap().0.number(), 1);
-    assert_eq!(new.taken(log.bytes()).err(), Some(OpenError::NotTaken));
+    assert_eq!(new.taken(new.entry(), Known::First).unwrap().0.number(), 1);
+    assert_eq!(
+        new.taken(log.bytes(), Known::First).err(),
+        Some(OpenError::NotTaken)
+    );
 }
 
 #[test]

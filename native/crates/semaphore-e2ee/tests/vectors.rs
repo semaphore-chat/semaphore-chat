@@ -4,7 +4,7 @@
 
 use semaphore_e2ee::approval::{Approver, Joiner};
 use semaphore_e2ee::{
-    AttemptId, DeviceKey, DeviceLog, Known, Random, Scope, check_entry, device_id,
+    AttemptId, DeviceKey, DeviceLog, Known, Random, Scope, check_entry, check_first, device_id,
 };
 use serde_json::{Value, json};
 
@@ -36,9 +36,9 @@ fn approve(log: &DeviceLog, by: &DeviceKey, new: &DeviceKey) -> (DeviceLog, Valu
     let reveal = joiner.reply(&reply).unwrap();
     let (opening, on_old) = approver.reveal(&reveal).unwrap();
     let on_new = joiner.opening(&opening).unwrap();
-    assert_eq!(on_new, on_old);
-    let (confirmed, expected) = joiner.confirm(new).unwrap();
-    let proposed = approver.approve(by, log, &confirmed).unwrap();
+    assert_eq!(on_new.digits(), on_old.digits());
+    let (confirmed, expected) = joiner.confirm(new, &on_new).unwrap();
+    let proposed = approver.approve(by, log, &on_old, &confirmed).unwrap();
     let wire = json!({
         "attempt": hex(&attempt),
         "random_new": hex(&random_new),
@@ -49,10 +49,10 @@ fn approve(log: &DeviceLog, by: &DeviceKey, new: &DeviceKey) -> (DeviceLog, Valu
         "opening": hex(&opening.to_bytes()),
         "confirmed": hex(&confirmed.to_bytes()),
         "expected": hex(&expected.to_bytes()),
-        "digits": on_new.to_string(),
+        "digits": on_new.digits().to_string(),
     });
     let sent = [log.bytes(), proposed.entry()].concat();
-    (proposed.taken(&sent).unwrap().0, wire)
+    (proposed.taken(&sent, Known::First).unwrap().0, wire)
 }
 
 #[test]
@@ -63,12 +63,12 @@ fn vectors() {
     let [a, n, other] = seeds.map(|s| DeviceKey::from_seed(&s));
 
     let proposed = DeviceLog::first(&scope, &a, None).unwrap();
-    let first = proposed.taken(proposed.entry()).unwrap().0;
+    let first = proposed.taken(proposed.entry(), Known::First).unwrap().0;
     let (added, approval) = approve(&first, &a, &n);
     let (grown, _) = approve(&added, &n, &other);
     let proposed = grown.remove(&n, a.public()).unwrap();
     let log = proposed
-        .taken(&[grown.bytes(), proposed.entry()].concat())
+        .taken(&[grown.bytes(), proposed.entry()].concat(), Known::First)
         .unwrap()
         .0;
     assert_eq!(
@@ -100,7 +100,9 @@ fn vectors() {
         "approval": approval,
     });
     let mut stored = stored();
-    stored.as_object_mut().unwrap().remove("entry_checks");
+    for other in ["entry_checks", "first_checks", "addresses"] {
+        stored.as_object_mut().unwrap().remove(other);
+    }
     assert_eq!(made, stored, "vectors changed");
 }
 
@@ -125,5 +127,45 @@ fn entries_a_server_must_take_or_refuse() {
             "{}",
             check["name"]
         );
+    }
+}
+
+#[test]
+fn new_first_entries_a_server_must_take_or_refuse() {
+    let stored = stored();
+    let scope = Scope::new(
+        stored["server"].as_str().unwrap(),
+        stored["user_id"].as_str().unwrap(),
+    )
+    .unwrap();
+    let checks = stored["first_checks"].as_array().unwrap();
+    assert!(checks.len() > 3);
+    for check in checks {
+        let result = match check_first(&scope, &unhex(&check["old_log"]), &unhex(&check["entry"])) {
+            Ok(()) => "Ok".to_owned(),
+            Err(e) => format!("{e:?}"),
+        };
+        assert_eq!(
+            result,
+            check["result"].as_str().unwrap(),
+            "{}",
+            check["name"]
+        );
+    }
+}
+
+/// The web app holds its address rule to the same list.
+#[test]
+fn addresses_have_one_origin_or_are_refused() {
+    let stored = stored();
+    let addresses = stored["addresses"].as_array().unwrap();
+    assert!(addresses.len() > 30);
+    for pair in addresses {
+        let address = pair[0].as_str().unwrap();
+        let want = pair[1].as_str().map(|origin| format!("{origin}\0u"));
+        let got = Scope::new(address, "u")
+            .ok()
+            .map(|scope| String::from_utf8(scope.as_bytes().to_vec()).unwrap());
+        assert_eq!(got, want, "{address:?}");
     }
 }

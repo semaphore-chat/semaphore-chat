@@ -12,7 +12,8 @@
 //!   shorter than, different from, or of another identity than the [`Pinned`] one is refused. A
 //!   new identity is reported, never taken over.
 //! - The [`approval`] digits of two devices agree only if both saw the same keys, identity and
-//!   log head, except with a chance of one in a million per attempt.
+//!   log head, except with a chance of one in a million for each attempt the approving device
+//!   shows.
 //!
 //! # What it does not promise
 //!
@@ -31,7 +32,8 @@
 //!
 //! A person who has lost every device starts a new log with a **new** device key. The same key
 //! would make the same first entry, so the same identity, and others would see a log that got
-//! shorter. [`DeviceLog::first`] refuses a key of the log it replaces when it is given that log.
+//! shorter. [`DeviceLog::first`] refuses a key of the log it replaces when it is given that log,
+//! and the server does with [`check_first`].
 
 pub mod approval;
 mod log;
@@ -39,7 +41,7 @@ mod scope;
 
 pub use log::{
     DeviceLog, Known, LogError, MAX_ACTIVE_DEVICES, MAX_ENTRIES, MAX_ENTRY_BYTES, MAX_LOG_BYTES,
-    OpenError, PinError, Pinned, Proposed, check_entry,
+    OpenError, PinError, Pinned, Proposed, check_entry, check_first,
 };
 pub use scope::{Scope, ScopeError};
 
@@ -169,19 +171,26 @@ pub enum Standing {
     Unknown,
 }
 
-/// One key is on the logs of two people, so it says nothing about whose device it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("one key is on the logs of two people")]
-pub struct TwoOwners;
+pub enum StandingError {
+    /// One key is on the logs of two people, so it says nothing about whose device it is.
+    #[error("one key is on the logs of two people")]
+    TwoOwners,
+    /// A log is not the one pinned: for example one of an identity given up.
+    #[error(transparent)]
+    Pin(#[from] PinError),
+}
 
-/// The standing of a device over the logs of everyone concerned.
+/// The standing of a device over the logs of everyone concerned, each with the pin the app holds
+/// for that person **now**: take it from what is saved, not from when the log was opened.
 pub fn standing<'a>(
-    logs: impl IntoIterator<Item = &'a DeviceLog>,
+    logs: impl IntoIterator<Item = (&'a DeviceLog, &'a Pinned)>,
     id: &DeviceId,
     key: &PublicKey,
-) -> Result<Standing, TwoOwners> {
+) -> Result<Standing, StandingError> {
     let mut found = Standing::Unknown;
-    for log in logs {
+    for (log, pin) in logs {
+        log.check(pin)?;
         let next = log.standing(id, key);
         found = match (found, next) {
             (found, Standing::Unknown) => found,
@@ -189,7 +198,7 @@ pub fn standing<'a>(
             (
                 Standing::Active { owner } | Standing::Revoked { owner },
                 Standing::Active { owner: other } | Standing::Revoked { owner: other },
-            ) if owner != other => return Err(TwoOwners),
+            ) if owner != other => return Err(StandingError::TwoOwners),
             // Two copies of one person's log: a removal is for good.
             (revoked @ Standing::Revoked { .. }, _) => revoked,
             (_, next) => next,

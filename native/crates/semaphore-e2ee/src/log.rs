@@ -35,7 +35,9 @@
 //! # For the server
 //!
 //! It takes a new entry only if [`check_entry`] accepts it after the log it holds, so it needs
-//! the same rules. `tests/vectors.json` has entries it must take and entries it must refuse.
+//! the same rules. A new first entry in place of a log goes through [`check_first`], and it
+//! refuses a key that was ever on that person's or anyone's log. `tests/vectors.json` has
+//! entries it must take and entries it must refuse.
 
 use crate::{
     AttemptId, DeviceId, DeviceKey, Hash, PublicKey, Scope, Standing, device_id, framed, hash,
@@ -280,7 +282,8 @@ pub struct Pinned {
 /// What the app knows about a person's log when it opens one.
 #[derive(Clone, Copy, Debug)]
 pub enum Known<'a> {
-    /// Nothing: it has never seen one of this person. Never to get past a [`PinError`].
+    /// Nothing: it has never seen one of this person, or the person started again on this device
+    /// and this is the new log. Never to get past a [`PinError`].
     First,
     Pin(&'a Pinned),
 }
@@ -327,9 +330,11 @@ impl Proposed {
     }
 
     /// The server says it took the entry: check its log, which may have grown since, and get the
-    /// pin to save.
-    pub fn taken(&self, server_log: &[u8]) -> Result<(DeviceLog, Pinned), OpenError> {
+    /// pin to save. `known` is what the app has of this log now, checked as [`DeviceLog::open`]
+    /// does: it may have seen a newer one since this entry was written.
+    pub fn taken(&self, server_log: &[u8], known: Known) -> Result<(DeviceLog, Pinned), OpenError> {
         let log = DeviceLog::verify(&self.0.scope, server_log)?;
+        log.against(known)?;
         // The entry names the hash of the one before, so this covers all before it too.
         if log.entry(self.0.number()) != Some(self.entry()) {
             return Err(OpenError::NotTaken);
@@ -339,7 +344,25 @@ impl Proposed {
     }
 }
 
-/// Whether `entry` may be written after `log`, which is empty for a first entry. For the server.
+/// Whether `entry` may start a new log in place of `old_log`, which is empty if the person has
+/// none: it is a first entry, and its key was never on `old_log`. For the server.
+///
+/// The server must also refuse a key, in any entry, that was ever on that person's or anyone
+/// else's log, so it keeps the keys of replaced logs. This sees only the one log given.
+pub fn check_first(scope: &Scope, old_log: &[u8], entry: &[u8]) -> Result<(), LogError> {
+    let mut new = DeviceLog::empty(scope);
+    new.push(entry)?;
+    if !old_log.is_empty() {
+        let old = DeviceLog::verify(scope, old_log)?;
+        if new.active.iter().any(|key| old.has_key(key)) {
+            return Err(LogError::KeyUsedBefore);
+        }
+    }
+    Ok(())
+}
+
+/// Whether `entry` may be written after `log`, which is empty for a first entry of a person with
+/// no log. To replace a log, use [`check_first`]. For the server.
 pub fn check_entry(scope: &Scope, log: &[u8], entry: &[u8]) -> Result<(), LogError> {
     let mut log = if log.is_empty() {
         DeviceLog::empty(scope)
@@ -377,9 +400,7 @@ impl DeviceLog {
     /// save.
     pub fn open(scope: &Scope, bytes: &[u8], known: Known) -> Result<(Self, Pinned), OpenError> {
         let log = Self::verify(scope, bytes)?;
-        if let Known::Pin(pin) = known {
-            log.check(pin)?;
-        }
+        log.against(known)?;
         let pin = log.pin();
         Ok((log, pin))
     }
@@ -601,7 +622,7 @@ impl DeviceLog {
             .map(|i| (i as u32 + 1, self.entries[i].signer))
     }
 
-    pub fn standing(&self, id: &DeviceId, key: &PublicKey) -> Standing {
+    pub(crate) fn standing(&self, id: &DeviceId, key: &PublicKey) -> Standing {
         let owner = || self.scope.clone();
         if *id != device_id(key) {
             Standing::Unknown
@@ -623,7 +644,14 @@ impl DeviceLog {
         }
     }
 
-    fn check(&self, pin: &Pinned) -> Result<(), PinError> {
+    pub(crate) fn against(&self, known: Known) -> Result<(), PinError> {
+        match known {
+            Known::First => Ok(()),
+            Known::Pin(pin) => self.check(pin),
+        }
+    }
+
+    pub(crate) fn check(&self, pin: &Pinned) -> Result<(), PinError> {
         if self.identity != pin.identity {
             return Err(PinError::OtherIdentity);
         }
