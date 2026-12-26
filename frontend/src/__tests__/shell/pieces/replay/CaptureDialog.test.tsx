@@ -3,11 +3,12 @@
  * failed capture read, what a DM call leaves out, and that a trim waits for its preview.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { ServerEvents } from '@semaphore-chat/shared';
 import { delay, http, HttpResponse } from 'msw';
 import { server } from '../../../msw/server';
 import CaptureDialog from '../../../../shell/lounge/pieces/replay/CaptureDialog';
-import { resetClipJobs } from '../../../../data/replayClipJobs';
+import { resetClipJobs, useReplayClipJobs } from '../../../../data/replayClipJobs';
 import { API, renderInKit } from './replaySetup';
 
 const layout = vi.hoisted(() => ({ range: 'wide' as 'phone' | 'wide' }));
@@ -28,6 +29,8 @@ vi.mock('../../../../utils/tokenService', async (importOriginal) => ({
 }));
 
 let sent: unknown[];
+/** "Replay, Dec 25, 8:06 PM" */
+const DEFAULT_NAME = expect.stringMatching(/^Replay, [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2} [AP]M$/);
 
 beforeEach(() => {
   resetClipJobs();
@@ -41,9 +44,19 @@ beforeEach(() => {
   );
 });
 
+function ShellJobs() {
+  useReplayClipJobs();
+  return null;
+}
+
 function open(props: { communityId?: string } = { communityId: 'c-1' }) {
   const onClose = vi.fn();
-  const view = renderInKit(<CaptureDialog open communityId={props.communityId} onClose={onClose} />);
+  const view = renderInKit(
+    <>
+      <ShellJobs />
+      <CaptureDialog open communityId={props.communityId} onClose={onClose} />
+    </>,
+  );
   return { ...view, onClose };
 }
 
@@ -54,9 +67,9 @@ describe('CaptureDialog', () => {
     const { user, onClose } = open();
     expect(screen.getByRole('radio', { name: '5 min' })).toBeChecked();
     await user.click(capture());
-    await waitFor(() => expect(onClose).toHaveBeenCalled());
-    expect(sent).toEqual([{ durationMinutes: 5, destination: 'library' }]);
-    expect(await screen.findByText(/Making your clip/)).toBeInTheDocument();
+    await screen.findByText(/Making your clip/);
+    expect(sent).toEqual([{ durationMinutes: 5, destination: 'library', name: DEFAULT_NAME }]);
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it('sends the chosen length to the chosen text channel, and refuses without one', async () => {
@@ -68,7 +81,7 @@ describe('CaptureDialog', () => {
         ]),
       ),
     );
-    const { user, onClose } = open();
+    const { user } = open();
     await user.click(screen.getByRole('radio', { name: '10 min' }));
     await user.click(screen.getByRole('radio', { name: 'Share to channel' }));
     await user.click(capture());
@@ -79,8 +92,8 @@ describe('CaptureDialog', () => {
     expect(screen.queryByRole('option', { name: '#Lobby' })).not.toBeInTheDocument();
     await user.click(await screen.findByRole('option', { name: '#general' }));
     await user.click(capture());
-    await waitFor(() => expect(onClose).toHaveBeenCalled());
-    expect(sent).toEqual([{ durationMinutes: 10, destination: 'channel', targetChannelId: 'ch-1' }]);
+    await screen.findByText(/Making your clip/);
+    expect(sent).toEqual([{ durationMinutes: 10, destination: 'channel', targetChannelId: 'ch-1', name: DEFAULT_NAME }]);
   });
 
   it('offers no channel in a DM call', () => {
@@ -129,11 +142,11 @@ describe('CaptureDialog', () => {
             : HttpResponse.json({ jobId: 'job-2' }, { status: 202 });
         }),
       );
-      const { user, onClose } = open();
+      const { user } = open();
       await user.click(capture());
       expect(await screen.findByText('Replay is busy, try again in a moment.')).toBeInTheDocument();
       await vi.advanceTimersByTimeAsync(1100);
-      await waitFor(() => expect(onClose).toHaveBeenCalled());
+      await screen.findByText(/Making your clip/);
       expect(tries).toBe(2);
     });
   });
@@ -174,24 +187,24 @@ describe('CaptureDialog', () => {
     // The server takes whole seconds only, and none past the end of the recording.
     it.each([183.42, 183.6])('sends whole seconds for a buffer of %s s', async (length) => {
       serveBuffer(length);
-      const { user, onClose } = open();
+      const { user } = open();
       await user.click(screen.getByRole('button', { name: 'Custom Trim' }));
       await screen.findByRole('slider', { name: 'End' });
       await user.click(capture());
-      await waitFor(() => expect(onClose).toHaveBeenCalled());
-      expect(sent).toEqual([{ startSeconds: 123, endSeconds: 183, destination: 'library', snapshotId: 'snap-1' }]);
+      await screen.findByText(/Making your clip/);
+      expect(sent).toEqual([{ startSeconds: 123, endSeconds: 183, destination: 'library', snapshotId: 'snap-1', name: DEFAULT_NAME }]);
     });
 
     it('sends the moved range, End dragged all the way right', async () => {
       serveBuffer(183.6);
-      const { user, onClose } = open();
+      const { user } = open();
       await user.click(screen.getByRole('button', { name: 'Custom Trim' }));
       fireEvent.change(await screen.findByRole('slider', { name: 'Start' }), { target: { value: '10' } });
       fireEvent.change(screen.getByRole('slider', { name: 'End' }), { target: { value: '100' } });
       fireEvent.change(screen.getByRole('slider', { name: 'End' }), { target: { value: '184' } });
       await user.click(capture());
-      await waitFor(() => expect(onClose).toHaveBeenCalled());
-      expect(sent).toEqual([{ startSeconds: 10, endSeconds: 183, destination: 'library', snapshotId: 'snap-1' }]);
+      await screen.findByText(/Making your clip/);
+      expect(sent).toEqual([{ startSeconds: 10, endSeconds: 183, destination: 'library', snapshotId: 'snap-1', name: DEFAULT_NAME }]);
     });
 
     it('downloads with whole seconds', async () => {
@@ -231,5 +244,54 @@ describe('CaptureDialog', () => {
       expect(screen.getByRole('slider', { name: 'Start' })).toHaveValue('10');
       expect(snapshots.taken).toBe(1);
     });
+  });
+
+  describe('the saved clip', () => {
+    const ready = { jobId: 'job-1', clipId: 'clip-9', fileId: 'f', durationSeconds: 60, requestedDurationSeconds: 60, sizeBytes: 1, downloadUrl: '/file/f', messageId: null };
+
+    it('sends the typed name and then offers to show the clip on the profile', async () => {
+      const updates: unknown[] = [];
+      server.use(
+        http.put(`${API}/livekit/clips/clip-9`, async ({ request }) => {
+          updates.push(await request.json());
+          return HttpResponse.json({});
+        }),
+      );
+      const { user, onClose, bus } = open();
+      await user.type(screen.getByRole('textbox', { name: 'Clip name' }), '  Last corner ');
+      await user.click(capture());
+      await screen.findByText(/Making your clip/);
+      expect(sent).toEqual([{ durationMinutes: 5, destination: 'library', name: 'Last corner' }]);
+
+      act(() => bus.emit(ServerEvents.REPLAY_CLIP_READY, ready));
+      expect(await screen.findByText('Recording saved')).toBeInTheDocument();
+      const visible = screen.getByRole('switch', { name: 'Visible on profile' });
+      expect(visible).not.toBeChecked();
+      await user.click(visible);
+      await waitFor(() => expect(updates).toEqual([{ isPublic: true }]));
+      expect(visible).toBeChecked();
+      await user.click(screen.getByRole('button', { name: 'Done' }));
+      expect(onClose).toHaveBeenCalled();
+    });
+
+    it('asks for no name when only downloading', async () => {
+      const { user } = open();
+      await user.click(screen.getByRole('radio', { name: 'Download only' }));
+      expect(screen.queryByRole('textbox', { name: 'Clip name' })).not.toBeInTheDocument();
+    });
+  });
+
+  it('previews a preset in the trim, from that far before the end', async () => {
+    server.use(
+      http.get(`${API}/livekit/replay/session-info`, () => HttpResponse.json({ hasActiveSession: true })),
+      http.post(`${API}/livekit/replay/preview/snapshot`, () =>
+        HttpResponse.json({ snapshotId: 'snap-1', durationSeconds: 252, bufferStartTime: new Date(0).toISOString() }),
+      ),
+    );
+    const { user } = open();
+    await user.click(screen.getByRole('radio', { name: '2 min' }));
+    await user.click(screen.getByRole('button', { name: 'Preview last 2 min' }));
+    expect(await screen.findByRole('slider', { name: 'Start' })).toHaveValue('132');
+    expect(screen.getByRole('slider', { name: 'End' })).toHaveValue('252');
   });
 });

@@ -17,9 +17,11 @@ import {
   Text,
   useConfirmDestructive,
 } from '../../../../kit';
-import { formatClipDuration, useClipActions, useClips, type Clip } from '../../../../data/clips';
+import { clipTitle, formatClipDuration, useClipActions, useClips, type Clip } from '../../../../data/clips';
+import { useVideoPoster } from '../../../../hooks/useVideoPoster';
 import { useVideoUrl } from '../../../../hooks/useVideoUrl';
 import { formatFileSize } from '../../../../utils/format';
+import { RenameClipDialog } from './RenameClipDialog';
 import { ShareClipDialog } from './ShareClipDialog';
 
 const WRAP = { overflowWrap: 'anywhere' } as const;
@@ -27,10 +29,12 @@ const WRAP = { overflowWrap: 'anywhere' } as const;
 function ClipVideo({ clip }: { clip: Clip }): JSX.Element {
   const [play, setPlay] = useState(false);
   const url = useVideoUrl(play ? clip.fileId : null);
+  const poster = useVideoPoster(clip.fileId, clip.hasThumbnail);
   return (
     <AttachmentTile
       kind="video"
-      name={clip.filename}
+      name={clipTitle(clip)}
+      poster={poster}
       src={play ? (url ?? undefined) : undefined}
       fill
       onOpen={() => setPlay(true)}
@@ -45,16 +49,18 @@ export interface ClipCardProps {
   onDownload(clip: Clip): void;
   onTogglePublic(clipId: string, current: boolean): void;
   onShare(clipId: string): void;
+  onRename(clip: Clip): void;
   onDelete(clipId: string): void;
 }
 
-function ClipCard({ clip, own, downloading, onDownload, onTogglePublic, onShare, onDelete }: ClipCardProps): JSX.Element {
+function ClipCard({ clip, own, downloading, onDownload, onTogglePublic, onShare, onRename, onDelete }: ClipCardProps): JSX.Element {
+  const title = clipTitle(clip);
   return (
     <Card>
       <ClipVideo clip={clip} />
       <Stack gap="xs">
         <Text variant="name" as="h3">
-          <span style={WRAP}>{clip.filename}</span>
+          <span style={WRAP}>{title}</span>
         </Text>
         <Text variant="meta" tone="secondary" as="p">
           {`${formatClipDuration(clip.durationSeconds)} · ${formatFileSize(clip.sizeBytes)}`}
@@ -70,10 +76,10 @@ function ClipCard({ clip, own, downloading, onDownload, onTogglePublic, onShare,
           onChange={() => onTogglePublic(clip.id, clip.isPublic)}
         />
       )}
-      <Stack direction="row" gap="xs">
+      <Stack direction="row" gap="xs" wrap>
         <IconButton
           icon="Download"
-          label={`Download ${clip.filename}`}
+          label={`Download ${title}`}
           tip="Download"
           variant="ghost"
           loading={downloading}
@@ -82,15 +88,22 @@ function ClipCard({ clip, own, downloading, onDownload, onTogglePublic, onShare,
         {own && (
           <>
             <IconButton
+              icon="Pencil"
+              label={`Rename ${title}`}
+              tip="Rename"
+              variant="ghost"
+              onClick={() => onRename(clip)}
+            />
+            <IconButton
               icon="Share2"
-              label={`Share ${clip.filename}`}
+              label={`Share ${title}`}
               tip="Share to channel or DM"
               variant="ghost"
               onClick={() => onShare(clip.id)}
             />
             <IconButton
               icon="Trash2"
-              label={`Delete ${clip.filename}`}
+              label={`Delete ${title}`}
               tip="Delete"
               variant="ghost"
               onClick={() => onDelete(clip.id)}
@@ -115,7 +128,8 @@ function ClipGrid({ children }: { children: JSX.Element[] }): JSX.Element {
 
 export function ClipLibrary({ userId, own, heading }: ClipLibraryProps): JSX.Element | null {
   const { clips, isLoading, error, refetch } = useClips(userId, own);
-  const { togglePublic, remove, download, downloadingClipId } = useClipActions();
+  const { togglePublic, rename, remove, download, downloadingClipId } = useClipActions();
+  const [renaming, setRenaming] = useState<{ clip: Clip; open: boolean } | null>(null);
   const [sharing, setSharing] = useState<{ id: string; open: boolean } | null>(null);
   const deleting = useRef<string | null>(null);
   const confirm = useConfirmDestructive({
@@ -188,6 +202,7 @@ export function ClipLibrary({ userId, own, heading }: ClipLibraryProps): JSX.Ele
             onDownload={(c) => void download(c)}
             onTogglePublic={(id, current) => void togglePublic(id, current)}
             onShare={(id) => setSharing({ id, open: true })}
+            onRename={(c) => setRenaming({ clip: c, open: true })}
             onDelete={askDelete}
           />
         ))}
@@ -199,6 +214,15 @@ export function ClipLibrary({ userId, own, heading }: ClipLibraryProps): JSX.Ele
           open={sharing.open}
           clipId={sharing.id}
           onClose={() => setSharing(null)}
+        />
+      )}
+      {own && renaming !== null && (
+        <RenameClipDialog
+          key={renaming.clip.id}
+          open={renaming.open}
+          clip={renaming.clip}
+          rename={rename}
+          onClose={() => setRenaming((current) => current && { ...current, open: false })}
         />
       )}
       {confirm.dialog}
