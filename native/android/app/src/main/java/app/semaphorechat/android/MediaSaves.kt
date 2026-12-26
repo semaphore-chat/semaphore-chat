@@ -7,9 +7,11 @@
 
 package app.semaphorechat.android
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -30,6 +32,7 @@ object DownloadText {
     const val CANCEL = "Cancel"
     const val CANCEL_ALL = "Cancel all"
     const val ALREADY = "Already downloading"
+    const val TOO_LARGE = "Too large to open here. Choose where to save it."
     const val DONE = "Downloaded, tap to open"
     fun downloaded(name: String) = "Downloaded $name"
 }
@@ -217,6 +220,38 @@ fun openSaved(uri: Uri, mimeType: String): Intent = Intent.createChooser(
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
     null,
 ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+/**
+ * Opens (or, [share], shares) [item] in another app: a download like a save, the session's, with
+ * its progress and Cancel. One too large to open here is offered to [save] instead. When it has
+ * arrived after the person went elsewhere, nothing opens: a notice does.
+ */
+fun handOut(
+    context: Context,
+    files: FileOpener,
+    saves: MediaSaves,
+    save: (MediaItem) -> Unit,
+    item: MediaItem,
+    share: Boolean,
+) {
+    if (!files.fits(item.sizeBytes)) {
+        // [save] says so itself when the file is already on its way.
+        if (item.fileId !in saves.saving.value) Toast.makeText(context, DownloadText.TOO_LARGE, Toast.LENGTH_LONG).show()
+        save(item)
+        return
+    }
+    val verb = if (share) "share" else "open"
+    saves.start(item, null, "Couldn't $verb ${displayName(item.name)}") { why ->
+        val progress = saves.progress(item)
+        val onScreen = { !saves.away(item.fileId) }
+        val later: (Intent) -> Unit = { saves.finished(item, it) }
+        if (share) {
+            files.share(item.fileId, item.name, item.mimeType, item.sizeBytes, progress, onScreen, later, why)
+        } else {
+            files.open(item.fileId, item.name, item.mimeType, item.sizeBytes, progress, onScreen, later, why)
+        }
+    }
+}
 
 /** A chat's two ways to save: [media] from the viewer, [file] from a tile or a message's actions. */
 class SaveActions(val media: (MediaItem) -> Unit, val file: (MediaItem) -> Unit)

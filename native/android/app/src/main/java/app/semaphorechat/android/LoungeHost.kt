@@ -671,25 +671,7 @@ private fun ConversationChat(
     // Opening and sharing fetch the file first: a download like a save, the session's, with its
     // progress and Cancel. One too large to open here is offered to Save instead.
     val handOut: (MediaItem, Boolean) -> Unit = { item, share ->
-        if (!session.files.fits(item.sizeBytes)) {
-            if (item.fileId !in session.saves.saving.value) {
-                Toast.makeText(context, "Too large to open here. Choose where to save it.", Toast.LENGTH_LONG).show()
-            }
-            saveActions.file(item)
-        } else {
-            val verb = if (share) "share" else "open"
-            session.saves.start(item, null, "Couldn't $verb ${displayName(item.name)}") { why ->
-                val progress = session.saves.progress(item)
-                // Gone elsewhere by the time it is here: no window over that, a notice instead.
-                val onScreen = { !session.saves.away(item.fileId) }
-                val later: (android.content.Intent) -> Unit = { session.saves.finished(item, it) }
-                if (share) {
-                    session.files.share(item.fileId, item.name, item.mimeType, item.sizeBytes, progress, onScreen, later, why)
-                } else {
-                    session.files.open(item.fileId, item.name, item.mimeType, item.sizeBytes, progress, onScreen, later, why)
-                }
-            }
-        }
+        handOut(context, session.files, session.saves, saveActions.file, item, share)
     }
     val latestHandOut by rememberUpdatedState(handOut)
     val shareMedia: (MediaItem) -> Unit = { item -> latestHandOut(item, true) }

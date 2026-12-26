@@ -433,6 +433,30 @@ class FileDownloadJvmTest {
     }
 
     @Test
+    fun aFileTooLargeToOpenIsOfferedToSaveWithoutBeingFetched() {
+        val ranges = Flaky(content, mutableMapOf())
+        val saves = saves()
+        val offered = mutableListOf<String>()
+        val huge = big.copy(sizeBytes = MAX_OPEN_BYTES + 1)
+        handOut(app, opener(ranges), saves, { offered += it.fileId }, huge, share = false)
+        ShadowLooper.idleMainLooper()
+        assertEquals(listOf("f"), offered)
+        assertEquals("Too large to open here. Choose where to save it.", org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
+        assertTrue(ranges.starts.isEmpty())
+        assertTrue(saves.saving.value.isEmpty())
+    }
+
+    @Test
+    fun aFileHandedOutWhileTheAppIsAwayIsAnnouncedNotOpened() {
+        val saves = saves(foreground = { false })
+        val item = big.copy(sizeBytes = content.size.toLong())
+        handOut(app, opener(Flaky(content, mutableMapOf())), saves, {}, item, share = true)
+        idleUntil { saves.saving.value.isEmpty() }
+        assertEquals(null, shadowOf(app).nextStartedActivity)
+        assertTrue(shadowOf(manager).getNotification("f", DownloadNotification.OPENED_ID) != null)
+    }
+
+    @Test
     fun leavingTheAppStartsTheServiceOnlyWithSomethingDownloading() {
         var starts = 0
         val saves = saves(started = { starts++ })
