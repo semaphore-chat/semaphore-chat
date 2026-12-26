@@ -230,3 +230,62 @@ describe('signed out', () => {
     expect(screen.getByTestId('here')).toHaveTextContent('/login|/join/abc123');
   });
 });
+
+describe('a custom link that cannot make an account', () => {
+  const link = { code: 'our-name', uses: 4, maxUses: null, validUntil: null, disabled: false, createdBy: null, allowsSignUp: false };
+  const settings = (extra: Record<string, unknown>) =>
+    http.get(`${BASE_URL}/api/instance/settings/public`, () =>
+      HttpResponse.json({ name: 'Couch', registrationMode: 'INVITE_ONLY', passwordSignIn: true, oidc: null, ...extra }),
+    );
+  const provider = { buttonText: 'Sign in with Company', startUrl: '/api/auth/oidc/start' };
+
+  it.each([
+    ['INVITE_ONLY', 'No account yet? Ask someone on this server for an invite link.'],
+    ['CLOSED', "This server isn't taking new accounts."],
+  ])('on a %s server offers sign-in and no register form', async (registrationMode, below) => {
+    server.use(inviteLookup(link), settings({ registrationMode }));
+    const { user } = renderJoin();
+
+    expect(await screen.findByText('Sign in to join with your account on this server.')).toBeInTheDocument();
+    expect(await screen.findByText(below)).toBeInTheDocument();
+    expect(screen.getByText("You've been invited to join Couch.")).toBeInTheDocument();
+    expect(screen.queryByLabelText('Username')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Join the community' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+    expect(screen.getByTestId('here')).toHaveTextContent('/login|/join/abc123');
+  });
+
+  it('keeps the provider button above Sign in', async () => {
+    server.use(inviteLookup(link), settings({ oidc: provider }));
+    renderJoin();
+
+    const external = await screen.findByRole('button', { name: 'Sign in with Company' });
+    const local = screen.getByRole('button', { name: 'Sign in' });
+    expect(external.compareDocumentPosition(local) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('with passwords off, the provider button is the only button', async () => {
+    server.use(inviteLookup(link), settings({ oidc: provider, passwordSignIn: false }));
+    renderJoin();
+
+    await screen.findByRole('button', { name: 'Sign in with Company' });
+    expect(screen.getAllByRole('button')).toHaveLength(1);
+  });
+
+  it('on an open server registers as with any invite', async () => {
+    server.use(inviteLookup({ ...link, allowsSignUp: true }), settings({ registrationMode: 'OPEN' }));
+    renderJoin();
+
+    expect(await screen.findByRole('button', { name: 'Join the community' })).toBeInTheDocument();
+    expect(screen.queryByText('Sign in to join with your account on this server.')).toBeNull();
+  });
+
+  it('a signed-in member accepts it as any invite', async () => {
+    setAccessToken('access-token');
+    server.use(inviteLookup(link), settings({}));
+    renderJoin();
+
+    expect(await screen.findByRole('button', { name: 'Accept invite' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull();
+  });
+});

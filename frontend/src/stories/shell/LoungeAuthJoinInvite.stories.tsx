@@ -24,10 +24,11 @@ import { oidcSettings } from '../fixtures/oidcSettings';
 const INVITE = {
   code: 'join-me',
   uses: 2,
-  maxUses: 10,
-  validUntil: '2999-12-12T10:00:00.000Z',
+  maxUses: 10 as number | null,
+  validUntil: '2999-12-12T10:00:00.000Z' as string | null,
   disabled: false,
-  createdBy: { username: 'owner' },
+  createdBy: { username: 'owner' } as { username: string } | null,
+  allowsSignUp: true,
 };
 
 const signedOutRefresh = http.post('/api/auth/refresh', () =>
@@ -182,3 +183,22 @@ JoinInviteProviderOnly.msw = [
   signedOutRefresh,
   ...makeHandlers(bigCommunityScenario),
 ];
+
+/** A community's custom link on a server that isn't open: sign in, no register form. */
+const customLinkStory = (settings: Parameters<typeof oidcSettings>[0], code = 'couch-co-op'): LadleStoryComponent => {
+  const Screen = story();
+  Screen.msw = [
+    oidcSettings(settings),
+    inviteLookup({ ...INVITE, code, maxUses: null, validUntil: null, createdBy: null, allowsSignUp: false }),
+    signedOutRefresh,
+    ...makeHandlers(bigCommunityScenario),
+  ];
+  return Screen;
+};
+
+export const CustomLinkInviteOnly = customLinkStory({ provider: false });
+export const CustomLinkClosed = customLinkStory({ provider: false, registrationMode: 'CLOSED' });
+/** The provider's button stays above Sign in. */
+export const CustomLinkWithProvider = customLinkStory({});
+export const CustomLinkProviderOnly = customLinkStory({ passwordSignIn: false });
+export const CustomLinkClosedWithProvider = customLinkStory({ registrationMode: 'CLOSED' });

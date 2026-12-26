@@ -134,6 +134,11 @@ const userHandlers = [
     });
   }),
 
+  // No custom invite link (community settings > Invites).
+  http.get(`${BASE_URL}/api/invite/custom/:communityId`, ({ params }) =>
+    HttpResponse.json({ communityId: String(params.communityId), name: null, uses: 0, allowsSignUp: false }),
+  ),
+
   http.get(`${BASE_URL}/api/users/profile`, () => {
     return HttpResponse.json<UserEntity>({
       id: 'current-user-1',

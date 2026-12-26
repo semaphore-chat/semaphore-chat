@@ -27,6 +27,7 @@ import { RoomContext } from '../../contexts/RoomContextDef';
 import { SpeakingProvider } from '../../contexts/SpeakingContext';
 import { channelVoiceState, createMediaRoom } from '../fixtures/edge/voice';
 import { useDriver, wait, type DriverStep } from '../fixtures/edge/chat';
+import { oidcSettings } from '../fixtures/oidcSettings';
 
 const listRoute = LOUNGE_ROUTES.find((route) => route.path === COMMUNITY_SETTINGS_PATH)!;
 const sectionRoute = LOUNGE_ROUTES.find((route) => route.path === COMMUNITY_SETTINGS_SECTION_PATH)!;
@@ -113,6 +114,13 @@ const INVITES = [
 ];
 const invitesHandler = (list: unknown[]) => http.get('/api/invite', () => HttpResponse.json(list));
 
+const CUSTOM_LINK = '/api/invite/custom/:communityId';
+const customLink = (name: string | null, uses = 0) =>
+  http.get(CUSTOM_LINK, () => HttpResponse.json({ communityId: LOUNGE_COMMUNITY_ID, name, uses, allowsSignUp: false }));
+const LONG_LINK = 'saturday-morning-cartoon-society';
+const customLinkRefused = (method: 'put' | 'delete', status: number, errorCode?: string) =>
+  http[method](CUSTOM_LINK, () => HttpResponse.json({ statusCode: status, errorCode, message: 'Refused' }, { status }));
+
 const pending = (path: string) =>
   http.get(path, async () => {
     await delay('infinite');
@@ -179,6 +187,7 @@ const settingsStory = (section: string | null, { mode = 'dark', handlers = [], a
         instanceRoles([]),
         communityHandler(),
         invitesHandler(INVITES),
+        customLink(null),
         ...loungeCommunityHandlers,
       ],
       ...(inCall ? { voiceState: inCallState } : {}),
@@ -296,6 +305,59 @@ export const InviteCreated = settingsStory('invites', {
 
 /** Delete an invite: the question. */
 export const InviteDelete = settingsStory('invites', { clicks: () => [click('button', 'Delete invite k7Qp2xRz')] });
+
+/** The custom link on: the full link, how many joined, copy, change and turn off (an invite-only server). */
+const linkStory = (options: StoryOptions = {}) =>
+  settingsStory('invites', { ...options, handlers: [...(options.handlers ?? []), customLink('couch-co-op', 14)] });
+
+export const CustomLink = linkStory();
+export const CustomLinkLight = linkStory({ mode: 'light' });
+/** An open server's note: new people can join through it too. */
+export const CustomLinkOpenServer = linkStory({ handlers: [oidcSettings({ registrationMode: 'OPEN', provider: false })] });
+export const CustomLinkClosedServer = linkStory({ handlers: [oidcSettings({ registrationMode: 'CLOSED', provider: false })] });
+/** The longest name: the link wraps. */
+export const CustomLinkLongName = settingsStory('invites', { handlers: [customLink(LONG_LINK, 1204)] });
+export const CustomLinkNobodyJoined = settingsStory('invites', { handlers: [customLink('couch-co-op', 0)] });
+export const CustomLinkOneJoined = settingsStory('invites', { handlers: [customLink('couch-co-op', 1)] });
+/** Someone who may only invite: the link and Copy link alone. */
+export const CustomLinkInviteOnlyRole = settingsStory('invites', { actions: ['CREATE_INVITE'], handlers: [customLink('couch-co-op', 14)] });
+/** Off, for someone who may only invite: no card. */
+export const CustomLinkOffInviteOnlyRole = settingsStory('invites', { actions: ['CREATE_INVITE'] });
+export const CustomLinkLoading = settingsStory('invites', { handlers: [pending(CUSTOM_LINK)] });
+export const CustomLinkError = settingsStory('invites', { handlers: [failing(CUSTOM_LINK)] });
+
+const setSteps = (name: string): DriverStep[] => [click('button', 'Set a custom link'), fill('our-name', name)];
+const saveSteps = (name: string): DriverStep[] => [...setSteps(name), wait(100), click('[role="dialog"] button', 'Save link')];
+const setStory = (steps: DriverStep[], handlers: HttpHandler[] = []) => settingsStory('invites', { handlers, clicks: () => steps });
+
+/** Set a custom link, the field empty: the example link, Save link off. */
+export const CustomLinkSet = setStory([click('button', 'Set a custom link')]);
+export const CustomLinkSetTyped = setStory(setSteps('Couch-Co-Op'));
+export const CustomLinkSetLongName = setStory(setSteps(LONG_LINK));
+export const CustomLinkSetTooShort = setStory(saveSteps('ab'));
+export const CustomLinkSetTooLong = setStory(saveSteps(`${LONG_LINK}x`));
+export const CustomLinkSetCharacters = setStory(saveSteps('our name'));
+export const CustomLinkSetHyphens = setStory(saveSteps('our--name'));
+export const CustomLinkSetTaken = setStory(saveSteps('gaming'), [customLinkRefused('put', 409, 'CUSTOM_LINK_TAKEN')]);
+export const CustomLinkSetFailed = setStory(saveSteps('gaming'), [customLinkRefused('put', 500)]);
+export const CustomLinkSetSaving = setStory(saveSteps('gaming'), [
+  http.put(CUSTOM_LINK, async () => {
+    await delay('infinite');
+    return HttpResponse.json({});
+  }),
+]);
+export const CustomLinkSaved = setStory(saveSteps('gaming'), [
+  http.put(CUSTOM_LINK, () => HttpResponse.json({ communityId: LOUNGE_COMMUNITY_ID, name: 'gaming', uses: 0, allowsSignUp: false })),
+]);
+/** Change: the warning about the old name, Save link off until it changes. */
+export const CustomLinkChange = linkStory({ clicks: () => [click('button', 'Change')] });
+export const CustomLinkTurnOff = linkStory({ clicks: () => [click('button', 'Turn off')] });
+const turnOffSteps = (): DriverStep[] => [click('button', 'Turn off'), wait(100), click('[role="dialog"] button', 'Turn off link')];
+export const CustomLinkTurnOffFailed = linkStory({ handlers: [customLinkRefused('delete', 500)], clicks: turnOffSteps });
+export const CustomLinkTurnedOff = linkStory({
+  handlers: [http.delete(CUSTOM_LINK, () => new HttpResponse(null, { status: 204 }))],
+  clicks: turnOffSteps,
+});
 
 /** Delete community: the name typed to confirm. */
 export const DeleteCommunity = settingsStory('overview', { clicks: () => [click('nav button', 'Delete community')] });

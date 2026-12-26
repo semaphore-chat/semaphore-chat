@@ -3,7 +3,8 @@
  * looked up before joining. A signed-in member
  * accepts it and lands in the first community joined (or home); a signed-out
  * visitor registers with the code from the link, which the server redeems as
- * part of registration, so the code is never shown as a field.
+ * part of registration, so the code is never shown as a field. A code that
+ * can't make an account (`allowsSignUp` false) offers sign-in instead.
  */
 import { useEffect, type JSX } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
@@ -143,6 +144,30 @@ export function JoinInviteScreen(): JSX.Element {
   const provider = settings?.oidc ?? null;
   const passwordSignIn = settings?.passwordSignIn !== false;
   const joinPath = `/join/${encodeURIComponent(inviteCode ?? '')}`;
+  const signIn = () => navigate('/login', { state: { returnTo: joinPath } satisfies LoginLocationState });
+
+  // A community's custom link on a server that isn't open: it can't make an account, so there is no form.
+  // A server from before custom links says nothing, and every one of its invites can.
+  if (invite.allowsSignUp === false) {
+    return (
+      <SingleColumn title={name} lead={lead}>
+        <Stack gap="md">
+          <Text as="p">Sign in to join with your account on this server.</Text>
+          {provider && <ProviderButton provider={provider} returnTo={joinPath} primary={!passwordSignIn} />}
+          {passwordSignIn && (
+            <Button variant="primary" fullWidth onClick={signIn}>
+              Sign in
+            </Button>
+          )}
+          <Text variant="meta" tone="secondary" as="p">
+            {settings?.registrationMode === 'CLOSED'
+              ? "This server isn't taking new accounts."
+              : 'No account yet? Ask someone on this server for an invite link.'}
+          </Text>
+        </Stack>
+      </SingleColumn>
+    );
+  }
 
   return (
     <SingleColumn
@@ -153,11 +178,7 @@ export function JoinInviteScreen(): JSX.Element {
         <Stack gap="xs">
           <Button
             variant="text"
-            onClick={() =>
-              navigate('/login', {
-                state: { returnTo: joinPath } satisfies LoginLocationState,
-              })
-            }
+            onClick={signIn}
           >
             Already have an account? Sign in
           </Button>
