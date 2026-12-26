@@ -70,6 +70,12 @@ impl FileKey {
     }
 }
 
+impl FileKey {
+    pub(crate) fn bytes(&self) -> &[u8; 32] {
+        &self.bytes
+    }
+}
+
 impl Clone for FileKey {
     fn clone(&self) -> Self {
         Self::new(&self.bytes)

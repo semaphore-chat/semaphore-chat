@@ -10,13 +10,19 @@
 //! [`Random`] source and draws each of them itself.
 
 mod error;
+mod file;
 mod header;
 mod list;
 mod message;
+mod note;
+mod record;
+mod recovery;
+mod scan;
 mod seal;
 mod text;
 
 pub use error::{ReadError, Reason, WriteError};
+pub use file::{CHUNK_LEN, FileDecryptor, FileEncryptor, decrypt_file, encrypt_file, file_len};
 pub use header::{Header, HeaderContext, Member, key_ref};
 
 pub use list::{
@@ -27,6 +33,10 @@ pub use message::{
     Body, Content, Expected, FileKey, FileRef, Opened, SealedKind, Span, Thumb, Unopened,
     read_message, seal_message,
 };
+pub use note::{Handover, NoteChat, NoteContext, NoteList, NotePerson, read_note, write_note};
+pub use record::{Change, Record, RecordContext, RecordKind, Switch, write_record};
+pub use recovery::RecoveryKey;
+pub use scan::DeviceNote;
 pub use seal::{SealSecret, open_seal, seal_key};
 
 use ed25519_dalek::VerifyingKey;
@@ -50,6 +60,14 @@ mod label {
     pub const SEALED_KEY: &[u8] = b"sealed key";
     pub const MESSAGE: &[u8] = b"message";
     pub const MESSAGE_BODY: &[u8] = b"message body";
+    pub const FILE: &[u8] = b"file";
+    pub const RECORD_HASH: &[u8] = b"record hash";
+    pub const CHAT_CHANGE: &[u8] = b"chat change";
+    pub const HANDOVER: &[u8] = b"handover";
+    pub const HANDOVER_BODY: &[u8] = b"handover body";
+    pub const RECOVERY_CHECK: &[u8] = b"recovery check";
+    pub const RECOVERY_SIGN: &[u8] = b"recovery sign";
+    pub const RECOVERY_SEAL: &[u8] = b"recovery seal";
 }
 
 /// Where random bytes come from: the system generator (`getrandom`), passed in by the caller.

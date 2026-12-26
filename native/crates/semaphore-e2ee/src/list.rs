@@ -779,6 +779,31 @@ impl List {
         })
     }
 
+    /// The sign key of the device with this id, if any entry ever made it an app device.
+    pub(crate) fn app_key(&self, device: DeviceId) -> Option<SignKey> {
+        self.subjects(self.number())
+            .find(|(_, subject)| subject.role == Role::App && device_id(&subject.sign) == device)
+            .map(|(_, subject)| subject.sign)
+    }
+
+    /// The add entry with this hash: who it added, and who signed it.
+    pub(crate) fn add_entry(&self, hash: Hash) -> Option<(Subject, SignKey)> {
+        let at = self.entries.iter().position(|entry| entry.hash == hash)?;
+        let number = at as u32 + 1;
+        let (kind, subject) = self.subjects(number).last()?;
+        let raw = self.entry(number)?;
+        let signer = SignKey::from_validated(raw[110..142].try_into().expect("32 bytes"));
+        (kind == Kind::Add).then_some((subject, signer))
+    }
+
+    /// The hash of the entry that added this device.
+    pub(crate) fn add_hash(&self, device: DeviceId) -> Option<Hash> {
+        self.entries.iter().map(|entry| entry.hash).find(|hash| {
+            self.add_entry(*hash)
+                .is_some_and(|(subject, _)| device_id(&subject.sign) == device)
+        })
+    }
+
     /// The device with this id, if it was active once entry `number` had been added.
     pub(crate) fn active_at(&self, number: u32, device: DeviceId) -> Option<Subject> {
         let mut found = None;

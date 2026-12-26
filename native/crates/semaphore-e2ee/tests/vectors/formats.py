@@ -162,24 +162,27 @@ def ghash(table, data):
     return y
 
 
-_gcm_cache = {}
+_streams = {}
+_digests = {}
 
 
 def _gcm(key, nonce, aad, data, opening):
     """(output, tag) over `data`; the tag is always over the ciphertext."""
-    memo = (key, nonce, aad, hashlib.sha256(data).digest(), opening)
-    if memo not in _gcm_cache:
-        words = aes_schedule(key)
-        stream = aes_blocks(words, nonce, 2, (len(data) + 15) // 16)[: len(data)]
-        out = (int.from_bytes(data, "big") ^ int.from_bytes(stream, "big")).to_bytes(len(data), "big")
-        ciphertext = data if opening else out
+    words = aes_schedule(key)
+    at = (key, nonce, len(data))
+    if at not in _streams:
+        _streams[at] = aes_blocks(words, nonce, 2, (len(data) + 15) // 16)[: len(data)]
+    out = (int.from_bytes(data, "big") ^ int.from_bytes(_streams[at], "big")).to_bytes(len(data), "big")
+    ciphertext = data if opening else out
+    memo = (key, nonce, aad, hashlib.sha256(ciphertext).digest())
+    if memo not in _digests:
         h = int.from_bytes(aes_blocks(words, bytes(12), 0, 1), "big")
         pad = lambda b: b + bytes(-len(b) % 16)
         lengths = (8 * len(aad)).to_bytes(8, "big") + (8 * len(ciphertext)).to_bytes(8, "big")
         digest = ghash(ghash_table(h), pad(aad) + pad(ciphertext) + lengths)
         mask = int.from_bytes(aes_blocks(words, nonce, 1, 1), "big")
-        _gcm_cache[memo] = (out, (digest ^ mask).to_bytes(16, "big"))
-    return _gcm_cache[memo]
+        _digests[memo] = (digest ^ mask).to_bytes(16, "big")
+    return out, _digests[memo]
 
 
 def gcm_seal(key, nonce, aad, plain):
@@ -965,6 +968,9 @@ def make_message(world):
     body("v as text", 7, {"v": "1", "spans": [span("x")]}, error="too new")
     body("no spans", 8, {"v": 1})
     body("a span that is a list", 8, {"v": 1, "spans": [["PLAINTEXT"]]})
+    body("a span that is a list of every field", 8, {"v": 1, "spans": [["PLAINTEXT", "x"] + [None] * 10]})
+    body("a file that is a list", 8, {"v": 1, "spans": [], "files": [[file_ref()["id"], b64(fill(1)), "n", "m", 1, None, None, None]]})
+    body("a thumbnail that is a list", 8, {"v": 1, "spans": [], "files": [file_ref(thumb=[file_ref()["id"], b64(fill(1)), 1])]})
     body("a span without a type", 8, {"v": 1, "spans": [{"text": "x"}]})
     body("bold as a number", 8, {"v": 1, "spans": [span("x", bold=1)]})
     body("reply to something that is not an id", 8, {"v": 1, "spans": [span("x")], "replyTo": "0F1E2D3C-4B5A-4978-8796-A5B4C3D2E1F1"})
@@ -986,12 +992,577 @@ def make_message(world):
     return {"lists": world.lists(), "headers": headers, "good": good, "bad": bad}
 
 
+########## 2.6 File ##########
+
+CHUNK = 1 << 20
+FILE_KEY = fill(0x66)
+SALT = fill(0x5A, 16)
+PATTERN = bytes(range(251))
+
+
+def content_of(size):
+    """The content of a file case: the bytes 0 to 250 over and over."""
+    return (PATTERN * (size // 251 + 1))[:size]
+
+
+def chunk_count(size):
+    return max(1, (size + CHUNK - 1) // CHUNK)
+
+
+def seal_file(key, salt, content):
+    chunk_key = expand(extract(salt, key), base.label(b"file"), 32)
+    count = chunk_count(len(content))
+    out = salt
+    for i in range(count):
+        nonce = bytes(7) + u32(i) + bytes([i == count - 1])
+        out += gcm_seal(chunk_key, nonce, b"", content[i * CHUNK : (i + 1) * CHUNK])
+    return out
+
+
+def read_file(key, size, stored, off):
+    r = Reader(off)
+    r.need("file.size", len(stored) == 16 + size + 16 * chunk_count(size), 1)
+    chunk_key = expand(extract(stored[:16], key), base.label(b"file"), 32)
+    count = chunk_count(size)
+    out = b""
+    for i in range(count):
+        sealed = stored[16 + i * (CHUNK + 16) : 16 + (i + 1) * (CHUNK + 16)]
+        nonce = bytes(7) + u32(i) + bytes([i == count - 1])
+        plain = gcm_open(chunk_key, nonce, b"", sealed)
+        r.need("file.open", plain is not None, 2)
+        out += plain or b""
+    return out
+
+
+def changed(stored, ops):
+    """A refused file is a good one changed: `["cut", n]` keeps n bytes, `["zeros", n]` adds them,
+    `["flip", at]`, `["swap"]` exchanges the first two chunks."""
+    for op in ops:
+        if op[0] == "cut":
+            stored = stored[: op[1]]
+        elif op[0] == "zeros":
+            stored = stored + bytes(op[1])
+        elif op[0] == "flip":
+            stored = flip(stored, op[1])
+        else:
+            one, two = stored[16 : 32 + CHUNK], stored[32 + CHUNK : 48 + 2 * CHUNK]
+            stored = stored[:16] + two + one + stored[48 + 2 * CHUNK :]
+    return stored
+
+
+_files = {}
+
+
+def stored_file(size):
+    if size not in _files:
+        _files[size] = seal_file(FILE_KEY, SALT, content_of(size))
+    return _files[size]
+
+
+def judge_file(doc, case, off):
+    context = case["context"]
+    stored = changed(stored_file(context["of"]), context["ops"])
+    return read_file(bytes.fromhex(context["key"]), context["size"], stored, off)
+
+
+def make_file(world):
+    good, bad = [], []
+    for size in (0, 1, CHUNK - 1, CHUNK, CHUNK + 1, 2 * CHUNK + 1):
+        stored = stored_file(size)
+        case = {
+            "name": f"{size} bytes",
+            "in": {"key": FILE_KEY.hex(), "salt": SALT.hex(), "size": size},
+            "out": {"stored": len(stored), "sha256": hashlib.sha256(stored).hexdigest()},
+            "context": {"of": size, "ops": [], "key": FILE_KEY.hex(), "size": size},
+        }
+        if size <= 1:
+            case["bytes"] = stored.hex()
+        good.append(case)
+    good[1]["bytes"] = stored_file(1).hex()
+
+    def no(name, of, step, ops=(), size=None, key=FILE_KEY):
+        context = {"of": of, "ops": [list(op) for op in ops], "key": key.hex(), "size": of if size is None else size}
+        bad.append({"name": name, "context": context, "error": "damaged", "step": step})
+
+    no("shorter than a salt", 1, 1, [["cut", 10]])
+    no("a byte missing", 1, 1, [["cut", 32]])
+    no("a byte too many", 1, 1, [["zeros", 1]])
+    no("the last chunk cut off", CHUNK + 1, 1, [["cut", 32 + CHUNK]])
+    no("another size named", 1, 1, size=2)
+    no("salt changed", 1, 2, [["flip", 0]])
+    no("tag changed", 1, 2, [["flip", 32]])
+    no("another key", 1, 2, key=fill(0x67))
+    no("chunks swapped", 2 * CHUNK + 1, 2, [["swap"]])
+    no("cut after the first chunk, and said to be that long", CHUNK + 1, 2, [["cut", 32 + CHUNK]], size=CHUNK)
+    no("a last chunk read as one with more after it", CHUNK, 2, [["zeros", 17]], size=CHUNK + 1)
+    return {"good": good, "bad": bad}
+
+
+########## 2.7 Record ##########
+
+
+def build_record(
+    world,
+    *,
+    version=1,
+    kind=1,
+    place=1,
+    chat=CHAT,
+    number_=1,
+    previous=bytes(32),
+    user=ANNA,
+    device=None,
+    signer=None,
+    members=(ANNA, BOB),
+    extension=b"",
+):
+    device = device or world.phone
+    data = bytes([version, kind, place]) + chat + u32(number_) + previous + user + device.id
+    data += u16(len(members)) + b"".join(members) + u16(len(extension)) + extension
+    return data + (signer or device).sign(base.label(b"chat change") + data)
+
+
+def record_hash(data):
+    return base.h(base.label(b"record hash"), data)
+
+
+def read_record(data, context, lists, previous, off):
+    """`previous` is the record before, already read, or None."""
+    r = Reader(off)
+    r.need("record.empty", len(data) > 0, 1)
+    r.need("record.version", data[0] == 1, 1, "too new")
+    r.need("record.size_min", len(data) >= 155, 1)
+    r.place("record", data[2], 1)
+    count = number(data, 87, 2)
+    at = 89 + 16 * count
+    extension = number(data, at, 2)
+    r.need("record.extension", extension <= 2048, 1)
+    r.need("record.size", len(data) == at + 66 + extension, 1)
+    members = [data[m : m + 16] for m in range(89, at, 16)]
+    r.need("record.sorted", all(a < b for a, b in zip(members, members[1:])), 1)
+    r.need("record.chat", data[3:19].hex() == context["chat"], 2)
+    r.need("record.number", number(data, 19) == (previous["number"] + 1 if previous else 1), 2)
+    r.need("record.previous", data[23:55] == (previous["hash"] if previous else bytes(32)), 2)
+    people = [bytes.fromhex(p) for p in context["people"]]
+    user = data[55:71]
+    r.need("record.signer", user in people, 3)
+    kind = data[1]
+    if kind == 1:
+        r.need("record.on_members", members == sorted(people), 3)
+    if kind == 2:
+        r.need("record.off_members", not members, 3)
+    found = None
+    for one in lists:
+        for entry in one.entries:
+            if one.user == user and base.device_id(entry[46:78]) == data[71:87]:
+                if entry[4] == 1 or "record.app_role" in off:
+                    found = entry[46:78]
+    Reader.seen.add("record.app_role")
+    r.need("record.device", found is not None, 4, "waiting")
+    r.signature("record.signature", found, data, b"chat change", 5)
+    return {"kind": kind, "number": number(data, 19), "hash": record_hash(data), "user": user, "device": data[71:87]}
+
+
+def switch(record, newest):
+    if record["kind"] == 1:
+        return "on"
+    if record["kind"] == 2 and newest.user == record["user"]:
+        active = device_at(newest, len(newest.entries), record["device"])
+        if active and active[1] == 1:
+            return "off"
+    return None
+
+
+def judge_record(doc, case, off):
+    context = case["context"]
+    lists = parsed_lists(doc, context["lists"])
+    previous = None
+    if context["previous"]:
+        before = next(c for c in doc["good"] if c["name"] == context["previous"])
+        previous = judge_record(doc, before, frozenset())
+    return read_record(raw(case["bytes"]), context, lists, previous, off)
+
+
+def record_context(previous=None, lists=("anna", "anna_old", "bob"), chat=CHAT):
+    return {"chat": chat.hex(), "people": [ANNA.hex(), BOB.hex()], "previous": previous, "lists": list(lists)}
+
+
+def make_record(world):
+    good, bad = [], []
+    chain = {}
+
+    def ok(name, after=None, newest="anna", switches="on", **fields):
+        device = fields.get("device") or world.phone
+        before = chain.get(after)
+        if before:
+            fields.update(number_=number(before, 19) + 1, previous=record_hash(before))
+        data = build_record(world, **fields)
+        chain[name] = data
+        good.append(
+            {
+                "name": name,
+                "in": {
+                    "writer": device.seed.hex(),
+                    "user": fields.get("user", ANNA).hex(),
+                    "chat": CHAT.hex(),
+                    "kind": fields.get("kind", 1),
+                    "people": [m.hex() for m in (ANNA, BOB)],
+                    "extension": fields.get("extension", b"").hex(),
+                },
+                "bytes": data.hex(),
+                "context": record_context(after),
+                "out": {"hash": record_hash(data).hex(), "newest": newest, "switch": switches},
+            }
+        )
+        return data
+
+    one = ok("on")
+    two = ok("off by the other", after="on", newest="bob", switches="off", kind=2, members=(), user=BOB, device=world.bob)
+    ok("on again", after="off by the other", newest="bob", user=BOB, device=world.bob)
+    ok("off by a device removed since", after="on", switches=None, kind=2, members=(), device=world.laptop)
+    ok("off seen without the signer's list", after="on", newest="bob", switches=None, kind=2, members=())
+    ok("on by a device removed since", device=world.laptop)
+    ok("on by a device of an earlier list only", device=world.laptop, newest="anna_old")
+    ok("a timer, not built yet", after="on", switches=None, kind=4, members=(), extension=u32(3600))
+    ok("a kind nobody has thought of", after="on", switches=None, kind=200, members=(CAROL,))
+
+    def no(name, step, data=None, error="damaged", after=None, lists=("anna", "anna_old", "bob"), chat=CHAT, **fields):
+        data = build_record(world, **fields) if data is None else data
+        bad.append({"name": name, "bytes": data.hex(), "context": record_context(after, lists, chat), "error": error, "step": step})
+
+    b = lambda **f: dict(number_=2, previous=record_hash(one), **f)
+    no("empty", 1, b"")
+    no("version 2", 1, version=2, error="too new")
+    no("only a version byte", 1, one[:1])
+    no("cut short", 1, one[:100])
+    no("place 2", 1, place=2, error="too new")
+    no("place 9", 1, place=9)
+    no("extension over the limit", 1, extension=bytes(2049))
+    no("a byte too many", 1, one + b"\0")
+    no("more members counted than there are", 1, put(one, 87, u16(9)))
+    no("members out of order", 1, members=(BOB, ANNA))
+    no("another chat", 2, one, chat=fill(0xCC, 16))
+    no("number 2 first", 2, number_=2)
+    no("number skipped", 2, after="on", number_=3, previous=record_hash(one))
+    no("record 1 names a record before", 2, previous=fill(1))
+    no("another record before", 2, after="on", number_=2, previous=fill(1))
+    no("signed by a stranger", 3, user=CAROL, device=world.carol)
+    no("on with one member", 3, members=(ANNA,))
+    no("on with a stranger", 3, members=(ANNA, CAROL))
+    no("off with members", 3, kind=2)
+    no("no list for the signer", 4, one, error="waiting", lists=("bob",))
+    no("a device on no list", 4, error="waiting", device=world.carol)
+    no("the recovery key signs", 4, error="waiting", device=world.recovery)
+    no("signature changed", 5, flip(one, len(one) - 40))
+    no("signed by another device", 5, signer=world.tablet)
+    return {"lists": world.lists(), "good": good, "bad": bad}
+
+
+########## 2.8 Handover note ##########
+
+
+def note_json(chats, people):
+    """Chats first, then people in the order given, until 60,000 bytes are full."""
+    head, middle, end = '{"v":1,"chats":[', '],"people":[', "]}"
+    room = 60000 - len(head + middle + end)
+    kept = []
+    full = False
+    for items in (chats, people):
+        out = []
+        for item in items:
+            text = compact(item)
+            need = len(text.encode()) + bool(out)
+            if full or need > room:
+                full = True
+                break
+            room -= need
+            out.append(text)
+        kept.append(out)
+    return head + ",".join(kept[0]) + middle + ",".join(kept[1]) + end, len(kept[0]), len(kept[1])
+
+
+def build_note(world, content, *, version=1, user=ANNA, receiver=None, signing=None, entry=None, suite=1, signer=None, ikm=fill(0x85), secret=ANNA_SECRETS[3]):
+    receiver = receiver or world.tablet
+    signing = signing or world.phone
+    entry = entry or world.anna.hash_at(5)
+    data = bytes([version]) + user + receiver.id + signing.id + entry + bytes([suite])
+    data += hpke_seal(ikm, x25519_public(secret), base.label(b"handover body"), data, content)
+    return data + (signer or signing).sign(base.label(b"handover") + data)
+
+
+def is_u32(value):
+    return is_number(value, 2**32 - 1)
+
+
+def is_hash(value):
+    return is_key(value)
+
+
+def read_note(data, context, lists, off):
+    r = Reader(off)
+    r.need("note.empty", len(data) > 0, 1)
+    r.need("note.version", data[0] == 1, 1, "too new")
+    r.need("note.size_min", len(data) >= 194, 1)
+    r.need("note.size_max", len(data) <= 60194, 1)
+    r.need("note.suite", data[81] == 1, 1, "too new")
+    own_list = lists[0]
+    secret = bytes.fromhex(context["secret"])
+    own = bytes.fromhex(context["own"])
+    r.need("note.user", data[1:17].hex() == context["user"], 2)
+    r.need("note.own_list", own_list.user == data[1:17], 2)
+    r.need("note.receiver", data[17:33] == base.device_id(own), 2)
+    add = next((e for e in own_list.entries if base.h(base.label(b"list entry hash"), e) == data[49:81]), None)
+    r.need("note.entry", add is not None, 3)
+    r.need("note.entry_add", add[3] == 2, 3)
+    r.need("note.entry_sign", add[46:78] == own, 3)
+    r.need("note.entry_seal", add[78:110] == x25519_public(secret), 3)
+    signer = add[110:142]
+    r.need("note.signing_device", data[33:49] == base.device_id(signer), 4)
+    r.signature("note.signature", signer, data, b"handover", 5)
+    enc = data[82:114]
+    r.need("note.enc", base.check_seal_key(enc) == "ok", 6)
+    content = hpke_open(secret, enc, base.label(b"handover body"), data[:82], data[114:-64])
+    r.need("note.open", content is not None, 7)
+    try:
+        body = json.loads(content.decode("utf-8"))
+    except ValueError:
+        body = None
+    r.need("note.json", body is not None, 8)
+    v = body.get("v") if isinstance(body, dict) else None
+    r.need("note.v", type(v) is int and v == 1, 9, "too new")
+
+    def objects(value):
+        r.need("note.shape", isinstance(value, list) and all(isinstance(x, dict) for x in value), 10)
+        return value
+
+    for chat in objects(body.get("chats")):
+        r.need("note.chat_shape", is_id(chat.get("chat")) and is_u32(chat.get("number")) and is_hash(chat.get("hash")) and is_number(chat.get("place"), 255), 10)
+        r.need("note.place_reserved", chat["place"] not in (2, 3), 10, "too new")
+        r.need("note.place", chat["place"] in (1, 2, 3), 10)
+    for person in objects(body.get("people")):
+        lists_ = objects(person.get("lists"))
+        r.need(
+            "note.person_shape",
+            is_id(person.get("user")) and all(is_u32(x.get("generation")) and is_u32(x.get("number")) and is_hash(x.get("identity")) and is_hash(x.get("hash")) for x in lists_),
+            10,
+        )
+    return body
+
+
+def judge_note(doc, case, off):
+    context = case["context"]
+    return read_note(raw(case["bytes"]), context, parsed_lists(doc, context["lists"]), off)
+
+
+def id_text(data):
+    h = data.hex()
+    return f"{h[:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:]}"
+
+
+def note_chat(i, **more):
+    return {"chat": id_text(u32(i) * 4), "place": 1, "number": i + 1, "hash": b64(hashlib.sha256(u32(i)).digest()), **more}
+
+
+def note_person(world):
+    lists = [
+        {"generation": builder.generation, "identity": b64(builder.identity), "number": builder.number(), "hash": b64(builder.head_hash())}
+        for builder in (world.anna, world.anna_old)
+    ]
+    return {"user": id_text(ANNA), "lists": lists}
+
+
+def make_note(world):
+    good, bad = [], []
+
+    def context(user=ANNA, own=None, secret=ANNA_SECRETS[3], lists=("anna",)):
+        return {"user": user.hex(), "own": (own or world.tablet).public.hex(), "secret": secret.hex(), "lists": list(lists)}
+
+    def ok(name, chats, people, repeat=0):
+        """`repeat` more chats are made by rule: chat i is i four times, number i + 1, hash of i."""
+        all_chats = chats + [note_chat(i) for i in range(repeat)]
+        text, kept_chats, kept_people = note_json(all_chats, people)
+        data = build_note(world, text.encode())
+        case = {
+            "name": name,
+            "in": {"writer": world.phone.seed.hex(), "list": "anna", "receiver": world.tablet.id.hex(), "ikm": fill(0x85).hex(), "chats": chats, "people": people, "repeat": repeat},
+            "context": context(),
+            "out": {"chats": kept_chats, "people": kept_people, "json_length": len(text.encode())},
+        }
+        if repeat:
+            case["sha256"] = hashlib.sha256(data).hexdigest()
+        else:
+            case["bytes"] = data.hex()
+        good.append(case)
+        return data
+
+    one = ok("two chats and a person", [note_chat(1), note_chat(2)], [note_person(world)])
+    ok("nothing to tell", [], [])
+    ok("more chats than fit", [], [note_person(world)], repeat=600)
+    ok("more people than fit", [], [note_person(world)] * 200)
+    future = {"v": 1, "later": 1, "chats": [note_chat(1, later=2)], "people": []}
+    good.append({"name": "fields from the future", "bytes": build_note(world, compact(future).encode()).hex(), "context": context(), "out": {"chats": 1, "people": 0}})
+
+    empty = note_json([], [])[0].encode()
+
+    def no(name, step, data=None, error="damaged", ctx=None, content=None, **fields):
+        data = build_note(world, content or empty, **fields) if data is None else data
+        bad.append({"name": name, "bytes": data.hex(), "context": ctx or context(), "error": error, "step": step})
+
+    def body(name, step, value, error="damaged"):
+        no(name, step, content=value if isinstance(value, bytes) else compact(value).encode(), error=error)
+
+    no("empty", 1, b"")
+    no("version 2", 1, version=2, error="too new")
+    no("only a version byte", 1, one[:1])
+    bad.append({"name": "longer than the longest", "bytes": {"head": one[:114].hex(), "zeros": 60195 - 114}, "context": context(), "error": "damaged", "step": 1})
+    no("suite 2", 1, suite=2, error="too new")
+    no("for another user", 2, one, ctx=context(user=BOB))
+    no("another user's list", 2, one, ctx=context(lists=("bob",)))
+    no("says another user than its list", 2, user=BOB)
+    no("for another device", 2, receiver=world.laptop)
+    no("an entry that is not on the list", 3, entry=fill(5))
+    no("the first entry", 3, entry=world.anna.hash_at(1), ctx=context(own=world.phone, secret=ANNA_SECRETS[0]), receiver=world.phone, secret=ANNA_SECRETS[0])
+    no("the add entry of another device", 3, entry=world.anna.hash_at(2))
+    no("an entry with its seal key and another sign key", 3, entry=world.anna.hash_at(2), ctx=context(secret=ANNA_SECRETS[1]), secret=ANNA_SECRETS[1])
+    no("an entry with another seal key", 3, one, ctx=context(secret=fill(0x6F)))
+    no("written by another than who added it", 4, signing=world.laptop)
+    no("signature changed", 5, flip(one, len(one) - 40))
+    no("signed by another device", 5, signer=world.laptop)
+    zero = put(one, 82, bytes(32))[:-64]
+    no("one-time key of low order", 6, zero + world.phone.sign(base.label(b"handover") + zero))
+    turned = flip(one, 120)[:-64]
+    no("ciphertext changed", 7, turned + world.phone.sign(base.label(b"handover") + turned))
+    body("not JSON", 8, b"{")
+    body("v 2", 9, {"v": 2}, error="too new")
+    body("no chats", 10, {"v": 1, "people": []})
+    body("a chat that is a list", 10, {"v": 1, "chats": [[note_chat(1)["chat"], 1, 1, note_chat(1)["hash"]]], "people": []})
+    body("a chat with a short hash", 10, {"v": 1, "chats": [note_chat(1, hash=b64(bytes(31)))], "people": []})
+    body("a chat of place 2", 10, {"v": 1, "chats": [note_chat(1, place=2)], "people": []}, error="too new")
+    body("a chat of place 9", 10, {"v": 1, "chats": [note_chat(1, place=9)], "people": []})
+    body("a person without an id", 10, {"v": 1, "chats": [], "people": [{"lists": []}]})
+    return {"lists": world.lists(), "good": good, "bad": bad}
+
+
+########## 2.9 Scan note ##########
+
+
+def read_scan(data, off):
+    r = Reader(off)
+    r.need("scan.empty", len(data) > 0, 1)
+    r.need("scan.version", data[0] == 1, 1, "too new")
+    r.need("scan.size", len(data) == 66, 1)
+    r.need("scan.suite", data[1] == 1, 1, "too new")
+    r.need("scan.sign", base.check_sign_key(data[2:34]) == "ok", 2)
+    r.need("scan.seal", base.check_seal_key(data[34:66]) == "ok", 2)
+    return data
+
+
+def judge_scan(doc, case, off):
+    if "text" in case:
+        text = case["text"]
+        try:
+            data = base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+        except ValueError:
+            data = None
+        r = Reader(off)
+        r.need("scan.text", data is not None and b64(data) == text, 1)
+        return read_scan(data, off)
+    return read_scan(raw(case["bytes"]), off)
+
+
+def make_scan(world):
+    note = b"\x01\x01" + world.tablet.public + x25519_public(ANNA_SECRETS[3])
+    good = [{"name": "a phone", "in": {"sign": note[2:34].hex(), "seal": note[34:].hex()}, "bytes": note.hex(), "out": {"text": b64(note)}}]
+    bad = []
+
+    def no(name, step, data, error="damaged"):
+        bad.append({"name": name, "bytes": data.hex(), "context": {}, "error": error, "step": step})
+
+    no("empty", 1, b"")
+    no("version 2", 1, put(note, 0, b"\x02"), "too new")
+    no("cut short", 1, note[:65])
+    no("a byte too many", 1, note + b"\0")
+    no("suite 2", 1, put(note, 1, b"\x02"), "too new")
+    no("a refused sign key", 2, put(note, 2, bytes(32)))
+    no("a seal key with its top bit set", 2, put(note, 65, bytes([note[65] | 0x80])))
+    for name, text in (("padded", b64(note) + "="), ("another alphabet", "+" + b64(note)[1:])):
+        bad.append({"name": name, "text": text, "context": {}, "error": "damaged", "step": 1})
+    return {"good": good, "bad": bad}
+
+
+########## 2.10 Recovery key ##########
+
+CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+
+
+def shown(r):
+    value = int.from_bytes(r + base.h(base.label(b"recovery check"), r)[:4], "big")
+    text = "".join(CROCKFORD[(value >> (5 * i)) & 31] for i in range(31, -1, -1))
+    return "-".join(text[i : i + 4] for i in range(0, 32, 4))
+
+
+def read_recovery(typed, off):
+    r = Reader(off)
+    text = typed.replace(" ", "").replace("-", "").upper().translate(str.maketrans("OIL", "011"))
+    r.need("recovery.alphabet", all(c in CROCKFORD for c in text), 1)
+    r.need("recovery.length", len(text) == 32, 1)
+    value = 0
+    for c in text:
+        value = value * 32 + CROCKFORD.find(c)
+    data = (value % 2**160).to_bytes(20, "big")
+    r.need("recovery.check", base.h(base.label(b"recovery check"), data[:16])[:4] == data[16:], 2)
+    return data[:16]
+
+
+def judge_recovery(doc, case, off):
+    return read_recovery(case["text"], off)
+
+
+def make_recovery(world):
+    good, bad = [], []
+    fixed = bytes(range(16))
+    assert base.h(base.label(b"recovery check"), fixed)[:4].hex() == "6144cf03"
+    assert shown(fixed) == "000G-40R4-0M30-E209-185G-R38E-1XGM-9KR3"
+    for name, r in (("the fixed example", fixed), ("all ones", fill(0xFF, 16))):
+        seed = expand(extract(b"", r), base.label(b"recovery sign") + ANNA, 32)
+        secret = expand(extract(b"", r), base.label(b"recovery seal") + ANNA, 32)
+        public = base.ed25519_public(seed)
+        good.append(
+            {
+                "name": name,
+                "in": {"r": r.hex(), "user": ANNA.hex()},
+                "text": shown(r),
+                "out": {"check": base.h(base.label(b"recovery check"), r)[:4].hex(), "sign_seed": seed.hex(), "sign": public.hex(), "device": base.device_id(public).hex(), "seal_secret": secret.hex(), "seal": x25519_public(secret).hex()},
+            }
+        )
+    text = shown(fixed)
+    typed = text.replace("-", " ").lower().replace("0", "o").replace("1", "l")
+    good.append({"name": "typed by hand", "text": " " + typed.replace("l", "I", 1), "out": {"r": fixed.hex()}})
+
+    def no(name, step, text):
+        bad.append({"name": name, "text": text, "context": {}, "error": "damaged", "step": step})
+
+    no("empty", 1, "")
+    no("a character short", 1, text[:-1])
+    no("a character too many", 1, "0" + text)
+    no("far too long", 1, text + text)
+    no("a U", 1, "U" + text[1:])
+    no("a line break", 1, text + "\n")
+    no("a typo", 2, text[:-1] + "4")
+    return {"good": good, "bad": bad}
+
+
 ########## Making, checking and mutating ##########
 
 FORMATS = {
     "header": (make_header, judge_header),
     "seal": (make_seal, judge_seal),
     "message": (make_message, judge_message),
+    "file": (make_file, judge_file),
+    "record": (make_record, judge_record),
+    "note": (make_note, judge_note),
+    "scan": (make_scan, judge_scan),
+    "recovery": (make_recovery, judge_recovery),
 }
 
 
@@ -1007,9 +1578,14 @@ def expected_outcome(case):
     return (case.get("error", "good"), case.get("step", 0))
 
 
+def readable(case):
+    """Whether the case can be read here: the long good ones are only hashes."""
+    return "sha256" not in case and not (case.get("out", {}).keys() >= {"stored", "sha256"})
+
+
 def validate(name, doc, judge):
     for case in doc["good"]:
-        if "bytes" not in case:
+        if not readable(case):
             continue
         assert outcome(judge, doc, case) == ("good", 0), (name, case["name"], outcome(judge, doc, case))
     for case in doc["bad"]:
@@ -1021,7 +1597,7 @@ def mutate(name, doc, judge, checks):
     own = ("body.", "reactions.") if name == "message" else ()
     checks = [c for c in checks if c.startswith((name + ".",) + own)]
     missed = []
-    cases = [c for c in doc["bad"] + doc["good"] if "bytes" in c]
+    cases = doc["bad"] + [c for c in doc["good"] if readable(c)]
     for check in sorted(checks):
         off = frozenset([check])
         for case in cases:

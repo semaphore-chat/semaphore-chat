@@ -87,6 +87,22 @@ pub enum Reason {
     Json,
     #[error("content is over a limit")]
     Limits,
+    #[error("the file is not the size it should be, or a chunk is missing or extra")]
+    Chunks,
+    #[error("the number or the hash does not follow the record before")]
+    Chain,
+    #[error("for another user or device")]
+    Receiver,
+    #[error("not this device's own add entry")]
+    AddEntry,
+    #[error("not the device that added this one")]
+    SigningDevice,
+    #[error("not base64url")]
+    Encoding,
+    #[error("key: {0}")]
+    PublicKey(KeyError),
+    #[error("that is not a recovery key")]
+    RecoveryCheck,
 }
 
 /// Why something was not written.
@@ -108,4 +124,10 @@ pub enum WriteError {
     Members,
     #[error("record number is out of range")]
     RecordNumber,
+    #[error("the record before is of another chat")]
+    Chat,
+    #[error("a chunk of this length does not belong here")]
+    Chunk,
+    #[error("that device was not added to this list by this key")]
+    NotAdded,
 }
