@@ -129,7 +129,8 @@ class AppFlowJvmTest {
     }
 
     /** One run of the app: the host, the store and the model, as SemaphoreHost builds them. */
-    private class Run(
+    private inner class Run(
+        val dir: File,
         val host: MobileHost,
         val model: AppModel,
         val scope: CoroutineScope,
@@ -137,6 +138,11 @@ class AppFlowJvmTest {
         val core: CountingCore,
     ) {
         fun close() {
+            // The server is remembered by a job of its own after the sign-in, which a shutdown right
+            // behind it can drop: the next launch would then have no server to restore.
+            if (host.core().session() is SessionState.SignedIn) {
+                until("the server to be remembered") { File(dir, "last-server").exists() }
+            }
             assertTrue(host.flush(2_000u))
             pipe.close()
             scope.cancel()
@@ -303,6 +309,7 @@ class AppFlowJvmTest {
             ?: CoreStore(host.core(), scope, pipe.events)
         val core = CountingCore(host.core(), offline)
         return Run(
+            dir,
             host,
             AppModel(
                 core, store, scope, last, host.lastServer(), networks,

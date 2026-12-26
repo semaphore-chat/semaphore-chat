@@ -2,9 +2,9 @@
 //!
 //! `semaphore-ffi` stays core-only, so it builds anywhere with no C toolchain. This crate links
 //! `semaphore-net` (which compiles ring) and builds what a working core needs: the secret-backed
-//! `HttpBackend`, the `SocketRealtime` socket, and a Tokio runtime that both run on. It then hands
-//! the core to `semaphore-ffi` with [`SemaphoreCore::with_runtime`], which spawns core's driver
-//! there and runs every command there too.
+//! `HttpBackend`, the `SocketRealtime` socket, and a Tokio runtime that both run on
+//! (`semaphore_net::open_server`). It then hands the core to `semaphore-ffi` with
+//! [`SemaphoreCore::with_runtime`], which runs every command there too.
 //!
 //! The app loads this one library. Its UniFFI exports and `semaphore-ffi`'s end up in the same
 //! `.so` (the `pub use` below keeps ffi's linked), and `uniffi-bindgen --library` writes the
@@ -34,20 +34,18 @@ mod update;
 /// Linked into this library so its exports (the whole core surface) are in the same `.so`.
 pub use semaphore_ffi;
 
+use semaphore_core::Core;
 use semaphore_core::model::{SessionState, ViewKey};
 use semaphore_core::platform::{
     Clock, CoreError, CoreEvent, EventSink, MediaEngine, SecretStore as CoreSecretStore,
 };
-use semaphore_core::realtime::Realtime as _;
 use semaphore_core::servers;
-use semaphore_core::{Core, Services};
 use semaphore_ffi::{CoreListener, ForeignMedia, MediaEngineHost, SemaphoreCore, WallClock};
-use semaphore_net::socket::SocketConfig;
 use semaphore_net::third_party::PreviewFetcher;
 pub use semaphore_net::third_party::ThirdPartyKind;
 #[cfg(feature = "test-support")]
 use semaphore_net::third_party::destinations::Destinations;
-use semaphore_net::{ClientInfo, HttpBackend, SocketRealtime};
+use semaphore_net::{ClientInfo, HttpBackend, ServerAt, ServerStack, Shared, open_server};
 use std::io::Write as _;
 use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
@@ -166,8 +164,7 @@ const REFRESH_WAIT: Duration = Duration::from_secs(3);
 #[derive(uniffi::Object)]
 pub struct MobileHost {
     core: Arc<SemaphoreCore>,
-    backend: HttpBackend,
-    realtime: Arc<SocketRealtime>,
+    stack: ServerStack,
     remember: Arc<Remember>,
     runtime: Mutex<Option<tokio::runtime::Runtime>>,
     last_server: Option<String>,
@@ -258,43 +255,43 @@ fn build(
         }
     })?;
     let store_failure = Arc::new(Mutex::new(None));
-    let backend = HttpBackend::restoring(
+    let shared = Shared::new(
+        runtime.handle().clone(),
+        Arc::new(ForeignClock(clock)),
         Arc::new(Secrets {
             store: secrets,
             failure: store_failure.clone(),
         }),
-        last_server.clone(),
         client,
+        config.app_version,
+        servers::legacy_address(&data_dir).as_deref(),
     );
-    let realtime = SocketRealtime::new(SocketConfig::new("unused"), backend.clone());
     let remember = Arc::new(Remember {
-        core: Mutex::new(None),
-        backend: backend.clone(),
+        stack: Mutex::new(None),
         data_dir,
         runtime: runtime.handle().clone(),
         remembered: Mutex::new(last_server.clone()),
         writing: Mutex::new(()),
     });
-    let core = Core::with_services(
-        Arc::new(ForeignClock(clock)),
+    let stack = open_server(
+        &shared,
+        ServerAt::Movable {
+            last_server: last_server.as_deref(),
+        },
         Arc::new(Sink {
             listener,
             remember: remember.clone(),
         }),
-        Services {
-            backend: Arc::new(backend.clone()),
-            realtime: realtime.clone(),
-            media: media.map(|host| Arc::new(ForeignMedia::new(host)) as Arc<dyn MediaEngine>),
-        },
-    );
-    realtime.attach(core.clone());
-    core.set_app_version(config.app_version);
-    *lock(&remember.core) = Some(core.clone());
-    let core = SemaphoreCore::with_runtime(core, runtime.handle().clone());
+        media.map(|host| Arc::new(ForeignMedia::new(host)) as Arc<dyn MediaEngine>),
+    )
+    .map_err(|error| StartError::Failed {
+        reason: error.to_string(),
+    })?;
+    *lock(&remember.stack) = Some((stack.core().clone(), stack.backend().clone()));
+    let core = SemaphoreCore::with_runtime(stack.core().clone(), runtime.handle().clone());
     Ok(Arc::new(MobileHost {
         core,
-        backend,
-        realtime,
+        stack,
         remember,
         runtime: Mutex::new(Some(runtime)),
         last_server,
@@ -320,7 +317,8 @@ impl MobileHost {
     /// passes, and says which. Call it when the app goes to the background. Blocks: not on the UI
     /// thread.
     pub fn flush(&self, timeout_ms: u32) -> bool {
-        self.backend
+        self.stack
+            .backend()
             .flush(Duration::from_millis(u64::from(timeout_ms)))
     }
 
@@ -444,19 +442,14 @@ impl MobileHost {
             return;
         };
         self.core.core().shutdown();
-        let backend = self.backend.clone();
-        let realtime = self.realtime.clone();
-        // `disconnect` may spawn, so it runs inside the runtime.
-        let paused = runtime.block_on(async move {
-            let paused = backend.pause_refreshes(REFRESH_WAIT).await;
-            realtime.disconnect();
-            paused
-        });
+        let backend = self.stack.backend();
+        let paused = runtime.block_on(backend.pause_refreshes(REFRESH_WAIT));
+        self.stack.close();
         if paused.is_none() {
             log::warn!("a token refresh was still running at shutdown; its new token may be lost");
         }
         runtime.shutdown_timeout(Duration::from_secs(2));
-        if !self.backend.flush(Duration::from_secs(3)) {
+        if !backend.flush(Duration::from_secs(3)) {
             log::warn!("the secret store didn't finish its writes before shutdown");
         }
         self.release();
@@ -466,8 +459,8 @@ impl MobileHost {
     /// Breaks the references back to the core (the socket's and the remembered server's), so the
     /// core, the backend and its store thread are freed once the host's last handle goes.
     fn release(&self) {
-        self.realtime.detach();
-        lock(&self.remember.core).take();
+        self.stack.close();
+        lock(&self.remember.stack).take();
     }
 }
 
@@ -538,10 +531,9 @@ pub fn write_last_server(data_dir: &Path, url: &str) -> std::io::Result<()> {
 /// Keeps `servers.json` with the session, and remembers the server once a session on it is
 /// signed in: desktop's `record_server`.
 struct Remember {
-    /// Set right after the core is built, before anything can sign in; cleared at shutdown,
+    /// Set right after the stack is open, before anything can sign in; cleared at shutdown,
     /// because the core holds this (through its sink) and would otherwise never be freed.
-    core: Mutex<Option<Core>>,
-    backend: HttpBackend,
+    stack: Mutex<Option<(Core, HttpBackend)>>,
     data_dir: PathBuf,
     runtime: tokio::runtime::Handle,
     /// The server last written to the file: set only once a write has succeeded, so a failed one
@@ -553,7 +545,7 @@ struct Remember {
 
 impl Remember {
     fn session_changed(self: &Arc<Self>) {
-        let Some(core) = lock(&self.core).clone() else {
+        let Some((core, backend)) = lock(&self.stack).clone() else {
             return;
         };
         // Off the caller's thread, which may be the UI's. One job at a time, each writing what
@@ -562,7 +554,7 @@ impl Remember {
         // Detached: the job holds its own Arc, and a runtime already shut down just drops it.
         drop(self.runtime.spawn_blocking(move || {
             let _writing = lock(&this.writing);
-            let Some(url) = this.backend.server_url() else {
+            let Some(url) = backend.server_url() else {
                 return;
             };
             // Before `last-server` changes: a list rebuilt now is rebuilt from the old one.

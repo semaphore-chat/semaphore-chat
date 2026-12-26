@@ -16,6 +16,24 @@ impl SessionBackend for HttpBackend {
         if self.inner.lock().server_url.as_deref() == Some(url.as_str()) {
             return;
         }
+        // One server's backend: it goes nowhere, rather than send what was meant for another
+        // server to its own.
+        if self
+            .inner
+            .pin
+            .as_ref()
+            .is_some_and(|pin| *pin != server_address(&url))
+        {
+            log::error!("refused to point a server's backend at another address");
+            let mut state = self.inner.lock();
+            state.next_generation();
+            state.server_url = None;
+            state.anon = None;
+            state.authed = None;
+            state.access = None;
+            state.refresh = None;
+            return;
+        }
         let anon = self.inner.build(&url, None);
         let mut state = self.inner.lock();
         if state.server_url.as_deref() == Some(url.as_str()) {
@@ -54,6 +72,14 @@ impl SessionBackend for HttpBackend {
 
     async fn reread_session(&self, server_url: String) -> SessionStorage {
         let url = server_url.trim_end_matches('/').to_owned();
+        if self
+            .inner
+            .pin
+            .as_ref()
+            .is_some_and(|pin| *pin != server_address(&url))
+        {
+            return self.session_storage();
+        }
         let generation = {
             let state = self.inner.lock();
             // There is a session: nothing to read.

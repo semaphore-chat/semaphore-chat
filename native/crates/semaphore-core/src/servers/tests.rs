@@ -447,3 +447,37 @@ fn several_accounts_and_none_in_use_wait_for_the_session() {
     assert_eq!(dir.list().last.unwrap().as_str(), "000000000000000b");
     assert_eq!(dir.list().servers.len(), 3);
 }
+
+#[test]
+fn of_several_legacy_entries_one_owns_the_old_files() {
+    let entry = |id: &str, url: &str, legacy: bool| {
+        format!(r#"{{"id":"{id}","url":"{url}","legacy":{legacy}}}"#)
+    };
+    let list = |last: &str, entries: &[String]| -> ServerList {
+        serde_json::from_str(&format!(
+            r#"{{"version":1,"last":"{last}","servers":[{}]}}"#,
+            entries.join(",")
+        ))
+        .unwrap()
+    };
+    let (one, two, three) = ("1111111111111111", "2222222222222222", "3333333333333333");
+    let both = [entry(one, A, true), entry(two, B, true)];
+    assert_eq!(list(two, &both).legacy_owner().unwrap().url, B);
+    let newer = [entry(one, A, true), entry(three, B, false)];
+    assert_eq!(list(three, &newer).legacy_owner().unwrap().url, A);
+    assert!(
+        list(three, &[entry(three, B, false)])
+            .legacy_owner()
+            .is_none()
+    );
+}
+
+#[test]
+fn the_old_files_belong_to_last_server_and_without_one_to_the_lists_owner() {
+    let dir = Dir::new();
+    assert_eq!(legacy_address(&dir.0), None);
+    sign_in(&dir, A, "u1");
+    assert_eq!(legacy_address(&dir.0).as_deref(), Some(A));
+    std::fs::remove_file(dir.0.join(LAST_SERVER_FILE)).unwrap();
+    assert_eq!(legacy_address(&dir.0).as_deref(), Some(A));
+}
