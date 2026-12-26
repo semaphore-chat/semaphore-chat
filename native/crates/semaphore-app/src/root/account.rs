@@ -1,64 +1,30 @@
-//! W3's signed-in wiring: profiles, the settings page, Home and creating a community.
+//! The settings page (`Route::Settings { tab }`), one `SettingsScreen` per session: notifications
+//! (W2's section, unchanged), voice and video (the local settings, applied to the engine at once),
+//! appearance (`Core::appearance`, drawn by the whole app as soon as it's read) and the desktop app
+//! (close to tray, `semaphore://` links, link preview images).
 //!
-//! - **Profiles.** A click on a user (a message's author or avatar, a mention, a member, a friend's
-//!   "View Profile", a one-to-one DM's name) opens `ProfileModal` over the shell; "View Profile"
-//!   goes to `Route::Profile`, and on this user's own page "Edit Profile" to `Route::ProfileEdit`,
-//!   whose pictures come from the file picker (`crate::pick_files`). Driven by `Core::profile`,
-//!   `Core::profile_edit` and `Core::update_profile`.
-//! - **Settings** (`Route::Settings { tab }`), one `SettingsScreen` per session: notifications
-//!   (W2's section, unchanged), voice and video (the local settings, applied to the engine at once),
-//!   appearance (`Core::appearance`, drawn by the whole app as soon as it's read), sessions, and the
-//!   desktop app (close to tray, `semaphore://` links, link preview images).
-//! - **Home** (`Route::Home`): `HomeScreen`, or `ZeroCommunityGate` for someone in no community.
-//!   "Create a community" there and the rail's "+" open `CreateCommunityForm`; a created community
-//!   opens.
-//! - **`CoreEvent::DesktopSignedIn`**: a banner until dismissed, with a way to the sessions.
+//! What belongs to one server (profiles, sessions, Home, creating a community, the new sign-in
+//! banner) is in `server_account.rs`.
 
 use super::AppRoot;
 use crate::settings::{InputMode, MicQuality, ShareSize};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::CoreEvent;
-use semaphore_core::model::{
-    AdminPage, ChannelKind, DraftFile, InstanceInviteDraft, LoadState, ProfileView, SessionState,
-    ShareResolution, ViewKey,
-};
-use semaphore_core::platform::CoreError;
-use semaphore_ui::home::{
-    CreateCommunityEvent, CreateCommunityForm, HomeData, HomeEvent, HomeMention, HomeScreen,
-    HomeVoiceChannel, INVITE_DAYS, INVITE_USES, InviteCardModel, InviteCommunity, InviteEvent,
-    InviteNotice, NOTICE_COPY_FAILED, NOTICE_COPY_FAILED_AFTER_CREATE, NOTICE_CREATE_FAILED,
-    Section, ZeroCommunityGate, quick_invite_targets,
-};
-use semaphore_ui::kit::{Alert, Button, Severity, ToastRequest};
+use semaphore_core::model::{LoadState, SessionState, ShareResolution, ViewKey};
+use semaphore_ui::kit::Severity;
 use semaphore_ui::nav::Route;
-use semaphore_ui::profile::{
-    FriendAction, ProfileActions, ProfileEditEvent, ProfileEditForm, ProfileEvent, ProfileMember,
-    ProfileModal, ProfilePage, ProfileRole,
-};
 use semaphore_ui::settings::{
     AppearanceEvent, AppearanceSettings, CameraTestEvent, DesktopAppEvent, DesktopAppSettings,
     DesktopAppState, DeviceLists, DeviceOption, EncoderOption, LinkHandler, PrivacyEvent,
-    PrivacySettings, Processing, SessionsEvent, SessionsSettings, SettingsScreen,
-    SettingsShellEvent, SettingsTab, ShareQuality, VoiceLimits, VoiceSettingsEvent,
-    VoiceVideoSettings, VoiceVideoState,
+    PrivacySettings, Processing, SettingsScreen, SettingsShellEvent, SettingsTab, ShareQuality,
+    VoiceLimits, VoiceSettingsEvent, VoiceVideoSettings, VoiceVideoState,
 };
 
 /// How often the mic test's meter is fed while a test runs.
 const MIC_TEST_POLL: std::time::Duration = std::time::Duration::from_millis(50);
 /// How often the camera test looks for preview frames while a test runs.
 const CAMERA_TEST_POLL: std::time::Duration = std::time::Duration::from_millis(50);
-
-/// A desktop app signed in to this account: where from, and when.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DesktopSignIn {
-    pub ip_address: Option<String>,
-    pub at_ms: i64,
-}
-
-/// How long the invite card's notice stays, as the web's snackbar.
-/// The invite card's notices' subject: one at a time, a newer one replaces the last.
-pub(super) const INVITE_NOTICE: &str = "home-invite-notice";
 
 /// Which community a profile card is opened from, for its roles and "Member since".
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -114,19 +80,6 @@ mod profile_from_tests {
 #[derive(Default)]
 pub(super) struct Account {
     pub(super) settings: Option<Entity<SettingsScreen>>,
-    modal: Option<Entity<ProfileModal>>,
-    /// The community the profile card was opened in, for its roles and "Member since".
-    modal_community: Option<String>,
-    page: Option<Entity<ProfilePage>>,
-    edit: Option<Entity<ProfileEditForm>>,
-    home: Option<Entity<HomeScreen>>,
-    gate: Option<Entity<ZeroCommunityGate>>,
-    /// Home's invite card: the app's part (in flight, the last code, the notice), while
-    /// `refresh_home` adds what core knows.
-    invite: InviteCardModel,
-    /// Takes the invite card's notice away after a while, as the web's snackbar hides.
-    create: Option<Entity<CreateCommunityForm>>,
-    desktop_sign_in: Option<DesktopSignIn>,
     links: LinkHandler,
     /// W4: the settings page's mic test while it runs, and the task feeding its meter. Dropping it
     /// closes the mic.
@@ -138,15 +91,13 @@ pub(super) struct Account {
     appearance_read_failed: bool,
     /// The outcome of the last "Export logs", shown under the button.
     logs_note: Option<(Severity, String)>,
-    subscriptions: Vec<Subscription>,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl AppRoot {
     /// The session's account screens, with the shell.
     pub(super) fn build_account(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let screen = cx.new(|cx| SettingsScreen::new(window, cx));
-        let home = cx.new(HomeScreen::new);
-        let gate = cx.new(ZeroCommunityGate::new);
         let (notifications, voice, appearance, privacy, sessions, desktop) = {
             let screen = screen.read(cx);
             (
@@ -164,23 +115,16 @@ impl AppRoot {
         voice.update(cx, |voice, cx| voice.set_limits(VoiceLimits::default(), cx));
         let zoom_percent = self.settings.get().zoom_percent;
         appearance.update(cx, |tab, cx| tab.set_zoom(zoom_percent, window, cx));
-        let clock = self.config.time.now;
-        sessions.update(cx, |sessions, cx| sessions.set_clock(clock, cx));
         self.account = Account {
-            subscriptions: vec![
+            _subscriptions: vec![
                 cx.subscribe_in(&screen, window, Self::on_settings_shell),
                 cx.subscribe_in(&voice, window, Self::on_voice_settings),
                 cx.subscribe_in(&appearance, window, Self::on_appearance),
                 cx.subscribe_in(&privacy, window, Self::on_privacy),
                 cx.subscribe_in(&screen.read(cx).language(), window, Self::on_language),
-                cx.subscribe_in(&sessions, window, Self::on_sessions),
                 cx.subscribe_in(&desktop, window, Self::on_desktop_settings),
-                cx.subscribe_in(&home, window, Self::on_home),
-                cx.subscribe_in(&gate, window, Self::on_home),
             ],
             settings: Some(screen),
-            home: Some(home),
-            gate: Some(gate),
             ..Account::default()
         };
         // W2's notification settings section, now the settings page's first tab.
@@ -195,7 +139,10 @@ impl AppRoot {
         self.start_dictionary(cx);
         self.refresh_desktop_tab(cx);
         self.refresh_links(cx);
-        self.refresh_home(cx);
+        let invite_dismissed = self.settings.get().home_invite_dismissed;
+        self.server_root.update(cx, |server, cx| {
+            server.build_account(sessions, invite_dismissed, window, cx)
+        });
     }
 
     /// Signed out: nothing of this session's account stays.
@@ -204,44 +151,15 @@ impl AppRoot {
     }
 
     pub(super) fn account_on_core(&mut self, event: &CoreEvent, cx: &mut Context<Self>) {
+        self.server_root
+            .update(cx, |server, cx| server.account_on_core(event, cx));
         match event {
-            CoreEvent::ViewChanged {
-                view: ViewKey::Profile { user_id },
-            } => self.refresh_profile(user_id, cx),
-            CoreEvent::ViewChanged {
-                view: ViewKey::Members { community_id },
-            } if self.account.modal_community.as_deref() == Some(community_id.as_str()) => {
-                self.refresh_profile_member(cx)
-            }
-            CoreEvent::ViewChanged {
-                view: ViewKey::ProfileEdit,
-            } => self.refresh_profile_edit(cx),
-            CoreEvent::ViewChanged {
-                view: ViewKey::Sessions,
-            } => self.refresh_sessions(cx),
             CoreEvent::ViewChanged {
                 view: ViewKey::Appearance,
             } => self.refresh_appearance(cx),
             CoreEvent::ViewChanged {
                 view: ViewKey::Dictionary,
             } => self.refresh_dictionary(cx),
-            CoreEvent::ViewChanged {
-                view:
-                    ViewKey::Communities
-                    | ViewKey::Channels { .. }
-                    | ViewKey::DirectMessages
-                    | ViewKey::InstancePermissions
-                    | ViewKey::CommunityPermissions { .. },
-            } => self.refresh_home(cx),
-            CoreEvent::DesktopSignedIn {
-                ip_address, at_ms, ..
-            } => {
-                self.account.desktop_sign_in = Some(DesktopSignIn {
-                    ip_address: ip_address.clone(),
-                    at_ms: *at_ms,
-                });
-                cx.notify();
-            }
             _ => {}
         }
     }
@@ -263,67 +181,26 @@ impl AppRoot {
             self.stop_mic_test(cx);
             self.stop_camera_test(cx);
         }
+        if let Route::Settings { tab } = route
+            && let Some(screen) = self.account.settings.clone()
+            && screen.read(cx).tab() != *tab
+        {
+            screen.update(cx, |screen, cx| screen.set_tab(*tab, cx));
+        }
+        let max_file_bytes = self.max_file_bytes();
+        let opened = self.server_root.update(cx, |server, cx| {
+            server.account_navigated(route, max_file_bytes, window, cx)
+        });
+        if let Some(opened) = opened {
+            self.replay_profile_opened(&opened.page, &opened.user_id, opened.own, window, cx);
+        }
         match route {
-            Route::Settings { tab } => {
-                if let Some(screen) = self.account.settings.clone()
-                    && screen.read(cx).tab() != *tab
-                {
-                    screen.update(cx, |screen, cx| screen.set_tab(*tab, cx));
-                }
-                // As the web's list refetching when it mounts: another device's sign-in comes with
-                // no event to this one.
-                if *tab == SettingsTab::Sessions
-                    && let Some(core) = self.core(cx)
-                {
-                    core.invalidate(&semaphore_core::cache::keys::op(
-                        semaphore_core::cache::keys::SESSIONS,
-                    ));
-                }
-                self.refresh_sessions(cx);
+            Route::Settings { .. } => {
                 self.refresh_voice_tab(window, cx);
                 self.refresh_desktop_tab(cx);
                 self.refresh_links(cx);
             }
-            Route::Profile { user_id } => {
-                if self
-                    .account
-                    .page
-                    .as_ref()
-                    .is_none_or(|page| page.read(cx).user_id() != user_id)
-                {
-                    let page = cx.new(|cx| ProfilePage::new(user_id.clone(), cx));
-                    self.account.subscriptions.push(cx.subscribe_in(
-                        &page,
-                        window,
-                        Self::on_profile,
-                    ));
-                    let own = self.my_id(cx).as_deref() == Some(user_id.as_str());
-                    self.replay_profile_opened(&page, user_id, own, window, cx);
-                    self.account.page = Some(page);
-                }
-                self.refresh_profile(user_id, cx);
-            }
             Route::Invite { invite_code } => self.signed_in_invite(invite_code, window, cx),
-            Route::ProfileEdit => {
-                let form = cx.new(|cx| ProfileEditForm::new(window, cx));
-                self.account.subscriptions.push(cx.subscribe_in(
-                    &form,
-                    window,
-                    Self::on_profile_edit,
-                ));
-                if let Some(max) = self
-                    .server_info
-                    .as_ref()
-                    .and_then(|info| info.max_file_bytes)
-                {
-                    form.update(cx, |form, cx| form.set_max_file_bytes(Some(max), cx));
-                }
-                self.account.edit = Some(form);
-                if let Some(me) = self.my_id(cx) {
-                    self.refresh_profile(&me, cx);
-                }
-                self.refresh_profile_edit(cx);
-            }
             _ => {}
         }
     }
@@ -333,7 +210,7 @@ impl AppRoot {
         self.account.settings.clone()
     }
 
-    /// The middle column for the routes this module owns.
+    /// The middle column for the routes this module owns, and the server's account routes.
     pub(super) fn account_content(&self, route: &Route, cx: &App) -> Option<AnyElement> {
         match route {
             Route::Settings { .. } => self
@@ -341,41 +218,8 @@ impl AppRoot {
                 .settings
                 .clone()
                 .map(IntoElement::into_any_element),
-            Route::Profile { .. } => self.account.page.clone().map(IntoElement::into_any_element),
-            Route::ProfileEdit => self.account.edit.clone().map(IntoElement::into_any_element),
             Route::Invite { invite_code } => self.signed_in_invite_element(invite_code),
-            Route::Home => {
-                let communities = self.home_communities(cx);
-                if ZeroCommunityGate::applies(&communities) {
-                    self.account.gate.clone().map(IntoElement::into_any_element)
-                } else {
-                    let _ = cx;
-                    self.account.home.clone().map(IntoElement::into_any_element)
-                }
-            }
-            _ => None,
-        }
-    }
-
-    /// The account's dialogs and banner over the shell.
-    pub(super) fn account_overlays(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let mut overlays: Vec<AnyElement> = Vec::new();
-        if let Some(modal) = &self.account.modal {
-            overlays.push(modal.clone().into_any_element());
-        }
-        if let Some(form) = &self.account.create {
-            overlays.push(form.clone().into_any_element());
-        }
-        if let Some(signed_in) = &self.account.desktop_sign_in {
-            overlays.push(self.desktop_sign_in_banner(signed_in, cx));
-        }
-        overlays
-    }
-
-    fn my_id(&self, cx: &App) -> Option<String> {
-        match self.core(cx)?.session() {
-            SessionState::SignedIn { me } => Some(me.id),
-            _ => None,
+            _ => self.server_root.read(cx).account_content(route),
         }
     }
 
@@ -385,7 +229,7 @@ impl AppRoot {
         }
     }
 
-    fn shell_back(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn shell_back(&mut self, cx: &mut Context<Self>) {
         if let Some(shell) = self.shell.clone() {
             shell.update(cx, |shell, cx| shell.go_back(cx));
         }
@@ -397,261 +241,6 @@ impl AppRoot {
     }
 
     // ---- Profiles. ----
-
-    /// The profile card for this user, over whatever is on screen. `from` says which community's
-    /// roles and "Member since" it shows: the caller knows, the page under it may not (a call's
-    /// participant menu over another community's channel).
-    pub fn open_profile(
-        &mut self,
-        user_id: String,
-        from: ProfileFrom,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if user_id.is_empty() {
-            return;
-        }
-        let modal = cx.new(|cx| ProfileModal::new(user_id.clone(), cx));
-        self.account
-            .subscriptions
-            .push(cx.subscribe_in(&modal, window, Self::on_profile));
-        self.account.modal = Some(modal);
-        let here = self.shell.as_ref().and_then(|shell| {
-            shell
-                .read(cx)
-                .nav()
-                .current()
-                .community_id()
-                .map(str::to_owned)
-        });
-        self.account.modal_community = from.community(here);
-        self.refresh_profile(&user_id, cx);
-        self.refresh_profile_member(cx);
-        cx.notify();
-    }
-
-    /// The open card's roles and "Member since", from the members of the community it was opened
-    /// in (`Core::members`, which loads them if they haven't been). Not there (yet): none.
-    fn refresh_profile_member(&mut self, cx: &mut Context<Self>) {
-        let (Some(core), Some(modal), Some(community_id)) = (
-            self.core(cx),
-            self.account.modal.clone(),
-            self.account.modal_community.clone(),
-        ) else {
-            return;
-        };
-        let user_id = modal.read(cx).user_id().to_owned();
-        // None while core reads the styles or online list again: the card keeps what it shows.
-        let Some(list) = core.members(community_id) else {
-            return;
-        };
-        let member = list
-            .members
-            .into_iter()
-            .find(|member| member.user.id == user_id)
-            .map(|member| ProfileMember {
-                roles: member
-                    .roles
-                    .into_iter()
-                    .map(|role| ProfileRole {
-                        name: role.name,
-                        colour: role.colour,
-                    })
-                    .collect(),
-                joined_at_ms: member.joined_at_ms,
-            });
-        modal.update(cx, |modal, cx| modal.set_member(member, cx));
-    }
-
-    /// Whose profile card is open, for the rig.
-    pub fn profile_open(&self, cx: &App) -> Option<String> {
-        self.account
-            .modal
-            .as_ref()
-            .map(|modal| modal.read(cx).user_id().to_owned())
-    }
-
-    fn profile_actions(&self, user_id: &str, cx: &App) -> ProfileActions {
-        let Some(core) = self.core(cx) else {
-            return ProfileActions::default();
-        };
-        let friends = core.friends();
-        let friend = if friends.friends.iter().any(|row| row.user.id == user_id) {
-            FriendAction::Friends
-        } else if friends
-            .incoming
-            .iter()
-            .chain(&friends.outgoing)
-            .any(|row| row.user.id == user_id)
-        {
-            FriendAction::Pending
-        } else {
-            FriendAction::Add
-        };
-        ProfileActions {
-            can_message: true,
-            friend,
-        }
-    }
-
-    fn refresh_profile(&mut self, user_id: &str, cx: &mut Context<Self>) {
-        let Some(core) = self.core(cx) else {
-            return;
-        };
-        let wanted = |id: &str| id == user_id;
-        let view = || core.profile(user_id.to_owned());
-        let actions = self.profile_actions(user_id, cx);
-        if let Some(modal) = self.account.modal.clone()
-            && wanted(modal.read(cx).user_id())
-        {
-            let view = view();
-            modal.update(cx, |modal, cx| {
-                modal.set_view(view, cx);
-                modal.set_actions(actions, cx);
-            });
-        }
-        if let Some(page) = self.account.page.clone()
-            && wanted(page.read(cx).user_id())
-        {
-            let view = view();
-            page.update(cx, |page, cx| {
-                page.set_view(view, cx);
-                page.set_actions(actions, cx);
-            });
-        }
-        if let Some(form) = self.account.edit.clone()
-            && self.my_id(cx).as_deref() == Some(user_id)
-        {
-            let view: ProfileView = view();
-            // In a frame of its own: this may run inside the window's own update (a route change).
-            let window = self.window;
-            cx.defer(move |cx| {
-                window
-                    .update(cx, |_, window, cx| {
-                        form.update(cx, |form, cx| form.set_view(view, window, cx));
-                    })
-                    .ok();
-            });
-        }
-    }
-
-    fn refresh_profile_edit(&mut self, cx: &mut Context<Self>) {
-        let (Some(core), Some(form)) = (self.core(cx), self.account.edit.clone()) else {
-            return;
-        };
-        let edit = core.profile_edit();
-        form.update(cx, |form, cx| form.set_edit(edit, cx));
-    }
-
-    fn on_profile<T: 'static>(
-        &mut self,
-        _: &Entity<T>,
-        event: &ProfileEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let (Some(core), Some(exec)) = (
-            self.core(cx),
-            self.services(cx).map(|services| services.exec.clone()),
-        ) else {
-            return;
-        };
-        match event.clone() {
-            ProfileEvent::Close => {
-                self.account.modal = None;
-                cx.notify();
-            }
-            ProfileEvent::OpenPage { user_id } => {
-                self.account.modal = None;
-                self.shell_navigate(Route::Profile { user_id }, cx);
-            }
-            ProfileEvent::Edit => {
-                self.account.modal = None;
-                self.shell_navigate(Route::ProfileEdit, cx);
-            }
-            ProfileEvent::Message { user_id } => {
-                self.account.modal = None;
-                exec.run(
-                    window,
-                    cx,
-                    async move { core.create_dm(vec![user_id], None).await },
-                    |this, result, _, cx| match result {
-                        Ok(dm_id) => {
-                            this.shell_navigate(Route::DirectMessage { dm_group_id: dm_id }, cx)
-                        }
-                        Err(error) => log::warn!("opening the DM failed: {error}"),
-                    },
-                );
-            }
-            ProfileEvent::AddFriend { user_id } => {
-                let shown = user_id.clone();
-                exec.run(
-                    window,
-                    cx,
-                    async move { core.send_friend_request(user_id).await },
-                    move |this, result, _, cx| {
-                        if let Err(error) = result {
-                            log::warn!("sending a friend request failed: {error}");
-                        }
-                        this.refresh_profile(&shown, cx);
-                    },
-                );
-            }
-            ProfileEvent::Back => self.shell_back(cx),
-            ProfileEvent::Retry => core.retry_failed(),
-        }
-    }
-
-    fn on_profile_edit(
-        &mut self,
-        form: &Entity<ProfileEditForm>,
-        event: &ProfileEditEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let (Some(core), Some(exec)) = (
-            self.core(cx),
-            self.services(cx).map(|services| services.exec.clone()),
-        ) else {
-            return;
-        };
-        match event.clone() {
-            ProfileEditEvent::PickImage { slot } => {
-                let picked = crate::pick_files(
-                    crate::PickRequest {
-                        multiple: false,
-                        prompt: "Choose",
-                    },
-                    cx,
-                );
-                let form = form.downgrade();
-                cx.spawn_in(window, async move |_, cx| {
-                    let Some(path) = picked.await.and_then(|paths| paths.into_iter().next()) else {
-                        return;
-                    };
-                    let read = cx.background_spawn(async move { read_image(&path) }).await;
-                    form.update(cx, |form, cx| match read {
-                        Ok(file) => form.set_picked(slot, file, cx),
-                        Err(message) => form.set_pick_error(slot, message, cx),
-                    })
-                    .ok();
-                })
-                .detach();
-            }
-            ProfileEditEvent::Save { patch } => exec.run(
-                window,
-                cx,
-                async move { core.update_profile(*patch).await },
-                |this, result, _, cx| match result {
-                    // Saved: back to where the edit started (the profile page).
-                    Ok(()) => this.shell_back(cx),
-                    Err(error) => log::warn!("saving the profile failed: {error}"),
-                },
-            ),
-            ProfileEditEvent::Cancel => self.shell_back(cx),
-            ProfileEditEvent::Retry => core.retry_failed(),
-        }
-    }
 
     // ---- Settings. ----
 
@@ -1126,91 +715,6 @@ impl AppRoot {
         }
     }
 
-    // ---- Sessions. ----
-
-    fn sessions_tab(&self, cx: &App) -> Option<Entity<SessionsSettings>> {
-        self.account
-            .settings
-            .as_ref()
-            .map(|screen| screen.read(cx).sessions())
-    }
-
-    /// Only while the settings page is open: the list is a request of its own.
-    fn refresh_sessions(&mut self, cx: &mut Context<Self>) {
-        let on_settings = self
-            .shell
-            .as_ref()
-            .is_some_and(|shell| matches!(shell.read(cx).nav().current(), Route::Settings { .. }));
-        let (Some(core), Some(tab)) = (self.core(cx), self.sessions_tab(cx)) else {
-            return;
-        };
-        if !on_settings {
-            return;
-        }
-        let view = core.sessions();
-        let methods = core.sign_in_methods();
-        tab.update(cx, |tab, cx| {
-            tab.set_view(view, cx);
-            tab.set_sign_in_methods(methods, cx);
-        });
-    }
-
-    fn on_sessions(
-        &mut self,
-        tab: &Entity<SessionsSettings>,
-        event: &SessionsEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let (Some(core), Some(exec)) = (
-            self.core(cx),
-            self.services(cx).map(|services| services.exec.clone()),
-        ) else {
-            return;
-        };
-        let tab = tab.downgrade();
-        match event.clone() {
-            SessionsEvent::Revoke { session_id } => exec.run(
-                window,
-                cx,
-                async move { core.revoke_session(session_id).await },
-                move |_, result, _, cx| {
-                    let notice = result.err().map(|error| {
-                        (
-                            Severity::Danger,
-                            failure("Couldn't sign that device out", &error),
-                        )
-                    });
-                    tab.update(cx, |tab, cx| tab.set_notice(notice, cx)).ok();
-                },
-            ),
-            SessionsEvent::RevokeOthers => exec.run(
-                window,
-                cx,
-                async move { core.revoke_other_sessions().await },
-                move |_, result, _, cx| {
-                    let notice = match result {
-                        Ok(count) => (
-                            Severity::Success,
-                            match count {
-                                1 => "Signed out 1 other device".to_owned(),
-                                count => format!("Signed out {count} other devices"),
-                            },
-                        ),
-                        Err(error) => (
-                            Severity::Danger,
-                            failure("Couldn't sign the other devices out", &error),
-                        ),
-                    };
-                    tab.update(cx, |tab, cx| tab.set_notice(Some(notice), cx))
-                        .ok();
-                },
-            ),
-            SessionsEvent::Retry => core.retry_failed(),
-            SessionsEvent::ChangeSignIn { url } => crate::open_url(&url, cx),
-        }
-    }
-
     // ---- The desktop app. ----
 
     fn desktop_tab(&self, cx: &App) -> Option<Entity<DesktopAppSettings>> {
@@ -1456,448 +960,6 @@ impl AppRoot {
             DesktopAppEvent::ChangeServer => self.open_change_server(window, cx),
         }
     }
-
-    // ---- Home and creating a community. ----
-
-    fn home_communities(&self, cx: &App) -> Section<String> {
-        let Some(core) = self.core(cx) else {
-            return Section::Loading;
-        };
-        match core.load_state(ViewKey::Communities) {
-            LoadState::Loading => Section::Loading,
-            LoadState::Failed { error } => Section::Failed(error),
-            LoadState::Ready => {
-                Section::Ready(core.communities().into_iter().map(|row| row.id).collect())
-            }
-        }
-    }
-
-    fn refresh_home(&mut self, cx: &mut Context<Self>) {
-        let Some(core) = self.core(cx) else {
-            return;
-        };
-        if !matches!(core.session(), SessionState::SignedIn { .. }) {
-            return;
-        }
-        let communities = self.home_communities(cx);
-        let rows = core.communities();
-        let mut mentions = Vec::new();
-        let mut voice = Vec::new();
-        for community in &rows {
-            // Only communities with something to say: each one's channels are a request.
-            if community.mention_count == 0 && community.unread_count == 0 {
-                continue;
-            }
-            for channel in core.channels(community.id.clone()) {
-                if channel.mention_count > 0 {
-                    mentions.push(HomeMention {
-                        community_id: community.id.clone(),
-                        community_name: community.name.clone(),
-                        channel_id: channel.id.clone(),
-                        channel_name: channel.name.clone(),
-                        mention_count: channel.mention_count,
-                    });
-                }
-                if channel.kind == ChannelKind::Voice && !channel.voice_users.is_empty() {
-                    voice.push(HomeVoiceChannel {
-                        community_id: community.id.clone(),
-                        community_name: community.name.clone(),
-                        channel_id: channel.id,
-                        channel_name: channel.name,
-                        users: channel.voice_users,
-                    });
-                }
-            }
-        }
-        let dms = core.dm_list();
-        let unread_dms = match dms.state {
-            LoadState::Loading => Section::Loading,
-            LoadState::Failed { error } => Section::Failed(error),
-            LoadState::Ready => {
-                Section::Ready(dms.rows.into_iter().filter(|row| row.unread > 0).collect())
-            }
-        };
-        fn ready<T>(communities: &Section<String>, items: Vec<T>) -> Section<T> {
-            match communities {
-                Section::Ready(_) => Section::Ready(items),
-                Section::Failed(error) => Section::Failed(error.clone()),
-                Section::Loading => Section::Loading,
-            }
-        }
-        let invite = self.home_invite_model(&core, &communities);
-        let data = HomeData {
-            mentions: ready(&communities, mentions),
-            voice: ready(&communities, voice),
-            unread_dms,
-            communities,
-        };
-        let can_create = core.instance_permissions().can_create_community;
-        self.account.invite = invite.clone();
-        if let Some(home) = self.account.home.clone() {
-            home.update(cx, |home, cx| {
-                home.set_data(data, cx);
-                home.set_can_create_community(can_create, cx);
-                home.set_invite(invite, cx);
-            });
-        }
-        if let Some(gate) = self.account.gate.clone() {
-            gate.update(cx, |gate, cx| gate.set_can_create_community(can_create, cx));
-        }
-    }
-
-    fn on_home<T: 'static>(
-        &mut self,
-        _: &Entity<T>,
-        event: &HomeEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match event.clone() {
-            HomeEvent::OpenChannel {
-                community_id,
-                channel_id,
-            } => self.shell_navigate(
-                Route::Channel {
-                    community_id,
-                    channel_id,
-                },
-                cx,
-            ),
-            HomeEvent::OpenDm { group_id } => self.shell_navigate(
-                Route::DirectMessage {
-                    dm_group_id: group_id,
-                },
-                cx,
-            ),
-            HomeEvent::OpenNotifications => self.toggle_centre(cx),
-            HomeEvent::OpenDms => self.shell_navigate(Route::DirectMessages, cx),
-            HomeEvent::Retry(_) => {
-                if let Some(core) = self.core(cx) {
-                    core.retry_failed();
-                }
-            }
-            HomeEvent::CreateCommunity => self.open_create_community(window, cx),
-            HomeEvent::Invite(event) => self.on_invite_card(event, window, cx),
-        }
-    }
-
-    /// What Home's invite card shows: `useHomeInviteCard` and `useInvitableCommunities` - who may
-    /// create instance invites, which communities this user may invite to, and the app's own part
-    /// (a request in flight, the last code, the notice).
-    fn home_invite_model(
-        &self,
-        core: &semaphore_core::Core,
-        communities: &Section<String>,
-    ) -> InviteCardModel {
-        let instance = core.instance_permissions();
-        let previous = &self.account.invite;
-        let mut model = InviteCardModel {
-            visible: instance.can_create_invite && !self.settings.get().home_invite_dismissed,
-            can_manage: instance.admin.invites_read,
-            loading: false,
-            communities: Vec::new(),
-            creating: previous.creating,
-            code: previous.code.clone(),
-        };
-        // The instance owner skips RBAC, so their capabilities need no roles read and the button
-        // is ready at once, as the web's `isOwner` does.
-        let owner = instance.admin.is_owner;
-        if model.visible && (matches!(communities, Section::Loading) && !owner) {
-            model.loading = true;
-        } else if model.visible {
-            for community in core.communities() {
-                let permissions = core.community_permissions(community.id.clone());
-                if permissions.state == LoadState::Loading && !owner {
-                    model.loading = true;
-                }
-                if permissions.caps.create_invite {
-                    model.communities.push(InviteCommunity {
-                        id: community.id,
-                        name: community.name,
-                    });
-                }
-            }
-        }
-        model
-    }
-
-    /// The invite card's notice, as a toast (the web's snackbar): a failure is danger.
-    fn show_invite_notice(&mut self, notice: InviteNotice, cx: &mut Context<Self>) {
-        let request = ToastRequest::new(notice.text).id(INVITE_NOTICE);
-        let request = if notice.failed {
-            request.danger()
-        } else {
-            request.positive()
-        };
-        self.toasts().show(request, cx);
-    }
-
-    fn on_invite_card(&mut self, event: InviteEvent, window: &mut Window, cx: &mut Context<Self>) {
-        match event {
-            InviteEvent::QuickInvite => {
-                let (Some(core), Some(exec)) = (
-                    self.core(cx),
-                    self.services(cx).map(|services| services.exec.clone()),
-                ) else {
-                    return;
-                };
-                let targets = quick_invite_targets(&self.account.invite.communities);
-                if self.account.invite.creating || self.account.invite.loading {
-                    return;
-                }
-                self.account.invite.creating = true;
-                self.toasts().dismiss(INVITE_NOTICE, cx);
-                self.refresh_home(cx);
-                let now = i64::try_from(self.config.clock.now_ms()).unwrap_or(i64::MAX);
-                let draft = InstanceInviteDraft {
-                    community_ids: targets,
-                    max_uses: Some(INVITE_USES),
-                    valid_until_ms: Some(now + INVITE_DAYS * 24 * 60 * 60 * 1000),
-                };
-                // This session's Home: a sign-out (and maybe someone else's sign-in) before the
-                // answer makes a new one, and the answer belongs to neither.
-                let session_home = self.account.home.as_ref().map(Entity::entity_id);
-                exec.run(
-                    window,
-                    cx,
-                    async move { core.create_instance_invite(draft).await },
-                    move |this, result, _, cx| {
-                        if this.account.home.as_ref().map(Entity::entity_id) != session_home {
-                            return;
-                        }
-                        this.account.invite.creating = false;
-                        match result {
-                            Ok(code) => {
-                                let copied = this.copy_home_invite(&code, cx);
-                                this.account.invite.code = Some(code);
-                                this.show_invite_notice(
-                                    if copied {
-                                        InviteNotice::copied()
-                                    } else {
-                                        InviteNotice::failed(NOTICE_COPY_FAILED_AFTER_CREATE)
-                                    },
-                                    cx,
-                                );
-                            }
-                            Err(error) => {
-                                log::warn!("creating an invite from Home: {error}");
-                                this.show_invite_notice(
-                                    InviteNotice::failed(NOTICE_CREATE_FAILED),
-                                    cx,
-                                );
-                            }
-                        }
-                        this.refresh_home(cx);
-                    },
-                );
-            }
-            InviteEvent::Copy => {
-                let Some(code) = self.account.invite.code.clone() else {
-                    return;
-                };
-                let copied = self.copy_home_invite(&code, cx);
-                self.show_invite_notice(
-                    if copied {
-                        InviteNotice::copied()
-                    } else {
-                        InviteNotice::failed(NOTICE_COPY_FAILED)
-                    },
-                    cx,
-                );
-                self.refresh_home(cx);
-            }
-            InviteEvent::Manage => {
-                self.shell_navigate(
-                    Route::Admin {
-                        page: AdminPage::Invites,
-                    },
-                    cx,
-                );
-            }
-            InviteEvent::Dismiss => {
-                self.update_settings(cx, |settings| settings.home_invite_dismissed = true);
-                self.refresh_home(cx);
-            }
-        }
-    }
-
-    /// The card's link on the clipboard, as the web's `copyToClipboard` does. False when this
-    /// session has no server to build the link from.
-    fn copy_home_invite(&self, code: &str, cx: &mut Context<Self>) -> bool {
-        let Some(base) = self
-            .services(cx)
-            .and_then(|services| services.backend.server_url())
-        else {
-            return false;
-        };
-        let url = semaphore_ui::community_settings::rules::invite_url(&base, code);
-        cx.write_to_clipboard(ClipboardItem::new_string(url));
-        true
-    }
-
-    pub(super) fn open_create_community(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let form = cx.new(|cx| CreateCommunityForm::new(window, cx));
-        self.account
-            .subscriptions
-            .push(cx.subscribe_in(&form, window, Self::on_create_community));
-        self.account.create = Some(form);
-        cx.notify();
-    }
-
-    fn on_create_community(
-        &mut self,
-        form: &Entity<CreateCommunityForm>,
-        event: &CreateCommunityEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match event.clone() {
-            CreateCommunityEvent::Submit(community) => {
-                let (Some(core), Some(exec)) = (
-                    self.core(cx),
-                    self.services(cx).map(|services| services.exec.clone()),
-                ) else {
-                    return;
-                };
-                form.update(cx, |form, cx| {
-                    form.set_error(None, cx);
-                    form.set_busy(true, cx);
-                });
-                let form = form.downgrade();
-                exec.run(
-                    window,
-                    cx,
-                    async move { core.create_community(community).await },
-                    move |this, result, _, cx| match result {
-                        Ok(created) => {
-                            this.account.create = None;
-                            this.shell_navigate(
-                                Route::Community {
-                                    community_id: created.id,
-                                },
-                                cx,
-                            );
-                        }
-                        Err(error) => {
-                            form.update(cx, |form, cx| {
-                                form.set_busy(false, cx);
-                                form.set_error(Some(failure("Couldn't create it", &error)), cx);
-                            })
-                            .ok();
-                        }
-                    },
-                );
-            }
-            CreateCommunityEvent::Cancel => {
-                self.account.create = None;
-                cx.notify();
-            }
-        }
-    }
-
-    // ---- The desktop sign-in banner. ----
-
-    fn desktop_sign_in_banner(
-        &self,
-        signed_in: &DesktopSignIn,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let message = semaphore_core::wording::new_sign_in(signed_in.ip_address.as_deref());
-        let review = cx.entity().downgrade();
-        let dismiss = review.clone();
-        div()
-            .absolute()
-            .top(px(12.))
-            .left_0()
-            .right_0()
-            .flex()
-            .justify_center()
-            .px(px(16.))
-            .child(
-                div()
-                    .id("desktop-sign-in-banner")
-                    .test_support()
-                    .occlude()
-                    .w_full()
-                    .max_w(px(640.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .p(px(8.))
-                    .rounded(px(8.))
-                    .bg(cx.sem().role.surface)
-                    .shadow_lg()
-                    .child(Alert::new("root-account-alert", Severity::Warning, message))
-                    .child(
-                        div()
-                            .flex()
-                            .justify_end()
-                            .gap(px(8.))
-                            .child(
-                                Button::new("desktop-sign-in-dismiss", "Dismiss")
-                                    .text()
-                                    .on_click(move |_, _, cx| {
-                                        dismiss
-                                            .update(cx, |this, cx| {
-                                                this.account.desktop_sign_in = None;
-                                                cx.notify();
-                                            })
-                                            .ok();
-                                    }),
-                            )
-                            .child(
-                                Button::new("desktop-sign-in-review", "Review sessions")
-                                    .primary()
-                                    .on_click(move |_, _, cx| {
-                                        review
-                                            .update(cx, |this, cx| {
-                                                this.account.desktop_sign_in = None;
-                                                this.open_settings(SettingsTab::Sessions, cx);
-                                            })
-                                            .ok();
-                                    }),
-                            ),
-                    ),
-            )
-            .into_any_element()
-    }
-
-    /// The banner's notice, for the rig.
-    pub fn desktop_sign_in(&self) -> Option<&DesktopSignIn> {
-        self.account.desktop_sign_in.as_ref()
-    }
-}
-
-use semaphore_ui::theme::SemTheme as _;
-
-fn failure(what: &str, error: &CoreError) -> String {
-    match error {
-        CoreError::Failed { message } => format!("{what}: {message}"),
-        CoreError::Unavailable { what: why } => format!("{what}: {why}"),
-        cancelled @ CoreError::Cancelled { .. } => format!("{what}: {cancelled}"),
-        CoreError::Refused { message, .. } | CoreError::RoleChanged { message, .. } => {
-            message.clone()
-        }
-        server @ CoreError::Server { .. } => match server.shown() {
-            Some(line) => format!("{what}: {line}"),
-            None => what.to_owned(),
-        },
-    }
-}
-
-/// A picked image's bytes, for `ProfileEditForm::set_picked` and the community settings' pictures
-/// (which check type and size).
-pub(super) fn read_image(path: &std::path::Path) -> Result<DraftFile, String> {
-    let bytes = std::fs::read(path).map_err(|error| format!("Couldn't read that file: {error}"))?;
-    let name = path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "image".to_owned());
-    Ok(DraftFile {
-        mime_type: crate::conversation::mime_for(&name),
-        name,
-        bytes,
-    })
 }
 
 /// The voice tab's values, from the local settings.

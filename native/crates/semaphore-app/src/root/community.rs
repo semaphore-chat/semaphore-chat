@@ -28,6 +28,7 @@
 //! for that channel.
 
 use super::AppRoot;
+use super::server_root::{ServerEvent, ServerRoot};
 use gpui_kit::*;
 use semaphore_core::model::{ChannelKind, DraftFile, LoadState, SessionState, ViewKey};
 use semaphore_core::platform::CoreError;
@@ -344,12 +345,6 @@ fn message(what: &str, error: &CoreError) -> String {
 }
 
 impl AppRoot {
-    /// Signed out: no screen of the last session stays, and its preview stops.
-    pub(super) fn drop_community(&mut self) {
-        self.stop_sound_preview();
-        self.community = CommunityAdmin::default();
-    }
-
     /// The soundboard tab's preview, for the rig: whether one plays, and how many were asked for.
     pub fn sound_preview(&self) -> (bool, usize) {
         self.inbox.sounds().map_or((false, 0), |sounds| {
@@ -358,8 +353,33 @@ impl AppRoot {
     }
 
     /// The settings screen on show: its community and tab, for the rig.
-    pub fn community_settings_open(&self) -> Option<OpenState> {
-        self.community.open.clone()
+    pub fn community_settings_open(&self, cx: &App) -> Option<OpenState> {
+        self.server_root.read(cx).community.open.clone()
+    }
+
+    /// Plays a decoded soundboard preview on the output device this device is set to.
+    pub(super) fn play_sound_preview(&mut self, rate: u32, samples: &[i16]) {
+        let device = self.settings.get().voice.output_device.clone();
+        if let Some(sounds) = self.inbox.sounds() {
+            sounds.play_pcm(rate, samples, device);
+        }
+    }
+
+    /// Stops the soundboard preview, if one plays.
+    pub(super) fn stop_playing_preview(&mut self) {
+        if let Some(sounds) = self.inbox.sounds()
+            && sounds.previewing()
+        {
+            sounds.stop_preview();
+        }
+    }
+}
+
+impl ServerRoot {
+    /// Signed out: no screen of the last session stays, and its preview stops.
+    pub(super) fn drop_community(&mut self, cx: &mut Context<Self>) {
+        self.stop_sound_preview(cx);
+        self.community = CommunityAdmin::default();
     }
 
     pub(super) fn community_on_core(&mut self, event: &CoreEvent, cx: &mut Context<Self>) {
@@ -403,6 +423,7 @@ impl AppRoot {
     pub(super) fn community_navigated(
         &mut self,
         route: &Route,
+        max_file_bytes: Option<u64>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -415,7 +436,7 @@ impl AppRoot {
         let same = self.community.screen.is_some()
             && self.community.community_id().as_deref() == Some(community_id.as_str());
         if !same {
-            self.build_community_screen(community_id, *tab, window, cx);
+            self.build_community_screen(community_id, *tab, max_file_bytes, window, cx);
         } else if let Some(screen) = self.community.screen.clone()
             && screen.read(cx).tab() != *tab
         {
@@ -469,13 +490,13 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         let tab = tab.unwrap_or_else(|| {
-            self.core(cx)
+            self.core()
                 .map(|core| core.community_permissions(community_id.clone()))
                 .filter(|view| matches!(view.state, LoadState::Ready))
                 .map(|view| first_open_tab(&view.caps))
                 .unwrap_or_default()
         });
-        self.shell_navigate(Route::CommunitySettings { community_id, tab }, cx);
+        self.navigate(Route::CommunitySettings { community_id, tab }, cx);
     }
 
     /// The channel list's "+" (`ShellEvent::CreateChannel`): the Channels tab with its create
@@ -496,6 +517,7 @@ impl AppRoot {
         &mut self,
         community_id: &str,
         tab: CommunityTab,
+        max_file_bytes: Option<u64>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -517,20 +539,17 @@ impl AppRoot {
             )
         };
         // Dates in the app's zone and clock; links to the server signed in to.
-        let time = self.config.time;
+        let time = self.time;
         let clock = time.now;
-        let me = self.core(cx).and_then(|core| match core.session() {
+        let me = self.core().and_then(|core| match core.session() {
             SessionState::SignedIn { me } => Some(me.id),
             _ => None,
         });
         let server_url = self
-            .services(cx)
+            .services
+            .as_ref()
             .and_then(|services| services.backend.server_url())
             .unwrap_or_default();
-        let max_file_bytes = self
-            .server_info
-            .as_ref()
-            .and_then(|info| info.max_file_bytes);
         members.update(cx, |tab, cx| {
             tab.set_time(time, cx);
             tab.set_me(me, cx);
@@ -583,7 +602,7 @@ impl AppRoot {
         {
             self.close_channel_permissions(cx);
         }
-        self.stop_sound_preview();
+        self.stop_sound_preview(cx);
         let pending_create = self.community.pending_create.take();
         let preview = self.community.preview;
         self.community = CommunityAdmin {
@@ -610,7 +629,7 @@ impl AppRoot {
         open.tab = tab;
         let open = open.clone();
         if left_soundboard {
-            self.stop_sound_preview();
+            self.stop_sound_preview(cx);
         }
         if let Some(shell) = self.shell.clone() {
             let stale = matches!(
@@ -654,7 +673,7 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (Some(core), Some(screen)) = (self.core(cx), self.community.screen.clone()) else {
+        let (Some(core), Some(screen)) = (self.core(), self.community.screen.clone()) else {
             return;
         };
         if self.community.community_id().as_deref() != Some(community_id) {
@@ -662,7 +681,7 @@ impl AppRoot {
         }
         let id = community_id.to_owned();
         // The display clock, as the pane's: the invites' expiry is shown against it.
-        let clock = self.config.time.now;
+        let clock = self.time.now;
         let mut retab = false;
         for feed in feeds {
             retab |= feed == Feed::Permissions;
@@ -686,11 +705,11 @@ impl AppRoot {
             CommunityShellEvent::TabChanged(_) => self.community_sync_tab(window, cx),
             CommunityShellEvent::Close => {
                 if let Some(community_id) = self.community.community_id() {
-                    self.shell_navigate(Route::Community { community_id }, cx);
+                    self.navigate(Route::Community { community_id }, cx);
                 }
             }
             CommunityShellEvent::RetryPermissions => {
-                if let Some(core) = self.core(cx) {
+                if let Some(core) = self.core() {
                     core.retry_failed();
                 }
             }
@@ -699,11 +718,11 @@ impl AppRoot {
 
     /// Runs a command whose outcome core reports on the view's op (its end in `AdminOp::finished`,
     /// which the tabs follow).
-    fn admin_fire<T, F>(&self, what: &'static str, work: F, cx: &App)
+    fn admin_fire<T, F>(&self, what: &'static str, work: F, _: &App)
     where
         F: std::future::Future<Output = Result<T, CoreError>> + Send + 'static,
     {
-        if let Some(services) = self.services(cx) {
+        if let Some(services) = self.services.clone() {
             services.exec.fire(async move {
                 if let Err(error) = work.await {
                     log::info!("{what}: {error}");
@@ -719,15 +738,14 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (Some(core), Some(community_id)) = (self.core(cx), self.community.community_id())
-        else {
+        let (Some(core), Some(community_id)) = (self.core(), self.community.community_id()) else {
             return;
         };
         match event.clone() {
             OverviewEvent::PickImage { slot } => {
                 let tab = tab.downgrade();
                 self.pick_for_screen(
-                    super::account::read_image,
+                    super::server_account::read_image,
                     window,
                     cx,
                     move |file, _, cx| {
@@ -761,7 +779,7 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         let (Some(core), Some(community_id), Some(ticket)) = (
-            self.core(cx),
+            self.core(),
             self.community.community_id(),
             self.community.ticket(),
         ) else {
@@ -769,7 +787,7 @@ impl AppRoot {
         };
         match event.clone() {
             MembersEvent::Search { query } => {
-                let Some(exec) = self.services(cx).map(|s| s.exec.clone()) else {
+                let Some(exec) = self.services.clone().map(|s| s.exec.clone()) else {
                     return;
                 };
                 let (tab, asked) = (tab.downgrade(), query.clone());
@@ -809,7 +827,7 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         let (Some(core), Some(community_id), Some(ticket)) = (
-            self.core(cx),
+            self.core(),
             self.community.community_id(),
             self.community.ticket(),
         ) else {
@@ -861,7 +879,7 @@ impl AppRoot {
                 name,
                 avatar_url,
             } => {
-                let Some(exec) = self.services(cx).map(|s| s.exec.clone()) else {
+                let Some(exec) = self.services.clone().map(|s| s.exec.clone()) else {
                     return;
                 };
                 let (tab, for_channel) = (tab.downgrade(), channel_id.clone());
@@ -924,7 +942,7 @@ impl AppRoot {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(core) = self.core(cx) else {
+        let Some(core) = self.core() else {
             return;
         };
         match event.clone() {
@@ -962,8 +980,7 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (Some(core), Some(community_id)) = (self.core(cx), self.community.community_id())
-        else {
+        let (Some(core), Some(community_id)) = (self.core(), self.community.community_id()) else {
             return;
         };
         match event.clone() {
@@ -1014,8 +1031,7 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (Some(core), Some(community_id)) = (self.core(cx), self.community.community_id())
-        else {
+        let (Some(core), Some(community_id)) = (self.core(), self.community.community_id()) else {
             return;
         };
         match event.clone() {
@@ -1050,8 +1066,7 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (Some(core), Some(community_id)) = (self.core(cx), self.community.community_id())
-        else {
+        let (Some(core), Some(community_id)) = (self.core(), self.community.community_id()) else {
             return;
         };
         match event.clone() {
@@ -1088,8 +1103,7 @@ impl AppRoot {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (Some(core), Some(community_id)) = (self.core(cx), self.community.community_id())
-        else {
+        let (Some(core), Some(community_id)) = (self.core(), self.community.community_id()) else {
             return;
         };
         match event.clone() {
@@ -1146,13 +1160,13 @@ impl AppRoot {
     /// The soundboard's play button: fetch, decode, play, replacing any preview playing.
     fn preview_sound(&mut self, file_id: String, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(core), Some(exec), Some(ticket)) = (
-            self.core(cx),
-            self.services(cx).map(|s| s.exec.clone()),
+            self.core(),
+            self.services.clone().map(|s| s.exec.clone()),
             self.community.ticket(),
         ) else {
             return;
         };
-        self.stop_sound_preview();
+        self.stop_sound_preview(cx);
         let number = self.community.preview;
         exec.run(
             window,
@@ -1166,16 +1180,13 @@ impl AppRoot {
                     .await
                     .map_err(|error| format!("decoding stopped: {error}"))?
             },
-            move |root, decoded, _, _| {
+            move |root, decoded, _, cx| {
                 if !root.community.holds(&ticket) || root.community.preview != number {
                     return;
                 }
                 match decoded {
                     Ok((rate, samples)) => {
-                        let device = root.settings.get().voice.output_device.clone();
-                        if let Some(sounds) = root.inbox.sounds() {
-                            sounds.play_pcm(rate, &samples, device);
-                        }
+                        cx.emit(ServerEvent::SoundPreviewReady { rate, samples })
                     }
                     Err(error) => log::info!("previewing a sound: {error}"),
                 }
@@ -1184,13 +1195,9 @@ impl AppRoot {
     }
 
     /// Stops the preview playing, and any on its way.
-    fn stop_sound_preview(&mut self) {
+    fn stop_sound_preview(&mut self, cx: &mut Context<Self>) {
         self.community.preview += 1;
-        if let Some(sounds) = self.inbox.sounds()
-            && sounds.previewing()
-        {
-            sounds.stop_preview();
-        }
+        cx.emit(ServerEvent::SoundPreviewStopped);
     }
 }
 

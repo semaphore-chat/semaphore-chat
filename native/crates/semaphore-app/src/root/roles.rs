@@ -10,7 +10,7 @@
 //! `CoreEvent::ChannelRemoved` the overrides for that channel. A save chain stops between steps
 //! once its dialog has gone ([`run_chain`]), so nothing of it lands on another session.
 
-use super::AppRoot;
+use super::server_root::ServerRoot;
 use gpui_kit::*;
 use semaphore_core::model::{RolePatch, UserView, ViewKey};
 use semaphore_core::{Core, CoreError, CoreEvent};
@@ -229,16 +229,16 @@ fn shown_name(user: &UserView) -> String {
         .unwrap_or_else(|| user.username.clone())
 }
 
-impl AppRoot {
+impl ServerRoot {
     /// Runs a W5 command whose result arrives through core's views; a failure is logged (the view
     /// shows it).
     pub(super) fn w5_fire(
         &self,
         what: &'static str,
         work: impl Future<Output = Result<(), CoreError>> + Send + 'static,
-        cx: &App,
+        _: &App,
     ) {
-        if let Some(services) = self.services(cx) {
+        if let Some(services) = self.services.clone() {
             services.exec.fire(async move {
                 if let Err(error) = work.await {
                     log::warn!("{what}: {error}");
@@ -256,7 +256,7 @@ impl AppRoot {
         patch: RolePatch,
         cx: &mut Context<Self>,
     ) {
-        let (Some(core), Some(services)) = (self.core(cx), self.services(cx)) else {
+        let (Some(core), Some(services)) = (self.core(), self.services.clone()) else {
             return;
         };
         let role = role_id.clone();
@@ -364,7 +364,7 @@ impl AppRoot {
     }
 
     fn roles_feed(&mut self, feed: Feed, cx: &mut Context<Self>) {
-        let Some(core) = self.core(cx) else {
+        let Some(core) = self.core() else {
             return;
         };
         match feed {
@@ -431,7 +431,7 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyView> {
-        let core = self.core(cx)?;
+        let core = self.core()?;
         if let Some(panel) = &self.roles.panel
             && panel.community_id == community_id
         {
@@ -440,7 +440,7 @@ impl AppRoot {
         let view = cx.new(|cx| RolesPanel::new(window, cx));
         let catalog = core.permission_catalog();
         let roles = core.roles(community_id.to_owned());
-        let time = self.config.time;
+        let time = self.time;
         view.update(cx, |panel, cx| {
             panel.set_time(time, cx);
             panel.set_catalog(catalog, cx);
@@ -463,7 +463,7 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         let (Some(core), Some(community_id)) = (
-            self.core(cx),
+            self.core(),
             self.roles.panel.as_ref().map(|p| p.community_id.clone()),
         ) else {
             return;
@@ -515,7 +515,7 @@ impl AppRoot {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyView> {
-        let core = self.core(cx)?;
+        let core = self.core()?;
         if let Some(overrides) = &self.roles.overrides
             && overrides.channel_id == channel_id
         {
@@ -545,7 +545,7 @@ impl AppRoot {
         event: &ChannelOverridesEvent,
         cx: &mut Context<Self>,
     ) {
-        let Some(core) = self.core(cx) else {
+        let Some(core) = self.core() else {
             return;
         };
         match event.clone() {
@@ -571,7 +571,7 @@ impl AppRoot {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(core) = self.core(cx) else {
+        let Some(core) = self.core() else {
             return;
         };
         let name = shown_name(&member_user(&core, &community_id, &user_id));
@@ -611,9 +611,11 @@ impl AppRoot {
                 add,
                 remove,
             } => {
-                let (Some(core), Some(services), Some(assign)) =
-                    (self.core(cx), self.services(cx), self.roles.assign.as_ref())
-                else {
+                let (Some(core), Some(services), Some(assign)) = (
+                    self.core(),
+                    self.services.clone(),
+                    self.roles.assign.as_ref(),
+                ) else {
                     return;
                 };
                 if assign.view != dialog {
@@ -1016,14 +1018,14 @@ mod tests {
         draft.members_can_attach = false;
         draft.base.revision = Some("not-the-stored-one".into());
         rig.root.update(cx, |root, cx| {
-            root.server_root.update(cx, |server, _| {
-                server.services = Some(std::rc::Rc::new(services))
+            root.server_root.update(cx, |server, cx| {
+                server.services = Some(std::rc::Rc::new(services));
+                let view = cx.new(|_| ChannelOverrides::new(channel.clone()));
+                let save = ChannelOverridesEvent::Save {
+                    draft: Box::new(draft),
+                };
+                server.on_overrides(view, &save, cx);
             });
-            let view = cx.new(|_| ChannelOverrides::new(channel.clone()));
-            let save = ChannelOverridesEvent::Save {
-                draft: Box::new(draft),
-            };
-            root.on_overrides(view, &save, cx);
         });
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         loop {
@@ -1103,15 +1105,15 @@ mod tests {
         let view = made.expect("built");
         // What `roles_slot` wires up.
         rig.root.update(cx, |root, cx| {
-            root.server_root.update(cx, |server, _| {
-                server.services = Some(std::rc::Rc::new(services))
-            });
-            let events = cx.subscribe(&view, AppRoot::on_roles_panel);
-            root.roles.panel = Some(Panel {
-                community_id: community.clone(),
-                view: view.clone(),
-                members_of: None,
-                _events: events,
+            root.server_root.update(cx, |server, cx| {
+                server.services = Some(std::rc::Rc::new(services));
+                let events = cx.subscribe(&view, ServerRoot::on_roles_panel);
+                server.roles.panel = Some(Panel {
+                    community_id: community.clone(),
+                    view: view.clone(),
+                    members_of: None,
+                    _events: events,
+                });
             });
         });
         let click = |cx: &mut gpui_kit::TestAppContext, id: String| {

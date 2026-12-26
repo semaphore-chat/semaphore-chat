@@ -1,10 +1,17 @@
 //! What belongs to one server (#1575): its core and services, its id, its files, its conversation
-//! pane and its inbox's data and notifications. `AppRoot` keeps the window, the route, the dock,
-//! the engine's call and the app's settings; it calls down into its one [`ServerRoot`], which
-//! answers upward only with [`ServerEvent`]s and never updates `AppRoot` itself.
+//! pane, its inbox's data and notifications, its community settings, roles, moderation and admin
+//! screens, and its account screens (profile, sessions, Home). `AppRoot` keeps the window, the
+//! route, the dock, the engine's call and the app's settings; it calls down into its one
+//! [`ServerRoot`], which answers upward only with [`ServerEvent`]s and never updates `AppRoot`
+//! itself.
 
 use super::AppRoot;
+use super::admin::AdminArea;
+use super::community::CommunityAdmin;
 use super::inbox::{mention_tag, popup_tag};
+use super::moderation::Moderation;
+use super::roles::Roles;
+use super::server_account::ServerAccount;
 use crate::conversation::ConversationPane;
 use crate::files::AppMedia;
 use crate::services::Services;
@@ -14,12 +21,13 @@ use semaphore_core::friends::online_count;
 use semaphore_core::model::{
     FriendRequestAlert, LoadState, MessageLink, OsNotification, SessionState, ViewKey,
 };
-use semaphore_core::platform::{Notifier, Tray as _};
+use semaphore_core::platform::{Clock, Notifier, Tray as _};
 use semaphore_core::servers::{ServerId, scoped_tag};
 use semaphore_core::{Core, CoreEvent};
 use semaphore_ui::Shell;
 use semaphore_ui::dms::{CreateDmDialog, DmHeader, DmHeaderState};
 use semaphore_ui::kit::on_core_event;
+use semaphore_ui::messages::TimeFormat;
 use semaphore_ui::nav::{DeepLink, Route};
 use semaphore_ui::notifications::{
     ChannelNotifyMenu, NotificationCenter, NotificationSettingsSection,
@@ -37,6 +45,12 @@ pub(super) enum ServerEvent {
         header: Entity<DmHeader>,
         dm_id: String,
     },
+    /// A soundboard preview is decoded: the app plays it on this device's output.
+    SoundPreviewReady { rate: u32, samples: Vec<i16> },
+    /// The soundboard preview stops, if one plays.
+    SoundPreviewStopped,
+    /// Home's invite card was dismissed: the app saves that on this device.
+    InviteCardDismissed,
 }
 
 /// The inbox's views, data and notifications for one session with one server.
@@ -75,9 +89,17 @@ pub struct ServerRoot {
     /// The session's shell, for the route the inbox follows.
     pub(super) shell: Option<Entity<Shell>>,
     pub(super) inbox: ServerInbox,
+    pub(super) community: CommunityAdmin,
+    pub(super) roles: Roles,
+    pub(super) moderation: Moderation,
+    pub(super) admin: AdminArea,
+    pub(super) account: ServerAccount,
+    /// How times are shown, and core's clock.
+    pub(super) time: TimeFormat,
+    pub(super) clock: Arc<dyn Clock>,
     /// The OS's notifications, if the app has them.
     notifier: Option<Arc<dyn Notifier>>,
-    window: AnyWindowHandle,
+    pub(super) window: AnyWindowHandle,
 }
 
 impl EventEmitter<ServerEvent> for ServerRoot {}
@@ -106,13 +128,17 @@ pub(super) fn header_state(core: &semaphore_core::Core, dm_id: &str) -> DmHeader
     }
 }
 
-/// Hears the server's core events, the app before its [`ServerRoot`], until either is dropped, and
-/// what the server asks of the app.
+/// Hears the server's core events, the app before its [`ServerRoot`], until either is dropped, what
+/// the server asks of the app, and redraws the app when the server says it changed.
 pub(super) fn subscribe(server: &Entity<ServerRoot>, cx: &mut Context<AppRoot>) -> Subscription {
     let id = server.read(cx).id.clone();
     on_core_event(&id, cx.entity().downgrade(), AppRoot::on_core, cx);
     on_core_event(&id, server.downgrade(), ServerRoot::on_core, cx);
-    cx.subscribe(server, AppRoot::on_server_event)
+    Subscription::join(
+        cx.subscribe(server, AppRoot::on_server_event),
+        // Its dialogs and screens are drawn by the app.
+        cx.observe(server, |_, _, cx| cx.notify()),
+    )
 }
 
 impl ServerRoot {
@@ -121,6 +147,8 @@ impl ServerRoot {
         id: ServerId,
         notifier: Option<Arc<dyn Notifier>>,
         window: AnyWindowHandle,
+        time: TimeFormat,
+        clock: Arc<dyn Clock>,
     ) -> Self {
         Self {
             id,
@@ -130,6 +158,13 @@ impl ServerRoot {
             pane_subscription: None,
             shell: None,
             inbox: ServerInbox::default(),
+            community: CommunityAdmin::default(),
+            roles: Roles::default(),
+            moderation: Moderation::default(),
+            admin: AdminArea::default(),
+            account: ServerAccount::default(),
+            time,
+            clock,
             notifier,
             window,
         }
@@ -155,11 +190,43 @@ impl ServerRoot {
 
     /// The session is over: its screens and notifications go. Core, the id and a link waiting for
     /// a sign-in stay.
-    pub(super) fn end_session(&mut self) {
+    pub(super) fn end_session(&mut self, cx: &mut Context<Self>) {
         self.shell = None;
         self.pane = None;
         self.pane_subscription = None;
         self.drop_inbox();
+        self.drop_account();
+        self.drop_community(cx);
+        self.drop_roles();
+        self.drop_moderation();
+        self.drop_admin();
+    }
+
+    pub(super) fn go_back(&mut self, cx: &mut Context<Self>) {
+        if let Some(shell) = self.shell.clone() {
+            shell.update(cx, |shell, cx| shell.go_back(cx));
+        }
+    }
+
+    /// Goes to `route` in the session's shell.
+    pub(super) fn navigate(&mut self, route: Route, cx: &mut Context<Self>) {
+        if let Some(shell) = self.shell.clone() {
+            shell.update(cx, |shell, cx| shell.navigate(route, cx));
+        }
+    }
+
+    /// The window's toast queue.
+    pub(super) fn toasts(&self) -> semaphore_ui::kit::Toasts {
+        semaphore_ui::kit::Toasts::for_window(self.window)
+    }
+
+    /// What these areas do about a core event, called by the app at the point of its own handling
+    /// where it always was.
+    pub(super) fn manage_on_core(&mut self, event: &CoreEvent, cx: &mut Context<Self>) {
+        self.community_on_core(event, cx);
+        self.roles_on_core(event, cx);
+        self.moderation_on_core(event, cx);
+        self.admin_on_core(event, cx);
     }
 
     /// The level menu, for the shell's header once its channel's level is known.
