@@ -21,11 +21,13 @@ mod call_slot;
 mod file;
 mod id;
 pub mod merge;
+mod route;
 #[cfg(test)]
 mod tests;
 
 pub use call_slot::{CallHandle, CallSlot};
 pub use id::{ServerId, scoped_tag, split_tag};
+pub use route::{LinkRoute, LinkSource, route_link};
 
 use crate::links::{ServerScheme, canonical_server_url, split_server_input};
 use crate::model::SessionState;

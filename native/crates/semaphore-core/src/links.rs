@@ -85,6 +85,37 @@ fn parse_url(url: &str) -> Option<Parsed<'_>> {
     })
 }
 
+/// How specific `server_url` is as a base for `link`: its path length when `link` is under it
+/// (the same scheme, host and port, and the server's path is a prefix of the link's), else
+/// `None`. The server's path matches on a segment boundary, so `/chat` is not a prefix of
+/// `/chatroom`. A longer path means a more specific server.
+pub(crate) fn server_match_len(server_url: &str, link: &str) -> Option<usize> {
+    let server = parse_url(server_url)?;
+    let link = parse_url(link)?;
+    if server.origin != link.origin {
+        return None;
+    }
+    let base = server.path.trim_end_matches('/');
+    let rest = link.path.strip_prefix(base)?;
+    if !base.is_empty() && !rest.is_empty() && !rest.starts_with('/') {
+        return None;
+    }
+    Some(base.len())
+}
+
+/// Whether `link` is a well-formed http or https link with a host. A link with credentials is
+/// still one: it matches no server and goes to the browser.
+pub(crate) fn is_web_link(link: &str) -> bool {
+    let link = link.trim();
+    let Some((scheme, _)) = link.split_once("://") else {
+        return false;
+    };
+    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
+        return false;
+    }
+    url::Url::parse(link).is_ok_and(|url| url.has_host())
+}
+
 /// An id as the server makes them: no separators, escapes or dots.
 pub(crate) fn id(value: &str) -> Option<String> {
     let ok = !value.is_empty()
