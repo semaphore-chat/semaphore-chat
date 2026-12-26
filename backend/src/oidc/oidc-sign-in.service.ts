@@ -10,7 +10,12 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import { InstanceInvite, Prisma, User } from '@prisma/client';
+import {
+  InstanceInvite,
+  Prisma,
+  User,
+  CommunityCustomLink,
+} from '@prisma/client';
 import { ErrorCode } from '@semaphore-chat/shared';
 import { accountBannedException } from '@/auth/account-status.util';
 import { AuthService, DeviceInfo } from '@/auth/auth.service';
@@ -426,11 +431,19 @@ export class OidcSignInService {
         if (holders.length > 0) email = undefined;
       }
 
+      // No mode check: the provider decides who gets an account, and the code
+      // only says which communities they join
       let invite: InstanceInvite | null = null;
+      let customLink: CommunityCustomLink | null = null;
       if (inviteCode) {
         invite = await this.userService.getInvite(inviteCode);
         if (!invite) {
-          throw new NotFoundException('No invite found for the provided code.');
+          customLink = await this.userService.getCustomLink(inviteCode);
+          if (!customLink) {
+            throw new NotFoundException(
+              'No invite found for the provided code.',
+            );
+          }
         }
       }
       await this.requireFreeName(username);
@@ -443,6 +456,7 @@ export class OidcSignInService {
           email,
           hashedPassword: null,
           invite,
+          customLink,
           identity: {
             issuer: identity.issuer,
             subject: identity.subject,

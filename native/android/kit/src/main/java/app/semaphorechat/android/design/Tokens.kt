@@ -219,6 +219,10 @@ object Tokens {
         val DialogLg: Dp = 1000.dp
         /** `layout.settingsColumn`, dp. */
         val SettingsColumn: Dp = 820.dp
+        /** `layout.codeSm`, dp. */
+        val CodeSm: Dp = 160.dp
+        /** `layout.codeMd`, dp. */
+        val CodeMd: Dp = 200.dp
         /** `layout.touchTarget`, dp. */
         val TouchTarget: Dp = 44.dp
     }
