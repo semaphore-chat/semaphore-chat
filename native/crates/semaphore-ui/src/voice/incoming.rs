@@ -27,6 +27,8 @@ pub struct IncomingProps {
     pub accepting: bool,
     /// Phone and tablet: 44px targets.
     pub touch: bool,
+    /// The server that is ringing, while there are two or more (#1575).
+    pub server: Option<String>,
 }
 
 pub struct IncomingActions {
@@ -112,6 +114,10 @@ pub fn incoming_call_banner(
     );
     let size = if props.touch { 44. } else { 40. };
     let name = user_name(&call.caller);
+    let subtitle = match &props.server {
+        Some(server) => format!("{} \u{b7} on {server}", incoming_subtitle(call, props.is_group)),
+        None => incoming_subtitle(call, props.is_group),
+    };
     let busy = props.accepting;
     // The web's `IncomingCallBanner` is `role="alert"`: assertive.
     let banner = div()
@@ -119,10 +125,7 @@ pub fn incoming_call_banner(
         .test_support()
         .role(Role::Alert)
         .aria_live(Live::Assertive)
-        .aria_label(format!(
-            "{name}: {}",
-            incoming_subtitle(call, props.is_group)
-        ))
+        .aria_label(format!("{name}: {subtitle}"))
         .w_full()
         .flex_shrink_0()
         .flex()
@@ -153,7 +156,7 @@ pub fn incoming_call_banner(
                         .truncate(),
                 )
                 .child(
-                    text(Variant::Body2, incoming_subtitle(call, props.is_group))
+                    text(Variant::Body2, subtitle)
                         .text_color(sem.role.text_secondary)
                         .truncate(),
                 ),

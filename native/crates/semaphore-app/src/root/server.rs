@@ -242,6 +242,13 @@ impl AppRoot {
         if self.server_change.dialog.is_some() {
             return;
         }
+        // Each server is pinned to its address; adding and removing them is its own screen.
+        if self.has_several() {
+            let message = "Changing a server's address isn't possible with several servers";
+            self.toasts()
+                .show(semaphore_ui::kit::ToastRequest::new(message), cx);
+            return;
+        }
         let Some(url) = self
             .services(cx)
             .and_then(|services| services.backend.server_url())
@@ -497,6 +504,13 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // An address another server already has opens that one.
+        if self.has_several()
+            && let Some(other) = self.open_server_at(&url, cx)
+        {
+            self.show_server(&other, window, cx);
+            return;
+        }
         let Some(services) = self.services(cx) else {
             return;
         };

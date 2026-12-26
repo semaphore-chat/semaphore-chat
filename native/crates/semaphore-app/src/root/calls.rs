@@ -512,6 +512,8 @@ impl AppRoot {
                 let settings = self.settings.get();
                 if let Some(sounds) = self.inbox.sounds()
                     && settings.sounds.model().plays(*cue)
+                    // One server's ring ending doesn't silence another's.
+                    && !(*cue == semaphore_core::model::SoundCue::IncomingRingStop && self.another_server_rings(cx))
                 {
                     sounds.cue(*cue, settings.voice.output_device.clone());
                 }
@@ -571,8 +573,17 @@ impl AppRoot {
             return overlays;
         };
         let narrow = f32::from(window.viewport_size().width) < 600.;
-        if let Some(call) = core.incoming_call() {
-            overlays.push(self.incoming_banner(&call, narrow, cx));
+        // The newest ring of any server.
+        let ring = match self.has_several() {
+            false => core.incoming_call().map(|call| (self.server_id(cx), call)),
+            true => self
+                .cores(cx)
+                .into_iter()
+                .filter_map(|(id, core)| Some((id, core.incoming_call()?)))
+                .max_by_key(|(_, call)| call.expires_at_ms),
+        };
+        if let Some((server, call)) = ring {
+            overlays.push(self.incoming_banner(&server, &call, narrow, cx));
         }
         let server = &self.server_root.read(cx).calls;
         if let Some((menu, _)) = &server.menu {
@@ -590,6 +601,7 @@ impl AppRoot {
     /// `touch`: a phone-width window, with the larger buttons.
     fn incoming_banner(
         &self,
+        server: &semaphore_core::servers::ServerId,
         call: &IncomingCallView,
         touch: bool,
         cx: &mut Context<Self>,
@@ -600,19 +612,27 @@ impl AppRoot {
             is_group: call.is_group,
             accepting: self.server_root.read(cx).calls.accepting,
             touch,
+            server: self.has_several().then(|| self.server_name(server, cx)),
         };
+        let (accepts, declines) = (server.clone(), server.clone());
         let banner = incoming_call_banner(
             call,
             &props,
             IncomingActions {
-                on_accept: Rc::new(move |_, cx| {
-                    root.update(cx, |root, cx| root.accept_call(cx)).ok();
+                on_accept: Rc::new(move |window, cx| {
+                    root.update(cx, |root, cx| {
+                        root.show_server(&accepts, window, cx);
+                        root.accept_call(cx)
+                    })
+                    .ok();
                 }),
                 on_decline: Rc::new(move |_, cx| {
                     decline
                         .update(cx, |root, cx| {
-                            if let Some(core) = root.core(cx) {
-                                core.decline_incoming_call();
+                            for (id, core) in root.cores(cx) {
+                                if id == declines {
+                                    core.decline_incoming_call();
+                                }
                             }
                             cx.notify();
                         })
@@ -1306,7 +1326,17 @@ impl AppRoot {
         } else {
             shows_surface(&tiles, sharing)
         };
-        let call_bar = CallBar::new(bar, controller.clone()).soundboard(self.soundboard_bar(cx));
+        let mut bar = bar;
+        let mut soundboard = self.soundboard_bar(cx);
+        if self.has_several() {
+            let server = self.call_server(cx);
+            // The soundboard is the on-screen server's: a call elsewhere doesn't offer it.
+            if server != self.server_id(cx) {
+                soundboard = Default::default();
+            }
+            bar.server = Some(self.server_name(&server, cx));
+        }
+        let call_bar = CallBar::new(bar, controller.clone()).soundboard(soundboard);
         let mut stack = CallStack::new(call_bar).measure_top(self.calls.slot_top.clone());
         if !joining && shows {
             self.ensure_video_redraw(window, cx);

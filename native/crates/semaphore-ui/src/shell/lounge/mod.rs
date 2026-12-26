@@ -22,12 +22,12 @@ mod tests;
 mod user_card;
 mod voice_room;
 
-pub use all_sheet::{AllCommunitiesSheet, FootRow, SheetCommunity};
+pub use all_sheet::{AllCommunitiesSheet, FootRow, SheetCommunity, SheetGroup};
 pub use community_home::{CommunityHome, HomeState, home_line};
 pub use community_left::{
     ChannelItem, ChannelSection, CommunityHeader, CommunityLeft, CommunityLeftAccess,
 };
-pub use dock::{DockCommunity, DockCurrent, DockStatus, ShellDock};
+pub use dock::{DockCommunity, DockCurrent, DockPin, DockRest, DockStatus, ShellDock};
 pub use inbox::{
     DmAside, DmAsideEvent, DmAsideState, InboxCounts, InboxHome, InboxLeft, InboxLeftEvent,
     InboxLoad, InboxRow, InboxTab, MentionItem, badge_sum, dm_in_call, inbox_counts, inbox_load,
@@ -51,6 +51,8 @@ use std::rc::Rc;
 pub type Act = Rc<dyn Fn(&mut Window, &mut App)>;
 /// Likewise, with the id of the row used (a community's, a channel's, a member's).
 pub type IdAct = Rc<dyn Fn(&str, &mut Window, &mut App)>;
+pub type ServerAct = Rc<dyn Fn(&semaphore_core::servers::ServerId, &mut Window, &mut App)>;
+pub type ServerIdAct = Rc<dyn Fn(&semaphore_core::servers::ServerId, &str, &mut Window, &mut App)>;
 
 /// Try again, for a failed load: required with [`Face::Error`], so an error face never shows a
 /// button that does nothing.

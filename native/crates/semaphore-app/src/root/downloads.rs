@@ -114,6 +114,8 @@ pub(super) struct Running {
     said_waiting: bool,
     /// The session ended while the file was already going into place.
     signed_out: bool,
+    /// The server the file is from.
+    server: Option<semaphore_core::servers::ServerId>,
 }
 
 impl Running {
@@ -129,6 +131,7 @@ impl Running {
             said_started: false,
             said_waiting: false,
             signed_out: false,
+            server: None,
         }
     }
 
@@ -414,6 +417,7 @@ impl AppRoot {
         });
         let id = download.id;
         let mut running = Running::new(task.abort_handle(), download.clone());
+        running.server = Some(self.server_id(cx));
         running.gate = gate_of_commit;
         self.downloads.insert(id, running);
         cx.spawn(async move |this, cx| {
@@ -562,12 +566,23 @@ impl AppRoot {
 
     /// Signing out stops every download still running; their temporary files go with the tasks.
     /// One whose file is already going into place finishes, and nothing opens or says it.
-    pub(super) fn cancel_downloads(&mut self, cx: &mut Context<Self>) {
-        for abort in self.downloads.quiet.drain(..) {
-            abort.abort();
+    /// `only`: with several servers, the one whose session ended; the others' go on.
+    pub(super) fn cancel_downloads(
+        &mut self,
+        only: Option<&semaphore_core::servers::ServerId>,
+        cx: &mut Context<Self>,
+    ) {
+        // The unshown saves aren't told apart by server: they stop only with a lone one.
+        if only.is_none() {
+            for abort in self.downloads.quiet.drain(..) {
+                abort.abort();
+            }
         }
         for id in self.downloads.ids() {
             if let Some(running) = self.downloads.by_id.get_mut(&id) {
+                if only.is_some() && running.server.as_ref() != only {
+                    continue;
+                }
                 running.signed_out = true;
             }
             self.cancel_download(id, cx);

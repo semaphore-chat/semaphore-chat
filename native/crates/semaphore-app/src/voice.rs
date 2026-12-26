@@ -20,7 +20,7 @@ use semaphore_ui::voice::{
 };
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{Arc, RwLock, Weak};
+use std::sync::{Arc, Mutex, PoisonError, RwLock, Weak};
 use std::time::Duration;
 
 /// How often the server hears this client is still in its call. Its presence TTL is 90 s.
@@ -197,8 +197,27 @@ pub enum VoiceRequest {
 
 /// The stage's buttons. Mute, deafen, leave, tiles, the camera and the screen share go through core;
 /// push-to-talk and devices are the engine's alone.
+/// The core the call's controls talk to: the call's server's (#1575).
+pub struct CallCore(Mutex<Arc<Core>>);
+
+impl From<Arc<Core>> for CallCore {
+    fn from(core: Arc<Core>) -> Self {
+        Self(Mutex::new(core))
+    }
+}
+
+impl CallCore {
+    pub fn get(&self) -> Arc<Core> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    pub fn set(&self, core: Arc<Core>) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = core;
+    }
+}
+
 pub struct AppVoice {
-    pub core: Arc<Core>,
+    pub core: CallCore,
     pub engine: Arc<LiveKitEngine>,
     pub exec: Exec,
     /// Who picks what to share: the system's portal, or our picker over this list.
@@ -252,7 +271,7 @@ impl AppVoice {
     /// Starts the share the dialog described: source (`None` on Wayland, where the portal
     /// chooses), box, frame rate and audio.
     pub fn start_share(&self, request: ScreenShareRequest) {
-        let core = self.core.clone();
+        let core = self.core.get();
         self.exec.fire(async move {
             if let Err(error) = core.start_screen_share(request).await {
                 log::warn!("sharing the screen: {error}");
@@ -279,7 +298,7 @@ impl AppVoice {
 
 impl VoiceController for AppVoice {
     fn set_muted(&self, muted: bool) {
-        let core = self.core.clone();
+        let core = self.core.get();
         self.exec.fire(async move {
             // The buttons are a person's press: Unmute while deafened undeafens too.
             let _ = core.press_mute(muted).await;
@@ -287,7 +306,7 @@ impl VoiceController for AppVoice {
     }
 
     fn set_deafened(&self, deafened: bool) {
-        let core = self.core.clone();
+        let core = self.core.get();
         self.exec.fire(async move {
             if let Err(error) = core.set_deafened(deafened).await {
                 log::warn!("deafening: {error}");
@@ -296,7 +315,7 @@ impl VoiceController for AppVoice {
     }
 
     fn leave(&self) {
-        let core = self.core.clone();
+        let core = self.core.get();
         self.exec.fire(async move {
             if let Err(error) = core.leave_voice().await {
                 log::warn!("leaving voice: {error}");
@@ -306,7 +325,7 @@ impl VoiceController for AppVoice {
 
     fn set_video_demands(&self, demands: Vec<TileDemand>) {
         let demands: Vec<VideoDemand> = demands;
-        self.core.set_video_demands(demands);
+        self.core.get().set_video_demands(demands);
     }
 
     fn ptt_pressed(&self, pressed: bool) {
@@ -356,7 +375,7 @@ impl VoiceController for AppVoice {
     }
 
     fn play_sound(&self, sound_id: String) {
-        let core = self.core.clone();
+        let core = self.core.get();
         self.exec.fire(async move {
             // A refusal shows on the soundboard (`SoundboardView::error`).
             if let Err(error) = core.play_sound(sound_id).await {
@@ -366,11 +385,11 @@ impl VoiceController for AppVoice {
     }
 
     fn stop_sound(&self) {
-        self.core.stop_sound();
+        self.core.get().stop_sound();
     }
 
     fn retry_soundboard(&self) {
-        self.core.retry_failed();
+        self.core.get().retry_failed();
     }
 
     fn toggle_soundboard(&self, open: bool) {
@@ -382,7 +401,7 @@ impl VoiceController for AppVoice {
     }
 
     fn set_camera(&self, on: bool) {
-        let core = self.core.clone();
+        let core = self.core.get();
         self.exec.fire(async move {
             if let Err(error) = core.set_camera(on).await {
                 log::warn!("camera: {error}");
@@ -393,9 +412,9 @@ impl VoiceController for AppVoice {
     /// On: stop. Off or failed: the share dialog on every platform, which then either lists our
     /// sources or hands over to the portal.
     fn toggle_screen_share(&self) {
-        match self.core.voice().local.screen {
+        match self.core.get().voice().local.screen {
             LocalShare::On => {
-                let core = self.core.clone();
+                let core = self.core.get();
                 self.exec.fire(async move {
                     let _ = core.stop_screen_share().await;
                 });

@@ -625,6 +625,10 @@ impl AppRoot {
             return;
         }
         self.media_settle_pending_off(cx);
+        // With several servers the app looks like the first one's account asked.
+        if !self.themes_the_app(cx) {
+            return;
+        }
         let system = semaphore_ui::theme::system_mode(cx);
         let choice = semaphore_ui::settings::theme_input(&view.appearance, system);
         let picked = semaphore_ui::settings::picked_themes(&view.appearance);

@@ -116,7 +116,8 @@ pub(crate) use look::{
 };
 pub use lounge::{
     Card, DOCK_FADE, Dock, DockDivider, DockEntry, DockItem, Island, Landmark, Padding, card_name,
-    dock_fades, dock_item_name, reveal_scroll,
+    ServerDot, ServerHeading, ServerMark, dock_fades, dock_item_name, reveal_scroll,
+    server_heading_name,
 };
 pub use media::{
     MediaKind, MediaStatus, MediaStep, MediaTile, VideoFit, VideoSlot, WatchStep, media_step,

@@ -28,7 +28,7 @@ use semaphore_core::friends::online_count;
 use semaphore_core::model::{
     FriendRequestAlert, LoadState, MessageLink, OsNotification, SessionState, ViewKey,
 };
-use semaphore_core::platform::{Clock, Notifier, Tray as _};
+use semaphore_core::platform::{Clock, Notifier};
 use semaphore_core::servers::{ServerId, scoped_tag};
 use semaphore_core::{Core, CoreEvent};
 use semaphore_ui::Shell;
@@ -62,6 +62,8 @@ pub(super) enum ServerEvent {
     ClipDownload(Download),
     /// A save under way here: a sign-out stops it, as it does the app's own downloads.
     StopOnSignOut(tokio::task::AbortHandle),
+    /// This server's unread count changed: the app shows the badge.
+    Badge(u32),
 }
 
 /// The inbox's views, data and notifications for one session with one server.
@@ -150,7 +152,15 @@ pub(super) fn header_state(core: &semaphore_core::Core, dm_id: &str) -> DmHeader
 /// the server asks of the app, and redraws the app when the server says it changed.
 pub(super) fn subscribe(server: &Entity<ServerRoot>, cx: &mut Context<AppRoot>) -> Subscription {
     let id = server.read(cx).id.clone();
-    on_core_event(&id, cx.entity().downgrade(), AppRoot::on_core, cx);
+    let of = id.clone();
+    on_core_event(
+        &id,
+        cx.entity().downgrade(),
+        move |root: &mut AppRoot, event: &semaphore_core::CoreEvent, cx| {
+            root.on_server_core(&of, event, cx)
+        },
+        cx,
+    );
     on_core_event(&id, server.downgrade(), ServerRoot::on_core, cx);
     Subscription::join(
         cx.subscribe(server, AppRoot::on_server_event),
@@ -515,13 +525,7 @@ impl ServerRoot {
         let Some(core) = self.core() else {
             return;
         };
-        let count = core.badge_count();
-        if let Some(tray) = cx
-            .try_global::<crate::desktop::DesktopShell>()
-            .and_then(|shell| shell.tray())
-        {
-            let _ = tray.set_unread(count);
-        }
+        cx.emit(ServerEvent::Badge(core.badge_count()));
         self.refresh_inbox(cx);
     }
 

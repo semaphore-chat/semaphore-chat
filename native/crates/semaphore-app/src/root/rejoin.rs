@@ -252,7 +252,10 @@ impl AppRoot {
             return;
         };
         let saved = self.observe_call(&core.voice(), cx);
-        self.keep_call_refreshed(saved, cx);
+        // The one timer is the call's: another server with no call leaves it alone.
+        if saved || self.call_server(cx) == self.server_id(cx) {
+            self.keep_call_refreshed(saved, cx);
+        }
     }
 
     /// The server's memory of its call, brought up to date on this device's settings.
@@ -297,14 +300,15 @@ impl AppRoot {
 
     /// Refreshes the saved time if the call is connected; reconnecting leaves it alone.
     fn refresh_call(&mut self, cx: &mut Context<Self>) {
-        let Some(core) = self.core(cx) else {
-            return;
-        };
-        let voice = core.voice();
-        if voice.status != VoiceStatus::Connected {
-            return;
-        }
-        self.observe_call(&voice, cx);
+        let server = self.call_server(cx);
+        self.with_server(&server, cx, |this, cx| {
+            let Some(voice) = this.core(cx).map(|core| core.voice()) else {
+                return;
+            };
+            if voice.status == VoiceStatus::Connected {
+                this.observe_call(&voice, cx);
+            }
+        });
     }
 
     pub(super) fn forget_call(&mut self, cx: &mut Context<Self>) {

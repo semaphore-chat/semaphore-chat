@@ -4,13 +4,14 @@
 //! ThreeIslands puts it at the bottom edge; at compact and wide above the left island.
 
 use super::lines::{ALL_LABEL, DOCK_LABEL};
-use super::{Act, IdAct};
+use super::{Act, IdAct, ServerIdAct};
 use crate::kit::{
     AvatarSize, CountMeaning, Dock, DockDivider, DockEntry, DockItem, IconButton,
-    IconButtonVariant, Skeleton, count_words,
+    IconButtonVariant, ServerMark, Skeleton, count_words,
 };
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use semaphore_core::servers::{ServerId, scoped_tag};
 use semaphore_design::LoungeIcon;
 
 /// A community on the dock.
@@ -24,6 +25,23 @@ pub struct DockCommunity {
     pub mentions: u32,
     /// Unread messages that do not mention you: the dot (the count wins).
     pub new_messages: bool,
+}
+
+/// A pin on the dock while there are two or more servers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DockPin {
+    pub server: ServerId,
+    pub mark: ServerMark,
+    pub community: DockCommunity,
+    /// Its server can't be reached.
+    pub reconnecting: bool,
+}
+
+/// What waits in the communities that aren't on the dock, for the "All" button.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct DockRest {
+    pub mentions: u32,
+    pub unread: u32,
 }
 
 /// What the dock marks as current, from the route.
@@ -59,6 +77,9 @@ pub struct ShellDock {
     current: DockCurrent,
     inbox_count: u32,
     status: DockStatus,
+    pins: Option<(Vec<DockPin>, ServerId)>,
+    rest: DockRest,
+    on_server_community: Option<ServerIdAct>,
     on_home: Option<Act>,
     on_inbox: Option<Act>,
     on_all: Option<Act>,
@@ -72,11 +93,30 @@ impl ShellDock {
             current,
             inbox_count: 0,
             status,
+            pins: None,
+            rest: DockRest::default(),
+            on_server_community: None,
             on_home: None,
             on_inbox: None,
             on_all: None,
             on_community: None,
         }
+    }
+
+    /// Several servers: these pins stand in place of the communities. `on_screen` is the server
+    /// whose community may be current.
+    pub fn pins(mut self, pins: Vec<DockPin>, rest: DockRest, on_screen: ServerId) -> Self {
+        self.pins = Some((pins, on_screen));
+        self.rest = rest;
+        self
+    }
+
+    pub fn on_server_community(
+        mut self,
+        handler: impl Fn(&ServerId, &str, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_server_community = Some(std::rc::Rc::new(handler));
+        self
     }
 
     /// DM unread plus channel mentions (design PA-6, `lines::inbox_count`).
@@ -114,7 +154,14 @@ impl RenderOnce for ShellDock {
         } else {
             &[]
         };
-        let has_items = !shown.is_empty() || self.status == DockStatus::Loading;
+        let (shown, pins): (&[DockCommunity], _) = match &self.pins {
+            Some(pins) => (&[], Some(pins)),
+            None => (shown, None),
+        };
+        let loading = self.status == DockStatus::Loading && pins.is_none();
+        let has_items = !shown.is_empty()
+            || loading
+            || pins.is_some_and(|(pins, _)| !pins.is_empty());
         let on_home = self.on_home.clone();
         let home = IconButton::new("dock-home", LoungeIcon::House, "Home")
             .variant(IconButtonVariant::Soft)
@@ -145,13 +192,22 @@ impl RenderOnce for ShellDock {
                     open(window, cx);
                 }
             });
+        let all = match self.rest {
+            DockRest { mentions: 0, unread: 0 } => all,
+            DockRest { mentions: 0, unread } => {
+                all.badge(unread, count_words(unread, CountMeaning::Unread))
+            }
+            DockRest { mentions, .. } => {
+                all.badge(mentions, count_words(mentions, CountMeaning::Mentions))
+            }
+        };
         let mut dock = Dock::new("shell-dock", DOCK_LABEL)
             .start(DockEntry::button("home", home))
             .start(DockEntry::button("inbox", inbox));
         if has_items {
             dock = dock.start(DockDivider);
         }
-        if self.status == DockStatus::Loading {
+        if loading {
             dock = dock.items((0..SKELETONS).map(|index| {
                 DockEntry::Element(
                     Skeleton::circle(("dock-skeleton", index), AvatarSize::Md).into_any_element(),
@@ -179,6 +235,35 @@ impl RenderOnce for ShellDock {
             })
             .collect();
         dock = dock.items(items);
+        if let Some((pins, on_screen)) = pins {
+            let items: Vec<DockEntry> = pins
+                .iter()
+                .map(|pin| {
+                    let open = self.on_server_community.clone();
+                    let (server, id) = (pin.server.clone(), pin.community.id.clone());
+                    let key = scoped_tag(&server, &id);
+                    let current = pin.server == *on_screen
+                        && self.current == DockCurrent::Community(id.clone());
+                    DockItem::new(key.clone(), pin.community.name.clone())
+                        .id(SharedString::from(dock_item_id(&key)))
+                        .file(pin.community.file.clone().map(SharedString::from))
+                        .files_of(Some(server.clone()))
+                        .server(pin.mark.clone())
+                        .current(current)
+                        .unread(pin.community.mentions)
+                        .meaning(CountMeaning::Mentions)
+                        .new_messages(pin.community.new_messages)
+                        .reconnecting(pin.reconnecting)
+                        .on_click(move |window, cx| {
+                            if let Some(open) = &open {
+                                open(&server, &id, window, cx);
+                            }
+                        })
+                        .into()
+                })
+                .collect();
+            dock = dock.items(items);
+        }
         if has_items {
             dock = dock.end(DockDivider);
         }

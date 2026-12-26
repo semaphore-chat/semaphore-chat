@@ -10,15 +10,16 @@ use super::lines::{
     ALL_LABEL, CommunityState, FILTER_ANNOUNCE_DELAY_MS, FILTER_THRESHOLD, filter_announcement,
     matches_filter, mention_text, notification_count_text, state_line,
 };
-use super::{Face, IdAct, Rows, column, focused, text_line};
+use super::{Face, IdAct, Rows, ServerAct, ServerIdAct, column, focused, text_line};
 use crate::kit::{
     Avatar, AvatarShape, AvatarSize, Badge, BadgeTone, FieldShape, Icon, ListRow, RowSize, Sheet,
-    SheetCloseReason, TextField,
+    SheetCloseReason, ServerHeading, ServerMark, TextField,
 };
 use crate::theme::SemTheme;
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use semaphore_core::servers::{ServerId, scoped_tag};
 use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{self as t, SPACE_MD, SPACE_XS};
 use std::rc::Rc;
@@ -33,6 +34,17 @@ pub struct SheetCommunity {
     pub new_messages: bool,
     /// Your call is in this community.
     pub in_your_call: bool,
+}
+
+/// One server's group, while there are two or more.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SheetGroup {
+    pub server: ServerId,
+    pub mark: ServerMark,
+    pub username: Option<String>,
+    /// "Reconnecting" or "Signed out"; nothing when all is well.
+    pub state: Option<String>,
+    pub communities: Vec<SheetCommunity>,
 }
 
 /// A row at the sheet's foot.
@@ -124,6 +136,9 @@ pub struct AllCommunitiesSheet {
     on_close: Option<CloseAct>,
     on_community: Option<IdAct>,
     on_foot: Option<FootAct>,
+    groups: Option<(Vec<SheetGroup>, ServerId)>,
+    on_server_community: Option<ServerIdAct>,
+    on_server: Option<ServerAct>,
 }
 
 impl AllCommunitiesSheet {
@@ -147,7 +162,31 @@ impl AllCommunitiesSheet {
             on_close: None,
             on_community: None,
             on_foot: None,
+            groups: None,
+            on_server_community: None,
+            on_server: None,
         }
+    }
+
+    /// Several servers: these groups stand in place of the one heading and list. `on_screen` is
+    /// the server whose community may be current.
+    pub fn groups(mut self, groups: Vec<SheetGroup>, on_screen: ServerId) -> Self {
+        self.groups = Some((groups, on_screen));
+        self
+    }
+
+    pub fn on_server_community(
+        mut self,
+        handler: impl Fn(&ServerId, &str, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_server_community = Some(Rc::new(handler));
+        self
+    }
+
+    /// A group's "Open" row: the server with nothing else to press (signed out, or none yet).
+    pub fn on_server(mut self, handler: impl Fn(&ServerId, &mut Window, &mut App) + 'static) -> Self {
+        self.on_server = Some(Rc::new(handler));
+        self
     }
 
     pub fn username(mut self, username: Option<impl Into<SharedString>>) -> Self {
@@ -212,21 +251,42 @@ impl AllCommunitiesSheet {
 impl RenderOnce for AllCommunitiesSheet {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let secondary = cx.sem().role.text_secondary;
-        let filtering = self.communities.len() > FILTER_THRESHOLD;
+        let total = match &self.groups {
+            Some((groups, _)) => groups.iter().map(|group| group.communities.len()).sum(),
+            None => self.communities.len(),
+        };
+        let filtering = total > FILTER_THRESHOLD;
         let query = match (&self.filter, filtering) {
             (Some(state), true) => state.read(cx).value().to_string(),
             _ => String::new(),
         };
-        let ready = matches!(self.face, Face::Ready);
-        let shown: Vec<&SheetCommunity> = if ready {
-            self.communities
+        let ready = matches!(self.face, Face::Ready) || self.groups.is_some();
+        let shown: Vec<Entry> = match &self.groups {
+            Some((groups, on_screen)) => grouped_entries(groups, on_screen, &query),
+            None if ready => self
+                .communities
                 .iter()
                 .filter(|community| matches_filter(&community.name, &query))
-                .collect()
-        } else {
-            Vec::new()
+                .map(|community| Entry::Community {
+                    key: community.id.clone(),
+                    server: None,
+                    community: community.clone(),
+                })
+                .collect(),
+            None => Vec::new(),
         };
-        speak_filter_result(filtering && ready, &query, shown.len(), window, cx);
+        let found = shown
+            .iter()
+            .filter(|entry| matches!(entry, Entry::Community { .. }))
+            .count();
+        speak_filter_result(filtering && ready, &query, found, window, cx);
+        let current = match &self.groups {
+            Some((_, on_screen)) => self
+                .current
+                .as_deref()
+                .map(|id| scoped_tag(on_screen, id)),
+            None => self.current.clone(),
+        };
         let foot = foot_rows(self.can_create, self.phone_foot, self.admin);
         // The body's scroll, kept while the sheet is open: rows that take focus are brought into
         // view, and the current community is in the middle when the list first shows.
@@ -238,51 +298,88 @@ impl RenderOnce for AllCommunitiesSheet {
             "all-communities-list",
             shown
                 .iter()
-                .map(|community| (community.id.clone(), community.name.clone()))
+                .filter_map(|entry| match entry {
+                    Entry::Community { key, community, .. } => {
+                        Some((key.clone(), community.name.clone()))
+                    }
+                    Entry::Open { key, .. } => Some((key.clone(), OPEN_SERVER.to_owned())),
+                    Entry::Heading(_) => None,
+                })
                 .chain(
                     foot.iter()
                         .map(|row| (row.id().to_owned(), row.label().to_owned())),
                 )
                 .collect(),
-            self.current.clone(),
+            current.clone(),
             Some(scroll.clone()),
             window,
             cx,
         );
-        let current_shown = self
-            .current
-            .as_deref()
-            .filter(|id| shown.iter().any(|community| community.id == *id));
+        let current_shown = current.as_deref().filter(|current| {
+            shown
+                .iter()
+                .any(|entry| matches!(entry, Entry::Community { key, .. } if key == current))
+        });
         rows.centre_once(current_shown, window, cx);
 
         let community_rows: Vec<AnyElement> = shown
             .iter()
-            .map(|community| {
+            .map(|entry| {
+                let (key, server, community) = match entry {
+                    Entry::Heading(group) => {
+                        return ServerHeading::new(group.mark.clone())
+                            .username(group.username.clone())
+                            .state(group.state.clone())
+                            .into_any_element();
+                    }
+                    Entry::Open { key, server } => {
+                        let (open, server) = (self.on_server.clone(), server.clone());
+                        let row = ListRow::new(
+                            SharedString::from(sheet_row_id(key)),
+                            OPEN_SERVER,
+                        )
+                        .leading(Icon::new(LoungeIcon::LogOut))
+                        .on_click(move |window, cx| {
+                            if let Some(open) = &open {
+                                open(&server, window, cx);
+                            }
+                        });
+                        return focused(row, &rows, key, cx).into_any_element();
+                    }
+                    Entry::Community {
+                        key,
+                        server,
+                        community,
+                    } => (key, server, community),
+                };
                 let state = CommunityState {
                     mentions: community.mentions,
                     new_messages: community.new_messages,
                     in_your_call: community.in_your_call,
                 };
                 let open = self.on_community.clone();
+                let open_on = self.on_server_community.clone();
                 let id = community.id.clone();
+                let of = server.clone();
                 let mut row = ListRow::new(
-                    SharedString::from(sheet_row_id(&community.id)),
+                    SharedString::from(sheet_row_id(key)),
                     community.name.clone(),
                 )
                 .size(RowSize::Lg)
                 .secondary(state_line(&state))
-                .selected(self.current.as_deref() == Some(community.id.as_str()))
+                .selected(current.as_deref() == Some(key.as_str()))
                 .unread(community.mentions > 0 || community.new_messages)
                 .leading(
                     Avatar::new(community.name.clone())
                         .shape(AvatarShape::Rounded)
                         .file(community.file.as_deref())
+                        .of_server(server.clone())
                         .decorative(true),
                 )
-                .on_click(move |window, cx| {
-                    if let Some(open) = &open {
-                        open(&id, window, cx);
-                    }
+                .on_click(move |window, cx| match (&of, &open_on, &open) {
+                    (Some(server), Some(open), _) => open(server, &id, window, cx),
+                    (None, _, Some(open)) => open(&id, window, cx),
+                    _ => {}
                 });
                 if community.mentions > 0 {
                     row = row.trailing(
@@ -296,10 +393,10 @@ impl RenderOnce for AllCommunitiesSheet {
                         row = row.trailing_label(mention_text(community.mentions));
                     }
                 }
-                focused(row, &rows, &community.id, cx)
+                focused(row, &rows, key, cx).into_any_element()
             })
             .collect();
-        let no_match = (filtering && ready && shown.is_empty()).then(|| {
+        let no_match = (filtering && ready && found == 0).then(|| {
             text_line(
                 t::TEXT_BODY,
                 format!("No community called “{}”", query.trim()),
@@ -311,8 +408,12 @@ impl RenderOnce for AllCommunitiesSheet {
         } else {
             "You're not in any community yet. Join one with an invite link."
         };
-        let list = self
-            .face
+        // With several servers the groups say their own states, so the list is always drawn.
+        let face = match self.groups {
+            Some(_) => Face::Ready,
+            None => self.face,
+        };
+        let list = face
             .view("all-communities-load")
             .lines(4)
             .empty(empty)
@@ -349,16 +450,20 @@ impl RenderOnce for AllCommunitiesSheet {
             })
             .collect();
 
-        let mut heading = ListRow::new("all-communities-instance", self.instance.clone()).leading(
-            Avatar::new(self.instance.clone())
-                .size(AvatarSize::Sm)
-                .shape(AvatarShape::Rounded)
-                .decorative(true),
-        );
-        if let Some(username) = &self.username {
-            heading = heading.secondary(format!("as {username}"));
-        }
-        let top = column().gap(px(SPACE_MD)).child(heading).when_some(
+        let heading = self.groups.is_none().then(|| {
+            let mut heading = ListRow::new("all-communities-instance", self.instance.clone())
+                .leading(
+                    Avatar::new(self.instance.clone())
+                        .size(AvatarSize::Sm)
+                        .shape(AvatarShape::Rounded)
+                        .decorative(true),
+                );
+            if let Some(username) = &self.username {
+                heading = heading.secondary(format!("as {username}"));
+            }
+            heading
+        });
+        let top = column().gap(px(SPACE_MD)).children(heading).when_some(
             self.filter.clone().filter(|_| filtering),
             |top, state| {
                 top.child(
@@ -382,6 +487,50 @@ impl RenderOnce for AllCommunitiesSheet {
                 }
             })
     }
+}
+
+/// A line of the sheet's list.
+enum Entry {
+    Heading(Box<SheetGroup>),
+    Community {
+        /// The row's id in the keyboard list and, after `sheet-community-`, its element's.
+        key: String,
+        /// Its server, with several.
+        server: Option<ServerId>,
+        community: SheetCommunity,
+    },
+    /// A server with no community to press.
+    Open { key: String, server: ServerId },
+}
+
+const OPEN_SERVER: &str = "Open";
+
+/// Each server's heading and its communities that match; a group the filter empties goes.
+fn grouped_entries(groups: &[SheetGroup], on_screen: &ServerId, query: &str) -> Vec<Entry> {
+    let mut entries = Vec::new();
+    for group in groups {
+        let shown: Vec<&SheetCommunity> = group
+            .communities
+            .iter()
+            .filter(|community| matches_filter(&community.name, query))
+            .collect();
+        if shown.is_empty() && !query.is_empty() {
+            continue;
+        }
+        entries.push(Entry::Heading(Box::new(group.clone())));
+        if group.communities.is_empty() && group.server != *on_screen {
+            entries.push(Entry::Open {
+                key: scoped_tag(&group.server, "open"),
+                server: group.server.clone(),
+            });
+        }
+        entries.extend(shown.into_iter().map(|community| Entry::Community {
+            key: scoped_tag(&group.server, &community.id),
+            server: Some(group.server.clone()),
+            community: community.clone(),
+        }));
+    }
+    entries
 }
 
 /// What the filter last said, and the pause before it says the next.
