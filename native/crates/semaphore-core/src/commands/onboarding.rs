@@ -355,7 +355,8 @@ impl Core {
                 .filter(|text| !text.is_empty())
                 .map(|text| text.parse())
                 .transpose()
-                .map_err(|_| invalid("description"))?,
+                .map_err(|_| invalid("description"))?
+                .map(Some),
             name: community.name.trim().parse().map_err(|_| invalid("name"))?,
         };
         let created = services

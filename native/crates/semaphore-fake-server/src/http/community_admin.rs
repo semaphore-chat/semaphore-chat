@@ -312,7 +312,10 @@ async fn update_community(
         (&update.avatar, &current.avatar, "COMMUNITY_AVATAR"),
         (&update.banner, &current.banner, "COMMUNITY_BANNER"),
     ] {
-        if let Some(file_id) = file_id.as_deref().filter(|id| !id.is_empty())
+        if let Some(file_id) = file_id
+            .as_ref()
+            .and_then(Option::as_deref)
+            .filter(|id| !id.is_empty())
             && Some(file_id) != existing.as_deref()
             && file_of(&inner, file_id)
                 .is_none_or(|file| file.uploaded_by != user || file.kind != kind)
@@ -328,13 +331,13 @@ async fn update_community(
         if let Some(name) = &update.name {
             community.name = name.to_string();
         }
-        if let Some(description) = &update.description {
+        if let Some(description) = update.description.as_ref().and_then(Option::as_ref) {
             community.description = Some(description.to_string());
         }
-        if let Some(avatar) = &update.avatar {
+        if let Some(avatar) = update.avatar.as_ref().and_then(Option::as_ref) {
             community.avatar = Some(avatar.clone());
         }
-        if let Some(banner) = &update.banner {
+        if let Some(banner) = update.banner.as_ref().and_then(Option::as_ref) {
             community.banner = Some(banner.clone());
         }
         community.clone()

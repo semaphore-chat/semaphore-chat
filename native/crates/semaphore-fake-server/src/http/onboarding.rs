@@ -311,7 +311,11 @@ async fn create_community(
         (&dto.avatar, "COMMUNITY_AVATAR"),
         (&dto.banner, "COMMUNITY_BANNER"),
     ] {
-        let Some(file_id) = wanted.as_ref().filter(|id| !id.is_empty()) else {
+        let Some(file_id) = wanted
+            .as_ref()
+            .and_then(Option::as_ref)
+            .filter(|id| !id.is_empty())
+        else {
             continue;
         };
         let own = lock(&inner.data)
@@ -345,9 +349,9 @@ async fn create_community(
     let community = inner.create_community(
         &creator,
         &name,
-        dto.description.map(|text| text.to_string()),
-        dto.avatar.filter(|id| !id.is_empty()),
-        dto.banner.filter(|id| !id.is_empty()),
+        dto.description.flatten().map(|text| text.to_string()),
+        dto.avatar.flatten().filter(|id| !id.is_empty()),
+        dto.banner.flatten().filter(|id| !id.is_empty()),
     );
     inner.emit_to_user(
         &creator,
