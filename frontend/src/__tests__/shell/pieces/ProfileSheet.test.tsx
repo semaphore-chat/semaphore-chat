@@ -152,7 +152,7 @@ describe('LoungeProfileProvider and ProfileSheet', () => {
 
   it('shows their public clips under the profile, and none under your own', async () => {
     clips = [
-      { id: 'c-1', fileId: 'f-1', durationSeconds: 30, isPublic: true, capturedAt: '2026-03-01T00:00:00Z', sizeBytes: 1, filename: 'boss.mp4' },
+      { id: 'c-1', fileId: 'f-1', durationSeconds: 30, isPublic: true, capturedAt: '2026-03-01T00:00:00Z', sizeBytes: 1, filename: 'boss.mp4', name: 'boss.mp4', hasThumbnail: false },
     ];
     const { user, unmount } = show('u-aiko');
     await user.click(screen.getByRole('button', { name: 'open u-aiko' }));
