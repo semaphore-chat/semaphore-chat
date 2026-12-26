@@ -102,6 +102,7 @@ object SettingsText {
     const val PRIVACY_FAILED = "Couldn't load your privacy settings"
     const val PRIVACY_FAILED_BODY = "Check your connection and try again."
     const val PRIVACY_HELD_OFF = "Couldn't save the setting. Pictures from other sites stay off on this device until it saves."
+    const val REPLAY_SAVING = "Saving…"
     const val PRIVACY_SAVE_FAILED = "Couldn't save the setting. Try again."
 
     // Sessions.
@@ -221,12 +222,29 @@ data class PrivacyModel(
     val saving: Boolean = false,
     val heldOff: Boolean = false,
     val saveFailed: Boolean = false,
+    /** "Keep my voice out of replays"; null until core has been read. */
+    val replay: ReplayVoiceModel? = null,
+)
+
+/**
+ * "Keep my voice out of replays" as core has it (`ReplayVoiceSetting`), with its words. Not
+ * [available] until loaded, or on a server that doesn't know it. [on] isn't saved while
+ * [saving]. [problem]: why it can't be used, or that the last choice wasn't saved.
+ */
+data class ReplayVoiceModel(
+    val label: String,
+    val note: String,
+    val available: Boolean = false,
+    val on: Boolean = false,
+    val saving: Boolean = false,
+    val problem: String? = null,
 )
 
 class PrivacyActions(
     val onSet: (Boolean) -> Unit = {},
     val onRetrySave: () -> Unit = {},
     val onRetryRead: () -> Unit = {},
+    val onKeepVoiceOut: (Boolean) -> Unit = {},
 )
 
 /** A result said above a section's content, until dismissed (the web's toasts). */

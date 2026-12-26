@@ -113,6 +113,8 @@ impl Inner {
                 screen_share_volume_percent: 100,
                 // Only voice presence says.
                 can_moderate: None,
+                voice_in_replays: false,
+                replay_label: None,
             }];
             snapshot.local_quality = quality_view(local.connection_quality());
             snapshot.quality.clear();

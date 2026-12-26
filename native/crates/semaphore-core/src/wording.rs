@@ -19,6 +19,33 @@ pub const SERVER_ERROR: &str = "The server answered with an error. Try again in 
 /// After a person's name in a list of who is here, where the person is the reader.
 pub const YOU_SUFFIX: &str = " (you)";
 
+/// That someone's replay includes voices: by their name, or "Your" for this account.
+pub fn replay_includes_voices(name: &str, is_self: bool) -> String {
+    if is_self {
+        "Your replay includes voices".to_owned()
+    } else {
+        format!("{name}'s replay includes voices")
+    }
+}
+
+/// [`replay_includes_voices`] for everyone at once, where only a line fits.
+pub fn replay_includes_voices_short(names: &[&str]) -> String {
+    format!("Replay includes voices: {}", names.join(", "))
+}
+
+/// The setting that keeps this account's voice out of other people's replays.
+pub const KEEP_VOICE_OUT: &str = "Keep my voice out of replays";
+
+/// Under [`KEEP_VOICE_OUT`].
+pub const KEEP_VOICE_OUT_NOTE: &str = "Semaphore Chat apps leave your voice out of replays when this is on. It can't stop someone using a changed app or another recorder.";
+
+/// [`KEEP_VOICE_OUT`] on a server that doesn't know it.
+pub const KEEP_VOICE_OUT_UNAVAILABLE: &str =
+    "This server needs an update before you can turn this on.";
+
+/// A change of [`KEEP_VOICE_OUT`] that wasn't saved.
+pub const KEEP_VOICE_OUT_NOT_SAVED: &str = "Couldn't save the setting. Try again.";
+
 /// A file over a size limit, by name, with the limit in words ("256 MB").
 pub fn file_too_large(name: &str, limit: &str) -> String {
     format!("File \"{name}\" exceeds the {limit} size limit")
@@ -420,4 +447,180 @@ mod sign_in_tests {
         );
         assert!(!neither.contains("turned back on"), "{neither}");
     }
+}
+
+// ----- what is at an address that isn't a server to sign in to (the connect screens' words) -------
+
+pub const TLS_TITLE: &str = "The connection isn't secure";
+pub const NOT_SEMAPHORE_TITLE: &str = "That isn't a Semaphore Chat server";
+pub const NOT_SEMAPHORE_BODY: &str =
+    "Something answered at that address, but not Semaphore Chat. Check the address.";
+
+/// Under [`TLS_TITLE`]. `this`: "device" or "computer".
+pub fn tls_body(this: &str) -> String {
+    format!(
+        "This {this} doesn't trust the server's certificate, or the server doesn't use HTTPS at that address."
+    )
+}
+
+// ----- signing in with a code: a signed-in device shows it, a new one reads it ---------------------
+
+/// The settings row, its button and the dialog's first title.
+pub const SHOW_CODE_TITLE: &str = "Sign in on your phone";
+pub const SHOW_CODE_ROW_HINT: &str = "Scan a code instead of typing your password.";
+pub const SHOW_CODE: &str = "Show code";
+pub const SHOW_CODE_PROVE: &str = "Enter your password to show the code.";
+pub const SHOW_CODE_PROVE_IN_BROWSER: &str = "Sign in with your provider again to show the code.";
+pub const CONTINUE_IN_BROWSER: &str = "Continue in browser";
+pub const SHOW_CODE_NO_PROOF_PASSWORDS_OFF: &str = "Password sign-in is turned off and this account isn't connected to a sign-in provider. Sign out, then sign in through the provider to connect it.";
+pub const SHOW_CODE_NO_PROOF: &str = "This account has no password and isn't connected to a sign-in provider. Ask an administrator to set a password.";
+pub const SHOW_CODE_SCAN: &str = "Scan this with your phone";
+pub const SHOW_CODE_SCAN_BODY: &str =
+    "On your phone, open Semaphore Chat and tap Scan a code. Don't see it? Update the app.";
+/// Above the server's address and the letters.
+pub const SHOW_CODE_TYPE_INSTEAD: &str = "Can't scan? Choose Type the code and enter:";
+pub const SHOW_CODE_LIFE: &str = "Works for 5 minutes.";
+pub const COPY_CODE: &str = "Copy code";
+pub const SHOW_CODE_REFUSE: &str = "Don't sign in";
+pub const SHOW_CODE_EXPIRED: &str = "This code has expired";
+pub const SHOW_CODE_EXPIRED_BODY: &str = "Codes work for 5 minutes.";
+pub const SHOW_NEW_CODE: &str = "Show a new code";
+/// After an approval, when nothing says whether it was used.
+pub const SHOW_CODE_UNKNOWN_BODY: &str = "Check your list of devices.";
+/// The button under [`SHOW_CODE_UNKNOWN_BODY`], to the list of devices.
+pub const SEE_DEVICES: &str = "See your devices";
+pub const SHOW_CODE_OFFLINE: &str = "Couldn't reach the server. Trying again.";
+pub const SHOW_CODE_UNREACHABLE: &str = "Couldn't reach the server. Try again.";
+pub const SHOW_CODE_LOCAL: &str = "Your phone can't reach this address";
+pub const SHOW_CODE_JUST_OFF: &str = "Signing in with a code was just turned off on this server.";
+pub const WRONG_PASSWORD: &str = "Wrong password";
+pub const TOO_MANY_TRIES: &str = "Too many tries. Wait a few minutes, then try again.";
+
+/// What the device waiting to sign in is, for the words about it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum DeviceKind {
+    Phone,
+    Computer,
+    Browser,
+    #[default]
+    Device,
+}
+
+impl DeviceKind {
+    fn noun(self) -> &'static str {
+        match self {
+            Self::Phone => "phone",
+            Self::Computer => "computer",
+            Self::Browser => "browser",
+            Self::Device => "device",
+        }
+    }
+
+    /// "Sign in this phone?"
+    pub fn confirm_title(self) -> String {
+        format!("{}?", self.approve())
+    }
+
+    /// The button.
+    pub fn approve(self) -> String {
+        format!("Sign in this {}", self.noun())
+    }
+
+    pub fn same_digits(self) -> String {
+        format!("Your {} should show the same number.", self.noun())
+    }
+
+    pub fn warning(self) -> String {
+        let which = match self {
+            Self::Phone => "a phone you're holding".to_owned(),
+            _ => format!("a {} that's in front of you", self.noun()),
+        };
+        format!("Only approve {which}. Nobody from Semaphore Chat will ask you to do this.")
+    }
+
+    pub fn signed_in(self) -> String {
+        format!("Your {} is signed in", self.noun())
+    }
+
+    pub fn unknown(self) -> String {
+        format!("We couldn't tell if your {} finished", self.noun())
+    }
+}
+
+/// "**Pixel 8** wants to sign in as you."
+pub fn device_wants_in(device: &str) -> String {
+    format!("{device} wants to sign in as you.")
+}
+
+pub fn device_signed_in(device: &str) -> String {
+    format!("{device} is now in your list of devices. You can sign it out there.")
+}
+
+pub fn address_is_local(host: &str) -> String {
+    format!(
+        "You opened Semaphore Chat at {host}. Open it at the address your phone uses, then try again."
+    )
+}
+
+/// The QR code's accessible name.
+pub fn code_label(letters: &str) -> String {
+    format!("Code for your phone. You can type {letters} instead.")
+}
+
+/// Six digits as `482 913`.
+pub fn code_digits(digits: &str) -> String {
+    match digits.split_at_checked(3) {
+        Some((first, rest)) if digits.len() == 6 => format!("{first} {rest}"),
+        _ => digits.to_owned(),
+    }
+}
+
+// The new device.
+pub const SCAN_A_CODE: &str = "Scan a code";
+pub const SCAN_A_CODE_HINT: &str = "Signed in on a computer? Open Settings, then Sessions there.";
+pub const TYPE_THE_CODE: &str = "Type the code";
+pub const SCAN_PROMPT: &str = "Point your phone at the code on your computer.";
+pub const TYPE_PROMPT: &str = "Enter the code from your computer.";
+pub const NOT_A_SIGN_IN_CODE: &str = "That isn't a Semaphore Chat code.";
+pub const ALREADY_SIGNED_IN: &str = "You're already signed in";
+pub const ALREADY_SIGNING_IN: &str = "You're already signing in";
+pub const CODE_FROM_OUTSIDE: &str = "You opened a sign-in code from another app.";
+pub const CODE_PLAIN_HTTP: &str = "This server's address isn't secure.";
+pub const CODE_APPROVE_TITLE: &str = "Now approve on your computer";
+pub const CODE_SAME_DIGITS: &str = "Your computer should show the same number.";
+pub const CODE_REFUSED: &str = "The sign-in was refused on your computer.";
+pub const CODE_USED: &str =
+    "This code was already used. If that wasn't you, don't approve it on your computer.";
+pub const CODE_EXPIRED: &str = "This code has expired. Show a new one on your computer.";
+pub const CODE_NEEDS_NEWER_APP: &str = "This code needs a newer version of the app.";
+pub const CODE_OFF: &str = "This server doesn't allow signing in with a code.";
+pub const CODE_DID_NOT_FINISH: &str =
+    "The sign-in didn't finish. Show a new code on your computer.";
+pub const SCAN_AGAIN: &str = "Scan again";
+pub const USE_A_PASSWORD: &str = "Use a password";
+
+/// "Sign in to chat.example.com?"
+pub fn sign_in_to(server: &str) -> String {
+    format!("Sign in to {server}?")
+}
+
+pub fn connecting_to(server: &str) -> String {
+    format!("Connecting to {server}")
+}
+
+pub fn cant_reach_retrying(server: &str) -> String {
+    format!("Can't reach {server}. Trying again.")
+}
+
+pub fn cant_reach(server: &str) -> String {
+    format!("Can't reach {server}.")
+}
+
+/// Under a failed step: which server it was.
+pub fn code_server(server: &str) -> String {
+    format!("Server: {server}")
+}
+
+pub fn signed_in_as(name: &str) -> String {
+    format!("Signed in as {name}")
 }

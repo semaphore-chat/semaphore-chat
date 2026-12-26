@@ -14,7 +14,43 @@ use crate::platform::CoreError;
 use crate::resync::{failed, unavailable};
 use semaphore_wire::types as wire;
 
+/// The waits between tries to read the profile once a sign-in's tokens have arrived.
+const PROFILE_RETRY_MS: [u64; 3] = [1_000, 2_000, 4_000];
+
 impl Core {
+    /// The profile of a sign-in whose tokens have arrived, tried a few times. Stops early when
+    /// another attempt has taken over.
+    pub(crate) async fn profile_of_new_sign_in(
+        &self,
+        services: &crate::client::Services,
+        attempt: u64,
+    ) -> Result<wire::UserEntity, BackendError> {
+        let mut waits = PROFILE_RETRY_MS.iter();
+        loop {
+            let error = match services.backend.user_controller_get_profile().await {
+                Ok(profile) => return Ok(profile),
+                Err(error) => error,
+            };
+            let Some(wait) = waits
+                .next()
+                .filter(|_| super::device_link::transient(&error))
+            else {
+                return Err(error);
+            };
+            tokio::time::sleep(std::time::Duration::from_millis(*wait)).await;
+            if self.read(|state| state.sign_in_attempt != attempt) {
+                return Err(error);
+            }
+        }
+    }
+
+    /// The tokens arrived and the sign-in can't go on: drops the login, here and on the server.
+    /// Nothing when another attempt has taken over (that did it). Call while the attempt still
+    /// reads as running.
+    pub(crate) fn abandon_if_current(&self, attempt: u64) {
+        let _ = self.supersede_sign_in(|state| (state.sign_in_attempt == attempt).then_some(()));
+    }
+
     /// Before another sign-in points the backend elsewhere: the established session's socket
     /// ends with it, so nothing of the next one can reach it.
     fn end_live_socket(&self, services: &crate::client::Services) {
@@ -40,8 +76,9 @@ impl Core {
             .ok_or_else(|| unavailable("signing in"))?
             .clone();
         let server_url = canonical_server(&server_url)?;
-        // A password sign-in replaces a browser sign-in still waiting.
+        // A password sign-in replaces a browser or code sign-in still waiting.
         self.cancel_browser_sign_in();
+        self.cancel_code_sign_in();
         // The session says why, as for any refused sign-in.
         if self.refuse_too_old_sign_in(&server_url).is_err() {
             return Ok(());
@@ -62,9 +99,11 @@ impl Core {
         self.end_live_socket(&services);
         services.backend.set_server_url(server_url.clone());
         let body = wire::LoginRequestDto { password, username };
+        let mut logged_in = false;
         let signed_in = async {
             let login = services.backend.auth_controller_login(body).await?;
-            let profile = services.backend.user_controller_get_profile().await?;
+            logged_in = true;
+            let profile = self.profile_of_new_sign_in(&services, attempt).await?;
             Ok::<_, crate::backend::BackendError>((login, profile))
         }
         .await;
@@ -74,6 +113,9 @@ impl Core {
             }
             // A newer attempt owns the session now: this result writes nothing.
             Err(error) => {
+                if logged_in {
+                    self.abandon_if_current(attempt);
+                }
                 let current = self.write(|state, _| {
                     if state.sign_in_attempt != attempt {
                         return false;
@@ -115,6 +157,8 @@ impl Core {
             state.sign_in_is_new = false;
             let me = user_view(&profile);
             state.me = Some(me.clone());
+            // Another way in ends a code still waited for; the code's own is past that.
+            state.end_code_sign_in(false);
             state.session = SessionState::SignedIn { me };
             state.sign_out_reason = None;
             state.token_expires_at_ms = jwt_expiry_ms(access_token);
@@ -336,6 +380,9 @@ impl Core {
         if self.read(|state| state.session_epoch != epoch) {
             return Ok(());
         }
+        if let Err(error) = self.close_show_code().await {
+            log::debug!("closing the sign-in code on sign-out: {error}");
+        }
         // Before the session goes: leaving tells the server, and a call mustn't outlive a sign-out.
         if self.read(|state| state.voice.channel_id.is_some() || state.voice.room.is_some())
             && let Err(error) = self.leave_voice().await
@@ -454,7 +501,7 @@ impl Core {
     }
 
     /// `ask_setup` is off for a restore, which has no use for the answer.
-    async fn probe(
+    pub(crate) async fn probe(
         &self,
         server_url: String,
         ask_setup: bool,

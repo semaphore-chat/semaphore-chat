@@ -65,6 +65,14 @@ import app.semaphorechat.android.kit.TextVariant
 import app.semaphorechat.android.kit.focusRing
 import app.semaphorechat.android.kit.kitTextStyle
 import app.semaphorechat.android.kit.standOutFill
+import androidx.compose.material3.Icon
+
+/** The mark on a tile of someone whose replay keeps the call's voices: quiet, as on the web. */
+@Composable
+internal fun ReplayMark(person: VoiceParticipant) {
+    if (person.replay == null) return
+    Icon(Icons.History, contentDescription = null, tint = Kit.palette.textSecondary, modifier = Modifier.size(Tokens.Icon.Sm))
+}
 
 /**
  * One person's tile (the web's avatar `MediaTile`): their avatar centred, their name under it
@@ -107,13 +115,21 @@ fun ParticipantTile(
             // The badges hang past the avatar's corner; keep them inside the tile.
             modifier = Modifier.padding(end = Tokens.Space.Xs, bottom = Tokens.Space.Xs),
         )
-        Text(
-            person.shownName(),
-            variant = if (compact) TextVariant.Small else TextVariant.Meta,
-            tone = TextTone.Default,
-            truncate = true,
+        Row(
             modifier = Modifier.padding(top = Tokens.Space.Xs),
-        )
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                person.shownName(),
+                variant = if (compact) TextVariant.Small else TextVariant.Meta,
+                tone = TextTone.Default,
+                truncate = true,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            // Their replay keeps voices: the sentence is in the tile's description and their sheet.
+            ReplayMark(person)
+        }
         if (action != null) {
             Box(Modifier.padding(top = Tokens.Space.Xs)) { action() }
         }

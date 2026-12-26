@@ -217,6 +217,8 @@ fn sound_body(cx: &App) -> Vec<AnyElement> {
                     "A sound with a really long name that goes on and on",
                 )
                 .status([MediaStatus::ServerMuted, MediaStatus::Deafened])),
+            any(tile("p-replay", "dropbear", MediaKind::Avatar)
+                .status([MediaStatus::Muted, MediaStatus::Replay])),
         ])],
     )]
 }

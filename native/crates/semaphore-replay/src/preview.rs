@@ -78,7 +78,7 @@ impl Preview {
             &snapshot,
             range.start,
             range.sound_frames() as i64,
-            options.voices,
+            options.sound,
             &options.volumes,
         );
         let sound = if mixer.has_sound() {
@@ -164,6 +164,7 @@ impl Preview {
             frames: video.len() as u32,
             has_sound: mixer.has_sound(),
             has_voices: mixer.has_voices(),
+            has_others: mixer.has_others(),
             bytes: head.len() as u64 + media,
         };
         Ok(Self {

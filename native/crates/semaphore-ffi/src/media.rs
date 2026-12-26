@@ -242,6 +242,8 @@ impl MediaParticipant {
             screen_share_volume_percent: 100,
             // Only voice presence says.
             can_moderate: None,
+            voice_in_replays: false,
+            replay_label: None,
         }
     }
 }

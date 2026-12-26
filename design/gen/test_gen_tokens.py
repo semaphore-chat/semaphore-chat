@@ -403,6 +403,14 @@ class ColourLoadTest(TempSource):
         with self.assertRaisesRegex(gen.TokenError, r"^colour\.people\.colours\[0\]"):
             self.load_colour()
 
+    def test_code_colours_are_black_on_white(self):
+        for name, fixed in gen.FIXED_CODE.items():
+            with self.subTest(name=name):
+                self.edit_colour(set_value(f"code.{name}", "#123456"))
+                with self.assertRaisesRegex(gen.TokenError, rf"^colour\.code\.{name}"):
+                    self.load_colour()
+                self.edit_colour(set_value(f"code.{name}", fixed))
+
     def test_people_colours_are_frozen(self):
         for changed in (
             list(gen.FROZEN_PEOPLE[1:]),  # one removed

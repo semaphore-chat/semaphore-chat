@@ -204,10 +204,16 @@ fun SettingsHost(
         }
         SettingsSection.Privacy -> model.remoteContent?.let { remote ->
             val privacy by remote.privacy.collectOnMain()
-            val actions = remember(remote) {
-                PrivacyActions(onSet = remote::set, onRetrySave = remote::retrySave, onRetryRead = remote::retryRead)
+            val replay by settings.replayVoice.model.collectOnMain()
+            val actions = remember(remote, settings) {
+                PrivacyActions(
+                    onSet = remote::set,
+                    onRetrySave = remote::retrySave,
+                    onRetryRead = remote::retryRead,
+                    onKeepVoiceOut = settings.replayVoice::set,
+                )
             }
-            PrivacyScreen(privacy, actions, onBack = model::back)
+            PrivacyScreen(privacy.copy(replay = replay), actions, onBack = model::back)
         }
         SettingsSection.Sessions -> {
             val sessions by settings.sessions.model.collectOnMain()
