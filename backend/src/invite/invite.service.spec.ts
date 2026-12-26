@@ -287,7 +287,7 @@ describe('InviteService', () => {
 
     it('does not fall back to a custom link for an expired invite', async () => {
       mockDatabase.instanceInvite.findUnique.mockResolvedValue({
-        ...invite,
+        ...stored,
         validUntil: new Date(0),
       });
 
