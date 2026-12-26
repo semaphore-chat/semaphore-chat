@@ -345,12 +345,14 @@ describe('iPhone voice memos (.m4a)', () => {
     Buffer.from('ftypM4A ', 'ascii'),
   ]);
 
-  it.each(['audio/mp4', 'audio/x-m4a'])('accepts an M4A declared as %s', (type) => {
-    expect(matchesDeclaredMediaType(M4A_HEADER, type)).toBe(true);
-    expect(matchesDeclaredMediaType(EXE_HEADER, type)).toBe(false);
-    expect(
-      new MessageAttachmentValidationStrategy().getAllowedMimeTypes(),
-    ).toContain(type);
-  });
+  it.each(['audio/mp4', 'audio/x-m4a'])(
+    'accepts an M4A declared as %s',
+    (type) => {
+      expect(matchesDeclaredMediaType(M4A_HEADER, type)).toBe(true);
+      expect(matchesDeclaredMediaType(EXE_HEADER, type)).toBe(false);
+      expect(
+        new MessageAttachmentValidationStrategy().getAllowedMimeTypes(),
+      ).toContain(type);
+    },
+  );
 });
-
