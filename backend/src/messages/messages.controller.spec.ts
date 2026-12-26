@@ -4,7 +4,7 @@ import { getQueueToken } from '@nestjs/bullmq';
 import type { Queue } from 'bullmq';
 import { MessagesController } from './messages.controller';
 import { MessagesService } from './messages.service';
-import { MessageSendService } from './message-send.service';
+import { MessagePostService } from './posting/message-post.service';
 import { ReactionsService } from './reactions.service';
 import { WebsocketService } from '@/websocket/websocket.service';
 import { MessageFactory, UserFactory } from '@/test-utils';
@@ -20,7 +20,7 @@ import { ForbiddenException } from '@nestjs/common';
 describe('MessagesController', () => {
   let controller: MessagesController;
   let service: Mocked<MessagesService>;
-  let messageSendService: Mocked<MessageSendService>;
+  let messagePostService: Mocked<MessagePostService>;
   let reactionsService: Mocked<ReactionsService>;
   let websocketService: Mocked<WebsocketService>;
   let linkPreviewsQueue: Mocked<Queue>;
@@ -38,7 +38,7 @@ describe('MessagesController', () => {
 
     controller = unit;
     service = unitRef.get(MessagesService);
-    messageSendService = unitRef.get(MessageSendService);
+    messagePostService = unitRef.get(MessagePostService);
     reactionsService = unitRef.get(ReactionsService);
     websocketService = unitRef.get(WebsocketService);
     linkPreviewsQueue = unitRef.get(getQueueToken(LINK_PREVIEWS_QUEUE));
@@ -55,18 +55,20 @@ describe('MessagesController', () => {
   });
 
   describe.each([
-    ['create', 'sendToChannel'],
-    ['createDirectMessage', 'sendToDirectMessageGroup'],
-  ] as const)('%s', (handler, sendMethod) => {
+    ['create', 'channelId'],
+    ['createDirectMessage', 'directMessageGroupId'],
+  ] as const)('%s', (handler, targetKey) => {
     it('sends as the request user and returns the message', async () => {
-      const dto = { spans: [], attachments: [] } as any;
+      const dto = { spans: [], [targetKey]: 'target-1' } as any;
       const sent = { id: 'msg-1', attachments: [] } as any;
-      messageSendService[sendMethod].mockResolvedValue(sent);
+      messagePostService.post.mockResolvedValue(sent);
 
       await expect(controller[handler](mockRequest, dto)).resolves.toBe(sent);
-      expect(messageSendService[sendMethod]).toHaveBeenCalledWith(
-        mockUser.id,
-        dto,
+      expect(messagePostService.post).toHaveBeenCalledWith(
+        expect.objectContaining({
+          to: { [targetKey]: 'target-1' },
+          by: { userId: mockUser.id },
+        }),
       );
     });
   });

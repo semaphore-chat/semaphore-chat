@@ -1,36 +1,14 @@
-import { findSentMessage, isNonceCollision } from '@/messages/message-nonce';
-import { assertFilesStillLive } from '@/common/utils/file-release.utils';
-import { isPrismaError } from '@/common/utils/prisma.utils';
 import {
   afterPageKey,
   encodePageToken,
   readPageToken,
 } from '@/common/utils/page-token.utils';
-import {
-  Injectable,
-  Logger,
-  NotFoundException,
-  BadRequestException,
-  ForbiddenException,
-} from '@nestjs/common';
+import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { DatabaseService } from '@/database/database.service';
-import { WebsocketService } from '@/websocket/websocket.service';
-import { MessageDispatchService } from '@/messages/message-dispatch.service';
-import { RoomName } from '@/common/utils/room-name.util';
-import { toWireMessage } from '@/common/utils/message-wire.utils';
-import { ServerEvents } from '@semaphore-chat/shared';
-import type { MessageDto } from '@/messages/dto/message-response.dto';
 import { PermissionsService } from '@/roles/permissions.service';
-import { assertFilesAttachable } from '@/common/utils/attachable-files.utils';
-import { assertNotBlockedInDm } from '@/common/utils/user-block.utils';
-import { ChannelAccessService } from '@/roles/channel-access.service';
-import { lockUserShared } from '@/channels/channel-lock.util';
-import { CreateThreadReplyDto } from './dto/create-thread-reply.dto';
-import { MessagesService } from '@/messages/messages.service';
 import { MESSAGE_INCLUDE, toMessageDto } from '@/messages/message.mapper';
-import { prepareContent } from '@/messages/posting/message-content';
-import { addToThread, insertMessage } from '@/messages/posting/message-insert';
-import { Message, Prisma } from '@prisma/client';
+import { findThreadParent } from '@/messages/posting/message-post.service';
+import { Message } from '@prisma/client';
 
 /**
  * Service for managing message threads.
@@ -43,245 +21,14 @@ export class ThreadsService {
   constructor(
     private readonly databaseService: DatabaseService,
     private readonly permissionsService: PermissionsService,
-    private readonly channelAccessService: ChannelAccessService,
-    private readonly websocketService: WebsocketService,
-    private readonly messageDispatchService: MessageDispatchService,
-    private readonly messagesService: MessagesService,
   ) {}
 
   /**
    * Get the parent message for a thread.
    * Throws NotFoundException if not found.
    */
-  async getParentMessage(parentMessageId: string): Promise<Message> {
-    const parent = await this.databaseService.message.findUnique({
-      where: { id: parentMessageId },
-    });
-
-    // A moderator-removed message takes no new replies or subscribers
-    if (!parent || parent.deletedAt) {
-      throw new NotFoundException('Parent message not found');
-    }
-
-    // Prevent nested threads - can't reply to a thread reply
-    if (parent.parentMessageId) {
-      throw new BadRequestException('Cannot create nested threads');
-    }
-
-    return parent;
-  }
-
-  /**
-   * A reply from a client, on any transport: the write and its announcement. A
-   * retry with the same clientNonce gets the reply it already created, and
-   * nothing is announced twice.
-   */
-  async sendThreadReply(dto: CreateThreadReplyDto, authorId: string) {
-    const target = { ...(await this.replyTarget(dto.parentMessageId)) };
-    const sent = await findSentMessage(
-      this.databaseService,
-      authorId,
-      dto.clientNonce,
-      target,
-    );
-    if (sent) return toMessageDto(sent);
-
-    try {
-      const reply = await this.createThreadReply(dto, authorId);
-      await this.announceReply(reply, dto.parentMessageId);
-      return reply;
-    } catch (error) {
-      const raced = isNonceCollision(error)
-        ? await findSentMessage(
-            this.databaseService,
-            authorId,
-            dto.clientNonce,
-            target,
-          )
-        : null;
-      if (!raced) throw error;
-      return toMessageDto(raced);
-    }
-  }
-
-  /** Tells the room, then queues what can happen after the response. */
-  private async announceReply(reply: MessageDto, parentMessageId: string) {
-    const parentMessage = await this.databaseService.message.findUnique({
-      where: { id: parentMessageId },
-      select: {
-        channelId: true,
-        directMessageGroupId: true,
-        replyCount: true,
-        lastReplyAt: true,
-      },
-    });
-
-    if (!parentMessage) {
-      throw new NotFoundException('Parent message not found');
-    }
-
-    const roomId = parentMessage.directMessageGroupId
-      ? RoomName.dmGroup(parentMessage.directMessageGroupId)
-      : parentMessage.channelId;
-
-    if (roomId) {
-      this.websocketService.sendToRoom(roomId, ServerEvents.NEW_THREAD_REPLY, {
-        reply: toWireMessage(reply),
-        parentMessageId,
-      });
-
-      // The parent's badge
-      this.websocketService.sendToRoom(
-        roomId,
-        ServerEvents.THREAD_REPLY_COUNT_UPDATED,
-        {
-          parentMessageId,
-          replyCount: parentMessage.replyCount,
-          lastReplyAt: parentMessage.lastReplyAt?.toISOString() ?? null,
-          channelId: parentMessage.channelId ?? null,
-          directMessageGroupId: parentMessage.directMessageGroupId ?? null,
-        },
-      );
-    }
-
-    // Mentions, subscribers and link previews: the same queues as any message
-    this.messageDispatchService.queueSideEffects(reply, {
-      room: roomId ?? '',
-      notifications: true,
-      linkPreviews: roomId !== null,
-    });
-  }
-
-  private replyTarget(parentMessageId: string) {
-    return this.getParentMessage(parentMessageId).then((parent) => ({
-      channelId: parent.channelId,
-      directMessageGroupId: parent.directMessageGroupId,
-      parentMessageId,
-    }));
-  }
-
-  /**
-   * Create a thread reply message.
-   * Also increments the parent's replyCount and auto-subscribes the user, and
-   * on the first reply the parent's author.
-   */
-  async createThreadReply(dto: CreateThreadReplyDto, authorId: string) {
-    const {
-      parentMessageId,
-      spans,
-      attachments,
-      pendingAttachments,
-      clientNonce,
-    } = dto;
-
-    // Validate parent message exists and isn't a thread reply itself
-    const parent = await this.getParentMessage(parentMessageId);
-
-    // Same as a new DM message: only current members may reply, whatever their
-    // instance role (RbacGuard lets an instance owner through), and a 1:1 DM
-    // with a block between the two is closed
-    if (parent.directMessageGroupId) {
-      const member =
-        await this.databaseService.directMessageGroupMember.findFirst({
-          where: { groupId: parent.directMessageGroupId, userId: authorId },
-          select: { id: true },
-        });
-      if (!member) {
-        throw new ForbiddenException('You are not a member of this DM group');
-      }
-      await assertNotBlockedInDm(
-        this.databaseService,
-        authorId,
-        parent.directMessageGroupId,
-      );
-    }
-
-    // A reply is a message in the parent's channel: the same slow-mode rule
-    // applies. DM threads have no channel and no slow mode.
-    if (parent.channelId) {
-      await this.messagesService.checkSlowmode(parent.channelId, authorId);
-    }
-
-    // Attaching files in a channel thread needs ATTACH_FILES
-    if (
-      parent.channelId &&
-      ((attachments?.length ?? 0) > 0 || (pendingAttachments ?? 0) > 0)
-    ) {
-      await this.permissionsService.assertCanAttachFiles(
-        authorId,
-        parent.channelId,
-      );
-    }
-    await assertFilesAttachable(
-      this.databaseService,
-      authorId,
-      attachments ?? [],
-    );
-
-    const content = await prepareContent(
-      {
-        db: this.databaseService,
-        canViewChannel: (userId, channelId) =>
-          this.channelAccessService.canViewChannel(userId, channelId),
-      },
-      { kind: 'readable', spans, attachments: attachments ?? [] },
-      {
-        channelId: parent.channelId,
-        directMessageGroupId: parent.directMessageGroupId,
-        parent: { id: parentMessageId, authorId: parent.authorId },
-      },
-      { userId: authorId },
-    );
-
-    // Use transaction to ensure atomicity
-    const insert = async (tx: Prisma.TransactionClient) => {
-      // The parent's author may be subscribed below. The User rows before the
-      // message rows (channel-lock.util): deleting an account locks its row
-      // first. In id order, as a role change locks the owners' rows.
-      const userIds = [authorId];
-      if (parent.authorId && parent.authorId !== authorId) {
-        userIds.push(parent.authorId);
-      }
-      let parentAuthorId: string | null = null;
-      for (const userId of userIds.sort()) {
-        const exists = await lockUserShared(tx, userId);
-        if (exists && userId !== authorId) parentAuthorId = userId;
-      }
-
-      const reply = await insertMessage(tx, {
-        ...content,
-        authorId,
-        channelId: parent.channelId,
-        directMessageGroupId: parent.directMessageGroupId,
-        parentMessageId,
-        pendingAttachments: pendingAttachments || 0,
-        clientNonce,
-      });
-      await addToThread(tx, { parentMessageId, authorId, parentAuthorId });
-
-      // Last: files are locked after messages (channel-lock.util)
-      if (content.attachments.length > 0) {
-        await assertFilesStillLive(tx, content.attachments);
-      }
-
-      return reply;
-    };
-    let result: MessageDto;
-    try {
-      result = await this.databaseService.$transaction(insert);
-    } catch (error) {
-      // The parent, or the whole conversation, was deleted meanwhile
-      if (isPrismaError(error, 'P2003')) {
-        await this.getParentMessage(parentMessageId);
-      }
-      throw error;
-    }
-
-    this.logger.debug(
-      `Created thread reply ${result.id} for parent ${parentMessageId}`,
-    );
-
-    return result;
+  getParentMessage(parentMessageId: string): Promise<Message> {
+    return findThreadParent(this.databaseService, parentMessageId);
   }
 
   /**

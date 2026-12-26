@@ -20,7 +20,8 @@ import {
 import { ApiOkResponse, ApiCreatedResponse, ApiQuery } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { MessagesService } from './messages.service';
-import { MessageSendService } from './message-send.service';
+import { MessagePostService } from './posting/message-post.service';
+import { channelPost, directMessagePost } from './posting/post-from-dto';
 import { ReactionsService } from './reactions.service';
 import { CreateMessageDto } from './dto/create-message.dto';
 import { UpdateMessageDto } from './dto/update-message.dto';
@@ -98,7 +99,7 @@ export class MessagesController {
 
   constructor(
     private readonly messagesService: MessagesService,
-    private readonly messageSendService: MessageSendService,
+    private readonly messagePostService: MessagePostService,
     private readonly reactionsService: ReactionsService,
     private readonly websocketService: WebsocketService,
     private readonly permissionsService: PermissionsService,
@@ -119,7 +120,9 @@ export class MessagesController {
     @Req() req: AuthenticatedRequest,
     @Body() createMessageDto: CreateMessageDto,
   ): Promise<MessageDto> {
-    return this.messageSendService.sendToChannel(req.user.id, createMessageDto);
+    return this.messagePostService.post(
+      channelPost(req.user.id, createMessageDto),
+    );
   }
 
   @Post('dm')
@@ -135,9 +138,8 @@ export class MessagesController {
     @Req() req: AuthenticatedRequest,
     @Body() createMessageDto: CreateMessageDto,
   ): Promise<MessageDto> {
-    return this.messageSendService.sendToDirectMessageGroup(
-      req.user.id,
-      createMessageDto,
+    return this.messagePostService.post(
+      directMessagePost(req.user.id, createMessageDto),
     );
   }
 

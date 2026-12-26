@@ -19,7 +19,7 @@ import {
 } from '@nestjs/websockets';
 import { WsLoggingExceptionFilter } from '@/websocket/ws-exception.filter';
 import { RbacActions } from '@prisma/client';
-import { ThreadsService } from './threads.service';
+import { MessagePostService } from '@/messages/posting/message-post.service';
 import { SendThreadReplyDto } from './dto/send-thread-reply.dto';
 import { Server, Socket } from 'socket.io';
 import { ClientEvents, SendAck } from '@semaphore-chat/shared';
@@ -47,7 +47,7 @@ export class ThreadsGateway
 
   private readonly logger = new Logger(ThreadsGateway.name);
 
-  constructor(private readonly threadsService: ThreadsService) {}
+  constructor(private readonly messagePostService: MessagePostService) {}
 
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   afterInit(_server: Server) {
@@ -79,17 +79,17 @@ export class ThreadsGateway
       throw new WsException('parentMessageId is required for thread replies');
     }
 
-    // Create the thread reply
-    const reply = await this.threadsService.sendThreadReply(
-      {
-        parentMessageId: payload.parentMessageId,
+    const reply = await this.messagePostService.post({
+      to: { parentMessageId: payload.parentMessageId },
+      by: { userId },
+      content: {
+        kind: 'readable',
         spans: payload.spans,
-        attachments: payload.attachments,
-        pendingAttachments: payload.pendingAttachments,
-        clientNonce: payload.clientNonce,
+        attachments: payload.attachments ?? [],
+        pendingAttachments: payload.pendingAttachments || 0,
       },
-      userId,
-    );
+      clientNonce: payload.clientNonce,
+    });
 
     return sendSuccessAck(client, reply.id);
   }

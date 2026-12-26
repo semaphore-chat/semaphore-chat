@@ -12,6 +12,9 @@ import type { DatabaseService } from '@/database/database.service';
 /** For transactions that delete everything in a channel, community or account. */
 export const BULK_DELETE_TRANSACTION = { timeout: 30_000, maxWait: 10_000 };
 
+/** For posting a message: a send queued behind a bulk delete outlasts it, not Prisma's 2 s / 5 s defaults. */
+export const POST_TRANSACTION = { timeout: 30_000, maxWait: 10_000 };
+
 /** How many messages one transaction of deleteChannelMessages removes. */
 export const DELETE_BATCH = 1000;
 

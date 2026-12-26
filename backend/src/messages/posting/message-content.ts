@@ -121,7 +121,8 @@ export async function prepareContent(
   deps: ContentDeps,
   content: ReadableContent,
   place: Place,
-  by: PostAuthor,
+  /** Null when nobody can be named, such as an edit of an authorless one. */
+  by: PostAuthor | null,
 ): Promise<PreparedContent> {
   const { db } = deps;
   const { channelId } = place;
@@ -137,7 +138,7 @@ export async function prepareContent(
     db,
     emojiSafe,
     channelId,
-    'userId' in by ? by.userId : null,
+    by && 'userId' in by ? by.userId : null,
     deps.canViewChannel,
   );
   const spans = await resolveMentions(db, channelSafe, channelId);

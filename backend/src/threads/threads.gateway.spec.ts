@@ -1,12 +1,12 @@
 import { TestBed } from '@suites/unit';
 import type { Mocked } from '@suites/doubles.jest';
 import { ThreadsGateway } from './threads.gateway';
-import { ThreadsService } from './threads.service';
+import { MessagePostService } from '@/messages/posting/message-post.service';
 import { WsException } from '@nestjs/websockets';
 
 describe('ThreadsGateway', () => {
   let gateway: ThreadsGateway;
-  let threadsService: Mocked<ThreadsService>;
+  let messagePostService: Mocked<MessagePostService>;
 
   const mockClient = {
     id: 'socket-1',
@@ -39,9 +39,9 @@ describe('ThreadsGateway', () => {
     const { unit, unitRef } = await TestBed.solitary(ThreadsGateway).compile();
 
     gateway = unit;
-    threadsService = unitRef.get(ThreadsService);
+    messagePostService = unitRef.get(MessagePostService);
 
-    threadsService.sendThreadReply = jest.fn().mockResolvedValue(mockReply);
+    messagePostService.post.mockResolvedValue(mockReply as never);
   });
 
   afterEach(() => {
@@ -53,16 +53,19 @@ describe('ThreadsGateway', () => {
   });
 
   describe('handleThreadReply', () => {
-    it('creates a reply through the threads service', async () => {
+    it('posts a reply to the parent, as the socket user', async () => {
       await gateway.handleThreadReply(basePayload as any, mockClient);
 
-      expect(threadsService.sendThreadReply).toHaveBeenCalledWith(
-        expect.objectContaining({
-          parentMessageId: 'parent-msg-1',
+      expect(messagePostService.post).toHaveBeenCalledWith({
+        to: { parentMessageId: 'parent-msg-1' },
+        by: { userId: 'user-1' },
+        content: {
+          kind: 'readable',
           spans: basePayload.spans,
-        }),
-        'user-1',
-      );
+          attachments: [],
+          pendingAttachments: 0,
+        },
+      });
     });
 
     it('returns the reply ID on success', async () => {
@@ -82,7 +85,7 @@ describe('ThreadsGateway', () => {
       ).rejects.toThrow(WsException);
     });
 
-    it('passes attachments and pendingAttachments to the service', async () => {
+    it('passes attachments and pendingAttachments on', async () => {
       const payloadWithAttachments = {
         ...basePayload,
         attachments: ['att-1', 'att-2'],
@@ -94,12 +97,13 @@ describe('ThreadsGateway', () => {
         mockClient,
       );
 
-      expect(threadsService.sendThreadReply).toHaveBeenCalledWith(
+      expect(messagePostService.post).toHaveBeenCalledWith(
         expect.objectContaining({
-          attachments: ['att-1', 'att-2'],
-          pendingAttachments: 1,
+          content: expect.objectContaining({
+            attachments: ['att-1', 'att-2'],
+            pendingAttachments: 1,
+          }),
         }),
-        'user-1',
       );
     });
   });
