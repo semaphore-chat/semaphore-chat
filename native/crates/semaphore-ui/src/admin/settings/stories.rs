@@ -220,7 +220,7 @@ pub(crate) fn stories() -> Vec<Story> {
                         None,
                         None,
                         Some("0"),
-                        Some("2000"),
+                        Some("3000"),
                         window,
                         cx,
                     )
