@@ -237,6 +237,7 @@ impl TrimTimeline {
             .as_ref()
             .is_some_and(|held| self.session.total_seconds > held.duration_seconds);
         if grown {
+            self.relast = Some((next.start, next.end));
             self.refresh(cx);
         }
     }

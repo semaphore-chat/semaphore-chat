@@ -704,3 +704,27 @@ fn letters_typed_into_the_name_are_not_the_trimmers(cx: &mut TestAppContext) {
     press(&rig, cx);
     assert_eq!(held(&rig, cx).start, 590.);
 }
+
+#[gpui_kit::test]
+fn a_last_length_asks_for_all_of_it_once_more_is_recorded(cx: &mut TestAppContext) {
+    // Opened a second into the recording: that is all there is to choose from.
+    let rig = trimmer(cx, 1, None);
+    assert_eq!(clip(&rig, cx).length(), 1.);
+    rig.with(cx, |trim, _, cx| {
+        trim.update(cx, |trim, cx| trim.set_session(session(90), cx))
+    });
+    rig.click(cx, "trim-last-30");
+    rig.with(cx, |trim, _, cx| {
+        trim.update(cx, |trim, cx| {
+            let generation = trim.pending_snapshot().expect("a fresh snapshot");
+            let snapshot = ReplaySnapshot {
+                snapshot_id: "s2".into(),
+                duration_seconds: 90,
+                start_ms: 0,
+            };
+            trim.set_snapshot(generation, Ok(ReplaySnapshotResult::Ready { snapshot }), cx);
+        })
+    });
+    let now = clip(&rig, cx);
+    assert_eq!((now.start, now.end), (60., 90.));
+}

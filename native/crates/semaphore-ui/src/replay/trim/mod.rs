@@ -99,6 +99,9 @@ pub struct TrimTimeline {
     pop_task: Option<Task<()>>,
     /// The "Last" length picked latest, in seconds.
     last_picked: u32,
+    /// The clip a "Last" press made on an out-of-date snapshot: while it stands, the fresh one
+    /// gives the whole length that was asked for.
+    relast: Option<(f64, f64)>,
     scrub_every: Duration,
     /// Bytes a second of the replay, for the clip's size; `None` says no size.
     rate: Option<u64>,
@@ -155,6 +158,7 @@ impl TrimTimeline {
             popped: (false, false),
             pop_task: None,
             last_picked: DEFAULT_LAST,
+            relast: None,
             scrub_every: SCRUB_EVERY,
             rate: None,
             overview: Arc::default(),
@@ -300,7 +304,11 @@ impl TrimTimeline {
             return self.snapshot_failed(super::PREVIEW_ERROR.to_owned(), cx);
         }
         let max = f64::from(snapshot.duration_seconds);
+        let relast = self.relast.take();
         let clip = match self.clip {
+            Some(clip) if relast == Some((clip.start, clip.end)) => {
+                Clip::last(max, f64::from(self.last_picked))
+            }
             // A later stretch: the clip's length, ending at the new end.
             Some(clip) => clip.renewed(max),
             None => Clip::last(max, f64::from(self.initial)),
