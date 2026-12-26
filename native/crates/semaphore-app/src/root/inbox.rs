@@ -827,7 +827,7 @@ pub(super) mod tests {
         }
     }
 
-    struct TestClock;
+    pub(in crate::root) struct TestClock;
 
     impl Clock for TestClock {
         fn now_ms(&self) -> u64 {

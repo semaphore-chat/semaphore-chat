@@ -2815,4 +2815,6 @@ mod server_events_tests;
 #[cfg(test)]
 mod servers_tests;
 #[cfg(test)]
+mod several_tests;
+#[cfg(test)]
 mod settings_notice_tests;

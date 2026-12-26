@@ -193,6 +193,16 @@ impl AppRoot {
 
     /// The name the device calls a server.
     pub(super) fn server_name(&self, id: &ServerId, cx: &App) -> String {
+        // The list's name for it: what the person typed, else the server's own.
+        if let Some(name) = self
+            .several
+            .listed
+            .iter()
+            .find(|entry| entry.id == *id)
+            .and_then(|entry| entry.name.clone())
+        {
+            return name;
+        }
         let url = if *id == self.server_id(cx) {
             self.server.as_ref()
         } else {
@@ -853,7 +863,7 @@ impl AppRoot {
         };
         // Nothing of an unreached server can be shown: the retry screen would be a dead end.
         if self.several.parked[index].shell.is_none()
-            && matches!(self.several.parked[index].restore, Restore::Unreachable { .. })
+            && self.several.parked[index].restore != Restore::Idle
         {
             let message = format!("Can't reach {} yet", self.server_name(id, cx));
             self.toasts()
