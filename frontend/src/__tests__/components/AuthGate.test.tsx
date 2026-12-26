@@ -713,6 +713,19 @@ describe('AuthGate', () => {
         expect(attempts).toBe(PAGE_LOAD_REFRESH_ROUNDS * MAX_SESSION_REFRESH_ATTEMPTS);
       }, 20_000);
 
+      it('tries again by itself when the network comes back', async () => {
+        await renderUntilUnavailable();
+        serverBack = true;
+
+        act(() => {
+          window.dispatchEvent(new Event('online'));
+        });
+
+        await waitFor(() => {
+          expect(screen.getByTestId('home')).toBeInTheDocument();
+        });
+      }, 20_000);
+
       it('"Try again" refreshes at once and signs in once the server answers', async () => {
         await renderUntilUnavailable();
         const before = attempts;
