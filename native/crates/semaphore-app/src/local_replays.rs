@@ -162,7 +162,8 @@ impl Recordings for LiveKitEngine {
     }
 
     fn set_voices(&self, on: bool) {
-        self.set_replay_voices(on);
+        self.set_replay_mic(on);
+        self.set_replay_others(on);
     }
 
     fn set_limits(&self, limits: Limits) {

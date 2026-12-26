@@ -789,8 +789,14 @@ impl Core {
 
     pub async fn leave_voice(&self) -> Result<(), CoreError> {
         let services = self.services().ok_or_else(|| unavailable("voice"))?.clone();
-        let (channel_id, room) = self.write(|state, _| state.leave_call());
+        let (channel_id, room, told) = self.write(|state, _| {
+            let (channel_id, room) = state.leave_call();
+            // Taken back here, while there is still a session to say it with (a sign-out).
+            (channel_id, room, state.w4_platform.voices.take_told())
+        });
         log_leave(room.as_ref());
+        // At once: a sign-out drops what the driver had still to do.
+        self.hand_replay_rules();
         // The server is told while the engine leaves, not after: a rejoin of this channel started
         // meanwhile announces itself once it has connected, and this arriving behind that would
         // take it off the roster until its next heartbeat.
@@ -809,7 +815,14 @@ impl Core {
                 None => Ok(()),
             }
         };
-        let ((), told) = tokio::join!(disconnect, tell);
+        let take_back = async {
+            if let Some(room) = told
+                && let Err(error) = self.tell_replay_voices(&room, false).await
+            {
+                log::warn!("taking back the replay notice failed: {error}");
+            }
+        };
+        let ((), told, ()) = tokio::join!(disconnect, tell, take_back);
         told.map_err(|error| self.backend_failed(error))
     }
 
