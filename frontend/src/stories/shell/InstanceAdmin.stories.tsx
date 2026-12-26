@@ -599,6 +599,11 @@ export const SignInLoading = adminStory(pathFor.signIn, { handlers: [pending('/a
 export const SignInError = adminStory(pathFor.signIn, { handlers: [failing('/api/instance/oidc'), oidcSettings()] });
 export const SignInPasswordSection = signInStory({ clicks: () => [toTheEnd] });
 export const SignInPasswordSectionLight = signInStory({ mode: 'light', clicks: () => [toTheEnd] });
+/** Signing in with a code switched off (the last group on the page). */
+export const SignInCodeOff = signInStory({
+  handlers: [http.get('/api/instance/settings', () => HttpResponse.json({ ...SETTINGS, deviceLinkSignIn: false }))],
+  clicks: () => [toTheEnd],
+});
 export const SignInPasswordsOff = signInStory({ settings: { passwordSignIn: false }, clicks: () => [toTheEnd] });
 export const SignInNotConnected = signInStory({ settings: { youAreLinked: false }, clicks: () => [toTheEnd] });
 export const SignInUnsaved = signInStory({ clicks: () => [typeInto('Client ID', 'semaphore-chat-2')] });

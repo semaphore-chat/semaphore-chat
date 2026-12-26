@@ -85,6 +85,8 @@ export interface OidcAttempt {
   inviteCode?: string;
   /** The waiting app's PKCE challenge. */
   challenge?: string;
+  /** `confirm` for a sign-in code (`data/deviceLink`): what the sign-in was started with. */
+  codeNonce?: string;
 }
 
 const ATTEMPT = 'semaphore:oidc:attempt:';
@@ -129,6 +131,25 @@ export function saveApproval(flow: string, challenge: string): void {
 
 export function clearApproval(): void {
   store(APPROVAL, null);
+}
+
+/** A provider sign-in that lets this page make a sign-in code (the server takes it once, for 5 minutes). */
+export interface CodeProof {
+  flow: string;
+  nonce: string;
+}
+
+const CODE_PROOF = 'semaphore:oidc:code-proof';
+
+/** Read and forgotten: it is used once. */
+export function takeCodeProof(): CodeProof | null {
+  const proof = read<CodeProof>(CODE_PROOF);
+  if (proof) store(CODE_PROOF, null);
+  return proof;
+}
+
+function keepCodeProof(flow: string, attempt: OidcAttempt | null): void {
+  if (attempt?.codeNonce) store(CODE_PROOF, JSON.stringify({ flow, nonce: attempt.codeNonce }));
 }
 
 /** The app sign-in was already sent to the provider once: it must not go again by itself. */
@@ -309,6 +330,7 @@ export function useOidcReturn(): OidcReturn {
           return;
         case 'confirmed':
           if (flow && attempt?.challenge) saveApproval(flow, attempt.challenge);
+          if (flow) keepCodeProof(flow, attempt);
           navigate(destination(), { replace: true });
           return;
         case 'newAccount':
