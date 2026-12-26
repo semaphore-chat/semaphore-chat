@@ -173,7 +173,6 @@ private val SESSIONS = listOf(
     item("s3", "Semaphore Desktop on Windows"),
 )
 
-@Composable
 /** Android's largest font size. */
 @Composable
 private fun LargestFont(content: @Composable () -> Unit) {
