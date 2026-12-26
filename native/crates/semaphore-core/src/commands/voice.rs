@@ -384,7 +384,8 @@ impl Core {
 
     /// The join went ahead without the channel's answer: asks again, for the running call.
     pub(crate) async fn read_channel_bitrate(&self) {
-        let Some(channel_id) = self.read(|state| state.voice.channel_id.clone()) else {
+        let (call, channel_id) = self.read(|state| (state.call, state.voice.channel_id.clone()));
+        let Some(channel_id) = channel_id else {
             return;
         };
         let room = VoiceRoom::Channel {
@@ -393,8 +394,8 @@ impl Core {
         };
         if let Some(kbps) = self.unlisted_channel_bitrate(&room).await {
             self.write(|state, _| {
-                // A change heard meanwhile is newer than this answer.
-                if state.w4_platform.heard_kbps.is_none() {
+                // The answer is for the call that asked, and a change heard meanwhile is newer.
+                if state.call == call && state.w4_platform.heard_kbps.is_none() {
                     state.channel_bitrate_seen(&channel_id, Some(kbps));
                 }
             });
