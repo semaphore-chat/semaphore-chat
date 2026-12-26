@@ -156,6 +156,7 @@ fun ParticipantSheet(model: VoiceCallModel, actions: ParticipantActions) {
                 )
                 Text(participantStateLine(who), tone = TextTone.Secondary)
             }
+            who.replay?.let { Text(it, tone = TextTone.Secondary) }
             if (showsVolumes(who)) {
                 Switch(
                     checked = who.volumePercent == 0,

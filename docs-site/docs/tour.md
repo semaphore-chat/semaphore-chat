@@ -108,7 +108,7 @@ Light and dark modes, 33 named themes, and custom background and accent colors.
 
 <div class="grid tour-desktop" markdown>
 
-![The #dev channel of Lumen Studio, a product team's community, in the light theme with a violet accent: a pull-request link preview, a code block and a five-reply thread.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/chat-light-desktop.webp){ loading=lazy data-gallery="themes" data-title="Light and dark themes with twelve accent colors" }
+![The #dev channel of Lumen Studio, a product team's community, in the light theme with a violet accent: a pull-request link preview, a code block and a five-reply thread.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/chat-light-desktop.webp){ loading=lazy data-gallery="themes" data-title="Light and dark themes" }
 
 ![A direct message conversation in the light theme.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/dms-light-desktop.webp){ loading=lazy data-gallery="themes" data-title="Direct messages in the light theme" }
 

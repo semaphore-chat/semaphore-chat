@@ -1244,6 +1244,7 @@ class CoreStore(
                             avatarFileId = it.avatarFileId,
                             deafened = it.id in row.voiceDeafened,
                             serverMuted = it.id in row.voiceServerMuted,
+                            replay = row.voiceReplays.firstOrNull { mark -> mark.userId == it.id }?.text,
                             you = it.id == me,
                         )
                     },

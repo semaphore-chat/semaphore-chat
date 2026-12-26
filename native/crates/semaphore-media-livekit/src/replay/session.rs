@@ -73,6 +73,8 @@ struct Shared {
     on_end: Box<dyn Fn() + Send + Sync>,
     /// Who wants the files when the worker ends; `None` once it has.
     keeps: Mutex<Option<Vec<Weak<KeepSlot>>>>,
+    /// How much to keep, once changed: for a recorder that isn't open yet.
+    keep: Mutex<Option<(Duration, u64)>>,
 }
 
 impl Shared {
@@ -147,6 +149,7 @@ impl Session {
             stopped: AtomicBool::new(false),
             on_end,
             keeps: Mutex::new(Some(Vec::new())),
+            keep: Mutex::default(),
         });
         let (queue, sounds) = sync_channel(SOUND_QUEUE);
         let worker = shared.clone();
@@ -206,6 +209,15 @@ impl Session {
         self.queue.clone()
     }
 
+    /// Changes how much is kept. Never waits.
+    pub(crate) fn set_keep(&self, keep: Duration, max_total_bytes: u64) {
+        let mut wanted = self.shared.keep.lock().unwrap_or_else(|p| p.into_inner());
+        *wanted = Some((keep, max_total_bytes));
+        if let Some(recorder) = self.shared.recorder.get() {
+            recorder.set_keep(keep, max_total_bytes);
+        }
+    }
+
     /// Installs or takes out the voice taps. Never waits.
     pub(crate) fn set_voices(&self, on: bool) {
         let shared = &self.shared;
@@ -255,7 +267,14 @@ fn work(
             return;
         }
     };
-    let _ = shared.recorder.set(recorder.clone());
+    {
+        // Under the lock, so a change can't come between the two.
+        let wanted = shared.keep.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some((keep, max_total_bytes)) = *wanted {
+            recorder.set_keep(keep, max_total_bytes);
+        }
+        let _ = shared.recorder.set(recorder.clone());
+    }
     // After the set: a listed recorder of the running recording is always known as that.
     shared.taps.list_recorder(&recorder);
     let video = {
@@ -529,5 +548,60 @@ mod tests {
             record(Some(51)) == untouched,
             "the snapshots changed the sound"
         );
+    }
+
+    /// A length changed before the recorder is open is the one it keeps.
+    #[test]
+    fn a_length_changed_while_the_recorder_opens_is_kept() {
+        let folder = std::env::temp_dir().join(format!("replay-early-{}", std::process::id()));
+        // Old files to clear keep the recorder from opening at once.
+        let old = folder.join("999999-aaaaaaaaaaaaaaaa");
+        std::fs::create_dir_all(&old).unwrap();
+        for i in 0..20_000 {
+            std::fs::write(old.join(format!("s-{i}.rec")), b"").unwrap();
+        }
+        let limits = Limits {
+            roll_interval: Duration::from_millis(500),
+            min_free_to_start: 0,
+            min_free_after: 0,
+            ..Limits::default()
+        };
+        let session = Session::start(
+            1,
+            Arc::default(),
+            folder.clone(),
+            limits,
+            false,
+            Box::new(|| {}),
+        )
+        .unwrap();
+        session.set_keep(Duration::from_secs(1), u64::MAX);
+        let keep = session.keep();
+        let queue = session.queue();
+        let source: Arc<str> = Arc::from("");
+        let began = crate::replay::now_us();
+        // Ten seconds of sound, on its own clock.
+        for i in 0..1000i64 {
+            queue
+                .send(Msg::Sound(Sound {
+                    voice: Voice::Share,
+                    source: source.clone(),
+                    at_us: began + i * 10_000,
+                    samples: Samples::Share(vec![0.1; 960]),
+                }))
+                .unwrap();
+        }
+        drop(queue);
+        let thread = session.stop();
+        let (files, recorder) = keep.take(WAIT).expect("the files of the end");
+        thread.join().unwrap();
+        let first = files.records(&Track::ShareSound, 0).next().expect("sound");
+        assert!(
+            first.time - began as u64 > 7_000_000,
+            "kept from {}",
+            first.time - began as u64
+        );
+        drop((files, recorder));
+        let _ = std::fs::remove_dir_all(&folder);
     }
 }

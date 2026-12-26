@@ -57,7 +57,9 @@ use semaphore_core::model::{
     BrowserSignInFailure, BrowserSignInView, ProbeOutcome, RegisterRequirements, RegistrationMode,
     SessionState,
 };
-use semaphore_core::wording::{BROWSER_SIGN_IN_HINT, NO_WAY_TO_SIGN_IN, browser_sign_in_label};
+use semaphore_core::wording::{
+    self, BROWSER_SIGN_IN_HINT, NO_WAY_TO_SIGN_IN, browser_sign_in_label,
+};
 use semaphore_design::lounge::{LAYOUT_DIALOG_SM, RADIUS_CARD};
 
 /// The scheme dropdown's choices, in the order drawn.
@@ -89,12 +91,18 @@ pub fn probe_problem_text(outcome: &ProbeOutcome) -> Option<String> {
         ProbeOutcome::Unreachable { .. } => {
             "Can't reach that server. Check the address and your connection, then try again.".into()
         }
-        ProbeOutcome::TlsRefused { .. } => "The connection isn't secure. This computer doesn't trust the server's certificate, or the server doesn't use HTTPS at that address.".into(),
+        ProbeOutcome::TlsRefused { .. } => {
+            format!("{}. {}", wording::TLS_TITLE, wording::tls_body("computer"))
+        }
         ProbeOutcome::TooOld { url, name } => format!(
             "{SERVER_TOO_OLD_TITLE}. {}",
             server_too_old_text(url, name.as_deref())
         ),
-        ProbeOutcome::NotSemaphore => "That isn't a Semaphore Chat server. Something answered at that address, but not Semaphore Chat. Check the address.".into(),
+        ProbeOutcome::NotSemaphore => format!(
+            "{}. {}",
+            wording::NOT_SEMAPHORE_TITLE,
+            wording::NOT_SEMAPHORE_BODY
+        ),
         // With nothing of the server's to add, the line says it all.
         ProbeOutcome::Failed { error } if error.message.trim().is_empty() => error.line().into(),
         ProbeOutcome::Failed { error } => {

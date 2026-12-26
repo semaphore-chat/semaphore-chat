@@ -158,6 +158,8 @@ data class PersonItem(
     val serverMuted: Boolean = false,
     /** The signed-in user's own row in a voice room. */
     val you: Boolean = false,
+    /** While their app keeps the room's voices for a replay: core's sentence saying so. */
+    val replay: String? = null,
 )
 
 /** [live]: who is sharing their screen, known only for the room you are in. */
