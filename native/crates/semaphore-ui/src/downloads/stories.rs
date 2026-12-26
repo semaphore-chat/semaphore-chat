@@ -79,7 +79,7 @@ fn no_dialog_toast() -> Vec<Toast> {
     ]
 }
 
-/// A toast under the stack, as the two sit in the window's corner.
+/// The stack in the corner above a toast, which is centred, as the toast area places them.
 struct StackStage {
     stack: Entity<TransferStack>,
     narrow: bool,
@@ -103,7 +103,13 @@ impl Render for StackStage {
             .gap(px(SPACE_MD))
             .bg(sem.role.ground)
             .child(div().w(px(width)).child(self.stack.clone()))
-            .child(Toast::new("saved", saved("holiday.png")).tone(ToastTone::Positive))
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .justify_center()
+                    .child(Toast::new("saved", saved("holiday.png")).tone(ToastTone::Positive)),
+            )
     }
 }
 
