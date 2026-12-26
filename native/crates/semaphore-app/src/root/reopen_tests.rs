@@ -1110,3 +1110,233 @@ fn a_file_that_lands_after_a_sign_out_is_dropped(cx: &mut TestAppContext) {
     app.pump(cx);
     assert_eq!(media.store.have(&path), crate::files::Have::Nothing);
 }
+
+/// The session's end takes every part of this server's calls state with it.
+#[gpui_kit::test]
+fn ending_a_session_drops_the_ring_the_menu_and_the_removal(cx: &mut TestAppContext) {
+    use semaphore_ui::voice::ParticipantMenuEvent;
+    let mut app = sound_app(cx, |_| {});
+    *app.core.backend.actions.role_actions.lock().unwrap() = vec!["MUTE_PARTICIPANT"];
+    app.core
+        .core
+        .ingest(semaphore_core::realtime::RealtimeEvent::Event {
+            name: "roleUpdated".into(),
+            payload: serde_json::json!({ "communityId": "comm", "roleId": "r1", "roleName": "r" }),
+        });
+    app.core.core.channels("comm".into());
+    app.pump(cx);
+    app.runtime
+        .block_on(app.core.core.join_voice(CHANNEL.into()))
+        .expect("joined");
+    let call = *app.core.media.last_call.lock().unwrap();
+    app.core.core.ingest_media(
+        call,
+        semaphore_core::model::VoiceView {
+            status: semaphore_core::model::VoiceStatus::Connected,
+            participants: vec![semaphore_core::model::ParticipantView {
+                identity: "u-zed".into(),
+                user: semaphore_core::model::UserView {
+                    id: "u-zed".into(),
+                    username: "zed".into(),
+                    display_name: None,
+                    avatar_file_id: None,
+                },
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+    );
+    app.core.core.voice_moderation_caps(CHANNEL.into());
+    app.pump(cx);
+
+    let open_menu = |app: &mut App, cx: &mut TestAppContext| {
+        let menu = cx
+            .update_window(app.app.window, |_, window, cx| {
+                app.app.root.update(cx, |root, cx| {
+                    root.open_participant_menu("u-zed".into(), Point::default(), window, cx);
+                    let server = root.server_root.read(cx);
+                    server.calls.menu.as_ref().expect("the menu").0.clone()
+                })
+            })
+            .expect("window");
+        app.pump(cx);
+        menu
+    };
+    let menu = open_menu(&mut app, cx);
+    cx.update(|cx| {
+        menu.update(cx, |_, cx| {
+            cx.emit(ParticipantMenuEvent::RemoveFromCall {
+                identity: "u-zed".into(),
+                name: "zed".into(),
+            })
+        })
+    });
+    app.pump(cx);
+    open_menu(&mut app, cx);
+
+    let server = app
+        .app
+        .root
+        .read_with(cx, |root, _| root.server_root.clone());
+    server.update(cx, |server, _| {
+        server.calls.accepting = true;
+        server.calls.ring_timer = Some((1, Task::ready(())));
+    });
+    let left = |cx: &mut TestAppContext| {
+        server.read_with(cx, |server, _| {
+            [
+                ("accepting", server.calls.accepting),
+                ("ring timer", server.calls.ring_timer.is_some()),
+                ("menu", server.calls.menu.is_some()),
+                ("removal", server.calls.removal.is_some()),
+            ]
+            .into_iter()
+            .filter_map(|(name, on)| on.then_some(name))
+            .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(left(cx), ["accepting", "ring timer", "menu", "removal"]);
+    server.update(cx, |server, cx| server.end_session(cx));
+    assert_eq!(left(cx), Vec::<&str>::new());
+}
+
+/// The app's ring timer gives the ring up at its expiry by core's clock, trying again if it is
+/// early.
+#[gpui_kit::test]
+fn a_ring_is_given_up_by_the_servers_timer(cx: &mut TestAppContext) {
+    let rig = fake_server_on(Rig::with_media(), 10, 9, 0);
+    let mut app = app_over(cx, 900., rig, None, |_| {});
+    let user = serde_json::json!({
+        "id": "bob", "username": "bob", "displayName": "bob", "avatarUrl": null,
+        "joinedAt": "2026-09-22T18:00:00.000Z", "isDeafened": false, "isServerMuted": false,
+    });
+    app.core
+        .backend
+        .w4
+        .answer("dm_users", serde_json::json!([user]));
+    let clock: Arc<dyn semaphore_core::platform::Clock> = app.core.clock.clone();
+    let server = app
+        .app
+        .root
+        .read_with(cx, |root, _| root.server_root.clone());
+    server.update(cx, |server, _| server.clock = clock);
+    app.core
+        .core
+        .ingest(semaphore_core::realtime::RealtimeEvent::Event {
+            name: "dmVoiceCallStarted".into(),
+            payload: serde_json::json!({ "dmGroupId": "dm-1", "startedBy": "bob", "starter": user }),
+        });
+    app.pump(cx);
+    assert!(app.core.core.incoming_call().is_some(), "ringing");
+    let ms = semaphore_core::model::RING_MS;
+    // The app's timer is a moment early by core's clock: it tries again.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(ms));
+    app.pump(cx);
+    assert!(
+        app.core.core.incoming_call().is_some(),
+        "early by core's clock"
+    );
+    app.core.clock.advance(ms);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(60));
+    app.pump(cx);
+    assert!(app.core.core.incoming_call().is_none(), "given up");
+    let left = server.read_with(cx, |server, _| server.calls.ring_timer.is_some());
+    assert!(!left, "no timer left");
+}
+
+/// A replay event the app gets reaches this server's capture dialog.
+#[gpui_kit::test]
+fn a_replay_event_reaches_the_capture_dialog(cx: &mut TestAppContext) {
+    let app = sound_app(cx, |_| {});
+    cx.update_window(app.app.window, |_, window, cx| {
+        app.app
+            .root
+            .update(cx, |root, cx| root.open_capture(window, cx));
+        window.render_frame(cx);
+        assert!(window.try_find("capture-body").is_some(), "the dialog");
+        assert!(window.try_find("capture-busy-note").is_none());
+        app.app.root.update(cx, |root, cx| {
+            root.on_core(&semaphore_core::CoreEvent::ReplayBusy { busy: true }, cx)
+        });
+        window.render_frame(cx);
+        assert!(window.try_find("capture-busy-note").is_some());
+    })
+    .expect("window");
+}
+
+/// The app listens to the pre-join panel it made: its Join starts the join.
+#[gpui_kit::test]
+fn pressing_join_on_the_pre_join_panel_joins(cx: &mut TestAppContext) {
+    let rig = fake_server_on(Rig::with_media(), 10, 9, 0);
+    rig.backend
+        .channels
+        .lock()
+        .unwrap()
+        .push(serde_json::json!({
+            "id": "lounge", "name": "lounge", "communityId": "comm", "type": "VOICE", "position": 2,
+            "slowmodeSeconds": 0, "preset": "PUBLIC", "isPrivate": false,
+            "createdAt": "2026-09-22T18:00:00.000Z",
+        }));
+    let mut app = app_over(cx, 900., rig, Some("https://a.example"), |_| {});
+    app.core.core.channels("comm".into());
+    app.pump(cx);
+    app.go(cx, "/community/comm/channel/lounge");
+    assert!(app.core.core.voice().room.is_none());
+    cx.update_window(app.app.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("voice-prejoin-join", cx);
+    })
+    .expect("window");
+    app.pump(cx);
+    let room = app.core.core.voice().room;
+    assert!(
+        matches!(
+            &room,
+            Some(semaphore_core::model::VoiceRoom::Channel { channel_id, .. })
+                if channel_id == "lounge"
+        ),
+        "{room:?}"
+    );
+}
+
+/// A clip's row on my profile says it is downloading once its save starts.
+#[gpui_kit::test]
+fn a_clips_download_marks_its_row(cx: &mut TestAppContext) {
+    let mut app = sound_app(cx, |_| {});
+    app.core.backend.w4.answer(
+        "clips",
+        serde_json::json!([crate::conversation::reopen_tests::common::w4::clip_json(
+            "c1", false
+        )]),
+    );
+    let semaphore_core::model::SessionState::SignedIn { me } = app.core.core.session() else {
+        panic!("signed in");
+    };
+    let target = std::env::temp_dir().join("semaphore-app-reopen-tests-clip.mp4");
+    cx.update(|cx| {
+        cx.set_global(crate::Seams {
+            pick_files: std::rc::Rc::new(|_, _| Task::ready(None)),
+            save_path: std::rc::Rc::new(move |_, _| Task::ready(Ok(Some(target.clone())))),
+            open_url: std::rc::Rc::new(|_, _| {}),
+            open_path: std::rc::Rc::new(|_, _| {}),
+        })
+    });
+    // Tall enough for the card's buttons to be on screen.
+    cx.simulate_window_resize(app.app.window, size(px(900.), px(2000.)));
+    app.go(cx, &format!("/profile/{}", me.id));
+    cx.update_window(app.app.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("clip-download-c1", cx);
+    })
+    .expect("window");
+    // The fetch waits for the runtime, which only `pump` runs: the download is still on its way.
+    cx.run_until_parked();
+    cx.update_window(app.app.window, |_, window, cx| {
+        window.render_frame(cx);
+        // The spinner takes the button's place.
+        assert!(window.try_find("clip-download-c1").is_none());
+    })
+    .expect("window");
+}
