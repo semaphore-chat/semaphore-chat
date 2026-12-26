@@ -621,6 +621,15 @@ impl SegmentedMedia {
         Ok(())
     }
 
+    pub(crate) fn disable(&mut self, stream: usize) {
+        if let Some(decoder) = self.decoders.get_mut(stream) {
+            *decoder = None;
+        }
+        if self.current == Some(stream) {
+            self.current = None;
+        }
+    }
+
     pub(crate) fn seek(&mut self, to: Duration) -> Result<(), Error> {
         let to_us = i64::try_from(to.as_micros())
             .unwrap_or(i64::MAX)

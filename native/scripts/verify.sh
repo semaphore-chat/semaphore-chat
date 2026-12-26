@@ -95,6 +95,8 @@ step build "cargo test --workspace" env NATIVE_DOCKER_ARGS="$NATIVE_DOCKER_ARGS 
   "$IN_IMAGE" cargo test --locked --workspace
 # The player without AAC: the shipped default has it (docs/player.md), the refusal paths need both.
 step main-only "player without AAC" "$IN_IMAGE" cargo test --locked -p semaphore-player --no-default-features
+# The app's code behind the shipped `player` feature, which the workspace run leaves out.
+step main-only "the app with its players" "$IN_IMAGE" cargo test --locked -p semaphore-app --features player
 step lint "cargo fmt --check" "$IN_IMAGE" cargo fmt --all --check
 step lint "cargo clippy" "$IN_IMAGE" cargo clippy --locked --workspace --all-targets -- -D warnings
 step lint "cargo deny check" "$IN_IMAGE" cargo deny check
