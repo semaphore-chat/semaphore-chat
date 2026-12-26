@@ -1,0 +1,45 @@
+.tw{border-radius:20px;background:var(--fill);padding:4px 18px}
+table{width:100%;border-collapse:collapse;text-align:left}
+th,td{padding:13px 14px 13px 0;vertical-align:top;border-top:1px solid var(--hairline);line-height:1.35}
+thead th{border:0;font-size:16px;color:var(--textSecondary);font-weight:600}
+tbody th{font-weight:700}
+.need tr:first-child>*,.vs thead td{border:0}
+td small,th small{display:block;font-size:15px;color:var(--textSecondary);font-weight:500}
+.doc{padding:8px 24px 30px;display:grid;gap:30px}
+.doc>section,.doc>div{display:grid;gap:14px;scroll-margin-top:80px}
+.lead{max-width:40em}
+.note{background:var(--fill);border-radius:20px;padding:18px 20px;display:grid;gap:10px;align-content:start}
+.note h3{display:flex;gap:10px;align-items:center}
+.ch2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px}
+.ch2 ul{padding-left:20px;margin:0;display:grid;gap:8px}
+.ch2 li::marker{color:var(--accentText)}
+.warn h3 svg{color:var(--warning)}
+.doc p{max-width:44em}
+.doc .spot,.doc .ends{max-width:none}
+@media(max-width:760px){.doc{padding:6px 12px 24px;gap:26px}
+.tw{padding:4px 14px}}
+.facts{list-style:none;display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:8px 24px}
+.facts li{padding-left:18px;position:relative}
+.facts li::before{content:"";position:absolute;left:0;top:.62em;width:7px;height:7px;border-radius:50%;background:var(--accent)}
+.doc h1{display:flex;gap:14px;align-items:center}
+.doc h1 svg{color:var(--accentText);flex:none}
+.hd1{display:grid;gap:12px}
+.hd1 .lead{font-size:20px}
+.doc{gap:52px}
+.doc>section{gap:18px}
+.doc .pic{margin:0}
+.shot{display:grid;gap:10px}
+.shots{display:grid;gap:22px}
+.seen{display:flex;gap:6px;align-items:center;font-size:14px;color:var(--textSecondary)}
+.cap2{font-size:16px;color:var(--textSecondary)}
+.duo{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:12px;align-items:start}
+.side2{display:grid;grid-template-columns:minmax(0,1fr) 250px;gap:24px;align-items:center}
+.phs.mid{justify-content:center;gap:24px}
+.doc .nx{max-width:none;border-top:1px solid var(--hairline);padding-top:24px}
+@media(max-width:1000px){.side2{grid-template-columns:minmax(0,1fr)}
+.side2 .ph{width:250px;max-width:100%;margin:0 auto}}
+@media(max-width:760px){.doc .phs.mid{justify-content:flex-start;gap:14px}
+.doc .pic.sw2{margin-inline:auto}
+.doc{gap:40px}
+.hd1 .lead{font-size:18px}
+.doc .m .phs,.doc .m .pic{margin-left:-47px}}

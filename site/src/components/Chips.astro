@@ -1,0 +1,5 @@
+---
+interface Props { list: string[] }
+const { list } = Astro.props;
+---
+<ul class="facts">{list.map((x) => <li set:html={x} />)}</ul>

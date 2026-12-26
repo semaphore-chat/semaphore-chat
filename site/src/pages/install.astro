@@ -1,0 +1,31 @@
+---
+import Layout from '../layouts/Layout.astro';
+import '../styles/pages/install.css';
+import Btn from '../components/Btn.astro';
+import Cmd from '../components/Cmd.astro';
+import Icon from '../components/Icon.astro';
+import Marshal from '../components/Marshal.astro';
+import Msg from '../components/Msg.astro';
+import Pins from '../components/Pins.astro';
+import Rea from '../components/Rea.astro';
+import { ENV } from '../data/env';
+import { DOCS, DOWNLOAD, GH } from '../data/links';
+const guide = `${DOCS}/installation/`;
+---
+<Layout page="install">
+<div class="doc"><section><div class="hd"><h1>Set up a server</h1><Marshal /></div><p class="lead">One person does this once. Everyone else gets a link. This page is the short version with Caddy, which handles HTTPS for you; the <a href={`${guide}docker-compose/`}>full guide</a> has the files to copy and the other setups.</p>
+<div class="tw"><table class="need"><tbody><tr><th scope="row">A machine that stays on</th><td>With Docker 20 and Docker Compose 2, or newer. A rented server or a box at home.</td></tr><tr><th scope="row">A domain name</th><td>With two DNS records, <code>chat.example.com</code> and <code>lk.chat.example.com</code>, both pointing at the machine.</td></tr><tr><th scope="row">Four open ports</th><td>On your router or firewall. They’re listed in step 4.</td></tr></tbody></table></div></section>
+<section class="note warn"><h3><Icon name="triangle-alert" size={22} />Before you invite people</h3><p>It’s young software, so expect bugs and <a href="#care">back up your server</a>. Friends on Windows will see a warning, because the app isn’t signed yet: <a href={`${DOWNLOAD}#windows`}>what to tell them</a>.</p></section>
+<ol class="st"><li id="s1"><div><h2>Copy two files</h2><p>Make a folder, and put <code>docker-compose.yml</code> and <code>Caddyfile</code> from the guide in it.</p><Cmd text="mkdir semaphore-chat && cd semaphore-chat" /><p style="margin-top: 12px"><Btn href={`${guide}docker-compose/#1-create-the-compose-file`} quiet icon="external-link">Get the two files</Btn></p></div></li>
+<li id="s2"><div><h2>Make the passwords</h2><p>Change the first line to your domain, then paste all of it. It writes a <code>.env</code> file with a random value for each secret.</p><Cmd text={ENV} /></div></li>
+<li id="s3"><div><h2>Point the domain</h2><p>Add both DNS records, or one wildcard. If your home address changes from time to time, the guide has a <a href={`${guide}docker-compose/#dynamic-ip-support`}>small helper for that</a>.</p></div></li>
+<li id="s4"><div><h2>Open the ports</h2><div class="tw"><table><thead><tr><th scope="col">Port</th><th scope="col">Type</th><th scope="col">For</th></tr></thead><tbody><tr><th scope="row">443</th><td>TCP</td><td>The app and the website</td></tr><tr><th scope="row">80</th><td>TCP</td><td>Sends people on to HTTPS</td></tr><tr><th scope="row">7881</th><td>TCP</td><td>Voice and video, as a fallback</td></tr><tr><th scope="row">7882</th><td>UDP</td><td>Voice and video</td></tr></tbody></table></div></div></li>
+<li id="s5"><div><h2>Start it</h2><Cmd text="docker compose up -d" /><p style="margin-top: 10px">Open your domain. The setup page makes your account and your first community, and asks for a token that only you can see:</p><Cmd text={'docker compose logs backend | grep "Setup token:"'} /></div></li>
+<li id="s6"><div><h2>Let people in</h2><p>In your community’s settings, open <b>Invites</b>, create a link and send it. They can use the browser right away, or <a href={DOWNLOAD}>get the app</a>.</p></div></li></ol>
+<Msg who="Samira" time="8:16 PM"><p>voice not working? check the UDP port first</p></Msg>
+<Msg who="aiko" time="8:17 PM"><p>what’s a UDP port</p></Msg>
+<Msg who="Samira" time="8:17 PM"><p>7882</p><Rea list={[['🫡', 4]]} /></Msg>
+<section id="care"><h2>Looking after it</h2><div class="tw"><table class="need"><tbody><tr><th scope="row">Update</th><td><code>docker compose pull</code> and then <code>docker compose up -d</code>. The database updates itself on start. Read the <a href={`${GH}/blob/main/CHANGELOG.md`}>changelog</a> first.</td></tr><tr><th scope="row">Back up</th><td>Dump the database regularly: <code>docker compose exec postgres pg_dump -U semaphore semaphore &gt; backup.sql</code>. Copy the <code>uploads</code> volume too, that’s where files and clips are.</td></tr><tr><th scope="row">Bandwidth</th><td>The server sends every shared screen to every viewer. At 1080p60 that is up to about 9 Mbps for each person watching full screen.</td></tr></tbody></table></div></section>
+<section id="other"><h2>Other ways to run it</h2><p>Already have a reverse proxy, or a LiveKit server for voice? There’s a Compose file for each in <a href={`${guide}docker-compose/`}>the guide</a>. For Kubernetes there’s a <a href={`${guide}kubernetes/`}>Helm chart</a>. Something broken? <a href={`${GH}/issues`}>Open an issue</a>.</p></section></div>
+<Pins slot="right" title="Pinned" items={[['Copy two files', '#s1'], ['Make the passwords', '#s2'], ['Point the domain', '#s3'], ['Open the ports', '#s4'], ['Start it', '#s5'], ['Let people in', '#s6'], ['Updates and backups', '#care'], ['Kubernetes and others', '#other']]} />
+</Layout>

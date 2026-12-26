@@ -1,0 +1,24 @@
+---
+// The app's Appearance settings (settings/appearance.rs, kit/theme_grid.rs): Mode, a grid of
+// themes per mode, and Custom. A page with it sets hasPicker on Layout.
+import Icon from './Icon.astro';
+import { cssVars, ownPalette, PREFIX, themesOf, type Mode } from '../lib/theme';
+import { colourParams } from '../../../frontend/src/theme/generated/colourParams';
+interface Props { short?: boolean }
+const { short = false } = Astro.props;
+const TILE = ['frame', 'frameEnd', 'surface', 'edge', 'fill', 'accent', 'text', 'textSecondary', 'textDim'] as const;
+// the app's Color choices, in its order (settings/appearance.rs base_presets), without the violet
+const SWATCHES = [['Ocean Teal', '#0d9488'], ['Sky Blue', '#3b82f6'], ['Deep Indigo', '#6366f1'], ['Soft Purple', '#8b5cf6'], ['Rose Pink', '#f43f5e'], ['Crimson Red', '#ef4444'], ['Coral Orange', '#f97316'], ['Golden Amber', '#f59e0b'], ['Lime Green', '#84cc16'], ['Emerald Green', '#10b981'], ['Electric Cyan', '#06b6d4'], ['Slate Gray', '#64748b']] as const;
+const tiles = (m: Mode) => [
+  { id: 'custom', name: 'Custom', line: 'Your own colors.', palette: ownPalette(m) },
+  ...themesOf(m).map((t) => ({ id: t.id, name: t.name, line: t.line + (t.highContrast ? ' High contrast.' : ''), palette: t.palette })),
+];
+const tileVars = (p: object) => cssVars(Object.fromEntries(TILE.map((k) => [k, (p as Record<string, string>)[k]])), '--t-');
+const capital = (s: string) => s[0]!.toUpperCase() + s.slice(1);
+const STRENGTH = [['Soft', 100], ['Medium', 250], ['Strong', 500]] as const;
+---
+<div class="pickw"><div class={`card pickc${short ? ' short' : ''}`} tabindex={short ? 0 : undefined} role={short ? 'region' : undefined} aria-label={short ? 'Appearance settings' : undefined}><p class="ct"><b>Appearance</b></p><p class="soft sm">Pick a theme for dark and one for light. Changes apply as you go.</p><div class="modew"><p class="lbl">Mode</p><div class="seg md" role="radiogroup" aria-label="Mode">{[['light', 'Light'], ['dark', 'Dark'], ['system', 'Match system']].map(([v, t]) => <label><input type="radio" name="mode" value={v} />{t}</label>)}</div></div><div class="grids">{(['dark', 'light'] as const).map((m) => (
+<div class={`tg tg-${m}`} role="radiogroup" aria-label={`${capital(m)} themes`} data-mode={m}><p class="lbl">{capital(m)} themes</p><p class="soft sm used">Used when your device is {m}.</p><div class="tts">{tiles(m).map((t) => <label class="tt" title={t.line} style={tileVars(t.palette)}><input type="radio" name={PREFIX[m]} id={`${PREFIX[m]}-${t.id}`} value={t.id} aria-label={`${t.name}. ${t.line}`} checked={t.id === 'custom'} /><span class="dr" aria-hidden="true"><span class="is kl"><i class="ka"></i><i class="kd" style="width:80%"></i><i class="kd" style="width:60%"></i></span><span class="is kr"><i class="kx" style="width:50%"></i><i class="ky" style="width:90%"></i><i class="ky" style="width:70%"></i><u><i></i></u></span></span><span class="ck" aria-hidden="true"><Icon name="check" size={16} /></span><span class="tn">{t.name}</span></label>)}</div>
+<div class="start"><button type="button" class="btn q">Start from this theme</button><p class="soft sm cnote"></p></div>
+<div class="own">{[['base', 'Background'], ['accent', 'Accent']].map(([k, label]) => <div class="cf" data-k={k}><p class="lbl">{label}</p><div class="sws">{SWATCHES.map(([n, h]) => <button type="button" class="sw0" data-hex={h} style={`--c:${h}`} aria-label={`${label}: ${n}`} aria-pressed={h === '#3b82f6' ? 'true' : 'false'}><Icon name="check" size={16} /></button>)}</div><label class="hex">{label} (hex)<input type="text" maxlength="7" value="#3b82f6" spellcheck="false" autocomplete="off" /></label></div>)}<p class="soft sm">Any color works: the app keeps text readable on it.</p><p class="soft sm mnote" role="status"></p><fieldset><legend class="lbl">Strength</legend><div class="rds">{STRENGTH.map(([n, v]) => <label class="rd"><input type="radio" name={`str-${m}`} value={v} checked={v === 250} aria-label={n} /><i aria-hidden="true"></i>{n}</label>)}</div></fieldset><label class="shade">Shade<select>{Object.keys(colourParams.shades[m]).map((k) => <option value={k}>{capital(k)}</option>)}</select></label><div class="prev" role="img" aria-label="Preview of the chosen theme"><p class="ph0"># general</p><div><div class="pside"><b></b><em></em><b></b><b></b></div><div class="pmain">{[['Ava', 70], ['Ben', 45]].map(([n, w]) => <p><i></i><span>{n}<b style={`width:${w}%`}></b></span></p>)}<p class="pbtn"><s>Button</s><u>Chip</u></p></div></div></div><button type="button" class="btn txt reset">Reset</button></div></div>
+))}</div></div><p class="soft sm">The whole page changes with it. In the app you set your own look, and it changes only for you.</p></div>

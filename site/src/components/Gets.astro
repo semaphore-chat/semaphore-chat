@@ -1,0 +1,7 @@
+---
+// The three downloads. The script gives the visitor's own the accent color.
+import Icon from './Icon.astro';
+import { GETS } from '../data/downloads';
+import { DL } from '../data/links';
+---
+<div class="gets">{GETS.map(([os, icon, name, note, file]) => <a data-os={os} href={DL + file}><Icon name={icon} size={30} /><span>Download for {name}<small>{note}</small></span></a>)}</div>

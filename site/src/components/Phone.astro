@@ -1,0 +1,6 @@
+---
+import Img from './Img.astro';
+interface Props { name: string; alt: string }
+const { name, alt } = Astro.props;
+---
+<span class="ph"><Img name={`${name}-dark`} alt={alt} class="pd" /><Img name={`${name}-light`} alt={alt} class="pl" /></span>
