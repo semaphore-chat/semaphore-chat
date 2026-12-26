@@ -2053,8 +2053,15 @@ fn a_clip_on_its_way_is_cancelled_retried_or_left(cx: &mut TestAppContext) {
             dialog.set_upload(Some(upload(false)), cx);
         })
     });
-    assert!(rig.has(cx, "capture-upload-progress"));
-    assert!(!rig.has(cx, "capture-upload-retry"));
+    assert!(rig.has(cx, "capture-cancel-upload"));
+    use gpui_kit::test::TestWindowExt as _;
+    let retry = || {
+        gpui::ElementId::NamedChild(
+            std::sync::Arc::new(gpui::ElementId::from("capture-upload")),
+            "retry".into(),
+        )
+    };
+    assert!(!rig.with(cx, |_, window, _| window.try_find(retry()).is_some()));
     // Nothing else is captured meanwhile.
     rig.click(cx, "capture-go");
     assert_eq!(rig.events(), []);
@@ -2068,7 +2075,8 @@ fn a_clip_on_its_way_is_cancelled_retried_or_left(cx: &mut TestAppContext) {
     rig.with(cx, |dialog, _, cx| {
         dialog.update(cx, |dialog, cx| dialog.set_upload(Some(upload(true)), cx))
     });
-    rig.click(cx, "capture-upload-retry");
+    rig.with(cx, |_, window, cx| window.click(retry(), cx));
+    cx.run_until_parked();
     assert_eq!(rig.events(), [CaptureEvent::RetryUpload(7)]);
 }
 
