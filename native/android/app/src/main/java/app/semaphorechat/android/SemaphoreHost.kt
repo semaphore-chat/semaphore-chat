@@ -7,6 +7,7 @@
 
 package app.semaphorechat.android
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Build
 import java.io.File
@@ -40,7 +41,8 @@ internal fun unfocusedCore(started: MobileHost) = started.core().also { it.setFo
 object SemaphoreHost {
     private val lock = Mutex()
 
-    /** The process's, from the first [get] on. */
+    /** The process's, from the first [get] on. It holds the application context only. */
+    @SuppressLint("StaticFieldLeak")
     @Volatile
     private var appHost: AppHost? = null
 
