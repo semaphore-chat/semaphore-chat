@@ -87,7 +87,9 @@ class ServerSession private constructor(
     val pushInstance: String
         get() = serverRef()?.instance ?: INSTANCE_DEFAULT
 
-    private fun serverRef(): ServerRef? = serverRefOf(device.app, host.core(), model.server)
+    // The remembered one until the model has an address: a tap that started the process asks
+    // before the restore has run, and sign-out clears the model's.
+    private fun serverRef(): ServerRef? = serverRefOf(device.app, host.core(), model.server ?: host.lastServer())
 
     /**
      * How many remote audio tracks of [identity] the room has subscribed (the engine's own
