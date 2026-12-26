@@ -3,6 +3,7 @@ import { Logger, NotFoundException } from '@nestjs/common';
 import { ErrorCode } from '@semaphore-chat/shared';
 import type { Mocked } from '@suites/doubles.jest';
 import { InviteService } from './invite.service';
+import { CustomLinkService } from './custom-link.service';
 import { PermissionsService } from '@/roles/permissions.service';
 import { DatabaseService } from '@/database/database.service';
 import { RbacResourceType } from '@/auth/rbac-resource.decorator';
@@ -24,6 +25,7 @@ describe('InviteService', () => {
   let service: InviteService;
   let mockDatabase: any;
   let permissionsService: Mocked<PermissionsService>;
+  let customLinkService: Mocked<CustomLinkService>;
 
   beforeEach(async () => {
     mockDatabase = createMockDatabase();
@@ -35,6 +37,7 @@ describe('InviteService', () => {
 
     service = unit;
     permissionsService = unitRef.get(PermissionsService);
+    customLinkService = unitRef.get(CustomLinkService);
   });
 
   afterEach(() => {
@@ -256,12 +259,52 @@ describe('InviteService', () => {
       throw new Error('expected getPublicInvite to reject');
     };
 
+    it.each([true, false])(
+      'answers a custom link with no creator and no limits (allowsSignUp %s)',
+      async (allowsSignUp) => {
+        mockDatabase.instanceInvite.findUnique.mockResolvedValue(null);
+        customLinkService.findByName.mockResolvedValue({
+          communityId: 'c1',
+          name: 'our-name',
+          uses: 4,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        });
+        customLinkService.allowsSignUp.mockResolvedValue(allowsSignUp);
+
+        await expect(service.getPublicInvite('Our-Name')).resolves.toEqual({
+          code: 'our-name',
+          uses: 4,
+          maxUses: null,
+          validUntil: null,
+          disabled: false,
+          createdBy: null,
+          allowsSignUp,
+        });
+        expect(customLinkService.findByName).toHaveBeenCalledWith('Our-Name');
+      },
+    );
+
+    it('does not fall back to a custom link for an expired invite', async () => {
+      mockDatabase.instanceInvite.findUnique.mockResolvedValue({
+        ...stored,
+        validUntil: new Date(0),
+      });
+
+      await expect(service.getPublicInvite(invite.code)).rejects.toThrow(
+        'This invite has expired.',
+      );
+      expect(customLinkService.findByName).not.toHaveBeenCalled();
+    });
+
     it('returns what the join screen shows for a usable code', async () => {
       mockDatabase.instanceInvite.findUnique.mockResolvedValue(stored);
 
-      await expect(service.getPublicInvite(invite.code)).resolves.toEqual(
-        invite,
-      );
+      await expect(service.getPublicInvite(invite.code)).resolves.toEqual({
+        ...invite,
+        allowsSignUp: true,
+      });
+      expect(customLinkService.findByName).not.toHaveBeenCalled();
     });
 
     it('answers as for an unknown code when the creator is banned', async () => {

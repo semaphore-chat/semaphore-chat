@@ -1055,6 +1055,31 @@ pub fn stories() -> Vec<Story> {
             ],
             ..left()
         }),
+        // Who keeps voices for a replay, beside the other marks and a long name.
+        story!("community-left-voice-replay", || Scene {
+            rooms: vec![
+                Room {
+                    people: vec![
+                        RoomPerson {
+                            replay: Some("dropbear's replay includes voices".into()),
+                            streaming: true,
+                            ..person("u-dropbear", "dropbear")
+                        },
+                        RoomPerson {
+                            replay: Some("pri's replay includes voices".into()),
+                            muted: true,
+                            deafened: true,
+                            muted_for_you: true,
+                            ..person("u-pri", "Bartholomew Featherstonehaugh-Worthington")
+                        },
+                        person(YOU, "alexk"),
+                    ],
+                    ..squad_here()
+                },
+                afk(),
+            ],
+            ..left()
+        }),
         // Rooms you are not in carry what voice presence says: headphones off, and a moderator's
         // mute. No Live and no camera mark there.
         story!("community-left-voice-other-room-marks", || Scene {

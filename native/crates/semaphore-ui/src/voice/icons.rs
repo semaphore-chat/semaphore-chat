@@ -13,14 +13,15 @@ pub(crate) fn voice_mark(
     id: String,
     icon: LoungeIcon,
     color: Hsla,
-    label: &'static str,
+    label: impl Into<SharedString>,
 ) -> AnyElement {
+    let label: SharedString = label.into();
     with_tip(
         div()
             .id(SharedString::from(id))
             .test_support()
             .role(Role::Image)
-            .aria_label(label),
+            .aria_label(label.clone()),
         label,
     )
     .flex()

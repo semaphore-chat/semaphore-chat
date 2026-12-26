@@ -4,8 +4,8 @@ use crate::clip::{range, write_clip_hooked};
 use crate::mix::{CEILING, Mixer};
 use crate::opus::{Encoder, PACKET_FRAMES};
 use crate::{
-    ClipError, ClipOptions, Limits, Preview, Recorder, RecorderState, Snapshot, StopReason, Track,
-    annexb, sweep_clips, write_clip,
+    ClipError, ClipOptions, ClipSound, Limits, Preview, Recorder, RecorderState, Snapshot,
+    StopReason, Track, annexb, sweep_clips, write_clip,
 };
 use semaphore_player::{Frame, Kind, Media};
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -157,6 +157,12 @@ fn ana() -> Track {
 }
 
 /// Two seconds of video with share sound, mic and one person.
+const EVERYTHING: ClipSound = ClipSound {
+    system: true,
+    mic: true,
+    others: true,
+};
+
 fn usual(dir: &TempDir) -> Recorder {
     let recorder = recorder(dir);
     push_video(&recorder, &even());
@@ -170,7 +176,7 @@ fn options(start: u64, end: u64) -> ClipOptions {
     ClipOptions {
         start_us: T0 + start,
         end_us: T0 + end,
-        voices: true,
+        sound: EVERYTHING,
         volumes: HashMap::new(),
     }
 }
@@ -420,6 +426,77 @@ fn no_sound_means_no_sound_track() {
     assert_eq!((played.video_us.len(), played.sound.len()), (20, 0));
 }
 
+/// A recording of the picture and only the tracks `sound` names.
+fn only(dir: &TempDir, sound: ClipSound) -> Snapshot {
+    let recorder = recorder(dir);
+    push_video(&recorder, &even());
+    if sound.system {
+        push_tone(&recorder, &Track::ShareSound, 0, &tone(440.0, 0.2, 100));
+    }
+    if sound.mic {
+        push_tone(&recorder, &Track::Mic, 500_000, &tone(700.0, 0.2, 50));
+    }
+    if sound.others {
+        push_tone(&recorder, &ana(), 1_000_000, &tone(1000.0, 0.2, 50));
+    }
+    recorder.snapshot().unwrap()
+}
+
+/// All eight choices: the clip and the preview of a full recording are byte for byte what a
+/// recording of only the chosen tracks gives, so nothing left out is anywhere in them.
+#[test]
+fn every_choice_of_sound_holds_exactly_what_it_names() {
+    let full_dir = TempDir::new();
+    let full = Arc::new(usual(&full_dir).snapshot().unwrap());
+    let mut seen = Vec::new();
+    for bits in 0..8 {
+        let sound = ClipSound {
+            system: bits & 1 != 0,
+            mic: bits & 2 != 0,
+            others: bits & 4 != 0,
+        };
+        let dir = TempDir::new();
+        let bare = Arc::new(only(&dir, sound));
+        let mut chosen = options(0, 2 * SECOND);
+        chosen.sound = sound;
+        let whole = options(0, 2 * SECOND);
+
+        let path = dir.0.join("chosen.mp4");
+        let info = write_clip(&full, &chosen, &path, &AtomicBool::new(false)).unwrap();
+        assert_eq!(info.has_sound, bits != 0, "{sound:?}");
+        assert_eq!(info.has_voices, sound.mic || sound.others, "{sound:?}");
+        assert_eq!(info.has_others, sound.others, "{sound:?}");
+        let clip = std::fs::read(&path).unwrap();
+        let want = write(&bare, &whole, &dir.0.join("bare.mp4")).unwrap();
+        assert!(clip == want, "clip with {sound:?}");
+
+        let read = |snapshot: &Arc<Snapshot>, options: &ClipOptions| {
+            let mut preview = Preview::open(snapshot.clone(), options).unwrap();
+            let info = preview.info();
+            let mut bytes = Vec::new();
+            preview.read_to_end(&mut bytes).unwrap();
+            assert_eq!(bytes.len() as u64, info.bytes);
+            (info, bytes)
+        };
+        let (shown, preview) = read(&full, &chosen);
+        assert_eq!(
+            (shown.has_sound, shown.has_voices, shown.has_others),
+            (info.has_sound, info.has_voices, info.has_others),
+            "{sound:?}"
+        );
+        assert!(preview == read(&bare, &whole).1, "preview with {sound:?}");
+        seen.push((clip, preview));
+    }
+    for (i, one) in seen.iter().enumerate() {
+        for other in &seen[i + 1..] {
+            assert!(
+                one.0 != other.0 && one.1 != other.1,
+                "two choices sound alike"
+            );
+        }
+    }
+}
+
 #[test]
 fn voices_off_is_the_same_as_no_voices() {
     let dir = TempDir::new();
@@ -431,7 +508,7 @@ fn voices_off_is_the_same_as_no_voices() {
     let bare = bare.snapshot().unwrap();
 
     let mut off = options(0, 2 * SECOND);
-    off.voices = false;
+    off.sound = ClipSound::default();
     let info = write_clip(
         &snapshot,
         &off,
@@ -451,8 +528,8 @@ fn a_volume_of_zero_leaves_a_person_out() {
     let snapshot = usual(&dir).snapshot().unwrap();
     let mut quiet = options(0, 2 * SECOND);
     quiet.volumes.insert("ana".into(), 0.0);
-    let mut left = Mixer::new(&snapshot, T0, 96_000, true, &quiet.volumes);
-    let mut right = Mixer::new(&snapshot, T0, 96_000, true, &HashMap::new());
+    let mut left = Mixer::new(&snapshot, T0, 96_000, EVERYTHING, &quiet.volumes);
+    let mut right = Mixer::new(&snapshot, T0, 96_000, EVERYTHING, &HashMap::new());
     let (mut a, mut b) = (vec![0; 192_000], vec![0; 192_000]);
     left.read(&snapshot, 0, &mut a).unwrap();
     right.read(&snapshot, 0, &mut b).unwrap();
@@ -461,7 +538,7 @@ fn a_volume_of_zero_leaves_a_person_out() {
 }
 
 fn mixed(snapshot: &Snapshot, frames: usize) -> Vec<i16> {
-    let mut mixer = Mixer::new(snapshot, T0, frames as i64, true, &HashMap::new());
+    let mut mixer = Mixer::new(snapshot, T0, frames as i64, EVERYTHING, &HashMap::new());
     let mut pcm = vec![0; frames * 2];
     mixer.read(snapshot, 0, &mut pcm).unwrap();
     pcm
@@ -655,7 +732,7 @@ fn forgetting_a_person_silences_them_in_an_open_preview() {
     let dir = TempDir::new();
     let recorder = usual(&dir);
     let snapshot = Arc::new(recorder.snapshot().unwrap());
-    let mut mixer = Mixer::new(&snapshot, T0, 96_000, true, &HashMap::new());
+    let mut mixer = Mixer::new(&snapshot, T0, 96_000, EVERYTHING, &HashMap::new());
     let mut before = vec![0; 192_000];
     mixer.read(&snapshot, 0, &mut before).unwrap();
     assert!(mixer.all_present(&snapshot));
@@ -664,7 +741,7 @@ fn forgetting_a_person_silences_them_in_an_open_preview() {
     let mut after = vec![0; 192_000];
     mixer.read(&snapshot, 0, &mut after).unwrap();
     assert_ne!(before[100_000..], after[100_000..]);
-    let without = Mixer::new(&snapshot, T0, 96_000, true, &HashMap::new()).has_voices();
+    let without = Mixer::new(&snapshot, T0, 96_000, EVERYTHING, &HashMap::new()).has_voices();
     assert!(without, "the mic is still there");
     assert_eq!(after, mixed(&snapshot, 96_000));
 }
@@ -681,7 +758,11 @@ fn a_voice_left_out_does_not_show_in_the_length() {
             push_tone(&recorder, &ana(), SECOND, &tone(700.0, 0.2, 200));
         }
         let mut options = options(0, 10 * SECOND);
-        options.voices = voices;
+        options.sound = ClipSound {
+            mic: voices,
+            others: voices,
+            ..ClipSound::default()
+        };
         options.volumes.insert("ana".into(), volume);
         let snapshot = recorder.snapshot().unwrap();
         write(&snapshot, &options, &dir.0.join("a.mp4")).unwrap()

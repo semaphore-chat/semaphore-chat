@@ -20,6 +20,7 @@ import {
   Prisma,
   RbacActions,
 } from '@prisma/client';
+import { CustomLinkService } from './custom-link.service';
 import { communitiesOpenedBy } from './invite-lifecycle.util';
 
 export type InstanceInviteWithRelations = InstanceInvite & {
@@ -35,6 +36,7 @@ export class InviteService {
     private readonly databaseService: DatabaseService,
     private readonly permissionsService: PermissionsService,
     private readonly instanceRolesService: InstanceRolesService,
+    private readonly customLinkService: CustomLinkService,
   ) {}
 
   /**
@@ -127,11 +129,14 @@ export class InviteService {
 
     // generate a short code for the invite
     let shortCode = generateInviteCode();
-    // Check if the short code already exists
+    // Taken by an invite, or, in any case of letters, by a custom link
     while (
-      await this.databaseService.instanceInvite.findFirst({
+      (await this.databaseService.instanceInvite.findFirst({
         where: { code: shortCode },
-      })
+      })) ||
+      (await this.databaseService.communityCustomLink.findUnique({
+        where: { name: shortCode.toLowerCase() },
+      }))
     ) {
       // If it does, generate a new one
       this.logger.warn('Invite code collision, generating a new one');
@@ -453,6 +458,9 @@ export class InviteService {
    * What the join screen shows, for a code that can still be used. Anyone can
    * ask, so no ids, no redeemers and no target communities.
    *
+   * A code no invite has may be a community's custom link, which names no
+   * creator and has no limits.
+   *
    * Every unusable code answers 404 with its own reason, so the join screen can
    * say why and a generated client never has to decode an empty body.
    */
@@ -472,6 +480,20 @@ export class InviteService {
             defaultCommunities: { select: { communityId: true } },
           },
         });
+    if (!invite) {
+      const link = await this.customLinkService.findByName(code);
+      if (link) {
+        return {
+          code: link.name,
+          uses: link.uses,
+          maxUses: null,
+          validUntil: null,
+          disabled: false,
+          createdBy: null,
+          allowsSignUp: await this.customLinkService.allowsSignUp(),
+        };
+      }
+    }
     if (!invite || !(await communitiesOpenedBy(this.databaseService, invite))) {
       throw new NotFoundException('This invite link is invalid.', {
         description: 'Not Found',
@@ -509,6 +531,7 @@ export class InviteService {
       validUntil: invite.validUntil,
       disabled: invite.disabled,
       createdBy: invite.createdBy,
+      allowsSignUp: true,
     };
   }
 

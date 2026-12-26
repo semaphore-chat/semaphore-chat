@@ -363,6 +363,14 @@ impl RenderOnce for VoiceRoomCard {
                     "Muted for you",
                 ));
             }
+            if let Some(replay) = &person.replay {
+                marks.push(voice_mark(
+                    format!("room-replay-{}", person.id),
+                    LoungeIcon::History,
+                    sem.role.text_secondary,
+                    replay.clone(),
+                ));
+            }
             let menu_id = person.id.clone();
             div()
                 .id(SharedString::from(format!(

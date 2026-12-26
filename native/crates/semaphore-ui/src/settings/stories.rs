@@ -20,8 +20,8 @@ use gpui_kit::*;
 use semaphore_core::model::ShareResolution;
 use semaphore_core::model::{
     AccentColor, Appearance, AppearanceView, CAMERA_TEST_TRACK_SID, CustomLook, LoadState,
-    NotificationSettings, NotificationSettingsView, PrivacyView, Rgb, SessionRow, SessionsView,
-    SignInMethodsView, ThemeIntensity, ThemeMode, ThemeSettings,
+    NotificationSettings, NotificationSettingsView, PrivacyView, ReplayVoiceSetting, Rgb,
+    SessionRow, SessionsView, SignInMethodsView, ThemeIntensity, ThemeMode, ThemeSettings,
 };
 use semaphore_design::{Intensity, Mode};
 
@@ -267,6 +267,36 @@ fn privacy_story(view: PrivacyView, mode: Mode, cx: &mut App) -> AnyView {
     cx.new(|cx| {
         let mut settings = PrivacySettings::new(cx);
         settings.set_view(view, cx);
+        settings
+    })
+    .into()
+}
+
+/// Privacy with "Keep my voice out of replays" under the pictures switch.
+fn replay_voice_story(
+    on: bool,
+    available: bool,
+    problem: Option<&str>,
+    mode: Mode,
+    zoom: f32,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    theme::apply(ThemeInput::new(DEFAULT_BASE, mode, Intensity::Minimal), cx);
+    window.set_ui_zoom(zoom, cx);
+    let setting = ReplayVoiceSetting {
+        state: LoadState::Ready,
+        available,
+        on,
+        saving: false,
+        label: semaphore_core::wording::KEEP_VOICE_OUT.into(),
+        note: semaphore_core::wording::KEEP_VOICE_OUT_NOTE.into(),
+        problem: problem.map(str::to_owned),
+    };
+    cx.new(|cx| {
+        let mut settings = PrivacySettings::new(cx);
+        settings.set_view(sample_privacy(true), cx);
+        settings.set_replay_voice(setting, cx);
         settings
     })
     .into()
@@ -971,6 +1001,23 @@ pub fn stories() -> Vec<Story> {
             )
         }),
         // Privacy.
+        Story::new("settings-privacy-voice-recorded", |_, window, cx| {
+            replay_voice_story(false, true, None, Mode::Dark, 1., window, cx)
+        }),
+        Story::new("settings-privacy-voice-kept-out-light", |_, window, cx| {
+            replay_voice_story(true, true, None, Mode::Light, 1., window, cx)
+        }),
+        Story::new("settings-privacy-voice-old-server", |_, window, cx| {
+            let why = semaphore_core::wording::KEEP_VOICE_OUT_UNAVAILABLE;
+            replay_voice_story(false, false, Some(why), Mode::Dark, 1., window, cx)
+        }),
+        Story::new("settings-privacy-voice-not-saved", |_, window, cx| {
+            let why = semaphore_core::wording::KEEP_VOICE_OUT_NOT_SAVED;
+            replay_voice_story(false, true, Some(why), Mode::Dark, 1., window, cx)
+        }),
+        Story::new("settings-privacy-voice-largest-text", |_, window, cx| {
+            replay_voice_story(true, true, None, Mode::Dark, 2., window, cx)
+        }),
         Story::new("settings-privacy-on", |_, _, cx| {
             privacy_story(sample_privacy(true), Mode::Dark, cx)
         }),

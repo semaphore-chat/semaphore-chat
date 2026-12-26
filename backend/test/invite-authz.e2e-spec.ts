@@ -236,6 +236,7 @@ describe('Instance invites (e2e)', () => {
         validUntil: null,
         disabled: false,
         createdBy: { username: 'inv-owner' },
+        allowsSignUp: true,
       });
     });
 

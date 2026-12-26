@@ -19,7 +19,7 @@ pub use card::{
     CallCardModel, CardCorner, CardPlace, CardStream, PILL_HEIGHT, PILL_WIDTH, Toward, card_footer,
     card_height, card_label, card_origin, card_size, fit_width, max_width, nearest_corner, resized,
 };
-pub use notice::VoiceNoticeBar;
+pub use notice::{DismissReplayNotices, ReplayNoticeBar, VoiceNoticeBar};
 pub use surface::{
     CallSurface, OFFERED_ROWS, SurfaceActions, SurfaceTile, TileKind, WatchAct, offer_status,
     offered_summary, shows_surface, shows_surface_beside_card, surface_tiles, tile_label,
