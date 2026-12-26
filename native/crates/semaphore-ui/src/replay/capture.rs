@@ -856,8 +856,14 @@ impl Render for CaptureReplayDialog {
         } else {
             600.
         };
-        // A phone's footer stacks its buttons, so it needs more of the height.
-        let chrome = if phone { 200. } else { 180. };
+        // A phone's footer stacks its buttons, so it needs more of the height, and more again
+        // with the clip's own Cancel or Discard.
+        let third = self.upload.as_ref().is_some_and(|upload| !upload.saving);
+        let chrome = match (phone, third) {
+            (true, true) => 248.,
+            (true, false) => 200.,
+            (false, _) => 180.,
+        };
         let body_max = (f32::from(viewport.height) - chrome).max(240.);
         let sem = cx.sem().clone();
         let can_capture = self.status(cx).can_capture();

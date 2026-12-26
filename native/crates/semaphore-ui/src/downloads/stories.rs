@@ -79,6 +79,30 @@ fn no_dialog_toast() -> Vec<Toast> {
     ]
 }
 
+/// The notices of a clip that stopped: refused where it was to be posted, and lost.
+fn clip_notices() -> Vec<Toast> {
+    use crate::downloads::{DOWNLOAD_INSTEAD, RETRY, SAVE_TO_LIBRARY};
+    vec![
+        Toast::new(
+            "refused",
+            "Couldn't upload your clip: You don't have permission to post in that channel.",
+        )
+        .tone(ToastTone::Danger)
+        .action(RETRY, |_, _| {})
+        .also(DOWNLOAD_INSTEAD, |_, _| {})
+        .also(SAVE_TO_LIBRARY, |_, _| {})
+        .on_close(|_, _| {}),
+        Toast::new(
+            "gone",
+            "Couldn't upload your clip: The server no longer has this upload. It may already be \
+             saved or posted. Check your library.",
+        )
+        .tone(ToastTone::Danger)
+        .action(DOWNLOAD_INSTEAD, |_, _| {})
+        .on_close(|_, _| {}),
+    ]
+}
+
 /// The stack in the corner above a toast, which is centred, as the toast area places them.
 struct StackStage {
     stack: Entity<TransferStack>,
@@ -178,6 +202,7 @@ pub fn stories() -> Vec<Story> {
                 cx,
             )
         }),
+        Story::new("upload-notice-clip", |_, _, cx| stage(clip_notices, cx)),
         Story::new("upload-stack-clip-saving", |_, _, cx| {
             let mut saving = row(1, "Replay, Nov 8, 3:04 PM", 84 * MB, Some(84 * MB));
             saving.controls = crate::kit::RowControls::None;
