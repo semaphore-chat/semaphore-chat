@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as path from 'path';
-import { rm } from 'fs/promises';
+import { rm, stat } from 'fs/promises';
 import { StorageService, StorageType } from '@/storage/storage.service';
 import { FfmpegProvider } from '@/livekit/providers/ffmpeg.provider';
 import { MEDIA_MAX_PIXELS } from '@/common/constants/media-limits.constant';
@@ -58,7 +58,8 @@ export class ThumbnailService {
 
   /**
    * Generate a JPEG thumbnail from a video file using FFmpeg.
-   * Extracts a single frame at ~1 second, scaled to 480px wide.
+   * Extracts a single frame at ~1 second (the first one of a video that ends
+   * before that), scaled to 480px wide.
    *
    * ffmpeg always needs a local filesystem path to write to. For LOCAL
    * storage that's simply the final thumbnail location (unchanged, single
@@ -82,28 +83,34 @@ export class ThumbnailService {
       filePath,
       fileId,
       storageType,
-      (inputPath, outputPath) =>
-        this.runThumbnailExtraction(
-          [
-            '-ss',
-            '1', // Seek to 1 second (fast, before decoding)
-            '-max_pixels',
-            String(MEDIA_MAX_PIXELS), // Refuse frames over the pixel cap
-            '-i',
-            inputPath,
-            '-y',
-            '-vframes',
-            '1', // Extract single frame
-            '-vf',
-            'scale=480:-1', // Scale to 480px wide, preserve aspect ratio
-            '-f',
-            'image2', // Output as image
-            '-q:v',
-            '5', // JPEG quality (2=best, 31=worst)
-            outputPath,
-          ],
-          { inSlot },
-        ),
+      async (inputPath, outputPath) => {
+        const frameAt = (seek: string[]) =>
+          this.runThumbnailExtraction(
+            [
+              ...seek,
+              '-max_pixels',
+              String(MEDIA_MAX_PIXELS), // Refuse frames over the pixel cap
+              '-i',
+              inputPath,
+              '-y',
+              '-vframes',
+              '1', // Extract single frame
+              '-vf',
+              'scale=480:-1', // Scale to 480px wide, preserve aspect ratio
+              '-f',
+              'image2', // Output as image
+              '-q:v',
+              '5', // JPEG quality (2=best, 31=worst)
+              outputPath,
+            ],
+            { inSlot },
+          );
+        // Seek to 1 second (fast, before decoding)
+        await frameAt(['-ss', '1']);
+        // ffmpeg succeeds and writes nothing when the video ends before that
+        const written = await stat(outputPath).catch(() => null);
+        if (!written?.size) await frameAt([]);
+      },
     );
   }
 

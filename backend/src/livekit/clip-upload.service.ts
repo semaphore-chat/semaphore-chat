@@ -46,8 +46,8 @@ import {
 import { runFfmpeg } from './ffmpeg-exec';
 
 /**
- * The longest clip: the twenty minutes an app can keep, and room for the
- * keyframe before the chosen start.
+ * The most a clip's file may hold: the twenty minutes an app can keep, and room
+ * for the keyframe before the chosen start.
  */
 export const UPLOADED_CLIP_MAX_SECONDS = 1210;
 const PROBE_TIMEOUT_MS = 30_000;
@@ -334,9 +334,10 @@ export class ClipUploadService {
   /**
    * The clip's length in whole seconds, after checking with ffprobe that the
    * file is an MP4 with one H.264 video track and at most one sound track.
-   * The length is where the packets end, as their times say: the movie header
-   * and edit lists aren't believed. Nothing is decoded, so this doesn't
-   * promise that every frame is good.
+   * The limit is on everything in the file, from the first packet to the end of
+   * the last: the movie header and edit lists aren't believed there. The length
+   * returned is that less what an edit list hides at the front. Nothing is
+   * decoded, so this doesn't promise that every frame is good.
    */
   private async clipSeconds(
     filePath: string,
@@ -391,7 +392,27 @@ export class ClipUploadService {
         'A clip with voices needs a sound track.',
       );
     }
-    return Math.max(1, Math.round(seconds));
+    return Math.max(1, Math.round(seconds - (await this.hidden(filePath))));
+  }
+
+  /**
+   * The seconds of video an edit list hides at the front. With the list
+   * applied, those packets have times before zero.
+   */
+  private async hidden(filePath: string): Promise<number> {
+    const csv = await this.probe(filePath, [
+      '-select_streams',
+      'v:0',
+      // The first few are enough: B-frames reorder no further
+      '-read_intervals',
+      '%+#32',
+      '-show_entries',
+      'packet=pts_time',
+      '-of',
+      'csv=p=0',
+    ]);
+    const times = csv.split('\n').map((line) => Number.parseFloat(line));
+    return Math.max(0, -Math.min(0, ...times.filter(Number.isFinite)));
   }
 
   private async probe(filePath: string, show: string[]): Promise<string> {

@@ -50,7 +50,8 @@ pub enum ClipError {
 #[derive(Clone, Default)]
 pub struct ClipOptions {
     /// Where the clip starts playing. The file holds the video from the keyframe at or before
-    /// this, with the sound of the same time, and an edit list hides what comes before.
+    /// this (up to 4 s earlier), and an edit list hides what comes before: that picture is still
+    /// in the file. The sound of that stretch is silence.
     pub start_us: u64,
     pub end_us: u64,
     /// The user's microphone and other people. Off: neither is anywhere in the file.
@@ -369,13 +370,16 @@ pub(crate) fn write_clip_hooked(
         return Err(ClipError::NoVideo);
     }
 
-    // The sound starts where the video does, hidden part and all, so that a player which
-    // ignores edit lists is early but in step.
+    // The sound starts where the video does, so that a player which ignores edit lists is early
+    // but in step. What comes before the chosen start is silence: only the chosen part of the
+    // sound is in the file.
     let sound_frames = (range.end - range.base) * u64::from(RATE) / 1_000_000;
+    let hidden = range.hidden(RATE);
+    let chosen = sound_frames.saturating_sub(hidden);
     let mut mixer = Mixer::new(
         snapshot,
-        range.base,
-        sound_frames as i64,
+        range.from,
+        chosen as i64,
         options.voices,
         &options.volumes,
     );
@@ -390,7 +394,10 @@ pub(crate) fn write_clip_hooked(
         for n in 0..packets {
             check(cancel)?;
             let first = n * PACKET_FRAMES as u64;
-            mixer.read(snapshot, first as i64, &mut pcm)?;
+            mixer.read(snapshot, first as i64 - hidden as i64, &mut pcm)?;
+            // The encoder is never given sound from outside the chosen part.
+            let before = hidden.saturating_sub(first) as usize;
+            pcm[..before.min(PACKET_FRAMES) * CHANNELS].fill(0);
             let past = sound_frames.saturating_sub(first) as usize;
             pcm[past.min(PACKET_FRAMES) * CHANNELS..].fill(0);
             sound.push(encoder.encode(&pcm).ok_or(ClipError::Codec)?);

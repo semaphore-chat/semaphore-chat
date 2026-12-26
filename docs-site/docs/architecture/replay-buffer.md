@@ -46,8 +46,14 @@ The server also takes a clip an app made itself, with no recorder involved:
    returns the same clip and posts nothing twice. A repeat with a different `name` or `hasVoices` keeps the first
    values; the response shows the stored ones.
 
-The length is read from the times of the file's packets, not from the number in its header. Nothing is decoded, so the
-check doesn't promise that every frame plays.
+The length limit counts the times of all the file's packets, not the number in its header. The clip's listed length
+leaves out what an MP4 edit list hides at the front. Nothing is decoded, so the check doesn't promise that every frame
+plays.
+
+A clip the desktop app records on the computer starts and ends exactly where chosen, through such an edit list. The sound
+outside the chosen part is silence. **The picture is not cut there: the file still holds the video from the keyframe
+before the chosen start, up to 4 s of it.** Players don't show it, but anyone with the file can get it out with a video
+tool.
 
 Clips are checked one at a time, like other uploads. A `503` (retryable) means the server is busy: ask again. A `422`
 about the file releases the upload and its storage at once. After any other refusal the upload stays. Two error codes

@@ -21,15 +21,21 @@ describe('ClipUploadService reading a file', () => {
   let service: ClipUploadService;
   let getReadStream: jest.Mock;
   let packets: string;
+  /** The first video packets' times with the edit list applied. */
+  let shown: string;
+  let saved: jest.Mock;
 
   beforeEach(() => {
     read = [];
     packets = PACKETS;
+    shown = '0.000000,\n';
     run.mockReset().mockImplementation((args: string[]) => {
       const path = args[args.length - 1];
       read.push({ path, bytes: readFileSync(path, 'utf8') });
-      return Promise.resolve(args.includes('json') ? STREAMS : packets);
+      if (args.includes('json')) return Promise.resolve(STREAMS);
+      return Promise.resolve(args.includes('-ignore_editlist') ? packets : shown);
     });
+    saved = jest.fn().mockResolvedValue({ id: 'clip-1' });
     getReadStream = jest.fn(() => Promise.resolve(Readable.from(['video'])));
     const file = {
       id: 'file-1',
@@ -45,7 +51,20 @@ describe('ClipUploadService reading a file', () => {
         findFirst: jest.fn().mockResolvedValue(null),
         findUnique: jest.fn().mockResolvedValue({ id: 'clip-1' }),
       },
-      $transaction: jest.fn().mockResolvedValue({ id: 'clip-1' }),
+      $transaction: jest.fn((work: (tx: unknown) => unknown) =>
+        work({
+          $queryRaw: jest.fn(),
+          file: {
+            findFirst: jest.fn().mockResolvedValue(file),
+            update: jest.fn(),
+            updateMany: jest.fn(),
+          },
+          replayClip: {
+            findFirst: jest.fn().mockResolvedValue(null),
+            create: saved,
+          },
+        }),
+      ),
     };
     service = new ClipUploadService(
       db as never,
@@ -63,8 +82,28 @@ describe('ClipUploadService reading a file', () => {
   it('reads a copy of a stored file and removes it', async () => {
     await register();
 
-    expect(read.map((r) => r.bytes)).toEqual(['video', 'video']);
+    expect(read.map((r) => r.bytes)).toEqual(['video', 'video', 'video']);
     expect(existsSync(read[0].path)).toBe(false);
+  });
+
+  const storedSeconds = () =>
+    (saved.mock.calls[0] as [{ data: { durationSeconds: number } }])[0].data
+      .durationSeconds;
+
+  it('lists the length that plays, not what an edit list hides', async () => {
+    packets = '0.000000,4.500000\n';
+    shown = '-3.500000,\n-3.466678,\n0.000000,\n';
+
+    await register();
+
+    expect(storedSeconds()).toBe(1);
+  });
+
+  it('limits everything in the file, hidden part included', async () => {
+    packets = '0.000000,1211.000000\n';
+    shown = '-600.000000,\n';
+
+    await expect(register()).rejects.toThrow('at most 20 minutes');
   });
 
   it('removes the copy when the file is refused', async () => {
@@ -116,7 +155,7 @@ describe('ClipUploadService reading a file', () => {
     });
     run.mockImplementation((args: string[]) => {
       if (args.includes('json')) return Promise.resolve(STREAMS);
-      atOnce--;
+      if (args.includes('-ignore_editlist')) atOnce--;
       return Promise.resolve(PACKETS);
     });
 

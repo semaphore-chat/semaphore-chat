@@ -423,6 +423,55 @@ fn a_clip_and_its_preview_play_exactly_the_chosen_part() {
     }
 }
 
+/// Every sample in a clip's sound, as a player that ignores the edit list decodes it. (FFmpeg
+/// still takes the encoder's delay off the front, so sample 0 is the keyframe's time.)
+fn every_sample(mut file: Vec<u8>) -> Vec<f32> {
+    for i in 0..file.len() - 4 {
+        if &file[i..i + 4] == b"edts" {
+            file[i..i + 4].copy_from_slice(b"free");
+        }
+    }
+    pictures(Media::open_bytes(file).unwrap()).1
+}
+
+#[test]
+fn nothing_of_the_sound_outside_the_chosen_part_is_in_the_file() {
+    let dir = TempDir::new();
+    let recorder = recorder(&dir);
+    push_video(&recorder, &even());
+    push_tone(&recorder, &Track::ShareSound, 0, &tone(440.0, 0.5, 100));
+    // Someone who spoke only before the chosen start.
+    push_tone(&recorder, &ana(), 500_000, &tone(1000.0, 0.3, 15));
+    let snapshot = Arc::new(recorder.snapshot().unwrap());
+    // The keyframe is at 0.5 s, so 0.4 s are hidden, and sound goes on after the end.
+    let clip = options(900_000, 1_700_000);
+    let info = write_clip(
+        &snapshot,
+        &clip,
+        &dir.0.join("a.mp4"),
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    let all = every_sample(std::fs::read(dir.0.join("a.mp4")).unwrap());
+    let (hidden, chosen) = (19_200, 38_400);
+    let (start, end) = (hidden, hidden + chosen);
+    // All the packets: the hidden stretch, the chosen one and at most one packet more.
+    assert!((end..end + 2 * PACKET_FRAMES).contains(&(all.len() / 2)));
+    let peak = |from: usize, to: usize| all[from * 2..to * 2].iter().fold(0f32, |m, s| m.max(s.abs()));
+    // The last packet before the start holds a little of the chosen sound's own onset.
+    let before = peak(0, start - PACKET_FRAMES);
+    assert!(before < 0.001, "before the start: {before}");
+    let after = peak((end + PACKET_FRAMES).min(all.len() / 2), all.len() / 2);
+    assert!(after < 0.001, "after the end: {after}");
+    // The chosen part is what the preview plays.
+    let (_, played) = pictures(Media::open(Preview::open(snapshot, &clip).unwrap()).unwrap());
+    let file = &all[(start + 480) * 2..(end - 480) * 2];
+    let want = &played[480 * 2..(chosen - 480) * 2];
+    let worst = file.iter().zip(want).fold(0f32, |m, (a, b)| m.max((a - b).abs()));
+    assert!(worst < 0.05, "chosen part: {worst}");
+    assert!(!info.has_voices, "heard only in the hidden part");
+}
+
 #[test]
 fn a_clip_says_where_it_starts_and_ends() {
     let dir = TempDir::new();
