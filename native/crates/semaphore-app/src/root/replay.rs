@@ -738,7 +738,7 @@ impl ServerRoot {
         let wait = ReplayWait::default();
         let task_wait = wait.clone();
         let options = files::SaveOptions {
-            data_dir: self.services(cx).map(|services| services.data_dir.clone()),
+            data_dir: self.services.as_ref().map(|services| services.data_dir.clone()),
             ..files::SaveOptions::default()
         };
         let abort = exec.run_abortable(
@@ -815,7 +815,7 @@ impl ServerRoot {
                 }
             },
         );
-        self.downloads.stop_on_sign_out(abort);
+        cx.emit(ServerEvent::StopOnSignOut(abort));
         if let Some(capture) = &mut self.replay.capture {
             capture.waits.register(wait);
         }

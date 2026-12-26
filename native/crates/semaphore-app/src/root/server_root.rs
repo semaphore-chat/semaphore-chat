@@ -60,6 +60,8 @@ pub(super) enum ServerEvent {
     InviteCardDismissed,
     /// A clip of the library is to be saved: the app asks where, and writes it.
     ClipDownload(Download),
+    /// A save under way here: a sign-out stops it, as it does the app's own downloads.
+    StopOnSignOut(tokio::task::AbortHandle),
 }
 
 /// The inbox's views, data and notifications for one session with one server.
