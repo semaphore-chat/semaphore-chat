@@ -23,6 +23,7 @@ fn run() -> (DeviceLog, Joiner, Approver, Digits, Digits) {
     let (log, mut joiner, request) = begin();
     let (mut a, reply) = approver(&log, &request);
     let (reveal, on_new) = joiner.reply(&key(2), &reply).unwrap();
+    joiner.confirm().unwrap();
     let on_old = a.reveal(&reveal).unwrap();
     (log, joiner, a, on_new, on_old)
 }
@@ -96,6 +97,7 @@ fn accept_wants_the_head_it_was_shown() {
     let (mut joiner, request) = Joiner::start(SCOPE, &key(2), [3; 16], [4; 32]);
     let (mut a, reply) = approver(&shown, &request);
     let (reveal, _) = joiner.reply(&key(2), &reply).unwrap();
+    joiner.confirm().unwrap();
     a.reveal(&reveal).unwrap();
     for wrong in [&fork, &first] {
         assert_eq!(
@@ -125,6 +127,7 @@ fn swapping_the_new_devices_key() {
     };
     let (mut a, reply) = approver(&log, &swapped);
     let (reveal, _) = joiner.reply(&key(2), &reply).unwrap();
+    joiner.confirm().unwrap();
     assert_eq!(a.reveal(&reveal), Err(ApprovalError::Commitment));
     // With a commitment of its own: the digits differ.
     let (mut server, own) = Joiner::start(SCOPE, &key(9), [3; 16], [8; 32]);
@@ -133,6 +136,7 @@ fn swapping_the_new_devices_key() {
     let on_old = a.reveal(&server_reveal).unwrap();
     let (mut joiner, _) = Joiner::start(SCOPE, &key(2), [3; 16], [4; 32]);
     let (_, on_new) = joiner.reply(&key(2), &reply_to_server).unwrap();
+    joiner.confirm().unwrap();
     assert_ne!(on_old, on_new);
 }
 
@@ -154,6 +158,7 @@ fn changing_what_a_says() {
         let (mut joiner, _) = Joiner::start(SCOPE, &key(2), [3; 16], [4; 32]);
         let (mut a, _) = approver(&log, &request);
         let (reveal, on_new) = joiner.reply(&key(2), &reply).unwrap();
+        joiner.confirm().unwrap();
         match a.reveal(&reveal) {
             // The proof names identity and head, so A sees those itself.
             Err(e) => assert_eq!(e, ApprovalError::Proof),
@@ -169,6 +174,7 @@ fn server_goes_to_the_new_device_first() {
     let fake = DeviceLog::first(SCOPE, &key(9));
     let (mut server_a, reply) = Approver::start(&key(9), &fake, &request, [6; 32]).unwrap();
     let (reveal, on_new) = joiner.reply(&key(2), &reply).unwrap();
+    joiner.confirm().unwrap();
     assert_eq!(server_a.reveal(&reveal), Ok(on_new));
     // Now it must commit to something before A draws.
     let (mut server_n, own) = Joiner::start(SCOPE, &key(8), [3; 16], [8; 32]);
@@ -200,6 +206,7 @@ fn a_replayed_commitment_draws_other_digits() {
     let (log, mut joiner, request) = begin();
     let (mut a, reply) = approver(&log, &request);
     let (reveal, on_new) = joiner.reply(&key(2), &reply).unwrap();
+    joiner.confirm().unwrap();
     assert_eq!(a.reveal(&reveal), Ok(on_new));
     let (mut again, _) = Approver::start(&key(1), &log, &request, [6; 32]).unwrap();
     assert_ne!(again.reveal(&reveal).unwrap(), on_new);
@@ -221,6 +228,7 @@ fn answering_twice_is_refused() {
         Some(ApprovalError::OutOfOrder)
     );
     let (reveal, _) = joiner.reply(&key(2), &reply).unwrap();
+    joiner.confirm().unwrap();
     let second = Reply {
         random: [6; 32],
         ..reply.clone()
@@ -243,6 +251,7 @@ fn a_failed_check_ends_the_attempt() {
     let (log, mut joiner, request) = begin();
     let (mut a, reply) = approver(&log, &request);
     let (reveal, _) = joiner.reply(&key(2), &reply).unwrap();
+    joiner.confirm().unwrap();
     for (bad, error) in [
         (
             Reveal {
@@ -318,6 +327,7 @@ fn other_refusals() {
         );
     }
     let (reveal, _) = joiner.reply(&key(2), &reply).unwrap();
+    joiner.confirm().unwrap();
     let wrong = Reveal {
         attempt: [0; 16],
         ..reveal.clone()
@@ -346,14 +356,18 @@ fn other_refusals() {
 /// The limit of the protocol as it stands: nothing here needs A or a person. The app has to ask
 /// the person on the new device before it calls `accept`.
 #[test]
-fn a_server_alone_can_satisfy_accept() {
+fn a_server_alone_cannot_get_a_device_to_accept() {
     let (_, mut joiner, request) = begin();
     let fake = DeviceLog::first(SCOPE, &key(9));
     let (mut server, reply) = Approver::start(&key(9), &fake, &request, [6; 32]).unwrap();
     let (reveal, _) = joiner.reply(&key(2), &reply).unwrap();
     server.reveal(&reveal).unwrap();
     let fake = server.approve(&key(9), &fake).unwrap();
+    // The log is in order in itself: only the person's answer on this device is missing.
+    assert_eq!(joiner.accept(&fake), Err(ApprovalError::OutOfOrder));
+    joiner.confirm().unwrap();
     assert!(joiner.accept(&fake).is_ok());
+    assert_eq!(joiner.confirm(), Err(ApprovalError::OutOfOrder));
 }
 
 #[test]
@@ -361,6 +375,7 @@ fn messages_have_one_encoding() {
     let (log, mut joiner, request) = begin();
     let (_, reply) = approver(&log, &request);
     let (reveal, _) = joiner.reply(&key(2), &reply).unwrap();
+    joiner.confirm().unwrap();
     assert_eq!(
         Request::from_bytes(&request.to_bytes()),
         Ok(request.clone())

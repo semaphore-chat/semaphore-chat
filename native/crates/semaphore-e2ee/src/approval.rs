@@ -4,8 +4,9 @@
 //! 2. A to N, [`Reply`]: A's key, the identity, the head of the log, and a random number rA.
 //! 3. N to A, [`Reveal`]: rN, and N's proof that it holds its key.
 //!
-//! Both then show six digits made from all of it. The person checks that they match and approves
-//! on A, which writes the "add" entry.
+//! Both then show six digits made from all of it, and **both** ask the person whether they match.
+//! A yes on A writes the "add" entry ([`Approver::approve`]); a yes on N lets it take the log
+//! ([`Joiner::confirm`]).
 //!
 //! # Why one commitment is enough
 //!
@@ -25,11 +26,12 @@
 //! The library keeps nothing between attempts. The app must show each request as its own prompt
 //! and limit how often one may come.
 //!
-//! # What `accept` does not show
+//! # Why N asks too
 //!
 //! N can't tell from the messages or the log that a person approved it: a server can answer N
-//! with a log of its own making, and add N to it. The digits only protect N if the app asks the
-//! person on N, too, whether both screens showed the same, before it calls [`Joiner::accept`].
+//! with a log of its own making, and add N to it. Only the person sees that no other screen shows
+//! N's digits. So [`Joiner::accept`] refuses until [`Joiner::confirm`] was called. If the digits
+//! differ, or no other screen shows any, drop the attempt.
 
 use crate::{
     DeviceKey, DeviceLog, Hash, LogError, MAX_ENTRIES, Pinned, Proof, PublicKey, framed, hash,
@@ -237,7 +239,8 @@ fn digits(scope: &[u8], new_key: &PublicKey, reply: &Reply, new_random: &[u8; 32
 
 enum JoinerState {
     Waiting,
-    Revealed(Reply),
+    Shown(Reply),
+    Confirmed(Reply),
     Failed,
 }
 
@@ -302,15 +305,23 @@ impl Joiner {
             proof: proof.signature,
         };
         let digits = digits(&self.scope, &self.key, reply, &self.random);
-        self.state = JoinerState::Revealed(reply.clone());
+        self.state = JoinerState::Shown(reply.clone());
         Ok((reveal, digits))
     }
 
+    /// Call only when the person says, on this device, that both screens show the same digits.
+    pub fn confirm(&mut self) -> Result<(), ApprovalError> {
+        let JoinerState::Shown(reply) = &self.state else {
+            return Err(ApprovalError::OutOfOrder);
+        };
+        self.state = JoinerState::Confirmed(reply.clone());
+        Ok(())
+    }
+
     /// Whether `log` is the one of this attempt with this device added by A. It returns the pin
-    /// to save. It may be asked again with a newer log. Ask the person first: see the
-    /// [module docs](self).
+    /// to save. It may be asked again with a newer log, and refuses before [`Self::confirm`].
     pub fn accept(&self, log: &DeviceLog) -> Result<Pinned, ApprovalError> {
-        let JoinerState::Revealed(reply) = &self.state else {
+        let JoinerState::Confirmed(reply) = &self.state else {
             return Err(ApprovalError::OutOfOrder);
         };
         if log.scope() != self.scope || log.identity() != reply.identity {
