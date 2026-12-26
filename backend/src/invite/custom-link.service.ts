@@ -1,14 +1,26 @@
 import {
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { CommunityCustomLink, Prisma, RegistrationMode } from '@prisma/client';
+import {
+  CommunityCustomLink,
+  InstanceRole,
+  Prisma,
+  RbacActions,
+  RegistrationMode,
+} from '@prisma/client';
 import { customLinkProblem, ErrorCode } from '@semaphore-chat/shared';
 import { DatabaseService } from '@/database/database.service';
 import { InstanceService } from '@/instance/instance.service';
 import { isPrismaError } from '@/common/utils/prisma.utils';
 import { CustomLinkDto } from './dto/custom-link.dto';
+import { ChannelAccessService } from '@/roles/channel-access.service';
+import {
+  lockCommunityShared,
+  lockMembershipShared,
+} from '@/channels/channel-lock.util';
 
 /** Names that would look like they come from whoever runs the server. */
 export const RESERVED_CUSTOM_LINK_NAMES: ReadonlySet<string> = new Set([
@@ -40,6 +52,14 @@ export const RESERVED_CUSTOM_LINK_NAMES: ReadonlySet<string> = new Set([
   'undefined',
 ]);
 
+/** What setting or removing a link takes. */
+export const MANAGE_ACTIONS = [
+  RbacActions.UPDATE_COMMUNITY,
+  RbacActions.CREATE_INVITE,
+];
+
+type Actor = { id: string; role: InstanceRole };
+
 const takenException = () =>
   new ConflictException('That name is taken. Try another.', {
     description: 'Conflict',
@@ -58,6 +78,7 @@ export class CustomLinkService {
   constructor(
     private readonly db: DatabaseService,
     private readonly instanceService: InstanceService,
+    private readonly channelAccessService: ChannelAccessService,
   ) {}
 
   async get(communityId: string): Promise<CustomLinkDto> {
@@ -70,22 +91,30 @@ export class CustomLinkService {
   }
 
   /** `name` is lower case and follows the rules (SetCustomLinkDto). */
-  async set(communityId: string, name: string): Promise<CustomLinkDto> {
+  async set(
+    actor: Actor,
+    communityId: string,
+    name: string,
+  ): Promise<CustomLinkDto> {
     if (RESERVED_CUSTOM_LINK_NAMES.has(name)) throw takenException();
     // Invite codes are looked up first, so such a name would never open.
-    const invite = await this.db.instanceInvite.findUnique({
-      where: { code: name },
+    // Without regard to case, as a link is opened. A name holds no wildcards.
+    const invite = await this.db.instanceInvite.findFirst({
+      where: { code: { equals: name, mode: 'insensitive' } },
       select: { id: true },
     });
     if (invite) throw takenException();
 
     let link: CommunityCustomLink;
     try {
-      // Nothing nested, so that Prisma can make it one ON CONFLICT statement.
-      link = await this.db.communityCustomLink.upsert({
-        where: { communityId },
-        create: { communityId, name },
-        update: { name },
+      link = await this.db.$transaction(async (tx) => {
+        await this.assertStillMayManage(tx, actor, communityId);
+        // Nothing nested, so that Prisma can make it one ON CONFLICT statement.
+        return tx.communityCustomLink.upsert({
+          where: { communityId },
+          create: { communityId, name },
+          update: { name },
+        });
       });
     } catch (error) {
       if (isPrismaError(error, 'P2003')) throw noCommunityException();
@@ -106,8 +135,37 @@ export class CustomLinkService {
     return registrationMode === RegistrationMode.OPEN;
   }
 
-  async remove(communityId: string): Promise<void> {
-    await this.db.communityCustomLink.deleteMany({ where: { communityId } });
+  async remove(actor: Actor, communityId: string): Promise<void> {
+    await this.db.$transaction(async (tx) => {
+      await this.assertStillMayManage(tx, actor, communityId);
+      await tx.communityCustomLink.deleteMany({ where: { communityId } });
+    });
+  }
+
+  /**
+   * The guard's check again, in the transaction that writes, keeping the
+   * actor's membership and roles until commit: a ban or a role removal is
+   * either seen here or waits (order in channel-lock.util).
+   */
+  private async assertStillMayManage(
+    tx: Prisma.TransactionClient,
+    actor: Actor,
+    communityId: string,
+  ): Promise<void> {
+    if (!(await lockCommunityShared(tx, communityId))) {
+      throw noCommunityException();
+    }
+    if (actor.role === InstanceRole.OWNER) return;
+    await lockMembershipShared(tx, actor.id, communityId);
+    await this.channelAccessService.lockUserRoles(tx, actor.id, communityId);
+    const held = await tx.userRoles.findMany({
+      where: { userId: actor.id, communityId, isInstanceRole: false },
+      select: { role: { select: { actions: true } } },
+    });
+    const actions = new Set(held.flatMap((row) => row.role.actions));
+    if (!MANAGE_ACTIONS.every((action) => actions.has(action))) {
+      throw new ForbiddenException("You can't change this community's link");
+    }
   }
 
   /** The link this text opens, in any case; no query for what can't be one. */

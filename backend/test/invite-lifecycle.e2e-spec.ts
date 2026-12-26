@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import * as request from 'supertest';
 import { lockUserForMembership } from '../src/channels/channel-lock.util';
+import { MembershipService } from '../src/membership/membership.service';
 import { authzFixture, AuthzFixture, unique } from './helpers/authz-fixture';
 import { loginUser, registerUser } from './helpers/e2e-app';
 import { lockHarness } from './helpers/lock-harness';
@@ -405,6 +406,29 @@ describe('Invites follow their account and community (e2e)', () => {
       expect(await f.db.user.count({ where: { id: creator.id } })).toBe(0);
     });
 
+    it('deleting a community and an account that invited to it and left', async () => {
+      const a = await f.community();
+      const creator = await member(a.id);
+      await invite(creator.id, a.id);
+      await banFrom(a.id, creator.id).expect(200);
+      const group = await f.db.aliasGroup.create({
+        data: { communityId: a.id, name: unique('group') },
+      });
+      const gate = hold(
+        (tx) =>
+          tx.$queryRaw`SELECT 1 FROM "AliasGroup" WHERE "id" = ${group.id} FOR UPDATE`,
+      );
+      await gate.locked;
+      const community = start(deleteCommunity(a.id));
+      await waitBlocked(1);
+      const user = start(deleteAccount(creator.id));
+      await waitBlocked(2);
+      await gate.release();
+
+      expect((await community).status).toBeLessThan(300);
+      expect((await user).status).toBe(200);
+    });
+
     it('community deletion after a sign-up began, and before one', async () => {
       const a = await f.community();
       const used = await invite(f.id.owner, a.id);
@@ -449,6 +473,58 @@ describe('Invites follow their account and community (e2e)', () => {
         expect((await state(own.id))?.disabled).toBe(true);
       },
     );
+  });
+
+  it('signs up many people with one invite at once', async () => {
+    const c = await f.community();
+    const one = await invite(f.id.owner, c.id);
+    const statuses = await Promise.all(
+      Array.from({ length: 60 }, () =>
+        signUp(one.code, unique('m').replace(/-/g, '').slice(0, 30)).then(
+          (res) => res.status,
+        ),
+      ),
+    );
+    expect(statuses.filter((status) => status !== 201)).toEqual([]);
+    expect(await uses(one.id)).toBe(60);
+  });
+
+  it('joins the other communities when one is deleted meanwhile', async () => {
+    const a = await f.community();
+    const b = await f.community();
+    const both = await invite(f.id.owner, a.id, b.id);
+    const user = await account();
+    const memberships = f.app.get(MembershipService);
+    const create = memberships.create.bind(
+      memberships,
+    ) as MembershipService['create'];
+    // Between the use of the invite and the join
+    const spy = jest
+      .spyOn(memberships, 'create')
+      .mockImplementation(async (dto, actorId) => {
+        if (dto.communityId === a.id) {
+          expect((await deleteCommunity(a.id)).status).toBeLessThan(300);
+        }
+        return create(dto, actorId);
+      });
+    try {
+      const res = await accept(both.code, user.bearer).expect(200);
+      expect(res.body).toMatchObject({ joined: [{ id: b.id }] });
+      expect(await joinedBy(user.id)).toEqual([b.id]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('answers a code with a control character as unknown', async () => {
+    const user = await account();
+    for (const code of ['abc%00', '%00', 'ab%1Fc']) {
+      await publicPage(code).expect(404);
+      await accept(code, user.bearer).expect(404);
+      await asOwner(f.http().get(`/api/invite/${code}`)).expect(200);
+      await asOwner(f.http().delete(`/api/invite/${code}`)).expect(404);
+    }
+    await signUp('abc\0').expect(404);
   });
 
   it('refuses an invite code longer than 64 characters', async () => {

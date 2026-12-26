@@ -401,6 +401,7 @@ export class MembershipService {
   ): Promise<AcceptInviteResponseDto> {
     const joined: InviteCommunityDto[] = [];
     const skipped: SkippedInviteCommunityDto[] = [];
+    let gone: NotFoundException | undefined;
     for (const community of communities) {
       try {
         await this.create({ userId, communityId: community.id });
@@ -416,9 +417,18 @@ export class MembershipService {
           skipped.push({ ...community, reason: 'already_member' });
           continue;
         }
+        // Deleted meanwhile: the others are still joined
+        if (error instanceof NotFoundException) {
+          gone = error;
+          continue;
+        }
         throw error;
       }
     }
+
+    // Nothing was left to join
+    if (gone && joined.length === 0) throw gone;
+
     return { joined, skipped };
   }
 

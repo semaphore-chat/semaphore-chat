@@ -432,9 +432,14 @@ export class CommunityService {
         lockChannels: () => tx.$queryRaw`
           SELECT "id" FROM "Channel" WHERE "communityId" = ${id}
           ORDER BY "id" FOR UPDATE`,
-        lockMemberships: () => tx.$queryRaw`
+        lockMemberships: async () => {
+          await tx.$queryRaw`
           SELECT "id" FROM "Membership" WHERE "communityId" = ${id}
-          ORDER BY "id" FOR UPDATE`,
+          ORDER BY "id" FOR UPDATE`;
+          // The invites next: deleting the account of a creator who is no
+          // longer a member takes them without waiting for anything here
+          await deleteInvitesOnlyFor(tx, id);
+        },
       });
 
       // Delete records that depend on channels/messages
@@ -467,21 +472,7 @@ export class CommunityService {
       // Files of the messages, and the community's own (images, emoji,
       // sounds), would cascade with these rows; release them first
       await releaseMessageFiles(tx, doomed);
-      // Its channels, then its memberships, before anything that goes with
-      // them (order in channel-lock.util): deleting a member's account takes
-      // the membership first
-      await tx.$queryRaw`
-        SELECT count(*)::int FROM (
-          SELECT "id" FROM "Channel" WHERE "communityId" = ${id}
-          ORDER BY "id" FOR UPDATE
-        ) locked`;
       await releaseOwnedFiles(tx, { communityId: id });
-      await tx.$queryRaw`
-        SELECT count(*)::int FROM (
-          SELECT "id" FROM "Membership" WHERE "communityId" = ${id}
-          ORDER BY "id" FOR UPDATE
-        ) locked`;
-
       await tx.message.deleteMany({
         where: { channel: { communityId: id } },
       });
@@ -522,9 +513,6 @@ export class CommunityService {
       await tx.membership.deleteMany({
         where: { communityId: id },
       });
-
-      // Late, so little else is waited for while the invite rows are locked
-      await deleteInvitesOnlyFor(tx, id);
 
       await tx.community.delete({
         where: { id },

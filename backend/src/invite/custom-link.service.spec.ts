@@ -1,7 +1,7 @@
 import { TestBed } from '@suites/unit';
 import type { Mocked } from '@suites/doubles.jest';
 import { ConflictException, NotFoundException } from '@nestjs/common';
-import { RegistrationMode } from '@prisma/client';
+import { InstanceRole, RegistrationMode } from '@prisma/client';
 import { customLinkProblem, ErrorCode } from '@semaphore-chat/shared';
 import { DatabaseService } from '@/database/database.service';
 import { InstanceService } from '@/instance/instance.service';
@@ -35,6 +35,7 @@ describe('CustomLinkService', () => {
   let db: ReturnType<typeof createMockDatabase>;
 
   const link = { communityId: 'c1', name: 'our-name', uses: 2 };
+  const owner = { id: 'o1', role: InstanceRole.OWNER };
   const prismaError = (code: string) =>
     Object.assign(new Error(code), { code });
 
@@ -49,7 +50,9 @@ describe('CustomLinkService', () => {
     instance.getSettings.mockResolvedValue({
       registrationMode: RegistrationMode.INVITE_ONLY,
     } as never);
-    db.instanceInvite.findUnique.mockResolvedValue(null);
+    db.instanceInvite.findFirst.mockResolvedValue(null);
+    // The community's row, locked by a save
+    db.$queryRaw.mockResolvedValue([{ id: 'c1' }]);
   });
 
   describe('get', () => {
@@ -83,15 +86,15 @@ describe('CustomLinkService', () => {
 
   describe('set', () => {
     it('refuses a reserved name without writing', async () => {
-      await expect(service.set('c1', 'admin')).rejects.toBeInstanceOf(
+      await expect(service.set(owner, 'c1', 'admin')).rejects.toBeInstanceOf(
         ConflictException,
       );
       expect(db.communityCustomLink.upsert).not.toHaveBeenCalled();
     });
 
     it('refuses a name that is an invite code', async () => {
-      db.instanceInvite.findUnique.mockResolvedValue({ id: 'i1' });
-      await expect(service.set('c1', 'our-name')).rejects.toBeInstanceOf(
+      db.instanceInvite.findFirst.mockResolvedValue({ id: 'i1' });
+      await expect(service.set(owner, 'c1', 'our-name')).rejects.toBeInstanceOf(
         ConflictException,
       );
       expect(db.communityCustomLink.upsert).not.toHaveBeenCalled();
@@ -99,10 +102,12 @@ describe('CustomLinkService', () => {
 
     it('answers what it saved', async () => {
       db.communityCustomLink.upsert.mockResolvedValue(link);
-      await expect(service.set('c1', 'our-name')).resolves.toMatchObject({
-        name: 'our-name',
-        uses: 2,
-      });
+      await expect(service.set(owner, 'c1', 'our-name')).resolves.toMatchObject(
+        {
+          name: 'our-name',
+          uses: 2,
+        },
+      );
     });
 
     it('says taken when another community has the name', async () => {
@@ -111,7 +116,7 @@ describe('CustomLinkService', () => {
         ...link,
         communityId: 'c2',
       });
-      await expect(service.set('c1', 'our-name')).rejects.toMatchObject({
+      await expect(service.set(owner, 'c1', 'our-name')).rejects.toMatchObject({
         response: { errorCode: ErrorCode.CUSTOM_LINK_TAKEN },
       });
     });
@@ -119,21 +124,25 @@ describe('CustomLinkService', () => {
     it('answers as saved when its own other save took the name', async () => {
       db.communityCustomLink.upsert.mockRejectedValue(prismaError('P2002'));
       db.communityCustomLink.findUnique.mockResolvedValue(link);
-      await expect(service.set('c1', 'our-name')).resolves.toMatchObject({
-        name: 'our-name',
-      });
+      await expect(service.set(owner, 'c1', 'our-name')).resolves.toMatchObject(
+        {
+          name: 'our-name',
+        },
+      );
     });
 
     it('404s when the community is gone', async () => {
       db.communityCustomLink.upsert.mockRejectedValue(prismaError('P2003'));
-      await expect(service.set('c1', 'our-name')).rejects.toThrow(
+      await expect(service.set(owner, 'c1', 'our-name')).rejects.toThrow(
         NotFoundException,
       );
     });
 
     it('passes on any other failure', async () => {
       db.communityCustomLink.upsert.mockRejectedValue(prismaError('P1001'));
-      await expect(service.set('c1', 'our-name')).rejects.toThrow('P1001');
+      await expect(service.set(owner, 'c1', 'our-name')).rejects.toThrow(
+        'P1001',
+      );
     });
   });
 

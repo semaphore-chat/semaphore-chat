@@ -74,7 +74,11 @@ export class InviteController {
     @Param('communityId', ParseUUIDPipe) communityId: string,
     @Body() dto: SetCustomLinkDto,
   ): Promise<CustomLinkDto> {
-    const link = await this.customLinkService.set(communityId, dto.name);
+    const link = await this.customLinkService.set(
+      req.user,
+      communityId,
+      dto.name,
+    );
     this.logger.log(
       `User ${req.user.id} set the custom link of community ${communityId}`,
     );
@@ -94,7 +98,7 @@ export class InviteController {
     @Req() req: AuthenticatedRequest,
     @Param('communityId', ParseUUIDPipe) communityId: string,
   ): Promise<void> {
-    await this.customLinkService.remove(communityId);
+    await this.customLinkService.remove(req.user, communityId);
     this.logger.log(
       `User ${req.user.id} removed the custom link of community ${communityId}`,
     );

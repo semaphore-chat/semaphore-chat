@@ -4,6 +4,8 @@ import { ErrorCode } from '@semaphore-chat/shared';
 import { authzFixture, AuthzFixture, unique } from './helpers/authz-fixture';
 import { registerUser, resetDatabase } from './helpers/e2e-app';
 import { CustomLinkService } from '@/invite/custom-link.service';
+import * as inviteCodes from '@/invite/invite-code.util';
+import { lockHarness } from './helpers/lock-harness';
 
 /**
  * A community's custom invite link: who may set, see and remove it, what names
@@ -115,6 +117,79 @@ describe('Custom invite links (e2e)', () => {
         errorCode: ErrorCode.CUSTOM_LINK_TAKEN,
       });
     });
+  });
+
+  describe('invite codes and names, in any case', () => {
+    it('answers the name of a mixed-case invite code as taken', async () => {
+      const c = await community();
+      const name = freshName();
+      await f.db.instanceInvite.create({
+        data: { code: name.toUpperCase(), validUntil: new Date(0) },
+      });
+      const res = await put('admin', c.id, name).expect(409);
+      expect(res.body).toMatchObject({
+        errorCode: ErrorCode.CUSTOM_LINK_TAKEN,
+      });
+    });
+
+    it('gives a new invite no code that is a link name', async () => {
+      const c = await community();
+      const name = freshName();
+      await put('admin', c.id, name).expect(200);
+      const spy = jest
+        .spyOn(inviteCodes, 'generateInviteCode')
+        .mockReturnValueOnce(name.toUpperCase());
+      try {
+        const res = await f
+          .http()
+          .post('/api/invite')
+          .set('Authorization', f.bearer('admin'))
+          .send({ communityIds: [c.id] })
+          .expect(201);
+        expect((res.body as { code: string }).code.toLowerCase()).not.toBe(
+          name,
+        );
+        expect(spy).toHaveBeenCalledTimes(2);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+  });
+
+  describe('a save while rights are being taken away', () => {
+    const { hold, waitBlocked } = lockHarness(() => f.db);
+
+    it.each(['save', 'removal'])(
+      'refuses a %s that waited out a ban',
+      async (which) => {
+        const c = await community();
+        const name = freshName();
+        await put('admin', c.id, name).expect(200);
+        const gate = hold(async (tx) => {
+          await tx.userRoles.deleteMany({
+            where: { userId: f.id.admin, communityId: c.id },
+          });
+          await tx.membership.delete({
+            where: {
+              userId_communityId: { userId: f.id.admin, communityId: c.id },
+            },
+          });
+        });
+        await gate.locked;
+        const request =
+          which === 'save'
+            ? put('admin', c.id, freshName())
+            : del('admin', c.id);
+        const pending = request.then((res) => res);
+        await waitBlocked(1);
+        await gate.release();
+        expect((await pending).status).toBe(403);
+        const link = await f.db.communityCustomLink.findUnique({
+          where: { communityId: c.id },
+        });
+        expect(link?.name).toBe(name);
+      },
+    );
   });
 
   describe('who may', () => {
