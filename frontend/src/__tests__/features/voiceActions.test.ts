@@ -75,6 +75,7 @@ vi.mock('livekit-client', () => {
 });
 
 vi.mock('../../api-client/sdk.gen', () => ({
+  channelsControllerFindOne: vi.fn(async () => ({ data: { voiceBitrateKbps: null } })),
   livekitControllerGenerateToken: vi.fn().mockResolvedValue({ data: { token: 'mock-token' } }),
   livekitControllerGenerateDmToken: vi.fn().mockResolvedValue({ data: { token: 'mock-dm-token' } }),
   voicePresenceControllerJoinPresence: vi.fn().mockResolvedValue(undefined),
@@ -183,7 +184,7 @@ import { voicePresenceControllerRefreshPresence, soundboardControllerPlaySound, 
 import { definitiveRejoinFailure } from '../../features/voice/voiceEndReason';
 import { FORCED_RELAY_MEMORY_MS } from '../../features/voice/joinAttemptLog';
 import { isCallMicMuted, isMicTurnedOff, setCallMicMuted, setMicTurnedOff } from '../../features/voice/callMic';
-import { livekitControllerGenerateDmToken } from '../../api-client/sdk.gen';
+import { channelsControllerFindOne, livekitControllerGenerateDmToken } from '../../api-client/sdk.gen';
 import { VoiceActionType, VoiceEndReason, VoiceFailureKind, VoiceSessionType, type VoiceState } from '../../contexts/VoiceContext';
 import { playSound } from '../../hooks/useSound';
 import { setVoiceReconnectCanceller } from '../../features/voice/reconnectControl';
@@ -199,6 +200,7 @@ import { publishScreenShare } from '../../features/voice/screenSharePublish';
 import { DEFAULT_SCREEN_SHARE_SETTINGS } from '../../utils/screenShareState';
 import { getScreenShareAudioConfig } from '../../utils/screenShareResolution';
 import { getMicPublishDefaults } from '../../utils/voiceQuality';
+import { queryClient } from '../../queryClient';
 
 function createMockDeps(overrides: Partial<{
   channelId: string | null;
@@ -287,6 +289,20 @@ describe('voiceActions', () => {
         type: VoiceActionType.SetConnected,
         payload: { channelId: 'ch-1', channelName: 'General', communityId: 'c1', isPrivate: false, createdAt: '2025-01-01' },
       });
+    });
+
+    it("builds the room with the channel's bitrate", async () => {
+      vi.mocked(channelsControllerFindOne).mockResolvedValueOnce({ data: { id: 'ch-1', voiceBitrateKbps: 64 } } as never);
+      await joinVoiceChannel(params, createMockDeps());
+
+      expect(roomCtorArgs[0]).toMatchObject({ publishDefaults: getMicPublishDefaults('high', 64) });
+    });
+
+    it('joins at the usual quality when the channel cannot be read', async () => {
+      vi.mocked(channelsControllerFindOne).mockRejectedValueOnce(new Error('offline'));
+      await joinVoiceChannel(params, createMockDeps());
+
+      expect(roomCtorArgs[0]).toMatchObject({ publishDefaults: getMicPublishDefaults('high') });
     });
 
     it('enables the microphone on a normal join', async () => {
@@ -1969,6 +1985,8 @@ describe('voiceActions resilience (#309)', () => {
       vi.useFakeTimers();
       try {
         await joinVoiceChannel(params, createMockDeps());
+        // The cached channel (read for its bitrate) has its own expiry timer
+        queryClient.clear();
         // Only the delayed ICE-summary read is left
         expect(vi.getTimerCount()).toBe(1);
         await vi.advanceTimersByTimeAsync(ICE_SUMMARY_DELAY_MS);

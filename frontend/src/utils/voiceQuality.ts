@@ -61,15 +61,25 @@ export function isMicQuality(value: unknown): value is MicQuality {
   return typeof value === 'string' && Object.prototype.hasOwnProperty.call(MIC_QUALITY_OPTIONS, value);
 }
 
-/** The audio part of the Room's `publishDefaults` for a mic quality setting. */
-export function getMicPublishDefaults(quality: unknown): {
+/**
+ * The audio part of the Room's `publishDefaults` for a mic quality setting.
+ * A voice channel's own bitrate (kbps) replaces the setting's rate; DTX and RED
+ * stay the person's choice. livekit-client publishes mono (`forceStereo` is
+ * false by default) and passes the rate to the sender unchanged. Measured: in
+ * mono, Chromium stops at about 256 kbps, and RED (which doubles the data)
+ * only fits up to about 192 kbps.
+ */
+export function getMicPublishDefaults(
+  quality: unknown,
+  channelKbps: number | null = null,
+): {
   audioPreset: { maxBitrate: number };
   dtx: boolean;
   red: boolean;
 } {
   const option = MIC_QUALITY_OPTIONS[isMicQuality(quality) ? quality : DEFAULT_MIC_QUALITY];
   return {
-    audioPreset: { maxBitrate: option.maxBitrate },
+    audioPreset: { maxBitrate: channelKbps === null ? option.maxBitrate : channelKbps * 1000 },
     dtx: option.dtx,
     red: option.red,
   };

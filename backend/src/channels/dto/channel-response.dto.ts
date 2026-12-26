@@ -17,6 +17,9 @@ export class ChannelDto {
   @ApiProperty({ type: 'integer' })
   slowmodeSeconds: number;
   isPrivate: boolean;
+  /** Voice channels: microphone bitrate in kbps; null = the client's default. */
+  @ApiProperty({ type: 'integer', nullable: true })
+  voiceBitrateKbps: number | null;
   /** Display label for the permission preset (enforcement uses overwrites). */
   @ApiProperty({ enum: ChannelPresetValues, enumName: 'ChannelPreset' })
   preset: ChannelPreset;
