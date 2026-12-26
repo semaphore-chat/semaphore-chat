@@ -6,7 +6,7 @@ import { SocketContext } from "../utils/SocketContext";
 import { ClientEvents } from '@semaphore-chat/shared';
 import type { Message } from "../types/message.type";
 import { emitSend, type SendResult } from "../utils/sendAck";
-import { beginSlowmodeSend, finishSlowmodeSend } from "../data/slowmode";
+import { beginSlowmodeSend } from "../data/slowmode";
 
 // What a send starts from: what the message says, plus what an optimistic row
 // shows until the server answers. sendStatus/clientId are cache-local fields
@@ -78,9 +78,9 @@ export function useSendMessage(
 
         // A channel send holds its channel until the server answers; a DM never has slow mode.
         const channelId = contextType === VoiceSessionType.Channel ? (payload.channelId ?? null) : null;
-        if (channelId) beginSlowmodeSend(channelId);
+        const recordSlowmode = beginSlowmodeSend(channelId);
         const settle = (result: SendMessageResult): SendMessageResult => {
-          if (channelId) finishSlowmodeSend(channelId, result, Date.now());
+          recordSlowmode(result);
           return result;
         };
 

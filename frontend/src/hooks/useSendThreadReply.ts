@@ -8,15 +8,8 @@ import {
   describeSendFailure,
   emitSend,
   isDeletedWhileSending,
-  SendFailedError,
-  type SendResult,
 } from "../utils/sendAck";
-import {
-  beginSlowmodeSend,
-  endSlowmodeSend,
-  finishSlowmodeSend,
-  markSlowmodeRecorded,
-} from "../data/slowmode";
+import { beginSlowmodeSend } from "../data/slowmode";
 
 /** What a thread reply's send came to, for the composer: whether to clear the field, and what to tell the reader. */
 export interface ThreadReplyOutcome {
@@ -26,8 +19,6 @@ export interface ThreadReplyOutcome {
   messageId?: string;
   /** Why it was not sent, for people ("That reply was deleted", the server's reason); undefined when sent. */
   error?: string;
-  /** A slow-mode refusal's time left. */
-  retryAfterMs?: number;
 }
 
 export interface ThreadReplyRequest {
@@ -55,37 +46,24 @@ export function useSendThreadReply(parentMessageId: string, channelId?: string) 
       if (nonceRef.current?.content !== content) {
         nonceRef.current = { content, clientNonce: randomUuid() };
       }
-      if (channelId) beginSlowmodeSend(channelId);
-      let result: SendResult;
-      try {
-        result = await emitSend(socket, ClientEvents.SEND_THREAD_REPLY, {
-          parentMessageId,
-          spans,
-          attachments: [],
-          pendingAttachments,
-          clientNonce: nonceRef.current.clientNonce,
-        });
-      } catch (error) {
-        if (channelId) endSlowmodeSend(channelId);
-        throw error;
-      }
-      if (channelId) finishSlowmodeSend(channelId, result, Date.now());
+      // A reply counts against its parent channel.
+      const recordSlowmode = beginSlowmodeSend(channelId);
+      const result = await emitSend(socket, ClientEvents.SEND_THREAD_REPLY, {
+        parentMessageId,
+        spans,
+        attachments: [],
+        pendingAttachments,
+        clientNonce: nonceRef.current.clientNonce,
+      });
+      recordSlowmode(result);
       const deleted = isDeletedWhileSending(result.error);
       if (result.success || deleted) nonceRef.current = null;
-      let outcome: ThreadReplyOutcome;
-      if (result.success) {
-        outcome = { clear: true, messageId: result.messageId };
-      } else {
-        logger.error("Failed to send thread reply:", result.error);
-        const retryAfterMs = result.error instanceof SendFailedError ? result.error.retryAfterMs : undefined;
-        outcome = {
-          clear: deleted,
-          error: deleted ? "That reply was deleted" : describeSendFailure(result.error),
-          ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
-        };
-      }
-      if (channelId) markSlowmodeRecorded(outcome);
-      return outcome;
+      if (result.success) return { clear: true, messageId: result.messageId };
+      logger.error("Failed to send thread reply:", result.error);
+      return {
+        clear: deleted,
+        error: deleted ? "That reply was deleted" : describeSendFailure(result.error),
+      };
     },
     [socket, parentMessageId, channelId],
   );

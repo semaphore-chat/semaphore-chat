@@ -9,8 +9,6 @@ import {
   EMPTY_SLOWMODE_STATE,
   beginSlowmodeSend,
   clearSlowmode,
-  finishSlowmodeSend,
-  slowmodeChannelFor,
   slowmodeDelivered,
   slowmodeFoundLater,
   slowmodeLine,
@@ -18,7 +16,6 @@ import {
   slowmodeSendEnded,
   slowmodeSendStarted,
   slowmodeSendSettled,
-  slowmodeSnapshot,
   slowmodeWait,
   slowmodeWaitNow,
   useSlowmodeWait,
@@ -116,13 +113,10 @@ describe('slowmode pure rules', () => {
     expect(wait(state, 30, 25_000)).toBe(line('10 s'));
   });
 
-  it('a reply in a thread counts against its parent channel, even without its parent', () => {
-    expect(slowmodeChannelFor({ kind: 'thread', channelId: CHANNEL })).toBe(CHANNEL);
-    expect(slowmodeChannelFor({ kind: 'channel', channelId: CHANNEL, communityId: 'c-1' })).toBe(CHANNEL);
-    expect(slowmodeChannelFor({ kind: 'dm', dmGroupId: 'dm-1' })).toBeNull();
-
-    const channel = slowmodeChannelFor({ kind: 'thread', channelId: 'elsewhere' })!;
-    let state = slowmodeSendStarted(EMPTY_SLOWMODE_STATE, channel);
+  it('a reply in a thread counts against its parent channel', () => {
+    // The web's thread composer knows its channel: the reply is held and recorded under that id
+    // (`useSendThreadReply`; ChatComposerSlowmode.test.tsx).
+    let state = slowmodeSendStarted(EMPTY_SLOWMODE_STATE, 'elsewhere');
     expect(slowmodeWait(state, 'elsewhere', 30, 0)).toBe(line('30 s'));
     state = slowmodeSendSettled(state, 'elsewhere', { success: true }, 0);
     expect(slowmodeWait(state, 'elsewhere', 30, 0)).toBe(line('30 s'));
@@ -153,11 +147,22 @@ describe('slowmode session store', () => {
   });
 
   it('somebody else signing in waits for nothing', () => {
-    finishSlowmodeSend(CHANNEL, { success: true }, 0);
-    expect(slowmodeWait(slowmodeSnapshot(), CHANNEL, 30, 0)).toBe(line('30 s'));
+    beginSlowmodeSend(CHANNEL)({ success: true });
+    const { result } = renderHook(() => useSlowmodeWait(CHANNEL, 30));
+    expect(result.current).not.toBeNull();
+    act(() => clearSlowmode());
+    expect(result.current).toBeNull();
+  });
+
+  it('a late answer after sign-out leaves no wait', () => {
+    const delivered = beginSlowmodeSend(CHANNEL);
+    const refused = beginSlowmodeSend(CHANNEL);
     clearSlowmode();
-    expect(slowmodeSnapshot()).toEqual(EMPTY_SLOWMODE_STATE);
-    expect(slowmodeWait(slowmodeSnapshot(), CHANNEL, 30, 0)).toBeNull();
+    delivered({ success: true });
+    refused({ success: false, error: refusal(30_000) });
+    const { result } = renderHook(() => useSlowmodeWait(CHANNEL, 30));
+    expect(result.current).toBeNull();
+    expect(slowmodeWaitNow(CHANNEL)).toBeNull();
   });
 
   it('no timer runs while there is no wait', () => {
@@ -171,7 +176,7 @@ describe('slowmode session store', () => {
   it('counts down each second and disappears at the end', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(0);
-    finishSlowmodeSend(CHANNEL, { success: true }, 0);
+    beginSlowmodeSend(CHANNEL)({ success: true });
     const { result } = renderHook(() => useSlowmodeWait(CHANNEL, 30));
     expect(result.current).toBe(line('30 s'));
     await act(async () => {
@@ -185,8 +190,8 @@ describe('slowmode session store', () => {
   });
 
   it('a DM has no wait', () => {
-    beginSlowmodeSend('dm-1');
-    finishSlowmodeSend('dm-1', { success: true }, 0);
-    expect(slowmodeWaitNow('dm-1', 0)).toBeNull();
+    beginSlowmodeSend(null)({ success: false, error: refusal(30_000) });
+    const { result } = renderHook(() => useSlowmodeWait(null, 30));
+    expect(result.current).toBeNull();
   });
 });

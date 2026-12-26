@@ -34,7 +34,6 @@ import { useMentionAutocomplete, type MentionSuggestion as ListedMention } from 
 import { useTypingEmitter } from '../../hooks/useTypingEmitter';
 import { SpanType, type Span } from '../../types/message.type';
 import { formatFileSize, formatTimeLeft } from '../../utils/format';
-export { formatTimeLeft };
 import { formatRoleList } from '../../utils/formatRoleList';
 import { insertMention, parseMessageWithMentions, type UserMention, type ChannelMention } from '../../utils/mentionParser';
 import { logger } from '../../utils/logger';
@@ -47,7 +46,7 @@ import { useDmMentionList } from './useDmMentionList';
 import { useDmBlockedPartner } from './useDmBlockedPartner';
 import { draftLength, useMessageLimit } from './messageLimit';
 import { chatTargetContext, chatTargetId, chatTargetIds, resolveChatTarget, type ChatTargetArgs } from './chatTarget';
-import { useSlowmodeWait } from '../slowmode';
+import { slowmodeWaitNow, useSlowmodeWait } from '../slowmode';
 
 export type ComposerNoticeKind = 'read-only' | 'no-permission' | 'timed-out' | 'banned' | 'blocked';
 
@@ -212,7 +211,6 @@ export function useChannelComposer({
   const channels = useCommunityChannels(communityId, { enabled: isChannel });
   const listed = isChannel ? channels.all?.find((c) => c.id === id) : undefined;
   const slowmodeWait = useSlowmodeWait(isChannel ? id : null, listed?.slowmodeSeconds ?? 0);
-  const slowmodeBlocked = slowmodeWait !== null;
   const mentionable = useMentionableUserIds(listed ? { id: listed.id, isPrivate: listed.isPrivate === true, communityId } : null);
   const mentionHook = useMentionAutocomplete({
     communityId,
@@ -303,8 +301,8 @@ export function useChannelComposer({
   // --- Send ---
   const sendingRef = useRef(false);
   const handleSend = useCallback(async () => {
-    // Slow mode: the words and files stay until the wait is over.
-    if (slowmodeBlocked) return;
+    // Slow mode: the words and files stay until the wait is over. Read now, not as of the last render.
+    if (isChannel && slowmodeWaitNow(id) !== null) return;
     const selected = files.selectedFiles;
     if (!text.trim() && selected.length === 0) return;
     // Over the limit the server refuses it: Send is off and Enter does nothing (the counter says why).
@@ -348,7 +346,7 @@ export function useChannelComposer({
       sendingRef.current = false;
       setSending(false);
     }
-  }, [files, text, spans, length.over, slowmodeBlocked, send, sendTypingStop, clearDraft, setText, closeMentions, onError, keepUntilSent]);
+  }, [files, text, spans, length.over, isChannel, id, send, sendTypingStop, clearDraft, setText, closeMentions, onError, keepUntilSent]);
 
   const { handleKeyPress } = useComposerKeys({
     inputRef: inputRef as RefObject<HTMLInputElement | null>,
@@ -409,7 +407,7 @@ export function useChannelComposer({
   // the queued files stay.
   const sendLink = useCallback(
     async (url: string) => {
-      if (!canCompose || sendingRef.current || slowmodeBlocked) return;
+      if (!canCompose || sendingRef.current || (isChannel && slowmodeWaitNow(id) !== null)) return;
       sendingRef.current = true;
       setSending(true);
       try {
@@ -422,7 +420,7 @@ export function useChannelComposer({
         setSending(false);
       }
     },
-    [canCompose, slowmodeBlocked, send, onError],
+    [canCompose, isChannel, id, send, onError],
   );
 
   const mentions: MentionListView | null =

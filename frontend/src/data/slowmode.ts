@@ -4,13 +4,12 @@
  * The server counts from the reader's last message in the channel, threads included, and refuses an
  * early one with `SLOWMODE` and the time left. This mirrors core's slowmode.rs (`native/crates/semaphore-core/src/commands/slowmode.rs`):
  * the pure functions remember when our own sends were delivered and what a refusal said; a send in
- * flight holds the channel too. The module store is one per signed-in session (cleared on sign-out),
+ * flight holds the channel too, and a thread reply counts against its parent channel. The module store is one per signed-in session (cleared on sign-out),
  * and `useSlowmodeWait` reads the line while it counts down, ticking only while there is a wait.
  */
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { ErrorCode } from '@semaphore-chat/shared';
 import { formatTimeLeft } from '../utils/format';
-import type { ChatTarget } from './chat/chatTarget';
 
 /** What is known about one channel's wait. */
 export interface SlowmodeMark {
@@ -27,16 +26,6 @@ export interface SlowmodeState {
 }
 
 export const EMPTY_SLOWMODE_STATE: SlowmodeState = { marks: {}, pending: {} };
-
-export type SlowmodeTarget =
-  | ChatTarget
-  | { kind: 'thread'; channelId: string };
-
-/** The channel a send counts against: its own, or a thread's parent's. `null` in a DM. */
-export function slowmodeChannelFor(target: SlowmodeTarget | null | undefined): string | null {
-  if (!target || target.kind === 'dm') return null;
-  return target.channelId;
-}
 
 function refusalFields(error: unknown): { errorCode?: string; retryAfterMs?: number } {
   if (!error || typeof error !== 'object') return {};
@@ -172,12 +161,14 @@ export function slowmodeWait(
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// The signed-in session's store
+// The signed-in session's store. A send is held and recorded by the two hooks every send goes through
+// (`useSendMessage`, `useSendThreadReply`) and nowhere else.
 
 let current: SlowmodeState = EMPTY_SLOWMODE_STATE;
+/** Moves on each clear, so a send's late answer cannot leave a wait for the next account. */
+let session = 0;
 const listeners = new Set<() => void>();
 const knownGaps = new Map<string, number>();
-const recordedResults = new WeakSet<object>();
 
 function publish(next: SlowmodeState): void {
   if (next === current) return;
@@ -185,98 +176,52 @@ function publish(next: SlowmodeState): void {
   listeners.forEach((listener) => listener());
 }
 
-export function subscribeSlowmode(listener: () => void): () => void {
+function subscribeSlowmode(listener: () => void): () => void {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
   };
 }
 
-export function slowmodeSnapshot(): SlowmodeState {
+function slowmodeSnapshot(): SlowmodeState {
   return current;
 }
 
 /** Clear the session's slow-mode waits (sign-out, and the sandbox between stories). */
 export function clearSlowmode(): void {
+  session += 1;
   knownGaps.clear();
   publish(EMPTY_SLOWMODE_STATE);
 }
 
-/** The composer sees the channel's gap: remember it for sends outside a mounted composer (a retry). */
-export function rememberSlowmodeGap(channelId: string, slowmodeSeconds: number): void {
-  knownGaps.set(channelId, Number.isFinite(slowmodeSeconds) ? Math.max(0, slowmodeSeconds) : 0);
-}
-
-function recordDelivered(channelId: string | null | undefined, sentAt: number): void {
-  if (!channelId) return;
-  publish(slowmodeDelivered(current, channelId, sentAt));
-}
-
-function recordRefused(channelId: string | null | undefined, error: unknown, now: number): void {
-  if (!channelId) return;
-  publish(slowmodeRefused(current, channelId, error, now));
-}
-
-export function beginSlowmodeSend(channelId: string | null | undefined): void {
-  if (!channelId) return;
+/**
+ * Holds the channel while a send is in flight (`null`, a DM: nothing). Call the returned function once, with the
+ * server's answer: it ends the hold and records the delivery or the refusal.
+ */
+export function beginSlowmodeSend(channelId: string | null | undefined): (result: SlowmodeSendResult) => void {
+  if (!channelId) return () => {};
+  const startedIn = session;
   publish(slowmodeSendStarted(current, channelId));
+  return (result) => {
+    if (startedIn !== session) return;
+    publish(slowmodeSendSettled(current, channelId, result, Date.now()));
+  };
 }
 
-export function endSlowmodeSend(channelId: string | null | undefined): void {
-  if (!channelId) return;
-  publish(slowmodeSendEnded(current, channelId));
-}
-
-/** Records a send result once per result object, whichever send layer sees it first. */
-export function recordSlowmodeResult(
+/**
+ * The one delivery the send hooks cannot see: the answer was lost, and the message is found saved under its
+ * nonce. It counts from when it was sent.
+ */
+export function recordSlowmodeSavedSend(
   channelId: string | null | undefined,
-  result: SlowmodeSendResult | null | undefined,
-  now = Date.now(),
+  savedSentAt: string,
+  firstAttemptAt: string,
 ): void {
-  if (!channelId || !result || typeof result !== 'object') return;
-  if (recordedResults.has(result)) return;
-  recordedResults.add(result);
-  if (result.success) recordDelivered(channelId, now);
-  else recordRefused(channelId, result.error, now);
+  const now = Date.now();
+  publish(slowmodeFoundLater(current, channelId, Date.parse(savedSentAt), Date.parse(firstAttemptAt), now));
 }
 
-/** Ends a send's hold and records its result once. */
-export function finishSlowmodeSend(
-  channelId: string | null | undefined,
-  result: SlowmodeSendResult,
-  now = Date.now(),
-): void {
-  endSlowmodeSend(channelId);
-  recordSlowmodeResult(channelId, result, now);
-}
-
-/** Marks an outcome already recorded from its send result, so a wrapper does not record it twice. */
-export function markSlowmodeRecorded(outcome: object): void {
-  recordedResults.add(outcome);
-}
-
-export interface SlowmodeThreadOutcome {
-  clear: boolean;
-  error?: string;
-  retryAfterMs?: number;
-}
-
-/** A thread reply's outcome, for a wrapper that also covers mocked sends: recorded once, delivered or refused. */
-export function recordSlowmodeThreadOutcome(
-  channelId: string | null | undefined,
-  outcome: SlowmodeThreadOutcome,
-  now = Date.now(),
-): void {
-  if (!channelId || recordedResults.has(outcome)) return;
-  recordedResults.add(outcome);
-  if (outcome.retryAfterMs !== undefined) {
-    recordRefused(channelId, { errorCode: ErrorCode.SLOWMODE, retryAfterMs: outcome.retryAfterMs }, now);
-  } else if (outcome.clear && !outcome.error) {
-    recordDelivered(channelId, now);
-  }
-}
-
-/** The line now for a channel outside a composer (a retry's guard), using the last gap the composer saw. */
+/** The line at this moment (the guard on a send or a retry), using the last gap a composer saw. */
 export function slowmodeWaitNow(channelId: string | null | undefined, now = Date.now()): string | null {
   if (!channelId) return null;
   const gap = knownGaps.get(channelId);
@@ -297,8 +242,9 @@ export function useSlowmodeWait(channelId: string | null | undefined, slowmodeSe
   const channel = channelId ?? null;
   const gap = Number.isFinite(slowmodeSeconds) ? Math.max(0, slowmodeSeconds) : 0;
 
+  // Kept for reads outside a render: a send's guard, and a retry.
   useEffect(() => {
-    if (channel !== null) rememberSlowmodeGap(channel, gap);
+    if (channel !== null) knownGaps.set(channel, gap);
   }, [channel, gap]);
 
   const now = Date.now();

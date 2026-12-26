@@ -22,7 +22,7 @@ import type { ComposerAvailability } from '../../../hooks/useComposerAvailabilit
 import { useSendMessage } from '../../../hooks/useSendMessage';
 import { VoiceSessionType } from '../../../contexts/VoiceContext';
 import { clearComposerDrafts } from '../../../hooks/useComposerDraft';
-import { slowmodeWaitNow } from '../../../data/slowmode';
+import { beginSlowmodeSend, slowmodeWaitNow } from '../../../data/slowmode';
 import { resetPendingUploadsForTests } from '../../../utils/pendingUploadStore';
 import { resetAttachmentSendsForTests } from '../../../utils/attachmentSend';
 import { SpanType } from '../../../types/message.type';
@@ -193,6 +193,44 @@ describe('ChatComposer slow mode', () => {
       await vi.advanceTimersByTimeAsync(7_000);
     });
     expect(slowmodeLine()).toBeNull();
+  });
+
+  it.each([
+    ['channel send', undefined],
+    ['thread reply', { parentMessageId: 'p-1' }],
+  ])('a timed-out refusal of a %s starts no wait', async (_name, thread) => {
+    const { field } = setup({ thread });
+    fireEvent.change(field(), { target: { value: 'while muted' } });
+    fireEvent.keyDown(field(), { key: 'Enter' });
+    await settle();
+    await answer({
+      ok: false,
+      error: { errorCode: ErrorCode.TIMED_OUT, message: 'You are timed out', retryable: true, retryAfterMs: 60_000 },
+    });
+    expect(slowmodeLine()).toBeNull();
+  });
+
+  it('a send in the second the wait starts is held, before the screen has redrawn', async () => {
+    const { field } = setup();
+    fireEvent.change(field(), { target: { value: 'held' } });
+    act(() => {
+      beginSlowmodeSend('ch-1')({ success: true });
+      fireEvent.keyDown(field(), { key: 'Enter' });
+    });
+    await settle();
+    expect(socket.emit).not.toHaveBeenCalled();
+    expect(field().value).toBe('held');
+  });
+
+  it('a send in the second the wait ends goes through, before the line has gone', async () => {
+    const { field } = setup();
+    act(() => beginSlowmodeSend('ch-1')({ success: true }));
+    fireEvent.change(field(), { target: { value: 'right on time' } });
+    vi.setSystemTime(Date.now() + 30_000);
+    expect(slowmodeLine()).not.toBeNull();
+    fireEvent.keyDown(field(), { key: 'Enter' });
+    await settle();
+    expect(socket.emit).toHaveBeenCalledTimes(1);
   });
 
   it('an attachment send counts', async () => {

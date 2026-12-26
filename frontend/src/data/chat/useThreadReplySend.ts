@@ -15,11 +15,6 @@ import { useFileCache } from '../../contexts/AvatarCacheContext';
 import { useSendThreadReply } from '../../hooks/useSendThreadReply';
 import type { Span } from '../../types/message.type';
 import { sendUnlistedWithAttachments } from '../../utils/attachmentSend';
-import {
-  beginSlowmodeSend,
-  endSlowmodeSend,
-  recordSlowmodeThreadOutcome,
-} from '../slowmode';
 
 export interface UseThreadReplySendOptions {
   parentMessageId: string;
@@ -36,39 +31,32 @@ export function useThreadReplySend({ parentMessageId, channelId, onError }: UseT
   return useCallback(
     async (content: string, spans: Span[], files: File[]): Promise<boolean> => {
       let cleared = false;
-      // A reply holds its parent channel while in flight, and starts the wait once delivered.
-      beginSlowmodeSend(channelId);
-      try {
-        const once = async (pendingAttachments: number): Promise<string | null> => {
-          const outcome = await sendReply({ content, spans, pendingAttachments });
-          if (outcome === null) return null;
-          if (outcome.error) onError(outcome.error);
-          cleared = outcome.clear;
-          recordSlowmodeThreadOutcome(channelId, outcome, Date.now());
-          return outcome.messageId ?? null;
-        };
-        if (files.length === 0) {
-          await once(0);
-          return cleared;
-        }
-        await sendUnlistedWithAttachments({
-          runtime: {
-            queryClient,
-            contextType: VoiceSessionType.Channel,
-            contextId: channelId,
-            notifyError: onError,
-            seedFileBlob: (fileId, file) => {
-              if (!fileCache.hasBlob(fileId)) fileCache.setBlob(fileId, URL.createObjectURL(file));
-            },
-          },
-          files,
-          hasText: content.trim() !== '',
-          send: once,
-        });
+      const once = async (pendingAttachments: number): Promise<string | null> => {
+        const outcome = await sendReply({ content, spans, pendingAttachments });
+        if (outcome === null) return null;
+        if (outcome.error) onError(outcome.error);
+        cleared = outcome.clear;
+        return outcome.messageId ?? null;
+      };
+      if (files.length === 0) {
+        await once(0);
         return cleared;
-      } finally {
-        endSlowmodeSend(channelId);
       }
+      await sendUnlistedWithAttachments({
+        runtime: {
+          queryClient,
+          contextType: VoiceSessionType.Channel,
+          contextId: channelId,
+          notifyError: onError,
+          seedFileBlob: (fileId, file) => {
+            if (!fileCache.hasBlob(fileId)) fileCache.setBlob(fileId, URL.createObjectURL(file));
+          },
+        },
+        files,
+        hasText: content.trim() !== '',
+        send: once,
+      });
+      return cleared;
     },
     [sendReply, onError, queryClient, channelId, fileCache],
   );

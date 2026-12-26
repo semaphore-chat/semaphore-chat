@@ -397,7 +397,7 @@ function CounterText({ remaining, inHint }: { remaining: number; inHint: boolean
   );
 }
 
- const Tray = styled('div')({
+const Tray = styled('div')({
   display: 'flex',
   flexWrap: 'wrap',
   gap: `${tokens.space.sm}px`,

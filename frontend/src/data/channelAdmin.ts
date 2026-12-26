@@ -139,13 +139,14 @@ export function slowmodeLabel(seconds: number): string {
 }
 
 /**
- * Pure: the choices for a channel set to `current`: the presets, plus `current` in its place when another client
- * set it to none of them, so the field never shows blank.
+ * Pure: the choices for a channel's field: the presets, plus each of `values` (what is stored, what is picked) in
+ * its place when it is none of them, so the field never shows blank and a value set by another client can be
+ * picked again.
  */
-export function slowmodeOptions(current: number): { seconds: number; label: string }[] {
+export function slowmodeOptions(...values: number[]): { seconds: number; label: string }[] {
   const choices: { seconds: number; label: string }[] = SLOWMODE_CHOICES.map((choice) => ({ ...choice }));
-  if (!choices.some((choice) => choice.seconds === current)) {
-    choices.push({ seconds: current, label: slowmodeLabel(current) });
+  for (const seconds of values) {
+    if (!choices.some((choice) => choice.seconds === seconds)) choices.push({ seconds, label: slowmodeLabel(seconds) });
   }
   return choices.sort((a, b) => a.seconds - b.seconds);
 }

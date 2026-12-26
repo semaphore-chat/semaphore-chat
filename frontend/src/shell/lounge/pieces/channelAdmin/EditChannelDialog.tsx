@@ -292,7 +292,7 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
             helper="How long members wait between messages."
             value={String(slowmode)}
             onChange={(next) => setSlowmode(Number(next))}
-            options={slowmodeOptions(slowmode).map(({ seconds, label }) => ({ value: String(seconds), label }))}
+            options={slowmodeOptions(base.slowmodeSeconds, slowmode).map(({ seconds, label }) => ({ value: String(seconds), label }))}
             disabled={saving}
           />
         )}

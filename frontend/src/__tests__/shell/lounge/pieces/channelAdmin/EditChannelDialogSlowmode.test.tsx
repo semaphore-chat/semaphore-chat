@@ -93,6 +93,19 @@ describe('EditChannelDialog slow mode', () => {
     expect(bodies).toEqual([{ name: 'lobby' }]);
   });
 
+  it('keeps an unlisted stored value in the list after another is picked', async () => {
+    const { user } = renderEditor(
+      createChannel({ id: 'ch-1', name: 'general', communityId: 'community-1', slowmodeSeconds: 45 }),
+    );
+    const picker = screen.getByRole('combobox', { name: 'Slow mode' });
+    await user.click(picker);
+    await user.click(await screen.findByRole('option', { name: '1 minute' }));
+    await user.click(picker);
+    await user.click(await screen.findByRole('option', { name: '45 seconds' }));
+    expect(picker).toHaveTextContent('45 seconds');
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
+  });
+
   it('shows no slow mode choice on a voice channel', () => {
     renderEditor(createChannel({ id: 'ch-1', name: 'Lounge', communityId: 'community-1', type: 'VOICE', slowmodeSeconds: 30 }));
     expect(screen.queryByRole('combobox', { name: 'Slow mode' })).toBeNull();
