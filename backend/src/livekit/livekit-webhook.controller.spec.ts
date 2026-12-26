@@ -261,7 +261,34 @@ describe('LivekitWebhookController', () => {
       expect(livekitService.removeParticipant).not.toHaveBeenCalled();
       expect(
         voicePresenceService.handleWebhookParticipantJoined,
-      ).toHaveBeenCalledWith('room-1', 'user-1', undefined, undefined);
+      ).toHaveBeenCalledWith('room-1', 'user-1', undefined, undefined, false);
+    });
+
+    it('tells presence that the app shows the notice of replay voices', async () => {
+      const body = {
+        event: LiveKitWebhookEvent.PARTICIPANT_JOINED,
+        room: { name: 'room-1' },
+        participant: { identity: 'user-1', name: 'User' },
+      } as LiveKitWebhookDto;
+      webhookReceiverMock.receive.mockResolvedValue({
+        event: 'participant_joined',
+        room: { name: 'room-1' },
+        participant: {
+          identity: 'user-1',
+          kind: 0,
+          attributes: { 'semaphore.replayNotice': '1' },
+        },
+      });
+
+      await controller.handleWebhook(
+        createMockRequest(JSON.stringify(body)) as RawBodyRequest<Request>,
+        'Bearer token',
+        body,
+      );
+
+      expect(
+        voicePresenceService.handleWebhookParticipantJoined,
+      ).toHaveBeenCalledWith('room-1', 'user-1', undefined, undefined, true);
     });
 
     it('passes the participant sid through to presence', async () => {
@@ -284,7 +311,7 @@ describe('LivekitWebhookController', () => {
 
       expect(
         voicePresenceService.handleWebhookParticipantJoined,
-      ).toHaveBeenCalledWith('room-1', 'user-1', undefined, 'LK_1');
+      ).toHaveBeenCalledWith('room-1', 'user-1', undefined, 'LK_1', false);
     });
 
     it.each([
@@ -546,7 +573,7 @@ describe('LivekitWebhookController', () => {
 
       expect(
         voicePresenceService.handleWebhookParticipantJoined,
-      ).toHaveBeenCalledWith('room-1', 'user-1', undefined, undefined);
+      ).toHaveBeenCalledWith('room-1', 'user-1', undefined, undefined, false);
     });
 
     it('does not check other events', async () => {

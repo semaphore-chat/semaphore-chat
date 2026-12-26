@@ -269,6 +269,12 @@ pub fn rule(name: &str) -> Option<EventRule> {
             remove: &[],
             reset: &[],
         },
+        "dmVoiceUserUpdated" => EventRule {
+            invalidate: VOICE_FALLBACK,
+            set: &["dmVoicePresenceControllerGetDmPresence:dmGroupId"],
+            remove: &[],
+            reset: &[],
+        },
         "voiceChannelUserJoined" | "voiceChannelUserLeft" | "voiceChannelUserUpdated" => {
             EventRule {
                 invalidate: VOICE_FALLBACK,
@@ -412,6 +418,8 @@ fn channel_presence_user(user: wire::VoicePresenceUserDto) -> wire::ChannelVoice
         is_server_muted: user.is_server_muted,
         is_deafened: user.is_deafened,
         joined_at: user.joined_at,
+        voice_in_replays: user.voice_in_replays,
+        records_voices: user.records_voices,
         can_moderate: None,
     }
 }
@@ -1127,6 +1135,9 @@ impl State {
             }
             ServerEvent::DmVoiceUserLeft(event) => {
                 self.w4_dm_presence(&event.dm_group_id, &event.user_id, None, name);
+            }
+            ServerEvent::DmVoiceUserUpdated(event) => {
+                self.w4_dm_updated(&event.dm_group_id, event.user);
             }
             ServerEvent::UserProfileUpdated(event) => {
                 if event.user_id == self.me_id() {

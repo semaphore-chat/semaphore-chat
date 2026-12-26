@@ -62,6 +62,7 @@ export enum ServerEvents {
   DM_VOICE_CALL_STARTED = 'dmVoiceCallStarted',
   DM_VOICE_USER_JOINED = 'dmVoiceUserJoined',
   DM_VOICE_USER_LEFT = 'dmVoiceUserLeft',
+  DM_VOICE_USER_UPDATED = 'dmVoiceUserUpdated',
   DM_VOICE_CALL_DECLINED = 'dmVoiceCallDeclined',
   DM_VOICE_CALL_ENDED = 'dmVoiceCallEnded',
 

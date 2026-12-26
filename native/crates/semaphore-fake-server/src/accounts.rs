@@ -335,6 +335,7 @@ impl Accounts {
                     dark_theme: None,
                     id,
                     intensity: "minimal".to_owned(),
+                    keep_voice_out_of_replays: Some(false),
                     light_theme: None,
                     load_remote_content: true,
                     match_system: false,

@@ -101,6 +101,16 @@ describe('LivekitService', () => {
       },
     );
 
+    it.each([true, false, undefined])(
+      'marks a token only when its app shows the replay notice (%s)',
+      async (replayNotice) => {
+        await service.generateToken({ ...dto, replayNotice });
+        expect(attributesOfLastToken()['semaphore.replayNotice']).toBe(
+          replayNotice ? '1' : undefined,
+        );
+      },
+    );
+
     const capable = (identity: string) => ({
       identity,
       kind: 0,
@@ -758,6 +768,23 @@ describe('LivekitService', () => {
       expect(mockRoomServiceClient.listParticipants).toHaveBeenCalledWith(
         'dm-1',
       );
+    });
+
+    it('marks only the participants whose app shows the notice', async () => {
+      mockRoomServiceClient.listParticipants.mockResolvedValueOnce([
+        {
+          identity: 'new',
+          sid: 'PA_1',
+          joinedAt: BigInt(1),
+          attributes: { 'semaphore.replayNotice': '1' },
+        },
+        { identity: 'old', sid: 'PA_2', joinedAt: BigInt(1), attributes: {} },
+      ]);
+
+      const sessions = await service.roomSessions('dm-1');
+
+      expect(sessions?.get('new')).toHaveProperty('replayNotice', true);
+      expect(sessions?.get('old')).not.toHaveProperty('replayNotice');
     });
 
     it('is empty when LiveKit knows no such room', async () => {

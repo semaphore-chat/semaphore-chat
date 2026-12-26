@@ -639,7 +639,10 @@ describe('Appearance settings: theme migration (e2e)', () => {
       ...all.filter((entry) => entry >= MIGRATION).map(sqlOf),
     );
 
-    expect(await read()).toEqual([{ ...before, ...NONE }]);
+    // Columns added by later migrations arrive with their defaults
+    expect(await read()).toEqual([
+      { ...before, ...NONE, keepVoiceOutOfReplays: false },
+    ]);
     process.env.DATABASE_URL = connectionString;
     app = await createE2eApp();
     const { accessToken } = await loginUser(app, 'old-themes', 'Password123!');

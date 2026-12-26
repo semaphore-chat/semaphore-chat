@@ -898,6 +898,13 @@ pub mod types {
         pub dark_theme: ::std::option::Option<::std::string::String>,
         pub id: ::std::string::String,
         pub intensity: ::std::string::String,
+        ///Keep my voice out of other people's replays. Absent from older servers.
+        #[serde(
+            rename = "keepVoiceOutOfReplays",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub keep_voice_out_of_replays: ::std::option::Option<bool>,
         #[serde(
             rename = "lightTheme",
             deserialize_with = "::std::option::Option::deserialize",
@@ -1898,7 +1905,23 @@ pub mod types {
         ///ISO-8601 timestamp, as sent on the socket.
         #[serde(rename = "joinedAt")]
         pub joined_at: ::jiff::Timestamp,
+        /**Their app is keeping other people's voices for a replay now. Not sent on
+        leave events.*/
+        #[serde(
+            rename = "recordsVoices",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub records_voices: ::std::option::Option<bool>,
         pub username: ::std::string::String,
+        /**Their voice may be in a replay: they allow it and their app shows the
+        notice. Absent means no. Not sent on leave events.*/
+        #[serde(
+            rename = "voiceInReplays",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub voice_in_replays: ::std::option::Option<bool>,
     }
     ///`ChannelWebhookPayloadDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
@@ -3090,6 +3113,14 @@ pub mod types {
         clients send it, and the whitelist would otherwise only strip it.*/
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
         pub name: ::std::option::Option<::std::string::String>,
+        /**This client shows everyone in the call when a replay keeps voices. Send
+        true only then: voices of people whose app doesn't are left out.*/
+        #[serde(
+            rename = "replayNotice",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub replay_notice: ::std::option::Option<bool>,
         #[serde(rename = "roomId")]
         pub room_id: ::std::string::String,
         /**This client plays soundboard sounds from the `soundboardSoundPlayed`
@@ -3898,6 +3929,15 @@ pub mod types {
     ///`DmVoiceUserLeftPayloadDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct DmVoiceUserLeftPayloadDto {
+        #[serde(rename = "dmGroupId")]
+        pub dm_group_id: ::std::string::String,
+        pub user: VoicePresenceUserDto,
+        #[serde(rename = "userId")]
+        pub user_id: ::std::string::String,
+    }
+    ///`DmVoiceUserUpdatedPayloadDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct DmVoiceUserUpdatedPayloadDto {
         #[serde(rename = "dmGroupId")]
         pub dm_group_id: ::std::string::String,
         pub user: VoicePresenceUserDto,
@@ -8608,6 +8648,13 @@ pub mod types {
             ::std::option::Option<::std::option::Option<UpdateAppearanceSettingsDtoDarkTheme>>,
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
         pub intensity: ::std::option::Option<semaphore_wire::enums::ThemeIntensity>,
+        ///Keep my voice out of other people's replays (our apps obey it; the server can't enforce it)
+        #[serde(
+            rename = "keepVoiceOutOfReplays",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub keep_voice_out_of_replays: ::std::option::Option<bool>,
         ///Named theme for light mode; null = the custom look
         #[serde(
             rename = "lightTheme",
@@ -10090,6 +10137,12 @@ pub mod types {
                 })
         }
     }
+    ///`UpdateReplayVoicesDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct UpdateReplayVoicesDto {
+        ///The app is keeping other people's voices for a replay.
+        pub recording: bool,
+    }
     ///`UpdateUserQuotaDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct UpdateUserQuotaDto {
@@ -10465,7 +10518,23 @@ pub mod types {
         ///ISO-8601 timestamp, as sent on the socket.
         #[serde(rename = "joinedAt")]
         pub joined_at: ::jiff::Timestamp,
+        /**Their app is keeping other people's voices for a replay now. Not sent on
+        leave events.*/
+        #[serde(
+            rename = "recordsVoices",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub records_voices: ::std::option::Option<bool>,
         pub username: ::std::string::String,
+        /**Their voice may be in a replay: they allow it and their app shows the
+        notice. Absent means no. Not sent on leave events.*/
+        #[serde(
+            rename = "voiceInReplays",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub voice_in_replays: ::std::option::Option<bool>,
     }
     ///`WebhookDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
