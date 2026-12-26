@@ -9,6 +9,7 @@ pub mod auth_forms;
 pub mod backend;
 pub mod cache;
 pub mod channel_presets;
+pub mod channel_slowmode;
 pub mod client;
 pub mod commands;
 pub mod community_forms;

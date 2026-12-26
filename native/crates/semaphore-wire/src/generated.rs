@@ -1539,6 +1539,9 @@ pub mod types {
             default
         )]
         pub end_seconds: ::std::option::Option<::std::num::NonZeroU64>,
+        ///The clip's name. It also names the clip's file.
+        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
+        pub name: ::std::option::Option<CaptureReplayDtoName>,
         /**The preview snapshot (replay/preview/snapshot) the range is cut from.
         startSeconds/endSeconds are then seconds into that snapshot. Without it
         the server takes a snapshot of the buffer itself.*/
@@ -1572,6 +1575,56 @@ pub mod types {
             default
         )]
         pub target_direct_message_group_id: ::std::option::Option<::uuid::Uuid>,
+    }
+    ///The clip's name. It also names the clip's file.
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct CaptureReplayDtoName(::std::string::String);
+    impl ::std::ops::Deref for CaptureReplayDtoName {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<CaptureReplayDtoName> for ::std::string::String {
+        fn from(value: CaptureReplayDtoName) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for CaptureReplayDtoName {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 100usize {
+                return Err("longer than 100 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for CaptureReplayDtoName {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for CaptureReplayDtoName {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for CaptureReplayDtoName {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
     }
     ///`CaptureReplayJobResponseDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
@@ -1943,9 +1996,19 @@ pub mod types {
         #[serde(rename = "fileId")]
         pub file_id: ::std::string::String,
         pub filename: ::std::string::String,
+        ///Whether /file/{fileId}/thumbnail has a picture of the clip Missing on a server older than this field (below the contract's floor): None.
+        #[serde(
+            rename = "hasThumbnail",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub has_thumbnail: ::std::option::Option<bool>,
         pub id: ::std::string::String,
         #[serde(rename = "isPublic")]
         pub is_public: bool,
+        ///The name its owner gave it; null for a clip that was never named
+        #[serde(deserialize_with = "::std::option::Option::deserialize", default)]
+        pub name: ::std::option::Option<::std::string::String>,
         #[serde(rename = "sizeBytes")]
         pub size_bytes: i64,
     }
@@ -6345,7 +6408,8 @@ pub mod types {
         don't send it: the app hides the button for them.*/
         #[serde(rename = "appBrowserLogin")]
         pub app_browser_login: bool,
-        ///Per-MIME-type attachment caps; the effective cap is the smaller of these and maxFileSizeBytes.
+        /**Per-MIME-type attachment caps, each equal to maxFileSizeBytes: there is
+        one limit. Kept for apps that read them.*/
         #[serde(rename = "attachmentTypeCaps")]
         pub attachment_type_caps: AttachmentTypeCapsDto,
         /**The desktop app can sign in through the browser (POST
@@ -6821,6 +6885,13 @@ pub mod types {
     ///`ReplayClipFailedPayloadDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct ReplayClipFailedPayloadDto {
+        ///The clip, when it was saved to the library but not posted
+        #[serde(
+            rename = "clipId",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub clip_id: ::std::option::Option<::std::string::String>,
         pub error: ::std::string::String,
         #[serde(rename = "jobId")]
         pub job_id: ::std::string::String,
@@ -8852,6 +8923,61 @@ pub mod types {
             default
         )]
         pub is_public: ::std::option::Option<bool>,
+        /**A new name. It also names the downloaded file. A clip that is already
+        posted keeps the file name it was posted with.*/
+        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
+        pub name: ::std::option::Option<UpdateClipDtoName>,
+    }
+    /**A new name. It also names the downloaded file. A clip that is already
+    posted keeps the file name it was posted with.*/
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct UpdateClipDtoName(::std::string::String);
+    impl ::std::ops::Deref for UpdateClipDtoName {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<UpdateClipDtoName> for ::std::string::String {
+        fn from(value: UpdateClipDtoName) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for UpdateClipDtoName {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 100usize {
+                return Err("longer than 100 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for UpdateClipDtoName {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for UpdateClipDtoName {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for UpdateClipDtoName {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
     }
     ///`UpdateCommunityDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Default)]
@@ -8988,7 +9114,7 @@ pub mod types {
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
         pub description: ::std::option::Option<UpdateInstanceSettingsDtoDescription>,
         /**Maximum file size allowed for uploads in bytes.
-        Example: 524288000 = 500MB*/
+        Example: 1073741824 = 1GB*/
         #[serde(
             rename = "maxFileSizeBytes",
             skip_serializing_if = "::std::option::Option::is_none",

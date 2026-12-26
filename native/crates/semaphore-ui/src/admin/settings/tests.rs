@@ -145,8 +145,8 @@ fn settings_invalid_sends_nothing(cx: &mut TestAppContext) {
         ("max file below 1 MB", |page, window, cx| {
             page.preset(None, None, None, None, Some("0"), window, cx)
         }),
-        ("max file above 1 GB", |page, window, cx| {
-            page.preset(None, None, None, None, Some("2000"), window, cx)
+        ("max file above 2,047 MB", |page, window, cx| {
+            page.preset(None, None, None, None, Some("3000"), window, cx)
         }),
     ];
     for (label, fill) in rows {
@@ -253,7 +253,7 @@ fn a_refused_save_shows_the_servers_message_under_save(cx: &mut TestAppContext) 
             busy: false,
             upload: None,
             error: Some(error(
-                "maxFileSizeBytes must not be greater than 1073741824",
+                "maxFileSizeBytes must not be greater than 2146435072",
             )),
         }],
         Vec::new(),
@@ -262,14 +262,14 @@ fn a_refused_save_shows_the_servers_message_under_save(cx: &mut TestAppContext) 
         view.update(cx, |page, cx| page.set_view(refused, cx))
     });
     preset(&rig, cx, |page, window, cx| {
-        page.preset(None, None, None, None, Some("1024"), window, cx)
+        page.preset(None, None, None, None, Some("2047"), window, cx)
     });
     let message = rig.with(cx, |_, window, _| {
         window.find("server-error").label().map(str::to_owned)
     });
     assert_eq!(
         message.as_deref(),
-        Some("maxFileSizeBytes must not be greater than 1073741824"),
+        Some("maxFileSizeBytes must not be greater than 2146435072"),
         "the server's message, under Save"
     );
     assert!(
@@ -303,7 +303,7 @@ fn validation_messages_speak_in_the_fields_units() {
         );
     }
     assert_eq!(max_file_error(Some(1)), None);
-    assert_eq!(max_file_error(Some(1024)), None);
+    assert_eq!(max_file_error(Some(2047)), None);
     for typed in [Some(0), None] {
         assert_eq!(
             max_file_error(typed).as_deref(),
@@ -311,8 +311,8 @@ fn validation_messages_speak_in_the_fields_units() {
         );
     }
     assert_eq!(
-        max_file_error(Some(1025)).as_deref(),
-        Some("Max file size must be 1,024 MB or less")
+        max_file_error(Some(2048)).as_deref(),
+        Some("Max file size must be 2,047 MB or less")
     );
     assert_eq!(grouped(7), "7");
     assert_eq!(grouped(1024), "1,024");

@@ -536,10 +536,10 @@ async fn an_update_out_of_bounds_is_refused_before_sending() {
         ),
         (
             InstanceSettingsPatch {
-                max_file_bytes: Some(1_073_741_825),
+                max_file_bytes: Some(2_146_435_073),
                 ..Default::default()
             },
-            "maxFileSizeBytes must not be greater than 1073741824",
+            "maxFileSizeBytes must not be greater than 2146435072",
         ),
     ];
     for (patch, message) in cases {
@@ -562,7 +562,7 @@ async fn an_update_out_of_bounds_is_refused_before_sending() {
             name: Some("a".repeat(100)),
             description: Some("a".repeat(500)),
             default_quota_bytes: Some(1_073_741_824),
-            max_file_bytes: Some(1_073_741_824),
+            max_file_bytes: Some(2_146_435_072),
             ..Default::default()
         })
         .await

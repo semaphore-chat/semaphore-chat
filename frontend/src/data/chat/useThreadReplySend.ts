@@ -26,7 +26,7 @@ export interface UseThreadReplySendOptions {
 export function useThreadReplySend({ parentMessageId, channelId, onError }: UseThreadReplySendOptions) {
   const queryClient = useQueryClient();
   const fileCache = useFileCache();
-  const { sendReply } = useSendThreadReply(parentMessageId);
+  const { sendReply } = useSendThreadReply(parentMessageId, channelId);
 
   return useCallback(
     async (content: string, spans: Span[], files: File[]): Promise<boolean> => {

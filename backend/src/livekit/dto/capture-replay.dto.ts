@@ -11,6 +11,7 @@ import {
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ClipNameField } from '../clip-name';
 
 /** Present means "sent": 0 is a valid value, unlike an absent field. */
 const isGiven = (value: unknown): boolean =>
@@ -86,7 +87,16 @@ export class ReplayRangeDto {
 /**
  * DTO for streaming a replay clip (download-only, no persistence)
  */
-export class StreamReplayDto extends ReplayRangeDto {}
+export class StreamReplayDto extends ReplayRangeDto {
+  /**
+   * The preview snapshot (replay/preview/snapshot) the range is cut from, as
+   * for a capture. Without it the server takes a snapshot of the buffer
+   * itself.
+   */
+  @ValidateIf((o: StreamReplayDto) => isGiven(o.snapshotId))
+  @IsUUID()
+  snapshotId?: string;
+}
 
 /**
  * DTO for capturing and posting a replay clip to channel or DM
@@ -131,6 +141,12 @@ export class CaptureReplayDto extends ReplayRangeDto {
   @ValidateIf((o: CaptureReplayDto) => isGiven(o.snapshotId))
   @IsUUID()
   snapshotId?: string;
+
+  /**
+   * The clip's name. It also names the clip's file.
+   */
+  @ClipNameField({ blankIsAbsent: true })
+  name?: string;
 }
 
 /**

@@ -89,88 +89,8 @@ describe('MessageAttachmentValidationStrategy', () => {
   });
 
   describe('getMaxFileSize', () => {
-    it('should return 500MB for video files', () => {
-      const size = strategy.getMaxFileSize('video/mp4');
-
-      expect(size).toBe(500 * 1024 * 1024);
-    });
-
-    it('should return 500MB for all video types', () => {
-      expect(strategy.getMaxFileSize('video/webm')).toBe(500 * 1024 * 1024);
-      expect(strategy.getMaxFileSize('video/ogg')).toBe(500 * 1024 * 1024);
-      expect(strategy.getMaxFileSize('video/quicktime')).toBe(
-        500 * 1024 * 1024,
-      );
-      expect(strategy.getMaxFileSize('video/x-msvideo')).toBe(
-        500 * 1024 * 1024,
-      );
-      expect(strategy.getMaxFileSize('video/any')).toBe(500 * 1024 * 1024);
-    });
-
-    it('should return 25MB for image files', () => {
-      const size = strategy.getMaxFileSize('image/jpeg');
-
-      expect(size).toBe(25 * 1024 * 1024);
-    });
-
-    it('should return 25MB for all image types', () => {
-      expect(strategy.getMaxFileSize('image/png')).toBe(25 * 1024 * 1024);
-      expect(strategy.getMaxFileSize('image/gif')).toBe(25 * 1024 * 1024);
-      expect(strategy.getMaxFileSize('image/webp')).toBe(25 * 1024 * 1024);
-      expect(strategy.getMaxFileSize('image/svg+xml')).toBe(25 * 1024 * 1024);
-      expect(strategy.getMaxFileSize('image/any')).toBe(25 * 1024 * 1024);
-    });
-
-    it('should return 50MB for audio files', () => {
-      const size = strategy.getMaxFileSize('audio/mpeg');
-
-      expect(size).toBe(50 * 1024 * 1024);
-    });
-
-    it('should return 50MB for all audio types', () => {
-      expect(strategy.getMaxFileSize('audio/wav')).toBe(50 * 1024 * 1024);
-      expect(strategy.getMaxFileSize('audio/ogg')).toBe(50 * 1024 * 1024);
-      expect(strategy.getMaxFileSize('audio/webm')).toBe(50 * 1024 * 1024);
-      expect(strategy.getMaxFileSize('audio/aac')).toBe(50 * 1024 * 1024);
-      expect(strategy.getMaxFileSize('audio/any')).toBe(50 * 1024 * 1024);
-    });
-
-    it('should return 100MB for document files', () => {
-      expect(strategy.getMaxFileSize('application/pdf')).toBe(
-        100 * 1024 * 1024,
-      );
-      expect(strategy.getMaxFileSize('application/msword')).toBe(
-        100 * 1024 * 1024,
-      );
-      expect(strategy.getMaxFileSize('text/plain')).toBe(100 * 1024 * 1024);
-      expect(strategy.getMaxFileSize('text/csv')).toBe(100 * 1024 * 1024);
-    });
-
-    it('should return 100MB for archive files', () => {
-      expect(strategy.getMaxFileSize('application/zip')).toBe(
-        100 * 1024 * 1024,
-      );
-      expect(strategy.getMaxFileSize('application/vnd.rar')).toBe(
-        100 * 1024 * 1024,
-      );
-      expect(strategy.getMaxFileSize('application/x-7z-compressed')).toBe(
-        100 * 1024 * 1024,
-      );
-      expect(strategy.getMaxFileSize('application/gzip')).toBe(
-        100 * 1024 * 1024,
-      );
-    });
-
-    it('should return 100MB for unknown MIME types', () => {
-      const size = strategy.getMaxFileSize('unknown/type');
-
-      expect(size).toBe(100 * 1024 * 1024);
-    });
-
-    it('should handle empty MIME type', () => {
-      const size = strategy.getMaxFileSize('');
-
-      expect(size).toBe(100 * 1024 * 1024);
+    it('has no limit of its own below the highest an admin can set', () => {
+      expect(strategy.getMaxFileSize()).toBe(2047 * 1024 * 1024);
     });
   });
 
@@ -183,16 +103,12 @@ describe('MessageAttachmentValidationStrategy', () => {
       expect(description.length).toBeGreaterThan(0);
     });
 
-    it('should mention different file types and their limits', () => {
+    it('should name the file types', () => {
       const description = strategy.getValidationDescription();
 
       expect(description).toContain('Images');
-      expect(description).toContain('25MB');
-      expect(description).toContain('Videos');
-      expect(description).toContain('500MB');
-      expect(description).toContain('100MB');
-      expect(description).toContain('Audio');
-      expect(description).toContain('50MB');
+      expect(description).toContain('videos');
+      expect(description).toContain('audio');
     });
   });
 });

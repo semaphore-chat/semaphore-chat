@@ -44,7 +44,10 @@ export class PublicSettingsResponseDto {
   @ApiProperty({ type: 'integer', format: 'int64' })
   maxFileSizeBytes: number;
 
-  /** Per-MIME-type attachment caps; the effective cap is the smaller of these and maxFileSizeBytes. */
+  /**
+   * Per-MIME-type attachment caps, each equal to maxFileSizeBytes: there is
+   * one limit. Kept for apps that read them.
+   */
   @ApiProperty({ type: AttachmentTypeCapsDto })
   attachmentTypeCaps: AttachmentTypeCapsDto;
 

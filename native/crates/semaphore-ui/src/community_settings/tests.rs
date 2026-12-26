@@ -7,6 +7,8 @@ use crate::dms::rig::{Rig, rig};
 use crate::panel::PanelClock;
 use core::prelude::v1::test;
 use gpui_kit::TestAppContext;
+use gpui_kit::component::IndexPath;
+use gpui_kit::component::select::SelectEvent;
 use gpui_kit::test::TestWindowExt as _;
 use semaphore_core::model::{AdminActionKind, AdminActionOutcome, AdminActionState};
 use semaphore_core::model::{
@@ -884,20 +886,48 @@ fn channel(id: &str, kind: ChannelKind, position: i32, private: bool) -> Channel
     }
 }
 
+fn channel_rows(staff_slowmode: u32) -> Vec<ChannelRow> {
+    let mut staff = channel("staff", ChannelKind::Text, 1, true);
+    staff.slowmode_seconds = staff_slowmode;
+    vec![
+        channel("general", ChannelKind::Text, 0, false),
+        staff,
+        channel("lounge", ChannelKind::Voice, 2, false),
+    ]
+}
+
 fn channels_rig(cx: &mut TestAppContext, caps: CommunityCaps) -> Rig<ChannelsTab, ChannelsEvent> {
     rig(cx, 1200., move |window, cx| {
         let mut tab = ChannelsTab::new(window, cx);
         tab.set_caps(caps, cx);
-        tab.set_channels(
-            LoadState::Ready,
-            vec![
-                channel("general", ChannelKind::Text, 0, false),
-                channel("staff", ChannelKind::Text, 1, true),
-                channel("lounge", ChannelKind::Voice, 2, false),
-            ],
-            cx,
-        );
+        tab.set_channels(LoadState::Ready, channel_rows(30), cx);
         tab
+    })
+}
+
+fn pick_slowmode(rig: &Rig<ChannelsTab, ChannelsEvent>, cx: &mut TestAppContext, seconds: u32) {
+    rig.with(cx, |view, window, cx| {
+        let (select, row, label) = {
+            let tab = view.read(cx);
+            let select = tab.edit_slowmode_select();
+            let Some((row, label)) = tab.edit_slowmode_option(seconds) else {
+                panic!("no slow mode choice for {seconds} seconds");
+            };
+            (select, row, label)
+        };
+        select.update(cx, |select, cx| {
+            select.set_selected_index(Some(IndexPath::default().row(row)), window, cx);
+            cx.emit(SelectEvent::Confirm(Some(label)));
+        });
+    });
+}
+
+fn slowmode_disabled(rig: &Rig<ChannelsTab, ChannelsEvent>, cx: &mut TestAppContext) -> bool {
+    rig.with(cx, |_, window, _| {
+        window
+            .find("channel-edit-slowmode")
+            .disabled()
+            .unwrap_or(false)
     })
 }
 
@@ -1068,6 +1098,172 @@ fn editing_leaves_privacy_to_the_permissions_tab(cx: &mut TestAppContext) {
             }
         }]
     );
+}
+
+#[gpui_kit::test]
+fn editing_slowmode_sends_the_picked_seconds(cx: &mut TestAppContext) {
+    let rig = channels_rig(cx, caps());
+    rig.click(cx, "channel-edit-staff");
+    rig.clear();
+    pick_slowmode(&rig, cx, 120);
+    let values = rig.with(cx, |view, _, cx| view.read(cx).edit_slowmode_values());
+    assert!(
+        values.contains(&30),
+        "the stored choice stays in the list: {values:?}"
+    );
+    rig.click(cx, "channel-edit-submit");
+    assert_eq!(
+        rig.events(),
+        [ChannelsEvent::Update {
+            channel_id: "staff".into(),
+            draft: ChannelDraft {
+                name: "staff".into(),
+                kind: ChannelKind::Text,
+                is_private: true,
+                slowmode_seconds: 120,
+            }
+        }]
+    );
+}
+
+#[gpui_kit::test]
+fn editing_leaves_slowmode_at_the_stored_seconds(cx: &mut TestAppContext) {
+    let rig = channels_rig(cx, caps());
+    rig.click(cx, "channel-edit-staff");
+    rig.clear();
+    rig.click(cx, "channel-edit-submit");
+    assert_eq!(
+        rig.events(),
+        [ChannelsEvent::Update {
+            channel_id: "staff".into(),
+            draft: ChannelDraft {
+                name: "staff".into(),
+                kind: ChannelKind::Text,
+                is_private: true,
+                slowmode_seconds: 30,
+            }
+        }]
+    );
+}
+
+#[gpui_kit::test]
+fn editing_slowmode_follows_stored_until_picked(cx: &mut TestAppContext) {
+    let rig = channels_rig(cx, caps());
+    rig.click(cx, "channel-edit-staff");
+    rig.with(cx, |view, _, cx| {
+        view.update(cx, |tab, cx| {
+            tab.set_channels(LoadState::Ready, channel_rows(60), cx)
+        })
+    });
+    assert_eq!(
+        rig.with(cx, |view, _, cx| view.read(cx).edit_slowmode_selected(cx)),
+        Some(60),
+        "an untouched choice follows the stored value"
+    );
+    rig.clear();
+    rig.click(cx, "channel-edit-submit");
+    assert_eq!(
+        rig.events(),
+        [ChannelsEvent::Update {
+            channel_id: "staff".into(),
+            draft: ChannelDraft {
+                name: "staff".into(),
+                kind: ChannelKind::Text,
+                is_private: true,
+                slowmode_seconds: 60,
+            }
+        }]
+    );
+
+    let rig = channels_rig(cx, caps());
+    rig.click(cx, "channel-edit-staff");
+    pick_slowmode(&rig, cx, 120);
+    rig.with(cx, |view, _, cx| {
+        view.update(cx, |tab, cx| {
+            tab.set_channels(LoadState::Ready, channel_rows(90), cx)
+        })
+    });
+    assert_eq!(
+        rig.with(cx, |view, _, cx| view.read(cx).edit_slowmode_selected(cx)),
+        Some(120),
+        "a picked choice is kept"
+    );
+    let values = rig.with(cx, |view, _, cx| view.read(cx).edit_slowmode_values());
+    assert!(
+        values.contains(&90),
+        "the refreshed stored value stays in the list: {values:?}"
+    );
+    rig.clear();
+    rig.click(cx, "channel-edit-submit");
+    assert_eq!(
+        rig.events(),
+        [ChannelsEvent::Update {
+            channel_id: "staff".into(),
+            draft: ChannelDraft {
+                name: "staff".into(),
+                kind: ChannelKind::Text,
+                is_private: true,
+                slowmode_seconds: 120,
+            }
+        }]
+    );
+}
+
+#[gpui_kit::test]
+fn editing_a_voice_channel_has_no_slowmode_field(cx: &mut TestAppContext) {
+    let rig = channels_rig(cx, caps());
+    rig.click(cx, "channel-edit-lounge");
+    assert!(!rig.has(cx, "channel-edit-slowmode"));
+    rig.clear();
+    rig.click(cx, "channel-edit-submit");
+    assert_eq!(
+        rig.events(),
+        [ChannelsEvent::Update {
+            channel_id: "lounge".into(),
+            draft: ChannelDraft {
+                name: "lounge".into(),
+                kind: ChannelKind::Voice,
+                is_private: false,
+                slowmode_seconds: 30,
+            }
+        }]
+    );
+}
+
+#[gpui_kit::test]
+fn editing_slowmode_is_disabled_while_saving_or_without_the_right(cx: &mut TestAppContext) {
+    let rig = channels_rig(cx, caps());
+    rig.click(cx, "channel-edit-staff");
+    assert!(!slowmode_disabled(&rig, cx));
+    rig.with(cx, |view, _, cx| {
+        view.update(cx, |tab, cx| {
+            tab.set_op(
+                op_of(vec![entry(
+                    AdminActionKind::UpdateChannel,
+                    Some("staff"),
+                    true,
+                    None,
+                )]),
+                cx,
+            )
+        })
+    });
+    assert!(slowmode_disabled(&rig, cx), "disabled while saving");
+
+    let rig = channels_rig(cx, caps());
+    rig.click(cx, "channel-edit-staff");
+    rig.with(cx, |view, _, cx| {
+        view.update(cx, |tab, cx| {
+            tab.set_caps(
+                CommunityCaps {
+                    update_channel: false,
+                    ..caps()
+                },
+                cx,
+            )
+        })
+    });
+    assert!(slowmode_disabled(&rig, cx), "disabled without the right");
 }
 
 #[gpui_kit::test]

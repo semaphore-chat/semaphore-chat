@@ -22,7 +22,7 @@ pub mod model;
 mod registry;
 mod session;
 #[cfg(feature = "stories")]
-mod stories;
+pub(crate) mod stories;
 #[cfg(test)]
 mod tests;
 mod video;

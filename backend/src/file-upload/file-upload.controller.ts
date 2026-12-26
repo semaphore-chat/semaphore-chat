@@ -17,8 +17,8 @@ import { CreateFileUploadDto } from './dto/create-file-upload.dto';
 import { UploadFileBodyDto } from './dto/upload-file-body.dto';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { RemoveUnstoredUploadInterceptor } from './remove-unstored-upload.interceptor';
+import { UploadSizeInterceptor } from './upload-size.interceptor';
 
-import { MimeTypeAwareSizeValidator } from './validators/mime-type-aware-size.validator';
 import { JwtAuthGuard } from '@/auth/jwt-auth.guard';
 import { AuthenticatedRequest } from '@/types';
 import { FileUploadResponseDto } from './dto/file-upload-response.dto';
@@ -31,7 +31,11 @@ export class FileUploadController {
   constructor(private readonly fileUploadService: FileUploadService) {}
 
   @Post()
-  @UseInterceptors(FileInterceptor('file'), RemoveUnstoredUploadInterceptor)
+  @UseInterceptors(
+    UploadSizeInterceptor,
+    FileInterceptor('file'),
+    RemoveUnstoredUploadInterceptor,
+  )
   @ApiConsumes('multipart/form-data')
   @ApiBody({ type: UploadFileBodyDto })
   @ApiCreatedResponse({ type: FileUploadResponseDto })
@@ -40,7 +44,6 @@ export class FileUploadController {
     @UploadedFile(
       new ParseFilePipe({
         validators: [
-          new MimeTypeAwareSizeValidator({}),
           new FileTypeValidator({
             fileType: /^(image|video|audio|application|text)/,
             skipMagicNumbersValidation: true,

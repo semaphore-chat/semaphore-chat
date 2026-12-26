@@ -67,6 +67,28 @@ describe('ReplayClipCopyProcessor', () => {
     expect(passthrough.releaseClip).toHaveBeenCalledWith('job-1', finalize);
   });
 
+  it('names the saved clip when its destination refused it', async () => {
+    const clip = { clipId: 'clip-1' };
+    passthrough.copyClip.mockResolvedValue({ outputPath: copy.outputPath });
+    replay.finalizePassthroughClip.mockResolvedValue({
+      clip,
+      notPosted: 'Slow mode is on.',
+    });
+
+    await processor.process(job);
+
+    expect(ws.sendToRoom).toHaveBeenCalledWith(
+      expect.stringContaining('user-1'),
+      ServerEvents.REPLAY_CLIP_FAILED,
+      {
+        jobId: 'job-1',
+        clipId: 'clip-1',
+        error:
+          'Your clip was saved to your library but not posted: Slow mode is on.',
+      },
+    );
+  });
+
   it('holds the snapshot for this run while it copies', async () => {
     passthrough.copyClip.mockImplementation(() => {
       expect(passthrough.holdClipRun).toHaveBeenCalledWith(finalize);

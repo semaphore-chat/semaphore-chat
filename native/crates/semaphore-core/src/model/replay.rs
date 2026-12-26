@@ -100,6 +100,8 @@ pub struct CaptureRequest {
     /// seconds are then seconds into that snapshot. Without one the server snapshots the buffer
     /// itself.
     pub snapshot_id: Option<String>,
+    /// What to call the clip; blank or `None` leaves it unnamed.
+    pub name: Option<String>,
 }
 
 /// A preview snapshot of the buffer (`POST replay/preview/snapshot`): its MP4 (H.264 and AAC) is
@@ -166,8 +168,19 @@ pub struct Clip {
     pub filename: String,
     /// The clip's file type. The server's `ClipResponseDto` doesn't carry it; clips are MP4.
     pub mime_type: String,
-    /// The server's `ClipResponseDto` doesn't say; false until it does.
+    /// False on a server too old to say.
     pub has_thumbnail: bool,
+    /// The name its owner gave it; `None` for one that was never named ([`clip_title`]).
+    pub name: Option<String>,
+}
+
+/// The longest clip name, in characters (the server's limit).
+pub const CLIP_NAME_MAX_LENGTH: usize = 100;
+
+/// What a clip is called when its owner gives it no name: "Replay, Dec 25, 8:06 PM". `when` is
+/// the capture time written as "%b %-d, %-I:%M %p" in the person's own time zone.
+pub fn default_clip_name(when: &str) -> String {
+    format!("Replay, {when}")
 }
 
 /// Clips: mine (`ViewKey::Clips`, all of them) or another user's public ones
@@ -305,5 +318,18 @@ impl ReplayWait {
             }
         })
         .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::default_clip_name;
+
+    #[test]
+    fn an_unnamed_clip_is_named_by_its_time() {
+        assert_eq!(
+            default_clip_name("Dec 25, 8:06 PM"),
+            "Replay, Dec 25, 8:06 PM"
+        );
     }
 }

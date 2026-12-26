@@ -2,13 +2,19 @@
  * The capture dialog's custom trim (`useReplayTrim`, shared with the old `TrimPreview`): the buffer's snapshot in a
  * video box, its playback controls, and the range as a Start and an End slider, one second apart at the least.
  */
-import type { JSX } from 'react';
+import { useEffect, type JSX } from 'react';
 import { Alert, IconButton, Slider, Stack, Switch, Text, VideoPreview } from '../../../../kit';
 import { trimWaiting, useReplayTrim, type UseReplayTrimOptions } from '../../../../data/replayTrim';
 import { formatPlaybackTime } from '../../../../utils/format';
 
-export function ReplayTrim(props: UseReplayTrimOptions): JSX.Element {
-  return <ReplayTrimView trim={useReplayTrim(props)} />;
+/** `paused`: kept, out of sight, while its clip is made. */
+export function ReplayTrim({ paused = false, ...props }: UseReplayTrimOptions & { paused?: boolean }): JSX.Element {
+  const trim = useReplayTrim(props);
+  const { pause } = trim;
+  useEffect(() => {
+    if (paused) pause();
+  }, [paused, pause]);
+  return <ReplayTrimView trim={trim} />;
 }
 
 /** The trim drawn from its state (stories drive it with a fake). */

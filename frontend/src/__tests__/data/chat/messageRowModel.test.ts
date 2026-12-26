@@ -120,10 +120,10 @@ describe('toAttachmentViews', () => {
       { id: 'f-4', filename: 'd.ogg', fileType: 'AUDIO', mimeType: 'audio/ogg', size: 12 },
     ] as never);
     expect(views).toEqual([
-      { id: 'f-1', kind: 'image', name: 'a.png', mimeType: 'image/png', detail: '2 KB', width: 1600, height: 900, hasThumbnail: false },
-      { id: 'f-2', kind: 'video', name: 'b.mp4', mimeType: 'video/mp4', detail: '1 MB', width: 1920, height: 1080, hasThumbnail: true },
-      { id: 'f-3', kind: 'file', name: 'c.txt', mimeType: 'text/plain', detail: '12 Bytes', width: null, height: null, hasThumbnail: false },
-      { id: 'f-4', kind: 'audio', name: 'd.ogg', mimeType: 'audio/ogg', detail: '12 Bytes', width: null, height: null, hasThumbnail: false },
+      { id: 'f-1', kind: 'image', name: 'a.png', mimeType: 'image/png', detail: '2 KB', size: 2048, width: 1600, height: 900, hasThumbnail: false },
+      { id: 'f-2', kind: 'video', name: 'b.mp4', mimeType: 'video/mp4', detail: '1 MB', size: 1024 * 1024, width: 1920, height: 1080, hasThumbnail: true },
+      { id: 'f-3', kind: 'file', name: 'c.txt', mimeType: 'text/plain', detail: '12 Bytes', size: 12, width: null, height: null, hasThumbnail: false },
+      { id: 'f-4', kind: 'audio', name: 'd.ogg', mimeType: 'audio/ogg', detail: '12 Bytes', size: 12, width: null, height: null, hasThumbnail: false },
     ]);
   });
 });

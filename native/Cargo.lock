@@ -8491,6 +8491,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "semaphore-replay"
+version = "0.0.0"
+dependencies = [
+ "getrandom 0.4.3",
+ "libc",
+ "thiserror 2.0.21",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "semaphore-sysaudio"
 version = "0.0.0"
 dependencies = [

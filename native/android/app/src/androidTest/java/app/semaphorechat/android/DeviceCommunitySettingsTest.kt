@@ -264,7 +264,7 @@ class DeviceCommunitySettingsTest {
         waitFor(hasText(ChannelText.SAVED))
         gone(hasTestTag(SettingsTags.SAVE))
         back(owner)
-        waitFor(hasText(ChannelText.slowmodeOn(30)))
+        waitFor(hasText(ChannelText.slowmodeOn("30 seconds")))
 
         // Delete it from its row: asked first, then gone from the list.
         val renamed = hasText("device-renamed") and hasClickAction()

@@ -108,6 +108,8 @@ step lint "rig-surface-smoke: cargo check Windows" "$IN_IMAGE" cargo check --loc
 # media need MSVC headers for ring and libwebrtc; the windows-link CI job builds the rest).
 step lint "platform-desktop: cargo clippy Windows" "$IN_IMAGE" cargo clippy --locked -p semaphore-platform-desktop --target x86_64-pc-windows-msvc --all-targets -- -D warnings
 step lint "T11 Windows capture: cargo check" "$IN_IMAGE" cargo check --locked -p semaphore-sysaudio --no-default-features --target x86_64-pc-windows-msvc
+# The replay buffer's Windows code (free space, lock files): nothing links it into the app yet.
+step lint "replay: cargo clippy Windows" "$IN_IMAGE" cargo clippy --locked -p semaphore-replay --target x86_64-pc-windows-msvc --all-targets -- -D warnings
 # The capture shim's Rust (webrtc-sys and libwebrtc bridges, the probe): C++ isn't built here.
 step lint "capture shim + probe: cargo check Windows" "$IN_IMAGE" sh scripts/check-webrtc-windows.sh \
   -p semaphore-media-livekit --lib --tests --example capture_probe -p rig-fake-camera

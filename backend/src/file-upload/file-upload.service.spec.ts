@@ -132,6 +132,80 @@ describe('FileUploadService', () => {
   });
 
   describe('uploadFile', () => {
+    describe('very large images', () => {
+      beforeEach(() => {
+        const {
+          ResourceTypeFileValidator,
+        } = require('./validators/resource-type-file.validator');
+        ResourceTypeFileValidator.mockImplementation(() => ({
+          isValid: jest.fn().mockResolvedValue(true),
+        }));
+      });
+
+      it('stores it as a plain file that keeps its name', async () => {
+        databaseService.file.create.mockResolvedValue(
+          FileFactory.build({ fileType: FileType.OTHER }),
+        );
+
+        await service.uploadFile(
+          { ...mockFile, size: 50 * 1024 * 1024 + 1 },
+          { resourceType: ResourceType.MESSAGE_ATTACHMENT },
+          mockUser,
+        );
+
+        expect(databaseService.file.create).toHaveBeenCalledWith({
+          data: expect.objectContaining({
+            filename: 'test.png',
+            mimeType: 'application/octet-stream',
+            fileType: FileType.OTHER,
+          }),
+        });
+      });
+
+      it('stores a very large image without decoding it', async () => {
+        databaseService.file.create.mockResolvedValue(
+          FileFactory.build({ fileType: FileType.IMAGE }),
+        );
+
+        await service.uploadFile(
+          { ...mockFile, size: 50 * 1024 * 1024 + 1 },
+          { resourceType: ResourceType.MESSAGE_ATTACHMENT },
+          mockUser,
+        );
+
+        expect(mediaDimensionsService.read).not.toHaveBeenCalled();
+        expect(thumbnailService.generateImageThumbnail).not.toHaveBeenCalled();
+        expect(databaseService.file.create).toHaveBeenCalledWith({
+          data: expect.objectContaining({ width: null, height: null }),
+        });
+      });
+
+      it('still decodes an image at the limit, and a larger video', async () => {
+        databaseService.file.create.mockResolvedValue(
+          FileFactory.build({ fileType: FileType.IMAGE }),
+        );
+
+        await service.uploadFile(
+          { ...mockFile, size: 50 * 1024 * 1024 },
+          { resourceType: ResourceType.MESSAGE_ATTACHMENT },
+          mockUser,
+        );
+        await service.uploadFile(
+          { ...mockFile, mimetype: 'video/mp4', size: 900 * 1024 * 1024 },
+          { resourceType: ResourceType.MESSAGE_ATTACHMENT },
+          mockUser,
+        );
+
+        expect(mediaDimensionsService.read).toHaveBeenCalledTimes(2);
+        expect(thumbnailService.generateImageThumbnail).toHaveBeenCalledTimes(
+          1,
+        );
+        expect(thumbnailService.generateVideoThumbnail).toHaveBeenCalledTimes(
+          1,
+        );
+      });
+    });
+
     it('should successfully upload a valid file', async () => {
       const createDto = {
         resourceType: ResourceType.MESSAGE_ATTACHMENT,

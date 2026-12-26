@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, type JSX } from 'react';
+import { useCallback, useEffect, useRef, useState, type JSX } from 'react';
 import type { Track } from 'livekit-client';
 import { MediaTile, type MediaTileControl, type MediaTileStatus } from '../../../kit';
 import type { CallVideoTile, CallVideoTrack } from '../../../data/callVideo';
 import { tileLabel } from '../pieces/call/callSurfaceText';
+import { useStreamQuality } from '../../../hooks/useStreamQuality';
 import { setScreenShareFocused } from '../../../utils/screenShareViewQuality';
 
 /**
@@ -23,6 +24,8 @@ export type VideoTileProps = {
   onOpenActions?: (at: { x: number; y: number }) => void;
   /** A remote screen share on stage: ask for its top layer, however small the view is (screenShareViewQuality). */
   topLayer?: boolean;
+  /** Someone else's screen: say on the tile what is arriving ("1080p 60"). */
+  showQuality?: boolean;
 } & MediaTileControl;
 
 export function VideoTile({
@@ -33,10 +36,13 @@ export function VideoTile({
   label,
   onOpenActions,
   topLayer = false,
+  showQuality = false,
   ...control
 }: VideoTileProps): JSX.Element {
   const shown = useRef<{ element: HTMLVideoElement; track: CallVideoTrack } | null>(null);
   const { track } = tile;
+  const [video, setVideo] = useState<HTMLVideoElement | null>(null);
+  const quality = useStreamQuality(showQuality ? video : null, track);
   const attach = useCallback(
     (element: HTMLVideoElement | null) => {
       if (shown.current !== null) {
@@ -47,6 +53,7 @@ export function VideoTile({
         track.attach(element);
         shown.current = { element, track };
       }
+      setVideo(element);
     },
     [track],
   );
@@ -66,6 +73,7 @@ export function VideoTile({
       mirrored={mirrored}
       status={status}
       sound={sound}
+      detail={quality ?? undefined}
       onOpenActions={onOpenActions}
       {...control}
     />

@@ -19,7 +19,7 @@ const fakeTrack = () => ({
   updateDimensions: vi.fn(),
 });
 
-const stage: RoomTileStage = { watch: vi.fn(), stopWatchingTile: vi.fn(), setFocus: vi.fn() };
+const stage: RoomTileStage = { watch: vi.fn(), stopWatchingTile: vi.fn() };
 
 const share = (track: ReturnType<typeof fakeTrack>): StageTile => ({
   id: 'u1:screen',

@@ -1949,6 +1949,7 @@ async fn a_capture_is_checked_then_posted() {
         }),
         destination: ClipDestination::Library,
         snapshot_id: None,
+        name: None,
     };
     assert!(rig.core.capture_replay(bad).await.is_err());
     assert_eq!(rig.backend.w4.count("capture"), 0);
@@ -1971,6 +1972,7 @@ async fn a_capture_is_checked_then_posted() {
                 channel_id: VOICE.into(),
             },
             snapshot_id: None,
+            name: None,
         })
         .await
         .unwrap();
@@ -2004,6 +2006,23 @@ async fn the_clip_library_updates_deletes_and_shares() {
     rig.backend.w4.answer("update_clip", clip_json("c1", true));
     rig.core.set_clip_public("c1".into(), true).await.unwrap();
     assert!(rig.core.clips().clips[0].is_public);
+    let mut renamed = clip_json("c1", true);
+    renamed["name"] = json!("Last corner");
+    renamed["hasThumbnail"] = json!(true);
+    rig.backend.w4.answer("update_clip", renamed);
+    rig.core
+        .rename_clip("c1".into(), "Last corner".into())
+        .await
+        .unwrap();
+    let clip = rig.core.clips().clips.remove(0);
+    assert_eq!(clip.name.as_deref(), Some("Last corner"));
+    assert!(clip.has_thumbnail);
+    assert!(
+        rig.core
+            .rename_clip("c1".into(), "x".repeat(101))
+            .await
+            .is_err()
+    );
     rig.backend
         .w4
         .answer("delete_clip", json!({ "success": true }));
@@ -2900,6 +2919,7 @@ fn trim(start_seconds: u32, end_seconds: u32) -> CaptureRequest {
         }),
         destination: ClipDestination::Library,
         snapshot_id: None,
+        name: None,
     }
 }
 
@@ -2945,6 +2965,7 @@ async fn a_preset_capture_sends_its_minutes_only() {
             trim: None,
             destination: ClipDestination::Library,
             snapshot_id: None,
+            name: None,
         })
         .await
         .unwrap();
@@ -3012,6 +3033,25 @@ async fn a_trimmed_download_asks_for_the_range_not_the_preset() {
         rig.backend.w4.calls(),
         vec!["stream none 10 40"],
         "the range (seconds from the buffer's start), no preset"
+    );
+
+    // Chosen on a preview: its id goes along, as the seconds are its own.
+    let snapshot = "5b0d9c1e-3f57-4f0e-9a55-1d2c3b4a5e6f";
+    rig.core
+        .download_replay_waiting(
+            ReplayMinutes::Five,
+            Some(ReplayTrim {
+                start_seconds: 10,
+                end_seconds: 40,
+            }),
+            Some(snapshot.into()),
+            &Default::default(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        rig.backend.w4.calls().last().unwrap(),
+        &format!("stream none 10 40 {snapshot}")
     );
 }
 
@@ -3104,6 +3144,7 @@ async fn a_busy_capture_and_snapshot_are_retried_too() {
             trim: None,
             destination: ClipDestination::Library,
             snapshot_id: None,
+            name: None,
         })
         .await
         .expect("the capture goes through on the retry");
@@ -3154,7 +3195,7 @@ async fn a_wait_called_off_before_the_retry_sends_nothing_more() {
     let core = rig.core.clone();
     let task_wait = wait.clone();
     let request = tokio::spawn(async move {
-        core.download_replay_waiting(ReplayMinutes::One, None, &task_wait)
+        core.download_replay_waiting(ReplayMinutes::One, None, None, &task_wait)
             .await
     });
     // The first request is answered at once; the wait has begun by the time this returns.
@@ -3185,7 +3226,7 @@ async fn a_wait_called_off_after_the_retry_started_lets_it_finish() {
     let core = rig.core.clone();
     let task_wait = wait.clone();
     let request = tokio::spawn(async move {
-        core.download_replay_waiting(ReplayMinutes::One, None, &task_wait)
+        core.download_replay_waiting(ReplayMinutes::One, None, None, &task_wait)
             .await
     });
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
@@ -3580,6 +3621,7 @@ async fn a_preset_queued_sends_no_snapshot_and_a_failure_says_why() {
             trim: None,
             destination: ClipDestination::Library,
             snapshot_id: Some(SNAPSHOT_ID.into()),
+            name: None,
         })
         .await
         .unwrap();

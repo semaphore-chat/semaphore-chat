@@ -20,7 +20,7 @@ use rig_shot::script::{self, Emit, Step};
 use semaphore_core::ConnectionState;
 use semaphore_core::CoreEvent;
 use semaphore_core::model::{Conversation, ListOp, MessageRow, UserView, ViewKey};
-use semaphore_ui::kit::{UiAssets, emit_core_event, set_reduced_motion};
+use semaphore_ui::kit::{UiAssets, emit_core_event, set_reduced_motion, story_server};
 use semaphore_ui::shell::stories_impl::ActiveFixture;
 use semaphore_ui::stories::{self, StoryEnv, StoryRoot};
 use semaphore_ui::theme::{self, ThemeInput};
@@ -93,7 +93,7 @@ impl Rig {
         let events: Vec<CoreEvent> = self.driver.cx.update(|cx| events_for(emit, cx))?;
         self.driver.cx.update(|cx| {
             for event in &events {
-                emit_core_event(event, cx);
+                emit_core_event(&story_server(), event, cx);
             }
         });
         Ok(())

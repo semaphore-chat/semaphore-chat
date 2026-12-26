@@ -49,7 +49,7 @@ const LIVEKIT_SETUP_DOCS_URL: &str =
 /// The backend's `MIN_STORAGE_QUOTA_BYTES`, `MIN_FILE_SIZE_BYTES` and `MAX_FILE_SIZE_BYTES`.
 const MIN_STORAGE_QUOTA_BYTES: u64 = 1_073_741_824;
 const MIN_FILE_SIZE_BYTES: u64 = 1_048_576;
-const MAX_FILE_SIZE_BYTES: u64 = 1_073_741_824;
+const MAX_FILE_SIZE_BYTES: u64 = 2_146_435_072;
 
 /// W6-A's state: gone at sign-out.
 #[derive(Debug, Default)]
@@ -372,7 +372,7 @@ fn update_body(
         }
         if bytes > MAX_FILE_SIZE_BYTES {
             return Err(invalid_update(
-                "maxFileSizeBytes must not be greater than 1073741824",
+                "maxFileSizeBytes must not be greater than 2146435072",
             ));
         }
         body.max_file_size_bytes = Some(i64::try_from(bytes).unwrap_or(i64::MAX));

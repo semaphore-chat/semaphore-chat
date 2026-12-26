@@ -43,7 +43,7 @@ fn audio_source(file_id: &str, filename: &str) -> AttachmentSource {
 }
 
 /// A dusk gradient standing in for a thumbnail, BGRA as `RenderImage` wants it.
-fn poster(width: u32, height: u32) -> ImageSource {
+pub(crate) fn poster(width: u32, height: u32) -> ImageSource {
     let image = RgbaImage::from_fn(width, height, |x, y| {
         let t = y as f32 / height as f32;
         let s = x as f32 / width as f32;

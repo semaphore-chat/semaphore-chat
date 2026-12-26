@@ -1,5 +1,5 @@
-import { useCallback, useState, type JSX } from 'react';
-import { Button, MediaTile, Menu, type MediaTileProps } from '../../kit';
+import { useCallback, useEffect, useRef, useState, type JSX } from 'react';
+import { Button, IconButton, MediaTile, Menu, type MediaTileProps } from '../../kit';
 import { tokens } from '../../theme/generated/tokens';
 import { KitStage, Row } from '../fixtures/kitStory';
 import { useAnchor } from './useAnchor';
@@ -254,3 +254,80 @@ export const OpenActions = () => (
     </Row>
   </KitStage>
 );
+
+const DetailBody = () => (
+  <Row label="What is arriving, top left: over the picture, so nothing moves when it comes">
+    <div style={grid}>
+      <Tile kind="screen" label="dropbear's screen" video hue={200} detail="1080p 60" />
+      <Tile kind="screen" label="pri's screen" video hue={30} detail="4K" status={['deafened']} />
+      <Tile kind="screen" label="Squad Up: dropbear with an extremely long display name" video hue={90} detail="1440p 30" />
+    </div>
+  </Row>
+);
+
+export const Detail = () => (
+  <KitStage mode="dark">
+    <DetailBody />
+  </KitStage>
+);
+
+export const DetailLight = () => (
+  <KitStage mode="light">
+    <DetailBody />
+  </KitStage>
+);
+
+const stop = <IconButton icon="EyeOff" label="Stop watching" size="sm" variant="soft" />;
+const volume = <IconButton icon="Volume2" label="Stream volume" size="sm" variant="soft" />;
+const mutedVolume = (
+  <span data-kit-keep style={{ display: 'contents' }}>
+    <IconButton icon="VolumeX" label="Stream volume, muted" size="sm" variant="soft" />
+  </span>
+);
+
+const CornerActionsBody = () => (
+  <Row label="A corner and a foot action: on hover and focus with a mouse, always on touch; a muted mark stays">
+    <div style={grid}>
+      <Tile
+        kind="screen"
+        label="dropbear's screen"
+        video
+        hue={200}
+        detail="1080p 60"
+        status={['deafened', 'muted']}
+        cornerAction={stop}
+        footAction={volume}
+      />
+      <Tile
+        kind="screen"
+        label="Squad Up: dropbear with an extremely long display name"
+        video
+        hue={30}
+        detail="1440p 30"
+        cornerAction={stop}
+        footAction={mutedVolume}
+      />
+    </div>
+  </Row>
+);
+
+export const CornerActions = () => (
+  <KitStage mode="dark">
+    <CornerActionsBody />
+  </KitStage>
+);
+
+/** As hover and keyboard focus show them: the first tile's Stop watching focused. */
+export const CornerActionsFocused = () => {
+  const host = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    host.current?.querySelector<HTMLElement>('[aria-label="Stop watching"]')?.focus();
+  }, []);
+  return (
+    <div ref={host}>
+      <KitStage mode="light">
+        <CornerActionsBody />
+      </KitStage>
+    </div>
+  );
+};

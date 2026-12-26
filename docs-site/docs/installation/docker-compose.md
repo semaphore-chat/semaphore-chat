@@ -689,11 +689,15 @@ Routed this way, the frontend's nginx is the backend's one trusted proxy hop (`T
 
 #### Large uploads behind your own proxy
 
-Uploads (`POST /api/file-upload`, 500 MB by default) can take a long time on a slow connection. The backend allows 2 hours for a whole request and drops one that sends nothing for 2 minutes. A proxy in front must not be stricter, and should pass the body on as it arrives, so that an expired sign-in is refused at once instead of after the whole file:
+The largest attachment is the instance's **Max file size** (admin settings): 1 GB by default, 2047 MB at most. The bundled frontend nginx and the Helm chart's ingress annotations already allow the maximum, so only a proxy of your own needs setting up.
+
+Uploads (`POST /api/file-upload`) can take a long time on a slow connection. The backend allows 2 hours for a whole request and drops one that sends nothing for 2 minutes. A proxy in front must not be stricter, and should pass the body on as it arrives, so that an expired sign-in is refused at once instead of after the whole file:
 
 - **Caddy**: the `Caddyfile` above needs nothing. Caddy streams request bodies and has no body timeout by default; if you set the global `servers > timeouts > read_body` option, allow for your slowest upload.
-- **nginx**: in the location that serves uploads, set `client_max_body_size 512M;`, `proxy_http_version 1.1;`, `proxy_request_buffering off;`, and `proxy_send_timeout` and `proxy_read_timeout` of `10m`.
+- **nginx**: in the location that serves uploads, set `client_max_body_size 2048M;` (or anything above your **Max file size**), `proxy_http_version 1.1;`, `proxy_request_buffering off;`, and `proxy_send_timeout` and `proxy_read_timeout` of `10m`.
 - **Traefik** (2.11.2 and later, and 3): the entry point cuts any request that takes over 60 seconds to arrive. Raise it, for example `--entryPoints.websecure.transport.respondingTimeouts.readTimeout=2h`. Traefik streams bodies unless you add the Buffering middleware.
+- **Nginx Proxy Manager**: add `client_max_body_size 2048M;` and `proxy_request_buffering off;` to the proxy host's advanced settings.
+- **A CDN or tunnel** (Cloudflare, for example) may cap request bodies on its own (100 MB on Cloudflare's free plan), whatever the instance allows.
 - **ingress-nginx**: see [Ingress](kubernetes.md#ingress).
 
 ### Data persistence

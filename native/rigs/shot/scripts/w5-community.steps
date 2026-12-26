@@ -307,6 +307,24 @@ shot w5-community-channels-edit-voice-desktop
 story community-settings-channels-edit-voice 390 844 light-blue-balanced
 wait idle
 shot w5-community-channels-edit-voice-phone
+story community-settings-channels-edit-slowmode-off 1280 800 dark-blue-balanced
+wait idle
+shot w5-community-channels-edit-slowmode-off-desktop
+story community-settings-channels-edit-slowmode-off 390 844 light-blue-balanced
+wait idle
+shot w5-community-channels-edit-slowmode-off-phone
+story community-settings-channels-edit-slowmode-on 1280 800 dark-blue-balanced
+wait idle
+shot w5-community-channels-edit-slowmode-on-desktop
+story community-settings-channels-edit-slowmode-on 390 844 light-blue-balanced
+wait idle
+shot w5-community-channels-edit-slowmode-on-phone
+story community-settings-channels-edit-slowmode-unlisted 1280 800 dark-blue-balanced
+wait idle
+shot w5-community-channels-edit-slowmode-unlisted-desktop
+story community-settings-channels-edit-slowmode-unlisted 390 844 light-blue-balanced
+wait idle
+shot w5-community-channels-edit-slowmode-unlisted-phone
 story community-settings-channels-edit-permissions 1280 800 dark-blue-balanced
 wait idle
 shot w5-community-channels-edit-permissions-desktop

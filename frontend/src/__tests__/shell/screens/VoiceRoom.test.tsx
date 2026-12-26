@@ -23,6 +23,7 @@ const m = vi.hoisted(() => ({
   localCamera: null as unknown,
   localScreen: null as unknown,
   model: null as unknown,
+  absent: [] as unknown[],
   can: { connect: true, speak: true } as Record<string, boolean>,
   publish: { canVideo: true, canShare: true },
   watch: vi.fn(),
@@ -59,6 +60,7 @@ vi.mock('../../../data/voiceStage', async (importOriginal) => {
           local: { camera: m.localCamera as CallVideoTrack | null, screen: m.localScreen as CallVideoTrack | null },
           youId: 'me',
           focusId,
+          absent: m.absent as never,
         }),
         people: m.people,
         watch: m.watch,
@@ -98,6 +100,9 @@ vi.mock('../../../shell/lounge/screens/chat/channelTitle', () => ({
 }));
 
 import { AppFrame } from '../../../kit';
+import { keepCallViewFor } from '../../../data/callViewStore';
+import { absentTiles } from '../../../data/voiceStage';
+import { VOICE_SETTINGS_STORAGE_KEY } from '../../../features/voice/soundboardVolume';
 import { setRecoveryPending } from '../../../data/voiceRecovery';
 import { setPendingVoiceJoin } from '../../../data/voiceJoin';
 import { NO_STAGE_CHROME, StageChromeContext } from '../../../shell/lounge/screen';
@@ -179,7 +184,10 @@ function setDisplayMedia(on: boolean) {
 }
 
 beforeEach(() => {
+  localStorage.clear();
   vi.clearAllMocks();
+  keepCallViewFor(null);
+  m.absent = [];
   m.state = voiceState({});
   m.people = peopleOf([person('u-1', 'dropbear'), person('u-2', 'pri')]);
   m.remote = null;
@@ -401,14 +409,15 @@ describe('in the call', () => {
     expect(mine.stop).not.toHaveBeenCalled();
   });
 
-  it('offers a share with a Watch action that watches it and puts it on stage', async () => {
+  it('offers a share with a Watch action; watching it leaves the grid as it is', async () => {
     m.people = peopleOf([person('me', 'you'), person('u-drop', 'dropbear')], { youAreHere: true });
     m.remote = { tiles: [fakeTile({ watched: false })] };
     const { user } = renderRoom();
     await user.click(screen.getByRole('button', { name: "Watch dropbear's screen" }));
     expect(m.watch).toHaveBeenCalledWith({ identity: 'u-drop', kind: 'screen' });
-    // A share is put on stage once watched: it is the focus tile now, with Stop watching offered after it arrives.
-    expect(within(screen.getByTestId('lounge-room-stage')).getByRole('group', { name: "dropbear's screen" })).toBeInTheDocument();
+    // A share never changes the layout.
+    expect(screen.queryByTestId('lounge-room-strip')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Grid layout' })).toHaveAttribute('aria-pressed', 'true');
   });
 
   it("offers a published camera you aren't watching on the person's avatar, and Watch subscribes it", async () => {
@@ -430,12 +439,169 @@ describe('in the call', () => {
       ],
     };
     const { user } = renderRoom();
-    // The share is the focus by default; pri's camera is in the strip.
+    await user.click(screen.getByRole('button', { name: 'Sidebar layout' }));
+    // The share is large by default; pri's camera is in the strip.
     const strip = screen.getByTestId('lounge-room-strip');
     await user.click(within(strip).getByRole('button', { name: 'Show pri on stage' }));
     // Now pri's camera is on stage with Stop watching, and the share moved to the strip.
     await user.click(within(screen.getByTestId('lounge-room-stage')).getByRole('button', { name: 'Stop watching' }));
     expect(m.stopWatchingTile).toHaveBeenCalledWith({ identity: 'u-2', kind: 'camera' });
+  });
+
+  it('remembers a layout button for the next call, but not a click on a tile', async () => {
+    m.people = peopleOf([person('me', 'you'), person('u-drop', 'dropbear')], { youAreHere: true });
+    m.remote = { tiles: [fakeTile({ watched: true, track: track() })] };
+    const first = renderRoom();
+    // A click on a tile spotlights it, without changing what is remembered.
+    await first.user.click(screen.getByRole('button', { name: 'Show dropbear on stage' }));
+    expect(screen.getByRole('button', { name: 'Spotlight layout' })).toHaveAttribute('aria-pressed', 'true');
+    first.unmount();
+    keepCallViewFor(null); // a new call
+    const second = renderRoom();
+    expect(screen.getByRole('button', { name: 'Grid layout' })).toHaveAttribute('aria-pressed', 'true');
+    await second.user.click(screen.getByRole('button', { name: 'Sidebar layout' }));
+    second.unmount();
+    keepCallViewFor(null);
+    renderRoom();
+    expect(screen.getByRole('button', { name: 'Sidebar layout' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('lounge-room-strip')).toBeInTheDocument();
+  });
+
+  it('a click on the large picture of a watched share goes back to the grid', async () => {
+    m.people = peopleOf([person('me', 'you'), person('u-drop', 'dropbear')], { youAreHere: true });
+    m.remote = { tiles: [fakeTile({ watched: true, track: track() })] };
+    const { user } = renderRoom();
+    await user.click(screen.getByRole('button', { name: 'Show dropbear on stage' }));
+    const stage = screen.getByTestId('lounge-room-stage');
+    await user.click(within(stage).getByRole('group', { name: "dropbear's screen" }));
+    expect(screen.getByRole('button', { name: 'Grid layout' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('spotlight names an unwatched share with Watch and Dismiss', async () => {
+    m.people = peopleOf([person('me', 'you'), person('u-drop', 'dropbear')], { youAreHere: true });
+    m.remote = { tiles: [fakeTile({ watched: false })] };
+    const { user } = renderRoom();
+    await user.click(screen.getByRole('button', { name: 'Spotlight layout' }));
+    expect(screen.getByText('dropbear is sharing their screen')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: "Watch dropbear's screen" }));
+    expect(m.watch).toHaveBeenCalledWith({ identity: 'u-drop', kind: 'screen' });
+  });
+
+  it('a DM call you are alone in shows who is being called, whatever layout was chosen', () => {
+    localStorage.setItem(VOICE_SETTINGS_STORAGE_KEY, JSON.stringify({ callLayout: 'sidebar' }));
+    const people = peopleOf([person('me', 'you')], { youAreHere: true });
+    m.people = people;
+    m.absent = absentTiles([{ id: 'u-9', name: 'bob', avatarFileId: null }], people, 'me', true);
+    renderRoom();
+    expect(screen.getByRole('group', { name: 'bob, calling' })).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'you' })).toBeInTheDocument();
+  });
+
+  it('Watch on a camera in the column makes the camera large once its picture arrives', async () => {
+    m.people = peopleOf([person('me', 'you'), person('u-drop', 'dropbear'), person('u-2', 'pri')], { youAreHere: true });
+    const share = fakeTile({ watched: true, track: track() });
+    const camera = { id: 'u-2:camera', identity: 'u-2', name: 'pri', kind: 'camera' as const };
+    m.remote = { tiles: [share, fakeTile({ ...camera, watched: false })] };
+    const view = renderRoom();
+    await view.user.click(screen.getByRole('button', { name: 'Sidebar layout' }));
+    await view.user.click(screen.getByRole('button', { name: "Watch pri's camera" }));
+    // The picture arrives.
+    m.remote = { tiles: [share, fakeTile({ ...camera, watched: true, track: track() })] };
+    view.rerender(roomTree());
+    expect(within(screen.getByTestId('lounge-room-stage')).getByRole('group', { name: 'pri' })).toBeInTheDocument();
+  });
+
+  it('the large watched share has Stop watching in its corner, not over the middle of the picture', async () => {
+    m.people = peopleOf([person('me', 'you'), person('u-drop', 'dropbear')], { youAreHere: true });
+    m.remote = { tiles: [fakeTile({ watched: true, track: track() })] };
+    const { user } = renderRoom();
+    await user.click(screen.getByRole('button', { name: 'Spotlight layout' }));
+    const stop = screen.getByRole('button', { name: 'Stop watching' });
+    expect(stop.closest('[data-kit-reveal]')).not.toBeNull();
+    await user.click(stop);
+    expect(m.stopWatchingTile).toHaveBeenCalledWith({ identity: 'u-drop', kind: 'screen' });
+  });
+
+  describe('the keyboard keeps its place', () => {
+    beforeEach(() => {
+      m.people = peopleOf([person('me', 'you'), person('u-drop', 'dropbear'), person('u-2', 'pri')], { youAreHere: true });
+      m.remote = {
+        tiles: [
+          fakeTile({ watched: true, track: track() }),
+          fakeTile({ id: 'u-2:camera', identity: 'u-2', name: 'pri', kind: 'camera', watched: true, track: track() }),
+        ],
+      };
+    });
+
+    const inStage = () => screen.getByTestId('lounge-room-stage');
+
+    it('on a share pressed in the grid: the focus goes with it to the large place', async () => {
+      const { user } = renderRoom();
+      screen.getByRole('button', { name: 'Show dropbear on stage' }).focus();
+      await user.keyboard('{Enter}');
+      expect(document.activeElement).not.toBe(document.body);
+      expect(document.activeElement).toBe(within(inStage()).getByRole('group', { name: "dropbear's screen" }));
+    });
+
+    it('on a column tile pressed: the focus goes with it', async () => {
+      const { user } = renderRoom();
+      await user.click(screen.getByRole('button', { name: 'Sidebar layout' }));
+      within(screen.getByTestId('lounge-room-strip')).getByRole('button', { name: 'Show pri on stage' }).focus();
+      await user.keyboard('{Enter}');
+      expect(document.activeElement).toBe(within(inStage()).getByRole('group', { name: 'pri' }));
+    });
+
+    it('a mouse click moves no focus', async () => {
+      const { user } = renderRoom();
+      await user.click(screen.getByRole('button', { name: 'Show dropbear on stage' }));
+      expect(document.activeElement).toBe(document.body);
+    });
+  });
+
+  describe('dismissed shares', () => {
+    const share = (id: string, name: string) =>
+      fakeTile({ id: `${id}:screen`, identity: id, name, watched: false });
+
+    beforeEach(() => {
+      m.people = peopleOf([person('me', 'you'), person('u-drop', 'dropbear'), person('u-2', 'pri')], { youAreHere: true });
+      m.remote = { tiles: [share('u-drop', 'dropbear'), share('u-2', 'pri')] };
+    });
+
+    const dismiss = () => screen.getByRole('button', { name: "Dismiss dropbear's screen share" });
+    const row = () => screen.queryByText('dropbear is sharing their screen');
+
+    it('the keyboard goes to the next row, then to the large tile', async () => {
+      const { user } = renderRoom();
+      await user.click(screen.getByRole('button', { name: 'Spotlight layout' }));
+      dismiss().focus();
+      await user.keyboard('{Enter}');
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: "Watch pri's screen" }));
+      screen.getByRole('button', { name: "Dismiss pri's screen share" }).focus();
+      await user.keyboard('{Enter}');
+      expect(screen.getByTestId('lounge-room-stage').contains(document.activeElement)).toBe(true);
+    });
+
+    it('is offered again when the person shares again', async () => {
+      const view = renderRoom();
+      await view.user.click(screen.getByRole('button', { name: 'Spotlight layout' }));
+      await view.user.click(dismiss());
+      expect(row()).not.toBeInTheDocument();
+      m.remote = { tiles: [share('u-2', 'pri')] };
+      view.rerender(roomTree());
+      m.remote = { tiles: [share('u-drop', 'dropbear'), share('u-2', 'pri')] };
+      view.rerender(roomTree());
+      expect(row()).toBeInTheDocument();
+    });
+
+    it('the view and the dismissals last the call, across leaving the screen', async () => {
+      const first = renderRoom();
+      await first.user.click(screen.getByRole('button', { name: 'Spotlight layout' }));
+      await first.user.click(dismiss());
+      first.unmount();
+      renderRoom();
+      expect(screen.getByRole('button', { name: 'Spotlight layout' })).toHaveAttribute('aria-pressed', 'true');
+      expect(row()).not.toBeInTheDocument();
+    });
   });
 
   it('marks deafened and server-muted people on their tiles', () => {
@@ -500,6 +666,10 @@ describe('in the call', () => {
       renderRoom();
       expect(screen.queryByRole('button', { name: /Turn camera/ })).toBeNull();
       expect(screen.getByRole('button', { name: 'Share your screen' })).toBeInTheDocument();
+      // The share says what it can cost, before it is started.
+      expect(screen.getByRole('button', { name: 'Share your screen' })).toHaveAccessibleDescription(
+        'Share your screen. Sharing usually uses about 11 Mbps of your upload.',
+      );
     });
   });
 

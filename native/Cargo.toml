@@ -19,6 +19,7 @@ semaphore-logfiles = { path = "crates/semaphore-logfiles" }
 semaphore-media-livekit = { path = "crates/semaphore-media-livekit" }
 semaphore-net = { path = "crates/semaphore-net" }
 semaphore-platform-desktop = { path = "crates/semaphore-platform-desktop" }
+semaphore-replay = { path = "crates/semaphore-replay" }
 semaphore-sysaudio = { path = "crates/semaphore-sysaudio" }
 semaphore-ui = { path = "crates/semaphore-ui" }
 semaphore-update = { path = "crates/semaphore-update" }

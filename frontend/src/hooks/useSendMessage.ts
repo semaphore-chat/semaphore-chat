@@ -6,6 +6,7 @@ import { SocketContext } from "../utils/SocketContext";
 import { ClientEvents } from '@semaphore-chat/shared';
 import type { Message } from "../types/message.type";
 import { emitSend, type SendResult } from "../utils/sendAck";
+import { beginSlowmodeSend } from "../data/slowmode";
 
 // What a send starts from: what the message says, plus what an optimistic row
 // shows until the server answers. sendStatus/clientId are cache-local fields
@@ -75,6 +76,14 @@ export function useSendMessage(
           return;
         }
 
+        // A channel send holds its channel until the server answers; a DM never has slow mode.
+        const channelId = contextType === VoiceSessionType.Channel ? (payload.channelId ?? null) : null;
+        const recordSlowmode = beginSlowmodeSend(channelId, payload.clientNonce);
+        const settle = (result: SendMessageResult): SendMessageResult => {
+          recordSlowmode(result);
+          return result;
+        };
+
         const doSend = () => {
           // The context type determines the event and implies which context id
           // the payload carries (callers build the payload for the same context
@@ -88,7 +97,7 @@ export function useSendMessage(
             wirePayload,
           ).then((result) => {
             if (result.success && result.messageId) callback?.(result.messageId);
-            resolve(result);
+            resolve(settle(result));
           });
         };
 
@@ -99,7 +108,7 @@ export function useSendMessage(
             if (!connected) {
               const error = new SocketNotConnectedError();
               logger.error("[useSendMessage] Reconnection timed out");
-              resolve({ success: false, error });
+              resolve(settle({ success: false, error }));
               return;
             }
             doSend();

@@ -34,7 +34,8 @@ pub enum SignOutReason {
 }
 
 /// The most one attachment of each kind may be, in bytes (`attachmentTypeCaps`), by the prefix of
-/// its MIME type.
+/// its MIME type. A current server has one limit and sends it for every kind; an older one caps
+/// each kind below it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct AttachmentTypeCaps {
     pub image_bytes: u64,
@@ -251,6 +252,23 @@ mod tests {
         assert_eq!(limit(big, ""), Some(100 * MB));
         assert_eq!(limit(Some(10 * MB), "video/mp4"), Some(10 * MB));
         assert_eq!(limit(None, "video/mp4"), Some(500 * MB));
+    }
+
+    /// A current server sends its one limit for every type.
+    #[test]
+    fn equal_caps_are_one_limit_for_every_type() {
+        let one = AttachmentTypeCaps {
+            image_bytes: 1024 * MB,
+            video_bytes: 1024 * MB,
+            audio_bytes: 1024 * MB,
+            document_bytes: 1024 * MB,
+        };
+        for mime in ["image/png", "video/mp4", "audio/ogg", "application/zip", ""] {
+            assert_eq!(
+                attachment_limit(Some(1024 * MB), Some(&one), mime),
+                Some(1024 * MB)
+            );
+        }
     }
 
     #[test]

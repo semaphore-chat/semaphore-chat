@@ -871,8 +871,8 @@ have no video, their avatar.
 screen: the call surface, the voice room.
 
 **Do not use it when** you show a person in a list (use ListRow with an Avatar)
-or a small round picture (use Avatar). It draws no controls: put buttons beside
-it, not in it.
+or a small round picture (use Avatar). Put buttons beside it, not in it, except
+the one `action` over its middle and the two corner actions.
 
 The tile is one group named by its `label`, with ", speaking" added while
 `speaking` is on; the ring is the same green ring Avatar uses for speaking, so
@@ -911,6 +911,14 @@ turns the camera off, pass `undefined` (and, for a camera, change `kind` to
 and its `object-fit` changes. Until the first frame the tile shows only its fill
 and the chip.
 
+**Corner actions.** `cornerAction` (top right, before the status marks) and `footAction` (bottom right) each
+take one `sm` IconButton over a `screen` or `camera` tile's picture, such as "Stop watching" and a share's volume.
+With a pointer that hovers they show on hover, on focus within the tile and while the button's popover is open; on
+touch they always show. Mark a control that must stay (a muted share's speaker) with `data-kit-keep`. The name
+keeps clear of the foot action. A pressable tile takes neither. Stories: `kit-media-tile--corner-actions`,
+`kit-media-tile--corner-actions-focused`. In the native kit these are `.controls(..)` (top left) and the screen's
+own speaker at the bottom right.
+
 **Small tiles.** The tile measures its own width (a container query, widths
 from the avatar, spacing and text tokens). An avatar tile below about 203 px steps
 the avatar from `xl` to `lg`, below about 168 px it also takes the smaller
@@ -937,6 +945,7 @@ the tile's bottom-left corner, so the menu opens at the tile.
 |`kind`|`screen`, `camera`, `avatar`|none (required)|What the tile is. `avatar` never draws a video.|
 |`speaking`|true, false|false|The speaking ring, and ", speaking" in the name.|
 |`sound`|`{ emoji, name }`|none|The soundboard sound the person is playing: an emoji (a speaker without one) and the name on a chip at the top left, cut with an ellipsis, and ", playing <name>" in the tile's name.|
+|`detail`|text|none|A few words about the picture on a chip at the top left, such as a shared screen's `1080p 60`. It lies over the picture, so it comes and goes without moving anything, and it is not in the tile's name. Not drawn while there is a `sound`, which has that corner. Web kit only so far.|
 |`videoRef`|a callback `(element: HTMLVideoElement or null) => void`|none|Draws a `<video>` for `screen` and `camera` and hands it to you; called with `null` when it goes. See above.|
 |`onOpenActions`|a callback `(at: { x, y }) => void`|none|A right-click or the context-menu key on the tile: the point to open at (the cursor's, or the tile's bottom-left from the keyboard), with the browser's menu held back. It is not a second button; give the screen a visible actions button too.|
 
@@ -944,7 +953,8 @@ Stories: `kit-media-tile--kinds`, `kit-media-tile--kinds-light`,
 `kit-media-tile--kinds-tinted`, `kit-media-tile--speaking`,
 `kit-media-tile--speaking-light`, `kit-media-tile--long-label`,
 `kit-media-tile--small-tiles`, `kit-media-tile--small-tiles-light`,
-`kit-media-tile--phone-pair`, `kit-media-tile--open-actions`. The native kit adds `kit-media-tile--sound`,
+`kit-media-tile--phone-pair`, `kit-media-tile--open-actions`,
+`kit-media-tile--detail`. The native kit adds `kit-media-tile--sound`,
 `kit-media-tile--sound-light`, `kit-media-tile--speaking-cropped`,
 `kit-media-tile--speaking-cropped-light`, `kit-media-tile--blank-label`,
 `kit-media-tile--blank-label-light` and `kit-media-tile--long-label-light`.

@@ -101,7 +101,43 @@ describe('useFileAttachments', () => {
     });
   });
 
-  describe('with per-type attachment caps', () => {
+  describe('with one limit for every type, as a current server reports it', () => {
+    const limit = 1024 * 1024 * 1024;
+    beforeEach(() => {
+      mockPublicSettings.maxFileSizeBytes = limit;
+      mockPublicSettings.attachmentTypeCaps = {
+        imageBytes: limit,
+        videoBytes: limit,
+        audioBytes: limit,
+        documentBytes: limit,
+      };
+    });
+
+    it.each([
+      ['photo.png', 'image/png'],
+      ['clip.mp4', 'video/mp4'],
+      ['song.mp3', 'audio/mpeg'],
+      ['doc.pdf', 'application/pdf'],
+    ])('takes %s at the limit and refuses one byte more', async (name, type) => {
+      const { result } = renderFileAttachments();
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 10));
+      });
+
+      act(() => {
+        result.current.handleFileDrop([createMockFile(name, limit, type)]);
+      });
+      expect(result.current.selectedFiles).toHaveLength(1);
+
+      act(() => {
+        result.current.handleFileDrop([createMockFile(`big-${name}`, limit + 1, type)]);
+      });
+      expect(result.current.selectedFiles).toHaveLength(1);
+      expect(result.current.validationError).toBe(`File "big-${name}" exceeds the 1 GB size limit`);
+    });
+  });
+
+  describe('with per-type attachment caps (an older server)', () => {
     beforeEach(() => {
       mockPublicSettings.attachmentTypeCaps = {
         imageBytes: 25 * 1024 * 1024,

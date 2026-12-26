@@ -34,6 +34,7 @@ use gpui_kit::*;
 use semaphore_core::model::{
     ChannelKind, ChannelRow, CommunityRow, NotifyLevel, SessionState, ViewKey, VoiceRoom, VoiceView,
 };
+use semaphore_core::servers::ServerId;
 use semaphore_core::{ConnectionState, CoreEvent};
 use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{LAYOUT_GUTTER, SPACE_SM, SPACE_XS, TEXT_TITLE};
@@ -328,7 +329,9 @@ pub struct Shell {
 impl EventEmitter<ShellEvent> for Shell {}
 
 impl Shell {
+    /// `server`: whose core's events this shell hears.
     pub fn new(
+        server: &ServerId,
         source: Rc<dyn ShellSource>,
         route: Route,
         content: ContentSlot,
@@ -337,7 +340,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Self {
         let signed_in = matches!(source.session(), SessionState::SignedIn { .. });
-        on_core_event(cx.entity().downgrade(), Self::on_core, cx);
+        on_core_event(server, cx.entity().downgrade(), Self::on_core, cx);
         let filter = crate::kit::text_state(window, cx, false);
         cx.observe(&filter, |_, _, cx| cx.notify()).detach();
         let phone_pane = pane_for(&route);

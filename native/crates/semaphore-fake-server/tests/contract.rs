@@ -2316,7 +2316,10 @@ async fn w4_voice_routes_match_openapi_and_socket_events() {
     check(
         M::PUT,
         format!("/api/livekit/clips/{clip}"),
-        Some(("UpdateClipDto", json!({ "isPublic": true }))),
+        Some((
+            "UpdateClipDto",
+            json!({ "isPublic": true, "name": "Last corner" }),
+        )),
         200,
         Some(schemas.component("ClipResponseDto")),
     )

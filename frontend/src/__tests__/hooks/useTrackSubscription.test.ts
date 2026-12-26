@@ -83,8 +83,11 @@ vi.mock('../../hooks/useRoom', () => ({
 }));
 
 const mockDispatch = vi.fn();
+const mockStateRef = {
+  current: { watchingCameras: new Set<string>(), watchingScreenShares: new Set<string>() },
+};
 vi.mock('../../contexts/VoiceContext', () => ({
-  useVoiceDispatch: vi.fn(() => ({ dispatch: mockDispatch })),
+  useVoiceDispatch: vi.fn(() => ({ dispatch: mockDispatch, stateRef: mockStateRef })),
   VoiceActionType: {
     StopWatchingCamera: 'STOP_WATCHING_CAMERA',
     StopWatchingScreenShare: 'STOP_WATCHING_SCREEN_SHARE',
@@ -101,6 +104,7 @@ describe('useTrackSubscription', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     buildMockRoom();
+    mockStateRef.current = { watchingCameras: new Set(), watchingScreenShares: new Set() };
   });
 
   describe('on mount', () => {
@@ -200,6 +204,67 @@ describe('useTrackSubscription', () => {
       });
 
       expect(camPub.setSubscribed).toHaveBeenCalledWith(false);
+    });
+  });
+
+  describe('watched streams', () => {
+    const publish = (source: string, identity: string) => {
+      const pub = createMockPublication(source);
+      act(() => {
+        emitRoomEvent(ROOM_EVENT.TrackPublished, pub, createMockParticipant(identity, [pub]));
+      });
+      return pub;
+    };
+
+    it('subscribes share audio published after Watch', () => {
+      renderHook(() => useTrackSubscription());
+      mockStateRef.current.watchingScreenShares.add('user-1');
+
+      expect(publish(TRACK_SOURCE.ScreenShareAudio, 'user-1').setSubscribed).toHaveBeenCalledWith(true);
+    });
+
+    it('leaves late share audio alone when that share is not watched', () => {
+      renderHook(() => useTrackSubscription());
+      mockStateRef.current.watchingScreenShares.add('user-2');
+      mockStateRef.current.watchingCameras.add('user-1');
+
+      expect(publish(TRACK_SOURCE.ScreenShareAudio, 'user-1').setSubscribed).not.toHaveBeenCalled();
+    });
+
+    // A quick (resume) reconnect keeps the watch state and raises Reconnected too.
+    it('keeps watched streams subscribed on Reconnected', () => {
+      const pubs = [TRACK_SOURCE.Camera, TRACK_SOURCE.ScreenShare, TRACK_SOURCE.ScreenShareAudio].map(
+        createMockPublication,
+      );
+      mockRoom!.remoteParticipants.set('user-1', createMockParticipant('user-1', pubs));
+      const { result } = renderHook(() => useTrackSubscription());
+      act(() => {
+        result.current.watchCamera('user-1');
+        result.current.watchScreenShare('user-1');
+      });
+      mockStateRef.current.watchingCameras.add('user-1');
+      mockStateRef.current.watchingScreenShares.add('user-1');
+
+      act(() => {
+        emitRoomEvent(ROOM_EVENT.Reconnected);
+      });
+
+      expect(pubs.map((pub) => pub.isSubscribed)).toEqual([true, true, true]);
+    });
+
+    it('drops unwatched streams on Reconnected', () => {
+      const pubs = [TRACK_SOURCE.Camera, TRACK_SOURCE.ScreenShare, TRACK_SOURCE.ScreenShareAudio].map(
+        createMockPublication,
+      );
+      mockRoom!.remoteParticipants.set('user-1', createMockParticipant('user-1', pubs));
+      renderHook(() => useTrackSubscription());
+      pubs.forEach((pub) => pub.setSubscribed(true));
+
+      act(() => {
+        emitRoomEvent(ROOM_EVENT.Reconnected);
+      });
+
+      expect(pubs.map((pub) => pub.isSubscribed)).toEqual([false, false, false]);
     });
   });
 

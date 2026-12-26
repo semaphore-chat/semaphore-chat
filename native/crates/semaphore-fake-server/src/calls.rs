@@ -64,6 +64,7 @@ pub(crate) struct ClipJob {
     pub destination: String,
     pub target_channel_id: Option<String>,
     pub target_dm_id: Option<String>,
+    pub name: Option<String>,
 }
 
 /// One `ReplayClip` row, with its file.
@@ -77,6 +78,7 @@ pub(crate) struct Clip {
     pub is_public: bool,
     pub captured_at: Timestamp,
     pub filename: String,
+    pub name: Option<String>,
     pub size: i64,
 }
 
@@ -666,6 +668,7 @@ pub(crate) struct Capture {
     pub target_dm_id: Option<String>,
     /// The preview snapshot the range is cut from.
     pub snapshot_id: Option<String>,
+    pub name: Option<String>,
 }
 
 /// Validates a capture body as `CaptureReplayDto`'s decorators do. A `durationMinutes` is only
@@ -762,6 +765,7 @@ pub(crate) fn parse_capture(body: &Value) -> Result<Capture, String> {
         target_channel_id,
         target_dm_id,
         snapshot_id,
+        name: body.get("name").and_then(Value::as_str).map(str::to_owned),
     })
 }
 
@@ -805,10 +809,25 @@ pub(crate) fn store_clip(
         is_public,
         captured_at: now,
         filename,
+        name: None,
         size: CLIP_MP4.len() as i64,
     };
     lock(&inner.calls).clips.push(clip.clone());
     clip
+}
+
+/// A clip's name, and its file named after it (the server also replaces unsafe characters).
+fn set_name(inner: &Inner, clip: &mut Clip, name: &str) {
+    clip.name = Some(name.to_owned());
+    clip.filename = format!("{}.mp4", name.replace(':', ".").replace('/', "_"));
+    if let Some(stored) = lock(&inner.calls)
+        .clips
+        .iter_mut()
+        .find(|stored| stored.id == clip.id)
+    {
+        stored.name.clone_from(&clip.name);
+        stored.filename.clone_from(&clip.filename);
+    }
 }
 
 /// `ClipMessageListener.handleClipMessageCreate`: a message with the clip's file, as its author,
@@ -1161,6 +1180,7 @@ pub(crate) fn capture_async(inner: &Inner, capture: Capture) -> Result<Value, Re
             destination: capture.destination.clone(),
             target_channel_id: capture.target_channel_id.clone(),
             target_dm_id: capture.target_dm_id.clone(),
+            name: capture.name.clone(),
         }
     };
     let job_id = job.id.clone();
@@ -1189,7 +1209,7 @@ fn finish_clip_job(inner: &Inner, job: ClipJob, error: Option<String>) {
         );
         return;
     }
-    let clip = store_clip(
+    let mut clip = store_clip(
         inner,
         &me,
         Some(job.channel_id.clone()),
@@ -1197,6 +1217,9 @@ fn finish_clip_job(inner: &Inner, job: ClipJob, error: Option<String>) {
         false,
         None,
     );
+    if let Some(name) = &job.name {
+        set_name(inner, &mut clip, name);
+    }
     let message_id = post_clip_message(
         inner,
         &clip,
@@ -1264,6 +1287,8 @@ pub(crate) fn clip_json(clip: &Clip) -> Value {
         "downloadUrl": format!("/file/{}", clip.file_id),
         "sizeBytes": clip.size,
         "filename": clip.filename,
+        "name": clip.name,
+        "hasThumbnail": false,
     })
 }
 
@@ -1283,23 +1308,30 @@ fn clip_not_found() -> Refusal {
     refuse(404, "NOT_FOUND", "Clip not found or access denied")
 }
 
-/// `updateClip`: one of mine, with `isPublic` when it's given.
+/// `updateClip`: one of mine, with `isPublic` and `name` when they're given.
 pub(crate) fn update_clip(
     inner: &Inner,
     clip_id: &str,
     is_public: Option<bool>,
+    name: Option<String>,
 ) -> Result<Value, Refusal> {
     let me = inner.scenario.me.id.clone();
-    let mut calls = lock(&inner.calls);
-    let clip = calls
-        .clips
-        .iter_mut()
-        .find(|clip| clip.id == clip_id && clip.user_id == me)
-        .ok_or_else(clip_not_found)?;
-    if let Some(is_public) = is_public {
-        clip.is_public = is_public;
+    let mut clip = {
+        let mut calls = lock(&inner.calls);
+        let clip = calls
+            .clips
+            .iter_mut()
+            .find(|clip| clip.id == clip_id && clip.user_id == me)
+            .ok_or_else(clip_not_found)?;
+        if let Some(is_public) = is_public {
+            clip.is_public = is_public;
+        }
+        clip.clone()
+    };
+    if let Some(name) = name {
+        set_name(inner, &mut clip, &name);
     }
-    Ok(clip_json(clip))
+    Ok(clip_json(&clip))
 }
 
 /// `deleteClip`: the row and its file.
