@@ -46,7 +46,7 @@ for (const view of VIEWS) {
   });
 
   test(`user-settings--appearance at ${view.width}: the swatches wrap inside the island, arrows move between them`, async ({ page }) => {
-    await openStory(page, 'user-settings--appearance', view);
+    await openStory(page, 'user-settings--appearance-older-server', view);
     const swatches = page.getByRole('radiogroup', { name: /ready-made colors/ });
     await expect(swatches).toBeVisible();
     const group = await swatches.boundingBox();
@@ -59,6 +59,21 @@ for (const view of VIEWS) {
     await page.keyboard.press('ArrowRight');
     await expect(page.getByRole('radio', { name: 'Blue' })).toBeChecked();
     await expect(page.getByRole('textbox', { name: 'Color (hex)' })).toHaveValue('#3b82f6');
+  });
+
+  test(`user-settings--appearance at ${view.width}: at least three theme tiles across, inside the island`, async ({ page }) => {
+    await openStory(page, 'user-settings--appearance', view);
+    const grid = page.getByRole('radiogroup', { name: 'Dark themes' });
+    await expect(grid).toBeVisible();
+    const boxes = await grid.locator('[data-theme-drawing]').evaluateAll((tiles) =>
+      tiles.slice(0, 3).map((tile) => tile.getBoundingClientRect().toJSON() as { y: number; right: number }),
+    );
+    expect(new Set(boxes.map((box) => box.y)).size).toBe(1);
+    const main = await page.locator('main').boundingBox();
+    expect(boxes[2].right).toBeLessThanOrEqual(main!.x + main!.width + 1);
+    await grid.getByRole('radio', { name: 'Custom' }).focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(grid.getByRole('radio', { name: 'Midnight' })).toBeChecked();
   });
 
   test(`user-settings--sessions-long-names at ${view.width}: long names stay in their rows, the sign-out button in reach`, async ({ page }) => {
