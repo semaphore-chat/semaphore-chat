@@ -20,7 +20,7 @@ import { queryClient } from "../../queryClient";
 import { DEFAULT_SCREEN_SHARE_SETTINGS } from "../../utils/screenShareState";
 import { getScreenShareAudioConfig } from "../../utils/screenShareResolution";
 import { getMicPublishDefaults, type MicQuality } from "../../utils/voiceQuality";
-import { fetchChannelBitrate } from "./channelBitrate";
+import { channelBitrateWithinGrace, fetchChannelBitrate } from "./channelBitrate";
 import { publishScreenShare } from "./screenSharePublish";
 import { logger } from "../../utils/logger";
 import { getCachedItem, setCachedItem, removeCachedItem } from "../../utils/storage";
@@ -828,7 +828,7 @@ export async function joinVoiceChannel(
     logger.info('[Voice] Connecting to LiveKit room...');
     throwIfCancelled(join);
     const isDeafened = deps.getVoiceState().isDeafened;
-    const channelBitrateKbps = await channelBitrate;
+    const channelBitrateKbps = await channelBitrateWithinGrace(channelBitrate);
     throwIfCancelled(join);
     const room = await connectToLiveKitRoom(connectionInfo.url, tokenResponse.token, setRoom, dispatch, { startMuted, pending: join, attempt, deps, channelBitrateKbps });
     throwIfCancelled(join);

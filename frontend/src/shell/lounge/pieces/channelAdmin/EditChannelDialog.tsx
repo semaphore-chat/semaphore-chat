@@ -74,11 +74,12 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
     name: channel.name,
     isPrivate: channel.isPrivate,
     slowmodeSeconds: channel.slowmodeSeconds,
-    voiceBitrateKbps: channel.voiceBitrateKbps,
+    // An older server leaves the field out.
+    voiceBitrateKbps: channel.voiceBitrateKbps ?? null,
   }));
   const [name, setName] = useState(channel.name);
   const [slowmode, setSlowmode] = useState(channel.slowmodeSeconds);
-  const [bitrate, setBitrate] = useState(channel.voiceBitrateKbps);
+  const [bitrate, setBitrate] = useState(channel.voiceBitrateKbps ?? null);
   // Null while the switch is untouched: it shows the stored privacy
   const [privacy, setPrivacy] = useState<boolean | null>(null);
   const [presetBase, setPresetBase] = useState<PresetBase | null>(null);
