@@ -1073,7 +1073,9 @@ impl AppRoot {
                 let Some(community_id) = community else {
                     return;
                 };
-                self.open_kick(community_id, user.clone(), window, cx);
+                self.server_root.update(cx, |server, cx| {
+                    server.open_kick(community_id, user.clone(), window, cx)
+                });
             }
             ParticipantMenuEvent::Timeout { user, seconds } => {
                 self.calls.menu = None;
@@ -1096,7 +1098,9 @@ impl AppRoot {
                 self.calls.menu = None;
                 self.calls.menu_room = None;
                 if let Some(community_id) = community {
-                    self.open_ban(community_id, user.clone(), window, cx);
+                    self.server_root.update(cx, |server, cx| {
+                    server.open_ban(community_id, user.clone(), window, cx)
+                });
                 }
             }
             ParticipantMenuEvent::Close => {

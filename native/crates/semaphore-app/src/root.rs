@@ -221,10 +221,8 @@ pub struct AppRoot {
     /// W4: capture, the clip library and sharing (`replay`).
     replay: replay::Replay,
     /// W5: community settings (`community`).
-    community: community::CommunityAdmin,
     /// UI freeze hubs: WA, WM, WU, WP (each lane reads its own).
     #[allow(dead_code)]
-    admin: admin::AdminArea,
     #[allow(dead_code)]
     media_area: media::MediaArea,
     #[allow(dead_code)]
@@ -232,9 +230,7 @@ pub struct AppRoot {
     #[allow(dead_code)]
     prejoin: prejoin::PreJoinArea,
     /// W5: roles, assignment and channel overrides (`roles`).
-    roles: roles::Roles,
     /// W5: the moderation menu, dialogs, tab, removal notice and timeout timers (`moderation`).
-    moderation: moderation::Moderation,
     /// W13: the updater, the update card and the settings row (`update`).
     updates: update::Updates,
     /// Cisco's OpenH264: its background job and status (`openh264`).
@@ -309,7 +305,15 @@ impl AppRoot {
         .detach();
         let window_handle = window.window_handle();
         let server_root =
-            cx.new(|_| ServerRoot::new(server_id.clone(), config.notifier.clone(), window_handle));
+            cx.new(|_| {
+            ServerRoot::new(
+                server_id.clone(),
+                config.notifier.clone(),
+                window_handle,
+                config.time,
+                config.clock.clone(),
+            )
+        });
         let asks = server_root::subscribe(&server_root, cx);
         crate::memory::trim_when_idle(activity.clone(), call_live.clone(), cx);
         let activation = cx.observe_window_activation(window, |this, window, cx| {
@@ -429,13 +433,9 @@ impl AppRoot {
             calls: calls::Calls::default(),
             call_live,
             replay: replay::Replay::default(),
-            community: community::CommunityAdmin::default(),
-            admin: admin::AdminArea::default(),
             media_area: media::MediaArea::default(),
             u9: u9::U9Area::default(),
             prejoin: prejoin::PreJoinArea::default(),
-            roles: roles::Roles::default(),
-            moderation: moderation::Moderation::default(),
             updates,
             openh264: openh264::Openh264::default(),
             ptt_held: false,
@@ -449,6 +449,13 @@ impl AppRoot {
             window: window.window_handle(),
             _subscriptions: vec![asks, activation, appearance, keys, focus_out],
         }
+    }
+
+    /// The largest file this server takes, once it has said.
+    fn max_file_bytes(&self) -> Option<u64> {
+        self.server_info
+            .as_ref()
+            .and_then(|info| info.max_file_bytes)
     }
 
     /// The signed-in account, for what is kept per person ([`crate::settings::Account`]).
@@ -1310,10 +1317,8 @@ impl AppRoot {
         self.onboarding_on_core(event, cx);
         self.calls_on_core(event, cx);
         self.replay_on_core(event, cx);
-        self.community_on_core(event, cx);
-        self.roles_on_core(event, cx);
-        self.moderation_on_core(event, cx);
-        self.admin_on_core(event, cx);
+        self.server_root
+            .update(cx, |server, cx| server.manage_on_core(event, cx));
         self.media_on_core(event, cx);
         self.u9_on_core(event, cx);
         self.prejoin_on_core(event, cx);
@@ -1417,7 +1422,7 @@ impl AppRoot {
                 self.close_viewer(Some(window), cx);
                 self.shell = None;
                 self.server_root
-                    .update(cx, |server, _| server.end_session());
+                    .update(cx, |server, cx| server.end_session(cx));
                 self.drop_account();
                 // Spelling accepts no account's own words until the next one's are read.
                 spelling::forget_personal_words(cx);
@@ -1426,9 +1431,6 @@ impl AppRoot {
                 self.media_apply_third_party(false, cx);
                 self.drop_calls();
                 self.drop_replay();
-                self.drop_community();
-                self.drop_roles();
-                self.drop_moderation();
                 // A change of server still asking in Settings has no session to leave any more.
                 self.close_change_server(cx);
                 // This session's notices go with it: none waits on the sign-in screen.
@@ -1792,29 +1794,38 @@ impl AppRoot {
             ShellEvent::Navigated(route) => {
                 self.inbox_navigated(route, cx);
                 self.account_navigated(route, window, cx);
-                self.community_navigated(route, window, cx);
-                self.admin_navigated(route, window, cx);
+                let max_file_bytes = self.max_file_bytes();
+                self.server_root.update(cx, |server, cx| {
+                    server.community_navigated(route, max_file_bytes, window, cx);
+                    server.admin_navigated(route, window, cx);
+                });
                 self.media_navigated(route, window, cx);
                 self.u9_navigated(route, window, cx);
                 self.prejoin_navigated(route, window, cx);
             }
             ShellEvent::OpenCommunitySettings { community_id } => {
-                self.open_community_settings(community_id.clone(), None, cx)
+                self.server_root.update(cx, |server, cx| {
+                    server.open_community_settings(community_id.clone(), None, cx)
+                })
             }
             ShellEvent::CreateChannel { community_id } => {
-                self.create_channel(community_id.clone(), window, cx)
+                self.server_root.update(cx, |server, cx| {
+                    server.create_channel(community_id.clone(), window, cx)
+                })
             }
             ShellEvent::MemberMenu {
                 community_id,
                 user_id,
                 position,
-            } => self.open_member_menu(
-                community_id.clone(),
-                user_id.clone(),
-                Some(*position),
-                window,
-                cx,
-            ),
+            } => self.server_root.update(cx, |server, cx| {
+                server.open_member_menu(
+                    community_id.clone(),
+                    user_id.clone(),
+                    Some(*position),
+                    window,
+                    cx,
+                )
+            }),
             ShellEvent::VoicePersonMenu {
                 community_id,
                 channel_id,
@@ -2307,7 +2318,7 @@ fn content(
         (route @ Route::Admin { .. }, _)
             if let Some(element) = root
                 .upgrade()
-                .and_then(|root| root.read(cx).admin_content(route, cx)) =>
+                .and_then(|root| root.read(cx).server_root.read(cx).admin_content(route, cx)) =>
         {
             element
         }
@@ -2325,7 +2336,7 @@ fn content(
         }
         (route @ Route::CommunitySettings { .. }, _) => root
             .upgrade()
-            .and_then(|root| root.read(cx).community_content(route, cx))
+            .and_then(|root| root.read(cx).server_root.read(cx).community_content(route, cx))
             .unwrap_or_else(|| placeholder("Loading".into(), "")),
         // B14: the inbox's quiet centre ("Your inbox"), also for `/notifications` (its Mentions
         // tab); a conversation has its own screen.
@@ -2491,10 +2502,13 @@ impl AppRoot {
             overlays.extend(self.account_overlays(cx));
             overlays.extend(self.calls_overlays(window, cx));
             overlays.extend(self.replay_overlays(cx));
-            overlays.extend(self.community_overlays(cx));
-            overlays.extend(self.roles_overlays(cx));
-            overlays.extend(self.moderation_overlays(cx));
-            overlays.extend(self.admin_overlays(cx));
+            overlays.extend(self.server_root.update(cx, |server, cx| {
+                let mut overlays = server.community_overlays(cx);
+                overlays.extend(server.roles_overlays(cx));
+                overlays.extend(server.moderation_overlays(cx));
+                overlays.extend(server.admin_overlays(cx));
+                overlays
+            }));
             overlays.extend(self.media_overlays(cx));
             overlays.extend(self.u9_overlays(cx));
             let share_overlay = self

@@ -18,6 +18,7 @@
 //!   show on the view's op: here it is only logged.
 
 use super::AppRoot;
+use super::server_root::ServerRoot;
 use gpui_kit::*;
 use semaphore_core::CoreEvent;
 use semaphore_core::model::{
@@ -313,11 +314,13 @@ fn phone(window: &Window) -> bool {
 
 impl AppRoot {
     /// The admin area on show: its page and what it has open, for the rig.
-    pub fn admin_open(&self) -> Option<OpenState> {
-        self.admin.open.clone()
+    pub fn admin_open(&self, cx: &App) -> Option<OpenState> {
+        self.server_root.read(cx).admin.open.clone()
     }
+}
 
-    fn drop_admin(&mut self) {
+impl ServerRoot {
+    pub(super) fn drop_admin(&mut self) {
         self.admin = AdminArea::default();
     }
 
@@ -327,7 +330,7 @@ impl AppRoot {
         };
         if matches!(view, ViewKey::Session)
             && !matches!(
-                self.core(cx).map(|core| core.session()),
+                self.core().map(|core| core.session()),
                 Some(SessionState::SignedIn { .. })
             )
         {
@@ -407,7 +410,7 @@ impl AppRoot {
 
     /// Builds the shell (once) and `page`'s screen, then feeds it once.
     fn open_admin_page(&mut self, page: AdminPage, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(core) = self.core(cx) else {
+        let Some(core) = self.core() else {
             return;
         };
         let caps = core.instance_permissions().admin;
@@ -455,10 +458,11 @@ impl AppRoot {
             }
             AdminPage::Invites => {
                 let screen = cx.new(|cx| InstanceInvitesPage::new(window, cx));
-                let time = self.config.time;
+                let time = self.time;
                 let clock = time.now;
                 let base = self
-                    .services(cx)
+                    .services
+                    .as_ref()
                     .and_then(|services| services.backend.server_url())
                     .unwrap_or_default();
                 screen.update(cx, |screen, cx| {
@@ -515,7 +519,7 @@ impl AppRoot {
     /// Reads core for each feed and pushes it to its page.
     fn apply_admin_feeds(&mut self, open: &OpenState, feeds: Vec<Feed>, cx: &mut Context<Self>) {
         let (Some(core), Some(shell), Some(page)) = (
-            self.core(cx),
+            self.core(),
             self.admin.shell.clone(),
             self.admin.page.clone(),
         ) else {
@@ -651,11 +655,11 @@ impl AppRoot {
 
     /// Runs a command whose outcome core reports on the view's op. A failure is already on the
     /// view for the screen to show, so it is only logged here.
-    fn admin_command<T, F>(&self, what: &'static str, work: F, cx: &App)
+    fn admin_command<T, F>(&self, what: &'static str, work: F, _: &App)
     where
         F: Future<Output = Result<T, CoreError>> + Send + 'static,
     {
-        if let Some(services) = self.services(cx) {
+        if let Some(services) = self.services.clone() {
             services.exec.fire(async move {
                 if let Err(error) = work.await {
                     log::info!("{what}: {error}");
@@ -674,12 +678,12 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         match event {
-            AdminShellEvent::Open(page) => self.shell_navigate(Route::Admin { page: *page }, cx),
+            AdminShellEvent::Open(page) => self.navigate(Route::Admin { page: *page }, cx),
             // On a phone the shell already went back to its page list; anywhere else "Back to the
             // app" leaves the admin area.
             AdminShellEvent::Back => {
                 if !phone(window) {
-                    self.shell_navigate(Route::Home, cx);
+                    self.navigate(Route::Home, cx);
                 }
             }
         }
@@ -692,7 +696,7 @@ impl AppRoot {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(core) = self.core(cx) else {
+        let Some(core) = self.core() else {
             return;
         };
         match event {
@@ -704,7 +708,7 @@ impl AppRoot {
                 self.admin
                     .asked
                     .ask(*page, *storage_min_percent, *users_banned);
-                self.shell_navigate(Route::Admin { page: *page }, cx);
+                self.navigate(Route::Admin { page: *page }, cx);
             }
             DashboardEvent::OpenUrl(url) => crate::open_url(url, cx),
             DashboardEvent::Retry => core.retry_failed(),
@@ -718,7 +722,7 @@ impl AppRoot {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(core) = self.core(cx) else {
+        let Some(core) = self.core() else {
             return;
         };
         match event {
@@ -744,7 +748,7 @@ impl AppRoot {
         match event {
             SignInEvent::Open { url } => crate::open_url(url, cx),
             SignInEvent::Retry => {
-                if let Some(core) = self.core(cx) {
+                if let Some(core) = self.core() {
                     core.retry_failed();
                 }
             }
@@ -758,7 +762,7 @@ impl AppRoot {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(core) = self.core(cx) else {
+        let Some(core) = self.core() else {
             return;
         };
         match event.clone() {
@@ -872,7 +876,7 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(core) = self.core(cx) else {
+        let Some(core) = self.core() else {
             return;
         };
         match event.clone() {
@@ -913,13 +917,13 @@ impl AppRoot {
                 screen.update(cx, |screen, cx| screen.set_detail(Some(view), cx));
             }
             CommunitiesEvent::Visit { community_id } => {
-                self.shell_navigate(Route::Community { community_id }, cx);
+                self.navigate(Route::Community { community_id }, cx);
             }
             CommunitiesEvent::ForceDelete { community_id } => {
                 // On success the community is gone: the detail closes, so nothing asks the server
                 // for it again. Its op records the end the page's confirm waits on.
                 let (screen, gone) = (screen.downgrade(), community_id.clone());
-                let Some(exec) = self.services(cx).map(|services| services.exec.clone()) else {
+                let Some(exec) = self.services.clone().map(|services| services.exec.clone()) else {
                     return;
                 };
                 exec.run(
@@ -928,7 +932,7 @@ impl AppRoot {
                     async move { core.force_delete_community(community_id).await },
                     move |root, result, _window, cx| match result {
                         Ok(()) => {
-                            let view = root.core(cx).map(|core| core.admin_community(gone.clone()));
+                            let view = root.core().map(|core| core.admin_community(gone.clone()));
                             if let Some(view) = view {
                                 screen
                                     .update(cx, |screen, cx| screen.set_detail(Some(view), cx))
@@ -959,7 +963,7 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(core) = self.core(cx) else {
+        let Some(core) = self.core() else {
             return;
         };
         match event.clone() {
@@ -969,7 +973,7 @@ impl AppRoot {
             InstanceInvitesEvent::Create(draft) => {
                 // The new link goes to the clipboard when the create succeeds, if this page is
                 // still the one shown. The log never holds it.
-                let Some(exec) = self.services(cx).map(|services| services.exec.clone()) else {
+                let Some(exec) = self.services.clone().map(|services| services.exec.clone()) else {
                     return;
                 };
                 let page = page.downgrade();
@@ -983,7 +987,8 @@ impl AppRoot {
                             Some(Page::Invites(shown)) if shown.entity_id() == page.entity_id()
                         );
                         let base = root
-                            .services(cx)
+                            .services
+                            .as_ref()
                             .and_then(|services| services.backend.server_url());
                         match (&result, link_to_copy(&result, shown, base.as_deref())) {
                             (_, Some((code, url))) => {
@@ -1018,7 +1023,7 @@ impl AppRoot {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(core) = self.core(cx) else {
+        let Some(core) = self.core() else {
             return;
         };
         match event.clone() {
@@ -1055,7 +1060,7 @@ impl AppRoot {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(core) = self.core(cx) else {
+        let Some(core) = self.core() else {
             return;
         };
         match event.clone() {

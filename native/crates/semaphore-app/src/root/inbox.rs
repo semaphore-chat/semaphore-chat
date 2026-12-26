@@ -296,13 +296,15 @@ impl AppRoot {
                     // Its nav too, as the web's community settings list; `None` until the
                     // community's screen exists.
                     Route::CommunitySettings { .. } => {
-                        let screen = root.read(cx).community_settings()?;
+                        let server = root.read(cx).server_root.clone();
+                        let screen = server.read(cx).community_settings()?;
                         let nav = screen.update(cx, |screen, cx| screen.sidebar_nav(cx));
                         Some(nav.into_any_element())
                     }
                     // The admin pages' nav too; `None` until the admin route's shell exists.
                     Route::Admin { .. } => {
-                        let nav = root.update(cx, |root, cx| root.admin_nav(cx))?;
+                        let server = root.read(cx).server_root.clone();
+                        let nav = server.update(cx, |server, cx| server.admin_nav(cx))?;
                         Some(nav.into_any_element())
                     }
                     _ => None,
@@ -339,8 +341,36 @@ impl AppRoot {
         event: &ServerEvent,
         cx: &mut Context<Self>,
     ) {
-        let ServerEvent::DmHeaderShown { header, dm_id } = event;
-        self.u9_dm_header_updated(header, dm_id, cx)
+        match event {
+            ServerEvent::DmHeaderShown { header, dm_id } => {
+                self.u9_dm_header_updated(header, dm_id, cx)
+            }
+            ServerEvent::SoundPreviewReady { rate, samples } => {
+                self.play_sound_preview(*rate, samples)
+            }
+            ServerEvent::SoundPreviewStopped => self.stop_playing_preview(),
+            ServerEvent::ProfileAsked {
+                user_id,
+                community_id,
+            } => {
+                let (user_id, from) = (
+                    user_id.clone(),
+                    ProfileFrom::Community(community_id.clone()),
+                );
+                // A profile card needs the window.
+                let (window, root) = (self.window, cx.entity().downgrade());
+                cx.defer(move |cx| {
+                    window
+                        .update(cx, |_, window, cx| {
+                            root.update(cx, |root, cx| {
+                                root.open_profile(user_id, from, window, cx)
+                            })
+                            .ok();
+                        })
+                        .ok();
+                });
+            }
+        }
     }
 
     /// From the app's own handling of core's events, so that a later call cue isn't cut off by an
@@ -1289,6 +1319,8 @@ pub(super) mod tests {
                 semaphore_ui::kit::story_server(),
                 config.notifier.clone(),
                 window_handle,
+                config.time,
+                config.clock.clone(),
             )
         });
         let asks = super::super::server_root::subscribe(&server_root, cx);
@@ -1331,13 +1363,9 @@ pub(super) mod tests {
             onboarding: super::super::onboarding::Onboarding::default(),
             calls: super::super::calls::Calls::default(),
             replay: super::super::replay::Replay::default(),
-            community: super::super::community::CommunityAdmin::default(),
-            admin: super::super::admin::AdminArea::default(),
             media_area: super::super::media::MediaArea::default(),
             u9: super::super::u9::U9Area::default(),
             prejoin: super::super::prejoin::PreJoinArea::default(),
-            roles: super::super::roles::Roles::default(),
-            moderation: super::super::moderation::Moderation::default(),
             updates: super::super::update::Updates::default(),
             openh264: super::super::openh264::Openh264::default(),
             ptt_held: false,
@@ -1719,11 +1747,11 @@ pub(super) mod tests {
         rig.root.update(cx, |root, cx| {
             root.inbox.sounds = Some(sounds);
             root.update_settings(cx, |settings| settings.sounds.volume = 30);
-            root.server_root.update(cx, |server, _| {
+            root.server_root.update(cx, |server, cx| {
                 server.inbox.pending_link = Some(DeepLink::Invite {
                     invite_code: "code".into(),
                 });
-                server.end_session();
+                server.end_session(cx);
             });
         });
         rig.root.read_with(cx, |root, cx| {
@@ -1769,11 +1797,14 @@ pub(super) mod tests {
                 let notifier = rig.root.read(cx).config.notifier.clone();
                 let window = window.window_handle();
                 rig.root.update(cx, |root, cx| {
+                    let (time, clock) = (root.config.time, root.config.clock.clone());
                     let next = cx.new(|_| {
                         ServerRoot::new(
                             ServerId::try_from("00000000000000b0".to_owned()).unwrap(),
                             notifier,
                             window,
+                            time,
+                            clock,
                         )
                     });
                     std::mem::replace(&mut root.server_root, next).downgrade()

@@ -13,7 +13,7 @@
 //!   removal closes the menu, dialog and tab for that community and drops its timer.
 
 use super::AppRoot;
-use super::account::ProfileFrom;
+use super::server_root::{ServerEvent, ServerRoot};
 use super::roles::member_user;
 use gpui_kit::*;
 use semaphore_core::CoreEvent;
@@ -223,7 +223,7 @@ pub(crate) fn enqueue(queue: &mut VecDeque<Removal>, showing: Option<&str>, remo
     }
 }
 
-impl AppRoot {
+impl ServerRoot {
     /// Signed out: no menu, dialog, notice or timer of the last session stays.
     pub(super) fn drop_moderation(&mut self) {
         self.moderation = Moderation::default();
@@ -310,7 +310,7 @@ impl AppRoot {
         let Some(next) = self.moderation.queue.pop_front() else {
             return;
         };
-        let time = self.config.time;
+        let time = self.time;
         let notice = match &self.moderation.notice {
             Some(notice) => notice.view.clone(),
             None => {
@@ -341,7 +341,7 @@ impl AppRoot {
     }
 
     fn moderation_feed(&mut self, feed: Feed, cx: &mut Context<Self>) {
-        let Some(core) = self.core(cx) else {
+        let Some(core) = self.core() else {
             return;
         };
         let m = &self.moderation;
@@ -402,7 +402,7 @@ impl AppRoot {
     fn arm_timeout(&mut self, community_id: String, until: Option<i64>, cx: &mut Context<Self>) {
         let m = &mut self.moderation;
         let fired = m.fired.get(&community_id).copied();
-        let Some(delay) = wake_in(self.config.clock.now_ms(), until, fired) else {
+        let Some(delay) = wake_in(self.clock.now_ms(), until, fired) else {
             m.timers.remove(&community_id);
             m.fired.remove(&community_id);
             return;
@@ -436,14 +436,14 @@ impl AppRoot {
             return;
         }
         m.timers.remove(&community_id);
-        let now = self.config.clock.now_ms();
+        let now = self.clock.now_ms();
         if u64::try_from(until).unwrap_or(0) > now {
             // Early by core's clock: wait for the rest.
             self.arm_timeout(community_id, Some(until), cx);
             return;
         }
         self.moderation.fired.insert(community_id.clone(), until);
-        if let Some(core) = self.core(cx) {
+        if let Some(core) = self.core() {
             core.timeout_elapsed(community_id);
         }
     }
@@ -471,14 +471,14 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyView> {
-        self.core(cx)?;
+        self.core()?;
         if let Some(tab) = &self.moderation.tab
             && tab.community_id == community_id
         {
             return Some(tab.view.clone().into());
         }
         let view = cx.new(|cx| ModerationTab::new(window, cx));
-        let time = self.config.time;
+        let time = self.time;
         view.update(cx, |tab, cx| tab.set_time(time, cx));
         let events = cx.subscribe_in(&view, window, Self::on_moderation_tab);
         self.moderation.tab = Some(TabOpen {
@@ -505,7 +505,7 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         let (Some(core), Some(c)) = (
-            self.core(cx),
+            self.core(),
             self.moderation.tab.as_ref().map(|t| t.community_id.clone()),
         ) else {
             return;
@@ -542,13 +542,13 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(core) = self.core(cx) else {
+        let Some(core) = self.core() else {
             return;
         };
         let user = member_user(&core, &community_id, &user_id);
         let position = position.unwrap_or_else(|| window.mouse_position());
         let target = core.moderation_target(community_id.clone(), user_id.clone());
-        let time = self.config.time;
+        let time = self.time;
         let view = cx.new(|cx| {
             let mut menu = ModerationMenu::new(user, position, cx);
             menu.set_target(target, cx);
@@ -584,7 +584,10 @@ impl AppRoot {
         match event.clone() {
             ModerationMenuEvent::ViewProfile { user_id } => {
                 self.moderation.menu = None;
-                self.open_profile(user_id, ProfileFrom::Community(c), window, cx);
+                cx.emit(ServerEvent::ProfileAsked {
+                    user_id,
+                    community_id: c,
+                });
             }
             ModerationMenuEvent::ChangeRoles { user_id } => {
                 self.moderation.menu = None;
@@ -645,7 +648,7 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         self.moderation.menu = None;
-        let time = self.config.time;
+        let time = self.time;
         let view = cx.new(|cx| ModerationDialog::new(window, cx));
         view.update(cx, |dialog, cx| {
             dialog.set_time(time, cx);
@@ -675,7 +678,7 @@ impl AppRoot {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (Some(core), Some(open)) = (self.core(cx), self.moderation.dialog.as_ref()) else {
+        let (Some(core), Some(open)) = (self.core(), self.moderation.dialog.as_ref()) else {
             return;
         };
         if open.view != *dialog {
@@ -715,10 +718,14 @@ impl AppRoot {
             }
         }
     }
+}
 
+impl AppRoot {
     /// Whether a moderation dialog is open, and of which kind, for the rig.
     pub fn moderation_dialog_open(&self, cx: &App) -> bool {
-        self.moderation
+        self.server_root
+            .read(cx)
+            .moderation
             .dialog
             .as_ref()
             .is_some_and(|dialog| dialog.view.read(cx).is_open())
@@ -727,7 +734,7 @@ impl AppRoot {
     /// The removal notice on screen, for the rig: its community and `banned`, `kicked` or
     /// `deleted`.
     pub fn removed_notice(&self, cx: &App) -> Option<(String, &'static str)> {
-        let notice = self.moderation.notice.as_ref()?;
+        let notice = self.server_root.read(cx).moderation.notice.as_ref()?;
         let removal = notice.showing.as_ref()?;
         notice.view.read(cx).is_shown().then(|| {
             let cause = match removal.cause {
