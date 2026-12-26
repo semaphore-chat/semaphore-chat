@@ -622,6 +622,26 @@ describe('Sign-in with a code (e2e)', () => {
       }
     });
 
+    it('keeps the first note of each when a second one comes', async () => {
+      const { link, phone, claim } = await noted();
+      await api
+        .claim(
+          { secret: link.secret, deviceNote: 'another-device' },
+          pkce().challenge,
+        )
+        .expect(409);
+      expect(await statusOf(link.id)).toMatchObject({ deviceNote });
+
+      await approveNoted(link.id);
+      await api
+        .approve(alice, link.id)
+        .send({ approvalNote: 'another-approval' });
+      expect(await pollBody(claim.code, phone.verifier)).toEqual({
+        status: 'approved',
+        approvalNote,
+      });
+    });
+
     it('leaves both out when the devices send none', async () => {
       const { link, phone, claim } = await claimed();
       expect(await statusOf(link.id)).not.toHaveProperty('deviceNote');
