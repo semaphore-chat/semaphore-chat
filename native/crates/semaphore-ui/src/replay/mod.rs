@@ -1,12 +1,10 @@
-//! W4-ui-replay: the capture dialog, the trim timeline, the clip library and the share dialog,
-//! from `components/Voice/CaptureReplayModal.tsx`, `TrimPreview.tsx`, `TrimTimeline.tsx`,
-//! `components/Profile/ClipLibrary.tsx` and `ShareClipDialog.tsx`.
+//! W4-ui-replay: the capture dialog with its trimmer, the clip library and the share dialog.
 //!
-//! - [`CaptureReplayDialog`]: a preset (1, 2, 5, 10 min) or a custom trim, and where the clip goes
-//!   (my library, a channel, a DM, or a download only), with the buffer's state (not recording,
-//!   starting, warming up, recording, failed). It holds a [`TrimTimeline`].
-//! - [`TrimTimeline`]: start and end handles over the buffer, in seconds from the buffer's start
-//!   (what the server reads), under the [`TrimPreview`] when the window has a player.
+//! - [`CaptureReplayDialog`]: the trimmer, the clip's name and where it goes (my library, a
+//!   channel, a DM, or a download only), with the buffer's state (not recording, starting,
+//!   warming up, recording, failed). It holds a [`TrimTimeline`].
+//! - [`TrimTimeline`]: the trimmer, over a snapshot of the buffer, with the [`TrimPreview`] as
+//!   its picture when the window has a player. Its rules are `semaphore_core::trimmer`.
 //! - [`ClipLibrary`]: my clips or another user's public ones, each in the W3 video player.
 //! - [`ShareClipDialog`]: a library clip to a channel or a DM.
 //!
@@ -24,16 +22,16 @@ pub(crate) mod stories;
 #[cfg(test)]
 mod tests;
 mod trim;
-pub mod view;
 #[cfg(test)]
-mod view_tests;
+mod trim_tests;
 
 pub use capture::{CLIP_UPLOADING, CaptureReplayDialog, PROCESSING, SNAPSHOT_RENEWED};
 pub use library::ClipLibrary;
 pub use model::{Choices, PickOption};
 pub use preview::{PREVIEW_ERROR, PreviewEvent, TrimPreview, VIDEO_ONLY};
 pub use share::ShareClipDialog;
-pub use trim::{BUSY_RETRIES, TrimEvent, TrimTimeline};
+pub use trim::sound::{SOUND_HEADING, SoundChoices};
+pub use trim::{BUSY_RETRIES, FilmStill, ReplayOverview, TrimEvent, TrimTimeline};
 
 use semaphore_core::model::{CaptureRequest, ClipDestination, ReplayMinutes, ReplayTrim};
 

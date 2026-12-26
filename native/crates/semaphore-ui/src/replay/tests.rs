@@ -1,5 +1,4 @@
-//! The replay views' rules (presets, the buffer's status, the trim's geometry and limits, the
-//! ruler), then the views in a window: what each press emits.
+//! The replay views' rules (the buffer's status, how a clip reads), then the views in a window: what each press emits.
 
 use super::model::*;
 use super::*;
@@ -12,6 +11,7 @@ use semaphore_core::model::{
     Clip, ClipsView, ErrorView, LoadState, ReplayMinutes, ReplaySessionView, ReplaySnapshot,
     ReplaySnapshotResult, ReplayState, ReplayTrim, ShareVideoFormat,
 };
+use semaphore_core::trimmer::End;
 use std::time::Duration;
 
 fn session(seconds: u32) -> ReplaySessionView {
@@ -40,24 +40,7 @@ fn recording() -> ReplayState {
     }
 }
 
-fn range(max: u32, start: u32, end: u32) -> TrimRange {
-    TrimRange { max, start, end }
-}
-
 // ---- Presets and the buffer's status. ----
-
-#[test]
-fn presets_read_like_the_web() {
-    assert_eq!(
-        PRESETS.map(preset_label),
-        ["1 min", "2 min", "5 min", "10 min"]
-    );
-    assert_eq!(
-        PRESETS.map(preset_size),
-        ["~45MB", "~90MB", "~225MB", "~450MB"]
-    );
-    assert_eq!(DEFAULT_PRESET, ReplayMinutes::Five);
-}
 
 #[test]
 fn the_status_follows_the_buffer_and_only_recording_can_capture() {
@@ -262,98 +245,6 @@ fn capture_times_are_written_in_the_users_zone() {
 
 // ---- The trim. ----
 
-#[test]
-fn a_new_trim_is_the_last_minute_or_the_whole_short_buffer() {
-    assert_eq!(TrimRange::new(0), None, "nothing buffered: warming up");
-    assert_eq!(TrimRange::new(252), Some(range(252, 192, 252)));
-    assert_eq!(TrimRange::new(25), Some(range(25, 0, 25)));
-    assert_eq!(
-        TrimRange::new(252).unwrap().trim(),
-        ReplayTrim::seconds(192, 252),
-        "seconds from the buffer's start"
-    );
-}
-
-#[test]
-fn handles_stay_inside_the_buffer_and_a_second_apart() {
-    let mut trim = range(252, 192, 252);
-    trim.set(Handle::Start, 0);
-    assert_eq!((trim.start, trim.end), (0, 252), "both at the limits");
-    trim.set(Handle::End, 999);
-    assert_eq!(trim.end, 252, "not past the buffer");
-    trim.set(Handle::Start, 252);
-    assert_eq!(trim.start, 251, "the start stops a second before the end");
-    trim.set(Handle::End, 0);
-    assert_eq!(trim.end, 252, "the end stops a second after the start");
-    assert_eq!(trim.duration(), MIN_TRIM);
-}
-
-#[test]
-fn keys_nudge_by_seconds_and_stop_at_the_edges() {
-    let mut trim = range(100, 40, 60);
-    trim.nudge(Handle::Start, -1);
-    assert_eq!(trim.start, 39);
-    trim.nudge(Handle::Start, -100);
-    assert_eq!(trim.start, 0);
-    trim.nudge(Handle::End, 10);
-    assert_eq!(trim.end, 70);
-    trim.nudge(Handle::End, 1000);
-    assert_eq!(trim.end, 100);
-    trim.nudge(Handle::End, -1000);
-    assert_eq!(trim.end, 1, "a second after the start at 0");
-}
-
-#[test]
-fn a_press_takes_the_nearer_handle_and_maps_to_whole_seconds() {
-    let trim = range(200, 50, 150);
-    assert_eq!(trim.nearest(0.0), Handle::Start, "left of the range");
-    assert_eq!(trim.nearest(1.0), Handle::End, "right of the range");
-    assert_eq!(trim.nearest(0.3), Handle::Start);
-    assert_eq!(trim.nearest(0.7), Handle::End);
-    assert_eq!(trim.nearest(0.5), Handle::Start, "a tie takes the start");
-    assert_eq!(trim.seconds_at(0.333), 67);
-    assert_eq!(trim.seconds_at(-1.), 0);
-    assert_eq!(trim.seconds_at(2.), 200);
-    assert_eq!(trim.fraction(Handle::End), 0.75);
-}
-
-#[test]
-fn refresh_moves_an_end_at_the_edge_and_keeps_one_inside() {
-    let mut at_edge = range(100, 40, 100);
-    at_edge.refresh(160);
-    assert_eq!(at_edge, range(160, 40, 160), "the end follows the edge");
-    let mut inside = range(100, 40, 70);
-    inside.refresh(160);
-    assert_eq!(inside, range(160, 40, 70));
-    let mut shrunk = range(100, 90, 95);
-    shrunk.refresh(50);
-    assert_eq!(shrunk, range(50, 49, 50), "pulled inside a shorter buffer");
-    let mut same = range(100, 40, 70);
-    same.refresh(0);
-    assert_eq!(same, range(100, 40, 70), "an empty answer changes nothing");
-}
-
-#[test]
-fn the_ruler_marks_every_30_or_60_seconds_and_thins_out_when_crowded() {
-    assert_eq!(ruler_marks(100, usize::MAX), [0, 30, 60, 90]);
-    assert_eq!(
-        ruler_marks(300, usize::MAX),
-        [0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300]
-    );
-    assert_eq!(
-        ruler_marks(301, usize::MAX).len(),
-        6,
-        "60 s marks past 5 minutes"
-    );
-    assert_eq!(ruler_marks(252, 5), [0, 60, 120, 180, 240]);
-    assert_eq!(
-        ruler_marks(1500, 13).len(),
-        13,
-        "2 min marks for 25 minutes"
-    );
-    assert!(ruler_marks(1500, 5).len() <= 5);
-}
-
 // ---- Clips. ----
 
 fn clip(id: &str, public: bool) -> Clip {
@@ -394,27 +285,26 @@ fn ready(clips: Vec<Clip>) -> ClipsView {
 }
 
 #[gpui_kit::test]
-fn capture_sends_the_preset_or_the_trim(cx: &mut TestAppContext) {
+fn capture_sends_the_last_length_or_the_clip(cx: &mut TestAppContext) {
     let rig = rig(cx, 1000., CaptureReplayDialog::new);
     rig.with(cx, |dialog, _, cx| {
         dialog.update(cx, |dialog, cx| {
             dialog.set_state(recording(), session(252), cx)
         })
     });
-    rig.click(cx, "capture-preset-2");
+    // Before the preview is in: the server takes the last 30 seconds of its buffer.
+    rig.clear();
     rig.click(cx, "capture-go");
     assert_eq!(
         rig.events(),
         [CaptureEvent::Capture(CaptureRequest {
-            minutes: ReplayMinutes::Two,
-            trim: None,
+            minutes: ReplayMinutes::Five,
+            trim: Some(ReplayTrim::seconds(222, 252)),
             destination: ClipDestination::Library,
             snapshot_id: None,
             name: None,
         })]
     );
-    rig.clear();
-    rig.click(cx, "capture-trim");
     rig.clear();
     rig.with(cx, |dialog, _, cx| {
         let trim = dialog.read(cx).trim().clone();
@@ -425,14 +315,18 @@ fn capture_sends_the_preset_or_the_trim(cx: &mut TestAppContext) {
         trim.update(cx, |trim, cx| {
             trim.set_snapshot(generation, ready_snapshot("snap-1", 252), cx)
         });
-        trim.update(cx, |trim, cx| trim.set_handle(model::Handle::Start, 10, cx));
+        trim.update(cx, |trim, cx| trim.set_handle(End::Start, 10.4, cx));
     });
+    rig.clear();
     rig.click(cx, "capture-go");
     assert_eq!(
         rig.events(),
         [CaptureEvent::Capture(CaptureRequest {
-            minutes: ReplayMinutes::Two,
-            trim: Some(ReplayTrim::seconds(10, 252)),
+            minutes: ReplayMinutes::Five,
+            trim: Some(ReplayTrim {
+                start_ms: 10_400,
+                end_ms: 252_000
+            }),
             destination: ClipDestination::Library,
             snapshot_id: Some("snap-1".into()),
             name: None,
@@ -473,6 +367,7 @@ fn a_channel_needs_its_list_and_a_pick(cx: &mut TestAppContext) {
             dialog.set_state(recording(), session(60), cx)
         })
     });
+    rig.clear();
     rig.click(cx, "capture-target-channel");
     assert_eq!(
         rig.events(),
@@ -492,7 +387,7 @@ fn a_channel_needs_its_list_and_a_pick(cx: &mut TestAppContext) {
         rig.events(),
         [CaptureEvent::Capture(CaptureRequest {
             minutes: ReplayMinutes::Five,
-            trim: None,
+            trim: Some(ReplayTrim::seconds(30, 60)),
             destination: ClipDestination::Channel {
                 channel_id: "c1".into()
             },
@@ -519,9 +414,7 @@ fn a_download_takes_the_trim_and_nothing_captures_without_a_buffer(cx: &mut Test
             dialog.set_state(recording(), session(90), cx)
         })
     });
-    rig.click(cx, "capture-preset-10");
     rig.click(cx, "capture-target-download");
-    rig.click(cx, "capture-trim");
     rig.clear();
     rig.with(cx, |dialog, _, cx| {
         let trim = dialog.read(cx).trim().clone();
@@ -537,9 +430,9 @@ fn a_download_takes_the_trim_and_nothing_captures_without_a_buffer(cx: &mut Test
     assert_eq!(
         rig.events(),
         [CaptureEvent::DownloadOnly {
-            minutes: ReplayMinutes::Ten,
-            // The snapshot holds 90 s; a fresh trim takes its last 60.
-            trim: Some(ReplayTrim::seconds(30, 90)),
+            minutes: ReplayMinutes::Five,
+            // The snapshot holds 90 s; a fresh clip takes its last 30.
+            trim: Some(ReplayTrim::seconds(60, 90)),
             snapshot_id: Some("snap-1".into()),
         }]
     );
@@ -770,81 +663,6 @@ fn share_asks_for_channels_of_the_picked_community_or_dms(cx: &mut TestAppContex
     assert_eq!(rig.events(), [ShareEvent::Close]);
 }
 
-// ---- The trim, under any presses. ----
-
-mod properties {
-    use super::super::model::*;
-    use proptest::prelude::*;
-    use proptest::test_runner::{Config, RngSeed};
-    use std::prelude::rust_2024::test;
-
-    fn config() -> Config {
-        Config {
-            cases: 512,
-            rng_seed: RngSeed::Fixed(0x7c1a_0001),
-            ..Config::default()
-        }
-    }
-
-    #[derive(Debug, Clone)]
-    enum Press {
-        Set(bool, u32),
-        Nudge(bool, i64),
-        Drag(f32),
-        Refresh(u32),
-    }
-
-    fn press() -> impl Strategy<Value = Press> {
-        prop_oneof![
-            (any::<bool>(), 0u32..2000).prop_map(|(start, at)| Press::Set(start, at)),
-            (any::<bool>(), -700i64..700).prop_map(|(start, by)| Press::Nudge(start, by)),
-            prop_oneof![-1f32..2., Just(f32::NAN)].prop_map(Press::Drag),
-            (0u32..1500).prop_map(Press::Refresh),
-        ]
-    }
-
-    fn handle(start: bool) -> Handle {
-        if start { Handle::Start } else { Handle::End }
-    }
-
-    proptest! {
-        #![proptest_config(config())]
-
-        #[test]
-        fn the_handles_stay_inside_the_buffer_and_apart(
-            max in 1u32..1500,
-            presses in prop::collection::vec(press(), 0..30),
-        ) {
-            let mut trim = TrimRange::new(max).unwrap();
-            for press in presses {
-                match press {
-                    Press::Set(start, at) => trim.set(handle(start), at),
-                    Press::Nudge(start, by) => trim.nudge(handle(start), by),
-                    Press::Drag(fraction) => {
-                        let at = trim.seconds_at(fraction);
-                        prop_assert!(at <= trim.max);
-                        trim.set(trim.nearest(fraction), at);
-                    }
-                    Press::Refresh(max) => trim.refresh(max),
-                }
-                prop_assert!(trim.start + MIN_TRIM <= trim.end, "{trim:?}");
-                prop_assert!(trim.end <= trim.max, "{trim:?}");
-                prop_assert!(trim.duration() >= MIN_TRIM);
-                let (start, end) = (trim.fraction(Handle::Start), trim.fraction(Handle::End));
-                prop_assert!((0.0..=1.0).contains(&start) && (0.0..=1.0).contains(&end));
-            }
-        }
-
-        #[test]
-        fn ruler_marks_rise_from_zero_within_the_buffer(max in 0u32..20_000, most in 0usize..40) {
-            let marks = ruler_marks(max, most);
-            prop_assert_eq!(marks.first(), Some(&0));
-            prop_assert!(marks.windows(2).all(|pair| pair[0] < pair[1]));
-            prop_assert!(marks.iter().all(|mark| *mark <= max));
-        }
-    }
-}
-
 // ---- The trim preview. ----
 
 mod preview {
@@ -852,7 +670,6 @@ mod preview {
     use crate::player::Players;
     use crate::player::fake::{Call, FakeOpener, Script};
     use crate::voice::VideoFrames;
-    use gpui_kit::point;
     use gpui_kit::test::TestWindowExt as _;
     use semaphore_core::player::{PlaybackState, PlayerEvent};
     use std::time::Duration;
@@ -895,41 +712,6 @@ mod preview {
 
     fn opened_at_start() -> FakeOpener {
         FakeOpener::new(Script::video().at(40 * S, PlaybackState::Playing))
-    }
-
-    fn position(rig: &TrimRig, cx: &mut TestAppContext) -> Duration {
-        rig.with(cx, |trim, _, cx| {
-            trim.read(cx)
-                .preview_entity()
-                .map(|preview| preview.read(cx).position())
-                .expect("a preview")
-        })
-    }
-
-    #[gpui_kit::test]
-    fn the_slot_is_filled_only_with_a_player(cx: &mut TestAppContext) {
-        let rig = timeline(cx, None);
-        assert!(rig.with(cx, |trim, _, cx| trim.read(cx).preview().is_none()));
-        assert!(!rig.has(cx, "trim-preview"));
-        assert!(rig.has(cx, "trim-refresh"), "Refresh stays in the header");
-
-        let fake = opened_at_start();
-        let rig = timeline(cx, Some(&fake));
-        assert!(rig.with(cx, |trim, _, cx| trim.read(cx).preview().is_some()));
-        assert!(rig.has(cx, "trim-preview"));
-        assert!(rig.has(cx, "trim-playhead"));
-        assert_eq!(
-            fake.calls(),
-            [Call::Open("replay-snapshot:s".into()), Call::Seek(40 * S)],
-            "opened, paused"
-        );
-        assert_eq!(position(&rig, cx), 40 * S);
-        // Hidden (the dialog's trim closed): the player goes.
-        rig.with(cx, |trim, _, cx| {
-            trim.update(cx, |trim, cx| trim.set_shown(false, cx))
-        });
-        assert_eq!(fake.alive(), 0);
-        assert!(!rig.has(cx, "trim-preview"));
     }
 
     #[gpui_kit::test]
@@ -1019,207 +801,6 @@ mod preview {
         assert_eq!(words(&rig, cx).as_deref(), Some("Loading preview"));
     }
 
-    #[gpui_kit::test]
-    fn a_dragged_start_seeks_a_few_times_and_ends_where_the_drag_did(cx: &mut TestAppContext) {
-        let fake = opened_at_start();
-        let rig = timeline(cx, Some(&fake));
-        fake.clear();
-        // Twenty moves of the start handle, each past the playhead, faster than the player
-        // is asked.
-        for seconds in 51..=70 {
-            rig.with(cx, move |trim, _, cx| {
-                trim.update(cx, |trim, cx| {
-                    trim.set_handle(model::Handle::Start, seconds, cx)
-                })
-            });
-        }
-        assert_eq!(fake.calls(), [Call::Seek(51 * S)], "the first at once");
-        assert_eq!(position(&rig, cx), 70 * S, "the playhead keeps up");
-        cx.executor()
-            .advance_clock(crate::replay::preview::SCRUB_EVERY);
-        cx.run_until_parked();
-        assert_eq!(fake.calls(), [Call::Seek(51 * S), Call::Seek(70 * S)]);
-        cx.executor()
-            .advance_clock(crate::replay::preview::SCRUB_EVERY * 3);
-        cx.run_until_parked();
-        assert_eq!(fake.calls().len(), 2, "nothing more");
-    }
-
-    #[gpui_kit::test]
-    fn loop_on_wraps_to_the_start(cx: &mut TestAppContext) {
-        let fake = opened_at_start();
-        let rig = timeline(cx, Some(&fake));
-        rig.click(cx, "trim-loop");
-        rig.click(cx, "trim-play-selection");
-        assert_eq!(fake.calls()[2..], [Call::Seek(40 * S), Call::Play]);
-        fake.clear();
-        rig.with(cx, |_, _, _| {
-            fake.handle()
-                .emit(PlayerEvent::Position(Duration::from_millis(99_950)))
-        });
-        assert_eq!(
-            fake.calls(),
-            [Call::Seek(40 * S), Call::Play],
-            "back to the start and playing"
-        );
-        assert_eq!(position(&rig, cx), 40 * S);
-        // The buffer ending before a position reached the end (they come every 250 ms) loops too.
-        fake.clear();
-        rig.with(cx, |_, _, _| {
-            fake.handle().emit(PlayerEvent::State(PlaybackState::Ended))
-        });
-        assert_eq!(fake.calls(), [Call::Seek(40 * S), Call::Play]);
-    }
-
-    #[gpui_kit::test]
-    fn a_pause_just_before_the_loop_point_stays_paused(cx: &mut TestAppContext) {
-        let fake = FakeOpener::new(
-            Script::video()
-                .at(40 * S, PlaybackState::Playing)
-                .slow_pause(),
-        );
-        let rig = timeline(cx, Some(&fake));
-        rig.click(cx, "trim-loop");
-        rig.click(cx, "trim-play-selection");
-        fake.clear();
-        rig.click(cx, "trim-play");
-        assert_eq!(fake.calls(), [Call::Pause]);
-        // The player still says playing, at the loop point: the pause must not be undone.
-        fake.clear();
-        rig.with(cx, |_, _, _| {
-            fake.handle()
-                .emit(PlayerEvent::Position(Duration::from_millis(99_950)))
-        });
-        assert!(fake.calls().is_empty(), "{:?}", fake.calls());
-        // The pause lands; then play starts from the selection's start again, and loops as before.
-        rig.with(cx, |_, _, _| {
-            fake.handle()
-                .emit(PlayerEvent::State(PlaybackState::Paused))
-        });
-        rig.click(cx, "trim-play");
-        fake.clear();
-        rig.with(cx, |_, _, _| {
-            fake.handle()
-                .emit(PlayerEvent::Position(Duration::from_millis(99_950)))
-        });
-        assert_eq!(fake.calls(), [Call::Seek(40 * S), Call::Play]);
-    }
-
-    #[gpui_kit::test]
-    fn loop_off_pauses_at_the_end(cx: &mut TestAppContext) {
-        let fake = opened_at_start();
-        let rig = timeline(cx, Some(&fake));
-        rig.click(cx, "trim-play");
-        assert_eq!(fake.calls()[2..], [Call::Play]);
-        fake.clear();
-        rig.with(cx, |_, _, _| {
-            fake.handle().emit(PlayerEvent::Position(70 * S))
-        });
-        assert!(fake.calls().is_empty(), "inside the selection");
-        rig.with(cx, |_, _, _| {
-            fake.handle().emit(PlayerEvent::Position(100 * S))
-        });
-        assert_eq!(fake.calls(), [Call::Pause]);
-        // Play again at the end starts the selection over.
-        fake.clear();
-        rig.click(cx, "trim-play");
-        assert_eq!(fake.calls(), [Call::Seek(40 * S), Call::Play]);
-        // Jump to end lands a second before it.
-        fake.clear();
-        rig.click(cx, "trim-jump-end");
-        rig.click(cx, "trim-jump-start");
-        assert_eq!(fake.calls(), [Call::Seek(99 * S), Call::Seek(40 * S)]);
-    }
-
-    #[gpui_kit::test]
-    fn a_press_on_the_track_seeks_and_a_start_past_the_playhead_takes_it(cx: &mut TestAppContext) {
-        let fake = opened_at_start();
-        let rig = timeline(cx, Some(&fake));
-        fake.clear();
-        // A quarter along, away from both handles (at 40% and 100%): 25 s.
-        rig.with(cx, |_, window, cx| {
-            let bounds = window.find("trim-track").bounds();
-            let at = point(bounds.size.width * 0.25, bounds.size.height / 2.);
-            window.click_at("trim-track", at, cx);
-        });
-        let seeks: Vec<Call> = fake.calls();
-        let [Call::Seek(to)] = seeks.as_slice() else {
-            panic!("one seek: {seeks:?}");
-        };
-        assert!(to.abs_diff(25 * S) < S, "{to:?}");
-        assert!(rig.events().is_empty(), "no handle moved");
-        // The start dragged past the playhead (25 s) takes it along.
-        fake.clear();
-        rig.with(cx, |trim, _, cx| {
-            trim.update(cx, |trim, cx| trim.set_handle(model::Handle::Start, 60, cx))
-        });
-        assert_eq!(fake.calls(), [Call::Seek(60 * S)]);
-        // Behind the playhead it stays.
-        fake.clear();
-        rig.with(cx, |trim, _, cx| {
-            trim.update(cx, |trim, cx| trim.set_handle(model::Handle::Start, 50, cx))
-        });
-        assert!(fake.calls().is_empty());
-    }
-
-    #[gpui_kit::test]
-    fn refresh_takes_a_new_snapshot_and_a_failure_retries(cx: &mut TestAppContext) {
-        let fake = opened_at_start();
-        let rig = timeline(cx, Some(&fake));
-        rig.with(cx, |_, _, _| {
-            fake.handle().emit(PlayerEvent::Position(70 * S))
-        });
-        fake.clear();
-        rig.clear();
-        rig.click(cx, "trim-refresh");
-        assert_eq!(asks(&rig.events()), 1, "a new snapshot is asked for");
-        rig.clear();
-        fake.clear();
-        rig.with(cx, |trim, _, cx| {
-            trim.update(cx, |trim, cx| answer(trim, snapshot("snap-2", 130), cx))
-        });
-        assert_eq!(
-            rig.events(),
-            [TrimEvent::Changed(ReplayTrim::seconds(70, 130))]
-        );
-        assert_eq!(
-            fake.calls(),
-            [
-                Call::Open("replay-snapshot:snap-2".into()),
-                Call::Seek(70 * S)
-            ],
-            "the selection's length kept, ending at the new end"
-        );
-        assert_eq!(fake.alive(), 1, "the old player went");
-
-        fake.set_script(Script::failing(
-            semaphore_core::player::PlayerError::Network,
-        ));
-        rig.click(cx, "trim-refresh");
-        rig.with(cx, |trim, _, cx| {
-            trim.update(cx, |trim, cx| answer(trim, snapshot("snap-3", 130), cx))
-        });
-        assert!(rig.has(cx, "trim-preview-error"));
-        fake.set_script(Script::video().at(70 * S, PlaybackState::Playing));
-        fake.clear();
-        rig.clear();
-        rig.click(cx, "trim-preview-retry");
-        assert_eq!(asks(&rig.events()), 1);
-        rig.clear();
-        fake.clear();
-        rig.with(cx, |trim, _, cx| {
-            trim.update(cx, |trim, cx| answer(trim, snapshot("snap-4", 130), cx))
-        });
-        assert_eq!(
-            fake.calls(),
-            [
-                Call::Open("replay-snapshot:snap-4".into()),
-                Call::Seek(70 * S)
-            ]
-        );
-        assert!(!rig.has(cx, "trim-preview-error"));
-    }
-
     fn snapshot(
         id: &str,
         seconds: u32,
@@ -1278,7 +859,7 @@ mod preview {
     }
 
     #[gpui_kit::test]
-    fn a_buffer_previews_a_snapshot_and_refresh_takes_a_new_one(cx: &mut TestAppContext) {
+    fn a_buffer_previews_a_snapshot_and_a_last_length_takes_a_new_one(cx: &mut TestAppContext) {
         let fake = opened_at_start();
         let rig = snapshot_timeline(cx, &fake);
         assert_eq!(asks(&rig.events()), 1, "once");
@@ -1291,15 +872,15 @@ mod preview {
         });
         assert_eq!(
             rig.events(),
-            [TrimEvent::Changed(ReplayTrim::seconds(40, 100))]
+            [TrimEvent::Changed(ReplayTrim::seconds(70, 100))]
         );
         assert_eq!(
             fake.calls(),
             [
                 Call::Open("replay-snapshot:snap-1".into()),
-                Call::Seek(40 * S)
+                Call::Seek(70 * S)
             ],
-            "opened at the selection's start"
+            "opened at the clip's start"
         );
         assert_eq!(
             rig.with(cx, |trim, _, cx| trim
@@ -1315,22 +896,23 @@ mod preview {
         });
         assert!(rig.events().is_empty());
 
-        // Refresh: a new snapshot, the selection's length kept, ending at its end.
-        rig.click(cx, "trim-refresh");
+        // A "Last" length after more was recorded takes a fresh copy of the buffer.
+        rig.click(cx, "trim-last-60");
         assert_eq!(asks(&rig.events()), 1);
-        rig.click(cx, "trim-refresh");
+        rig.click(cx, "trim-last-60");
         assert_eq!(asks(&rig.events()), 1, "one at a time");
         fake.clear();
         rig.clear();
         rig.with(cx, |trim, _, cx| {
             trim.update(cx, |trim, cx| {
-                trim.set_handle(model::Handle::Start, 80, cx);
+                trim.set_handle(End::Start, 80., cx);
                 answer(trim, snapshot("snap-2", 130), cx)
             })
         });
         assert_eq!(
             rig.events().last(),
-            Some(&TrimEvent::Changed(ReplayTrim::seconds(110, 130)))
+            Some(&TrimEvent::Changed(ReplayTrim::seconds(110, 130))),
+            "the clip's length kept, ending at the new end"
         );
         assert!(
             fake.calls()
@@ -1341,9 +923,9 @@ mod preview {
 
         // A failed snapshot shows the server's words in the preview; Retry asks for a new one.
         rig.clear();
-        rig.click(cx, "trim-refresh");
         rig.with(cx, |trim, _, cx| {
             trim.update(cx, |trim, cx| {
+                trim.refresh(cx);
                 answer(
                     trim,
                     Err("A replay preview is already being made.".into()),
@@ -1400,51 +982,31 @@ mod preview {
     }
 
     #[gpui_kit::test]
-    fn a_trim_of_a_snapshot_sends_its_id_and_a_preset_does_not(cx: &mut TestAppContext) {
+    fn a_clip_of_a_snapshot_sends_its_id(cx: &mut TestAppContext) {
         let rig = rig(cx, 1000., CaptureReplayDialog::new);
         rig.with(cx, |dialog, _, cx| {
             dialog.update(cx, |dialog, cx| {
                 dialog.set_state(recording(), session(100), cx)
             })
         });
-        rig.click(cx, "capture-trim");
         let [CaptureEvent::NeedSnapshot(generation)] = rig.events()[..] else {
             panic!("{:?}", rig.events());
         };
         rig.clear();
-        // Capture waits for the snapshot a trim counts from.
-        rig.click(cx, "capture-go");
-        assert!(rig.events().is_empty());
-        assert!(
-            rig.has(cx, "replay-capture-alert-4"),
-            "says it's still loading"
-        );
         rig.with(cx, |dialog, _, cx| {
             dialog.update(cx, |dialog, cx| {
                 dialog.set_snapshot(generation, snapshot("snap-1", 100), cx)
             })
         });
+        rig.clear();
         rig.click(cx, "capture-go");
         assert_eq!(
             rig.events(),
             [CaptureEvent::Capture(CaptureRequest {
                 minutes: ReplayMinutes::Five,
-                trim: Some(ReplayTrim::seconds(40, 100)),
+                trim: Some(ReplayTrim::seconds(70, 100)),
                 destination: ClipDestination::Library,
                 snapshot_id: Some("snap-1".into()),
-                name: None,
-            })]
-        );
-        rig.clear();
-        rig.click(cx, "capture-preset-1");
-        rig.click(cx, "capture-go");
-        assert_eq!(
-            rig.events(),
-            [CaptureEvent::Capture(CaptureRequest {
-                minutes: ReplayMinutes::One,
-                trim: None,
-                destination: ClipDestination::Library,
-                snapshot_id: None,
                 name: None,
             })]
         );
@@ -1587,7 +1149,6 @@ mod preview {
                 dialog.set_state(recording(), session(100), cx)
             })
         });
-        rig.click(cx, "capture-trim");
         let answer_dialog = |rig: &crate::dms::rig::Rig<CaptureReplayDialog, CaptureEvent>,
                              cx: &mut TestAppContext,
                              id: &'static str,
@@ -1602,7 +1163,7 @@ mod preview {
         answer_dialog(&rig, cx, "snap-1", 100);
         rig.with(cx, |dialog, _, cx| {
             let trim = dialog.read(cx).trim().clone();
-            trim.update(cx, |trim, cx| trim.set_handle(model::Handle::Start, 70, cx));
+            trim.update(cx, |trim, cx| trim.set_handle(End::Start, 70., cx));
         });
         rig.clear();
         rig.click(cx, "capture-go");
@@ -1652,26 +1213,6 @@ mod preview {
     }
 }
 
-#[test]
-fn with_a_preview_only_a_press_on_a_handle_grabs_it() {
-    // 100 s over 1000 px: the start at 400 px, the end at 1000 px.
-    let range = range(100, 40, 100);
-    assert_eq!(range.handle_at(400., 1000.), Some(Handle::Start));
-    assert_eq!(range.handle_at(390., 1000.), Some(Handle::Start));
-    assert_eq!(range.handle_at(411., 1000.), None);
-    assert_eq!(range.handle_at(250., 1000.), None);
-    assert_eq!(range.handle_at(995., 1000.), Some(Handle::End));
-    assert_eq!(range.handle_at(400., 0.), None);
-    // Handles a pixel apart: the nearer.
-    let tight = TrimRange {
-        max: 1000,
-        start: 500,
-        end: 501,
-    };
-    assert_eq!(tight.handle_at(499., 1000.), Some(Handle::Start));
-    assert_eq!(tight.handle_at(502., 1000.), Some(Handle::End));
-}
-
 #[gpui_kit::test]
 fn capture_sends_the_typed_name_and_offers_the_profile_once_saved(cx: &mut TestAppContext) {
     let rig = rig(cx, 1000., CaptureReplayDialog::new);
@@ -1681,6 +1222,7 @@ fn capture_sends_the_typed_name_and_offers_the_profile_once_saved(cx: &mut TestA
             dialog.type_name("  Last corner ", window, cx);
         })
     });
+    rig.clear();
     rig.click(cx, "capture-go");
     assert!(matches!(
         rig.events().as_slice(),
@@ -1707,30 +1249,6 @@ fn capture_sends_the_typed_name_and_offers_the_profile_once_saved(cx: &mut TestA
 }
 
 #[gpui_kit::test]
-fn previewing_a_preset_selects_that_much_of_the_end(cx: &mut TestAppContext) {
-    let rig = rig(cx, 1000., CaptureReplayDialog::new);
-    rig.with(cx, |dialog, _, cx| {
-        dialog.update(cx, |dialog, cx| {
-            dialog.set_state(recording(), session(252), cx)
-        })
-    });
-    rig.click(cx, "capture-preset-2");
-    rig.click(cx, "capture-preview");
-    let range = rig.with(cx, |dialog, _, cx| {
-        let trim = dialog.read(cx).trim().clone();
-        let generation = trim
-            .read(cx)
-            .pending_snapshot()
-            .expect("a snapshot asked for");
-        trim.update(cx, |trim, cx| {
-            trim.set_snapshot(generation, ready_snapshot("snap-1", 252), cx)
-        });
-        trim.read(cx).range().map(|range| (range.start, range.end))
-    });
-    assert_eq!(range, Some((132, 252)));
-}
-
-#[gpui_kit::test]
 fn renaming_a_clip_takes_the_default_when_left_empty(cx: &mut TestAppContext) {
     let rig = library_with_players(cx, 1000.);
     rig.with(cx, |library, window, cx| {
@@ -1750,7 +1268,7 @@ fn renaming_a_clip_takes_the_default_when_left_empty(cx: &mut TestAppContext) {
     );
 }
 
-/// The capture dialog with players, showing a trim of the last two minutes of its first snapshot.
+/// The capture dialog with players, showing its first snapshot, the last two minutes chosen.
 fn previewing_two_minutes(
     cx: &mut TestAppContext,
 ) -> (
@@ -1770,10 +1288,9 @@ fn previewing_two_minutes(
         dialog.update(cx, |dialog, cx| {
             dialog.set_players(Some(players), cx);
             dialog.set_state(recording(), session(252), cx);
+            dialog.set_preset(2, cx);
         })
     });
-    rig.click(cx, "capture-preset-2");
-    rig.click(cx, "capture-preview");
     answer_preview(&rig, cx, "snap-1");
     (rig, fake)
 }
@@ -1803,74 +1320,6 @@ fn a_saved_clip_closes_the_trim_preview(cx: &mut TestAppContext) {
         dialog.update(cx, |dialog, cx| dialog.set_saved("c9".into(), cx))
     });
     assert_eq!(fake.alive(), 0);
-}
-
-#[gpui_kit::test]
-fn previewing_a_preset_again_takes_the_buffer_as_it_is_now(cx: &mut TestAppContext) {
-    let (rig, fake) = previewing_two_minutes(cx);
-    rig.click(cx, "capture-preset-1");
-    rig.click(cx, "capture-preview");
-    let (pending, range) = rig.with(cx, |dialog, _, cx| {
-        let trim = dialog.read(cx).trim().read(cx);
-        (trim.pending_snapshot(), trim.range())
-    });
-    assert!(pending.is_some(), "a new snapshot is asked for");
-    assert_eq!(range, None);
-    assert_eq!(fake.alive(), 0, "the earlier preview is closed");
-    answer_preview(&rig, cx, "snap-2");
-    let shown = rig.with(cx, |dialog, _, cx| {
-        let trim = dialog.read(cx).trim().read(cx);
-        (
-            trim.snapshot_id().map(str::to_owned),
-            trim.range().map(|range| (range.start, range.end)),
-        )
-    });
-    assert_eq!(shown, (Some("snap-2".into()), Some((192, 252))));
-}
-
-#[gpui_kit::test]
-fn the_capture_dialog_fits_its_choices_at_720_high(cx: &mut TestAppContext) {
-    use gpui_kit::test::TestWindowExt as _;
-    let rig = crate::dms::rig::rig_sized(cx, 1280., 720., CaptureReplayDialog::new);
-    rig.with(cx, |dialog, _, cx| {
-        dialog.update(cx, |dialog, cx| {
-            dialog.set_state(recording(), session(252), cx)
-        })
-    });
-    let (preview, trim, last, body) = rig.with(cx, |_, window, _| {
-        (
-            window.find("capture-preview").bounds(),
-            window.find("capture-trim").bounds(),
-            window.find("capture-target-download").bounds(),
-            window.find("capture-body").bounds(),
-        )
-    });
-    assert_eq!(preview.top(), trim.top(), "side by side");
-    assert!(
-        last.bottom() <= body.bottom(),
-        "{last:?} is below the fold of {body:?}"
-    );
-}
-
-#[gpui_kit::test]
-fn a_phones_capture_dialog_stacks_the_preview_and_keeps_capture_on_screen(cx: &mut TestAppContext) {
-    use gpui_kit::test::TestWindowExt as _;
-    let rig = crate::dms::rig::rig_sized(cx, 390., 844., CaptureReplayDialog::new);
-    rig.with(cx, |dialog, _, cx| {
-        dialog.update(cx, |dialog, cx| {
-            dialog.set_state(recording(), session(252), cx)
-        })
-    });
-    let (preview, trim, go) = rig.with(cx, |_, window, _| {
-        (
-            window.find("capture-preview").bounds(),
-            window.find("capture-trim").bounds(),
-            window.find("capture-go").bounds(),
-        )
-    });
-    assert!(preview.bottom() <= trim.top(), "stacked");
-    // The sheet keeps an edge of the window under its last button.
-    assert!(go.bottom() <= gpui_kit::px(832.), "{go:?}");
 }
 
 #[gpui_kit::test]
@@ -1936,10 +1385,13 @@ fn a_local_replay_for_an_old_server_is_downloaded_only_also_after_the_share(
             dialog.set_local(cx);
             dialog.set_clip_server(false, cx);
             dialog.set_local_buffer("local-a".into(), 83, false, cx);
+            // No preview here: a whole number of minutes needs none.
+            dialog.set_preset(5, cx);
         })
     });
     assert!(rig.has(cx, "capture-download-only"));
     // The other choices are there and do nothing.
+    rig.clear();
     rig.click(cx, "capture-target-library");
     rig.click(cx, "capture-go");
     assert_eq!(
@@ -2030,8 +1482,10 @@ fn a_clip_on_its_way_is_cancelled_retried_or_left(cx: &mut TestAppContext) {
             dialog.set_local(cx);
             dialog.set_local_buffer("local-a".into(), 83, false, cx);
             dialog.set_upload(Some(upload(false)), cx);
+            dialog.set_preset(5, cx);
         })
     });
+    rig.clear();
     assert!(rig.has(cx, "capture-cancel-upload"));
     use gpui_kit::test::TestWindowExt as _;
     let retry = || {
@@ -2117,6 +1571,7 @@ fn a_clip_that_will_be_too_large_for_the_server_is_said_before_it_is_made(cx: &m
     let gigabyte = Some(1024 * 1024 * 1024);
     set(cx, 1200, 20, gigabyte);
     assert!(rig.has(cx, LINE));
+    rig.clear();
     // It doesn't stop the capture.
     rig.click(cx, "capture-go");
     assert_eq!(rig.events().len(), 1);
@@ -2133,55 +1588,8 @@ fn a_clip_that_will_be_too_large_for_the_server_is_said_before_it_is_made(cx: &m
     assert!(!rig.has(cx, LINE));
 }
 
-#[gpui_kit::test]
-fn a_local_replay_offers_the_presets_of_the_length_kept(cx: &mut TestAppContext) {
-    let rig = rig_sized(cx, 1000., 1400., CaptureReplayDialog::new);
-    let ids = [
-        "capture-preset-1",
-        "capture-preset-2",
-        "capture-preset-5",
-        "capture-preset-10",
-        "capture-preset-15",
-        "capture-preset-20",
-    ];
-    for (length, shown) in [
-        (5, [true, true, true, false, false, false]),
-        (10, [true, true, true, true, false, false]),
-        (15, [true, true, true, true, true, false]),
-        (20, [true, true, true, true, false, true]),
-    ] {
-        rig.with(cx, |dialog, _, cx| {
-            dialog.update(cx, |dialog, cx| {
-                dialog.set_local(cx);
-                dialog.set_local_length(length, Some(9_128_000), cx);
-                dialog.set_local_buffer("local-a".into(), 1200, false, cx);
-                assert_eq!(
-                    dialog.status(cx),
-                    BufferStatus::Recording {
-                        seconds: Some(length * 60)
-                    }
-                );
-            })
-        });
-        for (id, shown) in ids.iter().zip(shown) {
-            assert_eq!(rig.has(cx, id), shown, "{id} of {length} min");
-        }
-    }
-    rig.click(cx, "capture-preset-20");
-    rig.with(cx, |dialog, _, cx| {
-        assert_eq!(dialog.read(cx).minutes(), 20);
-        dialog.update(cx, |dialog, cx| {
-            // Shortened: the preset picked comes down with it.
-            dialog.set_local_length(5, Some(9_128_000), cx);
-            assert_eq!(dialog.minutes(), 5);
-        })
-    });
-}
-
 #[test]
-fn a_local_preset_says_what_the_share_takes() {
-    assert_eq!(model::local_preset_size(1, 9_128_000), "~68MB");
-    assert_eq!(model::local_preset_size(20, 9_128_000), "~1.4GB");
+fn a_local_buffer_goes_to_its_length_and_the_servers_stays_at_ten_minutes() {
     let recording = ReplayState::Recording {
         session_id: "s".into(),
     };

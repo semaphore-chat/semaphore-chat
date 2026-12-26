@@ -1,223 +1,706 @@
-//! The zoomable timeline's math ([`super::view`]): the buffer's ends, a new buffer, one shorter
-//! than the closest zoom, 20 minutes, and the one-second clip.
+//! The trimmer in a window, pressed and dragged as a person does it. Its rules and geometry are
+//! tested in `semaphore_core::trimmer`.
 
-use super::model::{Handle, TrimRange, ruler_marks};
-use super::view::{MIN_SPAN, TrimView, set_here};
-use core::prelude::v1::test;
+use super::*;
+use crate::dms::rig::{Rig, rig};
+use crate::player::Players;
+use crate::player::fake::{Call, FakeOpener, Script};
+use crate::voice::VideoFrames;
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{
+    Bounds, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    PlatformInput, Point, TestAppContext, point, px,
+};
+use semaphore_core::model::{LoadState, ReplaySessionView, ReplaySnapshot, ReplaySnapshotResult};
+use semaphore_core::player::{PlaybackState, PlayerEvent};
+use semaphore_core::trimmer::{Clip, End};
+use std::time::Duration;
 
-fn range(max: u32, start: u32, end: u32) -> TrimRange {
-    TrimRange { max, start, end }
+type Trimmer = Rig<TrimTimeline, TrimEvent>;
+
+fn session(seconds: u32) -> ReplaySessionView {
+    ReplaySessionView {
+        state: LoadState::Ready,
+        active: true,
+        total_seconds: seconds,
+        ..ReplaySessionView::default()
+    }
 }
 
-#[test]
-fn a_press_on_a_handle_takes_it_and_elsewhere_takes_none() {
-    // 100 s over 1000 px: the start at 400 px, the end at 1000 px. A handle lies outside the
-    // selection, 12 px wide, with a few px to spare.
-    let view = TrimView::full(100);
-    let range = range(100, 40, 100);
-    let at = |x| view.handle_at(range, x, 1000.);
-    assert_eq!(at(400.), Some(Handle::Start));
-    assert_eq!(at(384.), Some(Handle::Start));
-    assert_eq!(at(383.), None);
-    assert_eq!(at(404.), Some(Handle::Start));
-    assert_eq!(at(405.), None);
-    assert_eq!(at(250.), None);
-    assert_eq!(at(995.), None);
-    assert_eq!(at(1016.), Some(Handle::End));
-    assert_eq!(view.handle_at(range, 400., 0.), None);
+/// A shown trimmer over `seconds` of buffer, with a player when `fake`.
+fn trimmer(cx: &mut TestAppContext, seconds: u32, fake: Option<&FakeOpener>) -> Trimmer {
+    let rig = rig(cx, 900., |_, cx| TrimTimeline::new(cx));
+    let opener = fake.cloned();
+    rig.with(cx, move |trim, window, cx| {
+        let players = opener.map(|opener| {
+            Players::new(
+                crate::kit::story_server(),
+                std::rc::Rc::new(opener),
+                VideoFrames::for_window(window),
+            )
+        });
+        trim.update(cx, |trim, cx| {
+            trim.set_players(players, cx);
+            trim.set_session(session(seconds), cx);
+            trim.set_session_id(Some("s".into()), cx);
+            trim.set_shown(true, cx);
+            let generation = trim.pending_snapshot().expect("a snapshot requested");
+            let snapshot = ReplaySnapshot {
+                snapshot_id: "s".into(),
+                duration_seconds: seconds,
+                start_ms: 0,
+            };
+            trim.set_snapshot(generation, Ok(ReplaySnapshotResult::Ready { snapshot }), cx);
+        })
+    });
+    if let Some(fake) = fake {
+        rig.with(cx, |_, _, _| {
+            fake.handle()
+                .emit(PlayerEvent::State(PlaybackState::Paused))
+        });
+    }
+    // The width is measured as it is laid out.
+    rig.with(cx, |_, window, _| window.refresh());
+    rig.clear();
+    rig
 }
 
-#[test]
-fn a_one_second_clip_has_two_separate_grab_areas_at_any_zoom() {
-    let clip = range(1200, 600, 601);
-    let mut view = TrimView::full(1200);
-    for _ in 0..12 {
-        for width in [300., 900.] {
-            let start = view.x_of(clip, Handle::Start, width);
-            let end = view.x_of(clip, Handle::End, width);
-            // The middle of each handle's picture.
-            assert_eq!(view.handle_at(clip, start - 6., width), Some(Handle::Start));
-            assert_eq!(view.handle_at(clip, end + 6., width), Some(Handle::End));
+fn clip(rig: &Trimmer, cx: &mut TestAppContext) -> Clip {
+    rig.with(cx, |trim, _, cx| trim.read(cx).clip().expect("a clip"))
+}
+
+fn bounds(rig: &Trimmer, cx: &mut TestAppContext, id: &'static str) -> Bounds<Pixels> {
+    rig.with(cx, move |_, window, _| window.find(id).bounds())
+}
+
+/// The part of the replay shown, and the drawn timeline's width.
+fn shown(rig: &Trimmer, cx: &mut TestAppContext) -> (f64, f64, f64) {
+    rig.with(cx, |trim, _, cx| {
+        let trim = trim.read(cx);
+        let window = trim.goal(trim.clip().expect("a clip").max);
+        (window.from, window.width, trim.px())
+    })
+}
+
+/// Where `time` is on the timeline, in the window.
+fn x_of(rig: &Trimmer, cx: &mut TestAppContext, time: f64) -> f32 {
+    let (from, width, wide) = shown(rig, cx);
+    let left = f32::from(bounds(rig, cx, "trim-track").origin.x) + 16.;
+    left + ((time - from) / width * wide) as f32
+}
+
+fn send(rig: &Trimmer, cx: &mut TestAppContext, event: PlatformInput) {
+    rig.with(cx, |_, window, cx| {
+        window.dispatch_event(event, cx);
+    });
+}
+
+fn down(rig: &Trimmer, cx: &mut TestAppContext, at: Point<Pixels>) {
+    send(
+        rig,
+        cx,
+        PlatformInput::MouseDown(MouseDownEvent {
+            position: at,
+            button: MouseButton::Left,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        }),
+    );
+}
+
+fn moved(rig: &Trimmer, cx: &mut TestAppContext, to: Point<Pixels>) {
+    send(
+        rig,
+        cx,
+        PlatformInput::MouseMove(MouseMoveEvent {
+            position: to,
+            pressed_button: Some(MouseButton::Left),
+            modifiers: Modifiers::default(),
+        }),
+    );
+}
+
+fn up(rig: &Trimmer, cx: &mut TestAppContext, at: Point<Pixels>) {
+    send(
+        rig,
+        cx,
+        PlatformInput::MouseUp(MouseUpEvent {
+            position: at,
+            button: MouseButton::Left,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+        }),
+    );
+}
+
+fn drag(rig: &Trimmer, cx: &mut TestAppContext, from: Point<Pixels>, to: Point<Pixels>) {
+    down(rig, cx, from);
+    moved(rig, cx, to);
+    up(rig, cx, to);
+}
+
+/// The middle of an end's pressed area.
+fn grip(rig: &Trimmer, cx: &mut TestAppContext, end: End) -> Point<Pixels> {
+    let id = match end {
+        End::Start => "trim-start",
+        End::End => "trim-end",
+    };
+    bounds(rig, cx, id).center()
+}
+
+/// Drags an end until it stands at `time`, as far as the hand's pixel allows.
+fn drag_end(rig: &Trimmer, cx: &mut TestAppContext, end: End, time: f64, off: f32) {
+    let from = grip(rig, cx, end);
+    let at = clip(rig, cx).at(end);
+    let by = x_of(rig, cx, time) - x_of(rig, cx, at) + off;
+    drag(rig, cx, from, from + point(px(by), px(0.)));
+}
+
+/// The four-step task: a 10 second clip, both ends within half a second, with a hand that lets
+/// go a pixel off.
+fn cut(cx: &mut TestAppContext, seconds: u32) {
+    let rig = trimmer(cx, seconds, None);
+    let max = f64::from(seconds);
+    // Not within the start handle's 44 px of the opening clip: a press there takes the handle.
+    for (index, start) in [0.07, 0.21, 0.4, 0.55, 0.72, 0.85].into_iter().enumerate() {
+        let (start, off) = ((max * start).round(), [1., -1.][index % 2]);
+        let end = start + 10.;
+        rig.click(cx, "trim-last-30");
+        if rig.with(cx, |trim, _, cx| trim.read(cx).zoomed()) {
+            rig.click(cx, "trim-zoom");
         }
-        view.zoom(0.5, 0.5);
-    }
-    assert_eq!(view.span(), MIN_SPAN);
-}
-
-fn view_of(max: u32, from: f64, span: f64) -> TrimView {
-    let mut view = TrimView::full(max);
-    view.zoom(span / f64::from(max), 0.);
-    view.pan(from);
-    view
-}
-
-#[test]
-fn it_opens_on_the_whole_buffer() {
-    let view = TrimView::full(1200);
-    assert_eq!((view.from(), view.span()), (0., 1200.));
-    assert!(!view.zoomed());
-    assert!(view.can_zoom_in());
-}
-
-#[test]
-fn zoom_keeps_the_second_under_the_pointer_and_stops_at_both_limits() {
-    let mut view = TrimView::full(1200);
-    view.zoom(0.5, 0.25);
-    assert_eq!((view.from(), view.span()), (150., 600.));
-    assert_eq!(view.time_at(0.25), 300.);
-    view.zoom(0.0001, 1.);
-    assert_eq!(view.span(), MIN_SPAN);
-    assert_eq!(view.to(), 750., "the right edge held");
-    view.zoom(1000., 0.3);
-    assert_eq!(view, TrimView::full(1200));
-    for bad in [0., -1., f64::NAN, f64::INFINITY] {
-        view.zoom(bad, 0.5);
-        assert_eq!(view, TrimView::full(1200), "{bad}");
-    }
-}
-
-#[test]
-fn zoom_and_pan_stay_inside_the_buffer() {
-    let mut view = view_of(600, 0., 100.);
-    view.zoom(2., 1.);
-    assert_eq!((view.from(), view.span()), (0., 200.), "at the start");
-    view.pan(-50.);
-    assert_eq!(view.from(), 0.);
-    view.pan(10_000.);
-    assert_eq!(view.to(), 600.);
-    view.zoom(2., 0.);
-    assert_eq!((view.from(), view.to()), (200., 600.), "at the end");
-    view.pan(f64::NAN);
-    assert_eq!(view.from(), 200.);
-}
-
-#[test]
-fn a_buffer_shorter_than_the_closest_zoom_cannot_be_zoomed() {
-    let mut view = TrimView::full(6);
-    assert!(!view.can_zoom_in() && !view.zoomed());
-    view.zoom(0.5, 0.5);
-    view.pan(3.);
-    view.fit(range(6, 2, 3));
-    assert_eq!((view.from(), view.span()), (0., 6.));
-    let empty = TrimView::full(0);
-    assert_eq!(empty.span(), 1., "never a division by nothing");
-}
-
-#[test]
-fn fit_shows_the_clip_with_room_and_never_closer_than_the_limit() {
-    let mut view = TrimView::full(1200);
-    view.fit(range(1200, 500, 600));
-    assert_eq!((view.from(), view.span()), (487.5, 125.));
-    view.fit(range(1200, 500, 501));
-    assert_eq!(view.span(), MIN_SPAN);
-    view.fit(range(1200, 1199, 1200));
-    assert_eq!(view.to(), 1200.);
-    view.fit(range(1200, 0, 1200));
-    assert!(!view.zoomed());
-}
-
-#[test]
-fn reveal_and_follow_move_only_when_the_second_is_off_the_view() {
-    let mut view = view_of(600, 100., 50.);
-    view.reveal(120.);
-    view.follow(150.);
-    assert_eq!(view.from(), 100.);
-    view.reveal(90.);
-    assert_eq!(view.from(), 85.);
-    view.reveal(200.);
-    assert_eq!(view.to(), 205.);
-    view.follow(300.);
-    assert_eq!(view.from(), 295.);
-    view.follow(0.);
-    assert_eq!(view.from(), 0.);
-    view.follow(600.);
-    assert_eq!(view.to(), 600.);
-}
-
-#[test]
-fn a_new_buffer_keeps_the_zoom_on_the_same_moment() {
-    // The buffer grew: whole stays whole.
-    let mut whole = TrimView::full(300);
-    whole.follow_buffer(1200, 100.);
-    assert_eq!(whole, TrimView::full(1200));
-    // Zoomed, the view moves with the selection: the buffer's start moved on by 60 s.
-    let mut view = view_of(600, 400., 40.);
-    view.follow_buffer(600, -60.);
-    assert_eq!((view.from(), view.span()), (340., 40.));
-    view.follow_buffer(600, -1000.);
-    assert_eq!(view.from(), 0.);
-    view.follow_buffer(30, 0.);
-    assert_eq!((view.from(), view.span()), (0., 30.), "a shorter buffer");
-}
-
-#[test]
-fn a_zoomed_handle_maps_to_whole_seconds_inside_the_view() {
-    let view = view_of(600, 100., 20.);
-    assert_eq!(view.second_at(0.), 100);
-    assert_eq!(view.second_at(0.52), 110);
-    assert_eq!(view.second_at(-3.), 100);
-    assert_eq!(view.second_at(3.), 120);
-    assert_eq!(view.second_at(f32::NAN), 100);
-    assert_eq!(view.fraction_of(90.), -0.5);
-    assert_eq!(view.fraction_of(130.), 1.5);
-    // A handle off the view is not on the track.
-    assert_eq!(view.handle_at(range(600, 80, 110), -100., 200.), None);
-}
-
-#[test]
-fn the_ruler_counts_as_finely_as_the_labels_have_room_for() {
-    let wide = 900.;
-    assert_eq!(
-        TrimView::full(600).marks(wide, false),
-        ruler_marks(600, 13),
-        "the whole buffer as before"
-    );
-    assert_eq!(view_of(600, 100., 10.).marks(wide, false).len(), 11, "1 s");
-    assert_eq!(
-        view_of(600, 101., 60.).marks(wide, false)[..3],
-        [105, 110, 115]
-    );
-    assert_eq!(
-        view_of(1200, 0., 600.).marks(wide, false)[..3],
-        [0, 60, 120]
-    );
-    for width in [200., 320., 900.] {
-        for span in [10., 37., 100., 500., 1100.] {
-            let marks = view_of(1200, 33., span).marks(width, false);
-            assert!(marks.len() as f32 <= width / 52. + 1., "{width} {span}");
-            assert!(marks.iter().all(|mark| *mark <= 1200));
+        // 1. Press the timeline near the place.
+        let track = bounds(&rig, cx, "trim-track");
+        let at = point(px(x_of(&rig, cx, start) + off), track.origin.y + px(30.));
+        down(&rig, cx, at);
+        up(&rig, cx, at);
+        // 2. Start here.
+        rig.click(cx, "trim-start-here");
+        // 3. The end to about the right place, then exact.
+        let mut gestures = 2;
+        loop {
+            let now = clip(&rig, cx);
+            let wrong = if (now.end - end).abs() > 0.5 {
+                (End::End, end)
+            } else if (now.start - start).abs() > 0.5 {
+                (End::Start, start)
+            } else {
+                break;
+            };
+            assert!(gestures < 8, "at {start}: {now:?}");
+            drag_end(&rig, cx, wrong.0, wrong.1, off);
+            gestures += 1;
         }
+        assert!(gestures <= 6, "{gestures} gestures at {start} of {seconds}");
     }
 }
 
-#[test]
-fn set_here_takes_the_other_handle_along_rather_than_refusing() {
-    let mut clip = range(600, 100, 110);
-    clip = set_here(clip, Handle::End, 120);
-    assert_eq!(clip, range(600, 100, 120));
-    clip = set_here(clip, Handle::Start, 300);
-    assert_eq!(clip, range(600, 300, 320), "the length kept");
-    clip = set_here(clip, Handle::End, 50);
-    assert_eq!(clip, range(600, 30, 50));
-    clip = set_here(clip, Handle::Start, 600);
-    assert_eq!(clip, range(600, 599, 600), "a second at least");
-    clip = set_here(clip, Handle::End, 0);
-    assert_eq!(clip, range(600, 0, 1));
+#[gpui_kit::test]
+fn a_ten_second_clip_is_cut_from_ten_minutes(cx: &mut TestAppContext) {
+    cut(cx, 600);
 }
 
-#[test]
-fn a_handle_held_past_an_end_scrolls_faster_the_further_it_is() {
-    let view = view_of(600, 100., 100.);
-    for on_track in [0., 0.5, 1., f32::NAN] {
-        assert_eq!(view.edge_pan(on_track), 0., "{on_track}");
-    }
-    let near = view.edge_pan(1.001);
-    let far = view.edge_pan(1.05);
-    assert!(near > 0. && far > near, "{near} {far}");
-    assert!((near - 1.5).abs() < 1e-4, "{near}");
-    assert!((view.edge_pan(9.) - 8.).abs() < 1e-4, "no faster than this");
+#[gpui_kit::test]
+fn a_ten_second_clip_is_cut_from_twenty_minutes(cx: &mut TestAppContext) {
+    cut(cx, 1200);
+}
+
+#[gpui_kit::test]
+fn it_opens_on_the_last_thirty_seconds_zoomed_out(cx: &mut TestAppContext) {
+    let rig = trimmer(cx, 600, None);
+    let now = clip(&rig, cx);
+    assert_eq!((now.start, now.end, now.head), (570., 600., 570.));
+    assert!(!rig.with(cx, |trim, _, cx| trim.read(cx).zoomed()));
+    assert!(!rig.has(cx, "trim-bar"), "no bar while all is shown");
+}
+
+#[gpui_kit::test]
+fn the_picture_and_the_timeline_look_around_and_never_move_an_end(cx: &mut TestAppContext) {
+    let rig = trimmer(cx, 600, None);
+    let picture = bounds(&rig, cx, "trim-picture").center();
+    drag(&rig, cx, picture, picture - point(px(100.), px(0.)));
+    let looked = clip(&rig, cx);
     assert!(
-        (view.edge_pan(-0.05) + 5.).abs() < 1e-4,
-        "towards the start"
+        (looked.head - (570. - 0.12 * 97.)).abs() < 0.5,
+        "{looked:?}"
     );
+    assert_eq!((looked.start, looked.end), (570., 600.));
+    assert!(!rig.has(cx, "trim-tip"), "the tip goes once it was dragged");
+
+    let track = bounds(&rig, cx, "trim-track");
+    let y = track.origin.y + px(30.);
+    let from = point(px(x_of(&rig, cx, 100.)), y);
+    let to = point(px(x_of(&rig, cx, 300.)), y);
+    drag(&rig, cx, from, to);
+    let looked = clip(&rig, cx);
+    assert!((looked.head - 300.).abs() < 2., "{looked:?}");
+    assert_eq!((looked.start, looked.end), (570., 600.));
+    assert!(rig.events().is_empty());
+}
+
+#[gpui_kit::test]
+fn the_ends_of_a_one_second_clip_do_not_touch(cx: &mut TestAppContext) {
+    let rig = trimmer(cx, 600, None);
+    rig.with(cx, |trim, _, cx| {
+        trim.update(cx, |trim, cx| {
+            trim.set_handle(End::Start, 300., cx);
+            trim.set_handle(End::End, 301., cx);
+        })
+    });
+    let (start, end) = (bounds(&rig, cx, "trim-start"), bounds(&rig, cx, "trim-end"));
+    assert!(start.right() <= end.left() + px(0.5), "{start:?} {end:?}");
+    assert_eq!((start.size.width, end.size.width), (px(44.), px(44.)));
+}
+
+#[gpui_kit::test]
+fn the_zoom_waits_for_the_button_to_come_up(cx: &mut TestAppContext) {
+    let rig = trimmer(cx, 600, None);
+    let from = grip(&rig, cx, End::Start);
+    let to = from + point(px(5.), px(0.));
+    down(&rig, cx, from);
+    moved(&rig, cx, to);
+    assert!(!rig.with(cx, |trim, _, cx| trim.read(cx).zoomed()));
+    up(&rig, cx, to);
+    assert!(
+        rig.with(cx, |trim, _, cx| trim.read(cx).zoomed()),
+        "a short clip: in"
+    );
+}
+
+#[gpui_kit::test]
+fn a_tap_on_an_end_zooms_in_and_changes_no_time(cx: &mut TestAppContext) {
+    let rig = trimmer(cx, 600, None);
+    let at = grip(&rig, cx, End::Start);
+    down(&rig, cx, at);
+    up(&rig, cx, at);
+    let now = clip(&rig, cx);
+    assert_eq!((now.start, now.end), (570., 600.));
+    assert!(rig.with(cx, |trim, _, cx| trim.read(cx).zoomed()));
+    assert!(rig.events().is_empty());
+}
+
+#[gpui_kit::test]
+fn the_zoom_button_and_the_bar_move_the_view_only(cx: &mut TestAppContext) {
+    let rig = trimmer(cx, 600, None);
+    let button = bounds(&rig, cx, "trim-zoom");
+    rig.click(cx, "trim-zoom");
+    let (from, width, _) = shown(&rig, cx);
+    assert!(width < 100., "{width}");
+    assert_eq!(bounds(&rig, cx, "trim-zoom"), button, "it does not move");
+    let before = clip(&rig, cx);
+
+    // Sliding the part in view: the playhead keeps its place on screen.
+    let bar = bounds(&rig, cx, "trim-bar");
+    let share = (before.head - from) / width;
+    let grab = point(
+        bar.left() + bar.size.width * ((from + width / 2.) / 600.) as f32,
+        bar.center().y,
+    );
+    drag(
+        &rig,
+        cx,
+        grab,
+        point(bar.left() + bar.size.width * 0.3, grab.y),
+    );
+    let (slid, wide, _) = shown(&rig, cx);
+    assert_eq!(wide, width);
+    assert!(slid < from - 100., "{slid}");
+    let after = clip(&rig, cx);
+    assert!(((after.head - slid) / wide - share).abs() < 0.01);
+    assert_eq!((after.start, after.end), (before.start, before.end));
+
+    // A tap elsewhere centers that moment; a tap on the clip fits it again.
+    let tap = |rig: &Trimmer, cx: &mut TestAppContext, share: f32| {
+        let at = point(bar.left() + bar.size.width * share, bar.center().y);
+        down(rig, cx, at);
+        up(rig, cx, at);
+    };
+    tap(&rig, cx, 0.6);
+    let (from, width, _) = shown(&rig, cx);
+    assert!((from + width / 2. - 360.).abs() < 2., "{from} {width}");
+    tap(&rig, cx, 0.975);
+    let (from, width, _) = shown(&rig, cx);
+    assert!(from < 570. && from + width > 600. - 1., "{from} {width}");
+    assert!(rig.events().is_empty());
+    rig.click(cx, "trim-zoom");
+    assert!(!rig.with(cx, |trim, _, cx| trim.read(cx).zoomed()));
+}
+
+#[gpui_kit::test]
+fn an_end_held_at_the_side_scrolls_on_at_the_same_zoom(cx: &mut TestAppContext) {
+    let rig = trimmer(cx, 600, None);
+    rig.with(cx, |trim, window, cx| {
+        trim.update(cx, |trim, cx| {
+            trim.set_handle(End::Start, 300., cx);
+            trim.set_handle(End::End, 310., cx);
+            trim.set_head(300., cx);
+            trim.toggle_zoom(window, cx);
+        })
+    });
+    let (from, width, _) = shown(&rig, cx);
+    let at = grip(&rig, cx, End::Start);
+    let track = bounds(&rig, cx, "trim-track");
+    let side = point(track.left() + px(4.), at.y);
+    down(&rig, cx, at);
+    moved(&rig, cx, side);
+    for _ in 0..60 {
+        cx.executor().advance_clock(Duration::from_millis(16));
+        cx.run_until_parked();
+    }
+    let (now, wide, _) = shown(&rig, cx);
+    assert_eq!(wide, width, "the zoom holds");
+    assert!(now < from - 5., "{now} from {from}");
+    assert!(clip(&rig, cx).start < 295.);
+    up(&rig, cx, side);
+    let still = clip(&rig, cx).start;
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert_eq!(clip(&rig, cx).start, still, "let go: it stops");
+}
+
+#[gpui_kit::test]
+fn start_here_past_the_end_opens_the_clip_to_the_newest_and_says_so(cx: &mut TestAppContext) {
+    let rig = trimmer(cx, 600, None);
+    rig.with(cx, |trim, _, cx| {
+        trim.update(cx, |trim, cx| {
+            trim.set_handle(End::End, 580., cx);
+            trim.set_handle(End::Start, 100., cx);
+            trim.set_handle(End::End, 130., cx);
+            trim.set_head(240., cx);
+        })
+    });
+    rig.click(cx, "trim-start-here");
+    let now = clip(&rig, cx);
+    assert_eq!((now.start, now.end), (240., 600.));
+    assert!(rig.has(cx, "trim-note"));
+    rig.with(cx, |trim, _, cx| {
+        trim.update(cx, |trim, cx| trim.set_head(250., cx))
+    });
+    rig.click(cx, "trim-end-here");
+    let now = clip(&rig, cx);
+    assert_eq!((now.start, now.end), (240., 250.));
+    assert!(!rig.has(cx, "trim-note"));
+}
+
+fn key(rig: &Trimmer, cx: &mut TestAppContext, stroke: &'static str) -> bool {
+    let stroke = gpui_kit::Keystroke::parse(stroke).expect("a key");
+    rig.with(cx, move |trim, window, cx| {
+        trim.update(cx, |trim, cx| trim.key(&stroke, window, cx))
+    })
+}
+
+#[gpui_kit::test]
+fn the_keys_move_the_focused_slider(cx: &mut TestAppContext) {
+    let rig = trimmer(cx, 600, None);
+    // The look-through slider has the focus.
+    assert!(key(&rig, cx, "home"));
+    assert_eq!(clip(&rig, cx).head, 0.);
+    for stroke in ["right", "shift-right", "."] {
+        assert!(key(&rig, cx, stroke));
+    }
+    assert!((clip(&rig, cx).head - 11.1).abs() < 1e-6);
+    assert!(key(&rig, cx, "i"));
+    assert_eq!(clip(&rig, cx).start, 11.1);
+    assert!(!key(&rig, cx, "x"));
+    assert!(!key(&rig, cx, "ctrl-i"));
+
+    rig.with(cx, |trim, window, cx| {
+        let focus = trim.read(cx).end_slider();
+        window.focus(&focus, cx);
+    });
+    assert!(key(&rig, cx, "pageup"));
+    assert_eq!(clip(&rig, cx).end, 600.);
+    assert!(key(&rig, cx, "left"));
+    assert!(key(&rig, cx, ","));
+    assert!((clip(&rig, cx).end - 598.9).abs() < 1e-6);
+    assert!(key(&rig, cx, "home"));
+    assert!((clip(&rig, cx).length() - 1.).abs() < 1e-6);
+}
+
+fn opened() -> FakeOpener {
+    FakeOpener::new(Script::video().at(Duration::from_secs(70), PlaybackState::Playing))
+}
+
+#[gpui_kit::test]
+fn play_stops_at_the_clips_end_and_outside_it_plays_on(cx: &mut TestAppContext) {
+    let s = Duration::from_secs;
+    let fake = opened();
+    let rig = trimmer(cx, 100, Some(&fake));
+    rig.with(cx, |trim, _, cx| {
+        trim.update(cx, |trim, cx| {
+            trim.set_handle(End::Start, 40., cx);
+            trim.set_handle(End::End, 60., cx);
+            trim.set_head(40., cx);
+        })
+    });
+    let play = |rig: &Trimmer, cx: &mut TestAppContext| {
+        fake.clear();
+        rig.click(cx, "trim-play");
+    };
+    let reaches = |rig: &Trimmer, cx: &mut TestAppContext, at| {
+        rig.with(cx, |_, _, _| fake.handle().emit(PlayerEvent::Position(at)));
+    };
+    let paused = |rig: &Trimmer, cx: &mut TestAppContext| {
+        rig.with(cx, |_, _, _| {
+            fake.handle()
+                .emit(PlayerEvent::State(PlaybackState::Paused))
+        });
+    };
+    cx.executor().advance_clock(s(1));
+    cx.run_until_parked();
+    play(&rig, cx);
+    assert_eq!(fake.calls(), [Call::Play]);
+    reaches(&rig, cx, s(60));
+    assert_eq!(
+        fake.calls()[1..],
+        [Call::Pause, Call::Seek(s(60))],
+        "the clip's end"
+    );
+    paused(&rig, cx);
+    assert_eq!(clip(&rig, cx).head, 60.);
+
+    // Parked at the end, Play starts the clip again.
+    play(&rig, cx);
+    assert_eq!(fake.calls(), [Call::Seek(s(40)), Call::Play]);
+    play(&rig, cx);
+    assert_eq!(fake.calls(), [Call::Pause]);
+    paused(&rig, cx);
+
+    // Outside the clip it plays on to the replay's end.
+    rig.with(cx, |trim, _, cx| {
+        trim.update(cx, |trim, cx| trim.set_head(70., cx))
+    });
+    cx.executor().advance_clock(s(1));
+    cx.run_until_parked();
+    play(&rig, cx);
+    reaches(&rig, cx, s(75));
+    assert_eq!(fake.calls(), [Call::Play]);
+}
+
+#[gpui_kit::test]
+fn a_hundred_looks_in_a_second_end_on_the_last(cx: &mut TestAppContext) {
+    let fake = opened();
+    let rig = trimmer(cx, 600, Some(&fake));
+    rig.with(cx, |trim, _, cx| {
+        trim.update(cx, |trim, cx| trim.set_local(cx))
+    });
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    fake.clear();
+    for step in 1..=100 {
+        rig.with(cx, move |trim, _, cx| {
+            trim.update(cx, |trim, cx| trim.set_head(f64::from(step), cx))
+        });
+        cx.executor().advance_clock(Duration::from_millis(10));
+        cx.run_until_parked();
+    }
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    let calls = fake.calls();
+    assert_eq!(calls.last(), Some(&Call::Seek(Duration::from_secs(100))));
+    assert!((20..=34).contains(&calls.len()), "{}", calls.len());
+}
+
+#[gpui_kit::test]
+fn a_snapshot_from_the_server_is_looked_through_less_often(cx: &mut TestAppContext) {
+    let fake = opened();
+    let rig = trimmer(cx, 600, Some(&fake));
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    fake.clear();
+    for step in 1..=10 {
+        rig.with(cx, move |trim, _, cx| {
+            trim.update(cx, |trim, cx| trim.set_head(f64::from(step), cx))
+        });
+    }
+    assert_eq!(fake.calls(), [Call::Seek(Duration::from_secs(1))]);
+    cx.executor().advance_clock(Duration::from_millis(150));
+    cx.run_until_parked();
+    assert_eq!(fake.calls()[1..], [Call::Seek(Duration::from_secs(10))]);
+}
+
+#[gpui_kit::test]
+fn the_film_and_loudness_are_taken_when_given(cx: &mut TestAppContext) {
+    let rig = trimmer(cx, 600, None);
+    let counts = |rig: &Trimmer, cx: &mut TestAppContext| {
+        rig.with(cx, |trim, _, cx| trim.read(cx).overview_counts())
+    };
+    assert_eq!(counts(&rig, cx), (0, 0));
+    let still = |bgra: Vec<u8>| FilmStill {
+        at_ms: 0,
+        width: 2,
+        height: 1,
+        bgra: bgra.into(),
+    };
+    rig.with(cx, |trim, _, cx| {
+        trim.update(cx, |trim, cx| {
+            trim.set_overview(
+                Some(ReplayOverview {
+                    // The second has too few bytes for its size.
+                    stills: vec![still(vec![0; 8]), still(vec![0; 3])],
+                    loudness: vec![0.5; 400],
+                }),
+                cx,
+            )
+        })
+    });
+    assert_eq!(counts(&rig, cx), (1, 400));
+    assert!(rig.has(cx, "trim-track"));
+}
+
+#[gpui_kit::test]
+fn the_dialog_fits_1280_by_800_and_its_button_says_the_length(cx: &mut TestAppContext) {
+    let rig = crate::dms::rig::rig_sized(cx, 1280., 800., CaptureReplayDialog::new);
+    rig.with(cx, |dialog, window, cx| {
+        let opener = std::rc::Rc::new(FakeOpener::new(Script::video()));
+        let players = Players::new(
+            crate::kit::story_server(),
+            opener,
+            VideoFrames::for_window(window),
+        );
+        dialog.update(cx, |dialog, cx| {
+            dialog.set_players(Some(players), cx);
+            dialog.set_sound(
+                Some(SoundChoices {
+                    system: true,
+                    microphone: true,
+                    voices: true,
+                }),
+                cx,
+            );
+            dialog.set_state(
+                semaphore_core::model::ReplayState::Recording {
+                    session_id: "s".into(),
+                },
+                session(600),
+                cx,
+            );
+            let generation = dialog
+                .trim()
+                .read(cx)
+                .pending_snapshot()
+                .expect("asked for");
+            let snapshot = ReplaySnapshot {
+                snapshot_id: "s".into(),
+                duration_seconds: 600,
+                start_ms: 0,
+            };
+            dialog.set_snapshot(generation, Ok(ReplaySnapshotResult::Ready { snapshot }), cx);
+        })
+    });
+    let found = rig.with(cx, |_, window, _| {
+        (
+            window.find("capture-body").bounds(),
+            window.find("trim-clip-line").bounds(),
+            window.find("capture-target-download").bounds(),
+            window.find("capture-go").bounds(),
+            window.find("capture-go").label().map(str::to_owned),
+        )
+    });
+    let (body, line, last, go, label) = found;
+    assert!(line.bottom() <= body.bottom(), "{line:?} in {body:?}");
+    assert!(last.bottom() <= body.bottom(), "{last:?} in {body:?}");
+    assert!(go.bottom() <= px(800.), "{go:?}");
+    assert_eq!(label.as_deref(), Some("Capture 30 s"));
+    assert!(rig.has(cx, "capture-sound"));
+    rig.click(cx, "capture-sound-voices");
+    rig.with(cx, |dialog, _, cx| {
+        assert_eq!(
+            dialog.read(cx).sound().map(|sound| sound.voices),
+            Some(false)
+        );
+    });
+    // Without the choice, no switches.
+    rig.with(cx, |dialog, _, cx| {
+        dialog.update(cx, |dialog, cx| dialog.set_sound(None, cx))
+    });
+    assert!(!rig.has(cx, "capture-sound"));
+}
+
+#[gpui_kit::test]
+fn the_three_sliders_say_their_names_and_values(cx: &mut TestAppContext) {
+    let rig = trimmer(cx, 600, None);
+    let said = rig.with(cx, |_, window, _| {
+        ["trim-look", "trim-start", "trim-end"].map(|id| {
+            let found = window.find(id);
+            (
+                found.label().map(str::to_owned),
+                found.value().map(str::to_owned),
+            )
+        })
+    });
+    let text = |name: &str, value: &str| (Some(name.to_owned()), Some(value.to_owned()));
+    assert_eq!(
+        said,
+        [
+            text("Look through the replay", "9:30.0, 30 s ago, in your clip"),
+            text("Clip start", "9:30.0, clip is 30 s"),
+            text("Clip end", "10:00.0, clip is 30 s"),
+        ]
+    );
+}
+
+#[gpui_kit::test]
+fn a_replay_shorter_than_any_zoom_is_shown_whole(cx: &mut TestAppContext) {
+    let rig = trimmer(cx, 8, None);
+    let now = clip(&rig, cx);
+    assert_eq!((now.start, now.end), (0., 8.));
+    let (from, width, wide) = shown(&rig, cx);
+    assert!(
+        from <= 0. && from + width >= 8. && width < 10.,
+        "{from} {width} {wide}"
+    );
+    // Both ends stop at the replay's own.
+    drag_end(&rig, cx, End::Start, -5., 0.);
+    drag_end(&rig, cx, End::End, 20., 0.);
+    let now = clip(&rig, cx);
+    assert_eq!((now.start, now.end), (0., 8.));
+}
+
+#[gpui_kit::test]
+fn letters_typed_into_the_name_are_not_the_trimmers(cx: &mut TestAppContext) {
+    let rig = crate::dms::rig::rig_sized(cx, 1280., 800., CaptureReplayDialog::new);
+    rig.with(cx, |dialog, _, cx| {
+        dialog.update(cx, |dialog, cx| {
+            dialog.set_state(
+                semaphore_core::model::ReplayState::Recording {
+                    session_id: "s".into(),
+                },
+                session(600),
+                cx,
+            );
+            let generation = dialog
+                .trim()
+                .read(cx)
+                .pending_snapshot()
+                .expect("asked for");
+            let snapshot = ReplaySnapshot {
+                snapshot_id: "s".into(),
+                duration_seconds: 600,
+                start_ms: 0,
+            };
+            dialog.set_snapshot(generation, Ok(ReplaySnapshotResult::Ready { snapshot }), cx);
+            dialog
+                .trim()
+                .clone()
+                .update(cx, |trim, cx| trim.set_head(590., cx));
+        })
+    });
+    let held = |rig: &Rig<CaptureReplayDialog, crate::replay::CaptureEvent>,
+                cx: &mut TestAppContext| {
+        rig.with(cx, |dialog, _, cx| {
+            dialog.read(cx).trim().read(cx).clip().expect("a clip")
+        })
+    };
+    let press = |rig: &Rig<CaptureReplayDialog, crate::replay::CaptureEvent>,
+                 cx: &mut TestAppContext| {
+        cx.simulate_keystrokes(rig.window, "i");
+    };
+    rig.click(cx, "capture-name");
+    press(&rig, cx);
+    assert_eq!(held(&rig, cx).start, 570., "typed, not taken as Start here");
+    rig.click(cx, "trim-play");
+    press(&rig, cx);
+    assert_eq!(held(&rig, cx).start, 590.);
 }
