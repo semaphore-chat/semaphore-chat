@@ -10,7 +10,12 @@ import {
   readImageSizeFromFile,
 } from '@/common/utils/image-header.util';
 import { mediaProcessSlots } from '@/common/utils/process-slots.util';
-import type { MediaDimensions } from './media-dimensions.service';
+import {
+  dimensionsFromProbe,
+  isHeic,
+  MEDIA_PROBE_TIMEOUT_MS,
+  type MediaDimensions,
+} from './media-dimensions.service';
 
 /**
  * Thumbnails are JPEGs whose longest side is at most this many pixels,
@@ -26,6 +31,8 @@ const THUMBNAIL_TIMEOUT_MS = 30_000;
  * Fits the frame inside a 480×480 box without cropping and, because the
  * source dimensions are part of the expressions, without ever upscaling.
  * Works for both orientations (the box is a bound, not a target size).
+ * Used as a complex filter so it can consume the HEIF demuxer's assembled
+ * tile grid graph as well as an ordinary single-stream image.
  */
 const IMAGE_THUMBNAIL_SCALE = `scale='min(${THUMBNAIL_MAX_DIMENSION},iw)':'min(${THUMBNAIL_MAX_DIMENSION},ih)':force_original_aspect_ratio=decrease`;
 
@@ -102,9 +109,11 @@ export class ThumbnailService {
    * default and is never disabled here, because rotated phone photos are the
    * common case) and `-map_metadata -1` keeps that EXIF out of the output,
    * otherwise browsers would rotate the already-rotated thumbnail again.
-   * The frame is fitted into a 480×480 box on its longest side, so portrait
-   * and landscape images both stay bounded, and small images are never
-   * enlarged.
+   * The scale runs as a complex filter, whose unlabeled input binds to the
+   * assembled tile grid for a tiled HEIC and to the stream for every other
+   * image. The frame is fitted into a 480×480 box on its longest side, so
+   * portrait and landscape images both stay bounded, and small images are
+   * never enlarged.
    *
    * Best-effort: a non-raster MIME type, an image whose longest side is
    * already within the bound, a decode failure, or a storage failure all
@@ -135,14 +144,39 @@ export class ThumbnailService {
       return null;
     }
 
-    // Never decode an image the header says is over the pixel cap; with no
-    // known dimensions the header is the only size there is.
+    // Refuse an image the header says is over the pixel cap before starting
+    // a process.
     const headerSize = await readImageSizeFromFile(filePath);
     if (exceedsMediaPixelCap(headerSize)) {
       this.logger.debug(
         `Skipping thumbnail for file ${fileId}: ${headerSize!.width}×${headerSize!.height} is over the pixel cap`,
       );
       return null;
+    }
+
+    // FFmpeg checks the cap per tile, so the whole picture's size has to be
+    // known before a HEIC is decoded.
+    let wholeSize: MediaDimensions | null = dimensions ?? null;
+    if (exceedsMediaPixelCap(wholeSize)) {
+      this.logger.debug(
+        `Skipping thumbnail for file ${fileId}: ${wholeSize!.width}×${wholeSize!.height} is over the pixel cap`,
+      );
+      return null;
+    }
+    if (!wholeSize && isHeic(mimeType)) {
+      wholeSize = await this.probeImageDimensions(filePath);
+      if (!wholeSize) {
+        this.logger.debug(
+          `Skipping thumbnail for file ${fileId}: could not read the HEIC dimensions`,
+        );
+        return null;
+      }
+      if (exceedsMediaPixelCap(wholeSize)) {
+        this.logger.debug(
+          `Skipping thumbnail for file ${fileId}: ${wholeSize.width}×${wholeSize.height} is over the pixel cap`,
+        );
+        return null;
+      }
     }
 
     return this.generateThumbnail(
@@ -160,8 +194,10 @@ export class ThumbnailService {
           '-y',
           '-frames:v',
           '1',
-          '-vf',
-          IMAGE_THUMBNAIL_SCALE,
+          '-filter_complex',
+          `${IMAGE_THUMBNAIL_SCALE}[thumbnail]`,
+          '-map',
+          '[thumbnail]',
           '-map_metadata',
           '-1', // No EXIF (orientation) in the thumbnail
           '-f',
@@ -177,6 +213,26 @@ export class ThumbnailService {
   private isRasterImage(mimeType: string): boolean {
     const type = (mimeType ?? '').toLowerCase();
     return type.startsWith('image/') && !type.startsWith('image/svg');
+  }
+
+  private async probeImageDimensions(
+    filePath: string,
+  ): Promise<MediaDimensions | null> {
+    try {
+      const probe = await mediaProcessSlots.run(() =>
+        this.ffmpegProvider.probeStreams(filePath, MEDIA_PROBE_TIMEOUT_MS, {
+          tiles: true,
+        }),
+      );
+      return dimensionsFromProbe(probe);
+    } catch (error) {
+      this.logger.debug(
+        `Could not probe dimensions of ${filePath}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      return null;
+    }
   }
 
   /** True when both known display dimensions are at or below the bound. */
