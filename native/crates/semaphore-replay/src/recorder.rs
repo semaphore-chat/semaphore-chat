@@ -1,0 +1,870 @@
+//! The recorder: a writer thread, a byte-bounded queue, rolling files and eviction.
+
+use crate::Error;
+use crate::format::{CodecParams, Header, MAX_RECORD_BYTES, Track, write_header, write_record};
+use crate::limits::{Clock, DiskSpace, Limits, OsDiskSpace, SystemClock};
+use crate::store::{FolderLock, LOCK_NAME, NewEntry, Snapshot, Store};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::fs::{File, OpenOptions, TryLockError};
+use std::io::{self, Write as _};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, SyncSender};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::JoinHandle;
+
+/// Why recording stopped by itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StopReason {
+    /// Free space fell below [`Limits::min_free_after`].
+    LowSpace,
+    /// A write failed.
+    WriteError(String),
+}
+
+/// The recorder's state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RecorderState {
+    Recording,
+    Stopped(StopReason),
+}
+
+/// Counters for dropped records.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Stats {
+    /// Records dropped for any reason.
+    pub dropped: u64,
+    /// Records dropped because the writer queue was full.
+    pub dropped_queue: u64,
+}
+
+struct QueueState {
+    events: VecDeque<Event>,
+    bytes: usize,
+    video_dropping: bool,
+    forbidden: HashSet<String>,
+    closed: bool,
+}
+
+enum Event {
+    Push(Item),
+    Flush(SyncSender<Option<u32>>),
+    Forget(String, SyncSender<()>),
+    Stop(SyncSender<()>),
+}
+
+struct Item {
+    track: Track,
+    params: CodecParams,
+    keyframe: bool,
+    time: u64,
+    data: Vec<u8>,
+}
+
+struct Shared {
+    base: PathBuf,
+    dir: PathBuf,
+    limits: Limits,
+    clock: Arc<dyn Clock>,
+    disk: Arc<dyn DiskSpace>,
+    queue: Mutex<QueueState>,
+    cv: Condvar,
+    store: Arc<Mutex<Store>>,
+    state: Mutex<RecorderState>,
+    stats: Mutex<Stats>,
+}
+
+impl Shared {
+    fn count_drop(&self, queue_full: bool) {
+        if let Ok(mut stats) = self.stats.lock() {
+            stats.dropped += 1;
+            if queue_full {
+                stats.dropped_queue += 1;
+            }
+        }
+    }
+}
+
+/// Keeps the last ten minutes of a recording on disk as small rolling files.
+pub struct Recorder {
+    shared: Arc<Shared>,
+    folder: Arc<FolderLock>,
+    thread: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl Recorder {
+    /// Start a recorder in a new folder under `base` with the system clock and free space.
+    pub fn open(base: &Path, limits: Limits) -> Result<Self, Error> {
+        Self::open_with(base, limits, Arc::new(SystemClock), Arc::new(OsDiskSpace))
+    }
+
+    /// Start a recorder with a caller-supplied clock and free-space source.
+    pub fn open_with(
+        base: &Path,
+        limits: Limits,
+        clock: Arc<dyn Clock>,
+        disk: Arc<dyn DiskSpace>,
+    ) -> Result<Self, Error> {
+        std::fs::create_dir_all(base)?;
+        let free = disk.free_bytes(base)?;
+        if free < limits.min_free_to_start {
+            return Err(Error::LowSpace {
+                free,
+                needed: limits.min_free_to_start,
+            });
+        }
+        let (dir, lock) = create_session_folder(base)?;
+        let folder = FolderLock::new(dir.clone(), lock);
+        let shared = Arc::new(Shared {
+            base: base.to_path_buf(),
+            dir,
+            limits,
+            clock,
+            disk,
+            queue: Mutex::new(QueueState {
+                events: VecDeque::new(),
+                bytes: 0,
+                video_dropping: false,
+                forbidden: HashSet::new(),
+                closed: false,
+            }),
+            cv: Condvar::new(),
+            store: Arc::new(Mutex::new(Store::new())),
+            state: Mutex::new(RecorderState::Recording),
+            stats: Mutex::new(Stats::default()),
+        });
+        let writer_shared = Arc::clone(&shared);
+        let handle = std::thread::Builder::new()
+            .name("replay-writer".into())
+            .spawn(move || run_writer(writer_shared))?;
+        Ok(Self {
+            shared,
+            folder,
+            thread: Mutex::new(Some(handle)),
+        })
+    }
+
+    /// Push one H.264 video frame. A change of size or codec parameters starts a new part.
+    pub fn push_video(&self, width: u32, height: u32, keyframe: bool, data: &[u8]) {
+        let time = self.shared.clock.now_micros();
+        let params = CodecParams::Video { width, height };
+        self.offer(Track::Video, params, keyframe, time, data);
+    }
+
+    /// Push one Opus packet for an audio track. `Track::Video` is ignored.
+    pub fn push_audio(&self, track: Track, sample_rate: u32, channels: u16, data: &[u8]) {
+        if matches!(track, Track::Video) {
+            return;
+        }
+        let time = self.shared.clock.now_micros();
+        let params = CodecParams::Audio {
+            sample_rate,
+            channels,
+        };
+        self.offer(track, params, false, time, data);
+    }
+
+    fn offer(&self, track: Track, params: CodecParams, keyframe: bool, time: u64, data: &[u8]) {
+        offer(&self.shared, track, params, keyframe, time, data);
+    }
+
+    /// Flush the queue and return a handle to the latest part's files as they are now.
+    ///
+    /// `None` when nothing has been written for the latest part or the recorder stopped.
+    pub fn snapshot(&self) -> Option<Snapshot> {
+        let part = self.flush_part()?;
+        let mut store = self.shared.store.lock().unwrap();
+        let held = store.take_snapshot(part);
+        if held.is_empty() {
+            return None;
+        }
+        Some(Snapshot::new(
+            Arc::clone(&self.shared.store),
+            Arc::clone(&self.folder),
+            held,
+        ))
+    }
+
+    fn flush_part(&self) -> Option<u32> {
+        let mut queue = self.shared.queue.lock().ok()?;
+        if queue.closed {
+            return None;
+        }
+        let (sender, receiver) = mpsc::sync_channel(1);
+        queue.events.push_back(Event::Flush(sender));
+        self.shared.cv.notify_one();
+        drop(queue);
+        receiver.recv().ok().flatten()
+    }
+
+    /// Stop recording one person at once: queued data is dropped and their files are deleted,
+    /// also from living snapshots.
+    pub fn forget(&self, person: &str) {
+        let mut queue = match self.shared.queue.lock() {
+            Ok(queue) => queue,
+            Err(_) => return,
+        };
+        drain_person(&mut queue, person);
+        if queue.closed {
+            return;
+        }
+        let (sender, receiver) = mpsc::sync_channel(1);
+        queue
+            .events
+            .push_back(Event::Forget(person.to_owned(), sender));
+        self.shared.cv.notify_one();
+        drop(queue);
+        let _ = receiver.recv();
+    }
+
+    /// Start recording a person again after [`Recorder::forget`].
+    pub fn allow(&self, person: &str) {
+        if let Ok(mut queue) = self.shared.queue.lock() {
+            queue.forbidden.remove(person);
+        }
+    }
+
+    /// End recording and delete every file not held by a snapshot. Dropping does the same.
+    pub fn stop(&self) {
+        self.stop_writer();
+        self.shared.store.lock().unwrap().cleanup_stop();
+    }
+
+    fn stop_writer(&self) {
+        let mut queue = match self.shared.queue.lock() {
+            Ok(queue) => queue,
+            Err(_) => return,
+        };
+        if !queue.closed {
+            let (sender, receiver) = mpsc::sync_channel(1);
+            queue.events.push_back(Event::Stop(sender));
+            self.shared.cv.notify_one();
+            drop(queue);
+            let _ = receiver.recv();
+            if let Ok(mut queue) = self.shared.queue.lock() {
+                queue.closed = true;
+            }
+        } else {
+            drop(queue);
+        }
+        if let Ok(mut thread) = self.thread.lock()
+            && let Some(handle) = thread.take()
+        {
+            let _ = handle.join();
+        }
+    }
+
+    /// The recorder's current state.
+    pub fn state(&self) -> RecorderState {
+        self.shared
+            .state
+            .lock()
+            .map(|state| state.clone())
+            .unwrap_or(RecorderState::Stopped(StopReason::WriteError(
+                "state lock failed".into(),
+            )))
+    }
+
+    /// Dropped-record counters.
+    pub fn stats(&self) -> Stats {
+        self.shared
+            .stats
+            .lock()
+            .map(|stats| *stats)
+            .unwrap_or_default()
+    }
+}
+
+impl Drop for Recorder {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+struct OpenFile {
+    id: u64,
+    part: u32,
+    file: File,
+    start: u64,
+    last: u64,
+    bytes: u64,
+    params: CodecParams,
+}
+
+struct Writer {
+    shared: Arc<Shared>,
+    open: HashMap<Track, OpenFile>,
+    sequences: HashMap<Track, u64>,
+    part: u32,
+    video_params: Option<CodecParams>,
+    last_free_check: u64,
+    stopped: bool,
+}
+
+fn drain_person(queue: &mut QueueState, person: &str) {
+    queue.forbidden.insert(person.to_owned());
+    let track = Track::Person(person.to_owned());
+    let mut kept = VecDeque::with_capacity(queue.events.len());
+    let mut bytes = 0usize;
+    while let Some(event) = queue.events.pop_front() {
+        match &event {
+            Event::Push(item) if item.track == track => {}
+            Event::Push(item) => {
+                bytes += item.data.len();
+                kept.push_back(event);
+            }
+            _ => kept.push_back(event),
+        }
+    }
+    queue.events = kept;
+    queue.bytes = bytes;
+}
+
+fn offer(
+    shared: &Shared,
+    track: Track,
+    params: CodecParams,
+    keyframe: bool,
+    time: u64,
+    data: &[u8],
+) {
+    if data.len() > MAX_RECORD_BYTES {
+        shared.count_drop(false);
+        return;
+    }
+    let mut queue = match shared.queue.lock() {
+        Ok(queue) => queue,
+        Err(_) => return,
+    };
+    if queue.closed {
+        return;
+    }
+    if let Track::Person(id) = &track
+        && queue.forbidden.contains(id)
+    {
+        return;
+    }
+    let size = data.len();
+    let cap = shared.limits.queue_bytes;
+    let fits = size <= cap && queue.bytes + size <= cap;
+    let video = matches!(track, Track::Video);
+    if video {
+        if queue.video_dropping {
+            if !(keyframe && fits) {
+                drop(queue);
+                shared.count_drop(true);
+                return;
+            }
+            queue.video_dropping = false;
+        } else if !fits {
+            queue.video_dropping = true;
+            drop(queue);
+            shared.count_drop(true);
+            return;
+        }
+    } else if !fits {
+        drop(queue);
+        shared.count_drop(true);
+        return;
+    }
+    queue.bytes += size;
+    queue.events.push_back(Event::Push(Item {
+        track,
+        params,
+        keyframe,
+        time,
+        data: data.to_vec(),
+    }));
+    shared.cv.notify_one();
+}
+
+fn run_writer(shared: Arc<Shared>) {
+    let last_free_check = shared.clock.now_micros();
+    let mut writer = Writer {
+        shared,
+        open: HashMap::new(),
+        sequences: HashMap::new(),
+        part: 0,
+        video_params: None,
+        last_free_check,
+        stopped: false,
+    };
+    loop {
+        let event = {
+            let mut queue = match writer.shared.queue.lock() {
+                Ok(queue) => queue,
+                Err(_) => return,
+            };
+            while queue.events.is_empty() && !queue.closed {
+                queue = match writer.shared.cv.wait(queue) {
+                    Ok(queue) => queue,
+                    Err(_) => return,
+                };
+            }
+            if queue.events.is_empty() {
+                break;
+            }
+            let event = match queue.events.pop_front() {
+                Some(event) => event,
+                None => break,
+            };
+            if let Event::Push(item) = &event {
+                queue.bytes = queue.bytes.saturating_sub(item.data.len());
+            }
+            event
+        };
+        match event {
+            Event::Push(item) => writer.write(item),
+            Event::Flush(reply) => {
+                let now = writer.shared.clock.now_micros();
+                writer.check_free(now);
+                if writer.stopped {
+                    let _ = reply.send(None);
+                } else {
+                    writer.flush();
+                    let _ = reply.send(Some(writer.part));
+                }
+            }
+            Event::Forget(person, reply) => {
+                writer.forget(&person);
+                let _ = reply.send(());
+            }
+            Event::Stop(reply) => {
+                writer.flush();
+                writer.close_all();
+                let _ = reply.send(());
+                break;
+            }
+        }
+    }
+}
+
+impl Writer {
+    fn write(&mut self, item: Item) {
+        if self.stopped {
+            return;
+        }
+        self.check_free(item.time);
+        if self.stopped {
+            return;
+        }
+        if matches!(item.track, Track::Video) {
+            let changed = self.video_params.as_ref() != Some(&item.params);
+            if changed {
+                if self.video_params.is_some() {
+                    self.close_all();
+                    self.part += 1;
+                }
+                self.video_params = Some(item.params.clone());
+            }
+        }
+        let roll = Limits::micros(self.shared.limits.roll_interval);
+        let needs_new = match self.open.get(&item.track) {
+            Some(open) => {
+                item.time.saturating_sub(open.start) >= roll
+                    || open.part != self.part
+                    || open.params != item.params
+            }
+            None => false,
+        };
+        if needs_new {
+            self.close_track(&item.track);
+        }
+        if !self.open.contains_key(&item.track) {
+            if matches!(item.track, Track::Video) && !item.keyframe {
+                self.shared.count_drop(false);
+                return;
+            }
+            if let Err(error) = self.open_new(&item) {
+                self.fail(StopReason::WriteError(error.to_string()));
+                return;
+            }
+        }
+        let result = match self.open.get_mut(&item.track) {
+            Some(open) => {
+                match write_record(&mut open.file, item.time, item.keyframe, &item.data) {
+                    Ok(written) => {
+                        open.last = item.time;
+                        open.bytes += written;
+                        Ok((open.id, open.last, open.bytes))
+                    }
+                    Err(error) => Err(error),
+                }
+            }
+            None => return,
+        };
+        match result {
+            Ok((id, last, bytes)) => {
+                if let Ok(mut store) = self.shared.store.lock() {
+                    store.update(id, last, bytes);
+                }
+                self.evict(item.time);
+            }
+            Err(error) => self.fail(StopReason::WriteError(error.to_string())),
+        }
+    }
+
+    fn check_free(&mut self, now: u64) {
+        let interval = Limits::micros(self.shared.limits.free_check_interval);
+        if now.saturating_sub(self.last_free_check) < interval {
+            return;
+        }
+        self.last_free_check = now;
+        if let Ok(free) = self.shared.disk.free_bytes(&self.shared.base)
+            && free < self.shared.limits.min_free_after
+        {
+            self.fail(StopReason::LowSpace);
+        }
+    }
+
+    fn evict(&mut self, now: u64) {
+        let Ok(mut store) = self.shared.store.lock() else {
+            return;
+        };
+        let keep = Limits::micros(self.shared.limits.keep);
+        store.evict_age(now, keep);
+        store.evict_size(self.shared.limits.max_total_bytes);
+    }
+
+    fn open_new(&mut self, item: &Item) -> io::Result<()> {
+        let sequence = self.sequences.entry(item.track.clone()).or_insert(0);
+        let number = *sequence;
+        *sequence += 1;
+        let name = format!("{}-{number}.rec", item.track.file_prefix());
+        let path = self.shared.dir.join(name);
+        let mut file = create_private_file(&path)?;
+        let header = Header {
+            track: item.track.clone(),
+            part: self.part,
+            params: item.params.clone(),
+        };
+        let header_len = match write_header(&mut file, &header) {
+            Ok(len) => len,
+            Err(error) => {
+                drop(file);
+                let _ = std::fs::remove_file(&path);
+                return Err(error);
+            }
+        };
+        let id = match self.shared.store.lock() {
+            Ok(mut store) => store.add(NewEntry {
+                track: item.track.clone(),
+                part: self.part,
+                path: path.clone(),
+                first: item.time,
+                bytes: header_len,
+            }),
+            Err(_) => {
+                let _ = std::fs::remove_file(&path);
+                return Err(io::Error::other("store lock failed"));
+            }
+        };
+        self.open.insert(
+            item.track.clone(),
+            OpenFile {
+                id,
+                part: self.part,
+                file,
+                start: item.time,
+                last: item.time,
+                bytes: header_len,
+                params: item.params.clone(),
+            },
+        );
+        Ok(())
+    }
+
+    fn close_track(&mut self, track: &Track) {
+        if let Some(open) = self.open.remove(track) {
+            if let Ok(mut store) = self.shared.store.lock() {
+                store.close(open.id);
+            }
+            drop(open);
+        }
+    }
+
+    fn close_all(&mut self) {
+        let open = std::mem::take(&mut self.open);
+        if let Ok(mut store) = self.shared.store.lock() {
+            for file in open.values() {
+                store.close(file.id);
+            }
+        }
+        drop(open);
+    }
+
+    fn flush(&mut self) {
+        let mut failed = None;
+        for open in self.open.values_mut() {
+            if let Err(error) = open.file.flush() {
+                failed = Some(error);
+                break;
+            }
+        }
+        if let Some(error) = failed {
+            self.fail(StopReason::WriteError(error.to_string()));
+        }
+    }
+
+    fn forget(&mut self, person: &str) {
+        let track = Track::Person(person.to_owned());
+        if let Some(open) = self.open.remove(&track) {
+            if let Ok(mut store) = self.shared.store.lock() {
+                store.close(open.id);
+                store.forget_person(person);
+            }
+            drop(open);
+        } else if let Ok(mut store) = self.shared.store.lock() {
+            store.forget_person(person);
+        }
+    }
+
+    fn fail(&mut self, reason: StopReason) {
+        if self.stopped {
+            return;
+        }
+        self.stopped = true;
+        if let Ok(mut state) = self.shared.state.lock() {
+            *state = RecorderState::Stopped(reason);
+        }
+        self.close_all();
+        let pending = match self.shared.queue.lock() {
+            Ok(mut queue) => {
+                queue.closed = true;
+                queue.video_dropping = false;
+                queue.bytes = 0;
+                queue.events.drain(..).collect::<Vec<_>>()
+            }
+            Err(_) => Vec::new(),
+        };
+        for event in pending {
+            match event {
+                Event::Flush(reply) => {
+                    let _ = reply.send(None);
+                }
+                Event::Forget(_, reply) | Event::Stop(reply) => {
+                    let _ = reply.send(());
+                }
+                Event::Push(_) => {}
+            }
+        }
+        self.shared.cv.notify_all();
+    }
+}
+
+fn create_session_folder(base: &Path) -> io::Result<(PathBuf, File)> {
+    for _ in 0..8 {
+        let mut random = [0u8; 8];
+        getrandom::fill(&mut random).map_err(|error| io::Error::other(error.to_string()))?;
+        let name = format!("{}-{}", std::process::id(), hex16(&random));
+        let dir = base.join(name);
+        match create_private_dir(&dir) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+        let lock_path = dir.join(LOCK_NAME);
+        let lock = match open_lock_file(&lock_path) {
+            Ok(lock) => lock,
+            Err(error) => {
+                let _ = std::fs::remove_dir(&dir);
+                return Err(error);
+            }
+        };
+        match lock.try_lock() {
+            Ok(()) => return Ok((dir, lock)),
+            Err(TryLockError::WouldBlock) => {
+                drop(lock);
+                let _ = std::fs::remove_dir(&dir);
+            }
+            Err(TryLockError::Error(error)) => {
+                drop(lock);
+                let _ = std::fs::remove_dir(&dir);
+                return Err(error);
+            }
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "could not create a replay folder",
+    ))
+}
+
+fn hex16(bytes: &[u8; 8]) -> String {
+    let mut out = String::with_capacity(16);
+    for byte in bytes {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    out
+}
+
+fn create_private_dir(dir: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        let mut builder = std::fs::DirBuilder::new();
+        builder.mode(0o700);
+        builder.create(dir)?;
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::create_dir(dir)
+    }
+}
+
+fn create_private_file(path: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let file = options.open(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = file.set_permissions(std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(file)
+}
+
+fn open_lock_file(path: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let file = options.open(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = file.set_permissions(std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(file)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    struct FakeClock(AtomicU64);
+
+    impl FakeClock {
+        fn new() -> Self {
+            Self(AtomicU64::new(0))
+        }
+    }
+
+    impl Clock for FakeClock {
+        fn now_micros(&self) -> u64 {
+            self.0.load(Ordering::SeqCst)
+        }
+    }
+
+    fn test_shared(queue_bytes: usize) -> Shared {
+        let limits = Limits {
+            queue_bytes,
+            ..Limits::default()
+        };
+        Shared {
+            base: PathBuf::new(),
+            dir: PathBuf::new(),
+            limits,
+            clock: Arc::new(FakeClock::new()),
+            disk: Arc::new(crate::limits::OsDiskSpace),
+            queue: Mutex::new(QueueState {
+                events: VecDeque::new(),
+                bytes: 0,
+                video_dropping: false,
+                forbidden: HashSet::new(),
+                closed: false,
+            }),
+            cv: Condvar::new(),
+            store: Arc::new(Mutex::new(Store::new())),
+            state: Mutex::new(RecorderState::Recording),
+            stats: Mutex::new(Stats::default()),
+        }
+    }
+
+    fn audio() -> CodecParams {
+        CodecParams::Audio {
+            sample_rate: 48_000,
+            channels: 1,
+        }
+    }
+
+    fn video() -> CodecParams {
+        CodecParams::Video {
+            width: 64,
+            height: 64,
+        }
+    }
+
+    #[test]
+    fn queue_full_drops_video_until_keyframe_and_counts() {
+        let shared = test_shared(8);
+        // Fill the queue with audio.
+        offer(
+            &shared,
+            Track::Mic,
+            audio(),
+            false,
+            0,
+            &[1, 2, 3, 4, 5, 6, 7, 8],
+        );
+        assert_eq!(shared.queue.lock().unwrap().bytes, 8);
+        // A video keyframe that does not fit starts dropping.
+        offer(&shared, Track::Video, video(), true, 0, &[0; 9]);
+        assert!(shared.queue.lock().unwrap().video_dropping);
+        assert_eq!(
+            *shared.stats.lock().unwrap(),
+            Stats {
+                dropped: 1,
+                dropped_queue: 1
+            }
+        );
+        // Non-keyframes are dropped while the flag is set.
+        offer(&shared, Track::Video, video(), false, 0, &[0; 2]);
+        assert_eq!(shared.stats.lock().unwrap().dropped, 2);
+        // Drain the queue so a keyframe fits; it clears the flag and is queued.
+        {
+            let mut queue = shared.queue.lock().unwrap();
+            queue.events.clear();
+            queue.bytes = 0;
+        }
+        offer(&shared, Track::Video, video(), false, 0, &[0; 2]);
+        assert_eq!(shared.stats.lock().unwrap().dropped, 3);
+        offer(&shared, Track::Video, video(), true, 0, &[0; 2]);
+        assert!(!shared.queue.lock().unwrap().video_dropping);
+        assert_eq!(shared.queue.lock().unwrap().bytes, 2);
+        // An audio packet that does not fit is dropped and counted.
+        offer(&shared, Track::Mic, audio(), false, 0, &[0; 9]);
+        assert_eq!(shared.stats.lock().unwrap().dropped, 4);
+        assert_eq!(shared.stats.lock().unwrap().dropped_queue, 4);
+    }
+
+    #[test]
+    fn forget_drains_the_queue_for_one_person() {
+        let shared = test_shared(1024);
+        let alice = Track::Person("alice".into());
+        offer(&shared, alice.clone(), audio(), false, 0, &[1; 10]);
+        offer(&shared, Track::Mic, audio(), false, 0, &[2; 10]);
+        offer(&shared, alice.clone(), audio(), false, 0, &[3; 10]);
+        {
+            let mut queue = shared.queue.lock().unwrap();
+            drain_person(&mut queue, "alice");
+            assert_eq!(queue.bytes, 10);
+            assert_eq!(queue.events.len(), 1);
+        }
+        // Future pushes for the person are refused; another track still records.
+        offer(&shared, alice, audio(), false, 0, &[4; 10]);
+        assert_eq!(shared.queue.lock().unwrap().events.len(), 1);
+        offer(&shared, Track::Mic, audio(), false, 0, &[5; 10]);
+        assert_eq!(shared.queue.lock().unwrap().bytes, 20);
+    }
+}

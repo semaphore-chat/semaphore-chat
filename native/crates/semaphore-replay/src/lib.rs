@@ -1,0 +1,39 @@
+//! The last ten minutes of a recording, kept on disk as small rolling files.
+//!
+//! Tracks are video (H.264 frames as they come from the encoder), share sound, the user's
+//! microphone and one voice track per other person (Opus packets). Everything is already encoded
+//! when it reaches this crate. The public surface is [`Recorder`], [`Snapshot`], [`RecordReader`],
+//! [`Limits`], [`sweep`] and the file format helpers.
+//!
+//! - Every file starts with a small header (magic, version, track kind, codec parameters and part
+//!   number), then records of length, time in monotonic microseconds, flags and bytes.
+//! - Files roll every 30 seconds of recording time. A video file starts at a keyframe. A change
+//!   of video size or codec parameters starts a new part.
+//! - The writer thread never makes callers wait. When its byte queue is full, video is dropped
+//!   until the next keyframe and audio packets are dropped; both are counted.
+//! - A [`Snapshot`] keeps its files alive through rolling and stop. Dropping it deletes what is
+//!   no longer needed.
+
+mod format;
+mod limits;
+mod recorder;
+mod store;
+
+pub use format::{
+    CodecParams, Header, MAGIC, MAX_RECORD_BYTES, Record, Track, VERSION, decode_person_file,
+    encode_person_file,
+};
+pub use limits::{Clock, DiskSpace, Limits, OsDiskSpace, SystemClock};
+pub use recorder::{Recorder, RecorderState, Stats, StopReason};
+pub use store::{FileSpan, RecordReader, Snapshot, TrackFiles, sweep};
+
+/// Errors from starting a recorder or reading a file header.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("not enough free disk space: {free} bytes free, at least {needed} needed")]
+    LowSpace { free: u64, needed: u64 },
+    #[error("invalid recording file: {0}")]
+    Format(&'static str),
+}
