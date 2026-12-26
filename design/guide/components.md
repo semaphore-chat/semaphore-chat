@@ -919,6 +919,11 @@ keeps clear of the foot action. A pressable tile takes neither. Stories: `kit-me
 `kit-media-tile--corner-actions-focused`. In the native kit these are `.controls(..)` (top left) and the screen's
 own speaker at the bottom right.
 
+**Full screen.** `fullScreen` adds a button in the top corner, before `cornerAction`, that puts the tile's video
+full screen. It belongs to the kit because the kit owns the `<video>`: an iPhone can only show the video element's
+own player full screen. Used for a watched shared screen; not on a pressable tile. Web only: the native clients
+have their own screen viewing. Story: `kit-kitmediatile--full-screen-button`.
+
 **Small tiles.** The tile measures its own width (a container query, widths
 from the avatar, spacing and text tokens). An avatar tile below about 203 px steps
 the avatar from `xl` to `lg`, below about 168 px it also takes the smaller
