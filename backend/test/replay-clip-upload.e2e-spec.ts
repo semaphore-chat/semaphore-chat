@@ -28,15 +28,23 @@ describe('Uploaded clips (e2e)', () => {
   /** A small video made by ffmpeg; `sound` adds that codec's sound track. */
   async function make(
     name: string,
-    {
+    options: {
+      seconds?: number;
+      video?: string[];
+      sound?: string | null;
+      tracks?: number;
+      format?: string;
+      rate?: number;
+    } = {},
+  ) {
+    const {
       seconds = 2,
       video = ['-c:v', 'libx264', '-pix_fmt', 'yuv420p'],
       sound = 'libopus',
       tracks = 1,
       format = 'mp4',
       rate = 10,
-    } = {},
-  ) {
+    } = options;
     const out = join(dir, `${name}.${format}`);
     const audio = sound
       ? ['-f', 'lavfi', '-i', `sine=duration=${Math.min(seconds, 5)}`]
@@ -81,7 +89,6 @@ describe('Uploaded clips (e2e)', () => {
     await make('twoSounds', { tracks: 2 });
     // Eleven minutes of one frame a second: small, and over the length
     await make('long', { seconds: 660, rate: 1, sound: null });
-    await make('mov', { format: 'mov', sound: null });
 
     const community = await f.community();
     communityId = community.id;
