@@ -97,6 +97,9 @@ pub struct Timeouts {
     /// The read deadline of a replay preview snapshot: the server copies the whole buffer before
     /// it answers.
     pub snapshot: Duration,
+    /// The unit of the pauses between a download's tries that add nothing: 1, 2, 4, 8, 16 then 30
+    /// of these, giving up after 120.
+    pub download_step: Duration,
 }
 
 impl Default for Timeouts {
@@ -110,6 +113,7 @@ impl Default for Timeouts {
             upload_stall: Duration::from_secs(120),
             upload_reply: LONG_READ,
             snapshot: Duration::from_secs(180),
+            download_step: Duration::from_secs(1),
         }
     }
 }

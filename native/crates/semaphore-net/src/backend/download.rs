@@ -19,13 +19,13 @@ use semaphore_wire::enums::ErrorCode;
 
 use super::{HttpBackend, failure, is_unauthenticated, session_changed};
 
-/// The pauses between tries that add no bytes; the last repeats.
-const PAUSES_SECS: [u64; 6] = [1, 2, 4, 8, 16, 30];
-/// Time without progress after which a download gives up.
-const GIVE_UP_AFTER: Duration = Duration::from_secs(120);
+/// The pauses between tries that add no bytes, in `Timeouts::download_step`s; the last repeats.
+const PAUSES: [u32; 6] = [1, 2, 4, 8, 16, 30];
+/// Steps without progress after which a download gives up: about two minutes.
+const GIVE_UP_AFTER: u32 = 120;
 /// The most one failed try counts towards [`GIVE_UP_AFTER`]: a machine that slept through a
 /// request doesn't come back to a download already given up.
-const MOST_PER_TRY: Duration = Duration::from_secs(30);
+const MOST_PER_TRY: u32 = 30;
 /// The longest a server's `Retry-After` is waited out.
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
 /// Wait before resuming a connection that broke after adding bytes.
@@ -33,13 +33,21 @@ const RESUME_PAUSE: Duration = Duration::from_millis(250);
 
 /// How long a download has gone without progress, counted in tries and pauses rather than clock
 /// time, so sleep isn't counted.
-#[derive(Default)]
 struct Backoff {
+    step: Duration,
     failures: usize,
     spent: Duration,
 }
 
 impl Backoff {
+    fn new(step: Duration) -> Self {
+        Self {
+            step,
+            failures: 0,
+            spent: Duration::ZERO,
+        }
+    }
+
     /// The pause before another try, after one that `took` this long, or `None` to give up.
     fn after_failure(
         &mut self,
@@ -48,14 +56,14 @@ impl Backoff {
         retry_after: Option<Duration>,
     ) -> Option<Duration> {
         if progressed {
-            *self = Self::default();
+            *self = Self::new(self.step);
             return Some(retry_after.unwrap_or(RESUME_PAUSE));
         }
-        self.spent += took.min(MOST_PER_TRY);
-        if self.spent >= GIVE_UP_AFTER {
+        self.spent += took.min(self.step * MOST_PER_TRY);
+        if self.spent >= self.step * GIVE_UP_AFTER {
             return None;
         }
-        let step = Duration::from_secs(PAUSES_SECS[self.failures.min(PAUSES_SECS.len() - 1)]);
+        let step = self.step * PAUSES[self.failures.min(PAUSES.len() - 1)];
         let pause = step.max(retry_after.unwrap_or_default());
         self.failures += 1;
         self.spent += pause;
@@ -83,7 +91,7 @@ impl HttpBackend {
         writer: Arc<dyn FileWriter>,
         retry_busy: bool,
     ) -> Result<Option<String>, FileDownloadError> {
-        let mut progress = Progress::default();
+        let mut progress = Progress::new(self.inner.timeouts.download_step);
         loop {
             let (client, seen) = self.snapshot().map_err(FileDownloadError::Backend)?;
             match progress.generation {
@@ -279,7 +287,6 @@ impl HttpBackend {
     }
 }
 
-#[derive(Default)]
 struct Progress {
     written: u64,
     total: Option<u64>,
@@ -291,6 +298,18 @@ struct Progress {
 }
 
 impl Progress {
+    fn new(step: Duration) -> Self {
+        Self {
+            written: 0,
+            total: None,
+            etag: None,
+            backoff: Backoff::new(step),
+            refreshed: false,
+            generation: None,
+            content_type: None,
+        }
+    }
+
     /// Starts again from the file's first byte, throwing away what was written.
     fn start_over(&mut self) {
         self.written = 0;
@@ -532,7 +551,7 @@ mod tests {
     /// Tries that fail at once are paused 1, 2, 4, 8, 16 then 30 s, and end after two minutes.
     #[test]
     fn tries_without_progress_back_off_and_give_up_after_two_minutes() {
-        let mut backoff = Backoff::default();
+        let mut backoff = Backoff::new(Duration::from_secs(1));
         let pauses: Vec<u64> = std::iter::from_fn(|| {
             backoff
                 .after_failure(false, Duration::ZERO, None)
@@ -544,7 +563,7 @@ mod tests {
 
     #[test]
     fn progress_starts_the_pauses_again_and_sleep_is_not_counted() {
-        let mut backoff = Backoff::default();
+        let mut backoff = Backoff::new(Duration::from_secs(1));
         for _ in 0..5 {
             backoff.after_failure(false, Duration::ZERO, None).unwrap();
         }
@@ -561,7 +580,7 @@ mod tests {
 
     #[test]
     fn a_retry_after_is_the_pause() {
-        let mut backoff = Backoff::default();
+        let mut backoff = Backoff::new(Duration::from_secs(1));
         let asked = Some(Duration::from_secs(60));
         assert_eq!(backoff.after_failure(false, Duration::ZERO, asked), asked);
         assert_eq!(backoff.after_failure(false, Duration::ZERO, asked), asked);

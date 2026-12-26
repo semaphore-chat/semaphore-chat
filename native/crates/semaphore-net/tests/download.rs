@@ -4,11 +4,13 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use semaphore_core::backend::ReplayBackend;
 use semaphore_core::backend::{
     BackendError, FileDownloadError, FileWriteError, FileWriter, FilesBackend, SessionBackend,
 };
 use semaphore_fake_server::{FakeServer, Record, ScenarioSource};
 use semaphore_net::{ClientInfo, HttpBackend, Timeouts};
+use semaphore_wire::enums::ReplayDurationMinutes;
 use semaphore_wire::types as wire;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -276,6 +278,7 @@ async fn a_stalled_connection_fails_after_the_stall_deadline() {
         Arc::new(Secrets::default()),
         Timeouts {
             read: Duration::from_millis(150),
+            download_step: Duration::from_millis(1),
             ..Timeouts::default()
         },
         ClientInfo::desktop(),
@@ -345,4 +348,166 @@ async fn a_streamed_file_is_not_buffered_in_memory() {
         largest < 4 * 1024 * 1024,
         "the writer was handed {largest} bytes at once for a {SIZE} byte file"
     );
+}
+
+/// Answers each connection with the next script entry (the last repeats); counts requests.
+async fn scripted(answers: Vec<Vec<u8>>) -> (String, Arc<AtomicUsize>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let seen = Arc::new(AtomicUsize::new(0));
+    let count = seen.clone();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let mut request = vec![0u8; 8192];
+            let _ = stream.read(&mut request).await;
+            let at = count.fetch_add(1, Ordering::SeqCst);
+            let _ = stream.write_all(&answers[at.min(answers.len() - 1)]).await;
+            let _ = stream.shutdown().await;
+        }
+    });
+    (url, seen)
+}
+
+fn plain_backend(url: String) -> HttpBackend {
+    semaphore_net::install_crypto_provider();
+    let backend = HttpBackend::with_timeouts(
+        Arc::new(Secrets::default()),
+        Timeouts::default(),
+        ClientInfo::desktop(),
+    );
+    backend.set_server_url(url);
+    backend
+}
+
+fn answer(status: &str, headers: &str, body: &str) -> Vec<u8> {
+    format!("HTTP/1.1 {status}\r\n{headers}connection: close\r\n\r\n{body}").into_bytes()
+}
+
+/// What the server's busy answer to a replay request is: it says `retryable`.
+fn busy() -> Vec<u8> {
+    let body = r#"{"statusCode":503,"message":"Replay is busy","errorCode":"UNAVAILABLE","retryable":true}"#;
+    let headers = format!(
+        "content-type: application/json\r\nretry-after: 1\r\ncontent-length: {}\r\n",
+        body.len()
+    );
+    answer("503 Service Unavailable", &headers, body)
+}
+
+async fn replay(
+    backend: &HttpBackend,
+    writer: Arc<BufferWriter>,
+) -> Result<Option<String>, FileDownloadError> {
+    tokio::time::timeout(
+        Duration::from_secs(40),
+        backend.livekit_controller_stream_replay_to(
+            Some(ReplayDurationMinutes::M1),
+            None,
+            None,
+            None,
+            writer,
+        ),
+    )
+    .await
+    .expect("settles")
+}
+
+/// Core shows its busy notice after the first 503, so the download doesn't retry it itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_busy_replay_is_left_to_core() {
+    let (url, seen) = scripted(vec![busy()]).await;
+    let result = replay(&plain_backend(url), Arc::new(BufferWriter::new())).await;
+    assert!(matches!(result, Err(FileDownloadError::Backend(_))));
+    assert_eq!(seen.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_short_outage_is_survived() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut request = vec![0u8; 8192];
+        let _ = stream.read(&mut request).await;
+        let _ = stream
+            .write_all(&answer("200 OK", "content-length: 10\r\n", "0123"))
+            .await;
+        drop(stream);
+        // The server restarts: connections are refused for a while.
+        drop(listener);
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        let listener = TcpListener::bind(address).await.unwrap();
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let _ = stream.read(&mut request).await;
+            let headers = "content-range: bytes 4-9/10\r\ncontent-length: 6\r\n";
+            let _ = stream
+                .write_all(&answer("206 Partial Content", headers, "456789"))
+                .await;
+        }
+    });
+    let writer = Arc::new(BufferWriter::new());
+    download(
+        &plain_backend(format!("http://{address}")),
+        "x",
+        writer.clone(),
+    )
+    .await
+    .expect("survives the outage");
+    assert_eq!(writer.bytes(), b"0123456789");
+}
+
+/// A long download outlives two access tokens.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_token_that_expires_twice_is_refreshed_twice() {
+    let (server, backend) = signed_in(Timeouts::default()).await;
+    let bytes = pattern(3_000_000, 9);
+    put(&server, "long", bytes.clone());
+    server.expire_access_token();
+    server.cut_file_download(700 * 1024);
+    let expiring = Arc::new(server);
+    let again = expiring.clone();
+    let writer = Arc::new(BufferWriter::with_hook(move |_| {
+        again.expire_access_token()
+    }));
+    download(&backend, "long", writer.clone())
+        .await
+        .expect("refreshes again");
+    assert!(writer.bytes() == bytes);
+}
+
+/// Every byte arrived, but the connection broke before the end of the response.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_that_is_already_whole_is_not_fetched_again() {
+    let first = answer(
+        "200 OK",
+        "transfer-encoding: chunked\r\n",
+        "a\r\n0123456789\r\n",
+    );
+    let past = answer(
+        "416 Range Not Satisfiable",
+        "content-range: bytes */10\r\ncontent-length: 0\r\n",
+        "",
+    );
+    let (url, seen) = scripted(vec![first, past]).await;
+    let writer = Arc::new(BufferWriter::new());
+    download(&plain_backend(url), "x", writer.clone())
+        .await
+        .expect("is complete");
+    assert_eq!(writer.restarts(), 0);
+    assert_eq!(seen.load(Ordering::SeqCst), 2);
+}
+
+/// A wait over a minute fails at once, with the wait in the error.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_retry_after_fails_at_once() {
+    let (server, backend) = signed_in(Timeouts::default()).await;
+    put(&server, "later", pattern(16, 1));
+    server.fail_route_with_retry_after("FileController_getFile", 429, "RATE_LIMITED", 61_000);
+    let error = download(&backend, "later", Arc::new(BufferWriter::new()))
+        .await
+        .expect_err("too long to wait");
+    assert!(
+        matches!(&error, FileDownloadError::Backend(error) if error.retry_after_ms > Some(60_000)),
+        "{error:?}"
+    );
+    assert_eq!(file_statuses(&server, "later"), [429]);
 }

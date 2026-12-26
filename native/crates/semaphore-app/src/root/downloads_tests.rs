@@ -710,6 +710,8 @@ fn start(
     subject: Download,
     target: Target,
 ) -> tokio::sync::oneshot::Sender<()> {
+    // The download runs on another runtime's thread, which wakes the app.
+    cx.executor().allow_parking();
     let (release, released) = tokio::sync::oneshot::channel::<()>();
     let handle = runtime.handle().clone();
     rig.root.update(cx, |root, cx| {
