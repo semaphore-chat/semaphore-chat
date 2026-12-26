@@ -136,7 +136,7 @@ impl State {
         let mut appearance = self
             .cache
             .appearance(&keys::op(keys::APPEARANCE))
-            .map(appearance_of)
+            .map(|dto| appearance_of(dto))
             .unwrap_or_default();
         for (_, patch) in &self.w3.appearance_overlays {
             if let Some(mode) = patch.mode {
@@ -436,6 +436,8 @@ impl Core {
             load_remote_content: patch.load_remote_content,
             match_system: patch.match_system,
             theme_mode: patch.mode.map(wire_mode),
+            // Themes and custom looks are not sent yet.
+            ..Default::default()
         };
         let privacy = patch.load_remote_content;
         let change = self.write(|state, _| {
@@ -489,7 +491,9 @@ impl Core {
                 if change > state.w3.appearance_applied {
                     state.w3.appearance_applied = change;
                     state.note_direct_update(&key);
-                    state.cache.set(key, CacheValue::Appearance(answer), now);
+                    state
+                        .cache
+                        .set(key, CacheValue::Appearance(Box::new(answer)), now);
                 } else if privacy.is_some()
                     && let Some(mut cached) = cached
                 {

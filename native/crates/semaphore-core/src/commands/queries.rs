@@ -328,12 +328,12 @@ impl Core {
                     .await
                     .map_err(|error| self.backend_failed(error))?,
             ),
-            keys::APPEARANCE => CacheValue::Appearance(
+            keys::APPEARANCE => CacheValue::Appearance(Box::new(
                 backend
                     .appearance_settings_controller_get_settings()
                     .await
                     .map_err(|error| self.backend_failed(error))?,
-            ),
+            )),
             keys::DM_VOICE_PRESENCE => CacheValue::DmVoicePresence(
                 backend
                     .dm_voice_presence_controller_get_dm_presence(id)
