@@ -23,13 +23,15 @@ describe('ClipLibraryService', () => {
       findMany: jest.fn(),
       findFirst: jest.fn(),
       update: jest.fn(),
-      delete: jest.fn(),
+      deleteMany: jest.fn(),
     },
     file: {
-      delete: jest.fn(),
+      deleteMany: jest.fn(),
       updateMany: jest.fn(),
     },
     $transaction: jest.fn(),
+    $queryRaw: jest.fn(),
+    $executeRaw: jest.fn(),
     channel: {
       findUnique: jest.fn(),
     },
@@ -286,15 +288,14 @@ describe('ClipLibraryService', () => {
       };
 
       mockDatabaseService.replayClip.findFirst.mockResolvedValue(clip);
-      mockDatabaseService.replayClip.delete.mockResolvedValue(clip);
-      mockDatabaseService.file.delete.mockResolvedValue(clip.file);
+      mockDatabaseService.replayClip.deleteMany.mockResolvedValue({ count: 1 });
       await service.deleteClip('user-123', 'clip-1');
 
-      expect(mockDatabaseService.replayClip.delete).toHaveBeenCalledWith({
-        where: { id: 'clip-1' },
+      expect(mockDatabaseService.replayClip.deleteMany).toHaveBeenCalledWith({
+        where: { id: 'clip-1', userId: 'user-123' },
       });
-      expect(mockDatabaseService.file.delete).toHaveBeenCalledWith({
-        where: { id: 'file-1' },
+      expect(mockDatabaseService.file.deleteMany).toHaveBeenCalledWith({
+        where: { id: 'file-1', deletedAt: { not: null } },
       });
       expect(storageService.getProvider).toHaveBeenCalledWith('S3');
       expect(provider.deleteFile).toHaveBeenCalledWith(
@@ -325,14 +326,15 @@ describe('ClipLibraryService', () => {
       };
 
       mockDatabaseService.replayClip.findFirst.mockResolvedValue(clip);
-      mockDatabaseService.replayClip.delete.mockResolvedValue(clip);
-      mockDatabaseService.file.delete.mockResolvedValue(clip.file);
+      mockDatabaseService.replayClip.deleteMany.mockResolvedValue({ count: 1 });
       provider.deleteFile.mockRejectedValue(new Error('File not found'));
 
       // Should not throw, file might already be deleted
       await expect(
         service.deleteClip('user-123', 'clip-1'),
       ).resolves.toBeUndefined();
+      // The row stays for the file clean-up, which tries again
+      expect(mockDatabaseService.file.deleteMany).not.toHaveBeenCalled();
     });
   });
 

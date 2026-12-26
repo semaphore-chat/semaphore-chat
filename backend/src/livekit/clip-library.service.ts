@@ -9,7 +9,6 @@ import { Prisma, RbacActions } from '@prisma/client';
 import { PermissionsService } from '@/roles/permissions.service';
 import { DatabaseService } from '@/database/database.service';
 import { StorageService } from '@/storage/storage.service';
-import { StorageQuotaService } from '@/storage-quota/storage-quota.service';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { clipFileName } from './clip-name';
 import {
@@ -17,6 +16,7 @@ import {
   emitClipMessageCreate,
 } from '@/common/events/clip-message.events';
 import { getErrorMessage } from '@/common/utils/error.utils';
+import { softDeleteFiles } from '@/common/utils/file-release.utils';
 import {
   UpdateClipDto,
   ShareClipDto,
@@ -47,7 +47,6 @@ export class ClipLibraryService {
     private readonly storageService: StorageService,
     private readonly eventEmitter: EventEmitter2,
     private readonly permissionsService: PermissionsService,
-    private readonly storageQuotaService: StorageQuotaService,
   ) {}
 
   /**
@@ -225,19 +224,25 @@ export class ClipLibraryService {
       throw new NotFoundException('Clip not found or access denied');
     }
 
-    // Delete clip record (will cascade delete due to relation)
-    await this.databaseService.replayClip.delete({
-      where: { id: clipId },
+    // All or nothing: the clip, the file marked deleted and the storage given
+    // back. A file that was already released gives nothing back again.
+    await this.databaseService.$transaction(async (tx) => {
+      // The lock order: the user's row before the file's
+      await tx.$queryRaw`
+        SELECT "id" FROM "User" WHERE "id" = ${userId} FOR NO KEY UPDATE`;
+      await tx.$queryRaw`
+        SELECT "id" FROM "File" WHERE "id" = ${clip.fileId} FOR UPDATE`;
+      const { count } = await tx.replayClip.deleteMany({
+        where: { id: clipId, userId },
+      });
+      if (count === 0) {
+        throw new NotFoundException('Clip not found or access denied');
+      }
+      await softDeleteFiles(tx, Prisma.sql`f."id" = ${clip.fileId}`);
     });
-
-    // Delete file record
-    await this.databaseService.file.delete({
-      where: { id: clip.fileId },
-    });
-
-    await this.storageQuotaService.decrementUserStorage(userId, clip.file.size);
 
     // Delete the file and its thumbnail (a frame of the clip) from storage
+    let removed = true;
     for (const stored of [clip.file.storagePath, clip.file.thumbnailPath]) {
       if (!stored) continue;
       try {
@@ -250,8 +255,15 @@ export class ClipLibraryService {
         this.logger.warn(
           `Failed to delete file from storage: ${getErrorMessage(error)}`,
         );
-        // Don't throw - DB records are already deleted
+        // The clip is gone; the file clean-up tries again
+        removed = false;
       }
+    }
+    // The row goes too, taking the clip out of any message that carries it
+    if (removed) {
+      await this.databaseService.file.deleteMany({
+        where: { id: clip.fileId, deletedAt: { not: null } },
+      });
     }
 
     this.logger.log(`Successfully deleted clip ${clipId}`);
