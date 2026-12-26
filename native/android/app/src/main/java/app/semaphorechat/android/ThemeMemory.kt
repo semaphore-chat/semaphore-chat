@@ -54,7 +54,9 @@ class ThemeMemory(private val prefs: SharedPreferences) {
     ).joinToString(",")
 
     private fun palette(text: String): DerivedPalette? {
-        val c = text.split(',').map { it.toUIntOrNull() ?: return null }
+        val saved = text.split(',').map { it.toUIntOrNull() ?: return null }
+        // 0.18.0 saved no onPositive; it is the same ink as onDanger, the color before it.
+        val c = if (saved.size == ROLES - 1) saved.take(15) + saved[14] + saved.drop(15) else saved
         if (c.size != ROLES) return null
         return DerivedPalette(
             c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8], c[9],

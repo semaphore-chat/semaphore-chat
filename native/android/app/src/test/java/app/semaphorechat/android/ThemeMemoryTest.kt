@@ -41,6 +41,17 @@ class ThemeMemoryTest {
     }
 
     @Test
+    fun aPaletteSavedBy018IsReadWithOnDangersInkForOnPositive() {
+        val old = "269752575,354034431,3,4,4294967295,6,7,8,9,10,11,12,13,14,15,17,18,19,20"
+        prefs.edit().putString("last_theme", "LIGHT;true;$old;$old").commit()
+        val expected = DerivedPalette(
+            269752575u, 354034431u, 3u, 4u, 4294967295u, 6u, 7u, 8u, 9u, 10u,
+            11u, 12u, 13u, 14u, 15u, onPositive = 15u, 17u, 18u, 19u, 20u,
+        )
+        assertEquals(ThemePicks(ThemeMode.LIGHT, matchSystem = true, dark = expected, light = expected), memory.load())
+    }
+
+    @Test
     fun whatCantBeReadIsNothing() {
         for (bad in listOf("", "LIGHT;true", "LIGHT;maybe;1;2", "DIM;true;1;2", "LIGHT;true;1,2,3;4", "nonsense")) {
             prefs.edit().putString("last_theme", bad).commit()
