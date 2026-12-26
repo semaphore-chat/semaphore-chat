@@ -15,6 +15,10 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
 
 /**
+ * While someone's replay keeps the call's voices and their notice is open, it says so
+ * (`replayNote`), for whoever has the phone locked or the app away; on a lock screen that hides
+ * content, without a name. Always silent.
+ *
  * [CallService]'s ongoing notification: the room name on the unlocked device and only "In a voice
  * call" on the lock screen. Its hang-up action is Leave; a mute action appears when the mic is. While the camera is on the one extra action the style
  * shows is "Turn off camera" instead, and while Telecom holds the call it is "Resume".
@@ -35,6 +39,7 @@ object CallNotification {
         muted: Boolean,
         cameraOn: Boolean = false,
         onHold: Boolean = false,
+        replayNote: String? = null,
     ): Notification {
         val title = room.ifBlank { context.getString(R.string.call_in_progress) }
         // Said on the lock screen too: it reveals no room, only that the call is held or the camera is on.
@@ -56,7 +61,7 @@ object CallNotification {
         val public = NotificationCompat.Builder(context, NotifyChannels.CALLS)
             .setSmallIcon(ICON)
             .setContentTitle(NotifyText.APP)
-            .setContentText(text)
+            .setContentText(if (replayNote != null) context.getString(R.string.call_replay_voices) else text)
             .setSilent(true)
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .build()
@@ -64,7 +69,10 @@ object CallNotification {
         val builder = NotificationCompat.Builder(context, NotifyChannels.CALLS)
             .setSmallIcon(ICON)
             .setContentTitle(title)
-            .setContentText(text)
+            .setContentText(replayNote ?: text)
+            // Held, or the camera on: still said, in the header.
+            .setSubText(text.takeIf { replayNote != null && (onHold || cameraOn) })
+            .setOnlyAlertOnce(true)
             .setStyle(
                 NotificationCompat.CallStyle.forOngoingCall(
                     Person.Builder().setName(title).build(),

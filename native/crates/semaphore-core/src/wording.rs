@@ -19,6 +19,33 @@ pub const SERVER_ERROR: &str = "The server answered with an error. Try again in 
 /// After a person's name in a list of who is here, where the person is the reader.
 pub const YOU_SUFFIX: &str = " (you)";
 
+/// That someone's replay includes voices: by their name, or "Your" for this account.
+pub fn replay_includes_voices(name: &str, is_self: bool) -> String {
+    if is_self {
+        "Your replay includes voices".to_owned()
+    } else {
+        format!("{name}'s replay includes voices")
+    }
+}
+
+/// [`replay_includes_voices`] for everyone at once, where only a line fits.
+pub fn replay_includes_voices_short(names: &[&str]) -> String {
+    format!("Replay includes voices: {}", names.join(", "))
+}
+
+/// The setting that keeps this account's voice out of other people's replays.
+pub const KEEP_VOICE_OUT: &str = "Keep my voice out of replays";
+
+/// Under [`KEEP_VOICE_OUT`].
+pub const KEEP_VOICE_OUT_NOTE: &str = "Semaphore Chat apps leave your voice out of replays when this is on. It can't stop someone using a changed app or another recorder.";
+
+/// [`KEEP_VOICE_OUT`] on a server that doesn't know it.
+pub const KEEP_VOICE_OUT_UNAVAILABLE: &str =
+    "This server needs an update before you can turn this on.";
+
+/// A change of [`KEEP_VOICE_OUT`] that wasn't saved.
+pub const KEEP_VOICE_OUT_NOT_SAVED: &str = "Couldn't save the setting. Try again.";
+
 /// A file over a size limit, by name, with the limit in words ("256 MB").
 pub fn file_too_large(name: &str, limit: &str) -> String {
     format!("File \"{name}\" exceeds the {limit} size limit")

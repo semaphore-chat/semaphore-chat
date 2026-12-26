@@ -119,6 +119,12 @@ pub fn speed_label(speed: f32) -> String {
     wording::speed_label(speed)
 }
 
+/// The one-line form of a call's replay notices (core's `replay_notice_line`).
+#[uniffi::export]
+pub fn replay_notice_line(notices: Vec<semaphore_core::model::ReplayNotice>) -> String {
+    semaphore_core::model::replay_notice_line(&notices)
+}
+
 /// The warning that this account was signed in to on another device.
 #[uniffi::export]
 pub fn new_sign_in_warning(ip_address: Option<String>) -> String {
