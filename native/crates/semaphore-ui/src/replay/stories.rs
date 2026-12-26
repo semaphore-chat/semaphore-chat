@@ -97,6 +97,10 @@ struct Capture {
     name: Option<&'static str>,
     /// The clip was saved; true: and is visible on the profile.
     saved: Option<bool>,
+    /// Recorded on this computer: the seconds held, and whether the share has ended.
+    local: Option<(u32, bool)>,
+    /// The note about this computer's recording.
+    note: Option<&'static str>,
 }
 
 /// The trim's preview on a fake player: what opening finds, the state the engine then reports,
@@ -136,6 +140,15 @@ impl Capture {
             slow: false,
             name: None,
             saved: None,
+            local: None,
+            note: None,
+        }
+    }
+
+    fn local(seconds: u32, ended: bool) -> Self {
+        Self {
+            local: Some((seconds, ended)),
+            ..Self::new()
         }
     }
 
@@ -168,8 +181,17 @@ impl Capture {
                 dialog.type_name(name, window, cx);
             }
             dialog.set_players(players, cx);
-            dialog.set_state(self.state, self.session, cx);
-            dialog.set_target(self.target, cx);
+            match self.local {
+                Some((seconds, ended)) => {
+                    dialog.set_local(cx);
+                    dialog.set_local_buffer("local".to_owned(), seconds, ended, cx);
+                }
+                None => {
+                    dialog.set_state(self.state, self.session, cx);
+                    dialog.set_target(self.target, cx);
+                }
+            }
+            dialog.set_screen_replay_note(self.note.map(str::to_owned), cx);
             if self.lists {
                 dialog.set_channels(Some(channels()), window, cx);
                 dialog.set_dms(Some(dms()), window, cx);
@@ -422,6 +444,36 @@ pub fn stories() -> Vec<Story> {
         // The capture dialog.
         Story::new("replay-capture", |_, window, cx| {
             Capture::new().story(window, cx)
+        }),
+        // Recorded on this computer: download only, and what the dialog then says.
+        Story::new("replay-capture-local", |_, window, cx| {
+            Capture::local(252, false).story(window, cx)
+        }),
+        Story::new("replay-capture-local-warming-up", |_, window, cx| {
+            Capture::local(0, false).story(window, cx)
+        }),
+        Story::new("replay-capture-local-share-over", |_, window, cx| {
+            Capture {
+                name: Some(LONG_NAME),
+                ..Capture::local(83, true)
+            }
+            .story(window, cx)
+        }),
+        Story::new("replay-capture-local-low-disk", |_, window, cx| {
+            Capture {
+                note: Some(semaphore_core::model::LOCAL_REPLAY_LOW_DISK),
+                ..Capture::local(64, false)
+            }
+            .story(window, cx)
+        }),
+        Story::new("replay-capture-local-trim", |_, window, cx| {
+            Capture {
+                preview: Some(Preview::at(192, PlaybackState::Paused)),
+                trim_on: true,
+                snapshot: snapshot(252),
+                ..Capture::local(252, false)
+            }
+            .story(window, cx)
         }),
         Story::new("replay-capture-not-recording", |_, window, cx| {
             Capture {

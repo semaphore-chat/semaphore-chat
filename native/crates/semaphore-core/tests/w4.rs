@@ -9,11 +9,12 @@ use common::*;
 use semaphore_core::backend::BackendError;
 use semaphore_core::backend::FileWriter;
 use semaphore_core::model::{
-    AttachmentKind, CaptureRequest, CapturedClip, ClipDestination, JoinFailureClass, LoadState,
-    LocalMediaView, LocalShare, NotificationKind, PushedCallRing, QueuedCapture, RING_MS,
-    ReplayClipResult, ReplayMinutes, ReplaySnapshot, ReplaySnapshotResult, ReplayState, ReplayTrim,
-    ReplayWait, ScreenShareRequest, ShareTracks, ShareVideoCodec, ShareVideoFormat, ShareVp8Reason,
-    SoundCue, VoiceEndReason, VoiceModerationCaps, VoiceRoom, VoiceStatus, VoiceView,
+    AttachmentKind, CaptureRequest, CapturedClip, ClipDestination, JoinFailureClass,
+    LOCAL_REPLAY_LOW_DISK, LoadState, LocalMediaView, LocalReplayStatus, LocalShare,
+    NotificationKind, PushedCallRing, QueuedCapture, RING_MS, ReplayClipResult, ReplayMinutes,
+    ReplaySnapshot, ReplaySnapshotResult, ReplayState, ReplayTrim, ReplayWait, ScreenShareRequest,
+    ShareTracks, ShareVideoCodec, ShareVideoFormat, ShareVp8Reason, SoundCue, VoiceEndReason,
+    VoiceModerationCaps, VoiceRoom, VoiceStatus, VoiceView,
 };
 use semaphore_core::platform::{CoreError, CoreEvent};
 use semaphore_core::uploads::FileSaveError;
@@ -1877,6 +1878,42 @@ async fn a_dm_call_has_no_replay_buffer() {
     rig.settle().await;
     assert_eq!(rig.backend.w4.count("replay_start"), 0);
     assert_eq!(rig.core.voice().replay, ReplayState::Off);
+}
+
+#[tokio::test]
+async fn a_local_replay_follows_the_recording_and_never_asks_the_server() {
+    let mut rig = in_dm_call(&[ME]).await;
+    rig.core.set_local_replay(LocalReplayStatus::Off);
+    sharing_in(&mut rig).await;
+    rig.core
+        .ingest_media(1, sharing(tracks("TR_v", Some("TR_a")), true));
+    rig.settle().await;
+    assert_eq!(rig.core.voice().replay, ReplayState::Off, "not recording");
+
+    rig.core.set_local_replay(LocalReplayStatus::Recording);
+    let recording = ReplayState::Recording {
+        session_id: "local-TR_v".into(),
+    };
+    assert_eq!(rig.core.voice().replay, recording);
+    // A full disk keeps what there is to capture, and says why when there is nothing.
+    rig.core
+        .set_local_replay(LocalReplayStatus::DiskFull { buffered: true });
+    assert_eq!(rig.core.voice().replay, recording);
+    rig.core
+        .set_local_replay(LocalReplayStatus::DiskFull { buffered: false });
+    assert_eq!(
+        rig.core.voice().replay,
+        ReplayState::Failed {
+            message: LOCAL_REPLAY_LOW_DISK.into()
+        }
+    );
+    rig.core.set_local_replay(LocalReplayStatus::Recording);
+    rig.core.stop_screen_share().await.unwrap();
+    rig.settle().await;
+    assert_eq!(rig.core.voice().replay, ReplayState::Off);
+    assert_eq!(rig.backend.w4.count("replay_start"), 0);
+    assert_eq!(rig.backend.w4.count("replay_stop"), 0);
+    assert!(rig.core.local_replay_allowed(), "a DM has no roles");
 }
 
 #[tokio::test]

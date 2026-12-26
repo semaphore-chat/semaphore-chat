@@ -1949,3 +1949,41 @@ fn a_clips_player_is_labelled_with_its_name(cx: &mut TestAppContext) {
     });
     assert_eq!(labels, ["Boss fight", "The comeback"]);
 }
+
+#[gpui_kit::test]
+fn a_local_replay_is_downloaded_only_also_after_the_share(cx: &mut TestAppContext) {
+    let rig = rig_sized(cx, 1000., 1400., CaptureReplayDialog::new);
+    rig.with(cx, |dialog, _, cx| {
+        dialog.update(cx, |dialog, cx| {
+            dialog.set_local(cx);
+            dialog.set_local_buffer("local-a".into(), 83, false, cx);
+        })
+    });
+    assert!(rig.has(cx, "capture-download-only"));
+    for target in ["library", "channel", "dm"] {
+        assert!(!rig.has(cx, &format!("capture-target-{target}")));
+    }
+    rig.click(cx, "capture-go");
+    assert_eq!(
+        rig.events(),
+        [CaptureEvent::DownloadOnly {
+            minutes: DEFAULT_PRESET,
+            trim: None,
+            snapshot_id: None,
+        }]
+    );
+    rig.clear();
+    // The share ends: the line says so, the count holds and it can still be saved.
+    rig.with(cx, |dialog, _, cx| {
+        dialog.update(cx, |dialog, cx| {
+            dialog.set_local_buffer("local-a".into(), 83, true, cx);
+            assert_eq!(dialog.status(cx), BufferStatus::Stopped { seconds: 83 });
+        })
+    });
+    assert_eq!(
+        BufferStatus::Stopped { seconds: 83 }.line(),
+        "Sharing stopped. 1:23 buffered."
+    );
+    rig.click(cx, "capture-go");
+    assert_eq!(rig.events().len(), 1);
+}

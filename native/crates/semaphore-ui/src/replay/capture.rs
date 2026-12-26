@@ -71,6 +71,11 @@ pub struct CaptureReplayDialog {
     screen_note: Option<String>,
     /// A replay request got a busy (503) answer: the server's words while core waits to retry.
     busy_note: Option<String>,
+    /// The replay is recorded on this computer: it can be downloaded only, and the owner keeps
+    /// the buffer's length up to date.
+    local: bool,
+    /// Local, and the share has ended.
+    ended: bool,
     /// The buffered seconds the session view last gave and when: the status line counts from them.
     buffered: Option<(u32, Instant)>,
     /// Ticks the status line once a second while recording.
@@ -126,6 +131,8 @@ impl CaptureReplayDialog {
             notice: None,
             screen_note: None,
             busy_note: None,
+            local: false,
+            ended: false,
             buffered: None,
             ticker: None,
             _subscriptions: subscriptions,
@@ -146,9 +153,12 @@ impl CaptureReplayDialog {
         let now = cx.background_executor().now();
         self.state = state;
         self.session = session.clone();
+        self.ended = false;
         self.buffered = match &self.state {
             ReplayState::Recording { .. }
-                if self.session.state == LoadState::Ready && self.session.total_seconds > 0 =>
+                if !self.local
+                    && self.session.state == LoadState::Ready
+                    && self.session.total_seconds > 0 =>
             {
                 match self.buffered {
                     Some((seconds, at)) if seconds == self.session.total_seconds => {
@@ -164,6 +174,40 @@ impl CaptureReplayDialog {
             trim.set_session_id(session_id, cx);
         });
         self.tick(cx);
+        cx.notify();
+    }
+
+    /// The replay is recorded on this computer: "Download only", with a line that says so.
+    /// Say it before the dialog is first drawn.
+    pub fn set_local(&mut self, cx: &mut Context<Self>) {
+        self.local = true;
+        self.target = CaptureTarget::Download;
+        cx.notify();
+    }
+
+    /// The local recording's buffer: `seconds` of it, of the recording `recording` names (another
+    /// name is another share). `ended`: the share is over and this is what is held of it.
+    pub fn set_local_buffer(
+        &mut self,
+        recording: String,
+        seconds: u32,
+        ended: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let session = ReplaySessionView {
+            state: LoadState::Ready,
+            active: true,
+            total_seconds: seconds,
+            ..ReplaySessionView::default()
+        };
+        self.set_state(
+            ReplayState::Recording {
+                session_id: recording,
+            },
+            session,
+            cx,
+        );
+        self.ended = ended;
         cx.notify();
     }
 
@@ -228,7 +272,8 @@ impl CaptureReplayDialog {
         cx.notify();
     }
 
-    fn typed_name(&self, cx: &App) -> Option<String> {
+    /// The clip's name, when one is typed.
+    pub fn typed_name(&self, cx: &App) -> Option<String> {
         let name = self.name.read(cx).value().trim().to_owned();
         (!name.is_empty()).then_some(name)
     }
@@ -319,12 +364,18 @@ impl CaptureReplayDialog {
         let elapsed = self.buffered.map_or(Duration::ZERO, |(_, at)| {
             cx.background_executor().now().saturating_duration_since(at)
         });
-        model::buffer_status(&self.state, &self.session, elapsed)
+        match model::buffer_status(&self.state, &self.session, elapsed) {
+            BufferStatus::Recording {
+                seconds: Some(seconds),
+            } if self.ended => BufferStatus::Stopped { seconds },
+            status => status,
+        }
     }
 
     /// Whether the status line counts up: recording, with a known buffer length above zero.
     fn counting(&self) -> bool {
-        matches!(self.state, ReplayState::Recording { .. })
+        !self.local
+            && matches!(self.state, ReplayState::Recording { .. })
             && self.session.state == LoadState::Ready
             && self.session.total_seconds > 0
     }
@@ -401,7 +452,7 @@ impl CaptureReplayDialog {
         }
         self.notice = None;
         let name = self.typed_name(cx);
-        if self.target != CaptureTarget::Download
+        if (self.local || self.target != CaptureTarget::Download)
             && name
                 .as_ref()
                 .is_some_and(|name| name.chars().count() > CLIP_NAME_MAX_LENGTH)
@@ -567,15 +618,19 @@ impl CaptureReplayDialog {
         }
         let line = status.line();
         Some(match status {
-            BufferStatus::Recording { .. } => {
+            BufferStatus::Recording { .. } | BufferStatus::Stopped { .. } => {
                 let sem = cx.sem();
+                let dot = match status {
+                    BufferStatus::Recording { .. } => sem.role.positive,
+                    _ => sem.role.text_secondary,
+                };
                 div()
                     .id("capture-status")
                     .test_support()
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(div().size(px(8.)).rounded_full().bg(sem.role.positive))
+                    .child(div().size(px(8.)).rounded_full().bg(dot))
                     .child(text(Variant::Body2, line).text_color(sem.role.text_secondary))
                     .into_any_element()
             }
@@ -804,40 +859,60 @@ impl Render for CaptureReplayDialog {
             .when(self.trim_on, |body| {
                 body.child(div().mt(px(16.)).child(self.trim.clone()))
             })
-            .when(self.target != CaptureTarget::Download, |body| {
-                let mut field = TextField::new("capture-name", &self.name, "Clip name")
-                    .disabled(self.waiting());
-                if !self.default_name.is_empty() {
-                    field = field.placeholder(self.default_name.clone());
-                }
-                if self.name.read(cx).value().trim().chars().count() > CLIP_NAME_MAX_LENGTH {
-                    field = field.helper(NAME_TOO_LONG).error(true);
-                }
-                body.child(div().mt(px(SPACE_SM)).child(field))
-            })
+            .when(
+                self.local || self.target != CaptureTarget::Download,
+                |body| {
+                    let mut field = TextField::new("capture-name", &self.name, "Clip name")
+                        .disabled(self.waiting());
+                    if !self.default_name.is_empty() {
+                        field = field.placeholder(self.default_name.clone());
+                    }
+                    if self.name.read(cx).value().trim().chars().count() > CLIP_NAME_MAX_LENGTH {
+                        field = field.helper(NAME_TOO_LONG).error(true);
+                    }
+                    body.child(div().mt(px(SPACE_SM)).child(field))
+                },
+            )
             .child(
                 div()
                     .mt(px(SPACE_SM))
                     .child(heading("What would you like to do with the clip?")),
             )
-            .child(self.target_row(
-                CaptureTarget::Library,
-                "Save to my library",
-                "Access later from your profile",
-                cx,
-            ))
-            .child(self.target_row(
-                CaptureTarget::Channel,
-                "Share to channel",
-                "Post in a channel and save to your library",
-                cx,
-            ))
-            .child(self.target_row(
-                CaptureTarget::Dm,
-                "Share to DM",
-                "Send to a conversation and save to your library",
-                cx,
-            ))
+            .when(!self.local, |body| {
+                body.child(self.target_row(
+                    CaptureTarget::Library,
+                    "Save to my library",
+                    "Access later from your profile",
+                    cx,
+                ))
+                .child(self.target_row(
+                    CaptureTarget::Channel,
+                    "Share to channel",
+                    "Post in a channel and save to your library",
+                    cx,
+                ))
+                .child(self.target_row(
+                    CaptureTarget::Dm,
+                    "Share to DM",
+                    "Send to a conversation and save to your library",
+                    cx,
+                ))
+            })
+            .when(self.local, |body| {
+                body.child(
+                    div()
+                        .id("capture-download-only")
+                        .test_support()
+                        .mb(px(SPACE_SM))
+                        .child(
+                            text(
+                                Variant::Body2,
+                                semaphore_core::model::LOCAL_REPLAY_DOWNLOAD_ONLY,
+                            )
+                            .text_color(sem.role.text_secondary),
+                        ),
+                )
+            })
             .child(self.target_row(
                 CaptureTarget::Download,
                 "Download only",
