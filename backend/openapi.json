@@ -643,6 +643,16 @@
             }
           }
         ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApproveDeviceLinkRequestDto"
+              }
+            }
+          }
+        },
         "responses": {
           "204": {
             "description": ""
@@ -12107,6 +12117,10 @@
           },
           "expiresInSeconds": {
             "type": "integer"
+          },
+          "deviceNote": {
+            "type": "string",
+            "description": "What the new device sent with its claim, if anything."
           }
         },
         "required": [
@@ -12115,6 +12129,17 @@
           "digits",
           "expiresInSeconds"
         ]
+      },
+      "ApproveDeviceLinkRequestDto": {
+        "type": "object",
+        "properties": {
+          "approvalNote": {
+            "type": "string",
+            "maxLength": 4096,
+            "description": "Opaque text for the new device: its poll returns it once approved.",
+            "pattern": "^[A-Za-z0-9_-]+$"
+          }
+        }
       },
       "ClaimDeviceLinkRequestDto": {
         "type": "object",
@@ -12139,6 +12164,12 @@
                 "$ref": "#/components/schemas/CodeChallengeMethod"
               }
             ]
+          },
+          "deviceNote": {
+            "type": "string",
+            "maxLength": 4096,
+            "description": "Opaque text for the signed-in device: the status it polls returns it.",
+            "pattern": "^[A-Za-z0-9_-]+$"
           }
         },
         "required": [
@@ -12199,6 +12230,10 @@
                 "$ref": "#/components/schemas/DeviceLinkPollStatus"
               }
             ]
+          },
+          "approvalNote": {
+            "type": "string",
+            "description": "With `approved`: what the signed-in device sent, if anything."
           }
         },
         "required": [
@@ -13333,6 +13368,10 @@
             "type": "boolean",
             "description": "A signed-in device can show a code that signs another one in\n(/auth/device-link). False when an admin switched it off; older servers\ndon't send it: apps treat that as false."
           },
+          "deviceLinkNotes": {
+            "type": "boolean",
+            "description": "Signing in with a code passes on the two optional opaque texts:\n`deviceNote` (claim to status) and `approvalNote` (approve to poll).\nOlder servers don't send it and drop both."
+          },
           "passwordSignIn": {
             "type": "boolean",
             "description": "Off: a password can't start a session and nobody can register with one."
@@ -13360,6 +13399,7 @@
           "desktopBrowserLogin",
           "appBrowserLogin",
           "deviceLinkSignIn",
+          "deviceLinkNotes",
           "passwordSignIn",
           "oidc"
         ]

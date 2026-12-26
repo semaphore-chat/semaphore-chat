@@ -79,6 +79,7 @@ describe('InstanceController', () => {
         passwordResetEnabled: false,
         desktopBrowserLogin: true,
         appBrowserLogin: true,
+        deviceLinkNotes: true,
         passwordSignIn: true,
         oidc: null,
       });

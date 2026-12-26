@@ -15,6 +15,20 @@ import {
   GRANT_ID_PATTERN,
 } from '../device-login-grant.service';
 
+/**
+ * An opaque text one side of a code sign-in passes to the other: stored with
+ * the pending sign-in only, never interpreted or logged.
+ */
+export const DEVICE_LINK_NOTE_PATTERN = /^[A-Za-z0-9_-]+$/;
+export const DEVICE_LINK_NOTE_MAX_LENGTH = 4096;
+
+const noteProperty = (description: string) =>
+  ApiPropertyOptional({
+    description,
+    pattern: DEVICE_LINK_NOTE_PATTERN.source,
+    maxLength: DEVICE_LINK_NOTE_MAX_LENGTH,
+  });
+
 export class StartDeviceLinkRequestDto {
   @ApiPropertyOptional({
     description: "The account's password. Either this or `oidcFlow`.",
@@ -85,6 +99,20 @@ export class DeviceLinkResponseDto {
 
   @ApiProperty({ type: 'integer' })
   expiresInSeconds: number;
+
+  /** What the new device sent with its claim, if anything. */
+  deviceNote?: string;
+}
+
+export class ApproveDeviceLinkRequestDto {
+  @noteProperty(
+    'Opaque text for the new device: its poll returns it once approved.',
+  )
+  @IsOptional()
+  @IsString()
+  @MaxLength(DEVICE_LINK_NOTE_MAX_LENGTH)
+  @Matches(DEVICE_LINK_NOTE_PATTERN)
+  approvalNote?: string;
 }
 
 export class ClaimDeviceLinkRequestDto {
@@ -117,6 +145,15 @@ export class ClaimDeviceLinkRequestDto {
   @IsOptional()
   @IsIn(['S256'])
   codeChallengeMethod?: 'S256';
+
+  @noteProperty(
+    'Opaque text for the signed-in device: the status it polls returns it.',
+  )
+  @IsOptional()
+  @IsString()
+  @MaxLength(DEVICE_LINK_NOTE_MAX_LENGTH)
+  @Matches(DEVICE_LINK_NOTE_PATTERN)
+  deviceNote?: string;
 }
 
 export class ClaimDeviceLinkResponseDto {
@@ -151,4 +188,7 @@ export class PollDeviceLinkResponseDto {
     enumName: 'DeviceLinkPollStatus',
   })
   status: (typeof DEVICE_LINK_POLL_STATUSES)[number];
+
+  /** With `approved`: what the signed-in device sent, if anything. */
+  approvalNote?: string;
 }

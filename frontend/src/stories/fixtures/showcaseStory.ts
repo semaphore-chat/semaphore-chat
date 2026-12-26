@@ -455,6 +455,7 @@ function publicSettingsHandler(scenario: Scenario): HttpHandler {
       passwordResetEnabled: true,
       desktopBrowserLogin: true,
       appBrowserLogin: true,
+      deviceLinkNotes: true,
       passwordSignIn: true,
       oidc: null,
     }));
