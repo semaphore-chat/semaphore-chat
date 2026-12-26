@@ -553,7 +553,8 @@ const typeInto = (label: string, value: string): DriverStep => () => {
 
 /** Scrolls the page to its end: the password switch and the server commands are below the fold. */
 const toTheEnd: DriverStep = () => {
-  const last = Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'Copy Kubernetes command');
+  const last = Array.from(document.querySelectorAll('h3')).find((heading) => heading.textContent === 'Signing in with a code')
+    ?.parentElement;
   last?.scrollIntoView({ block: 'end' });
   return last !== undefined;
 };

@@ -187,6 +187,11 @@ describe('the row', () => {
 });
 
 describe('proving it is you', () => {
+  it('starts in the password field', async () => {
+    await openProve();
+    await waitFor(() => expect(within(dialog()).getByLabelText('Password', { selector: 'input' })).toHaveFocus());
+  });
+
   it('sends the password and shows the code, the server and the letters', async () => {
     await openCode();
     expect(bodies).toEqual([{ password: PASSWORD }]);

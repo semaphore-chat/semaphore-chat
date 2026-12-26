@@ -187,20 +187,20 @@ export function ShowCodeDialog({ code, onSeeDevices }: { code: ShowCode; onSeeDe
           <div style={{ display: 'flex', justifyContent: 'center' }}>
             <QrCode text={view.qrText} label={words.codeLabel(view.letters)} />
           </div>
-          <Text as="p" tone="secondary">
-            {words.SHOW_CODE_TYPE_INSTEAD}
-          </Text>
           <Centred>
+            <Text as="p" tone="secondary">
+              {words.SHOW_CODE_TYPE_INSTEAD}
+            </Text>
             <Text as="p" variant="bodyStrong">
               {view.server}
             </Text>
             <Text as="p" variant="title">
               {view.letters}
             </Text>
+            <Text as="p" variant="meta" tone="secondary">
+              {words.SHOW_CODE_LIFE}
+            </Text>
           </Centred>
-          <Text as="p" variant="meta" tone="secondary">
-            {words.SHOW_CODE_LIFE}
-          </Text>
         </Stack>
       );
       actions = [
