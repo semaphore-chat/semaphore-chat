@@ -691,6 +691,30 @@ async fn run_control(inner: Arc<Inner>, name: String, body: Bytes) -> Response {
                 .collect();
             return json_response(StatusCode::OK, json!({ "uploads": digests }));
         }
+        // `{ "size": u64 }`: stores a public file of that many bytes (byte `i` is `i % 251`)
+        // and answers its `id`, for a large download's test.
+        "add_file" => {
+            let Some(size) = request.get("size").and_then(Value::as_u64) else {
+                return invalid("size is required");
+            };
+            let id = format!("0000f11e-0000-4000-8000-{size:012x}");
+            lock(&inner.data).files.insert(
+                id.clone(),
+                crate::StoredFile {
+                    uploaded_by: String::new(),
+                    resource_type: "USER_AVATAR".into(),
+                    community_id: None,
+                    message_id: None,
+                    filename: "large.bin".into(),
+                    mime_type: "application/octet-stream".into(),
+                    bytes: (0..size).map(|i| (i % 251) as u8).collect(),
+                    width: None,
+                    height: None,
+                    thumbnail: None,
+                },
+            );
+            return json_response(StatusCode::OK, json!({ "id": id }));
+        }
         "old_server" => {
             lock(&inner.accounts).old_server =
                 request.get("old").and_then(Value::as_bool).unwrap_or(true);
