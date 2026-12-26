@@ -96,6 +96,14 @@ opt-level = 3
 [profile.dev.package.adler2]
 opt-level = 3
 
+# Signature checks: unoptimised, the tests that damage every byte of a device log take minutes.
+[profile.dev.package.curve25519-dalek]
+opt-level = 3
+[profile.dev.package.ed25519-dalek]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3
+
 [profile.release]
 strip = "symbols"
 lto = "thin"
