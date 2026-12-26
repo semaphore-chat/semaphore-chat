@@ -288,7 +288,7 @@ const SETTINGS: InstanceSettingsResponseDto = {
   description: 'A self-hosted voice and text chat instance.',
   registrationMode: 'INVITE_ONLY',
   defaultStorageQuotaBytes: 50 * GB,
-  maxFileSizeBytes: 500 * MB,
+  maxFileSizeBytes: 1024 * MB,
   createdAt: AT,
   updatedAt: AT,
   vapidPublicKey: null,
@@ -504,6 +504,8 @@ export const SettingsLight = settings({ mode: 'light' });
 export const SettingsLoading = settings({ handlers: [pending('/api/instance/settings')] });
 export const SettingsError = settings({ handlers: [failing('/api/instance/settings')] });
 export const SettingsNoPermission = settings({ noAccess: true });
+// A value over the highest the server takes: the field says the range
+export const SettingsUploadTooLarge = settings({ handlers: [settingsHandler({ ...SETTINGS, maxFileSizeBytes: 4096 * MB })] });
 
 // ── Sign-in (the instance's own provider) ────────────────────────────────────
 

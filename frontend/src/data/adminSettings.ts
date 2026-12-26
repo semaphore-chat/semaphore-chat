@@ -17,6 +17,9 @@ import { byOperation } from '../utils/operationKey';
 const GB = 1024 ** 3;
 const MB = 1024 ** 2;
 
+/** The highest "Max file size" the server takes, in MB (its `MAX_FILE_SIZE_BYTES`). */
+export const MAX_FILE_SIZE_MB = 2047;
+
 export function bytesToGb(bytes: number): number {
   return Number((bytes / GB).toFixed(2));
 }
@@ -76,8 +79,8 @@ export function draftFieldErrors(draft: InstanceSettingsDraft): Partial<Record<k
   if (!Number.isFinite(draft.defaultQuotaGb) || draft.defaultQuotaGb < 1) {
     errors.defaultQuotaGb = 'At least 1 GB.';
   }
-  if (!Number.isFinite(draft.maxFileSizeMb) || draft.maxFileSizeMb < 1 || draft.maxFileSizeMb > 1024) {
-    errors.maxFileSizeMb = 'Between 1 MB and 1 GB.';
+  if (!Number.isFinite(draft.maxFileSizeMb) || draft.maxFileSizeMb < 1 || draft.maxFileSizeMb > MAX_FILE_SIZE_MB) {
+    errors.maxFileSizeMb = `Between 1 MB and ${MAX_FILE_SIZE_MB} MB.`;
   }
   return errors;
 }

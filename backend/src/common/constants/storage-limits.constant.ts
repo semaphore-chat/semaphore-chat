@@ -8,30 +8,14 @@ export const MIN_STORAGE_QUOTA_BYTES = ONE_GIGABYTE;
 /** Smallest upload a user may be allowed to make. */
 export const MIN_FILE_SIZE_BYTES = ONE_MEGABYTE;
 
-/** Largest upload a user may be allowed to make. */
-export const MAX_FILE_SIZE_BYTES = ONE_GIGABYTE;
-
-/** Per-MIME-type attachment caps. */
-export const MAX_VIDEO_ATTACHMENT_BYTES = 500 * ONE_MEGABYTE;
-export const MAX_IMAGE_ATTACHMENT_BYTES = 25 * ONE_MEGABYTE;
-export const MAX_AUDIO_ATTACHMENT_BYTES = 50 * ONE_MEGABYTE;
-export const MAX_DOCUMENT_ATTACHMENT_BYTES = 100 * ONE_MEGABYTE;
+/**
+ * Highest "Max file size" an admin may set, and multer's hard limit: 2047 MB.
+ * `File.size` is a 32-bit integer in the database, so 2 GB does not fit.
+ */
+export const MAX_FILE_SIZE_BYTES = 2047 * ONE_MEGABYTE;
 
 /**
- * The attachment size cap for a declared MIME type, chosen by its prefix.
- * Matching is case-sensitive, as the upload validators have always been:
- * anything not starting with `video/`, `image/` or `audio/` (including an
- * empty type) is a document.
+ * "Max file size" of a new instance. The same number is the column's default
+ * in `schema.prisma`.
  */
-export function attachmentCapFor(mimeType: string): number {
-  if (mimeType.startsWith('video/')) {
-    return MAX_VIDEO_ATTACHMENT_BYTES;
-  }
-  if (mimeType.startsWith('image/')) {
-    return MAX_IMAGE_ATTACHMENT_BYTES;
-  }
-  if (mimeType.startsWith('audio/')) {
-    return MAX_AUDIO_ATTACHMENT_BYTES;
-  }
-  return MAX_DOCUMENT_ATTACHMENT_BYTES;
-}
+export const DEFAULT_MAX_FILE_SIZE_BYTES = ONE_GIGABYTE;

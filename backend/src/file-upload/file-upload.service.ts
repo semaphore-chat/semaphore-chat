@@ -37,6 +37,7 @@ import { FfmpegProvider } from '@/livekit/providers/ffmpeg.provider';
 import { UserEntity } from '@/user/dto/user-response.dto';
 import { FileUploadResponseDto } from './dto/file-upload-response.dto';
 import { normaliseMimeType } from '@/file/file-disposition';
+import { IMAGE_DECODE_MAX_BYTES } from '@/common/constants/media-limits.constant';
 
 /** Uploads of these types get a generated thumbnail, best-effort. */
 const THUMBNAIL_FILE_TYPES: Partial<Record<FileType, true>> = {
@@ -241,10 +242,11 @@ export class FileUploadService {
         // clients can reserve an attachment's box before it loads.
         // Best-effort: a failed probe leaves both columns null and never
         // fails the upload.
-        const dimensions = await this.mediaDimensionsService.read(
-          file.path,
-          file.mimetype,
-        );
+        const tooBigToDecode =
+          fileType === FileType.IMAGE && file.size > IMAGE_DECODE_MAX_BYTES;
+        const dimensions = tooBigToDecode
+          ? null
+          : await this.mediaDimensionsService.read(file.path, file.mimetype);
 
         const { resourceId, ...dtoRest } = createFileUploadDto;
         const fileRecord = await this.databaseService.file.create({
@@ -271,7 +273,8 @@ export class FileUploadService {
         // responding, so the metadata clients receive carries
         // hasThumbnail: true. Failure (including an image that needs no
         // thumbnail) is non-fatal — the upload succeeds without one.
-        const finalRecord = THUMBNAIL_FILE_TYPES[fileType]
+        const finalRecord =
+          THUMBNAIL_FILE_TYPES[fileType] && !tooBigToDecode
           ? ((await this.generateThumbnail(
               file.path,
               fileRecord.id,

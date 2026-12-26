@@ -7,12 +7,6 @@ import { MailerService } from '@/mailer/mailer.service';
 import { OidcSettingsService } from '@/oidc/oidc-settings.service';
 import { RegistrationMode } from '@prisma/client';
 import { MAX_MESSAGE_LENGTH } from '@semaphore-chat/shared';
-import {
-  MAX_AUDIO_ATTACHMENT_BYTES,
-  MAX_DOCUMENT_ATTACHMENT_BYTES,
-  MAX_IMAGE_ATTACHMENT_BYTES,
-  MAX_VIDEO_ATTACHMENT_BYTES,
-} from '@/common/constants/storage-limits.constant';
 
 describe('InstanceController', () => {
   let controller: InstanceController;
@@ -75,10 +69,10 @@ describe('InstanceController', () => {
         registrationMode: RegistrationMode.OPEN,
         maxFileSizeBytes: 524288000,
         attachmentTypeCaps: {
-          imageBytes: MAX_IMAGE_ATTACHMENT_BYTES,
-          videoBytes: MAX_VIDEO_ATTACHMENT_BYTES,
-          audioBytes: MAX_AUDIO_ATTACHMENT_BYTES,
-          documentBytes: MAX_DOCUMENT_ATTACHMENT_BYTES,
+          imageBytes: 524288000,
+          videoBytes: 524288000,
+          audioBytes: 524288000,
+          documentBytes: 524288000,
         },
         maxMessageLength: MAX_MESSAGE_LENGTH,
         gifSearchEnabled: false,
@@ -114,7 +108,7 @@ describe('InstanceController', () => {
       expect(JSON.stringify(result)).not.toContain('very-secret');
     });
 
-    it('should return the four attachment type caps', async () => {
+    it('should report every attachment type cap as the instance limit', async () => {
       const mockSettings = {
         id: 'settings-1',
         name: 'Test Instance',
@@ -130,10 +124,10 @@ describe('InstanceController', () => {
       const result = await controller.getPublicSettings();
 
       expect(result.attachmentTypeCaps).toEqual({
-        imageBytes: 25 * 1024 * 1024,
-        videoBytes: 500 * 1024 * 1024,
-        audioBytes: 50 * 1024 * 1024,
-        documentBytes: 100 * 1024 * 1024,
+        imageBytes: 524288000,
+        videoBytes: 524288000,
+        audioBytes: 524288000,
+        documentBytes: 524288000,
       });
     });
 

@@ -18,12 +18,6 @@ import { RbacGuard } from '@/auth/rbac.guard';
 import { RequiredActions } from '@/auth/rbac-action.decorator';
 import { RbacResource, RbacResourceType } from '@/auth/rbac-resource.decorator';
 import { Public } from '@/auth/public.decorator';
-import {
-  MAX_AUDIO_ATTACHMENT_BYTES,
-  MAX_DOCUMENT_ATTACHMENT_BYTES,
-  MAX_IMAGE_ATTACHMENT_BYTES,
-  MAX_VIDEO_ATTACHMENT_BYTES,
-} from '@/common/constants/storage-limits.constant';
 import { MailerService } from '@/mailer/mailer.service';
 import { OidcSettingsService } from '@/oidc/oidc-settings.service';
 import { UpdateInstanceSettingsDto } from './dto/update-instance-settings.dto';
@@ -52,16 +46,18 @@ export class InstanceController {
   async getPublicSettings(): Promise<PublicSettingsResponseDto> {
     const settings = await this.instanceService.getSettings();
     const provider = await this.oidcSettings.getProvider();
+    const maxFileSizeBytes = Number(settings.maxFileSizeBytes);
     return {
       name: settings.name,
       apiLevel: API_LEVEL,
       registrationMode: settings.registrationMode,
-      maxFileSizeBytes: Number(settings.maxFileSizeBytes),
+      maxFileSizeBytes,
+      // Apps already installed take the smaller of these and the limit
       attachmentTypeCaps: {
-        imageBytes: MAX_IMAGE_ATTACHMENT_BYTES,
-        videoBytes: MAX_VIDEO_ATTACHMENT_BYTES,
-        audioBytes: MAX_AUDIO_ATTACHMENT_BYTES,
-        documentBytes: MAX_DOCUMENT_ATTACHMENT_BYTES,
+        imageBytes: maxFileSizeBytes,
+        videoBytes: maxFileSizeBytes,
+        audioBytes: maxFileSizeBytes,
+        documentBytes: maxFileSizeBytes,
       },
       maxMessageLength: MAX_MESSAGE_LENGTH,
       gifSearchEnabled: Boolean(this.configService.get('GIPHY_API_KEY')),
