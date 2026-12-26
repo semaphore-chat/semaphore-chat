@@ -30,6 +30,8 @@ data class ChannelAdminItem(
     val type: ChannelType = ChannelType.Text,
     val isPrivate: Boolean = false,
     val slowmodeSeconds: Int = 0,
+    /** Slowmode's words for [slowmodeSeconds], from core; null when it is off. */
+    val slowmodeLabel: String? = null,
     /**
      * The channel's MANAGE_CHANNEL_PERMISSIONS, which changing its privacy also needs (the
      * server's `channels.service.ts` update); null while core hasn't read the channel's rights.
@@ -37,11 +39,9 @@ data class ChannelAdminItem(
     val managePermissions: Boolean? = null,
 )
 
-/** The server's limits (`CreateChannelDto`, `UpdateChannelDto`). */
+/** The server's channel name limit (`CreateChannelDto`, `UpdateChannelDto`). */
 object ChannelLimits {
     const val NAME = 100
-    /** Six hours: `UpdateChannelDto`'s `@Max(21600)`. */
-    const val SLOWMODE_MAX = 21_600
 }
 
 /** What is wrong with a channel name (trimmed), or null: the web's `channelNameError`. */
@@ -52,45 +52,6 @@ fun channelNameError(name: String): String? {
         trimmed.length > ChannelLimits.NAME -> ChannelText.NAME_LONG
         else -> null
     }
-}
-
-/** Slowmode's choices, Discord's list (the server caps it at six hours). */
-enum class Slowmode(val seconds: Int, val label: String) {
-    Off(0, "Off"),
-    S5(5, "5 seconds"),
-    S10(10, "10 seconds"),
-    S15(15, "15 seconds"),
-    S30(30, "30 seconds"),
-    M1(60, "1 minute"),
-    M2(120, "2 minutes"),
-    M5(300, "5 minutes"),
-    M10(600, "10 minutes"),
-    M15(900, "15 minutes"),
-    M30(1_800, "30 minutes"),
-    H1(3_600, "1 hour"),
-    H2(7_200, "2 hours"),
-    H6(21_600, "6 hours"),
-}
-
-/** "30 seconds", "2 minutes", "1 hour": a preset's own words, else the largest whole unit. */
-fun slowmodeLabel(seconds: Int): String {
-    Slowmode.entries.firstOrNull { it.seconds == seconds }?.let { return it.label }
-    fun unit(n: Int, one: String) = if (n == 1) "1 $one" else "$n ${one}s"
-    return when {
-        seconds % 3_600 == 0 -> unit(seconds / 3_600, "hour")
-        seconds % 60 == 0 -> unit(seconds / 60, "minute")
-        else -> unit(seconds, "second")
-    }
-}
-
-/**
- * Slowmode's options for a channel set to [current]: the presets, plus [current] in its place
- * when it is none of them (another client set it), so the field never shows blank.
- */
-fun slowmodeOptions(current: Int): List<Pair<Int, String>> {
-    val presets = Slowmode.entries.map { it.seconds to it.label }
-    if (presets.any { it.first == current }) return presets
-    return (presets + (current to slowmodeLabel(current))).sortedBy { it.first }
 }
 
 /** What the user may do to a community's channels (core's `CommunityCaps`). */
@@ -256,6 +217,10 @@ data class ChannelEditForm(
     val confirmDelete: Boolean = false,
     val deleting: Boolean = false,
     val deleteError: String? = null,
+    /** Slowmode's choices from core, with an unlisted stored or chosen value in its place. */
+    val slowmodeOptions: List<Pair<Int, String>> = emptyList(),
+    /** Core's sentence under Slowmode. */
+    val slowmodeHelper: String = "",
 ) {
     val dirty: Boolean get() = changes > 0
 }
@@ -309,7 +274,6 @@ object ChannelText {
     const val SAVE_FAILED = "Couldn't save the channel. Try again."
     const val SAVED = "Channel updated."
     const val SLOWMODE = "Slowmode"
-    const val SLOWMODE_DESCRIPTION = "How long members wait between messages."
     const val NO_EDIT = "You can't change this channel."
     const val GONE = "This channel is gone."
     const val DANGER_BODY = "Deletes the channel and its messages for everyone. It can't be undone."
@@ -318,7 +282,7 @@ object ChannelText {
     fun position(place: ChannelPlace) = "Position ${place.label}"
     fun deleteTitle(label: String) = "Delete $label?"
     fun moveFailed(label: String) = "Couldn't move $label. Try again."
-    fun slowmodeOn(seconds: Int) = "Slowmode ${slowmodeLabel(seconds)}"
+    fun slowmodeOn(label: String) = "Slowmode $label"
 }
 
 // ----- Private channels and their members ------------------------------------------------------------

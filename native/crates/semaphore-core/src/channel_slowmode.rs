@@ -1,8 +1,8 @@
-//! A channel's slow mode: the choices both native apps offer, and the words they show
-//! (Android's `Slowmode`, `slowmodeLabel` and `slowmodeOptions`). The server caps it at six hours.
+//! A channel's slow mode: the choices both native apps offer, and the words they show. The server
+//! caps it at six hours.
 
-/// Six hours: `UpdateChannelDto`'s `@Max(21600)`.
-pub const SLOWMODE_MAX: u32 = 21_600;
+/// The sentence under the slow mode field.
+pub const SLOWMODE_HELPER: &str = "How long members wait between messages.";
 
 /// The presets, in their offered order, with their own words.
 const PRESETS: [(u32, &str); 14] = [
@@ -61,6 +61,9 @@ pub fn slowmode_options(current: u32) -> Vec<(u32, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Six hours: `UpdateChannelDto`'s `@Max(21600)`.
+    const SLOWMODE_MAX: u32 = 21_600;
 
     #[test]
     fn slowmode_labels_use_the_preset_or_the_largest_whole_unit() {

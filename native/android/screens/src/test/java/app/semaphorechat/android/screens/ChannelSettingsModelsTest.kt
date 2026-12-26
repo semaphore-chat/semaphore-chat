@@ -8,7 +8,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Channel settings' pure rules: names, slowmode, places, rights and the draft's changes. */
+/** Channel settings' pure rules: names, places, rights and the draft's changes. */
 class ChannelSettingsModelsTest {
     private val text = listOf(
         ChannelAdminItem("a", "general"),
@@ -25,29 +25,6 @@ class ChannelSettingsModelsTest {
         assertNull(channelNameError("x".repeat(100)))
         assertNull(channelNameError(" " + "x".repeat(100) + " "))
         assertEquals(ChannelText.NAME_LONG, channelNameError("x".repeat(101)))
-    }
-
-    @Test
-    fun slowmodeLabelsUseThePresetOrTheLargestWholeUnit() {
-        assertEquals("Off", slowmodeLabel(0))
-        assertEquals("30 seconds", slowmodeLabel(30))
-        assertEquals("6 hours", slowmodeLabel(21_600))
-        assertEquals("1 second", slowmodeLabel(1))
-        assertEquals("7 seconds", slowmodeLabel(7))
-        assertEquals("3 minutes", slowmodeLabel(180))
-        assertEquals("1 minute", slowmodeLabel(60))
-        assertEquals("4 hours", slowmodeLabel(14_400))
-        assertEquals("90 seconds", slowmodeLabel(90))
-    }
-
-    @Test
-    fun slowmodeOptionsAreThePresetsPlusAnOddValueInItsPlace() {
-        assertEquals(Slowmode.entries.map { it.seconds }, slowmodeOptions(30).map { it.first })
-        val odd = slowmodeOptions(45)
-        assertEquals(Slowmode.entries.size + 1, odd.size)
-        assertEquals(30 to "30 seconds", odd[odd.indexOfFirst { it.first == 45 } - 1])
-        assertEquals("45 seconds", odd.first { it.first == 45 }.second)
-        assertTrue(Slowmode.entries.all { it.seconds <= ChannelLimits.SLOWMODE_MAX })
     }
 
     @Test

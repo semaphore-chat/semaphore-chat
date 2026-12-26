@@ -26,7 +26,7 @@ use gpui_kit::component::input::InputState;
 use gpui_kit::component::select::{SelectEvent, SelectState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use semaphore_core::channel_slowmode::{slowmode_label, slowmode_options};
+use semaphore_core::channel_slowmode::{SLOWMODE_HELPER, slowmode_label, slowmode_options};
 use semaphore_core::model::{
     AdminAction, AdminActionKind, AdminOp, ChannelDraft, ChannelKind, ChannelMove, ChannelRow,
     CommunityCaps, CreatedWebhook, LoadState, WebhooksView,
@@ -1157,7 +1157,7 @@ impl ChannelsTab {
             }
             let slowmode = (channel.kind != ChannelKind::Voice).then(|| {
                 SelectField::new("channel-edit-slowmode", &self.edit_slowmode, "Slow mode")
-                    .helper("How long members wait between messages.")
+                    .helper(SLOWMODE_HELPER)
                     .disabled(busy || !self.caps.update_channel)
             });
             let webhooks = (channel.kind != ChannelKind::Voice).then(|| self.webhooks_section(cx));

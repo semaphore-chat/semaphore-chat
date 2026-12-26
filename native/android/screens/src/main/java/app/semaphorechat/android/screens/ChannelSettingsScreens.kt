@@ -231,7 +231,7 @@ private fun ChannelGroups(channels: List<ChannelAdminItem>, model: ChannelsPageM
                     val actionable = model.actionable(channel)
                     ListRow(
                         channel.name,
-                        secondary = channel.slowmodeSeconds.takeIf { it > 0 }?.let(ChannelText::slowmodeOn),
+                        secondary = channel.slowmodeLabel?.let(ChannelText::slowmodeOn),
                         leading = { Icon(if (channel.isPrivate) Icons.Lock else channel.type.icon(), size = IconSize.Md) },
                         trailingLabel = if (channel.isPrivate) ChannelText.PRIVATE_TAG else null,
                         trailing = if (actionable) ({ Icon(Icons.EllipsisVertical, size = IconSize.Md) }) else null,
@@ -401,12 +401,12 @@ private fun ChannelEditFields(form: ChannelEditForm, actions: ChannelEditActions
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
             Column(Modifier.weight(1f)) {
                 Text(ChannelText.SLOWMODE, tone = if (editable) TextTone.Default else TextTone.Dim)
-                Text(ChannelText.SLOWMODE_DESCRIPTION, variant = TextVariant.Meta, tone = TextTone.Secondary)
+                Text(form.slowmodeHelper, variant = TextVariant.Meta, tone = TextTone.Secondary)
             }
             SelectField(
                 form.draft.slowmodeSeconds.toString(),
                 { actions.onSlowmode(it.toInt()) },
-                options = slowmodeOptions(form.draft.slowmodeSeconds).map { (seconds, label) -> SelectOption(seconds.toString(), label) },
+                options = form.slowmodeOptions.map { (seconds, label) -> SelectOption(seconds.toString(), label) },
                 label = ChannelText.SLOWMODE,
                 enabled = editable,
                 modifier = Modifier.testTag(ChannelSettingsTags.EDIT_SLOWMODE),
