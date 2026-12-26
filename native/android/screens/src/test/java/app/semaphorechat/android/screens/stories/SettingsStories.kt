@@ -378,10 +378,10 @@ val SETTINGS_STORIES: List<Story> = listOf(
     },
     // A copy of a framed theme says what it leaves out.
     Story("settings-appearance-themes-copy-note") {
-        Themed(themed(grid(dark = true, selected = "northern-lights", canStart = true, copyNote = SharedWords.WITHOUT_FRAME, tiles = 12)))
+        Themed(themed(grid(dark = true, selected = "northern-lights", canStart = true, copyNote = SharedWords.WITHOUT_FRAME, tiles = 3)))
     },
     Story("settings-appearance-themes-high-contrast") {
-        Themed(themed(grid(dark = true, selected = "chalkboard", canStart = true, copyNote = SharedWords.WITHOUT_CONTRAST)))
+        Themed(themed(grid(dark = true, selected = "chalkboard", canStart = true, copyNote = SharedWords.WITHOUT_CONTRAST, tiles = 3)))
     },
     Story("settings-appearance-themes-custom", ALL_STORY_SIZES) {
         Themed(themed(grid(dark = true, selected = "custom", custom = custom(stored = true, note = SharedWords.MADE_LIGHTER), tiles = 3)))
