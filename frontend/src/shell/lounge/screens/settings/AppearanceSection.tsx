@@ -84,9 +84,9 @@ export function AppearanceSection(): JSX.Element {
       <SectionHeading
         title="Appearance"
         description={
-          themed
-            ? 'Pick a theme for dark and one for light. Changes apply as you go.'
-            : 'Pick a color and the app works out the rest. Changes apply as you go.'
+          query.data !== undefined && !themed
+            ? 'Pick a color and the app works out the rest. Changes apply as you go.'
+            : 'Pick a theme for dark and one for light. Changes apply as you go.'
         }
       />
       {saves[saves.length - 1] === 'error' && (
