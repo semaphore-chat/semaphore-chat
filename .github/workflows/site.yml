@@ -1,0 +1,63 @@
+name: Website
+
+# The website in site/ (not deployed by any workflow). It takes the app's colors and icons from
+# the repository, so a change to those rebuilds it too.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'site/**'
+      - 'shared/src/theme/**'
+      - 'frontend/src/theme/derive/**'
+      - 'frontend/src/theme/generated/**'
+      - 'design/icons/lucide/**'
+      - '.github/workflows/site.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'site/**'
+      - 'shared/src/theme/**'
+      - 'frontend/src/theme/derive/**'
+      - 'frontend/src/theme/generated/**'
+      - 'design/icons/lucide/**'
+      - '.github/workflows/site.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and check the website
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: site
+    env:
+      ASTRO_TELEMETRY_DISABLED: '1'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+
+      - run: npm ci
+      - run: npm run check
+      - run: npm run build
+      - run: npm run check:site
+
+      # What it builds after launch: the check must pass then too.
+      - name: Build and check the public version
+        env:
+          SITE_PUBLIC: '1'
+        run: npm run build && npm run check:site

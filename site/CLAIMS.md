@@ -1,0 +1,70 @@
+# What the website says the app can do
+
+One line per statement about the app: where the site says it, and what proves it. A change to the
+app that makes a line untrue changes the site in the same PR; a new statement on the site gets a
+line here.
+
+The evidence comes from the preview's notes (`UX-PARITY.md`, `PAYWALL.md`, `TO-CHECK.md`,
+`LAUNCH.md`) and from a search of this repository. "Check" means the file named is where to
+look, not that the sentence was tested in the running app.
+
+Status: **ok** = in 0.18.0 by those notes; **main** = on main, not released; **open** = must be
+confirmed or made true before the site goes public.
+
+## Open before launch
+
+| Statement | Page | Proof or what is missing | Status |
+|---|---|---|---|
+| Replay: the desktop app keeps the last ten minutes on your own computer (not the server), up to twenty if you set it | welcome, replay clips, overview | `native/crates/semaphore-app/src/local_replays.rs`, `local_replay_minutes` in semaphore-core (#1781, #1799, #1803, #1810) | main |
+| Replay sound: system audio, your microphone, other people's voices, any mix; everyone is told and can keep their voice out | replay clips | `backend/src/appearance-settings/`, #1795, #1804, #1809 | main |
+| The trim dialog on the site matches the app's (sound switches, zoom) | welcome, replay clips | `native/crates/semaphore-ui/src/replay/`; compare again at launch (LAUNCH.md) | open |
+| "Upload anything until you capture. The recording ... is deleted when you stop sharing" | replay clips | `native/crates/semaphore-app/src/local_replays.rs`; not checked | open |
+| "Semaphore has nowhere to upload an ID" | why-leave | No ID field or upload in the code read; check in the running app | open |
+| "Semaphore started because sharing your screen in good quality on Discord takes a subscription" | why-leave | The owner's line; needs his okay | open |
+| "A company that has to grow every quarter ..." (marked as opinion) | why-leave | Opinion | open |
+| Every dated line about Discord, and its limits and prices | why-leave, welcome | Sources linked on the page (`src/data/timeline.ts`); open each one and check the wording the week of launch | open |
+| Sign-up never asks for an age | why-leave (implied) | Check in the running app | open |
+
+## Screen sharing and voice
+
+| Statement | Page | Proof | Status |
+|---|---|---|---|
+| Up to 4K 60 with the game's sound from the desktop app; 1080p60 from a browser | welcome, overview, voice and screens | `native/crates/semaphore-ui/src/voice/picker.rs`; `docs-site/docs/architecture/voice-video-quality.md` | ok |
+| Upload figures per resolution and frame rate (about 9 Mbps at 1080p60 per viewer) | voice and screens, install | Formula of `screen_share_bitrate` in `src/components/Quality.astro`; `native/crates/semaphore-media-livekit/src/video/publish.rs` | ok |
+| Rooms you click to join; stay connected while you read; several shared screens at once; grid, sidebar or one big picture | overview, voice and screens | `native/crates/semaphore-ui/src/voice/stage.rs` | ok |
+| Cameras, push to talk or voice activity, noise suppression, echo cancellation, a volume per person and per stream | voice and screens | `native/crates/semaphore-ui/src/voice/`, `frontend/src/features/voice/voiceActions.ts` | ok |
+| Voice at 48, 96 or 128 kbps | voice and screens | `frontend/src/utils/voiceQuality.ts` | ok |
+| Soundboard: everyone in the room hears it; no slot limit | voice and screens, welcome | `native/crates/semaphore-ui/src/voice/soundboard.rs`, `backend/src/soundboard/` | ok |
+| Post a clip to a channel or a direct message, keep it in your library, choose which show on your profile, download | welcome, replay clips | `backend/src/livekit/clip-upload.service.ts`, #1764 | ok (from the desktop's own recording: main) |
+
+## Chat, messages and rules
+
+| Statement | Page | Proof | Status |
+|---|---|---|---|
+| 4,000 characters per message | chat, welcome | `shared/src/messageLimits.ts` | ok |
+| Replies, threads, reactions, pins, mentions (person, group, everyone), search, bold, code blocks, link previews | chat, welcome | `backend/src/messages/`, `backend/src/notifications/` | ok |
+| GIF search once the server has a Giphy key | chat | `backend/src/gifs/`, `backend/env.sample` | ok |
+| Custom emoji with no slot limit | chat, welcome | `backend/src/custom-emoji/` | ok |
+| Files up to 1 GB by default, changeable per server | chat, welcome | `backend/src/common/constants/storage-limits.constant.ts`, migration `20261225000000_default_max_file_size_1gb` | ok |
+| Slow mode | chat | `backend/src/channels/` | ok |
+| Webhooks | chat | `backend/src/webhooks/` | ok |
+| Direct messages and groups of up to 20, group calls, one inbox | direct messages | `backend/src/direct-messages/direct-messages.constants.ts` | ok |
+| "Seen by", friends and who is online, per-channel notifications, Do Not Disturb with hours | direct messages | `frontend/src/kit/chat/SeenLine.tsx`, `backend/src/notifications/dnd.util.ts`, `backend/src/friends/` | ok |
+| Roles with rights per role and channel, private channels, timeouts, kicks, bans, moderation log, expiring invites, storage limits | your rules, welcome | `backend/src/roles/`, `backend/src/moderation/`, `backend/src/invite/` | ok |
+| Whoever runs the server can read text messages; not end-to-end encrypted | your rules | `docs-site/docs/privacy.md` | ok |
+| 33 themes or your own colors, one for dark and one for light, changed only for you | make it yours, welcome | `design/themes.json`, `native/crates/semaphore-ui/src/settings/appearance.rs` | ok |
+
+## Apps and running a server
+
+| Statement | Page | Proof | Status |
+|---|---|---|---|
+| Android app with calls, push to talk, camera flip, notifications with reply; iPhone, iPad and Mac use the web app | on your phone, welcome | `native/android/` (`NotificationActions.kt`) | ok |
+| Calls keep running when you leave the app; desktop app sits in the tray | on your phone | `native/android/`, `native/crates/semaphore-app/src/desktop.rs` | ok |
+| Windows, Android and AppImage update themselves; .deb and .rpm fetch the update and you run one command | on your phone, get the app | `native/crates/semaphore-update/`, `native/docs/packaging.md` | ok |
+| Download sizes, system requirements, version 0.18.0 | get the app, welcome | The 0.18.0 release; update at every release (`src/pages/get-the-app.astro`, `src/data/downloads.ts`) | ok |
+| Windows warns because the app isn't code-signed; Smart App Control blocks it | get the app, install | `docs-site/docs/installation/desktop-app.md`; remove once signed | ok |
+| Signed in to one server at a time | get the app | True of 0.18.0 | ok |
+| Docker 20 and Compose 2; two DNS records; ports 443, 80, 7881, 7882; the commands; setup token; backup and update | install | `docs-site/docs/installation/docker-compose.md`, `backend/src/onboarding/` | ok |
+| A Helm chart for Kubernetes | install, llms.txt | `helm/`, `docs-site/docs/installation/kubernetes.md` | ok |
+| Free software under the AGPL-3.0 | every page | `LICENSE.md` | ok |
+| Servers don't connect to each other or to Discord; no import | why-leave | Nothing in the code does either | ok |
