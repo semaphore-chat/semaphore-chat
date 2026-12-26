@@ -1,0 +1,5 @@
+---
+interface Props { title: string; items: [string, string][] }
+const { title, items } = Astro.props;
+---
+<section class="isl pins" aria-label={title}><h2>{title}</h2><ul>{items.map(([t, h]) => <li><a href={h}>{t}</a></li>)}</ul></section>

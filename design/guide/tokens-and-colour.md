@@ -68,6 +68,7 @@ px. Weight is a plain number (400 is normal, 700 is bold).
 
 |Style|Font|Size|Line|Weight|Use it for|
 |---|---|---|---|---|---|
+|digits|heading|40|48|700|A number people compare between two screens, such as the six digits of signing in with a code|
 |title|heading|20|26|700|The title of a screen or panel|
 |section|heading|15|20|600|Section headings|
 |name|heading|15|20|700|People's names and room names|
@@ -76,6 +77,12 @@ px. Weight is a plain number (400 is normal, 700 is bold).
 |meta|body|13|18|400|Secondary details such as times and counts|
 |small|body|12|16|400|Small print and captions|
 |tag|body|11|16|600|Labels inside small tags|
+
+`digits` is drawn with tabular figures and 0.08em of letter spacing, so two
+groups of three read apart, and always on one line: where it does not fit (a
+narrow phone with large text) it is drawn smaller, never wrapped or cut. Android
+has it today. Web and desktop use the same size and settings for the digits
+when their sign-in-with-a-code dialogs are built.
 
 ### Shadows
 
@@ -124,6 +131,8 @@ The [Layouts](layouts.md) chapter says what changes at each width.
 |gutter|8|The gap between islands and the padding around the screen|
 |messageGutter|62|Width of the avatar column in a message row: wide enough for "12:59 PM" at `text.small`|
 |settingsColumn|820|Widest the settings content column gets (the section and its footer)|
+|codeSm|160|A small QrCode|
+|codeMd|200|A QrCode in a dialog|
 |touchTarget|44|The least a control takes a press over on the web on a touch screen|
 |leftColumn|288|Width of the left column|
 |rightColumn|264|Width of the right column|
@@ -258,6 +267,13 @@ not drawn. No client draws them yet.
 Use text on accent, danger and positive only through onAccent, onDanger and
 onPositive. Use
 accentText, not accent, when you want accent-coloured text.
+
+### The scannable code is not themed
+
+A QrCode is black on white in every theme, mode and intensity
+(`colour.code` in `design/colour.json`). A camera needs the contrast, and many
+scanners cannot read an inverted code. These two colours are not roles: nothing
+but the QrCode uses them.
 
 ### What the palette promises
 

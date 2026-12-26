@@ -31,6 +31,7 @@ export const tokens = {
     body: 'Figtree',
   },
   text: {
+    digits: { family: 'Bricolage Grotesque', size: 40, line: 48, weight: 700 },
     title: { family: 'Bricolage Grotesque', size: 20, line: 26, weight: 700 },
     section: { family: 'Bricolage Grotesque', size: 15, line: 20, weight: 600 },
     name: { family: 'Bricolage Grotesque', size: 15, line: 20, weight: 700 },
@@ -85,6 +86,8 @@ export const tokens = {
     dialogMd: 560,
     dialogLg: 1000,
     settingsColumn: 820,
+    codeSm: 160,
+    codeMd: 200,
     touchTarget: 44,
   },
   icon: {

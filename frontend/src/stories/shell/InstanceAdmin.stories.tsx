@@ -553,7 +553,8 @@ const typeInto = (label: string, value: string): DriverStep => () => {
 
 /** Scrolls the page to its end: the password switch and the server commands are below the fold. */
 const toTheEnd: DriverStep = () => {
-  const last = Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'Copy Kubernetes command');
+  const last = Array.from(document.querySelectorAll('h3')).find((heading) => heading.textContent === 'Signing in with a code')
+    ?.parentElement;
   last?.scrollIntoView({ block: 'end' });
   return last !== undefined;
 };
@@ -599,6 +600,11 @@ export const SignInLoading = adminStory(pathFor.signIn, { handlers: [pending('/a
 export const SignInError = adminStory(pathFor.signIn, { handlers: [failing('/api/instance/oidc'), oidcSettings()] });
 export const SignInPasswordSection = signInStory({ clicks: () => [toTheEnd] });
 export const SignInPasswordSectionLight = signInStory({ mode: 'light', clicks: () => [toTheEnd] });
+/** Signing in with a code switched off (the last group on the page). */
+export const SignInCodeOff = signInStory({
+  handlers: [http.get('/api/instance/settings', () => HttpResponse.json({ ...SETTINGS, deviceLinkSignIn: false }))],
+  clicks: () => [toTheEnd],
+});
 export const SignInPasswordsOff = signInStory({ settings: { passwordSignIn: false }, clicks: () => [toTheEnd] });
 export const SignInNotConnected = signInStory({ settings: { youAreLinked: false }, clicks: () => [toTheEnd] });
 export const SignInUnsaved = signInStory({ clicks: () => [typeInto('Client ID', 'semaphore-chat-2')] });

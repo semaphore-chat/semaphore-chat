@@ -447,6 +447,10 @@ The design guide is in `design/guide/` (published on the docs site as "Design gu
 - MUI is imported only inside `frontend/src/kit`.
 - A missing token, component, variant, behaviour or layout goes through `design/guide/extending.md`: add it to the system first, in both clients.
 
+## Website
+
+`site/` is semaphorechat.app (Astro, static; `site/README.md`). A PR that changes what the app does in a way the site mentions, or adds a feature worth mentioning, changes the site in the same PR: the page, and its line in `site/CLAIMS.md`. The site's demos keep the app's UX (no control the app doesn't have). At a release, update the version and download sizes there.
+
 ## Cutting a release
 
 Releases are cut from `main` (a hotfix from its own branch, step 4) by pushing an annotated `vX.Y.Z` tag; CI builds and publishes everything from the tag. Follow these steps in order, and confirm the version and the tag push with Mike (it publishes images, the native apps and the chart).

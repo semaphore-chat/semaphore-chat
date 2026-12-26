@@ -116,6 +116,7 @@ COLOUR_FIELDS = (
     "paper",
     "status",
     "people",
+    "code",
     "modes",
     "shades",
     "customTint",
@@ -146,6 +147,9 @@ COLOUR_HEX = re.compile(r"#[0-9a-fA-F]{6}")
 # `colour.people`: the avatar colours of people. Frozen: a person's colour is picked by
 # `fnv1a32(id) mod len`, so any change to this list re-colours everyone in both clients.
 PEOPLE_FIELDS = ("frozen", "colours")
+# `colour.code`: the two colours of a QrCode. Fixed at black on white so a camera can read it.
+CODE_FIELDS = ("frozen", "ink", "paper")
+FIXED_CODE = {"ink": "#000000", "paper": "#FFFFFF"}
 FROZEN_PEOPLE = (
     "#FF8FB8",
     "#FFA366",
@@ -282,6 +286,12 @@ def validate_colour(data: object) -> dict:
             "the list is frozen: changing, adding, removing or reordering a colour re-colours "
             "every person (see design/guide/tokens-and-colour.md)",
         )
+    code = _exact("colour.code", data["code"], CODE_FIELDS)
+    if not isinstance(code["frozen"], str) or not code["frozen"].strip():
+        _fail("colour.code.frozen", "expected the note on why the colours are fixed")
+    for name, fixed in FIXED_CODE.items():
+        if code[name] != fixed:
+            _fail(f"colour.code.{name}", f"a scannable code is always black on white, expected {fixed}")
     modes = _exact("colour.modes", data["modes"], COLOUR_MODES)
     for name in COLOUR_MODES:
         _colour_mode(f"colour.modes.{name}", modes[name])
@@ -1151,6 +1161,11 @@ def render_colour_params_ts(sources: dict) -> str:
     lines.append(
         "  people: [" + ", ".join(_ts_string(c) for c in colour["people"]["colours"]) + "],"
     )
+    lines.append(
+        "  code: { "
+        + ", ".join(f"{name}: {_ts_string(colour['code'][name])}" for name in FIXED_CODE)
+        + " },"
+    )
     lines.append("  modes: {")
     for mode in COLOUR_MODES:
         lines.append(f"    {mode}: {{")
@@ -1238,6 +1253,11 @@ def render_colour_params_rs(sources: dict) -> str:
         f"pub const PEOPLE: [u32; {len(colour['people']['colours'])}] = [",
         "    " + " ".join(_rs_rgb(c) + "," for c in colour["people"]["colours"]),
         "];",
+        "",
+        "/// `colour.code.ink`: a QrCode's dark modules, black in every theme.",
+        f"pub const CODE_INK: u32 = {_rs_rgb(colour['code']['ink'])};",
+        "/// `colour.code.paper`: a QrCode's ground and quiet zone, white in every theme.",
+        f"pub const CODE_PAPER: u32 = {_rs_rgb(colour['code']['paper'])};",
         "",
         "/// One mode's derivation parameters.",
         "#[derive(Debug, Clone, Copy, PartialEq)]",

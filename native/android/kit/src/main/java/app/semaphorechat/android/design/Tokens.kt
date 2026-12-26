@@ -95,6 +95,13 @@ object Tokens {
     }
 
     object Text {
+        /** `text.digits`, sp size and line height, font weight. */
+        val Digits: TokenTextStyle = TokenTextStyle(
+            family = "Bricolage Grotesque",
+            size = 40.sp,
+            lineHeight = 48.sp,
+            weight = FontWeight.W700,
+        )
         /** `text.title`, sp size and line height, font weight. */
         val Title: TokenTextStyle = TokenTextStyle(
             family = "Bricolage Grotesque",
@@ -219,6 +226,10 @@ object Tokens {
         val DialogLg: Dp = 1000.dp
         /** `layout.settingsColumn`, dp. */
         val SettingsColumn: Dp = 820.dp
+        /** `layout.codeSm`, dp. */
+        val CodeSm: Dp = 160.dp
+        /** `layout.codeMd`, dp. */
+        val CodeMd: Dp = 200.dp
         /** `layout.touchTarget`, dp. */
         val TouchTarget: Dp = 44.dp
     }

@@ -110,7 +110,25 @@ fn validated(body: &Value) -> Result<Value, String> {
         }
         changes.insert("maxFileSizeBytes".into(), Value::from(max));
     }
+    if let Some(value) = fields.get("deviceLinkSignIn") {
+        let Some(on) = value.as_bool() else {
+            return Err("deviceLinkSignIn must be a boolean value".into());
+        };
+        changes.insert("deviceLinkSignIn".into(), Value::from(on));
+    }
     Ok(Value::Object(changes))
+}
+
+/// The settings with the code sign-in switch, which the `public_settings` control holds (see
+/// `http::device_link`): absent on an older server.
+fn with_code_sign_in(inner: &Inner, mut answer: Value) -> Value {
+    let accounts = lock(&inner.accounts);
+    let control = accounts.public_settings.get("deviceLinkSignIn");
+    let on = control.and_then(Value::as_bool).unwrap_or(true);
+    if !accounts.old_server && !control.is_some_and(Value::is_null) {
+        answer["deviceLinkSignIn"] = Value::from(on);
+    }
+    answer
 }
 
 fn registration_modes() -> String {
@@ -133,7 +151,7 @@ async fn get_settings(State(inner): State<Arc<Inner>>, headers: HeaderMap) -> Re
         instance.seed(&inner);
         instance.settings_json()
     };
-    json_response(StatusCode::OK, answer)
+    json_response(StatusCode::OK, with_code_sign_in(&inner, answer))
 }
 
 async fn update_settings(
@@ -160,7 +178,12 @@ async fn update_settings(
         instance.update(&changes, now);
         instance.settings_json()
     };
-    json_response(StatusCode::OK, answer)
+    if let Some(on) = changes.get("deviceLinkSignIn") {
+        lock(&inner.accounts)
+            .public_settings
+            .insert("deviceLinkSignIn".into(), on.clone());
+    }
+    json_response(StatusCode::OK, with_code_sign_in(&inner, answer))
 }
 
 async fn stats(State(inner): State<Arc<Inner>>, headers: HeaderMap) -> Response {

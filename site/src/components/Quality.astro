@@ -1,0 +1,13 @@
+---
+// Share your screen (voice/picker.rs). The upload is every simulcast layer's ceiling added up
+// (screen_share_bitrate, upload_estimate).
+const RES = [['480p', 854, 480], ['720p', 1280, 720], ['1080p', 1920, 1080], ['1440p', 2560, 1440], ['4K', 3840, 2160], ['Source', 0, 0]] as const;
+const FPS = [15, 30, 60] as const;
+const bitrate = (w: number, h: number, f: number) => Math.min(Math.max(Math.trunc((7.65 * (w * h * f) ** 0.75) / 1e5 + 0.5) * 100000, 150000), 50000000);
+const even = (n: number) => Math.max(Math.trunc(n / 2) * 2, 2);
+function upload(w: number, h: number, f: number) {
+  const layer = (d: number, fps: number) => bitrate(even(w / d), even(h / d), fps);
+  return (bitrate(w, h, f) + layer(2, Math.min(f, 30)) + (Math.max(w, h) >= 960 ? layer(4, Math.min(f, 15)) : 0)) / 1e6;
+}
+---
+<div class="qw"><form class="card qual"><p class="ct"><b>Share your screen</b></p><fieldset><legend>Resolution</legend><div class="rds">{RES.map(([n], i) => <label class={`rd r${i}`}><input type="radio" name="res" checked={i === 2} aria-label={n} /><i aria-hidden="true"></i>{n}</label>)}</div></fieldset><div class="rate"><fieldset><legend>Frame rate</legend><div class="rds">{FPS.map((v, j) => <label class={`rd f${j}`}><input type="radio" name="fps" checked={j === 1} aria-label={`${v} fps`} /><i aria-hidden="true"></i>{v} fps</label>)}</div></fieldset><label class="tog"><span>Share audio<small>Send the system’s audio with your screen</small></span><input type="checkbox" role="switch" aria-label="Share audio" checked /><i aria-hidden="true"></i></label></div>{RES.flatMap(([, w, h], i) => FPS.map((v, j) => <p class={`u u${i}-${j}`}>{w ? `Up to ${upload(w, h, v).toFixed(1)} Mbps upload at ${w}×${h}, ${v} fps` : `The upload depends on the size of what you share, at ${v} fps.`}</p>))}<p class="nxt">You’ll choose a window or screen next.</p><div class="acts" aria-hidden="true"><span class="btn txt">Cancel</span><span class="btn">Share</span></div></form><p class="soft sm">In a browser it’s always 1080p60. The desktop app lets you pick.</p></div>

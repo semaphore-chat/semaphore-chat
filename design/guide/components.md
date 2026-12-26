@@ -15,10 +15,10 @@ hyphens. The export `States` in `KitButton.stories.tsx` is `kit-button--states`.
 The stories show each component in dark, light and tinted colour, and in its
 states. Copy from them, not from a picture.
 
-Sixty-four components exist so far: Text, Button, Icon, IconButton, PillButton (native kit only so far), KeyCap,
+Sixty-five components exist so far: Text, Button, Icon, IconButton, PillButton (native kit only so far), KeyCap,
 Tabs, Switch, Checkbox, RadioGroup, Slider, TrimTimeline (web kit only so far), TextField, SelectField, Avatar,
 AvatarStack, MediaTile, SplitHandle (native kit only), VideoPreview, Badge, Pill, Spinner, LinearProgress, SignalBars,
-MediaLoading, LevelMeter, Skeleton, Alert, LoadState,
+MediaLoading, LevelMeter, QrCode, Skeleton, Alert, LoadState,
 Toast, TransferStack (native only), ListRow, ActionArea (web kit only so far), PickerGrid, Table, Menu, Popover, Tooltip, Dialog, ConfirmDialog, MediaViewer, Island,
 Card, Sheet, Dock, DockDivider, DockItem, Stack, CallStack, CallFooter, PanelPane, and the chat pieces
 MessageRow, MessageText, ListSeparator, ReactionChip, Composer, JumpToLatest,
@@ -104,7 +104,7 @@ with the `text` variant.
 
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
-|`variant`|`title`, `section`, `name`, `body`, `bodyStrong`, `meta`, `small`, `tag`|`body`|The type style. The sizes are in the Tokens and colour chapter.|
+|`variant`|`title`, `section`, `name`, `body`, `bodyStrong`, `meta`, `small`, `tag`, `digits` (Android today)|`body`|The type style. The sizes are in the Tokens and colour chapter.|
 |`tone`|`default`, `secondary`, `dim`, `accent`, `positive` (web), `danger`|`default`|The colour role of the words.|
 |`as`|`span`, `p`, `div`, `label`, `h1` to `h6`|none|The page element, for structure. It does not change the look.|
 |`truncate`|true, false|false|Cuts long text to one line with an ellipsis.|
@@ -552,7 +552,7 @@ RadioGroup.
 |`disabled`|true, false|false|The field is not available.|
 |`labelHidden`|true, false|false|Hides the label from the eye. It still names the field.|
 |`shape`|`field`, `round`|`field`|`field` is the standard shape. `round` is the fully rounded shape.|
-|`type`|`text`, `password`, `email`, `search`, `url`, `time`|`text`|The kind of text. `time` is the browser's own time entry (`HH:MM`), as for Do Not Disturb's hours. Numbers have no type here: number entry will be its own component.|
+|`type`|`text`, `password`, `email`, `search`, `url`, `time`|`text`|The kind of text. `time` is the browser's own time entry (`HH:MM`), as for Do Not Disturb's hours. Numbers have no type here: number entry will be its own component. Android also has `code`: the letters of a sign-in code, typed in capitals in the `title` style, with no suggestions, keyboard learning or autofill, and shown in two groups of four with a dash the field draws itself. A letter it drops leaves the cursor where it was. The web and desktop kits do not have it yet.|
 |`multiline`, `rows`|true, false; a number|false|Makes the field several lines tall.|
 |`startIcon`|a name from the icon set|none|An icon at the start of the field.|
 
@@ -1034,6 +1034,11 @@ turns the camera off, pass `undefined` (and, for a camera, change `kind` to
 and its `object-fit` changes. Until the first frame the tile shows only its fill
 and the chip.
 
+**Status marks.** Muted, muted by a moderator, deafened and, natively so far,
+"Replay includes voices" (the history icon) on someone whose app keeps the
+call's voices. A voice room's person row carries the same mark, with their name
+in its sentence.
+
 **Corner actions.** `cornerAction` (top right, before the status marks) and `footAction` (bottom right) each
 take one `sm` IconButton over a `screen` or `camera` tile's picture, such as "Stop watching" and a share's volume.
 With a pointer that hovers they show on hover, on focus within the tile and while the button's popover is open; on
@@ -1366,6 +1371,36 @@ threshold is set the meter also says it, in `aria-valuetext` ("40, threshold
 
 Stories: `kit-level-meter--states`, `kit-level-meter--states-light`,
 `kit-level-meter--states-tinted`.
+
+## QrCode
+
+A text drawn as a QR code, for a phone's camera to read.
+
+**Use it when** something on this screen has to reach another device without
+being typed, such as a sign-in link.
+
+**Do not use it when** the reader is on the same device (give a link or a copy
+button), or as the only way through: a camera can be missing or broken, so
+offer a typed way beside it.
+
+It is black on white in every theme, with a margin of four modules, at error
+correction level M. The text may be a secret: the component only draws it, and
+it is written into no label, log, message or debug output (the drawing itself can
+of course be read back). While the text is not
+there yet the same space holds a Spinner, so nothing moves when the code
+arrives. A text no code can hold (empty or too long) shows "Can't show the
+code." The web client loads the drawing library on first use, and offers "Try
+again" when that fails; both clients
+paint hard module edges (the native one on whole device pixels).
+
+|Prop|Values|Default|Meaning|
+|---|---|---|---|
+|`text`|text, or none while loading|none (required)|What the code holds. Never shown as text.|
+|`label`|text|none (required)|The accessible name of the code and of the wait. Say what to do with it, not what it holds.|
+|`size`|`sm`, `md`|`md`|`layout.codeSm` (160) or `layout.codeMd` (200) pixels square.|
+
+Stories: `kit-qr-code--states`, `kit-qr-code--states-light`,
+`kit-qr-code--states-tinted`.
 
 ## Skeleton
 

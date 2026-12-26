@@ -2138,6 +2138,52 @@ fn a_room_you_are_not_in_shows_deafened_and_moderator_muted_from_presence() {
 }
 
 #[test]
+fn a_room_you_are_not_in_takes_the_replay_mark_from_presence() {
+    let row = ChannelRow {
+        voice_replays: vec![semaphore_core::model::ReplayNotice {
+            user_id: "bo".into(),
+            name: "Bo".into(),
+            text: "Bo's replay includes voices".into(),
+        }],
+        ..voice_row()
+    };
+    let marks: Vec<Option<String>> = row
+        .voice_users
+        .iter()
+        .map(|user| {
+            super::frame::room_person(&row, user, None, &Default::default(), &Default::default())
+                .replay
+        })
+        .collect();
+    assert_eq!(
+        marks,
+        [None, Some("Bo's replay includes voices".into()), None, None]
+    );
+}
+
+#[test]
+fn your_own_room_takes_the_replay_mark_from_the_call() {
+    let row = voice_row();
+    let ana = semaphore_core::model::ParticipantView {
+        identity: "ana-identity".into(),
+        user: user("ana"),
+        replay_label: Some("Ana's replay includes voices".into()),
+        ..Default::default()
+    };
+    let person = super::frame::room_person(
+        &row,
+        &row.voice_users[0],
+        Some(&ana),
+        &Default::default(),
+        &Default::default(),
+    );
+    assert_eq!(
+        person.replay.as_deref(),
+        Some("Ana's replay includes voices")
+    );
+}
+
+#[test]
 fn your_own_room_takes_its_marks_from_the_call_and_offers_the_streams_of_others() {
     use crate::voice::{StreamKind, Watch};
     let row = voice_row();

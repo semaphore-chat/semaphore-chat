@@ -1,0 +1,30 @@
+---
+import Layout from '../layouts/Layout.astro';
+import '../styles/pages/overview.css';
+import Btn from '../components/Btn.astro';
+import Icon from '../components/Icon.astro';
+import Img from '../components/Img.astro';
+import { AREAS, PAGES } from '../data/pages';
+import { DOWNLOAD, INSTALL, REPLAY, VOICE } from '../data/links';
+type Thumb = [name: string, alt: string, origin: string, zoom: number];
+const top = [
+  { href: REPLAY, icon: 'clapperboard', title: 'Replay clips', line: 'Something happens, then you press capture. Set the exact start and end within the last ten minutes of your screen share, with or without the voices in the call, post it, and put it on your profile. From the desktop app.', thumb: ['trim', 'Capture replay: the preview, the timeline with the clip marked on it, and the sound switches', '50% 50%', 1] as Thumb },
+  { href: VOICE, icon: 'monitor', title: '4K 60 screen sharing, free', line: 'Up to 4K at 60 frames with the game’s sound, from the desktop app. A browser shares at 1080p60. No tier to buy.', thumb: ['share', 'A voice room with one shared screen large and the people in a column on the right', '80% 30%', 1.2] as Thumb },
+  { href: `${VOICE}#rooms`, icon: 'volume-2', title: 'Voice rooms', line: 'A room is always open. Click it and you’re in, and you stay connected while you read the chat.', thumb: ['voice', 'Five people in a voice room', '70% 25%', 1.3] as Thumb },
+];
+const thumbs: Record<string, Thumb> = {
+  chat: ['thread', 'A thread open next to its channel', '100% 0%', 1.5],
+  dms: ['dms', 'A direct message with the inbox', '0% 0%', 1.5],
+  rules: ['roles', 'Editing a role: its name, color and permissions', '50% 20%', 1.4],
+  looks: ['appearance', 'Appearance settings: mode and the themes', '75% 20%', 1.5],
+};
+const rest = AREAS.filter(([k]) => k in thumbs || k === 'phone');
+---
+<Layout page="overview">
+<div class="doc"><section><h1>What it does</h1><p class="lead">Replay clips, free 4K 60 screen sharing and voice rooms are the reasons to move. None of it needs a subscription.</p></section>
+<ul class="ov top3">{top.map(({ href, icon, title, line, thumb: [name, alt, o, z] }) => <li><a href={href}><h3><Icon name={icon} size={24} />{title}</h3><p>{line}</p><span class="thm" style={`--o: ${o}; --z: ${z}`}><Img name={`${name}-dark`} alt={alt} class="pd" /><Img name={`${name}-light`} alt={alt} class="pl" /></span></a></li>)}</ul>
+<section><h2 class="also">And the rest</h2><ul class="ov">{rest.map(([k, icon, title, line]) => <li><a href={PAGES[k].href}><h3><Icon name={icon} size={24} />{title}</h3><p>{line}</p>{k === 'phone'
+  ? <span class="thm phones">{['phone', 'voicephone'].map((n) => <><Img name={`${n}-dark`} alt={n === 'phone' ? 'A channel on a phone' : 'A voice room on a phone'} class="pd" /><Img name={`${n}-light`} alt={n === 'phone' ? 'A channel on a phone' : 'A voice room on a phone'} class="pl" /></>)}</span>
+  : <span class="thm" style={`--o: ${thumbs[k]![2]}; --z: ${thumbs[k]![3]}`}><Img name={`${thumbs[k]![0]}-dark`} alt={thumbs[k]![1]} class="pd" /><Img name={`${thumbs[k]![0]}-light`} alt={thumbs[k]![1]} class="pl" /></span>}</a></li>)}</ul></section>
+<p class="row"><Btn href={DOWNLOAD}>Get the app</Btn><Btn href={INSTALL} quiet>Set up a server</Btn></p></div>
+</Layout>

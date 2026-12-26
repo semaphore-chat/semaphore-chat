@@ -1,0 +1,9 @@
+---
+import Layout from '../layouts/Layout.astro';
+import '../styles/pages/area.css';
+import Btn from '../components/Btn.astro';
+import { HOME, OVERVIEW } from '../data/links';
+---
+<Layout page="missing">
+<div class="doc"><section class="hd1"><h1>There’s nothing here</h1><p class="lead">No page has this address.</p></section><p class="row"><Btn href={HOME}>Back to #welcome</Btn><Btn href={OVERVIEW} quiet>See what it does</Btn></p></div>
+</Layout>

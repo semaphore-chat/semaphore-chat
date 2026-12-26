@@ -39,6 +39,8 @@ pub struct SignInWords {
     pub settings_caption: String,
     pub settings_failed: String,
     pub remove_provider_link: String,
+    pub code_switch: String,
+    pub code_switch_hint: String,
 }
 
 #[uniffi::export]
@@ -52,6 +54,27 @@ pub fn sign_in_words() -> SignInWords {
         settings_caption: wording::SIGN_IN_SETTINGS_CAPTION.to_owned(),
         settings_failed: wording::SIGN_IN_SETTINGS_FAILED.to_owned(),
         remove_provider_link: wording::REMOVE_PROVIDER_LINK.to_owned(),
+        code_switch: wording::CODE_SWITCH.to_owned(),
+        code_switch_hint: wording::CODE_SWITCH_HINT.to_owned(),
+    }
+}
+
+/// What is at an address that isn't a server to sign in to, on the connect screens.
+#[derive(uniffi::Record)]
+pub struct ServerTroubleWords {
+    pub tls_title: String,
+    pub tls_body: String,
+    pub not_semaphore_title: String,
+    pub not_semaphore_body: String,
+}
+
+#[uniffi::export]
+pub fn server_trouble_words() -> ServerTroubleWords {
+    ServerTroubleWords {
+        tls_title: wording::TLS_TITLE.to_owned(),
+        tls_body: wording::tls_body("device"),
+        not_semaphore_title: wording::NOT_SEMAPHORE_TITLE.to_owned(),
+        not_semaphore_body: wording::NOT_SEMAPHORE_BODY.to_owned(),
     }
 }
 

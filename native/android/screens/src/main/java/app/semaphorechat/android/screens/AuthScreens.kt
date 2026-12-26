@@ -105,11 +105,14 @@ object StartText {
     const val CHANGE_SERVER = "Change server"
 
     fun signingIn(server: String) = "Signing in to $server"
+
+    /** A sign-in link opened while this screen waits for a server: [button] is how to leave it. */
+    fun linkWaiting(button: String) = "To use the sign-in link you opened, choose \"$button\"."
 }
 
 /** The signed-out screens' frame: the wordmark, then one island, centred and scrolling. */
 @Composable
-private fun AuthFrame(content: @Composable ColumnScope.() -> Unit) {
+internal fun AuthFrame(content: @Composable ColumnScope.() -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -135,11 +138,8 @@ private fun AuthFrame(content: @Composable ColumnScope.() -> Unit) {
 internal fun connectFailureText(failure: ConnectFailure): Pair<String, String>? = when (failure) {
     ConnectFailure.Unreachable ->
         "Can't reach that server" to "Check the address and your connection, then try again."
-    ConnectFailure.TlsRefused ->
-        "The connection isn't secure" to
-            "This device doesn't trust the server's certificate, or the server doesn't use HTTPS at that address."
-    ConnectFailure.NotSemaphore ->
-        "That isn't a Semaphore Chat server" to "Something answered at that address, but not Semaphore Chat. Check the address."
+    is ConnectFailure.TlsRefused -> failure.title to failure.message
+    is ConnectFailure.NotSemaphore -> failure.title to failure.message
     is ConnectFailure.ServerTooOld -> failure.title to failure.message
     is ConnectFailure.NeedsSetup ->
         "This server isn't set up yet" to "Finish setting it up in a web browser, then come back here to sign in."
@@ -152,7 +152,7 @@ internal fun connectFailureText(failure: ConnectFailure): Pair<String, String>? 
  * connection. The session is kept in every case.
  */
 internal fun startUnreachableText(state: StartState.Unreachable): Pair<String, String> = when (state.code) {
-    "CLIENT_TLS" -> connectFailureText(ConnectFailure.TlsRefused)!!
+    "CLIENT_TLS" -> state.title.orEmpty() to state.message
     "CLIENT_UNREACHABLE" ->
         "Can't reach ${hostOf(state.server)}" to
             "Check your connection. You're still signed in: try again when you're back online."
@@ -178,6 +178,7 @@ fun ConnectScreen(
     onOpenWeb: (String) -> Unit,
 ) {
     AuthFrame {
+        // "Scan a code", with core's hint under it and a divider, goes here once the app can scan.
         Text(ConnectText.TITLE, variant = TextVariant.Title, heading = true)
         Text(ConnectText.INTRO, tone = TextTone.Secondary)
         state.notice?.let { Alert(AlertSeverity.Info, it, announce = false) }
@@ -265,6 +266,7 @@ fun SignInScreen(
     browser: BrowserSignIn = BrowserSignIn.Idle,
     onBrowser: () -> Unit = {},
     onCancelBrowser: () -> Unit = {},
+    onTypeCode: () -> Unit = {},
     /** An opened invite link waits for this sign-in. */
     inviteWaiting: Boolean = false,
 ) {
@@ -325,6 +327,10 @@ fun SignInScreen(
                 onBrowser,
                 onCancelBrowser,
             )
+        }
+        // Signing in with a code from another device. "Scan a code" goes above it once the app can.
+        state.server.codeLabel?.let {
+            Button(it, onClick = onTypeCode, size = ButtonSize.Lg, fullWidth = true, enabled = !busy)
         }
         Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
             if (state.server.canRegister) {
@@ -686,7 +692,7 @@ fun hostOf(url: String): String = url.substringAfter("://").trimEnd('/')
  * (and starts the core again to get there). An unreachable server keeps the stored session.
  */
 @Composable
-fun StartScreen(state: StartState, onRetry: () -> Unit, onOtherServer: () -> Unit) {
+fun StartScreen(state: StartState, onRetry: () -> Unit, onOtherServer: () -> Unit, linkWaiting: Boolean = false) {
     Box(
         modifier = Modifier.fillMaxSize().background(Kit.palette.ground).safeDrawingPadding().padding(Tokens.Layout.Gutter),
         contentAlignment = Alignment.Center,
@@ -722,6 +728,7 @@ fun StartScreen(state: StartState, onRetry: () -> Unit, onOtherServer: () -> Uni
                         modifier = Modifier.fillMaxWidth(),
                     )
                     val leave = if (state.code == StartState.STORE_UNREADABLE) StartText.SIGN_IN_AGAIN else StartText.OTHER_SERVER
+                    if (linkWaiting) Text(StartText.linkWaiting(leave), centred = true)
                     Row { Button(leave, onClick = onOtherServer, variant = ButtonVariant.Text) }
                 }
                 is StartState.TooOld -> {
@@ -732,6 +739,7 @@ fun StartScreen(state: StartState, onRetry: () -> Unit, onOtherServer: () -> Uni
                         action = AlertAction(StartText.TRY_AGAIN, onRetry),
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    if (linkWaiting) Text(StartText.linkWaiting(StartText.CHANGE_SERVER), centred = true)
                     Row { Button(StartText.CHANGE_SERVER, onClick = onOtherServer, variant = ButtonVariant.Text) }
                 }
             }

@@ -86,6 +86,14 @@ pub const FONT_HEADING: &str = "Bricolage Grotesque";
 /// `font.body`, font family.
 pub const FONT_BODY: &str = "Figtree";
 
+/// `text.digits`, px size and line height, font weight.
+pub const TEXT_DIGITS: TextStyle = TextStyle {
+    family: "Bricolage Grotesque",
+    size: 40.0,
+    line_height: 48.0,
+    weight: 700,
+};
+
 /// `text.title`, px size and line height, font weight.
 pub const TEXT_TITLE: TextStyle = TextStyle {
     family: "Bricolage Grotesque",
@@ -227,6 +235,12 @@ pub const LAYOUT_DIALOG_LG: f32 = 1000.0;
 
 /// `layout.settingsColumn`, px.
 pub const LAYOUT_SETTINGS_COLUMN: f32 = 820.0;
+
+/// `layout.codeSm`, px.
+pub const LAYOUT_CODE_SM: f32 = 160.0;
+
+/// `layout.codeMd`, px.
+pub const LAYOUT_CODE_MD: f32 = 200.0;
 
 /// `layout.touchTarget`, px.
 pub const LAYOUT_TOUCH_TARGET: f32 = 44.0;

@@ -1,0 +1,15 @@
+---
+// The app's thread footer, and the panel it opens beside the channel (a whole screen on a
+// phone). native thread/mod.rs, messages/row.rs
+import Avatar from './Avatar.astro';
+import Composer from './Composer.astro';
+import Icon from './Icon.astro';
+type Line = [who: string, time: string, text: string];
+interface Props { parent: Line; room: string; replies: Line[]; ago?: string }
+const { parent, room, replies, ago = '5m ago' } = Astro.props;
+const n = `${replies.length} replies`;
+---
+<form class="th"><label class="tft"><input type="checkbox" aria-label={`${n}, last reply ${ago}, open the thread`} /><span><Icon name="messages-square" size={18} />{n}</span></label><small class="last">Last reply {ago}</small>
+  <div class="tpanel" role="group" aria-label={`Thread in #${room}`}><header><button type="reset" class="ib tback" aria-label={`Back to #${room}`}><Icon name="arrow-left" /></button><p><b>Thread</b> <small>in #{room}</small></p><span class="ib bell" aria-hidden="true"><Icon name="bell" size={18} /></span><button type="reset" class="ib tx" aria-label="Close thread"><Icon name="x" /></button></header>
+    <div class="tbody"><p class="tsep">Today</p><div class="tm"><Avatar name={parent[0]} size={32} /><p><b>{parent[0]}</b> <time>{parent[1]}</time><br /><Fragment set:html={parent[2]} /></p></div><p class="tsep">{n}</p>{replies.map(([w, t, x]) => <div class="tm"><Avatar name={w} size={32} /><p><b>{w}</b> <time>{t}</time><br /><Fragment set:html={x} /></p></div>)}</div>
+    <Composer placeholder="Reply in thread..." extras={['smile']} attach={false} /></div></form>
