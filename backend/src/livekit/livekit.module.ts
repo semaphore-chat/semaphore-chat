@@ -13,6 +13,7 @@ import { RedisModule } from '@/redis/redis.module';
 import { LivekitReplayService } from './livekit-replay.service';
 import { ReplaySegmentsService } from './replay-segments.service';
 import { ClipLibraryService } from './clip-library.service';
+import { ClipUploadService } from './clip-upload.service';
 import { FfmpegService } from './ffmpeg.service';
 import { FfmpegProvider } from './providers/ffmpeg.provider';
 import { LivekitController } from './livekit.controller';
@@ -51,6 +52,7 @@ import { ReplayClipOutcomeService } from './replay-clip-outcome.service';
     LivekitReplayService,
     ReplaySegmentsService,
     ClipLibraryService,
+    ClipUploadService,
     FfmpegService,
     FfmpegProvider,
     ThumbnailService,

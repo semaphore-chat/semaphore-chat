@@ -490,6 +490,7 @@ describe('Message wire contract (e2e)', () => {
           resourceType: 'REPLAY_CLIP',
           fileUserId: id.author,
           storagePath: 'e2e/clip.mp4',
+          replayClips: { create: { userId: id.author, durationSeconds: 30 } },
         },
       });
 

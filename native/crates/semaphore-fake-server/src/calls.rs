@@ -1291,6 +1291,8 @@ pub(crate) fn clip_json(clip: &Clip) -> Value {
         "filename": clip.filename,
         "name": clip.name,
         "hasThumbnail": false,
+        // Only a server capture makes a clip here
+        "hasVoices": false,
     })
 }
 

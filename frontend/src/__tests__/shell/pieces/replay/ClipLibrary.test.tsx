@@ -44,6 +44,7 @@ const clip = (overrides: Partial<ClipResponseDto> = {}): ClipResponseDto => ({
   filename: 'raid-boss.mp4',
   name: 'raid-boss.mp4',
   hasThumbnail: false,
+  hasVoices: false,
   ...overrides,
 });
 

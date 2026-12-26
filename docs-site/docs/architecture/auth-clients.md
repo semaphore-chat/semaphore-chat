@@ -54,6 +54,58 @@ from the link:
   backgrounded Android app can be frozen while the browser is in front, so it
   doesn't listen on loopback.
 
+## Signing in with a code
+
+A signed-in device shows a code, as a QR code or eight letters, and a new
+device uses it to sign in. The public settings say `deviceLinkSignIn: true`
+when the server offers it; it is missing on older servers, which means `false`.
+An admin can switch it off with `PATCH /instance/settings`
+(`deviceLinkSignIn`).
+
+The signed-in device, with its access token in the `Authorization` header
+(a cookie alone is refused):
+
+1. `POST /auth/device-link` with `password`, or `oidcFlow` and `proofNonce` (a
+   `confirm` sign-in at the provider started with `confirmFor: "makeCode"` and
+   `proofNonce` as its `codeChallenge`). Answers `id`, `secret`, `userCode`, `serverUrl` (the
+   server's public address, or `null`) and `expiresInSeconds`. A new code
+   replaces the session's open one.
+2. `GET /auth/device-link/:id`, every 2 s while the code is on screen.
+   `status` is `waiting`, `scanned`, `approved` or `done`; once scanned,
+   `device { name, clientType }` and `digits` are set. A code that is gone, or
+   another session's, is a 404.
+3. `POST /auth/device-link/:id/approve` (409 if there is nothing to approve,
+   or it was approved already).
+4. `DELETE /auth/device-link/:id` refuses or closes the code. After an
+   approval it takes it back, until the new device has redeemed it; after
+   that it answers 409.
+
+The new device, signed out, with the same headers as any sign-in:
+
+1. `POST /auth/device-link/claim` with `secret` or `userCode` (case, spaces and
+   dashes don't matter) and a PKCE S256 `codeChallenge`. Answers `code`,
+   `digits` (the signed-in device shows the same ones) and `expiresInSeconds`.
+2. `POST /auth/device-link/poll` with `code` and `codeVerifier`, every 2 s.
+   `status` is `waiting`, `approved`, `refused` or `expired`.
+3. Once approved, `POST /auth/desktop/token` with `code` and `codeVerifier`,
+   as for Sign in with browser.
+
+A code works for one claim. It lasts 5 minutes, then 2 minutes from the claim
+to approve it, then 60 seconds to redeem it. Errors carry `errorCode`:
+`DEVICE_LINK_OFF` (403, switched off), `DEVICE_LINK_USED` (409, another device
+claimed it) and `DEVICE_LINK_EXPIRED` (404). After 10 failed `userCode`
+claims in 15 minutes, an address gets 429 for typed codes; claims by `secret`
+are limited per request only. While Redis is unreachable every step fails.
+
+The new session is listed with the device name and type that were shown for
+approval. A code approved while it was allowed can still be finished: switching
+the feature off leaves the 60 seconds to redeem, and switching password sign-in
+off leaves a code already made with a password up to 8 minutes.
+
+The QR code holds `<server address>/#/link?v=1&s=<secret>`; ignore parameters
+you don't know, and ask for an app update on a higher `v`. Don't log the link,
+the secret, the code or the letters.
+
 ## Signing in with your own provider
 
 The server can use [one OIDC provider](../installation/sign-in-provider.md).
@@ -84,6 +136,11 @@ account has.
 
 `POST /auth/desktop/authorize` takes **either** `password` **or** `oidcFlow`, a
 provider sign-in made for that app's challenge within the last 5 minutes.
+
+A provider sign-in proves one thing, set when it starts: `start-linked` with
+`purpose: "confirm"` takes `confirmFor`, `approveApp` (the default) or
+`makeCode` (a [sign-in code](#signing-in-with-a-code)). `start` with a
+`codeChallenge` can only approve that app.
 
 ## Refreshing
 
@@ -158,5 +215,6 @@ rely on it:
 
 - Script in the Electron renderer can ask the preload bridge for the stored
   token.
-- `POST /auth/desktop/authorize` approves a sign-in with the page's access
-  token, so script in a page can start a session of its own that way.
+- `POST /auth/desktop/authorize` and `POST /auth/device-link` need the
+  account's password or a new sign-in at the provider besides the page's
+  access token. Script in a page can use them only if it gets hold of one.

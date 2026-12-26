@@ -65,6 +65,7 @@ export class InstanceController {
       desktopBrowserLogin: true,
       appBrowserLogin: true,
       passwordSignIn: settings.passwordSignIn,
+      deviceLinkSignIn: settings.deviceLinkSignIn,
       oidc: provider && {
         buttonText: provider.buttonText,
         autoLaunch: provider.autoLaunch,

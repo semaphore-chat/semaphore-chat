@@ -1,24 +1,23 @@
 import { ForbiddenException } from '@nestjs/common';
-import { ResourceType } from '@prisma/client';
+import { Prisma, ResourceType } from '@prisma/client';
 import { ErrorCode } from '@semaphore-chat/shared';
 
-/** Avatars, banners, emoji and the like belong to their owner, not a message. */
-const ATTACHABLE_RESOURCE_TYPES = [
-  ResourceType.MESSAGE_ATTACHMENT,
-  ResourceType.REPLAY_CLIP,
-];
+/**
+ * Avatars, banners, emoji and the like belong to their owner, not a message.
+ * A `REPLAY_CLIP` upload is attached only once it is a clip: registering is
+ * what checks the file.
+ */
+const ATTACHABLE: Prisma.FileWhereInput = {
+  OR: [
+    { resourceType: ResourceType.MESSAGE_ATTACHMENT },
+    { resourceType: ResourceType.REPLAY_CLIP, replayClips: { some: {} } },
+  ],
+};
 
 /** Minimal Prisma-client surface, so a transaction client works too. */
 interface AttachableFilesDb {
   file: {
-    count(args: {
-      where: {
-        id: { in: string[] };
-        uploadedById: string;
-        deletedAt: null;
-        resourceType: { in: ResourceType[] };
-      };
-    }): Promise<number>;
+    count(args: { where: Prisma.FileWhereInput }): Promise<number>;
   };
 }
 
@@ -31,7 +30,7 @@ export async function assertOwnFiles(
   db: AttachableFilesDb,
   userId: string,
   fileIds: readonly unknown[],
-  resourceTypes: ResourceType[],
+  types: ResourceType[] | Prisma.FileWhereInput,
   message: string,
 ): Promise<void> {
   if (fileIds.length === 0) return;
@@ -49,7 +48,7 @@ export async function assertOwnFiles(
       id: { in: unique },
       uploadedById: userId,
       deletedAt: null,
-      resourceType: { in: resourceTypes },
+      ...(Array.isArray(types) ? { resourceType: { in: types } } : types),
     },
   });
   if (attachable !== unique.length) throw denied;
@@ -69,7 +68,7 @@ export function assertFilesAttachable(
     db,
     userId,
     fileIds,
-    ATTACHABLE_RESOURCE_TYPES,
+    ATTACHABLE,
     'You can only attach files you uploaded',
   );
 }

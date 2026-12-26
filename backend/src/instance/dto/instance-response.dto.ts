@@ -79,6 +79,14 @@ export class PublicSettingsResponseDto {
   @ApiProperty()
   appBrowserLogin: boolean;
 
+  /**
+   * A signed-in device can show a code that signs another one in
+   * (/auth/device-link). False when an admin switched it off; older servers
+   * don't send it: apps treat that as false.
+   */
+  @ApiProperty()
+  deviceLinkSignIn: boolean;
+
   /** Off: a password can't start a session and nobody can register with one. */
   @ApiProperty()
   passwordSignIn: boolean;

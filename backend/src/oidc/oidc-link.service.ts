@@ -68,7 +68,7 @@ export class OidcLinkService {
     private readonly alerts: OidcLinkAlertService,
   ) {}
 
-  /** An attempt of this account and session, to link or to approve an app. */
+  /** An attempt of this account and session, to link or to prove who they are. */
   async start(who: Who, dto: OidcStartLinkedRequestDto): Promise<Attempt> {
     if (dto.purpose === 'link') {
       await this.requirePassword(who.userId, dto.password!);
@@ -82,6 +82,8 @@ export class OidcLinkService {
     return this.signIns.start({
       purpose: 'confirm',
       codeChallenge: dto.codeChallenge,
+      // Apps and pages from before the field only ever approve an app
+      proves: dto.confirmFor ?? 'approveApp',
       ...who,
     });
   }
