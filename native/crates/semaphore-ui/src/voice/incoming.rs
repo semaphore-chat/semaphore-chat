@@ -105,8 +105,11 @@ pub fn incoming_call_banner(
         token(look.label),
         token(look.hover(&sem.roles)),
     );
-    let white = gpui_kit::white();
-    let refuse = (sem.role.danger, white, sem.role.danger.opacity(0.85));
+    let refuse = (
+        sem.role.danger,
+        sem.role.on_danger,
+        sem.role.danger.opacity(0.85),
+    );
     let size = if props.touch { 44. } else { 40. };
     let name = user_name(&call.caller);
     let busy = props.accepting;
