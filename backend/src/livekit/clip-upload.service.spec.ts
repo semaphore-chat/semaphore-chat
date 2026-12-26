@@ -68,11 +68,17 @@ describe('ClipUploadService reading a file', () => {
   });
 
   it('removes the copy when the file is refused', async () => {
-    packets = '0.000000,900.000000\n';
+    packets = '0.000000,1300.000000\n';
 
-    await expect(register()).rejects.toThrow('at most 10 minutes');
+    await expect(register()).rejects.toThrow('at most 20 minutes');
 
     expect(existsSync(read[0].path)).toBe(false);
+  });
+
+  it('takes twenty minutes and the keyframe before them', async () => {
+    packets = '0.000000,1210.000000\n';
+
+    await expect(register()).resolves.toBeDefined();
   });
 
   it('reads only as MP4, with the pixel cap and a bounded packet list', async () => {
@@ -138,6 +144,50 @@ describe('ClipUploadService reading a file', () => {
       await busy;
       jest.useRealTimers();
     }
+  });
+});
+
+describe('ClipUploadService refusals', () => {
+  const file = { id: 'file-1' };
+  const service = (upload: unknown, channel: unknown) =>
+    new ClipUploadService(
+      {
+        file: { findFirst: jest.fn().mockResolvedValue(upload) },
+        replayClip: { findFirst: jest.fn().mockResolvedValue(null) },
+        channel: { findUnique: jest.fn().mockResolvedValue(channel) },
+      } as never,
+      {} as never,
+      { userHasChannelActions: () => Promise.resolve(false) } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+  const toChannel = {
+    fileId: 'file-1',
+    hasVoices: false,
+    destination: 'channel' as const,
+    targetChannelId: 'channel-1',
+  };
+
+  it('says the upload is gone with its own code', async () => {
+    await expect(
+      service(null, null).registerClip('user-1', toChannel),
+    ).rejects.toMatchObject({
+      status: 404,
+      response: { errorCode: 'CLIP_UPLOAD_NOT_FOUND' },
+    });
+  });
+
+  it.each([
+    [404, null],
+    [403, { id: 'channel-1' }],
+  ])('says the place refused it (%i)', async (status, channel) => {
+    await expect(
+      service(file, channel).registerClip('user-1', toChannel),
+    ).rejects.toMatchObject({
+      status,
+      response: { errorCode: 'CLIP_DESTINATION_REFUSED' },
+    });
   });
 });
 

@@ -104,6 +104,8 @@ pub struct ServerInfo {
     /// The server's sign-in page can hand the code back to the Android app
     /// (`Core::start_app_browser_sign_in`, `appBrowserLogin`).
     pub app_browser_sign_in: bool,
+    /// The server offers signing in with a code (`deviceLinkSignIn`; missing means no).
+    pub device_link_sign_in: bool,
     /// W7: the server offers GIF search (`gifSearchEnabled`).
     pub gif_search: bool,
     /// W6: the server has no users yet and must be set up in a browser first (`GET
@@ -118,6 +120,8 @@ pub struct ServerInfo {
     /// The server is new enough to have a sign-in provider at all, on or not: it has the owner's
     /// "Sign-in" settings.
     pub provider_support: bool,
+    /// The server takes a clip the app made itself (`apiLevel` 2).
+    pub clip_upload: bool,
 }
 
 impl Default for ServerInfo {
@@ -132,11 +136,13 @@ impl Default for ServerInfo {
             registration: RegistrationMode::default(),
             browser_sign_in: false,
             app_browser_sign_in: false,
+            device_link_sign_in: false,
             gif_search: false,
             needs_setup: false,
             password_sign_in: true,
             provider: None,
             provider_support: false,
+            clip_upload: false,
         }
     }
 }
@@ -177,6 +183,7 @@ impl ServerInfo {
             },
             browser_sign_in: settings.desktop_browser_login,
             app_browser_sign_in: settings.app_browser_login,
+            device_link_sign_in: settings.device_link_sign_in.unwrap_or(false),
             gif_search: settings.gif_search_enabled,
             needs_setup,
             password_sign_in: settings.password_sign_in.unwrap_or(true),
@@ -186,6 +193,9 @@ impl ServerInfo {
                 start_url: oidc.start_url.clone(),
             }),
             provider_support: settings.password_sign_in.is_some(),
+            clip_upload: settings
+                .api_level
+                .is_some_and(|level| level >= super::CLIP_UPLOAD_API_LEVEL),
         }
     }
 }

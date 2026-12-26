@@ -289,6 +289,22 @@ Stories: `kit-icon-button--variants`, `kit-icon-button--states`,
 `kit-icon-button--hold-light`, `kit-icon-button--unavailable`,
 `kit-icon-button--unavailable-light`.
 
+## InfoMark
+
+A small icon mark that stands for one sentence: the sentence is its name and its tooltip, and a press shows it in a
+popover, so it can be read on touch.
+
+- Use it when a person or a row has a standing fact to mark and no room for the words ("Mike's replay includes
+  voices").
+- Do not use it for an action (that is an IconButton), for a fact that needs no words on touch (a labelled Icon), or
+  inside another button (say the sentence in that button's name).
+
+```tsx
+<InfoMark icon="History" label="Mike's replay includes voices" />
+```
+
+Web only so far.
+
 ## KeyCap
 
 A small key shape that shows one keyboard key, such as a shortcut hint.
@@ -1071,6 +1087,9 @@ Stories: `kit-media-tile--kinds`, `kit-media-tile--kinds-light`,
 `kit-media-tile--speaking-cropped-light`, `kit-media-tile--blank-label`,
 `kit-media-tile--blank-label-light` and `kit-media-tile--long-label-light`.
 
+`replayNote` marks a person whose replay keeps the call's voices: a mark beside the status marks that says the
+sentence (an InfoMark; on a pressable tile an icon, with the sentence in the tile's name). Web only so far.
+
 **In the native kit** the tile is `MediaTile::new(id, label, kind)` with
 `.speaking(..)`, `.sound(emoji, name)`, `.controls(elements, wrap)`,
 `.on_surface(..)` and `.fit(..)`. `.sound` is the web's `sound` prop.
@@ -1422,7 +1441,8 @@ that field.
 |`secondaryAction`|a `label` and an `onClick`|none|A second text button beside `action` (Join and Decline on an incoming call). It is a choice, not a dismiss: dismissing is `onClose`. The buttons wrap onto a second line when they do not fit.|
 |`onClose`|a function|none|Adds a Dismiss button. Without it the alert cannot be dismissed.|
 |`announce`|true, false|true|Whether screen readers speak it when it appears.|
-|`oneLine`|true, false|false|One line, for the banner row while a phone's on-screen keyboard is up: the title and the text run together and are cut with an ellipsis; the actions and Dismiss stay beside them. The whole text stays in the alert for screen readers. Web kit only so far.|
+|`oneLine`|true, false|false|One line, for the banner row while a phone's on-screen keyboard is up: the title and the text run together and are cut with an ellipsis; the actions and Dismiss stay beside them. The whole text stays in the alert for screen readers. The Android kit has it too.|
+|`compact`|true, false|false|Where height is short (Android kit only so far): tight padding, with `action` (drawn as its `icon` when it has one, the label said for it) and Dismiss beside it.|
 
 `warning` and `danger` interrupt screen readers when they appear. `info` and
 `success` wait for a pause. Screen readers speak a live message when it shows
@@ -1435,6 +1455,7 @@ Stories: `kit-alert--severities`, `kit-alert--severities-light`,
 `kit-alert--long-text`, `kit-alert--secondary-action`,
 `kit-alert--secondary-action-light`, `kit-alert--secondary-action-long`,
 `kit-alert--secondary-action-one-long`, `kit-alert--one-line`, `kit-alert--one-line-light`.
+The Android kit's compact form is its story `kit-alert-compact`.
 
 ## LoadState
 
@@ -2413,6 +2434,10 @@ reader cannot see. A screen never positions these itself.
 
 **Use it when** you build a channel, DM or thread conversation. **Do not use it**
 for a list that is not messages.
+
+A split call never gets less height than its content needs (its header and
+controls), however short the window: the list gives up room first (web only so
+far).
 
 |Prop|Values|Default|Meaning|
 |---|---|---|---|

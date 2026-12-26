@@ -23,8 +23,9 @@ import type { CallVideo } from '../../data/callVideo';
 import type { CallLayout } from '../../data/callLayout';
 import { absentTiles, stageTiles, type Member, type VoiceStage } from '../../data/voiceStage';
 import type { VoiceRoomPeople, VoiceRoomPerson } from '../../data/voiceRoom';
+import { ReplayNoticeView } from '../../shell/lounge/pieces/call/ReplayNotice';
 import { RoomCall } from '../../shell/lounge/screens/room/RoomCall';
-import { RoomControlsView } from '../../shell/lounge/screens/room/RoomControls';
+import { RoomControlsView, RoomNoticeRow } from '../../shell/lounge/screens/room/RoomControls';
 import { DmCallPrompt, type DmCallPromptProps } from '../../shell/lounge/screens/room/DmCallPrompt';
 import type { ModeName } from '../../theme/derive/derivePalette';
 import { text as segments } from '../kit/kitChatData';
@@ -108,6 +109,8 @@ interface DmCallProps {
   ratio?: number;
   /** The layout last chosen. */
   layout?: CallLayout;
+  /** Whose replay includes voices. */
+  replay?: { id: string; name: string }[];
 }
 
 /** An inline DM call in a conversation, its size toggles in the call's header (they work: the size is state). */
@@ -122,6 +125,7 @@ function DmCall({
   size: initialSize = 'split',
   ratio: initialRatio = 0.55,
   layout = 'grid',
+  replay,
 }: DmCallProps): JSX.Element {
   const [focus, setFocus] = useState<string | null>(null);
   const [size, setSize] = useState<ChatPaneCallSize>(initialSize);
@@ -166,7 +170,16 @@ function DmCall({
               onLayoutChange={noop}
               communityId={null}
               headerActions={toggles}
-              controls={<RoomControlsView model={fakeCallBarModel({ mic: MIC.live })} camera={{ on: false, toggle: noop }} share={{ on: false, toggle: noop }} />}
+              controls={
+                <>
+                  {replay && (
+                    <RoomNoticeRow>
+                      <ReplayNoticeView people={replay} onSettings={noop} onDismiss={noop} />
+                    </RoomNoticeRow>
+                  )}
+                  <RoomControlsView model={fakeCallBarModel({ mic: MIC.live })} camera={{ on: false, toggle: noop }} share={{ on: false, toggle: noop }} />
+                </>
+              }
             />
           }
           callSize={size}
@@ -207,6 +220,22 @@ export const InlineFocusedShareLight = () => (
 export const InlineFull = () => <DmCall name="Squad" people={[YOU, AIKO]} members={GROUP} size="full" />;
 export const InlineFullLight = () => <DmCall mode="light" name="Squad" people={[YOU, AIKO]} members={GROUP} size="full" />;
 /** The call hidden: only the chat (the screen shows its own strip to bring the call back). */
+/** Their replay includes voices: the notice over the call's controls, and the mark on their tile. */
+export const InlineReplayVoices = () => (
+  <DmCall people={[YOU, { ...AIKO, recordsVoices: true }]} replay={[{ id: 'u-aiko', name: 'aiko' }]} />
+);
+/** Two people's replays, at the app's own split: a short window keeps the notice to one line, over the controls. */
+export const InlineReplayVoicesTwo = () => (
+  <DmCall
+    name="Squad"
+    people={[YOU, { ...AIKO, recordsVoices: true }, { ...PRI, recordsVoices: true }]}
+    ratio={0.5}
+    replay={[
+      { id: 'u-aiko', name: 'aiko' },
+      { id: 'u-pri', name: 'pri' },
+    ]}
+  />
+);
 export const InlineHidden = () => <DmCall size="hidden" />;
 /** The smallest call (25%) with a group: the grid shrinks its tiles and the controls stay reachable. */
 export const InlineSmallest = () => <DmCall name="Squad" people={[YOU, AIKO]} members={GROUP} ratio={0.25} />;

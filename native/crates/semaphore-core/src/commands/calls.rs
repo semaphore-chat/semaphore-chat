@@ -49,6 +49,10 @@ pub(crate) struct PresenceUser<'a> {
     pub is_server_muted: bool,
     pub is_deafened: bool,
     pub can_moderate: Option<bool>,
+    /// Allows their voice in others' replays, and their app shows the notice. Absent means no.
+    pub voice_in_replays: bool,
+    /// Their app is keeping the call's voices for a replay. Absent means no.
+    pub records_voices: bool,
 }
 
 /// A room's presence list, borrowed from the cache, in its own shape.
@@ -79,6 +83,8 @@ impl<'a> Iterator for PresenceUsers<'a> {
                     is_server_muted: user.is_server_muted,
                     is_deafened: user.is_deafened,
                     can_moderate: user.can_moderate,
+                    voice_in_replays: user.voice_in_replays.unwrap_or(false),
+                    records_voices: user.records_voices.unwrap_or(false),
                 }
             }
             PresenceUsers::Dm(users) => {
@@ -91,6 +97,8 @@ impl<'a> Iterator for PresenceUsers<'a> {
                     is_server_muted: user.is_server_muted,
                     is_deafened: user.is_deafened,
                     can_moderate: None,
+                    voice_in_replays: user.voice_in_replays.unwrap_or(false),
+                    records_voices: user.records_voices.unwrap_or(false),
                 }
             }
         })
@@ -186,6 +194,11 @@ pub struct W4State {
     /// When `session-info` is read again while the buffer still reports no seconds.
     pub(crate) replay_session_poll_at: Option<u64>,
     pub(crate) clips_busy: Vec<String>,
+    /// Clips made here that are on their way (`commands::clip_upload`). Gone with the session,
+    /// which calls off whatever was running.
+    pub(crate) clip_uploads: Vec<crate::commands::clip_upload::Job>,
+    /// The server has no clip route after all (an old copy during an update).
+    pub(crate) clip_route_missing: bool,
     /// Clips queued with `Core::queue_replay_capture` whose end hasn't come.
     pub(crate) clip_jobs: Vec<String>,
     /// Ends that came before their job was known here (the encode beat the 202 home), newest
@@ -245,6 +258,11 @@ pub struct W4Platform {
     pub(crate) server_muted: Option<(String, bool)>,
     /// When my timeout in the call's channel ends, as last seen.
     pub(crate) timed_out_until: Option<i64>,
+    /// The host shows the replay notice (`Core::set_shows_replay_notice`), so its token
+    /// requests say so.
+    pub(crate) shows_replay_notice: bool,
+    /// The replay notices dismissed in the call, by room id.
+    pub(crate) replay_dismissed: (String, BTreeSet<String>),
     /// `Some`: replays are recorded on this computer, not by the server, and this is what that
     /// recording does (`Core::set_local_replay`).
     pub(crate) local_replay: Option<LocalReplayStatus>,
@@ -873,6 +891,7 @@ impl State {
 
         self.w4_roster();
         self.w4_server_mute();
+        self.w4_replay_notices();
         self.w4_sounds();
         self.w4_replay();
     }

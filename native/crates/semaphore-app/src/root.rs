@@ -38,9 +38,9 @@ use semaphore_ui::shell::{ContentProps, CoreSource, RouteAsideProps, RouteAsideS
 use semaphore_ui::theme::SemTheme as _;
 use semaphore_ui::voice::{
     PickerModel, PickerSource, PickerState, PttAction, PttContext, PttInput, PttState,
-    QualityLevel, ShareDialogActions, ShareDialogModel, ShareMode, ShareResolutionChoice,
-    UploadEstimate, VideoFrames, VoiceController, VoiceStage, VoiceStageModel, ptt_decide,
-    share_dialog,
+    QualityLevel, ShareDialogActions, ShareDialogModel, ShareMode, ShareReplay,
+    ShareResolutionChoice, UploadEstimate, VideoFrames, VoiceController, VoiceStage,
+    VoiceStageModel, ptt_decide, share_dialog,
 };
 use server_root::ServerRoot;
 use std::rc::Rc;
@@ -130,6 +130,23 @@ fn upload_estimate(model: &ShareDialogModel) -> Option<UploadEstimate> {
         height,
         at_most,
     })
+}
+
+/// What a replay of the dialog's choices takes: the picture it would send (its top layer) and
+/// the sound, as the Replay length setting and the capture dialog work it out.
+fn share_replay(model: &ShareDialogModel, minutes: u32, limit_bytes: Option<u64>) -> ShareReplay {
+    ShareReplay {
+        minutes,
+        bits_per_second: upload_estimate(model).map(|estimate| {
+            crate::local_replays::share_bits(
+                estimate.width,
+                estimate.height,
+                model.fps,
+                model.audio,
+            )
+        }),
+        limit_bytes,
+    }
 }
 
 /// The dialog's choices as the settings file spells them.
@@ -712,6 +729,8 @@ impl AppRoot {
         let services = Rc::new(services);
         self.server_root
             .update(cx, |server, _| server.services = Some(services));
+        // The saved replay length, now that there are services to tell.
+        self.apply_replay_settings(cx);
         in_use::keep_fresh(cx, |this: &Self, cx| {
             let signed_in = matches!(this.core(cx)?.session(), SessionState::SignedIn { .. });
             let services = this.services(cx).filter(|_| signed_in)?;
@@ -2060,6 +2079,7 @@ impl AppRoot {
         };
         let settings = share_settings_of(model);
         self.update_settings(cx, |s| s.voice.screen_share = settings);
+        self.apply_replay_settings(cx);
     }
 
     /// Share: closes the dialog and starts the share the dialog describes.
@@ -2072,6 +2092,7 @@ impl AppRoot {
         };
         let settings = share_settings_of(&model);
         self.update_settings(cx, |s| s.voice.screen_share = settings);
+        self.apply_replay_settings(cx);
         if let Some(voice) = &self.voice {
             voice.start_share(model.request());
         }
@@ -2500,10 +2521,17 @@ impl AppRoot {
             }));
             overlays.extend(self.media_overlays(cx));
             overlays.extend(self.u9_overlays(cx));
-            let share_overlay = self
-                .share
-                .clone()
-                .map(|share| self.share_dialog(&share, window, cx).into_any_element());
+            let share_overlay = self.share.clone().map(|mut share| {
+                // Here, so the line follows the length and the server as they are now.
+                let records_here = self
+                    .services(cx)
+                    .is_some_and(|services| services.local_replays.is_some());
+                share.replay = records_here.then(|| {
+                    let minutes = self.settings.get().voice.replay_minutes;
+                    share_replay(&share, minutes, self.clip_limit(cx))
+                });
+                self.share_dialog(&share, window, cx).into_any_element()
+            });
             return root
                 .child(shell.clone())
                 .children(overlays)
@@ -2698,6 +2726,31 @@ mod share_tests {
         assert_eq!(figures(&model(ShareResolution::Native, 30, None)), None);
         let native = model(ShareResolution::Native, 30, Some((3440, 1440)));
         assert_eq!(figures(&native).map(|f| (f.1, f.2)), Some((3440, 1440)));
+    }
+
+    #[test]
+    fn the_replay_line_follows_the_quality_length_and_limit() {
+        let mut model =
+            ShareDialogModel::new(ShareResolution::P1080, 60, true, true, ShareMode::Portal);
+        let limit = Some(1024 * 1024 * 1024);
+        let line = |model: &ShareDialogModel, minutes, limit| {
+            let mut model = model.clone();
+            model.replay = Some(share_replay(&model, minutes, limit));
+            model.replay_line().unwrap_or_default()
+        };
+        // The figure the settings give for the same quality.
+        assert_eq!(
+            share_replay(&model, 20, limit).bits_per_second,
+            crate::local_replays::quality_bits(ShareResolution::P1080, 60, true)
+        );
+        assert!(line(&model, 20, limit).contains("1.4 GB"));
+        assert!(line(&model, 20, limit).contains("about 15 minutes"));
+        assert!(line(&model, 10, limit).contains("A full 10-minute clip"));
+        assert!(!line(&model, 20, None).contains("fit"));
+        model.set_fps(30);
+        assert!(line(&model, 20, limit).contains("829 MB"));
+        model.set_resolution(ShareResolutionChoice::Source);
+        assert!(line(&model, 20, limit).contains("depends on the size"));
     }
 
     #[test]

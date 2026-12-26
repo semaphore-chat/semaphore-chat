@@ -263,6 +263,7 @@ impl State {
             }
         }
         due.dedup();
+        self.retry_unanswered_clips();
         for nonce in due {
             self.touch_upload_row(&nonce);
             self.push_effect(Effect::Upload(nonce));

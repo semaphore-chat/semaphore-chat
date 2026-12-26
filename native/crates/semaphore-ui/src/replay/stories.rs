@@ -99,8 +99,24 @@ struct Capture {
     saved: Option<bool>,
     /// Recorded on this computer: the seconds held, and whether the share has ended.
     local: Option<(u32, bool)>,
+    /// Local: the minutes kept.
+    length: u32,
     /// The note about this computer's recording.
     note: Option<&'static str>,
+    /// The clip on its way: percent sent, and why it stopped.
+    upload: Option<(u64, Option<&'static str>)>,
+    /// The stopped clip's extra state: (destination refused, maybe saved).
+    stopped: (bool, bool),
+    /// The server is saving it.
+    saving: bool,
+    /// Saved, and the message didn't go.
+    not_posted: Option<&'static str>,
+    /// The server can't take a clip made here.
+    old_server: bool,
+    /// Local: the largest file the server takes.
+    limit: Option<u64>,
+    /// The preset picked, in minutes.
+    preset: Option<u32>,
 }
 
 /// The trim's preview on a fake player: what opening finds, the state the engine then reports,
@@ -141,7 +157,15 @@ impl Capture {
             name: None,
             saved: None,
             local: None,
+            length: 10,
             note: None,
+            upload: None,
+            stopped: (false, false),
+            saving: false,
+            not_posted: None,
+            old_server: false,
+            limit: None,
+            preset: None,
         }
     }
 
@@ -184,7 +208,13 @@ impl Capture {
             match self.local {
                 Some((seconds, ended)) => {
                     dialog.set_local(cx);
+                    // A 1080p60 share with its sound.
+                    dialog.set_local_length(self.length, Some(9_128_000), cx);
+                    dialog.set_local_limit(self.limit, cx);
                     dialog.set_local_buffer("local".to_owned(), seconds, ended, cx);
+                    if let Some(minutes) = self.preset {
+                        dialog.set_preset(minutes, cx);
+                    }
                 }
                 None => {
                     dialog.set_state(self.state, self.session, cx);
@@ -212,6 +242,7 @@ impl Capture {
                     trim.set_handle(Handle::End, end, cx);
                 });
             }
+            dialog.set_clip_server(!self.old_server, cx);
             dialog.set_busy(self.busy, cx);
             dialog.set_failed(self.failed.map(str::to_owned), cx);
             if self.processing {
@@ -221,6 +252,32 @@ impl Capture {
                 dialog.set_sent_name(self.name.unwrap_or("Replay, Nov 8, 3:04 PM").to_owned());
                 dialog.set_saved("c1".to_owned(), cx);
                 dialog.set_public_result(public, None, cx);
+                dialog.set_saved_note(
+                    self.not_posted
+                        .map(semaphore_core::model::clip_not_posted_line),
+                    cx,
+                );
+            }
+            if let Some((percent, failed)) = self.upload {
+                let size_bytes = 84 * 1024 * 1024;
+                dialog.set_upload(
+                    Some(semaphore_core::model::ClipUploadView {
+                        id: 1,
+                        title: self.name.unwrap_or("Replay, Nov 8, 3:04 PM").to_owned(),
+                        size_bytes,
+                        sent_bytes: size_bytes * percent / 100,
+                        failed: failed.map(|message| semaphore_core::model::ErrorView {
+                            code: "FAILED".into(),
+                            message: message.into(),
+                            retryable: true,
+                            retry_after_ms: None,
+                        }),
+                        saving: self.saving,
+                        destination_refused: self.stopped.0,
+                        maybe_saved: self.stopped.1,
+                    }),
+                    cx,
+                );
             }
             dialog
         });
@@ -445,9 +502,103 @@ pub fn stories() -> Vec<Story> {
         Story::new("replay-capture", |_, window, cx| {
             Capture::new().story(window, cx)
         }),
-        // Recorded on this computer: download only, and what the dialog then says.
+        // Recorded on this computer: the same choices, and what sending the clip then says.
         Story::new("replay-capture-local", |_, window, cx| {
             Capture::local(252, false).story(window, cx)
+        }),
+        Story::new("replay-capture-local-keeps-5", |_, window, cx| {
+            Capture {
+                length: 5,
+                ..Capture::local(252, false)
+            }
+            .story(window, cx)
+        }),
+        Story::new("replay-capture-local-keeps-20", |_, window, cx| {
+            Capture {
+                length: 20,
+                ..Capture::local(1180, false)
+            }
+            .story(window, cx)
+        }),
+        Story::new("replay-capture-local-may-be-too-large", |_, window, cx| {
+            Capture {
+                length: 20,
+                limit: Some(1024 * 1024 * 1024),
+                preset: Some(20),
+                ..Capture::local(1180, false)
+            }
+            .story(window, cx)
+        }),
+        Story::new("replay-capture-local-uploading", |_, window, cx| {
+            Capture {
+                upload: Some((40, None)),
+                ..Capture::local(252, false)
+            }
+            .story(window, cx)
+        }),
+        Story::new("replay-capture-local-saving", |_, window, cx| {
+            Capture {
+                upload: Some((100, None)),
+                saving: true,
+                ..Capture::local(252, false)
+            }
+            .story(window, cx)
+        }),
+        Story::new("replay-capture-local-upload-failed", |_, window, cx| {
+            Capture {
+                upload: Some((
+                    40,
+                    Some("Upload would exceed storage quota. 12 MB remaining"),
+                )),
+                ..Capture::local(252, false)
+            }
+            .story(window, cx)
+        }),
+        Story::new("replay-capture-local-upload-refused", |_, window, cx| {
+            Capture {
+                upload: Some((
+                    100,
+                    Some("You don't have permission to post in that channel."),
+                )),
+                stopped: (true, true),
+                ..Capture::local(252, false)
+            }
+            .story(window, cx)
+        }),
+        Story::new("replay-capture-local-long-name", |_, window, cx| {
+            Capture {
+                name: Some(LONG_NAME),
+                ..Capture::local(252, false)
+            }
+            .story(window, cx)
+        }),
+        Story::new("replay-capture-local-too-large", |_, window, cx| {
+            Capture {
+                upload: Some((
+                    0,
+                    Some(
+                        "This clip is 612 MB, and this server takes files up to 500 MB. \
+                         Download it, or trim it.",
+                    ),
+                )),
+                ..Capture::local(252, false)
+            }
+            .story(window, cx)
+        }),
+        Story::new("replay-capture-local-not-posted", |_, window, cx| {
+            Capture {
+                saved: Some(false),
+                not_posted: Some("Slow mode is on. Wait 30 seconds."),
+                ..Capture::local(252, false)
+            }
+            .story(window, cx)
+        }),
+        Story::new("replay-capture-local-old-server", |_, window, cx| {
+            Capture {
+                old_server: true,
+                ..Capture::local(252, false)
+            }
+            .story(window, cx)
         }),
         Story::new("replay-capture-local-warming-up", |_, window, cx| {
             Capture::local(0, false).story(window, cx)

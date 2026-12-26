@@ -90,7 +90,8 @@ export class ClipResponseDto {
   hasThumbnail: boolean;
 
   /**
-   * Other people's voices are in it, as the app that made it said. False for
+   * Anyone's voice is in it, its owner's own microphone included, as the app
+   * that made it said. False for
    * a clip the server captured.
    */
   hasVoices: boolean;

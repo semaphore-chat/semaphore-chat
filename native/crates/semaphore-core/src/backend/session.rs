@@ -66,6 +66,45 @@ pub trait SessionBackend: Send + Sync {
     ) -> BackendResult<wire::LoginResponseDto> {
         Err(unsupported("sign in with browser"))
     }
+
+    // Signing in with a code (`commands::device_link`). Bodies and answers hold secrets: never
+    // log them.
+    /// A new code for this session. Signed in.
+    async fn device_link_controller_start(
+        &self,
+        _body: wire::StartDeviceLinkRequestDto,
+    ) -> BackendResult<wire::StartDeviceLinkResponseDto> {
+        Err(unsupported("signing in with a code"))
+    }
+    /// What became of this session's code.
+    async fn device_link_controller_status(
+        &self,
+        _id: String,
+    ) -> BackendResult<wire::DeviceLinkResponseDto> {
+        Err(unsupported("signing in with a code"))
+    }
+    async fn device_link_controller_approve(&self, _id: String) -> BackendResult<()> {
+        Err(unsupported("signing in with a code"))
+    }
+    /// Refuses or closes the code, and takes back an approval not yet redeemed (409 after).
+    async fn device_link_controller_refuse(&self, _id: String) -> BackendResult<()> {
+        Err(unsupported("signing in with a code"))
+    }
+    /// The new device, signed out: presents the secret or the letters, with the headers of a
+    /// sign-in.
+    async fn device_link_controller_claim(
+        &self,
+        _body: wire::ClaimDeviceLinkRequestDto,
+    ) -> BackendResult<wire::ClaimDeviceLinkResponseDto> {
+        Err(unsupported("signing in with a code"))
+    }
+    async fn device_link_controller_poll(
+        &self,
+        _body: wire::PollDeviceLinkRequestDto,
+    ) -> BackendResult<wire::PollDeviceLinkResponseDto> {
+        Err(unsupported("signing in with a code"))
+    }
+
     async fn user_controller_get_profile(&self) -> BackendResult<wire::UserEntity>;
     async fn user_controller_get_user_by_id(&self, id: String) -> BackendResult<wire::UserEntity>;
 

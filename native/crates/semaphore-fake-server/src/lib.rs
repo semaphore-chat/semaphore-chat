@@ -968,6 +968,16 @@ impl FakeServer {
         messages::find_message(&lock(&self.inner.data), id)
     }
 
+    /// The messages in a channel or a DM group, oldest first.
+    pub fn messages_in(&self, id: &str) -> Vec<semaphore_wire::types::MessageDto> {
+        let data = lock(&self.inner.data);
+        data.channel_messages
+            .get(id)
+            .or_else(|| data.dm_messages.get(id))
+            .cloned()
+            .unwrap_or_default()
+    }
+
     /// Send a server event to every connected socket.
     pub async fn emit(&self, event: &str, payload: Value) {
         self.inner.broadcast(event, payload);
@@ -1110,6 +1120,18 @@ impl FakeServer {
     /// returns too. Until this is called, any non-empty bearer is accepted.
     pub fn expire_access_token(&self) {
         self.inner.expire_access_token();
+    }
+
+    /// The public address a sign-in code's link names (`PUBLIC_APP_URL`); `None`: none.
+    pub fn set_public_url(&self, url: Option<&str>) {
+        lock(&self.inner.accounts).public_url = url.map(str::to_owned);
+    }
+
+    /// Signing in with a code: `Some(false)` switched off, `None` a server without it.
+    pub fn set_device_link_sign_in(&self, on: Option<bool>) {
+        lock(&self.inner.accounts)
+            .public_settings
+            .insert("deviceLinkSignIn".to_owned(), serde_json::json!(on));
     }
 
     /// Whether it is a server older than the apps work with (`old_server` on the control).
@@ -1301,6 +1323,23 @@ impl FakeServer {
     /// `false` if no buffer is running.
     pub fn emit_replay_stopped(&self) -> bool {
         calls::end_replay(&self.inner, None)
+    }
+
+    /// The `clip_not_posted` control: registered clips aren't posted, for this reason.
+    pub fn clip_not_posted(&self, reason: Option<&str>) {
+        lock(&self.inner.calls).clip_not_posted = reason.map(str::to_owned);
+    }
+
+    /// The `lose_clip_answers` control: `count` registrations are done and answer 502.
+    pub fn lose_clip_answers(&self, count: u32) {
+        lock(&self.inner.calls).lose_clip_answers = count;
+    }
+
+    /// The `public_settings` control for one field.
+    pub fn set_public_setting(&self, key: &str, value: serde_json::Value) {
+        lock(&self.inner.accounts)
+            .public_settings
+            .insert(key.to_owned(), value);
     }
 
     /// Put a clip in `user_id`'s library (its file serves the fixture MP4). Its id and file id.

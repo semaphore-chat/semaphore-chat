@@ -4,7 +4,7 @@ import {
   NotFoundException,
   ForbiddenException,
 } from '@nestjs/common';
-import { generateInviteCode } from './invite-code.util';
+import { generateInviteCode, isPossibleInviteCode } from './invite-code.util';
 import { DatabaseService } from '@/database/database.service';
 import { UserEntity } from '@/user/dto/user-response.dto';
 import { RbacResourceType } from '@/auth/rbac-resource.decorator';
@@ -20,6 +20,7 @@ import {
   Prisma,
   RbacActions,
 } from '@prisma/client';
+import { communitiesOpenedBy } from './invite-lifecycle.util';
 
 export type InstanceInviteWithRelations = InstanceInvite & {
   defaultCommunities: InstanceInviteDefaultCommunity[];
@@ -133,7 +134,7 @@ export class InviteService {
       })
     ) {
       // If it does, generate a new one
-      this.logger.warn(`Short code ${shortCode} collision! Generating new one`);
+      this.logger.warn('Invite code collision, generating a new one');
       shortCode = generateInviteCode();
     }
 
@@ -162,6 +163,7 @@ export class InviteService {
   async validateInviteCode(
     inviteCode: string,
   ): Promise<InstanceInviteWithRelations | null> {
+    if (!isPossibleInviteCode(inviteCode)) return null;
     const invite = await this.databaseService.instanceInvite.findUnique({
       where: { code: inviteCode },
       include: {
@@ -180,7 +182,70 @@ export class InviteService {
     ) {
       return null;
     }
-    return invite;
+    const open = await communitiesOpenedBy(this.databaseService, invite);
+    return open && this.onlyOpen(invite, open);
+  }
+
+  private onlyOpen<T extends { defaultCommunities: { communityId: string }[] }>(
+    invite: T,
+    open: string[],
+  ): T {
+    return {
+      ...invite,
+      defaultCommunities: invite.defaultCommunities.filter((entry) =>
+        open.includes(entry.communityId),
+      ),
+    };
+  }
+
+  /**
+   * What a use of an invite locks: the User rows of whoever uses it (key
+   * share: the recorded use refers to it) and of its creator (share: a ban of
+   * the creator waits, or has committed), in id order, then the invite.
+   * @returns Whether the user exists
+   */
+  private async lockForUse(
+    tx: Prisma.TransactionClient,
+    inviteCode: string,
+    userId: string,
+  ): Promise<boolean> {
+    // Read unlocked to know whom to lock; a creator only changes to none, when
+    // the account is deleted, which also disables the invite
+    const found = await tx.instanceInvite.findUnique({
+      where: { code: inviteCode },
+      select: { createdById: true },
+    });
+    const creatorId = found?.createdById;
+    let userExists = false;
+    for (const id of [...new Set([userId, creatorId ?? userId])].sort()) {
+      const rows =
+        id === creatorId
+          ? await tx.$queryRaw<{ id: string }[]>`
+              SELECT "id" FROM "User" WHERE "id" = ${id} FOR SHARE`
+          : await tx.$queryRaw<{ id: string }[]>`
+              SELECT "id" FROM "User" WHERE "id" = ${id} FOR KEY SHARE`;
+      if (id === userId) userExists = rows.length > 0;
+    }
+    await this.lockInvite(tx, inviteCode);
+    return userExists;
+  }
+
+  /**
+   * The communities the invite opens to this user's use of it, read under the
+   * locks the use takes. Null when its creator makes it invalid, or there is
+   * no such invite or user.
+   */
+  async lockCommunitiesForUse(
+    tx: Prisma.TransactionClient,
+    inviteCode: string,
+    userId: string,
+  ): Promise<string[] | null> {
+    if (!(await this.lockForUse(tx, inviteCode, userId))) return null;
+    const invite = await tx.instanceInvite.findUnique({
+      where: { code: inviteCode },
+      select: { createdById: true, defaultCommunities: true },
+    });
+    return invite && communitiesOpenedBy(tx, invite);
   }
 
   /**
@@ -210,7 +275,8 @@ export class InviteService {
     inviteCode: string,
     userId: string,
   ): Promise<'redeemed' | 'already_used' | 'unusable'> {
-    await this.lockInvite(tx, inviteCode);
+    // The User rows before the invite (channel-lock.util)
+    if (!(await this.lockForUse(tx, inviteCode, userId))) return 'unusable';
     const invite = await tx.instanceInvite.findUnique({
       where: { code: inviteCode },
       select: {
@@ -219,6 +285,8 @@ export class InviteService {
         validUntil: true,
         uses: true,
         maxUses: true,
+        createdById: true,
+        defaultCommunities: true,
       },
     });
     if (!invite) return 'unusable';
@@ -229,6 +297,7 @@ export class InviteService {
     ) {
       return 'unusable';
     }
+    if (!(await communitiesOpenedBy(tx, invite))) return 'unusable';
     const existingUsage = await tx.instanceInviteUsage.findUnique({
       where: { inviteId_userId: { inviteId: invite.id, userId } },
     });
@@ -242,7 +311,7 @@ export class InviteService {
     inviteCode: string,
     userId: string,
   ): Promise<InstanceInviteWithRelations | null> {
-    await this.lockInvite(tx, inviteCode);
+    await this.lockForUse(tx, inviteCode, userId);
     const invite = await tx.instanceInvite.findUnique({
       where: { code: inviteCode },
       include: {
@@ -251,7 +320,7 @@ export class InviteService {
     });
 
     if (!invite) {
-      this.logger.warn(`Invalid invite code: ${inviteCode}`);
+      this.logger.warn('Unknown invite code');
       return null;
     }
 
@@ -261,7 +330,13 @@ export class InviteService {
       (invite.validUntil && now > invite.validUntil) ||
       (invite.maxUses !== null && invite.uses >= invite.maxUses)
     ) {
-      this.logger.warn(`Invalid or already used invite: ${invite.code}`);
+      this.logger.warn(`Unusable invite: ${invite.id}`);
+      return null;
+    }
+
+    const open = await communitiesOpenedBy(tx, invite);
+    if (!open) {
+      this.logger.warn(`Unusable invite: ${invite.id}`);
       return null;
     }
 
@@ -276,7 +351,7 @@ export class InviteService {
     });
 
     if (existingUsage) {
-      this.logger.warn(`Invalid or already used invite: ${invite.code}`);
+      this.logger.warn(`Invite already used by this account: ${invite.id}`);
       return null;
     }
 
@@ -301,7 +376,8 @@ export class InviteService {
       },
     });
 
-    return updated;
+    // The caller joins exactly these
+    return this.onlyOpen(updated, open);
   }
 
   /**
@@ -381,18 +457,22 @@ export class InviteService {
    * say why and a generated client never has to decode an empty body.
    */
   async getPublicInvite(code: string): Promise<PublicInviteDto> {
-    const invite = await this.databaseService.instanceInvite.findUnique({
-      where: { code },
-      select: {
-        code: true,
-        uses: true,
-        maxUses: true,
-        validUntil: true,
-        disabled: true,
-        createdBy: { select: { username: true } },
-      },
-    });
-    if (!invite) {
+    const invite = !isPossibleInviteCode(code)
+      ? null
+      : await this.databaseService.instanceInvite.findUnique({
+          where: { code },
+          select: {
+            code: true,
+            uses: true,
+            maxUses: true,
+            validUntil: true,
+            disabled: true,
+            createdBy: { select: { username: true } },
+            createdById: true,
+            defaultCommunities: { select: { communityId: true } },
+          },
+        });
+    if (!invite || !(await communitiesOpenedBy(this.databaseService, invite))) {
       throw new NotFoundException('This invite link is invalid.', {
         description: 'Not Found',
         errorCode: ErrorCode.INVITE_NOT_FOUND,
@@ -421,12 +501,21 @@ export class InviteService {
         errorCode: ErrorCode.INVITE_DISABLED,
       });
     }
-    return invite;
+    // No ids leave through here
+    return {
+      code: invite.code,
+      uses: invite.uses,
+      maxUses: invite.maxUses,
+      validUntil: invite.validUntil,
+      disabled: invite.disabled,
+      createdBy: invite.createdBy,
+    };
   }
 
   async getInviteByCode(
     code: string,
   ): Promise<InstanceInviteWithRelations | null> {
+    if (!isPossibleInviteCode(code)) return null;
     return this.databaseService.instanceInvite.findUnique({
       where: { code },
       include: {
@@ -448,10 +537,12 @@ export class InviteService {
    * who may delete invites in every community the invite names (#685).
    */
   async deleteInvite(user: UserEntity, code: string): Promise<void> {
-    const invite = await this.databaseService.instanceInvite.findUnique({
-      where: { code },
-      include: { defaultCommunities: true },
-    });
+    const invite = !isPossibleInviteCode(code)
+      ? null
+      : await this.databaseService.instanceInvite.findUnique({
+          where: { code },
+          include: { defaultCommunities: true },
+        });
 
     if (!invite) {
       throw new NotFoundException('Invite not found');

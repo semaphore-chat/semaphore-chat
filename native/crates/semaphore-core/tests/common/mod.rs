@@ -341,6 +341,7 @@ pub struct FakeBackend {
     pub sound_events: std::sync::atomic::AtomicBool,
     /// What each channel or DM token request said of `soundEvents`.
     pub asked_sound_events: Mutex<Vec<Option<bool>>>,
+    pub asked_replay_notice: Mutex<Vec<Option<bool>>>,
     /// What each voice presence call was, in order: `join`, `refresh`, `leave`, `deafen`.
     pub voice_calls: Mutex<Vec<String>>,
     pub emojis: Mutex<Vec<Value>>,
@@ -367,6 +368,12 @@ pub struct FakeBackend {
     pub upload_error: Mutex<Option<BackendError>>,
     /// With `upload_error`: let this many uploads succeed first (one-shot).
     pub upload_error_after: Mutex<Option<usize>>,
+    /// The next clip registrations fail with these, first first.
+    pub register_errors: Mutex<Vec<BackendError>>,
+    /// Every clip registration, in order.
+    pub clip_registers: Mutex<Vec<wire::RegisterClipDto>>,
+    /// Why the next registrations don't post.
+    pub clip_not_posted: Mutex<Option<String>>,
     /// Each attach: message id, file id (none releases a slot).
     pub attaches: Mutex<Vec<(String, Option<String>)>>,
     /// The next attach fails with this.
@@ -608,6 +615,41 @@ impl SessionBackend for FakeBackend {
         &self,
     ) -> BackendResult<wire::PublicSettingsResponseDto> {
         self.w3.run("public_settings", &[]).await
+    }
+
+    async fn device_link_controller_start(
+        &self,
+        body: wire::StartDeviceLinkRequestDto,
+    ) -> BackendResult<wire::StartDeviceLinkResponseDto> {
+        let body = serde_json::to_string(&body).unwrap();
+        self.w3.run("link_start", &[&body]).await
+    }
+    async fn device_link_controller_status(
+        &self,
+        id: String,
+    ) -> BackendResult<wire::DeviceLinkResponseDto> {
+        self.w3.run("link_status", &[&id]).await
+    }
+    async fn device_link_controller_approve(&self, id: String) -> BackendResult<()> {
+        self.w3.run("link_approve", &[&id]).await
+    }
+    async fn device_link_controller_refuse(&self, id: String) -> BackendResult<()> {
+        self.w3.run("link_refuse", &[&id]).await
+    }
+    async fn device_link_controller_claim(
+        &self,
+        body: wire::ClaimDeviceLinkRequestDto,
+    ) -> BackendResult<wire::ClaimDeviceLinkResponseDto> {
+        let body = serde_json::to_string(&body).unwrap();
+        self.w3.run("link_claim", &[&body]).await
+    }
+    async fn device_link_controller_poll(
+        &self,
+        body: wire::PollDeviceLinkRequestDto,
+    ) -> BackendResult<wire::PollDeviceLinkResponseDto> {
+        self.w3
+            .run("link_poll", &[&body.code, &body.code_verifier])
+            .await
     }
 
     async fn user_controller_get_user_by_id(&self, id: String) -> BackendResult<wire::UserEntity> {
@@ -1043,6 +1085,10 @@ impl VoiceBackend for FakeBackend {
             .lock()
             .unwrap()
             .push(body.sound_events);
+        self.asked_replay_notice
+            .lock()
+            .unwrap()
+            .push(body.replay_notice);
         let mut token = json!({
             "token": format!("token-{minted}"), "identity": body.identity, "roomId": body.room_id,
         });
@@ -1105,6 +1151,10 @@ impl VoiceBackend for FakeBackend {
         &self,
         body: wire::CreateTokenDto,
     ) -> BackendResult<wire::TokenResponseDto> {
+        self.asked_replay_notice
+            .lock()
+            .unwrap()
+            .push(body.replay_notice);
         let minted = self.tokens_minted.fetch_add(1, Ordering::SeqCst) + 1;
         self.w4.answers.lock().unwrap().insert(
             "dm_token",

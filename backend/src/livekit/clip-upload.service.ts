@@ -1,5 +1,6 @@
 import {
   ForbiddenException,
+  HttpException,
   Injectable,
   Logger,
   NotFoundException,
@@ -45,12 +46,12 @@ import {
 import { runFfmpeg } from './ffmpeg-exec';
 
 /**
- * The longest clip: the ten minutes an app keeps, and room for the keyframe
- * before the chosen start.
+ * The longest clip: the twenty minutes an app can keep, and room for the
+ * keyframe before the chosen start.
  */
-export const UPLOADED_CLIP_MAX_SECONDS = 610;
+export const UPLOADED_CLIP_MAX_SECONDS = 1210;
 const PROBE_TIMEOUT_MS = 30_000;
-/** Ten minutes of 240 frames a second, and its sound. */
+/** Twenty minutes of 100 frames a second, and its sound. */
 const MAX_PACKETS = 200_000;
 /** The slot is held while a file is fetched from storage, so that is limited. */
 const COPY_TIMEOUT_MS = 120_000;
@@ -105,12 +106,7 @@ export class ClipUploadService {
       if (dto.channelId) {
         await this.assertMayCapture(userId, dto.channelId);
       }
-      await assertMayPostClip(
-        this.databaseService,
-        this.permissionsService,
-        userId,
-        { ...dto, destination },
-      );
+      await this.assertMayPost(userId, { ...dto, destination });
       clip = await this.createClip(userId, file, dto);
     }
 
@@ -134,6 +130,31 @@ export class ClipUploadService {
     if (!saved) throw uploadNotFound();
 
     return { ...this.clipLibraryService.toResponse(saved), ...posted };
+  }
+
+  /** As any clip's post is checked, with a code that says it was the place. */
+  private async assertMayPost(
+    userId: string,
+    dto: Parameters<typeof assertMayPostClip>[3],
+  ): Promise<void> {
+    try {
+      await assertMayPostClip(
+        this.databaseService,
+        this.permissionsService,
+        userId,
+        dto,
+      );
+    } catch (error) {
+      if (!(error instanceof HttpException)) throw error;
+      throw new HttpException(
+        {
+          statusCode: error.getStatus(),
+          message: error.message,
+          errorCode: ErrorCode.CLIP_DESTINATION_REFUSED,
+        },
+        error.getStatus(),
+      );
+    }
   }
 
   /**
@@ -362,7 +383,7 @@ export class ClipUploadService {
       throw new BadClipFile('This video has no length.');
     }
     if (seconds > UPLOADED_CLIP_MAX_SECONDS) {
-      throw new BadClipFile('A clip can be at most 10 minutes long.');
+      throw new BadClipFile('A clip can be at most 20 minutes long.');
     }
     // What the request says, not the file: the upload stays
     if (hasVoices && audio.length === 0) {
@@ -446,7 +467,7 @@ export function clipPostNonce(clipId: string, targetId: string): string {
 function uploadNotFound() {
   return new NotFoundException('That upload could not be found.', {
     description: 'Not Found',
-    errorCode: ErrorCode.NOT_FOUND,
+    errorCode: ErrorCode.CLIP_UPLOAD_NOT_FOUND,
   });
 }
 

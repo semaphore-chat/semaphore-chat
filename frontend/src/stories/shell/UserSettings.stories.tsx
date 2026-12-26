@@ -358,8 +358,31 @@ export const AppearanceOlderServer = settingsStory('appearance', {
   ],
 });
 
-/** Privacy: the one switch, on. */
-export const Privacy = settingsStory('privacy');
+/** An appearance answer that knows "Keep my voice out of replays". */
+const replaySetting = (keepVoiceOutOfReplays: boolean) =>
+  http.get('/api/appearance-settings', () =>
+    HttpResponse.json({
+      themeMode: 'dark', accentColor: 'blue', intensity: 'balanced', baseColor: '#3b82f6', matchSystem: false,
+      loadRemoteContent: true, keepVoiceOutOfReplays,
+    }),
+  );
+const REPLAY_SWITCH = { selector: '[role="switch"]', text: 'Keep my voice out of replays' };
+
+/** Privacy: pictures from other sites on, your voice not kept out of replays. */
+export const Privacy = settingsStory('privacy', { handlers: [replaySetting(false)] });
+export const PrivacyReplayOn = settingsStory('privacy', { handlers: [replaySetting(true)] });
+export const PrivacyReplaySaveFailed = settingsStory('privacy', {
+  handlers: [replaySetting(false), http.patch('/api/appearance-settings', () => new HttpResponse(null, { status: 500 }))],
+  click: REPLAY_SWITCH,
+});
+/** A server too old for the replay setting: the switch is off and says why. */
+export const PrivacyReplayUnavailable = settingsStory('privacy', {
+  handlers: [
+    http.get('/api/appearance-settings', () =>
+      HttpResponse.json({ themeMode: 'dark', accentColor: 'blue', intensity: 'balanced', baseColor: '#3b82f6', matchSystem: false, loadRemoteContent: true }),
+    ),
+  ],
+});
 
 /** Sessions: this device, three others, and "Sign out of all other devices". */
 /** Settings > Clips: your replay clips. */

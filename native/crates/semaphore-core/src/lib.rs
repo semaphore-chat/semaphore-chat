@@ -22,6 +22,7 @@ pub mod friends;
 pub mod inbox;
 pub mod invites;
 pub mod lifecycle;
+pub mod link_code;
 pub mod links;
 pub mod model;
 pub mod moderation;

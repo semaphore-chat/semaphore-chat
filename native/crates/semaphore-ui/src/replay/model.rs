@@ -4,7 +4,8 @@
 use crate::messages::TimeFormat;
 use semaphore_core::model::{
     AttachmentKind, AttachmentView, Clip, LoadState, ReplayMinutes, ReplaySessionView, ReplayState,
-    ReplayTrim, ShareVideoFormat, default_clip_name, replay_unsupported_line,
+    ReplayTrim, ShareVideoFormat, default_clip_name, local_replay_bytes, local_replay_size,
+    replay_unsupported_line,
 };
 use std::time::Duration;
 
@@ -21,7 +22,18 @@ pub const DEFAULT_PRESET: ReplayMinutes = ReplayMinutes::Five;
 
 /// "5 min".
 pub fn preset_label(minutes: ReplayMinutes) -> String {
-    format!("{} min", minutes.minutes())
+    minutes_label(minutes.minutes())
+}
+
+/// As [`preset_label`], for any length.
+pub fn minutes_label(minutes: u32) -> String {
+    format!("{minutes} min")
+}
+
+/// "~1.4GB": what `minutes` of a recording on this computer take at `bits_per_second`.
+pub fn local_preset_size(minutes: u32, bits_per_second: u64) -> String {
+    let bytes = local_replay_bytes(minutes, bits_per_second);
+    format!("~{}", local_replay_size(bytes).replace(' ', ""))
 }
 
 /// "~225MB": the web's estimate, 45 MB a minute.
@@ -70,6 +82,17 @@ pub fn buffer_status(
     session: &ReplaySessionView,
     elapsed: Duration,
 ) -> BufferStatus {
+    buffer_status_up_to(state, session, elapsed, BUFFER_CAP)
+}
+
+/// As [`buffer_status`], of a buffer that holds at most `cap` seconds: a recording on this
+/// computer keeps the length set for it.
+pub fn buffer_status_up_to(
+    state: &ReplayState,
+    session: &ReplaySessionView,
+    elapsed: Duration,
+    cap: u32,
+) -> BufferStatus {
     match state {
         ReplayState::Off => BufferStatus::NotRecording,
         ReplayState::Starting => BufferStatus::Starting,
@@ -83,7 +106,7 @@ pub fn buffer_status(
                 let ahead = elapsed.as_secs().min(u64::from(BUFFER_LEAD)) as u32;
                 let counted = session.total_seconds.saturating_add(ahead);
                 BufferStatus::Recording {
-                    seconds: Some(counted.min(BUFFER_CAP)),
+                    seconds: Some(counted.min(cap)),
                 }
             }
             _ => BufferStatus::Recording { seconds: None },
