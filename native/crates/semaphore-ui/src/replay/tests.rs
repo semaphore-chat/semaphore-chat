@@ -269,10 +269,7 @@ fn a_new_trim_is_the_last_minute_or_the_whole_short_buffer() {
     assert_eq!(TrimRange::new(25), Some(range(25, 0, 25)));
     assert_eq!(
         TrimRange::new(252).unwrap().trim(),
-        ReplayTrim {
-            start_seconds: 192,
-            end_seconds: 252
-        },
+        ReplayTrim::seconds(192, 252),
         "seconds from the buffer's start"
     );
 }
@@ -435,10 +432,7 @@ fn capture_sends_the_preset_or_the_trim(cx: &mut TestAppContext) {
         rig.events(),
         [CaptureEvent::Capture(CaptureRequest {
             minutes: ReplayMinutes::Two,
-            trim: Some(ReplayTrim {
-                start_seconds: 10,
-                end_seconds: 252
-            }),
+            trim: Some(ReplayTrim::seconds(10, 252)),
             destination: ClipDestination::Library,
             snapshot_id: Some("snap-1".into()),
             name: None,
@@ -545,10 +539,7 @@ fn a_download_takes_the_trim_and_nothing_captures_without_a_buffer(cx: &mut Test
         [CaptureEvent::DownloadOnly {
             minutes: ReplayMinutes::Ten,
             // The snapshot holds 90 s; a fresh trim takes its last 60.
-            trim: Some(ReplayTrim {
-                start_seconds: 30,
-                end_seconds: 90
-            }),
+            trim: Some(ReplayTrim::seconds(30, 90)),
             snapshot_id: Some("snap-1".into()),
         }]
     );
@@ -1189,10 +1180,7 @@ mod preview {
         });
         assert_eq!(
             rig.events(),
-            [TrimEvent::Changed(ReplayTrim {
-                start_seconds: 70,
-                end_seconds: 130
-            })]
+            [TrimEvent::Changed(ReplayTrim::seconds(70, 130))]
         );
         assert_eq!(
             fake.calls(),
@@ -1303,10 +1291,7 @@ mod preview {
         });
         assert_eq!(
             rig.events(),
-            [TrimEvent::Changed(ReplayTrim {
-                start_seconds: 40,
-                end_seconds: 100
-            })]
+            [TrimEvent::Changed(ReplayTrim::seconds(40, 100))]
         );
         assert_eq!(
             fake.calls(),
@@ -1345,10 +1330,7 @@ mod preview {
         });
         assert_eq!(
             rig.events().last(),
-            Some(&TrimEvent::Changed(ReplayTrim {
-                start_seconds: 110,
-                end_seconds: 130
-            }))
+            Some(&TrimEvent::Changed(ReplayTrim::seconds(110, 130)))
         );
         assert!(
             fake.calls()
@@ -1447,10 +1429,7 @@ mod preview {
             rig.events(),
             [CaptureEvent::Capture(CaptureRequest {
                 minutes: ReplayMinutes::Five,
-                trim: Some(ReplayTrim {
-                    start_seconds: 40,
-                    end_seconds: 100
-                }),
+                trim: Some(ReplayTrim::seconds(40, 100)),
                 destination: ClipDestination::Library,
                 snapshot_id: Some("snap-1".into()),
                 name: None,
@@ -1647,10 +1626,7 @@ mod preview {
             rig.events(),
             [CaptureEvent::Capture(CaptureRequest {
                 minutes: ReplayMinutes::Five,
-                trim: Some(ReplayTrim {
-                    start_seconds: 130,
-                    end_seconds: 160
-                }),
+                trim: Some(ReplayTrim::seconds(130, 160)),
                 destination: ClipDestination::Library,
                 snapshot_id: Some("snap-2".into()),
                 name: None,

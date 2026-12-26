@@ -84,21 +84,24 @@ fn a_preset_takes_the_last_minutes_and_no_voices() {
 
 #[test]
 fn a_trim_counts_from_the_previews_start() {
-    let trim = |start_seconds, end_seconds| {
+    let trim = |start_ms, end_ms| {
         let options = clip_options(
             Part::Trim {
                 start_us: 100 * SECOND,
-                start_seconds,
-                end_seconds,
+                start_ms,
+                end_ms,
                 length_seconds: 60,
             },
             170 * SECOND,
         );
         (options.start_us, options.end_us)
     };
-    assert_eq!(trim(10, 25), (110 * SECOND, 125 * SECOND));
+    assert_eq!(trim(10_000, 25_000), (110 * SECOND, 125 * SECOND));
+    assert_eq!(trim(10_300, 25_700), (110_300_000, 125_700_000));
+    // Never under a second.
+    assert_eq!(trim(10_300, 10_400), (110_300_000, 111_300_000));
     // To the end: the last part of a second is in it.
-    assert_eq!(trim(50, 60), (150 * SECOND, u64::MAX));
+    assert_eq!(trim(50_000, 60_000), (150 * SECOND, u64::MAX));
 }
 
 #[test]

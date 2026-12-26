@@ -74,18 +74,16 @@ impl Preview {
             return Err(ClipError::NoVideo);
         }
 
+        // Nothing of this is a file, so the sound has no hidden part.
+        let sound_frames = range.micros() * u64::from(RATE) / 1_000_000;
         let mixer = Mixer::new(
             &snapshot,
-            range.start,
-            range.sound_frames() as i64,
+            range.from,
+            sound_frames as i64,
             options.voices,
             &options.volumes,
         );
-        let sound = if mixer.has_sound() {
-            range.sound_frames()
-        } else {
-            0
-        };
+        let sound = if mixer.has_sound() { sound_frames } else { 0 };
 
         // Interleave: each piece of sound goes before the first frame past its start.
         let mut starts = Vec::new();
@@ -96,7 +94,12 @@ impl Preview {
         let mut placed = 0u64;
         let mut place_sound =
             |until: u64, media: &mut u64, starts: &mut Vec<u64>, extents: &mut Vec<Extent>| {
-                while placed < sound && placed * u64::from(VIDEO_SCALE) <= until * u64::from(RATE) {
+                // Video ticks count from the hidden start, sound from where playback starts.
+                let hidden = range.hidden(VIDEO_SCALE);
+                while placed < sound
+                    && placed * u64::from(VIDEO_SCALE) + hidden * u64::from(RATE)
+                        <= until * u64::from(RATE)
+                {
                     let frames = SOUND_PIECE.min(sound - placed);
                     sound_chunks.push(Chunk {
                         offset: *media,
@@ -136,7 +139,7 @@ impl Preview {
                 .map(|(n, _)| n)
                 .collect(),
             chunks: video_chunks,
-            start: 0,
+            start: range.hidden(VIDEO_SCALE) as u32,
         }];
         if sound > 0 {
             tracks.push(mp4::Track {
@@ -157,7 +160,7 @@ impl Preview {
             *start += head.len() as u64;
         }
         let info = ClipInfo {
-            start_us: range.start,
+            start_us: range.from,
             duration: Duration::from_micros(range.micros()),
             width: u32::from(range.width),
             height: u32::from(range.height),
