@@ -450,6 +450,23 @@ fn mark_all_shows_with_mention_rows_and_follows_the_count(cx: &mut TestAppContex
         rows_only.events().is_empty(),
         "disabled while the count is zero"
     );
+
+    let uncounted = rig(cx, 360., |_, cx| {
+        let mut left = InboxLeft::new(cx);
+        left.tab = InboxTab::Mentions;
+        let mut reply = notification("n-2", NotificationKind::DirectMessage, None, NOW, false);
+        reply.parent_message_id = Some("m-parent".into());
+        left.notifications = NotificationList {
+            state: LoadState::Ready,
+            rows: vec![reply],
+            unread_count: 1,
+            has_more: false,
+        };
+        left.mention_count = 0;
+        left
+    });
+    uncounted.click(cx, "inbox-mark-all");
+    assert_eq!(uncounted.events(), [InboxLeftEvent::MarkAllRead]);
 }
 
 #[gpui_kit::test]

@@ -802,6 +802,10 @@ impl Render for InboxLeft {
         let body = self.body(&row_host, &load, cx);
         let friends_row = self.friends_row(cx);
         let has_mention_rows = self.notifications.rows.iter().any(is_mention_notification);
+        // A DM thread reply that mentions this user is listed but not in the count.
+        let unread_mentions = self.mention_count > 0
+            || (self.notifications.rows.iter())
+                .any(|row| !row.read && is_mention_notification(row));
         let mark_all = (self.tab == InboxTab::Mentions
             && (has_mention_rows || self.mention_count > 0))
             .then(|| {
@@ -809,7 +813,7 @@ impl Render for InboxLeft {
                 Button::new("inbox-mark-all", "Mark all read")
                     .text()
                     .size(ButtonSize::Sm)
-                    .disabled(self.mention_count == 0)
+                    .disabled(!unread_mentions)
                     .on_click(move |_, _, cx| {
                         view.update(cx, |inbox, cx| {
                             inbox.emit_soon(InboxLeftEvent::MarkAllRead, cx)
