@@ -2,7 +2,9 @@
 
 use async_trait::async_trait;
 use semaphore_wire::types as wire;
+use std::sync::Arc;
 
+use super::files::{FileDownloadError, FileWriter};
 use super::{BackendResult, unsupported};
 use crate::model::ReplayDownload;
 
@@ -35,6 +37,19 @@ pub trait ReplayBackend: Send + Sync {
         _snapshot_id: Option<uuid::Uuid>,
     ) -> BackendResult<ReplayDownload> {
         Err(unsupported("downloading a replay"))
+    }
+
+    /// The same clip streamed into `writer` as it arrives, returning the response's
+    /// `Content-Type` when the server says.
+    async fn livekit_controller_stream_replay_to(
+        &self,
+        _duration_minutes: Option<semaphore_wire::enums::ReplayDurationMinutes>,
+        _end_seconds: Option<std::num::NonZeroU64>,
+        _start_seconds: Option<u64>,
+        _snapshot_id: Option<uuid::Uuid>,
+        _writer: Arc<dyn FileWriter>,
+    ) -> Result<Option<String>, FileDownloadError> {
+        Err(unsupported("downloading a replay").into())
     }
     async fn livekit_controller_capture_replay(
         &self,

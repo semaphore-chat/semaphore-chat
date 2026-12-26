@@ -45,6 +45,31 @@ impl ReplayBackend for HttpBackend {
         rpc!(self, c => c.livekit_controller_get_session_info())
     }
 
+    async fn livekit_controller_stream_replay_to(
+        &self,
+        duration_minutes: Option<semaphore_wire::enums::ReplayDurationMinutes>,
+        end_seconds: Option<std::num::NonZeroU64>,
+        start_seconds: Option<u64>,
+        snapshot_id: Option<uuid::Uuid>,
+        writer: std::sync::Arc<dyn semaphore_core::backend::FileWriter>,
+    ) -> Result<Option<String>, semaphore_core::backend::FileDownloadError> {
+        let mut query = Vec::new();
+        if let Some(minutes) = duration_minutes {
+            query.push(format!("durationMinutes={}", minutes.as_str()));
+        }
+        if let Some(end) = end_seconds {
+            query.push(format!("endSeconds={end}"));
+        }
+        if let Some(snapshot_id) = snapshot_id {
+            query.push(format!("snapshotId={snapshot_id}"));
+        }
+        if let Some(start) = start_seconds {
+            query.push(format!("startSeconds={start}"));
+        }
+        let path = format!("/api/livekit/replay/stream?{}", query.join("&"));
+        self.stream_path(path, writer, false).await
+    }
+
     async fn livekit_controller_stream_replay(
         &self,
         duration_minutes: Option<semaphore_wire::enums::ReplayDurationMinutes>,

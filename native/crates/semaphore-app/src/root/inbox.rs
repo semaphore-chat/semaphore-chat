@@ -935,6 +935,7 @@ pub(super) mod tests {
             players: None,
             viewer: None,
             viewer_subscription: None,
+            downloads: super::super::downloads::Active::default(),
             inbox: Inbox::default(),
             account: super::super::account::Account::default(),
             onboarding: super::super::onboarding::Onboarding::default(),

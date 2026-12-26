@@ -21,6 +21,7 @@ player = ["dep:semaphore-player", "semaphore-player/aac"]
 
 [dependencies]
 async-channel = "2"
+async-trait.workspace = true
 # Cisco's OpenH264 arrives as a .bz2 (src/openh264.rs): a pure-Rust decoder, no C library.
 bzip2-rs = "0.1"
 futures-util.workspace = true
@@ -46,7 +47,8 @@ semaphore-player = { path = "../semaphore-player", optional = true }
 semaphore-sysaudio.workspace = true
 semaphore-ui.workspace = true
 semaphore-update.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread", "time"] }
+tokio = { workspace = true, features = ["fs", "rt-multi-thread", "sync", "time"] }
+uuid = { version = "1", features = ["v4"] }
 unicode-segmentation = "1"
 
 # build.rs embeds the exe's icon and version resources on Windows (rc.exe from the Windows SDK).
@@ -61,9 +63,7 @@ raw-window-handle = "0.6"
 [dev-dependencies]
 semaphore-fake-server = { path = "../semaphore-fake-server" }
 # `conversation/reopen_tests.rs` runs the pane against core's fake server (`semaphore-core/tests/common`).
-async-trait.workspace = true
 semaphore-wire.workspace = true
-uuid = { version = "1", features = ["v4"] }
 semaphore-net = { workspace = true, features = ["test-support"] }
 gpui-kit = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true, features = ["macros", "net", "io-util", "rt-multi-thread"] }

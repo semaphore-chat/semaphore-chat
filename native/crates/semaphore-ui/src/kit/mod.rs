@@ -60,6 +60,7 @@ mod tests_lists_overlays;
 #[cfg(test)]
 mod tests_lounge;
 mod theme_grid;
+mod transfers;
 mod tri_state;
 mod typography;
 #[cfg(test)]
@@ -131,6 +132,7 @@ pub use split::{SplitHandle, split_key};
 pub use surface::{Surface, SurfaceScope};
 pub use tabs::{TabItem, Tabs, TabsVariant};
 pub use theme_grid::{ThemeGrid, ThemeTile};
+pub use transfers::{SHOWN_TRANSFERS, TransferRow, TransferStack, TransferWords};
 pub use tri_state::{SegmentPaint, TriState, TriStateValue, segment_paint};
 pub use typography::{Variant, link, text};
 
