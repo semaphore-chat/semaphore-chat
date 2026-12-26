@@ -7,8 +7,9 @@
 use super::shell::{caption, section, segmented, tab_page};
 use super::{AppearanceEvent, AppearanceSettings};
 use crate::kit::{
-    Button, ColourField, ColourFieldEvent, ColourSwatch, Orientation, RadioGroup, RadioOption,
-    SelectField, Skeleton, ThemeGrid, ThemeTile, Variant, spacing, text,
+    Alert, Button, ButtonVariant, ColourField, ColourFieldEvent, ColourSwatch, Orientation,
+    RadioGroup, RadioOption, SelectField, Severity, Skeleton, ThemeGrid, ThemeTile, Variant,
+    spacing, text,
 };
 use crate::panel::common::{design_icon, error_block};
 use crate::theme::{PickedThemes, Sem, SemTheme, ThemeInput, system_mode};
@@ -122,18 +123,25 @@ impl CustomFields {
             ThemeMode::Dark => "appearance-dark",
             ThemeMode::Light => "appearance-light",
         };
+        // The web's `ACCENT_SWATCHES`: the named accents.
         let swatches = || {
-            base_presets()
+            AccentColor::ALL
                 .into_iter()
-                .map(|(colour, label)| ColourSwatch {
-                    value: colour.to_hex().into(),
-                    label: label.into(),
+                .map(|accent| ColourSwatch {
+                    value: accent.primary().to_hex().into(),
+                    label: capitalized(accent.name()).into(),
                 })
                 .collect::<Vec<_>>()
         };
         let mut field = |part: &str, label: &'static str| {
             let entity = cx.new(|cx| {
-                ColourField::new(format!("{prefix}-{part}"), label, swatches(), window, cx)
+                let field =
+                    ColourField::new(format!("{prefix}-{part}"), label, swatches(), window, cx);
+                if part == "accent" {
+                    field.helper(themes::ANY_COLOR)
+                } else {
+                    field
+                }
             });
             let background = part == "background";
             let subscription = cx.subscribe(&entity, move |this, _, event, cx| {
@@ -154,8 +162,8 @@ impl CustomFields {
             });
             (entity, subscription)
         };
-        let (background, one) = field("background", themes::BACKGROUND_COLOR);
-        let (accent, two) = field("accent", themes::ACCENT_COLOR);
+        let (background, one) = field("background", themes::BACKGROUND);
+        let (accent, two) = field("accent", themes::ACCENT);
         (
             Self {
                 mode,
@@ -165,6 +173,10 @@ impl CustomFields {
             [one, two],
         )
     }
+}
+
+fn capitalized(name: &str) -> String {
+    themes::shade_label(name)
 }
 
 fn custom_patch(mode: ThemeMode, pick: CustomPick) -> AppearancePatch {
@@ -309,6 +321,22 @@ impl AppearanceSettings {
 
 impl Render for AppearanceSettings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.grid_top.is_none() && self.view.state == LoadState::Ready {
+            let system = core_mode(system_mode(cx));
+            self.grid_top = Some(self.view.appearance.shown_mode(system));
+        }
+        let failed = self.view.save_failed.then(|| {
+            let view = cx.weak_entity();
+            Alert::new(
+                "appearance-save-failed",
+                Severity::Danger,
+                themes::SAVE_FAILED,
+            )
+            .action("Try again", move |_, cx| {
+                view.update(cx, |_, cx| cx.emit(AppearanceEvent::RetrySave))
+                    .ok();
+            })
+        });
         let body: AnyElement = match &self.view.state {
             LoadState::Loading => div()
                 .id("appearance-loading")
@@ -324,7 +352,7 @@ impl Render for AppearanceSettings {
                 .into_any_element(),
             LoadState::Failed { .. } => error_block(
                 "appearance-retry",
-                "Couldn't load your appearance settings",
+                themes::LOAD_FAILED,
                 "Check your connection and try again.",
                 cx.listener(|_, _, _, cx| cx.emit(AppearanceEvent::Retry)),
                 cx,
@@ -336,7 +364,7 @@ impl Render for AppearanceSettings {
             "Appearance",
             Some(
                 if self.view.appearance.themes.is_some() {
-                    "Pick a theme for dark and for light. Changes apply as you go."
+                    themes::DESCRIPTION
                 } else {
                     "Pick a color and the app works out the rest. Changes apply as you go."
                 }
@@ -347,6 +375,7 @@ impl Render for AppearanceSettings {
                 .flex()
                 .flex_col()
                 .gap(spacing(3.))
+                .children(failed)
                 .child(body)
                 .child(self.zoom_section(cx)),
             cx,
@@ -372,6 +401,7 @@ impl AppearanceSettings {
             ModeChoice::Light
         };
         let mode_send = send.clone();
+        let order = cx.weak_entity();
         let modes: &[(ModeChoice, &'static str)] = &[
             (ModeChoice::Light, "Light"),
             (ModeChoice::Dark, "Dark"),
@@ -382,6 +412,16 @@ impl AppearanceSettings {
             modes,
             chosen_mode,
             move |choice, _, cx| {
+                // Light or Dark puts that grid on top; following the system, its mode does.
+                order
+                    .update(cx, |this, _| {
+                        this.grid_top = match choice {
+                            ModeChoice::Light => Some(ThemeMode::Light),
+                            ModeChoice::Dark => Some(ThemeMode::Dark),
+                            ModeChoice::System => None,
+                        }
+                    })
+                    .ok();
                 let patch = match choice {
                     ModeChoice::System => AppearancePatch {
                         match_system: Some(true),
@@ -403,7 +443,12 @@ impl AppearanceSettings {
 
         if appearance.themes.is_some() {
             let shown = appearance.shown_mode(core_mode(system));
-            let other = match shown {
+            let top = if appearance.match_system {
+                shown
+            } else {
+                self.grid_top.unwrap_or(shown)
+            };
+            let other = match top {
                 ThemeMode::Dark => ThemeMode::Light,
                 ThemeMode::Light => ThemeMode::Dark,
             };
@@ -412,7 +457,7 @@ impl AppearanceSettings {
                 .flex_col()
                 .gap(spacing(3.))
                 .child(mode)
-                .child(self.theme_section(shown, window, cx))
+                .child(self.theme_section(top, window, cx))
                 .child(self.theme_section(other, window, cx));
         }
 
@@ -533,7 +578,11 @@ impl AppearanceSettings {
                 themes::USED_WHEN_LIGHT,
             ),
         };
+        // Without "Match system" only the mode in use shows a pick: a tile in the other grid
+        // picks it and switches the mode.
+        let active = appearance.match_system || appearance.mode == mode;
         let (tiles, selected) = tiles(appearance, mode);
+        let selected = selected.filter(|_| active);
         let keys: Vec<SharedString> = tiles.iter().map(|tile| tile.key.clone()).collect();
         let view = cx.weak_entity();
         let grid = ThemeGrid::new(id, name, tiles, selected, move |index, _, cx| {
@@ -555,6 +604,7 @@ impl AppearanceSettings {
             .themes
             .as_ref()
             .and_then(|own| own.pick(mode))
+            .filter(|_| active)
             .and_then(|id| themes::named_theme(id, mode));
         let start = theme.map(|theme| {
             let view = cx.weak_entity();
@@ -580,13 +630,13 @@ impl AppearanceSettings {
         let controls = appearance
             .themes
             .as_ref()
-            .filter(|own| own.pick(mode).is_none())
+            .filter(|own| active && own.pick(mode).is_none())
             .map(|_| self.custom_controls(mode, window, cx));
         section(name, cx)
-            .child(grid)
             .when(appearance.match_system, |section| {
                 section.child(caption(used, cx))
             })
+            .child(grid)
             .children(start)
             .children(controls)
     }
@@ -596,7 +646,7 @@ impl AppearanceSettings {
         let (Some(look), Some(own)) = (appearance.editable_look(mode), &appearance.themes) else {
             return div();
         };
-        let (own_base, stored) = (own.custom_base, own.custom(mode).is_some());
+        let stored = own.custom(mode).is_some();
         let fields = &self.custom[usize::from(mode == ThemeMode::Light)];
         debug_assert_eq!(fields.mode, mode);
         for (field, colour) in [
@@ -660,17 +710,17 @@ impl AppearanceSettings {
         let reset = stored.then(|| {
             let view = cx.weak_entity();
             div().flex().child(
-                Button::new(SharedString::from(format!("{prefix}-reset")), themes::RESET).on_click(
-                    move |_, _, cx| {
+                Button::new(SharedString::from(format!("{prefix}-reset")), themes::RESET)
+                    .variant(ButtonVariant::Ghost)
+                    .on_click(move |_, _, cx| {
                         view.update(cx, |this, cx| {
                             this.update(custom_patch(mode, CustomPick::Reset), cx)
                         })
                         .ok();
-                    },
-                ),
+                    }),
             )
         });
-        let note = look.accent_note(mode, own_base);
+        let note = look.accent_note(mode).filter(|_| stored);
         div()
             .flex()
             .flex_col()
@@ -678,9 +728,6 @@ impl AppearanceSettings {
             .min_w_0()
             .child(fields.background.clone())
             .child(fields.accent.clone())
-            .child(strength)
-            .child(shade)
-            .child(preview(input_of(appearance, mode)))
             .children(note.map(|note| {
                 div()
                     .id(SharedString::from(format!("{prefix}-note")))
@@ -689,6 +736,9 @@ impl AppearanceSettings {
                     .aria_label(note)
                     .child(caption(note, cx))
             }))
+            .child(strength)
+            .child(shade)
+            .child(preview(input_of(appearance, mode)))
             .children(reset)
     }
 }

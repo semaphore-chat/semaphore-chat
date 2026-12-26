@@ -718,6 +718,11 @@ impl AppRoot {
                     }
                 })
             }
+            AppearanceEvent::RetrySave => exec.fire(async move {
+                if let Err(error) = core.retry_appearance_save().await {
+                    log::warn!("saving the appearance failed: {error}");
+                }
+            }),
             AppearanceEvent::Retry => core.retry_failed(),
             AppearanceEvent::SetZoom(_) => {}
         }

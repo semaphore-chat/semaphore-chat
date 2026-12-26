@@ -147,6 +147,8 @@ pub struct AppearancePatch {
 pub struct AppearanceView {
     pub state: LoadState,
     pub appearance: Appearance,
+    #[uniffi(default = false)]
+    pub save_failed: bool,
 }
 
 #[uniffi::remote(Record)]
@@ -219,6 +221,11 @@ impl SemaphoreCore {
 
     pub async fn update_appearance(&self, patch: AppearancePatch) -> Result<(), CoreError> {
         self.run(move |core| async move { core.update_appearance(patch).await })
+            .await
+    }
+
+    pub async fn retry_appearance_save(&self) -> Result<(), CoreError> {
+        self.run(move |core| async move { core.retry_appearance_save().await })
             .await
     }
 }

@@ -9,20 +9,26 @@ use super::{Appearance, Rgb, ThemeIntensity, ThemeMode};
 
 pub const DARK_THEMES: &str = "Dark themes";
 pub const LIGHT_THEMES: &str = "Light themes";
+pub const DESCRIPTION: &str = "Pick a theme for dark and one for light. Changes apply as you go.";
 pub const CUSTOM: &str = "Custom";
-pub const CUSTOM_LINE: &str = "Your own background and accent colors.";
+pub const CUSTOM_LINE: &str = "Your own colors.";
 pub const HIGH_CONTRAST: &str = "High contrast";
-pub const USED_WHEN_DARK: &str = "Used when your device is dark";
-pub const USED_WHEN_LIGHT: &str = "Used when your device is light";
-pub const BACKGROUND_COLOR: &str = "Background color";
-pub const ACCENT_COLOR: &str = "Accent color";
-pub const STRENGTH: &str = "Background strength";
-pub const SHADE: &str = "Background shade";
+pub const USED_WHEN_DARK: &str = "Used when your device is dark.";
+pub const USED_WHEN_LIGHT: &str = "Used when your device is light.";
+pub const BACKGROUND: &str = "Background";
+pub const ACCENT: &str = "Accent";
+pub const ANY_COLOR: &str = "Any color works: the app keeps text readable on it.";
+pub const STRENGTH: &str = "Strength";
+pub const SHADE: &str = "Shade";
 pub const START_FROM_THEME: &str = "Start from this theme";
 pub const RESET: &str = "Reset";
+pub const SAVE_FAILED: &str = "Your change wasn't saved.";
+pub const LOAD_FAILED: &str = "Couldn't load your themes.";
 /// Under "Start from this theme" when the copy can't be the whole theme.
-pub const WITHOUT_FRAME: &str = "Copies it without the colored frame.";
-pub const WITHOUT_CONTRAST: &str = "Copies it without the high contrast.";
+pub const WITHOUT_FRAME: &str = "Your copy comes without the colored frame.";
+pub const WITHOUT_CONTRAST: &str = "Your copy comes without the outlines and the stronger text.";
+pub const WITHOUT_FRAME_AND_CONTRAST: &str =
+    "Your copy comes without the colored frame, the outlines and the stronger text.";
 pub const MADE_LIGHTER: &str = "Made lighter so it stands out.";
 pub const MADE_DARKER: &str = "Made darker so it stands out.";
 
@@ -227,12 +233,10 @@ impl CustomLook {
         f64::from(self.tint_hundredths) / 100.
     }
 
-    /// The line under the preview when the accent drawn differs visibly from the one picked,
-    /// once the person has picked it: never for their own color (`own`) as it came, nor for one
-    /// copied from a theme.
-    pub fn accent_note(&self, mode: ThemeMode, own: Rgb) -> Option<&'static str> {
-        let copied = themes_of(mode).any(|theme| rgb_of(theme.accent) == self.accent);
-        if copied || self.accent == own {
+    /// The line for a stored look whose accent is drawn visibly different from the one picked:
+    /// never for an accent that is still a named theme's (a copy).
+    pub fn accent_note(&self, mode: ThemeMode) -> Option<&'static str> {
+        if themes_of(mode).any(|theme| rgb_of(theme.accent) == self.accent) {
             return None;
         }
         let drawn = derive_custom(
@@ -251,12 +255,13 @@ impl CustomLook {
 
 /// What "Start from this theme" leaves out, if anything.
 pub fn copy_note(theme: &NamedTheme) -> Option<&'static str> {
-    if theme.high_contrast {
-        Some(WITHOUT_CONTRAST)
-    } else if theme.palette.frame != theme.palette.ground {
-        Some(WITHOUT_FRAME)
-    } else {
-        None
+    let palette = &theme.palette;
+    let framed = palette.frame != palette.ground || palette.frame_end != palette.ground;
+    match (framed, theme.high_contrast) {
+        (true, true) => Some(WITHOUT_FRAME_AND_CONTRAST),
+        (true, false) => Some(WITHOUT_FRAME),
+        (false, true) => Some(WITHOUT_CONTRAST),
+        (false, false) => None,
     }
 }
 

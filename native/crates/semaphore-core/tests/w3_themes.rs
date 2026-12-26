@@ -240,6 +240,15 @@ async fn a_pick_shows_at_once_with_the_older_color_and_goes_back_when_refused() 
     });
     assert!(result.is_err());
     assert_eq!(rig.core.appearance().appearance, before);
+    assert!(rig.core.appearance().save_failed);
+
+    // "Try again" sends the same change.
+    rig.core.retry_appearance_save().await.unwrap();
+    assert_eq!(sent(&rig), json!({ "darkTheme": "midnight" }));
+    assert!(!rig.core.appearance().save_failed);
+    let count = rig.backend.w3.count("update_appearance");
+    rig.core.retry_appearance_save().await.unwrap();
+    assert_eq!(rig.backend.w3.count("update_appearance"), count);
 }
 
 #[tokio::test]

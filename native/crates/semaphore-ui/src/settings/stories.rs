@@ -202,6 +202,7 @@ fn appearance_view(
 ) -> AppearanceView {
     AppearanceView {
         state: LoadState::Ready,
+        save_failed: false,
         appearance: Appearance {
             mode,
             accent,
@@ -813,6 +814,7 @@ pub fn stories() -> Vec<Story> {
             appearance_story(
                 AppearanceView {
                     state: LoadState::Ready,
+                    save_failed: false,
                     appearance: Appearance::default(),
                 },
                 window,
@@ -863,6 +865,11 @@ pub fn stories() -> Vec<Story> {
             "settings-appearance-themes-custom-untouched",
             |_, window, cx| themed_story(themed_view(ThemeMode::Light, None, None), window, cx),
         ),
+        Story::new("settings-appearance-themes-save-failed", |_, window, cx| {
+            let mut view = themed_view(ThemeMode::Dark, Some("midnight"), None);
+            view.save_failed = true;
+            themed_story(view, window, cx)
+        }),
         Story::new("settings-appearance-themes-unknown", |_, window, cx| {
             themed_story(
                 themed_view(ThemeMode::Dark, Some("from-the-future"), None),

@@ -43,6 +43,8 @@ pub struct W3State {
     pub(crate) revoking_others: u32,
     pub(crate) appearance_overlays: Vec<(u64, AppearancePatch)>,
     pub(crate) appearance_applied: u64,
+    /// The newest change of mode or look, if its save failed.
+    pub(crate) failed_look: Option<(u64, AppearancePatch)>,
     /// Privacy saves on their way, and whether the last one failed.
     pub(crate) privacy_saving: u32,
     pub(crate) privacy_failed: bool,
@@ -564,6 +566,7 @@ impl Core {
             AppearanceView {
                 state: state.query_load_state(&key),
                 appearance: state.effective_appearance(),
+                save_failed: state.w3.failed_look.is_some(),
             }
         })
     }
@@ -587,11 +590,22 @@ impl Core {
         })
     }
 
+    /// Sends the refused change again (`AppearanceView::save_failed`).
+    pub async fn retry_appearance_save(&self) -> Result<(), CoreError> {
+        match self.write(|state, _| state.w3.failed_look.take()) {
+            Some((_, patch)) => self.update_appearance(patch).await,
+            None => Ok(()),
+        }
+    }
+
     /// Changes the fields the patch sets. Shown at once; back if the server refuses, except a
     /// refused "off" for `load_remote_content`, which stays off for the session (`held_off`).
     pub async fn update_appearance(&self, patch: AppearancePatch) -> Result<(), CoreError> {
         let (services, epoch) = self.begin("appearance settings")?;
         let privacy = patch.load_remote_content;
+        // The Privacy switch has its own line for a failed save.
+        let look = privacy.is_none() && patch != AppearancePatch::default();
+        let asked = patch.clone();
         let (change, body) = self.write(|state, _| {
             let patch = normalize(patch, &state.effective_appearance());
             let change = state.next_change();
@@ -600,6 +614,9 @@ impl Core {
                 state.w3.privacy_failed = false;
             }
             let body = update_body(&patch, state.effective_appearance().themes.is_some());
+            if look {
+                state.w3.failed_look = None;
+            }
             state.w3.appearance_overlays.push((change, patch));
             state.view_changed(ViewKey::Appearance);
             (change, body)
@@ -617,6 +634,9 @@ impl Core {
                 .w3
                 .appearance_overlays
                 .retain(|(overlay, _)| *overlay != change);
+            if look && result.is_err() && change > state.w3.appearance_applied {
+                state.w3.failed_look = Some((change, asked));
+            }
             if let Some(on) = privacy {
                 state.w3.privacy_saving = state.w3.privacy_saving.saturating_sub(1);
                 match &result {
@@ -644,6 +664,15 @@ impl Core {
                 }
                 if change > state.w3.appearance_applied {
                     state.w3.appearance_applied = change;
+                    // A newer save that landed: an older failure is no longer news.
+                    if state
+                        .w3
+                        .failed_look
+                        .as_ref()
+                        .is_some_and(|(failed, _)| *failed < change)
+                    {
+                        state.w3.failed_look = None;
+                    }
                     state.note_direct_update(&key);
                     state
                         .cache

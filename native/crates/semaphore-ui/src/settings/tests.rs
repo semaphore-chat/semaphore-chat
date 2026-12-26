@@ -968,6 +968,7 @@ fn appearance(
         let mut settings = AppearanceSettings::new(window, cx);
         settings.set_view(
             AppearanceView {
+                save_failed: false,
                 state,
                 appearance: Appearance::default(),
             },
@@ -1551,6 +1552,7 @@ fn themed_tab(
         let mut settings = AppearanceSettings::new(window, cx);
         settings.set_view(
             AppearanceView {
+                save_failed: false,
                 state: LoadState::Ready,
                 appearance,
             },
@@ -1607,6 +1609,7 @@ fn following_the_system_a_tile_picks_only_its_column(cx: &mut TestAppContext) {
 fn start_from_this_theme_copies_it_into_custom(cx: &mut TestAppContext) {
     let rig = themed_tab(cx, themed(Some("ember"), Some("taxi")));
     rig.click(cx, "appearance-dark-themes-start");
+    assert!(!rig.has(cx, "appearance-light-themes-start"));
     let ember = semaphore_core::model::themes::named_theme("ember", ThemeMode::Dark)
         .expect("a named theme");
     assert_eq!(

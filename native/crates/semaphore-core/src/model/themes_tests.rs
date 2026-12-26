@@ -39,7 +39,7 @@ fn a_copy_of_every_theme_draws_its_islands_text_and_accent() {
             assert_eq!(drawn.accent, theme.palette.accent, "{}", theme.id);
         }
         // "Start from this theme" never shows the line.
-        assert_eq!(look.accent_note(mode, rgb("#8e75ff")), None, "{}", theme.id);
+        assert_eq!(look.accent_note(mode), None, "{}", theme.id);
     }
 }
 
@@ -51,23 +51,16 @@ fn the_line_says_which_way_a_picked_accent_moved() {
         tint_hundredths: 100,
         shade: "normal".into(),
     };
-    let own = rgb("#8e75ff");
     assert_eq!(
-        look("#000000", "#000001").accent_note(ThemeMode::Dark, own),
+        look("#000000", "#000001").accent_note(ThemeMode::Dark),
         Some(MADE_LIGHTER)
     );
     assert_eq!(
-        look("#ffffff", "#fffffe").accent_note(ThemeMode::Light, own),
+        look("#ffffff", "#fffffe").accent_note(ThemeMode::Light),
         Some(MADE_DARKER)
     );
     assert_eq!(
-        look("#000000", "#2ee6a6").accent_note(ThemeMode::Dark, own),
-        None
-    );
-    // Their own color as the accent is not a pick.
-    let black = rgb("#000001");
-    assert_eq!(
-        look("#000000", "#000001").accent_note(ThemeMode::Dark, black),
+        look("#000000", "#2ee6a6").accent_note(ThemeMode::Dark),
         None
     );
 }
