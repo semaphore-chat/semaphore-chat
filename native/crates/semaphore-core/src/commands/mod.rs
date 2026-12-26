@@ -42,6 +42,7 @@ mod clip_upload;
 mod communities;
 pub(crate) mod community_admin;
 mod community_assets;
+pub mod device_link;
 mod diagnostics;
 pub mod dictionary;
 mod dms;
@@ -290,7 +291,8 @@ impl State {
     pub(crate) fn new_sign_in_running(&self) -> bool {
         self.sign_in_is_new
             && (matches!(self.session, SessionState::SigningIn)
-                || matches!(self.auth.browser, BrowserSignInView::Redeeming))
+                || matches!(self.auth.browser, BrowserSignInView::Redeeming)
+                || self.code_sign_in_redeeming())
     }
 
     /// A session the server ended or refused: forgotten, with the reason the sign-in screen says.
@@ -324,6 +326,7 @@ impl State {
         self.sign_in_is_new = false;
         let call_live = self.voice.channel_id.is_some() || self.voice.room.is_some();
         self.w4_signed_out();
+        self.device_link_signed_out();
         self.cache.clear();
         self.fetching.clear();
         self.failed_queries.clear();

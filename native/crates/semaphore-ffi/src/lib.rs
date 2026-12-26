@@ -67,6 +67,7 @@ mod chat;
 mod composer;
 pub use composer::*;
 mod design;
+mod device_link;
 mod dms;
 mod emoji;
 mod gifs_w7;
@@ -691,6 +692,8 @@ pub enum ViewKey {
         code: String,
     },
     BrowserSignIn,
+    ShowCode,
+    CodeSignIn,
     InstancePermissions,
     IncomingCall,
     Soundboard {
@@ -1691,6 +1694,7 @@ mod tests {
             ("admin_w6.rs", include_str!("admin_w6.rs")),
             ("call_words.rs", include_str!("call_words.rs")),
             ("design.rs", include_str!("design.rs")),
+            ("device_link.rs", include_str!("device_link.rs")),
             ("dms.rs", include_str!("dms.rs")),
             ("emoji.rs", include_str!("emoji.rs")),
             ("gifs_w7.rs", include_str!("gifs_w7.rs")),
