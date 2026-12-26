@@ -397,6 +397,17 @@ fn appearance_of(dto: &wire::AppearanceSettingsResponseDto) -> Appearance {
 }
 
 impl State {
+    /// The appearance query's state. Once read, the answer is kept: a later read that fails
+    /// (retried quietly) changes nothing on screen. `reset_signed_out` drops it with the session.
+    pub(crate) fn appearance_load_state(&self) -> LoadState {
+        let key = keys::op(keys::APPEARANCE);
+        if self.cache.get(&key).is_some() {
+            LoadState::Ready
+        } else {
+            self.query_load_state(&key)
+        }
+    }
+
     /// The server's appearance, or its defaults.
     fn saved_appearance(&self) -> Appearance {
         self.cache
@@ -701,7 +712,7 @@ impl Core {
             let key = keys::op(keys::APPEARANCE);
             state.ensure_query(key.clone());
             AppearanceView {
-                state: state.query_load_state(&key),
+                state: state.appearance_load_state(),
                 appearance: state.effective_appearance(),
                 save_failed: state.w3.look_failed,
                 saving: state.w3.look_sending.is_some(),
@@ -715,7 +726,7 @@ impl Core {
         self.write(|state, _| {
             let key = keys::op(keys::APPEARANCE);
             state.ensure_query(key.clone());
-            let load = state.query_load_state(&key);
+            let load = state.appearance_load_state();
             let appearance = state.effective_appearance();
             PrivacyView {
                 // Off until the server has answered: nothing from another site loads meanwhile.

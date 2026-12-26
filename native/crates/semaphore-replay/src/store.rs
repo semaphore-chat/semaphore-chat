@@ -199,6 +199,11 @@ impl Store {
         let _ = std::fs::remove_file(&entry.path);
     }
 
+    /// The time of the last record written, 0 with no file.
+    pub fn newest(&self) -> u64 {
+        self.entries.iter().map(|e| e.last).max().unwrap_or(0)
+    }
+
     /// Drop closed files older than `keep_micros`. A held file is marked for deletion instead.
     pub fn evict_age(&mut self, now: u64, keep_micros: u64) {
         let cutoff = now.saturating_sub(keep_micros);

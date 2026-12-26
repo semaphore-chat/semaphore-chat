@@ -107,8 +107,10 @@ describe('Uploaded clips (e2e)', () => {
     await make('silent', { sound: null });
     await make('vp9', { video: ['-c:v', 'libvpx-vp9'] });
     await make('twoSounds', { tracks: 2 });
-    // Eleven minutes of one frame a second: small, and over the length
-    await make('long', { seconds: 660, rate: 1, sound: null });
+    // Twenty-one minutes of one frame a second: small, and over the length
+    await make('long', { seconds: 1260, rate: 1, sound: null });
+    // The longest an app keeps
+    await make('twentyMinutes', { seconds: 1200, rate: 1, sound: null });
     await make('ac3', { sound: 'ac3' });
     // A timecode makes a data track beside the video and the sound
     await make('dataTrack', {
@@ -121,7 +123,7 @@ describe('Uploaded clips (e2e)', () => {
         '00:00:00:00',
       ],
     });
-    // The same eleven minutes, with a movie header that says five seconds
+    // The same twenty-one minutes, with a movie header that says five seconds
     videos.shortHeader = withHeaderSeconds(videos.long, 5);
 
     const community = await f.community();
@@ -254,6 +256,14 @@ describe('Uploaded clips (e2e)', () => {
 
     expect(await used('maker')).toBe(before);
     expect(await f.db.file.findUnique({ where: { id: fileId } })).toBeNull();
+  });
+
+  it('takes a clip of twenty minutes', async () => {
+    const fileId = await uploaded('maker', videos.twentyMinutes);
+
+    const res = await register('maker', { fileId }).expect(201);
+
+    expect(res.body).toMatchObject({ durationSeconds: 1200 });
   });
 
   it.each(['aac', 'silent'])('takes the %s file', async (name) => {
@@ -428,8 +438,8 @@ describe('Uploaded clips (e2e)', () => {
     ['garbage behind an MP4 header', 'garbage'],
     ['a VP9 video', 'vp9'],
     ['two sound tracks', 'twoSounds'],
-    ['eleven minutes', 'long'],
-    ['eleven minutes behind a header saying five seconds', 'shortHeader'],
+    ['twenty-one minutes', 'long'],
+    ['twenty-one minutes behind a header saying five seconds', 'shortHeader'],
     ['an AC-3 sound track', 'ac3'],
     ['a data track', 'dataTrack'],
   ])('refuses %s as a clip and releases the upload', async (_, name) => {

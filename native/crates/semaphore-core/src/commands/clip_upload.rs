@@ -155,9 +155,14 @@ impl Core {
             && !self.read(|state| state.w4.clip_route_missing)
     }
 
+    /// The largest file this server takes, once it has said.
+    pub fn max_clip_bytes(&self) -> Option<u64> {
+        self.server_info()?.max_file_bytes
+    }
+
     /// Why a clip of `size_bytes` can't be sent, said before any of it is.
     pub fn clip_too_large(&self, size_bytes: u64) -> Option<String> {
-        let limit = self.server_info()?.max_file_bytes?;
+        let limit = self.max_clip_bytes()?;
         (size_bytes > limit).then(|| crate::model::clip_too_large_line(size_bytes, limit))
     }
 

@@ -757,6 +757,12 @@ impl Local {
 fn someone_keeping_voices_is_said_and_their_notice_stays_closed(cx: &mut TestAppContext) {
     let mut local = sharing(cx, &["CAPTURE_REPLAY"]);
     assert!(local.shows(cx, "replay-notice"));
+    let role = cx
+        .update_window(local.app.app.window, |_, window, _| {
+            window.find("replay-notice-alert").role()
+        })
+        .expect("window");
+    assert_eq!(role, Some(Role::Status), "a screen reader says it");
     local.click(cx, "replay-notice-alert-dismiss");
     assert!(!local.shows(cx, "replay-notice"));
 }
@@ -779,4 +785,176 @@ fn an_app_without_replays_of_its_own_shows_neither(cx: &mut TestAppContext) {
     local.settle(cx);
     assert!(local.shows(cx, "privacy-remote-content"));
     assert!(!local.shows(cx, "privacy-keep-voice-out"));
+}
+
+#[gpui_kit::test]
+fn a_reread_that_fails_keeps_other_sites_pictures_and_the_privacy_rows(cx: &mut TestAppContext) {
+    let mut local = sharing(cx, &["CAPTURE_REPLAY"]);
+    let allowed = |local: &Local, cx: &mut TestAppContext| {
+        local.app.app.root.read_with(cx, |root, cx| {
+            root.media(cx).map(|media| media.previews.allowed())
+        })
+    };
+    assert_eq!(allowed(&local, cx), Some(true));
+    local.app.core.backend.w3.fail_always(
+        "appearance",
+        BackendError {
+            status: 502,
+            code: ErrorCode::Unknown("BAD_GATEWAY".into()),
+            message: "BAD_GATEWAY".into(),
+            retryable: false,
+            retry_after_ms: None,
+        },
+    );
+    local.app.app.root.update(cx, |root, cx| {
+        root.open_settings(semaphore_ui::settings::SettingsTab::Privacy, cx)
+    });
+    local.settle(cx);
+    assert_eq!(allowed(&local, cx), Some(true));
+    assert!(local.shows(cx, "privacy-remote-content"));
+    assert!(local.shows(cx, "privacy-keep-voice-out"));
+}
+
+// --- The length kept ---
+
+#[gpui_kit::test]
+fn an_open_dialog_follows_the_length_and_cuts_to_the_preset(cx: &mut TestAppContext) {
+    let mut local = sharing(cx, &["CAPTURE_REPLAY"]);
+    local.fake.share(700);
+    local.settle(cx);
+    local.open(cx);
+    assert_eq!(
+        local.status(cx),
+        BufferStatus::Recording { seconds: Some(600) }
+    );
+    let keep = |local: &mut Local, cx: &mut TestAppContext, replay_minutes: u32| {
+        local
+            .replays
+            .apply_settings(&crate::settings::VoiceSettings {
+                replay_minutes,
+                ..Default::default()
+            });
+        local.settle(cx);
+    };
+    let dialog = local.dialog(cx).expect("the dialog");
+
+    keep(&mut local, cx, 20);
+    local.fake.record_until(701, 1500);
+    local.settle(cx);
+    assert_eq!(
+        local.status(cx),
+        BufferStatus::Recording {
+            seconds: Some(1200)
+        }
+    );
+    cx.update(|cx| dialog.update(cx, |dialog, cx| dialog.set_preset(20, cx)));
+
+    // "Download only" cuts the whole length.
+    local.capture(cx);
+    let path = local.cache.0.join("long.mp4");
+    let chosen = path.clone();
+    cx.simulate_new_path_selection(move |_| Some(chosen));
+    local.wait(cx, "the writer", |fake| {
+        fake.writes.load(Ordering::SeqCst) == 1
+    });
+    assert_eq!(
+        local.fake.clip_start.load(Ordering::SeqCst),
+        (1500 - 1200) * 1_000_000
+    );
+
+    local.open(cx);
+    let dialog = local.dialog(cx).expect("the dialog");
+    cx.update(|cx| dialog.update(cx, |dialog, cx| dialog.set_preset(20, cx)));
+    keep(&mut local, cx, 5);
+    assert_eq!(
+        local.status(cx),
+        BufferStatus::Recording { seconds: Some(300) }
+    );
+    assert_eq!(cx.read(|cx| dialog.read(cx).minutes()), 5);
+}
+
+/// The length the engine was last told, in seconds.
+fn kept(fake: &Fake) -> Option<u64> {
+    fake.limits().map(|limits| limits.keep.as_secs())
+}
+
+#[gpui_kit::test]
+fn a_saved_length_is_in_force_from_the_start(cx: &mut TestAppContext) {
+    let fake = Fake::new();
+    let cache = Folder::new();
+    let (engine, folder) = (fake.clone(), cache.0.clone());
+    let mut made = None;
+    let _app = app_over(
+        cx,
+        900.,
+        fake_server_on(Rig::with_media(), 10, 9, 0),
+        Some("https://a.example"),
+        |settings| settings.voice.replay_minutes = 20,
+        |services| {
+            let replays = LocalReplays::new(
+                engine,
+                &folder,
+                services.exec.handle().clone(),
+                Arc::default(),
+            );
+            replays.start(Arc::downgrade(&services.core));
+            services.local_replays = Some(replays.clone());
+            made = Some(replays);
+        },
+    );
+    assert_eq!(made.expect("made").minutes(), 20);
+    assert_eq!(kept(&fake), Some(1200));
+}
+
+#[gpui_kit::test]
+fn a_length_picked_in_settings_is_saved_and_reaches_the_recording(cx: &mut TestAppContext) {
+    use semaphore_ui::settings::{SettingsTab, VoiceSettingsEvent};
+    let mut local = sharing(cx, &["CAPTURE_REPLAY"]);
+    local.app.app.root.update(cx, |root, cx| {
+        root.open_settings(SettingsTab::VoiceVideo, cx)
+    });
+    local.settle(cx);
+    let tab = local
+        .app
+        .app
+        .root
+        .read_with(cx, |root, cx| root.voice_tab(cx))
+        .expect("the voice tab");
+    let mut state = tab.read_with(cx, |tab, _| tab.state().clone());
+    state.replay_minutes = 20;
+    tab.update(cx, |_, cx| cx.emit(VoiceSettingsEvent::Changed(state)));
+    local.settle(cx);
+    let saved = local
+        .app
+        .app
+        .root
+        .read_with(cx, |root, _| root.settings.get().voice.replay_minutes);
+    assert_eq!(saved, 20);
+    assert_eq!(kept(&local.fake), Some(1200));
+    local.fake.record_until(4, 900);
+    assert_eq!(local.fake.recorded_seconds(), 900);
+}
+
+#[gpui_kit::test]
+fn the_share_dialogs_sound_switch_reaches_the_estimate(cx: &mut TestAppContext) {
+    let mut local = sharing(cx, &["CAPTURE_REPLAY"]);
+    let with_sound = local.replays.share_bits(None).expect("a set size");
+    cx.update_window(local.app.app.window, |_, window, cx| {
+        local.app.app.root.update(cx, |root, cx| {
+            let kind = semaphore_core::platform::PickerKind::System;
+            root.voice_request(
+                crate::voice::VoiceRequest::OpenShareDialog(kind),
+                window,
+                cx,
+            );
+            root.share
+                .as_mut()
+                .expect("the share dialog")
+                .set_audio(false);
+            root.persist_share_settings(cx);
+        });
+    })
+    .expect("window");
+    local.settle(cx);
+    assert_eq!(local.replays.share_bits(None), Some(with_sound - 128_000));
 }

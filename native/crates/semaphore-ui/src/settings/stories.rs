@@ -17,6 +17,7 @@ use crate::theme::{self, DEFAULT_BASE, ThemeInput};
 use crate::voice::{VideoFrames, test_card};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use semaphore_core::model::ShareResolution;
 use semaphore_core::model::{
     AccentColor, Appearance, AppearanceView, CAMERA_TEST_TRACK_SID, CustomLook, LoadState,
     NotificationSettings, NotificationSettingsView, PrivacyView, ReplayVoiceSetting, Rgb,
@@ -145,6 +146,41 @@ impl Render for ScrolledTo {
                 .child(self.tab.clone()),
         )
     }
+}
+
+const GIB: u64 = 1024 * 1024 * 1024;
+
+/// The voice tab of a computer that records replays, moved down to their length.
+fn replay_length_story(
+    resolution: ShareResolution,
+    fps: u32,
+    minutes: u32,
+    limit: Option<u64>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    let mut state = sample_voice();
+    state.replay_minutes = minutes;
+    state.share.resolution = resolution;
+    state.share.fps = fps;
+    let tab = voice_story(state, sample_devices(), None, window, cx);
+    if let Ok(voice) = tab.clone().downcast::<VoiceVideoSettings>() {
+        voice.update(cx, |voice, cx| {
+            // A 1080p60 share with its sound; nothing for the source's own size.
+            voice.set_local_replay(
+                Some(|share| (share.resolution != ShareResolution::Native).then_some(9_128_000)),
+                cx,
+            );
+            voice.set_replay_limit(limit, cx);
+        });
+    }
+    // The section is the last one: a taller page, moved up to it.
+    let up = if crate::panel::common::is_phone(window) {
+        1700.
+    } else {
+        1600.
+    };
+    cx.new(|_| ScrolledTo { tab, up }).into()
 }
 
 /// The voice tab with Cisco's OpenH264 in `status`.
@@ -734,6 +770,28 @@ pub fn stories() -> Vec<Story> {
                 ..DeviceLists::default()
             };
             voice_story(VoiceVideoState::default(), devices, None, window, cx)
+        }),
+        // Shown only while replays are recorded on this computer: the length, its cost and how
+        // much of it fits the server.
+        Story::new("settings-voice-replay-length", |_, window, cx| {
+            replay_length_story(ShareResolution::P1080, 60, 20, Some(GIB), window, cx)
+        }),
+        Story::new("settings-voice-replay-length-fits", |_, window, cx| {
+            replay_length_story(ShareResolution::P1080, 60, 10, Some(GIB), window, cx)
+        }),
+        Story::new("settings-voice-replay-length-no-limit", |_, window, cx| {
+            replay_length_story(ShareResolution::P1080, 60, 20, None, window, cx)
+        }),
+        Story::new("settings-voice-replay-length-light", |_, window, cx| {
+            theme::apply(
+                ThemeInput::new(DEFAULT_BASE, Mode::Light, Intensity::Minimal),
+                cx,
+            );
+            replay_length_story(ShareResolution::P1080, 60, 20, Some(GIB), window, cx)
+        }),
+        // The source's own size: there is no figure to give.
+        Story::new("settings-voice-replay-length-native", |_, window, cx| {
+            replay_length_story(ShareResolution::Native, 30, 20, Some(GIB), window, cx)
         }),
         Story::new("settings-voice-soundboard-off", |_, window, cx| {
             let state = VoiceVideoState {

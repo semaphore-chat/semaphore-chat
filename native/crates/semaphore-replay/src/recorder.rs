@@ -9,9 +9,11 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 /// Why recording stopped by itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,6 +73,9 @@ struct Shared {
     base: PathBuf,
     dir: PathBuf,
     limits: Limits,
+    /// How much to keep now, in microseconds and bytes: [`Recorder::set_keep`] changes them.
+    keep_micros: AtomicU64,
+    max_total_bytes: AtomicU64,
     clock: Arc<dyn Clock>,
     disk: Arc<dyn DiskSpace>,
     queue: Mutex<QueueState>,
@@ -95,7 +100,7 @@ impl Shared {
 const DELETE_RETRIES: u32 = 4;
 const DELETE_PAUSE: std::time::Duration = std::time::Duration::from_millis(50);
 
-/// Keeps the last ten minutes of a recording on disk as small rolling files.
+/// Keeps the last [`Limits::keep`] of a recording on disk as small rolling files.
 pub struct Recorder {
     shared: Arc<Shared>,
     folder: Arc<FolderLock>,
@@ -128,6 +133,8 @@ impl Recorder {
         let shared = Arc::new(Shared {
             base: base.to_path_buf(),
             dir,
+            keep_micros: AtomicU64::new(Limits::micros(limits.keep)),
+            max_total_bytes: AtomicU64::new(limits.max_total_bytes),
             limits,
             clock,
             disk,
@@ -154,6 +161,28 @@ impl Recorder {
             folder,
             thread: Mutex::new(Some(handle)),
         })
+    }
+
+    /// Changes how much is kept, from the next record written on: longer keeps more from then,
+    /// shorter lets the oldest go. A recording that stopped by itself (a full disk, a write
+    /// error) lets them go now, on a thread of its own. Files a [`Snapshot`] holds stay until it
+    /// drops. Never waits for the disk.
+    pub fn set_keep(&self, keep: Duration, max_total_bytes: u64) {
+        let shared = &self.shared;
+        shared
+            .keep_micros
+            .store(Limits::micros(keep), Ordering::Relaxed);
+        shared
+            .max_total_bytes
+            .store(max_total_bytes, Ordering::Relaxed);
+        // Nothing more is written, so no write will tidy.
+        if self.state() != RecorderState::Recording {
+            let shared = Arc::clone(shared);
+            // With no thread to be had they stay until the recording is let go of.
+            let _ = std::thread::Builder::new()
+                .name("replay-trim".into())
+                .spawn(move || shared.evict_stopped());
+        }
     }
 
     /// Push one H.264 video frame. `time_us` is its capture time on the app's monotonic clock,
@@ -395,6 +424,19 @@ impl Recorder {
 impl Drop for Recorder {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+impl Shared {
+    /// [`Writer::tidy`]'s eviction for a recording nothing is written to any more: "now" is the
+    /// last thing recorded.
+    fn evict_stopped(&self) {
+        let Ok(mut store) = self.store.lock() else {
+            return;
+        };
+        let newest = store.newest();
+        store.evict_age(newest, self.keep_micros.load(Ordering::Relaxed));
+        store.evict_size(self.max_total_bytes.load(Ordering::Relaxed));
     }
 }
 
@@ -693,9 +735,8 @@ impl Writer {
         let Ok(mut store) = self.shared.store.lock() else {
             return;
         };
-        let keep = Limits::micros(self.shared.limits.keep);
-        store.evict_age(self.newest, keep);
-        store.evict_size(self.shared.limits.max_total_bytes);
+        store.evict_age(self.newest, self.shared.keep_micros.load(Ordering::Relaxed));
+        store.evict_size(self.shared.max_total_bytes.load(Ordering::Relaxed));
     }
 
     fn open_new(&mut self, item: &Item) -> io::Result<()> {
@@ -830,6 +871,8 @@ impl Writer {
         }
         self.close_all();
         self.close_queue();
+        // A change of the limits that came just before the stop.
+        self.shared.evict_stopped();
     }
 
     /// Refuse new events and drop the waiting ones. Dropping a reply sender wakes its caller.
@@ -995,6 +1038,8 @@ mod tests {
         Shared {
             base: PathBuf::new(),
             dir: PathBuf::new(),
+            keep_micros: AtomicU64::new(Limits::micros(limits.keep)),
+            max_total_bytes: AtomicU64::new(limits.max_total_bytes),
             limits,
             clock: Arc::new(FakeClock::new()),
             disk: Arc::new(crate::limits::OsDiskSpace),

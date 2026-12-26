@@ -46,7 +46,7 @@ pub use notice::{SettingsNotice, settings_notice};
 pub use privacy::REMOTE_CONTENT_DESCRIPTION;
 pub use sessions::{session_details, session_device_name};
 pub use shell::SettingsNav;
-pub use voice::{mic_quality_label, share_size_label};
+pub use voice::{ReplayRate, mic_quality_label, share_size_label};
 
 use crate::kit::Severity;
 use crate::messages::TimeFormat;
@@ -301,6 +301,8 @@ pub struct VoiceVideoState {
     pub video_encoder: Option<String>,
     /// How loud soundboard sounds play here, 0 (off) to 100.
     pub soundboard_volume: u8,
+    /// How long a replay recorded on this computer keeps, in minutes.
+    pub replay_minutes: u32,
 }
 
 impl Default for VoiceVideoState {
@@ -317,6 +319,7 @@ impl Default for VoiceVideoState {
             openh264: false,
             video_encoder: None,
             soundboard_volume: 100,
+            replay_minutes: semaphore_core::model::LOCAL_REPLAY_DEFAULT_MINUTES,
         }
     }
 }
@@ -447,6 +450,9 @@ pub struct VoiceVideoSettings {
     camera_rows: Vec<voice::DeviceRow>,
     threshold: Entity<SliderState>,
     soundboard: Entity<SliderState>,
+    /// What a share at a quality records; `Some` only while replays are recorded here.
+    replay_rate: Option<ReplayRate>,
+    replay_limit: Option<u64>,
     _subscriptions: Vec<Subscription>,
 }
 

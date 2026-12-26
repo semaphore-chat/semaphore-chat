@@ -57,7 +57,8 @@ pub use model::{
 pub use offer::OfferRow;
 pub use picker::{
     PickerModel, PickerSource, PickerState, SHARE_FPS, ShareDialogActions, ShareDialogModel,
-    ShareMode, ShareResolutionChoice, THUMBNAIL_PX, UploadEstimate, share_dialog, thumbnail_image,
+    ShareMode, ShareReplay, ShareResolutionChoice, THUMBNAIL_PX, UploadEstimate, share_dialog,
+    thumbnail_image,
 };
 pub use ptt::{PttAction, PttContext, PttInput, decide as ptt_decide};
 pub use remove::{

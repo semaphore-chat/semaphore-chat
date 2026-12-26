@@ -46,6 +46,17 @@ pub struct VoiceSettings {
     pub video_encoder: Option<String>,
     /// How loud soundboard sounds play here, 0 (off) to 100.
     pub soundboard_volume: u8,
+    /// How long a replay recorded on this computer keeps, in minutes
+    /// (`semaphore_core::model::LOCAL_REPLAY_LENGTHS`); anything else reads as the default.
+    #[serde(deserialize_with = "replay_minutes")]
+    pub replay_minutes: u32,
+}
+
+fn replay_minutes<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
+    let saved = serde_json::Value::deserialize(deserializer)?;
+    Ok(semaphore_core::model::local_replay_minutes(
+        saved.as_u64().unwrap_or_default(),
+    ))
 }
 
 /// How the microphone opens.
@@ -184,6 +195,7 @@ impl Default for VoiceSettings {
             screen_share: ShareSettings::default(),
             openh264: true,
             video_encoder: None,
+            replay_minutes: semaphore_core::model::LOCAL_REPLAY_DEFAULT_MINUTES,
             soundboard_volume: 100,
         }
     }
@@ -1014,6 +1026,34 @@ mod tests {
         assert_eq!(store.get(), &Settings::default());
         assert!(!store.is_read_only());
         assert!(!dir.file().exists(), "loading writes nothing");
+    }
+
+    #[test]
+    fn the_replay_length_is_saved_and_a_damaged_one_is_ten() {
+        let read = |json: &str| {
+            serde_json::from_str::<VoiceSettings>(json)
+                .unwrap()
+                .replay_minutes
+        };
+        assert_eq!(read("{}"), 10);
+        for minutes in [5, 10, 15, 20] {
+            assert_eq!(read(&format!(r#"{{"replay_minutes":{minutes}}}"#)), minutes);
+        }
+        for damaged in [
+            "0", "7", "600", "-5", "2.5", r#""20""#, "null", "true", "[]", "{}",
+        ] {
+            assert_eq!(
+                read(&format!(r#"{{"replay_minutes":{damaged}}}"#)),
+                10,
+                "{damaged}"
+            );
+        }
+        let saved = VoiceSettings {
+            replay_minutes: 20,
+            ..VoiceSettings::default()
+        };
+        let text = serde_json::to_string(&saved).unwrap();
+        assert_eq!(read(&text), 20);
     }
 
     #[test]

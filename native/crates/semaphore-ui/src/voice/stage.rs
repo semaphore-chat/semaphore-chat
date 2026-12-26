@@ -17,7 +17,7 @@ use super::soundboard::SoundboardBar;
 use crate::kit::{
     Avatar, AvatarSize, Button, Card, ControlSize, Icon, IconButton, IconButtonVariant, ListRow,
     MediaKind, MediaStatus, MediaTile, Padding, RowSize, Slider, Surface, SurfaceScope,
-    ToastAnchor, VideoFit, tipped_mark, type_text, with_tip,
+    ToastAnchor, VideoFit, media_tile_status_label, tipped_mark, type_text, with_tip,
 };
 use crate::theme::Sem;
 use crate::theme::SemTheme;
@@ -1958,20 +1958,61 @@ fn biggest_box(tile: Option<AnyElement>) -> impl IntoElement {
     })
 }
 
+/// What a compact avatar draws: one state (server-muted over deafened over muted, as the web's
+/// `pickCompactBadge`), and the replay mark in its own corner, so no state hides it.
+fn compact_badges(participant: &ParticipantView) -> (Option<VoiceBadge>, Option<VoiceBadge>) {
+    let (replay, states): (Vec<_>, Vec<_>) = voice_badges(participant)
+        .into_iter()
+        .partition(|badge| badge.kind == VoiceBadgeKind::Replay);
+    let state = states.into_iter().min_by_key(|badge| match badge.kind {
+        VoiceBadgeKind::ServerMuted => 0,
+        VoiceBadgeKind::Deafened => 1,
+        VoiceBadgeKind::Muted | VoiceBadgeKind::Replay => 2,
+    });
+    (state, replay.first().copied())
+}
+
 fn compact_avatar(tile: &Tile, sem: &Sem) -> impl IntoElement {
     let tint = hsla(tile_hue(&tile.participant.identity) / 360., 0.65, 0.45, 1.0);
     let speaking = tile_speaks(tile);
     let picture = tile.participant.user.avatar_file_id.clone();
-    // Room for one: server-muted (red) over deafened over muted, as the web's `pickCompactBadge`.
-    let badge = voice_badges(&tile.participant)
-        .into_iter()
-        .min_by_key(|badge| match badge.kind {
-            VoiceBadgeKind::ServerMuted => 0,
-            VoiceBadgeKind::Deafened => 1,
-            VoiceBadgeKind::Muted => 2,
-            VoiceBadgeKind::Replay => 3,
-        });
+    let (state, replay) = compact_badges(&tile.participant);
+    let mark = |badge: VoiceBadge, part: &str| {
+        let mark = div()
+            .absolute()
+            .bottom(px(-SPACE_XS))
+            .size(px(20.))
+            .rounded_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(if badge.danger {
+                sem.role.danger
+            } else {
+                sem.role.surface
+            })
+            .border(px(BORDER_HAIRLINE))
+            .border_color(sem.role.hairline)
+            .child(Icon::new(badge.icon()).size(12.).color(if badge.danger {
+                sem.role.on_danger
+            } else {
+                sem.role.text
+            }));
+        with_tip(
+            mark.id(SharedString::from(format!("tile-{}-{part}", tile.key)))
+                .test_support(),
+            badge.label,
+        )
+    };
     let mut card = div()
+        .id(SharedString::from(format!("compact-{}", tile.key)))
+        .test_support()
+        .role(Role::Group)
+        .aria_label(media_tile_status_label(
+            &tile_label(tile),
+            speaking,
+            &tile_marks(tile),
+        ))
         .size_full()
         .flex()
         .flex_col()
@@ -2014,33 +2055,8 @@ fn compact_avatar(tile: &Tile, sem: &Sem) -> impl IntoElement {
                             .decorative(true),
                     )
                 })
-                .children(badge.map(|badge| {
-                    let mark = div()
-                        .absolute()
-                        .right(px(-SPACE_XS))
-                        .bottom(px(-SPACE_XS))
-                        .size(px(20.))
-                        .rounded_full()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .bg(if badge.danger {
-                            sem.role.danger
-                        } else {
-                            sem.role.surface
-                        })
-                        .border(px(BORDER_HAIRLINE))
-                        .border_color(sem.role.hairline)
-                        .child(Icon::new(badge.icon()).size(12.).color(if badge.danger {
-                            sem.role.on_danger
-                        } else {
-                            sem.role.text
-                        }));
-                    with_tip(
-                        mark.id(SharedString::from(format!("tile-{}-badge", tile.key))),
-                        badge.label,
-                    )
-                })),
+                .children(state.map(|badge| mark(badge, "badge").right(px(-SPACE_XS))))
+                .children(replay.map(|badge| mark(badge, "replay").left(px(-SPACE_XS)))),
         )
         .child(
             div()
@@ -2536,6 +2552,33 @@ mod badge_tests {
             vec![MediaStatus::Muted, MediaStatus::Deafened]
         );
         assert!(voice_badges(&ParticipantView::default()).is_empty());
+    }
+
+    #[test]
+    fn a_tile_and_a_compact_avatar_carry_the_replay_mark_beside_a_mute() {
+        let mut tile = Tile {
+            key: "a-avatar".into(),
+            participant: ParticipantView {
+                replay_label: Some("Ana's replay includes voices".into()),
+                ..ParticipantView::default()
+            },
+            content: TileContent::Avatar,
+        };
+        assert_eq!(tile_marks(&tile), vec![MediaStatus::Replay]);
+        let kinds = |person: &ParticipantView| {
+            let (state, replay) = compact_badges(person);
+            (state.map(|b| b.kind), replay.map(|b| b.kind))
+        };
+        assert_eq!(
+            kinds(&tile.participant),
+            (None, Some(VoiceBadgeKind::Replay))
+        );
+        tile.participant.muted = true;
+        tile.participant.deafened = true;
+        assert_eq!(
+            kinds(&tile.participant),
+            (Some(VoiceBadgeKind::Deafened), Some(VoiceBadgeKind::Replay))
+        );
     }
 
     #[test]
