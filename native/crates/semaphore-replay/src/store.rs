@@ -302,6 +302,17 @@ impl Snapshot {
             .collect()
     }
 
+    /// The track's files still held, oldest first, each with how far to read it and the time
+    /// of its last record.
+    pub(crate) fn held_files(&self, track: &Track) -> Vec<(PathBuf, u64, u64)> {
+        let store = self.store.lock().unwrap();
+        self.held
+            .iter()
+            .filter(|h| h.track == *track && store.contains(h.id))
+            .map(|h| (h.path.clone(), h.bytes, h.last))
+            .collect()
+    }
+
     /// Every track still in the snapshot, with its files.
     pub fn tracks(&self) -> Vec<TrackFiles> {
         let store = self.store.lock().unwrap();

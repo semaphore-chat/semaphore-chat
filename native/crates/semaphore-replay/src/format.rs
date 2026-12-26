@@ -340,6 +340,26 @@ impl FileReader {
         Some((len, time, keyframe))
     }
 
+    /// Like [`Self::next_record`], with where the record's bytes start in the file.
+    pub fn next_located(&mut self) -> Option<(u64, Record)> {
+        let record = self.next_record()?;
+        Some((self.pos - record.data.len() as u64, record))
+    }
+
+    /// The next record's time, flag, offset and length, without loading its bytes.
+    pub fn next_span(&mut self) -> Option<(u64, bool, u64, u32)> {
+        let (len, time, keyframe) = self.read_record_head()?;
+        let at = self.pos;
+        self.file.seek(SeekFrom::Current(len as i64)).ok()?;
+        self.pos += len as u64;
+        Some((time, keyframe, at, len as u32))
+    }
+
+    /// Read the header of the file at `path`.
+    pub fn header(path: &Path) -> Result<Header, Error> {
+        Ok(read_header_bytes(&mut File::open(path)?)?.0)
+    }
+
     /// Read the next record. `None` at the end, or at the first torn or corrupt record.
     pub fn next_record(&mut self) -> Option<Record> {
         let (len, time, keyframe) = self.read_record_head()?;

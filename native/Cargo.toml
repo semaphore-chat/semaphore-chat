@@ -97,6 +97,10 @@ opt-level = 3
 [profile.dev.package.adler2]
 opt-level = 3
 
+# The mixer's sample loops: unoptimised, semaphore-replay's ten-minute test takes minutes.
+[profile.dev.package.semaphore-replay]
+opt-level = 2
+
 [profile.release]
 strip = "symbols"
 lto = "thin"

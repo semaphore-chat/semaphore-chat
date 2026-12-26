@@ -8495,7 +8495,9 @@ version = "0.0.0"
 dependencies = [
  "getrandom 0.4.3",
  "libc",
+ "semaphore-player",
  "thiserror 2.0.21",
+ "webrtc-sys",
  "windows-sys 0.61.2",
 ]
 

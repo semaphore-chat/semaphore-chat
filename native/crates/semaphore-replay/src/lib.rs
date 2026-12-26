@@ -14,17 +14,28 @@
 //!   until the next keyframe and audio packets are dropped; both are counted.
 //! - A [`Snapshot`] keeps its files alive through rolling and stop. Dropping it deletes what is
 //!   no longer needed.
+//! - [`write_clip`] makes an MP4 of a range of a snapshot, and [`Preview`] is the same range as
+//!   a file that is never written, for the player. A `Preview` owns its snapshot: drop it (and
+//!   the snapshot) as soon as the capture dialog closes, or the files stay on disk.
 
+mod annexb;
+mod clip;
 mod format;
 mod limits;
+mod mix;
+mod mp4;
+mod opus;
+mod preview;
 mod recorder;
 mod store;
 
+pub use clip::{ClipError, ClipInfo, ClipOptions, write_clip};
 pub use format::{
     CodecParams, Header, MAGIC, MAX_RECORD_BYTES, Record, Track, VERSION, decode_person_file,
     encode_person_file,
 };
 pub use limits::{Clock, DiskSpace, Limits, OsDiskSpace, SystemClock};
+pub use preview::Preview;
 pub use recorder::{Recorder, RecorderState, Stats, StopReason};
 pub use store::{FileSpan, RecordReader, Snapshot, TrackFiles, sweep};
 
@@ -38,3 +49,6 @@ pub enum Error {
     #[error("invalid recording file: {0}")]
     Format(&'static str),
 }
+
+#[cfg(test)]
+mod tests;
