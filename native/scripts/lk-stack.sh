@@ -19,12 +19,12 @@
 # LK_LOG_LEVEL sets the server's log level (default info). The Android device test runs it at
 # debug, so a call that never negotiates shows whether the server received and answered each offer.
 #
-# native/fixtures/media/call-tone.ogg is a generated 5-minute mono 48 kHz Opus tone (440 Hz sine,
-# ~6 kb/s, ~210 KB). To regenerate it, from the repository root:
+# native/fixtures/media/call-tone.ogg is a generated 90-minute mono 48 kHz Opus tone (440 Hz sine,
+# ~5 kb/s, ~3.4 MB). To regenerate it, from the repository root:
 #   docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/native/fixtures/media:/out" --entrypoint ffmpeg \
 #     linuxserver/ffmpeg:version-7.1-cli -hide_banner -y \
-#     -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=300" \
-#     -ac 1 -c:a libopus -b:a 6k -application voip /out/call-tone.ogg
+#     -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=5400" \
+#     -ac 1 -c:a libopus -b:a 4k -application voip /out/call-tone.ogg
 #
 # Why not the voice-e2e compose stack: it brings up the whole app, and its host overlay
 # publishes fixed ports. A rig that only needs media gets this instead. Nothing is
@@ -83,7 +83,7 @@ save() {
 }
 
 # A participant that publishes audio, for a call's subscribe side: the CLI publishes a file as its
-# microphone and keeps the room, and the 30-minute tone outlasts the whole device-test run.
+# microphone and keeps the room, and the 90-minute tone outlasts the whole device-test run.
 join-demo() {
   local room="${1:?room}" who="${2:-demo}" attempt
   # Joined means it is in the room before the caller's test looks for it; a CLI that exits (a
