@@ -328,6 +328,20 @@ impl LiveKitEngine {
     }
 
     /// Applies at the next join, like the web setting.
+    /// The call's channel changed its bitrate. The running mic takes it in place, with no
+    /// republish; a call about to connect starts with it.
+    pub fn set_channel_bitrate(&self, kbps: Option<u32>) {
+        if let Some((_, next)) = lock(&self.inner.next_call).as_mut() {
+            next.channel_kbps = kbps;
+            return;
+        }
+        lock(&self.inner.wanted).channel_kbps = kbps;
+        let _enter = self.inner.runtime.enter_started();
+        if let Some(room) = self.inner.current_room() {
+            self.inner.apply_mic_bitrate(&room);
+        }
+    }
+
     pub fn set_mic_preset(&self, preset: MicPreset) {
         lock(&self.inner.wanted).preset = preset;
     }

@@ -126,6 +126,8 @@ pub struct ChannelDraft {
     pub kind: ChannelKind,
     pub is_private: bool,
     pub slowmode_seconds: u32,
+    #[uniffi(default = None)]
+    pub voice_bitrate_kbps: Option<u32>,
 }
 
 #[uniffi::remote(Enum)]

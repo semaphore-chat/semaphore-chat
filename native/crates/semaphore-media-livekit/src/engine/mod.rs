@@ -65,6 +65,7 @@ use semaphore_core::model::{
 };
 use semaphore_core::platform::{CoreEvent, EventSink, MediaEngine, MicStart, ScreenShareStarted};
 use semaphore_core::reception::{Reception, RemoteSource, RemoteTrackInfo, reception};
+use semaphore_core::voice_bitrate::voice_bitrate_bps;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::future::Future;

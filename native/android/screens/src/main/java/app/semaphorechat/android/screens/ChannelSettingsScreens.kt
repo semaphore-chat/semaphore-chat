@@ -53,6 +53,7 @@ object ChannelSettingsTags {
     const val POSITION = "channel-position"
     const val EDIT_NAME = "channel-edit-name"
     const val EDIT_SLOWMODE = "channel-edit-slowmode"
+    const val EDIT_BITRATE = "channel-edit-bitrate"
     const val EDIT_DELETE = "channel-edit-delete"
     fun row(id: String) = "channel-row-$id"
     fun type(type: ChannelType) = "channel-type-${type.name}"
@@ -381,6 +382,9 @@ fun ChannelEditScreen(form: Load<ChannelEditForm>, actions: ChannelEditActions, 
     )
 }
 
+/** The select's value for a room with no bitrate of its own. */
+private const val DEFAULT_BITRATE = "default"
+
 @Composable
 private fun ChannelEditFields(form: ChannelEditForm, actions: ChannelEditActions) {
     val editable = form.canEdit && !form.saving
@@ -411,6 +415,20 @@ private fun ChannelEditFields(form: ChannelEditForm, actions: ChannelEditActions
                 enabled = editable,
                 modifier = Modifier.testTag(ChannelSettingsTags.EDIT_SLOWMODE),
             )
+        }
+    }
+    if (form.bitrateOptions.isNotEmpty()) {
+        // Its words are long: the picker goes under them, not beside.
+        Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
+            SelectField(
+                form.draft.bitrateKbps?.toString() ?: DEFAULT_BITRATE,
+                { actions.onBitrate(it.toIntOrNull()) },
+                options = form.bitrateOptions.map { (kbps, label) -> SelectOption(kbps?.toString() ?: DEFAULT_BITRATE, label) },
+                label = form.bitrateLabel,
+                enabled = editable,
+                modifier = Modifier.testTag(ChannelSettingsTags.EDIT_BITRATE),
+            )
+            Text(form.bitrateHelper, variant = TextVariant.Meta, tone = TextTone.Secondary)
         }
     }
     if (form.canMembers || form.canWebhooks || form.canPermissions) {

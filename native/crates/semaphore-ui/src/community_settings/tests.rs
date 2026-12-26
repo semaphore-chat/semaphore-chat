@@ -881,6 +881,7 @@ fn channel(id: &str, kind: ChannelKind, position: i32, private: bool) -> Channel
         voice_deafened: Vec::new(),
         voice_server_muted: Vec::new(),
         slowmode_seconds: 30,
+        voice_bitrate_kbps: None,
         permissions: None,
         preset: ChannelPreset::Normal,
     }
@@ -986,6 +987,7 @@ fn creating_a_channel_closes_its_dialog_once_done(cx: &mut TestAppContext) {
             kind: ChannelKind::Voice,
             is_private: true,
             slowmode_seconds: 0,
+            voice_bitrate_kbps: None,
         })]
     );
     let create = |busy, message| {
@@ -1071,6 +1073,7 @@ fn editing_renames_and_keeps_the_rest(cx: &mut TestAppContext) {
                 kind: ChannelKind::Text,
                 is_private: true,
                 slowmode_seconds: 30,
+                voice_bitrate_kbps: None,
             }
         }]
     );
@@ -1095,6 +1098,7 @@ fn editing_leaves_privacy_to_the_permissions_tab(cx: &mut TestAppContext) {
                 kind: ChannelKind::Text,
                 is_private: true,
                 slowmode_seconds: 30,
+                voice_bitrate_kbps: None,
             }
         }]
     );
@@ -1121,6 +1125,7 @@ fn editing_slowmode_sends_the_picked_seconds(cx: &mut TestAppContext) {
                 kind: ChannelKind::Text,
                 is_private: true,
                 slowmode_seconds: 120,
+                voice_bitrate_kbps: None,
             }
         }]
     );
@@ -1141,6 +1146,7 @@ fn editing_leaves_slowmode_at_the_stored_seconds(cx: &mut TestAppContext) {
                 kind: ChannelKind::Text,
                 is_private: true,
                 slowmode_seconds: 30,
+                voice_bitrate_kbps: None,
             }
         }]
     );
@@ -1171,6 +1177,7 @@ fn editing_slowmode_follows_stored_until_picked(cx: &mut TestAppContext) {
                 kind: ChannelKind::Text,
                 is_private: true,
                 slowmode_seconds: 60,
+                voice_bitrate_kbps: None,
             }
         }]
     );
@@ -1204,6 +1211,7 @@ fn editing_slowmode_follows_stored_until_picked(cx: &mut TestAppContext) {
                 kind: ChannelKind::Text,
                 is_private: true,
                 slowmode_seconds: 120,
+                voice_bitrate_kbps: None,
             }
         }]
     );
@@ -1225,6 +1233,7 @@ fn editing_a_voice_channel_has_no_slowmode_field(cx: &mut TestAppContext) {
                 kind: ChannelKind::Voice,
                 is_private: false,
                 slowmode_seconds: 30,
+                voice_bitrate_kbps: None,
             }
         }]
     );
@@ -1778,4 +1787,43 @@ fn grouped_counts_get_thousands_separators() {
     ] {
         assert_eq!(grouped(n), want);
     }
+}
+
+fn voice_rows(kbps: Option<u32>) -> Vec<ChannelRow> {
+    let mut rows = channel_rows(30);
+    for row in &mut rows {
+        if row.kind == ChannelKind::Voice {
+            row.voice_bitrate_kbps = kbps;
+        }
+    }
+    rows
+}
+
+#[gpui_kit::test]
+fn a_voice_channels_bitrate_shows_only_where_the_server_has_it(cx: &mut TestAppContext) {
+    let rig = channels_rig(cx, caps());
+    let voice = voice_rows(Some(72))
+        .into_iter()
+        .find(|row| row.kind == ChannelKind::Voice)
+        .expect("a voice channel")
+        .id;
+    rig.with(cx, |view, _, cx| {
+        view.update(cx, |tab, cx| {
+            tab.set_channels(LoadState::Ready, voice_rows(Some(72)), cx);
+        })
+    });
+    let row: &'static str = Box::leak(format!("channel-edit-{voice}").into_boxed_str());
+    rig.click(cx, row);
+    assert!(!rig.has(cx, "channel-edit-bitrate"), "an older server");
+    rig.with(cx, |view, _, cx| {
+        view.update(cx, |tab, cx| tab.set_bitrate_supported(true, cx))
+    });
+    assert!(rig.has(cx, "channel-edit-bitrate"));
+    rig.clear();
+    rig.click(cx, "channel-edit-submit");
+    let events = rig.events();
+    let [ChannelsEvent::Update { draft, .. }] = events.as_slice() else {
+        panic!("{events:?}");
+    };
+    assert_eq!(draft.voice_bitrate_kbps, Some(72), "untouched");
 }

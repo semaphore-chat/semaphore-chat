@@ -99,6 +99,7 @@ impl MediaEngine for StandInMedia {
     }
     fn set_muted(&self, _muted: bool) {}
     fn set_deafened(&self, _deafened: bool) {}
+    fn set_channel_bitrate(&self, _kbps: Option<u32>) {}
     fn set_video_demands(&self, _demands: Vec<VideoDemand>) {}
     async fn start_screen_share(
         &self,

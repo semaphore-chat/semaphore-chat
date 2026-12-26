@@ -419,6 +419,7 @@ const UNMUTED: MicStart = MicStart {
     muted: false,
     deafened: false,
     room_muted: false,
+    channel_kbps: None,
 };
 
 /// A join of a server's, as its core hands it to the engine, short of the connect.

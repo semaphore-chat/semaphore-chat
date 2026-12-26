@@ -285,7 +285,7 @@ async fn public_settings(State(inner): State<Arc<Inner>>) -> Response {
         "oidc": null,
         // Sent from 0.18.0; a control of `apiLevel: null` is 0.16.x or 0.17.x. 2: the server
         // takes a clip the app made.
-        "apiLevel": 2,
+        "apiLevel": 3,
     });
     if let Some(object) = settings.as_object_mut() {
         let accounts = crate::lock(&inner.accounts);

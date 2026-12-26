@@ -43,6 +43,7 @@ pub mod socketio;
 pub mod store;
 pub mod text;
 pub mod uploads;
+pub mod voice_bitrate;
 pub mod wording;
 
 pub use cache::{CacheEntry, QueryCache, QueryKey};

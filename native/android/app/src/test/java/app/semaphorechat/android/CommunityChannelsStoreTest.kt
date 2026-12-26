@@ -41,6 +41,8 @@ import uniffi.semaphore.slowmodeOptions
 @OptIn(ExperimentalCoroutinesApi::class)
 class CommunityChannelsStoreTest {
     private class FakeBackend : ChannelAdminBackend {
+        var bitrates = false
+        override fun takesChannelBitrate() = bitrates
         var rights: CommunityRights? = CommunityRights(createChannel = true, updateChannel = true, deleteChannel = true)
         var list = mutableListOf(
             ChannelAdminItem("general", "general", managePermissions = true),
@@ -293,6 +295,24 @@ class CommunityChannelsStoreTest {
         assertEquals(listOf("clips"), core.deletes)
         assertNull(store.state.confirmDelete)
         assertFalse("clips" in names(store))
+    }
+
+    @Test
+    fun aVoiceRoomsBitrateIsOfferedOnlyWhereTheServerHasItAndSaved() = runTest {
+        val core = FakeBackend()
+        val store = store(core)
+        store.openEditor("lounge")
+        assertTrue(store.form("lounge").bitrateOptions.isEmpty())
+        core.bitrates = true
+        store.read()
+        assertEquals(null to "Default", store.form("lounge").bitrateOptions.first())
+        store.setBitrate("lounge", 64)
+        assertEquals(1, store.form("lounge").changes)
+        store.save("lounge")
+        advanceUntilIdle()
+        assertEquals("lounge" to ChannelDraft("Lounge", ChannelKind.VOICE, false, 0u, 64u), core.updates.single())
+        store.openEditor("clips")
+        assertTrue(store.form("clips").bitrateOptions.isEmpty())
     }
 
     @Test

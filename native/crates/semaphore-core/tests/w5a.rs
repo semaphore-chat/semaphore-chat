@@ -71,6 +71,7 @@ fn draft(name: &str, private: bool, slowmode: u32) -> ChannelDraft {
         kind: ChannelKind::Text,
         is_private: private,
         slowmode_seconds: slowmode,
+        voice_bitrate_kbps: None,
     }
 }
 

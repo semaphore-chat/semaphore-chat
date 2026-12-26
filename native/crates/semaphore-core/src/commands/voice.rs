@@ -11,6 +11,7 @@ use crate::model::{
 };
 use crate::platform::{CoreError, CoreEvent, MicStart};
 use crate::resync::unavailable;
+use crate::voice_bitrate::channel_bitrate_kbps;
 use semaphore_wire::enums::RbacAction;
 use semaphore_wire::types as wire;
 
@@ -160,6 +161,9 @@ impl State {
     }
 }
 
+/// A join waits no longer than this for a channel it doesn't have yet: the call matters more.
+const CHANNEL_BITRATE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// A token refusal no retry can change: access to the room is gone (403: banned, removed, the
 /// channel made private) or the room is (404). The web ends the call at once on these too
 /// (`definitiveRejoinFailure`). A 401 has already ended the whole session (`backend_failed`).
@@ -225,6 +229,34 @@ fn log_leave(room: Option<&VoiceRoom>) {
 }
 
 impl State {
+    /// The cached channel's own bitrate. `None`: the channel isn't cached.
+    fn cached_channel_bitrate(&self, channel_id: &str) -> Option<Option<u32>> {
+        self.cached_channel(channel_id)
+            .map(|(_, channel)| channel_bitrate_kbps(channel.voice_bitrate_kbps))
+    }
+
+    /// The server said what `channel_id` sends at: the engine hears it if that's our call.
+    pub(crate) fn channel_bitrate_seen(&mut self, channel_id: &str, kbps: Option<u32>) {
+        if self.voice.channel_id.as_deref() != Some(channel_id)
+            || self.w4_platform.engine_call != self.call
+            || self.w4_platform.channel_kbps == kbps
+        {
+            return;
+        }
+        self.w4_platform.channel_kbps = kbps;
+        self.push_effect(Effect::ChannelBitrate);
+    }
+
+    /// The channel lists were read again: a change missed while offline reaches the call.
+    pub(crate) fn sync_channel_bitrate(&mut self) {
+        let Some(channel_id) = self.voice.channel_id.clone() else {
+            return;
+        };
+        if let Some(kbps) = self.cached_channel_bitrate(&channel_id) {
+            self.channel_bitrate_seen(&channel_id, kbps);
+        }
+    }
+
     /// Drops this core's call: the channel it was in, and the room.
     fn leave_call(&mut self) -> (Option<String>, Option<VoiceRoom>) {
         let channel_id = self.voice.channel_id.take();
@@ -299,6 +331,51 @@ fn ended(core: &LocalShare, before: &LocalShare, now: &LocalShare) -> bool {
 }
 
 impl Core {
+    pub(crate) fn send_channel_bitrate(&self) {
+        let Some(media) = self.services().and_then(|services| services.media.clone()) else {
+            return;
+        };
+        // After a `start_with` on its way, so the older value can't land last.
+        let _order = self.mic_order();
+        if let Some(kbps) = self.read(|state| {
+            state
+                .voice
+                .channel_id
+                .is_some()
+                .then_some(state.w4_platform.channel_kbps)
+        }) {
+            media.set_channel_bitrate(kbps);
+        }
+    }
+
+    /// A voice channel's bitrate, asked of the server when no channel list has it. `None` when it
+    /// is cached, a DM's, or not answered in time.
+    async fn unlisted_channel_bitrate(&self, room: &VoiceRoom) -> Option<u32> {
+        let VoiceRoom::Channel { channel_id, .. } = room else {
+            return None;
+        };
+        if self.read(|state| state.cached_channel_bitrate(channel_id).is_some()) {
+            return None;
+        }
+        let services = self.services()?;
+        let ask = services
+            .backend
+            .channels_controller_find_one(channel_id.clone());
+        match tokio::time::timeout(CHANNEL_BITRATE_TIMEOUT, ask).await {
+            Ok(Ok(channel)) => channel_bitrate_kbps(channel.voice_bitrate_kbps),
+            Ok(Err(error)) => {
+                log::warn!("reading the channel's bitrate failed: {error}");
+                None
+            }
+            Err(_) => None,
+        }
+    }
+
+    /// Whether this server's voice channels can set a bitrate (`apiLevel` 3).
+    pub fn takes_channel_bitrate(&self) -> bool {
+        self.server_info().is_some_and(|info| info.voice_bitrate)
+    }
+
     /// Joins a voice channel with the mute and deafen already asked for (the bar's toggles work
     /// before a join), or unmuted when nothing was asked.
     pub async fn join_voice(&self, channel_id: String) -> Result<(), CoreError> {
@@ -516,21 +593,25 @@ impl Core {
             }
             let request = voice_token_request(&me, room.id(), media.plays_sound_events());
             let asked_for_sounds = request.sound_events == Some(true);
-            let token = match &room {
-                VoiceRoom::Channel { .. } => {
-                    services
-                        .backend
-                        .livekit_controller_generate_token(request)
-                        .await
+            let asked = async {
+                match &room {
+                    VoiceRoom::Channel { .. } => {
+                        services
+                            .backend
+                            .livekit_controller_generate_token(request)
+                            .await
+                    }
+                    VoiceRoom::Dm { .. } => {
+                        services
+                            .backend
+                            .livekit_controller_generate_dm_token(request)
+                            .await
+                    }
                 }
-                VoiceRoom::Dm { .. } => {
-                    services
-                        .backend
-                        .livekit_controller_generate_dm_token(request)
-                        .await
-                }
-            }
-            .map_err(fail)?;
+            };
+            // Alongside the token, so a join doesn't wait for one after the other.
+            let (token, read_kbps) = tokio::join!(asked, self.unlisted_channel_bitrate(&room));
+            let token = token.map_err(fail)?;
             // Missing means a server from before the events: the old way.
             let sounds = asked_for_sounds && token.sound_events == Some(true);
             self.write(|state, _| state.set_sound_events(call, sounds));
@@ -552,8 +633,16 @@ impl Core {
                     }
                     state.w4.diagnostics.server_host = url_host(&url);
                     state.w4_platform.engine_call = call;
+                    let channel_kbps = match &room {
+                        VoiceRoom::Channel { channel_id, .. } => state
+                            .cached_channel_bitrate(channel_id)
+                            .unwrap_or(read_kbps),
+                        VoiceRoom::Dm { .. } => None,
+                    };
+                    state.w4_platform.channel_kbps = channel_kbps;
                     // What's shown now, as toggled while this waited.
                     Some(MicStart {
+                        channel_kbps,
                         muted: state.voice.muted,
                         deafened: state.voice.deafened,
                         room_muted: state.w4_platform.join_room_muted,

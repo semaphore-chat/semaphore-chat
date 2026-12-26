@@ -167,6 +167,7 @@ async fn channels_made_renamed_and_moved_reach_another_device() {
                 kind: ChannelKind::Text,
                 is_private: false,
                 slowmode_seconds: 0,
+                voice_bitrate_kbps: None,
             },
         )
         .await
@@ -185,6 +186,7 @@ async fn channels_made_renamed_and_moved_reach_another_device() {
                 kind: ChannelKind::Text,
                 is_private: false,
                 slowmode_seconds: 10,
+                voice_bitrate_kbps: None,
             },
         )
         .await
@@ -250,6 +252,7 @@ async fn a_private_member_is_added_and_listed_with_their_user() {
                 kind: ChannelKind::Text,
                 is_private: true,
                 slowmode_seconds: 0,
+                voice_bitrate_kbps: None,
             },
         )
         .await
@@ -517,6 +520,7 @@ async fn a_member_without_the_actions_is_refused_and_nothing_changes() {
                 kind: ChannelKind::Text,
                 is_private: false,
                 slowmode_seconds: 0,
+                voice_bitrate_kbps: None,
             },
         )
         .await;

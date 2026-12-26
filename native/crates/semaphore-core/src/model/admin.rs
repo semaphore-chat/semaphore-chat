@@ -184,6 +184,8 @@ pub struct ChannelDraft {
     pub is_private: bool,
     /// The gap the server enforces between a member's messages. 0 means none.
     pub slowmode_seconds: u32,
+    /// What a voice channel's microphones are sent at. `None`: each person's own quality.
+    pub voice_bitrate_kbps: Option<u32>,
 }
 
 /// One step of `Core::move_channel`: the server reorders by one place at a time.

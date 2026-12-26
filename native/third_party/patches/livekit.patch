@@ -1561,3 +1561,32 @@ diff -ruN a/src/rtc_engine/rtc_session.rs b/src/rtc_engine/rtc_session.rs
 +        Err(err) => log::warn!("failed to set the publisher max bitrate to {max} bps: {err:?}"),
 +    }
 +}
+--- a/src/room/publication/local.rs
++++ b/src/room/publication/local.rs
+@@ -78,6 +78,26 @@
+         self.local.publish_options.lock().clone()
+     }
+ 
++    /// Semaphore patch: changes what a published audio track is sent at, with no republish, and
++    /// what a full reconnect's republish uses.
++    pub fn set_audio_max_bitrate(&self, max_bitrate: u64) -> Result<(), libwebrtc::RtcError> {
++        let mut options = self.publish_options();
++        options.audio_encoding = Some(crate::options::AudioEncoding { max_bitrate });
++        self.update_publish_options(options);
++        let Some(LocalTrack::Audio(track)) = self.track() else {
++            return Ok(());
++        };
++        let Some(transceiver) = track.transceiver() else {
++            return Ok(());
++        };
++        let sender = transceiver.sender();
++        let mut parameters = sender.parameters();
++        for encoding in &mut parameters.encodings {
++            encoding.max_bitrate = Some(max_bitrate);
++        }
++        sender.set_parameters(parameters)
++    }
++
+     pub fn mute(&self) {
+         if let Some(track) = self.track() {
+             track.mute();

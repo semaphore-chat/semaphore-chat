@@ -156,6 +156,9 @@ impl Core {
                         preset: channel_preset(&channel.preset),
                         slowmode_seconds: channel.slowmode_seconds.max(0) as u32,
                         permissions,
+                        voice_bitrate_kbps: crate::voice_bitrate::channel_bitrate_kbps(
+                            channel.voice_bitrate_kbps,
+                        ),
                         community_id: channel.community_id,
                         is_private: channel.is_private,
                         position: channel.position as i32,

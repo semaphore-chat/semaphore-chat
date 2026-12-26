@@ -23,6 +23,8 @@ pub struct MicStart {
     pub muted: bool,
     pub deafened: bool,
     pub room_muted: bool,
+    #[uniffi(default = None)]
+    pub channel_kbps: Option<u32>,
 }
 
 /// Why a host's voice engine couldn't do what core asked. A callback can't return core's
@@ -83,6 +85,9 @@ pub trait MediaEngineHost: Send + Sync {
     fn start_with(&self, call: u64, start: MicStart) -> Result<(), MediaError>;
     /// The network came or went, or the phone woke; see core's `MediaEngine`.
     fn connectivity_changed(&self, available: bool) -> Result<(), MediaError>;
+    /// The call's channel changed its bitrate: applied to the running microphone without a
+    /// republish, and kept for the next one. See `voice_bitrate_bps`.
+    fn set_channel_bitrate(&self, kbps: Option<u32>) -> Result<(), MediaError>;
     /// Replaces what's on screen. An SDK that chooses layers by itself can use this for pausing
     /// alone.
     fn set_video_demands(&self, demands: Vec<VideoDemand>) -> Result<(), MediaError>;
@@ -342,6 +347,10 @@ impl MediaEngine for ForeignMedia {
             "connectivity_changed",
             self.0.connectivity_changed(available),
         );
+    }
+
+    fn set_channel_bitrate(&self, kbps: Option<u32>) {
+        logged("set_channel_bitrate", self.0.set_channel_bitrate(kbps));
     }
 
     fn set_video_demands(&self, demands: Vec<VideoDemand>) {
@@ -637,6 +646,10 @@ mod tests {
                 .lock()
                 .unwrap()
                 .push(format!("network {available}"));
+            Ok(())
+        }
+
+        fn set_channel_bitrate(&self, _kbps: Option<u32>) -> Result<(), MediaError> {
             Ok(())
         }
 

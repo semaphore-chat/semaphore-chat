@@ -42,6 +42,7 @@ use crate::model::{
 };
 use crate::platform::{CoreError, CoreEvent};
 use crate::resync::unavailable;
+use crate::voice_bitrate::channel_bitrate_kbps;
 use semaphore_wire::enums::{ChannelType, ResourceType};
 use semaphore_wire::events::ServerEvent;
 use semaphore_wire::types as wire;
@@ -482,7 +483,7 @@ impl State {
     }
 
     /// The channel in the community's cached list, and the list's key.
-    fn cached_channel(&self, channel_id: &str) -> Option<(QueryKey, wire::ChannelDto)> {
+    pub(crate) fn cached_channel(&self, channel_id: &str) -> Option<(QueryKey, wire::ChannelDto)> {
         self.cache
             .keys_with_op(keys::CHANNELS)
             .into_iter()
@@ -722,6 +723,10 @@ impl State {
             }
             ServerEvent::ChannelUpdated(payload) => {
                 self.w5a_put_channel(&payload.community_id, payload.channel.clone());
+                self.channel_bitrate_seen(
+                    &payload.channel.id,
+                    crate::voice_bitrate::channel_bitrate_kbps(payload.channel.voice_bitrate_kbps),
+                );
             }
             ServerEvent::ChannelDeleted(payload) => {
                 self.w5a_drop_channel(&payload.community_id, &payload.channel_id);
@@ -1269,7 +1274,7 @@ impl Core {
         .map(|channel| channel.id)
     }
 
-    /// Changes a channel's name, privacy and slow mode (its kind stays). Only what differs from
+    /// Changes a channel's name, privacy, slow mode and bitrate (its kind stays). Only what differs from
     /// the cached channel is sent; it shows at once and goes back if the server refuses.
     /// Changing privacy needs MANAGE_CHANNEL_PERMISSIONS too.
     pub async fn update_channel(
@@ -1293,6 +1298,8 @@ impl Core {
         let slowmode = i64::from(draft.slowmode_seconds);
         let old = cached.map(|(_, channel)| channel);
         let differs = |same: bool| old.is_none() || !same;
+        let bitrate = draft.voice_bitrate_kbps;
+        let old_bitrate = |old: &wire::ChannelDto| channel_bitrate_kbps(old.voice_bitrate_kbps);
         let body = wire::UpdateChannelDto {
             name: match differs(old.as_ref().is_some_and(|old| old.name == name)) {
                 true => match name.parse() {
@@ -1312,14 +1319,17 @@ impl Core {
             )
             .then_some(slowmode),
             position: None,
-            // Left out: the native editor has no bitrate field yet
-            voice_bitrate_kbps: None,
+            // `Some(None)` clears it. Sent only where the server has the field.
+            voice_bitrate_kbps: (self.takes_channel_bitrate()
+                && differs(old.as_ref().is_some_and(|old| old_bitrate(old) == bitrate)))
+            .then_some(bitrate.map(i64::from)),
         };
         let (services, epoch, change) = self.w5a_begin(&view, "updating a channel")?;
         let written = (
             body.name.as_ref().map(|_| name.clone()),
             body.is_private,
             body.slowmode_seconds,
+            body.voice_bitrate_kbps,
         );
         self.write(|state, _| {
             state.channels_edit(&community_id, |channels| {
@@ -1332,6 +1342,9 @@ impl Core {
                     }
                     if let Some(slowmode) = written.2 {
                         channel.slowmode_seconds = slowmode;
+                    }
+                    if let Some(bitrate) = written.3 {
+                        channel.voice_bitrate_kbps = bitrate;
                     }
                 }
             })
@@ -1358,6 +1371,9 @@ impl Core {
                         }
                         if written.2 == Some(channel.slowmode_seconds) {
                             channel.slowmode_seconds = old.slowmode_seconds;
+                        }
+                        if written.3 == Some(channel.voice_bitrate_kbps) {
+                            channel.voice_bitrate_kbps = old.voice_bitrate_kbps;
                         }
                     }
                 })

@@ -64,6 +64,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import livekit.org.webrtc.RTCStatsReport
 import uniffi.semaphore.ConnectionQuality
+import uniffi.semaphore.voiceBitrateBps
 
 /**
  * Whether a disconnect is worth rejoining: not our own leave
@@ -120,6 +121,9 @@ class LiveKitRoomGateway(
 
     /** The mic's input volume and voice-activity gate, after WebRTC's own processing. */
     private val mic = MicProcessor(soundboard = soundboard)
+
+    /** The call's channel's own bitrate; it wins over the preset's. */
+    @Volatile private var channelKbps: UInt? = null
 
     /** Settings > Voice & video, as last applied. */
     @Volatile private var settings = MediaSettings()
@@ -262,6 +266,33 @@ class LiveKitRoomGateway(
 
     override suspend fun setMicrophoneEnabled(on: Boolean) {
         liveRoom().localParticipant.enableMicrophone(on)
+        if (on) applyMicBitrate()
+    }
+
+    override fun setChannelBitrate(kbps: UInt?) {
+        channelKbps = kbps
+        lifetime.whileLive { room.localParticipant.audioTrackPublishDefaults = publishDefaults() }
+        applyMicBitrate()
+    }
+
+    private fun publishDefaults() = AudioTrackPublishDefaults(
+        audioBitrate = micBitrate(),
+        dtx = settings.micPreset.dtx,
+    )
+
+    private fun micBitrate(): Int = voiceBitrateBps(channelKbps, settings.micPreset.bitrate.toULong()).toInt()
+
+    /**
+     * Puts the published mic's sender on the rate it should be at, with no republish. Also after a
+     * publish and a reconnect: a republish goes by the options the mic was first published with.
+     */
+    private fun applyMicBitrate() {
+        lifetime.whileLive {
+            val track = room.localParticipant.getTrackPublication(Track.Source.MICROPHONE)?.track as? LocalAudioTrack
+                ?: return@whileLive
+            runCatching { MicSender.setMaxBitrate(track, micBitrate()) }
+                .onFailure { AppLog.w(TAG, "the mic's bitrate did not change; it applies at the next join", it) }
+        }
     }
 
     override fun setMicOpen(open: Boolean) = mic.setOpen(open)
@@ -320,10 +351,7 @@ class LiveKitRoomGateway(
         val local = liveRoom().localParticipant
         val options = audioOptions(wanted)
         local.audioTrackCaptureDefaults = options
-        local.audioTrackPublishDefaults = AudioTrackPublishDefaults(
-            audioBitrate = wanted.micPreset.bitrate,
-            dtx = wanted.micPreset.dtx,
-        )
+        local.audioTrackPublishDefaults = publishDefaults()
         val publication = local.getTrackPublication(Track.Source.MICROPHONE) ?: return false
         val track = publication.track as? LocalAudioTrack ?: return false
         if (track.options == options) return false
@@ -478,6 +506,7 @@ class LiveKitRoomGateway(
             }
             is RoomEvent.Reconnecting -> send(RoomGateway.Event.Reconnecting)
             is RoomEvent.Reconnected -> {
+                applyMicBitrate()
                 lifetime.whileLive { readPermissions(room) }
                 send(RoomGateway.Event.Reconnected)
             }

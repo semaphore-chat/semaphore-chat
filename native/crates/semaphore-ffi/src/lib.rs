@@ -150,6 +150,8 @@ pub struct ChannelRow {
     pub slowmode_seconds: u32,
     pub permissions: Option<ChannelPermissions>,
     pub preset: ChannelPreset,
+    #[uniffi(default = None)]
+    pub voice_bitrate_kbps: Option<u32>,
 }
 
 #[uniffi::remote(Record)]
@@ -1227,6 +1229,11 @@ impl SemaphoreCore {
     }
 
     /// The slow-mode line while this person may not send in the channel yet.
+    /// Whether this server's voice channels can set a bitrate: the editor offers it only then.
+    pub fn takes_channel_bitrate(&self) -> bool {
+        self.sync(move |core| core.takes_channel_bitrate())
+    }
+
     pub fn slowmode_wait(&self, community_id: String, channel_id: String) -> Option<String> {
         self.sync(move |core| core.slowmode_wait(&community_id, &channel_id))
     }
