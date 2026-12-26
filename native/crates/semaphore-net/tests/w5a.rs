@@ -480,6 +480,85 @@ async fn an_invite_is_made_for_this_community_and_deleted() {
 }
 
 #[tokio::test]
+async fn a_custom_link_is_set_shared_taken_and_removed() {
+    let server = server().await;
+    let client = signed_in(&server).await;
+    let couch = id("c-couch");
+    let lumen = id("c-lumen");
+    loaded("the invites", || {
+        client.core.community_invites(couch.clone()).state == LoadState::Ready
+    })
+    .await;
+    let view = client.core.community_invites(couch.clone());
+    assert!(view.custom.supported);
+    assert_eq!(view.custom.state, LoadState::Ready);
+    assert_eq!(
+        (
+            view.custom.name.as_deref(),
+            view.custom.link.as_deref(),
+            view.custom.uses,
+            view.custom.allows_sign_up
+        ),
+        (None, None, 0, false)
+    );
+
+    client
+        .core
+        .set_custom_link(couch.clone(), " Our-Name ".into())
+        .await
+        .unwrap();
+    let view = client.core.community_invites(couch.clone());
+    assert_eq!(view.custom.name.as_deref(), Some("our-name"));
+    assert_eq!(
+        view.custom.link.as_deref(),
+        Some(
+            format!(
+                "{}/#/join/our-name",
+                server.base_url().trim_end_matches('/')
+            )
+            .as_str()
+        )
+    );
+
+    // Another session sees the saved link.
+    let other = signed_in(&server).await;
+    until("their custom link", || {
+        other
+            .core
+            .community_invites(couch.clone())
+            .custom
+            .name
+            .as_deref()
+            == Some("our-name")
+    })
+    .await;
+
+    // Another community cannot claim the same name.
+    let refused = other
+        .core
+        .set_custom_link(lumen.clone(), "our-name".into())
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&refused, CoreError::Refused { code, message } if code == "CUSTOM_LINK_TAKEN" && message == "That name is taken. Try another."),
+        "{refused:?}"
+    );
+    let view = other.core.community_invites(lumen.clone());
+    assert_eq!(view.custom.name, None, "not optimistic");
+
+    client
+        .core
+        .set_custom_link(couch.clone(), "second-name".into())
+        .await
+        .unwrap();
+    let view = client.core.community_invites(couch.clone());
+    assert_eq!(view.custom.name.as_deref(), Some("second-name"));
+    client.core.remove_custom_link(couch.clone()).await.unwrap();
+    let view = client.core.community_invites(couch.clone());
+    assert_eq!((view.custom.name, view.custom.link), (None, None));
+}
+
+#[tokio::test]
 async fn deleting_a_community_removes_it_here_quietly_and_announces_it_on_the_other_device() {
     let server = server().await;
     let (mine, theirs) = (signed_in(&server).await, signed_in(&server).await);

@@ -236,6 +236,7 @@ pub struct InvitePreview {
     pub uses: u32,
     pub max_uses: Option<u32>,
     pub valid_until_ms: Option<i64>,
+    pub allows_sign_up: bool,
 }
 
 #[uniffi::remote(Record)]
@@ -456,6 +457,12 @@ pub fn invite_from_input(input: String, server_url: Option<String>) -> InviteLin
 #[uniffi::export]
 pub fn invite_wrong_server_message(link: String, server: String) -> String {
     semaphore_core::community_forms::invite_wrong_server_message(&link, &server)
+}
+
+/// What a signed-out join page says under a custom link that doesn't take new accounts.
+#[uniffi::export]
+pub fn custom_link_no_account_text(mode: RegistrationMode) -> String {
+    semaphore_core::custom_links::custom_link_no_account_text(mode)
 }
 
 /// "This will reset your password on {host}." for the app's server URL.

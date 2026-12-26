@@ -89,6 +89,7 @@ fn preview(invite: wire::PublicInviteDto) -> InvitePreview {
             .filter(|max| *max > 0)
             .map(|max| u32::try_from(max).unwrap_or(u32::MAX)),
         valid_until_ms: invite.valid_until.map(|at| at.as_millisecond()),
+        allows_sign_up: invite.allows_sign_up.unwrap_or(true),
     }
 }
 
@@ -159,7 +160,9 @@ impl Core {
         let body = wire::CreateUserDto {
             // `code` is optional in the contract (`UserService.createUser`): an open registration
             // sends none, rather than the empty string the old required field forced.
-            code: (!invite.is_empty()).then_some(invite),
+            code: (!invite.is_empty())
+                .then(|| invite.parse().map_err(|_| invalid("invite code")))
+                .transpose()?,
             email: form
                 .email
                 .map(|email| email.trim().to_owned())

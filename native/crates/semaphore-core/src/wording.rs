@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use crate::model::{MentionCandidate, MentionKind};
+use crate::model::{MentionCandidate, MentionKind, RegistrationMode};
 
 /// An invite that reached its maximum number of uses.
 pub const USED_UP: &str = "Used up";
@@ -623,4 +623,59 @@ pub fn code_server(server: &str) -> String {
 
 pub fn signed_in_as(name: &str) -> String {
     format!("Signed in as {name}")
+}
+
+// ----- custom invite links --------------------------------------------------------------------
+
+pub const CUSTOM_LINK_TOO_SHORT: &str = "Use at least 3 characters.";
+pub const CUSTOM_LINK_TOO_LONG: &str = "Use 32 characters or fewer.";
+pub const CUSTOM_LINK_BAD_CHARACTERS: &str = "Use only letters, numbers and hyphens.";
+pub const CUSTOM_LINK_BAD_HYPHENS: &str =
+    "Start and end with a letter or number, and use one hyphen at a time.";
+pub const CUSTOM_LINK_NOTE_OPEN: &str = "Anyone who knows or guesses this link can join this community, including people new to this server.";
+pub const CUSTOM_LINK_NOTE_ACCOUNT: &str =
+    "Anyone with an account on this server who knows or guesses this link can join this community.";
+pub const CUSTOM_LINK_NOTE_INVITE_ONLY: &str =
+    "People without an account still need an invite link.";
+pub const CUSTOM_LINK_NOTE_CLOSED: &str = "This server isn't taking new accounts.";
+pub const CUSTOM_LINK_NO_ACCOUNT_INVITE_ONLY: &str =
+    "No account yet? Ask someone on this server for an invite link.";
+
+/// The note under a community's custom link, by the server's registration mode.
+pub fn custom_link_note(mode: RegistrationMode) -> String {
+    match mode {
+        RegistrationMode::Open => CUSTOM_LINK_NOTE_OPEN.to_owned(),
+        RegistrationMode::InviteOnly => {
+            format!("{CUSTOM_LINK_NOTE_ACCOUNT} {CUSTOM_LINK_NOTE_INVITE_ONLY}")
+        }
+        RegistrationMode::Closed => {
+            format!("{CUSTOM_LINK_NOTE_ACCOUNT} {CUSTOM_LINK_NOTE_CLOSED}")
+        }
+    }
+}
+
+/// The warning while a custom link is about to be renamed.
+pub fn custom_link_change_warning(old: &str) -> String {
+    format!("\u{201c}{old}\u{201d} stops working at once, and another community can take it.")
+}
+
+/// What turning off a custom link does, naming the link.
+pub fn custom_link_turn_off_text(name: &str) -> String {
+    format!(
+        "\u{201c}{name}\u{201d} stops working at once, and another community can take the name. People who joined with it stay."
+    )
+}
+
+/// How many people joined with a custom link.
+pub fn custom_link_joined(uses: u32) -> String {
+    format!("{} joined with this link", grouped(u64::from(uses)))
+}
+
+/// What a signed-out join page says under a custom link that doesn't take new accounts.
+pub fn custom_link_no_account_text(mode: RegistrationMode) -> String {
+    match mode {
+        RegistrationMode::InviteOnly => CUSTOM_LINK_NO_ACCOUNT_INVITE_ONLY.to_owned(),
+        RegistrationMode::Closed => CUSTOM_LINK_NOTE_CLOSED.to_owned(),
+        RegistrationMode::Open => String::new(),
+    }
 }

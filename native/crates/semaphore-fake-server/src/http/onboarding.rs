@@ -44,7 +44,7 @@ pub(super) fn operation_id(method: &Method, route: &str) -> Option<&'static str>
 
 /// The instance's registration mode: a `public_settings` control wins, else the instance settings
 /// the admin page edits. Read before the accounts lock, which it never holds with another.
-fn registration_mode(inner: &Inner) -> RegistrationMode {
+pub(super) fn registration_mode(inner: &Inner) -> RegistrationMode {
     if let Some(mode) = lock(&inner.accounts)
         .public_settings
         .get("registrationMode")
@@ -81,31 +81,64 @@ async fn register(State(inner): State<Arc<Inner>>, body: Bytes) -> Response {
     }
     let now = inner.now();
     let username = dto.username.to_lowercase();
-    let mut accounts = lock(&inner.accounts);
-
     // `UserService.createUser`: a code, when given, must be usable; `OPEN` registers without one,
     // and an empty code counts as none, as the backend's falsy check does.
-    let code = dto.code.as_deref().filter(|code| !code.is_empty());
-    let wanted = code.and_then(|code| {
-        accounts
-            .invites
-            .iter()
-            .position(|invite| invite.code == code && invite.usable(now))
-    });
-    let invite = match (mode, wanted) {
+    let code = dto
+        .code
+        .as_deref()
+        .map(String::as_str)
+        .filter(|code| !code.is_empty());
+    let wanted = {
+        let accounts = lock(&inner.accounts);
+        code.and_then(|code| {
+            accounts
+                .invites
+                .iter()
+                .position(|invite| invite.code == code && invite.usable(now))
+        })
+    };
+    let mut custom_link = None;
+    let invite = match (mode == RegistrationMode::Open, wanted) {
         // Open with no code: no invite, and the account joins no community.
-        (RegistrationMode::Open, None) if code.is_none() => None,
+        (true, None) if code.is_none() => None,
         (_, Some(index)) => Some(index),
         _ => {
-            drop(accounts);
-            return inner.error(
-                404,
-                "NOT_FOUND",
-                "No invite found for the provided code.",
-                false,
-            );
+            let Some((community_id, link)) =
+                code.and_then(|code| crate::admin::find_custom_link(&inner, code))
+            else {
+                return inner.error(
+                    404,
+                    "NOT_FOUND",
+                    "No invite found for the provided code.",
+                    false,
+                );
+            };
+            if mode != RegistrationMode::Open {
+                return inner.error(
+                    403,
+                    "CUSTOM_LINK_NO_SIGN_UP",
+                    "This link is for people who already have an account here. Ask someone on this server for an invite link.",
+                    false,
+                );
+            }
+            custom_link = Some((community_id, link.name));
+            None
         }
     };
+    if let Some((community_id, name)) = &custom_link
+        && !lock(&inner.admin)
+            .custom_links
+            .get(community_id)
+            .is_some_and(|link| link.name == *name)
+    {
+        return inner.error(
+            404,
+            "NOT_FOUND",
+            "No invite found for the provided code.",
+            false,
+        );
+    }
+    let mut accounts = lock(&inner.accounts);
 
     let username_taken = accounts.credentials.contains_key(&username)
         || std::iter::once(&inner.scenario.me)
@@ -135,7 +168,7 @@ async fn register(State(inner): State<Arc<Inner>>, body: Bytes) -> Response {
     accounts.credentials.insert(
         username,
         crate::accounts::Credential {
-            user_id: id,
+            user_id: id.clone(),
             password: dto.password.to_string(),
             email: dto.email.clone(),
         },
@@ -144,6 +177,14 @@ async fn register(State(inner): State<Arc<Inner>>, body: Bytes) -> Response {
         accounts.invites[invite].uses += 1;
     }
     drop(accounts);
+    if let Some((community_id, name)) = custom_link {
+        if let Some(link) = lock(&inner.admin).custom_links.get_mut(&community_id)
+            && link.name == name
+        {
+            link.uses += 1;
+        }
+        crate::rbac::add_member(&inner, &community_id, &id);
+    }
     json_response(
         StatusCode::CREATED,
         serde_json::to_value(user).expect("a user serializes"),
@@ -252,11 +293,25 @@ async fn public_invite(State(inner): State<Arc<Inner>>, Path(code): Path<String>
         .find(|invite| invite.code == code)
         .cloned();
     let Some(invite) = invite else {
-        return inner.error(
-            404,
-            "INVITE_NOT_FOUND",
-            "This invite link is invalid.",
-            false,
+        let Some((_, link)) = crate::admin::find_custom_link(&inner, &code) else {
+            return inner.error(
+                404,
+                "INVITE_NOT_FOUND",
+                "This invite link is invalid.",
+                false,
+            );
+        };
+        return json_response(
+            StatusCode::OK,
+            json!({
+                "allowsSignUp": registration_mode(&inner) == RegistrationMode::Open,
+                "code": link.name,
+                "createdBy": null,
+                "disabled": false,
+                "maxUses": null,
+                "uses": link.uses,
+                "validUntil": null,
+            }),
         );
     };
     if invite.valid_until.is_some_and(|until| now > until) {
@@ -279,6 +334,7 @@ async fn public_invite(State(inner): State<Arc<Inner>>, Path(code): Path<String>
         );
     }
     let dto = PublicInviteDto {
+        allows_sign_up: Some(true),
         code: invite.code.clone(),
         created_by: invite
             .created_by
@@ -390,12 +446,7 @@ async fn accept_invite(
         .find(|invite| invite.code == code && invite.usable(now))
         .cloned();
     let Some(invite) = invite else {
-        return inner.error(
-            404,
-            "NOT_FOUND",
-            "No invite found for the provided code.",
-            false,
-        );
+        return accept_custom_link(&inner, &user, &code);
     };
 
     let mut joined: Vec<serde_json::Value> = Vec::new();
@@ -463,5 +514,63 @@ async fn accept_invite(
     json_response(
         StatusCode::OK,
         json!({ "joined": joined, "skipped": skipped }),
+    )
+}
+
+/// `MembershipService.acceptInvite`'s custom-link branch: join its one community and count one
+/// use only when somebody actually joined.
+fn accept_custom_link(inner: &Inner, user: &str, code: &str) -> Response {
+    let Some((community_id, link)) = crate::admin::find_custom_link(inner, code) else {
+        return inner.error(
+            404,
+            "NOT_FOUND",
+            "No invite found for the provided code.",
+            false,
+        );
+    };
+    let Some(community) = crate::admin::community(inner, &community_id) else {
+        return inner.error(
+            404,
+            "NOT_FOUND",
+            "No invite found for the provided code.",
+            false,
+        );
+    };
+    if crate::rbac::is_member(inner, &community_id, user) {
+        return json_response(
+            StatusCode::OK,
+            json!({
+                "joined": [],
+                "skipped": [{
+                    "id": community_id, "name": community.name, "reason": "already_member",
+                }],
+            }),
+        );
+    }
+    if crate::rbac::is_banned(inner, &community_id, user) {
+        return json_response(
+            StatusCode::OK,
+            json!({
+                "joined": [],
+                "skipped": [{
+                    "id": community_id, "name": community.name, "reason": "banned",
+                }],
+            }),
+        );
+    }
+    crate::rbac::add_member(inner, &community_id, user);
+    inner.emit_to_user(
+        user,
+        "memberAddedToCommunity",
+        json!({ "communityId": community_id, "userId": user }),
+    );
+    if let Some(current) = lock(&inner.admin).custom_links.get_mut(&community_id)
+        && current.name == link.name
+    {
+        current.uses += 1;
+    }
+    json_response(
+        StatusCode::OK,
+        json!({ "joined": [{ "id": community_id, "name": community.name }], "skipped": [] }),
     )
 }

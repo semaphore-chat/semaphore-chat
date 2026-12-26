@@ -268,4 +268,29 @@ impl CommunityAdminBackend for HttpBackend {
         let code = code.as_str();
         rpc!(self, c => c.invite_controller_delete_invite(code))
     }
+
+    async fn invite_controller_get_custom_link(
+        &self,
+        community_id: String,
+    ) -> BackendResult<wire::CustomLinkDto> {
+        let community_id = community_id.as_str();
+        rpc!(self, c => c.invite_controller_get_custom_link(community_id))
+    }
+
+    async fn invite_controller_set_custom_link(
+        &self,
+        community_id: String,
+        body: wire::SetCustomLinkDto,
+    ) -> BackendResult<wire::CustomLinkDto> {
+        let (community_id, body) = (community_id.as_str(), &body);
+        rpc!(self, c => c.invite_controller_set_custom_link(community_id, body))
+    }
+
+    async fn invite_controller_remove_custom_link(
+        &self,
+        community_id: String,
+    ) -> BackendResult<()> {
+        let community_id = community_id.as_str();
+        rpc!(self, c => c.invite_controller_remove_custom_link(community_id))
+    }
 }

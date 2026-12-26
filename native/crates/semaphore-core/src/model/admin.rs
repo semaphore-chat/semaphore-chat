@@ -90,6 +90,8 @@ pub enum AdminActionKind {
     DeleteWebhook,
     CreateInvite,
     DeleteInvite,
+    SetCustomLink,
+    RemoveCustomLink,
     /// W5-B: on `Roles` (target: the role; `None` for a create).
     CreateRole,
     UpdateRole,
@@ -332,6 +334,33 @@ pub struct InviteRow {
     pub deletable: bool,
 }
 
+/// A community's custom invite link (`GET /invite/custom/{communityId}`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CustomLinkView {
+    pub state: LoadState,
+    /// False when the server answered that it doesn't have custom links (an older server).
+    pub supported: bool,
+    pub name: Option<String>,
+    /// The full link, when there is one and this app knows its server.
+    pub link: Option<String>,
+    pub uses: u32,
+    /// Whether someone without an account can register through it.
+    pub allows_sign_up: bool,
+}
+
+impl Default for CustomLinkView {
+    fn default() -> Self {
+        Self {
+            state: LoadState::Loading,
+            supported: true,
+            name: None,
+            link: None,
+            uses: 0,
+            allows_sign_up: false,
+        }
+    }
+}
+
 /// `Core::community_invites`: the community's invites this user may see, newest first: those
 /// naming only communities they may invite to (`GET /invite?communityId=`, #685).
 /// `ViewKey::Invites { community_id }` says when to read again.
@@ -340,6 +369,7 @@ pub struct InvitesView {
     pub state: LoadState,
     pub community_id: String,
     pub invites: Vec<InviteRow>,
+    pub custom: CustomLinkView,
     pub op: AdminOp,
 }
 

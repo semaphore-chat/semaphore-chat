@@ -62,6 +62,7 @@ pub mod admin_keys {
     pub const EMOJIS: &str = "customEmojiControllerListCommunityEmojis.manage";
     pub const WEBHOOKS: &str = "webhooksControllerFindAllForChannel";
     pub const INVITES: &str = "inviteControllerGetInvites";
+    pub const CUSTOM_LINK: &str = "inviteControllerGetCustomLink";
     /// Who sees a restricted channel (`CacheValue::Members`).
     pub const VIEWERS: &str = "membershipControllerFindViewersForChannel";
 
@@ -74,6 +75,7 @@ pub mod admin_keys {
         EMOJIS,
         WEBHOOKS,
         INVITES,
+        CUSTOM_LINK,
     ];
 }
 use admin_keys as k;
@@ -133,6 +135,8 @@ pub enum W5aValue {
     AliasGroup(wire::AliasGroupWithMembersDto),
     Webhooks(Vec<wire::WebhookDto>),
     Invites(Vec<wire::InviteResponseDto>),
+    /// `None` when the server answered 404 (an older server without custom links).
+    CustomLink(Option<wire::CustomLinkDto>),
 }
 
 /// The view a W5-A query feeds (`commands::view_for` asks here for what it doesn't know).
@@ -145,7 +149,7 @@ pub(crate) fn view_for(key: &QueryKey) -> Option<ViewKey> {
         k::ALIAS_GROUP => ViewKey::AliasGroup { group_id: id },
         k::EMOJIS => ViewKey::CustomEmoji { community_id: id },
         k::WEBHOOKS => ViewKey::Webhooks { channel_id: id },
-        k::INVITES => ViewKey::Invites { community_id: id },
+        k::INVITES | k::CUSTOM_LINK => ViewKey::Invites { community_id: id },
         _ => return None,
     })
 }
@@ -279,6 +283,12 @@ impl State {
         w5a_invites_edit,
         Invites,
         Vec<wire::InviteResponseDto>
+    );
+    w5a_typed!(
+        w5a_custom_link,
+        w5a_custom_link_edit,
+        CustomLink,
+        Option<wire::CustomLinkDto>
     );
 
     /// Reads a view's query: again when it's older than [`ADMIN_STALE_MS`], since no event says
@@ -690,8 +700,9 @@ impl State {
         ] {
             self.cache.remove_prefix(&keys::scoped(op, community_id));
         }
-        self.cache
-            .remove_prefix(&keys::scoped(k::INVITES, community_id));
+        for op in [k::INVITES, k::CUSTOM_LINK] {
+            self.cache.remove_prefix(&keys::scoped(op, community_id));
+        }
         self.channel_mentions_changed();
         self.view_changed(ViewKey::Communities);
         self.view_changed(ViewKey::Channels {
@@ -898,6 +909,15 @@ impl Core {
                     .await
                     .map_err(failed)?,
             ),
+            k::CUSTOM_LINK => match backend.invite_controller_get_custom_link(id).await {
+                Ok(link) => W5aValue::CustomLink(Some(link)),
+                // A plain 404 is the API telling us an older server has no custom links; a
+                // proxy's 404 page is a failed read.
+                Err(error) if error.status == 404 && error.code.as_str() != "UNKNOWN" => {
+                    W5aValue::CustomLink(None)
+                }
+                Err(error) => return Err(failed(error)),
+            },
             op => {
                 return Err(CoreError::Failed {
                     message: format!("no fetch for {op}"),

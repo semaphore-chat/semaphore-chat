@@ -15,6 +15,7 @@ pub mod commands;
 pub mod community_forms;
 pub mod compat;
 pub mod composer;
+pub mod custom_links;
 pub mod deep_links;
 pub mod emoji;
 pub mod events;
