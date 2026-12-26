@@ -121,6 +121,22 @@ const LONG_LINK = 'saturday-morning-cartoon-society';
 const customLinkRefused = (method: 'put' | 'delete', status: number, errorCode?: string) =>
   http[method](CUSTOM_LINK, () => HttpResponse.json({ statusCode: status, errorCode, message: 'Refused' }, { status }));
 
+/** A link the story's own save or turn off changes, so the card read again shows what was done. */
+const changingCustomLink = (start: string | null, uses: number): HttpHandler[] => {
+  let link = { communityId: LOUNGE_COMMUNITY_ID, name: start, uses, allowsSignUp: false };
+  return [
+    http.get(CUSTOM_LINK, () => HttpResponse.json(link)),
+    http.put(CUSTOM_LINK, async ({ request }) => {
+      link = { ...link, name: ((await request.json()) as { name: string }).name };
+      return HttpResponse.json(link);
+    }),
+    http.delete(CUSTOM_LINK, () => {
+      link = { ...link, name: null, uses: 0 };
+      return new HttpResponse(null, { status: 204 });
+    }),
+  ];
+};
+
 const pending = (path: string) =>
   http.get(path, async () => {
     await delay('infinite');
@@ -356,18 +372,13 @@ export const CustomLinkSetSaving = setStory(saveSteps('gaming'), [
     return HttpResponse.json({});
   }),
 ]);
-export const CustomLinkSaved = setStory(saveSteps('gaming'), [
-  http.put(CUSTOM_LINK, () => HttpResponse.json({ communityId: LOUNGE_COMMUNITY_ID, name: 'gaming', uses: 0, allowsSignUp: false })),
-]);
+export const CustomLinkSaved = setStory(saveSteps('gaming'), changingCustomLink(null, 0));
 /** Change: the warning about the old name, Save link off until it changes. */
 export const CustomLinkChange = linkStory({ clicks: () => [click('button', 'Change')] });
 export const CustomLinkTurnOff = linkStory({ clicks: () => [click('button', 'Turn off')] });
 const turnOffSteps = (): DriverStep[] => [click('button', 'Turn off'), wait(100), click('[role="dialog"] button', 'Turn off link')];
 export const CustomLinkTurnOffFailed = linkStory({ handlers: [customLinkRefused('delete', 500)], clicks: turnOffSteps });
-export const CustomLinkTurnedOff = linkStory({
-  handlers: [http.delete(CUSTOM_LINK, () => new HttpResponse(null, { status: 204 }))],
-  clicks: turnOffSteps,
-});
+export const CustomLinkTurnedOff = settingsStory('invites', { handlers: changingCustomLink('couch-co-op', 14), clicks: turnOffSteps });
 
 /** Delete community: the name typed to confirm. */
 export const DeleteCommunity = settingsStory('overview', { clicks: () => [click('nav button', 'Delete community')] });
