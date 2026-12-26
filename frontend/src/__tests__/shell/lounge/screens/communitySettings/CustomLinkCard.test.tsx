@@ -26,8 +26,8 @@ vi.mock('../../../../../utils/clipboard', () => ({ copyToClipboard: vi.fn() }));
 
 const link = (name: string | null, uses = 0) => ({ communityId: 'c-1', name, uses, allowsSignUp: false });
 const answer = (name: string | null, uses = 0) => http.get(URL, () => HttpResponse.json(link(name, uses)));
-const settings = (registrationMode: string) =>
-  http.get(`${BASE_URL}/api/instance/settings/public`, () => HttpResponse.json({ name: 'Couch', registrationMode }));
+const settings = (registrationMode: string, extra: Record<string, unknown> = {}) =>
+  http.get(`${BASE_URL}/api/instance/settings/public`, () => HttpResponse.json({ name: 'Couch', registrationMode, oidc: null, ...extra }));
 const refused = (status: number, errorCode?: string) =>
   HttpResponse.json({ statusCode: status, errorCode, message: 'Refused' }, { status });
 
@@ -107,9 +107,25 @@ describe('the card', () => {
     ['OPEN', 'Anyone who knows or guesses this link can join this community, including people new to this server.'],
     ['CLOSED', "Anyone with an account on this server who knows or guesses this link can join this community. This server isn't taking new accounts."],
   ])('says who the link lets in on a %s server', async (mode, note) => {
-    server.use(settings(mode));
+    server.use(settings(mode), http.get(URL, () => HttpResponse.json({ ...link('couch'), allowsSignUp: mode === 'OPEN' })));
     renderCard();
     expect(await screen.findByText(note)).toBeInTheDocument();
+  });
+
+  it.each(['CLOSED', 'INVITE_ONLY'])('with a sign-in provider on a %s server says whoever can sign in', async (mode) => {
+    server.use(settings(mode, { oidc: { buttonText: 'Sign in with Company', startUrl: '/api/auth/oidc/start' } }));
+    renderCard();
+    expect(
+      await screen.findByText('Anyone who can sign in to this server and knows or guesses this link can join this community.'),
+    ).toBeInTheDocument();
+  });
+
+  it('says no more than it knows when the server settings do not load', async () => {
+    server.use(http.get(`${BASE_URL}/api/instance/settings/public`, () => refused(500)));
+    renderCard();
+    expect(
+      await screen.findByText('Anyone with an account on this server who knows or guesses this link can join this community.'),
+    ).toBeInTheDocument();
   });
 });
 
@@ -120,6 +136,28 @@ describe('setting and changing', () => {
     const dialog = within(screen.getByRole('dialog', { name: 'Set a custom link' }));
     return { ...view, dialog, field: dialog.getByRole('textbox', { name: 'Link name' }), save: dialog.getByRole('button', { name: 'Save link' }) };
   }
+
+  it('keeps the cursor in place when a capital is typed in the middle', async () => {
+    server.use(answer('old-name', 1));
+    const { user } = renderCard();
+    await user.click(await screen.findByRole('button', { name: 'Change' }));
+    const field = screen.getByRole<HTMLInputElement>('textbox', { name: 'Link name' });
+    await user.type(field, 'BIG-', { initialSelectionStart: 4, initialSelectionEnd: 4 });
+    expect(field).toHaveValue('old-big-name');
+  });
+
+  it('closes when the right to edit goes', async () => {
+    server.use(answer('old-name', 1));
+    const card = (canEdit: boolean) => (
+      <KitProvider base="#8E75FF" mode="dark" intensity="minimal">
+        <CustomLinkCard communityId="c-1" canEdit={canEdit} />
+      </KitProvider>
+    );
+    const { user, rerender } = renderWithProviders(card(true));
+    await user.click(await screen.findByRole('button', { name: 'Change' }));
+    rerender(card(false));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
 
   it('lower-cases as you type, shows the link to be, saves it', async () => {
     const bodies: unknown[] = [];

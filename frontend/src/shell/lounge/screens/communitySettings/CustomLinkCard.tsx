@@ -2,7 +2,7 @@
  * The custom link, at the top of Invites: the community's readable invite link with how many joined through it, and
  * for someone who may edit it, "Set a custom link", "Change" and "Turn off".
  */
-import { useRef, useState, type JSX } from 'react';
+import { useLayoutEffect, useRef, useState, type JSX } from 'react';
 import {
   Alert,
   Button,
@@ -56,6 +56,12 @@ function NameDialog({
   const toasts = useToasts();
   const input = useRef<HTMLInputElement | HTMLTextAreaElement>(null);
   const [value, setValue] = useState(current ?? '');
+  // Lower-casing a letter typed in the middle rewrites the field: put the cursor back where it was.
+  const caret = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (caret.current !== null) input.current?.setSelectionRange(caret.current, caret.current);
+    caret.current = null;
+  }, [value]);
   const [pressed, setPressed] = useState(false);
   const [taken, setTaken] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -65,7 +71,9 @@ function NameDialog({
   const error = taken ? CUSTOM_LINK_TAKEN_TEXT : pressed ? (customLinkError(name) ?? undefined) : undefined;
 
   const change = (next: string) => {
-    setValue(next.toLowerCase());
+    const lower = next.toLowerCase();
+    caret.current = lower === next ? null : (input.current?.selectionStart ?? null);
+    setValue(lower);
     setTaken(false);
     setFailed(false);
   };
@@ -138,7 +146,7 @@ function NameDialog({
 
 export function CustomLinkCard({ communityId, canEdit }: { communityId: string; canEdit: boolean }): JSX.Element | null {
   const query = useCustomLink(communityId);
-  const mode = usePublicSettings()?.registrationMode;
+  const settings = usePublicSettings();
   const { remove } = useRemoveCustomLink(communityId);
   const toasts = useToasts();
   const [editing, setEditing] = useState(false);
@@ -204,7 +212,7 @@ export function CustomLinkCard({ communityId, canEdit }: { communityId: string; 
             </Text>
           </Stack>
         )}
-        <Text tone="secondary">{customLinkNote(mode)}</Text>
+        <Text tone="secondary">{customLinkNote(query.data.allowsSignUp, settings)}</Text>
         <Stack gap="sm" direction="row" wrap>
           {name === null ? (
             <Button variant="soft" onClick={edit}>
@@ -233,9 +241,9 @@ export function CustomLinkCard({ communityId, canEdit }: { communityId: string; 
         </Stack>
       </Card>
       {opening > 0 && (
-        <NameDialog key={opening} communityId={communityId} current={name} open={editing} onClose={() => setEditing(false)} />
+        <NameDialog key={opening} communityId={communityId} current={name} open={editing && canEdit} onClose={() => setEditing(false)} />
       )}
-      {confirm.dialog}
+      {canEdit && confirm.dialog}
     </>
   );
 }

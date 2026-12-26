@@ -115,8 +115,8 @@ const INVITES = [
 const invitesHandler = (list: unknown[]) => http.get('/api/invite', () => HttpResponse.json(list));
 
 const CUSTOM_LINK = '/api/invite/custom/:communityId';
-const customLink = (name: string | null, uses = 0) =>
-  http.get(CUSTOM_LINK, () => HttpResponse.json({ communityId: LOUNGE_COMMUNITY_ID, name, uses, allowsSignUp: false }));
+const customLink = (name: string | null, uses = 0, allowsSignUp = false) =>
+  http.get(CUSTOM_LINK, () => HttpResponse.json({ communityId: LOUNGE_COMMUNITY_ID, name, uses, allowsSignUp }));
 const LONG_LINK = 'saturday-morning-cartoon-society';
 const customLinkRefused = (method: 'put' | 'delete', status: number, errorCode?: string) =>
   http[method](CUSTOM_LINK, () => HttpResponse.json({ statusCode: status, errorCode, message: 'Refused' }, { status }));
@@ -339,7 +339,10 @@ const linkStory = (options: StoryOptions = {}) =>
 export const CustomLink = linkStory();
 export const CustomLinkLight = linkStory({ mode: 'light' });
 /** An open server's note: new people can join through it too. */
-export const CustomLinkOpenServer = linkStory({ handlers: [oidcSettings({ registrationMode: 'OPEN', provider: false })] });
+export const CustomLinkOpenServer = settingsStory('invites', {
+  handlers: [oidcSettings({ registrationMode: 'OPEN', provider: false }), customLink('couch-co-op', 14, true)],
+});
+export const CustomLinkWithProvider = linkStory({ handlers: [oidcSettings()] });
 export const CustomLinkClosedServer = linkStory({ handlers: [oidcSettings({ registrationMode: 'CLOSED', provider: false })] });
 /** The longest name: the link wraps. */
 export const CustomLinkLongName = settingsStory('invites', { handlers: [customLink(LONG_LINK, 1204)] });

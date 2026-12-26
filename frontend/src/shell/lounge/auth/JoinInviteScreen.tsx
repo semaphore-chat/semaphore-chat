@@ -152,18 +152,22 @@ export function JoinInviteScreen(): JSX.Element {
     return (
       <SingleColumn title={name} lead={lead}>
         <Stack gap="md">
-          <Text as="p">Sign in to join with your account on this server.</Text>
+          <Text as="p">{provider ? 'Sign in to join.' : 'Sign in to join with your account on this server.'}</Text>
           {provider && <ProviderButton provider={provider} returnTo={joinPath} primary={!passwordSignIn} />}
           {passwordSignIn && (
             <Button variant="primary" fullWidth onClick={signIn}>
               Sign in
             </Button>
           )}
-          <Text variant="meta" tone="secondary" as="p">
-            {settings?.registrationMode === 'CLOSED'
-              ? "This server isn't taking new accounts."
-              : 'No account yet? Ask someone on this server for an invite link.'}
-          </Text>
+          {settings && (
+            <Text variant="meta" tone="secondary" as="p">
+              {provider
+                ? `No account yet? “${provider.buttonText}” may create one.`
+                : settings.registrationMode === 'CLOSED'
+                  ? "This server isn't taking new accounts."
+                  : 'No account yet? Ask someone on this server for an invite link.'}
+            </Text>
+          )}
         </Stack>
       </SingleColumn>
     );

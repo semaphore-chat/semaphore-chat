@@ -255,6 +255,14 @@ describe('a custom link that cannot make an account', () => {
     expect(screen.getByTestId('here')).toHaveTextContent('/login|/join/abc123');
   });
 
+  it.each(['INVITE_ONLY', 'CLOSED'])('on a %s server with a provider says it may create an account', async (registrationMode) => {
+    server.use(inviteLookup(link), settings({ registrationMode, oidc: provider }));
+    renderJoin();
+
+    expect(await screen.findByText('No account yet? “Sign in with Company” may create one.')).toBeInTheDocument();
+    expect(screen.queryByText("This server isn't taking new accounts.")).toBeNull();
+  });
+
   it('keeps the provider button above Sign in', async () => {
     server.use(inviteLookup(link), settings({ oidc: provider }));
     renderJoin();

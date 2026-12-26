@@ -38,13 +38,20 @@ export function isNameTaken(error: unknown): boolean {
   return errorCodeOf(error) === ErrorCode.CUSTOM_LINK_TAKEN;
 }
 
-/** Pure: who the link lets in, by the server's registration mode. */
-export function customLinkNote(mode: PublicSettingsResponseDto['registrationMode'] | undefined): string {
-  if (mode === 'OPEN') {
+/**
+ * Pure: who the link lets in. `settings` is undefined until known. A sign-in provider may make accounts in every
+ * registration mode, so with one the note doesn't say who has an account.
+ */
+export function customLinkNote(allowsSignUp: boolean, settings: PublicSettingsResponseDto | undefined): string {
+  if (allowsSignUp) {
     return 'Anyone who knows or guesses this link can join this community, including people new to this server.';
   }
+  if (settings?.oidc) {
+    return 'Anyone who can sign in to this server and knows or guesses this link can join this community.';
+  }
   const note = 'Anyone with an account on this server who knows or guesses this link can join this community.';
-  return mode === 'CLOSED'
+  if (!settings) return note;
+  return settings.registrationMode === 'CLOSED'
     ? `${note} This server isn't taking new accounts.`
     : `${note} People without an account still need an invite link.`;
 }
