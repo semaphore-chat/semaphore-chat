@@ -21,6 +21,7 @@ import { getApiUrl } from '../config/env';
 import { getAccessToken } from '../utils/tokenService';
 import { fetchWithSession } from '../utils/authenticatedFetch';
 import { getErrorMessage } from '../utils/format';
+import { saveFile } from '../utils/saveFile';
 import { invalidateClipQueries } from '../utils/queryInvalidation';
 import { logger } from '../utils/logger';
 import type { Community } from '../types/community.type';
@@ -113,25 +114,15 @@ export function useClipActions() {
 
       setDownloadingClipId(clip.id);
       try {
-        const response = await fetchWithSession(getApiUrl(clip.downloadUrl));
-        if (!response.ok) {
-          logger.error('Failed to download clip:', response.status, response.statusText);
-          showNotice('Failed to download clip', 'error');
-          return;
-        }
-
-        const blob = await response.blob();
-        const blobUrl = URL.createObjectURL(blob);
-        try {
-          const link = document.createElement('a');
-          link.href = blobUrl;
-          link.download = clip.filename;
-          document.body.appendChild(link);
-          link.click();
-          document.body.removeChild(link);
-        } finally {
-          URL.revokeObjectURL(blobUrl);
-        }
+        const outcome = await saveFile(`clip:${clip.id}`, clip.filename, async () => {
+          const response = await fetchWithSession(getApiUrl(clip.downloadUrl));
+          if (!response.ok) {
+            logger.error('Failed to download clip:', response.status, response.statusText);
+            throw new Error('Failed to download clip');
+          }
+          return response.blob();
+        });
+        if (outcome === 'tap-again') showNotice('The clip is ready. Press Download again to save it.', 'info');
       } catch (err) {
         logger.error('Failed to download clip:', err);
         showNotice(getErrorMessage(err, 'Failed to download clip'), 'error');

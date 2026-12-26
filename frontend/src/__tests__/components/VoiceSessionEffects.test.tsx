@@ -33,6 +33,7 @@ vi.mock('../../hooks/useDeafenEffect', () => ({ useDeafenEffect: vi.fn() }));
 vi.mock('../../hooks/useServerMuteEffect', () => ({ useServerMuteEffect: vi.fn() }));
 vi.mock('../../hooks/useRemoteVolumeEffect', () => ({ useRemoteVolumeEffect: vi.fn() }));
 vi.mock('../../hooks/useSoundboardEvents', () => ({ useSoundboardEvents: vi.fn() }));
+vi.mock('../../hooks/useMicForegroundRecovery', () => ({ useMicForegroundRecovery: vi.fn() }));
 
 // The layer's other pieces are covered elsewhere (VoiceSessionLayer.test.tsx).
 vi.mock('../../components/Voice/TrackSubscriptionProvider', () => ({
@@ -59,6 +60,7 @@ import { useDeafenEffect } from '../../hooks/useDeafenEffect';
 import { useServerMuteEffect } from '../../hooks/useServerMuteEffect';
 import { useRemoteVolumeEffect } from '../../hooks/useRemoteVolumeEffect';
 import { useSoundboardEvents } from '../../hooks/useSoundboardEvents';
+import { useMicForegroundRecovery } from '../../hooks/useMicForegroundRecovery';
 
 const room = { name: 'fake-room' };
 
@@ -83,6 +85,7 @@ const SESSION_HOOKS = [
   useServerMuteEffect,
   useRemoteVolumeEffect,
   useSoundboardEvents,
+  useMicForegroundRecovery,
 ];
 
 /** The layer with no bar, no layout: nothing on screen but the call. */

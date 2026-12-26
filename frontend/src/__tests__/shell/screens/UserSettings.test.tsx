@@ -341,6 +341,14 @@ describe('User settings: Notifications', () => {
     expect(screen.getByRole('switch', { name: /Desktop notifications/ })).toBeDisabled();
   });
 
+  it('in Safari on an iPhone the switch reads off: nothing can notify there', async () => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)');
+    renderAt('/settings/notifications');
+    const toggle = await screen.findByRole('switch', { name: /^Notifications/ });
+    expect(toggle).toBeDisabled();
+    expect(toggle).not.toBeChecked();
+  });
+
   it('the bar goes with the section: leaving it is only possible after Reset or Save', async () => {
     const { user } = renderAt('/settings/notifications');
     await user.click(await screen.findByRole('switch', { name: /Direct messages/ }));
@@ -441,6 +449,16 @@ describe('User settings: Notifications', () => {
     expect(await screen.findByLabelText('Loading notification settings')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
     expect(await screen.findByRole('switch', { name: /Desktop notifications/ })).toBeInTheDocument();
+  });
+});
+
+describe('User settings: Notifications in Safari on an iPhone', () => {
+  it('says to add the app to the Home Screen first', async () => {
+    const userAgent = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)');
+    renderAt('/settings/notifications');
+    expect(await screen.findByText('Add to your Home Screen first')).toBeInTheDocument();
+    expect(screen.getByText(/iPhone notifications work only in the installed app/)).toBeInTheDocument();
+    userAgent.mockRestore();
   });
 });
 

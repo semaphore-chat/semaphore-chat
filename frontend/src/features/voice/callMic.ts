@@ -23,6 +23,18 @@ export function chooseCallMicMuted(value: boolean): void {
   setCallMicMuted(value);
 }
 
+/**
+ * What the person last chose for a room's mic (a join, a mute or unmute, deafen). False means they want it off:
+ * a mic LiveKit turned off by itself is not one of those.
+ */
+const intents = new WeakMap<object, boolean>();
+
+export function noteMicIntent(room: object, enabled: boolean): void {
+  intents.set(room, enabled);
+}
+
+export const getMicIntent = (room: object): boolean | undefined => intents.get(room);
+
 export function resetCallMicChoice(): void {
   choice = null;
 }

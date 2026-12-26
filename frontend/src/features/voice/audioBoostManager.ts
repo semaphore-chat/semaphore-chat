@@ -1,4 +1,5 @@
 import { logger } from '../../utils/logger';
+import { setTrackSilenced } from './isBoostableAudioTrack';
 
 /**
  * Minimal shape of a LiveKit remote audio track that the boost manager needs.
@@ -7,6 +8,20 @@ import { logger } from '../../utils/logger';
 export interface BoostableAudioTrack {
   setVolume(v: number): void;
   mediaStream?: MediaStream | null;
+  mediaStreamTrack?: MediaStreamTrack;
+  attachedElements?: HTMLMediaElement[];
+  /** LiveKit's track events. */
+  on?(event: 'unmuted', listener: () => void): unknown;
+}
+
+/**
+ * Whether a page can set how loud a media element plays. iPhone and iPad leave that to the hardware buttons:
+ * the value stays 1 whatever is written. Asked of an element, not guessed from the browser's name.
+ */
+export function elementVolumeWorks(): boolean {
+  const probe = document.createElement('audio');
+  probe.volume = 0.5;
+  return probe.volume === 0.5;
 }
 
 export interface AudioBoostManager {
@@ -18,7 +33,7 @@ export interface AudioBoostManager {
    * the GainNode wiring is rebuilt when the underlying mediaStream changes.
    */
   applyVolume(track: BoostableAudioTrack, key: string, volumePercent: number): void;
-  /** Silence/restore all GainNode boost paths (track volumes are handled by useDeafenEffect). */
+  /** Silence/restore all GainNode boost paths; `applyVolume` afterwards does the same for each track. */
   setDeafened(deafened: boolean): void;
   /** Tear down the boost wiring for one track key. */
   removeEntry(key: string): void;
@@ -40,10 +55,14 @@ interface BoostEntry {
   gainNode: GainNode;
   mediaStream: MediaStream;
   volumePercent: number;
+  track: BoostableAudioTrack;
 }
 
 /**
- * Creates a manager for Web Audio GainNode volume boosting (>100%).
+ * The one owner of whether a remote audio track is heard here, and how loud: deafened, volume, muted for me
+ * (volume 0). LiveKit writes the same two switches on its own (an unmute enables the track, `startAudio()` unmutes
+ * every element), so it remembers its answer for each and puts it back.
+ *
  *
  * This lives at module level (see the `audioBoostManager` singleton) rather
  * than inside a component hook on purpose: a boosted track has its LiveKit
@@ -55,10 +74,55 @@ export function createAudioBoostManager(): AudioBoostManager {
   const entries = new Map<string, BoostEntry>();
   let audioContext: AudioContext | null = null;
   let deafened = false;
+  let volumeWorks: boolean | null = null;
+  const canSetElementVolume = () => (volumeWorks ??= elementVolumeWorks());
+  const silencedTracks = new WeakMap<BoostableAudioTrack, boolean>();
+  const mutedElements = new WeakMap<EventTarget, boolean>();
+
+  function silenceTrack(track: BoostableAudioTrack, silenced: boolean) {
+    // LiveKit enables a track again when its sender unmutes (push to talk does this on every press).
+    if (!silencedTracks.has(track)) {
+      track.on?.('unmuted', () => setTrackSilenced(track, silencedTracks.get(track) ?? false));
+    }
+    silencedTracks.set(track, silenced);
+    setTrackSilenced(track, silenced);
+  }
+
+  function keepMuted({ target }: Event) {
+    const element = target as HTMLMediaElement;
+    if (mutedElements.get(element) && !element.muted) element.muted = true;
+  }
+
+  /**
+   * Where element volume is ignored, the element is muted while something else carries the level. A context
+   * that is not running carries nothing, so the element stays audible until it is.
+   */
+  function muteElements(track: BoostableAudioTrack, muted: boolean) {
+    if (canSetElementVolume()) return;
+    track.attachedElements?.forEach((element) => {
+      if (!mutedElements.has(element)) element.addEventListener('volumechange', keepMuted);
+      mutedElements.set(element, muted);
+      element.muted = muted;
+    });
+  }
+
+  const resumeOnTap = () => {
+    void audioContext?.resume().catch(() => undefined);
+  };
+
+  function onContextState() {
+    const running = audioContext?.state === 'running';
+    entries.forEach((entry) => muteElements(entry.track, running));
+  }
 
   function getContext(): AudioContext {
     if (!audioContext || audioContext.state === 'closed') {
       audioContext = new AudioContext();
+      if (!canSetElementVolume()) {
+        // Every volume goes through this context there, so it must come back after an interruption.
+        audioContext.onstatechange = onContextState;
+        document.addEventListener('pointerdown', resumeOnTap);
+      }
     }
     if (audioContext.state === 'suspended') {
       // Autoplay policy can suspend a context created outside a user gesture.
@@ -86,9 +150,12 @@ export function createAudioBoostManager(): AudioBoostManager {
   }
 
   function applyVolume(track: BoostableAudioTrack, key: string, volumePercent: number) {
-    if (volumePercent <= 100) {
+    silenceTrack(track, deafened || volumePercent <= 0);
+    // Below 100% the element's own volume does it, where the element has one; silence needs no GainNode.
+    if (volumePercent === 100 || volumePercent <= 0 || (volumePercent < 100 && canSetElementVolume())) {
       removeEntry(key);
-      track.setVolume(deafened ? 0 : volumePercent / 100);
+      muteElements(track, volumePercent <= 0);
+      track.setVolume(deafened ? 0 : Math.max(0, volumePercent) / 100);
       return;
     }
 
@@ -98,6 +165,7 @@ export function createAudioBoostManager(): AudioBoostManager {
       // fallback path — play at 100% through the regular element instead.
       logger.warn('[AudioBoost] Track has no mediaStream, falling back to 100% volume:', key);
       removeEntry(key);
+      muteElements(track, false);
       track.setVolume(deafened ? 0 : 1.0);
       return;
     }
@@ -122,11 +190,13 @@ export function createAudioBoostManager(): AudioBoostManager {
         const gainNode = context.createGain();
         sourceNode.connect(gainNode);
         gainNode.connect(context.destination);
-        entry = { sourceNode, gainNode, mediaStream, volumePercent };
+        entry = { sourceNode, gainNode, mediaStream, volumePercent, track };
         entries.set(key, entry);
       }
 
       entry.volumePercent = volumePercent;
+      entry.track = track;
+      muteElements(track, context.state === 'running');
       entry.gainNode.gain.value = deafened ? 0 : volumePercent / 100;
     } catch (e) {
       // Web Audio wiring failed (context blocked/unsupported, stream without
@@ -134,6 +204,7 @@ export function createAudioBoostManager(): AudioBoostManager {
       // fall back to 100% through the regular element.
       logger.warn('[AudioBoost] Boost wiring failed, falling back to 100% volume:', key, e);
       removeEntry(key);
+      muteElements(track, false);
       track.setVolume(deafened ? 0 : 1.0);
     }
   }
@@ -163,6 +234,7 @@ export function createAudioBoostManager(): AudioBoostManager {
       });
     }
     audioContext = null;
+    document.removeEventListener('pointerdown', resumeOnTap);
   }
 
   function hasBoost(key: string): boolean {

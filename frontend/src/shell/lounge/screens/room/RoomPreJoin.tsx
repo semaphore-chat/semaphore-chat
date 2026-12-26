@@ -4,7 +4,7 @@
  * button. Nothing joins by itself: the only join is a press. Presentational; `VoiceRoom` connects it.
  */
 import type { JSX } from 'react';
-import { Button, Stack, StageLayout, Text } from '../../../../kit';
+import { Button, IconButton, Stack, StageLayout, Text } from '../../../../kit';
 import type { VoiceJoinMode } from '../../../../data/voiceJoin';
 import type { VoiceRoomPerson } from '../../../../data/voiceRoom';
 import { AvatarPersonTile } from './RoomTile';
@@ -24,6 +24,8 @@ export interface RoomPreJoinProps {
   /** Some other join is running (another room's card, Retry, a recovery): nothing here can start one. */
   locked?: boolean;
   onJoin(options?: { startMuted?: boolean }): void;
+  /** A phone's way out of the room without joining (nothing else is on screen there). */
+  onBack?: () => void;
 }
 
 export function RoomPreJoin({
@@ -36,6 +38,7 @@ export function RoomPreJoin({
   joining,
   locked = false,
   onJoin,
+  onBack,
 }: RoomPreJoinProps): JSX.Element {
   const unavailable = rejoining || joining || locked;
   const buttons =
@@ -59,13 +62,16 @@ export function RoomPreJoin({
       inIsland
       stageLabel={name}
       header={
-        <Stack fill gap="xs">
-          <Text variant="title" as="h1" truncate>
-            {name}
-          </Text>
-          <Text variant="meta" tone="secondary">
-            {hereLine(count)}
-          </Text>
+        <Stack fill direction="row" gap="sm">
+          {onBack !== undefined && <IconButton icon="ArrowLeft" label="Back to the community" variant="ghost" onClick={onBack} />}
+          <Stack fill gap="xs">
+            <Text variant="title" as="h1" truncate>
+              {name}
+            </Text>
+            <Text variant="meta" tone="secondary">
+              {hereLine(count)}
+            </Text>
+          </Stack>
         </Stack>
       }
       stage={

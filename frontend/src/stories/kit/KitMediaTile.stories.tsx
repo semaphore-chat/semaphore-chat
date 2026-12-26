@@ -331,3 +331,12 @@ export const CornerActionsFocused = () => {
     </div>
   );
 };
+
+/** A watched shared screen with the full-screen button. */
+export const FullScreenButton = () => (
+  <KitStage mode="dark">
+    <div style={grid}>
+      <Tile kind="screen" label="dropbear's screen" video hue={200} fullScreen />
+    </div>
+  </KitStage>
+);

@@ -20,7 +20,7 @@ import { SpeakingProvider } from '../../contexts/SpeakingContext';
 import { channelVoiceState, createMediaRoom } from '../fixtures/edge/voice';
 import { useDriver, wait } from '../fixtures/edge/chat';
 import { avatarFileId, bannerFileId } from '../fixtures/avatars';
-import { onDevice, withWebInstall } from '../fixtures/device';
+import { onDevice, onHomeScreen, withWebInstall } from '../fixtures/device';
 import { oidcSettings } from '../fixtures/oidcSettings';
 
 const listRoute = LOUNGE_ROUTES.find((route) => route.path === USER_SETTINGS_PATH)!;
@@ -111,13 +111,15 @@ interface StoryOptions {
   click?: { selector: string; text?: string };
   /** Drives the story further than one click. */
   extra?: ReactNode;
+  /** The page's address, for what reads it. */
+  path?: string;
   /** The themes and custom looks to draw and serve (`fixtures/ThemedStage`). */
   looks?: Looks;
   /** Saves changes, so a failing save shows. */
   sync?: boolean;
 }
 
-const settingsStory = (section: string | null, { mode = 'dark', handlers = [], inCall = false, click, extra, looks, sync }: StoryOptions = {}) =>
+const settingsStory = (section: string | null, { mode = 'dark', handlers = [], inCall = false, click, extra, path, looks, sync }: StoryOptions = {}) =>
   defineComponent(
     bigCommunityScenario,
     () => {
@@ -140,6 +142,7 @@ const settingsStory = (section: string | null, { mode = 'dark', handlers = [], i
     },
     {
       maxWidth: false,
+      path,
       extraHandlers: [...handlers, ...(looks ? [looksHandler(looks)] : []), ...baseHandlers, ...loungeCommunityHandlers],
       ...(inCall ? { voiceState: inCallState } : {}),
     },
@@ -500,3 +503,9 @@ export const AppLinuxLight = onDevice(settingsStory('app', { mode: 'light' }), '
 
 /** A phone's list with the Get the app row. */
 export const AppList = onDevice(settingsStory(null), 'android');
+
+/** Notifications in Safari on an iPhone: they need the app on the Home Screen first. */
+export const NotificationsIphoneSafari = onDevice(settingsStory('notifications', { path: '/settings/notifications' }), 'iphone');
+
+/** Notifications in the app on an iPhone's Home Screen: the iPhone's words. */
+export const NotificationsIphoneInstalled = onHomeScreen(onDevice(settingsStory('notifications'), 'iphone'));
