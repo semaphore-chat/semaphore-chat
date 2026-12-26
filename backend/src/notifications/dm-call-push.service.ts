@@ -52,16 +52,6 @@ interface Rung {
 }
 
 /**
- * Rings DM call recipients whose app is closed, with a Web Push through the
- * server's own VAPID sender (also UnifiedPush endpoints), and stops the ring
- * with a cancel push when the call ends or the recipient declines or joins.
- *
- * Unlike message pushes, a ring is not skipped for an active user: every
- * device rings, and the web service worker itself skips the OS notification
- * while a window of the app is visible (the app rings in-app). DND and
- * `dmNotifications = false` silence the push; the socket ring is unchanged.
- */
-/**
  * Replaces the ring (same tag) where a push must show something. Service
  * workers that don't know the type show it as a plain notification.
  */
@@ -77,6 +67,16 @@ function handledPayload(
   };
 }
 
+/**
+ * Rings DM call recipients whose app is closed, with a Web Push through the
+ * server's own VAPID sender (also UnifiedPush endpoints), and stops the ring
+ * with a cancel push when the call ends or the recipient declines or joins.
+ *
+ * Unlike message pushes, a ring is not skipped for an active user: every
+ * device rings, and the web service worker itself skips the OS notification
+ * while a window of the app is visible (the app rings in-app). DND and
+ * `dmNotifications = false` silence the push; the socket ring is unchanged.
+ */
 @Injectable()
 export class DmCallPushService {
   private readonly logger = new Logger(DmCallPushService.name);
