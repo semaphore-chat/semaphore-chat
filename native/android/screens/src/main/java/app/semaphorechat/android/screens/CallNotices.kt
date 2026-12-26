@@ -23,6 +23,9 @@ import app.semaphorechat.android.kit.ButtonVariant
 import app.semaphorechat.android.kit.Sheet
 import app.semaphorechat.android.kit.Text
 import app.semaphorechat.android.kit.TextTone
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import app.semaphorechat.android.design.Icons
 
 /**
  * A call notice's words, as core has them (`call_ended_notice`, `join_failed_notice`), so both
@@ -86,6 +89,39 @@ fun CameraSettingsSheet(open: Boolean, onOpenSettings: () -> Unit, onClose: () -
         text = CAMERA_SETTINGS_TEXT,
     )
 }
+
+/** Someone whose replay includes voices: core's sentence (`VoiceView.replay_notices`). */
+data class ReplayNoticeItem(val userId: String, val text: String)
+
+/**
+ * The call's replay notices: one card, a line a person, with Settings (where to keep your voice
+ * out) and Dismiss. Announced politely; no sound and nothing to answer. [short] is for where
+ * height is little: core's one [line] instead. Where even that doesn't fit the card scrolls
+ * inside itself.
+ */
+@Composable
+fun ReplayNotices(
+    notices: List<ReplayNoticeItem>,
+    line: String,
+    onSettings: () -> Unit,
+    onDismiss: (List<String>) -> Unit,
+    modifier: Modifier = Modifier,
+    short: Boolean = false,
+) {
+    if (notices.isEmpty()) return
+    Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+        Alert(
+            severity = AlertSeverity.Info,
+            message = if (short) line else notices.joinToString("\n") { it.text },
+            action = AlertAction(REPLAY_NOTICE_SETTINGS, Icons.Settings, onSettings).takeIf { short }
+                ?: AlertAction(REPLAY_NOTICE_SETTINGS, onSettings),
+            onClose = { onDismiss(notices.map { it.userId }) },
+            compact = short,
+        )
+    }
+}
+
+const val REPLAY_NOTICE_SETTINGS = "Settings"
 
 /** A failed join, as the alert shows it. */
 data class JoinFailureNotice(val notice: CallNoticeModel)

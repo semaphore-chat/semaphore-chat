@@ -49,6 +49,8 @@ data class VoiceParticipant(
     val sound: TileSound? = null,
     /** "Mute soundboard" is on for them on this device. */
     val soundboardMuted: Boolean = false,
+    /** While their app keeps the call's voices for a replay: core's sentence saying so. */
+    val replay: String? = null,
 )
 
 /** A soundboard sound on someone's tile: its emoji (a speaker without one) and name. */
@@ -185,6 +187,7 @@ fun voiceDescription(name: String, speaking: Boolean, badges: List<VoiceBadge>):
 
 fun VoiceParticipant.description(): String =
     voiceDescription(shownName(), speaking, badges()) +
+        (replay?.let { ", $it" } ?: "") +
         (if (live) ", live" else "") +
         (if (quality.isTrouble()) ", " + quality.label().lowercase() else "") +
         (sound?.let { ", playing " + it.name } ?: "")

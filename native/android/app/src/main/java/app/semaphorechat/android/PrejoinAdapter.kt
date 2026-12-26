@@ -31,12 +31,19 @@ data class PrejoinRead(
     val view: VoicePreJoinView,
     val deafened: List<String> = emptyList(),
     val serverMuted: List<String> = emptyList(),
+    /** Core's sentence for each person whose replay keeps the room's voices, by user id. */
+    val replays: Map<String, String> = emptyMap(),
 )
 
 /** [view] with the marks on its channel's row in [rows]. */
 fun prejoinRead(view: VoicePreJoinView, rows: List<ChannelRow>): PrejoinRead {
     val row = rows.firstOrNull { it.id == view.channelId }
-    return PrejoinRead(view, row?.voiceDeafened.orEmpty(), row?.voiceServerMuted.orEmpty())
+    return PrejoinRead(
+        view,
+        row?.voiceDeafened.orEmpty(),
+        row?.voiceServerMuted.orEmpty(),
+        row?.voiceReplays.orEmpty().associate { it.userId to it.text },
+    )
 }
 
 /**
@@ -62,6 +69,7 @@ fun prejoinModel(
             avatarFileId = it.avatarFileId,
             deafened = it.id in read.deafened,
             serverMuted = it.id in read.serverMuted,
+            replay = read.replays[it.id],
             you = it.id == me,
         )
     } else null

@@ -129,6 +129,10 @@ pub enum ViewKey {
     },
     /// `Core::browser_sign_in`.
     BrowserSignIn,
+    /// `Core::show_code`.
+    ShowCode,
+    /// `Core::code_sign_in`.
+    CodeSignIn,
     /// `Core::instance_permissions`.
     InstancePermissions,
     /// W4: `Core::incoming_call`.

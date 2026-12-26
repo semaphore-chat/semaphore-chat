@@ -79,6 +79,8 @@ import uniffi.semaphore.ViewKey
 import uniffi.semaphore.strengthChoices
 import uniffi.semaphore.themeGrid
 import uniffi.semaphore.themePickPatch
+import app.semaphorechat.android.screens.ReplayVoiceModel
+import kotlinx.coroutines.CoroutineStart
 
 /** The calls the settings make on core; a fake in the unit tests. */
 interface SettingsBackend {
@@ -97,6 +99,11 @@ interface SettingsBackend {
     fun profileEdit(): ProfileEditView
     suspend fun updateProfile(patch: ProfilePatch)
     suspend fun signOut()
+    /** "Keep my voice out of replays"; null where there is no such setting to show. */
+    fun replayVoice(): ReplayVoiceModel? = null
+    suspend fun setKeepVoiceOut(on: Boolean) {}
+    /** Reads it again from the server: it may have been changed on another device. */
+    fun refreshReplayVoice() {}
 }
 
 /** [SettingsBackend] over core. */
@@ -115,6 +122,11 @@ class CoreSettings(private val core: SemaphoreCoreInterface) : SettingsBackend {
     override fun profileEdit() = core.profileEdit()
     override suspend fun updateProfile(patch: ProfilePatch) = core.updateProfile(patch)
     override suspend fun signOut() = core.signOut()
+    override fun replayVoice() = core.replayVoiceSetting().let {
+        ReplayVoiceModel(it.label, it.note, available = it.available, on = it.on, saving = it.saving, problem = it.problem)
+    }
+    override suspend fun setKeepVoiceOut(on: Boolean) = core.setKeepVoiceOutOfReplays(on)
+    override fun refreshReplayVoice() = core.refreshReplayVoiceSetting()
 }
 
 // ----- notifications -------------------------------------------------------------------------------
@@ -1098,6 +1110,46 @@ class SignOutStore(
 // ----- the whole ------------------------------------------------------------------------------------
 
 /**
+ * Settings > Privacy's "Keep my voice out of replays". Core owns the state (what is saved, what
+ * is on its way, what went wrong); this reads it again on each change and passes presses on.
+ */
+class ReplayVoiceStore(private val backend: SettingsBackend, private val scope: CoroutineScope) {
+    private val lock = Any()
+    private val state = MutableStateFlow<ReplayVoiceModel?>(null)
+
+    @Volatile
+    var watched = false
+        private set
+
+    val model: StateFlow<ReplayVoiceModel?> = state
+
+    fun open() {
+        watched = true
+        backend.refreshReplayVoice()
+    }
+
+    fun read() = synchronized(lock) { state.value = backend.replayVoice() }
+
+    fun set(on: Boolean) {
+        // Undispatched: two quick presses reach core in the order they were made.
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                backend.setKeepVoiceOut(on)
+            } catch (_: CoreException) {
+                // Core puts the switch back and says it wasn't saved.
+            }
+            read()
+        }
+        read()
+    }
+
+    fun close() = synchronized(lock) {
+        watched = false
+        state.value = null
+    }
+}
+
+/**
  * The settings' stores. A section is read only while it is shown ([open] .. [hide] or [close]):
  * reading core's sessions or notification settings fetches them. [refresh] runs on [CoreStore]'s
  * collector after each burst, with the views it changed (or all of them on a refresh), and reads
@@ -1118,6 +1170,7 @@ class SettingsStore(
     val sessions = SessionsStore(backend, scope, now, onCollector)
     val profile = ProfileEditStore(backend, scope, meId, onCollector)
     val appearance = AppearanceSettings(backend, scope)
+    val replayVoice = ReplayVoiceStore(backend, scope)
 
     private val meIdProvider = meId
 
@@ -1126,7 +1179,8 @@ class SettingsStore(
             SettingsSection.Notifications -> notifications.open()
             SettingsSection.Sessions -> sessions.open()
             SettingsSection.Profile -> profile.open()
-            SettingsSection.Appearance, SettingsSection.Voice, SettingsSection.Privacy, SettingsSection.Updates, SettingsSection.About -> Unit
+            SettingsSection.Privacy -> replayVoice.open()
+            SettingsSection.Appearance, SettingsSection.Voice, SettingsSection.Updates, SettingsSection.About -> Unit
         }
         onOpened()
     }
@@ -1147,13 +1201,15 @@ class SettingsStore(
             SettingsSection.Notifications -> notifications.close()
             SettingsSection.Sessions -> sessions.close()
             SettingsSection.Profile -> profile.close()
-            SettingsSection.Appearance, SettingsSection.Voice, SettingsSection.Privacy, SettingsSection.Updates, SettingsSection.About -> Unit
+            SettingsSection.Privacy -> replayVoice.close()
+            SettingsSection.Appearance, SettingsSection.Voice, SettingsSection.Updates, SettingsSection.About -> Unit
         }
     }
 
     fun refresh(views: Set<ViewKey>, requested: Boolean) {
         if (notifications.watched && (requested || ViewKey.NotificationSettings in views)) notifications.read()
         if (sessions.watched && (requested || ViewKey.Sessions in views)) sessions.read()
+        if (replayVoice.watched && (requested || ViewKey.Appearance in views)) replayVoice.read()
         if (profile.watched) {
             val me = meIdProvider()
             if (requested || ViewKey.ProfileEdit in views || views.any { it is ViewKey.Profile && it.userId == me }) profile.read()
@@ -1165,5 +1221,6 @@ class SettingsStore(
         notifications.reset()
         sessions.reset()
         profile.reset()
+        replayVoice.close()
     }
 }
