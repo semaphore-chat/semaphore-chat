@@ -72,7 +72,8 @@ const Outside = styled('div')(({ theme }) => ({
   position: 'absolute',
   top: 0,
   bottom: 0,
-  background: kitTheme(theme).palette.scrim,
+  // Toward the ground in both themes; the dialog's scrim is far too heavy on a light one
+  background: alpha(kitTheme(theme).palette.ground, tokens.state.disabled),
   borderRadius: 'inherit',
 }));
 

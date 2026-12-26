@@ -184,7 +184,7 @@ function TrimDialog({
             <Button variant="ghost" onClick={noop}>
               Cancel
             </Button>
-            <Button variant="primary" startIcon={<Icon name="ImagePlay" size="sm" />} onClick={noop}>
+            <Button variant="primary" startIcon={<Icon name="Video" size="sm" />} onClick={noop}>
               Capture
             </Button>
           </>

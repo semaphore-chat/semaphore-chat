@@ -31,7 +31,7 @@ const Sheet = ({ mode, base }: { mode: ModeName; base?: string }) => (
   </KitStage>
 );
 
-export default { title: 'Kit/TrimTimeline' };
+export default { title: 'Kit/Trim timeline' };
 
 /** A four minute buffer, the longest, one shorter than a minute and the shortest selection. */
 export const States = () => <Sheet mode="dark" />;

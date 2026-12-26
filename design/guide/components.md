@@ -500,8 +500,8 @@ handle can. The ruler labels every 30 s, every minute past 5 minutes, fewer on
 a phone. A finger takes a handle from 22 px away and the drag does not scroll.
 The desktop client's is `replay/trim.rs`.
 
-Stories: `kit-trim-timeline--states`, `kit-trim-timeline--trim-timeline-light`,
-`kit-trim-timeline--trim-timeline-tinted`.
+Stories: `kit--trim-timeline--states`, `kit--trim-timeline--trim-timeline-light`,
+`kit--trim-timeline--trim-timeline-tinted`.
 
 ## TextField
 

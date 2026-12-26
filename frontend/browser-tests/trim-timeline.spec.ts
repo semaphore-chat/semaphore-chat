@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { openStory } from './story.ts';
 
 /** TrimTimeline: dragging by mouse and by finger, which jsdom cannot lay out. The story is a 2 minute buffer, 1:00 to 2:00. */
-const STORY = 'shell-lounge-replay--trim-ready';
+const STORY = 'shell--loungereplay--trim-ready';
 
 const slider = (page: Page, which: 'start' | 'end') => page.getByRole('slider', { name: `Trim ${which} time` });
 const seconds = async (page: Page, which: 'start' | 'end') => Number(await slider(page, which).getAttribute('aria-valuenow'));
