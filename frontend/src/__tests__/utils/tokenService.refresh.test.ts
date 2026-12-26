@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { AxiosError, type AxiosResponse } from 'axios';
 
 vi.mock('../../utils/logger', () => ({
@@ -30,6 +30,7 @@ import {
   SERVER_SIGN_OUT_OWED_KEY,
 } from '../../utils/tokenService';
 import { getSocketSingleton } from '../../utils/socketSingleton';
+import { fakeHomeScreenApp } from '../test-utils/fakeHomeScreenApp';
 
 /** An axios error with an HTTP response of `status`. */
 function httpError(status: number): AxiosError {
@@ -47,6 +48,34 @@ describe('tokenService refresh outcome', () => {
     clearTokens();
     localStorage.clear();
     mockPost.mockReset();
+  });
+
+  describe('in a Home Screen app on iOS', () => {
+    let restore = () => {};
+    beforeEach(() => {
+      restore = fakeHomeScreenApp();
+      mockPost.mockResolvedValue({ data: { accessToken: 'fresh' } });
+    });
+    afterEach(() => restore());
+
+    it("sends no refresh on the first start, nor on the next: the cookie is Safari's", async () => {
+      await expect(refreshSession()).resolves.toEqual({ status: 'rejected' });
+      await expect(refreshSessionWithRetry()).resolves.toEqual({ status: 'rejected' });
+      expect(mockPost).not.toHaveBeenCalled();
+    });
+
+    it('refreshes once it has signed in itself', async () => {
+      await refreshSession();
+      setAccessToken('from-login');
+
+      await expect(refreshSession()).resolves.toEqual({ status: 'refreshed', token: 'fresh' });
+    });
+
+    it('refreshes as before when the app already had an id (its own session)', async () => {
+      localStorage.setItem('semaphore:deviceId:/api', 'from-before-the-update');
+
+      await expect(refreshSession()).resolves.toEqual({ status: 'refreshed', token: 'fresh' });
+    });
   });
 
   describe('while a server sign-out is owed (the logout call failed)', () => {

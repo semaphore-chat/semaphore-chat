@@ -50,6 +50,18 @@ export function isStandalone(): boolean {
 }
 
 /**
+ * Whether this is an app added to the Home Screen of an iPhone or iPad.
+ * iPadOS may call itself a Mac, so a Mac with a touch screen counts as one.
+ */
+export function isIosHomeScreenApp(): boolean {
+  if (typeof window === 'undefined') return false;
+  const ua = navigator.userAgent;
+  const isIos =
+    /iPad|iPhone|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  return isIos && isStandalone();
+}
+
+/**
  * Show the browser install prompt. Returns the user's choice, or null if
  * no prompt is available. The captured event is single-use.
  */

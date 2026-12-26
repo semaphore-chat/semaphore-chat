@@ -5,7 +5,14 @@ vi.mock('../../config/env', () => ({
   getApiBaseUrl: () => mockApiBase(),
 }));
 
-import { DEVICE_ID_HEADER, deviceIdHeaders, getDeviceId } from '../../utils/deviceId';
+import {
+  DEVICE_ID_HEADER,
+  clearOwnSessionNeeded,
+  deviceIdHeaders,
+  getDeviceId,
+  isOwnSessionNeeded,
+} from '../../utils/deviceId';
+import { ANDROID_UA, MAC_UA, fakeHomeScreenApp, type FakeDevice } from '../test-utils/fakeHomeScreenApp';
 
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -73,5 +80,60 @@ describe('getDeviceId (#563)', () => {
   it('builds the header the backend reads', () => {
     expect(deviceIdHeaders()).toEqual({ [DEVICE_ID_HEADER]: getDeviceId() });
     expect(DEVICE_ID_HEADER).toBe('X-Device-Id');
+  });
+});
+
+describe("a Home Screen app's first start on iOS", () => {
+  let restore = () => {};
+
+  beforeEach(() => {
+    localStorage.clear();
+    mockApiBase.mockReturnValue('/api');
+  });
+
+  afterEach(() => {
+    restore();
+    restore = () => {};
+    vi.restoreAllMocks();
+  });
+
+  it.each<[string, FakeDevice]>([
+    ['an iPhone', {}],
+    ['an iPad that calls itself a Mac', { userAgent: MAC_UA }],
+  ])('needs its own session on %s, until it has signed in', (_name, device) => {
+    restore = fakeHomeScreenApp(device);
+
+    expect(isOwnSessionNeeded()).toBe(true);
+    // Still so on the next start, although the id is stored by now
+    expect(localStorage.getItem('semaphore:deviceId:/api')).not.toBeNull();
+    expect(isOwnSessionNeeded()).toBe(true);
+
+    clearOwnSessionNeeded();
+    expect(isOwnSessionNeeded()).toBe(false);
+  });
+
+  it('is marked even when something else asks for the id first', () => {
+    restore = fakeHomeScreenApp();
+
+    getDeviceId();
+
+    expect(isOwnSessionNeeded()).toBe(true);
+  });
+
+  it('leaves an app that already has an id alone', () => {
+    restore = fakeHomeScreenApp();
+    localStorage.setItem('semaphore:deviceId:/api', 'from-before-the-update');
+
+    expect(isOwnSessionNeeded()).toBe(false);
+  });
+
+  it.each<[string, FakeDevice]>([
+    ['Safari on an iPhone', { installed: false }],
+    ['an installed app on Android', { userAgent: ANDROID_UA }],
+    ['a web app on a Mac', { userAgent: MAC_UA, maxTouchPoints: 0 }],
+  ])('changes nothing for %s', (_name, device) => {
+    restore = fakeHomeScreenApp(device);
+
+    expect(isOwnSessionNeeded()).toBe(false);
   });
 });
