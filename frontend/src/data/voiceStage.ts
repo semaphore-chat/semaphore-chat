@@ -72,6 +72,8 @@ export interface StageTile {
   speaking: boolean;
   deafened: boolean;
   serverMuted: boolean;
+  /** Their app keeps the call's voices for a replay; absent means no. */
+  recordsVoices?: boolean;
   /** An absent DM member whose call is ringing. Only absent tiles carry it. */
   ringing?: boolean;
 }
@@ -161,6 +163,7 @@ export function stageTiles({ people, remote, local, youId, focusId, absent = [] 
       speaking: speaking(identity),
       deafened: person?.deafened ?? false,
       serverMuted: person?.serverMuted ?? false,
+      ...(person?.recordsVoices && { recordsVoices: true }),
     };
   };
 

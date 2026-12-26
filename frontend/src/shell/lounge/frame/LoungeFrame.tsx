@@ -22,6 +22,7 @@ import { RouteFocus } from './RouteFocus';
 import { ThreeIslandsFrame } from './ThreeIslandsFrame';
 import { SettingsFrame } from './SettingsFrame';
 import { BareCallSlot } from './BareCallSlot';
+import { ReplayNoticeHost } from '../pieces/call/ReplayNotice';
 import { notePathname } from '../../routeMemory';
 
 type ScreenLoad =
@@ -195,6 +196,7 @@ export function LoungeFrame({ choice, rootRef }: LoungeFrameProps): JSX.Element 
   return (
     <>
       <ShellEffects />
+      <ReplayNoticeHost />
       <ShellBannerSlot>
         <ScreenBoundary
           resetKey={pathname}

@@ -368,6 +368,12 @@ pub struct FakeBackend {
     pub upload_error: Mutex<Option<BackendError>>,
     /// With `upload_error`: let this many uploads succeed first (one-shot).
     pub upload_error_after: Mutex<Option<usize>>,
+    /// The next clip registrations fail with these, first first.
+    pub register_errors: Mutex<Vec<BackendError>>,
+    /// Every clip registration, in order.
+    pub clip_registers: Mutex<Vec<wire::RegisterClipDto>>,
+    /// Why the next registrations don't post.
+    pub clip_not_posted: Mutex<Option<String>>,
     /// Each attach: message id, file id (none releases a slot).
     pub attaches: Mutex<Vec<(String, Option<String>)>>,
     /// The next attach fails with this.

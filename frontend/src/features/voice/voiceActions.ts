@@ -809,6 +809,8 @@ export async function joinVoiceChannel(
           identity: user.id,
           name: user.displayName || user.username,
           ...(canPlaySoundEvents() && { soundEvents: true }),
+          // A promise: this app shows whose replay includes voices wherever it shows the call.
+          replayNotice: true,
         },
         throwOnError: true,
         signal,
@@ -1086,7 +1088,12 @@ export async function joinDmVoice(
     // refreshes the session and retries the request (api-client-config.ts).
     const { data: tokenResponse } = await requestVoiceToken(join, (signal) =>
       livekitControllerGenerateDmToken({
-        body: { roomId: dmGroupId, identity: user.id, name: user.displayName || user.username },
+        body: {
+          roomId: dmGroupId,
+          identity: user.id,
+          name: user.displayName || user.username,
+          replayNotice: true,
+        },
         throwOnError: true,
         signal,
       }),

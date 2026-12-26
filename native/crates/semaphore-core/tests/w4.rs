@@ -8,6 +8,7 @@ use common::w4::{clip_json, sound_json};
 use common::*;
 use semaphore_core::backend::BackendError;
 use semaphore_core::backend::FileWriter;
+use semaphore_core::lifecycle::NetworkState;
 use semaphore_core::model::{
     AttachmentKind, CaptureRequest, CapturedClip, ClipDestination, JoinFailureClass,
     LOCAL_REPLAY_LOW_DISK, LoadState, LocalMediaView, LocalReplayStatus, LocalShare,
@@ -4566,4 +4567,58 @@ async fn a_streamed_replay_is_not_asked_again_after_sign_out() {
         "{result:?}"
     );
     assert_eq!(rig.backend.w4.count("stream"), 1);
+}
+
+#[tokio::test]
+async fn a_clip_is_not_retried_by_itself_while_offline() {
+    let rig = signed_in().await;
+    let path = std::env::temp_dir().join(format!("core-clip-offline-{}.mp4", std::process::id()));
+    std::fs::write(&path, b"clip").unwrap();
+    *rig.backend.upload_error.lock().unwrap() = Some(semaphore_core::backend::BackendError {
+        status: 0,
+        code: semaphore_wire::enums::ErrorCode::Unknown("NETWORK".into()),
+        message: "no answer".into(),
+        retryable: true,
+        retry_after_ms: None,
+    });
+    let (release, gate) = tokio::sync::oneshot::channel();
+    *rig.backend.upload_gate.lock().unwrap() = Some(gate);
+    let upload = semaphore_core::model::ClipUpload {
+        path: path.clone(),
+        size_bytes: 4,
+        title: "Ace".into(),
+        name: None,
+        channel_id: None,
+        has_voices: false,
+        destination: ClipDestination::Library,
+    };
+    let id = rig
+        .core
+        .add_clip_upload(upload, rig.core.clip_session())
+        .unwrap();
+    let core = rig.core.clone();
+    let task = tokio::spawn(async move { core.run_clip_upload(id).await });
+    let sent = || rig.backend.uploads.lock().unwrap().len();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while sent() == 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the upload");
+    // The network came and went during the attempt.
+    rig.core.network_changed(NetworkState::Available);
+    rig.core.network_changed(NetworkState::Unavailable);
+    release.send(()).unwrap();
+    for _ in 0..200 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(sent(), 1, "no try is spent offline");
+    assert!(rig.core.clip_uploads()[0].failed.is_some());
+    rig.core.network_changed(NetworkState::Available);
+    tokio::time::timeout(std::time::Duration::from_secs(5), task)
+        .await
+        .expect("never saved once back")
+        .unwrap();
+    assert_eq!(sent(), 2);
 }

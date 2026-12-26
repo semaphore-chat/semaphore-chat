@@ -49,9 +49,91 @@ pub enum LocalReplayStatus {
 pub const LOCAL_REPLAY_LOW_DISK: &str = "Not enough disk space to record a replay.";
 /// Said when recording a share on this computer failed for another reason.
 pub const LOCAL_REPLAY_FAILED: &str = "This share couldn't be recorded for replays.";
-/// In the capture dialog, while a replay recorded on this computer can only be downloaded.
-pub const LOCAL_REPLAY_DOWNLOAD_ONLY: &str =
-    "Saving to your library and posting aren't available yet. You can download the clip.";
+/// Why a clip made here can't go to the library or be posted: the server can't take one yet.
+pub const CLIP_SERVER_TOO_OLD: &str = "Update the server to save clips there.";
+
+/// The smallest `apiLevel` of a server that takes a clip the app made.
+pub const CLIP_UPLOAD_API_LEVEL: i64 = 2;
+
+/// A clip saved whose message didn't go, in the server's own words for why.
+pub fn clip_not_posted_line(reason: &str) -> String {
+    format!("Your clip was saved to your library but not posted: {reason}")
+}
+
+/// As [`clip_too_large_line`], when the server refused the size and its limit isn't known.
+pub fn clip_size_refused_line(size_bytes: u64) -> String {
+    format!(
+        "This clip is {} MB, and this server doesn't take a file that large. Download it, or trim it.",
+        size_bytes.div_ceil(1024 * 1024)
+    )
+}
+
+/// Said before an upload the server would refuse for its size. Sizes are rounded up to a whole
+/// megabyte, so a clip just over the limit doesn't read as the limit itself.
+pub fn clip_too_large_line(size_bytes: u64, limit_bytes: u64) -> String {
+    const MB: u64 = 1024 * 1024;
+    format!(
+        "This clip is {} MB, and this server takes files up to {} MB. Download it, or trim it.",
+        size_bytes.div_ceil(MB),
+        limit_bytes / MB
+    )
+}
+
+/// A clip made on this computer, to go to the library and, if chosen, a channel or DM.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClipUpload {
+    /// The finished file. Core deletes it when the upload is over, however it ends.
+    pub path: std::path::PathBuf,
+    pub size_bytes: u64,
+    /// What the rows call it: the typed name, else the default one.
+    pub title: String,
+    /// The typed name, the only one the server is sent.
+    pub name: Option<String>,
+    /// The voice channel of the call it was recorded in; none for a DM call.
+    pub channel_id: Option<String>,
+    /// Anyone's voice is in the file, this person's own microphone included.
+    pub has_voices: bool,
+    pub destination: ClipDestination,
+}
+
+/// A clip on its way.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClipUploadView {
+    pub id: u64,
+    pub title: String,
+    pub size_bytes: u64,
+    pub sent_bytes: u64,
+    /// Why it stopped, until it's retried or discarded. Not `retryable`: trying again can't
+    /// help, so only downloading or discarding is left.
+    pub failed: Option<super::ErrorView>,
+    /// The bytes are up and the server is being asked to save and post it: too late to cancel.
+    pub saving: bool,
+    /// Stopped, but an earlier request to save it got no clear answer.
+    pub maybe_saved: bool,
+    /// Stopped because of where it was to be posted: the library still takes it.
+    pub destination_refused: bool,
+}
+
+/// A clip's row while [`ClipUploadView::saving`].
+pub const CLIP_SAVING: &str = "Saving your clip...";
+/// Under a stopped clip that is [`ClipUploadView::maybe_saved`].
+pub const CLIP_MAYBE_SAVED: &str = "It may already be saved or posted. Check your library.";
+/// The upload is gone after a request to save it went unanswered: sending it again could post
+/// it twice.
+pub const CLIP_UPLOAD_GONE: &str = "The server no longer has this upload.";
+
+/// How a clip's upload ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClipUploadEnd {
+    /// In the library. `not_posted`: why its message didn't go.
+    Saved {
+        clip_id: String,
+        message_id: Option<String>,
+        not_posted: Option<String>,
+    },
+    /// Called off, or the session it was made in ended.
+    Cancelled,
+}
 
 /// What the replay capture dialog says about a share the encoder couldn't handle, and what to do
 /// about it. `format` is the share's top layer, when the engine knew it.

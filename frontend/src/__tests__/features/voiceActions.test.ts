@@ -396,12 +396,22 @@ describe('voiceActions', () => {
       });
     });
 
+    it('a DM token request says this app shows the replay notice, a rejoin too', async () => {
+      await joinDmVoice(
+        { dmGroupId: 'dm-1', dmGroupName: 'Alice', user: params.user, connectionInfo: params.connectionInfo, quiet: true },
+        createMockDeps(),
+      );
+      expect(livekitControllerGenerateDmToken).toHaveBeenCalledWith(
+        expect.objectContaining({ body: expect.objectContaining({ roomId: 'dm-1', replayNotice: true }) }),
+      );
+    });
+
     it('requests a token and connects to the room', async () => {
       const deps = createMockDeps();
       await joinVoiceChannel(params, deps);
 
       expect(livekitControllerGenerateToken).toHaveBeenCalledWith({
-        body: { roomId: 'ch-1', identity: 'user-1', name: 'Test User', soundEvents: true },
+        body: { roomId: 'ch-1', identity: 'user-1', name: 'Test User', soundEvents: true, replayNotice: true },
         throwOnError: true,
         signal: expect.any(AbortSignal),
       });

@@ -38,6 +38,7 @@ pub mod account;
 pub(crate) mod actions;
 pub mod browser_sign_in;
 pub mod calls;
+mod clip_upload;
 mod communities;
 pub(crate) mod community_admin;
 mod community_assets;

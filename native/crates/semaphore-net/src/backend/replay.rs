@@ -163,6 +163,18 @@ impl ReplayBackend for HttpBackend {
         rpc!(self, c => c.livekit_controller_delete_clip(clip_id))
     }
 
+    async fn livekit_controller_register_clip(
+        &self,
+        body: wire::RegisterClipDto,
+    ) -> BackendResult<wire::RegisterClipResponseDto> {
+        let body = &body;
+        // The server copies and checks the file before it answers, which outlasts the usual
+        // read deadline.
+        self.call_long(|c| async move { c.livekit_controller_register_clip(body).await })
+            .await
+            .map(ResponseValue::into_inner)
+    }
+
     async fn livekit_controller_share_clip(
         &self,
         clip_id: String,

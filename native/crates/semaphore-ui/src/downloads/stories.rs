@@ -79,6 +79,30 @@ fn no_dialog_toast() -> Vec<Toast> {
     ]
 }
 
+/// The notices of a clip that stopped: refused where it was to be posted, and lost.
+fn clip_notices() -> Vec<Toast> {
+    use crate::downloads::{DOWNLOAD_INSTEAD, RETRY, SAVE_TO_LIBRARY};
+    vec![
+        Toast::new(
+            "refused",
+            "Couldn't upload your clip: You don't have permission to post in that channel.",
+        )
+        .tone(ToastTone::Danger)
+        .action(RETRY, |_, _| {})
+        .also(DOWNLOAD_INSTEAD, |_, _| {})
+        .also(SAVE_TO_LIBRARY, |_, _| {})
+        .on_close(|_, _| {}),
+        Toast::new(
+            "gone",
+            "Couldn't upload your clip: The server no longer has this upload. It may already be \
+             saved or posted. Check your library.",
+        )
+        .tone(ToastTone::Danger)
+        .action(DOWNLOAD_INSTEAD, |_, _| {})
+        .on_close(|_, _| {}),
+    ]
+}
+
 /// The stack in the corner above a toast, which is centred, as the toast area places them.
 struct StackStage {
     stack: Entity<TransferStack>,
@@ -115,6 +139,7 @@ impl Render for StackStage {
 
 fn row(id: u64, name: &str, written: u64, length: Option<u64>) -> TransferRow {
     TransferRow {
+        controls: crate::kit::RowControls::Cancel,
         id,
         name: name.to_owned().into(),
         percent: length.map(|total| (written as f64 / total as f64 * 100.) as f32),
@@ -153,12 +178,65 @@ fn waiting_rows() -> Vec<TransferRow> {
     rows
 }
 
+/// The stack under other words than the downloads'.
+fn titled(rows: Vec<TransferRow>, words: crate::kit::TransferWords, cx: &mut App) -> AnyView {
+    let view = stack(rows, false, cx);
+    if let Ok(stage) = view.clone().downcast::<StackStage>() {
+        let stack = stage.read(cx).stack.clone();
+        stack.update(cx, |stack, cx| stack.set_words(words, cx));
+    }
+    view
+}
+
 pub fn stories() -> Vec<Story> {
     vec![
         Story::new("toast-download-saved", |_, _, cx| stage(saved_toasts, cx)),
         Story::new("toast-download-failed", |_, _, cx| stage(failed_toasts, cx)),
         Story::new("toast-download-no-dialog", |_, _, cx| {
             stage(no_dialog_toast, cx)
+        }),
+        Story::new("upload-stack-clip", |_, _, cx| {
+            titled(
+                vec![row(1, "Replay, Nov 8, 3:04 PM", 34 * MB, Some(84 * MB))],
+                crate::downloads::UPLOAD_STACK_WORDS,
+                cx,
+            )
+        }),
+        Story::new("upload-notice-clip", |_, _, cx| stage(clip_notices, cx)),
+        Story::new("upload-stack-clip-saving", |_, _, cx| {
+            let mut saving = row(1, "Replay, Nov 8, 3:04 PM", 84 * MB, Some(84 * MB));
+            saving.controls = crate::kit::RowControls::None;
+            saving.detail = semaphore_core::model::CLIP_SAVING.into();
+            titled(vec![saving], crate::downloads::UPLOAD_STACK_WORDS, cx)
+        }),
+        Story::new("upload-stack-clip-stopped", |_, _, cx| {
+            let stopped = |id, name: &str, why: &str, retry, library| {
+                let mut row = row(id, name, 0, None);
+                row.controls = crate::kit::RowControls::Stopped { retry, library };
+                row.detail = why.to_owned().into();
+                row
+            };
+            titled(
+                vec![
+                    stopped(
+                        1,
+                        "Replay, Nov 8, 3:04 PM",
+                        "You don't have permission to post in that channel.",
+                        true,
+                        true,
+                    ),
+                    stopped(
+                        2,
+                        "The last round, the whole of it, with everyone shouting at the end",
+                        "The server no longer has this upload. It may already be saved or posted. \
+                         Check your library.",
+                        false,
+                        false,
+                    ),
+                ],
+                crate::downloads::STOPPED_STACK_WORDS,
+                cx,
+            )
         }),
         Story::new("download-stack-one", |_, _, cx| {
             stack(some_rows(1), false, cx)

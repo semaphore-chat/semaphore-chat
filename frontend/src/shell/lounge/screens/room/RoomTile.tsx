@@ -15,6 +15,7 @@
 import type { JSX } from 'react';
 import { Button, IconButton, MediaTile, Stack, type MediaTileStatus } from '../../../../kit';
 import type { StageTile, VoiceStage } from '../../../../data/voiceStage';
+import { replayMarkLine } from '../../../../data/replayNotice';
 import { useSoundBadge } from '../../../../data/soundboard';
 import { useAuthenticatedImage } from '../../../../hooks/useAuthenticatedImage';
 import { VideoTile } from '../../call/VideoTile';
@@ -33,6 +34,7 @@ export function AvatarPersonTile({
   speaking = false,
   deafened = false,
   serverMuted = false,
+  replayNote,
   onOpenActions,
   absent,
   sound,
@@ -42,6 +44,8 @@ export function AvatarPersonTile({
   speaking?: boolean;
   deafened?: boolean;
   serverMuted?: boolean;
+  /** Their replay includes voices: the mark's sentence. */
+  replayNote?: string;
   onOpenActions?: (at: { x: number; y: number }) => void;
   /** Not in the call: greyed, with this note under the name. */
   absent?: { note: string; pulse?: boolean };
@@ -56,6 +60,7 @@ export function AvatarPersonTile({
       speaking={speaking}
       avatarSrc={blobUrl ?? undefined}
       status={marksOf({ deafened, serverMuted })}
+      replayNote={replayNote}
       onOpenActions={onOpenActions}
       absent={absent}
       sound={sound}
@@ -89,6 +94,7 @@ export function RoomTile({
 }): JSX.Element {
   const { watch, stopWatchingTile } = stage;
   const status = marksOf(tile);
+  const replayNote = replayMarkLine({ id: tile.identity, name: tile.name, recordsVoices: tile.recordsVoices }, tile.isLocal ? tile.identity : null);
   // On the person's camera or avatar tile, not their shared screen.
   const sound = useSoundBadge(tile.kind === 'camera' || tile.kind === 'avatar' ? tile.identity : '');
 
@@ -111,6 +117,7 @@ export function RoomTile({
         speaking={tile.speaking}
         deafened={tile.deafened}
         serverMuted={tile.serverMuted}
+        replayNote={replayNote}
         onOpenActions={onOpenActions}
         sound={sound}
       />
@@ -144,6 +151,7 @@ export function RoomTile({
         label={tile.kind === 'screen' ? `${tile.name}'s screen` : tile.name}
         speaking={tile.speaking}
         status={status}
+        replayNote={replayNote}
         sound={sound}
         onOpenActions={onOpenActions}
         action={
@@ -166,6 +174,7 @@ export function RoomTile({
   const video = {
     tile: { name: tile.name, kind: tile.kind, track: tile.track, speaking: tile.speaking },
     status,
+    replayNote,
     sound,
     mirrored: tile.isLocal && tile.kind === 'camera',
     label: tile.isLocal && tile.kind === 'screen' ? 'Your screen' : undefined,
