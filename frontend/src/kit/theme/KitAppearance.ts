@@ -1,5 +1,5 @@
 import { createContext } from 'react';
-import type { IntensityName } from '../../theme/derive/derivePalette';
+import type { ModeName, Palette } from '../../theme/derive/derivePalette';
 
-/** What the `KitProvider` above derives its palette from, for a kit component that shows the other mode. */
-export const KitAppearanceContext = createContext<{ base: string; intensity: IntensityName } | null>(null);
+/** The palette the `KitProvider` above draws each mode in, for a kit component that shows the other one. */
+export const KitAppearanceContext = createContext<((mode: ModeName) => Palette) | null>(null);

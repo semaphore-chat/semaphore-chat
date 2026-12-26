@@ -26,6 +26,8 @@ import type { SoundboardSound } from '../../data/soundboard';
 import { RoomPreJoin, type RoomPreJoinProps } from '../../shell/lounge/screens/room/RoomPreJoin';
 import type { ModeName } from '../../theme/derive/derivePalette';
 import { KitFrameStage } from '../fixtures/kitStory';
+import { ThemedStage } from '../fixtures/ThemedStage';
+import type { Looks } from '../fixtures/looks';
 import { canvasTrack, fakeCallBarModel, fakeTile, LONG_PLACE, MIC } from '../fixtures/callBarFixtures';
 
 const noop = () => undefined;
@@ -63,13 +65,18 @@ function peopleOf(list: VoiceRoomPerson[], extra: Partial<VoiceRoomPeople> = {})
   };
 }
 
-function Island1({ mode, children }: { mode: ModeName; children: JSX.Element }): JSX.Element {
+/** The kit's own colors in `mode`, or the theme `looks` names. */
+function Stage({ mode, looks, children }: { mode: ModeName; looks?: Looks; children: ReactNode }): JSX.Element {
+  return looks ? <ThemedStage looks={looks}>{children}</ThemedStage> : <KitFrameStage mode={mode}>{children}</KitFrameStage>;
+}
+
+function Island1({ mode, looks, children }: { mode: ModeName; looks?: Looks; children: JSX.Element }): JSX.Element {
   // The tiles read people's pictures through a query (none here: no file ids).
   const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false } } }));
   return (
     <QueryClientProvider client={client}>
       <AvatarCacheProvider>
-        <KitFrameStage mode={mode}>
+        <Stage mode={mode} looks={looks}>
           <AppFrame>
             {/* Takes the frame's height, as the stage template's centre does. */}
             <div
@@ -85,7 +92,7 @@ function Island1({ mode, children }: { mode: ModeName; children: JSX.Element }):
               </Island>
             </div>
           </AppFrame>
-        </KitFrameStage>
+        </Stage>
       </AvatarCacheProvider>
     </QueryClientProvider>
   );
@@ -136,6 +143,7 @@ export const PreJoinLongName = () => (
 // --- in the call --------------------------------------------------------------------------------------------
 
 interface CallProps {
+  looks?: Looks;
   reconnecting?: boolean;
   /** The app's notice, as a failed camera or share raises it. */
   notice?: string;
@@ -252,6 +260,7 @@ const SHARE = fakeTile({
 
 function Call({
   mode = 'dark',
+  looks,
   name = 'Squad Up',
   people = [YOU, ...SOME],
   speaking = [],
@@ -307,7 +316,7 @@ function Call({
     setFocus,
   };
   return (
-    <Island1 mode={mode}>
+    <Island1 mode={mode} looks={looks}>
       <>
         <RoomCall
           name={name}
@@ -372,6 +381,10 @@ const cameraOf = (name: string, colour: string) =>
   });
 const SHARE_PEOPLE = [YOU, person('u-drop', 'dropbear'), person('u-pri', 'pri'), person('u-aiko', 'aiko')];
 
+/** The call screen in a theme with a two-color frame behind it. */
+export const CallThemeGradient = () => <Call looks={{ darkTheme: 'northern-lights' }} speaking={['u-aiko']} />;
+/** The same in a light gradient theme. */
+export const CallThemeGradientLight = () => <Call looks={{ mode: 'light', lightTheme: 'sherbet' }} speaking={['u-aiko']} />;
 /** Just you: one tile, as large as the stage holds. */
 export const CallGridAlone = () => <Call people={[YOU]} />;
 /** Four people in a grid. */

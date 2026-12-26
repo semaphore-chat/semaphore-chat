@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useLayoutEffect } from 'react';
 
 /** The colour the app theme asks for (the last one `useThemeColorMeta` saw). */
 let themeColor: string | null = null;
@@ -36,11 +36,19 @@ export function useThemeColorMeta(color: string): void {
 }
 
 /**
- * The shell sets its ground colour here while it is shown and `null` when it goes:
+ * The shell sets its frame colour here while it is shown and `null` when it goes:
  * the app theme's colour (which keeps following its palette meanwhile) comes back.
  */
 export function setThemeColorOverride(color: string | null): void {
   override = color;
   const next = override ?? themeColor;
   if (next) writeThemeColor(next);
+}
+
+/** The shell's and the sign-in screens' frame colour on the tag, for as long as they show. */
+export function useThemeColorOverride(color: string): void {
+  useLayoutEffect(() => {
+    setThemeColorOverride(color);
+  }, [color]);
+  useLayoutEffect(() => () => setThemeColorOverride(null), []);
 }

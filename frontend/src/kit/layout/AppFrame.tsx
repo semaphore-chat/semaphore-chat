@@ -46,7 +46,11 @@ const Frame = styled('div')(({ theme }) => {
     '&[data-keyboard]': { paddingBottom: `${tokens.layout.gutter}px` },
     // Nothing scrolls the page: each island scrolls inside itself.
     overflow: 'hidden',
-    background: lounge.palette.ground,
+    // The frame behind the islands: one color, or a still top-to-bottom gradient in a theme that has two.
+    background:
+      lounge.palette.frame === lounge.palette.frameEnd
+        ? lounge.palette.frame
+        : `linear-gradient(180deg, ${lounge.palette.frame}, ${lounge.palette.frameEnd})`,
     color: lounge.palette.text,
     fontFamily: theme.typography.fontFamily,
     fontSize: `${tokens.text.body.size}px`,
