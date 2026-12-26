@@ -192,6 +192,15 @@ impl Timeline {
         self.drain(out);
     }
 
+    /// Encodes every whole packet waiting, without the wait for another source. For a track
+    /// with one source: nothing is filled up, moved or placed early, so the packets are the
+    /// same ones that would have come later.
+    pub(crate) fn write_whole_packets(&mut self, out: &mut Vec<Packet>) {
+        while self.pending.len() >= FRAME * self.channels {
+            self.emit(out);
+        }
+    }
+
     fn drain(&mut self, out: &mut Vec<Packet>) {
         while !self.pending.is_empty() {
             self.emit(out);
@@ -368,5 +377,40 @@ mod tests {
                 "{channels}ch: {got}"
             );
         }
+    }
+
+    /// An open capture dialog takes snapshots while the sound runs: the sound must come out as if
+    /// it had not.
+    #[test]
+    fn whole_packets_written_while_sound_runs_change_nothing() {
+        let record = |snapshot_every: Option<i64>| {
+            let mut line = Timeline::new(2, 128_000).unwrap();
+            let share = source("");
+            let mut out = Vec::new();
+            let mut next = 0;
+            // 10 ms chunks of a ramp, so a sample moved or dropped changes the packets.
+            for i in 0..600i64 {
+                let chunk: Vec<i16> = (0..960).map(|n| ((i * 960 + n) % 4_000) as i16).collect();
+                line.add(&share, i * 10_000, &chunk, &mut out);
+                if let Some(every) = snapshot_every
+                    && i * 10_000 >= next
+                {
+                    next = i * 10_000 + every;
+                    line.write_whole_packets(&mut out);
+                    // Less than a packet is left behind.
+                    assert!(line.pending.len() < FRAME * 2);
+                }
+            }
+            line.flush(&mut out);
+            out.into_iter()
+                .map(|packet| (packet.time_us, packet.data))
+                .collect::<Vec<_>>()
+        };
+        let untouched = record(None);
+        assert_eq!(untouched.len(), 300);
+        assert!(
+            record(Some(503_000)) == untouched,
+            "the snapshots changed the sound"
+        );
     }
 }

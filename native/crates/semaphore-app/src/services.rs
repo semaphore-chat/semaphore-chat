@@ -4,12 +4,14 @@
 //! locked keyring means until its unlock prompt is answered. So the window opens first, on a splash,
 //! and everything here is built on a thread of its own, then handed to the main thread.
 
+use crate::local_replays::LocalReplays;
 use crate::runtime::{Activity, Exec, net_runtime};
 use crate::voice::{self, FramesSink};
 use semaphore_core::platform::{Clock, ScreenCapture, SecretStore};
 use semaphore_core::servers::{self, CallSlot, LAST_SERVER_FILE, ServerEntry, ServerList};
 use semaphore_core::{Core, CoreEvent, EventSink};
 use semaphore_media_livekit::audio::AudioIo;
+use semaphore_media_livekit::audio::system::SystemAudioCapture;
 use semaphore_media_livekit::{DesktopScreenCapture, EngineOptions, LiveKitEngine, VideoSources};
 use semaphore_net::{ClientInfo, HttpBackend, ServerAt, ServerStack, Shared, open_server};
 use std::path::{Path, PathBuf};
@@ -88,6 +90,9 @@ pub struct Services {
     /// The other servers of the list, each with its own stack over the same engine and runtime
     /// (#1575). Only the first server's services hand them over, once, at start.
     pub others: Vec<Other>,
+    /// Replays recorded on this computer, when switched on (`local_replays`): the process's
+    /// one, the same in every server's services.
+    pub local_replays: Option<Arc<LocalReplays>>,
     /// Kept for the engine's reports and the heartbeat, which hold it weakly.
     _call_slot: Option<Arc<CallSlot>>,
     stack: ServerStack,
@@ -156,6 +161,9 @@ impl Services {
 
     /// Ends this server's driver and socket. The other servers' go on.
     pub fn close(&self) {
+        if let Some(replays) = &self.local_replays {
+            replays.close();
+        }
         self.stack.close();
     }
 
@@ -225,6 +233,7 @@ pub(crate) fn test_services(
         screens,
         audio,
         others: Vec::new(),
+        local_replays: None,
         _call_slot: None,
         stack,
         runtime: Net::new(runtime),
@@ -264,12 +273,16 @@ pub struct StartOptions {
     pub secrets: Arc<dyn SecretStore>,
     pub clock: Arc<dyn Clock>,
     pub data_dir: PathBuf,
+    /// Where replays recorded on this computer go.
+    pub cache_dir: PathBuf,
     pub audio: Option<Arc<dyn AudioIo>>,
     pub heartbeat: Duration,
     /// Cameras and screens: `None` for the platform's, or the rig's fakes.
     pub video_sources: Option<Arc<dyn VideoSources>>,
     /// The screen list for our picker: `None` for the platform's.
     pub screen_capture: Option<Arc<dyn ScreenCapture>>,
+    /// A screen share's system sound: `None` for the platform's, or the rig's tone.
+    pub system_audio: Option<Arc<dyn SystemAudioCapture>>,
 }
 
 pub fn start(options: StartOptions, activity: Arc<Activity>) -> Started {
@@ -281,6 +294,8 @@ pub fn start(options: StartOptions, activity: Arc<Activity>) -> Started {
         heartbeat,
         video_sources,
         screen_capture,
+        system_audio,
+        cache_dir,
     } = options;
     let (events_sender, events) = async_channel::unbounded();
     let (services_sender, services) = async_channel::bounded(1);
@@ -312,7 +327,8 @@ pub fn start(options: StartOptions, activity: Arc<Activity>) -> Started {
             // decoder, in a build with it.
             engine_options.sound_decoder = crate::player::sound_decoder();
             // A screen share carries the system's audio: everything but our own call.
-            engine_options.system_audio = semaphore_sysaudio::platform_capture().map(Arc::from);
+            engine_options.system_audio =
+                system_audio.or_else(|| semaphore_sysaudio::platform_capture().map(Arc::from));
             let screens: Arc<dyn ScreenCapture> =
                 screen_capture.unwrap_or_else(|| Arc::new(DesktopScreenCapture));
             let engine = Arc::new(LiveKitEngine::new(engine_options));
@@ -340,6 +356,7 @@ pub fn start(options: StartOptions, activity: Arc<Activity>) -> Started {
                     screens: screens.clone(),
                     audio: audio.clone(),
                     others: Vec::new(),
+                    local_replays: None,
                     _call_slot: Some(slot.clone()),
                     stack,
                     runtime: net.clone(),
@@ -374,6 +391,15 @@ pub fn start(options: StartOptions, activity: Arc<Activity>) -> Started {
                         log::warn!("a second account on one server isn't opened: {error}")
                     }
                 }
+            }
+            if crate::local_replays::switched_on() {
+                let replays =
+                    LocalReplays::new(engine.clone(), &cache_dir, handle.clone(), activity.clone());
+                replays.start(Arc::downgrade(&services.core));
+                services.local_replays = Some(replays);
+            } else {
+                // What was recorded while the switch was on doesn't stay.
+                handle.spawn_blocking(move || crate::local_replays::sweep_left(&cache_dir));
             }
             if services_sender.send_blocking(services).is_err() {
                 log::warn!("the app went away while it was starting");

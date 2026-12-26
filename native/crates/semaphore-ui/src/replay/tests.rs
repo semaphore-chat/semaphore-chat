@@ -1949,3 +1949,160 @@ fn a_clips_player_is_labelled_with_its_name(cx: &mut TestAppContext) {
     });
     assert_eq!(labels, ["Boss fight", "The comeback"]);
 }
+
+#[gpui_kit::test]
+fn a_local_replay_for_an_old_server_is_downloaded_only_also_after_the_share(
+    cx: &mut TestAppContext,
+) {
+    let rig = rig_sized(cx, 1000., 1400., CaptureReplayDialog::new);
+    rig.with(cx, |dialog, _, cx| {
+        dialog.update(cx, |dialog, cx| {
+            dialog.set_local(cx);
+            dialog.set_clip_server(false, cx);
+            dialog.set_local_buffer("local-a".into(), 83, false, cx);
+        })
+    });
+    assert!(rig.has(cx, "capture-download-only"));
+    // The other choices are there and do nothing.
+    rig.click(cx, "capture-target-library");
+    rig.click(cx, "capture-go");
+    assert_eq!(
+        rig.events(),
+        [CaptureEvent::DownloadOnly {
+            minutes: DEFAULT_PRESET,
+            trim: None,
+            snapshot_id: None,
+        }]
+    );
+    rig.clear();
+    // The share ends: the line says so, the count holds and it can still be saved.
+    rig.with(cx, |dialog, _, cx| {
+        dialog.update(cx, |dialog, cx| {
+            dialog.set_local_buffer("local-a".into(), 83, true, cx);
+            assert_eq!(dialog.status(cx), BufferStatus::Stopped { seconds: 83 });
+        })
+    });
+    assert_eq!(
+        BufferStatus::Stopped { seconds: 83 }.line(),
+        "Sharing stopped. 1:23 buffered."
+    );
+    rig.click(cx, "capture-go");
+    assert_eq!(rig.events().len(), 1);
+}
+
+#[gpui_kit::test]
+fn a_phone_shows_the_low_disk_line_without_scrolling(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestWindowExt as _;
+    let rig = crate::dms::rig::rig_sized(cx, 390., 844., CaptureReplayDialog::new);
+    rig.with(cx, |dialog, _, cx| {
+        dialog.update(cx, |dialog, cx| {
+            dialog.set_local(cx);
+            dialog.set_local_buffer("local-1".into(), 64, false, cx);
+            dialog.set_screen_replay_note(
+                Some(semaphore_core::model::LOCAL_REPLAY_LOW_DISK.into()),
+                cx,
+            );
+        })
+    });
+    let (line, body) = rig.with(cx, |_, window, _| {
+        assert!(
+            window.try_find("capture-screen-note").is_none(),
+            "said once"
+        );
+        (
+            window.find("capture-low-disk").bounds(),
+            window.find("capture-body").bounds(),
+        )
+    });
+    assert!(
+        line.top() >= body.top() && line.bottom() <= body.bottom(),
+        "{line:?} in {body:?}"
+    );
+    // A save that found no room says it in the same place.
+    rig.with(cx, |dialog, _, cx| {
+        dialog.update(cx, |dialog, cx| {
+            dialog.set_screen_replay_note(None, cx);
+            dialog.set_failed(
+                Some(semaphore_core::model::LOCAL_REPLAY_LOW_DISK.into()),
+                cx,
+            );
+        })
+    });
+    assert!(rig.has(cx, "capture-low-disk"));
+}
+
+#[gpui_kit::test]
+fn a_clip_on_its_way_is_cancelled_retried_or_left(cx: &mut TestAppContext) {
+    let rig = rig_sized(cx, 1000., 1400., CaptureReplayDialog::new);
+    let upload = |failed: bool| semaphore_core::model::ClipUploadView {
+        id: 7,
+        title: "Ace".into(),
+        size_bytes: 100,
+        sent_bytes: 40,
+        saving: false,
+        maybe_saved: false,
+        destination_refused: failed,
+        failed: failed.then(|| semaphore_core::model::ErrorView {
+            code: "FAILED".into(),
+            message: "broke".into(),
+            retryable: true,
+            retry_after_ms: None,
+        }),
+    };
+    rig.with(cx, |dialog, _, cx| {
+        dialog.update(cx, |dialog, cx| {
+            dialog.set_local(cx);
+            dialog.set_local_buffer("local-a".into(), 83, false, cx);
+            dialog.set_upload(Some(upload(false)), cx);
+        })
+    });
+    assert!(rig.has(cx, "capture-cancel-upload"));
+    use gpui_kit::test::TestWindowExt as _;
+    let retry = || {
+        gpui::ElementId::NamedChild(
+            std::sync::Arc::new(gpui::ElementId::from("capture-upload")),
+            "retry".into(),
+        )
+    };
+    assert!(!rig.with(cx, |_, window, _| window.try_find(retry()).is_some()));
+    // Nothing else is captured meanwhile.
+    rig.click(cx, "capture-go");
+    assert_eq!(rig.events(), []);
+    rig.click(cx, "capture-cancel");
+    rig.click(cx, "capture-cancel-upload");
+    assert_eq!(
+        rig.events(),
+        [CaptureEvent::Close, CaptureEvent::CancelUpload(7)]
+    );
+    rig.clear();
+    rig.with(cx, |dialog, _, cx| {
+        dialog.update(cx, |dialog, cx| dialog.set_upload(Some(upload(true)), cx))
+    });
+    rig.with(cx, |_, window, cx| window.click(retry(), cx));
+    cx.run_until_parked();
+    assert_eq!(rig.events(), [CaptureEvent::RetryUpload(7)]);
+    rig.clear();
+    // Stopped: the file can be taken elsewhere or discarded, and another clip captured.
+    rig.click(cx, "capture-download-instead");
+    rig.click(cx, "capture-upload-library");
+    rig.click(cx, "capture-cancel-upload");
+    assert_eq!(
+        rig.events(),
+        [
+            CaptureEvent::DownloadUpload(7),
+            CaptureEvent::UploadToLibrary(7),
+            CaptureEvent::CancelUpload(7),
+        ]
+    );
+    rig.clear();
+    rig.click(cx, "capture-go");
+    assert!(matches!(rig.events()[..], [CaptureEvent::Capture(_)]));
+    // While the server saves it, it can't be cancelled.
+    let mut saving = upload(false);
+    saving.saving = true;
+    rig.with(cx, |dialog, _, cx| {
+        dialog.update(cx, |dialog, cx| dialog.set_upload(Some(saving), cx))
+    });
+    assert!(!rig.has(cx, "capture-cancel-upload"));
+    assert!(rig.has(cx, "capture-cancel"));
+}

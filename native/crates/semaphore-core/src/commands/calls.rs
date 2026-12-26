@@ -26,10 +26,11 @@ use crate::cache::keys;
 use crate::client::{Core, Effect, State};
 use crate::commands::soundboard_events::{SoundFiles, Sounds};
 use crate::model::{
-    Conversation, ErrorView, IncomingCallView, JoinFailure, JoinFailureClass, LoadState,
-    LocalShare, MediaDiagnostics, MessageLink, NotificationKind, OsNotification, PushedCallRing,
-    REPLAY_AUDIO_WAIT_MS, RING_MS, ReplayState, ShareVp8Reason, SoundCue, UserView, ViewKey,
-    VoiceDiagnosticEvent, VoiceEndReason, VoiceJoinOptions, VoiceRoom, VoiceStatus,
+    Conversation, ErrorView, IncomingCallView, JoinFailure, JoinFailureClass, LOCAL_REPLAY_FAILED,
+    LOCAL_REPLAY_LOW_DISK, LoadState, LocalReplayStatus, LocalShare, MediaDiagnostics, MessageLink,
+    NotificationKind, OsNotification, PushedCallRing, REPLAY_AUDIO_WAIT_MS, RING_MS, ReplayState,
+    ShareVp8Reason, SoundCue, UserView, ViewKey, VoiceDiagnosticEvent, VoiceEndReason,
+    VoiceJoinOptions, VoiceRoom, VoiceStatus,
 };
 use crate::platform::{CoreError, CoreEvent, KeepAwake};
 use crate::resync::unavailable;
@@ -185,6 +186,11 @@ pub struct W4State {
     /// When `session-info` is read again while the buffer still reports no seconds.
     pub(crate) replay_session_poll_at: Option<u64>,
     pub(crate) clips_busy: Vec<String>,
+    /// Clips made here that are on their way (`commands::clip_upload`). Gone with the session,
+    /// which calls off whatever was running.
+    pub(crate) clip_uploads: Vec<crate::commands::clip_upload::Job>,
+    /// The server has no clip route after all (an old copy during an update).
+    pub(crate) clip_route_missing: bool,
     /// Clips queued with `Core::queue_replay_capture` whose end hasn't come.
     pub(crate) clip_jobs: Vec<String>,
     /// Ends that came before their job was known here (the encode beat the 202 home), newest
@@ -244,6 +250,9 @@ pub struct W4Platform {
     pub(crate) server_muted: Option<(String, bool)>,
     /// When my timeout in the call's channel ends, as last seen.
     pub(crate) timed_out_until: Option<i64>,
+    /// `Some`: replays are recorded on this computer, not by the server, and this is what that
+    /// recording does (`Core::set_local_replay`).
+    pub(crate) local_replay: Option<LocalReplayStatus>,
 }
 
 fn notification_tag(dm_group_id: &str) -> String {
@@ -957,6 +966,9 @@ impl State {
     /// track, when it has one, or once `REPLAY_AUDIO_WAIT_MS` has passed without it or the engine
     /// says its audio failed), and stops it once the share or the call ends.
     fn w4_replay(&mut self) {
+        if let Some(status) = self.w4_platform.local_replay {
+            return self.w4_local_replay(status);
+        }
         let in_channel = matches!(self.voice.room, Some(VoiceRoom::Channel { .. }))
             && matches!(
                 self.voice.status,
@@ -1030,6 +1042,46 @@ impl State {
         self.w4_replay_op(ReplayOp::Start(self.call));
     }
 
+    /// Replays recorded on this computer, in a channel's call or a DM's: the voice view follows
+    /// the engine's recording, and the server is asked for nothing.
+    fn w4_local_replay(&mut self, status: LocalReplayStatus) {
+        let sharing = matches!(
+            self.voice.status,
+            VoiceStatus::Connected | VoiceStatus::Reconnecting
+        ) && self.voice.room.is_some()
+            && self.voice.local.screen == LocalShare::On;
+        let media_local = self.media.as_ref().map(|media| &media.local);
+        let state = if !sharing {
+            ReplayState::Off
+        } else if self.voice.local.screen_vp8_reason == Some(ShareVp8Reason::EncoderFailed) {
+            ReplayState::Unsupported {
+                format: media_local.and_then(|local| local.screen_video),
+            }
+        } else {
+            let failed = |message: &str| ReplayState::Failed {
+                message: message.to_owned(),
+            };
+            match status {
+                LocalReplayStatus::Off => ReplayState::Off,
+                LocalReplayStatus::Recording { recording }
+                | LocalReplayStatus::DiskFull {
+                    recording,
+                    buffered: true,
+                } => ReplayState::Recording {
+                    session_id: format!("local-{recording}"),
+                },
+                LocalReplayStatus::DiskFull {
+                    buffered: false, ..
+                } => failed(LOCAL_REPLAY_LOW_DISK),
+                LocalReplayStatus::Failed { .. } => failed(LOCAL_REPLAY_FAILED),
+            }
+        };
+        if self.voice.replay != state {
+            self.voice.replay = state;
+            self.view_changed(ViewKey::Voice);
+        }
+    }
+
     fn w4_audio_wait(&mut self, wait: Option<(String, u64)>) {
         let until = wait.as_ref().map(|(_, until)| *until);
         self.w4.replay_audio_wait = wait;
@@ -1084,6 +1136,40 @@ impl State {
 }
 
 impl Core {
+    /// Replays are recorded on this computer: what that recording is doing now. Once said, the
+    /// server is never asked to buffer a share. `ViewKey::Voice` says when it changed.
+    pub fn set_local_replay(&self, status: LocalReplayStatus) {
+        self.write(|state, _| {
+            if state.w4_platform.local_replay != Some(status) {
+                state.w4_platform.local_replay = Some(status);
+                state.view_changed(ViewKey::Voice);
+            }
+        });
+    }
+
+    /// [`Core::set_local_replay`]'s last status; `None` while the server records replays.
+    pub fn local_replay(&self) -> Option<LocalReplayStatus> {
+        self.read(|state| state.w4_platform.local_replay)
+    }
+
+    /// Whether this computer may record a replay in the call it is in: not in a channel of a
+    /// community where this user is known to lack `CAPTURE_REPLAY`. A channel's own overrides
+    /// aren't among the capabilities the server sends, so they aren't applied.
+    pub fn local_replay_allowed(&self) -> bool {
+        self.write(|state, _| {
+            let Some(VoiceRoom::Channel {
+                community_id: Some(community_id),
+                ..
+            }) = state.voice.room.clone()
+            else {
+                return true;
+            };
+            let me = state.me_id().to_owned();
+            let standing = state.w5b_standing(&community_id, &me);
+            standing.owner || !standing.known || standing.actions.contains("CAPTURE_REPLAY")
+        })
+    }
+
     /// The platform's sleep inhibitor, held while a call runs.
     pub fn set_keep_awake(&self, keep_awake: Arc<dyn KeepAwake>) {
         self.write(|state, _| state.w4_platform.keep_awake = Some(keep_awake));

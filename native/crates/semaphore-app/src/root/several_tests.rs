@@ -137,6 +137,8 @@ fn launch(cx: &mut TestAppContext, two: &Two) -> AppRig {
             heartbeat: Duration::from_secs(60),
             video_sources: None,
             screen_capture: None,
+            system_audio: None,
+            cache_dir: two.dir.join("cache"),
         },
         activity,
     );

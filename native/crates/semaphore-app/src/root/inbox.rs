@@ -375,6 +375,7 @@ impl AppRoot {
                 let server = from.read(cx).id.clone();
                 self.downloads.stop_on_sign_out(server, abort.clone())
             }
+            ServerEvent::ClipRows => self.show_downloads(cx),
         }
     }
 
@@ -891,10 +892,12 @@ pub(super) mod tests {
             time: semaphore_ui::messages::TimeFormat::fixed(0),
             scrollbar: false,
             data_dir: std::path::PathBuf::new(),
+            cache_dir: std::path::PathBuf::new(),
             watch_os: false,
             audio: None,
             video_sources: None,
             screen_capture: None,
+            system_audio: None,
             heartbeat: std::time::Duration::ZERO,
             settings: SettingsStore::load(std::path::Path::new("/nonexistent-semaphore-app-test")),
             notifier: Some(notifier),

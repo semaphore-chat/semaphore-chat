@@ -45,6 +45,11 @@ pub enum BufferStatus {
     Failed {
         message: String,
     },
+    /// Recorded on this computer and the share has ended: what it recorded is held while the
+    /// dialog is open.
+    Stopped {
+        seconds: u32,
+    },
     /// The share's H.264 encoder couldn't encode it and the sender fell back to VP8, so replay
     /// can't record it. Capture stays disabled; the line says what to lower.
     CantRecord {
@@ -89,7 +94,7 @@ pub fn buffer_status(
 impl BufferStatus {
     /// Capture asks the server for a clip only while it records.
     pub fn can_capture(&self) -> bool {
-        matches!(self, Self::Recording { .. })
+        matches!(self, Self::Recording { .. } | Self::Stopped { .. })
     }
 
     /// The line under the title.
@@ -107,6 +112,9 @@ impl BufferStatus {
             }
             Self::Recording { seconds: None } => "Recording.".into(),
             Self::Failed { message } => format!("The replay buffer stopped: {message}"),
+            Self::Stopped { seconds } => {
+                format!("Sharing stopped. {} buffered.", clock(*seconds))
+            }
             Self::CantRecord { format } => replay_unsupported_line(*format),
         }
     }

@@ -42,6 +42,9 @@ export class InstanceService {
       data: {
         ...(dto.name !== undefined && { name: dto.name }),
         ...(dto.description !== undefined && { description: dto.description }),
+        ...(dto.deviceLinkSignIn !== undefined && {
+          deviceLinkSignIn: dto.deviceLinkSignIn,
+        }),
         ...(dto.registrationMode !== undefined && {
           registrationMode: dto.registrationMode,
         }),

@@ -2,8 +2,8 @@
 //! answer. The state and the rules are in `calls.rs`.
 
 use super::{invalid, json_response, parse};
-use crate::Inner;
 use crate::calls::{self, Refusal};
+use crate::{Inner, lock};
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
@@ -29,7 +29,7 @@ pub(super) fn routes() -> Router<Arc<Inner>> {
         .route("/api/livekit/replay/capture-async", post(capture_async))
         .route("/api/livekit/replay/capture", post(capture))
         .route("/api/livekit/replay/stream", get(stream))
-        .route("/api/livekit/clips", get(my_clips))
+        .route("/api/livekit/clips", get(my_clips).post(register_clip))
         .route("/api/livekit/clips/user/{userId}", get(user_clips))
         .route(
             "/api/livekit/clips/{clipId}",
@@ -53,6 +53,7 @@ pub(super) fn operation_id(method: &Method, route: &str) -> Option<&'static str>
         ("POST", "/api/livekit/replay/capture") => "LivekitController_captureReplay",
         ("GET", "/api/livekit/replay/stream") => "LivekitController_streamReplay",
         ("GET", "/api/livekit/clips") => "LivekitController_getMyClips",
+        ("POST", "/api/livekit/clips") => "LivekitController_registerClip",
         ("GET", "/api/livekit/clips/user/{userId}") => "LivekitController_getUserPublicClips",
         ("PUT", "/api/livekit/clips/{clipId}") => "LivekitController_updateClip",
         ("DELETE", "/api/livekit/clips/{clipId}") => "LivekitController_deleteClip",
@@ -204,6 +205,38 @@ async fn stream(
 async fn my_clips(State(inner): State<Arc<Inner>>) -> Response {
     let me = inner.scenario.me.id.clone();
     json_response(StatusCode::OK, calls::clips_of(&inner, &me, false))
+}
+
+async fn register_clip(
+    State(inner): State<Arc<Inner>>,
+    headers: axum::http::HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    let Ok(body) = serde_json::from_slice::<calls::Register>(&body) else {
+        return super::invalid("not a RegisterClipDto");
+    };
+    // A server from before clips the app made has no such route.
+    if lock(&inner.accounts).old_server {
+        return inner.error(404, "NOT_FOUND", "Cannot POST /api/livekit/clips", false);
+    }
+    let user = inner.user_of(super::bearer_token(&headers));
+    match calls::register_clip(&inner, &user, &body) {
+        Ok(_) if calls::loses_clip_answer(&inner) => {
+            inner.error(502, "INTERNAL", "Bad gateway", true)
+        }
+        Ok((clip, message_id, not_posted)) => {
+            let mut answer = calls::clip_json(&clip);
+            if let Some(object) = answer.as_object_mut() {
+                for (key, value) in [("messageId", message_id), ("notPosted", not_posted)] {
+                    if let Some(value) = value {
+                        object.insert(key.to_owned(), value.into());
+                    }
+                }
+            }
+            json_response(StatusCode::CREATED, answer)
+        }
+        Err((status, code, message)) => inner.error(status, code, message, false),
+    }
 }
 
 async fn user_clips(State(inner): State<Arc<Inner>>, Path(user_id): Path<String>) -> Response {

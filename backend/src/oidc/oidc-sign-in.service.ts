@@ -30,6 +30,7 @@ import {
   newFlowSecret,
   OidcFlow,
   OidcFlowPurpose,
+  OidcProofPurpose,
   OidcFlowStore,
   secretMatches,
   flowCookie,
@@ -76,6 +77,8 @@ export interface Attempt {
 export interface AttemptFor {
   purpose?: OidcFlowPurpose;
   codeChallenge?: string;
+  /** confirm: what it is for. */
+  proves?: OidcProofPurpose;
   /** link, confirm: the account and session that asked. */
   userId?: string;
   sessionId?: string;
@@ -153,6 +156,8 @@ export class OidcSignInService {
   async start({
     purpose = 'signIn',
     codeChallenge,
+    // A sign-in for a waiting app can go on to approve it
+    proves = purpose === 'signIn' && codeChallenge ? 'approveApp' : undefined,
     userId,
     sessionId,
   }: AttemptFor = {}): Promise<Attempt> {
@@ -189,6 +194,7 @@ export class OidcSignInService {
       redirectUri: provider.redirectUri,
       startedAt: Date.now(),
       codeChallenge,
+      proves,
     });
     return {
       url: request.url,

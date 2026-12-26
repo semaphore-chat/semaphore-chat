@@ -22,7 +22,7 @@ use semaphore_core::platform::CoreError;
 use semaphore_core::servers::ServerId;
 use semaphore_core::uploads::FileSaveError;
 use semaphore_ui::downloads as words;
-use semaphore_ui::kit::{Politeness, ToastRequest, TransferRow, TransferStack};
+use semaphore_ui::kit::{Politeness, RowControls, ToastRequest, TransferRow, TransferStack};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::rc::Weak;
@@ -159,6 +159,7 @@ impl Running {
             name: self.download.name.clone().into(),
             percent,
             detail: detail.into(),
+            controls: RowControls::Cancel,
         }
     }
 }
@@ -496,7 +497,7 @@ impl AppRoot {
 
     /// Puts the running downloads' rows above the toasts, and says what a screen reader should
     /// hear of them: that one started, and that one is waiting.
-    fn show_downloads(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn show_downloads(&mut self, cx: &mut Context<Self>) {
         let mut said = Vec::new();
         for running in self.downloads.by_id.values_mut() {
             if !running.shows() {
@@ -525,7 +526,26 @@ impl AppRoot {
                     .ok();
             });
         }
-        let rows = self.downloads.rows();
+        let downloads = self.downloads.rows();
+        // Only a few rows are drawn: the clips that wait to be dealt with come first.
+        let (stopped, sending): (Vec<_>, Vec<_>) = self
+            .server_root
+            .read(cx)
+            .clip_rows()
+            .iter()
+            .cloned()
+            .partition(|row| matches!(row.controls, RowControls::Stopped { .. }));
+        let words = match (downloads.is_empty(), sending.is_empty(), stopped.is_empty()) {
+            (_, true, true) => words::STACK_WORDS,
+            (true, false, true) => words::UPLOAD_STACK_WORDS,
+            (true, true, false) => words::STOPPED_STACK_WORDS,
+            _ => words::TRANSFER_STACK_WORDS,
+        };
+        let rows: Vec<TransferRow> = stopped
+            .into_iter()
+            .chain(downloads)
+            .chain(sending)
+            .collect();
         let showing = !rows.is_empty();
         if !showing && self.downloads.stack.is_none() {
             return;
@@ -534,31 +554,55 @@ impl AppRoot {
             Some(stack) => stack.clone(),
             None => {
                 let (cancel, hide) = (cx.weak_entity(), cx.weak_entity());
+                let server = self.server_root.downgrade();
                 let stack = cx.new(|_| {
                     TransferStack::new(
                         words::STACK_WORDS,
                         move |id, _, cx| {
                             cancel
-                                .update(cx, |root, cx| root.cancel_download(id, cx))
+                                .update(cx, |root, cx| root.cancel_transfer(id, cx))
                                 .ok();
                         },
                         move |_, cx| {
                             hide.update(cx, |root, cx| root.hide_downloads(cx)).ok();
                         },
                     )
+                    .on_stopped(move |id, action, window, cx| {
+                        let id = id & !super::replay::CLIP_ROW;
+                        server
+                            .update(cx, |server, cx| server.stopped_clip(id, action, window, cx))
+                            .ok();
+                    })
                 });
                 self.downloads.stack = Some(stack.clone());
                 stack
             }
         };
-        stack.update(cx, |stack, cx| stack.set_rows(rows, cx));
+        stack.update(cx, |stack, cx| {
+            stack.set_words(words, cx);
+            stack.set_rows(rows, cx);
+        });
         self.toasts()
             .set_standing(showing.then(|| stack.into()), cx);
     }
 
     fn hide_downloads(&mut self, cx: &mut Context<Self>) {
         self.downloads.hide();
+        self.server_root
+            .update(cx, |server, _| server.hide_clip_rows());
         self.show_downloads(cx);
+    }
+
+    /// Cancel on a row of the transfer stack: a clip's upload, or a download.
+    fn cancel_transfer(&mut self, id: u64, cx: &mut Context<Self>) {
+        match id & super::replay::CLIP_ROW {
+            0 => self.cancel_download(id, cx),
+            _ => {
+                if let Some(core) = self.core(cx) {
+                    core.cancel_clip_upload(id & !super::replay::CLIP_ROW);
+                }
+            }
+        }
     }
 
     /// The user pressed Cancel: stop the task and say nothing; dropping the writer removes the

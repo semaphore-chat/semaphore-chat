@@ -64,6 +64,8 @@ pub(super) enum ServerEvent {
     StopOnSignOut(tokio::task::AbortHandle),
     /// This server's unread count changed: the app shows the badge.
     Badge(u32),
+    /// The clips on their way changed: the transfer stack is the app's to draw.
+    ClipRows,
 }
 
 /// The inbox's views, data and notifications for one session with one server.
@@ -237,7 +239,7 @@ impl ServerRoot {
         self.drop_moderation();
         self.drop_admin();
         self.drop_prejoin();
-        self.drop_replay();
+        self.drop_replay(cx);
         self.drop_server_calls();
     }
 

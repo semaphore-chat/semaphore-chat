@@ -8,12 +8,14 @@ use common::w4::{clip_json, sound_json};
 use common::*;
 use semaphore_core::backend::BackendError;
 use semaphore_core::backend::FileWriter;
+use semaphore_core::lifecycle::NetworkState;
 use semaphore_core::model::{
-    AttachmentKind, CaptureRequest, CapturedClip, ClipDestination, JoinFailureClass, LoadState,
-    LocalMediaView, LocalShare, NotificationKind, PushedCallRing, QueuedCapture, RING_MS,
-    ReplayClipResult, ReplayMinutes, ReplaySnapshot, ReplaySnapshotResult, ReplayState, ReplayTrim,
-    ReplayWait, ScreenShareRequest, ShareTracks, ShareVideoCodec, ShareVideoFormat, ShareVp8Reason,
-    SoundCue, VoiceEndReason, VoiceModerationCaps, VoiceRoom, VoiceStatus, VoiceView,
+    AttachmentKind, CaptureRequest, CapturedClip, ClipDestination, JoinFailureClass,
+    LOCAL_REPLAY_LOW_DISK, LoadState, LocalMediaView, LocalReplayStatus, LocalShare,
+    NotificationKind, PushedCallRing, QueuedCapture, RING_MS, ReplayClipResult, ReplayMinutes,
+    ReplaySnapshot, ReplaySnapshotResult, ReplayState, ReplayTrim, ReplayWait, ScreenShareRequest,
+    ShareTracks, ShareVideoCodec, ShareVideoFormat, ShareVp8Reason, SoundCue, VoiceEndReason,
+    VoiceModerationCaps, VoiceRoom, VoiceStatus, VoiceView,
 };
 use semaphore_core::platform::{CoreError, CoreEvent};
 use semaphore_core::uploads::FileSaveError;
@@ -1877,6 +1879,75 @@ async fn a_dm_call_has_no_replay_buffer() {
     rig.settle().await;
     assert_eq!(rig.backend.w4.count("replay_start"), 0);
     assert_eq!(rig.core.voice().replay, ReplayState::Off);
+}
+
+#[tokio::test]
+async fn a_local_replay_follows_the_recording_and_never_asks_the_server() {
+    let mut rig = in_dm_call(&[ME]).await;
+    rig.core.set_local_replay(LocalReplayStatus::Off);
+    sharing_in(&mut rig).await;
+    rig.core
+        .ingest_media(1, sharing(tracks("TR_v", Some("TR_a")), true));
+    rig.settle().await;
+    assert_eq!(rig.core.voice().replay, ReplayState::Off, "not recording");
+
+    let on = LocalReplayStatus::Recording { recording: 7 };
+    rig.core.set_local_replay(on);
+    let recording = ReplayState::Recording {
+        session_id: "local-7".into(),
+    };
+    assert_eq!(rig.core.voice().replay, recording);
+    // A full disk keeps what there is to capture, and says why when there is nothing.
+    let full = |buffered| LocalReplayStatus::DiskFull {
+        recording: 7,
+        buffered,
+    };
+    rig.core.set_local_replay(full(true));
+    assert_eq!(rig.core.voice().replay, recording);
+    rig.core.set_local_replay(full(false));
+    assert_eq!(
+        rig.core.voice().replay,
+        ReplayState::Failed {
+            message: LOCAL_REPLAY_LOW_DISK.into()
+        }
+    );
+    rig.core.set_local_replay(on);
+    rig.core.stop_screen_share().await.unwrap();
+    rig.settle().await;
+    assert_eq!(rig.core.voice().replay, ReplayState::Off);
+    assert_eq!(rig.backend.w4.count("replay_start"), 0);
+    assert_eq!(rig.backend.w4.count("replay_stop"), 0);
+    assert!(rig.core.local_replay_allowed(), "a DM has no roles");
+}
+
+/// Recording on this computer needs the right to capture in the call's community: a member known
+/// to lack it may not. Until the roles have arrived, nobody is stopped.
+#[tokio::test]
+async fn a_local_replay_needs_the_right_to_capture() {
+    let mut rig = in_channel_call(&[ME]).await;
+    let roles = |actions: &[&str]| {
+        common::w5b::user_roles_json(
+            ME,
+            COMMUNITY,
+            &[common::w5b::role_json("member", 100, actions)],
+        )
+    };
+    rig.backend
+        .w5b
+        .answer("my_roles comm", roles(&["READ_MEMBER"]));
+    assert!(rig.core.local_replay_allowed(), "not known yet");
+    rig.settle().await;
+    assert!(!rig.core.local_replay_allowed());
+
+    rig.backend
+        .w5b
+        .answer("my_roles comm", roles(&["CAPTURE_REPLAY"]));
+    rig.core.ingest(event(
+        "roleUpdated",
+        json!({ "communityId": COMMUNITY, "roleId": "member", "roleName": "member" }),
+    ));
+    rig.settle().await;
+    assert!(rig.core.local_replay_allowed());
 }
 
 #[tokio::test]
@@ -4496,4 +4567,58 @@ async fn a_streamed_replay_is_not_asked_again_after_sign_out() {
         "{result:?}"
     );
     assert_eq!(rig.backend.w4.count("stream"), 1);
+}
+
+#[tokio::test]
+async fn a_clip_is_not_retried_by_itself_while_offline() {
+    let rig = signed_in().await;
+    let path = std::env::temp_dir().join(format!("core-clip-offline-{}.mp4", std::process::id()));
+    std::fs::write(&path, b"clip").unwrap();
+    *rig.backend.upload_error.lock().unwrap() = Some(semaphore_core::backend::BackendError {
+        status: 0,
+        code: semaphore_wire::enums::ErrorCode::Unknown("NETWORK".into()),
+        message: "no answer".into(),
+        retryable: true,
+        retry_after_ms: None,
+    });
+    let (release, gate) = tokio::sync::oneshot::channel();
+    *rig.backend.upload_gate.lock().unwrap() = Some(gate);
+    let upload = semaphore_core::model::ClipUpload {
+        path: path.clone(),
+        size_bytes: 4,
+        title: "Ace".into(),
+        name: None,
+        channel_id: None,
+        has_voices: false,
+        destination: ClipDestination::Library,
+    };
+    let id = rig
+        .core
+        .add_clip_upload(upload, rig.core.clip_session())
+        .unwrap();
+    let core = rig.core.clone();
+    let task = tokio::spawn(async move { core.run_clip_upload(id).await });
+    let sent = || rig.backend.uploads.lock().unwrap().len();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while sent() == 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the upload");
+    // The network came and went during the attempt.
+    rig.core.network_changed(NetworkState::Available);
+    rig.core.network_changed(NetworkState::Unavailable);
+    release.send(()).unwrap();
+    for _ in 0..200 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(sent(), 1, "no try is spent offline");
+    assert!(rig.core.clip_uploads()[0].failed.is_some());
+    rig.core.network_changed(NetworkState::Available);
+    tokio::time::timeout(std::time::Duration::from_secs(5), task)
+        .await
+        .expect("never saved once back")
+        .unwrap();
+    assert_eq!(sent(), 2);
 }

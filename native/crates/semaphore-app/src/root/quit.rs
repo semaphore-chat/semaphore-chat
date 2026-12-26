@@ -1,4 +1,4 @@
-//! Quitting while files are on their way asks first: closing the window when that quits, Quit in
+//! Quitting while files are on their way, or a replay clip waits to be uploaded, asks first: closing the window when that quits, Quit in
 //! the menu, its keys and the tray, and the updater's restart. Closing to the tray doesn't ask,
 //! and neither does a system shutdown, which never comes through here. A Linux desktop such as
 //! KDE closes windows at logout as the close button does, so that asks too (then "Log Out Anyway").
@@ -6,6 +6,7 @@
 use super::AppRoot;
 use gpui_kit::*;
 use semaphore_core::model::OutgoingState;
+use semaphore_core::wording::{CLIP_NOT_UPLOADED, UPLOAD_RUNNING};
 use std::sync::Arc;
 
 /// What "Quit anyway" goes on to do.
@@ -84,6 +85,17 @@ pub(crate) fn quit(cx: &mut App) {
 }
 
 impl AppRoot {
+    /// What quitting now would cost, to ask about: a running upload, or a clip that stopped.
+    fn at_stake(&self, cx: &App) -> Option<&'static str> {
+        if self.uploading(cx) {
+            return Some(UPLOAD_RUNNING);
+        }
+        // A stopped clip is deleted with the app: there is no other copy.
+        self.core(cx)
+            .is_some_and(|core| !core.clip_uploads().is_empty())
+            .then_some(CLIP_NOT_UPLOADED)
+    }
+
     /// A file of some message, in any conversation, is still on its way. One that failed and
     /// waits for Retry is not.
     fn uploading(&self, cx: &App) -> bool {
@@ -95,13 +107,15 @@ impl AppRoot {
                     .files
                     .iter()
                     .any(|file| !matches!(file.state, OutgoingState::Failed { .. }))
+                    // A replay clip made here, on its way to the server.
+                    || core.clip_uploads().iter().any(|clip| clip.failed.is_none())
             })
     }
 
     /// While files are on their way, asks (bringing the window up) and returns true: the caller
     /// leaves the app running. Asking again keeps the one dialog, for the latest request.
     pub(crate) fn hold_quit(&mut self, then: QuitThen, cx: &mut Context<Self>) -> bool {
-        if !self.uploading(cx) {
+        if self.at_stake(cx).is_none() {
             return false;
         }
         self.quit_question = Some(then);
@@ -114,7 +128,7 @@ impl AppRoot {
 
     /// The uploads ended under the question: nothing left to ask, and the app stays open.
     pub(super) fn settle_quit_question(&mut self, cx: &mut Context<Self>) {
-        if self.quit_question.is_some() && !self.uploading(cx) {
+        if self.quit_question.is_some() && self.at_stake(cx).is_none() {
             self.quit_question = None;
             cx.notify();
         }
@@ -122,10 +136,12 @@ impl AppRoot {
 
     pub(super) fn quit_dialog(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.quit_question?;
+        let why = self.at_stake(cx).unwrap_or(UPLOAD_RUNNING);
         let keep = cx.entity().downgrade();
         let anyway = cx.entity().downgrade();
         Some(
             semaphore_ui::quit_question::quit_question(
+                why,
                 move |_, cx| {
                     keep.update(cx, |root, cx| {
                         root.quit_question = None;

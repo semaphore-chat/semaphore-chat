@@ -59,6 +59,7 @@ export class ClipMessageListener {
       },
       // The server writes the text
       linkPreviews: false,
+      clientNonce: event.clientNonce,
     });
 
     this.logger.log(

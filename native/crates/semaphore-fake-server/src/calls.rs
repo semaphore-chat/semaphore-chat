@@ -70,6 +70,7 @@ pub(crate) struct ClipJob {
 /// One `ReplayClip` row, with its file.
 #[derive(Clone, Debug)]
 pub(crate) struct Clip {
+    pub has_voices: bool,
     pub id: String,
     pub file_id: String,
     pub user_id: String,
@@ -109,6 +110,12 @@ pub(crate) struct Calls {
     pub hold_clip_jobs: bool,
     pub held_jobs: Vec<ClipJob>,
     pub clips: Vec<Clip>,
+    /// The message each registered clip made, by (clip, destination): a repeat posts nothing.
+    pub clip_posts: std::collections::BTreeMap<(String, String), String>,
+    /// The `clip_not_posted` control: why a registered clip's message doesn't go.
+    pub clip_not_posted: Option<String>,
+    /// The `lose_clip_answers` control: this many registrations are done and answer 502.
+    pub lose_clip_answers: u32,
     /// Valid join-failure reports, as the backend logs them.
     pub join_failures: Vec<Value>,
     /// When each user sent a report in the last minute, valid or not (the throttle's count).
@@ -813,6 +820,7 @@ pub(crate) fn store_clip(
         filename,
         name: None,
         size: CLIP_MP4.len() as i64,
+        has_voices: false,
     };
     lock(&inner.calls).clips.push(clip.clone());
     clip
@@ -1275,6 +1283,127 @@ pub(crate) fn segments_ready(inner: &Inner, segments: usize) -> bool {
     true
 }
 
+// ----- Clips the app made -----------------------------------------------------------------------
+
+/// `RegisterClipDto`, as `ClipUploadService.registerClip` takes it.
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Register {
+    pub file_id: String,
+    pub channel_id: Option<String>,
+    pub name: Option<String>,
+    pub has_voices: bool,
+    pub destination: Option<String>,
+    pub target_channel_id: Option<String>,
+    pub target_direct_message_group_id: Option<String>,
+}
+
+/// Makes a clip of the caller's upload and posts it if asked. Asking again for the same file
+/// gives the same clip and the same message. Returns the clip, its message and why it has none.
+pub(crate) fn register_clip(
+    inner: &Inner,
+    user_id: &str,
+    body: &Register,
+) -> Result<(Clip, Option<String>, Option<String>), Refusal> {
+    let not_found = || {
+        (
+            404,
+            "CLIP_UPLOAD_NOT_FOUND",
+            "That upload could not be found.".to_owned(),
+        )
+    };
+    // Someone else's file answers like a missing one
+    let (filename, size) = lock(&inner.data)
+        .files
+        .get(&body.file_id)
+        .filter(|file| file.uploaded_by == user_id && file.resource_type == "REPLAY_CLIP")
+        .map(|file| (file.filename.clone(), file.bytes.len() as i64))
+        .ok_or_else(not_found)?;
+    let destination = body.destination.as_deref().unwrap_or("library");
+    let existing = lock(&inner.calls)
+        .clips
+        .iter()
+        .find(|clip| clip.file_id == body.file_id)
+        .cloned();
+    let clip = match existing {
+        Some(clip) => clip,
+        None => {
+            if let Some(channel) = &body.channel_id
+                && inner.scenario.channel(channel).is_none()
+            {
+                return Err((
+                    403,
+                    "FORBIDDEN",
+                    "You don't have permission to capture replays in this channel".to_owned(),
+                ));
+            }
+            check_destination(
+                inner,
+                destination,
+                body.target_channel_id.as_deref(),
+                body.target_direct_message_group_id.as_deref(),
+                (
+                    "That channel could not be found.",
+                    "You don't have permission to post in that conversation.",
+                ),
+            )
+            .map_err(|(status, _, message)| (status, "CLIP_DESTINATION_REFUSED", message))?;
+            let id = lock(&inner.calls).new_id("clip");
+            let mut clip = Clip {
+                id,
+                file_id: body.file_id.clone(),
+                user_id: user_id.to_owned(),
+                channel_id: body.channel_id.clone(),
+                duration_seconds: 3,
+                is_public: false,
+                captured_at: inner.now(),
+                filename,
+                name: None,
+                size,
+                has_voices: body.has_voices,
+            };
+            lock(&inner.calls).clips.push(clip.clone());
+            if let Some(name) = &body.name {
+                set_name(inner, &mut clip, name);
+            }
+            clip
+        }
+    };
+    let target = body
+        .target_channel_id
+        .as_ref()
+        .or(body.target_direct_message_group_id.as_ref());
+    let Some(target) = target.filter(|_| destination != "library") else {
+        return Ok((clip, None, None));
+    };
+    let key = (clip.id.clone(), target.clone());
+    if let Some(message) = lock(&inner.calls).clip_posts.get(&key) {
+        return Ok((clip, Some(message.clone()), None));
+    }
+    let refused = lock(&inner.calls).clip_not_posted.clone();
+    if let Some(reason) = refused {
+        return Ok((clip, None, Some(reason)));
+    }
+    let message = post_clip_message(
+        inner,
+        &clip,
+        destination,
+        body.target_channel_id.as_deref(),
+        body.target_direct_message_group_id.as_deref(),
+    );
+    match message {
+        Some(message) => {
+            lock(&inner.calls).clip_posts.insert(key, message.clone());
+            Ok((clip, Some(message), None))
+        }
+        None => Ok((
+            clip,
+            None,
+            Some("The message could not be sent.".to_owned()),
+        )),
+    }
+}
+
 // ----- Clip library ----------------------------------------------------------------------------
 
 /// `ClipResponseDto`.
@@ -1291,7 +1420,16 @@ pub(crate) fn clip_json(clip: &Clip) -> Value {
         "filename": clip.filename,
         "name": clip.name,
         "hasThumbnail": false,
+        "hasVoices": clip.has_voices,
     })
+}
+
+/// Whether this answer is one the `lose_clip_answers` control takes.
+pub(crate) fn loses_clip_answer(inner: &Inner) -> bool {
+    let mut calls = lock(&inner.calls);
+    let lose = calls.lose_clip_answers > 0;
+    calls.lose_clip_answers = calls.lose_clip_answers.saturating_sub(1);
+    lose
 }
 
 /// A user's clips, newest first; `public_only` for someone else's profile.

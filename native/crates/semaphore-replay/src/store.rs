@@ -145,6 +145,16 @@ impl Store {
         live.map(|e| e.bytes).sum()
     }
 
+    pub fn video_span(&self, part: u32) -> Option<(u64, u64)> {
+        let video = || {
+            self.entries.iter().filter(move |e| {
+                e.part == part && !e.pending_delete && matches!(e.track, Track::Video)
+            })
+        };
+        let first = video().map(|e| e.first).min()?;
+        Some((first, video().map(|e| e.last).max()?))
+    }
+
     pub fn take_snapshot(&mut self, part: u32) -> Vec<HeldFile> {
         let mut held: Vec<HeldFile> = self
             .entries
@@ -320,6 +330,18 @@ impl Snapshot {
                 last: h.last,
             })
             .collect()
+    }
+
+    /// The size of the picture's and the share sound's files that have anything between the two
+    /// times: no clip of that range with no voices is larger.
+    pub fn share_bytes_between(&self, start: u64, end: u64) -> u64 {
+        let store = self.store.lock().unwrap();
+        self.held
+            .iter()
+            .filter(|h| matches!(h.track, Track::Video | Track::ShareSound))
+            .filter(|h| h.last >= start && h.first <= end && store.contains(h.id))
+            .map(|h| h.bytes)
+            .sum()
     }
 
     /// The track's files still held, oldest first, each with how far to read it and the time

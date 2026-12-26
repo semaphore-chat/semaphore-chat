@@ -76,6 +76,14 @@ export class OidcSettingsService {
     this.box = new SecretBox(this.config.get<string>('JWT_SECRET') ?? '');
   }
 
+  /**
+   * This server's public address (PUBLIC_APP_URL, else the saved setting), or
+   * null when it knows none.
+   */
+  async publicAddress(): Promise<string | null> {
+    return this.baseUrl((await this.read()).publicUrl);
+  }
+
   /** The provider, or null while provider sign-in can't be used. */
   async getProvider(): Promise<ActiveOidcProvider | null> {
     const row = await this.read();

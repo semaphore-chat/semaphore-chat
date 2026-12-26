@@ -64,6 +64,10 @@ pub mod quit;
 mod recent_emoji;
 pub mod rejoin;
 pub mod replay;
+#[cfg(test)]
+pub(crate) use replay::save_clip;
+#[cfg(test)]
+pub(crate) use server::tests::{TestClock, TestSecrets};
 pub mod roles;
 pub mod server;
 pub mod server_account;
@@ -280,6 +284,8 @@ impl AppRoot {
                 heartbeat: config.heartbeat,
                 video_sources: config.video_sources.clone(),
                 screen_capture: config.screen_capture.clone(),
+                system_audio: config.system_audio.clone(),
+                cache_dir: config.cache_dir.clone(),
             },
             activity.clone(),
         );

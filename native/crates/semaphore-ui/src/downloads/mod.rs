@@ -42,12 +42,50 @@ pub const WAITING: &str = "Waiting for the server";
 /// A running download whose connection broke.
 pub const RECONNECTING: &str = "Reconnecting";
 
+/// The buttons of a clip whose upload stopped, in the dialog, the stack and the notice.
+pub const RETRY: &str = "Retry";
+pub const DOWNLOAD_INSTEAD: &str = "Download instead";
+pub const SAVE_TO_LIBRARY: &str = "Save to my library";
+pub const DISCARD_CLIP: &str = "Discard clip";
+
 /// The words of the stack of running downloads.
 pub const STACK_WORDS: TransferWords = TransferWords {
     title: STACK_TITLE,
     cancel: CANCEL,
     hide: HIDE,
+    retry: RETRY,
+    download: DOWNLOAD_INSTEAD,
+    library: SAVE_TO_LIBRARY,
+    discard: DISCARD_CLIP,
     more: and_more,
+};
+
+/// The same stack while it holds replay clips on their way up, alone or with downloads.
+pub const UPLOAD_STACK_WORDS: TransferWords = TransferWords {
+    title: "Uploading",
+    cancel: CANCEL,
+    hide: HIDE,
+    retry: RETRY,
+    download: DOWNLOAD_INSTEAD,
+    library: SAVE_TO_LIBRARY,
+    discard: DISCARD_CLIP,
+    more: and_more,
+};
+pub const TRANSFER_STACK_WORDS: TransferWords = TransferWords {
+    title: "Transfers",
+    cancel: CANCEL,
+    hide: HIDE,
+    retry: RETRY,
+    download: DOWNLOAD_INSTEAD,
+    library: SAVE_TO_LIBRARY,
+    discard: DISCARD_CLIP,
+    more: and_more,
+};
+
+/// The same stack while all it holds is clips whose upload stopped.
+pub const STOPPED_STACK_WORDS: TransferWords = TransferWords {
+    title: "Not uploaded",
+    ..STACK_WORDS
 };
 
 pub fn and_more(count: usize) -> String {

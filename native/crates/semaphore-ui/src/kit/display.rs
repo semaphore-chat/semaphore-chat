@@ -2161,6 +2161,7 @@ pub struct Toast {
     message: SharedString,
     tone: ToastTone,
     action: Option<(SharedString, Handler)>,
+    also: Vec<(SharedString, Handler)>,
     on_close: Option<Handler>,
     announce: bool,
     /// A child for the surface tests.
@@ -2182,6 +2183,7 @@ impl Toast {
             message: message.into(),
             tone: ToastTone::Neutral,
             action: None,
+            also: Vec::new(),
             on_close: None,
             announce: true,
             #[cfg(test)]
@@ -2202,6 +2204,16 @@ impl Toast {
         handler: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Self {
         self.action = Some((label.into(), Rc::new(handler)));
+        self
+    }
+
+    /// A further action beside [`Toast::action`]. With any, the actions go on their own line.
+    pub fn also(
+        mut self,
+        label: impl Into<SharedString>,
+        handler: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.also.push((label.into(), Rc::new(handler)));
         self
     }
 
@@ -2235,19 +2247,32 @@ impl RenderOnce for Toast {
             .aria_label(self.message.clone())
             .when_some(live_of(role), |toast, live| toast.aria_live(live))
             .children(mark.map(|(icon, tone)| Icon::new(icon).size(ICON_LG).color(tone)))
-            .child(div().flex_1().min_w_0().child(self.message))
             .map(|toast| {
-                #[cfg(test)]
-                let toast = toast.children(self.probe);
-                toast
+                let message = div().flex_1().min_w_0().child(self.message);
+                let mut actions = self.action.into_iter().chain(self.also).enumerate().map(
+                    |(at, (label, handler))| {
+                        let id = match at {
+                            0 => format!("{base}-action"),
+                            at => format!("{base}-action-{at}"),
+                        };
+                        div()
+                            .flex_shrink_0()
+                            .child(action_button(id.into(), label, handler))
+                    },
+                );
+                let first = actions.next();
+                let rest: Vec<Div> = actions.collect();
+                if rest.is_empty() {
+                    let toast = toast.child(message);
+                    #[cfg(test)]
+                    let toast = toast.children(self.probe);
+                    toast.children(first)
+                } else {
+                    let row = div().flex().flex_wrap().children(first).children(rest);
+                    let column = div().flex().flex_col().flex_1().min_w_0();
+                    toast.child(column.child(message).child(row))
+                }
             })
-            .children(self.action.map(|(label, handler)| {
-                div().flex_shrink_0().child(action_button(
-                    format!("{base}-action").into(),
-                    label,
-                    handler,
-                ))
-            }))
             .children(self.on_close.map(|handler| {
                 div()
                     .flex_shrink_0()

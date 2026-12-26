@@ -520,6 +520,9 @@ model InstanceSettings {
 
   // Off: a password can no longer start a session (see OidcSettings)
   passwordSignIn Boolean @default(true)
+
+  // A signed-in device may show a code that signs another one in
+  deviceLinkSignIn Boolean @default(true)
 }
 
 /// A link between an account and one person at an OpenID Connect provider
@@ -918,6 +921,7 @@ model ReplayClip {
   durationSeconds Int // Duration of the clip in seconds
   name            String? // Given by its owner; null: never named
   isPublic        Boolean  @default(false) // Show on user's public profile
+  hasVoices       Boolean  @default(false) // Anyone's voice is in it (the owner's too), as the app that made it said
   capturedAt      DateTime @default(now())
 
   channel Channel? @relation("ReplayClipChannel", fields: [channelId], references: [id], onDelete: SetNull)

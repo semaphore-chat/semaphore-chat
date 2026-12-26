@@ -111,7 +111,7 @@ use publishing::*;
 use rejoin::*;
 use remote::*;
 use replay::ReplayControl;
-pub use replay::{ReplayOptions, ReplaySnapshot, ReplayStatus};
+pub use replay::{ReplayKeep, ReplayOptions, ReplaySnapshot, ReplayStatus};
 use room_events::*;
 use screen::*;
 use sounds::*;

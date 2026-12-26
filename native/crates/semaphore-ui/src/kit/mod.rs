@@ -136,7 +136,9 @@ pub use split::{SplitHandle, split_key};
 pub use surface::{Surface, SurfaceScope};
 pub use tabs::{TabItem, Tabs, TabsVariant};
 pub use theme_grid::{ThemeGrid, ThemeTile};
-pub use transfers::{SHOWN_TRANSFERS, TransferRow, TransferStack, TransferWords};
+pub use transfers::{
+    RowAction, RowControls, SHOWN_TRANSFERS, TransferRow, TransferStack, TransferWords,
+};
 pub use tri_state::{SegmentPaint, TriState, TriStateValue, segment_paint};
 pub use typography::{Variant, link, text};
 

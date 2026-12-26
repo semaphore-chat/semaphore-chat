@@ -24,9 +24,13 @@ describe('assertFilesAttachable', () => {
         id: { in: ['a', 'b'] },
         uploadedById: 'user-1',
         deletedAt: null,
-        resourceType: {
-          in: [ResourceType.MESSAGE_ATTACHMENT, ResourceType.REPLAY_CLIP],
-        },
+        OR: [
+          { resourceType: ResourceType.MESSAGE_ATTACHMENT },
+          {
+            resourceType: ResourceType.REPLAY_CLIP,
+            replayClips: { some: {} },
+          },
+        ],
       },
     });
   });
