@@ -12210,6 +12210,7 @@
         "properties": {
           "code": {
             "type": "string",
+            "maxLength": 64,
             "description": "Invite code. Required when the instance is invite-only; optional when registration is open."
           },
           "username": {

@@ -25,6 +25,7 @@ import {
   EpochBump,
   PermissionsCacheService,
 } from '@/roles/permissions-cache.service';
+import { deleteInvitesOnlyFor } from '@/invite/invite-lifecycle.util';
 
 @Injectable()
 export class CommunityService {
@@ -508,6 +509,9 @@ export class CommunityService {
       await tx.membership.deleteMany({
         where: { communityId: id },
       });
+
+      // Late, so little else is waited for while the invite rows are locked
+      await deleteInvitesOnlyFor(tx, id);
 
       await tx.community.delete({
         where: { id },

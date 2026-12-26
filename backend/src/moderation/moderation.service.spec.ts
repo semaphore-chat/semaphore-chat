@@ -129,6 +129,8 @@ describe('ModerationService', () => {
         findUnique: jest.fn().mockResolvedValue(null),
         upsert: jest.fn().mockResolvedValue({}),
       },
+      instanceInvite: { updateMany: jest.fn() },
+      instanceInviteDefaultCommunity: { deleteMany: jest.fn() },
       channelMembership: {
         deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
       },
@@ -173,6 +175,8 @@ describe('ModerationService', () => {
           findUnique: jest.fn().mockResolvedValue(null),
           upsert: jest.fn().mockResolvedValue({}),
         },
+        instanceInvite: { updateMany: jest.fn() },
+        instanceInviteDefaultCommunity: { deleteMany: jest.fn() },
         channelMembership: {
           deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
         },
@@ -517,6 +521,8 @@ describe('ModerationService', () => {
           findUnique: jest.fn().mockResolvedValue(null),
           upsert: jest.fn().mockResolvedValue({}),
         },
+        instanceInvite: { updateMany: jest.fn() },
+        instanceInviteDefaultCommunity: { deleteMany: jest.fn() },
         channelMembership: {
           deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
         },
@@ -685,6 +691,8 @@ describe('ModerationService', () => {
           findUnique: jest.fn().mockResolvedValue(null),
           upsert: jest.fn().mockResolvedValue({}),
         },
+        instanceInvite: { updateMany: jest.fn() },
+        instanceInviteDefaultCommunity: { deleteMany: jest.fn() },
         channelMembership: {
           deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
         },

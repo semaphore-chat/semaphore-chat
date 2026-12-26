@@ -244,7 +244,8 @@ export class MembershipService {
           'User is already a member of this community',
         );
       }
-      if (isPrismaError(error, 'P2025')) {
+      // P2003: the account was deleted while joining
+      if (isPrismaError(error, 'P2025') || isPrismaError(error, 'P2003')) {
         throw new NotFoundException('User or community not found');
       }
 
@@ -306,15 +307,28 @@ export class MembershipService {
     // disabled, expired or used up (otherwise a kicked member could rejoin). If
     // every join below then fails (e.g. banned everywhere) the use stays
     // consumed: the invite was valid and the user took part in it.
-    const redemption = await this.databaseService.$transaction((tx) =>
-      this.inviteService.redeemForExistingUser(tx, invite.code, userId),
+    const { redemption, named } = await this.databaseService.$transaction(
+      async (tx) => {
+        const redemption = await this.inviteService.redeemForExistingUser(
+          tx,
+          invite.code,
+          userId,
+        );
+        // Read under the invite's lock: what it names may have changed since
+        const named = await tx.instanceInviteDefaultCommunity.findMany({
+          where: { inviteId: invite.id },
+          select: { communityId: true },
+        });
+        return { redemption, named };
+      },
     );
     if (redemption === 'unusable') {
       // Same answer as registration gives for an invite that can't be used.
       throw new NotFoundException('No invite found for the provided code.');
     }
 
-    for (const community of pending) {
+    const stillNamed = new Set(named.map((entry) => entry.communityId));
+    for (const community of pending.filter(({ id }) => stillNamed.has(id))) {
       try {
         await this.create({ userId, communityId: community.id });
         joined.push(community);

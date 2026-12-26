@@ -474,6 +474,10 @@ describe('MembershipService', () => {
       ...communityIds: string[]
     ): InstanceInviteWithRelations => {
       const invite = InstanceInviteFactory.build({ code: 'INV' });
+      // What the invite still names once it is redeemed
+      mockDatabase.instanceInviteDefaultCommunity.findMany.mockResolvedValue(
+        communityIds.map((communityId) => ({ communityId })),
+      );
       return {
         ...invite,
         defaultCommunities: communityIds.map((communityId) => ({
@@ -491,7 +495,9 @@ describe('MembershipService', () => {
       ids.map((id) => ({ id, name: `name-${id}` }));
 
     beforeEach(() => {
-      mockDatabase.$transaction.mockImplementation((cb: any) => cb({}));
+      mockDatabase.$transaction.mockImplementation((cb: any) =>
+        cb(mockDatabase),
+      );
       inviteService.validateInviteCode.mockReset();
       inviteService.redeemForExistingUser.mockReset();
       inviteService.redeemForExistingUser.mockResolvedValue('redeemed');
@@ -521,6 +527,25 @@ describe('MembershipService', () => {
         communityId: 'c1',
       });
       expect(inviteService.redeemForExistingUser).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves out a community the invite stopped naming before the use', async () => {
+      inviteService.validateInviteCode.mockResolvedValue(inviteFor('c1', 'c2'));
+      mockDatabase.instanceInviteDefaultCommunity.findMany.mockResolvedValue([
+        { communityId: 'c2' },
+      ]);
+      mockDatabase.community.findMany.mockResolvedValue(
+        communities('c1', 'c2'),
+      );
+      mockDatabase.membership.findMany.mockResolvedValue([]);
+      const create = jest
+        .spyOn(service, 'create')
+        .mockResolvedValue(joinedOk());
+
+      const result = await service.acceptInvite('INV', 'u1');
+
+      expect(result.joined).toEqual([{ id: 'c2', name: 'name-c2' }]);
+      expect(create).toHaveBeenCalledTimes(1);
     });
 
     it('does not spend a use when the user is already in every community', async () => {
