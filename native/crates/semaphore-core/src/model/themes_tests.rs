@@ -127,6 +127,7 @@ fn themed(mode: ThemeMode, match_system: bool, dark: Option<&str>) -> Appearance
             custom_intensity: ThemeIntensity::Balanced,
             custom_dark: None,
             custom_light: None,
+            served_mode: None,
         }),
         ..Appearance::default()
     }

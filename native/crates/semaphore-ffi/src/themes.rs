@@ -168,6 +168,7 @@ mod tests {
                 custom_intensity: ThemeIntensity::Minimal,
                 custom_dark: None,
                 custom_light: None,
+                served_mode: None,
             }),
             ..Appearance::default()
         }

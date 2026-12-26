@@ -143,11 +143,15 @@ class SettingsFlowJvmTest {
         appearance.resetCustom(dark)
         until("the reset") { settings().customDark == null }
 
+        // The saves before this one are answered, so the fault below is this pick's.
+        control(url, "idle", "{}")
         control(url, "fail_route", """{"operationId":"AppearanceSettingsController_updateSettings","status":500,"code":"INTERNAL"}""")
         appearance.pickTheme(dark, "ember")
         until("the failed save") { store.appearanceView.value.saveFailed }
+        assertEquals("a refused pick stays on screen", "ember", settings().dark)
         appearance.retrySave()
-        until("the retried save") { !store.appearanceView.value.saveFailed && settings().dark == "ember" }
+        until("the retried save") { !store.appearanceView.value.saveFailed }
+        assertEquals("ember", settings().dark)
     }
 
     @Test
