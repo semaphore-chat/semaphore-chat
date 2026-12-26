@@ -315,13 +315,18 @@ export function RoomShareVolumeButton({ identity, name }: { identity: string; na
   const label = `Stream volume for ${name}`;
   return (
     <>
-      <IconButton
-        icon={stream.muted ? 'VolumeX' : 'Volume2'}
-        label={label}
-        size="sm"
-        variant="soft"
-        onClick={(event) => setAnchor(event.currentTarget)}
-      />
+      {/* A muted share keeps its mark on the tile (MediaTile's `data-kit-keep`). */}
+      <span data-kit-keep={stream.muted || undefined} style={{ display: 'contents' }}>
+        <IconButton
+          icon={stream.muted ? 'VolumeX' : 'Volume2'}
+          label={label}
+          size="sm"
+          variant="soft"
+          aria-haspopup="dialog"
+          aria-expanded={anchor !== null}
+          onClick={(event) => setAnchor(event.currentTarget)}
+        />
+      </span>
       <Popover open={anchor !== null} anchor={anchor} onClose={() => setAnchor(null)} label={label} placement="top-end">
         <RoomShareVolumeView
           percent={stream.percent}

@@ -4,10 +4,11 @@
  * clip does afterwards is `replayClipJobs`.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   channelsControllerFindAllForCommunityOptions,
   directMessagesControllerFindUserDmGroupsOptions,
+  livekitControllerGetMyClipsOptions,
 } from '../api-client/@tanstack/react-query.gen';
 import { livekitControllerCaptureReplayAsync } from '../api-client/sdk.gen';
 import type { LivekitControllerCaptureReplayAsyncData } from '../api-client/types.gen';
@@ -19,7 +20,7 @@ import {
   retryOnceIfReplayBusy,
   ReplayHttpError,
 } from '../utils/replayRequest';
-import { downloadBlob } from '../utils/format';
+import { saveFile } from '../utils/saveFile';
 import { getApiUrl } from '../config/env';
 import { getAccessToken } from '../utils/tokenService';
 import { fetchWithSession } from '../utils/authenticatedFetch';
@@ -27,7 +28,8 @@ import { showNotice } from '../contexts/noticeChannel';
 import type { Channel } from '../types/channel.type';
 import type { DirectMessageGroup } from '../types/direct-message.type';
 import { logger } from '../utils/logger';
-import { addClipJob } from './replayClipJobs';
+import { addClipJob, unwatchClipJob } from './replayClipJobs';
+import { defaultClipName } from './clips';
 
 export type ReplayMinutes = 1 | 2 | 5 | 10;
 export type ReplayDestination = 'library' | 'channel' | 'dm' | 'download';
@@ -58,11 +60,25 @@ export function useReplayCapture({ open, communityId, onClose }: UseReplayCaptur
   // the preview snapshot the custom range refers to
   const [snapshotId, setSnapshotId] = useState<string | null>(null);
 
+  // What the clip will be called; empty takes the default.
+  const [name, setName] = useState('');
+  // The queued clip the dialog waits for, and then its id once saved
+  /** The queued clip the dialog waits for; `error`: saved but not posted; `lost`: its end may never come. */
+  const [job, setJob] = useState<{
+    jobId: string;
+    name: string;
+    clipId?: string;
+    error?: string;
+    lost?: boolean;
+  } | null>(null);
+  // How much of the buffer a new trim starts with: a previewed preset's length, else a minute
+  const [trimSeconds, setTrimSeconds] = useState(60);
   // A busy server (503) says when to come back: show it, then retry once.
   const onBusy = useCallback((message: string) => showNotice(message, 'info'), []);
   // The request in flight (with its busy wait); closing the dialog aborts it,
   // so nothing is saved, posted or downloaded after the user has left.
   const requestRef = useRef<AbortController | null>(null);
+  const openingRef = useRef(0);
   const newRequest = () => {
     requestRef.current?.abort();
     requestRef.current = new AbortController();
@@ -78,6 +94,9 @@ export function useReplayCapture({ open, communityId, onClose }: UseReplayCaptur
       callReplayApi(() => livekitControllerCaptureReplayAsync({ body, signal }), onBusy, { signal }),
   });
 
+  const queryClient = useQueryClient();
+  const myClips = () => queryClient.fetchQuery({ ...livekitControllerGetMyClipsOptions(), staleTime: 0 });
+
   const changeRange = useCallback((start: number, end: number) => {
     setRange({ start, end });
   }, []);
@@ -86,12 +105,16 @@ export function useReplayCapture({ open, communityId, onClose }: UseReplayCaptur
   useEffect(() => {
     if (open) {
       setDuration(5);
+      setName('');
+      setJob(null);
+      setTrimSeconds(60);
       setDestination('library');
       setChannelId('');
       setDmGroupId('');
       setCustomTrim(false);
       setRange({ start: 0, end: 60 });
       setSnapshotId(null);
+      openingRef.current = Date.now();
     }
   }, [open]);
 
@@ -107,9 +130,9 @@ export function useReplayCapture({ open, communityId, onClose }: UseReplayCaptur
   const textChannels: Channel[] = channelsQuery.data?.filter((ch: Channel) => ch.type !== 'VOICE') || [];
   const dms: DirectMessageGroup[] = dmsQuery.data ?? [];
 
-  // Downloads the replay via blob (with authentication). The file type
+  // Fetches the replay as a blob (with authentication). The file type
   // follows the response: MP4 for an H.264 share, WebM for an older one.
-  const downloadReplay = async (url: string, signal: AbortSignal) => {
+  const fetchReplay = async (url: string, signal: AbortSignal) => {
     if (!getAccessToken()) {
       throw new Error('Not authenticated');
     }
@@ -125,17 +148,22 @@ export function useReplayCapture({ open, communityId, onClose }: UseReplayCaptur
       throw await ReplayHttpError.from(response);
     }
 
-    const extension = replayFileExtension(response.headers.get('Content-Type'));
     const blob = await response.blob();
-    if (signal.aborted) return;
-    const blobUrl = URL.createObjectURL(blob);
+    signal.throwIfAborted();
+    return new Blob([blob], { type: response.headers.get('Content-Type') ?? blob.type });
+  };
 
-    try {
-      downloadBlob(blobUrl, `replay-${Date.now()}.${extension}`);
-    } finally {
-      // Always clean up blob URL to prevent memory leaks
-      URL.revokeObjectURL(blobUrl);
-    }
+  // Closed (or gone) while the clip is still made: say so, and its end comes as a notice
+  const waitingFor = job !== null && job.clipId === undefined ? job.jobId : null;
+  useEffect(() => {
+    if (!open || waitingFor === null) return;
+    return () => unwatchClipJob(waitingFor);
+  }, [open, waitingFor]);
+
+  /** Cancel, Close or Done. */
+  const close = () => {
+    if (waitingFor !== null && !job?.lost) showNotice("Making your clip. We'll let you know when it's saved.", 'info');
+    onClose();
   };
 
   const capture = async () => {
@@ -158,10 +186,20 @@ export function useReplayCapture({ open, communityId, onClose }: UseReplayCaptur
           // A trim downloads the same range it would cut into a clip; the
           // server ignores the preset when a range is sent.
           const query = customTrim
-            ? `startSeconds=${range.start}&endSeconds=${range.end}`
+            ? `startSeconds=${range.start}&endSeconds=${range.end}${snapshotId ? `&snapshotId=${snapshotId}` : ''}`
             : `durationMinutes=${duration}`;
-          await downloadReplay(`/livekit/replay/stream?${query}`, signal);
+          const url = `/livekit/replay/stream?${query}`;
+          // Keyed to this opening of the dialog: a file kept for the next tap is never an older recording.
+          const outcome = await saveFile(
+            `replay:${openingRef.current}:${url}`,
+            (blob) => `replay-${Date.now()}.${replayFileExtension(blob.type)}`,
+            () => fetchReplay(url, signal),
+          );
           if (signal.aborted) return;
+          if (outcome === 'tap-again') {
+            showNotice('The replay is ready. Press Download again to save it.', 'info');
+            return;
+          }
           showNotice('Replay clip downloaded successfully!', 'success');
           onClose();
         } catch (error) {
@@ -190,16 +228,43 @@ export function useReplayCapture({ open, communityId, onClose }: UseReplayCaptur
             ...(destination === 'dm' && { targetDirectMessageGroupId: dmGroupId }),
           };
 
+      const clipName = name.trim() || defaultClipName(new Date());
+      // The clips there were before this one, to know it by if its event is lost
+      const before = myClips().then(
+        (clips) => new Set(clips.map((clip) => clip.id)),
+        () => undefined,
+      );
+      const findClip = async () => {
+        const known = await before;
+        if (known === undefined) return undefined;
+        const clips = await myClips();
+        return clips.find((clip) => clip.name === clipName && !known.has(clip.id))?.id;
+      };
       const { jobId } = await captureReplayAsync({
         body: {
           ...captureRequest,
+          name: clipName,
           ...(customTrim && snapshotId && { snapshotId }),
         },
         signal,
       });
-      addClipJob(jobId);
-      showNotice("Making your clip. We'll let you know when it's saved.", 'info');
-      onClose();
+      // Closed while the request was out: its end is a notice
+      if (signal.aborted) return addClipJob(jobId, null, findClip);
+      setJob({ jobId, name: clipName });
+      addClipJob(
+        jobId,
+        (end) => {
+          if ('lost' in end) {
+            setJob({ jobId, name: clipName, lost: true });
+            return;
+          }
+          if ('error' in end) showNotice(end.error, 'error');
+          // Saved, even if not posted: show it. Else back to the form, as it was
+          if (end.clipId === undefined) setJob(null);
+          else setJob({ jobId, name: clipName, clipId: end.clipId, error: 'error' in end ? end.error : undefined });
+        },
+        findClip,
+      );
     } catch (error: unknown) {
       if (isAbortError(error) || signal.aborted) return;
       logger.error('Failed to capture replay:', error);
@@ -208,6 +273,12 @@ export function useReplayCapture({ open, communityId, onClose }: UseReplayCaptur
   };
 
   return {
+    name,
+    setName,
+    job,
+    close,
+    trimSeconds,
+    setTrimSeconds,
     duration,
     setDuration,
     destination,

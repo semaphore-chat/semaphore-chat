@@ -952,6 +952,30 @@ fn a_file_is_checked_against_its_types_cap(cx: &mut TestAppContext) {
     );
 }
 
+/// A current server sends its one limit for every type: a picture goes up to it too.
+#[gpui_kit::test]
+fn one_limit_holds_for_every_type(cx: &mut TestAppContext) {
+    const MB: u64 = 1024 * 1024;
+    let rig = rig_with_limit(cx, Some(1024 * MB));
+    rig.with(cx, |composer, _, cx| {
+        composer.update(cx, |c, _| {
+            c.attachment_type_caps = Some(semaphore_core::model::AttachmentTypeCaps {
+                image_bytes: 1024 * MB,
+                video_bytes: 1024 * MB,
+                audio_bytes: 1024 * MB,
+                document_bytes: 1024 * MB,
+            })
+        })
+    });
+    add_files(&rig, cx, vec![sized("photo.png", 1024 * MB)]);
+    assert_eq!(toast(&rig, cx), None);
+    add_files(&rig, cx, vec![sized("big.png", 1024 * MB + 1)]);
+    assert_eq!(
+        toast(&rig, cx).as_deref(),
+        Some("File \"big.png\" exceeds the 1 GB size limit")
+    );
+}
+
 #[gpui_kit::test]
 fn attaching_can_be_turned_off(cx: &mut TestAppContext) {
     let rig = rig(cx);

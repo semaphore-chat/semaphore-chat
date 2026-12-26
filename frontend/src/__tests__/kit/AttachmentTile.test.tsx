@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, screen } from '@testing-library/react';
+import { act, fireEvent, screen } from '@testing-library/react';
 import { AttachmentTile, MessageRow } from '../../kit';
 import { IMAGE_FALLBACK, IMAGE_MAX, imageBox } from '../../kit/chat/attachmentBox';
 import { renderWithKit } from '../test-utils/renderWithKit';
@@ -71,5 +71,60 @@ describe('AttachmentTile', () => {
       />,
     );
     expect(screen.getByRole('button', { name: 'Download n.txt' })).toHaveAttribute('tabindex', '-1');
+  });
+});
+
+describe('AttachmentTile audio recovery', () => {
+  const player = (props: { onPlayError?: () => Promise<boolean>; onLoadError?: () => void }) => {
+    renderWithKit(<AttachmentTile kind="audio" name="song.ogg" src="/api/file/f-a" onOpen={() => undefined} {...props} />);
+    const audio = document.querySelector('audio')!;
+    let at = 0;
+    Object.defineProperty(audio, 'currentTime', { get: () => at, set: (v: number) => void (at = v), configurable: true });
+    Object.defineProperty(audio, 'paused', { get: () => false, configurable: true });
+    // A reload starts the element over, as a browser does.
+    audio.load = vi.fn(() => void (at = 0));
+    return audio;
+  };
+  const settle = () => act(async () => undefined);
+
+  it('reloads a failed player at the same position, and again once it has played on', async () => {
+    const renew = vi.fn(async () => true);
+    const gaveUp = vi.fn();
+    const audio = player({ onPlayError: renew, onLoadError: gaveUp });
+    audio.currentTime = 42;
+    fireEvent.error(audio);
+    await settle();
+    expect(audio.load).toHaveBeenCalledTimes(1);
+    fireEvent.loadedMetadata(audio);
+    expect(audio.currentTime).toBe(42);
+    audio.currentTime = 50;
+    fireEvent.timeUpdate(audio);
+    fireEvent.error(audio);
+    await settle();
+    expect(audio.load).toHaveBeenCalledTimes(2);
+    fireEvent.loadedMetadata(audio);
+    expect(audio.currentTime).toBe(50);
+    expect(gaveUp).not.toHaveBeenCalled();
+  });
+
+  it('gives up on a second failure with nothing played in between', async () => {
+    const renew = vi.fn(async () => true);
+    const gaveUp = vi.fn();
+    const audio = player({ onPlayError: renew, onLoadError: gaveUp });
+    fireEvent.error(audio);
+    await settle();
+    fireEvent.error(audio);
+    await settle();
+    expect(renew).toHaveBeenCalledTimes(1);
+    expect(gaveUp).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives up when the file cannot be read', async () => {
+    const gaveUp = vi.fn();
+    const audio = player({ onPlayError: async () => false, onLoadError: gaveUp });
+    fireEvent.error(audio);
+    await settle();
+    expect(audio.load).not.toHaveBeenCalled();
+    expect(gaveUp).toHaveBeenCalledTimes(1);
   });
 });

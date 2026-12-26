@@ -214,9 +214,39 @@ pub mod enums {
     }
 
     tolerant_string_enum! {
+        /// `ClientType`
+        ClientType {
+            Web = "web",
+            Electron = "electron",
+            DesktopNative = "desktop-native",
+            MobileNative = "mobile-native",
+        }
+    }
+
+    tolerant_string_enum! {
         /// `CodeChallengeMethod`
         CodeChallengeMethod {
             S256 = "S256",
+        }
+    }
+
+    tolerant_string_enum! {
+        /// `DeviceLinkPollStatus`
+        DeviceLinkPollStatus {
+            Waiting = "waiting",
+            Approved = "approved",
+            Refused = "refused",
+            Expired = "expired",
+        }
+    }
+
+    tolerant_string_enum! {
+        /// `DeviceLinkStatus`
+        DeviceLinkStatus {
+            Waiting = "waiting",
+            Scanned = "scanned",
+            Approved = "approved",
+            Done = "done",
         }
     }
 
@@ -249,6 +279,8 @@ pub mod enums {
             UploadTargetNotAllowed = "UPLOAD_TARGET_NOT_ALLOWED",
             StorageQuotaExceeded = "STORAGE_QUOTA_EXCEEDED",
             ReplayUnsupportedCodec = "REPLAY_UNSUPPORTED_CODEC",
+            ClipUploadNotFound = "CLIP_UPLOAD_NOT_FOUND",
+            ClipDestinationRefused = "CLIP_DESTINATION_REFUSED",
             InviteNotFound = "INVITE_NOT_FOUND",
             InviteExpired = "INVITE_EXPIRED",
             InviteExhausted = "INVITE_EXHAUSTED",
@@ -267,6 +299,9 @@ pub mod enums {
             OidcNotLinked = "OIDC_NOT_LINKED",
             OidcNoNewAccounts = "OIDC_NO_NEW_ACCOUNTS",
             UsernameTaken = "USERNAME_TAKEN",
+            DeviceLinkOff = "DEVICE_LINK_OFF",
+            DeviceLinkUsed = "DEVICE_LINK_USED",
+            DeviceLinkExpired = "DEVICE_LINK_EXPIRED",
         }
     }
 
@@ -403,6 +438,14 @@ pub mod enums {
     }
 
     tolerant_string_enum! {
+        /// `OidcProofPurpose`: `confirm`: the one thing this sign-in can then prove. `approveApp` (the default) is `POST /auth/desktop/authorize`, `makeCode` is `POST /auth/device-link`.
+        OidcProofPurpose {
+            ApproveApp = "approveApp",
+            MakeCode = "makeCode",
+        }
+    }
+
+    tolerant_string_enum! {
         /// `OverwriteTarget`
         OverwriteTarget {
             Everyone = "EVERYONE",
@@ -495,6 +538,15 @@ pub mod enums {
         /// `ReauthenticateError`: Set when not ok.
         ReauthenticateError {
             AuthFailed = "AUTH_FAILED",
+        }
+    }
+
+    tolerant_string_enum! {
+        /// `RegisterClipDestination`: Where to post it besides the library (default: the library only).
+        RegisterClipDestination {
+            Library = "library",
+            Channel = "channel",
+            Dm = "dm",
         }
     }
 
@@ -855,14 +907,62 @@ pub mod types {
     ///`AppearanceSettingsResponseDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct AppearanceSettingsResponseDto {
+        ///What an app without themes draws, as are `intensity` and `baseColor`.
         #[serde(rename = "accentColor")]
         pub accent_color: ::std::string::String,
         #[serde(rename = "baseColor")]
         pub base_color: ::std::string::String,
         #[serde(rename = "createdAt")]
         pub created_at: ::jiff::Timestamp,
+        ///The person's own color, whatever theme is shown. Missing on a server older than this field (below the contract's floor): None.
+        #[serde(
+            rename = "customBaseColor",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub custom_base_color: ::std::option::Option<::std::string::String>,
+        ///The custom look of dark mode; null = `customBaseColor` and `customIntensity`.
+        #[serde(
+            rename = "customDark",
+            deserialize_with = "::std::option::Option::deserialize",
+            default
+        )]
+        pub custom_dark: ::std::option::Option<CustomLookDto>,
+        ///Missing on a server older than this field (below the contract's floor): None.
+        #[serde(
+            rename = "customIntensity",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub custom_intensity: ::std::option::Option<::std::string::String>,
+        #[serde(
+            rename = "customLight",
+            deserialize_with = "::std::option::Option::deserialize",
+            default
+        )]
+        pub custom_light: ::std::option::Option<CustomLookDto>,
+        ///Named theme for dark mode; null = the custom look.
+        #[serde(
+            rename = "darkTheme",
+            deserialize_with = "::std::option::Option::deserialize",
+            default
+        )]
+        pub dark_theme: ::std::option::Option<::std::string::String>,
         pub id: ::std::string::String,
         pub intensity: ::std::string::String,
+        ///Keep my voice out of other people's replays. Absent from older servers.
+        #[serde(
+            rename = "keepVoiceOutOfReplays",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub keep_voice_out_of_replays: ::std::option::Option<bool>,
+        #[serde(
+            rename = "lightTheme",
+            deserialize_with = "::std::option::Option::deserialize",
+            default
+        )]
+        pub light_theme: ::std::option::Option<::std::string::String>,
         ///Load pictures, site icons, GIFs and webhook avatars from other sites automatically.
         #[serde(rename = "loadRemoteContent")]
         pub load_remote_content: bool,
@@ -1498,6 +1598,9 @@ pub mod types {
             default
         )]
         pub end_seconds: ::std::option::Option<::std::num::NonZeroU64>,
+        ///The clip's name. It also names the clip's file.
+        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
+        pub name: ::std::option::Option<CaptureReplayDtoName>,
         /**The preview snapshot (replay/preview/snapshot) the range is cut from.
         startSeconds/endSeconds are then seconds into that snapshot. Without it
         the server takes a snapshot of the buffer itself.*/
@@ -1531,6 +1634,56 @@ pub mod types {
             default
         )]
         pub target_direct_message_group_id: ::std::option::Option<::uuid::Uuid>,
+    }
+    ///The clip's name. It also names the clip's file.
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct CaptureReplayDtoName(::std::string::String);
+    impl ::std::ops::Deref for CaptureReplayDtoName {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<CaptureReplayDtoName> for ::std::string::String {
+        fn from(value: CaptureReplayDtoName) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for CaptureReplayDtoName {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 100usize {
+                return Err("longer than 100 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for CaptureReplayDtoName {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for CaptureReplayDtoName {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for CaptureReplayDtoName {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
     }
     ///`CaptureReplayJobResponseDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
@@ -1804,7 +1957,23 @@ pub mod types {
         ///ISO-8601 timestamp, as sent on the socket.
         #[serde(rename = "joinedAt")]
         pub joined_at: ::jiff::Timestamp,
+        /**Their app is keeping other people's voices for a replay now. Not sent on
+        leave events.*/
+        #[serde(
+            rename = "recordsVoices",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub records_voices: ::std::option::Option<bool>,
         pub username: ::std::string::String,
+        /**Their voice may be in a replay: they allow it and their app shows the
+        notice. Absent means no. Not sent on leave events.*/
+        #[serde(
+            rename = "voiceInReplays",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub voice_in_replays: ::std::option::Option<bool>,
     }
     ///`ChannelWebhookPayloadDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
@@ -1884,6 +2053,144 @@ pub mod types {
                 })
         }
     }
+    ///`ClaimDeviceLinkRequestDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct ClaimDeviceLinkRequestDto {
+        ///PKCE S256 code challenge: base64url SHA-256 of the new device's code verifier
+        #[serde(rename = "codeChallenge")]
+        pub code_challenge: ::std::string::String,
+        #[serde(
+            rename = "codeChallengeMethod",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub code_challenge_method:
+            ::std::option::Option<semaphore_wire::enums::CodeChallengeMethod>,
+        ///From the QR code. Either this or `userCode`.
+        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
+        pub secret: ::std::option::Option<ClaimDeviceLinkRequestDtoSecret>,
+        ///The typed letters; case, spaces and dashes do not matter. Either this or `secret`.
+        #[serde(
+            rename = "userCode",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub user_code: ::std::option::Option<ClaimDeviceLinkRequestDtoUserCode>,
+    }
+    ///From the QR code. Either this or `userCode`.
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct ClaimDeviceLinkRequestDtoSecret(::std::string::String);
+    impl ::std::ops::Deref for ClaimDeviceLinkRequestDtoSecret {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<ClaimDeviceLinkRequestDtoSecret> for ::std::string::String {
+        fn from(value: ClaimDeviceLinkRequestDtoSecret) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for ClaimDeviceLinkRequestDtoSecret {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+                ::std::sync::LazyLock::new(|| {
+                    ::regress::Regex::new("^[A-Za-z0-9_-]{43}$").unwrap()
+                });
+            if PATTERN.find(value).is_none() {
+                return Err("doesn't match pattern \"^[A-Za-z0-9_-]{43}$\"".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for ClaimDeviceLinkRequestDtoSecret {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for ClaimDeviceLinkRequestDtoSecret {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for ClaimDeviceLinkRequestDtoSecret {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+    ///The typed letters; case, spaces and dashes do not matter. Either this or `secret`.
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct ClaimDeviceLinkRequestDtoUserCode(::std::string::String);
+    impl ::std::ops::Deref for ClaimDeviceLinkRequestDtoUserCode {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<ClaimDeviceLinkRequestDtoUserCode> for ::std::string::String {
+        fn from(value: ClaimDeviceLinkRequestDtoUserCode) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for ClaimDeviceLinkRequestDtoUserCode {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 32usize {
+                return Err("longer than 32 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for ClaimDeviceLinkRequestDtoUserCode {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for ClaimDeviceLinkRequestDtoUserCode {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for ClaimDeviceLinkRequestDtoUserCode {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+    ///`ClaimDeviceLinkResponseDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct ClaimDeviceLinkResponseDto {
+        ///For poll, then POST /auth/desktop/token.
+        pub code: ::std::string::String,
+        ///Six digits the signed-in device shows too.
+        pub digits: ::std::string::String,
+        #[serde(rename = "expiresInSeconds")]
+        pub expires_in_seconds: i64,
+    }
     ///`ClipResponseDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct ClipResponseDto {
@@ -1902,9 +2209,28 @@ pub mod types {
         #[serde(rename = "fileId")]
         pub file_id: ::std::string::String,
         pub filename: ::std::string::String,
+        ///Whether /file/{fileId}/thumbnail has a picture of the clip Missing on a server older than this field (below the contract's floor): None.
+        #[serde(
+            rename = "hasThumbnail",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub has_thumbnail: ::std::option::Option<bool>,
+        /**Anyone's voice is in it, its owner's own microphone included, as the app
+        that made it said. False for
+        a clip the server captured. Missing on a server older than this field (below the contract's floor): None.*/
+        #[serde(
+            rename = "hasVoices",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub has_voices: ::std::option::Option<bool>,
         pub id: ::std::string::String,
         #[serde(rename = "isPublic")]
         pub is_public: bool,
+        ///The name its owner gave it; null for a clip that was never named
+        #[serde(deserialize_with = "::std::option::Option::deserialize", default)]
+        pub name: ::std::option::Option<::std::string::String>,
         #[serde(rename = "sizeBytes")]
         pub size_bytes: i64,
     }
@@ -2389,11 +2715,12 @@ pub mod types {
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct CreateCommunityDto {
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
-        pub avatar: ::std::option::Option<::std::string::String>,
+        pub avatar: ::std::option::Option<::std::option::Option<::std::string::String>>,
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
-        pub banner: ::std::option::Option<::std::string::String>,
+        pub banner: ::std::option::Option<::std::option::Option<::std::string::String>>,
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
-        pub description: ::std::option::Option<CreateCommunityDtoDescription>,
+        pub description:
+            ::std::option::Option<::std::option::Option<CreateCommunityDtoDescription>>,
         pub name: CreateCommunityDtoName,
     }
     ///`CreateCommunityDtoDescription`
@@ -2605,7 +2932,7 @@ pub mod types {
             skip_serializing_if = "::std::option::Option::is_none",
             default
         )]
-        pub channel_id: ::std::option::Option<::uuid::Uuid>,
+        pub channel_id: ::std::option::Option<::std::option::Option<::uuid::Uuid>>,
         /**The sender's id for this send (a UUID). Retrying with the same one returns
         the same message instead of creating another.*/
         #[serde(
@@ -2613,25 +2940,25 @@ pub mod types {
             skip_serializing_if = "::std::option::Option::is_none",
             default
         )]
-        pub client_nonce: ::std::option::Option<::uuid::Uuid>,
+        pub client_nonce: ::std::option::Option<::std::option::Option<::uuid::Uuid>>,
         #[serde(
             rename = "directMessageGroupId",
             skip_serializing_if = "::std::option::Option::is_none",
             default
         )]
-        pub direct_message_group_id: ::std::option::Option<::uuid::Uuid>,
+        pub direct_message_group_id: ::std::option::Option<::std::option::Option<::uuid::Uuid>>,
         #[serde(
             rename = "pendingAttachments",
             skip_serializing_if = "::std::option::Option::is_none",
             default
         )]
-        pub pending_attachments: ::std::option::Option<u64>,
+        pub pending_attachments: ::std::option::Option<::std::option::Option<u64>>,
         #[serde(
             rename = "replyToId",
             skip_serializing_if = "::std::option::Option::is_none",
             default
         )]
-        pub reply_to_id: ::std::option::Option<::uuid::Uuid>,
+        pub reply_to_id: ::std::option::Option<::std::option::Option<::uuid::Uuid>>,
         pub spans: ::std::vec::Vec<CreateMessageSpanDto>,
     }
     ///`CreateMessageSpanDto`
@@ -2642,43 +2969,44 @@ pub mod types {
             skip_serializing_if = "::std::option::Option::is_none",
             default
         )]
-        pub alias_id: ::std::option::Option<::uuid::Uuid>,
+        pub alias_id: ::std::option::Option<::std::option::Option<::uuid::Uuid>>,
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
-        pub bold: ::std::option::Option<bool>,
+        pub bold: ::std::option::Option<::std::option::Option<bool>>,
         ///For CHANNEL_MENTION (text is ignored and stored as null).
         #[serde(
             rename = "channelId",
             skip_serializing_if = "::std::option::Option::is_none",
             default
         )]
-        pub channel_id: ::std::option::Option<::uuid::Uuid>,
+        pub channel_id: ::std::option::Option<::std::option::Option<::uuid::Uuid>>,
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
-        pub code: ::std::option::Option<bool>,
+        pub code: ::std::option::Option<::std::option::Option<bool>>,
         #[serde(
             rename = "communityId",
             skip_serializing_if = "::std::option::Option::is_none",
             default
         )]
-        pub community_id: ::std::option::Option<::uuid::Uuid>,
+        pub community_id: ::std::option::Option<::std::option::Option<::uuid::Uuid>>,
         #[serde(
             rename = "emojiId",
             skip_serializing_if = "::std::option::Option::is_none",
             default
         )]
-        pub emoji_id: ::std::option::Option<::uuid::Uuid>,
+        pub emoji_id: ::std::option::Option<::std::option::Option<::uuid::Uuid>>,
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
-        pub italic: ::std::option::Option<bool>,
+        pub italic: ::std::option::Option<::std::option::Option<bool>>,
         ///For SPECIAL_MENTION: the known @here / @channel kinds only.
         #[serde(
             rename = "specialKind",
             skip_serializing_if = "::std::option::Option::is_none",
             default
         )]
-        pub special_kind: ::std::option::Option<CreateMessageSpanDtoSpecialKind>,
+        pub special_kind:
+            ::std::option::Option<::std::option::Option<CreateMessageSpanDtoSpecialKind>>,
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
-        pub strikethrough: ::std::option::Option<bool>,
+        pub strikethrough: ::std::option::Option<::std::option::Option<bool>>,
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
-        pub text: ::std::option::Option<::std::string::String>,
+        pub text: ::std::option::Option<::std::option::Option<::std::string::String>>,
         #[serde(rename = "type")]
         pub type_: semaphore_wire::enums::SpanType,
         #[serde(
@@ -2686,7 +3014,7 @@ pub mod types {
             skip_serializing_if = "::std::option::Option::is_none",
             default
         )]
-        pub user_id: ::std::option::Option<::uuid::Uuid>,
+        pub user_id: ::std::option::Option<::std::option::Option<::uuid::Uuid>>,
     }
     ///For SPECIAL_MENTION: the known @here / @channel kinds only.
     #[derive(
@@ -2745,7 +3073,7 @@ pub mod types {
         pub actions: ::std::vec::Vec<semaphore_wire::enums::RbacAction>,
         ///Name colour; null or missing for none. Community roles only.
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
-        pub colour: ::std::option::Option<CreateRoleDtoColour>,
+        pub colour: ::std::option::Option<::std::option::Option<CreateRoleDtoColour>>,
         ///Show the role's online members as their own group. Community roles only.
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
         pub hoist: ::std::option::Option<bool>,
@@ -2984,6 +3312,14 @@ pub mod types {
         clients send it, and the whitelist would otherwise only strip it.*/
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
         pub name: ::std::option::Option<::std::string::String>,
+        /**This client shows everyone in the call when a replay keeps voices. Send
+        true only then: voices of people whose app doesn't are left out.*/
+        #[serde(
+            rename = "replayNotice",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub replay_notice: ::std::option::Option<bool>,
         #[serde(rename = "roomId")]
         pub room_id: ::std::string::String,
         /**This client plays soundboard sounds from the `soundboardSoundPlayed`
@@ -3223,6 +3559,122 @@ pub mod types {
         pub id: ::std::string::String,
         pub name: ::std::string::String,
     }
+    ///`CustomLookDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct CustomLookDto {
+        ///Accent color; stored as lowercase #rrggbb
+        pub accent: CustomLookDtoAccent,
+        ///Background color; stored as lowercase #rrggbb
+        pub base: CustomLookDtoBase,
+        ///One of the mode's background shades
+        pub shade: ::std::string::String,
+        ///How strongly the base color tints the backgrounds
+        pub tint: f64,
+    }
+    ///Accent color; stored as lowercase #rrggbb
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct CustomLookDtoAccent(::std::string::String);
+    impl ::std::ops::Deref for CustomLookDtoAccent {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<CustomLookDtoAccent> for ::std::string::String {
+        fn from(value: CustomLookDtoAccent) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for CustomLookDtoAccent {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+                ::std::sync::LazyLock::new(|| ::regress::Regex::new("^#[0-9a-fA-F]{6}$").unwrap());
+            if PATTERN.find(value).is_none() {
+                return Err("doesn't match pattern \"^#[0-9a-fA-F]{6}$\"".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for CustomLookDtoAccent {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for CustomLookDtoAccent {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for CustomLookDtoAccent {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+    ///Background color; stored as lowercase #rrggbb
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct CustomLookDtoBase(::std::string::String);
+    impl ::std::ops::Deref for CustomLookDtoBase {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<CustomLookDtoBase> for ::std::string::String {
+        fn from(value: CustomLookDtoBase) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for CustomLookDtoBase {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+                ::std::sync::LazyLock::new(|| ::regress::Regex::new("^#[0-9a-fA-F]{6}$").unwrap());
+            if PATTERN.find(value).is_none() {
+                return Err("doesn't match pattern \"^#[0-9a-fA-F]{6}$\"".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for CustomLookDtoBase {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for CustomLookDtoBase {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for CustomLookDtoBase {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
     ///`DeclineDmVoiceCallResponseDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct DeclineDmVoiceCallResponseDto {
@@ -3388,6 +3840,127 @@ pub mod types {
         ///When the desktop app signed in.
         #[serde(rename = "signedInAt")]
         pub signed_in_at: ::jiff::Timestamp,
+    }
+    ///`DeviceLinkControllerClaimXClientType`
+    #[derive(
+        ::serde::Deserialize,
+        ::serde::Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum DeviceLinkControllerClaimXClientType {
+        #[serde(rename = "web")]
+        Web,
+        #[serde(rename = "electron")]
+        Electron,
+        #[serde(rename = "desktop-native")]
+        DesktopNative,
+        #[serde(rename = "mobile-native")]
+        MobileNative,
+    }
+    impl ::std::fmt::Display for DeviceLinkControllerClaimXClientType {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::Web => f.write_str("web"),
+                Self::Electron => f.write_str("electron"),
+                Self::DesktopNative => f.write_str("desktop-native"),
+                Self::MobileNative => f.write_str("mobile-native"),
+            }
+        }
+    }
+    impl ::std::str::FromStr for DeviceLinkControllerClaimXClientType {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "web" => Ok(Self::Web),
+                "electron" => Ok(Self::Electron),
+                "desktop-native" => Ok(Self::DesktopNative),
+                "mobile-native" => Ok(Self::MobileNative),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for DeviceLinkControllerClaimXClientType {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for DeviceLinkControllerClaimXClientType {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    ///`DeviceLinkControllerClaimXDeviceName`
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct DeviceLinkControllerClaimXDeviceName(::std::string::String);
+    impl ::std::ops::Deref for DeviceLinkControllerClaimXDeviceName {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<DeviceLinkControllerClaimXDeviceName> for ::std::string::String {
+        fn from(value: DeviceLinkControllerClaimXDeviceName) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for DeviceLinkControllerClaimXDeviceName {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 64usize {
+                return Err("longer than 64 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for DeviceLinkControllerClaimXDeviceName {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for DeviceLinkControllerClaimXDeviceName {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for DeviceLinkControllerClaimXDeviceName {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+    ///`DeviceLinkResponseDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct DeviceLinkResponseDto {
+        #[serde(deserialize_with = "::std::option::Option::deserialize", default)]
+        pub device: ::std::option::Option<LinkedDeviceDto>,
+        ///Six digits the new device shows too.
+        #[serde(deserialize_with = "::std::option::Option::deserialize", default)]
+        pub digits: ::std::option::Option<::std::string::String>,
+        #[serde(rename = "expiresInSeconds")]
+        pub expires_in_seconds: i64,
+        pub status: semaphore_wire::enums::DeviceLinkStatus,
     }
     ///`DictionaryControllerAddWordWord`
     #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -3676,6 +4249,15 @@ pub mod types {
     ///`DmVoiceUserLeftPayloadDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct DmVoiceUserLeftPayloadDto {
+        #[serde(rename = "dmGroupId")]
+        pub dm_group_id: ::std::string::String,
+        pub user: VoicePresenceUserDto,
+        #[serde(rename = "userId")]
+        pub user_id: ::std::string::String,
+    }
+    ///`DmVoiceUserUpdatedPayloadDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct DmVoiceUserUpdatedPayloadDto {
         #[serde(rename = "dmGroupId")]
         pub dm_group_id: ::std::string::String,
         pub user: VoicePresenceUserDto,
@@ -4313,6 +4895,13 @@ pub mod types {
         pub default_storage_quota_bytes: i64,
         #[serde(deserialize_with = "::std::option::Option::deserialize", default)]
         pub description: ::std::option::Option<::std::string::String>,
+        ///A signed-in device may show a code that signs another one in. Missing on a server older than this field (below the contract's floor): None.
+        #[serde(
+            rename = "deviceLinkSignIn",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub device_link_sign_in: ::std::option::Option<bool>,
         pub id: ::std::string::String,
         #[serde(rename = "maxFileSizeBytes")]
         pub max_file_size_bytes: i64,
@@ -4491,6 +5080,14 @@ pub mod types {
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
         pub title: ::std::option::Option<::std::string::String>,
         pub url: ::std::string::String,
+    }
+    ///`LinkedDeviceDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct LinkedDeviceDto {
+        #[serde(rename = "clientType")]
+        pub client_type: semaphore_wire::enums::ClientType,
+        ///What the new device calls itself: not proof of anything.
+        pub name: ::std::string::String,
     }
     ///`LiveKitParticipantInfo`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
@@ -5597,19 +6194,26 @@ pub mod types {
     ///`OidcStartLinkedRequestDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct OidcStartLinkedRequestDto {
-        ///`confirm`: PKCE S256 challenge of the app to approve.
+        ///`confirm`: PKCE S256 challenge of the app to approve, or, for a sign-in code, the random `proofNonce`.
         #[serde(
             rename = "codeChallenge",
             skip_serializing_if = "::std::option::Option::is_none",
             default
         )]
         pub code_challenge: ::std::option::Option<OidcStartLinkedRequestDtoCodeChallenge>,
+        ///`confirm`: the one thing this sign-in can then prove. `approveApp` (the default) is `POST /auth/desktop/authorize`, `makeCode` is `POST /auth/device-link`.
+        #[serde(
+            rename = "confirmFor",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub confirm_for: ::std::option::Option<semaphore_wire::enums::OidcProofPurpose>,
         ///`link`: the account's password.
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
         pub password: ::std::option::Option<OidcStartLinkedRequestDtoPassword>,
         pub purpose: OidcStartLinkedRequestDtoPurpose,
     }
-    ///`confirm`: PKCE S256 challenge of the app to approve.
+    ///`confirm`: PKCE S256 challenge of the app to approve, or, for a sign-in code, the random `proofNonce`.
     #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
     #[serde(transparent)]
     pub struct OidcStartLinkedRequestDtoCodeChallenge(::std::string::String);
@@ -6114,6 +6718,18 @@ pub mod types {
         #[serde(rename = "soundId")]
         pub sound_id: ::uuid::Uuid,
     }
+    ///`PollDeviceLinkRequestDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct PollDeviceLinkRequestDto {
+        pub code: ::std::string::String,
+        #[serde(rename = "codeVerifier")]
+        pub code_verifier: ::std::string::String,
+    }
+    ///`PollDeviceLinkResponseDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct PollDeviceLinkResponseDto {
+        pub status: semaphore_wire::enums::DeviceLinkPollStatus,
+    }
     ///`PresenceOnlineDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Default)]
     pub struct PresenceOnlineDto {
@@ -6188,7 +6804,8 @@ pub mod types {
         don't send it: the app hides the button for them.*/
         #[serde(rename = "appBrowserLogin")]
         pub app_browser_login: bool,
-        ///Per-MIME-type attachment caps; the effective cap is the smaller of these and maxFileSizeBytes.
+        /**Per-MIME-type attachment caps, each equal to maxFileSizeBytes: there is
+        one limit. Kept for apps that read them.*/
         #[serde(rename = "attachmentTypeCaps")]
         pub attachment_type_caps: AttachmentTypeCapsDto,
         /**The desktop app can sign in through the browser (POST
@@ -6196,6 +6813,15 @@ pub mod types {
         send it: the app hides the button for them.*/
         #[serde(rename = "desktopBrowserLogin")]
         pub desktop_browser_login: bool,
+        /**A signed-in device can show a code that signs another one in
+        (/auth/device-link). False when an admin switched it off; older servers
+        don't send it: apps treat that as false. Missing on a server older than this field (below the contract's floor): None.*/
+        #[serde(
+            rename = "deviceLinkSignIn",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub device_link_sign_in: ::std::option::Option<bool>,
         ///Whether the Giphy GIF picker is available (GIPHY_API_KEY configured).
         #[serde(rename = "gifSearchEnabled")]
         pub gif_search_enabled: bool,
@@ -6515,6 +7141,142 @@ pub mod types {
         )]
         pub refresh_token: ::std::option::Option<::std::string::String>,
     }
+    ///`RegisterClipDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct RegisterClipDto {
+        /**The voice channel whose call it is from; absent for a DM call. The caller
+        needs the right to capture replays there.*/
+        #[serde(
+            rename = "channelId",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub channel_id: ::std::option::Option<::uuid::Uuid>,
+        ///Where to post it besides the library (default: the library only).
+        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
+        pub destination: ::std::option::Option<semaphore_wire::enums::RegisterClipDestination>,
+        #[serde(rename = "fileId")]
+        pub file_id: ::uuid::Uuid,
+        ///Anyone's voice is in the file, the uploader's own microphone included.
+        #[serde(rename = "hasVoices")]
+        pub has_voices: bool,
+        ///A name for the clip; it also names the downloaded file.
+        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
+        pub name: ::std::option::Option<RegisterClipDtoName>,
+        ///Required if destination is 'channel'.
+        #[serde(
+            rename = "targetChannelId",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub target_channel_id: ::std::option::Option<::uuid::Uuid>,
+        ///Required if destination is 'dm'.
+        #[serde(
+            rename = "targetDirectMessageGroupId",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub target_direct_message_group_id: ::std::option::Option<::uuid::Uuid>,
+    }
+    ///A name for the clip; it also names the downloaded file.
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct RegisterClipDtoName(::std::string::String);
+    impl ::std::ops::Deref for RegisterClipDtoName {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<RegisterClipDtoName> for ::std::string::String {
+        fn from(value: RegisterClipDtoName) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for RegisterClipDtoName {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 100usize {
+                return Err("longer than 100 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for RegisterClipDtoName {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for RegisterClipDtoName {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for RegisterClipDtoName {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+    ///`RegisterClipResponseDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct RegisterClipResponseDto {
+        #[serde(rename = "capturedAt")]
+        pub captured_at: ::jiff::Timestamp,
+        #[serde(
+            rename = "channelId",
+            deserialize_with = "::std::option::Option::deserialize",
+            default
+        )]
+        pub channel_id: ::std::option::Option<::std::string::String>,
+        #[serde(rename = "downloadUrl")]
+        pub download_url: ::std::string::String,
+        #[serde(rename = "durationSeconds")]
+        pub duration_seconds: i64,
+        #[serde(rename = "fileId")]
+        pub file_id: ::std::string::String,
+        pub filename: ::std::string::String,
+        ///Whether /file/{fileId}/thumbnail has a picture of the clip
+        #[serde(rename = "hasThumbnail")]
+        pub has_thumbnail: bool,
+        /**Anyone's voice is in it, its owner's own microphone included, as the app
+        that made it said. False for
+        a clip the server captured.*/
+        #[serde(rename = "hasVoices")]
+        pub has_voices: bool,
+        pub id: ::std::string::String,
+        #[serde(rename = "isPublic")]
+        pub is_public: bool,
+        ///The posted message, when a destination was given and it went through.
+        #[serde(
+            rename = "messageId",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub message_id: ::std::option::Option<::std::string::String>,
+        ///The name its owner gave it; null for a clip that was never named
+        #[serde(deserialize_with = "::std::option::Option::deserialize", default)]
+        pub name: ::std::option::Option<::std::string::String>,
+        ///Why it wasn't posted. The clip is in the library all the same.
+        #[serde(
+            rename = "notPosted",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub not_posted: ::std::option::Option<::std::string::String>,
+        #[serde(rename = "sizeBytes")]
+        pub size_bytes: i64,
+    }
     ///`RemoveParticipantDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct RemoveParticipantDto {
@@ -6635,7 +7397,7 @@ pub mod types {
             skip_serializing_if = "::std::option::Option::is_none",
             default
         )]
-        pub role_id: ::std::option::Option<::uuid::Uuid>,
+        pub role_id: ::std::option::Option<::std::option::Option<::uuid::Uuid>>,
         ///EVERYONE or ROLE. MEMBER overwrites exist in the data model only.
         #[serde(rename = "targetType")]
         pub target_type: semaphore_wire::enums::OverwriteTarget,
@@ -6664,6 +7426,13 @@ pub mod types {
     ///`ReplayClipFailedPayloadDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct ReplayClipFailedPayloadDto {
+        ///The clip, when it was saved to the library but not posted
+        #[serde(
+            rename = "clipId",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub clip_id: ::std::option::Option<::std::string::String>,
         pub error: ::std::string::String,
         #[serde(rename = "jobId")]
         pub job_id: ::std::string::String,
@@ -7919,6 +8688,150 @@ pub mod types {
         )]
         pub user_id: ::std::option::Option<::std::string::String>,
     }
+    ///`StartDeviceLinkRequestDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Default)]
+    pub struct StartDeviceLinkRequestDto {
+        ///Instead of the password: the `flow` of a `confirm` sign-in at the provider made with `confirmFor: makeCode` for `proofNonce`, in this session, in the last 5 minutes.
+        #[serde(
+            rename = "oidcFlow",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub oidc_flow: ::std::option::Option<StartDeviceLinkRequestDtoOidcFlow>,
+        ///The account's password. Either this or `oidcFlow`.
+        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
+        pub password: ::std::option::Option<StartDeviceLinkRequestDtoPassword>,
+        ///With `oidcFlow`: the 43 random base64url characters the sign-in was started with, as its `codeChallenge`.
+        #[serde(
+            rename = "proofNonce",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub proof_nonce: ::std::option::Option<::std::string::String>,
+    }
+    ///Instead of the password: the `flow` of a `confirm` sign-in at the provider made with `confirmFor: makeCode` for `proofNonce`, in this session, in the last 5 minutes.
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct StartDeviceLinkRequestDtoOidcFlow(::std::string::String);
+    impl ::std::ops::Deref for StartDeviceLinkRequestDtoOidcFlow {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<StartDeviceLinkRequestDtoOidcFlow> for ::std::string::String {
+        fn from(value: StartDeviceLinkRequestDtoOidcFlow) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for StartDeviceLinkRequestDtoOidcFlow {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+                ::std::sync::LazyLock::new(|| {
+                    ::regress::Regex::new("^[A-Za-z0-9_-]{43}$").unwrap()
+                });
+            if PATTERN.find(value).is_none() {
+                return Err("doesn't match pattern \"^[A-Za-z0-9_-]{43}$\"".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for StartDeviceLinkRequestDtoOidcFlow {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for StartDeviceLinkRequestDtoOidcFlow {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for StartDeviceLinkRequestDtoOidcFlow {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+    ///The account's password. Either this or `oidcFlow`.
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct StartDeviceLinkRequestDtoPassword(::std::string::String);
+    impl ::std::ops::Deref for StartDeviceLinkRequestDtoPassword {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<StartDeviceLinkRequestDtoPassword> for ::std::string::String {
+        fn from(value: StartDeviceLinkRequestDtoPassword) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for StartDeviceLinkRequestDtoPassword {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 128usize {
+                return Err("longer than 128 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for StartDeviceLinkRequestDtoPassword {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for StartDeviceLinkRequestDtoPassword {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for StartDeviceLinkRequestDtoPassword {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+    ///`StartDeviceLinkResponseDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct StartDeviceLinkResponseDto {
+        #[serde(rename = "expiresInSeconds")]
+        pub expires_in_seconds: i64,
+        pub id: ::std::string::String,
+        ///For the QR code.
+        pub secret: ::std::string::String,
+        ///The server's public address, or null when it knows none.
+        #[serde(
+            rename = "serverUrl",
+            deserialize_with = "::std::option::Option::deserialize",
+            default
+        )]
+        pub server_url: ::std::option::Option<::std::string::String>,
+        ///Eight letters to type instead; show them as XXXX-XXXX.
+        #[serde(rename = "userCode")]
+        pub user_code: ::std::string::String,
+    }
     ///`StartReplayBufferDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct StartReplayBufferDto {
@@ -8028,6 +8941,13 @@ pub mod types {
     pub struct TestPushResponseDto {
         pub failed: i64,
         pub message: ::std::string::String,
+        ///HTTP status the push service refused the notification with, if any.
+        #[serde(
+            rename = "pushServiceStatusCode",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub push_service_status_code: ::std::option::Option<i64>,
         pub sent: i64,
         pub success: bool,
     }
@@ -8336,8 +9256,56 @@ pub mod types {
             default
         )]
         pub base_color: ::std::option::Option<UpdateAppearanceSettingsDtoBaseColor>,
+        ///The person's own color, whatever theme is shown
+        #[serde(
+            rename = "customBaseColor",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub custom_base_color: ::std::option::Option<UpdateAppearanceSettingsDtoCustomBaseColor>,
+        #[serde(
+            rename = "customDark",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub custom_dark: ::std::option::Option<::std::option::Option<CustomLookDto>>,
+        #[serde(
+            rename = "customIntensity",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub custom_intensity: ::std::option::Option<semaphore_wire::enums::ThemeIntensity>,
+        #[serde(
+            rename = "customLight",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub custom_light: ::std::option::Option<::std::option::Option<CustomLookDto>>,
+        ///Named theme for dark mode; null = the custom look
+        #[serde(
+            rename = "darkTheme",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub dark_theme:
+            ::std::option::Option<::std::option::Option<UpdateAppearanceSettingsDtoDarkTheme>>,
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
         pub intensity: ::std::option::Option<semaphore_wire::enums::ThemeIntensity>,
+        ///Keep my voice out of other people's replays (our apps obey it; the server can't enforce it)
+        #[serde(
+            rename = "keepVoiceOutOfReplays",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub keep_voice_out_of_replays: ::std::option::Option<bool>,
+        ///Named theme for light mode; null = the custom look
+        #[serde(
+            rename = "lightTheme",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub light_theme:
+            ::std::option::Option<::std::option::Option<UpdateAppearanceSettingsDtoLightTheme>>,
         ///Load pictures, site icons, GIFs and webhook avatars from other sites automatically (false: text only)
         #[serde(
             rename = "loadRemoteContent",
@@ -8400,6 +9368,166 @@ pub mod types {
         }
     }
     impl<'de> ::serde::Deserialize<'de> for UpdateAppearanceSettingsDtoBaseColor {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+    ///The person's own color, whatever theme is shown
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct UpdateAppearanceSettingsDtoCustomBaseColor(::std::string::String);
+    impl ::std::ops::Deref for UpdateAppearanceSettingsDtoCustomBaseColor {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<UpdateAppearanceSettingsDtoCustomBaseColor> for ::std::string::String {
+        fn from(value: UpdateAppearanceSettingsDtoCustomBaseColor) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for UpdateAppearanceSettingsDtoCustomBaseColor {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+                ::std::sync::LazyLock::new(|| ::regress::Regex::new("^#[0-9a-fA-F]{6}$").unwrap());
+            if PATTERN.find(value).is_none() {
+                return Err("doesn't match pattern \"^#[0-9a-fA-F]{6}$\"".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for UpdateAppearanceSettingsDtoCustomBaseColor {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for UpdateAppearanceSettingsDtoCustomBaseColor {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for UpdateAppearanceSettingsDtoCustomBaseColor {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+    ///Named theme for dark mode; null = the custom look
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct UpdateAppearanceSettingsDtoDarkTheme(::std::string::String);
+    impl ::std::ops::Deref for UpdateAppearanceSettingsDtoDarkTheme {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<UpdateAppearanceSettingsDtoDarkTheme> for ::std::string::String {
+        fn from(value: UpdateAppearanceSettingsDtoDarkTheme) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for UpdateAppearanceSettingsDtoDarkTheme {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+                ::std::sync::LazyLock::new(|| {
+                    ::regress::Regex::new("^[a-z][a-z0-9-]{0,31}$").unwrap()
+                });
+            if PATTERN.find(value).is_none() {
+                return Err("doesn't match pattern \"^[a-z][a-z0-9-]{0,31}$\"".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for UpdateAppearanceSettingsDtoDarkTheme {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for UpdateAppearanceSettingsDtoDarkTheme {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for UpdateAppearanceSettingsDtoDarkTheme {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+    ///Named theme for light mode; null = the custom look
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct UpdateAppearanceSettingsDtoLightTheme(::std::string::String);
+    impl ::std::ops::Deref for UpdateAppearanceSettingsDtoLightTheme {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<UpdateAppearanceSettingsDtoLightTheme> for ::std::string::String {
+        fn from(value: UpdateAppearanceSettingsDtoLightTheme) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for UpdateAppearanceSettingsDtoLightTheme {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+                ::std::sync::LazyLock::new(|| {
+                    ::regress::Regex::new("^[a-z][a-z0-9-]{0,31}$").unwrap()
+                });
+            if PATTERN.find(value).is_none() {
+                return Err("doesn't match pattern \"^[a-z][a-z0-9-]{0,31}$\"".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for UpdateAppearanceSettingsDtoLightTheme {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for UpdateAppearanceSettingsDtoLightTheme {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for UpdateAppearanceSettingsDtoLightTheme {
         fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
         where
             D: ::serde::Deserializer<'de>,
@@ -8496,16 +9624,72 @@ pub mod types {
             default
         )]
         pub is_public: ::std::option::Option<bool>,
+        /**A new name. It also names the downloaded file. A clip that is already
+        posted keeps the file name it was posted with.*/
+        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
+        pub name: ::std::option::Option<UpdateClipDtoName>,
+    }
+    /**A new name. It also names the downloaded file. A clip that is already
+    posted keeps the file name it was posted with.*/
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct UpdateClipDtoName(::std::string::String);
+    impl ::std::ops::Deref for UpdateClipDtoName {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<UpdateClipDtoName> for ::std::string::String {
+        fn from(value: UpdateClipDtoName) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for UpdateClipDtoName {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 100usize {
+                return Err("longer than 100 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for UpdateClipDtoName {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for UpdateClipDtoName {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for UpdateClipDtoName {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
     }
     ///`UpdateCommunityDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Default)]
     pub struct UpdateCommunityDto {
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
-        pub avatar: ::std::option::Option<::std::string::String>,
+        pub avatar: ::std::option::Option<::std::option::Option<::std::string::String>>,
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
-        pub banner: ::std::option::Option<::std::string::String>,
+        pub banner: ::std::option::Option<::std::option::Option<::std::string::String>>,
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
-        pub description: ::std::option::Option<UpdateCommunityDtoDescription>,
+        pub description:
+            ::std::option::Option<::std::option::Option<UpdateCommunityDtoDescription>>,
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
         pub name: ::std::option::Option<UpdateCommunityDtoName>,
     }
@@ -8631,8 +9815,15 @@ pub mod types {
         pub default_storage_quota_bytes: ::std::option::Option<i64>,
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
         pub description: ::std::option::Option<UpdateInstanceSettingsDtoDescription>,
+        ///A signed-in device may show a code that signs another one in.
+        #[serde(
+            rename = "deviceLinkSignIn",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub device_link_sign_in: ::std::option::Option<bool>,
         /**Maximum file size allowed for uploads in bytes.
-        Example: 524288000 = 500MB*/
+        Example: 1073741824 = 1GB*/
         #[serde(
             rename = "maxFileSizeBytes",
             skip_serializing_if = "::std::option::Option::is_none",
@@ -8786,21 +9977,24 @@ pub mod types {
             skip_serializing_if = "::std::option::Option::is_none",
             default
         )]
-        pub dnd_end_time: ::std::option::Option<UpdateNotificationSettingsDtoDndEndTime>,
+        pub dnd_end_time:
+            ::std::option::Option<::std::option::Option<UpdateNotificationSettingsDtoDndEndTime>>,
         ///Start of the DND window, HH:mm (24-hour). null or an empty string clears it.
         #[serde(
             rename = "dndStartTime",
             skip_serializing_if = "::std::option::Option::is_none",
             default
         )]
-        pub dnd_start_time: ::std::option::Option<UpdateNotificationSettingsDtoDndStartTime>,
+        pub dnd_start_time:
+            ::std::option::Option<::std::option::Option<UpdateNotificationSettingsDtoDndStartTime>>,
         ///IANA timezone for the DND window. null or an empty string clears it.
         #[serde(
             rename = "dndTimezone",
             skip_serializing_if = "::std::option::Option::is_none",
             default
         )]
-        pub dnd_timezone: ::std::option::Option<UpdateNotificationSettingsDtoDndTimezone>,
+        pub dnd_timezone:
+            ::std::option::Option<::std::option::Option<UpdateNotificationSettingsDtoDndTimezone>>,
         #[serde(
             rename = "doNotDisturb",
             skip_serializing_if = "::std::option::Option::is_none",
@@ -8997,7 +10191,8 @@ pub mod types {
             skip_serializing_if = "::std::option::Option::is_none",
             default
         )]
-        pub admin_claim: ::std::option::Option<UpdateOidcSettingsDtoAdminClaim>,
+        pub admin_claim:
+            ::std::option::Option<::std::option::Option<UpdateOidcSettingsDtoAdminClaim>>,
         #[serde(
             rename = "autoLaunch",
             skip_serializing_if = "::std::option::Option::is_none",
@@ -9059,7 +10254,8 @@ pub mod types {
             skip_serializing_if = "::std::option::Option::is_none",
             default
         )]
-        pub public_url: ::std::option::Option<UpdateOidcSettingsDtoPublicUrl>,
+        pub public_url:
+            ::std::option::Option<::std::option::Option<UpdateOidcSettingsDtoPublicUrl>>,
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
         pub scopes: ::std::option::Option<UpdateOidcSettingsDtoScopes>,
     }
@@ -9591,6 +10787,12 @@ pub mod types {
                 })
         }
     }
+    ///`UpdateReplayVoicesDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct UpdateReplayVoicesDto {
+        ///The app is keeping other people's voices for a replay.
+        pub recording: bool,
+    }
     ///`UpdateUserQuotaDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct UpdateUserQuotaDto {
@@ -9966,7 +11168,23 @@ pub mod types {
         ///ISO-8601 timestamp, as sent on the socket.
         #[serde(rename = "joinedAt")]
         pub joined_at: ::jiff::Timestamp,
+        /**Their app is keeping other people's voices for a replay now. Not sent on
+        leave events.*/
+        #[serde(
+            rename = "recordsVoices",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub records_voices: ::std::option::Option<bool>,
         pub username: ::std::string::String,
+        /**Their voice may be in a replay: they allow it and their app shows the
+        notice. Absent means no. Not sent on leave events.*/
+        #[serde(
+            rename = "voiceInReplays",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub voice_in_replays: ::std::option::Option<bool>,
     }
     ///`WebhookDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]

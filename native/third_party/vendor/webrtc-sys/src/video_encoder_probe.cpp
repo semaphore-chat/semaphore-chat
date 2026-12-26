@@ -127,6 +127,13 @@ webrtc::scoped_refptr<webrtc::I420Buffer> SyntheticFrame(int width,
 }  // namespace
 
 EncoderProbeResult encode_probe(const EncoderProbeConfig& config) {
+  return encode_probe_tapped(config, 0, {});
+}
+
+EncoderProbeResult encode_probe_tapped(
+    const EncoderProbeConfig& config,
+    uint64_t tap,
+    rust::Slice<const uint32_t> inactive_layers) {
   // VideoCodec::simulcastStream holds kMaxSimulcastStreams entries and
   // stores sizes as uint16_t; the frame timestamps divide by the frame rate.
   if (config.layers.empty() ||
@@ -181,6 +188,9 @@ EncoderProbeResult encode_probe(const EncoderProbeConfig& config) {
   if (const char* tag = BackendTag(config.backend)) {
     format->parameters["x-livekit-video-encoder-backend"] = tag;
   }
+  if (tap != 0) {
+    format->parameters[kEncoderTapParameter] = std::to_string(tap);
+  }
   // What SDP negotiation would have produced, for a test that needs a level
   // other than the factory's 3.1.
   if (!config.profile_level_id.empty()) {
@@ -195,7 +205,13 @@ EncoderProbeResult encode_probe(const EncoderProbeConfig& config) {
                              " encoder");
   }
 
-  const EncoderProbeLayer& top = config.layers.back();
+  // The largest layer, at whichever end it is.
+  const EncoderProbeLayer& top = *std::max_element(
+      config.layers.begin(), config.layers.end(),
+      [](const EncoderProbeLayer& a, const EncoderProbeLayer& b) {
+        return static_cast<uint64_t>(a.width) * a.height <
+               static_cast<uint64_t>(b.width) * b.height;
+      });
   webrtc::VideoCodec codec;
   codec.codecType = codec_type;
   codec.width = static_cast<uint16_t>(top.width);
@@ -229,7 +245,9 @@ EncoderProbeResult encode_probe(const EncoderProbeConfig& config) {
     stream.targetBitrate = kbps;
     stream.minBitrate = std::min<uint32_t>(kbps, 30);
     stream.qpMax = codec.qpMax;
-    stream.active = true;
+    stream.active =
+        std::find(inactive_layers.begin(), inactive_layers.end(), i) ==
+        inactive_layers.end();
   }
   codec.startBitrate = total_kbps;
   codec.maxBitrate = total_kbps;
@@ -247,7 +265,9 @@ EncoderProbeResult encode_probe(const EncoderProbeConfig& config) {
 
   webrtc::VideoBitrateAllocation allocation;
   for (size_t i = 0; i < layer_count; ++i) {
-    allocation.SetBitrate(i, 0, config.layers[i].max_bitrate_bps);
+    if (codec.numberOfSimulcastStreams == 0 || codec.simulcastStream[i].active) {
+      allocation.SetBitrate(i, 0, config.layers[i].max_bitrate_bps);
+    }
   }
   encoder->SetRates(webrtc::VideoEncoder::RateControlParameters(
       allocation, static_cast<double>(top.max_framerate)));

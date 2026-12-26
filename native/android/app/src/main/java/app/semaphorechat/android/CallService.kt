@@ -138,9 +138,9 @@ open class CallService : Service() {
     override fun onCreate() {
         super.onCreate()
         controls = controlsForTest ?: CoreCallControls(
-            core = { SemaphoreHost.onlyServer()?.host?.core() },
-            resume = { SemaphoreHost.onlyServer()?.voice?.resumeHeld() },
-            leaveStore = { SemaphoreHost.onlyServer()?.voice?.let { it.leaveAndWait(); true } ?: false },
+            core = { SemaphoreHost.callServer()?.host?.core() },
+            resume = { SemaphoreHost.callServer()?.voice?.resumeHeld() },
+            leaveStore = { SemaphoreHost.callServer()?.voice?.let { it.leaveAndWait(); true } ?: false },
         )
     }
 
@@ -377,6 +377,7 @@ open class CallService : Service() {
         muted,
         cameraOn,
         onHold = onHold,
+        replayNote = replayNote,
     )
 
     private fun refreshNotification() {
@@ -453,6 +454,13 @@ open class CallService : Service() {
         private val refusals = MutableStateFlow(0)
         val startsRefused: StateFlow<Int> = refusals.asStateFlow()
 
+        /**
+         * The replay sentence while a notice is open. Kept here, not in an instance: a restart
+         * or a start still on its way must say it too.
+         */
+        @Volatile
+        private var replayNote: String? = null
+
         /** Whether the service is started (read by the tests). */
         @Volatile
         var running = false
@@ -482,6 +490,7 @@ open class CallService : Service() {
             startsOwed.set(0)
             controlsForTest = null
             downgraded.value = false
+            replayNote = null
         }
 
         /**
@@ -557,6 +566,12 @@ open class CallService : Service() {
         /** The camera went on or off: the service's foreground type follows it. */
         fun updateCamera(context: Context, cameraOn: Boolean) {
             update(context, Intent().putExtra(EXTRA_CAMERA, cameraOn), "camera")
+        }
+
+        /** The notification says [note] while it isn't null, silently. */
+        fun updateReplayNote(context: Context, note: String?) {
+            replayNote = note
+            update(context, Intent(), "replay note")
         }
 
         /** The call went on or off hold: the notification says "On hold" with Resume. */

@@ -378,7 +378,8 @@ fn an_avatar_tile_asks_the_app_for_the_persons_picture(cx: &mut TestAppContext) 
     cx.update(|cx| {
         let cache = crate::messages::LruImageCache::new(1 << 20, cx);
         cx.set_global(crate::kit::AvatarImages {
-            resolve: Rc::new(move |file_id| {
+            server: crate::kit::story_server(),
+            resolve: Rc::new(move |_, file_id| {
                 log.borrow_mut().push(file_id.to_owned());
                 None
             }),

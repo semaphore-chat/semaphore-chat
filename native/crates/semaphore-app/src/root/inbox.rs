@@ -10,7 +10,8 @@
 //! - **The centre** is the shell's side panel while open: it closes the pane's pins, search or
 //!   thread first, and the pane's next panel closes it.
 //! - **OS notifications.** `CoreEvent::Notify` goes to the [`Notifier`](semaphore_core::platform)
-//!   with its sound, and its link is kept by tag; a click (`open_notification`) marks it read on
+//!   with its sound, under a tag that names the server (`scoped_tag`), and its link is kept by
+//!   that tag; a click (`open_notification`) marks it read on
 //!   the server and opens that link. `WithdrawNotifications` takes it down.
 //! - **Deep links** route at once, or after sign-in when they arrive before it.
 //! - **Idle** (`Core::set_idle`, rule `user_is_idle`): the whole computer idle for 5 minutes, or
@@ -19,34 +20,24 @@
 
 use super::AppRoot;
 use super::account::ProfileFrom;
+pub use super::server_root::Raised;
+use super::server_root::{ServerEvent, ServerRoot, header_state};
 use crate::conversation::ConversationPane;
 use crate::sounds::Sounds;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use semaphore_core::CoreEvent;
 use semaphore_core::commands::social::user_is_idle;
-use semaphore_core::friends::online_count;
-use semaphore_core::model::{
-    Conversation, FriendRequestAlert, LoadState, MessageLink, NotificationKind, NotifySound,
-    OsNotification, SessionState, ViewKey,
-};
-use semaphore_core::platform::{CoreError, Tray as _};
+use semaphore_core::model::{Conversation, NotificationKind, NotifySound, OsNotification};
+use semaphore_core::platform::CoreError;
 use semaphore_ui::dms::names::dm_placeholder;
-use semaphore_ui::dms::{
-    CreateDmDialog, CreateDmEvent, DmHeader, DmHeaderEvent, DmHeaderState, SEARCH_LIMIT,
-};
-use semaphore_ui::kit::ToastRequest;
+use semaphore_ui::dms::{DmHeader, DmHeaderEvent, DmHeaderState};
 use semaphore_ui::nav::{DeepLink, Route};
 use semaphore_ui::notifications::{
-    ChannelNotifyEvent, ChannelNotifyMenu, NotificationCenter, NotificationEvent,
-    NotificationSettingsSection, SettingsEvent,
+    ChannelNotifyMenu, NotificationCenter, NotificationSettingsSection, SettingsEvent,
 };
-use semaphore_ui::shell::lounge::{
-    DmAside, DmAsideEvent, DmAsideState, InboxLeft, InboxLeftEvent, InboxTab, dm_in_call,
-};
-use semaphore_ui::shell::{RouteSidebarProps, RouteSidebarSlot, ShellEvent};
+use semaphore_ui::shell::lounge::{DmAside, InboxLeft, InboxTab};
+use semaphore_ui::shell::{RouteSidebarProps, RouteSidebarSlot};
 use std::cell::Cell;
-use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -58,58 +49,18 @@ const IDLE_CHECK_EVERY: Duration = Duration::from_secs(5);
 const TEST_TITLE: &str = "Test Notification";
 const TEST_BODY: &str = "This is a test notification from Semaphore Chat";
 
-/// An OS notification core raised, kept by its tag for a click.
-#[derive(Debug, Clone)]
-pub enum Raised {
-    Message {
-        id: String,
-        link: MessageLink,
-        parent_message_id: Option<String>,
-    },
-    /// An incoming friend request: a click opens Friends > Pending.
-    FriendRequest,
-}
-
+/// The app's side of the inbox: what isn't one server's (`server_root` has the rest).
 #[derive(Default)]
 pub(super) struct Inbox {
-    /// B14: the Lounge inbox's left island (All / Messages / Mentions).
-    inbox: Option<Entity<InboxLeft>>,
-    /// B14: a conversation's right island (the other person, or the group's members).
-    aside: Option<Entity<DmAside>>,
-    header: Option<Entity<DmHeader>>,
-    centre: Option<Entity<NotificationCenter>>,
-    centre_open: bool,
-    loading_more: bool,
-    level: Option<Entity<ChannelNotifyMenu>>,
-    level_channel: Option<String>,
-    settings: Option<Entity<NotificationSettingsSection>>,
-    create_dm: Option<Entity<CreateDmDialog>>,
-    raised: HashMap<String, Raised>,
-    pending_link: Option<DeepLink>,
-    sounds: Option<Sounds>,
-    /// Focus the composer when the DM is next drawn: it was just navigated to.
-    focus_dm: Rc<Cell<bool>>,
+    pub(super) sounds: Option<Sounds>,
     last_input: Rc<Cell<Option<Instant>>>,
     idle: bool,
-    subscriptions: Vec<Subscription>,
 }
 
 impl Inbox {
     /// The app's sounds, once services are up (`start_inbox`).
     pub(super) fn sounds(&self) -> Option<&Sounds> {
         self.sounds.as_ref()
-    }
-}
-
-/// The header for a DM: its row once the list has it, unavailable once the list says it isn't
-/// there, loading meanwhile.
-fn header_state(core: &semaphore_core::Core, dm_id: &str) -> DmHeaderState {
-    match core.dm(dm_id.to_owned()) {
-        Some(row) => DmHeaderState::Ready(row),
-        None => match core.dm_list().state {
-            LoadState::Loading => DmHeaderState::Loading,
-            LoadState::Ready | LoadState::Failed { .. } => DmHeaderState::Unavailable,
-        },
     }
 }
 
@@ -137,7 +88,7 @@ pub fn popup_tag(notification: &OsNotification) -> String {
 }
 
 /// The tag a personal mention with `tag` is raised under.
-fn mention_tag(tag: &str) -> String {
+pub(super) fn mention_tag(tag: &str) -> String {
     format!("{tag}:mention")
 }
 
@@ -151,8 +102,12 @@ pub(super) fn dm_conversation(
     // On a phone the Lounge frame's centre leads with its own Back, so the header has none.
     let (pane, header, focus) = {
         let root = root.read(cx);
-        let header = root.inbox.header.clone()?;
-        (root.pane.clone()?, header, root.inbox.focus_dm.clone())
+        let header = root.server_root.read(cx).inbox.header.clone()?;
+        (
+            root.pane(cx)?,
+            header,
+            root.server_root.read(cx).inbox.focus_dm.clone(),
+        )
     };
     let conversation = Conversation::DirectMessage {
         id: dm_id.to_owned(),
@@ -163,7 +118,7 @@ pub(super) fn dm_conversation(
     };
     // W4: the call buttons follow the call; a 1:1 DM with someone I blocked can't start one.
     let ready = matches!(header.read(cx).state(), DmHeaderState::Ready(_));
-    let call = root.read(cx).core().map(|core| {
+    let call = root.read(cx).core(cx).map(|core| {
         semaphore_ui::voice::DmCallState::of(&core.voice(), dm_id, ready)
             .blocked(core.dm_blocked_partner(dm_id.to_owned()).is_some())
     });
@@ -228,7 +183,7 @@ impl AppRoot {
 
     /// Tells core whether the user is idle, when that changed.
     pub fn check_idle(&mut self, cx: &App) {
-        let Some(core) = self.core() else {
+        let Some(core) = self.core(cx) else {
             return;
         };
         let idle = self.idle_now(cx);
@@ -284,21 +239,34 @@ impl AppRoot {
         let time = self.config.time;
         inbox.update(cx, |inbox, cx| inbox.set_time(time, cx));
         centre.update(cx, |centre, cx| centre.set_clock(time.now, cx));
-        self.inbox.subscriptions = vec![
-            cx.subscribe_in(&inbox, window, Self::on_inbox_left),
-            cx.subscribe_in(&aside, window, Self::on_dm_aside),
-            cx.subscribe_in(&header, window, Self::on_dm_header),
-            cx.subscribe_in(&centre, window, Self::on_centre),
-            cx.subscribe_in(&level, window, Self::on_level),
-        ];
-        self.inbox.inbox = Some(inbox);
-        self.inbox.aside = Some(aside);
-        self.inbox.header = Some(header);
-        self.inbox.centre = Some(centre);
-        self.inbox.level = Some(level);
-        self.inbox.centre_open = false;
-        self.refresh_dms(cx);
-        self.refresh_level_default(cx);
+        let mut subscriptions = self.server_root.update(cx, |_, cx| {
+            vec![
+                cx.subscribe_in(&inbox, window, ServerRoot::on_inbox_left),
+                cx.subscribe_in(&aside, window, ServerRoot::on_dm_aside),
+                cx.subscribe_in(&centre, window, ServerRoot::on_centre),
+                cx.subscribe_in(&level, window, ServerRoot::on_level),
+            ]
+        });
+        // The header's buttons start calls and dialogs of the app's.
+        subscriptions.push(cx.subscribe_in(&header, window, Self::on_dm_header));
+        self.server_root
+            .update(cx, |server, _| server.inbox.subscriptions = subscriptions);
+        self.server_root
+            .update(cx, |server, _| server.inbox.inbox = Some(inbox));
+        self.server_root
+            .update(cx, |server, _| server.inbox.aside = Some(aside));
+        self.server_root
+            .update(cx, |server, _| server.inbox.header = Some(header));
+        self.server_root
+            .update(cx, |server, _| server.inbox.centre = Some(centre));
+        self.server_root
+            .update(cx, |server, _| server.inbox.level = Some(level));
+        self.server_root
+            .update(cx, |server, _| server.inbox.centre_open = false);
+        self.server_root
+            .update(cx, |server, cx| server.refresh_dms(cx));
+        self.server_root
+            .update(cx, |server, cx| server.refresh_level_default(cx));
 
         let root = cx.entity().downgrade();
         Rc::new(
@@ -308,6 +276,8 @@ impl AppRoot {
                 match &props.route {
                     Route::DirectMessages | Route::DirectMessage { .. } | Route::Notifications => {
                         root.read(cx)
+                            .server_root
+                            .read(cx)
                             .inbox
                             .inbox
                             .clone()
@@ -323,13 +293,15 @@ impl AppRoot {
                     // Its nav too, as the web's community settings list; `None` until the
                     // community's screen exists.
                     Route::CommunitySettings { .. } => {
-                        let screen = root.read(cx).community_settings()?;
+                        let server = root.read(cx).server_root.clone();
+                        let screen = server.read(cx).community_settings()?;
                         let nav = screen.update(cx, |screen, cx| screen.sidebar_nav(cx));
                         Some(nav.into_any_element())
                     }
                     // The admin pages' nav too; `None` until the admin route's shell exists.
                     Route::Admin { .. } => {
-                        let nav = root.update(cx, |root, cx| root.admin_nav(cx))?;
+                        let server = root.read(cx).server_root.clone();
+                        let nav = server.update(cx, |server, cx| server.admin_nav(cx))?;
                         Some(nav.into_any_element())
                     }
                     _ => None,
@@ -340,7 +312,7 @@ impl AppRoot {
 
     /// The dock's Inbox: the All tab, even when the route was already `/direct-messages`.
     pub(super) fn inbox_opened(&mut self, cx: &mut Context<Self>) {
-        if let Some(inbox) = self.inbox.inbox.clone() {
+        if let Some(inbox) = self.server_root.read(cx).inbox.inbox.clone() {
             inbox.update(cx, |inbox, cx| inbox.set_tab(InboxTab::All, cx));
         }
     }
@@ -350,7 +322,7 @@ impl AppRoot {
         if !matches!(route, Route::DirectMessage { .. }) {
             return None;
         }
-        let aside = self.inbox.aside.clone()?;
+        let aside = self.server_root.read(cx).inbox.aside.clone()?;
         let group = aside.read(cx).is_group();
         Some((
             aside.into_any_element(),
@@ -358,363 +330,52 @@ impl AppRoot {
         ))
     }
 
-    /// The level menu, for the shell's header once its channel's level is known.
-    fn level_menu(&self) -> Option<AnyView> {
-        self.inbox.level.clone().map(Into::into)
-    }
-
-    /// Signed out: the views go with the shell, and the session's OS notifications come down (they
-    /// were this user's, and a click would act for whoever signs in next). Links stay.
-    pub(super) fn drop_inbox(&mut self) {
-        let Inbox {
-            raised,
-            pending_link,
-            sounds,
-            focus_dm,
-            last_input,
-            idle,
-            ..
-        } = std::mem::take(&mut self.inbox);
-        if let Some(notifier) = &self.config.notifier {
-            for tag in raised.keys() {
-                notifier.withdraw(tag);
-            }
-        }
-        self.inbox = Inbox {
-            pending_link,
-            sounds,
-            focus_dm,
-            last_input,
-            idle,
-            ..Inbox::default()
-        };
-    }
-
     // ---- Core's events. ----
 
-    pub(super) fn inbox_on_core(&mut self, event: &CoreEvent, cx: &mut Context<Self>) {
+    pub(super) fn on_server_event(
+        &mut self,
+        _: Entity<ServerRoot>,
+        event: &ServerEvent,
+        cx: &mut Context<Self>,
+    ) {
         match event {
-            CoreEvent::ViewChanged {
-                view: ViewKey::DirectMessages,
-            } => self.refresh_dms(cx),
-            // The open community's list is in: its channels' levels can load.
-            CoreEvent::ViewChanged {
-                view: ViewKey::Channels { community_id },
-            } if self.route(cx).as_ref().and_then(Route::community_id)
-                == Some(community_id.as_str()) =>
-            {
-                self.load_channel_levels(community_id)
+            ServerEvent::DmHeaderShown { header, dm_id } => {
+                self.u9_dm_header_updated(header, dm_id, cx)
             }
-            CoreEvent::ViewChanged {
-                view: ViewKey::Notifications,
-            } => {
-                self.refresh_centre(cx);
-                self.refresh_inbox(cx);
+            ServerEvent::SoundPreviewReady { rate, samples } => {
+                self.play_sound_preview(*rate, samples)
             }
-            CoreEvent::ViewChanged {
-                view: ViewKey::Friends | ViewKey::Voice,
-            } => self.refresh_inbox(cx),
-            CoreEvent::ViewChanged {
-                view: ViewKey::Profile { .. },
-            } => self.refresh_aside(cx),
-            CoreEvent::ViewChanged {
-                view: ViewKey::NotificationSettings,
-            } => {
-                self.refresh_level_default(cx);
-                self.refresh_settings(cx);
-            }
-            CoreEvent::ViewChanged {
-                view: ViewKey::ChannelNotifyLevel { channel_id },
-            } if self.inbox.level_channel.as_ref() == Some(channel_id) => self.refresh_level(cx),
-            CoreEvent::ViewChanged {
-                view: ViewKey::Badge,
-            } => self.refresh_badge(cx),
-            CoreEvent::Notify { notification } => self.raise(notification),
-            CoreEvent::FriendRequestNotify { request } => self.raise_friend_request(request),
-            CoreEvent::NotificationSound { sound } => self.play(*sound),
-            CoreEvent::WithdrawNotifications { tag, .. } => {
-                for key in [tag.clone(), mention_tag(tag)] {
-                    self.inbox.raised.remove(&key);
-                    if let Some(notifier) = &self.config.notifier {
-                        notifier.withdraw(&key);
-                    }
-                }
-            }
-            _ => {}
+            ServerEvent::SoundPreviewStopped => self.stop_playing_preview(),
+            ServerEvent::InviteCardDismissed => self.keep_invite_dismissed(cx),
+            ServerEvent::ClipDownload(download) => self.download(download.clone(), cx),
+            ServerEvent::StopOnSignOut(abort) => self.downloads.stop_on_sign_out(abort.clone()),
+            ServerEvent::ClipRows => self.show_downloads(cx),
         }
     }
 
-    fn raise(&mut self, notification: &OsNotification) {
-        let tag = popup_tag(notification);
-        self.inbox.raised.insert(
-            tag.clone(),
-            Raised::Message {
-                id: notification.id.clone(),
-                link: notification.link.clone(),
-                parent_message_id: notification.parent_message_id.clone(),
-            },
-        );
-        if let Some(sound) = notification.sound {
-            self.play(sound);
-        }
-        if let Some(notifier) = &self.config.notifier {
-            let mut shown = notification.clone();
-            shown.tag = tag;
-            if let Err(error) = notifier.show(shown) {
-                log::info!("notification not shown: {error}");
-            }
-        }
-    }
-
-    /// Silent, as on every client.
-    fn raise_friend_request(&mut self, request: &FriendRequestAlert) {
-        self.inbox
-            .raised
-            .insert(request.tag.clone(), Raised::FriendRequest);
-        if let Some(notifier) = &self.config.notifier
-            && let Err(error) = notifier.show_friend_request(request.clone())
-        {
-            log::info!("notification not shown: {error}");
-        }
-    }
-
-    fn play(&self, sound: NotifySound) {
+    pub(super) fn play(&self, sound: NotifySound) {
         if let Some(sounds) = &self.inbox.sounds {
             sounds.play(sound, self.settings.get().voice.output_device.clone());
         }
     }
 
-    /// The raised notifications, by tag, for the rig.
-    pub fn raised(&self) -> &HashMap<String, Raised> {
-        &self.inbox.raised
-    }
-
-    fn refresh_dms(&mut self, cx: &mut Context<Self>) {
-        self.refresh_inbox(cx);
-        let (Some(core), Some(header)) = (self.core(), self.inbox.header.clone()) else {
-            return;
-        };
-        if let Some(Route::DirectMessage { dm_group_id }) = self.route(cx) {
-            let state = header_state(&core, &dm_group_id);
-            header.update(cx, |header, cx| header.set_state(state, cx));
-            // UI freeze: WU offers a group's "Add people" and "Leave".
-            self.u9_dm_header_updated(&header, &dm_group_id, cx);
-        }
-    }
-
-    /// The community menu's and a channel row's menu's actions. Core shows each at once and
-    /// takes it back if the server refuses.
-    pub(super) fn channel_action(
-        &self,
-        event: &ShellEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let (Some(core), Some(exec)) = (
-            self.core(),
-            self.services.as_ref().map(|services| services.exec.clone()),
-        ) else {
-            return;
-        };
-        match event.clone() {
-            ShellEvent::MarkCommunityRead { community_id } => exec.run(
-                window,
-                cx,
-                async move { core.mark_community_read(community_id).await },
-                |this, result, _, cx| {
-                    if let Some(message) = community_read_toast(&result) {
-                        this.toasts().show(ToastRequest::new(message), cx);
-                    }
-                    log_failure("marking a community read", result);
-                },
-            ),
-            ShellEvent::MarkChannelRead { channel_id } => exec.fire(async move {
-                let conversation = Conversation::Channel { id: channel_id };
-                log_failure(
-                    "marking a channel read",
-                    core.mark_conversation_read(conversation).await.map(drop),
-                )
-            }),
-            ShellEvent::SetChannelLevel { channel_id, level } => exec.fire(async move {
-                log_failure(
-                    "setting a channel's notification level",
-                    core.set_channel_notify_level(channel_id, level).await,
-                )
-            }),
-            _ => {}
-        }
-    }
-
-    /// The inbox's rows: core's DM list, its notifications (the Mentions tab) and its mention
-    /// count (the badge's sum with the unread DMs, a DM counted once).
-    fn refresh_inbox(&mut self, cx: &mut Context<Self>) {
-        let (Some(core), Some(inbox)) = (self.core(), self.inbox.inbox.clone()) else {
-            return;
-        };
-        let dms = core.dm_list();
-        let notifications = core.notifications();
-        let mentions = core.inbox_unread().mentions;
-        let me = match core.session() {
-            SessionState::SignedIn { me } => Some(me.id),
-            _ => None,
-        };
-        let friends = core.friends();
-        let friend_requests = friends.incoming.len() as u32;
-        let friends_online = online_count(&friends);
-        let in_call = dm_in_call(&core.voice());
-        inbox.update(cx, |inbox, cx| {
-            inbox.set_in_call(in_call, cx);
-            inbox.set_dms(dms, me, cx);
-            inbox.set_notifications(notifications, mentions, cx);
-            inbox.set_friend_requests(friend_requests, cx);
-            inbox.set_friends_online(friends_online, cx);
-        });
-        self.refresh_aside(cx);
-    }
-
-    /// The open conversation's right island: the other person (a 1:1) or the group's members.
-    fn refresh_aside(&mut self, cx: &mut Context<Self>) {
-        let (Some(core), Some(aside)) = (self.core(), self.inbox.aside.clone()) else {
-            return;
-        };
-        let me = match core.session() {
-            SessionState::SignedIn { me } => Some(me),
-            _ => None,
-        };
-        let mut presence = None;
-        let state = match self.route(cx) {
-            Some(Route::DirectMessage { dm_group_id }) => match core.dm(dm_group_id) {
-                Some(row) => {
-                    if row.is_group {
-                        presence = core.dm_presence(row.id.clone());
-                    }
-                    let profile = if row.is_group {
-                        None
-                    } else {
-                        row.members
-                            .first()
-                            .map(|user| Box::new(core.profile(user.id.clone())))
-                    };
-                    DmAsideState::Ready {
-                        row: Box::new(row),
-                        profile,
-                    }
-                }
-                None => match core.dm_list().state {
-                    LoadState::Loading => DmAsideState::Loading,
-                    LoadState::Ready | LoadState::Failed { .. } => DmAsideState::Missing,
-                },
-            },
-            _ => DmAsideState::Missing,
-        };
-        aside.update(cx, |aside, cx| {
-            aside.set_presence(presence, cx);
-            aside.set_state(state, me, cx)
-        });
-    }
-
-    fn refresh_centre(&mut self, cx: &mut Context<Self>) {
-        let (Some(core), Some(centre)) = (self.core(), self.inbox.centre.clone()) else {
-            return;
-        };
-        if !self.inbox.centre_open {
-            return;
-        }
-        let list = core.notifications();
-        let loading_more = self.inbox.loading_more;
-        centre.update(cx, |centre, cx| centre.set_list(list, loading_more, cx));
-    }
-
-    fn refresh_level(&mut self, cx: &mut Context<Self>) {
-        let (Some(core), Some(level), Some(channel_id)) = (
-            self.core(),
-            self.inbox.level.clone(),
-            self.inbox.level_channel.clone(),
-        ) else {
-            return;
-        };
-        let view = core.channel_notify_level(channel_id);
-        // Until the level is known the shell's own @ button stands in, which looks the same as the
-        // menu's for the default level, rather than the menu's spinner.
-        let loaded = !matches!(view.state, LoadState::Loading);
-        level.update(cx, |level, cx| level.set_view(view, cx));
-        let accessory = self.level_menu().filter(|_| loaded);
-        if let Some(shell) = self.shell.clone() {
-            shell.update(cx, |shell, cx| shell.set_header_accessory(accessory, cx));
-        }
-    }
-
-    fn refresh_level_default(&mut self, cx: &mut Context<Self>) {
-        let (Some(core), Some(level)) = (self.core(), self.inbox.level.clone()) else {
-            return;
-        };
-        let default = core.notification_settings().settings.default_level;
-        level.update(cx, |level, cx| level.set_default(default, cx));
-    }
-
-    fn refresh_settings(&mut self, cx: &mut Context<Self>) {
-        let (Some(core), Some(section)) = (self.core(), self.inbox.settings.clone()) else {
-            return;
-        };
-        let view = core.notification_settings();
-        // In a frame of its own: this may run inside the window's own update (building the screens).
-        let window = self.window;
-        cx.defer(move |cx| {
-            window
-                .update(cx, |_, window, cx| {
-                    section.update(cx, |section, cx| section.set_view(view, window, cx));
-                })
-                .ok();
-        });
-    }
-
-    fn refresh_badge(&mut self, cx: &mut Context<Self>) {
-        let Some(core) = self.core() else {
-            return;
-        };
-        let count = core.badge_count();
-        if let Some(tray) = cx
-            .try_global::<crate::desktop::DesktopShell>()
-            .and_then(|shell| shell.tray())
-        {
-            let _ = tray.set_unread(count);
-        }
-        self.refresh_inbox(cx);
-    }
-
-    fn route(&self, cx: &App) -> Option<Route> {
-        self.shell
-            .as_ref()
-            .map(|shell| shell.read(cx).nav().current().clone())
-    }
-
-    fn navigate(&mut self, route: Route, cx: &mut Context<Self>) {
+    pub(super) fn navigate(&mut self, route: Route, cx: &mut Context<Self>) {
         if let Some(shell) = self.shell.clone() {
             shell.update(cx, |shell, cx| shell.navigate(route, cx));
         }
     }
 
-    /// Loads the community's channels' notification levels in the background, for the dimming
-    /// of muted ones. Core reads only those it doesn't know or a reconnect left stale.
-    fn load_channel_levels(&self, community_id: &str) {
-        let Some(services) = &self.services else {
-            return;
-        };
-        let (core, community_id) = (services.core.clone(), community_id.to_owned());
-        services
-            .exec
-            .fire(async move { core.load_channel_levels(community_id).await });
-    }
-
     /// The shell went somewhere: the DM header and list's selection, and the level menu's channel.
     pub(super) fn inbox_navigated(&mut self, route: &Route, cx: &mut Context<Self>) {
         if let Some(community_id) = route.community_id() {
-            self.load_channel_levels(community_id);
+            self.server_root.read(cx).load_channel_levels(community_id);
         }
-        let Some(core) = self.core() else {
+        let Some(core) = self.core(cx) else {
             return;
         };
         let current_tab = self
+            .server_root
+            .read(cx)
             .inbox
             .inbox
             .as_ref()
@@ -722,8 +383,8 @@ impl AppRoot {
         let tab = tab_for_route(route, current_tab);
         let (tab, selected) = match route {
             Route::DirectMessage { dm_group_id } => {
-                self.inbox.focus_dm.set(true);
-                if let Some(header) = self.inbox.header.clone() {
+                self.server_root.read(cx).inbox.focus_dm.set(true);
+                if let Some(header) = self.server_root.read(cx).inbox.header.clone() {
                     let state = header_state(&core, dm_group_id);
                     header.update(cx, |header, cx| header.set_state(state, cx));
                     self.u9_dm_header_updated(&header, dm_group_id, cx);
@@ -733,13 +394,13 @@ impl AppRoot {
             Route::DirectMessages | Route::Notifications => (tab, None),
             _ => (None, None),
         };
-        if let (Some(tab), Some(inbox)) = (tab, self.inbox.inbox.clone()) {
+        if let (Some(tab), Some(inbox)) = (tab, self.server_root.read(cx).inbox.inbox.clone()) {
             inbox.update(cx, |inbox, cx| {
                 inbox.set_tab(tab, cx);
                 inbox.set_selected(selected, cx);
             });
         }
-        if let Some(inbox) = self.inbox.inbox.clone() {
+        if let Some(inbox) = self.server_root.read(cx).inbox.inbox.clone() {
             let open = matches!(route, Route::Friends);
             inbox.update(cx, |inbox, cx| {
                 inbox.set_friends_open(open, cx);
@@ -748,23 +409,27 @@ impl AppRoot {
                 }
             });
         }
-        self.refresh_aside(cx);
+        self.server_root
+            .update(cx, |server, cx| server.refresh_aside(cx));
         if let Route::Channel {
             community_id,
             channel_id,
         } = route
-            && self.inbox.level_channel.as_ref() != Some(channel_id)
+            && self.server_root.read(cx).inbox.level_channel.as_ref() != Some(channel_id)
         {
-            self.inbox.level_channel = Some(channel_id.clone());
+            self.server_root.update(cx, |server, _| {
+                server.inbox.level_channel = Some(channel_id.clone())
+            });
             let name = core
                 .channels(community_id.clone())
                 .into_iter()
                 .find(|channel| &channel.id == channel_id)
                 .map(|channel| channel.name);
-            if let Some(level) = self.inbox.level.clone() {
+            if let Some(level) = self.server_root.read(cx).inbox.level.clone() {
                 level.update(cx, |level, cx| level.set_channel_name(name, cx));
             }
-            self.refresh_level(cx);
+            self.server_root
+                .update(cx, |server, cx| server.refresh_level(cx));
         }
     }
 
@@ -801,7 +466,8 @@ impl AppRoot {
         if self.shell.is_none() {
             // The kind only: an invite's code is a credential, and ids say where the user goes.
             log::info!("deep link kept until sign-in: {}", link.kind());
-            self.inbox.pending_link = Some(link);
+            self.server_root
+                .update(cx, |server, _| server.inbox.pending_link = Some(link));
             return;
         }
         self.navigate(link.route(), cx);
@@ -809,7 +475,10 @@ impl AppRoot {
 
     /// The shell was just built: a link that came before it goes now. True if one did.
     pub(super) fn route_pending_link(&mut self, cx: &mut Context<Self>) -> bool {
-        match self.inbox.pending_link.take() {
+        match self
+            .server_root
+            .update(cx, |server, _| server.inbox.pending_link.take())
+        {
             Some(link) => {
                 self.navigate(link.route(), cx);
                 true
@@ -825,7 +494,7 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(raised) = self.inbox.raised.get(tag).cloned() else {
+        let Some(raised) = self.server_root.read(cx).inbox.raised.get(tag).cloned() else {
             log::info!("a click on a notification no longer known: {tag}");
             return;
         };
@@ -839,311 +508,35 @@ impl AppRoot {
             self.u9_show_pending_requests(cx);
             return;
         };
-        if let (Some(core), Some(services)) = (self.core(), &self.services) {
+        if let (Some(core), Some(services)) = (self.core(cx), self.services(cx)) {
             services.exec.fire(async move {
                 if let Err(error) = core.mark_notification_read(id).await {
                     log::warn!("marking a clicked notification read: {error}");
                 }
             });
         }
-        self.open_message_link(link, parent_message_id, window, cx);
-    }
-
-    /// Opens what a notification is about: its message (in its thread for a reply), or its
-    /// conversation.
-    fn open_message_link(
-        &mut self,
-        link: MessageLink,
-        parent_message_id: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let MessageLink {
-            community_id,
-            conversation,
-            message_id,
-        } = link;
-        if let (Some(message_id), Some(pane)) = (message_id, self.pane.clone()) {
-            pane.update(cx, |pane, cx| {
-                pane.jump(
-                    conversation,
-                    community_id,
-                    message_id,
-                    parent_message_id,
-                    window,
-                    cx,
-                )
-            });
-            return;
-        }
-        match (conversation, community_id) {
-            (Conversation::Channel { id }, Some(community_id)) => self.navigate(
-                Route::Channel {
-                    community_id,
-                    channel_id: id,
-                },
-                cx,
-            ),
-            (Conversation::DirectMessage { id }, _) => {
-                self.navigate(Route::DirectMessage { dm_group_id: id }, cx)
-            }
-            (other, _) => log::warn!("nowhere to open {other:?}"),
-        }
-    }
-
-    // ---- The centre. ----
-
-    pub(super) fn toggle_centre(&mut self, cx: &mut Context<Self>) {
-        if self.inbox.centre_open {
-            self.close_centre(cx);
-            return;
-        }
-        let (Some(shell), Some(centre)) = (self.shell.clone(), self.inbox.centre.clone()) else {
-            return;
-        };
-        self.inbox.centre_open = true;
-        self.refresh_centre(cx);
-        // The pane's panel makes way; its "closed" that follows is ignored while the centre shows.
-        if let Some(pane) = &self.pane {
-            pane.update(cx, |pane, cx| pane.close_side(cx));
-        }
-        shell.update(cx, |shell, cx| {
-            shell.set_side_panel(Some(centre.into()), cx)
+        self.server_root.update(cx, |server, cx| {
+            server.open_message_link(link, parent_message_id, window, cx)
         });
     }
 
-    pub(super) fn close_centre(&mut self, cx: &mut Context<Self>) {
-        if !self.inbox.centre_open {
-            return;
-        }
-        self.inbox.centre_open = false;
-        if let Some(shell) = self.shell.clone() {
-            shell.update(cx, |shell, cx| shell.set_side_panel(None, cx));
-        }
-    }
-
-    pub fn centre_open(&self) -> bool {
-        self.inbox.centre_open
+    pub fn centre_open(&self, cx: &App) -> bool {
+        self.server_root.read(cx).inbox.centre_open
     }
 
     /// The pane wants the side panel (`Some`) or let it go (`None`). Returns whether to pass it
     /// to the shell.
-    pub(super) fn pane_side_panel(&mut self, panel: bool) -> bool {
+    pub(super) fn pane_side_panel(&mut self, panel: bool, cx: &mut App) -> bool {
         if panel {
-            self.inbox.centre_open = false;
+            self.server_root
+                .update(cx, |server, _| server.inbox.centre_open = false);
             true
         } else {
-            !self.inbox.centre_open
+            !self.server_root.read(cx).inbox.centre_open
         }
-    }
-
-    fn on_centre(
-        &mut self,
-        _: &Entity<NotificationCenter>,
-        event: &NotificationEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.run_notification_event(event, window, cx);
-    }
-
-    /// A notification row's action, from the centre or (UI freeze, WU) the notifications page.
-    pub(super) fn run_notification_event(
-        &mut self,
-        event: &NotificationEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let (Some(core), Some(exec)) = (
-            self.core(),
-            self.services.as_ref().map(|services| services.exec.clone()),
-        ) else {
-            return;
-        };
-        match event.clone() {
-            NotificationEvent::Open {
-                notification_id: _,
-                link,
-                parent_message_id,
-            } => {
-                self.close_centre(cx);
-                self.open_message_link(link, parent_message_id, window, cx);
-            }
-            NotificationEvent::MarkRead { id } => exec.fire(async move {
-                log_failure(
-                    "marking a notification read",
-                    core.mark_notification_read(id).await,
-                )
-            }),
-            NotificationEvent::MarkAllRead => exec.fire(async move {
-                log_failure(
-                    "marking every notification read",
-                    core.mark_all_notifications_read().await,
-                )
-            }),
-            NotificationEvent::Dismiss { id } => exec.fire(async move {
-                log_failure(
-                    "dismissing a notification",
-                    core.dismiss_notification(id).await,
-                )
-            }),
-            NotificationEvent::LoadMore => {
-                self.set_inbox_loading_more(true, cx);
-                exec.run(
-                    window,
-                    cx,
-                    async move { core.load_more_notifications().await },
-                    |this, result, _, cx| {
-                        log_failure("loading more notifications", result);
-                        this.set_inbox_loading_more(false, cx);
-                    },
-                );
-            }
-            NotificationEvent::Retry => core.retry_failed(),
-            NotificationEvent::Close => self.close_centre(cx),
-        }
-    }
-
-    fn on_level(
-        &mut self,
-        level: &Entity<ChannelNotifyMenu>,
-        event: &ChannelNotifyEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let ChannelNotifyEvent::SetLevel(wanted) = *event;
-        let (Some(core), Some(exec), Some(channel_id)) = (
-            self.core(),
-            self.services.as_ref().map(|services| services.exec.clone()),
-            self.inbox.level_channel.clone(),
-        ) else {
-            return;
-        };
-        level.update(cx, |level, cx| level.set_busy(true, cx));
-        let level = level.downgrade();
-        exec.run(
-            window,
-            cx,
-            async move { core.set_channel_notify_level(channel_id, wanted).await },
-            move |this, result, _, cx| {
-                log_failure("setting the channel's notifications", result);
-                level.update(cx, |level, cx| level.set_busy(false, cx)).ok();
-                this.refresh_level(cx);
-            },
-        );
     }
 
     // ---- DMs and friends. ----
-
-    fn on_inbox_left(
-        &mut self,
-        _: &Entity<InboxLeft>,
-        event: &InboxLeftEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let (Some(core), Some(exec)) = (
-            self.core(),
-            self.services.as_ref().map(|services| services.exec.clone()),
-        ) else {
-            return;
-        };
-        match event.clone() {
-            InboxLeftEvent::Tab(tab) => self.choose_inbox_tab(tab, cx),
-            InboxLeftEvent::OpenDm { dm_id } => {
-                self.navigate(Route::DirectMessage { dm_group_id: dm_id }, cx)
-            }
-            InboxLeftEvent::OpenMention {
-                notification_id,
-                link,
-                parent_message_id,
-            } => {
-                exec.fire(async move {
-                    if let Err(error) = core.mark_notification_read(notification_id).await {
-                        log::warn!("marking a mention read: {error}");
-                    }
-                });
-                self.open_message_link(link, parent_message_id, window, cx);
-            }
-            InboxLeftEvent::DismissMention { notification_id } => exec.fire(async move {
-                log_failure(
-                    "dismissing a notification",
-                    core.dismiss_notification(notification_id).await,
-                )
-            }),
-            InboxLeftEvent::NewMessage => self.open_create_dm(window, cx),
-            InboxLeftEvent::OpenFriends => self.navigate(Route::Friends, cx),
-            InboxLeftEvent::LoadMore => {
-                self.set_inbox_loading_more(true, cx);
-                exec.run(
-                    window,
-                    cx,
-                    async move { core.load_more_notifications().await },
-                    |this, result, _, cx| {
-                        log_failure("loading more notifications", result);
-                        this.set_inbox_loading_more(false, cx);
-                    },
-                );
-            }
-            InboxLeftEvent::MarkAllRead => exec.fire(async move {
-                log_failure(
-                    "marking every notification read",
-                    core.mark_all_notifications_read().await,
-                )
-            }),
-            InboxLeftEvent::Retry => core.retry_failed(),
-        }
-    }
-
-    /// The inbox's "Load more" spinner, and the notification centre's, which share the one load.
-    fn set_inbox_loading_more(&mut self, loading: bool, cx: &mut Context<Self>) {
-        self.inbox.loading_more = loading;
-        if let Some(inbox) = self.inbox.inbox.clone() {
-            inbox.update(cx, |inbox, cx| inbox.set_loading_more(loading, cx));
-        }
-        self.refresh_centre(cx);
-    }
-
-    /// A tab: Mentions is the `/notifications` route (as the web's tab paths); the others leave it
-    /// for `/direct-messages`.
-    fn choose_inbox_tab(&mut self, tab: InboxTab, cx: &mut Context<Self>) {
-        let current = self.route(cx);
-        match tab {
-            InboxTab::Mentions => {
-                if current != Some(Route::Notifications) {
-                    self.navigate(Route::Notifications, cx);
-                }
-            }
-            // The filter of the list never closes the conversation open beside it.
-            InboxTab::All | InboxTab::Messages => {
-                if current == Some(Route::Notifications) {
-                    self.navigate(Route::DirectMessages, cx);
-                }
-            }
-        }
-        if let Some(inbox) = self.inbox.inbox.clone() {
-            inbox.update(cx, |inbox, cx| inbox.set_tab(tab, cx));
-        }
-    }
-
-    fn on_dm_aside(
-        &mut self,
-        _: &Entity<DmAside>,
-        event: &DmAsideEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match event {
-            DmAsideEvent::OpenProfile { user_id } => {
-                self.open_profile(user_id.clone(), ProfileFrom::Nowhere, window, cx)
-            }
-            DmAsideEvent::RetryPresence => {
-                if let Some(core) = self.core() {
-                    core.retry_failed();
-                }
-            }
-        }
-    }
 
     fn on_dm_header(
         &mut self,
@@ -1160,8 +553,9 @@ impl AppRoot {
                 self.open_profile(user_id.clone(), ProfileFrom::Nowhere, window, cx)
             }
             DmHeaderEvent::Search => {
-                self.inbox.centre_open = false;
-                if let Some(pane) = &self.pane {
+                self.server_root
+                    .update(cx, |server, _| server.inbox.centre_open = false);
+                if let Some(pane) = self.pane(cx) {
                     pane.update(cx, |pane, cx| pane.toggle_search(window, cx));
                 }
             }
@@ -1182,71 +576,6 @@ impl AppRoot {
         }
     }
 
-    pub(super) fn open_create_dm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let dialog = cx.new(|cx| CreateDmDialog::new(window, cx));
-        dialog.update(cx, |dialog, cx| dialog.focus_field(window, cx));
-        self.inbox
-            .subscriptions
-            .push(cx.subscribe_in(&dialog, window, Self::on_create_dm));
-        self.inbox.create_dm = Some(dialog);
-        cx.notify();
-    }
-
-    fn on_create_dm(
-        &mut self,
-        dialog: &Entity<CreateDmDialog>,
-        event: &CreateDmEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let (Some(core), Some(exec)) = (
-            self.core(),
-            self.services.as_ref().map(|services| services.exec.clone()),
-        ) else {
-            return;
-        };
-        let dialog = dialog.clone();
-        match event.clone() {
-            CreateDmEvent::Search { query } => {
-                let asked = query.clone();
-                exec.run(
-                    window,
-                    cx,
-                    async move { core.search_users(query, Some(SEARCH_LIMIT)).await },
-                    move |_, result, _, cx| {
-                        let picker = dialog.read(cx).picker().clone();
-                        picker.update(cx, |picker, cx| {
-                            picker.set_results(&asked, result.map_err(|e| e.line()), cx)
-                        });
-                    },
-                );
-            }
-            CreateDmEvent::Create { user_ids, name } => {
-                dialog.update(cx, |dialog, cx| dialog.set_busy(true, cx));
-                exec.run(
-                    window,
-                    cx,
-                    async move { core.create_dm(user_ids, name).await },
-                    move |this, result, _, cx| match result {
-                        Ok(dm_id) => {
-                            this.inbox.create_dm = None;
-                            this.navigate(Route::DirectMessage { dm_group_id: dm_id }, cx);
-                            cx.notify();
-                        }
-                        Err(error) => dialog.update(cx, |dialog, cx| {
-                            dialog.set_busy(false, cx);
-                            dialog.set_failed(Some(error.line()), cx);
-                        }),
-                    },
-                );
-            }
-            CreateDmEvent::Cancel => {
-                self.inbox.create_dm = None;
-                cx.notify();
-            }
-        }
-    }
-
     // ---- Notification settings: the settings page's first tab (W3). ----
 
     /// The settings page's notifications section: fed and answered here, as W2 did.
@@ -1256,14 +585,17 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.inbox
-            .subscriptions
-            .push(cx.subscribe_in(&section, window, Self::on_settings));
+        let subscription = cx.subscribe_in(&section, window, Self::on_settings);
+        self.server_root.update(cx, |server, _| {
+            server.inbox.subscriptions.push(subscription)
+        });
         // This device's call sounds, beside the server's settings.
         let model = self.settings.get().sounds.model();
         section.update(cx, |section, cx| section.set_call_sounds(model, cx));
-        self.inbox.settings = Some(section);
-        self.refresh_settings(cx);
+        self.server_root
+            .update(cx, |server, _| server.inbox.settings = Some(section));
+        self.server_root
+            .update(cx, |server, cx| server.refresh_settings(cx));
     }
 
     /// The voice tab's "Play test sound", on the chosen speakers.
@@ -1279,8 +611,8 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         let (Some(core), Some(exec)) = (
-            self.core(),
-            self.services.as_ref().map(|services| services.exec.clone()),
+            self.core(cx),
+            self.services(cx).map(|services| services.exec.clone()),
         ) else {
             return;
         };
@@ -1335,23 +667,23 @@ impl AppRoot {
     }
 
     /// The dialogs W2 opens over the shell.
-    pub(super) fn inbox_overlays(&self, _: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn inbox_overlays(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut overlays: Vec<AnyElement> = Vec::new();
-        if let Some(dialog) = &self.inbox.create_dm {
+        if let Some(dialog) = &self.server_root.read(cx).inbox.create_dm {
             overlays.push(dialog.clone().into_any_element());
         }
         overlays
     }
 }
 
-fn log_failure(what: &str, result: Result<(), CoreError>) {
+pub(super) fn log_failure(what: &str, result: Result<(), CoreError>) {
     if let Err(error) = result {
         log::warn!("{what} failed: {error}");
     }
 }
 
 /// What to say when "Mark all as read" failed: core's message, the server's own for a refusal.
-fn community_read_toast(result: &Result<(), CoreError>) -> Option<String> {
+pub(super) fn community_read_toast(result: &Result<(), CoreError>) -> Option<String> {
     result.as_ref().err().map(|error| {
         error
             .shown()
@@ -1372,18 +704,22 @@ pub fn pane_on_dm(pane: &ConversationPane, dm_id: &str) -> bool {
 pub(super) mod tests {
     use super::*;
     use crate::settings::SettingsStore;
-    use crate::sounds::Sounds;
+    use crate::sounds::{Sound, Sounds};
     use core::prelude::v1::test;
     use gpui_kit::{
         Bounds, Context, Entity, Point, TestAppContext, Window, WindowBounds, WindowOptions, px,
         size,
     };
+    use semaphore_core::CoreEvent;
     use semaphore_core::model::{
         ChannelRow, CommunityRow, MessageLink, NotificationKind, OsNotification, SessionState,
         VoiceView,
     };
+    use semaphore_core::model::{FriendRequestAlert, SoundCue};
     use semaphore_core::model::{ParticipantView, VoiceModerationCaps};
     use semaphore_core::platform::{Clock, IdleReading, Notifier, SecretStore, SystemIdle};
+    use semaphore_core::servers::ServerId;
+    use semaphore_core::servers::scoped_tag;
     use semaphore_ui::Shell;
     use semaphore_ui::shell::{Load, MemberRow, RailCounts, ShellSource};
     use semaphore_ui::voice::{
@@ -1529,10 +865,12 @@ pub(super) mod tests {
             time: semaphore_ui::messages::TimeFormat::fixed(0),
             scrollbar: false,
             data_dir: std::path::PathBuf::new(),
+            cache_dir: std::path::PathBuf::new(),
             watch_os: false,
             audio: None,
             video_sources: None,
             screen_capture: None,
+            system_audio: None,
             heartbeat: std::time::Duration::ZERO,
             settings: SettingsStore::load(std::path::Path::new("/nonexistent-semaphore-app-test")),
             notifier: Some(notifier),
@@ -1556,20 +894,30 @@ pub(super) mod tests {
         cx: &mut Context<AppRoot>,
     ) -> AppRoot {
         let settings = config.settings.clone();
+        let config = Rc::new(config);
+        let window_handle = window.window_handle();
+        let server_root = cx.new(|_| {
+            ServerRoot::new(
+                semaphore_ui::kit::story_server(),
+                config.notifier.clone(),
+                window_handle,
+                config.time,
+                config.clock.clone(),
+            )
+        });
+        let asks = super::super::server_root::subscribe(&server_root, cx);
         AppRoot {
-            config: Rc::new(config),
+            server_root,
+            volumes_of: None,
+            config,
             activity: Arc::new(crate::runtime::Activity::default()),
-            services: None,
             server: None,
             auth: None,
             shell: None,
             settings_save: None,
             saving: Default::default(),
             settings_notice: None,
-            call_memory: Default::default(),
             call_refresh: None,
-            pane: None,
-            pane_subscription: None,
             shown: None,
             landed: false,
             about: None,
@@ -1588,22 +936,15 @@ pub(super) mod tests {
             more_open: false,
             share: None,
             settings,
-            media: None,
             players: None,
             viewer: None,
             viewer_subscription: None,
+            downloads: super::super::downloads::Active::default(),
             inbox: Inbox::default(),
             account: super::super::account::Account::default(),
             onboarding: super::super::onboarding::Onboarding::default(),
             calls: super::super::calls::Calls::default(),
-            replay: super::super::replay::Replay::default(),
-            community: super::super::community::CommunityAdmin::default(),
-            admin: super::super::admin::AdminArea::default(),
-            media_area: super::super::media::MediaArea::default(),
             u9: super::super::u9::U9Area::default(),
-            prejoin: super::super::prejoin::PreJoinArea::default(),
-            roles: super::super::roles::Roles::default(),
-            moderation: super::super::moderation::Moderation::default(),
             updates: super::super::update::Updates::default(),
             openh264: super::super::openh264::Openh264::default(),
             ptt_held: false,
@@ -1615,7 +956,7 @@ pub(super) mod tests {
             server_info: None,
             window: window.window_handle(),
             call_live: Arc::new(AtomicBool::new(false)),
-            _subscriptions: Vec::new(),
+            _subscriptions: vec![asks],
         }
     }
 
@@ -1662,6 +1003,7 @@ pub(super) mod tests {
                         Rc::new(|_, _, _| div().into_any_element());
                     cx.new(|cx| {
                         Shell::new(
+                            &semaphore_ui::kit::story_server(),
                             source,
                             Route::Home,
                             content,
@@ -1672,7 +1014,12 @@ pub(super) mod tests {
                     })
                 })
                 .expect("window");
-            root.update(cx, |root, _| root.shell = Some(shell));
+            root.update(cx, |root, cx| {
+                let followed = shell.clone();
+                root.server_root
+                    .update(cx, |server, _| server.shell = Some(followed));
+                root.shell = Some(shell);
+            });
         }
         AppRig {
             window,
@@ -1756,8 +1103,10 @@ pub(super) mod tests {
     }
 
     fn deliver(cx: &mut TestAppContext, rig: &AppRig, event: CoreEvent) {
-        rig.root
-            .update(cx, |root, cx| root.inbox_on_core(&event, cx));
+        rig.root.update(cx, |root, cx| {
+            root.server_root
+                .update(cx, |server, cx| server.on_core(&event, cx))
+        });
     }
 
     #[test]
@@ -1811,7 +1160,9 @@ pub(super) mod tests {
                 let at = point(px(10.), px(10.));
                 let menu = cx.new(|cx| ParticipantMenu::new(model, at, window, cx));
                 let subscription = cx.subscribe(&menu, |_, _, _: &ParticipantMenuEvent, _| {});
-                root.calls.menu = Some((menu, subscription));
+                root.server_root.update(cx, |server, _| {
+                    server.calls.menu = Some((menu, subscription))
+                });
             })
         })
         .expect("window");
@@ -1848,10 +1199,11 @@ pub(super) mod tests {
         );
         assert_eq!(
             rig.notifier.shown_tags(),
-            ["channel:ch:mention", "channel:ch"]
+            [here("channel:ch:mention"), here("channel:ch")]
         );
         assert_eq!(
-            rig.root.read_with(cx, |root, _| root.raised().len()),
+            rig.root
+                .read_with(cx, |root, cx| root.server_root.read(cx).inbox.raised.len()),
             2,
             "both pop-ups are up"
         );
@@ -1864,10 +1216,15 @@ pub(super) mod tests {
             },
         );
         let withdrawn = rig.notifier.withdrawn();
-        assert!(withdrawn.contains(&"channel:ch".to_owned()));
-        assert!(withdrawn.contains(&"channel:ch:mention".to_owned()));
+        assert!(withdrawn.contains(&here("channel:ch")));
+        assert!(withdrawn.contains(&here("channel:ch:mention")));
         assert!(
-            rig.root.read_with(cx, |root, _| root.raised().is_empty()),
+            rig.root.read_with(cx, |root, cx| root
+                .server_root
+                .read(cx)
+                .inbox
+                .raised
+                .is_empty()),
             "reading takes both down"
         );
     }
@@ -1889,7 +1246,7 @@ pub(super) mod tests {
         );
         cx.update_window(rig.window, |_, window, cx| {
             rig.root.update(cx, |root, cx| {
-                root.notification_clicked("channel:ch:mention", window, cx)
+                root.notification_clicked(&here("channel:ch:mention"), window, cx)
             });
         })
         .expect("window");
@@ -1904,6 +1261,178 @@ pub(super) mod tests {
                 channel_id: "ch".into(),
             }
         );
+    }
+
+    /// A second server, which names its DMs as the first does.
+    #[gpui_kit::test]
+    fn a_notification_of_another_server_is_told_apart_and_opens_nothing_here(
+        cx: &mut TestAppContext,
+    ) {
+        let there = ServerId::try_from("00000000000000b0".to_owned()).unwrap();
+        let notify = || CoreEvent::Notify {
+            notification: os_notification(
+                "n-1",
+                "channel:ch",
+                NotificationKind::Mention,
+                channel_link(),
+            ),
+        };
+        let other = app_rig(cx, false);
+        other.root.update(cx, |root, cx| {
+            root.server_root
+                .update(cx, |server, _| server.id = there.clone())
+        });
+        deliver(cx, &other, notify());
+        let rig = app_rig(cx, true);
+        deliver(cx, &rig, notify());
+        let theirs = other.notifier.shown_tags().remove(0);
+        assert_ne!(theirs, rig.notifier.shown_tags()[0]);
+
+        let route = |cx: &mut TestAppContext| {
+            rig.root.read_with(cx, |root, cx| {
+                let shell = root.shell.as_ref().expect("the shell");
+                shell.read(cx).nav().current().clone()
+            })
+        };
+        let click = |cx: &mut TestAppContext, tag: &str| {
+            cx.update_window(rig.window, |_, window, cx| {
+                rig.root
+                    .update(cx, |root, cx| root.notification_clicked(tag, window, cx));
+            })
+            .expect("window");
+        };
+        click(cx, &theirs);
+        assert_eq!(route(cx), Route::Home);
+        click(cx, &here("channel:ch:mention"));
+        assert!(matches!(route(cx), Route::Channel { .. }));
+    }
+
+    #[gpui_kit::test]
+    fn a_sign_out_leaves_the_apps_things_alone(cx: &mut TestAppContext) {
+        let rig = app_rig(cx, true);
+        deliver(
+            cx,
+            &rig,
+            CoreEvent::Notify {
+                notification: os_notification(
+                    "n-1",
+                    "channel:ch",
+                    NotificationKind::Mention,
+                    channel_link(),
+                ),
+            },
+        );
+        let sounds = Sounds::start(Arc::new(
+            semaphore_media_livekit::audio::virtual_io::VirtualIo::new(),
+        ));
+        rig.root.update(cx, |root, cx| {
+            root.inbox.sounds = Some(sounds);
+            root.update_settings(cx, |settings| settings.sounds.volume = 30);
+            root.server_root.update(cx, |server, cx| {
+                server.inbox.pending_link = Some(DeepLink::Invite {
+                    invite_code: "code".into(),
+                });
+                server.end_session(cx);
+            });
+        });
+        rig.root.read_with(cx, |root, cx| {
+            let server = root.server_root.read(cx);
+            // The session's went: its notifications and its screens.
+            assert!(server.inbox.raised.is_empty());
+            assert!(server.shell.is_none() && server.pane.is_none());
+            // The server stays, and a link waiting for the next sign-in.
+            assert_eq!(server.id, semaphore_ui::kit::story_server());
+            assert!(server.inbox.pending_link.is_some());
+            // The app's own.
+            assert!(root.shell.is_some());
+            assert!(root.inbox.sounds.is_some());
+            assert_eq!(root.settings().sounds.volume, 30);
+        });
+        assert_eq!(rig.notifier.withdrawn(), [here("channel:ch:mention")]);
+    }
+
+    #[gpui_kit::test]
+    fn a_late_event_of_a_dropped_server_does_nothing(cx: &mut TestAppContext) {
+        let rig = app_rig(cx, false);
+        let late = |cx: &mut TestAppContext| {
+            cx.update(|cx| {
+                semaphore_ui::kit::emit_core_event(
+                    &semaphore_ui::kit::story_server(),
+                    &CoreEvent::Notify {
+                        notification: os_notification(
+                            "n-1",
+                            "channel:ch",
+                            NotificationKind::Mention,
+                            channel_link(),
+                        ),
+                    },
+                    cx,
+                )
+            });
+        };
+        // While it lives it hears its events itself.
+        late(cx);
+        assert_eq!(rig.notifier.shown_tags().len(), 1);
+        let dropped = cx
+            .update_window(rig.window, |_, window, cx| {
+                let notifier = rig.root.read(cx).config.notifier.clone();
+                let window = window.window_handle();
+                rig.root.update(cx, |root, cx| {
+                    let (time, clock) = (root.config.time, root.config.clock.clone());
+                    let next = cx.new(|_| {
+                        ServerRoot::new(
+                            ServerId::try_from("00000000000000b0".to_owned()).unwrap(),
+                            notifier,
+                            window,
+                            time,
+                            clock,
+                        )
+                    });
+                    std::mem::replace(&mut root.server_root, next).downgrade()
+                })
+            })
+            .expect("window");
+        cx.run_until_parked();
+        assert!(dropped.upgrade().is_none(), "nothing else holds it");
+        late(cx);
+        assert_eq!(rig.notifier.shown_tags().len(), 1);
+    }
+
+    /// Core's events arrive a batch per wake, and a new sound stops the one playing.
+    #[gpui_kit::test]
+    fn a_call_cue_after_a_message_in_one_batch_is_the_last_sound(cx: &mut TestAppContext) {
+        let rig = app_rig(cx, false);
+        let sounds = Sounds::start(Arc::new(
+            semaphore_media_livekit::audio::virtual_io::VirtualIo::new(),
+        ));
+        rig.root
+            .update(cx, |root, _| root.inbox.sounds = Some(sounds));
+        let mut notification = os_notification(
+            "n-1",
+            "channel:ch",
+            NotificationKind::Mention,
+            channel_link(),
+        );
+        notification.sound = Some(NotifySound::Mention);
+        let cue = SoundCue::MicMuted;
+        cx.update(|cx| {
+            let server = semaphore_ui::kit::story_server();
+            for event in [CoreEvent::Notify { notification }, CoreEvent::Sound { cue }] {
+                semaphore_ui::kit::emit_core_event(&server, &event, cx);
+            }
+        });
+        let asked = rig
+            .root
+            .read_with(cx, |root, _| root.inbox.sounds.as_ref().map(Sounds::asked));
+        assert_eq!(
+            asked,
+            Some(vec![Sound::Notify(NotifySound::Mention), Sound::Cue(cue)])
+        );
+    }
+
+    /// `tag` as the rig's server raises it.
+    fn here(tag: &str) -> String {
+        scoped_tag(&semaphore_ui::kit::story_server(), tag)
     }
 
     fn friend_request() -> FriendRequestAlert {
@@ -1929,11 +1458,11 @@ pub(super) mod tests {
         );
         assert_eq!(
             *rig.notifier.friend_requests.lock().unwrap(),
-            ["friend-request:f"]
+            [here("friend-request:f")]
         );
         cx.update_window(rig.window, |_, window, cx| {
             rig.root.update(cx, |root, cx| {
-                root.notification_clicked("friend-request:f", window, cx)
+                root.notification_clicked(&here("friend-request:f"), window, cx)
             });
         })
         .expect("window");
@@ -1955,12 +1484,10 @@ pub(super) mod tests {
                 read: None,
             },
         );
-        assert!(
-            rig.notifier
-                .withdrawn()
-                .contains(&"friend-request:f".to_owned())
-        );
-        assert!(rig.root.read_with(cx, |root, _| root.raised().is_empty()));
+        assert!(rig.notifier.withdrawn().contains(&here("friend-request:f")));
+        assert!(rig.root.read_with(cx, |root, cx| {
+            root.server_root.read(cx).inbox.raised.is_empty()
+        }));
     }
 
     #[gpui_kit::test]
@@ -1971,13 +1498,14 @@ pub(super) mod tests {
         ));
         rig.root
             .update(cx, |root, _| root.inbox.sounds = Some(sounds));
-        rig.root.update(cx, |root, cx| {
-            root.inbox_on_core(
+        cx.update(|cx| {
+            semaphore_ui::kit::emit_core_event(
+                &semaphore_ui::kit::story_server(),
                 &CoreEvent::NotificationSound {
                     sound: NotifySound::Mention,
                 },
                 cx,
-            );
+            )
         });
         assert_eq!(
             rig.root.read_with(cx, |root, _| {

@@ -6,6 +6,7 @@
 import { useState, type JSX } from 'react';
 import { Alert, Button, SelectField, Stack, Text, TextField, useToasts } from '../../../../kit';
 import {
+  MAX_FILE_SIZE_MB,
   REGISTRATION_MODE_OPTIONS,
   draftFieldErrors,
   draftFromSettings,
@@ -122,7 +123,7 @@ export function SettingsSection({ rights, onBack }: { rights: AdminSettingsRight
           value={Number.isFinite(draft.maxFileSizeMb) ? String(draft.maxFileSizeMb) : ''}
           onChange={(value) => update({ maxFileSizeMb: value.trim() === '' ? Number.NaN : Number(value) })}
           error={errors.maxFileSizeMb}
-          helper="Between 1 MB and 1 GB."
+          helper={`The largest file that can be attached to a message, from 1 MB to ${MAX_FILE_SIZE_MB} MB.`}
           disabled={!rights.write}
         />
         <Stack gap="sm" direction="row" wrap>

@@ -50,6 +50,9 @@ impl AccountBackend for FakeBackend {
         let body = serde_json::to_string(&body).unwrap();
         self.w3.run("update_profile", &[&body]).await
     }
+    async fn auth_methods_controller_methods(&self) -> BackendResult<wire::AuthMethodsResponseDto> {
+        self.w3.run("sign_in_methods", &[]).await
+    }
     async fn auth_controller_get_sessions(&self) -> BackendResult<Vec<wire::SessionInfoDto>> {
         self.w3.run("sessions", &[]).await
     }

@@ -1,5 +1,8 @@
 import { useSyncExternalStore } from 'react';
 
+/** Screen pixels missing from a zoomed page's height before that counts as a keyboard, not a toolbar. */
+const KEYBOARD_MIN = 150;
+
 function subscribe(onChange: () => void): () => void {
   const viewport = typeof window === 'undefined' ? null : window.visualViewport;
   if (!viewport) {
@@ -16,13 +19,22 @@ function subscribe(onChange: () => void): () => void {
 /**
  * The height, in CSS pixels, that the window's bottom part is covered by: the on-screen keyboard. It is
  * the gap between the bottom of the window and the bottom of the visual viewport. 0 where there is no visual
- * viewport, while the keyboard is down, and while the page is pinch-zoomed (which also shrinks the visual
- * viewport, but is not a keyboard).
+ * viewport and while the keyboard is down. A zoomed page also has a smaller visual viewport: that alone is not a
+ * keyboard, but with a keyboard up the bottom of what is visible still counts.
  */
 function read(): number {
   const viewport = typeof window === 'undefined' ? null : window.visualViewport;
-  if (!viewport || viewport.scale > 1) {
+  if (!viewport) {
     return 0;
+  }
+  if (viewport.scale > 1) {
+    // Zoomed: the visual viewport is smaller with no keyboard too. There is one only if, in screen terms
+    // (height times scale), much more is covered than a browser's own bars take.
+    const layout = Math.max(window.innerHeight, document.documentElement.clientHeight);
+    if (layout - viewport.height * viewport.scale < KEYBOARD_MIN) {
+      return 0;
+    }
+    return Math.max(0, Math.round(layout - viewport.height - viewport.offsetTop));
   }
   return Math.max(0, Math.round(window.innerHeight - viewport.height - viewport.offsetTop));
 }
@@ -34,4 +46,22 @@ function read(): number {
  */
 export function useKeyboardInset(): number {
   return useSyncExternalStore(subscribe, read, () => 0);
+}
+
+/** At this height or less there is no room for anything tall: a phone on its side, or a keyboard up. */
+const SHORT_WINDOW = '(max-height: 520px)';
+
+function subscribeShort(onChange: () => void): () => void {
+  const query = window.matchMedia?.(SHORT_WINDOW);
+  query?.addEventListener?.('change', onChange);
+  return () => query?.removeEventListener?.('change', onChange);
+}
+
+/** Whether the window is short (some keyboards shrink the window itself, so `useKeyboardInset` stays 0). */
+export function useShortWindow(): boolean {
+  return useSyncExternalStore(
+    subscribeShort,
+    () => window.matchMedia?.(SHORT_WINDOW).matches ?? false,
+    () => false,
+  );
 }

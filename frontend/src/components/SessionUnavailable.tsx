@@ -7,6 +7,8 @@ export interface SessionUnavailableProps {
   onRetry: () => void;
   /** Forget the stored session and go to the login page. */
   onSignIn: () => void;
+  /** The device has no network: it is that, not the server. */
+  offline?: boolean;
 }
 
 /**
@@ -15,7 +17,7 @@ export interface SessionUnavailableProps {
  * retries (AuthGate). The session may well be fine, so it doesn't sign out
  * on its own: the user can try again, or sign in again.
  */
-export function SessionUnavailable({ onRetry, onSignIn }: SessionUnavailableProps) {
+export function SessionUnavailable({ onRetry, onSignIn, offline = false }: SessionUnavailableProps) {
   return (
     <Box
       role="alert"
@@ -32,11 +34,12 @@ export function SessionUnavailable({ onRetry, onSignIn }: SessionUnavailableProp
     >
       <CloudOffOutlined sx={{ fontSize: 'icon.5xl', color: "text.secondary" }} />
       <Typography variant="h6" component="h1">
-        Can't reach the server
+        {offline ? "You're offline" : "Can't reach the server"}
       </Typography>
       <Typography variant="body2" color="text.secondary" sx={{ maxWidth: 360 }}>
-        Your session couldn't be restored because the server isn't answering.
-        Try again in a moment, or sign in again.
+        {offline
+          ? "Semaphore Chat carries on by itself when your network is back."
+          : "Your session couldn't be restored because the server isn't answering. Try again in a moment, or sign in again."}
       </Typography>
       <Stack
         direction={{ xs: "column", sm: "row" }}

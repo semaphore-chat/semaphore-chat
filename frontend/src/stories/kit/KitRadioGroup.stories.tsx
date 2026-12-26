@@ -20,7 +20,7 @@ function Demo({
   initial,
   focusFirst,
   ...rest
-}: { options: RadioOption[]; initial: string; focusFirst?: boolean; orientation?: 'vertical' | 'horizontal'; disabled?: boolean; labelHidden?: boolean }) {
+}: { options: RadioOption[]; initial: string; focusFirst?: boolean; orientation?: 'vertical' | 'horizontal'; appearance?: 'list' | 'tiles'; disabled?: boolean; labelHidden?: boolean }) {
   const [value, setValue] = useState(initial);
   useEffect(() => {
     if (focusFirst) {
@@ -97,3 +97,16 @@ export const LongLabel = () => (
 export const RadioGroupLight = () => <Sheet mode="light" />;
 
 export const RadioGroupTinted = () => <Sheet mode="dark" base="#0d9488" intensity="vibrant" />;
+
+const TILES: RadioOption[] = [1, 2, 5, 10].map((n) => ({ value: String(n), label: `${n} min`, description: `~${n * 45}MB` }));
+
+/** `tiles`: one chosen, none chosen and the whole group off. */
+export const Tiles = () => (
+  <KitStage mode="dark">
+    <div style={{ width: '100%', maxWidth: 560 }}>
+      <Demo options={TILES} initial="5" appearance="tiles" />
+      <Demo options={TILES} initial="" appearance="tiles" />
+      <Demo options={TILES} initial="2" appearance="tiles" disabled />
+    </div>
+  </KitStage>
+);

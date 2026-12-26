@@ -2,13 +2,24 @@
 
 use async_trait::async_trait;
 use semaphore_wire::types as wire;
+use std::sync::Arc;
 
+use super::files::{FileDownloadError, FileWriter};
 use super::{BackendResult, unsupported};
 use crate::model::ReplayDownload;
 
 /// Part of [`Backend`](super::Backend). Defaults until a backend has them.
 #[async_trait]
 pub trait ReplayBackend: Send + Sync {
+    /// `POST /api/livekit/clips`: makes a clip of an uploaded MP4 and posts it if asked. Asking
+    /// again for the same file gives the same clip and the same message.
+    async fn livekit_controller_register_clip(
+        &self,
+        _body: wire::RegisterClipDto,
+    ) -> BackendResult<wire::RegisterClipResponseDto> {
+        Err(unsupported("saving a clip made here"))
+    }
+
     async fn livekit_controller_start_replay_buffer(
         &self,
         _body: wire::StartReplayBufferDto,
@@ -32,8 +43,22 @@ pub trait ReplayBackend: Send + Sync {
         _duration_minutes: Option<semaphore_wire::enums::ReplayDurationMinutes>,
         _end_seconds: Option<std::num::NonZeroU64>,
         _start_seconds: Option<u64>,
+        _snapshot_id: Option<uuid::Uuid>,
     ) -> BackendResult<ReplayDownload> {
         Err(unsupported("downloading a replay"))
+    }
+
+    /// The same clip streamed into `writer` as it arrives, returning the response's
+    /// `Content-Type` when the server says.
+    async fn livekit_controller_stream_replay_to(
+        &self,
+        _duration_minutes: Option<semaphore_wire::enums::ReplayDurationMinutes>,
+        _end_seconds: Option<std::num::NonZeroU64>,
+        _start_seconds: Option<u64>,
+        _snapshot_id: Option<uuid::Uuid>,
+        _writer: Arc<dyn FileWriter>,
+    ) -> Result<Option<String>, FileDownloadError> {
+        Err(unsupported("downloading a replay").into())
     }
     async fn livekit_controller_capture_replay(
         &self,

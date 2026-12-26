@@ -20,6 +20,8 @@ ring = "0.17"
 # The appearance rules the fake mirrors from the backend (`appearance.rs`): core owns the accent
 # table and the nearest-accent distance, pinned to `shared/src/theme/accents.ts`.
 semaphore-core.workspace = true
+# The `older` look of each named theme, which the backend serves to apps without themes.
+semaphore-design.workspace = true
 semaphore-wire.workspace = true
 serde.workspace = true
 serde_json.workspace = true

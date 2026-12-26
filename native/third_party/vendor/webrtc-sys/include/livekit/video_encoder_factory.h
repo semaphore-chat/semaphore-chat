@@ -28,6 +28,12 @@
 namespace livekit_ffi {
 enum class VideoEncoderBackend : std::int32_t;
 
+// Semaphore patch: an encoder whose format carries this is tapped
+// (src/encoder_tap.rs). Only the sender's encoder selector (rtp_sender.cpp) may
+// add it: PeerConnection::set_remote_description strips it from what the other
+// side sent, and the factory strips it before any backend sees it.
+inline constexpr char kEncoderTapParameter[] = "x-semaphore-encoder-tap";
+
 struct VideoEncoderBackendFactory {
   VideoEncoderBackend backend;
   std::unique_ptr<webrtc::VideoEncoderFactory> factory;
@@ -83,4 +89,7 @@ class VideoEncoderFactory : public webrtc::VideoEncoderFactory {
   // Semaphore patch: OpenH264 behind hardware H264 encoders, per layer.
   std::unique_ptr<webrtc::VideoEncoderFactory> software_fallback_factory_;
 };
+// Semaphore patch: the clock of the tap's capture times (src/encoder_tap.rs).
+int64_t webrtc_time_micros();
+
 }  // namespace livekit_ffi

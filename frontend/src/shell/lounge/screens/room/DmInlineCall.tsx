@@ -12,8 +12,10 @@
 import { useMemo, type JSX } from 'react';
 import { Alert, IconButton, type ChatPaneCallSize } from '../../../../kit';
 import { useCallStage, type Member } from '../../../../data/voiceStage';
+import { dmPlaceKey } from '../../../../data/callPlace';
 import { useDmCallRing } from '../../../../data/dmCallRing';
 import { useDmGroup } from '../../../../hooks/useDmGroup';
+import { useVoiceSettings } from '../../../../hooks/useVoiceSettings';
 import { ScreenBoundary } from '../../frame/ScreenBoundary';
 import { RoomCall } from './RoomCall';
 import { RoomConnection } from './RoomConnection';
@@ -68,6 +70,7 @@ export function DmInlineCall({ dmGroupId, name, size, onSize, joining }: DmInlin
     [members, ring],
   );
   const stage = useCallStage({ kind: 'dm', dmGroupId }, extra);
+  const { callLayout, setCallLayout } = useVoiceSettings();
   return (
     // A crash in the call (its stage, its controls) is the call's own: the conversation around it stays, and the
     // fallback unmounts the controls, so the frame's call bar comes back.
@@ -80,7 +83,11 @@ export function DmInlineCall({ dmGroupId, name, size, onSize, joining }: DmInlin
       }
     >
       <RoomCall
+        key={dmGroupId}
+        callKey={dmPlaceKey(dmGroupId)}
         variant="inline"
+        layout={callLayout}
+        onLayoutChange={setCallLayout}
         name={name}
         stage={stage}
         communityId={null}

@@ -1,3 +1,4 @@
+import { DEFAULT_MAX_FILE_SIZE_BYTES } from '@/common/constants/storage-limits.constant';
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import * as os from 'os';
@@ -412,7 +413,7 @@ export class StorageQuotaService {
         data: {
           name: 'Semaphore Chat',
           defaultStorageQuotaBytes: BigInt(53687091200), // 50GB
-          maxFileSizeBytes: BigInt(524288000), // 500MB
+          maxFileSizeBytes: BigInt(DEFAULT_MAX_FILE_SIZE_BYTES),
         },
       });
       settings = {

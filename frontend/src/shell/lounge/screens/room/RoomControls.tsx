@@ -14,7 +14,9 @@
  * that do not fit (Share, Capture replay, the soundboard, and voice settings). Voice settings is `RoomVoiceSettings` in a
  * `RoomOverlay`: a Popover beside the cog (after the soundboard), a Sheet on a phone or a touch-first device.
  */
-import { useEffect, useRef, useState, type JSX, type Ref } from 'react';
+import { useReplayNotice } from '../../../../data/replayNotice';
+import { ReplayNotice } from '../../pieces/call/ReplayNotice';
+import { useEffect, useRef, useState, type JSX, type Ref, type ReactNode } from 'react';
 import { Icon, IconButton, ListRow, Sheet, Spinner, Stack, Text, useWidthRange, type IconName } from '../../../../kit';
 import { useStageCallControls } from '../../screen';
 import { useCallBarModel, type CallBarModel } from '../../../../data/callBar';
@@ -25,6 +27,9 @@ import { useVoiceConnection } from '../../../../hooks/useVoiceConnection';
 import { useLocalMediaState } from '../../../../hooks/useLocalMediaState';
 import { useVoicePublishPermissions } from '../../../../hooks/useVoicePublishPermissions';
 import { logger } from '../../../../utils/logger';
+import { screenShareUploadMbps } from '../../../../utils/screenShareQuality';
+import { getResolutionConfig } from '../../../../utils/screenShareResolution';
+import { DEFAULT_SCREEN_SHARE_SETTINGS } from '../../../../utils/screenShareState';
 import { MicControl, MicNotice } from '../../pieces/call/MicControl';
 import { RoomOverlay } from './RoomOverlay';
 import { RoomSoundboard } from './RoomSoundboard';
@@ -95,6 +100,15 @@ export interface RoomControlsViewProps {
 }
 
 const UNAVAILABLE_WHILE_RECONNECTING = 'Unavailable while reconnecting';
+
+/** What a share can upload, said where one is started: every web share gets the default settings. */
+function uploadLine(): string {
+  const { resolution, fps } = DEFAULT_SCREEN_SHARE_SETTINGS;
+  const size = getResolutionConfig(resolution, fps);
+  const mbps = screenShareUploadMbps(size.width ?? 1920, size.height ?? 1080, fps);
+  return `Sharing usually uses about ${mbps} Mbps of your upload.`;
+}
+export const SCREEN_SHARE_UPLOAD_LINE = uploadLine();
 
 export function RoomControlsView({
   model,
@@ -172,7 +186,7 @@ export function RoomControlsView({
           icon="ScreenShare"
           label={share.on ? 'Stop sharing' : 'Share your screen'}
           selected={share.on}
-          tip={unavailableTip}
+          tip={unavailableTip ?? (share.on ? undefined : `Share your screen. ${SCREEN_SHARE_UPLOAD_LINE}`)}
           aria-disabled={reconnecting}
           onClick={share.toggle}
           onUnavailablePress={share.toggle}
@@ -231,12 +245,14 @@ export function RoomControlsView({
           <Stack gap="xs">
             {more.map((action) => {
               const off = reconnecting && action.id === 'share';
+              const starting = action.id === 'share' && !share?.on;
               return (
                 <ListRow
                   key={action.id}
                   size="lg"
                   primary={action.label}
-                  secondary={off ? UNAVAILABLE_WHILE_RECONNECTING : undefined}
+                  wrap
+                  secondary={off ? UNAVAILABLE_WHILE_RECONNECTING : starting ? SCREEN_SHARE_UPLOAD_LINE : undefined}
                   disabled={off}
                   leading={<Icon name={action.icon} size="md" tone="secondary" />}
                   onClick={() => chooseMore(action)}
@@ -252,6 +268,28 @@ export function RoomControlsView({
 
 function settle(what: string, action: () => Promise<unknown>): void {
   action().catch((error: unknown) => logger.warn(`[Voice] Room: ${what} failed:`, error));
+}
+
+/** The widest the notice reads well over the controls. */
+const NOTICE_WIDTH = 480;
+
+function RoomReplayNotice(): JSX.Element | null {
+  const { people } = useReplayNotice();
+  if (people.length === 0) return null;
+  return (
+    <RoomNoticeRow>
+      <ReplayNotice />
+    </RoomNoticeRow>
+  );
+}
+
+/** A full row over the call controls, centred (stories use it too). */
+export function RoomNoticeRow({ children }: { children: ReactNode }): JSX.Element {
+  return (
+    <div style={{ flexBasis: '100%', minWidth: 0, display: 'flex', justifyContent: 'center' }}>
+      <div style={{ width: '100%', minWidth: 0, maxWidth: NOTICE_WIDTH }}>{children}</div>
+    </div>
+  );
 }
 
 /** Mounted while the controls are on screen: the frame leaves its call bar out meanwhile. */
@@ -349,6 +387,8 @@ export function RoomControls({
   return (
     <>
       {register && <StageCallControlsMark />}
+      {/* A row of its own above the buttons; empty (and no row) when there is nothing to say. */}
+      <RoomReplayNotice />
       <RoomControlsView
         model={model}
         joining={joining}

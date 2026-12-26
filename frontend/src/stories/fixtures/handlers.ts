@@ -117,9 +117,9 @@ export function makeHandlers(scenario: Scenario, options: MakeHandlersOptions = 
         maxFileSizeBytes: 25 * 1024 * 1024,
         attachmentTypeCaps: {
           imageBytes: 25 * 1024 * 1024,
-          videoBytes: 500 * 1024 * 1024,
-          audioBytes: 50 * 1024 * 1024,
-          documentBytes: 100 * 1024 * 1024,
+          videoBytes: 25 * 1024 * 1024,
+          audioBytes: 25 * 1024 * 1024,
+          documentBytes: 25 * 1024 * 1024,
         },
         maxMessageLength: MAX_MESSAGE_LENGTH,
         gifSearchEnabled: false,
@@ -128,6 +128,7 @@ export function makeHandlers(scenario: Scenario, options: MakeHandlersOptions = 
         appBrowserLogin: true,
         apiLevel: 1,
         passwordSignIn: true,
+        deviceLinkSignIn: true,
         oidc: null,
       } satisfies PublicSettingsResponseDto)),
 
@@ -144,6 +145,7 @@ export function makeHandlers(scenario: Scenario, options: MakeHandlersOptions = 
         vapidPublicKey: null,
         vapidSubject: null,
         passwordSignIn: true,
+        deviceLinkSignIn: true,
       } satisfies InstanceSettingsResponseDto)),
 
     http.get('/api/instance/stats', () =>
@@ -543,6 +545,12 @@ export function makeHandlers(scenario: Scenario, options: MakeHandlersOptions = 
         accentColor: 'blue',
         intensity: 'balanced',
         baseColor: '#3b82f6',
+        darkTheme: null,
+        lightTheme: null,
+        customDark: null,
+        customLight: null,
+        customBaseColor: '#3b82f6',
+        customIntensity: 'balanced',
         matchSystem: false,
         loadRemoteContent: scenario.loadRemoteContent ?? true,
         createdAt: '2025-01-01T00:00:00Z',

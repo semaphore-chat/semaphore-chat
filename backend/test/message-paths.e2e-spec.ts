@@ -294,6 +294,10 @@ describe('Message paths (e2e)', () => {
           mimeType: 'video/mp4',
           fileType: 'VIDEO',
           resourceType: 'REPLAY_CLIP',
+          // A clip is posted once it is one
+          replayClips: {
+            create: { userId: uploadedById, durationSeconds: 30 },
+          },
         },
       });
       try {

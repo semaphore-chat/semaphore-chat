@@ -80,6 +80,8 @@ internal class ChangedViews(views: Set<ViewKey>) {
             -> Unit
 
             // Ignored on Android:
+            // Signing in with a code: no screen for it yet, and Android never shows one.
+            ViewKey.CodeSignIn, ViewKey.ShowCode,
             // The counts it shows come with `Rail` and the lists.
             ViewKey.Badge,
             // No spelling dictionary of its own: the keyboard's.

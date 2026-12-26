@@ -27,4 +27,4 @@ SH
 chmod +x "$fake"
 export DOCS_RS=1 CC_x86_64_pc_windows_msvc="$fake" CXX_x86_64_pc_windows_msvc="$fake" \
   AR_x86_64_pc_windows_msvc="$fake"
-exec nice -n 10 cargo check --locked --target x86_64-pc-windows-msvc "$@"
+exec nice -n 10 cargo "${WINDOWS_CARGO:-check}" --locked --target x86_64-pc-windows-msvc "$@"

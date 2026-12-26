@@ -1,6 +1,6 @@
 //! `servers.json` on disk.
 
-use super::{SERVERS_FILE, ServerList, VERSION};
+use super::{SERVERS_FILE, ServerList, VERSION, unsaved_lists};
 use serde_json::Value;
 use std::io::{self, Write as _};
 use std::path::Path;
@@ -17,6 +17,12 @@ impl ServerList {
     /// that can't be read or moved, is left alone: that list is never saved.
     pub fn load(data_dir: &Path, last_server: Option<&str>) -> Self {
         let path = data_dir.join(SERVERS_FILE);
+        if let Some(kept) = unsaved_lists().get(data_dir) {
+            let mut kept = kept.clone();
+            // With no file there any more, there is nothing left to leave alone.
+            kept.read_only &= path.exists();
+            return kept;
+        }
         let mut read_only = false;
         match std::fs::read(&path) {
             Ok(bytes) => {

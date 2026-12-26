@@ -7,14 +7,18 @@ mod common;
 use common::w4::{clip_json, sound_json};
 use common::*;
 use semaphore_core::backend::BackendError;
+use semaphore_core::backend::FileWriter;
+use semaphore_core::lifecycle::NetworkState;
 use semaphore_core::model::{
-    AttachmentKind, CaptureRequest, CapturedClip, ClipDestination, JoinFailureClass, LoadState,
-    LocalMediaView, LocalShare, NotificationKind, PushedCallRing, QueuedCapture, RING_MS,
-    ReplayClipResult, ReplayMinutes, ReplaySnapshot, ReplaySnapshotResult, ReplayState, ReplayTrim,
-    ReplayWait, ScreenShareRequest, ShareTracks, ShareVideoCodec, ShareVideoFormat, ShareVp8Reason,
-    SoundCue, VoiceEndReason, VoiceModerationCaps, VoiceRoom, VoiceStatus, VoiceView,
+    AttachmentKind, CaptureRequest, CapturedClip, ClipDestination, JoinFailureClass,
+    LOCAL_REPLAY_LOW_DISK, LoadState, LocalMediaView, LocalReplayStatus, LocalShare,
+    NotificationKind, PushedCallRing, QueuedCapture, RING_MS, ReplayClipResult, ReplayMinutes,
+    ReplaySnapshot, ReplaySnapshotResult, ReplayState, ReplayTrim, ReplayWait, ScreenShareRequest,
+    ShareTracks, ShareVideoCodec, ShareVideoFormat, ShareVp8Reason, SoundCue, VoiceEndReason,
+    VoiceModerationCaps, VoiceRoom, VoiceStatus, VoiceView,
 };
 use semaphore_core::platform::{CoreError, CoreEvent};
+use semaphore_core::uploads::FileSaveError;
 use semaphore_wire::enums::{ErrorCode, VoiceClientPlatform, VoiceJoinErrorClass};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -1186,6 +1190,28 @@ async fn a_dm_call_uses_dm_presence_and_never_channel_presence() {
 }
 
 #[tokio::test]
+async fn a_dm_presence_update_replaces_that_entry_and_adds_nobody() {
+    let mut rig = in_dm_call(&["bob"]).await;
+    for id in ["bob", "carol"] {
+        let mut user = presence(id);
+        user["displayName"] = json!("Renamed");
+        user["recordsVoices"] = json!(true);
+        rig.core.ingest(event(
+            "dmVoiceUserUpdated",
+            json!({ "dmGroupId": DM, "userId": id, "user": user }),
+        ));
+    }
+    rig.settle().await;
+    let participants = rig.core.voice().participants;
+    assert_eq!(participants.len(), 1, "{participants:?}");
+    assert_eq!(participants[0].identity, "bob");
+    assert_eq!(
+        participants[0].user.display_name.as_deref(),
+        Some("Renamed")
+    );
+}
+
+#[tokio::test]
 async fn deafening_in_a_dm_call_tells_the_dm_presence_route() {
     // `POST /dm-groups/{id}/voice-presence/deafen`: the DM call's own route, never the channel's.
     let mut rig = in_dm_call(&["bob"]).await;
@@ -1856,6 +1882,75 @@ async fn a_dm_call_has_no_replay_buffer() {
 }
 
 #[tokio::test]
+async fn a_local_replay_follows_the_recording_and_never_asks_the_server() {
+    let mut rig = in_dm_call(&[ME]).await;
+    rig.core.set_local_replay(LocalReplayStatus::Off);
+    sharing_in(&mut rig).await;
+    rig.core
+        .ingest_media(1, sharing(tracks("TR_v", Some("TR_a")), true));
+    rig.settle().await;
+    assert_eq!(rig.core.voice().replay, ReplayState::Off, "not recording");
+
+    let on = LocalReplayStatus::Recording { recording: 7 };
+    rig.core.set_local_replay(on);
+    let recording = ReplayState::Recording {
+        session_id: "local-7".into(),
+    };
+    assert_eq!(rig.core.voice().replay, recording);
+    // A full disk keeps what there is to capture, and says why when there is nothing.
+    let full = |buffered| LocalReplayStatus::DiskFull {
+        recording: 7,
+        buffered,
+    };
+    rig.core.set_local_replay(full(true));
+    assert_eq!(rig.core.voice().replay, recording);
+    rig.core.set_local_replay(full(false));
+    assert_eq!(
+        rig.core.voice().replay,
+        ReplayState::Failed {
+            message: LOCAL_REPLAY_LOW_DISK.into()
+        }
+    );
+    rig.core.set_local_replay(on);
+    rig.core.stop_screen_share().await.unwrap();
+    rig.settle().await;
+    assert_eq!(rig.core.voice().replay, ReplayState::Off);
+    assert_eq!(rig.backend.w4.count("replay_start"), 0);
+    assert_eq!(rig.backend.w4.count("replay_stop"), 0);
+    assert!(rig.core.local_replay_allowed(), "a DM has no roles");
+}
+
+/// Recording on this computer needs the right to capture in the call's community: a member known
+/// to lack it may not. Until the roles have arrived, nobody is stopped.
+#[tokio::test]
+async fn a_local_replay_needs_the_right_to_capture() {
+    let mut rig = in_channel_call(&[ME]).await;
+    let roles = |actions: &[&str]| {
+        common::w5b::user_roles_json(
+            ME,
+            COMMUNITY,
+            &[common::w5b::role_json("member", 100, actions)],
+        )
+    };
+    rig.backend
+        .w5b
+        .answer("my_roles comm", roles(&["READ_MEMBER"]));
+    assert!(rig.core.local_replay_allowed(), "not known yet");
+    rig.settle().await;
+    assert!(!rig.core.local_replay_allowed());
+
+    rig.backend
+        .w5b
+        .answer("my_roles comm", roles(&["CAPTURE_REPLAY"]));
+    rig.core.ingest(event(
+        "roleUpdated",
+        json!({ "communityId": COMMUNITY, "roleId": "member", "roleName": "member" }),
+    ));
+    rig.settle().await;
+    assert!(rig.core.local_replay_allowed());
+}
+
+#[tokio::test]
 async fn segments_ready_reads_the_session_again() {
     let mut rig = signed_in().await;
     rig.backend.w4.answer(
@@ -1949,6 +2044,7 @@ async fn a_capture_is_checked_then_posted() {
         }),
         destination: ClipDestination::Library,
         snapshot_id: None,
+        name: None,
     };
     assert!(rig.core.capture_replay(bad).await.is_err());
     assert_eq!(rig.backend.w4.count("capture"), 0);
@@ -1971,6 +2067,7 @@ async fn a_capture_is_checked_then_posted() {
                 channel_id: VOICE.into(),
             },
             snapshot_id: None,
+            name: None,
         })
         .await
         .unwrap();
@@ -2004,6 +2101,23 @@ async fn the_clip_library_updates_deletes_and_shares() {
     rig.backend.w4.answer("update_clip", clip_json("c1", true));
     rig.core.set_clip_public("c1".into(), true).await.unwrap();
     assert!(rig.core.clips().clips[0].is_public);
+    let mut renamed = clip_json("c1", true);
+    renamed["name"] = json!("Last corner");
+    renamed["hasThumbnail"] = json!(true);
+    rig.backend.w4.answer("update_clip", renamed);
+    rig.core
+        .rename_clip("c1".into(), "Last corner".into())
+        .await
+        .unwrap();
+    let clip = rig.core.clips().clips.remove(0);
+    assert_eq!(clip.name.as_deref(), Some("Last corner"));
+    assert!(clip.has_thumbnail);
+    assert!(
+        rig.core
+            .rename_clip("c1".into(), "x".repeat(101))
+            .await
+            .is_err()
+    );
     rig.backend
         .w4
         .answer("delete_clip", json!({ "success": true }));
@@ -2900,6 +3014,7 @@ fn trim(start_seconds: u32, end_seconds: u32) -> CaptureRequest {
         }),
         destination: ClipDestination::Library,
         snapshot_id: None,
+        name: None,
     }
 }
 
@@ -2945,6 +3060,7 @@ async fn a_preset_capture_sends_its_minutes_only() {
             trim: None,
             destination: ClipDestination::Library,
             snapshot_id: None,
+            name: None,
         })
         .await
         .unwrap();
@@ -3012,6 +3128,25 @@ async fn a_trimmed_download_asks_for_the_range_not_the_preset() {
         rig.backend.w4.calls(),
         vec!["stream none 10 40"],
         "the range (seconds from the buffer's start), no preset"
+    );
+
+    // Chosen on a preview: its id goes along, as the seconds are its own.
+    let snapshot = "5b0d9c1e-3f57-4f0e-9a55-1d2c3b4a5e6f";
+    rig.core
+        .download_replay_waiting(
+            ReplayMinutes::Five,
+            Some(ReplayTrim {
+                start_seconds: 10,
+                end_seconds: 40,
+            }),
+            Some(snapshot.into()),
+            &Default::default(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        rig.backend.w4.calls().last().unwrap(),
+        &format!("stream none 10 40 {snapshot}")
     );
 }
 
@@ -3104,6 +3239,7 @@ async fn a_busy_capture_and_snapshot_are_retried_too() {
             trim: None,
             destination: ClipDestination::Library,
             snapshot_id: None,
+            name: None,
         })
         .await
         .expect("the capture goes through on the retry");
@@ -3154,7 +3290,7 @@ async fn a_wait_called_off_before_the_retry_sends_nothing_more() {
     let core = rig.core.clone();
     let task_wait = wait.clone();
     let request = tokio::spawn(async move {
-        core.download_replay_waiting(ReplayMinutes::One, None, &task_wait)
+        core.download_replay_waiting(ReplayMinutes::One, None, None, &task_wait)
             .await
     });
     // The first request is answered at once; the wait has begun by the time this returns.
@@ -3185,7 +3321,7 @@ async fn a_wait_called_off_after_the_retry_started_lets_it_finish() {
     let core = rig.core.clone();
     let task_wait = wait.clone();
     let request = tokio::spawn(async move {
-        core.download_replay_waiting(ReplayMinutes::One, None, &task_wait)
+        core.download_replay_waiting(ReplayMinutes::One, None, None, &task_wait)
             .await
     });
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
@@ -3580,6 +3716,7 @@ async fn a_preset_queued_sends_no_snapshot_and_a_failure_says_why() {
             trim: None,
             destination: ClipDestination::Library,
             snapshot_id: Some(SNAPSHOT_ID.into()),
+            name: None,
         })
         .await
         .unwrap();
@@ -4361,4 +4498,127 @@ async fn a_dm_call_whose_room_closed_just_ended() {
         let ended = rig.core.voice().ended.expect("ended");
         assert_eq!(ended.reason, VoiceEndReason::Other, "{reconnecting}");
     }
+}
+
+/// Starts a streamed replay download against a server that is busy once.
+async fn busy_stream(
+    rig: &Rig,
+) -> (
+    Arc<common::w4::Buffer>,
+    ReplayWait,
+    tokio::task::JoinHandle<Result<Option<String>, FileSaveError>>,
+) {
+    rig.backend.w4.answer("stream", json!([1, 2, 3, 4]));
+    let mut busy = refusal(503, "SERVICE_UNAVAILABLE");
+    busy.retry_after_ms = Some(2_500);
+    rig.backend.w4.fail_next("stream", busy);
+    let buffer = Arc::new(common::w4::Buffer::default());
+    let wait = ReplayWait::default();
+    let (core, task_wait) = (rig.core.clone(), wait.clone());
+    let writer: Arc<dyn FileWriter> = buffer.clone();
+    let request = tokio::spawn(async move {
+        core.download_replay_to_waiting(ReplayMinutes::One, None, None, &task_wait, writer)
+            .await
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    (buffer, wait, request)
+}
+
+/// The retry writes the clip from its first byte: nothing of the refused attempt stays.
+#[tokio::test(start_paused = true)]
+async fn a_busy_streamed_replay_is_retried_into_an_empty_file() {
+    let rig = signed_in().await;
+    let (buffer, _wait, request) = busy_stream(&rig).await;
+    request.await.unwrap().expect("the retry succeeds");
+    assert_eq!(*buffer.0.lock().unwrap(), [1, 2, 3, 4]);
+    assert_eq!(rig.backend.w4.count("stream"), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_streamed_replays_wait_called_off_sends_nothing_more() {
+    let rig = signed_in().await;
+    let (_buffer, wait, request) = busy_stream(&rig).await;
+    wait.cancel();
+    let result = request.await.unwrap();
+    assert!(
+        matches!(
+            &result,
+            Err(FileSaveError::Download(CoreError::Cancelled { .. }))
+        ),
+        "{result:?}"
+    );
+    assert_eq!(rig.backend.w4.count("stream"), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_streamed_replay_is_not_asked_again_after_sign_out() {
+    let rig = signed_in().await;
+    let (_buffer, _wait, request) = busy_stream(&rig).await;
+    rig.core.sign_out().await.expect("signs out");
+    let result = request.await.unwrap();
+    assert!(
+        matches!(
+            &result,
+            Err(FileSaveError::Download(CoreError::Server {
+                status: 401,
+                ..
+            }))
+        ),
+        "{result:?}"
+    );
+    assert_eq!(rig.backend.w4.count("stream"), 1);
+}
+
+#[tokio::test]
+async fn a_clip_is_not_retried_by_itself_while_offline() {
+    let rig = signed_in().await;
+    let path = std::env::temp_dir().join(format!("core-clip-offline-{}.mp4", std::process::id()));
+    std::fs::write(&path, b"clip").unwrap();
+    *rig.backend.upload_error.lock().unwrap() = Some(semaphore_core::backend::BackendError {
+        status: 0,
+        code: semaphore_wire::enums::ErrorCode::Unknown("NETWORK".into()),
+        message: "no answer".into(),
+        retryable: true,
+        retry_after_ms: None,
+    });
+    let (release, gate) = tokio::sync::oneshot::channel();
+    *rig.backend.upload_gate.lock().unwrap() = Some(gate);
+    let upload = semaphore_core::model::ClipUpload {
+        path: path.clone(),
+        size_bytes: 4,
+        title: "Ace".into(),
+        name: None,
+        channel_id: None,
+        has_voices: false,
+        destination: ClipDestination::Library,
+    };
+    let id = rig
+        .core
+        .add_clip_upload(upload, rig.core.clip_session())
+        .unwrap();
+    let core = rig.core.clone();
+    let task = tokio::spawn(async move { core.run_clip_upload(id).await });
+    let sent = || rig.backend.uploads.lock().unwrap().len();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while sent() == 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the upload");
+    // The network came and went during the attempt.
+    rig.core.network_changed(NetworkState::Available);
+    rig.core.network_changed(NetworkState::Unavailable);
+    release.send(()).unwrap();
+    for _ in 0..200 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(sent(), 1, "no try is spent offline");
+    assert!(rig.core.clip_uploads()[0].failed.is_some());
+    rig.core.network_changed(NetworkState::Available);
+    tokio::time::timeout(std::time::Duration::from_secs(5), task)
+        .await
+        .expect("never saved once back")
+        .unwrap();
+    assert_eq!(sent(), 2);
 }

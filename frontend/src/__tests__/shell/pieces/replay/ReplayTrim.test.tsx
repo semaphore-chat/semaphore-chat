@@ -4,7 +4,7 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { delay, http, HttpResponse } from 'msw';
 import { server } from '../../../msw/server';
 import { ReplayTrim } from '../../../../shell/lounge/pieces/replay/ReplayTrim';
-import { API, renderInKit } from './replaySetup';
+import { API, renderInKit, setHandle } from './replaySetup';
 
 vi.mock('../../../../api-client/client.gen', async (importOriginal) => {
   const { createClient, createConfig } = await import('../../../../api-client/client');
@@ -41,18 +41,139 @@ describe('ReplayTrim', () => {
     const onRangeChange = vi.fn();
     const onSnapshotChange = vi.fn();
     renderInKit(<ReplayTrim onRangeChange={onRangeChange} onSnapshotChange={onSnapshotChange} />);
-    const start = await screen.findByRole('slider', { name: 'Start' });
-    const end = screen.getByRole('slider', { name: 'End' });
+    const start = await screen.findByRole('slider', { name: 'Trim start time' });
+    const end = screen.getByRole('slider', { name: 'Trim end time' });
     expect(onSnapshotChange).toHaveBeenCalledWith('snap-1');
     expect(onRangeChange).toHaveBeenLastCalledWith(60, 120);
 
-    fireEvent.change(start, { target: { value: '120' } });
+    setHandle(start, 120);
     await waitFor(() => expect(onRangeChange).toHaveBeenLastCalledWith(119, 120));
-    fireEvent.change(end, { target: { value: '0' } });
+    setHandle(end, 0);
     await waitFor(() => expect(onRangeChange).toHaveBeenLastCalledWith(119, 120));
-    fireEvent.change(start, { target: { value: '0' } });
-    fireEvent.change(end, { target: { value: '0' } });
+    setHandle(start, 0);
+    setHandle(end, 0);
     await waitFor(() => expect(onRangeChange).toHaveBeenLastCalledWith(0, 1));
+  });
+});
+
+/** jsdom has no layout: the track is 120 px from x = 0, one px a second of a 120 s buffer. */
+function measureTrack() {
+  vi.spyOn(screen.getByTestId('trim-track'), 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 120, 80));
+}
+const pointer = (type: 'pointerDown' | 'pointerMove' | 'pointerUp', clientX: number, pointerType = 'mouse') =>
+  fireEvent[type](screen.getByTestId('trim-press-area'), { clientX, pointerId: 1, button: 0, pointerType });
+
+describe('ReplayTrim timeline', () => {
+  async function openTimeline() {
+    serve(true);
+    const onRangeChange = vi.fn();
+    renderInKit(<ReplayTrim onRangeChange={onRangeChange} />);
+    const start = await screen.findByRole('slider', { name: 'Trim start time' });
+    const end = screen.getByRole('slider', { name: 'Trim end time' });
+    measureTrack();
+    return { onRangeChange, start, end };
+  }
+
+  it('shows the times, the ruler and the hint, with the handles read as times', async () => {
+    const { start, end } = await openTimeline();
+    expect(screen.getByText('Start: 1:00')).toBeInTheDocument();
+    expect(screen.getByText('Duration: 1:00')).toBeInTheDocument();
+    expect(screen.getByText('End: 2:00')).toBeInTheDocument();
+    expect(screen.getByText(/Drag the green and red handles.*Buffer: 2:00 total/)).toBeInTheDocument();
+    expect(screen.getByText('0:30')).toBeInTheDocument();
+    expect(start).toHaveAttribute('aria-valuetext', '1:00');
+    expect(start).toHaveAttribute('aria-valuemax', '119');
+    expect(end).toHaveAttribute('aria-valuemin', '61');
+    expect(end).toHaveAttribute('aria-valuemax', '120');
+  });
+
+  it('drags a handle from where it was grabbed, and stops it a second from the other', async () => {
+    const { onRangeChange } = await openTimeline();
+    // 5 px left of the start handle: no jump on the press
+    pointer('pointerDown', 55);
+    expect(onRangeChange).toHaveBeenCalledTimes(1);
+    pointer('pointerMove', 25);
+    expect(onRangeChange).toHaveBeenLastCalledWith(30, 120);
+    pointer('pointerMove', 500);
+    expect(onRangeChange).toHaveBeenLastCalledWith(119, 120);
+    pointer('pointerMove', -500);
+    expect(onRangeChange).toHaveBeenLastCalledWith(0, 120);
+    pointer('pointerUp', -500);
+    pointer('pointerMove', 80);
+    expect(onRangeChange).toHaveBeenLastCalledWith(0, 120);
+  });
+
+  it('gives a finger a wider reach than a mouse', async () => {
+    const { onRangeChange } = await openTimeline();
+    pointer('pointerDown', 40, 'mouse');
+    pointer('pointerMove', 10, 'mouse');
+    expect(onRangeChange).toHaveBeenCalledTimes(1);
+    pointer('pointerUp', 10, 'mouse');
+    pointer('pointerDown', 40, 'touch');
+    pointer('pointerMove', 30, 'touch');
+    expect(onRangeChange).toHaveBeenLastCalledWith(50, 120);
+  });
+
+  it('seeks the preview on a press away from the handles', async () => {
+    const { onRangeChange } = await openTimeline();
+    Object.defineProperty(video(), 'readyState', { value: 4, configurable: true });
+    pointer('pointerDown', 20);
+    expect(video().currentTime).toBe(20);
+    expect(onRangeChange).toHaveBeenCalledTimes(1);
+  });
+
+  it('moves the nearer handle there when there is no picture to seek', async () => {
+    server.use(http.get('*/livekit/replay/preview/snapshot/:id', () => new HttpResponse(null, { status: 404 })));
+    const { onRangeChange } = await openTimeline();
+    fire('error');
+    await screen.findByRole('button', { name: 'Retry' });
+    measureTrack();
+    pointer('pointerDown', 20);
+    expect(onRangeChange).toHaveBeenLastCalledWith(20, 120);
+  });
+
+  it('moves with the arrows, by ten with Shift or Page, and to its limit with Home and End', async () => {
+    const { onRangeChange, start, end } = await openTimeline();
+    const press = (handle: HTMLElement, key: string, shiftKey = false) => fireEvent.keyDown(handle, { key, shiftKey });
+    press(start, 'ArrowRight');
+    expect(onRangeChange).toHaveBeenLastCalledWith(61, 120);
+    press(start, 'ArrowDown', true);
+    expect(onRangeChange).toHaveBeenLastCalledWith(51, 120);
+    press(start, 'PageUp');
+    expect(onRangeChange).toHaveBeenLastCalledWith(61, 120);
+    press(start, 'End');
+    expect(onRangeChange).toHaveBeenLastCalledWith(119, 120);
+    press(start, 'Home');
+    expect(onRangeChange).toHaveBeenLastCalledWith(0, 120);
+    press(end, 'Home');
+    expect(onRangeChange).toHaveBeenLastCalledWith(0, 1);
+    press(end, 'End');
+    expect(onRangeChange).toHaveBeenLastCalledWith(0, 120);
+  });
+
+  it('takes the whole of a buffer shorter than a minute', async () => {
+    serve(true, 25);
+    const onRangeChange = vi.fn();
+    renderInKit(<ReplayTrim onRangeChange={onRangeChange} />);
+    await screen.findByRole('slider', { name: 'Trim start time' });
+    expect(onRangeChange).toHaveBeenLastCalledWith(0, 25);
+  });
+
+  it('keeps the selection length on Refresh, ending at the new end', async () => {
+    let buffer = 120;
+    server.use(
+      http.get(`${API}/livekit/replay/session-info`, () => HttpResponse.json({ hasActiveSession: true })),
+      http.post(`${API}/livekit/replay/preview/snapshot`, () =>
+        HttpResponse.json({ snapshotId: `snap-${buffer}`, durationSeconds: buffer, bufferStartTime: new Date(0).toISOString() }),
+      ),
+    );
+    const onRangeChange = vi.fn();
+    const { user } = renderInKit(<ReplayTrim onRangeChange={onRangeChange} />);
+    setHandle(await screen.findByRole('slider', { name: 'Trim start time' }), 20);
+    setHandle(screen.getByRole('slider', { name: 'Trim end time' }), 50);
+    buffer = 200;
+    await user.click(screen.getByRole('button', { name: 'Refresh preview' }));
+    await waitFor(() => expect(onRangeChange).toHaveBeenLastCalledWith(170, 200));
   });
 });
 
@@ -89,7 +210,7 @@ const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 
 async function openWithPreview() {
   const view = renderInKit(<ReplayTrim onRangeChange={vi.fn()} />);
-  await screen.findByRole('slider', { name: 'Start' });
+  await screen.findByRole('slider', { name: 'Trim start time' });
   return view;
 }
 
@@ -118,7 +239,7 @@ describe('ReplayTrim loading and errors', () => {
     const said = screen.getByRole('status');
     await waitFor(() => expect(said).toHaveTextContent('Loading preview'));
     const element = video();
-    await screen.findByRole('slider', { name: 'Start' });
+    await screen.findByRole('slider', { name: 'Trim start time' });
     expect(spinner()).toBe(status);
     expect(video()).toBe(element);
     fire('loadedmetadata');
@@ -171,7 +292,7 @@ describe('ReplayTrim loading and errors', () => {
     await waitFor(() => expect(spinner()).toBeInTheDocument());
     expect(screen.queryByText(/Getting your replay ready/)).not.toBeInTheDocument();
     answer();
-    await screen.findByRole('slider', { name: 'Start' });
+    await screen.findByRole('slider', { name: 'Trim start time' });
   });
 
   it('spins until the first seek lands', async () => {
@@ -231,7 +352,7 @@ describe('ReplayTrim loading and errors', () => {
     await waitFor(() => expect(asked.count).toBe(2));
     expect(screen.queryByText(BEING_MADE)).not.toBeInTheDocument();
     await pass(10_000);
-    expect(await screen.findByRole('slider', { name: 'Start' })).toBeInTheDocument();
+    expect(await screen.findByRole('slider', { name: 'Trim start time' })).toBeInTheDocument();
   });
 
   it('stops waiting after a minute', async () => {
@@ -300,8 +421,8 @@ describe('ReplayTrim loading and errors', () => {
     const onRangeChange = vi.fn();
     const onSnapshotChange = vi.fn();
     const { user } = renderInKit(<ReplayTrim onRangeChange={onRangeChange} onSnapshotChange={onSnapshotChange} />);
-    fireEvent.change(await screen.findByRole('slider', { name: 'Start' }), { target: { value: '20' } });
-    fireEvent.change(screen.getByRole('slider', { name: 'End' }), { target: { value: '50' } });
+    setHandle(await screen.findByRole('slider', { name: 'Trim start time' }), 20);
+    setHandle(screen.getByRole('slider', { name: 'Trim end time' }), 50);
     fire('error');
     await user.click(await screen.findByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(onSnapshotChange).toHaveBeenLastCalledWith('snap-2'));
@@ -318,8 +439,8 @@ describe('ReplayTrim loading and errors', () => {
     const onRangeChange = vi.fn();
     const onSnapshotChange = vi.fn();
     const { user } = renderInKit(<ReplayTrim onRangeChange={onRangeChange} onSnapshotChange={onSnapshotChange} />);
-    fireEvent.change(await screen.findByRole('slider', { name: 'Start' }), { target: { value: '20' } });
-    fireEvent.change(screen.getByRole('slider', { name: 'End' }), { target: { value: '50' } });
+    setHandle(await screen.findByRole('slider', { name: 'Trim start time' }), 20);
+    setHandle(screen.getByRole('slider', { name: 'Trim end time' }), 50);
     fire('error');
     await user.click(await screen.findByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(onSnapshotChange).toHaveBeenLastCalledWith('snap-2'));
@@ -340,7 +461,7 @@ describe('ReplayTrim loading and errors', () => {
     renderInKit(<ReplayTrim onRangeChange={vi.fn()} onSnapshotChange={onSnapshotChange} />);
     await waitFor(() => expect(onSnapshotChange).toHaveBeenCalledWith('snap-1'));
     answerSession();
-    await screen.findByRole('slider', { name: 'Start' });
+    await screen.findByRole('slider', { name: 'Trim start time' });
     expect(video().getAttribute('src')).toContain('/preview/snapshot/snap-1');
     fire('seeked');
     expect(spinner()).not.toBeInTheDocument();
@@ -356,9 +477,9 @@ describe('ReplayTrim loading and errors', () => {
     server.use(http.get('*/livekit/replay/preview/snapshot/:id', () => new HttpResponse(null, { status: 404 })));
     const onSnapshotChange = vi.fn();
     const { user } = renderInKit(<ReplayTrim onRangeChange={vi.fn()} onSnapshotChange={onSnapshotChange} />);
-    await screen.findByRole('slider', { name: 'Start' });
+    await screen.findByRole('slider', { name: 'Trim start time' });
     fire('seeked');
-    await user.click(screen.getByRole('button', { name: 'Refresh segments' }));
+    await user.click(screen.getByRole('button', { name: 'Refresh preview' }));
     await waitFor(() => expect(asked.count).toBe(2));
     fire(type);
     if (type === 'error') await screen.findByText('This replay preview has expired.');
@@ -455,5 +576,105 @@ describe('ReplayTrim loading and errors', () => {
     expect(play).toHaveBeenCalled();
     fire('playing');
     expect(spinner()).not.toBeInTheDocument();
+  });
+});
+
+describe('ReplayTrim review fixes', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  async function openReady(readyState: number) {
+    serve(true);
+    const onRangeChange = vi.fn();
+    const view = renderInKit(<ReplayTrim onRangeChange={onRangeChange} />);
+    const start = await screen.findByRole('slider', { name: 'Trim start time' });
+    const end = screen.getByRole('slider', { name: 'Trim end time' });
+    measureTrack();
+    const video = document.querySelector('video')!;
+    Object.defineProperty(video, 'readyState', { value: readyState, configurable: true });
+    fireEvent(video, new Event('seeked'));
+    return { ...view, onRangeChange, start, end, video };
+  }
+  const area = () => screen.getByTestId('trim-press-area');
+  const at = (type: 'pointerDown' | 'pointerMove' | 'pointerUp' | 'pointerCancel' | 'lostPointerCapture', clientX: number, pointerId = 1) =>
+    fireEvent[type](area(), { clientX, pointerId, button: 0, pointerType: 'mouse' });
+
+  it('plays from the start when the playhead is at or past the end', async () => {
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+    const { end, video } = await openReady(4);
+    setHandle(end, 80);
+    at('pointerDown', 110);
+    expect(video.currentTime).toBe(110);
+    fireEvent.click(screen.getByRole('button', { name: 'Play video' }));
+    expect(video.currentTime).toBe(60);
+  });
+
+  it('plays on from the playhead when it is inside the selection', async () => {
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+    const { video } = await openReady(4);
+    at('pointerDown', 90);
+    fireEvent.click(screen.getByRole('button', { name: 'Play video' }));
+    expect(video.currentTime).toBe(90);
+  });
+
+  it('seeks and jumps with only the metadata loaded', async () => {
+    const { video } = await openReady(1);
+    at('pointerDown', 20);
+    expect(video.currentTime).toBe(20);
+    fireEvent.click(screen.getByRole('button', { name: 'Jump to start of selection' }));
+    expect(video.currentTime).toBe(60);
+    fireEvent.click(screen.getByRole('button', { name: 'Jump to end of selection' }));
+    expect(video.currentTime).toBe(119);
+  });
+
+  it('stays where a paused seek past the end put it, with loop on', async () => {
+    const { end, video } = await openReady(4);
+    setHandle(end, 80);
+    fireEvent.click(screen.getByRole('button', { name: /Loop/ }));
+    at('pointerDown', 110);
+    fireEvent(video, new Event('timeupdate'));
+    expect(video.currentTime).toBe(110);
+  });
+
+  it('ignores a second pointer during a drag, and reads only the dragging pointer', async () => {
+    const { onRangeChange } = await openReady(4);
+    at('pointerDown', 60);
+    at('pointerDown', 120, 2);
+    at('pointerMove', 100, 2);
+    expect(onRangeChange).toHaveBeenCalledTimes(1);
+    at('pointerUp', 100, 2);
+    at('pointerMove', 30);
+    expect(onRangeChange).toHaveBeenLastCalledWith(30, 120);
+  });
+
+  it.each(['pointerCancel', 'lostPointerCapture'] as const)('takes a new drag after %s', async (type) => {
+    const { onRangeChange } = await openReady(4);
+    at('pointerDown', 60);
+    at(type, 60);
+    at('pointerMove', 10);
+    expect(onRangeChange).toHaveBeenCalledTimes(1);
+    at('pointerDown', 120, 2);
+    at('pointerMove', 90, 2);
+    expect(onRangeChange).toHaveBeenLastCalledWith(60, 90);
+  });
+
+  it('focuses a handle without scrolling to it', async () => {
+    const { start, end } = await openReady(4);
+    const startFocus = vi.spyOn(start, 'focus');
+    const endFocus = vi.spyOn(end, 'focus');
+    at('pointerDown', 60);
+    at('pointerUp', 60);
+    expect(startFocus).toHaveBeenCalledWith({ preventScroll: true });
+    at('pointerDown', 20);
+    expect(startFocus).toHaveBeenCalledTimes(2);
+    expect(startFocus).toHaveBeenLastCalledWith({ preventScroll: true });
+    expect(endFocus).not.toHaveBeenCalled();
+  });
+
+  it('names the Loop button with the words on it', async () => {
+    await openReady(4);
+    const loop = screen.getByRole('button', { name: 'Loop OFF' });
+    fireEvent.click(loop);
+    expect(loop).toHaveAccessibleName('Loop ON');
+    expect(loop).toHaveAttribute('aria-pressed', 'true');
   });
 });

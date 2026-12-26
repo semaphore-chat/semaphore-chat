@@ -1113,7 +1113,7 @@ async fn appearance_settings_are_created_on_first_read_and_updated_partially() {
     let (_, read) = api.get("/api/appearance-settings", &token).await;
     assert_eq!(read, updated);
 
-    // A PATCH before any read creates the row with the rest at the defaults.
+    // A registered account starts on the new-account themes, served as their older looks.
     api.server.seed_invite(InviteSeed::new("C"));
     api.public_post(
         "/api/users",
@@ -1121,21 +1121,20 @@ async fn appearance_settings_are_created_on_first_read_and_updated_partially() {
     )
     .await;
     let (other, _) = api.login("other", "Password123!", None).await;
-    let (_, created) = api
-        .send(
-            reqwest::Method::PATCH,
-            "/api/appearance-settings",
-            &other,
-            json!({ "themeMode": "light", "intensity": "vibrant" }),
-        )
-        .await;
+    let (_, created) = api.get("/api/appearance-settings", &other).await;
     assert_eq!(
         (
-            &created["themeMode"],
-            &created["accentColor"],
-            &created["intensity"]
+            &created["darkTheme"],
+            &created["lightTheme"],
+            &created["baseColor"],
+            &created["customBaseColor"]
         ),
-        (&json!("light"), &json!("purple"), &json!("vibrant"))
+        (
+            &json!("blue-hour"),
+            &json!("fresh-paint"),
+            &json!("#5cb8ff"),
+            &json!("#8e75ff")
+        )
     );
     // And it is the other user's own; mike's did not change.
     assert_eq!(api.get("/api/appearance-settings", &token).await.1, read);
@@ -1238,14 +1237,9 @@ async fn a_first_patch_with_an_accent_derives_its_base_as_the_backend_does() {
     // the first read: an accent in a first PATCH then differs from "no stored accent" and derives
     // `ACCENT_PRIMARY`. That holds for purple too, whose primary is not a new row's base colour,
     // so a default row made first would keep the wrong base.
+    // A registered account has a row from the start, so this is a seeded user before any read.
     let api = api().await;
-    api.server.seed_invite(InviteSeed::new("D"));
-    api.public_post(
-        "/api/users",
-        json!({ "code": "D", "username": "newcomer", "password": "Password123!" }),
-    )
-    .await;
-    let (token, _) = api.login("newcomer", "Password123!", None).await;
+    let (token, _) = api.login("mike", "Password123!", None).await;
     let (status, row) = api
         .send(
             reqwest::Method::PATCH,
@@ -1266,6 +1260,103 @@ async fn a_first_patch_with_an_accent_derives_its_base_as_the_backend_does() {
     );
     // And that row is the one read afterwards, not the defaults.
     assert_eq!(api.get("/api/appearance-settings", &token).await.1, row);
+}
+
+#[tokio::test]
+async fn themes_and_custom_looks_follow_the_backends_patch_rules() {
+    let api = api().await;
+    let (token, _) = api.login("mike", "Password123!", None).await;
+    let patch = async |body: Value| {
+        api.send(
+            reqwest::Method::PATCH,
+            "/api/appearance-settings",
+            &token,
+            body,
+        )
+        .await
+    };
+    let look = json!({ "base": "#AABBCC", "accent": "#ff8800", "tint": 4, "shade": "deep" });
+
+    let (status, row) = patch(json!({ "darkTheme": "midnight", "customDark": look })).await;
+    assert_eq!(status, 200, "{row}");
+    assert_eq!(
+        (
+            &row["darkTheme"],
+            &row["baseColor"],
+            &row["customBaseColor"]
+        ),
+        (&json!("midnight"), &json!("#1d4ed8"), &json!("#8e75ff"))
+    );
+    // An older app echoing what it was served changes no look.
+    let (_, echo) = patch(json!({ "themeMode": "dark", "baseColor": "#1d4ed8" })).await;
+    assert_eq!(echo["darkTheme"], "midnight");
+
+    let (_, custom) = patch(json!({ "darkTheme": null })).await;
+    assert_eq!(
+        (
+            &custom["darkTheme"],
+            &custom["baseColor"],
+            &custom["intensity"],
+            &custom["customDark"]["base"]
+        ),
+        (
+            &Value::Null,
+            &json!("#aabbcc"),
+            &json!("vibrant"),
+            &json!("#aabbcc")
+        )
+    );
+    let (_, unknown) = patch(json!({ "darkTheme": "from-the-future" })).await;
+    assert_eq!(unknown["baseColor"], "#8e75ff");
+
+    for bad in [
+        json!({ "darkTheme": "Not A Theme" }),
+        json!({ "customBaseColor": null }),
+        json!({ "customLight": look }),
+        json!({ "customDark": { "base": "#aabbcc", "accent": "#ff8800", "tint": 7, "shade": "deep" } }),
+        json!({ "customDark": { "base": "#aabbcc", "accent": "#ff8800", "tint": 4 } }),
+    ] {
+        let (status, body) = patch(bad.clone()).await;
+        assert_eq!(status, 400, "{bad}: {body}");
+    }
+
+    // An older app sending all three keeps the themes through mode switches, though it still
+    // holds the color of the mode it loaded in.
+    patch(json!({ "darkTheme": "blue-hour", "lightTheme": "fresh-paint" })).await;
+    for mode in ["light", "dark", "light"] {
+        let (_, row) =
+            patch(json!({ "themeMode": mode, "accentColor": "cyan", "intensity": "vibrant" }))
+                .await;
+        assert_eq!(
+            (&row["darkTheme"], &row["lightTheme"]),
+            (&json!("blue-hour"), &json!("fresh-paint")),
+            "{mode}"
+        );
+    }
+    // An accent alone is a pick, even the name served for the theme (in light mode here).
+    let (_, swatch) = patch(json!({ "accentColor": "blue" })).await;
+    assert_eq!(
+        (&swatch["lightTheme"], &swatch["baseColor"]),
+        (&Value::Null, &json!("#3b82f6"))
+    );
+    patch(json!({ "darkTheme": "from-the-future" })).await;
+
+    // A color picked in an older app ends every theme and look.
+    let (_, picked) = patch(json!({ "baseColor": "#0d9488" })).await;
+    assert_eq!(
+        (
+            &picked["darkTheme"],
+            &picked["customDark"],
+            &picked["baseColor"],
+            &picked["customBaseColor"]
+        ),
+        (
+            &Value::Null,
+            &Value::Null,
+            &json!("#0d9488"),
+            &json!("#0d9488")
+        )
+    );
 }
 
 // ----- sign in with browser --------------------------------------------------------------------

@@ -55,6 +55,10 @@ export enum ErrorCode {
   // Replays
   /** The share isn't H.264, so the replay buffer can't record it. */
   REPLAY_UNSUPPORTED_CODEC = 'REPLAY_UNSUPPORTED_CODEC',
+  /** The upload a clip was to be made of is gone: it may be sent again. */
+  CLIP_UPLOAD_NOT_FOUND = 'CLIP_UPLOAD_NOT_FOUND',
+  /** A new clip can't be posted where asked. It can still go to the library. */
+  CLIP_DESTINATION_REFUSED = 'CLIP_DESTINATION_REFUSED',
 
   // Instance invites
   /** No invite exists for the code. */
@@ -97,6 +101,20 @@ export enum ErrorCode {
   OIDC_NO_NEW_ACCOUNTS = 'OIDC_NO_NEW_ACCOUNTS',
   /** Another account has this username. */
   USERNAME_TAKEN = 'USERNAME_TAKEN',
+
+  // Signing in with a code shown by a signed-in device
+  /** This server has it switched off. */
+  DEVICE_LINK_OFF = 'DEVICE_LINK_OFF',
+  /** Another device used this code already. */
+  DEVICE_LINK_USED = 'DEVICE_LINK_USED',
+  /** The code ran out, was refused or closed, or never existed. */
+  DEVICE_LINK_EXPIRED = 'DEVICE_LINK_EXPIRED',
+
+  // Custom invite links
+  /** Another community has this name, or it is reserved. */
+  CUSTOM_LINK_TAKEN = 'CUSTOM_LINK_TAKEN',
+  /** A custom link doesn't let anyone make an account on this server. */
+  CUSTOM_LINK_NO_SIGN_UP = 'CUSTOM_LINK_NO_SIGN_UP',
 }
 
 /**

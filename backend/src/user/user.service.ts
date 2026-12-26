@@ -20,7 +20,9 @@ import {
   Prisma,
   RbacActions,
   ResourceType,
+  CommunityCustomLink,
 } from '@prisma/client';
+import { NEW_ACCOUNT_APPEARANCE } from '@/appearance-settings/new-account-appearance.constant';
 import { assertOwnFiles } from '@/common/utils/attachable-files.utils';
 import { escapeLikePattern } from '@/common/utils/escape-like.util';
 import { lockUserPair } from '@/common/utils/user-pair-lock.util';
@@ -28,6 +30,7 @@ import { AdminUserEntity } from './dto/admin-user-response.dto';
 import * as bcrypt from 'bcrypt';
 import { DatabaseService } from '../database/database.service';
 import { InviteService } from '../invite/invite.service';
+import { CustomLinkService } from '../invite/custom-link.service';
 import { ChannelsService } from '../channels/channels.service';
 import { CommunityRolesService } from '../roles/community-roles.service';
 import {
@@ -57,6 +60,7 @@ import { lockOidcSettings } from '@/auth/session-lock.util';
 import { linkedOwnersWhere } from '@/oidc/provider-proof';
 import { ErrorCode } from '@semaphore-chat/shared';
 import { lockCommunityShared } from '@/channels/channel-lock.util';
+import { disableInvitesOfAccount } from '@/invite/invite-lifecycle.util';
 import {
   HashedPassword,
   hashPassword,
@@ -80,6 +84,11 @@ export interface NewAccount {
   hashedPassword: string | null;
   /** The instance invite to redeem: it names the communities to join. */
   invite: InstanceInvite | null;
+  /**
+   * A community's custom link, used when there is no invite: it names the one
+   * community to join, and never makes an owner.
+   */
+  customLink?: Pick<CommunityCustomLink, 'communityId' | 'name'> | null;
   /** The person at the provider the account belongs to. */
   identity?: {
     issuer: string;
@@ -122,6 +131,7 @@ export class UserService {
     private readonly instanceRolesService: InstanceRolesService,
     private readonly instanceService: InstanceService,
     private readonly attemptLimiter: AuthAttemptLimiter,
+    private readonly customLinkService: CustomLinkService,
   ) {}
 
   async findByUsername(username: string): Promise<User | null> {
@@ -172,10 +182,25 @@ export class UserService {
     // way an invalid or missing required code is refused before anything
     // reveals whether a name or email is taken.
     let invite: InstanceInvite | null = null;
+    let customLink: CommunityCustomLink | null = null;
     if (registrationMode === RegistrationMode.INVITE_ONLY || code) {
       invite = code ? await this.getInvite(code) : null;
       if (!invite) {
-        throw new NotFoundException('No invite found for the provided code.');
+        customLink = code ? await this.getCustomLink(code) : null;
+        if (!customLink) {
+          throw new NotFoundException('No invite found for the provided code.');
+        }
+        // A custom link can be guessed: it lets nobody in where that takes an
+        // invite
+        if (registrationMode !== RegistrationMode.OPEN) {
+          throw new ForbiddenException(
+            'This link is for people who already have an account here. Ask someone on this server for an invite link.',
+            {
+              description: 'Forbidden',
+              errorCode: ErrorCode.CUSTOM_LINK_NO_SIGN_UP,
+            },
+          );
+        }
       }
     }
     await this.checkForFieldConflicts(username, email);
@@ -186,12 +211,13 @@ export class UserService {
       email,
       hashedPassword: await bcrypt.hash(password, 10),
       invite,
+      customLink,
     });
   }
 
   /**
-   * Store a new account, redeem its invite and join that invite's communities,
-   * in one transaction. Whether registering is allowed, and whether the name
+   * Store a new account, redeem its invite (or count its custom link) and join
+   * the communities that names, in one transaction. Whether registering is allowed, and whether the name
    * and email are free, is the caller's to check first.
    */
   async createAccount({
@@ -200,6 +226,7 @@ export class UserService {
     email,
     hashedPassword,
     invite,
+    customLink,
     identity,
   }: NewAccount): Promise<User> {
     const userCount = await this.databaseService.user.count();
@@ -207,7 +234,8 @@ export class UserService {
     // it came in on an invite, as before. Open registration without a code
     // never makes an owner: if an instance were ever left with no users while
     // open, the first passer-by would otherwise own it. Neither does the
-    // provider: an owner can't be made from outside.
+    // provider: an owner can't be made from outside. A custom link is not an
+    // invite, so it never makes one either.
     const firstUser = userCount === 0 && invite !== null && !identity;
     const role = firstUser ? InstanceRole.OWNER : InstanceRole.USER;
     const verified = firstUser;
@@ -232,6 +260,10 @@ export class UserService {
               throw new NotFoundException('Failed to redeem invite.');
             }
           }
+        } else if (customLink) {
+          if (!(await lockCommunityShared(tx, customLink.communityId))) {
+            throw new NotFoundException('Failed to redeem invite.');
+          }
         }
 
         const createdUser = await tx.user.create({
@@ -242,6 +274,7 @@ export class UserService {
             hashedPassword,
             verified,
             role,
+            appearanceSettings: { create: NEW_ACCOUNT_APPEARANCE },
           },
         });
         if (identity) {
@@ -256,8 +289,8 @@ export class UserService {
           });
         }
 
-        // An open registration without a code joins no communities: the invite
-        // is the only thing that adds a new user to any.
+        // An open registration without a code joins no communities: an invite
+        // or a custom link is what adds a new user to any.
         let defaultCommunityIds: string[] = [];
         if (invite) {
           const updatedInvite =
@@ -275,6 +308,12 @@ export class UserService {
           defaultCommunityIds = updatedInvite.defaultCommunities.map(
             (dc) => dc.communityId,
           );
+        } else if (customLink) {
+          // False when the link was renamed or turned off since it was read
+          if (!(await this.customLinkService.countJoin(tx, customLink))) {
+            throw new NotFoundException('Failed to redeem invite.');
+          }
+          defaultCommunityIds = [customLink.communityId];
         }
         if (defaultCommunityIds.length > 0) {
           await tx.membership.createMany({
@@ -292,6 +331,7 @@ export class UserService {
             let memberRole =
               await this.communityRolesService.getCommunityMemberRole(
                 communityId,
+                tx,
               );
 
             // If Member role doesn't exist for this community, create it
@@ -307,6 +347,7 @@ export class UserService {
               memberRole =
                 await this.communityRolesService.getCommunityMemberRole(
                   communityId,
+                  tx,
                 );
             }
 
@@ -359,6 +400,10 @@ export class UserService {
 
   async getInvite(code: string): Promise<InstanceInvite | null> {
     return this.instanceInviteService.validateInviteCode(code);
+  }
+
+  async getCustomLink(code: string): Promise<CommunityCustomLink | null> {
+    return this.customLinkService.findByName(code);
   }
 
   async checkForFieldConflicts(
@@ -991,6 +1036,15 @@ export class UserService {
       await tx.$queryRaw`
         SELECT "id" FROM "User" WHERE "id" = ${targetUserId} FOR UPDATE`;
       await releaseOwnedFiles(tx, { userId: targetUserId });
+      // Memberships before invites (channel-lock.util): a community deletion
+      // holds the former while it asks for the latter
+      await tx.$queryRaw`
+        SELECT count(*)::int FROM (
+          SELECT "id" FROM "Membership" WHERE "userId" = ${targetUserId}
+          ORDER BY "id" FOR UPDATE
+        ) locked`;
+      // Before the delete, which clears the invites' creator
+      await disableInvitesOfAccount(tx, targetUserId);
       await tx.user.delete({ where: { id: targetUserId } });
     }, BULK_DELETE_TRANSACTION);
 

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { QueryClient } from '@tanstack/react-query';
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import type {
   ChannelVoicePresenceResponseDto,
   DmVoicePresenceResponseDto,
@@ -16,6 +16,7 @@ import {
   handleDmVoiceCallStarted,
   handleDmVoiceUserJoined,
   handleDmVoiceUserLeft,
+  handleDmVoiceUserUpdated,
 } from '../../../socket-hub/handlers/voiceHandlers';
 
 // ---------------------------------------------------------------------------
@@ -238,6 +239,20 @@ describe('voiceHandlers — DM', () => {
     });
   });
 
+  describe('handleDmVoiceUserUpdated', () => {
+    it("replaces that user's entry in the DM presence cache", () => {
+      const queryKey = dmVoicePresenceControllerGetDmPresenceQueryKey({ path: { dmGroupId } });
+      queryClient.setQueryData(queryKey, makeDmPresence([makeVoiceUser({ id: 'user-1' })]));
+
+      const user = { ...makeVoiceUser({ id: 'user-1' }), recordsVoices: true };
+      handleDmVoiceUserUpdated({ dmGroupId, userId: 'user-1', user } as never, queryClient);
+
+      const data = queryClient.getQueryData<TestDmPresence>(queryKey);
+      expect(data!.users).toEqual([expect.objectContaining({ recordsVoices: true })]);
+      expect(data!.count).toBe(1);
+    });
+  });
+
   describe('handleDmVoiceUserJoined', () => {
     it('adds a user to the DM presence cache and updates count', () => {
       const queryKey = dmVoicePresenceControllerGetDmPresenceQueryKey({ path: { dmGroupId } });
@@ -293,4 +308,117 @@ describe('voiceHandlers — DM', () => {
     });
   });
 
+});
+
+describe('the replay fields', () => {
+  const channelId = 'ch-1';
+  const dmGroupId = 'dm-1';
+  const marked = () => ({ ...makeVoiceUser(), recordsVoices: true, voiceInReplays: true });
+  const channelKey = voicePresenceControllerGetChannelPresenceQueryKey({ path: { channelId } });
+  const dmKey = dmVoicePresenceControllerGetDmPresenceQueryKey({ path: { dmGroupId } });
+
+  it.each([
+    ['updated', handleVoiceUserUpdated, channelKey, { channelId }],
+    ['joined', handleVoiceUserJoined, channelKey, { channelId }],
+    ['DM updated', handleDmVoiceUserUpdated, dmKey, { dmGroupId }],
+    ['DM joined', handleDmVoiceUserJoined, dmKey, { dmGroupId }],
+  ] as const)('%s: set on a listed user, and cleared when the event leaves them out', (_name, handle, key, ids) => {
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(key, { users: [makeVoiceUser()], count: 1 });
+    const send = (user: unknown) => handle({ ...ids, userId: 'user-1', user } as never, queryClient);
+    const cached = () => queryClient.getQueryData<{ users: VoicePresenceUserDto[] }>(key)!.users;
+
+    send(marked());
+    expect(cached()).toEqual([expect.objectContaining({ recordsVoices: true, voiceInReplays: true })]);
+    send(makeVoiceUser());
+    expect(cached()).toHaveLength(1);
+    expect(cached()[0].recordsVoices).toBeFalsy();
+    expect(cached()[0].voiceInReplays).toBeFalsy();
+  });
+
+  it('a read still in flight is started again, so it cannot write over the event', async () => {
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(channelKey, { users: [makeVoiceUser()], count: 1 });
+    void queryClient.fetchQuery({ queryKey: channelKey, queryFn: () => new Promise(() => {}), staleTime: 0 }).catch(() => {});
+    const spy = vi.spyOn(queryClient, 'invalidateQueries');
+    handleVoiceUserUpdated({ channelId, userId: 'user-1', user: marked() } as never, queryClient);
+    expect(spy).toHaveBeenCalledWith({ queryKey: channelKey, exact: true });
+  });
+});
+
+describe('events and reads that cross', () => {
+  const channelKey = voicePresenceControllerGetChannelPresenceQueryKey({ path: { channelId: 'ch-1' } });
+  const dmKey = dmVoicePresenceControllerGetDmPresenceQueryKey({ path: { dmGroupId: 'dm-1' } });
+  const list = (...users: VoicePresenceUserDto[]) => ({ users, count: users.length });
+  const marked = () => ({ ...makeVoiceUser(), recordsVoices: true });
+
+  /** A query over `key` whose reads are answered by hand, in order. */
+  function watch(queryClient: QueryClient, key: readonly unknown[]) {
+    const reads: ((value: unknown) => void)[] = [];
+    const observer = new QueryObserver(queryClient, {
+      queryKey: key,
+      queryFn: () => new Promise((resolve) => reads.push(resolve)),
+    });
+    const stop = observer.subscribe(() => {});
+    const cached = () => queryClient.getQueryData<{ users: VoicePresenceUserDto[] }>(key)?.users;
+    return { reads, stop, cached };
+  }
+
+  it.each([
+    ['updated', handleVoiceUserUpdated, channelKey],
+    ['joined', handleVoiceUserJoined, channelKey],
+    ['DM updated', handleDmVoiceUserUpdated, dmKey],
+    ['DM joined', handleDmVoiceUserJoined, dmKey],
+  ] as const)('%s during the first read: its answer is dropped and it is read again', async (_name, handle, key) => {
+    const queryClient = new QueryClient();
+    const { reads, stop, cached } = watch(queryClient, key);
+    handle({ channelId: 'ch-1', dmGroupId: 'dm-1', userId: 'user-1', user: marked() } as never, queryClient);
+    await vi.waitFor(() => expect(reads).toHaveLength(2));
+    reads[1](list(marked()));
+    reads[0](list(makeVoiceUser()));
+    await vi.waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    expect(cached()).toEqual([expect.objectContaining({ recordsVoices: true })]);
+    stop();
+  });
+
+  it.each([
+    ['channel', handleVoiceUserLeft, channelKey],
+    ['DM', handleDmVoiceUserLeft, dmKey],
+  ] as const)('%s left during a read: the read cannot bring them back', async (_name, handle, key) => {
+    const queryClient = new QueryClient();
+    const { reads, stop, cached } = watch(queryClient, key);
+    reads[0](list(marked()));
+    await vi.waitFor(() => expect(cached()).toHaveLength(1));
+    void queryClient.invalidateQueries({ queryKey: key });
+    await vi.waitFor(() => expect(reads).toHaveLength(2));
+    handle({ channelId: 'ch-1', dmGroupId: 'dm-1', userId: 'user-1' } as never, queryClient);
+    await vi.waitFor(() => expect(reads).toHaveLength(3));
+    reads[2](list());
+    reads[1](list(marked()));
+    await vi.waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    expect(cached()).toEqual([]);
+    stop();
+  });
+
+  it.each([
+    ['channel', handleVoiceUserUpdated, channelKey],
+    ['DM', handleDmVoiceUserUpdated, dmKey],
+  ] as const)('%s: updates about somebody not listed give one read, which lists them', async (_name, handle, key) => {
+    const queryClient = new QueryClient();
+    const { reads, stop, cached } = watch(queryClient, key);
+    reads[0](list());
+    await vi.waitFor(() => expect(cached()).toEqual([]));
+    for (let i = 0; i < 20; i += 1) {
+      handle({ channelId: 'ch-1', dmGroupId: 'dm-1', userId: 'user-1', user: marked() } as never, queryClient);
+      await Promise.resolve();
+    }
+    // Not added from the event.
+    expect(cached()).toEqual([]);
+    await vi.waitFor(() => expect(reads).toHaveLength(2));
+    reads[1](list(marked()));
+    await vi.waitFor(() => expect(cached()).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(reads).toHaveLength(2);
+    stop();
+  });
 });

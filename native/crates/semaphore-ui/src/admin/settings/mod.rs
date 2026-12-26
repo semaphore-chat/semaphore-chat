@@ -41,7 +41,7 @@ const NAME_MAX: usize = 100;
 const DESCRIPTION_MAX: usize = 500;
 /// `MIN_FILE_SIZE_BYTES` and `MAX_FILE_SIZE_BYTES`.
 const FILE_MIN_MB: u64 = 1;
-const FILE_MAX_MB: u64 = 1024;
+const FILE_MAX_MB: u64 = 2047;
 
 const QUOTA_MIN_GB: u64 = 1;
 
@@ -93,7 +93,7 @@ const REGISTRATION_LABELS: [&str; 3] = ["Open", "Invite only", "Closed"];
 const NAME_HELP: &str = "The name of your instance";
 const DESCRIPTION_HELP: &str = "A brief description of your instance (optional)";
 const QUOTA_HELP: &str = "Default storage quota for new users (at least 1 GB)";
-const FILE_HELP: &str = "Maximum allowed file size for uploads (1 MB to 1 GB)";
+const FILE_HELP: &str = "The biggest file one message can carry (1 MB to 2,047 MB)";
 
 fn registration_index(mode: RegistrationMode) -> usize {
     match mode {

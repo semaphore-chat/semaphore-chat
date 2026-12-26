@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { TestBed } from '@suites/unit';
 import type { Mocked } from '@suites/doubles.jest';
 import { EventEmitter2 } from '@nestjs/event-emitter';
@@ -22,11 +23,15 @@ describe('ClipLibraryService', () => {
       findMany: jest.fn(),
       findFirst: jest.fn(),
       update: jest.fn(),
-      delete: jest.fn(),
+      deleteMany: jest.fn(),
     },
     file: {
-      delete: jest.fn(),
+      deleteMany: jest.fn(),
+      updateMany: jest.fn(),
     },
+    $transaction: jest.fn(),
+    $queryRaw: jest.fn(),
+    $executeRaw: jest.fn(),
     channel: {
       findUnique: jest.fn(),
     },
@@ -58,6 +63,10 @@ describe('ClipLibraryService', () => {
 
     // Reset all mocks before each test
     jest.clearAllMocks();
+    mockDatabaseService.$transaction.mockImplementation(
+      (run: (tx: typeof mockDatabaseService) => unknown) =>
+        run(mockDatabaseService),
+    );
   });
 
   describe('getUserClips', () => {
@@ -195,6 +204,60 @@ describe('ClipLibraryService', () => {
       );
     });
 
+    it('answers 404 when the clip is deleted while it is renamed', async () => {
+      mockDatabaseService.replayClip.findFirst.mockResolvedValue({
+        id: 'clip-1',
+        fileId: 'file-1',
+      });
+      mockDatabaseService.replayClip.update.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError('gone', {
+          code: 'P2025',
+          clientVersion: 'x',
+        }),
+      );
+
+      await expect(
+        service.updateClip('user-123', 'clip-1', { name: 'late' }),
+      ).rejects.toThrow(NotFoundException);
+    });
+
+    it('renames the clip, and its file only while no message has it', async () => {
+      const clip = {
+        id: 'clip-1',
+        fileId: 'file-1',
+        name: null,
+        file: {
+          id: 'file-1',
+          filename: 'replay-1.mp4',
+          size: 1,
+          thumbnailPath: '/t.jpg',
+        },
+      };
+      mockDatabaseService.replayClip.findFirst.mockResolvedValue(clip);
+      mockDatabaseService.replayClip.update.mockResolvedValue({
+        ...clip,
+        name: 'Boss: down',
+        file: { ...clip.file, filename: 'Boss. down.mp4' },
+      });
+
+      const result = await service.updateClip('user-123', 'clip-1', {
+        name: 'Boss: down',
+      });
+
+      expect(mockDatabaseService.file.updateMany).toHaveBeenCalledWith({
+        where: { id: 'file-1', messageAttachments: { none: {} } },
+        data: { filename: 'Boss. down.mp4' },
+      });
+      expect(mockDatabaseService.replayClip.update).toHaveBeenCalledWith(
+        expect.objectContaining({ data: { name: 'Boss: down' } }),
+      );
+      expect(result).toMatchObject({
+        name: 'Boss: down',
+        filename: 'Boss. down.mp4',
+        hasThumbnail: true,
+      });
+    });
+
     it('should throw NotFoundException when clip not found', async () => {
       mockDatabaseService.replayClip.findFirst.mockResolvedValue(null);
 
@@ -205,6 +268,12 @@ describe('ClipLibraryService', () => {
   });
 
   describe('deleteClip', () => {
+    const provider = { deleteFile: jest.fn() };
+    beforeEach(() => {
+      provider.deleteFile.mockReset().mockResolvedValue(undefined);
+      storageService.getProvider.mockReturnValue(provider as never);
+    });
+
     it('should delete clip and associated file', async () => {
       const clip = {
         id: 'clip-1',
@@ -213,27 +282,26 @@ describe('ClipLibraryService', () => {
         file: {
           id: 'file-1',
           storagePath: '/uploads/replays/user-123/clip.mp4',
+          storageType: 'S3',
           thumbnailPath: '/uploads/thumbnails/file-1.jpg',
         },
       };
 
       mockDatabaseService.replayClip.findFirst.mockResolvedValue(clip);
-      mockDatabaseService.replayClip.delete.mockResolvedValue(clip);
-      mockDatabaseService.file.delete.mockResolvedValue(clip.file);
-      storageService.deleteFile.mockResolvedValue(undefined);
-
+      mockDatabaseService.replayClip.deleteMany.mockResolvedValue({ count: 1 });
       await service.deleteClip('user-123', 'clip-1');
 
-      expect(mockDatabaseService.replayClip.delete).toHaveBeenCalledWith({
-        where: { id: 'clip-1' },
+      expect(mockDatabaseService.replayClip.deleteMany).toHaveBeenCalledWith({
+        where: { id: 'clip-1', userId: 'user-123' },
       });
-      expect(mockDatabaseService.file.delete).toHaveBeenCalledWith({
-        where: { id: 'file-1' },
+      expect(mockDatabaseService.file.deleteMany).toHaveBeenCalledWith({
+        where: { id: 'file-1', deletedAt: { not: null } },
       });
-      expect(storageService.deleteFile).toHaveBeenCalledWith(
+      expect(storageService.getProvider).toHaveBeenCalledWith('S3');
+      expect(provider.deleteFile).toHaveBeenCalledWith(
         '/uploads/replays/user-123/clip.mp4',
       );
-      expect(storageService.deleteFile).toHaveBeenCalledWith(
+      expect(provider.deleteFile).toHaveBeenCalledWith(
         '/uploads/thumbnails/file-1.jpg',
       );
     });
@@ -258,14 +326,15 @@ describe('ClipLibraryService', () => {
       };
 
       mockDatabaseService.replayClip.findFirst.mockResolvedValue(clip);
-      mockDatabaseService.replayClip.delete.mockResolvedValue(clip);
-      mockDatabaseService.file.delete.mockResolvedValue(clip.file);
-      storageService.deleteFile.mockRejectedValue(new Error('File not found'));
+      mockDatabaseService.replayClip.deleteMany.mockResolvedValue({ count: 1 });
+      provider.deleteFile.mockRejectedValue(new Error('File not found'));
 
       // Should not throw, file might already be deleted
       await expect(
         service.deleteClip('user-123', 'clip-1'),
       ).resolves.toBeUndefined();
+      // The row stays for the file clean-up, which tries again
+      expect(mockDatabaseService.file.deleteMany).not.toHaveBeenCalled();
     });
   });
 

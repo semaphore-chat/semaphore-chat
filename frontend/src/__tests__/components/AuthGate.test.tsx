@@ -20,6 +20,7 @@ import {
 } from '../../utils/sessionRefreshPolicy';
 import { Route, Routes, useLocation } from 'react-router-dom';
 import { readDesktopSignInNotice, showDesktopSignInNotice } from '../../data/signInNotice';
+import { fakeHomeScreenApp } from '../test-utils/fakeHomeScreenApp';
 
 vi.mock('../../api-client/client.gen', async (importOriginal) => {
   const { createClient, createConfig } = await import('../../api-client/client');
@@ -713,6 +714,43 @@ describe('AuthGate', () => {
         expect(attempts).toBe(PAGE_LOAD_REFRESH_ROUNDS * MAX_SESSION_REFRESH_ATTEMPTS);
       }, 20_000);
 
+      it('tries again by itself when the network comes back', async () => {
+        await renderUntilUnavailable();
+        serverBack = true;
+
+        act(() => {
+          window.dispatchEvent(new Event('online'));
+        });
+
+        await waitFor(() => {
+          expect(screen.getByTestId('home')).toBeInTheDocument();
+        });
+      }, 20_000);
+
+      it('tries again by itself when the app is returned to', async () => {
+        await renderUntilUnavailable();
+        serverBack = true;
+
+        act(() => {
+          document.dispatchEvent(new Event('visibilitychange'));
+        });
+
+        await waitFor(() => {
+          expect(screen.getByTestId('home')).toBeInTheDocument();
+        });
+      }, 20_000);
+
+      it("says you're offline when it is the network that is gone", async () => {
+        vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+        renderAuthGate();
+        for (let i = 0; i < 40 && !screen.queryByRole('heading', { name: "You're offline" }); i++) {
+          await act(() => vi.advanceTimersByTimeAsync(2_000));
+        }
+
+        expect(screen.getByRole('heading', { name: "You're offline" })).toBeInTheDocument();
+        vi.restoreAllMocks();
+      }, 20_000);
+
       it('"Try again" refreshes at once and signs in once the server answers', async () => {
         await renderUntilUnavailable();
         const before = attempts;
@@ -1230,5 +1268,52 @@ describe('AuthGate: a page load that finds the session gone (I5)', () => {
     });
     expect(readDesktopSignInNotice()).toBe(false);
     expect(sessionStorage.getItem('semaphore-design-preview')).toBe('lounge');
+  });
+
+  // ─── iOS Home Screen app ───────────────────────────────────────
+
+  describe('a Home Screen app on iOS', () => {
+    let restore = () => {};
+    let refreshes = 0;
+    let logouts = 0;
+    beforeEach(() => {
+      clearTokens();
+      localStorage.clear();
+      endRefreshCooldown();
+      socketProviderMounted = false;
+      restore = fakeHomeScreenApp();
+      refreshes = 0;
+      logouts = 0;
+      mockOnboardingOk();
+      server.use(
+        http.post(`${BASE_URL}/api/auth/refresh`, () => {
+          refreshes++;
+          return HttpResponse.json({ accessToken: validToken() });
+        }),
+        http.post(`${BASE_URL}/api/auth/logout`, () => {
+          logouts++;
+          return HttpResponse.json({});
+        }),
+      );
+    });
+    afterEach(() => restore());
+
+    it('shows the login page on its first start, without using or ending the copied session', async () => {
+      renderAuthGate();
+
+      expect(await screen.findByTestId('login')).toBeInTheDocument();
+      expect(refreshes).toBe(0);
+      expect(logouts).toBe(0);
+      expect(socketProviderMounted).toBe(false);
+    });
+
+    it('stays signed in when it already had a session before the update', async () => {
+      localStorage.setItem('semaphore:deviceId:/api', 'from-before-the-update');
+
+      renderAuthGate();
+
+      expect(await screen.findByTestId('home')).toBeInTheDocument();
+      expect(refreshes).toBe(1);
+    });
   });
 });

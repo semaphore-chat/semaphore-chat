@@ -97,7 +97,7 @@ fun IncomingCallBanner(
             Button(
                 IncomingCallText.JOIN,
                 onClick = onJoin,
-                variant = ButtonVariant.Primary,
+                variant = ButtonVariant.Positive,
                 startIcon = Icons.Phone,
                 modifier = Modifier.weight(1f),
                 fullWidth = true,
@@ -122,7 +122,8 @@ fun IncomingCallScreen(
     /** The call was answered from a headset, car or watch and is being joined: no buttons, "Answering…". */
     answering: Boolean = false,
 ) {
-    Box(modifier.fillMaxSize().safeDrawingPadding().padding(Tokens.Space.Lg)) {
+    // The caller's name and line sit on the page itself: the ground, not a theme's frame.
+    Box(modifier.fillMaxSize().background(Kit.palette.ground).safeDrawingPadding().padding(Tokens.Space.Lg)) {
         Column(
             Modifier.fillMaxWidth().align(Alignment.TopCenter).padding(top = Tokens.Space.Xl),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -148,7 +149,7 @@ fun IncomingCallScreen(
                 Button(
                     IncomingCallText.ANSWER,
                     onClick = onAnswer,
-                    variant = ButtonVariant.Primary,
+                    variant = ButtonVariant.Positive,
                     size = ButtonSize.Lg,
                     startIcon = Icons.Phone,
                     modifier = Modifier.weight(1f),

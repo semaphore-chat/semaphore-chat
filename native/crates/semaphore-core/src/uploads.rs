@@ -11,7 +11,9 @@
 //! back or changes, at most [`MAX_AUTO_RETRIES`] times. That can't attach a file twice: uploading
 //! attaches nothing, and attaching the same file again changes nothing.
 
-use crate::backend::{FileUpload, UploadProgress, UploadSource};
+use crate::backend::{
+    FileDownloadError, FileUpload, FileWriteError, FileWriter, UploadProgress, UploadSource,
+};
 use crate::client::{Core, Effect, State};
 use crate::lifecycle::{ConnectionState, NetworkState};
 use crate::model::{
@@ -144,6 +146,15 @@ impl UploadJob {
     }
 }
 
+/// Why [`Core::file_to`] didn't finish.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FileSaveError {
+    /// The download itself failed.
+    Download(CoreError),
+    /// The writer stopped: the user cancelled, or writing failed.
+    Write(FileWriteError),
+}
+
 impl State {
     /// Every upload in progress, by the client id of the row it belongs to, and by its message's
     /// id once known: a row read again from the server has no client id.
@@ -252,6 +263,7 @@ impl State {
             }
         }
         due.dedup();
+        self.retry_unanswered_clips();
         for nonce in due {
             self.touch_upload_row(&nonce);
             self.push_effect(Effect::Upload(nonce));
@@ -754,6 +766,28 @@ impl Core {
                 retry_after_ms,
             }
         })
+    }
+
+    /// Streams a file's bytes into `writer` with the session's auth, resuming with `Range` after a
+    /// break: for saving a download without holding it in memory. The length is checked at the end.
+    pub async fn file_to(
+        &self,
+        file_id: String,
+        writer: Arc<dyn FileWriter>,
+    ) -> Result<(), FileSaveError> {
+        let services = self
+            .services()
+            .ok_or_else(|| FileSaveError::Download(unavailable("files")))?;
+        services
+            .backend
+            .file_controller_stream_file(file_id, writer)
+            .await
+            .map_err(|error| match error {
+                FileDownloadError::Backend(error) => {
+                    FileSaveError::Download(self.backend_failed(error))
+                }
+                FileDownloadError::Write(reason) => FileSaveError::Write(reason),
+            })
     }
 
     /// Bytes `start..=end` of a file, with the session's auth, for a client writing it out as it

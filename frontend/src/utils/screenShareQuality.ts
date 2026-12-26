@@ -206,6 +206,19 @@ export function computeScreenSharePublishOptions(
 }
 
 /**
+ * The most a share of this size uploads, in whole Mbps: the sum of every layer's ceiling, from the same publish
+ * options the share uses. Audio is left out (0.13 Mbps), and so is the VP8 copy sent only while a viewer needs it.
+ */
+export function screenShareUploadMbps(width: number, height: number, fps: number): number {
+  const spec = computeScreenSharePublishOptions(width, height, fps);
+  const bits = spec.screenShareSimulcastLayers.reduce(
+    (sum, layer) => sum + layer.encoding.maxBitrate,
+    spec.screenShareEncoding.maxBitrate,
+  );
+  return Math.max(1, Math.round(bits / 1_000_000));
+}
+
+/**
  * Content hint for the capture track.
  *
  * 30 fps and up is a request for smooth motion (games, video): 'motion' also

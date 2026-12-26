@@ -28,6 +28,7 @@ import {
   UserVoiceChannelsResponseDto,
 } from './dto/voice-presence-response.dto';
 import { UpdateDeafenStateDto } from './dto/update-deafen-state.dto';
+import { UpdateReplayVoicesDto } from './dto/update-replay-voices.dto';
 import { CheckedElsewhere } from '@/auth/checked-elsewhere.decorator';
 
 @Controller('channels/:channelId/voice-presence')
@@ -145,6 +146,32 @@ export class VoicePresenceController {
       channelId,
     };
   }
+
+  @Post('replay-voices')
+  @RequiredActions(RbacActions.JOIN_CHANNEL)
+  @RbacResource({
+    type: RbacResourceType.CHANNEL,
+    idKey: 'channelId',
+    source: ResourceIdSource.PARAM,
+  })
+  @ApiCreatedResponse({ type: RefreshPresenceResponseDto })
+  async updateReplayVoices(
+    @Param('channelId') channelId: string,
+    @Body() body: UpdateReplayVoicesDto,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<RefreshPresenceResponseDto> {
+    await this.voicePresenceService.setRecordsVoices(
+      'channel',
+      channelId,
+      req.user.id,
+      body.recording,
+    );
+    return {
+      success: true,
+      message: 'Replay voice recording updated',
+      channelId,
+    };
+  }
 }
 
 @Controller('dm-groups/:dmGroupId/voice-presence')
@@ -216,6 +243,33 @@ export class DmVoicePresenceController {
     return {
       success: true,
       message: `Deafen state updated to ${body.isDeafened}`,
+      dmGroupId,
+    };
+  }
+
+  @Post('replay-voices')
+  @RequiredActions(RbacActions.READ_MESSAGE)
+  @RbacResource({
+    type: RbacResourceType.DM_GROUP,
+    idKey: 'dmGroupId',
+    source: ResourceIdSource.PARAM,
+  })
+  @ApiCreatedResponse({ type: RefreshDmPresenceResponseDto })
+  async updateDmReplayVoices(
+    @Param('dmGroupId') dmGroupId: string,
+    @Body() body: UpdateReplayVoicesDto,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<RefreshDmPresenceResponseDto> {
+    await this.voicePresenceService.assertDmMember(dmGroupId, req.user.id);
+    await this.voicePresenceService.setRecordsVoices(
+      'dm',
+      dmGroupId,
+      req.user.id,
+      body.recording,
+    );
+    return {
+      success: true,
+      message: 'Replay voice recording updated',
       dmGroupId,
     };
   }

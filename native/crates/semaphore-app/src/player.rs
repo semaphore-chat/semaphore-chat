@@ -16,6 +16,7 @@
 
 use crate::runtime::Activity;
 use crate::services::Services;
+use semaphore_core::servers::ServerId;
 use semaphore_media_livekit::soundboard::SoundDecoder;
 use semaphore_ui::player::Players;
 use semaphore_ui::voice::VideoFrames;
@@ -24,6 +25,7 @@ use std::sync::Arc;
 /// The window's players, or `None` when the app is built without them.
 #[cfg(feature = "player")]
 pub fn players(
+    server: ServerId,
     services: &Services,
     activity: Arc<Activity>,
     frames: Arc<VideoFrames>,
@@ -83,16 +85,52 @@ pub fn players(
 
     let cache = Arc::new(BlockCache::default());
     let runtime = services.exec.handle().clone();
-    let attachments = http_opener(services.backend.clone(), cache, runtime);
+    let attachments = http_opener(server.clone(), services.backend.clone(), cache, runtime);
     let opener: semaphore_player::Opener = attachments;
+    let opener = from_disk(services.local_replays.clone(), opener);
     let players = semaphore_player::DesktopPlayers::new(services.audio.clone(), opener);
     let engine: Rc<dyn PlayerOpener> = Rc::new(Engine { players, activity });
-    Some(Players::new(engine, frames))
+    Some(Players::new(server, engine, frames))
+}
+
+/// `attachments`, with a replay preview of this computer's own recording opened from its files.
+#[cfg(feature = "player")]
+fn from_disk(
+    replays: Option<Arc<crate::local_replays::LocalReplays>>,
+    attachments: semaphore_player::Opener,
+) -> semaphore_player::Opener {
+    use crate::local_replays::LocalReplays;
+    use semaphore_core::player::{PlaybackSource, PlayerError};
+
+    let Some(replays) = replays else {
+        return attachments;
+    };
+    Arc::new(move |source, cancel, buffered| match source {
+        PlaybackSource::ReplaySnapshot { snapshot_id, .. }
+            if LocalReplays::is_preview(snapshot_id) =>
+        {
+            let preview = replays
+                .open_preview(snapshot_id)
+                .ok_or(PlayerError::Corrupt)?
+                .map_err(|error| {
+                    log::warn!("player: cannot open the replay preview: {error}");
+                    PlayerError::Corrupt
+                })?;
+            buffered.full();
+            Ok(semaphore_player::Opened::Bytes(Box::new(preview)))
+        }
+        _ => attachments(source, cancel, buffered),
+    })
 }
 
 /// The window's players, or `None` when the app is built without them.
 #[cfg(not(feature = "player"))]
-pub fn players(_: &Services, _: Arc<Activity>, _: Arc<VideoFrames>) -> Option<Players> {
+pub fn players(
+    _: ServerId,
+    _: &Services,
+    _: Arc<Activity>,
+    _: Arc<VideoFrames>,
+) -> Option<Players> {
     None
 }
 

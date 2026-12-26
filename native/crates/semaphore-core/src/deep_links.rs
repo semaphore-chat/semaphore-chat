@@ -112,7 +112,7 @@ impl From<DeepLink> for AppLink {
     }
 }
 
-const MAX_URL_LENGTH: usize = 2048;
+pub(crate) const MAX_URL_LENGTH: usize = 2048;
 const MAX_SEGMENT_LENGTH: usize = 200;
 
 /// What `URL#hostname` calls the authority's name, lowercased. This parser has no `URL` to lean on,

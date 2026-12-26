@@ -64,14 +64,14 @@ class KitTest {
 
     @Test
     fun paletteFromPackedKeepsTheRoleOrder() {
-        // All 16 roles, against the vector for the default palette (#8E75FF, dark, minimal).
+        // All 17 roles, against the vector for the default palette (#8E75FF, dark, minimal).
         val want = StoryPalettes.vectorRoles("#8E75FF", "dark", "minimal")
         val got = listOf(
             palette.ground, palette.surface, palette.fill, palette.hairline, palette.text,
             palette.textSecondary, palette.textDim, palette.accent, palette.onAccent, palette.accentText,
-            palette.focus, palette.positive, palette.warning, palette.danger, palette.onDanger, palette.scrim,
+            palette.focus, palette.positive, palette.warning, palette.danger, palette.onDanger, palette.onPositive, palette.scrim,
         )
-        assertEquals(16, want.size)
+        assertEquals(17, want.size)
         assertEquals(want.map { rgbaColour(StoryPalettes.packed(it)) }, got)
         assertEquals(true, palette.dark)
     }

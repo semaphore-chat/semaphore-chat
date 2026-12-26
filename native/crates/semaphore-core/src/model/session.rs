@@ -34,7 +34,8 @@ pub enum SignOutReason {
 }
 
 /// The most one attachment of each kind may be, in bytes (`attachmentTypeCaps`), by the prefix of
-/// its MIME type.
+/// its MIME type. A current server has one limit and sends it for every kind; an older one caps
+/// each kind below it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct AttachmentTypeCaps {
     pub image_bytes: u64,
@@ -103,6 +104,8 @@ pub struct ServerInfo {
     /// The server's sign-in page can hand the code back to the Android app
     /// (`Core::start_app_browser_sign_in`, `appBrowserLogin`).
     pub app_browser_sign_in: bool,
+    /// The server offers signing in with a code (`deviceLinkSignIn`; missing means no).
+    pub device_link_sign_in: bool,
     /// W7: the server offers GIF search (`gifSearchEnabled`).
     pub gif_search: bool,
     /// W6: the server has no users yet and must be set up in a browser first (`GET
@@ -117,6 +120,8 @@ pub struct ServerInfo {
     /// The server is new enough to have a sign-in provider at all, on or not: it has the owner's
     /// "Sign-in" settings.
     pub provider_support: bool,
+    /// The server takes a clip the app made itself (`apiLevel` 2).
+    pub clip_upload: bool,
 }
 
 impl Default for ServerInfo {
@@ -131,11 +136,13 @@ impl Default for ServerInfo {
             registration: RegistrationMode::default(),
             browser_sign_in: false,
             app_browser_sign_in: false,
+            device_link_sign_in: false,
             gif_search: false,
             needs_setup: false,
             password_sign_in: true,
             provider: None,
             provider_support: false,
+            clip_upload: false,
         }
     }
 }
@@ -176,6 +183,7 @@ impl ServerInfo {
             },
             browser_sign_in: settings.desktop_browser_login,
             app_browser_sign_in: settings.app_browser_login,
+            device_link_sign_in: settings.device_link_sign_in.unwrap_or(false),
             gif_search: settings.gif_search_enabled,
             needs_setup,
             password_sign_in: settings.password_sign_in.unwrap_or(true),
@@ -185,6 +193,9 @@ impl ServerInfo {
                 start_url: oidc.start_url.clone(),
             }),
             provider_support: settings.password_sign_in.is_some(),
+            clip_upload: settings
+                .api_level
+                .is_some_and(|level| level >= super::CLIP_UPLOAD_API_LEVEL),
         }
     }
 }
@@ -251,6 +262,23 @@ mod tests {
         assert_eq!(limit(big, ""), Some(100 * MB));
         assert_eq!(limit(Some(10 * MB), "video/mp4"), Some(10 * MB));
         assert_eq!(limit(None, "video/mp4"), Some(500 * MB));
+    }
+
+    /// A current server sends its one limit for every type.
+    #[test]
+    fn equal_caps_are_one_limit_for_every_type() {
+        let one = AttachmentTypeCaps {
+            image_bytes: 1024 * MB,
+            video_bytes: 1024 * MB,
+            audio_bytes: 1024 * MB,
+            document_bytes: 1024 * MB,
+        };
+        for mime in ["image/png", "video/mp4", "audio/ogg", "application/zip", ""] {
+            assert_eq!(
+                attachment_limit(Some(1024 * MB), Some(&one), mime),
+                Some(1024 * MB)
+            );
+        }
     }
 
     #[test]

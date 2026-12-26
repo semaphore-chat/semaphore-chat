@@ -481,6 +481,7 @@ async fn a_queued_capture_from_an_ended_session_is_not_the_next_ones() {
             trim: None,
             destination: ClipDestination::Library,
             snapshot_id: None,
+            name: None,
         })
         .await
     });

@@ -56,7 +56,7 @@ export interface UsePushNotificationsResult {
   toggle: () => Promise<boolean>;
 }
 
-export function usePushNotifications(): UsePushNotificationsResult {
+export function usePushNotifications({ enabled = true }: { enabled?: boolean } = {}): UsePushNotificationsResult {
   const [isSubscribed, setIsSubscribed] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -64,18 +64,18 @@ export function usePushNotifications(): UsePushNotificationsResult {
   // Query VAPID public key and push status from backend
   const { data: vapidData, isLoading: isLoadingVapid } = useQuery({
     ...pushNotificationsControllerGetVapidPublicKeyOptions(),
-    enabled: isPushSupported(),
+    enabled: enabled && isPushSupported(),
   });
   const { data: _pushStatus, isLoading: isLoadingStatus, refetch: refetchStatus } = useQuery({
     ...pushNotificationsControllerGetStatusOptions(),
-    enabled: isPushSupported(),
+    enabled: enabled && isPushSupported(),
   });
 
   // Mutations for subscribing/unsubscribing
   const { mutateAsync: subscribePushMutation } = useMutation(pushNotificationsControllerSubscribeMutation());
   const { mutateAsync: unsubscribePushMutation } = useMutation(pushNotificationsControllerUnsubscribeMutation());
 
-  const isSupported = isPushSupported();
+  const isSupported = enabled && isPushSupported();
   const isServerEnabled = vapidData?.enabled ?? false;
   const hasPermission = hasNotificationPermission();
 

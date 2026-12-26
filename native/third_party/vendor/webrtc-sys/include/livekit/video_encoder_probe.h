@@ -12,4 +12,8 @@ struct EncoderProbeConfig;
 struct EncoderProbeResult;
 
 EncoderProbeResult encode_probe(const EncoderProbeConfig& config);
+EncoderProbeResult encode_probe_tapped(
+    const EncoderProbeConfig& config,
+    uint64_t tap,
+    rust::Slice<const uint32_t> inactive_layers);
 }  // namespace livekit_ffi

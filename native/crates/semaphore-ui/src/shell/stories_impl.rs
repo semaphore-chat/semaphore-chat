@@ -288,6 +288,7 @@ pub(crate) fn shell_view(
 
     let stub = cx.new(|_| StubConversation { rows });
     subscribe(
+        &crate::kit::story_server(),
         stub.downgrade(),
         |stub, event, _| {
             if let CoreEvent::MessagesChanged { conversation, ops } = event {
@@ -328,8 +329,16 @@ pub(crate) fn shell_view(
             as UpdateBannerSlot
     });
     cx.new(|cx| {
-        let mut shell = Shell::new(source, route, content, connection, window, cx)
-            .with_instance_label("moss.social");
+        let mut shell = Shell::new(
+            &crate::kit::story_server(),
+            source,
+            route,
+            content,
+            connection,
+            window,
+            cx,
+        )
+        .with_instance_label("moss.social");
         if let Some(slot) = route_sidebar {
             shell = shell.with_route_sidebar(slot);
         }

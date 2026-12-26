@@ -13,13 +13,20 @@ import { liveRole } from './live';
 
 export type AlertSeverity = 'info' | 'success' | 'warning' | 'danger';
 
+export interface AlertAction {
+  label: string;
+  onClick: () => void;
+  /** `positive` draws it as a filled positive button (answering a call); left out, a text button. */
+  variant?: 'positive';
+}
+
 export interface AlertProps {
   severity: AlertSeverity;
   title?: string;
   children: ReactNode;
-  action?: { label: string; onClick: () => void };
+  action?: AlertAction;
   /** A second action beside `action`, for a choice (Join and Decline). It is not a dismiss: use `onClose` for that. */
-  secondaryAction?: { label: string; onClick: () => void };
+  secondaryAction?: AlertAction;
   onClose?: () => void;
   /**
    * Speak when it appears (default). Pass `false` for an alert that is already
@@ -126,19 +133,20 @@ const OneLineActions = styled('span')({
   ...touchActions,
 });
 
-const ActionRow = styled('div')({
+const ActionRow = styled('div', { shouldForwardProp: transientProps })<{ $flush: boolean }>(({ $flush }) => ({
   display: 'flex',
   // Wraps at a narrow width instead of overflowing; the rows of buttons stay close.
   flexWrap: 'wrap',
   gap: `${tokens.space.xs}px ${tokens.space.sm}px`,
-  // The text button has its own side padding: pull it back so its label lines up with the text above.
-  margin: `${tokens.space.sm}px 0 0 ${-BUTTON_PADDING.sm}px`,
+  // A text button has its own side padding: pull it back so its label lines up with the text above. A filled
+  // first button lines up by its fill.
+  margin: `${tokens.space.sm}px 0 0 ${$flush ? 0 : -BUTTON_PADDING.sm}px`,
   '@media (pointer: coarse)': {
     ...touchActions['@media (pointer: coarse)'],
     // Wrapped onto two rows, the actions keep their touch areas apart.
     rowGap: `${tokens.space.md}px`,
   },
-});
+}));
 
 
 /** What a small icon button has around its icon: (control - icon) / 2 on each side. */
@@ -159,7 +167,7 @@ const CloseSlot = styled('span')({
 export function Alert({ severity, title, children, action, secondaryAction, onClose, announce = true, oneLine = false }: AlertProps): JSX.Element {
   const look = LOOK[severity];
   const on = useSurface();
-  const actions = [action, secondaryAction].filter((a): a is { label: string; onClick: () => void } => a !== undefined);
+  const actions = [action, secondaryAction].filter((a): a is AlertAction => a !== undefined);
   if (oneLine) {
     return (
       <Root $on={on} $oneLine $danger={severity === 'danger'} role={liveRole(severity === 'warning' || severity === 'danger', announce)} data-kit-alert-one-line="">
@@ -174,7 +182,7 @@ export function Alert({ severity, title, children, action, secondaryAction, onCl
           {actions.length > 0 && (
             <OneLineActions>
               {actions.map((a) => (
-                <Button key={a.label} variant="text" size="sm" onClick={a.onClick}>
+                <Button key={a.label} variant={a.variant ?? 'text'} size="sm" onClick={a.onClick}>
                   {a.label}
                 </Button>
               ))}
@@ -194,17 +202,12 @@ export function Alert({ severity, title, children, action, secondaryAction, onCl
         {title !== undefined && <Title>{title}</Title>}
         <div>{children}</div>
         {(action || secondaryAction) && (
-          <ActionRow>
-            {action && (
-              <Button variant="text" size="sm" onClick={action.onClick}>
-                {action.label}
+          <ActionRow $flush={actions[0]?.variant !== undefined}>
+            {actions.map((a) => (
+              <Button key={a.label} variant={a.variant ?? 'text'} size="sm" onClick={a.onClick}>
+                {a.label}
               </Button>
-            )}
-            {secondaryAction && (
-              <Button variant="text" size="sm" onClick={secondaryAction.onClick}>
-                {secondaryAction.label}
-              </Button>
-            )}
+            ))}
           </ActionRow>
         )}
       </Body>

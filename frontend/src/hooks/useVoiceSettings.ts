@@ -6,6 +6,7 @@ import {
   VOICE_SETTINGS_CHANGED_EVENT,
   VOICE_SETTINGS_STORAGE_KEY,
 } from '../features/voice/soundboardVolume';
+import { toCallLayout, type CallLayout } from '../data/callLayout';
 import { DEFAULT_MIC_QUALITY, isMicQuality, type MicQuality } from '../utils/voiceQuality';
 
 export type VoiceInputMode = 'voice_activity' | 'push_to_talk';
@@ -21,6 +22,7 @@ export interface VoiceSettings {
   voiceIsolation: boolean;       // default: false (experimental)
   micQuality: MicQuality;        // default: 'high'
   soundboardVolume: number;      // 0-100, default 100; 0 is off
+  callLayout: CallLayout;        // the call screen's layout last chosen, default 'grid'
 }
 
 const VOICE_SETTINGS_KEY = VOICE_SETTINGS_STORAGE_KEY;
@@ -42,6 +44,7 @@ const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
   voiceIsolation: false,
   micQuality: DEFAULT_MIC_QUALITY,
   soundboardVolume: DEFAULT_SOUNDBOARD_VOLUME,
+  callLayout: 'grid',
 };
 
 /**
@@ -107,6 +110,7 @@ export const useVoiceSettings = () => {
     // A hand-edited or future value must not reach LiveKit.
     if (!isMicQuality(merged.micQuality)) merged.micQuality = DEFAULT_MIC_QUALITY;
     merged.soundboardVolume = toSoundboardVolume(merged.soundboardVolume);
+    merged.callLayout = toCallLayout(merged.callLayout);
     return merged;
   });
 
@@ -175,6 +179,10 @@ export const useVoiceSettings = () => {
     saveVoiceSettings({ soundboardVolume: toSoundboardVolume(volume) });
   }, [saveVoiceSettings]);
 
+  const setCallLayout = useCallback((callLayout: CallLayout) => {
+    saveVoiceSettings({ callLayout });
+  }, [saveVoiceSettings]);
+
   return {
     // Current settings
     settings: voiceSettings,
@@ -191,6 +199,7 @@ export const useVoiceSettings = () => {
     voiceIsolation: voiceSettings.voiceIsolation,
     micQuality: voiceSettings.micQuality,
     soundboardVolume: voiceSettings.soundboardVolume,
+    callLayout: voiceSettings.callLayout,
 
     // Setters
     setInputMode,
@@ -200,6 +209,7 @@ export const useVoiceSettings = () => {
     setAudioProcessing,
     setMicQuality,
     setSoundboardVolume,
+    setCallLayout,
     saveVoiceSettings,
   };
 };

@@ -1,4 +1,5 @@
 import {
+  IsBoolean,
   IsEnum,
   IsOptional,
   IsString,
@@ -28,6 +29,11 @@ export class UpdateInstanceSettingsDto {
   @MaxLength(500)
   description?: string;
 
+  /** A signed-in device may show a code that signs another one in. */
+  @IsOptional()
+  @IsBoolean()
+  deviceLinkSignIn?: boolean;
+
   @ApiProperty({
     enum: RegistrationModeValues,
     enumName: 'RegistrationMode',
@@ -50,7 +56,7 @@ export class UpdateInstanceSettingsDto {
 
   /**
    * Maximum file size allowed for uploads in bytes.
-   * Example: 524288000 = 500MB
+   * Example: 1073741824 = 1GB
    */
   @IsOptional()
   @Type(() => Number)

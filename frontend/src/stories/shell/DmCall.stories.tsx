@@ -20,10 +20,12 @@ import {
   Text,
 } from '../../kit';
 import type { CallVideo } from '../../data/callVideo';
+import type { CallLayout } from '../../data/callLayout';
 import { absentTiles, stageTiles, type Member, type VoiceStage } from '../../data/voiceStage';
 import type { VoiceRoomPeople, VoiceRoomPerson } from '../../data/voiceRoom';
+import { ReplayNoticeView } from '../../shell/lounge/pieces/call/ReplayNotice';
 import { RoomCall } from '../../shell/lounge/screens/room/RoomCall';
-import { RoomControlsView } from '../../shell/lounge/screens/room/RoomControls';
+import { RoomControlsView, RoomNoticeRow } from '../../shell/lounge/screens/room/RoomControls';
 import { DmCallPrompt, type DmCallPromptProps } from '../../shell/lounge/screens/room/DmCallPrompt';
 import type { ModeName } from '../../theme/derive/derivePalette';
 import { text as segments } from '../kit/kitChatData';
@@ -54,12 +56,12 @@ function peopleOf(list: VoiceRoomPerson[], speaking: string[] = []): VoiceRoomPe
   };
 }
 
-function Page({ mode, children }: { mode: ModeName; children: JSX.Element }): JSX.Element {
+function Page({ mode, themeId, children }: { mode: ModeName; themeId?: string; children: JSX.Element }): JSX.Element {
   const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false } } }));
   return (
     <QueryClientProvider client={client}>
       <AvatarCacheProvider>
-        <KitFrameStage mode={mode}>
+        <KitFrameStage mode={mode} themeId={themeId}>
           <AppFrame>
             <div style={{ flex: '1 1 0', minHeight: 0, display: 'flex', flexDirection: 'column' }}>{children}</div>
           </AppFrame>
@@ -105,6 +107,10 @@ interface DmCallProps {
   remote?: CallVideo['tiles'];
   size?: ChatPaneCallSize;
   ratio?: number;
+  /** The layout last chosen. */
+  layout?: CallLayout;
+  /** Whose replay includes voices. */
+  replay?: { id: string; name: string }[];
 }
 
 /** An inline DM call in a conversation, its size toggles in the call's header (they work: the size is state). */
@@ -118,6 +124,8 @@ function DmCall({
   remote = [],
   size: initialSize = 'split',
   ratio: initialRatio = 0.55,
+  layout = 'grid',
+  replay,
 }: DmCallProps): JSX.Element {
   const [focus, setFocus] = useState<string | null>(null);
   const [size, setSize] = useState<ChatPaneCallSize>(initialSize);
@@ -158,9 +166,20 @@ function DmCall({
               variant="inline"
               name={name}
               stage={stage}
+              layout={layout}
+              onLayoutChange={noop}
               communityId={null}
               headerActions={toggles}
-              controls={<RoomControlsView model={fakeCallBarModel({ mic: MIC.live })} camera={{ on: false, toggle: noop }} share={{ on: false, toggle: noop }} />}
+              controls={
+                <>
+                  {replay && (
+                    <RoomNoticeRow>
+                      <ReplayNoticeView people={replay} onSettings={noop} onDismiss={noop} />
+                    </RoomNoticeRow>
+                  )}
+                  <RoomControlsView model={fakeCallBarModel({ mic: MIC.live })} camera={{ on: false, toggle: noop }} share={{ on: false, toggle: noop }} />
+                </>
+              }
             />
           }
           callSize={size}
@@ -186,6 +205,10 @@ export const InlineGroupAbsentLight = () => <DmCall mode="light" name="Squad" pe
 /** You started a group call and it is ringing the others: "Calling…" pulses on their tiles. */
 export const InlineRinging = () => <DmCall name="Squad" people={[YOU]} members={GROUP} ringing />;
 export const InlineRingingLight = () => <DmCall mode="light" name="Squad" people={[YOU]} members={GROUP} ringing />;
+/** Sidebar remembered and nobody has answered: still the grid, with who is being called. */
+export const InlineRingingSidebarRemembered = () => (
+  <DmCall name="Squad" people={[YOU]} members={GROUP} ringing layout="sidebar" />
+);
 /** A share on stage in the split, with the strip and the absent member in the grid-less strip. */
 export const InlineFocusedShare = () => (
   <DmCall name="Squad" people={[YOU, AIKO, PRI]} members={GROUP.slice(0, 4)} remote={[SHARE]} ratio={0.6} />
@@ -197,6 +220,22 @@ export const InlineFocusedShareLight = () => (
 export const InlineFull = () => <DmCall name="Squad" people={[YOU, AIKO]} members={GROUP} size="full" />;
 export const InlineFullLight = () => <DmCall mode="light" name="Squad" people={[YOU, AIKO]} members={GROUP} size="full" />;
 /** The call hidden: only the chat (the screen shows its own strip to bring the call back). */
+/** Their replay includes voices: the notice over the call's controls, and the mark on their tile. */
+export const InlineReplayVoices = () => (
+  <DmCall people={[YOU, { ...AIKO, recordsVoices: true }]} replay={[{ id: 'u-aiko', name: 'aiko' }]} />
+);
+/** Two people's replays, at the app's own split: a short window keeps the notice to one line, over the controls. */
+export const InlineReplayVoicesTwo = () => (
+  <DmCall
+    name="Squad"
+    people={[YOU, { ...AIKO, recordsVoices: true }, { ...PRI, recordsVoices: true }]}
+    ratio={0.5}
+    replay={[
+      { id: 'u-aiko', name: 'aiko' },
+      { id: 'u-pri', name: 'pri' },
+    ]}
+  />
+);
 export const InlineHidden = () => <DmCall size="hidden" />;
 /** The smallest call (25%) with a group: the grid shrinks its tiles and the controls stay reachable. */
 export const InlineSmallest = () => <DmCall name="Squad" people={[YOU, AIKO]} members={GROUP} ratio={0.25} />;
@@ -206,9 +245,9 @@ export const InlineSmallest = () => <DmCall name="Squad" people={[YOU, AIKO]} me
 const COLOURS = ['#FF8FB8', '#6FB1F5', '#5FD49A', '#FFA366', '#B79CFF', '#F5D96F', '#7FD6D6'];
 const FACES = ['aiko', 'pri', 'dropbear', 'mo', 'lune', 'kestrel', 'juno'].map((name, i) => ({ name, colour: COLOURS[i] }));
 
-function Prompt({ theme = 'dark', ...props }: { theme?: ModeName } & DmCallPromptProps): JSX.Element {
+function Prompt({ theme = 'dark', themeId, ...props }: { theme?: ModeName; themeId?: string } & DmCallPromptProps): JSX.Element {
   return (
-    <Page mode={theme}>
+    <Page mode={theme} themeId={themeId}>
       <Island as="main" label="aiko" padding="none" scroll>
         <ChatPane
           header={<Header name="aiko" />}
@@ -240,6 +279,14 @@ export const PromptCountBeyondList = () => <Prompt mode="available" people={FACE
 /** aiko is calling: Join and Decline. */
 export const PromptRinging = () => <Prompt mode="ringing" caller="aiko" people={FACES.slice(0, 1)} />;
 export const PromptRingingLight = () => <Prompt theme="light" mode="ringing" caller="aiko" people={FACES.slice(0, 1)} />;
+/** The ring in a red light, a red dark and a green theme: Join call stays green. */
+export const PromptRingingFireTruck = () => (
+  <Prompt themeId="fire-truck" mode="ringing" caller="aiko" people={FACES.slice(0, 1)} />
+);
+export const PromptRingingCherryCola = () => (
+  <Prompt themeId="cherry-cola" mode="ringing" caller="aiko" people={FACES.slice(0, 1)} />
+);
+export const PromptRingingPine = () => <Prompt themeId="pine" mode="ringing" caller="aiko" people={FACES.slice(0, 1)} />;
 /** A long caller name. */
 export const PromptRingingLongName = () => (
   <Prompt mode="ringing" caller="A person with a very long display name that goes on" people={FACES.slice(0, 1)} />

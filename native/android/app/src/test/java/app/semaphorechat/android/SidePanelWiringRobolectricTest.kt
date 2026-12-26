@@ -125,7 +125,7 @@ class SidePanelWiringRobolectricTest {
 
     private fun show(vararg stack: Route, content: (@Composable () -> Unit) -> Unit = { rule.setContent(it) }) {
         model.navigator.replace(*stack)
-        val palette = KitPalette.fromPacked(List(16) { 0x808080FFL }, dark = true)
+        val palette = KitPalette.fromPacked(List(17) { 0x808080FFL }, dark = true)
         val prefs = SidePanelPrefs(rule.activity)
         content {
             SemaphoreTheme(palette) {
@@ -418,7 +418,7 @@ class SidePanelWiringRobolectricTest {
     @Test
     fun aSearchFocusesItsFieldOnlyWhenItOpens() {
         var onScreen by mutableStateOf(true)
-        val palette = KitPalette.fromPacked(List(16) { 0x808080FFL }, dark = true)
+        val palette = KitPalette.fromPacked(List(17) { 0x808080FFL }, dark = true)
         model.openSearch(communityId = "c1", channelId = "general")
         rule.setContent {
             SemaphoreTheme(palette) {

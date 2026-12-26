@@ -13,6 +13,7 @@ import { FULL_PUBLISH_GRANT, PublishGrant } from './publish-grant.util';
 import { withTimeout } from './livekit-request-timeout.util';
 import {
   LIVEKIT_ISSUED_AT_ATTRIBUTE,
+  LIVEKIT_REPLAY_NOTICE_ATTRIBUTE,
   LIVEKIT_SESSION_ATTRIBUTE,
   LIVEKIT_SOUND_EVENTS_ATTRIBUTE,
   signIssuedAt,
@@ -34,6 +35,8 @@ export interface LivekitSession {
   sid: string;
   /** When it began, in ms since the epoch, by LiveKit's clock. */
   joinedAt: number;
+  /** Their app shows the notice of a replay that keeps voices. */
+  replayNotice?: true;
 }
 
 /** A soundboard press waits this long for LiveKit, then goes without it. */
@@ -125,6 +128,9 @@ export class LivekitService {
             : {}),
           ...(createTokenDto.soundEvents
             ? { [LIVEKIT_SOUND_EVENTS_ATTRIBUTE]: '1' }
+            : {}),
+          ...(createTokenDto.replayNotice
+            ? { [LIVEKIT_REPLAY_NOTICE_ATTRIBUTE]: '1' }
             : {}),
         },
       });
@@ -395,9 +401,15 @@ export class LivekitService {
         `listParticipants ${roomId}`,
       );
       return new Map(
-        participants.map(({ identity, sid, joinedAt }) => [
+        participants.map(({ identity, sid, joinedAt, attributes }) => [
           identity,
-          { sid, joinedAt: Number(joinedAt) * 1000 },
+          {
+            sid,
+            joinedAt: Number(joinedAt) * 1000,
+            ...(attributes?.[LIVEKIT_REPLAY_NOTICE_ATTRIBUTE] === '1'
+              ? { replayNotice: true as const }
+              : {}),
+          },
         ]),
       );
     } catch (error) {

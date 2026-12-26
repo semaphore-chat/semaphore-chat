@@ -4,6 +4,7 @@ import { renderHook, waitFor } from '@testing-library/react';
 import { FileCacheProvider } from '../../contexts/AvatarCacheContext';
 import { useAuthenticatedFile } from '../../hooks/useAuthenticatedFile';
 import { getAccessToken } from '../../utils/tokenService';
+import { MAX_ORIGINAL_PREVIEW_BYTES } from '../../constants/messages';
 
 vi.mock('../../config/env', () => ({
   getApiUrl: (path: string) => `http://localhost:3000/api${path}`,
@@ -92,6 +93,7 @@ describe('useAuthenticatedFile with fetchThumbnail', () => {
         useAuthenticatedFile('file-2', {
           fetchBlob: true,
           fetchThumbnail: true,
+          originalSize: MAX_ORIGINAL_PREVIEW_BYTES,
         }),
       { wrapper },
     );
@@ -106,6 +108,26 @@ describe('useAuthenticatedFile with fetchThumbnail', () => {
     expect(result.current.error).toBeNull();
   });
 
+  it.each([MAX_ORIGINAL_PREVIEW_BYTES + 1, undefined])(
+    'leaves an original of %s bytes alone when there is no thumbnail',
+    async (originalSize) => {
+      mockFetch.mockResolvedValue({ ok: false, status: 404 });
+
+      const { result } = renderHook(
+        () => useAuthenticatedFile('file-4', { fetchThumbnail: true, originalSize }),
+        { wrapper },
+      );
+
+      await waitFor(() => expect(result.current.isLoadingBlob).toBe(false));
+
+      expect(mockFetch.mock.calls.map(([url]) => url)).toEqual([
+        'http://localhost:3000/api/file/file-4/thumbnail',
+      ]);
+      expect(result.current.blobUrl).toBeNull();
+      expect(result.current.error).toBeInstanceOf(Error);
+    },
+  );
+
   it('reports an error when both the thumbnail and the original fail', async () => {
     mockFetch.mockResolvedValue({ ok: false, status: 500 });
 
@@ -114,6 +136,7 @@ describe('useAuthenticatedFile with fetchThumbnail', () => {
         useAuthenticatedFile('file-3', {
           fetchBlob: false,
           fetchThumbnail: true,
+          originalSize: 1000,
         }),
       { wrapper },
     );

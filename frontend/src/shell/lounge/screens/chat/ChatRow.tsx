@@ -10,6 +10,7 @@
  * reaction, Reply, Reply in thread, More actions) and a reaction's tooltip says who reacted. Touch-first keeps the
  * long press and the Sheet.
  */
+import { useVideoPoster } from '../../../../hooks/useVideoPoster';
 import {
   createContext,
   memo,
@@ -51,6 +52,7 @@ import type { SeenBy } from '../../../../data/chat/seenBy';
 import { useReactionPeople, type ReactionPerson } from '../../../../data/chat/useReactionPeople';
 import { userControllerGetUserByIdOptions } from '../../../../api-client/@tanstack/react-query.gen';
 import { useAuthenticatedFile, useAuthenticatedImage } from '../../../../hooks/useAuthenticatedFile';
+import { MAX_ORIGINAL_PREVIEW_BYTES } from '../../../../constants/messages';
 import { useMessagePermissions } from '../../../../hooks/useMessagePermissions';
 import { useAuthorColour } from '../../../../data/roleStyles';
 import { useMessageActions } from '../../../../data/chat/useMessageActions';
@@ -68,7 +70,8 @@ import { getMessageLoneGifUrl } from '../../../../data/chat/messageUtils';
 import { useLoadRemoteContent } from '../../../../hooks/useLoadRemoteContent';
 import { useChannelPermissions } from '../../../../hooks/useChannelPermissions';
 import { useVideoUrl } from '../../../../hooks/useVideoUrl';
-import { useFileCache } from '../../../../contexts/AvatarCacheContext';
+import { ensureFileReachable } from '../../../../utils/fileDownload';
+import { logger } from '../../../../utils/logger';
 import { attachmentAction, useAttachmentBusy, viewableImages, type AttachmentOpener } from '../../../../data/chat/useAttachmentOpener';
 import { useIsEditing, type EditingStore } from '../../../../data/chat/editingStore';
 import { usePendingUpload } from '../../../../hooks/usePendingUpload';
@@ -230,8 +233,13 @@ function FileAttachment({ file, message }: { file: AttachmentView; message?: Mes
   const busy = useAttachmentBusy(opener, file.id);
   // Only a raster picture the opener would show is drawn (its thumbnail, falling back to the file). Any other type,
   // an SVG or a "picture" whose type says otherwise, is a file tile: nothing fetched until pressed, then downloaded.
-  const drawn = file.kind === 'image' && attachmentAction(file.mimeType) === 'open';
-  const { blobUrl } = useAuthenticatedFile(drawn ? file.id : null, { fetchThumbnail: true });
+  const picture = file.kind === 'image' && attachmentAction(file.mimeType) === 'open';
+  const { blobUrl, error } = useAuthenticatedFile(picture ? file.id : null, {
+    fetchThumbnail: true,
+    originalSize: file.size,
+  });
+  // A picture too large to stand in for its missing thumbnail is a file tile.
+  const drawn = picture && !(error && file.size > MAX_ORIGINAL_PREVIEW_BYTES);
   return (
     <AttachmentTile
       kind={drawn ? 'image' : 'file'}
@@ -245,7 +253,7 @@ function FileAttachment({ file, message }: { file: AttachmentView; message?: Mes
         // Only a raster picture the opener would show opens the viewer; every other type is downloaded, as before.
         drawn && message !== undefined && viewableImages(message.attachments).some((a) => a.id === file.id)
           ? () => openViewer(message, file.id)
-          : () => opener.open({ id: file.id, name: file.name, mimeType: file.mimeType })
+          : () => opener.open({ id: file.id, name: file.name, mimeType: file.mimeType, size: file.size })
       }
     />
   );
@@ -258,7 +266,7 @@ function FileAttachment({ file, message }: { file: AttachmentView; message?: Mes
 function VideoAttachment({ file }: { file: AttachmentView }): JSX.Element {
   const [play, setPlay] = useState(false);
   const url = useVideoUrl(play ? file.id : null);
-  const poster = useVideoPoster(file);
+  const poster = useVideoPoster(file.id, file.hasThumbnail);
   return (
     <AttachmentTile
       kind="video"
@@ -275,46 +283,34 @@ function VideoAttachment({ file }: { file: AttachmentView }): JSX.Element {
 }
 
 /**
- * A video's still: its thumbnail only, as the old `VideoPreview` (the file cache's `fetchThumbnail`, no fallback to
- * the whole file): a missing still leaves the quiet fill and never pulls the video before Play.
+ * An audio file: a row with Play; Play asks that the file is there, then the browser's player streams it from its own
+ * address (as a video), never the whole file in memory.
  */
-function useVideoPoster(file: AttachmentView): string | undefined {
-  const fileCache = useFileCache();
-  const [poster, setPoster] = useState<string | undefined>(undefined);
-  useEffect(() => {
-    if (!file.hasThumbnail) return;
-    let cancelled = false;
-    const release = fileCache.hold(`thumb:${file.id}`);
-    fileCache
-      .fetchThumbnail(file.id)
-      .then((url) => {
-        if (!cancelled) setPoster(url);
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-      release();
-    };
-  }, [file.id, file.hasThumbnail, fileCache]);
-  return poster;
-}
-
-/** An audio file: a row with Play; Play fetches it (as the old player, through the file cache) and plays it in place. */
 function AudioAttachment({ file }: { file: AttachmentView }): JSX.Element {
   const { opener } = useShared();
   const downloading = useAttachmentBusy(opener, file.id);
-  const [play, setPlay] = useState(false);
-  const { blobUrl, error } = useAuthenticatedFile(play ? file.id : null, { fetchBlob: true, fetchMetadata: false });
-  // It could not be fetched: the same tile turns into the download (the opener reports a failure there); the button
+  const [state, setState] = useState<'idle' | 'asking' | 'ready' | 'failed'>('idle');
+  const url = useVideoUrl(state === 'ready' ? file.id : null);
+  const play = () => {
+    setState('asking');
+    ensureFileReachable(file.id).then(
+      () => setState('ready'),
+      (error: unknown) => {
+        logger.warn('[chat] could not play a file', error);
+        setState('failed');
+      },
+    );
+  };
+  // It could not be read: the same tile turns into the download (the opener reports a failure there); the button
   // stays the same element, so focus on it stays.
-  if (play && error) {
+  if (state === 'failed') {
     return (
       <AttachmentTile
         kind="file"
         name={file.name}
         detail={file.detail}
         busy={downloading}
-        onOpen={() => opener.open({ id: file.id, name: file.name, mimeType: file.mimeType })}
+        onOpen={() => opener.open({ id: file.id, name: file.name, mimeType: file.mimeType, size: file.size })}
       />
     );
   }
@@ -323,9 +319,19 @@ function AudioAttachment({ file }: { file: AttachmentView }): JSX.Element {
       kind="audio"
       name={file.name}
       detail={file.detail}
-      src={play ? (blobUrl ?? undefined) : undefined}
-      busy={play && !blobUrl}
-      onOpen={() => setPlay(true)}
+      src={url ?? undefined}
+      busy={state === 'asking'}
+      onOpen={play}
+      onPlayError={() =>
+        ensureFileReachable(file.id).then(
+          () => true,
+          (error: unknown) => {
+            logger.warn('[chat] could not go on playing a file', error);
+            return false;
+          },
+        )
+      }
+      onLoadError={() => setState('failed')}
     />
   );
 }

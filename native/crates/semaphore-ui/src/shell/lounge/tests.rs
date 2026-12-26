@@ -241,6 +241,7 @@ fn voice(id: &str, name: &str, users: &[&str]) -> ChannelRow {
         voice_users: users.iter().map(|id| user(id, id, None)).collect(),
         voice_deafened: Vec::new(),
         voice_server_muted: Vec::new(),
+        voice_replays: Vec::new(),
         slowmode_seconds: 0,
         permissions: None,
         preset: ChannelPreset::default(),
@@ -1504,7 +1505,8 @@ fn a_cards_backdrop_asks_the_app_for_the_banner(cx: &mut TestAppContext) {
     let cache = cx.update(|cx| {
         let cache = crate::messages::LruImageCache::new(1 << 20, cx);
         cx.set_global(crate::kit::AvatarImages {
-            resolve: Rc::new(move |file_id| {
+            server: crate::kit::story_server(),
+            resolve: Rc::new(move |_, file_id| {
                 log.borrow_mut().push(file_id.to_owned());
                 Some(gpui_kit::Resource::Embedded(file_id.to_owned().into()))
             }),

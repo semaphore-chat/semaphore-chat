@@ -5,8 +5,8 @@
 //! `native/scripts/gen-design.sh`; never edit `src/type_scale.rs` by hand.
 //!
 //! `lounge` is generated from `design/tokens.json`, not from the web client at the pin.
-//! `colour_params` and the test-only `colour_vectors` and `role_colour_vectors` are generated from `design/` by
-//! `design/gen/gen_tokens.py` too. `derive` is the hand-written palette derivation, a port of
+//! `colour_params`, `themes` and the test-only `colour_vectors`, `custom_colour_vectors` and
+//! `role_colour_vectors` are generated from `design/` by `design/gen/gen_tokens.py` too. `derive` is the hand-written palette derivation, a port of
 //! `design/gen/colour_ref.py`.
 //!
 //! The test-only `behaviour_vectors` holds the shared behaviour vectors from `design/behaviour/`,
@@ -33,6 +33,8 @@ mod chat_tests;
 pub mod colour_params;
 #[cfg(test)]
 mod colour_vectors;
+#[cfg(test)]
+mod custom_colour_vectors;
 pub mod derive;
 #[cfg(test)]
 mod derive_tests;
@@ -50,12 +52,17 @@ pub mod role_colour;
 mod role_colour_tests;
 #[cfg(test)]
 mod role_colour_vectors;
+pub mod themes;
 pub mod type_scale;
 
-pub use derive::{Intensity, Mode, Palette, derive_palette, parse_base};
+pub use derive::{
+    CustomPalette, Intensity, Mode, Moved, Palette, Shade, derive_custom, derive_palette,
+    parse_base,
+};
 pub use lounge_icons::LoungeIcon;
 pub use people::{Readable, person_colour, readable_background};
 pub use role_colour::role_colour;
+pub use themes::{NamedTheme, THEMES};
 
 /// A colour as the web resolves it, packed `0xRRGGBBAA`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

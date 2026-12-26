@@ -299,6 +299,7 @@ class RunTest(TempPatterns):
         super().setUp()
         (self.root / "design" / "tokens.json").write_bytes(REAL_TOKENS.read_bytes())
         (self.root / "design" / "colour.json").write_bytes((REPO / "design" / "colour.json").read_bytes())
+        (self.root / "design" / "themes.json").write_bytes((REPO / "design" / "themes.json").read_bytes())
         shutil.copytree(REPO / "design" / "icons", self.root / "design" / "icons")
 
     def test_run_writes_the_behaviour_outputs_and_check_passes(self):

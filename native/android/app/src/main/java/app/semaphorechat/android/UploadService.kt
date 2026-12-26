@@ -22,13 +22,15 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 
 /**
- * A `dataSync` foreground service that keeps the process alive while files upload after the app
- * left the screen (#1622), and shows how far they are. [UploadWatch] says what to show and when
- * to end; the service only ever ends itself, so a stop can't come before `startForeground`.
+ * A `dataSync` foreground service that keeps the process alive while files upload (#1622) or
+ * download after the app left the screen, and shows how far they are. [UploadWatch] and
+ * [MediaSaves] say what to show and when to end; the service only ever ends itself, so a stop can't come before `startForeground`.
  * `START_NOT_STICKY`: core can't resume an upload in a new process.
  */
 open class UploadService : Service() {
@@ -40,25 +42,45 @@ open class UploadService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    internal open fun watch(): UploadWatch? = SemaphoreHost.onlyServer()?.uploads
+    /** Every server's, the one the app is on first. */
+    internal open fun watches(): List<UploadWatch> =
+        (listOfNotNull(SemaphoreHost.current()) + SemaphoreHost.servers()).distinct().map { it.uploads }
+
+    /** Those with something on its way. */
+    private fun uploading(): List<UploadWatch> = watches().filter { it.uploading() }
+
+    /** Every server's downloads. */
+    internal open fun downloads(): List<MediaSaves> = SemaphoreHost.servers().map { it.saves }
+
+    /**
+     * What the service's notification is: uploads while there are any (downloads then have their
+     * own, [DownloadNotification.ID]), else the downloads; null: nothing left to stay for.
+     */
+    private fun shown(): Pair<Int, Notification>? {
+        val upload = (uploading() + watches()).firstNotNullOfOrNull { it.progress.value }
+        if (upload != null) return UploadNotification.PROGRESS_ID to UploadNotification.build(this, upload)
+        return downloads().firstNotNullOfOrNull { it.progress.value }
+            ?.let { DownloadNotification.ID to DownloadNotification.build(this, it) }
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         lastStartId = startId
-        val watch = watch()
         if (intent?.action == ACTION_CANCEL) {
             AppLog.i(TAG, "cancel asked")
-            watch?.cancel()
+            // Every server's: the one notification stands for them all.
+            uploading().forEach { it.cancel() }
             if (!foreground) stopSelfResult(startId)
             return START_NOT_STICKY
         }
         AndroidNotifier.createChannels(this)
         // Android wants the notification even when everything finished in the meantime.
-        val first = watch?.progress?.value ?: UploadText.preparing()
+        val first = shown()
+        val start = first ?: (UploadNotification.PROGRESS_ID to UploadNotification.build(this, UploadText.preparing()))
         try {
-            enterForeground(UploadNotification.build(this, first))
+            enterForeground(start.second, start.first)
         } catch (failed: RuntimeException) {
             AppLog.w(TAG, "not starting: ${failed.javaClass.simpleName}")
-            watch?.startRefused()
+            uploading().forEach { it.startRefused() }
             stopSelf()
             return START_NOT_STICKY
         }
@@ -66,32 +88,41 @@ open class UploadService : Service() {
         running = true
         awake = awake ?: KeepAwake(this, "semaphore:upload").also { it.set(true) }
         AppLog.d(TAG, "upload service started")
-        if (watch == null) {
+        if (first == null) {
             stopSelfResult(startId)
             return START_NOT_STICKY
         }
         updates?.cancel()
         updates = scope.launch {
             var posted = 0L
+            var current = start.first
             val manager = getSystemService(NotificationManager::class.java)
-            watch.progress.collectLatest { notice ->
-                if (notice == null) {
+            val changes: List<Flow<Any?>> = watches().map { it.progress } + downloads().map { it.progress }
+            changes.merge().collectLatest {
+                if (shown() == null) {
                     stopSelfResult(lastStartId)
                     return@collectLatest
                 }
                 // At most once a second: Android drops a faster one.
                 delay(posted + UPDATE_EVERY_MS - SystemClock.elapsedRealtime())
                 posted = SystemClock.elapsedRealtime()
-                manager.notify(UploadNotification.PROGRESS_ID, UploadNotification.build(this@UploadService, notice))
+                val (id, notification) = shown() ?: return@collectLatest
+                if (id == current) {
+                    manager.notify(id, notification)
+                } else {
+                    current = id
+                    // The service's notification changes: the old one goes with it.
+                    runCatching { enterForeground(notification, id) }
+                }
             }
         }
         return START_NOT_STICKY
     }
 
-    internal open fun enterForeground(notification: Notification) {
+    internal open fun enterForeground(notification: Notification, id: Int) {
         ServiceCompat.startForeground(
             this,
-            UploadNotification.PROGRESS_ID,
+            id,
             notification,
             if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0,
         )
@@ -100,7 +131,7 @@ open class UploadService : Service() {
     /** Android 15's limit on `dataSync` time: the service must end within seconds. */
     override fun onTimeout(startId: Int, fgsType: Int) {
         AppLog.w(TAG, "timed out")
-        watch()?.timedOut()
+        uploading().forEach { it.timedOut() }
         stopSelf()
     }
 

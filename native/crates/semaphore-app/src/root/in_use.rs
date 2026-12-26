@@ -14,12 +14,12 @@ const LOOK_EVERY: Duration = Duration::from_secs(60 * 60);
 /// session is signed in, `None` otherwise.
 pub(super) fn keep_fresh<V: 'static>(
     cx: &mut Context<V>,
-    signed_in: impl Fn(&V) -> Option<PathBuf> + 'static,
+    signed_in: impl Fn(&V, &App) -> Option<PathBuf> + 'static,
 ) {
     cx.spawn(async move |view, cx| {
         loop {
             cx.background_executor().timer(LOOK_EVERY).await;
-            let Ok(data_dir) = view.update(cx, |view, _| signed_in(view)) else {
+            let Ok(data_dir) = view.update(cx, |view, cx| signed_in(view, cx)) else {
                 return;
             };
             if let Some(data_dir) = data_dir {
@@ -60,7 +60,7 @@ mod tests {
         age_it();
 
         let probe = cx.new(|cx| {
-            keep_fresh(cx, |probe: &Probe| probe.0.clone());
+            keep_fresh(cx, |probe: &Probe, _| probe.0.clone());
             Probe(None)
         });
         cx.run_until_parked();

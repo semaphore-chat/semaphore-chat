@@ -229,11 +229,9 @@ impl RenderOnce for ThreeIslands {
                     .child(self.centre),
             )
             .when(centre_shown, |pane| pane.child(place_toasts(cx)));
-        // The call slot sits on the frame's ground: the colour its rounded corners are cut against.
-        let behind = cx.sem().role.ground;
         let call = self
             .call
-            .map(|call| call.into_parts(behind))
+            .map(|call| call.into_parts(cx.sem()))
             .unwrap_or_default();
         let has_call = !call.is_empty();
 

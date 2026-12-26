@@ -347,6 +347,7 @@ impl ConversationPane {
         // the panel, so it goes with the panel when the side panel closes.
         let core = self.core.clone();
         on_core_event(
+            &self.media.server,
             panel.downgrade(),
             move |panel, event, cx| {
                 if let CoreEvent::ViewChanged {
@@ -1187,6 +1188,7 @@ pub(crate) mod tests {
         let exec = Exec::new(runtime.handle().clone(), Arc::new(Activity::default()));
         let (arrived, arrived_rx) = async_channel::unbounded();
         let media = Rc::new(AppMedia {
+            server: semaphore_ui::kit::story_server(),
             core: core.clone(),
             exec: exec.clone(),
             store: Arc::new(FileStore::default()),
@@ -1464,6 +1466,7 @@ pub(crate) mod tests {
             voice_users: Vec::new(),
             voice_deafened: Vec::new(),
             voice_server_muted: Vec::new(),
+            voice_replays: Vec::new(),
             slowmode_seconds: 0,
             permissions,
             preset: semaphore_core::model::ChannelPreset::Normal,

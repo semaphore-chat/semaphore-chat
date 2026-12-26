@@ -14,10 +14,12 @@ import type { CallVideo } from '../../data/callVideo';
 import type { ConnectionStats } from '../../data/connectionQuality';
 import { describeConnectionQuality, type QualityInfo } from '../../features/voice/connectionQuality';
 import { stageTiles, type VoiceStage } from '../../data/voiceStage';
+import type { CallLayout } from '../../data/callLayout';
 import type { VoiceRoomPeople, VoiceRoomPerson } from '../../data/voiceRoom';
+import { ReplayNoticeView } from '../../shell/lounge/pieces/call/ReplayNotice';
 import { RoomCall } from '../../shell/lounge/screens/room/RoomCall';
 import { RoomConnectionView } from '../../shell/lounge/screens/room/RoomConnection';
-import { RoomControlsView, type RoomMoreAction } from '../../shell/lounge/screens/room/RoomControls';
+import { RoomControlsView, RoomNoticeRow, type RoomMoreAction } from '../../shell/lounge/screens/room/RoomControls';
 import { RoomOverlay } from '../../shell/lounge/screens/room/RoomOverlay';
 import { RoomSoundboardView } from '../../shell/lounge/screens/room/RoomSoundboard';
 import { RoomVoiceSettingsView, type RoomVoiceSettingsViewProps } from '../../shell/lounge/screens/room/RoomVoiceSettings';
@@ -25,6 +27,8 @@ import type { SoundboardSound } from '../../data/soundboard';
 import { RoomPreJoin, type RoomPreJoinProps } from '../../shell/lounge/screens/room/RoomPreJoin';
 import type { ModeName } from '../../theme/derive/derivePalette';
 import { KitFrameStage } from '../fixtures/kitStory';
+import { ThemedStage } from '../fixtures/ThemedStage';
+import type { Looks } from '../fixtures/looks';
 import { canvasTrack, fakeCallBarModel, fakeTile, LONG_PLACE, MIC } from '../fixtures/callBarFixtures';
 
 const noop = () => undefined;
@@ -62,13 +66,18 @@ function peopleOf(list: VoiceRoomPerson[], extra: Partial<VoiceRoomPeople> = {})
   };
 }
 
-function Island1({ mode, children }: { mode: ModeName; children: JSX.Element }): JSX.Element {
+/** The kit's own colors in `mode`, or the theme `looks` names. */
+function Stage({ mode, looks, children }: { mode: ModeName; looks?: Looks; children: ReactNode }): JSX.Element {
+  return looks ? <ThemedStage looks={looks}>{children}</ThemedStage> : <KitFrameStage mode={mode}>{children}</KitFrameStage>;
+}
+
+function Island1({ mode, looks, children }: { mode: ModeName; looks?: Looks; children: JSX.Element }): JSX.Element {
   // The tiles read people's pictures through a query (none here: no file ids).
   const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false } } }));
   return (
     <QueryClientProvider client={client}>
       <AvatarCacheProvider>
-        <KitFrameStage mode={mode}>
+        <Stage mode={mode} looks={looks}>
           <AppFrame>
             {/* Takes the frame's height, as the stage template's centre does. */}
             <div
@@ -84,7 +93,7 @@ function Island1({ mode, children }: { mode: ModeName; children: JSX.Element }):
               </Island>
             </div>
           </AppFrame>
-        </KitFrameStage>
+        </Stage>
       </AvatarCacheProvider>
     </QueryClientProvider>
   );
@@ -114,6 +123,9 @@ function PreJoin({ theme = 'dark', ...props }: { theme?: ModeName } & Partial<Ro
 export const PreJoinFull = () => <PreJoin />;
 export const PreJoinFullLight = () => <PreJoin theme="light" />;
 /** You may listen but not speak: one "Listen in". */
+/** A phone: the way back to the community without joining. */
+export const PreJoinPhoneBack = () => <PreJoin onBack={noop} />;
+
 export const PreJoinListenOnly = () => <PreJoin mode="listen-only" />;
 /** You may not connect: the reason, no button. */
 export const PreJoinNone = () => <PreJoin mode="none" />;
@@ -135,6 +147,7 @@ export const PreJoinLongName = () => (
 // --- in the call --------------------------------------------------------------------------------------------
 
 interface CallProps {
+  looks?: Looks;
   reconnecting?: boolean;
   /** The app's notice, as a failed camera or share raises it. */
   notice?: string;
@@ -147,6 +160,8 @@ interface CallProps {
   camera?: boolean;
   share?: boolean;
   focusId?: string | null;
+  /** The layout the call starts on. */
+  layout?: CallLayout;
   peopleOpen?: boolean;
   cameraOn?: boolean;
   soundboard?: boolean;
@@ -162,6 +177,8 @@ interface CallProps {
   moreOpen?: boolean;
   /** A join for this room is running (from a card): "Joining…" in the controls. */
   joining?: boolean;
+  /** Whose replay includes voices: the notice over the controls. */
+  replay?: { id: string; name: string }[];
   /** The header's connection control; the default is a good, direct connection. */
   connection?: ReactNode;
 }
@@ -249,6 +266,7 @@ const SHARE = fakeTile({
 
 function Call({
   mode = 'dark',
+  looks,
   name = 'Squad Up',
   people = [YOU, ...SOME],
   speaking = [],
@@ -256,6 +274,7 @@ function Call({
   camera = false,
   share = false,
   focusId = null,
+  layout: initialLayout = 'grid',
   peopleOpen = false,
   cameraOn = camera,
   soundboard = false,
@@ -266,12 +285,14 @@ function Call({
   more,
   moreOpen = false,
   joining = false,
+  replay,
   micNotice = null,
   reconnecting = false,
   notice,
   connection = <Connection info={describeConnectionQuality('good')} stats={DIRECT} />,
 }: CallProps): JSX.Element {
   const [focus, setFocus] = useState<string | null>(focusId);
+  const [layout, setLayout] = useState(initialLayout);
   const [boardAnchor, setBoardAnchor] = useState<HTMLElement | null>(null);
   const [settingsAnchor, setSettingsAnchor] = useState<HTMLElement | null>(null);
   useEffect(() => {
@@ -302,15 +323,23 @@ function Call({
     setFocus,
   };
   return (
-    <Island1 mode={mode}>
+    <Island1 mode={mode} looks={looks}>
       <>
         <RoomCall
           name={name}
           stage={stage}
+          layout={layout}
+          onLayoutChange={setLayout}
           connection={connection}
           communityId="c-story"
           peopleOpen={peopleOpen}
           controls={
+            <>
+            {replay && (
+              <RoomNoticeRow>
+                <ReplayNoticeView people={replay} onSettings={noop} onDismiss={noop} />
+              </RoomNoticeRow>
+            )}
             <RoomControlsView
               model={fakeCallBarModel({
                 mic: micNotice ? MIC.muted : MIC.live,
@@ -327,6 +356,7 @@ function Call({
               moreOpen={moreOpen}
               joining={joining}
             />
+            </>
           }
         />
         {notice && <Notice message={notice} />}
@@ -365,6 +395,10 @@ const cameraOf = (name: string, colour: string) =>
   });
 const SHARE_PEOPLE = [YOU, person('u-drop', 'dropbear'), person('u-pri', 'pri'), person('u-aiko', 'aiko')];
 
+/** The call screen in a theme with a two-color frame behind it. */
+export const CallThemeGradient = () => <Call looks={{ darkTheme: 'northern-lights' }} speaking={['u-aiko']} />;
+/** The same in a light gradient theme. */
+export const CallThemeGradientLight = () => <Call looks={{ mode: 'light', lightTheme: 'sherbet' }} speaking={['u-aiko']} />;
 /** Just you: one tile, as large as the stage holds. */
 export const CallGridAlone = () => <Call people={[YOU]} />;
 /** Four people in a grid. */
@@ -374,10 +408,10 @@ export const CallGridLight = () => <Call mode="light" speaking={['u-aiko']} />;
 export const CallGridOfNine = () => <Call people={NINE} speaking={['u-mo']} />;
 /** dropbear's share on stage, everyone else in the strip, a camera watched. */
 export const CallFocusedShareWithStrip = () => (
-  <Call people={SHARE_PEOPLE} remote={[SHARE, cameraOf('pri', '#7E5C2B')]} speaking={['u-drop']} />
+  <Call layout="sidebar" people={SHARE_PEOPLE} remote={[SHARE, cameraOf('pri', '#7E5C2B')]} speaking={['u-drop']} />
 );
 export const CallFocusedShareLight = () => (
-  <Call mode="light" people={SHARE_PEOPLE} remote={[SHARE, cameraOf('pri', '#7E5C2B')]} />
+  <Call mode="light" layout="sidebar" people={SHARE_PEOPLE} remote={[SHARE, cameraOf('pri', '#7E5C2B')]} />
 );
 /** A share nobody watches yet: the Watch action on its tile (nothing is received until pressed). */
 export const CallOfferedShare = () => <Call people={SHARE_PEOPLE} remote={[fakeTile({ watched: false })]} />;
@@ -403,11 +437,121 @@ export const CallPeopleOpen = () => <Call peopleOpen speaking={['u-aiko']} />;
 /** The longest room name, a share, and the strip. */
 export const CallLongName = () => (
   <Call
+    layout="sidebar"
     name={LONG_PLACE.name}
     people={SHARE_PEOPLE}
     remote={[SHARE, cameraOf('pri', '#7E5C2B'), cameraOf('aiko', '#2B7E4C')]}
   />
 );
+
+/** A watched share large in Spotlight: Stop watching in its top-right corner (hidden until hover with a mouse). */
+export const CallWatchedShare = () => <Call layout="spotlight" people={SHARE_PEOPLE} remote={[SHARE]} />;
+
+/** The same as hover and keyboard focus show it: Stop watching focused. */
+export const CallWatchedShareControls = () => (
+  <FocusControl label="Stop watching">
+    <Call layout="spotlight" people={SHARE_PEOPLE} remote={[SHARE]} />
+  </FocusControl>
+);
+
+/** Puts the focus on a control once it is there, so a story shows what hover and focus show. */
+function FocusControl({ label, children }: { label: string; children: JSX.Element }): JSX.Element {
+  const host = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // The room's frame mounts a frame or two after the story.
+    const timer = window.setTimeout(
+      () => host.current?.querySelector<HTMLElement>(`[aria-label="${label}"]`)?.focus(),
+      200,
+    );
+    return () => window.clearTimeout(timer);
+  }, [label]);
+  return (
+    <div ref={host} style={{ display: 'contents' }}>
+      {children}
+    </div>
+  );
+}
+
+// --- layouts ------------------------------------------------------------------------------------------------
+// Sizes and frame rates are the fake tracks' own, so each share's tile says what it would really say.
+
+const LONG_NAMES = ['maximiliana-the-extremely-long-named-screen-sharer', 'bartholomew-of-the-unreasonably-long-handle'];
+
+const screenOf = (
+  name: string,
+  { colour = '#2B4C7E', watched = true, ...size }: { colour?: string; watched?: boolean; width?: number; height?: number; fps?: number } = {},
+) =>
+  fakeTile({
+    id: `u-${name}:screen`,
+    identity: `u-${name}`,
+    name,
+    watched,
+    track: watched ? canvasTrack(colour, `${name}'s screen`, { width: 1920, height: 1080, ...size }) : null,
+  });
+
+const ONE_SHARE = [screenOf('drop', { fps: 60 })];
+const TWO_SHARES = [screenOf('drop', { fps: 60 }), screenOf('pri', { colour: '#7E5C2B', width: 3840, height: 2160, fps: 60 })];
+const MANY_SHARES = [
+  ...TWO_SHARES,
+  // No frame rate yet: the size alone.
+  screenOf('aiko', { colour: '#2B7E4C', width: 2560, height: 1440 }),
+  // A portrait window, and one of an unusual height.
+  screenOf('mo', { colour: '#7E2B5C', width: 720, height: 1280, fps: 30 }),
+  screenOf('lune', { colour: '#4C2B7E', width: 1234, height: 678, fps: 15 }),
+];
+const SHARERS = [YOU, ...['drop', 'pri', 'aiko', 'mo', 'lune'].map((name) => person(`u-${name}`, name))];
+
+const shared = (layout: CallLayout, remote: CallVideo['tiles']) => (
+  <Call layout={layout} people={SHARERS.slice(0, Math.max(4, remote.length + 1))} remote={remote} />
+);
+
+export const LayoutGridOneShare = () => shared('grid', ONE_SHARE);
+export const LayoutGridTwoShares = () => shared('grid', TWO_SHARES);
+export const LayoutGridManyShares = () => shared('grid', MANY_SHARES);
+export const LayoutSidebarOneShare = () => shared('sidebar', ONE_SHARE);
+export const LayoutSidebarTwoShares = () => shared('sidebar', TWO_SHARES);
+export const LayoutSidebarManyShares = () => shared('sidebar', MANY_SHARES);
+export const LayoutSpotlightOneShare = () => shared('spotlight', ONE_SHARE);
+export const LayoutSpotlightTwoShares = () => shared('spotlight', TWO_SHARES);
+export const LayoutSpotlightManyShares = () => shared('spotlight', MANY_SHARES);
+export const LayoutSidebarLight = () => <Call mode="light" layout="sidebar" people={SHARERS} remote={MANY_SHARES} />;
+
+/** Spotlight names a share nobody watches yet, over the picture. */
+export const LayoutSpotlightOffered = () =>
+  shared('spotlight', [screenOf('drop', { fps: 60 }), screenOf('pri', { watched: false })]);
+/** More shares than two: "and N more", which shows them all. */
+export const LayoutSpotlightOfferedMany = () => (
+  <Call
+    layout="spotlight"
+    people={SHARERS}
+    remote={[screenOf('drop', { fps: 60 }), ...['pri', 'aiko', 'mo', 'lune'].map((name) => screenOf(name, { watched: false }))]}
+  />
+);
+/** Long names on the tiles, the offered rows and the labels. */
+export const LayoutSpotlightLongNames = () => (
+  <Call
+    layout="spotlight"
+    people={[YOU, ...LONG_NAMES.map((name) => person(`u-${name}`, name))]}
+    remote={[screenOf(LONG_NAMES[0], { fps: 60 }), screenOf(LONG_NAMES[1], { watched: false })]}
+  />
+);
+export const LayoutSidebarLongNames = () => (
+  <Call
+    layout="sidebar"
+    people={[YOU, ...LONG_NAMES.map((name) => person(`u-${name}`, name, { deafened: true }))]}
+    remote={LONG_NAMES.map((name) => screenOf(name, { fps: 60 }))}
+  />
+);
+
+/** The share button's tooltip (keyboard focus): what sharing can cost, before it starts. */
+export const ControlsShareTooltip = () => {
+  useEffect(() => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+    document.querySelector<HTMLElement>('[aria-label="Share your screen"]')?.focus();
+  }, []);
+  return <Call people={SHARE_PEOPLE} />;
+};
+ControlsShareTooltip.meta = { viewports: ['tablet', 'desktop'] };
 
 /** The stage while its join runs (started from a card): the controls say "Joining…", never an enabled Join. */
 export const CallJoining = () => <Call people={SHARE_PEOPLE} joining />;
@@ -552,3 +696,22 @@ export const CallPhoneMoreLight = () => <Call mode="light" people={SHARE_PEOPLE}
 CallPhoneMoreLight.meta = { viewports: ['phone'] };
 
 PreJoinLongName.meta = { viewports: ['phone', 'desktop'] };
+
+const RECORDING = [
+  person('me', 'you', { recordsVoices: true }),
+  person('u-aiko', 'aiko', { recordsVoices: true }),
+  person('u-pri', 'pri', { deafened: true, recordsVoices: true }),
+  person('u-drop', 'dropbear'),
+];
+const TWO_REPLAYS = [
+  { id: 'u-aiko', name: 'aiko' },
+  { id: 'u-pri', name: 'pri' },
+];
+
+/** Two people's replays include voices: the notice over the controls and a mark on each of their tiles. */
+export const CallReplayVoices = () => <Call people={RECORDING} replay={TWO_REPLAYS} />;
+export const CallReplayVoicesLight = () => <Call mode="light" people={RECORDING} replay={TWO_REPLAYS} />;
+/** The People list with the replay marks, your own included. */
+export const CallReplayPeople = () => <Call people={RECORDING} peopleOpen />;
+/** Before joining: the marks on the people already there. */
+export const PreJoinReplayMarks = () => <PreJoin people={RECORDING.slice(1)} count={3} />;

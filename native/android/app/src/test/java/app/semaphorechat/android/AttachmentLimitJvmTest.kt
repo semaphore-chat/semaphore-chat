@@ -154,6 +154,17 @@ class AttachmentLimitJvmTest {
         }
     }
 
+    /** A current server sends its one limit for every type: a picture goes up to it too. */
+    @Test
+    fun oneLimitHoldsForEveryType() {
+        val gb = 1024uL * 1024u * 1024u
+        val info = serverInfo(gb.toLong(), AttachmentTypeCaps(imageBytes = gb, videoBytes = gb, audioBytes = gb, documentBytes = gb))
+        val core = coreWith { info }
+        for (mime in listOf("image/png", "video/mp4", "audio/ogg", "application/zip")) {
+            assertEquals(gb.toLong(), typeLimitNow(core, mime, gb.toLong()))
+        }
+    }
+
     /** After a cold start the conversation is open before the server has said its limit: it decides when the file is sent. */
     @Test
     fun aFileIsNotRefusedWhileTheServersLimitIsUnknown() {

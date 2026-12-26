@@ -149,11 +149,11 @@ impl super::Rig {
             let root = app.read(cx);
             if let W7::ThirdParty(on) = condition {
                 return root
-                    .core()
+                    .core(cx)
                     .is_some_and(|core| core.third_party_media() == *on);
             }
             let view = root
-                .pane()
+                .pane(cx)
                 .and_then(|pane| pane.read(cx).gif_picker_view().cloned());
             match condition {
                 W7::PickerOpen(open) => view.is_some() == *open,
@@ -187,7 +187,7 @@ impl super::Rig {
                 let core = self
                     .driver
                     .cx
-                    .update(|cx| app.read(cx).core())
+                    .update(|cx| app.read(cx).core(cx))
                     .ok_or_else(|| anyhow!("no core: not signed in"))?;
                 let on = *on;
                 // On a runtime of its own, as `revoke_other_sessions` does: the rig's thread waits

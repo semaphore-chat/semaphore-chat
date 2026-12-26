@@ -204,7 +204,18 @@ impl RenderOnce for AppFrame {
             .flex_col()
             .p(px(LAYOUT_GUTTER))
             .overflow_hidden()
-            .bg(sem.role.ground)
+            .map(|root| {
+                let (top, bottom) = (sem.role.frame, sem.role.frame_end);
+                if top == bottom {
+                    root.bg(top)
+                } else {
+                    root.bg(linear_gradient(
+                        180.,
+                        linear_color_stop(top, 0.),
+                        linear_color_stop(bottom, 1.),
+                    ))
+                }
+            })
             .text_color(sem.role.text)
             .font_family(TEXT_BODY.family)
             .text_size(px(TEXT_BODY.size))

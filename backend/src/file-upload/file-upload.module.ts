@@ -12,6 +12,7 @@ import { LivekitModule } from '@/livekit/livekit.module';
 import { ThumbnailService } from '@/file/thumbnail.service';
 import { ThumbnailBackfillService } from '@/file/thumbnail-backfill.service';
 import { MediaDimensionsService } from '@/file/media-dimensions.service';
+import { MAX_FILE_SIZE_BYTES } from '@/common/constants/storage-limits.constant';
 
 @Module({
   controllers: [FileUploadController],
@@ -33,7 +34,9 @@ import { MediaDimensionsService } from '@/file/media-dimensions.service';
         // `filename` parameter; the default decodes it as Latin-1.
         defParamCharset: 'utf8',
         limits: {
-          fileSize: 1024 * 1024 * 1024, // 1GB hard limit (per-type limits enforced by validation strategies)
+          // The highest the instance's own limit can be set; the service
+          // checks that one.
+          fileSize: MAX_FILE_SIZE_BYTES,
         },
       }),
       inject: [ConfigService],

@@ -4,9 +4,12 @@
 //! same script.
 
 use super::FakeBackend;
-use semaphore_core::backend::{BackendResult, ReplayBackend, SoundboardBackend};
+use semaphore_core::backend::{
+    BackendResult, FileDownloadError, FileWriteError, FileWriter, ReplayBackend, SoundboardBackend,
+};
 use semaphore_wire::types as wire;
 use serde_json::{Value, json};
+use std::sync::Arc;
 
 pub fn sound_json(id: &str, file_id: &str) -> Value {
     json!({
@@ -54,6 +57,7 @@ impl ReplayBackend for FakeBackend {
         duration_minutes: Option<semaphore_wire::enums::ReplayDurationMinutes>,
         end_seconds: Option<std::num::NonZeroU64>,
         start_seconds: Option<u64>,
+        snapshot_id: Option<uuid::Uuid>,
     ) -> BackendResult<semaphore_core::model::ReplayDownload> {
         let minutes = duration_minutes
             .map(|minutes| serde_json::to_string(&minutes).unwrap())
@@ -63,6 +67,10 @@ impl ReplayBackend for FakeBackend {
         let call = match (start_seconds, end_seconds) {
             (Some(start), Some(end)) => format!("{minutes} {start} {end}"),
             _ => minutes,
+        };
+        let call = match snapshot_id {
+            Some(id) => format!("{call} {id}"),
+            None => call,
         };
         // A bare array is MP4 bytes; an object says its `contentType` too.
         let value: Value = self.w4.run("stream", &[&call]).await?;
@@ -81,6 +89,41 @@ impl ReplayBackend for FakeBackend {
             bytes,
             content_type,
         })
+    }
+    /// The same script as the whole-clip request. A refused one has written part of a clip
+    /// first, as a stream cut before its answer has.
+    async fn livekit_controller_stream_replay_to(
+        &self,
+        duration_minutes: Option<semaphore_wire::enums::ReplayDurationMinutes>,
+        end_seconds: Option<std::num::NonZeroU64>,
+        start_seconds: Option<u64>,
+        snapshot_id: Option<uuid::Uuid>,
+        writer: Arc<dyn FileWriter>,
+    ) -> Result<Option<String>, FileDownloadError> {
+        let clip = self
+            .livekit_controller_stream_replay(
+                duration_minutes,
+                end_seconds,
+                start_seconds,
+                snapshot_id,
+            )
+            .await;
+        match clip {
+            Ok(clip) => {
+                writer
+                    .write(&clip.bytes)
+                    .await
+                    .map_err(FileDownloadError::Write)?;
+                Ok(clip.content_type)
+            }
+            Err(error) => {
+                writer
+                    .write(b"half")
+                    .await
+                    .map_err(FileDownloadError::Write)?;
+                Err(error.into())
+            }
+        }
     }
     async fn livekit_controller_capture_replay(
         &self,
@@ -101,6 +144,34 @@ impl ReplayBackend for FakeBackend {
         let body = serde_json::to_string(&body).unwrap();
         self.w4.run("capture_async", &[&body]).await
     }
+    async fn livekit_controller_register_clip(
+        &self,
+        body: wire::RegisterClipDto,
+    ) -> BackendResult<wire::RegisterClipResponseDto> {
+        let not_posted = self.clip_not_posted.lock().unwrap().clone();
+        let posted = body.target_channel_id.is_some() && not_posted.is_none();
+        self.clip_registers.lock().unwrap().push(body.clone());
+        {
+            let mut errors = self.register_errors.lock().unwrap();
+            if !errors.is_empty() {
+                return Err(errors.remove(0));
+            }
+        }
+        let mut answer = serde_json::json!({
+            "id": "clip-made", "fileId": body.file_id, "channelId": body.channel_id,
+            "durationSeconds": 3, "isPublic": false, "capturedAt": "2026-09-22T18:00:00.000Z",
+            "downloadUrl": "/file/x", "sizeBytes": 4, "filename": "replay.mp4", "name": null,
+            "hasThumbnail": false, "hasVoices": body.has_voices,
+        });
+        if posted {
+            answer["messageId"] = "m-clip".into();
+        }
+        if let Some(reason) = not_posted {
+            answer["notPosted"] = reason.into();
+        }
+        Ok(serde_json::from_value(answer).expect("a clip"))
+    }
+
     async fn livekit_controller_get_my_clips(&self) -> BackendResult<Vec<wire::ClipResponseDto>> {
         self.w4.run("clips", &[]).await
     }
@@ -166,5 +237,24 @@ impl SoundboardBackend for FakeBackend {
         self.w4
             .run("stop_sound", &[&channel_id, &body.play_id.to_string()])
             .await
+    }
+}
+
+/// A download's bytes, kept in memory.
+#[derive(Default)]
+pub struct Buffer(pub std::sync::Mutex<Vec<u8>>);
+
+#[async_trait::async_trait]
+impl FileWriter for Buffer {
+    async fn set_length(&self, _: Option<u64>) -> Result<(), FileWriteError> {
+        Ok(())
+    }
+    async fn write(&self, bytes: &[u8]) -> Result<(), FileWriteError> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(())
+    }
+    async fn restart(&self) -> Result<(), FileWriteError> {
+        self.0.lock().unwrap().clear();
+        Ok(())
     }
 }

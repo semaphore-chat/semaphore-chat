@@ -34,9 +34,9 @@ function nativeApp(platform: NativeAppPlatform): ShellBannersModel['nativeApp'] 
   };
 }
 
-function Row({ mode, model }: { mode: ModeName; model: Partial<ShellBannersModel> }): JSX.Element {
+function Row({ mode = 'dark', themeId, model }: { mode?: ModeName; themeId?: string; model: Partial<ShellBannersModel> }): JSX.Element {
   return (
-    <KitFrameStage mode={mode}>
+    <KitFrameStage mode={mode} themeId={themeId}>
       <AppFrame banner={<ShellBanners {...NO_BANNERS} {...model} />}>
         <Island as="main" label="Couch Co-op" scroll>
           <Text variant="title" as="h1">
@@ -51,6 +51,11 @@ function Row({ mode, model }: { mode: ModeName; model: Partial<ShellBannersModel
 
 /** A direct-message call ringing: Join and Decline. */
 export const Incoming = () => <Row mode="dark" model={{ incomingCall }} />;
+
+/** The ring in a red light, a red dark and a green theme: Join stays green. */
+export const IncomingFireTruck = () => <Row themeId="fire-truck" model={{ incomingCall }} />;
+export const IncomingCherryCola = () => <Row themeId="cherry-cola" model={{ incomingCall }} />;
+export const IncomingPine = () => <Row themeId="pine" model={{ incomingCall }} />;
 
 /** The browser has no network. */
 export const Offline = () => <Row mode="dark" model={{ connection: 'offline' }} />;
@@ -118,3 +123,11 @@ export const NativeAppLinuxLight = () => <Row mode="light" model={{ nativeApp: n
 
 /** With another banner waiting, the offer does not show. */
 export const NativeAppBehindAnother = () => <Row mode="dark" model={{ webUpdate, nativeApp: nativeApp('windows') }} />;
+
+const notifications = (iphone: boolean): ShellBannersModel['notifications'] => ({ iphone, onEnable: noop, onDismiss: noop });
+
+/** The installed app, before notifications were asked for. */
+export const Notifications = () => <Row mode="dark" model={{ notifications: notifications(false) }} />;
+
+/** The same on an iPhone, light. */
+export const NotificationsIphone = () => <Row mode="light" model={{ notifications: notifications(true) }} />;

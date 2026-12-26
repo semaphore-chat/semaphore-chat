@@ -2,9 +2,60 @@
 
 use async_trait::async_trait;
 use semaphore_wire::types as wire;
+use std::sync::Arc;
 
-use super::{BackendResult, FileUpload, UploadProgress, unsupported};
+use super::{BackendError, BackendResult, FileUpload, UploadProgress, unsupported};
 use crate::model::FileRange;
+
+/// Why a streaming download's writer stopped before the file was complete.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileWriteError {
+    /// The user cancelled, or the session ended.
+    Cancelled,
+    /// Writing where the user chose failed: no permission.
+    Permission,
+    /// The disk is full.
+    Full,
+    /// Any other write failure.
+    Other,
+}
+
+/// Where a streamed file's bytes go as they arrive: a file on disk, or a test's buffer.
+#[async_trait]
+pub trait FileWriter: Send + Sync {
+    /// The whole file's length in bytes, when the server says; `None` when it doesn't.
+    async fn set_length(&self, length: Option<u64>) -> Result<(), FileWriteError>;
+    /// Appends `bytes` at the end of what has been written so far.
+    async fn write(&self, bytes: &[u8]) -> Result<(), FileWriteError>;
+    /// Throws away what was written, to start again from the file's first byte.
+    async fn restart(&self) -> Result<(), FileWriteError>;
+    /// The download is waiting before another try. The next call to a method above ends it.
+    fn paused(&self, _why: DownloadPause) {}
+}
+
+/// Why a download isn't receiving bytes for now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DownloadPause {
+    /// The server asked to be asked again later.
+    Waiting,
+    /// The connection broke or couldn't be made.
+    Reconnecting,
+}
+
+/// Why a streamed file didn't arrive whole.
+#[derive(Debug, Clone, PartialEq)]
+pub enum FileDownloadError {
+    /// The server or the connection failed.
+    Backend(BackendError),
+    /// The writer stopped: the user cancelled, or writing failed.
+    Write(FileWriteError),
+}
+
+impl From<BackendError> for FileDownloadError {
+    fn from(error: BackendError) -> Self {
+        Self::Backend(error)
+    }
+}
 
 /// Part of [`Backend`](super::Backend).
 #[async_trait]
@@ -22,6 +73,16 @@ pub trait FilesBackend: Send + Sync {
         _end: u64,
     ) -> BackendResult<FileRange> {
         Err(unsupported("ranged file reads"))
+    }
+
+    /// Streams `id`'s bytes to `writer` as they arrive (`GET /api/file/{id}`), resuming with a
+    /// `Range` request after a break, and checking the whole length at the end.
+    async fn file_controller_stream_file(
+        &self,
+        _id: String,
+        _writer: Arc<dyn FileWriter>,
+    ) -> Result<(), FileDownloadError> {
+        Err(unsupported("streaming file downloads").into())
     }
 
     /// `POST /api/file-upload`, multipart. `progress` hears the bytes sent so far.

@@ -7,7 +7,7 @@ use crate::conversation::{ConversationPane, Hidden, PaneEvent};
 use crate::files::{self, AppMedia, PreviewFetcher};
 use crate::runtime::Activity;
 use crate::services::{self, Services, StartOptions};
-use crate::settings::{SettingsStore, ShareSettings, ShareSize};
+use crate::settings::{Account, SettingsStore, ShareSettings, ShareSize};
 use crate::viewer::{PictureViewer, ViewerEvent};
 use crate::voice::{AppVoice, VoiceRequest};
 use account::ProfileFrom;
@@ -21,27 +21,29 @@ use semaphore_core::model::{
     ViewKey, VoiceRoom, VoiceStatus,
 };
 use semaphore_core::platform::{CaptureKind, PickerKind};
-use semaphore_core::servers;
+use semaphore_core::servers::{self, ServerId};
 use semaphore_core::{ConnectionState, Core, CoreEvent};
 use semaphore_platform_desktop::lifecycle::{self, OsEvent, OsWatcher};
 use semaphore_ui::Shell;
 use semaphore_ui::auth::{AuthEvent, AuthScreen, AuthStep};
 use semaphore_ui::kit::{
     Button, Dialog, IconSize, Menu, MenuCloseReason, MenuItem, Spinner, Variant, emit_core_event,
-    on_core_event, text,
+    text,
 };
 use semaphore_ui::messages::LruImageCache;
 use semaphore_ui::nav::Route;
-use semaphore_ui::settings::ptt_key_label;
+use semaphore_ui::settings::{SettingsTab, ptt_key_label};
 use semaphore_ui::shell::lounge::InboxHome;
+use semaphore_ui::shell::lounge::call::ReplayNoticeBar;
 use semaphore_ui::shell::{ContentProps, CoreSource, RouteAsideProps, RouteAsideSlot, ShellEvent};
 use semaphore_ui::theme::SemTheme as _;
 use semaphore_ui::voice::{
     PickerModel, PickerSource, PickerState, PttAction, PttContext, PttInput, PttState,
-    QualityLevel, ShareDialogActions, ShareDialogModel, ShareMode, ShareResolutionChoice,
-    UploadEstimate, VideoFrames, VoiceController, VoiceStage, VoiceStageModel, ptt_decide,
-    share_dialog,
+    QualityLevel, ShareDialogActions, ShareDialogModel, ShareMode, ShareReplay,
+    ShareResolutionChoice, UploadEstimate, VideoFrames, VoiceController, VoiceStage,
+    VoiceStageModel, ptt_decide, share_dialog,
 };
+use server_root::ServerRoot;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -64,8 +66,16 @@ pub mod quit;
 mod recent_emoji;
 pub mod rejoin;
 pub mod replay;
+#[cfg(test)]
+pub(crate) use replay::save_clip;
+#[cfg(test)]
+pub(crate) use server::tests::{TestClock, TestSecrets};
 pub mod roles;
 pub mod server;
+pub mod server_account;
+mod server_calls;
+mod server_inbox;
+pub mod server_root;
 pub mod spelling;
 pub mod startup;
 pub mod u9;
@@ -123,6 +133,23 @@ fn upload_estimate(model: &ShareDialogModel) -> Option<UploadEstimate> {
     })
 }
 
+/// What a replay of the dialog's choices takes: the picture it would send (its top layer) and
+/// the sound, as the Replay length setting and the capture dialog work it out.
+fn share_replay(model: &ShareDialogModel, minutes: u32, limit_bytes: Option<u64>) -> ShareReplay {
+    ShareReplay {
+        minutes,
+        bits_per_second: upload_estimate(model).map(|estimate| {
+            crate::local_replays::share_bits(
+                estimate.width,
+                estimate.height,
+                model.fps,
+                model.audio,
+            )
+        }),
+        limit_bytes,
+    }
+}
+
 /// The dialog's choices as the settings file spells them.
 fn share_settings_of(model: &ShareDialogModel) -> ShareSettings {
     ShareSettings {
@@ -139,15 +166,29 @@ fn share_settings_of(model: &ShareDialogModel) -> ShareSettings {
     }
 }
 
+/// The list's id for the server this run starts on, else a new one. `servers.json` first comes
+/// to name what `last-server` does, so that the id used is the one saved.
+fn server_id_of(data_dir: &std::path::Path, settings: &crate::settings::Settings) -> ServerId {
+    servers::start(data_dir, |url| settings.name_for(url).map(str::to_owned));
+    let last = servers::read_last_server(data_dir);
+    let list = servers::ServerList::load(data_dir, last.as_deref());
+    last.and_then(|url| list.entry(&url).map(|entry| entry.id.clone()))
+        .or_else(ServerId::random)
+        .unwrap_or_else(semaphore_ui::kit::story_server)
+}
+
 /// One write to `servers.json` or `last-server`, waiting its turn.
 type ListJob = Box<dyn FnOnce() + Send>;
 
 pub struct AppRoot {
     config: Rc<AppConfig>,
     activity: Arc<Activity>,
-    services: Option<Services>,
+    /// The one server: its core, services, files, pane and inbox (`server_root`).
+    server_root: Entity<ServerRoot>,
     /// The server the sign-in step is for, once one answered.
     server: Option<(String, String)>,
+    /// Whose saved volumes core and the engine were given: put back at sign-out.
+    volumes_of: Option<Account>,
     auth: Option<Entity<AuthScreen>>,
     shell: Option<Entity<Shell>>,
     /// The settings write waiting after a last-channel change (`last_channel.rs`).
@@ -155,12 +196,8 @@ pub struct AppRoot {
     saving: last_channel::Saving,
     /// What the notice about the settings says, until dismissed.
     settings_notice: Option<semaphore_ui::settings::SettingsNotice>,
-    call_memory: rejoin::CallMemory,
     /// Refreshes a connected call's saved time every minute (`rejoin.rs`).
     call_refresh: Option<Task<()>>,
-    /// This session's conversation pane (`build_pane`), and what it asks of the shell.
-    pane: Option<Entity<ConversationPane>>,
-    pane_subscription: Option<Subscription>,
     /// The session the screens were last built for.
     shown: Option<SessionState>,
     /// Signed-in sessions go to their first community once, as the web's last route would.
@@ -192,12 +229,13 @@ pub struct AppRoot {
     share: Option<ShareDialogModel>,
     /// The settings, as changed in this run; saved on each change.
     settings: SettingsStore,
-    media: Option<Rc<AppMedia>>,
     /// Inline audio and video players, when the app is built with them (`crate::player`).
     players: Option<semaphore_ui::player::Players>,
     /// The picture viewer while it is open; it owns the decodes it draws from.
     viewer: Option<Entity<PictureViewer>>,
     viewer_subscription: Option<Subscription>,
+    /// Downloads running now: Cancel stops one, and signing out stops them all.
+    downloads: downloads::Active,
     /// W2: DMs, friends, notifications, links and idle (`inbox`).
     inbox: inbox::Inbox,
     /// W3: profiles, settings, Home, creating a community (`account`).
@@ -206,23 +244,10 @@ pub struct AppRoot {
     onboarding: onboarding::Onboarding,
     /// W4: incoming calls, DM calls, the participant menu, soundboard, the call slot, debug panel.
     calls: calls::Calls,
-    /// W4: capture, the clip library and sharing (`replay`).
-    replay: replay::Replay,
-    /// W5: community settings (`community`).
-    community: community::CommunityAdmin,
     /// UI freeze hubs: WA, WM, WU, WP (each lane reads its own).
-    #[allow(dead_code)]
-    admin: admin::AdminArea,
-    #[allow(dead_code)]
-    media_area: media::MediaArea,
     #[allow(dead_code)]
     u9: u9::U9Area,
     #[allow(dead_code)]
-    prejoin: prejoin::PreJoinArea,
-    /// W5: roles, assignment and channel overrides (`roles`).
-    roles: roles::Roles,
-    /// W5: the moderation menu, dialogs, tab, removal notice and timeout timers (`moderation`).
-    moderation: moderation::Moderation,
     /// W13: the updater, the update card and the settings row (`update`).
     updates: update::Updates,
     /// Cisco's OpenH264: its background job and status (`openh264`).
@@ -254,8 +279,12 @@ impl AppRoot {
             semaphore_ui::zoom::factor(config.settings.get().zoom_percent),
             cx,
         );
+        let config = Rc::new(config);
         let activity = Arc::new(Activity::default());
         let call_live = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        // Before any download of this run can start.
+        files::clean_partial_downloads(&config.data_dir);
+        let server_id = server_id_of(&config.data_dir, config.settings.get());
         let started = services::start(
             StartOptions {
                 secrets: config.secrets.clone(),
@@ -265,11 +294,14 @@ impl AppRoot {
                 heartbeat: config.heartbeat,
                 video_sources: config.video_sources.clone(),
                 screen_capture: config.screen_capture.clone(),
+                system_audio: config.system_audio.clone(),
+                cache_dir: config.cache_dir.clone(),
             },
             activity.clone(),
         );
         // Core's events, a batch per wake, onto the bus every view listens to.
         let events = started.events;
+        let server = server_id.clone();
         cx.spawn(async move |_, cx| {
             while let Ok(first) = events.recv().await {
                 let mut batch = vec![first];
@@ -278,7 +310,7 @@ impl AppRoot {
                 }
                 cx.update(|cx| {
                     for event in &batch {
-                        emit_core_event(event, cx);
+                        emit_core_event(&server, event, cx);
                     }
                 });
             }
@@ -292,14 +324,24 @@ impl AppRoot {
             }
         })
         .detach();
-        on_core_event(cx.entity().downgrade(), Self::on_core, cx);
+        let window_handle = window.window_handle();
+        let server_root = cx.new(|_| {
+            ServerRoot::new(
+                server_id.clone(),
+                config.notifier.clone(),
+                window_handle,
+                config.time,
+                config.clock.clone(),
+            )
+        });
+        let asks = server_root::subscribe(&server_root, cx);
         crate::memory::trim_when_idle(activity.clone(), call_live.clone(), cx);
         let activation = cx.observe_window_activation(window, |this, window, cx| {
             let active = window.is_window_active();
-            if let Some(core) = this.core() {
+            if let Some(core) = this.core(cx) {
                 core.set_focused(active);
             }
-            if let Some(pane) = &this.pane {
+            if let Some(pane) = this.pane(cx) {
                 pane.update(cx, |pane, cx| pane.set_focused(active, cx));
             }
             // As the web's window `blur`: a push-to-talk key held while the window loses focus is
@@ -377,19 +419,17 @@ impl AppRoot {
             settings,
             more_open: false,
             share: None,
-            config: Rc::new(config),
+            config,
             activity,
-            services: None,
+            server_root,
             server: None,
+            volumes_of: None,
             auth: None,
             shell: None,
             settings_save: None,
             saving: Default::default(),
             settings_notice,
-            call_memory: Default::default(),
             call_refresh: None,
-            pane: None,
-            pane_subscription: None,
             shown: None,
             landed: false,
             about: None,
@@ -403,23 +443,16 @@ impl AppRoot {
             stage: None,
             frames: None,
             voice_channel_name: String::new(),
-            media: None,
             players: None,
             viewer: None,
             viewer_subscription: None,
+            downloads: downloads::Active::default(),
             inbox: inbox::Inbox::default(),
             account: account::Account::default(),
             onboarding: onboarding::Onboarding::default(),
             calls: calls::Calls::default(),
             call_live,
-            replay: replay::Replay::default(),
-            community: community::CommunityAdmin::default(),
-            admin: admin::AdminArea::default(),
-            media_area: media::MediaArea::default(),
             u9: u9::U9Area::default(),
-            prejoin: prejoin::PreJoinArea::default(),
-            roles: roles::Roles::default(),
-            moderation: moderation::Moderation::default(),
             updates,
             openh264: openh264::Openh264::default(),
             ptt_held: false,
@@ -431,12 +464,84 @@ impl AppRoot {
             root_focus,
             server_info: None,
             window: window.window_handle(),
-            _subscriptions: vec![activation, appearance, keys, focus_out],
+            _subscriptions: vec![asks, activation, appearance, keys, focus_out],
         }
     }
 
-    pub fn core(&self) -> Option<Arc<Core>> {
-        self.services.as_ref().map(|services| services.core.clone())
+    /// The largest file this server takes, once it has said.
+    fn max_file_bytes(&self) -> Option<u64> {
+        self.server_info
+            .as_ref()
+            .and_then(|info| info.max_file_bytes)
+    }
+
+    /// The signed-in account, for what is kept per person ([`crate::settings::Account`]).
+    pub(super) fn people(&self, cx: &App) -> Option<Account> {
+        Some(Account {
+            scope: self.last_channel_scope(cx)?,
+        })
+    }
+
+    /// At sign-in: what was saved before keys named an account becomes this account's, if this
+    /// is its server (`Settings::move_bare_entries`).
+    fn move_bare_entries(&mut self, cx: &mut Context<Self>) {
+        if self.settings.get().bare_moved {
+            return;
+        }
+        let url = self.services(cx).and_then(|s| s.backend.server_url());
+        if let (Some(url), Some(account)) = (url, self.people(cx)) {
+            self.update_settings(cx, |settings| settings.move_bare_entries(&account, &url));
+        }
+    }
+
+    /// Core and the engine keep a volume until told another: at sign-out, everything the account
+    /// that just left had set goes back to 100, or the next one would hear it.
+    fn reset_volumes(&mut self, cx: &App) {
+        let (Some(account), Some(core)) = (self.volumes_of.take(), self.core(cx)) else {
+            return;
+        };
+        let settings = self.settings.get();
+        for user_id in settings.user_volumes_of(&account).into_keys() {
+            core.set_participant_volume(user_id, 100);
+        }
+        for user_id in settings.screen_share_volumes_of(&account).into_keys() {
+            core.set_screen_share_volume(user_id, 100);
+        }
+    }
+
+    /// Core's muted soundboard people become this account's, and no one else's.
+    fn apply_soundboard_mutes(&self, core: &Core, cx: &App) {
+        let muted = self
+            .people(cx)
+            .map(|account| self.settings.get().soundboard_muted_of(&account))
+            .unwrap_or_default();
+        for user_id in core.soundboard_muted() {
+            if !muted.contains(&user_id) {
+                core.set_soundboard_muted(user_id, false);
+            }
+        }
+        for user_id in muted {
+            core.set_soundboard_muted(user_id, true);
+        }
+    }
+
+    // ---- The one server (`server_root`). ----
+
+    /// What this run's files and notification tags name the server.
+    pub fn server_id(&self, cx: &App) -> ServerId {
+        self.server_root.read(cx).id.clone()
+    }
+
+    pub fn core(&self, cx: &App) -> Option<Arc<Core>> {
+        self.server_root.read(cx).core()
+    }
+
+    pub(super) fn services(&self, cx: &App) -> Option<Rc<Services>> {
+        self.server_root.read(cx).services.clone()
+    }
+
+    fn media(&self, cx: &App) -> Option<Rc<AppMedia>> {
+        self.server_root.read(cx).media.clone()
     }
 
     /// Moves whenever an event or a command result arrives, for the headless rig.
@@ -449,8 +554,8 @@ impl AppRoot {
         self.activity.clone()
     }
 
-    pub fn pane(&self) -> Option<&Entity<ConversationPane>> {
-        self.pane.as_ref()
+    pub fn pane(&self, cx: &App) -> Option<Entity<ConversationPane>> {
+        self.server_root.read(cx).pane.clone()
     }
 
     pub fn shell(&self) -> Option<&Entity<Shell>> {
@@ -485,6 +590,57 @@ impl AppRoot {
         ))
     }
 
+    /// The notice that someone in the call keeps its voices, while this app has replays of its
+    /// own: an app without them is left out of everyone's.
+    fn replay_notice_element(&self, root: WeakEntity<Self>, cx: &App) -> Option<AnyElement> {
+        if !self.has_local_replays(cx) {
+            return None;
+        }
+        let notices = self.core(cx)?.voice().replay_notices;
+        if notices.is_empty() {
+            return None;
+        }
+        let (settings, dismiss) = (root.clone(), root);
+        Some(
+            ReplayNoticeBar::new(
+                notices,
+                std::rc::Rc::new(move |_, cx: &mut App| {
+                    settings
+                        .update(cx, |root, cx| root.open_settings(SettingsTab::Privacy, cx))
+                        .ok();
+                }),
+                std::rc::Rc::new(move |named, _, cx: &mut App| {
+                    dismiss
+                        .update(cx, |root, cx| {
+                            if let Some(core) = root.core(cx) {
+                                core.dismiss_replay_notices(named);
+                            }
+                        })
+                        .ok();
+                }),
+            )
+            .into_any_element(),
+        )
+    }
+
+    /// What the frame says over every page.
+    fn frame_notices(&self, root: WeakEntity<Self>, cx: &App) -> Option<AnyElement> {
+        let settings = self.settings_notice_element(root.clone());
+        let replay = self.replay_notice_element(root, cx);
+        match (settings, replay) {
+            (Some(one), Some(other)) => Some(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(semaphore_ui::kit::spacing(1.))
+                    .child(one)
+                    .child(other)
+                    .into_any_element(),
+            ),
+            (one, other) => one.or(other),
+        }
+    }
+
     /// A `semaphore://` link the OS handed over, already parsed: routed now, or kept until
     /// sign-in.
     pub fn open_link(&mut self, link: semaphore_ui::nav::DeepLink, cx: &mut Context<Self>) {
@@ -499,11 +655,11 @@ impl AppRoot {
     }
 
     /// Ends core and the socket. The stored session stays.
-    pub fn shutdown(&mut self) {
+    pub fn shutdown(&mut self, cx: &App) {
         // A debounced settings save still waiting would be lost with the process.
         self.flush_pending_settings();
         self.stop_updates();
-        if let Some(services) = &mut self.services {
+        if let Some(services) = self.services(cx) {
             services.shutdown();
         }
     }
@@ -514,11 +670,8 @@ impl AppRoot {
         // The one third-party media switch (pictures from other sites): off until the server has
         // answered for this account (`refresh_appearance`), as the web's `useLoadRemoteContent`.
         core.set_third_party_media(false);
-        // The soundboard's volume and muted people, as saved on this device.
+        // The soundboard's volume, as saved on this device. Muted people are per account: at sign-in.
         core.set_soundboard_volume(u32::from(self.settings.get().voice.soundboard_volume));
-        for user_id in &self.settings.get().soundboard_muted {
-            core.set_soundboard_muted(user_id.clone(), true);
-        }
         // W4: the system stays awake during calls (`AppConfig::keep_awake`).
         if let Some(keep_awake) = self.config.keep_awake.clone() {
             core.set_keep_awake(keep_awake);
@@ -537,6 +690,7 @@ impl AppRoot {
         })
         .detach();
         let media = Rc::new(AppMedia {
+            server: self.server_id(cx),
             core: core.clone(),
             exec: services.exec.clone(),
             store: files::store(),
@@ -556,19 +710,33 @@ impl AppRoot {
         let avatars = media.clone();
         let small = LruImageCache::new(semaphore_ui::messages::SMALL_BUDGET_BYTES, cx);
         cx.set_global(semaphore_ui::kit::AvatarImages {
-            resolve: Rc::new(move |file_id| avatars.avatar_resource(file_id)),
+            server: self.server_id(cx),
+            resolve: Rc::new(move |server, file_id| {
+                (*server == avatars.server)
+                    .then(|| avatars.avatar_resource(file_id))
+                    .flatten()
+            }),
             cache: small,
         });
-        self.media = Some(media.clone());
-        // Before anything signs in: `servers.json` comes to name what `last-server` does.
-        servers::start(&services.data_dir, |url| {
-            self.settings.get().name_for(url).map(str::to_owned)
-        });
+        let handle = media.clone();
+        self.server_root
+            .update(cx, |server, _| server.media = Some(handle));
         let last_server = services.last_server.clone();
+        // Before anything can change the server: whose the bare volume and mute entries are.
+        let settings = self.settings.get();
+        if !settings.bare_moved && settings.bare_server.is_none() && last_server.is_some() {
+            let url = last_server.clone();
+            self.update_settings(cx, |settings| settings.bare_server = url);
+        }
         // Voice: frames for this window, the controls, and the stage, made once.
         let frames = VideoFrames::for_window(window);
         services.frames.attach(frames.clone());
-        self.players = crate::player::players(&services, self.activity.clone(), frames.clone());
+        self.players = crate::player::players(
+            self.server_id(cx),
+            &services,
+            self.activity.clone(),
+            frames.clone(),
+        );
         if let Some(players) = &self.players {
             players.set_posters(files::poster_resolver(&media));
             // The voice settings' output, for the attachment and clip players too.
@@ -610,10 +778,14 @@ impl AppRoot {
         }));
         self.voice = Some(voice);
         let audio = services.audio.clone();
-        self.services = Some(services);
-        in_use::keep_fresh(cx, |this: &Self| {
-            let signed_in = matches!(this.core()?.session(), SessionState::SignedIn { .. });
-            let services = this.services.as_ref().filter(|_| signed_in)?;
+        let services = Rc::new(services);
+        self.server_root
+            .update(cx, |server, _| server.services = Some(services));
+        // The saved replay length, now that there are services to tell.
+        self.apply_replay_settings(cx);
+        in_use::keep_fresh(cx, |this: &Self, cx| {
+            let signed_in = matches!(this.core(cx)?.session(), SessionState::SignedIn { .. });
+            let services = this.services(cx).filter(|_| signed_in)?;
             Some(services.data_dir.clone())
         });
         self.start_updates(window, cx);
@@ -622,8 +794,8 @@ impl AppRoot {
         self.start_inbox(audio, cx);
         self.forward_os_events(window, cx);
         if self.config.watch_os {
-            let handle = self.services.as_ref().map(|services| services.exec.clone());
-            if let (Some(exec), Some(core)) = (handle, self.core()) {
+            let handle = self.services(cx).map(|services| services.exec.clone());
+            if let (Some(exec), Some(core)) = (handle, self.core(cx)) {
                 let forward = self.startup.os_events();
                 let sink: lifecycle::OsEventSink = Arc::new(move |event| {
                     if let Some(forward) = &forward {
@@ -644,8 +816,8 @@ impl AppRoot {
 
     /// What the stage and the bar draw: core's view of the call, with quality from its participants
     /// and the audio share from the app.
-    fn stage_model(&self) -> VoiceStageModel {
-        let Some(core) = self.core() else {
+    fn stage_model(&self, cx: &App) -> VoiceStageModel {
+        let Some(core) = self.core(cx) else {
             return VoiceStageModel::default();
         };
         let voice = core.voice();
@@ -721,8 +893,8 @@ impl AppRoot {
 
     /// Push to talk is on in settings and this call supports it: the mode the key and the bar's
     /// hold button belong to.
-    fn ptt_mode(&self) -> bool {
-        self.ptt_setting() && self.ptt_call().0
+    fn ptt_mode(&self, cx: &App) -> bool {
+        self.ptt_setting() && self.ptt_call(cx).0
     }
 
     fn ptt_setting(&self) -> bool {
@@ -731,8 +903,8 @@ impl AppRoot {
 
     /// What the rule needs from the call, from one read of core's voice view: connected, and
     /// allowed to speak (server mute and a missing SPEAK both outrank the key, as on the web).
-    fn ptt_call(&self) -> (bool, bool) {
-        self.core().map_or((false, false), |core| {
+    fn ptt_call(&self, cx: &App) -> (bool, bool) {
+        self.core(cx).map_or((false, false), |core| {
             let voice = core.voice();
             (
                 voice.status == VoiceStatus::Connected,
@@ -753,7 +925,7 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) -> PttAction {
         let key = self.configured_ptt_key();
-        let (connected, can_speak) = self.ptt_call();
+        let (connected, can_speak) = self.ptt_call(cx);
         let context = PttContext {
             key: key.as_deref(),
             connected,
@@ -857,10 +1029,10 @@ impl AppRoot {
     fn refresh_stage(&mut self, cx: &mut Context<Self>) {
         // The key changed in settings, the mode went back to voice activity, or the call ended:
         // the web's listener is unbound then and its cleanup closes the microphone.
-        if self.ptt_held && (self.ptt_key_held != self.configured_ptt_key() || !self.ptt_mode()) {
+        if self.ptt_held && (self.ptt_key_held != self.configured_ptt_key() || !self.ptt_mode(cx)) {
             self.ptt_release_state();
         }
-        let mut model = self.stage_model();
+        let mut model = self.stage_model(cx);
         // A hold ends with the button: the device gone, a rejoin, a deafen. The call view's mouse
         // hold is not known here, so the engine is told whoever held.
         let holds = model.voice.status == VoiceStatus::Connected
@@ -906,7 +1078,7 @@ impl AppRoot {
             let watched = self.watched_streams();
             shell.update(cx, |shell, cx| shell.set_watched(watched, cx));
         }
-        let soundboard = self.soundboard_bar();
+        let soundboard = self.soundboard_bar(cx);
         if let Some(stage) = &self.stage {
             stage.update(cx, |stage, cx| {
                 stage.set_model(model, cx);
@@ -918,7 +1090,7 @@ impl AppRoot {
 
     /// Joins a voice channel and shows it.
     pub fn join_voice(&mut self, channel_id: String, cx: &mut Context<Self>) {
-        let (Some(services), Some(shell)) = (&self.services, self.shell.clone()) else {
+        let (Some(services), Some(shell)) = (self.services(cx), self.shell.clone()) else {
             return;
         };
         let community = shell
@@ -936,8 +1108,8 @@ impl AppRoot {
         {
             self.voice_channel_name = channel.name;
         }
-        self.prepare_join();
-        let Some(services) = &self.services else {
+        self.prepare_join(cx);
+        let Some(services) = self.services(cx) else {
             return;
         };
         let core = services.core.clone();
@@ -977,7 +1149,7 @@ impl AppRoot {
             self.save_attachment(pressed, cx);
             return;
         }
-        let Some(media) = self.media.clone() else {
+        let Some(media) = self.media(cx) else {
             return;
         };
         // One viewer at a time: a second open lets go of the first's pictures.
@@ -1026,48 +1198,19 @@ impl AppRoot {
             self.save_attachment(attachment, cx);
             return;
         }
-        let Some(services) = &self.services else {
+        let Some(services) = self.services(cx) else {
             return;
         };
-        let directory = services.data_dir.join("open");
-        let path = directory.join(name);
-        let (core, handle) = (services.core.clone(), services.exec.handle().clone());
-        cx.spawn(async move |this, cx| {
-            let file_id = attachment.file_id.clone();
-            let target = path.clone();
-            let written = handle
-                .spawn(async move {
-                    let bytes = core.file(file_id, false).await.map_err(|e| e.to_string())?;
-                    tokio::task::spawn_blocking(move || {
-                        files::create_private_dir(&directory).map_err(|e| e.to_string())?;
-                        std::fs::write(&target, bytes).map_err(|e| e.to_string())?;
-                        // Without the mark the OS would trust it as the user's own file: not
-                        // opened then.
-                        semaphore_platform_desktop::download_mark::mark_downloaded(&target)
-                            .map_err(|e| format!("marking it as downloaded: {e}"))
-                    })
-                    .await
-                    .map_err(|e| e.to_string())?
-                })
-                .await;
-            match written {
-                Ok(Ok(())) => {
-                    cx.update(|cx| crate::open_path(&path, cx));
-                }
-                other => {
-                    log::warn!("opening file {} externally: {other:?}", attachment.file_id);
-                    let name = files::safe_file_name(&attachment.filename);
-                    this.update(cx, |root, cx| root.say_open_failed(&name, cx))
-                        .ok();
-                }
-            }
-        })
-        .detach();
+        let directory = files::open_directory(&services.data_dir, &self.server_id(cx));
+        let mut download = downloads::Download::new(&attachment.filename, &attachment.file_id);
+        download.open = true;
+        let target = downloads::Target::ToOpen(directory.join(name));
+        self.save_bytes(download, target, cx);
     }
 
     /// Asks where, then fetches the file and writes it there, off the UI thread.
     fn save_attachment(&mut self, attachment: AttachmentView, cx: &mut Context<Self>) {
-        if self.services.is_none() {
+        if self.services(cx).is_none() {
             return;
         }
         self.download(
@@ -1097,9 +1240,9 @@ impl AppRoot {
     }
 
     /// What the OS said, as the watcher would hand it over. The rig calls this directly.
-    pub fn os_event(&self, event: OsEvent) {
+    pub fn os_event(&self, event: OsEvent, cx: &App) {
         self.retry_on_os_event(event);
-        if let (Some(services), Some(core)) = (&self.services, self.core()) {
+        if let (Some(services), Some(core)) = (self.services(cx), self.core(cx)) {
             services
                 .exec
                 .fire(async move { apply_os_event(&core, event) });
@@ -1108,7 +1251,7 @@ impl AppRoot {
 
     /// Remembers the server of a session that's signed in, for the next start to resume.
     fn remember_server(&mut self, cx: &mut Context<Self>) {
-        let Some(services) = &self.services else {
+        let Some(services) = self.services(cx) else {
             return;
         };
         let Some(url) = services.backend.server_url() else {
@@ -1116,7 +1259,7 @@ impl AppRoot {
         };
         self.remember_server_name(&url, cx);
         if self.remembered.as_ref() == Some(&url) {
-            self.record_server(None);
+            self.record_server(None, cx);
             return;
         }
         self.remembered = Some(url.clone());
@@ -1127,36 +1270,39 @@ impl AppRoot {
                 .filter(|(known, _)| *known == url)
                 .map_or_else(|| server_label(&url), |(_, name)| name.clone()),
         ));
-        self.record_server(Some(url));
+        self.record_server(Some(url), cx);
     }
 
     /// Off the main thread: what core's session says of the server in use goes into
     /// `servers.json`, and then `last_server`, if given, into its file.
-    fn record_server(&mut self, last_server: Option<String>) {
-        let Some(services) = &self.services else {
+    fn record_server(&mut self, last_server: Option<String>, cx: &App) {
+        let Some(services) = self.services(cx) else {
             return;
         };
         let saved = self.settings.get().server_name.clone();
         let (core, backend) = (services.core.clone(), services.backend.clone());
         let data_dir = services.data_dir.clone();
-        self.list_job(move || {
-            // The address is read here, with the session: a job that waited sees both as they are.
-            if let Some(url) = backend.server_url() {
-                let name = saved
-                    .as_ref()
-                    .filter(|saved| saved.url == url)
-                    .map(|saved| saved.name.as_str());
-                servers::record_session(&data_dir, &core, &url, name);
-            }
-            if let Some(last_server) = last_server {
-                services::write_last_server(&data_dir, &last_server);
-            }
-        });
+        self.list_job(
+            move || {
+                // The address is read here, with the session: a job that waited sees both as they are.
+                if let Some(url) = backend.server_url() {
+                    let name = saved
+                        .as_ref()
+                        .filter(|saved| saved.url == url)
+                        .map(|saved| saved.name.as_str());
+                    servers::record_session(&data_dir, &core, &url, name);
+                }
+                if let Some(last_server) = last_server {
+                    services::write_last_server(&data_dir, &last_server);
+                }
+            },
+            cx,
+        );
     }
 
     /// Runs a `servers.json` job off the main thread: one at a time, in the order asked for.
-    fn list_job(&mut self, job: impl FnOnce() + Send + 'static) {
-        let Some(services) = &self.services else {
+    fn list_job(&mut self, job: impl FnOnce() + Send + 'static, cx: &App) {
+        let Some(services) = self.services(cx) else {
             return;
         };
         let jobs = self.list_jobs.get_or_insert_with(|| {
@@ -1182,6 +1328,13 @@ impl AppRoot {
             CoreEvent::ViewChanged {
                 view: ViewKey::Communities,
             } => self.land(cx),
+            // Here and not in `ServerRoot`: sounds start in the order core's events arrive.
+            CoreEvent::Notify { notification } => {
+                if let Some(sound) = notification.sound {
+                    self.play(sound);
+                }
+            }
+            CoreEvent::NotificationSound { sound } => self.play(*sound),
             CoreEvent::ViewChanged {
                 view: ViewKey::Voice,
             } => {
@@ -1191,7 +1344,7 @@ impl AppRoot {
             // A rejoin waits for its community's channels (`reconcile`).
             CoreEvent::ViewChanged {
                 view: ViewKey::Channels { .. },
-            } if self.call_memory.waiting() => cx.notify(),
+            } if self.server_root.read(cx).call_memory.waiting() => cx.notify(),
             // Back online: pictures that failed for want of it are asked for as they're drawn.
             CoreEvent::ConnectionChanged {
                 state: ConnectionState::Connected,
@@ -1201,15 +1354,11 @@ impl AppRoot {
             }
             _ => {}
         }
-        self.inbox_on_core(event, cx);
         self.account_on_core(event, cx);
         self.onboarding_on_core(event, cx);
         self.calls_on_core(event, cx);
-        self.replay_on_core(event, cx);
-        self.community_on_core(event, cx);
-        self.roles_on_core(event, cx);
-        self.moderation_on_core(event, cx);
-        self.admin_on_core(event, cx);
+        self.server_root
+            .update(cx, |server, cx| server.manage_on_core(event, cx));
         self.media_on_core(event, cx);
         self.u9_on_core(event, cx);
         self.prejoin_on_core(event, cx);
@@ -1220,7 +1369,7 @@ impl AppRoot {
         if self.landed {
             return;
         }
-        let (Some(core), Some(shell)) = (self.core(), self.shell.clone()) else {
+        let (Some(core), Some(shell)) = (self.core(cx), self.shell.clone()) else {
             return;
         };
         if core.load_state(ViewKey::Communities) != LoadState::Ready {
@@ -1244,7 +1393,7 @@ impl AppRoot {
 
     /// Builds or updates the screens for the session core has now.
     fn reconcile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(core) = self.core() else {
+        let Some(core) = self.core(cx) else {
             return;
         };
         // The splash, or the retry screen, until a restore has its answer.
@@ -1272,8 +1421,11 @@ impl AppRoot {
                 self.drop_onboarding_pages();
                 self.drop_connect_test();
                 self.remember_server(cx);
+                self.move_bare_entries(cx);
+                self.volumes_of = self.people(cx);
                 if self.shell.is_none() {
-                    self.pane = Some(self.build_pane(window, cx));
+                    self.apply_soundboard_mutes(&core, cx);
+                    self.build_pane(window, cx);
                     self.shell = Some(self.build_shell(core.clone(), window, cx));
                     self.build_account(window, cx);
                     // A link that came before sign-in is where this session lands.
@@ -1285,15 +1437,23 @@ impl AppRoot {
             | SessionState::SignInFailed { .. }
             | SessionState::SigningIn => {
                 if matches!(session, SessionState::SignedOut) {
-                    self.record_server(None);
+                    self.record_server(None, cx);
                 }
+                self.cancel_downloads(cx);
                 // Nothing of the last session's files stays in memory, or keeps playing.
                 if matches!(session, SessionState::SignedOut) {
-                    files::store().clear();
+                    self.server_root
+                        .update(cx, |server, _| server.clear_files());
+                    // The next server's files may have the same paths (`server_id`).
+                    if let Some(images) = cx.try_global::<semaphore_ui::kit::AvatarImages>() {
+                        let cache = images.cache.clone();
+                        cache.update(cx, |cache, cx| cache.release(Some(window), cx));
+                    }
+                    self.reset_volumes(cx);
                     // A call isn't rejoined after signing out.
                     self.forget_call(cx);
                     // Nor is what this account last shared offered to the next one.
-                    if let Some(services) = &self.services {
+                    if let Some(services) = self.services(cx) {
                         services.screens.forget_pick();
                     }
                 }
@@ -1302,9 +1462,8 @@ impl AppRoot {
                 }
                 self.close_viewer(Some(window), cx);
                 self.shell = None;
-                self.pane = None;
-                self.pane_subscription = None;
-                self.drop_inbox();
+                self.server_root
+                    .update(cx, |server, cx| server.end_session(cx));
                 self.drop_account();
                 // Spelling accepts no account's own words until the next one's are read.
                 spelling::forget_personal_words(cx);
@@ -1312,15 +1471,11 @@ impl AppRoot {
                 // this one's switch carries over.
                 self.media_apply_third_party(false, cx);
                 self.drop_calls();
-                self.drop_replay();
-                self.drop_community();
-                self.drop_roles();
-                self.drop_moderation();
                 // A change of server still asking in Settings has no session to leave any more.
                 self.close_change_server(cx);
                 // This session's notices go with it: none waits on the sign-in screen.
                 let toasts = self.toasts();
-                for id in [replay::REPLAY_TOAST, account::INVITE_NOTICE] {
+                for id in [replay::REPLAY_TOAST, server_account::INVITE_NOTICE] {
                     toasts.dismiss(id, cx);
                 }
                 // Why the last session ended, in core's words for it: no notice for a sign-out
@@ -1339,7 +1494,7 @@ impl AppRoot {
                 if notice.is_some()
                     && let Some((url, name)) = self.server.clone()
                 {
-                    let step = self.sign_in_step(url, name, notice);
+                    let step = self.sign_in_step(url, name, notice, cx);
                     auth.update(cx, |auth, cx| auth.set_step(step, cx));
                 }
                 auth.update(cx, |auth, cx| auth.set_session(session.clone(), cx));
@@ -1355,7 +1510,7 @@ impl AppRoot {
 
     fn build_auth(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<AuthScreen> {
         let step = match self.server.clone() {
-            Some((url, name)) => self.sign_in_step(url, name, None),
+            Some((url, name)) => self.sign_in_step(url, name, None, cx),
             None => AuthStep::ServerUrl {
                 testing: false,
                 error: None,
@@ -1392,7 +1547,7 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(services) = &self.services else {
+        let Some(services) = self.services(cx) else {
             return;
         };
         let (core, exec) = (services.core.clone(), services.exec.clone());
@@ -1431,16 +1586,9 @@ impl AppRoot {
     /// The conversation pane for this session. Built per session: nothing of the last one (its
     /// conversation, rows, drafts, threads, unread marker) may reach the next, and a conversation
     /// shown again must be opened in core again, since signing out forgot it there.
-    fn build_pane(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<ConversationPane> {
-        let services = self
-            .services
-            .as_ref()
-            .expect("the pane is built once core is");
-        let media = self.media.clone().expect("media is set up with core");
+    fn build_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let services = self.services(cx).expect("the pane is built once core is");
+        let media = self.media(cx).expect("media is set up with core");
         let opener = cx.entity().downgrade();
         let open_attachment: crate::conversation::OpenAttachment =
             Rc::new(move |attachments, index, how, window, cx| {
@@ -1462,6 +1610,7 @@ impl AppRoot {
         let (core, exec) = (services.core.clone(), services.exec.clone());
         let (time, scrollbar) = (self.config.time, self.config.scrollbar);
         let clock = self.config.clock.clone();
+        let (players, recent) = (self.players.clone(), self.recent_emoji(cx));
         let pane = cx.new(|cx| {
             ConversationPane::new(
                 core,
@@ -1469,17 +1618,20 @@ impl AppRoot {
                 time,
                 scrollbar,
                 media,
-                self.players.clone(),
+                players,
                 open_attachment,
                 server_url,
                 window,
                 cx,
             )
             .with_clock(clock)
-            .with_recent_emoji(self.recent_emoji())
+            .with_recent_emoji(recent)
         });
-        self.pane_subscription = Some(cx.subscribe_in(&pane, window, Self::on_pane_event));
-        pane
+        let subscription = cx.subscribe_in(&pane, window, Self::on_pane_event);
+        self.server_root.update(cx, |server, _| {
+            server.pane = Some(pane);
+            server.pane_subscription = Some(subscription);
+        });
     }
 
     fn build_shell(
@@ -1488,7 +1640,7 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<Shell> {
-        let pane = self.pane.clone().expect("the pane exists once core does");
+        let pane = self.pane(cx).expect("the pane exists once core does");
         let stage = self.stage.clone().expect("the stage exists once core does");
         let root = cx.entity().downgrade();
         let content_core = core.clone();
@@ -1515,7 +1667,7 @@ impl AppRoot {
         );
         let connection = core.connection();
         // Leave community: core's call on the net runtime, its refusal back to the question.
-        let leave = self.services.as_ref().map(|services| {
+        let leave = self.services(cx).map(|services| {
             let (exec, leave_core) = (services.exec.clone(), core.clone());
             let slot: semaphore_ui::shell::LeaveCommunitySlot =
                 Rc::new(move |community_id, _, cx| {
@@ -1540,9 +1692,9 @@ impl AppRoot {
         let settings_notice: semaphore_ui::shell::UpdateBannerSlot =
             std::rc::Rc::new(move |_, cx: &mut App| {
                 let root = notice_root.upgrade()?;
-                root.read(cx).settings_notice_element(notice_root.clone())
+                root.read(cx).frame_notices(notice_root.clone(), cx)
             });
-        let last_channels = self.last_channels();
+        let last_channels = self.last_channels(cx);
         let bar_root = cx.entity().downgrade();
         let card_root = cx.entity().downgrade();
         let instance_label = self
@@ -1550,6 +1702,7 @@ impl AppRoot {
             .as_ref()
             .map(|(url, _)| server_label(url))
             .unwrap_or_default();
+        let server_id = self.server_id(cx);
         let shell = cx.new(|cx| {
             // The frame's call slot (B11): the call bar, with the call surface above it, wherever
             // the user is but the call's own view; the voice notice after a call.
@@ -1566,6 +1719,7 @@ impl AppRoot {
                 root.update(cx, |root, cx| root.call_card(stage_shown, window, cx))
             });
             let shell = Shell::new(
+                &server_id,
                 Rc::new(CoreSource::new(core.clone())),
                 Route::Home,
                 content,
@@ -1588,6 +1742,9 @@ impl AppRoot {
         });
         self._subscriptions
             .push(cx.subscribe_in(&shell, window, Self::on_shell_event));
+        let followed = shell.clone();
+        self.server_root
+            .update(cx, |server, _| server.shell = Some(followed));
         shell
     }
 
@@ -1613,7 +1770,7 @@ impl AppRoot {
         };
         match event.clone() {
             PaneEvent::SidePanel { panel, over_chat } => {
-                if self.pane_side_panel(panel.is_some()) {
+                if self.pane_side_panel(panel.is_some(), cx) {
                     shell.update(cx, |shell, cx| {
                         if over_chat {
                             shell.set_side_panel_over_chat(panel, cx)
@@ -1659,14 +1816,16 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(core) = self.core() else {
+        let Some(core) = self.core(cx) else {
             return;
         };
         match event {
             ShellEvent::Retry => core.retry_failed(),
             ShellEvent::MarkCommunityRead { .. }
             | ShellEvent::MarkChannelRead { .. }
-            | ShellEvent::SetChannelLevel { .. } => self.channel_action(event, window, cx),
+            | ShellEvent::SetChannelLevel { .. } => self
+                .server_root
+                .update(cx, |server, cx| server.channel_action(event, window, cx)),
             ShellEvent::SignOut => self.sign_out(cx),
             ShellEvent::OpenShortcuts => self.u9_toggle_sheet(window, cx),
             ShellEvent::OpenAbout => self.open_about(window, cx),
@@ -1677,29 +1836,38 @@ impl AppRoot {
             ShellEvent::Navigated(route) => {
                 self.inbox_navigated(route, cx);
                 self.account_navigated(route, window, cx);
-                self.community_navigated(route, window, cx);
-                self.admin_navigated(route, window, cx);
+                let max_file_bytes = self.max_file_bytes();
+                self.server_root.update(cx, |server, cx| {
+                    server.community_navigated(route, max_file_bytes, window, cx);
+                    server.admin_navigated(route, window, cx);
+                });
                 self.media_navigated(route, window, cx);
                 self.u9_navigated(route, window, cx);
                 self.prejoin_navigated(route, window, cx);
             }
             ShellEvent::OpenCommunitySettings { community_id } => {
-                self.open_community_settings(community_id.clone(), None, cx)
+                self.server_root.update(cx, |server, cx| {
+                    server.open_community_settings(community_id.clone(), None, cx)
+                })
             }
             ShellEvent::CreateChannel { community_id } => {
-                self.create_channel(community_id.clone(), window, cx)
+                self.server_root.update(cx, |server, cx| {
+                    server.create_channel(community_id.clone(), window, cx)
+                })
             }
             ShellEvent::MemberMenu {
                 community_id,
                 user_id,
                 position,
-            } => self.open_member_menu(
-                community_id.clone(),
-                user_id.clone(),
-                Some(*position),
-                window,
-                cx,
-            ),
+            } => self.server_root.update(cx, |server, cx| {
+                server.open_member_menu(
+                    community_id.clone(),
+                    user_id.clone(),
+                    Some(*position),
+                    window,
+                    cx,
+                )
+            }),
             ShellEvent::VoicePersonMenu {
                 community_id,
                 channel_id,
@@ -1718,7 +1886,9 @@ impl AppRoot {
                 self.open_profile(user_id.clone(), ProfileFrom::Here, window, cx)
             }
             ShellEvent::WatchStream { watch, on } => self.set_watching(watch.clone(), *on, cx),
-            ShellEvent::OpenNotifications => self.toggle_centre(cx),
+            ShellEvent::OpenNotifications => self
+                .server_root
+                .update(cx, |server, cx| server.toggle_centre(cx)),
             ShellEvent::OpenInbox => self.inbox_opened(cx),
             // A voice room row's press, for a room you aren't in: join it; the row opens its
             // route as well, so the call view follows.
@@ -1726,19 +1896,20 @@ impl AppRoot {
                 self.join_from_card(channel_id.clone(), window, cx)
             }
             ShellEvent::OpenPins => {
-                if let Some(pane) = &self.pane {
+                if let Some(pane) = self.pane(cx) {
                     pane.update(cx, |pane, cx| pane.show_pins(window, cx));
                 }
             }
             ShellEvent::OpenSearch => {
-                if let Some(pane) = &self.pane {
+                if let Some(pane) = self.pane(cx) {
                     pane.update(cx, |pane, cx| pane.show_search(window, cx));
                 }
             }
             ShellEvent::CloseSidePanel => {
-                if self.centre_open() {
-                    self.close_centre(cx);
-                } else if let Some(pane) = &self.pane {
+                if self.centre_open(cx) {
+                    self.server_root
+                        .update(cx, |server, cx| server.close_centre(cx));
+                } else if let Some(pane) = self.pane(cx) {
                     pane.update(cx, |pane, cx| pane.close_side(cx));
                 }
             }
@@ -1746,7 +1917,8 @@ impl AppRoot {
     }
 
     fn sign_out(&mut self, cx: &mut Context<Self>) {
-        if let Some(services) = &self.services {
+        self.cancel_downloads(cx);
+        if let Some(services) = self.services(cx) {
             let core = services.core.clone();
             services.exec.fire(async move {
                 if let Err(error) = core.sign_out().await {
@@ -1789,8 +1961,7 @@ impl AppRoot {
             VoiceRequest::OpenShareDialog(kind) => {
                 let saved = self.settings.get().voice.screen_share;
                 let audio_supported = self
-                    .services
-                    .as_ref()
+                    .services(cx)
                     .is_some_and(|services| services.engine.can_share_system_audio());
                 let mode = match kind {
                     PickerKind::System => ShareMode::Portal,
@@ -1804,8 +1975,7 @@ impl AppRoot {
                     mode,
                 );
                 if self
-                    .services
-                    .as_ref()
+                    .services(cx)
                     .is_some_and(|services| services.screens.can_repeat())
                 {
                     model.offer_again();
@@ -1961,6 +2131,7 @@ impl AppRoot {
         };
         let settings = share_settings_of(model);
         self.update_settings(cx, |s| s.voice.screen_share = settings);
+        self.apply_replay_settings(cx);
     }
 
     /// Share: closes the dialog and starts the share the dialog describes.
@@ -1973,6 +2144,7 @@ impl AppRoot {
         };
         let settings = share_settings_of(&model);
         self.update_settings(cx, |s| s.voice.screen_share = settings);
+        self.apply_replay_settings(cx);
         if let Some(voice) = &self.voice {
             voice.start_share(model.request());
         }
@@ -1981,8 +2153,8 @@ impl AppRoot {
 
     /// The narrow bar's "more": the screen share, which has no room on the bar, and settings.
     fn more_dialog(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let screen = self.stage_model().controls().map(|c| c.screen);
-        let recording = self.core().is_some_and(|core| {
+        let screen = self.stage_model(cx).controls().map(|c| c.screen);
+        let recording = self.core(cx).is_some_and(|core| {
             matches!(
                 core.voice().replay,
                 semaphore_core::model::ReplayState::Recording { .. }
@@ -2143,9 +2315,12 @@ fn content(
         }
         // UI freeze: WP's pre-join, when it has one.
         (_, Some(channel))
-            if let Some(element) = root
-                .upgrade()
-                .and_then(|root| root.read(cx).prejoin_voice_channel(channel, cx)) =>
+            if let Some(element) = root.upgrade().and_then(|root| {
+                root.read(cx)
+                    .server_root
+                    .read(cx)
+                    .prejoin_voice_channel(channel, cx)
+            }) =>
         {
             element
         }
@@ -2194,7 +2369,7 @@ fn content(
         (route @ Route::Admin { .. }, _)
             if let Some(element) = root
                 .upgrade()
-                .and_then(|root| root.read(cx).admin_content(route, cx)) =>
+                .and_then(|root| root.read(cx).server_root.read(cx).admin_content(route, cx)) =>
         {
             element
         }
@@ -2212,7 +2387,12 @@ fn content(
         }
         (route @ Route::CommunitySettings { .. }, _) => root
             .upgrade()
-            .and_then(|root| root.read(cx).community_content(route, cx))
+            .and_then(|root| {
+                root.read(cx)
+                    .server_root
+                    .read(cx)
+                    .community_content(route, cx)
+            })
             .unwrap_or_else(|| placeholder("Loading".into(), "")),
         // B14: the inbox's quiet centre ("Your inbox"), also for `/notifications` (its Mentions
         // tab); a conversation has its own screen.
@@ -2221,7 +2401,10 @@ fn content(
             InboxHome::new()
                 .on_new_message(move |window, cx| {
                     open_root
-                        .update(cx, |root, cx| root.open_create_dm(window, cx))
+                        .update(cx, |root, cx| {
+                            root.server_root
+                                .update(cx, |server, cx| server.open_create_dm(window, cx))
+                        })
                         .ok();
                 })
                 .into_any_element()
@@ -2375,19 +2558,32 @@ impl AppRoot {
             .capture_key_up(cx.listener(Self::ptt_key_up));
         if let Some(shell) = &self.shell {
             let mut overlays = self.inbox_overlays(cx);
-            overlays.extend(self.account_overlays(cx));
+            overlays.extend(
+                self.server_root
+                    .update(cx, |server, cx| server.account_overlays(cx)),
+            );
             overlays.extend(self.calls_overlays(window, cx));
-            overlays.extend(self.replay_overlays(cx));
-            overlays.extend(self.community_overlays(cx));
-            overlays.extend(self.roles_overlays(cx));
-            overlays.extend(self.moderation_overlays(cx));
-            overlays.extend(self.admin_overlays(cx));
+            overlays.extend(self.server_root.read(cx).replay_overlays());
+            overlays.extend(self.server_root.update(cx, |server, cx| {
+                let mut overlays = server.community_overlays(cx);
+                overlays.extend(server.roles_overlays(cx));
+                overlays.extend(server.moderation_overlays(cx));
+                overlays.extend(server.admin_overlays(cx));
+                overlays
+            }));
             overlays.extend(self.media_overlays(cx));
             overlays.extend(self.u9_overlays(cx));
-            let share_overlay = self
-                .share
-                .clone()
-                .map(|share| self.share_dialog(&share, window, cx).into_any_element());
+            let share_overlay = self.share.clone().map(|mut share| {
+                // Here, so the line follows the length and the server as they are now.
+                let records_here = self
+                    .services(cx)
+                    .is_some_and(|services| services.local_replays.is_some());
+                share.replay = records_here.then(|| {
+                    let minutes = self.settings.get().voice.replay_minutes;
+                    share_replay(&share, minutes, self.clip_limit(cx))
+                });
+                self.share_dialog(&share, window, cx).into_any_element()
+            });
             return root
                 .child(shell.clone())
                 .children(overlays)
@@ -2585,6 +2781,31 @@ mod share_tests {
     }
 
     #[test]
+    fn the_replay_line_follows_the_quality_length_and_limit() {
+        let mut model =
+            ShareDialogModel::new(ShareResolution::P1080, 60, true, true, ShareMode::Portal);
+        let limit = Some(1024 * 1024 * 1024);
+        let line = |model: &ShareDialogModel, minutes, limit| {
+            let mut model = model.clone();
+            model.replay = Some(share_replay(&model, minutes, limit));
+            model.replay_line().unwrap_or_default()
+        };
+        // The figure the settings give for the same quality.
+        assert_eq!(
+            share_replay(&model, 20, limit).bits_per_second,
+            crate::local_replays::quality_bits(ShareResolution::P1080, 60, true)
+        );
+        assert!(line(&model, 20, limit).contains("1.4 GB"));
+        assert!(line(&model, 20, limit).contains("about 15 minutes"));
+        assert!(line(&model, 10, limit).contains("A full 10-minute clip"));
+        assert!(!line(&model, 20, None).contains("fit"));
+        model.set_fps(30);
+        assert!(line(&model, 20, limit).contains("829 MB"));
+        model.set_resolution(ShareResolutionChoice::Source);
+        assert!(line(&model, 20, limit).contains("depends on the size"));
+    }
+
+    #[test]
     fn the_dialog_choices_are_the_saved_defaults_and_the_request() {
         let mut model = ShareDialogModel::new(
             semaphore_core::model::ShareResolution::P720,
@@ -2611,6 +2832,8 @@ mod downloads_tests;
 mod quit_tests;
 #[cfg(test)]
 mod reopen_tests;
+#[cfg(test)]
+mod server_events_tests;
 #[cfg(test)]
 mod servers_tests;
 #[cfg(test)]

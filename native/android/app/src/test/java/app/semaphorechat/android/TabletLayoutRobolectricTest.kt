@@ -87,7 +87,7 @@ class TabletLayoutRobolectricTest {
         listOf(TextChannelItem("general", "general"), TextChannelItem("design", "design")),
         emptyList(),
     )
-    private val palette = KitPalette.fromPacked(List(16) { 0x808080FFL }, dark = true)
+    private val palette = KitPalette.fromPacked(List(17) { 0x808080FFL }, dark = true)
     private val navigator = Navigator(Route.Community("c1"))
     private val width = MutableStateFlow(WidthRange.Wide)
     private val channelLoads = MutableStateFlow<Load<CommunityChannels>>(Load.Ready(channels))

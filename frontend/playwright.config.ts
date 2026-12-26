@@ -80,6 +80,23 @@ export default defineConfig({
       testMatch: /\/e2e\/auth-token-delivery\.spec\.ts$/,
     },
 
+    // Large downloads, where browsers differ most. Chromium runs it in the
+    // `chromium` project.
+    ...(['firefox', 'webkit'] as const).map((browserName) => ({
+      name: `large-downloads-${browserName}`,
+      use: { browserName },
+      testMatch: /\/e2e\/large-downloads\.spec\.ts$/,
+      dependencies: ['setup'],
+    })),
+
+    // An iPhone's Home Screen app runs on WebKit. Chromium runs it in the
+    // `chromium` project.
+    {
+      name: 'installed-app-webkit',
+      use: { browserName: 'webkit' },
+      testMatch: /\/e2e\/installed-app-first-start\.spec\.ts$/,
+    },
+
     // Auth tests — run without saved state so they can test login/register flows
     {
       name: 'auth-tests',

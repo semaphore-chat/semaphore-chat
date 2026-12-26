@@ -6,9 +6,16 @@
  */
 import { useEffect, useState, type JSX } from 'react';
 import { MediaViewer } from '../../../../kit';
-import { viewableImages, type AttachmentOpener } from '../../../../data/chat/useAttachmentOpener';
+import { isLargeFile, useAttachmentBusy, viewableImages, type AttachmentOpener } from '../../../../data/chat/useAttachmentOpener';
 import { useAuthenticatedFile } from '../../../../hooks/useAuthenticatedFile';
+import { useVideoUrl } from '../../../../hooks/useVideoUrl';
+import { ensureFileReachable } from '../../../../utils/fileDownload';
 import { downloadBlob } from '../../../../utils/format';
+import { saveFile, usesShareSheet } from '../../../../utils/saveFile';
+import { fetchWithSession } from '../../../../utils/authenticatedFetch';
+import { getApiUrl } from '../../../../config/env';
+import { showNotice } from '../../../../contexts/noticeChannel';
+import { logger } from '../../../../utils/logger';
 import type { Message } from '../../../../types/message.type';
 
 export interface ViewerRequest {
@@ -29,6 +36,20 @@ export function MessageMediaViewer({ request, opener, onDone }: ViewerProps): JS
   return <ViewerFor key={`${request.message.id}:${request.fileId}`} request={request} opener={opener} onDone={onDone} />;
 }
 
+/** An app on an iPhone's Home Screen: the share sheet, with the picture fetched again (from the browser's cache). */
+async function share(fileId: string, filename: string): Promise<void> {
+  try {
+    const outcome = await saveFile(`file:${fileId}`, filename, async () => {
+      const response = await fetchWithSession(getApiUrl(`/file/${fileId}`));
+      if (!response.ok) throw new Error(`Failed to fetch file: ${response.status}`);
+      return response.blob();
+    });
+    if (outcome === 'tap-again') showNotice('The picture is ready. Press Download again to save it.', 'info');
+  } catch {
+    showNotice('Failed to save the picture', 'error');
+  }
+}
+
 function ViewerFor({ request, opener, onDone }: ViewerProps & { request: ViewerRequest }): JSX.Element {
   const images = viewableImages(request.message.attachments);
   const [index, setIndex] = useState(() => Math.max(0, images.findIndex((f) => f.id === request.fileId)));
@@ -38,10 +59,33 @@ function ViewerFor({ request, opener, onDone }: ViewerProps & { request: ViewerR
   useEffect(() => {
     if (!open) onDone();
   }, [open, onDone]);
-  const { blobUrl, error } = useAuthenticatedFile(current?.id ?? null, { fetchBlob: true, fetchMetadata: false });
+  // A large picture is drawn from its own address, not copied into memory first: asked for by one byte before that,
+  // as the element could neither renew an expired session nor wait.
+  const large = !!current && isLargeFile(current.size);
+  const largeId = large ? current.id : null;
+  const [asked, setAsked] = useState<{ id: string; there: boolean } | null>(null);
+  useEffect(() => {
+    if (largeId === null) return;
+    let live = true;
+    ensureFileReachable(largeId).then(
+      () => live && setAsked({ id: largeId, there: true }),
+      (cause: unknown) => {
+        logger.warn('[chat] could not show a picture', cause);
+        if (live) setAsked({ id: largeId, there: false });
+      },
+    );
+    return () => {
+      live = false;
+      setAsked(null);
+    };
+  }, [largeId]);
+  const answer = largeId !== null && asked?.id === largeId ? asked : null;
+  const address = useVideoUrl(answer?.there ? largeId : null);
+  const busy = useAttachmentBusy(opener, current?.id ?? '');
+  const { blobUrl, error } = useAuthenticatedFile(large ? null : (current?.id ?? null), { fetchBlob: true, fetchMetadata: false });
   const items = images.map((file, i) => ({
     name: file.filename,
-    ...(i === index ? { src: blobUrl ?? undefined, failed: !!error } : {}),
+    ...(i === index ? { src: address ?? blobUrl ?? undefined, failed: !!error || answer?.there === false } : {}),
   }));
   return (
     <MediaViewer
@@ -53,10 +97,11 @@ function ViewerFor({ request, opener, onDone }: ViewerProps & { request: ViewerR
       // Download is there from the start (no reflow), busy until the picture is in.
       onDownload={() => {
         if (!current) return;
-        if (blobUrl) downloadBlob(blobUrl, current.filename);
-        else if (error) opener.open({ id: current.id, name: current.filename, mimeType: current.mimeType ?? '' });
+        if (blobUrl && usesShareSheet()) void share(current.id, current.filename);
+        else if (blobUrl) downloadBlob(blobUrl, current.filename);
+        else if (large || error) opener.download({ id: current.id, name: current.filename, mimeType: current.mimeType ?? '' });
       }}
-      downloading={!blobUrl && !error}
+      downloading={busy || (!large && !blobUrl && !error)}
     />
   );
 }

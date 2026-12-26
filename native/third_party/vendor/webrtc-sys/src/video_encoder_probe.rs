@@ -5,7 +5,7 @@
 
 #[cxx::bridge(namespace = "livekit_ffi")]
 pub mod ffi {
-    /// One simulcast layer. Layers go low to high, like RTP encodings.
+    /// One simulcast layer, in the order the encoder is given them.
     #[derive(Debug, Clone)]
     pub struct EncoderProbeLayer {
         pub width: u32,
@@ -61,5 +61,13 @@ pub mod ffi {
         include!("livekit/video_encoder_probe.h");
 
         fn encode_probe(config: &EncoderProbeConfig) -> Result<EncoderProbeResult>;
+
+        /// `encode_probe` for an encoder marked for the tap `tap`, with the
+        /// layers at the indices in `inactive_layers` switched off.
+        fn encode_probe_tapped(
+            config: &EncoderProbeConfig,
+            tap: u64,
+            inactive_layers: &[u32],
+        ) -> Result<EncoderProbeResult>;
     }
 }

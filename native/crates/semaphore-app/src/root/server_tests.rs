@@ -265,7 +265,7 @@ fn the_typed_name_waits_for_the_sign_out_to_finish(cx: &mut TestAppContext) {
     });
 }
 
-pub(in crate::root) struct TestSecrets;
+pub(crate) struct TestSecrets;
 impl SecretStore for TestSecrets {
     fn load(&self, _: String) -> Result<Option<String>, CoreError> {
         Ok(None)
@@ -278,7 +278,7 @@ impl SecretStore for TestSecrets {
     }
 }
 
-pub(in crate::root) struct TestClock;
+pub(crate) struct TestClock;
 impl Clock for TestClock {
     fn now_ms(&self) -> u64 {
         1_000_000
@@ -435,8 +435,10 @@ fn a_stale_notice_does_not_leave_the_connect_step_and_the_form_sends_again(
         Arc::new(crate::runtime::Activity::default()),
     );
     let rig = app_rig(cx, false);
-    rig.root.update(cx, |root, _| {
-        root.services = Some(services);
+    rig.root.update(cx, |root, cx| {
+        root.server_root.update(cx, |server, _| {
+            server.services = Some(std::rc::Rc::new(services))
+        });
         root.server = Some((stub.url.clone(), "Old".into()));
     });
     core.ingest(RealtimeEvent::AuthLost {

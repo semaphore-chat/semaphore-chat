@@ -17,12 +17,22 @@ use crate::theme::{self, DEFAULT_BASE, ThemeInput};
 use crate::voice::{VideoFrames, test_card};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use semaphore_core::model::ShareResolution;
 use semaphore_core::model::{
-    AccentColor, Appearance, AppearanceView, CAMERA_TEST_TRACK_SID, LoadState,
-    NotificationSettings, NotificationSettingsView, PrivacyView, SessionRow, SessionsView,
-    SignInMethodsView, ThemeIntensity, ThemeMode,
+    AccentColor, Appearance, AppearanceView, CAMERA_TEST_TRACK_SID, CustomLook, LoadState,
+    NotificationSettings, NotificationSettingsView, PrivacyView, ReplayVoiceSetting, Rgb,
+    SessionRow, SessionsView, SignInMethodsView, ThemeIntensity, ThemeMode, ThemeSettings,
 };
 use semaphore_design::{Intensity, Mode};
+
+/// A story at a phone-narrow width.
+struct Narrow(AnyView);
+
+impl Render for Narrow {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().w(px(360.)).h_full().child(self.0.clone())
+    }
+}
 
 const MIN: i64 = 60 * 1000;
 const DAY: i64 = 24 * 60 * MIN;
@@ -138,6 +148,41 @@ impl Render for ScrolledTo {
     }
 }
 
+const GIB: u64 = 1024 * 1024 * 1024;
+
+/// The voice tab of a computer that records replays, moved down to their length.
+fn replay_length_story(
+    resolution: ShareResolution,
+    fps: u32,
+    minutes: u32,
+    limit: Option<u64>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    let mut state = sample_voice();
+    state.replay_minutes = minutes;
+    state.share.resolution = resolution;
+    state.share.fps = fps;
+    let tab = voice_story(state, sample_devices(), None, window, cx);
+    if let Ok(voice) = tab.clone().downcast::<VoiceVideoSettings>() {
+        voice.update(cx, |voice, cx| {
+            // A 1080p60 share with its sound; nothing for the source's own size.
+            voice.set_local_replay(
+                Some(|share| (share.resolution != ShareResolution::Native).then_some(9_128_000)),
+                cx,
+            );
+            voice.set_replay_limit(limit, cx);
+        });
+    }
+    // The section is the last one: a taller page, moved up to it.
+    let up = if crate::panel::common::is_phone(window) {
+        1700.
+    } else {
+        1600.
+    };
+    cx.new(|_| ScrolledTo { tab, up }).into()
+}
+
 /// The voice tab with Cisco's OpenH264 in `status`.
 fn openh264_story(status: Openh264Status, window: &mut Window, cx: &mut App) -> AnyView {
     let view = voice_story(sample_voice(), sample_devices(), None, window, cx);
@@ -193,6 +238,8 @@ fn appearance_view(
 ) -> AppearanceView {
     AppearanceView {
         state: LoadState::Ready,
+        save_failed: false,
+        saving: false,
         appearance: Appearance {
             mode,
             accent,
@@ -200,6 +247,7 @@ fn appearance_view(
             base: accent.primary(),
             match_system: false,
             load_remote_content: true,
+            themes: None,
         },
     }
 }
@@ -219,6 +267,36 @@ fn privacy_story(view: PrivacyView, mode: Mode, cx: &mut App) -> AnyView {
     cx.new(|cx| {
         let mut settings = PrivacySettings::new(cx);
         settings.set_view(view, cx);
+        settings
+    })
+    .into()
+}
+
+/// Privacy with "Keep my voice out of replays" under the pictures switch.
+fn replay_voice_story(
+    on: bool,
+    available: bool,
+    problem: Option<&str>,
+    mode: Mode,
+    zoom: f32,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    theme::apply(ThemeInput::new(DEFAULT_BASE, mode, Intensity::Minimal), cx);
+    window.set_ui_zoom(zoom, cx);
+    let setting = ReplayVoiceSetting {
+        state: LoadState::Ready,
+        available,
+        on,
+        saving: false,
+        label: semaphore_core::wording::KEEP_VOICE_OUT.into(),
+        note: semaphore_core::wording::KEEP_VOICE_OUT_NOTE.into(),
+        problem: problem.map(str::to_owned),
+    };
+    cx.new(|cx| {
+        let mut settings = PrivacySettings::new(cx);
+        settings.set_view(sample_privacy(true), cx);
+        settings.set_replay_voice(setting, cx);
         settings
     })
     .into()
@@ -259,6 +337,45 @@ fn language_story(
 
 fn appearance_story(view: AppearanceView, window: &mut Window, cx: &mut App) -> AnyView {
     zoomed_appearance_story(view, crate::zoom::DEFAULT_ZOOM, window, cx)
+}
+
+/// A server with themes: the picks of each mode.
+fn themed_view(mode: ThemeMode, dark: Option<&str>, light: Option<&str>) -> AppearanceView {
+    let mut view = appearance_view(mode, AccentColor::Purple, ThemeIntensity::Minimal);
+    view.appearance.themes = Some(ThemeSettings {
+        dark: dark.map(str::to_owned),
+        light: light.map(str::to_owned),
+        custom_base: AccentColor::Purple.primary(),
+        custom_intensity: ThemeIntensity::Minimal,
+        custom_dark: None,
+        custom_light: None,
+        served_mode: None,
+    });
+    view
+}
+
+fn custom_look(base: &str, accent: &str, tint_hundredths: u16, shade: &str) -> CustomLook {
+    CustomLook {
+        base: Rgb::parse(base).expect("a color"),
+        accent: Rgb::parse(accent).expect("a color"),
+        tint_hundredths,
+        shade: shade.into(),
+    }
+}
+
+/// The dark custom look, with an accent too close to its background, so the line shows.
+fn custom_view() -> AppearanceView {
+    let mut view = themed_view(ThemeMode::Dark, None, Some("fresh-paint"));
+    if let Some(own) = &mut view.appearance.themes {
+        own.custom_dark = Some(custom_look("#101418", "#151a22", 260, "rich"));
+    }
+    view
+}
+
+/// The appearance tab drawn in the theme its view stands for.
+fn themed_story(view: AppearanceView, window: &mut Window, cx: &mut App) -> AnyView {
+    theme::apply(super::theme_input(&view.appearance, Mode::Dark), cx);
+    appearance_story(view, window, cx)
 }
 
 fn zoomed_appearance_story(
@@ -654,6 +771,28 @@ pub fn stories() -> Vec<Story> {
             };
             voice_story(VoiceVideoState::default(), devices, None, window, cx)
         }),
+        // Shown only while replays are recorded on this computer: the length, its cost and how
+        // much of it fits the server.
+        Story::new("settings-voice-replay-length", |_, window, cx| {
+            replay_length_story(ShareResolution::P1080, 60, 20, Some(GIB), window, cx)
+        }),
+        Story::new("settings-voice-replay-length-fits", |_, window, cx| {
+            replay_length_story(ShareResolution::P1080, 60, 10, Some(GIB), window, cx)
+        }),
+        Story::new("settings-voice-replay-length-no-limit", |_, window, cx| {
+            replay_length_story(ShareResolution::P1080, 60, 20, None, window, cx)
+        }),
+        Story::new("settings-voice-replay-length-light", |_, window, cx| {
+            theme::apply(
+                ThemeInput::new(DEFAULT_BASE, Mode::Light, Intensity::Minimal),
+                cx,
+            );
+            replay_length_story(ShareResolution::P1080, 60, 20, Some(GIB), window, cx)
+        }),
+        // The source's own size: there is no figure to give.
+        Story::new("settings-voice-replay-length-native", |_, window, cx| {
+            replay_length_story(ShareResolution::Native, 30, 20, Some(GIB), window, cx)
+        }),
         Story::new("settings-voice-soundboard-off", |_, window, cx| {
             let state = VoiceVideoState {
                 soundboard_volume: 0,
@@ -765,6 +904,8 @@ pub fn stories() -> Vec<Story> {
             appearance_story(
                 AppearanceView {
                     state: LoadState::Ready,
+                    save_failed: false,
+                    saving: false,
                     appearance: Appearance::default(),
                 },
                 window,
@@ -784,6 +925,54 @@ pub fn stories() -> Vec<Story> {
                 appearance_view(ThemeMode::Dark, AccentColor::Rose, ThemeIntensity::Vibrant);
             view.appearance.base = semaphore_core::model::Rgb::parse("#e0457b").expect("a colour");
             appearance_story(view, window, cx)
+        }),
+        Story::new("settings-appearance-themes", |_, window, cx| {
+            themed_story(
+                themed_view(ThemeMode::Dark, Some("blue-hour"), Some("fresh-paint")),
+                window,
+                cx,
+            )
+        }),
+        Story::new("settings-appearance-themes-light", |_, window, cx| {
+            themed_story(
+                themed_view(ThemeMode::Light, Some("blue-hour"), Some("fire-truck")),
+                window,
+                cx,
+            )
+        }),
+        Story::new(
+            "settings-appearance-themes-match-system",
+            |_, window, cx| {
+                let mut view =
+                    themed_view(ThemeMode::Dark, Some("ember"), Some("permanent-marker"));
+                view.appearance.match_system = true;
+                themed_story(view, window, cx)
+            },
+        ),
+        Story::new("settings-appearance-themes-custom", |_, window, cx| {
+            themed_story(custom_view(), window, cx)
+        }),
+        Story::new(
+            "settings-appearance-themes-custom-untouched",
+            |_, window, cx| themed_story(themed_view(ThemeMode::Light, None, None), window, cx),
+        ),
+        Story::new("settings-appearance-themes-save-failed", |_, window, cx| {
+            let mut view = themed_view(ThemeMode::Dark, Some("midnight"), None);
+            view.save_failed = true;
+            themed_story(view, window, cx)
+        }),
+        Story::new("settings-appearance-themes-unknown", |_, window, cx| {
+            themed_story(
+                themed_view(ThemeMode::Dark, Some("from-the-future"), None),
+                window,
+                cx,
+            )
+        }),
+        Story::new("settings-appearance-themes-narrow", |_, window, cx| {
+            let view = custom_view();
+            theme::apply(super::theme_input(&view.appearance, Mode::Dark), cx);
+            let tab = appearance_story(view, window, cx);
+            cx.new(|_| Narrow(tab)).into()
         }),
         Story::new("settings-appearance-loading", |_, window, cx| {
             appearance_story(AppearanceView::default(), window, cx)
@@ -812,6 +1001,23 @@ pub fn stories() -> Vec<Story> {
             )
         }),
         // Privacy.
+        Story::new("settings-privacy-voice-recorded", |_, window, cx| {
+            replay_voice_story(false, true, None, Mode::Dark, 1., window, cx)
+        }),
+        Story::new("settings-privacy-voice-kept-out-light", |_, window, cx| {
+            replay_voice_story(true, true, None, Mode::Light, 1., window, cx)
+        }),
+        Story::new("settings-privacy-voice-old-server", |_, window, cx| {
+            let why = semaphore_core::wording::KEEP_VOICE_OUT_UNAVAILABLE;
+            replay_voice_story(false, false, Some(why), Mode::Dark, 1., window, cx)
+        }),
+        Story::new("settings-privacy-voice-not-saved", |_, window, cx| {
+            let why = semaphore_core::wording::KEEP_VOICE_OUT_NOT_SAVED;
+            replay_voice_story(false, true, Some(why), Mode::Dark, 1., window, cx)
+        }),
+        Story::new("settings-privacy-voice-largest-text", |_, window, cx| {
+            replay_voice_story(true, true, None, Mode::Dark, 2., window, cx)
+        }),
         Story::new("settings-privacy-on", |_, _, cx| {
             privacy_story(sample_privacy(true), Mode::Dark, cx)
         }),

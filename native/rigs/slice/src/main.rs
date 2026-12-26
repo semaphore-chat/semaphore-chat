@@ -119,6 +119,7 @@
 //! replies), `thread-box open|closed` (the thread's composer), `webhook S NAME` (the newest row
 //! containing S is a webhook post shown as NAME with its APP tag).
 
+mod clip;
 mod heap;
 mod thumbs;
 mod w13;
@@ -145,6 +146,7 @@ use semaphore_core::platform::{
     CaptureKind, CaptureSource, Clock, CoreError, Notifier, PickerKind, ScreenCapture, SecretStore,
     Thumbnail,
 };
+use semaphore_core::servers::split_tag;
 use semaphore_core::{ConnectionState, NetworkState};
 use semaphore_fake_server::livekit::LiveKit;
 use semaphore_media_livekit::audio::virtual_io::VirtualIo;
@@ -516,6 +518,12 @@ enum W4 {
     StageMode(semaphore_ui::voice::StageMode),
     /// `saved NAME`: a download reached `<data dir>/saved/NAME`, not empty.
     Saved(String),
+    /// `replay buffered N`: the open capture dialog counts at least this many seconds.
+    Buffered(u32),
+    /// `replay grown N`: it counts N seconds more than `remember buffered` noted.
+    Grown(u32),
+    /// `replay share-over`: the open capture dialog holds a buffer whose share has ended.
+    ShareOver,
 }
 
 /// The sound cue a `cue NAME` names.
@@ -640,6 +648,16 @@ enum Step {
     ExpectStoredSession(bool),
     /// Notes the stored refresh token, for `expect stored-session rotated` and the replay.
     RememberStoredSession,
+    /// `remember trim`: the open capture dialog's handles, for `expect clip NAME trimmed`.
+    RememberTrim,
+    /// `remember buffered`: what the open capture dialog counts now.
+    RememberBuffered,
+    /// `expect clip NAME unbroken`: the saved clip's sound, the share's tone, has no gap.
+    ExpectClipUnbroken(String),
+    /// `video end screen`: the shared screen goes away, as when its window closes.
+    VideoEndScreen,
+    /// `expect clip NAME trimmed`: the saved clip against the remembered trim (`clip.rs`).
+    ExpectClip(String),
     /// The stored refresh token is not the one remembered: the server rotated it.
     ExpectStoredSessionRotated,
     /// Presents the remembered (rotated-out) refresh token to the server's refresh endpoint, as
@@ -952,6 +970,13 @@ fn condition(words: &[&str]) -> Result<Condition> {
             count.parse().map_err(|_| anyhow!("watching N"))?,
         )),
         ["saved", name] => Condition::W4(W4::Saved((*name).into())),
+        ["replay", "buffered", seconds] => Condition::W4(W4::Buffered(
+            seconds.parse().map_err(|_| anyhow!("replay buffered N"))?,
+        )),
+        ["replay", "grown", seconds] => Condition::W4(W4::Grown(
+            seconds.parse().map_err(|_| anyhow!("replay grown N"))?,
+        )),
+        ["replay", "share-over"] => Condition::W4(W4::ShareOver),
         ["dialog", name, state @ ("open" | "closed")] => {
             dialog_element(name)?;
             Condition::W4(W4::Dialog((*name).into(), *state == "open"))
@@ -1054,6 +1079,7 @@ fn parse(source: &str) -> Result<Vec<Step>> {
                 room: (*room).into(),
                 identity: (*identity).into(),
             },
+            ["video", "end", "screen"] => Step::VideoEndScreen,
             ["video", "fail-next", what @ ("camera" | "screen"), why] => Step::VideoFailNext {
                 screen: *what == "screen",
                 why: (*why).into(),
@@ -1061,6 +1087,10 @@ fn parse(source: &str) -> Result<Vec<Step>> {
             ["expect", "stored-session", "yes"] => Step::ExpectStoredSession(true),
             ["expect", "stored-session", "no"] => Step::ExpectStoredSession(false),
             ["remember", "stored-session"] => Step::RememberStoredSession,
+            ["remember", "trim"] => Step::RememberTrim,
+            ["remember", "buffered"] => Step::RememberBuffered,
+            ["expect", "clip", name, "unbroken"] => Step::ExpectClipUnbroken((*name).into()),
+            ["expect", "clip", name, "trimmed"] => Step::ExpectClip((*name).into()),
             ["expect", "stored-session", "rotated"] => Step::ExpectStoredSessionRotated,
             ["expect", "old-refresh-token", "refused"] => Step::ExpectOldRefreshRefused,
             ["exec", command] => Step::Exec((*command).into()),
@@ -1273,6 +1303,12 @@ fn parse_rfc3339_ms(text: &str) -> Result<i64> {
     Ok(((days * 24 + hour) * 60 + minute) * 60_000 + second * 1000 + millis)
 }
 
+fn rig_system_audio() -> Arc<dyn semaphore_media_livekit::audio::system::SystemAudioCapture> {
+    let audio = semaphore_media_livekit::testing::FakeSystemAudio::default();
+    *audio.tone.lock().unwrap() = Some(440.);
+    Arc::new(audio)
+}
+
 struct Rig {
     driver: Driver,
     server: String,
@@ -1291,6 +1327,10 @@ struct Rig {
     screens: Arc<RigScreens>,
     /// The refresh token `remember stored-session` noted.
     remembered: Option<String>,
+    /// The trim `remember trim` noted.
+    trim: Option<clip::Trim>,
+    /// The seconds `remember buffered` noted.
+    buffered: Option<u32>,
     /// What the app raised and took down, instead of the desktop's notifications.
     notifier: Arc<RigNotifier>,
     /// Samples the virtual speaker played that weren't silence, since `forget sounds`.
@@ -1421,13 +1461,29 @@ impl Notifier for RigNotifier {
     }
 }
 
+/// A raised tag without the server it names, as the steps write it.
+fn plain(tag: &str) -> &str {
+    split_tag(tag).map_or(tag, |(_, plain)| plain)
+}
+
 impl RigNotifier {
+    /// The tag the app raised for the steps' `tag`.
+    fn raised_as(&self, tag: &str) -> String {
+        self.shown
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|(shown, _)| plain(shown) == tag)
+            .map_or_else(|| tag.to_owned(), |(shown, _)| shown.clone())
+    }
+
     fn is_up(&self, tag: &str) -> bool {
         self.shown
             .lock()
             .unwrap()
             .iter()
-            .any(|(shown, up)| shown == tag && *up)
+            .any(|(shown, up)| plain(shown) == tag && *up)
     }
 
     fn was_shown(&self, tag: &str) -> bool {
@@ -1435,7 +1491,7 @@ impl RigNotifier {
             .lock()
             .unwrap()
             .iter()
-            .any(|(shown, _)| shown == tag)
+            .any(|(shown, _)| plain(shown) == tag)
     }
 
     fn count(&self) -> usize {
@@ -1472,6 +1528,8 @@ impl Rig {
             video: Arc::default(),
             screens: Arc::new(RigScreens),
             remembered: None,
+            trim: None,
+            buffered: None,
             notifier: Arc::default(),
             heard: Arc::default(),
             opened: Rc::default(),
@@ -1559,7 +1617,7 @@ impl Rig {
         let app = self.app()?.clone();
         self.driver
             .cx
-            .update(|cx| app.update(cx, |app, _| app.shutdown()));
+            .update(|cx| app.update(cx, |app, cx| app.shutdown(cx)));
         if let Some(window) = self.driver.window.take() {
             self.driver
                 .cx
@@ -1577,11 +1635,15 @@ impl Rig {
         let config = AppConfig {
             secrets: self.secrets.clone(),
             data_dir: self.data_dir.clone(),
+            cache_dir: self.data_dir.join("cache"),
             watch_os: false,
             // No sound card in a container, and a rig mustn't use the machine's.
             audio: Some(self.virtual_audio()),
             video_sources: Some(self.video.clone()),
             screen_capture: Some(self.screens.clone()),
+            // Local replays record the share's sound: a tone, without PipeWire. Off, the
+            // platform's, which fails here as it always has.
+            system_audio: semaphore_app::local_replays::switched_on().then(rig_system_audio),
             heartbeat: self.heartbeat,
             // On disk in the run's data directory, so a restart reads what the settings saved.
             settings: SettingsStore::load(&self.data_dir),
@@ -1743,6 +1805,28 @@ impl Rig {
             let path = self.data_dir.join("saved").join(name);
             return Ok(std::fs::metadata(path).is_ok_and(|meta| meta.len() > 0));
         }
+        if matches!(condition, W4::Buffered(_) | W4::Grown(_) | W4::ShareOver) {
+            use semaphore_ui::replay::model::BufferStatus;
+            let app = self.app()?.clone();
+            let status = self
+                .driver
+                .cx
+                .update(|cx| app.read(cx).capture_status(cx).map(|seen| seen.status));
+            return Ok(match condition {
+                W4::Buffered(at_least) => matches!(
+                    status,
+                    Some(BufferStatus::Recording { seconds: Some(s) }) if s >= *at_least
+                ),
+                W4::Grown(more) => {
+                    let since = self.buffered.context("remember buffered first")?;
+                    matches!(
+                        status,
+                        Some(BufferStatus::Recording { seconds: Some(s) }) if s >= since + more
+                    )
+                }
+                _ => matches!(status, Some(BufferStatus::Stopped { .. })),
+            });
+        }
         if let W4::KeepAwake(on) = condition {
             return Ok(self
                 .keep_awake
@@ -1762,7 +1846,7 @@ impl Rig {
             let app = self.app()?.clone();
             return Ok(self.driver.cx.update(|cx| {
                 let root = app.read(cx);
-                let watched = root.watched_tracks();
+                let watched = root.watched_tracks(cx);
                 root.stage().is_some_and(|stage| {
                     let frames = stage.read(cx).frames().clone();
                     // Frames that came in since Watch: the track is received again.
@@ -1795,7 +1879,7 @@ impl Rig {
             let watched = self
                 .driver
                 .cx
-                .update(|cx| app.read(cx).watched_tracks().len());
+                .update(|cx| app.read(cx).watched_tracks(cx).len());
             return Ok(watched == *count);
         }
         let app = self.app()?.clone();
@@ -1809,7 +1893,7 @@ impl Rig {
             .all(|camera| camera.stopped());
         self.driver.cx.update(|cx| {
             let root = app.read(cx);
-            let Some(core) = root.core() else {
+            let Some(core) = root.core(cx) else {
                 return Ok(false);
             };
             Ok(match condition {
@@ -1893,7 +1977,10 @@ impl Rig {
                 | W4::SurfaceFrames
                 | W4::Spotlit(_)
                 | W4::StageMode(_)
-                | W4::Saved(_) => {
+                | W4::Saved(_)
+                | W4::Buffered(_)
+                | W4::Grown(_)
+                | W4::ShareOver => {
                     unreachable!("answered above")
                 }
             })
@@ -2001,15 +2088,15 @@ impl Rig {
         let heard = self.heard.load(std::sync::atomic::Ordering::Relaxed);
         Ok(self.driver.cx.update(|cx| {
             let root = app.read(cx);
-            let core = root.core();
+            let core = root.core(cx);
             Some(match condition {
                 Condition::Dm(id) => root
-                    .pane()
+                    .pane(cx)
                     .is_some_and(|pane| semaphore_app::root::inbox::pane_on_dm(pane.read(cx), id)),
                 Condition::Notified(tag) => notifier.is_up(tag),
                 Condition::Withdrawn(tag) => notifier.was_shown(tag) && !notifier.is_up(tag),
                 Condition::NotificationsShown(count) => notifier.count() == *count,
-                Condition::Centre(open) => root.centre_open() == *open,
+                Condition::Centre(open) => root.centre_open(cx) == *open,
                 Condition::Sound(yes) => (heard > 0) == *yes,
                 Condition::Badge(count) => core.is_some_and(|core| core.badge_count() == *count),
                 Condition::Mentions(count) => {
@@ -2044,7 +2131,7 @@ impl Rig {
     fn rows(&mut self) -> Result<(Vec<MessageRow>, Option<Conversation>, bool)> {
         let app = self.app()?.clone();
         Ok(self.driver.cx.update(|cx| {
-            let Some(pane) = app.read(cx).pane() else {
+            let Some(pane) = app.read(cx).pane(cx) else {
                 return (Vec::new(), None, false);
             };
             let pane = pane.read(cx);
@@ -2070,7 +2157,10 @@ impl Rig {
             return Ok(self.requests(name)? == *count);
         }
         if let Condition::FileReady(file_id) = condition {
-            let path = format!("{}file/{file_id}", semaphore_app::files::ASSET_PREFIX);
+            let app = self.app()?.clone();
+            let path = self.driver.cx.update(|cx| {
+                semaphore_app::files::file_path(&app.read(cx).server_id(cx), file_id, false)
+            });
             return Ok(
                 semaphore_app::files::store().have(&path) == semaphore_app::files::Have::Ready
             );
@@ -2157,7 +2247,7 @@ impl Rig {
             _ => {}
         }
         let app = self.app()?.clone();
-        let core = self.driver.cx.update(|cx| app.read(cx).core());
+        let core = self.driver.cx.update(|cx| app.read(cx).core(cx));
         let Some(core) = core else {
             return Ok(false);
         };
@@ -2340,10 +2430,10 @@ impl Rig {
         let app = self.app()?.clone();
         Ok(self.driver.cx.update(|cx| {
             let root = app.read(cx);
-            let core = root.core();
+            let core = root.core(cx);
             // Signed out there's no pane (it's built per session): the conditions on it are
             // false, the rest are someone else's to answer.
-            let Some(pane) = root.pane() else {
+            let Some(pane) = root.pane(cx) else {
                 return w1_condition(condition).then_some(false);
             };
             let pane = pane.read(cx);
@@ -2508,7 +2598,7 @@ impl Rig {
                     }
                 }
                 Condition::ProfileOpen(id) => root.profile_open(cx).as_deref() == Some(id.as_str()),
-                Condition::DesktopSignIn(shown) => root.desktop_sign_in().is_some() == *shown,
+                Condition::DesktopSignIn(shown) => root.desktop_sign_in(cx).is_some() == *shown,
                 _ => return None,
             })
         }))
@@ -2570,7 +2660,7 @@ impl Rig {
         let core = self
             .driver
             .cx
-            .update(|cx| app.read(cx).core())
+            .update(|cx| app.read(cx).core(cx))
             .ok_or_else(|| anyhow!("no core: not signed in"))?;
         // On a runtime of its own, so the rig's thread can wait for it while the app's runs on.
         let revoked = std::thread::spawn(move || {
@@ -2591,7 +2681,7 @@ impl Rig {
         let app = self.app()?.clone();
         let answer = self.driver.cx.update(|cx| {
             let root = app.read(cx);
-            let core = root.core()?;
+            let core = root.core(cx)?;
             let voice = core.voice();
             Some(match condition {
                 Condition::Voice(status) => {
@@ -2717,7 +2807,7 @@ impl Rig {
         self.driver.update(|window, cx| {
             let composer = app
                 .read(cx)
-                .pane()
+                .pane(cx)
                 .and_then(|pane| pane.read(cx).composer().cloned());
             if let Some(composer) = composer {
                 composer.update(cx, |composer, cx| {
@@ -2865,7 +2955,7 @@ impl Rig {
                 let app = self.app()?.clone();
                 let rows = self.driver.cx.update(|cx| {
                     app.read(cx)
-                        .pane()
+                        .pane(cx)
                         .map(|pane| pane.read(cx).thread_rows().to_vec())
                         .unwrap_or_default()
                 });
@@ -2947,7 +3037,7 @@ impl Rig {
         self.driver
             .cx
             .update(|cx| {
-                let list = app.read(cx).pane()?.read(cx).list()?.clone();
+                let list = app.read(cx).pane(cx)?.read(cx).list()?.clone();
                 list.read(cx).point_of(pos)
             })
             .ok_or_else(|| anyhow!("{needle:?} isn't painted"))
@@ -3038,7 +3128,9 @@ impl Rig {
                 } => self.click_row(name, text, *index, *gesture, *at),
                 Step::Os(event) => {
                     let app = self.app()?.clone();
-                    self.driver.cx.update(|cx| app.read(cx).os_event(*event));
+                    self.driver
+                        .cx
+                        .update(|cx| app.read(cx).os_event(*event, cx));
                     Ok(())
                 }
                 Step::Restart => self.restart(),
@@ -3087,7 +3179,7 @@ impl Rig {
                     let (identity, percent) = (identity.clone(), *percent);
                     self.driver
                         .cx
-                        .update(|cx| app.read(cx).core())
+                        .update(|cx| app.read(cx).core(cx))
                         .ok_or_else(|| anyhow!("no core: not signed in"))?
                         .set_screen_share_volume(identity, percent);
                     Ok(())
@@ -3118,6 +3210,45 @@ impl Rig {
                     );
                     Ok(())
                 }
+                Step::VideoEndScreen => {
+                    self.video
+                        .last_screen()
+                        .ok_or_else(|| anyhow!("no screen was shared"))?
+                        .end("the shared window closed");
+                    Ok(())
+                }
+                Step::RememberTrim => {
+                    let app = self.app()?.clone();
+                    let (start, end, length) = self
+                        .driver
+                        .cx
+                        .update(|cx| app.read(cx).capture_status(cx).and_then(|seen| seen.trim))
+                        .ok_or_else(|| anyhow!("no capture dialog with a trim"))?;
+                    self.trim = Some(clip::Trim { start, end, length });
+                    Ok(())
+                }
+                Step::RememberBuffered => {
+                    let app = self.app()?.clone();
+                    let status = self
+                        .driver
+                        .cx
+                        .update(|cx| app.read(cx).capture_status(cx).map(|seen| seen.status));
+                    let Some(semaphore_ui::replay::model::BufferStatus::Recording {
+                        seconds: Some(seconds),
+                    }) = status
+                    else {
+                        bail!("no capture dialog that counts: {status:?}");
+                    };
+                    self.buffered = Some(seconds);
+                    Ok(())
+                }
+                Step::ExpectClipUnbroken(name) => {
+                    clip::expect_unbroken(&self.data_dir.join("saved").join(name))
+                }
+                Step::ExpectClip(name) => clip::expect_trimmed(
+                    &self.data_dir.join("saved").join(name),
+                    self.trim.ok_or_else(|| anyhow!("remember trim first"))?,
+                ),
                 Step::ExpectStoredSessionRotated => {
                     let remembered = self
                         .remembered
@@ -3136,8 +3267,9 @@ impl Rig {
                 Step::ExpectRustHeap { max_mib } => self.expect_rust_heap(*max_mib),
                 Step::NotificationClick(tag) => {
                     let app = self.app()?.clone();
+                    let tag = self.notifier.raised_as(tag);
                     self.driver.update(|window, cx| {
-                        app.update(cx, |root, cx| root.open_notification(tag, window, cx))
+                        app.update(cx, |root, cx| root.open_notification(&tag, window, cx))
                     })
                 }
                 Step::Link(url) => {
@@ -3182,7 +3314,7 @@ impl Rig {
                     let list = self
                         .driver
                         .cx
-                        .update(|cx| app.read(cx).pane()?.read(cx).list().cloned())
+                        .update(|cx| app.read(cx).pane(cx)?.read(cx).list().cloned())
                         .ok_or_else(|| anyhow!("no message list: open a conversation"))?;
                     self.driver.cx.update(|cx| {
                         list.update(cx, |list, cx| {
@@ -3228,7 +3360,16 @@ impl Rig {
                     )?;
                     let wanted: Value =
                         serde_json::from_str(value).unwrap_or_else(|_| Value::from(value.as_str()));
-                    match saved.pointer(pointer) {
+                    // What is kept per person has the account in its key
+                    // (`"<server> <me> <them>"`); a step names them alone.
+                    let per_account = || {
+                        let (map, id) = pointer.rsplit_once('/')?;
+                        let theirs = format!(" {id}");
+                        let entries = saved.pointer(map)?.as_object()?;
+                        let (_, found) = entries.iter().find(|(key, _)| key.ends_with(&theirs))?;
+                        Some(found)
+                    };
+                    match saved.pointer(pointer).or_else(per_account) {
                         Some(found) if *found == wanted => Ok(()),
                         found => Err(anyhow!(
                             "settings.json {pointer} is {found:?}, not {wanted}"
@@ -3404,7 +3545,7 @@ fn main() -> Result<()> {
     if let Some(app) = rig.app.clone() {
         rig.driver
             .cx
-            .update(|cx| app.update(cx, |app, _| app.shutdown()));
+            .update(|cx| app.update(cx, |app, cx| app.shutdown(cx)));
     }
     result
 }

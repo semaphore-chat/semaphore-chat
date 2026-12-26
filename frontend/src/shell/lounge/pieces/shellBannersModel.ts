@@ -16,6 +16,8 @@ export interface ShellBannersModel {
   signIn: { message: string; onDismiss(): void } | null;
   /** A new web version is waiting (the service worker); never during a call. */
   webUpdate: { onReload(): void; held?: boolean } | null;
+  /** In the installed app, before notifications were ever asked for: turn them on (asks only on the press). */
+  notifications: { iphone: boolean; onEnable(): void; onDismiss(): void } | null;
   /** The offer to install the app; on iOS the manual steps instead of Install. */
   install: { ios: boolean; onInstall(): void; onDismiss(): void } | null;
   /** The offer of the native app (data/nativeAppNudge); it only shows alone. */
@@ -33,6 +35,7 @@ export const NO_BANNERS: ShellBannersModel = {
   connection: null,
   signIn: null,
   webUpdate: null,
+  notifications: null,
   install: null,
   nativeApp: null,
 };
@@ -43,12 +46,13 @@ export type BannerKind =
   | 'connection'
   | 'signIn'
   | 'webUpdate'
+  | 'notifications'
   | 'install'
   | 'nativeApp'
 ;
 
 /** Quiet notes: shown only when nothing else is. */
-const QUIET: ReadonlySet<BannerKind> = new Set(['install', 'nativeApp']);
+const QUIET: ReadonlySet<BannerKind> = new Set(['notifications', 'install', 'nativeApp']);
 
 /**
  * Most banners at once: two below wide (a phone, a tablet), three at wide; one on a phone while the on-screen
@@ -78,6 +82,7 @@ export function presentBanners(model: ShellBannersModel): BannerKind[] {
   if (model.connection) present.push('connection');
   if (model.signIn) present.push('signIn');
   if (model.webUpdate && model.connection !== 'offline') present.push('webUpdate');
+  if (model.notifications) present.push('notifications');
   if (model.install) present.push('install');
   // Never stacked with another banner.
   if (model.nativeApp && present.length === 0) present.push('nativeApp');

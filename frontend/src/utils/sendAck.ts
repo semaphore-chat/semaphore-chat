@@ -15,9 +15,17 @@ export interface SendResult {
   error?: Error;
 }
 
+/** No answer at all: the server may hold the message since that attempt. */
+export class SendUnansweredError extends Error {}
+
 /** A send the server refused. `message` is the server's, for people to read. */
 export class SendFailedError extends Error {
-  constructor(readonly errorCode: ErrorCode | string, message: string) {
+  constructor(
+    readonly errorCode: ErrorCode | string,
+    message: string,
+    /** How long until the same request can succeed (a slow-mode refusal carries the time left). */
+    readonly retryAfterMs?: number,
+  ) {
     super(message);
     this.name = "SendFailedError";
   }
@@ -25,8 +33,8 @@ export class SendFailedError extends Error {
 
 export function readSendAck(ack: SendAck): SendResult {
   if (ack.ok) return { success: true, messageId: ack.messageId };
-  const { errorCode, message } = ack.error;
-  return { success: false, error: new SendFailedError(errorCode, message) };
+  const { errorCode, message, retryAfterMs } = ack.error;
+  return { success: false, error: new SendFailedError(errorCode, message, retryAfterMs) };
 }
 
 /** Emits a send and resolves with its outcome. Never rejects. */
@@ -42,7 +50,7 @@ export function emitSend(
       settled = true;
       resolve({
         success: false,
-        error: new Error("Message send timed out. Please try again."),
+        error: new SendUnansweredError("Message send timed out. Please try again."),
       });
     }, SEND_ACK_TIMEOUT_MS);
 

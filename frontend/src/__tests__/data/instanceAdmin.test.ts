@@ -172,6 +172,7 @@ const settings = (overrides: Partial<InstanceSettingsResponseDto> = {}): Instanc
   vapidPublicKey: null,
   vapidSubject: null,
   passwordSignIn: true,
+  deviceLinkSignIn: true,
   ...overrides,
 });
 
@@ -190,13 +191,14 @@ describe('admin settings', () => {
     expect(settingsChanges({ ...draft, defaultQuotaGb: 25, maxFileSizeMb: 100 }, settings())).toBe(2);
   });
 
-  it('names a quota below 1 GB and a largest upload outside 1 MB to 1 GB', () => {
+  it('names a quota below 1 GB and a largest upload outside 1 MB to 2047 MB', () => {
     const draft = { ...draftFromSettings(settings()), defaultQuotaGb: 0, maxFileSizeMb: 2048 };
     expect(draftFieldErrors(draft)).toEqual({
       defaultQuotaGb: 'At least 1 GB.',
-      maxFileSizeMb: 'Between 1 MB and 1 GB.',
+      maxFileSizeMb: 'Between 1 MB and 2047 MB.',
     });
     expect(draftFieldErrors({ ...draft, name: ' ', defaultQuotaGb: 5, maxFileSizeMb: 5 })).toEqual({ name: 'Give the instance a name.' });
+    expect(draftFieldErrors({ ...draft, name: 'x', defaultQuotaGb: 5, maxFileSizeMb: 2047 })).toEqual({});
   });
 });
 

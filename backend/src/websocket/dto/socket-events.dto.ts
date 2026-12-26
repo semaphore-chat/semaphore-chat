@@ -284,6 +284,12 @@ export class DmVoiceUserJoinedPayloadDto {
   user: VoicePresenceUserDto;
 }
 
+export class DmVoiceUserUpdatedPayloadDto {
+  dmGroupId: string;
+  userId: string;
+  user: VoicePresenceUserDto;
+}
+
 export class DmVoiceUserLeftPayloadDto {
   dmGroupId: string;
   userId: string;
@@ -336,6 +342,8 @@ export class ReplayClipReadyPayloadDto {
 export class ReplayClipFailedPayloadDto {
   jobId: string;
   error: string;
+  /** The clip, when it was saved to the library but not posted */
+  clipId?: string;
 }
 
 export class ChannelsReorderedPayloadDto {

@@ -40,6 +40,7 @@ class SessionAnswerActions(
     private val core: SemaphoreCore,
     private val voice: VoiceStore,
     private val micGranted: () -> Boolean,
+    private val server: () -> String? = { null },
 ) : AnswerActions {
     @Volatile
     var incoming: IncomingCalls? = null
@@ -58,7 +59,7 @@ class SessionAnswerActions(
 
     // The process's scope: the notification must go after the session has.
     override fun closeScreen(ring: Ring) {
-        TelecomRuntime.scope.launch(notifications) { IncomingCallNotification.withdrawAnswering(context, ring.dmGroupId) }
+        TelecomRuntime.scope.launch(notifications) { IncomingCallNotification.withdrawAnswering(context, ring.dmGroupId, ring.server) }
     }
 
     override suspend fun join(ring: Ring, video: Boolean): AnsweredJoin =
@@ -74,7 +75,7 @@ class SessionAnswerActions(
 
     /** The ring first: core stops it in the same change that puts us in the room, never before. */
     override fun core(dmGroupId: String): AnswerEvent.CoreChanged {
-        val ring = core.incomingCall()?.let { Ring.of(it, RingTokens.get(it.dmGroupId)) }
+        val ring = core.incomingCall()?.let { server().let { id -> Ring.of(it, RingTokens.get(it.dmGroupId, id), id) } }
         val view = core.voice()
         return AnswerEvent.CoreChanged(
             ring = ring,
@@ -86,11 +87,16 @@ class SessionAnswerActions(
     override fun stopRing(dmGroupId: String) = core.stopRingFor(dmGroupId)
 
     override suspend fun decline(ring: Ring) =
-        RingDecline.decline(context, ring.dmGroupId, ring.declineToken ?: RingTokens.get(ring.dmGroupId))
+        RingDecline.decline(
+            context,
+            ring.dmGroupId,
+            ring.declineToken ?: RingTokens.get(ring.dmGroupId, ring.server),
+            ring.server,
+        )
 
     override fun missed(ring: Ring) {
         TelecomRuntime.scope.launch(notifications) {
-            IncomingCallNotification.showMissed(context, ring.dmGroupId, ring.callerName)
+            IncomingCallNotification.showMissed(context, ring.dmGroupId, ring.callerName, ring.server)
         }
     }
 
@@ -113,6 +119,7 @@ class TelecomCoreActions(
     private val voice: VoiceStore,
     private val answering: Answering,
     private val scope: CoroutineScope,
+    private val server: () -> String? = { null },
 ) : CoreActions {
     @Volatile
     var model: AppModel? = null
@@ -123,7 +130,7 @@ class TelecomCoreActions(
     }
 
     override suspend fun decline(dm: String, token: String?) =
-        RingDecline.decline(context, dm, token ?: RingTokens.get(dm))
+        server().let { RingDecline.decline(context, dm, token ?: RingTokens.get(dm, it), it) }
 
     override suspend fun leave(dm: String) {
         if (!answering.hungUp(dm)) voice.leaveDm(dm)
@@ -195,13 +202,15 @@ class TelecomSession(
     private val voice: VoiceStore,
     scope: CoroutineScope,
     private val audioOwnership: CallAudioOwnership = CallAudioOwnership(),
+    /** The id of the session's server. */
+    private val server: () -> String?,
     private val micGranted: () -> Boolean,
 ) {
     // One line for both, so an answer and the ring it ends never cross.
     private val dispatcher = Dispatchers.Default.limitedParallelism(1)
-    private val answerActions = SessionAnswerActions(context, core, voice, micGranted)
+    private val answerActions = SessionAnswerActions(context, core, voice, micGranted, server)
     val answering = Answering(answerActions, scope, dispatcher)
-    private val coreActions = TelecomCoreActions(context, AndroidVoiceCore(core), voice, answering, scope)
+    private val coreActions = TelecomCoreActions(context, AndroidVoiceCore(core), voice, answering, scope, server)
 
     // The process's scope: what Telecom is told at the session's end must still be said.
     val controller = TelecomCallController(
@@ -229,6 +238,7 @@ class TelecomSession(
         model.telecom = controller
         Answers.driver = answering
         TelecomRuntime.controller = controller
+        TelecomRuntime.serverOfController = server
     }
 
     fun signOut() {

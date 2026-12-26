@@ -22,7 +22,7 @@ The backend is a **NestJS** application in `backend/src/` using modular architec
 | `user/` | User CRUD, profiles, avatars, banners |
 | `friends/` | Friend requests, accept/decline/block |
 | `presence/` | Online status tracking (multi-connection aware) |
-| `appearance-settings/` | Theme preferences (accent color, intensity) |
+| `appearance-settings/` | Theme preferences: named themes per mode, a custom look per mode, mode and match-system. A response also carries `baseColor`, `accentColor` and `intensity` for apps without themes |
 
 ### Community & Channels
 

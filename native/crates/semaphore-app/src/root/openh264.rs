@@ -33,7 +33,7 @@ impl AppRoot {
     /// start or when the switch is turned off and on, not on every other change.
     pub(super) fn sync_openh264(&mut self, cx: &mut Context<Self>) {
         let on = self.settings.get().voice.openh264;
-        if self.services.is_none() || self.openh264.applied == Some(on) {
+        if self.services(cx).is_none() || self.openh264.applied == Some(on) {
             return;
         }
         self.openh264.applied = Some(on);
@@ -48,7 +48,7 @@ impl AppRoot {
             self.on_openh264_status(Self::openh264_off_status(), cx);
             return;
         }
-        let Some(services) = &self.services else {
+        let Some(services) = self.services(cx) else {
             return;
         };
         // Nothing to fetch (already loaded, not needed, nothing published): say so without starting anything.

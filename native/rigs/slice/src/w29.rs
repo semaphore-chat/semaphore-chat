@@ -61,7 +61,7 @@ impl super::Rig {
                     (community_id.clone(), name.clone(), emoji_id.clone());
                 Ok(self.driver.cx.update(|cx| {
                     let root = app.read(cx);
-                    let Some(core) = root.core() else {
+                    let Some(core) = root.core(cx) else {
                         return false;
                     };
                     core.custom_emojis(community_id)

@@ -24,6 +24,7 @@
 use super::AppRoot;
 use super::account::ProfileFrom;
 use super::calls::{join_failure_class, join_failure_mark};
+use super::server_root::ServerRoot;
 use gpui_kit::*;
 use semaphore_core::CoreEvent;
 use semaphore_core::model::{
@@ -37,7 +38,7 @@ use semaphore_ui::theme::SemTheme;
 use semaphore_ui::voice::prejoin::{PreJoinEvent, PreJoinMarks, PreJoinPanel};
 use std::rc::Rc;
 
-/// WP's state: what it has on screen. Gone with the session.
+/// WP's state for one server: what it has on screen. Gone with the session, but for `joins`.
 #[derive(Default)]
 pub struct PreJoinArea {
     /// The panel for the voice channel the route shows.
@@ -53,7 +54,8 @@ struct Shown {
     community_id: String,
     channel_id: String,
     panel: Entity<PreJoinPanel>,
-    _subscription: Subscription,
+    /// The app's: a Join reaches the microphone in the same turn.
+    _subscription: Option<Subscription>,
 }
 
 /// The room a failed join was for, for the voice notice's Retry.
@@ -69,22 +71,36 @@ pub(super) fn was_left(error: &CoreError) -> bool {
     matches!(error, CoreError::Failed { message } if message == "the call was left while joining")
 }
 
-impl AppRoot {
-    pub(super) fn prejoin_on_core(&mut self, event: &CoreEvent, cx: &mut Context<Self>) {
+impl PreJoinArea {
+    /// The community and channel of the panel on screen.
+    pub(super) fn room(&self) -> Option<(String, String)> {
+        let shown = self.shown.as_ref()?;
+        Some((shown.community_id.clone(), shown.channel_id.clone()))
+    }
+}
+
+impl ServerRoot {
+    /// Signed out: no panel of this session stays. The joins go on counting, so one still on its
+    /// way stays told apart.
+    pub(super) fn drop_prejoin(&mut self) {
+        self.prejoin.shown = None;
+        self.prejoin.pending = None;
+    }
+
+    /// Whether the app is to build the pending panel again: its community's channels came in.
+    fn prejoin_on_core(&mut self, event: &CoreEvent, cx: &mut Context<Self>) -> bool {
         let CoreEvent::ViewChanged { view } = event else {
-            return;
+            return false;
         };
+        let mut build = false;
         match view {
             ViewKey::Voice => self.prejoin_feed(cx),
             ViewKey::Channels { community_id } => {
-                if self
+                build = self
                     .prejoin
                     .pending
                     .as_ref()
-                    .is_some_and(|(community, _)| community == community_id)
-                {
-                    self.prejoin_build_later(cx);
-                }
+                    .is_some_and(|(community, _)| community == community_id);
                 if self
                     .prejoin
                     .shown
@@ -96,27 +112,7 @@ impl AppRoot {
             }
             _ => {}
         }
-    }
-
-    pub(super) fn prejoin_navigated(
-        &mut self,
-        route: &Route,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match route {
-            Route::Channel {
-                community_id,
-                channel_id,
-            } => {
-                self.prejoin.pending = Some((community_id.clone(), channel_id.clone()));
-                self.prejoin_build(window, cx);
-            }
-            _ => {
-                self.prejoin.pending = None;
-                self.prejoin.shown = None;
-            }
-        }
+        build
     }
 
     /// The content for a voice channel this user isn't in; `None` keeps the plain "Join voice".
@@ -156,18 +152,17 @@ impl AppRoot {
         None
     }
 
-    /// The voice notice (a failed join's, or why a call ended), for the rig.
-    pub fn prejoin_notice(&self, _: &App) -> Option<String> {
-        self.voice_notice()
-    }
-
     /// The pending route's panel, if core knows its channel: built for a voice channel, given up
-    /// for any other kind.
-    fn prejoin_build(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// for any other kind. A panel just made is returned, for the app to listen to.
+    pub(super) fn prejoin_build(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<PreJoinPanel>> {
         let (Some(core), Some((community_id, channel_id))) =
             (self.core(), self.prejoin.pending.clone())
         else {
-            return;
+            return None;
         };
         let Some(channel) = core
             .channels(community_id.clone())
@@ -176,20 +171,21 @@ impl AppRoot {
         else {
             // Not loaded yet: `ViewChanged { Channels }` builds it.
             self.prejoin.shown = None;
-            return;
+            return None;
         };
         self.prejoin.pending = None;
         if channel.kind != ChannelKind::Voice {
             self.prejoin.shown = None;
-            return;
+            return None;
         }
+        let mut made = None;
         if self
             .prejoin
             .shown
             .as_ref()
             .is_none_or(|shown| shown.channel_id != channel_id)
         {
-            let time = self.config.time;
+            let time = self.time;
             let media = self.media.clone();
             let panel = cx.new(|cx| {
                 let mut panel = PreJoinPanel::new(window, cx);
@@ -199,29 +195,24 @@ impl AppRoot {
                 }
                 panel
             });
-            let subscription = cx.subscribe_in(&panel, window, Self::on_prejoin_event);
+            made = Some(panel.clone());
             self.prejoin.shown = Some(Shown {
                 community_id,
                 channel_id,
                 panel,
-                _subscription: subscription,
+                _subscription: None,
             });
         }
         self.prejoin_feed(cx);
         cx.notify();
+        made
     }
 
-    /// `prejoin_build` with a window, after the event being handled.
-    fn prejoin_build_later(&self, cx: &mut Context<Self>) {
-        let (handle, root) = (self.window, cx.entity().downgrade());
-        cx.defer(move |cx| {
-            handle
-                .update(cx, |_, window, cx| {
-                    root.update(cx, |root, cx| root.prejoin_build(window, cx))
-                        .ok();
-                })
-                .ok();
-        });
+    /// Keeps the app's subscription with the panel it listens to.
+    pub(super) fn prejoin_listening(&mut self, subscription: Subscription) {
+        if let Some(shown) = &mut self.prejoin.shown {
+            shown._subscription = Some(subscription);
+        }
     }
 
     fn prejoin_feed(&mut self, cx: &mut Context<Self>) {
@@ -247,6 +238,69 @@ impl AppRoot {
             panel.set_view(view, cx);
         });
     }
+}
+
+impl AppRoot {
+    pub(super) fn prejoin_on_core(&mut self, event: &CoreEvent, cx: &mut Context<Self>) {
+        let build = self
+            .server_root
+            .update(cx, |server, cx| server.prejoin_on_core(event, cx));
+        if build {
+            self.prejoin_build_later(cx);
+        }
+    }
+
+    pub(super) fn prejoin_navigated(
+        &mut self,
+        route: &Route,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match route {
+            Route::Channel {
+                community_id,
+                channel_id,
+            } => {
+                let pending = (community_id.clone(), channel_id.clone());
+                self.server_root
+                    .update(cx, |server, _| server.prejoin.pending = Some(pending));
+                self.prejoin_build(window, cx);
+            }
+            _ => self
+                .server_root
+                .update(cx, |server, _| server.drop_prejoin()),
+        }
+    }
+
+    /// The voice notice (a failed join's, or why a call ended), for the rig.
+    pub fn prejoin_notice(&self, _: &App) -> Option<String> {
+        self.voice_notice()
+    }
+
+    fn prejoin_build(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let made = self
+            .server_root
+            .update(cx, |server, cx| server.prejoin_build(window, cx));
+        if let Some(panel) = made {
+            let subscription = cx.subscribe_in(&panel, window, Self::on_prejoin_event);
+            self.server_root
+                .update(cx, |server, _| server.prejoin_listening(subscription));
+            cx.notify();
+        }
+    }
+
+    /// `prejoin_build` with a window, after the event being handled.
+    fn prejoin_build_later(&self, cx: &mut Context<Self>) {
+        let (handle, root) = (self.window, cx.entity().downgrade());
+        cx.defer(move |cx| {
+            handle
+                .update(cx, |_, window, cx| {
+                    root.update(cx, |root, cx| root.prejoin_build(window, cx))
+                        .ok();
+                })
+                .ok();
+        });
+    }
 
     fn on_prejoin_event(
         &mut self,
@@ -258,10 +312,11 @@ impl AppRoot {
         match event {
             PreJoinEvent::Join(options) => self.prejoin_join(*options, window, cx),
             PreJoinEvent::Retry => {
-                if let Some(core) = self.core() {
+                if let Some(core) = self.core(cx) {
                     core.retry_failed();
                 }
-                self.prejoin_feed(cx);
+                self.server_root
+                    .update(cx, |server, cx| server.prejoin_feed(cx));
             }
             PreJoinEvent::OpenProfile { user_id } => {
                 self.open_profile(user_id.clone(), ProfileFrom::Here, window, cx)
@@ -275,11 +330,11 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (Some(services), Some(shown)) = (&self.services, &self.prejoin.shown) else {
+        let shown = self.server_root.read(cx).prejoin.room();
+        let (Some(services), Some((community_id, channel_id))) = (self.services(cx), shown) else {
             return;
         };
         let (core, exec) = (services.core.clone(), services.exec.clone());
-        let (community_id, channel_id) = (shown.community_id.clone(), shown.channel_id.clone());
         let failed = room_of(&channel_id, Some(community_id.clone()));
         if let Some(channel) = core
             .channels(community_id)
@@ -288,9 +343,8 @@ impl AppRoot {
         {
             self.voice_channel_name = channel.name;
         }
-        self.prepare_join();
-        self.prejoin.joins += 1;
-        let join = self.prejoin.joins;
+        self.prepare_join(cx);
+        let join = self.next_join(cx);
         let joining = core.clone();
         let mark = join_failure_mark(&core);
         exec.run(
@@ -304,9 +358,9 @@ impl AppRoot {
                 log::warn!("joining voice: {error}");
                 // Another join since, a leave, or a call that's up anyway: not this one's to say.
                 let idle = this
-                    .core()
+                    .core(cx)
                     .is_none_or(|core| core.voice().status == VoiceStatus::Disconnected);
-                if this.prejoin.joins != join || was_left(&error) || !idle {
+                if this.joins(cx) != join || was_left(&error) || !idle {
                     return;
                 }
                 this.prejoin_fail(failed.clone(), options, mark, cx);
@@ -324,7 +378,7 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         let options = self
-            .core()
+            .core(cx)
             .map_or_else(VoiceJoinOptions::default, |core| self.join_options(&core));
         self.join_from_card_with(channel_id, options, window, cx);
     }
@@ -337,7 +391,7 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(services) = &self.services else {
+        let Some(services) = self.services(cx) else {
             return;
         };
         let (core, exec) = (services.core.clone(), services.exec.clone());
@@ -356,9 +410,8 @@ impl AppRoot {
         }) {
             self.voice_channel_name = channel.name;
         }
-        self.prepare_join();
-        self.prejoin.joins += 1;
-        let join = self.prejoin.joins;
+        self.prepare_join(cx);
+        let join = self.next_join(cx);
         let joining = core.clone();
         let mark = join_failure_mark(&core);
         let failed = room_of(&channel_id, None);
@@ -372,9 +425,9 @@ impl AppRoot {
                 };
                 log::warn!("joining voice: {error}");
                 let idle = this
-                    .core()
+                    .core(cx)
                     .is_none_or(|core| core.voice().status == VoiceStatus::Disconnected);
-                if this.prejoin.joins != join || was_left(&error) || !idle {
+                if this.joins(cx) != join || was_left(&error) || !idle {
                     return;
                 }
                 this.prejoin_fail(failed.clone(), options, mark, cx);
@@ -392,9 +445,21 @@ impl AppRoot {
         mark: Option<u64>,
         cx: &mut Context<Self>,
     ) {
-        let class = self.core().map_or(JoinFailureClass::Unknown, |core| {
+        let class = self.core(cx).map_or(JoinFailureClass::Unknown, |core| {
             join_failure_class(&core, mark)
         });
         self.show_join_failed(room, options, class, cx);
+    }
+
+    /// Counts this join: only the latest one's failure is shown.
+    pub(super) fn next_join(&mut self, cx: &mut Context<Self>) -> u64 {
+        self.server_root.update(cx, |server, _| {
+            server.prejoin.joins += 1;
+            server.prejoin.joins
+        })
+    }
+
+    pub(super) fn joins(&self, cx: &App) -> u64 {
+        self.server_root.read(cx).prejoin.joins
     }
 }

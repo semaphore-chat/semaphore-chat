@@ -883,7 +883,7 @@ object InstanceSettingsLimits {
     const val NAME_MAX = 100
     const val DESCRIPTION_MAX = 500
     const val FILE_MIN_MB = 1L
-    const val FILE_MAX_MB = 1024L
+    const val FILE_MAX_MB = 2047L
     const val QUOTA_MIN_GB = 1L
     const val GIB = 1_073_741_824L
     const val MIB = 1_048_576L
@@ -928,14 +928,14 @@ object InstanceSettingsText {
     const val QUOTA = "Default storage quota (GB)"
     const val QUOTA_HELP = "Default storage quota for new users (at least 1 GB)"
     const val MAX_FILE = "Largest upload (MB)"
-    const val MAX_FILE_HELP = "Largest file users may upload (1 MB to 1 GB)"
+    const val MAX_FILE_HELP = "Largest file a message may carry (1 MB to 2,047 MB)"
     const val SAVE = "Save"
     const val SAVED = "Instance settings saved"
     const val SAVE_FAILED = "Couldn't save the instance settings. Try again."
     fun nameLong() = "Name must be ${InstanceSettingsLimits.NAME_MAX} characters or fewer"
     fun descriptionLong() = "Description must be ${InstanceSettingsLimits.DESCRIPTION_MAX} characters or fewer"
     fun quotaSmall() = "Quota must be at least ${InstanceSettingsLimits.QUOTA_MIN_GB} GB"
-    fun fileLarge() = "Largest upload must be 1,024 MB or less"
+    fun fileLarge() = "Largest upload must be 2,047 MB or less"
     fun fileSmall() = "Largest upload must be at least ${InstanceSettingsLimits.FILE_MIN_MB} MB"
 }
 

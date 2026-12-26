@@ -85,7 +85,7 @@ impl super::Rig {
         let app = self.app()?.clone();
         Ok(self.driver.cx.update(|cx| {
             let root = app.read(cx);
-            let Some(core) = root.core() else {
+            let Some(core) = root.core(cx) else {
                 return false;
             };
             let route = root.shell().map(|shell| shell.read(cx).nav().current());

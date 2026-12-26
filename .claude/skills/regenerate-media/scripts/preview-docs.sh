@@ -47,7 +47,7 @@ mkdir -p "$PREV/src/docs/media"
 cp -a "$OUT/screenshots" "$OUT/video" "$PREV/src/docs/media/"
 [[ -f "$OUT/social.png" ]] && cp -a "$OUT/social.png" "$PREV/src/docs/media/"
 grep -rlF "$RAW_BASE" "$PREV/src/docs" --include='*.md' | while read -r f; do
-  sed -i "s#${RAW_BASE}#/media/#g" "$f"
+  sed -i -E "s#${RAW_BASE}(screenshots/|video/|social\.png)#/media/\1#g" "$f"
 done
 
 echo "building the docs preview (installs mkdocs first, about 30 s) ..."

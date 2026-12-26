@@ -4,6 +4,7 @@
 //! locked keyring means until its unlock prompt is answered. So the window opens first, on a splash,
 //! and everything here is built on a thread of its own, then handed to the main thread.
 
+use crate::local_replays::LocalReplays;
 use crate::runtime::{Activity, Exec, net_runtime};
 use crate::voice::{self, FramesSink};
 use semaphore_core::platform::{Clock, ScreenCapture, SecretStore};
@@ -11,6 +12,7 @@ use semaphore_core::servers::CallSlot;
 use semaphore_core::servers::{self, LAST_SERVER_FILE};
 use semaphore_core::{Core, CoreEvent, EventSink};
 use semaphore_media_livekit::audio::AudioIo;
+use semaphore_media_livekit::audio::system::SystemAudioCapture;
 use semaphore_media_livekit::{DesktopScreenCapture, EngineOptions, LiveKitEngine, VideoSources};
 use semaphore_net::{ClientInfo, HttpBackend, ServerAt, ServerStack, Shared, open_server};
 use std::path::{Path, PathBuf};
@@ -86,10 +88,12 @@ pub struct Services {
     /// Where sound goes: the call's, and the app's own sounds (`sounds`). The rig's virtual device
     /// in rigs and tests.
     pub audio: Arc<dyn AudioIo>,
+    /// Replays recorded on this computer, when switched on (`local_replays`).
+    pub local_replays: Option<Arc<LocalReplays>>,
     /// Kept for the engine's reports and the heartbeat, which hold it weakly.
     _call_slot: Option<Arc<CallSlot>>,
     stack: ServerStack,
-    runtime: Option<tokio::runtime::Runtime>,
+    runtime: std::cell::RefCell<Option<tokio::runtime::Runtime>>,
 }
 
 impl Services {
@@ -100,12 +104,12 @@ impl Services {
     /// a rotation that finished has already queued its write, so waiting on the store last is what
     /// keeps the newest token. Losing it would present an old one next time, which the server's
     /// reuse detection treats as theft and ends the session.
-    pub fn shutdown(&mut self) {
+    pub fn shutdown(&self) {
         // Closing the window during a call leaves it, so the server drops this client from the
         // roster now rather than when presence expires.
         // Any call, a DM's too.
         if self.core.voice().room.is_some()
-            && let Some(runtime) = &self.runtime
+            && let Some(runtime) = self.runtime.borrow().as_ref()
         {
             // Leaving stops the camera and the screen share with it.
             let core = self.core.clone();
@@ -116,8 +120,12 @@ impl Services {
                 log::warn!("leaving the call at exit didn't finish: {left:?}");
             }
         }
+        if let Some(replays) = &self.local_replays {
+            replays.close();
+        }
         self.stack.close();
-        if let Some(runtime) = self.runtime.take() {
+        let runtime = self.runtime.borrow_mut().take();
+        if let Some(runtime) = runtime {
             runtime.shutdown_timeout(Duration::from_secs(2));
         }
         if !self.backend.flush(Duration::from_secs(3)) {
@@ -128,7 +136,7 @@ impl Services {
 
 impl Drop for Services {
     fn drop(&mut self) {
-        if let Some(runtime) = self.runtime.take() {
+        if let Some(runtime) = self.runtime.get_mut().take() {
             runtime.shutdown_background();
         }
     }
@@ -180,14 +188,16 @@ pub(crate) fn test_services(
         exec: Exec::new(runtime.handle().clone(), activity).without_foreground(),
         backend,
         last_server: None,
-        data_dir: PathBuf::new(),
+        // Made by no one: a test that records its server writes nothing, here or in the sources.
+        data_dir: std::env::temp_dir().join(format!("semaphore-app-none-{}", std::process::id())),
         engine,
         frames,
         screens,
         audio,
+        local_replays: None,
         _call_slot: None,
         stack,
-        runtime: Some(runtime),
+        runtime: Some(runtime).into(),
     };
     (services, core)
 }
@@ -203,12 +213,16 @@ pub struct StartOptions {
     pub secrets: Arc<dyn SecretStore>,
     pub clock: Arc<dyn Clock>,
     pub data_dir: PathBuf,
+    /// Where replays recorded on this computer go.
+    pub cache_dir: PathBuf,
     pub audio: Option<Arc<dyn AudioIo>>,
     pub heartbeat: Duration,
     /// Cameras and screens: `None` for the platform's, or the rig's fakes.
     pub video_sources: Option<Arc<dyn VideoSources>>,
     /// The screen list for our picker: `None` for the platform's.
     pub screen_capture: Option<Arc<dyn ScreenCapture>>,
+    /// A screen share's system sound: `None` for the platform's, or the rig's tone.
+    pub system_audio: Option<Arc<dyn SystemAudioCapture>>,
 }
 
 pub fn start(options: StartOptions, activity: Arc<Activity>) -> Started {
@@ -220,6 +234,8 @@ pub fn start(options: StartOptions, activity: Arc<Activity>) -> Started {
         heartbeat,
         video_sources,
         screen_capture,
+        system_audio,
+        cache_dir,
     } = options;
     let (events_sender, events) = async_channel::unbounded();
     let (services_sender, services) = async_channel::bounded(1);
@@ -251,7 +267,8 @@ pub fn start(options: StartOptions, activity: Arc<Activity>) -> Started {
             // decoder, in a build with it.
             engine_options.sound_decoder = crate::player::sound_decoder();
             // A screen share carries the system's audio: everything but our own call.
-            engine_options.system_audio = semaphore_sysaudio::platform_capture().map(Arc::from);
+            engine_options.system_audio =
+                system_audio.or_else(|| semaphore_sysaudio::platform_capture().map(Arc::from));
             let screens: Arc<dyn ScreenCapture> =
                 screen_capture.unwrap_or_else(|| Arc::new(DesktopScreenCapture));
             let engine = Arc::new(LiveKitEngine::new(engine_options));
@@ -275,7 +292,26 @@ pub fn start(options: StartOptions, activity: Arc<Activity>) -> Started {
             handle.attach(stack.core());
             let core = Arc::new(stack.core().clone());
             let frames = voice::wire(&engine, &slot, &runtime, heartbeat, activity.clone());
+            let local_replays = crate::local_replays::switched_on().then(|| {
+                let replays = LocalReplays::new(
+                    engine.clone(),
+                    &cache_dir,
+                    runtime.handle().clone(),
+                    activity.clone(),
+                );
+                replays.start(Arc::downgrade(&core));
+                // This app shows who keeps voices, so its own may be in others' replays.
+                core.set_shows_replay_notice(true);
+                replays
+            });
+            if local_replays.is_none() {
+                // What was recorded while the switch was on doesn't stay.
+                runtime
+                    .handle()
+                    .spawn_blocking(move || crate::local_replays::sweep_left(&cache_dir));
+            }
             let services = Services {
+                local_replays,
                 core,
                 exec: Exec::new(runtime.handle().clone(), activity.clone()),
                 backend: stack.backend().clone(),
@@ -287,7 +323,7 @@ pub fn start(options: StartOptions, activity: Arc<Activity>) -> Started {
                 audio,
                 _call_slot: Some(slot),
                 stack,
-                runtime: Some(runtime),
+                runtime: Some(runtime).into(),
             };
             if services_sender.send_blocking(services).is_err() {
                 log::warn!("the app went away while it was starting");

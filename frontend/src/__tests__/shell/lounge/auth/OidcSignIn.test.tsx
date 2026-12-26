@@ -72,6 +72,7 @@ const settings = (over: Partial<PublicSettingsResponseDto> = {}): PublicSettings
   appBrowserLogin: true,
   apiLevel: 1,
   passwordSignIn: true,
+  deviceLinkSignIn: true,
   oidc: PROVIDER,
   ...over,
 });
@@ -102,6 +103,7 @@ function methods(linked: boolean, hasPassword: boolean) {
       return HttpResponse.json({
         hasPassword,
         passwordSignIn: true,
+        deviceLinkSignIn: true,
         provider: { buttonText: PROVIDER.buttonText, linked, label: 'alice@example.com' },
       });
     }),
@@ -386,6 +388,14 @@ describe('/oidc', () => {
     expect(calls['auth/oidc/confirm-link']).toBeUndefined();
     await user.click(screen.getByRole('button', { name: 'Connect' }));
     expect(await screen.findByTestId('here')).toHaveTextContent('/settings/sessions');
+  });
+
+  it('keeps a confirmed sign-in for the sign-in code, and goes back to Sessions', async () => {
+    resolve({ status: 'confirmed' });
+    rememberAttempt(flow, { purpose: 'confirm', returnTo: '/settings/sessions', codeNonce: 'the-nonce' });
+    render(`/oidc?flow=${flow}`);
+    expect(await screen.findByTestId('here')).toHaveTextContent('/settings/sessions');
+    expect(JSON.parse(sessionStorage.getItem('semaphore:oidc:code-proof')!)).toEqual({ flow, nonce: 'the-nonce' });
   });
 
   it('keeps a confirmed sign-in for the app that is waiting', async () => {

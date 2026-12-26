@@ -7,9 +7,9 @@ hide:
 
 **Self-hosted voice and text chat.**
 
-Semaphore Chat is an open-source communication platform that gives you full control over your data. Built with a modern stack — NestJS, React, PostgreSQL, and LiveKit — it provides real-time messaging, voice and video calls, and community management out of the box.
+Semaphore Chat is an open-source chat app you run yourself: text, voice, video, screen sharing and replay clips. Use the [native apps for Windows, Linux and Android](installation/desktop-app.md) or the web app.
 
-[![Semaphore Chat in action: a message is typed and sent in a community channel, a reaction is added, a thread opens, and then a voice channel shows people talking.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/video/hero.webp){ .no-lightbox loading=lazy }](tour.md)
+[![The desktop app on a community channel, with the Android app beside it.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/native/hero.webp){ .no-lightbox loading=lazy }](tour.md)
 
 [:material-play-circle: Take the tour](tour.md){ .md-button .md-button--primary }
 
@@ -17,14 +17,18 @@ Semaphore Chat is an open-source communication platform that gives you full cont
 
 ## Features
 
-- **Real-time messaging** — WebSocket-powered text channels with mentions, reactions, threads, file attachments, and read receipts
-- **Voice & video calls** — Powered by [LiveKit](https://livekit.io/) with screen sharing and system audio capture on the desktop app. Voice connections persist across page navigation
-- **Replay capture** — Continuously buffers screen share sessions so you can retroactively clip the last 1-10 minutes with a visual trim timeline. Share clips to channels, DMs, or save them to a personal clip library with storage quotas. See [Replay Buffer Architecture](architecture/replay-buffer.md)
-- **Native apps** — [Apps for Windows, Linux and Android](installation/desktop-app.md), with notifications, a system tray on the desktop and automatic updates
-- **Communities** — Create servers with text and voice channels, private channels, direct messages, and group DMs with file attachments
-- **Role-based access control** — Granular permissions at the instance and community level, with community bans, timeouts, and moderation logs
-- **Mobile-friendly** — Responsive design with swipe navigation, mobile-optimized layouts, PWA support with push notifications
-- **Self-hosted** — Run on your own infrastructure with [Docker Compose](installation/docker-compose.md) or [Kubernetes](installation/kubernetes.md). Your data stays yours
+- **Native apps**: [Windows, Linux and Android](installation/desktop-app.md), with notifications, automatic updates and, on the desktop, a system tray
+- **Messaging**: text channels with mentions, reactions, threads, read receipts and file attachments up to about 2 GB (1 GB by default)
+- **Voice and video**: powered by [LiveKit](https://livekit.io/), with screen sharing and system audio from the desktop app
+- **Replay clips**: the server keeps a rolling recording of a screen share when the person sharing turns it on; clip the last 1 to 10 minutes, trim it, then post it or save it to your library. See [Replay Buffer](architecture/replay-buffer.md)
+- **Communities**: text and voice channels, private channels, direct messages and group DMs
+- **Themes**: 33 named themes and your own colors on web, desktop and Android
+- **Sign-in**: accounts on your server, or [your own OpenID Connect provider](installation/sign-in-provider.md)
+- **Administration**: roles with granular permissions, bans, timeouts, moderation logs and storage quotas
+- **iPhone and iPad**: the web app, [added to the Home Screen](installation/desktop-app.md#iphone-and-ipad), with push notifications
+- **Self-hosted**: run it with [Docker Compose](installation/docker-compose.md) or [Kubernetes](installation/kubernetes.md)
+
+Messages, files and calls are encrypted in transit when you serve over HTTPS. They are **not end-to-end encrypted**: see [Privacy](privacy.md).
 
 ---
 
@@ -68,6 +72,7 @@ Semaphore Chat is an open-source communication platform that gives you full cont
 | State | [TanStack Query v5](https://tanstack.com/query/latest) |
 | Auth | JWT with [Passport.js](https://www.passportjs.org/) |
 | Desktop | [Rust](https://www.rust-lang.org/) with [GPUI](https://www.gpui.rs/) |
+| Android | [Jetpack Compose](https://developer.android.com/compose) on the same Rust core |
 
 ---
 

@@ -1403,6 +1403,7 @@ mod admin_users;
 mod communities;
 mod community_admin;
 mod dms;
+mod download;
 mod files;
 mod gifs;
 mod instance_admin;

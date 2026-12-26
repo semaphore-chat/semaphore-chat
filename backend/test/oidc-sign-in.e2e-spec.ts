@@ -256,6 +256,12 @@ describe('OIDC sign-in (e2e)', () => {
         email: 'newcomer@provider.test',
         displayName: 'Name of newcomer',
       });
+      await expect(
+        db.userAppearanceSettings.findUnique({ where: { userId: user.id } }),
+      ).resolves.toMatchObject({
+        darkTheme: 'blue-hour',
+        lightTheme: 'fresh-paint',
+      });
       await expect(identities(user.id)).resolves.toMatchObject([
         { issuer: fake.issuer, subject: 'newcomer' },
       ]);
@@ -631,6 +637,33 @@ describe('OIDC sign-in (e2e)', () => {
           },
         }),
       ).resolves.toBe(1);
+    });
+
+    it('join a custom link’s community, also on an invite-only server', async () => {
+      const community = await db.community.create({
+        data: { name: 'Linked' },
+      });
+      await db.communityCustomLink.create({
+        data: { communityId: community.id, name: 'our-name' },
+      });
+      await db.instanceSettings.updateMany({
+        data: { registrationMode: 'INVITE_ONLY' },
+      });
+
+      expect(
+        (await create(await atAccountPage(), 'guest', 'Our-Name')).status,
+      ).toBe(200);
+
+      const guest = (await userNamed('guest'))!;
+      expect(guest.role).toBe('USER');
+      await expect(
+        db.membership.count({
+          where: { communityId: community.id, userId: guest.id },
+        }),
+      ).resolves.toBe(1);
+      await expect(
+        db.communityCustomLink.findUnique({ where: { name: 'our-name' } }),
+      ).resolves.toMatchObject({ uses: 1 });
     });
 
     it('are made with registration closed', async () => {

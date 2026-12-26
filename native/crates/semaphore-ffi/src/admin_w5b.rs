@@ -3,6 +3,7 @@
 use crate::SemaphoreCore;
 use semaphore_core::CoreError;
 use semaphore_core::channel_presets::{self, PresetChoice};
+use semaphore_core::channel_slowmode;
 use semaphore_core::commands::overwrites::{ACCESS_CONFLICT_NOTHING_LEFT, ROLE_LOADING};
 use semaphore_core::invites::{InviteFacts, InviteStatus};
 use semaphore_core::model::{
@@ -690,7 +691,31 @@ impl SemaphoreCore {
     }
 }
 
-// ---- Rules the apps share (`channel_presets`, `moderation`, `invites`). ----
+// ---- Rules the apps share (`channel_presets`, `channel_slowmode`, `moderation`, `invites`). ----
+
+#[derive(uniffi::Record)]
+pub struct SlowmodeOption {
+    pub seconds: u32,
+    pub label: String,
+}
+
+#[uniffi::export]
+pub fn slowmode_options(current: u32) -> Vec<SlowmodeOption> {
+    channel_slowmode::slowmode_options(current)
+        .into_iter()
+        .map(|(seconds, label)| SlowmodeOption { seconds, label })
+        .collect()
+}
+
+#[uniffi::export]
+pub fn slowmode_label(seconds: u32) -> String {
+    channel_slowmode::slowmode_label(seconds)
+}
+
+#[uniffi::export]
+pub fn slowmode_helper() -> String {
+    channel_slowmode::SLOWMODE_HELPER.to_owned()
+}
 
 #[uniffi::remote(Record)]
 pub struct PresetChoice {

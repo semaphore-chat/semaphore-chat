@@ -152,7 +152,7 @@ class DevicePictureInPictureTest {
         fakeControl(server, "dm_call_join", """{"dmGroupId":"$dm","userId":"$priya"}""")
         // Posted only for a ring the app does not show itself, so there is no banner.
         until("the ring is a notification") {
-            manager.activeNotifications.any { it.tag == IncomingCallNotification.tag(dm) }
+            manager.activeNotifications.any { it.tag == scoped(IncomingCallNotification.tag(dm)) }
         }
         fakeControl(server, "dm_call_leave", """{"dmGroupId":"$dm","userId":"$priya"}""")
         until("the ring stopped") { SemaphoreHost.current()?.incoming?.ring?.value == null }
@@ -162,7 +162,7 @@ class DevicePictureInPictureTest {
         val sender = scenarioId("u-samira")
         fakeControl(server, "friend_request", """{"senderId":"$sender"}""")
         until("the friend request is a notification") {
-            manager.activeNotifications.any { it.tag?.startsWith("friend-request:") == true }
+            manager.activeNotifications.any { it.tag?.let(Servers::untagged)?.startsWith("friend-request:") == true }
         }
         fakeControl(server, "friend_request", """{"senderId":"$sender","kind":"cancel"}""")
 

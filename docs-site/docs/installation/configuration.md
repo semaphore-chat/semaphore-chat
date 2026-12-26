@@ -1,10 +1,14 @@
 # Configuration
 
-Semaphore Chat is configured through environment variables. The backend reads from `backend/.env` and the frontend from `frontend/.env`.
+Semaphore Chat is configured through environment variables.
+
+- **Docker Compose install:** set them under the service's `environment` in `docker-compose.yml`. A line in the `.env` beside it only fills `${...}` in that file; it does not reach a container by itself.
+- **Kubernetes:** use the chart's values (`backend.extraEnv` for the rest).
+- **Development stack:** the backend reads `backend/.env` and the frontend `frontend/.env`.
 
 ## Backend environment variables
 
-Copy `backend/env.sample` to `backend/.env` to get started.
+For development, copy `backend/env.sample` to `backend/.env`.
 
 ### Core
 
@@ -105,13 +109,14 @@ Configuration for the replay buffer / screen recording feature. Requires the rep
 | Variable | Description | Default |
 |----------|------------|---------|
 | `REPLAY_SEGMENTS_PATH` | Backend storage path for replay chunks | `/app/storage/replay-segments` |
+| `REPLAY_CLIPS_PATH` | Where saved clips are written. Must be on persistent storage. The Compose images keep uploads in `/app/backend/uploads`, so the examples set this inside it | `/app/uploads/replays` |
 | `REPLAY_ORPHAN_SWEEP_ENABLED` | Hourly reconciliation sweep that deletes segment directories no session references anymore (crashed recordings, missed recorder events, failed cleanups). Set `false` to disable | `true` |
 | `REPLAY_ORPHAN_SWEEP_GRACE_HOURS` | Minimum directory age before the orphan sweep may delete it | `24` |
 | `REPLAY_CHUNK_SECONDS` | The recorder's chunk length (10-300). Each chunk starts on a keyframe | `30` |
 
 #### Replay recorder
 
-The replay recorder (`recorder/`, its own image) joins each shared room as a hidden participant and writes the share's H.264 video and AAC audio, as received, to the replay volume. The backend drives it through Redis; see `recorder/README.md` for its settings. It must write to the volume the backend reads at `REPLAY_SEGMENTS_PATH`. Starting a replay buffer fails with 503 while no recorder is running (or all are at `RECORDER_MAX_SESSIONS`). With Docker Compose: `docker compose --profile passthrough up -d recorder`; in the Helm chart: `recorder.enabled`.
+The replay recorder (`recorder/`, its own image) joins each shared room as a hidden participant and writes the share's H.264 video and AAC audio, as received, to the replay volume. The backend drives it through Redis; see `recorder/README.md` for its settings. It must write to the volume the backend reads at `REPLAY_SEGMENTS_PATH`. Starting a replay buffer fails with 503 while no recorder is running (or all are at `RECORDER_MAX_SESSIONS`). With a Docker Compose install, it is the `recorder` service in the [install examples](docker-compose.md#replay-capture-replay-recorder) (on the development stack, `docker compose --profile passthrough up -d recorder`); in the Helm chart: `recorder.enabled`.
 
 Replay records H.264 shares only. A share whose video codec is not H.264 is refused with HTTP 422 `REPLAY_UNSUPPORTED_CODEC`; the web and native clients show the message. A share whose codec LiveKit has not listed yet starts normally, and the recorder's first chunk settles it.
 
@@ -159,23 +164,23 @@ Configuration for the optional IP watcher sidecar. See [Dynamic IP support](dock
 
 | Variable | Description | Default |
 |----------|------------|---------|
-| `IP_WATCHER_CHECK_INTERVAL` | Seconds between external IP checks | `300` |
+| `CHECK_INTERVAL` (on the watcher service) | Seconds between external IP checks | `300` |
 
 ### Push notifications (VAPID)
 
-Web Push notifications require VAPID keys. Each instance needs its own unique key pair.
+Web Push notifications use VAPID keys. The server makes its own pair on first start; set them only if you want to choose them.
 
 | Variable | Description | Example |
 |----------|------------|---------|
 | `VAPID_PUBLIC_KEY` | VAPID public key | *(generate with command below)* |
 | `VAPID_PRIVATE_KEY` | VAPID private key | *(generate with command below)* |
-| `VAPID_SUBJECT` | Contact email for VAPID | `mailto:admin@your-instance.com` |
+| `VAPID_SUBJECT` | Contact sent to push services, a `mailto:` or `https:` address. Apple's (iPhone) needs a real one. Unset: the server's https address (`PUBLIC_APP_URL`, else the one saved on the [Sign-in page](sign-in-provider.md)), read when the server starts | that address, else `mailto:admin@localhost` |
 | `PUSH_PRIVATE_HOSTS` | Push service hosts allowed on a private network (a self-hosted ntfy for UnifiedPush). Comma-separated exact host names with an optional `:port`. See [Push notifications](push-notifications.md#self-hosted-ntfy-on-a-private-network) | *(empty: public push services only)* |
 
 Generate VAPID keys:
 
 ```bash
-docker compose run --rm backend npx web-push generate-vapid-keys
+docker compose run --rm --no-deps --entrypoint node backend -e "console.log(require('web-push').generateVAPIDKeys())"
 ```
 
 ### Password reset email (SMTP)

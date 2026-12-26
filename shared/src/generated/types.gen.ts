@@ -54,6 +54,16 @@ export type VoicePresenceUserDto = {
      * ISO-8601 timestamp, as sent on the socket.
      */
     joinedAt: string;
+    /**
+     * Their voice may be in a replay: they allow it and their app shows the
+     * notice. Absent means no. Not sent on leave events.
+     */
+    voiceInReplays?: boolean;
+    /**
+     * Their app is keeping other people's voices for a replay now. Not sent on
+     * leave events.
+     */
+    recordsVoices?: boolean;
     id: string;
     username: string;
     displayName?: string;
@@ -532,6 +542,12 @@ export type DmVoiceUserLeftPayloadDto = {
     user: VoicePresenceUserDto;
 };
 
+export type DmVoiceUserUpdatedPayloadDto = {
+    dmGroupId: string;
+    userId: string;
+    user: VoicePresenceUserDto;
+};
+
 export type DmVoiceCallDeclinedPayloadDto = {
     dmGroupId: string;
     userId: string;
@@ -577,6 +593,10 @@ export type ReplayClipReadyPayloadDto = {
 export type ReplayClipFailedPayloadDto = {
     jobId: string;
     error: string;
+    /**
+     * The clip, when it was saved to the library but not posted
+     */
+    clipId?: string;
 };
 
 export type ChannelsReorderedPayloadDto = {

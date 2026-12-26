@@ -25,7 +25,7 @@ pub(crate) mod stories;
 mod tests;
 mod trim;
 
-pub use capture::{CaptureReplayDialog, PROCESSING, SNAPSHOT_RENEWED};
+pub use capture::{CLIP_UPLOADING, CaptureReplayDialog, PROCESSING, SNAPSHOT_RENEWED};
 pub use library::ClipLibrary;
 pub use model::{Choices, PickOption};
 pub use preview::{PREVIEW_ERROR, PreviewEvent, TrimPreview, VIDEO_ONLY};
@@ -69,14 +69,28 @@ pub enum CaptureEvent {
     NeedSnapshot(u64),
     /// "Download only": `Core::download_replay(minutes, trim)`, saved to the user's downloads.
     /// With a trim, its seconds go to the stream endpoint and the preset is ignored, as for a
-    /// capture.
+    /// capture; `snapshot_id` is the preview they count in.
     DownloadOnly {
         minutes: ReplayMinutes,
         trim: Option<ReplayTrim>,
+        snapshot_id: Option<String>,
     },
     /// The trim's session view failed and the user asked again: `Core::retry_failed`.
     Retry,
-    /// Cancel, Escape or the backdrop: the owner drops the dialog.
+    /// "Visible on profile" on the saved clip: `Core::set_clip_public`, answered with
+    /// `set_public_result`.
+    SetPublic { clip_id: String, public: bool },
+    /// Local: Retry on the clip that stopped: `Core::retry_clip_upload`.
+    RetryUpload(u64),
+    /// Local: give up on the clip on its way, or discard the one that stopped:
+    /// `Core::cancel_clip_upload`.
+    CancelUpload(u64),
+    /// Local: save the stopped clip's file to this computer instead.
+    DownloadUpload(u64),
+    /// Local: the stopped clip to the library only: `Core::save_clip_to_library`.
+    UploadToLibrary(u64),
+    /// Cancel, Done, Escape or the backdrop: the owner drops the dialog. A clip on its way goes
+    /// on.
     Close,
 }
 
@@ -85,6 +99,9 @@ pub enum CaptureEvent {
 pub enum ClipEvent {
     /// The public switch: `Core::set_clip_public`.
     SetPublic { clip_id: String, public: bool },
+    /// Rename, from its dialog: `Core::rename_clip`. The dialog says "Saving..." until the clip
+    /// stops being busy (a failure shows in `ClipsView::error`).
+    Rename { clip_id: String, name: String },
     /// Download (the card's button, or the player's own): save `/file/{file_id}` as `filename`,
     /// with `set_downloading` while it runs.
     Download {

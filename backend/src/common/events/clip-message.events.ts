@@ -22,6 +22,8 @@ export interface ClipMessageCreateEvent {
   destination: 'channel' | 'dm';
   targetChannelId?: string;
   targetDirectMessageGroupId?: string;
+  /** The send's id (a UUID): a repeat gets the message the first one made. */
+  clientNonce?: string;
 }
 
 export interface ClipMessageCreateResult {

@@ -271,6 +271,11 @@ model UserAppearanceSettings {
   // drop the column in 0.17.0.
   newDesign   Boolean  @default(true) @ignore
   loadRemoteContent Boolean @default(true) // pictures, site icons, GIFs and webhook avatars from other sites; false = text only
+  keepVoiceOutOfReplays Boolean @default(false) // other people's replays leave this person's voice out (obeyed by our apps)
+  darkTheme   String? // named theme id; null = the custom look. baseColor and intensity stay the person's own
+  lightTheme  String?
+  customDark  Json? // {base, accent, tint, shade}; null = baseColor and intensity, accent = base
+  customLight Json?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
@@ -496,6 +501,17 @@ model InstanceInviteDefaultCommunity {
   @@index([inviteId])
 }
 
+/// A community's readable invite link. Not an InstanceInvite on purpose: it can be guessed, so it
+/// must never let someone register where an invite is what lets them in.
+model CommunityCustomLink {
+  communityId String    @id
+  community   Community @relation(fields: [communityId], references: [id], onDelete: Cascade)
+  name        String    @unique // lower case, see shared/src/customLink.ts
+  uses        Int       @default(0)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+}
+
 model InstanceSettings {
   id               String           @id @default(uuid())
   name             String           @default("Semaphore Chat")
@@ -506,7 +522,7 @@ model InstanceSettings {
 
   // Storage settings
   defaultStorageQuotaBytes BigInt @default(53687091200) // 50GB default for new users
-  maxFileSizeBytes         BigInt @default(524288000) // 500MB max per file
+  maxFileSizeBytes         BigInt @default(1073741824) // 1GB max per file
 
   // VAPID keys for push notifications (auto-generated if not set via env vars)
   vapidPublicKey  String?
@@ -515,6 +531,9 @@ model InstanceSettings {
 
   // Off: a password can no longer start a session (see OidcSettings)
   passwordSignIn Boolean @default(true)
+
+  // A signed-in device may show a code that signs another one in
+  deviceLinkSignIn Boolean @default(true)
 }
 
 /// A link between an account and one person at an OpenID Connect provider
@@ -595,6 +614,7 @@ model Community {
 
   // Instance invite defaults
   instanceInviteDefaults InstanceInviteDefaultCommunity[]
+  customLink             CommunityCustomLink?
 
   // FK back-references
   mentionSpans  MessageSpan[] @relation("SpanCommunity")
@@ -911,7 +931,9 @@ model ReplayClip {
   file            File     @relation(fields: [fileId], references: [id], onDelete: Cascade)
   channelId       String? // Optional: which channel it was captured from
   durationSeconds Int // Duration of the clip in seconds
+  name            String? // Given by its owner; null: never named
   isPublic        Boolean  @default(false) // Show on user's public profile
+  hasVoices       Boolean  @default(false) // Anyone's voice is in it (the owner's too), as the app that made it said
   capturedAt      DateTime @default(now())
 
   channel Channel? @relation("ReplayClipChannel", fields: [channelId], references: [id], onDelete: SetNull)

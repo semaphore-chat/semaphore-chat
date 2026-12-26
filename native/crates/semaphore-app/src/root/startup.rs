@@ -172,7 +172,7 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(services) = &self.services else {
+        let Some(services) = self.services(cx) else {
             return;
         };
         let Some(attempt) = self.startup.retry.begin() else {
@@ -249,7 +249,7 @@ impl AppRoot {
     /// "Sign in again" and Change server: the stored session stays stored, nothing waits.
     pub(super) fn cancel_restore(&mut self, cx: &mut Context<Self>) {
         self.startup.retry.cancel();
-        if let Some(core) = self.core() {
+        if let Some(core) = self.core(cx) {
             core.cancel_restore();
         }
         if self.restore != Restore::Idle {
@@ -324,12 +324,12 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) -> bool {
         let Some(ProbeOutcome::TooOld { url, name }) =
-            self.core().and_then(|core| core.known_too_old(url))
+            self.core(cx).and_then(|core| core.known_too_old(url))
         else {
             return false;
         };
         // What "Try again" shows if there is no stored session to resume.
-        let step = self.sign_in_step(url.clone(), server_name, None);
+        let step = self.sign_in_step(url.clone(), server_name, None, cx);
         auth.update(cx, |auth, cx| {
             auth.set_server_cancel(false, cx);
             auth.set_step(step, cx);
@@ -373,7 +373,7 @@ impl AppRoot {
     /// Whether this computer's password store works, as the screens say it: on the sign-in screen
     /// when it failed to load the session, and as one toast per run when it failed to save it.
     pub(super) fn show_password_store(&mut self, session: &SessionState, cx: &mut Context<Self>) {
-        let Some(core) = self.core() else {
+        let Some(core) = self.core(cx) else {
             return;
         };
         let unavailable = core.session_storage() == SessionStorage::Unavailable;

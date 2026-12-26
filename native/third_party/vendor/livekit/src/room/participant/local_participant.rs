@@ -858,6 +858,7 @@ impl LocalParticipant {
         let mut backup_options = publication.publish_options();
         backup_options.video_codec = codec;
         backup_options.backup_codec = None;
+        backup_options.encoder_tap = None;
         // Any encoder that makes the backup codec: the primary's backend
         // choice was for the primary's codec.
         backup_options.video_encoder = options::VideoEncoderBackend::Auto;

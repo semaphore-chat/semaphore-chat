@@ -19,7 +19,7 @@
 //!
 //! Like every view here they emit what the user asked for; the owner calls core.
 
-mod appearance;
+pub(crate) mod appearance;
 mod camera_test;
 mod change_server;
 #[cfg(test)]
@@ -37,7 +37,7 @@ pub(crate) mod stories;
 mod tests;
 mod voice;
 
-pub use appearance::{accent_name, base_presets, theme_input};
+pub use appearance::{accent_name, base_presets, input_of, picked_themes, theme_input};
 pub use camera_test::{CameraTestEvent, CameraTestState};
 pub use change_server::{ChangeServerDialog, ChangeServerEvent, ChangeServerPhase};
 pub use key_capture::{Capture, ptt_key_from, ptt_key_label};
@@ -46,7 +46,7 @@ pub use notice::{SettingsNotice, settings_notice};
 pub use privacy::REMOTE_CONTENT_DESCRIPTION;
 pub use sessions::{session_details, session_device_name};
 pub use shell::SettingsNav;
-pub use voice::{mic_quality_label, share_size_label};
+pub use voice::{ReplayRate, mic_quality_label, share_size_label};
 
 use crate::kit::Severity;
 use crate::messages::TimeFormat;
@@ -56,8 +56,8 @@ use gpui_kit::component::select::SelectState;
 use gpui_kit::component::slider::SliderState;
 use gpui_kit::*;
 use semaphore_core::model::{
-    AppearancePatch, AppearanceView, LoadState, PrivacyView, SessionsView, ShareResolution,
-    SignInMethodsView,
+    AppearancePatch, AppearanceView, LoadState, PrivacyView, ReplayVoiceSetting, SessionsView,
+    ShareResolution, SignInMethodsView, ThemeMode,
 };
 use std::sync::Arc;
 
@@ -172,6 +172,9 @@ impl SettingsScreen {
 
     /// The route's tab. On a phone this opens it, rather than showing the list.
     pub fn set_tab(&mut self, tab: SettingsTab, cx: &mut Context<Self>) {
+        if tab == SettingsTab::Appearance && self.tab != tab {
+            self.appearance.update(cx, |page, cx| page.reopened(cx));
+        }
         self.tab = tab;
         self.phone_open = true;
         cx.notify();
@@ -298,6 +301,8 @@ pub struct VoiceVideoState {
     pub video_encoder: Option<String>,
     /// How loud soundboard sounds play here, 0 (off) to 100.
     pub soundboard_volume: u8,
+    /// How long a replay recorded on this computer keeps, in minutes.
+    pub replay_minutes: u32,
 }
 
 impl Default for VoiceVideoState {
@@ -314,6 +319,7 @@ impl Default for VoiceVideoState {
             openh264: false,
             video_encoder: None,
             soundboard_volume: 100,
+            replay_minutes: semaphore_core::model::LOCAL_REPLAY_DEFAULT_MINUTES,
         }
     }
 }
@@ -444,6 +450,9 @@ pub struct VoiceVideoSettings {
     camera_rows: Vec<voice::DeviceRow>,
     threshold: Entity<SliderState>,
     soundboard: Entity<SliderState>,
+    /// What a share at a quality records; `Some` only while replays are recorded here.
+    replay_rate: Option<ReplayRate>,
+    replay_limit: Option<u64>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -459,12 +468,14 @@ impl VoiceVideoSettings {
 
 // ---- Appearance. ----
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AppearanceEvent {
     /// One pick: `Core::update_appearance(patch)`, which shows it at once.
     Update(AppearancePatch),
     /// The settings failed to load and the user asked again: `Core::retry_failed`.
     Retry,
+    /// A refused change: `Core::retry_appearance_save`.
+    RetrySave,
     /// A step picked in "Zoom", in percent. This device's own: it needs no server.
     SetZoom(u16),
 }
@@ -474,6 +485,13 @@ pub struct AppearanceSettings {
     zoom_percent: u16,
     zoom: Entity<SelectState<Vec<SharedString>>>,
     _zoom_changes: Subscription,
+    /// The custom color fields, dark then light.
+    custom: [appearance::CustomFields; 2],
+    /// The grid on top while the system isn't followed; `None` until the page is next drawn,
+    /// then the mode in use. A tile that switches the mode leaves it, so nothing moves under
+    /// the pointer.
+    grid_top: Option<ThemeMode>,
+    _custom_changes: Vec<Subscription>,
 }
 
 impl EventEmitter<AppearanceEvent> for AppearanceSettings {}
@@ -490,7 +508,12 @@ impl AppearanceSettings {
             cx,
         );
         let changes = cx.subscribe_in(&zoom, window, Self::on_zoom);
+        let (dark, dark_changes) = appearance::CustomFields::new(ThemeMode::Dark, window, cx);
+        let (light, light_changes) = appearance::CustomFields::new(ThemeMode::Light, window, cx);
         Self {
+            custom: [dark, light],
+            grid_top: None,
+            _custom_changes: dark_changes.into_iter().chain(light_changes).collect(),
             view: AppearanceView::default(),
             zoom_percent: crate::zoom::DEFAULT_ZOOM,
             zoom,
@@ -509,6 +532,12 @@ impl AppearanceSettings {
                 cx,
             )
         });
+        cx.notify();
+    }
+
+    /// The page was opened again: the grid of the mode in use goes on top.
+    fn reopened(&mut self, cx: &mut Context<Self>) {
+        self.grid_top = None;
         cx.notify();
     }
 
@@ -533,10 +562,14 @@ pub enum PrivacyEvent {
     Retry,
     /// A save of "off" was refused (`PrivacyView::held_off`) and the user asked again: save off.
     RetrySave,
+    /// "Keep my voice out of replays": `Core::set_keep_voice_out_of_replays`.
+    SetKeepVoiceOut(bool),
 }
 
 pub struct PrivacySettings {
     view: PrivacyView,
+    /// `None` where this app has no voices in replays: the switch isn't shown.
+    replay_voice: Option<ReplayVoiceSetting>,
 }
 
 impl EventEmitter<PrivacyEvent> for PrivacySettings {}
@@ -545,12 +578,19 @@ impl PrivacySettings {
     pub fn new(_: &mut Context<Self>) -> Self {
         Self {
             view: PrivacyView::default(),
+            replay_voice: None,
         }
     }
 
     /// `Core::privacy`, read again on `ViewChanged { Appearance }`.
     pub fn set_view(&mut self, view: PrivacyView, cx: &mut Context<Self>) {
         self.view = view;
+        cx.notify();
+    }
+
+    /// `Core::replay_voice_setting`, read with the view.
+    pub fn set_replay_voice(&mut self, setting: ReplayVoiceSetting, cx: &mut Context<Self>) {
+        self.replay_voice = Some(setting);
         cx.notify();
     }
 }

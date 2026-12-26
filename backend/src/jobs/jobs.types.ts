@@ -99,6 +99,8 @@ export interface ReplayClipFinalizeJobData {
   targetDirectMessageGroupId?: string;
   requestedDurationSeconds: number;
   estimatedDurationSeconds: number;
+  /** The name the clip was given, if any */
+  name?: string;
   /** The snapshot the clip is cut from; the finalize drops the clip's hold on it */
   snapshotDir?: string;
 }

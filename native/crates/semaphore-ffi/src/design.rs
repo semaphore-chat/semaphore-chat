@@ -8,7 +8,7 @@
 use semaphore_core::model::{Rgb, ThemeIntensity, ThemeMode};
 use semaphore_design::{Intensity, Mode, Rgba};
 
-/// One mode's 16 colour roles, each packed `0xRRGGBBAA` (`design/gen/colour_ref.py`'s roles).
+/// One mode's 20 colour roles, each packed `0xRRGGBBAA` (`design/gen/colour_ref.py`'s roles).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct DerivedPalette {
     pub ground: u32,
@@ -26,7 +26,38 @@ pub struct DerivedPalette {
     pub warning: u32,
     pub danger: u32,
     pub on_danger: u32,
+    pub on_positive: u32,
     pub scrim: u32,
+    pub frame: u32,
+    pub frame_end: u32,
+    pub edge: u32,
+}
+
+impl From<semaphore_design::Palette> for DerivedPalette {
+    fn from(p: semaphore_design::Palette) -> Self {
+        Self {
+            ground: p.ground.0,
+            surface: p.surface.0,
+            fill: p.fill.0,
+            hairline: p.hairline.0,
+            text: p.text.0,
+            text_secondary: p.text_secondary.0,
+            text_dim: p.text_dim.0,
+            accent: p.accent.0,
+            on_accent: p.on_accent.0,
+            accent_text: p.accent_text.0,
+            focus: p.focus.0,
+            positive: p.positive.0,
+            warning: p.warning.0,
+            danger: p.danger.0,
+            on_danger: p.on_danger.0,
+            on_positive: p.on_positive.0,
+            scrim: p.scrim.0,
+            frame: p.frame.0,
+            frame_end: p.frame_end.0,
+            edge: p.edge.0,
+        }
+    }
 }
 
 fn design_mode(mode: ThemeMode) -> Mode {
@@ -48,25 +79,7 @@ pub fn derive_palette(base: Rgb, mode: ThemeMode, intensity: ThemeIntensity) -> 
         ThemeIntensity::Balanced => Intensity::Balanced,
         ThemeIntensity::Vibrant => Intensity::Vibrant,
     };
-    let p = semaphore_design::derive_palette(base, mode, intensity);
-    DerivedPalette {
-        ground: p.ground.0,
-        surface: p.surface.0,
-        fill: p.fill.0,
-        hairline: p.hairline.0,
-        text: p.text.0,
-        text_secondary: p.text_secondary.0,
-        text_dim: p.text_dim.0,
-        accent: p.accent.0,
-        on_accent: p.on_accent.0,
-        accent_text: p.accent_text.0,
-        focus: p.focus.0,
-        positive: p.positive.0,
-        warning: p.warning.0,
-        danger: p.danger.0,
-        on_danger: p.on_danger.0,
-        scrim: p.scrim.0,
-    }
+    semaphore_design::derive_palette(base, mode, intensity).into()
 }
 
 /// A community role's stored colour (`#rrggbb`) as the name colour to draw on `palette`, packed
@@ -90,7 +103,11 @@ pub fn role_colour(hex: String, palette: DerivedPalette, mode: ThemeMode) -> Opt
         warning: Rgba(palette.warning),
         danger: Rgba(palette.danger),
         on_danger: Rgba(palette.on_danger),
+        on_positive: Rgba(palette.on_positive),
         scrim: Rgba(palette.scrim),
+        frame: Rgba(palette.frame),
+        frame_end: Rgba(palette.frame_end),
+        edge: Rgba(palette.edge),
     };
     semaphore_design::role_colour(&hex, &under, design_mode(mode)).map(|colour| colour.0)
 }
@@ -149,7 +166,12 @@ mod tests {
                 warning: role("warning"),
                 danger: role("danger"),
                 on_danger: role("onDanger"),
+                on_positive: role("onPositive"),
                 scrim: role("scrim"),
+                // Without a theme the frame is the ground and the outline isn't drawn.
+                frame: role("ground"),
+                frame_end: role("ground"),
+                edge: role("surface"),
             };
             assert_eq!(got, want, "{case}");
         }

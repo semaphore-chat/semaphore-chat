@@ -107,35 +107,24 @@ describe('ResourceTypeFileValidator', () => {
       expect(result).toBe(false);
     });
 
-    it('should reject file exceeding size limit', async () => {
-      const file = makeFile({
-        originalname: 'test.mp4',
-        mimetype: 'video/mp4',
-        size: 600 * 1024 * 1024, // 600MB (over 500MB limit)
-      });
-
-      const result = await validator.isValid(file);
-
-      expect(result).toBe(false);
-    });
-
-    it('should accept each attachment type at its cap and reject one byte over', async () => {
-      const cases: Array<[string, string, number]> = [
-        ['image.png', 'image/png', 25 * 1024 * 1024],
-        ['video.mp4', 'video/mp4', 500 * 1024 * 1024],
-        ['audio.mp3', 'audio/mpeg', 50 * 1024 * 1024],
-        ['document.pdf', 'application/pdf', 100 * 1024 * 1024],
+    it('leaves attachments of every type to the instance limit', async () => {
+      const cases: Array<[string, string]> = [
+        ['image.png', 'image/png'],
+        ['video.mp4', 'video/mp4'],
+        ['audio.mp3', 'audio/mpeg'],
+        ['document.pdf', 'application/pdf'],
       ];
+      const highest = 2047 * 1024 * 1024;
 
-      for (const [originalname, mimetype, cap] of cases) {
+      for (const [originalname, mimetype] of cases) {
         expect(
           await validator.isValid(
-            makeFile({ originalname, mimetype, size: cap }),
+            makeFile({ originalname, mimetype, size: highest }),
           ),
         ).toBe(true);
         expect(
           await validator.isValid(
-            makeFile({ originalname, mimetype, size: cap + 1 }),
+            makeFile({ originalname, mimetype, size: highest + 1 }),
           ),
         ).toBe(false);
       }

@@ -44,7 +44,10 @@ export class PublicSettingsResponseDto {
   @ApiProperty({ type: 'integer', format: 'int64' })
   maxFileSizeBytes: number;
 
-  /** Per-MIME-type attachment caps; the effective cap is the smaller of these and maxFileSizeBytes. */
+  /**
+   * Per-MIME-type attachment caps, each equal to maxFileSizeBytes: there is
+   * one limit. Kept for apps that read them.
+   */
   @ApiProperty({ type: AttachmentTypeCapsDto })
   attachmentTypeCaps: AttachmentTypeCapsDto;
 
@@ -75,6 +78,14 @@ export class PublicSettingsResponseDto {
    */
   @ApiProperty()
   appBrowserLogin: boolean;
+
+  /**
+   * A signed-in device can show a code that signs another one in
+   * (/auth/device-link). False when an admin switched it off; older servers
+   * don't send it: apps treat that as false.
+   */
+  @ApiProperty()
+  deviceLinkSignIn: boolean;
 
   /** Off: a password can't start a session and nobody can register with one. */
   @ApiProperty()

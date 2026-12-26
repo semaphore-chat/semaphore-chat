@@ -36,3 +36,17 @@ body {
 #root {
   width: 100%;
 }
+
+/*
+ * iOS zooms the page when a field with text under 16 px takes focus, and the zoom stays. One rule for every
+ * field (the kit's, the composer's, any other), so none can miss it. Touch screens only: with a mouse the
+ * type scale applies as it is.
+ */
+@media (pointer: coarse) {
+  input,
+  textarea,
+  select,
+  [contenteditable]:not([contenteditable='false']) {
+    font-size: max(16px, 1em) !important;
+  }
+}

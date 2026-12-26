@@ -211,7 +211,12 @@ fn open() -> Preview {
     let cache = Arc::new(BlockCache::default());
     let players = DesktopPlayers::new(
         Arc::new(io),
-        http_opener(backend, cache, runtime.handle().clone()),
+        http_opener(
+            semaphore_core::servers::ServerId::try_from("00000000000000a0".to_owned()).unwrap(),
+            backend,
+            cache,
+            runtime.handle().clone(),
+        ),
     );
     let (tx, events) = mpsc::channel();
     let tx = Mutex::new(tx);

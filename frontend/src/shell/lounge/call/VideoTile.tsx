@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, type JSX } from 'react';
+import { useCallback, useEffect, useRef, useState, type JSX } from 'react';
 import type { Track } from 'livekit-client';
 import { MediaTile, type MediaTileControl, type MediaTileStatus } from '../../../kit';
 import type { CallVideoTile, CallVideoTrack } from '../../../data/callVideo';
 import { tileLabel } from '../pieces/call/callSurfaceText';
+import { useStreamQuality } from '../../../hooks/useStreamQuality';
 import { setScreenShareFocused } from '../../../utils/screenShareViewQuality';
 
 /**
@@ -15,6 +16,8 @@ export type VideoTileProps = {
   /** Your own camera: shown as in a mirror (the picture only). */
   mirrored?: boolean;
   status?: readonly MediaTileStatus[];
+  /** Their replay includes voices: the mark's sentence. */
+  replayNote?: string;
   /** The soundboard sound they are playing. */
   sound?: { emoji: string | null; name: string };
   /** Instead of the tile's own words ("Your screen"). */
@@ -23,20 +26,29 @@ export type VideoTileProps = {
   onOpenActions?: (at: { x: number; y: number }) => void;
   /** A remote screen share on stage: ask for its top layer, however small the view is (screenShareViewQuality). */
   topLayer?: boolean;
+  /** Someone else's screen: say on the tile what is arriving ("1080p 60"). */
+  showQuality?: boolean;
+  /** A button that shows the picture full screen. */
+  fullScreen?: boolean;
 } & MediaTileControl;
 
 export function VideoTile({
   tile,
   mirrored,
   status,
+  replayNote,
   sound,
   label,
   onOpenActions,
   topLayer = false,
+  showQuality = false,
+  fullScreen,
   ...control
 }: VideoTileProps): JSX.Element {
   const shown = useRef<{ element: HTMLVideoElement; track: CallVideoTrack } | null>(null);
   const { track } = tile;
+  const [video, setVideo] = useState<HTMLVideoElement | null>(null);
+  const quality = useStreamQuality(showQuality ? video : null, track);
   const attach = useCallback(
     (element: HTMLVideoElement | null) => {
       if (shown.current !== null) {
@@ -47,6 +59,7 @@ export function VideoTile({
         track.attach(element);
         shown.current = { element, track };
       }
+      setVideo(element);
     },
     [track],
   );
@@ -63,9 +76,12 @@ export function VideoTile({
       label={label ?? tileLabel(tile)}
       speaking={tile.speaking}
       videoRef={track ? attach : undefined}
+      fullScreen={fullScreen}
       mirrored={mirrored}
       status={status}
+      replayNote={replayNote}
       sound={sound}
+      detail={quality ?? undefined}
       onOpenActions={onOpenActions}
       {...control}
     />

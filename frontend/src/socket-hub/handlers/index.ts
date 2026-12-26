@@ -84,6 +84,7 @@ export const handlerRegistry: {
   [ServerEvents.DM_VOICE_CALL_STARTED]: [voiceHandlers.handleDmVoiceCallStarted],
   [ServerEvents.DM_VOICE_USER_JOINED]: [voiceHandlers.handleDmVoiceUserJoined],
   [ServerEvents.DM_VOICE_USER_LEFT]: [voiceHandlers.handleDmVoiceUserLeft],
+  [ServerEvents.DM_VOICE_USER_UPDATED]: [voiceHandlers.handleDmVoiceUserUpdated],
 
   // Moderation
   [ServerEvents.USER_BANNED]: [moderationHandlers.handleUserBanned],

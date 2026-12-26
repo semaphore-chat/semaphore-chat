@@ -91,6 +91,19 @@ impl RtpSender {
     pub fn set_video_encoder_backend(&self, backend: VideoEncoderBackend) {
         self.handle.set_video_encoder_backend(backend)
     }
+
+    /// Semaphore patch: [`Self::set_video_encoder_backend`], with the encoder
+    /// also marked for `tap`, so its top layer is copied while `tap` has a
+    /// sink. On a share that starts, libwebrtc first makes an unmarked encoder
+    /// and then replaces it, so the first frames can be missed.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn set_video_encoder_tap(
+        &self,
+        backend: VideoEncoderBackend,
+        tap: &crate::native::encoder_tap::EncoderTap,
+    ) {
+        self.handle.set_video_encoder_backend_tapped(backend, tap.id())
+    }
 }
 
 impl Debug for RtpSender {

@@ -3,9 +3,10 @@
 use crate::SemaphoreCore;
 use semaphore_core::CoreError;
 use semaphore_core::model::{
-    AccentColor, Appearance, AppearancePatch, AppearanceView, InstancePermissionsView, LoadState,
-    PendingOff, PrivacyView, Rgb, SessionRow, SessionsView, SignInMethodsView, ThemeIntensity,
-    ThemeMode,
+    AccentColor, Appearance, AppearancePatch, AppearanceView, CustomLook, CustomPick,
+    InstancePermissionsView, LoadState, PendingOff, PrivacyView, ReplayVoiceSetting, Rgb,
+    SessionRow, SessionsView, SignInMethodsView, ThemeIntensity, ThemeMode, ThemePick,
+    ThemeSettings,
 };
 
 #[uniffi::remote(Record)]
@@ -91,6 +92,40 @@ pub struct Appearance {
     pub base: Rgb,
     pub match_system: bool,
     pub load_remote_content: bool,
+    #[uniffi(default = None)]
+    pub themes: Option<ThemeSettings>,
+}
+
+#[uniffi::remote(Record)]
+pub struct CustomLook {
+    pub base: Rgb,
+    pub accent: Rgb,
+    pub tint_hundredths: u16,
+    pub shade: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct ThemeSettings {
+    pub dark: Option<String>,
+    pub light: Option<String>,
+    pub custom_base: Rgb,
+    pub custom_intensity: ThemeIntensity,
+    pub custom_dark: Option<CustomLook>,
+    pub custom_light: Option<CustomLook>,
+    #[uniffi(default = None)]
+    pub served_mode: Option<ThemeMode>,
+}
+
+#[uniffi::remote(Enum)]
+pub enum ThemePick {
+    Custom,
+    Named { id: String },
+}
+
+#[uniffi::remote(Enum)]
+pub enum CustomPick {
+    Reset,
+    Look { look: CustomLook },
 }
 
 #[uniffi::remote(Record)]
@@ -101,12 +136,24 @@ pub struct AppearancePatch {
     pub base: Option<Rgb>,
     pub match_system: Option<bool>,
     pub load_remote_content: Option<bool>,
+    #[uniffi(default = None)]
+    pub dark_theme: Option<ThemePick>,
+    #[uniffi(default = None)]
+    pub light_theme: Option<ThemePick>,
+    #[uniffi(default = None)]
+    pub custom_dark: Option<CustomPick>,
+    #[uniffi(default = None)]
+    pub custom_light: Option<CustomPick>,
 }
 
 #[uniffi::remote(Record)]
 pub struct AppearanceView {
     pub state: LoadState,
     pub appearance: Appearance,
+    #[uniffi(default = false)]
+    pub save_failed: bool,
+    #[uniffi(default = false)]
+    pub saving: bool,
 }
 
 #[uniffi::remote(Record)]
@@ -116,6 +163,17 @@ pub struct PrivacyView {
     pub saving: bool,
     pub save_failed: bool,
     pub held_off: bool,
+}
+
+#[uniffi::remote(Record)]
+pub struct ReplayVoiceSetting {
+    pub state: LoadState,
+    pub available: bool,
+    pub on: bool,
+    pub saving: bool,
+    pub label: String,
+    pub note: String,
+    pub problem: Option<String>,
 }
 
 #[uniffi::remote(Enum)]
@@ -177,8 +235,35 @@ impl SemaphoreCore {
         self.sync(move |core| core.privacy())
     }
 
+    pub fn replay_voice_setting(&self) -> ReplayVoiceSetting {
+        self.sync(move |core| core.replay_voice_setting())
+    }
+
+    pub async fn set_keep_voice_out_of_replays(&self, on: bool) -> Result<(), CoreError> {
+        // Core takes the choice as `run` calls this, on the caller's thread: press order holds.
+        self.run(move |core| core.set_keep_voice_out_of_replays(on))
+            .await
+    }
+
+    pub fn refresh_replay_voice_setting(&self) {
+        self.sync(move |core| core.refresh_replay_voice_setting())
+    }
+
+    pub fn set_shows_replay_notice(&self, shows: bool) {
+        self.sync(move |core| core.set_shows_replay_notice(shows))
+    }
+
+    pub fn dismiss_replay_notices(&self, user_ids: Vec<String>) {
+        self.sync(move |core| core.dismiss_replay_notices(user_ids))
+    }
+
     pub async fn update_appearance(&self, patch: AppearancePatch) -> Result<(), CoreError> {
         self.run(move |core| async move { core.update_appearance(patch).await })
+            .await
+    }
+
+    pub async fn retry_appearance_save(&self) -> Result<(), CoreError> {
+        self.run(move |core| async move { core.retry_appearance_save().await })
             .await
     }
 }

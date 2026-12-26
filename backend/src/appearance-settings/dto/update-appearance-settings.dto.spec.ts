@@ -124,4 +124,63 @@ describe('UpdateAppearanceSettingsDto', () => {
       }
     }
   });
+
+  describe('themes', () => {
+    const look = {
+      base: '#101010',
+      accent: '#ff8800',
+      tint: 2.5,
+      shade: 'normal',
+    };
+    const check = (body: Record<string, unknown>) =>
+      validate(plainToInstance(UpdateAppearanceSettingsDto, body));
+
+    it('accepts well-formed ids, unknown ones and null', async () => {
+      for (const id of ['blue-hour', 'a', 'from-the-future-2', null]) {
+        expect(await check({ darkTheme: id, lightTheme: id })).toHaveLength(0);
+      }
+    });
+
+    it('refuses malformed ids', async () => {
+      for (const id of ['', 'Blue', '2x', '-a', 'a_b', 'a'.repeat(33), 3]) {
+        expect(await check({ darkTheme: id })).toHaveLength(1);
+        expect(await check({ lightTheme: id })).toHaveLength(1);
+      }
+    });
+
+    it('accepts a custom look, lowercasing its colors', async () => {
+      const dto = plainToInstance(UpdateAppearanceSettingsDto, {
+        customDark: { ...look, base: '#ABCDEF', shade: 'black', tint: 6 },
+        customLight: { ...look, shade: 'white', tint: 1 },
+      });
+      expect(await validate(dto)).toHaveLength(0);
+      expect(dto.customDark?.base).toBe('#abcdef');
+      expect(await check({ customDark: null, customLight: null })).toHaveLength(
+        0,
+      );
+    });
+
+    it.each([
+      ['a bad color', { ...look, base: 'red' }],
+      ['a bad accent', { ...look, accent: '#12345' }],
+      ['tint below 1', { ...look, tint: 0.9 }],
+      ['tint above 6', { ...look, tint: 6.1 }],
+      ['NaN tint', { ...look, tint: NaN }],
+      ['infinite tint', { ...look, tint: Infinity }],
+      ['a text tint', { ...look, tint: '2' }],
+      ['a light shade', { ...look, shade: 'paper' }],
+      ['a missing key', { base: '#101010', accent: '#ff8800', tint: 2 }],
+      ['an unknown key', { ...look, frame: '#000000' }],
+      ['an array', [look]],
+      ['a string', 'deep'],
+    ])('refuses a custom look with %s', async (_, value) => {
+      const errors = await check({ customDark: value });
+      expect(errors.map((e) => e.property)).toEqual(['customDark']);
+    });
+
+    it('refuses null for the own color fields', async () => {
+      expect(await check({ customBaseColor: null })).toHaveLength(1);
+      expect(await check({ customIntensity: null })).toHaveLength(1);
+    });
+  });
 });

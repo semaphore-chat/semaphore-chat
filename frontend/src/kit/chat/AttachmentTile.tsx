@@ -42,6 +42,11 @@ export interface AttachmentTileProps {
   remote?: boolean;
   /** The picture could not be drawn (the tile then shows the name): a screen may draw something else instead. */
   onLoadError?: () => void;
+  /**
+   * The playing audio failed (its address may need renewing): `true` once it can be read again, and the player reloads
+   * it where it was. `false`, or a second failure with nothing played in between, is `onLoadError`.
+   */
+  onPlayError?: () => Promise<boolean>;
   /** The image's own width and height in pixels: the box is sized from them before the picture arrives. */
   width?: number | null;
   height?: number | null;
@@ -327,6 +332,7 @@ function Tile({
   poster,
   remote = false,
   onLoadError,
+  onPlayError,
   width,
   height,
   fill = false,
@@ -344,6 +350,18 @@ function Tile({
     player.current = element;
   }, []);
   const playing = (kind === 'video' || kind === 'audio') && src !== undefined;
+  // Where the audio was when it was last reloaded; null once it has played on from there.
+  const reloadedAt = useRef<number | null>(null);
+  const reload = async (audio: HTMLAudioElement) => {
+    const at = audio.currentTime;
+    const wasPlaying = !audio.paused;
+    if (onPlayError === undefined || reloadedAt.current !== null) return onLoadError?.();
+    reloadedAt.current = at;
+    if (!(await onPlayError())) return onLoadError?.();
+    audio.autoplay = wasPlaying;
+    audio.addEventListener('loadedmetadata', () => void (audio.currentTime = at), { once: true });
+    audio.load();
+  };
   useLayoutEffect(() => {
     if (playing && focusPlayer.current) {
       focusPlayer.current = false;
@@ -424,7 +442,19 @@ function Tile({
           </FileText>
         </AudioHead>
         {/* eslint-disable-next-line jsx-a11y/media-has-caption -- a file someone sent has no caption track to give */}
-        <audio ref={(el) => void (player.current = el)} src={src} controls autoPlay preload="metadata" aria-label={name} tabIndex={tabIndex ?? 0} />
+        <audio
+          ref={(el) => void (player.current = el)}
+          src={src}
+          controls
+          autoPlay
+          preload="metadata"
+          aria-label={name}
+          tabIndex={tabIndex ?? 0}
+          onError={(event) => void reload(event.currentTarget)}
+          onTimeUpdate={(event) => {
+            if (reloadedAt.current !== null && event.currentTarget.currentTime > reloadedAt.current + 1) reloadedAt.current = null;
+          }}
+        />
       </AudioBox>
     );
   }

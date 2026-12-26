@@ -13,6 +13,7 @@ mod admin_users;
 mod communities;
 mod community_admin;
 mod control_ids;
+mod device_link;
 mod dms;
 mod files;
 mod gifs;
@@ -51,11 +52,13 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 
 pub(crate) use control_ids::ControlIds;
+pub(crate) use device_link::DeviceLinks;
 pub(crate) use soundboard::{seed_files as seed_sound_files, sound_ids};
 
 pub(crate) fn router(inner: Arc<Inner>) -> Router {
     Router::new()
         .merge(session::routes())
+        .merge(device_link::routes())
         .merge(communities::routes())
         .merge(messages::routes())
         .merge(voice::routes())
@@ -90,6 +93,7 @@ pub(crate) fn router(inner: Arc<Inner>) -> Router {
 
 fn operation_id(method: &Method, route: &str) -> Option<&'static str> {
     session::operation_id(method, route)
+        .or_else(|| device_link::operation_id(method, route))
         .or_else(|| communities::operation_id(method, route))
         .or_else(|| messages::operation_id(method, route))
         .or_else(|| voice::operation_id(method, route))
@@ -140,6 +144,8 @@ fn is_public(operation: Option<&str>) -> bool {
             "AuthController_login"
                 | "AuthController_refresh"
                 | "AuthController_redeemDesktopLogin"
+                | "DeviceLinkController_claim"
+                | "DeviceLinkController_poll"
                 | "AuthController_forgotPassword"
                 | "AuthController_resetPassword"
                 | "UserController_register"
@@ -164,7 +170,7 @@ async fn gate(State(inner): State<Arc<Inner>>, request: Request, next: Next) -> 
         .and_then(|route| operation_id(&method, route));
 
     if let Some(fault) = inner.take_route_fault(operation) {
-        let response = inner.error(
+        let response = inner.error_after(
             fault.status,
             &fault.code,
             format!(
@@ -173,6 +179,7 @@ async fn gate(State(inner): State<Arc<Inner>>, request: Request, next: Next) -> 
                 operation.unwrap_or(path.as_str())
             ),
             false,
+            fault.retry_after_ms,
         );
         inner.record_http(
             method.as_str(),
@@ -691,6 +698,36 @@ async fn run_control(inner: Arc<Inner>, name: String, body: Bytes) -> Response {
                 .collect();
             return json_response(StatusCode::OK, json!({ "uploads": digests }));
         }
+        // `{ "size": u64 }`: stores a public file of that many bytes (byte `i` is `i % 251`)
+        // and answers its `id`, for a large download's test.
+        "add_file" => {
+            let Some(size) = request.get("size").and_then(Value::as_u64) else {
+                return invalid("size is required");
+            };
+            let id = format!("0000f11e-0000-4000-8000-{size:012x}");
+            lock(&inner.data).files.insert(
+                id.clone(),
+                crate::StoredFile {
+                    uploaded_by: String::new(),
+                    resource_type: "USER_AVATAR".into(),
+                    community_id: None,
+                    message_id: None,
+                    filename: "large.bin".into(),
+                    mime_type: "application/octet-stream".into(),
+                    bytes: (0..size).map(|i| (i % 251) as u8).collect(),
+                    width: None,
+                    height: None,
+                    thumbnail: None,
+                },
+            );
+            return json_response(StatusCode::OK, json!({ "id": id }));
+        }
+        "public_url" => {
+            lock(&inner.accounts).public_url = request
+                .get("url")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+        }
         "old_server" => {
             lock(&inner.accounts).old_server =
                 request.get("old").and_then(Value::as_bool).unwrap_or(true);
@@ -833,6 +870,18 @@ async fn run_control(inner: Arc<Inner>, name: String, body: Bytes) -> Response {
                 retry_after_ms: request.get("retryAfterMs").and_then(Value::as_u64),
             });
         }
+        // `{ "reason"?: string }`: registered clips aren't posted, for this reason.
+        "clip_not_posted" => {
+            lock(&inner.calls).clip_not_posted = request
+                .get("reason")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+        }
+        // `{ "count": n }`: that many registrations are done, and their answer is lost (502).
+        "lose_clip_answers" => {
+            lock(&inner.calls).lose_clip_answers =
+                request.get("count").and_then(Value::as_u64).unwrap_or(1) as u32;
+        }
         "fail_route" => {
             let Some(operation) = request.get("operationId").and_then(Value::as_str) else {
                 return invalid("operationId is required");
@@ -846,7 +895,16 @@ async fn run_control(inner: Arc<Inner>, name: String, body: Bytes) -> Response {
                 .get("code")
                 .and_then(Value::as_str)
                 .unwrap_or("INTERNAL");
-            inner.fail_route(operation, status, code);
+            let retry_after_ms = request.get("retryAfterMs").and_then(Value::as_u64);
+            inner.fail_route_with_retry_after(operation, status, code, retry_after_ms);
+        }
+        "cut_file_download" => {
+            let after = request.get("after").and_then(Value::as_u64).unwrap_or(0);
+            inner.cut_file_download(after);
+        }
+        "ignore_file_range" => {
+            let on = request.get("on").and_then(Value::as_bool).unwrap_or(true);
+            inner.ignore_file_range(on);
         }
         "advance_clock" => {
             let millis = request.get("ms").and_then(Value::as_u64).unwrap_or(0);

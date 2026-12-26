@@ -10,6 +10,8 @@ import { LOUNGE_ROUTES, USER_SETTINGS_PATH, USER_SETTINGS_SECTION_PATH } from '.
 import { LoungeFrame } from '../../shell/lounge/frame/LoungeFrame';
 import type { ModeName } from '../../theme/derive/derivePalette';
 import { defineComponent } from '../fixtures/componentStory';
+import { ThemedStage } from '../fixtures/ThemedStage';
+import { looksHandler, type Looks } from '../fixtures/looks';
 import { KitFrameStage } from '../fixtures/kitStory';
 import { bigCommunityScenario } from '../fixtures/scenarios';
 import { LOUNGE_COMMUNITY_ID, loungeCommunityHandlers } from '../fixtures/loungeCommunityHandlers';
@@ -18,7 +20,7 @@ import { SpeakingProvider } from '../../contexts/SpeakingContext';
 import { channelVoiceState, createMediaRoom } from '../fixtures/edge/voice';
 import { useDriver, wait } from '../fixtures/edge/chat';
 import { avatarFileId, bannerFileId } from '../fixtures/avatars';
-import { onDevice, withWebInstall } from '../fixtures/device';
+import { onDevice, onHomeScreen, withWebInstall } from '../fixtures/device';
 import { oidcSettings } from '../fixtures/oidcSettings';
 
 const listRoute = LOUNGE_ROUTES.find((route) => route.path === USER_SETTINGS_PATH)!;
@@ -109,9 +111,15 @@ interface StoryOptions {
   click?: { selector: string; text?: string };
   /** Drives the story further than one click. */
   extra?: ReactNode;
+  /** The page's address, for what reads it. */
+  path?: string;
+  /** The themes and custom looks to draw and serve (`fixtures/ThemedStage`). */
+  looks?: Looks;
+  /** Saves changes, so a failing save shows. */
+  sync?: boolean;
 }
 
-const settingsStory = (section: string | null, { mode = 'dark', handlers = [], inCall = false, click, extra }: StoryOptions = {}) =>
+const settingsStory = (section: string | null, { mode = 'dark', handlers = [], inCall = false, click, extra, path, looks, sync }: StoryOptions = {}) =>
   defineComponent(
     bigCommunityScenario,
     () => {
@@ -119,7 +127,7 @@ const settingsStory = (section: string | null, { mode = 'dark', handlers = [], i
         ? ({ route: listRoute, params: {} } as const)
         : ({ route: sectionRoute, params: { section } } as const);
       const frame = (
-        <Frame mode={mode} choice={choice}>
+        <Frame mode={mode} choice={choice} looks={looks} sync={sync}>
           {click && <ClickOnShow {...click} />}
           {extra}
         </Frame>
@@ -134,7 +142,8 @@ const settingsStory = (section: string | null, { mode = 'dark', handlers = [], i
     },
     {
       maxWidth: false,
-      extraHandlers: [...handlers, ...baseHandlers, ...loungeCommunityHandlers],
+      path,
+      extraHandlers: [...handlers, ...(looks ? [looksHandler(looks)] : []), ...baseHandlers, ...loungeCommunityHandlers],
       ...(inCall ? { voiceState: inCallState } : {}),
     },
   );
@@ -143,21 +152,30 @@ function Frame({
   mode,
   choice,
   children,
+  looks,
+  sync,
 }: {
+  looks?: Looks;
+  sync?: boolean;
   mode: ModeName;
   choice: Parameters<typeof LoungeFrame>[0]['choice'];
   children?: ReactNode;
 }): JSX.Element {
   const root = useRef<HTMLDivElement>(null);
-  return (
-    <KitFrameStage mode={mode}>
-      <IncomingCallProvider>
-        <div ref={root} style={{ display: 'contents' }}>
-          <LoungeFrame choice={choice} rootRef={root} />
-        </div>
-        {children}
-      </IncomingCallProvider>
-    </KitFrameStage>
+  const screen = (
+    <IncomingCallProvider>
+      <div ref={root} style={{ display: 'contents' }}>
+        <LoungeFrame choice={choice} rootRef={root} />
+      </div>
+      {children}
+    </IncomingCallProvider>
+  );
+  return looks ? (
+    <ThemedStage looks={looks} sync={sync}>
+      {screen}
+    </ThemedStage>
+  ) : (
+    <KitFrameStage mode={mode}>{screen}</KitFrameStage>
   );
 }
 
@@ -254,11 +272,117 @@ export const Voice = settingsStory('voice');
 /** Appearance: mode, match system, the colour (swatches and hex) and the intensity. */
 export const Appearance = settingsStory('appearance');
 
-// Appearance reads the app's ThemeProvider, which the sandbox does not load from the server: its light mode and a
-// custom colour are shown by kit-colour-field--light / --custom and by the unit tests, not by a story here.
+/** Picks a theme once the settings have arrived, then shows the message at the top. */
+function FailedSave(): null {
+  useDriver([
+    wait(800),
+    () => {
+      const tile = document.querySelector<HTMLInputElement>('input[type="radio"][value="ember"]');
+      tile?.click();
+      return !!tile;
+    },
+    wait(1200),
+    () => {
+      document.querySelector('[role="alert"]')?.scrollIntoView({ block: 'center' });
+      return !!document.querySelector('[role="alert"]');
+    },
+  ]);
+  return null;
+}
 
-/** Privacy: the one switch, on. */
-export const Privacy = settingsStory('privacy');
+/** Scrolls the element with this text to the middle, once it shows. */
+function ScrollTo({ text }: { text: string }): null {
+  useDriver([
+    () => {
+      const found = [...document.querySelectorAll('h3, p, span, button')].find((node) => node.textContent === text);
+      found?.scrollIntoView({ block: 'center' });
+      return !!found;
+    },
+    wait(200),
+  ]);
+  return null;
+}
+
+/** A named dark theme with a colored frame: the pick, "Start from this theme" and what the copy leaves out. */
+export const AppearanceTheme = settingsStory('appearance', { looks: { darkTheme: 'arcade', lightTheme: 'fresh-paint' } });
+
+/** The same, scrolled to the button under the grid. */
+export const AppearanceStartFrom = settingsStory('appearance', {
+  looks: { darkTheme: 'arcade' },
+  extra: <ScrollTo text="Start from this theme" />,
+});
+
+/** A light theme, with the light grid on top. */
+export const AppearanceLight = settingsStory('appearance', { looks: { mode: 'light', lightTheme: 'lemonade' } });
+
+/** A high contrast theme: outlined islands. */
+export const AppearanceHighContrast = settingsStory('appearance', { looks: { darkTheme: 'chalkboard' } });
+
+/** Custom: background, accent, strength, shade and Reset, under the grid. */
+export const AppearanceCustom = settingsStory('appearance', {
+  looks: { customDark: { base: '#0f766e', accent: '#f09a62', tint: 3.6, shade: 'rich' } },
+  extra: <ScrollTo text="Reset" />,
+});
+
+/** An accent too dark for its background: the line says it was made lighter. */
+export const AppearanceAccentMoved = settingsStory('appearance', {
+  looks: { customDark: { base: '#1d4ed8', accent: '#0b1030', tint: 2.5, shade: 'normal' } },
+  extra: <ScrollTo text="Made lighter so it stands out." />,
+});
+
+/** Match system: both grids show a pick, each captioned. */
+export const AppearanceMatchSystem = settingsStory('appearance', {
+  looks: { matchSystem: true, darkTheme: 'ember', lightTheme: 'peach' },
+});
+
+/** The themes while the settings load. */
+export const AppearanceLoading = settingsStory('appearance', { handlers: [pending('/api/appearance-settings')] });
+
+/** The settings can't be loaded. */
+export const AppearanceLoadFailed = settingsStory('appearance', { handlers: [failing('/api/appearance-settings')] });
+
+/** A save that failed: the change shows here, with Try again. */
+export const AppearanceSaveFailed = settingsStory('appearance', {
+  looks: { darkTheme: 'blue-hour' },
+  sync: true,
+  handlers: [http.patch('/api/appearance-settings', () => new HttpResponse(null, { status: 500 }))],
+  extra: <FailedSave />,
+});
+
+/** A server without themes: the one color and intensity, as before. */
+export const AppearanceOlderServer = settingsStory('appearance', {
+  handlers: [
+    http.get('/api/appearance-settings', () =>
+      HttpResponse.json({ themeMode: 'dark', accentColor: 'blue', intensity: 'balanced', baseColor: '#3b82f6', matchSystem: false, loadRemoteContent: true }),
+    ),
+  ],
+});
+
+/** An appearance answer that knows "Keep my voice out of replays". */
+const replaySetting = (keepVoiceOutOfReplays: boolean) =>
+  http.get('/api/appearance-settings', () =>
+    HttpResponse.json({
+      themeMode: 'dark', accentColor: 'blue', intensity: 'balanced', baseColor: '#3b82f6', matchSystem: false,
+      loadRemoteContent: true, keepVoiceOutOfReplays,
+    }),
+  );
+const REPLAY_SWITCH = { selector: '[role="switch"]', text: 'Keep my voice out of replays' };
+
+/** Privacy: pictures from other sites on, your voice not kept out of replays. */
+export const Privacy = settingsStory('privacy', { handlers: [replaySetting(false)] });
+export const PrivacyReplayOn = settingsStory('privacy', { handlers: [replaySetting(true)] });
+export const PrivacyReplaySaveFailed = settingsStory('privacy', {
+  handlers: [replaySetting(false), http.patch('/api/appearance-settings', () => new HttpResponse(null, { status: 500 }))],
+  click: REPLAY_SWITCH,
+});
+/** A server too old for the replay setting: the switch is off and says why. */
+export const PrivacyReplayUnavailable = settingsStory('privacy', {
+  handlers: [
+    http.get('/api/appearance-settings', () =>
+      HttpResponse.json({ themeMode: 'dark', accentColor: 'blue', intensity: 'balanced', baseColor: '#3b82f6', matchSystem: false, loadRemoteContent: true }),
+    ),
+  ],
+});
 
 /** Sessions: this device, three others, and "Sign out of all other devices". */
 /** Settings > Clips: your replay clips. */
@@ -310,6 +434,14 @@ export const SessionsLoading = settingsStory('sessions', { handlers: [pending('/
 
 /** Sessions that failed to load, with Try again. */
 export const SessionsError = settingsStory('sessions', { handlers: [failing('/api/auth/sessions')] });
+
+/** Sessions on a server that refuses the password for a sign-in code (`browser-tests/show-code.spec.ts`). */
+export const SessionsShowCodeRefused = settingsStory('sessions', {
+  handlers: [
+    http.get('/api/auth/methods', () => HttpResponse.json({ hasPassword: true, passwordSignIn: true, provider: null })),
+    http.post('/api/auth/device-link', () => HttpResponse.json({ statusCode: 403 }, { status: 403 })),
+  ],
+});
 
 /** Sign out of all other devices: the question. */
 export const SessionsConfirm = settingsStory('sessions', { click: { selector: 'button', text: 'Sign out of all other devices' } });
@@ -402,3 +534,9 @@ export const AppLinuxLight = onDevice(settingsStory('app', { mode: 'light' }), '
 
 /** A phone's list with the Get the app row. */
 export const AppList = onDevice(settingsStory(null), 'android');
+
+/** Notifications in Safari on an iPhone: they need the app on the Home Screen first. */
+export const NotificationsIphoneSafari = onDevice(settingsStory('notifications', { path: '/settings/notifications' }), 'iphone');
+
+/** Notifications in the app on an iPhone's Home Screen: the iPhone's words. */
+export const NotificationsIphoneInstalled = onHomeScreen(onDevice(settingsStory('notifications'), 'iphone'));

@@ -4,7 +4,12 @@ import { SocketContext } from "../utils/SocketContext";
 import type { Span } from "../types/message.type";
 import { logger } from "../utils/logger";
 import { randomUuid } from "../utils/deviceId";
-import { describeSendFailure, emitSend, isDeletedWhileSending, type SendResult } from "../utils/sendAck";
+import {
+  describeSendFailure,
+  emitSend,
+  isDeletedWhileSending,
+} from "../utils/sendAck";
+import { beginSlowmodeSend } from "../data/slowmode";
 
 /** What a thread reply's send came to, for the composer: whether to clear the field, and what to tell the reader. */
 export interface ThreadReplyOutcome {
@@ -31,7 +36,7 @@ export interface ThreadReplyRequest {
  *
  * Not connected: nothing is sent and nothing is said (the old thread composer's rule; the offline banner says it).
  */
-export function useSendThreadReply(parentMessageId: string) {
+export function useSendThreadReply(parentMessageId: string, channelId?: string) {
   const { socket } = useContext(SocketContext);
   const nonceRef = useRef<{ content: string; clientNonce: string } | null>(null);
 
@@ -41,20 +46,26 @@ export function useSendThreadReply(parentMessageId: string) {
       if (nonceRef.current?.content !== content) {
         nonceRef.current = { content, clientNonce: randomUuid() };
       }
-      const result: SendResult = await emitSend(socket, ClientEvents.SEND_THREAD_REPLY, {
+      // A reply counts against its parent channel.
+      const recordSlowmode = beginSlowmodeSend(channelId, nonceRef.current.clientNonce);
+      const result = await emitSend(socket, ClientEvents.SEND_THREAD_REPLY, {
         parentMessageId,
         spans,
         attachments: [],
         pendingAttachments,
         clientNonce: nonceRef.current.clientNonce,
       });
+      recordSlowmode(result);
       const deleted = isDeletedWhileSending(result.error);
       if (result.success || deleted) nonceRef.current = null;
       if (result.success) return { clear: true, messageId: result.messageId };
       logger.error("Failed to send thread reply:", result.error);
-      return { clear: deleted, error: deleted ? "That reply was deleted" : describeSendFailure(result.error) };
+      return {
+        clear: deleted,
+        error: deleted ? "That reply was deleted" : describeSendFailure(result.error),
+      };
     },
-    [socket, parentMessageId],
+    [socket, parentMessageId, channelId],
   );
 
   return { sendReply };

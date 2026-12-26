@@ -20,6 +20,7 @@ use gpui_kit::component::slider::{SliderEvent, SliderState, SliderValue};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::player::AttachmentSource;
+use semaphore_core::servers::ServerId;
 use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{CONTROL_LG, ICON_LG, RADIUS_MD};
 use std::rc::Rc;
@@ -85,10 +86,11 @@ impl VideoPlayer {
         source: AttachmentSource,
         dimensions: (Option<u32>, Option<u32>),
         opener: Rc<dyn PlayerOpener>,
+        server: ServerId,
         frames: Arc<VideoFrames>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let playback = Playback::new(source.clone().into(), opener, Some(frames));
+        let playback = Playback::new(source.clone().into(), opener, Some((server, frames)));
         let inbox = playback.inbox.clone();
         let task = cx.spawn(async move |this, cx| {
             loop {

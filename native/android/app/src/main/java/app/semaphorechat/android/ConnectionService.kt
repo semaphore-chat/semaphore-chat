@@ -56,13 +56,14 @@ open class ConnectionService : Service() {
         }
         ending = false
         val host = intent?.getStringExtra(EXTRA_HOST).orEmpty()
+        val servers = intent?.getIntExtra(EXTRA_SERVERS, 1) ?: 1
         AndroidNotifier.createChannels(this)
         val foregroundType = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
         try {
             ServiceCompat.startForeground(
                 this,
                 NOTIFICATION_ID,
-                connectionNotification(this, host),
+                connectionNotification(this, host, servers),
                 foregroundType,
             )
         } catch (failed: RuntimeException) {
@@ -117,6 +118,7 @@ open class ConnectionService : Service() {
         const val ACTION_DISCONNECT = "app.semaphorechat.android.action.DISCONNECT"
         const val ACTION_STOP = "app.semaphorechat.android.action.STOP"
         const val EXTRA_HOST = "host"
+        const val EXTRA_SERVERS = "servers"
         const val DISCONNECT = "Disconnect"
 
         /** Whether the service is started (read by the tests). */
@@ -149,13 +151,17 @@ open class ConnectionService : Service() {
             server?.let { runCatching { URI(it).host }.getOrNull() }.orEmpty()
 
         /** The private title: the host, which only the unlocked device sees (see the public version). */
-        fun titleOf(host: String): String = if (host.isEmpty()) NotifyText.CONNECTED else "Connected to $host"
+        fun titleOf(host: String, servers: Int = 1): String = when {
+            servers > 1 -> "Connected to $servers servers"
+            host.isEmpty() -> NotifyText.CONNECTED
+            else -> "Connected to $host"
+        }
 
         /**
          * The ongoing notification. Its public version says only that the app is connected: a lock
          * screen, or a notification a guest can see, does not show which server this phone uses.
          */
-        fun connectionNotification(context: Context, host: String): Notification {
+        fun connectionNotification(context: Context, host: String, servers: Int = 1): Notification {
             val public = NotificationCompat.Builder(context, NotifyChannels.CONNECTION)
                 .setSmallIcon(R.drawable.ic_stat_semaphore)
                 .setColor(context.getColor(R.color.brand_accent))
@@ -173,7 +179,7 @@ open class ConnectionService : Service() {
             return NotificationCompat.Builder(context, NotifyChannels.CONNECTION)
                 .setSmallIcon(R.drawable.ic_stat_semaphore)
                 .setColor(context.getColor(R.color.brand_accent))
-                .setContentTitle(titleOf(host))
+                .setContentTitle(titleOf(host, servers))
                 .setContentText(NotifyText.STAYS_CONNECTED)
                 .setStyle(
                     NotificationCompat.BigTextStyle().bigText(bigText),
@@ -210,7 +216,7 @@ open class ConnectionService : Service() {
          * refuses a foreground service started from the background). With notifications off it
          * stops a service left running instead: it exists to show them.
          */
-        fun start(context: Context, server: String?) {
+        fun start(context: Context, server: String?, servers: Int = 1) {
             val manager = context.getSystemService(NotificationManager::class.java)
             if (!manager.areNotificationsEnabled()) {
                 AppLog.i(TAG, "not starting: notifications are off")
@@ -221,7 +227,8 @@ open class ConnectionService : Service() {
                 startsOwed.incrementAndGet()
                 try {
                     val started = context.startForegroundService(
-                        Intent(context, ConnectionService::class.java).putExtra(EXTRA_HOST, hostOf(server)),
+                        Intent(context, ConnectionService::class.java).putExtra(EXTRA_HOST, hostOf(server))
+                            .putExtra(EXTRA_SERVERS, servers),
                     )
                     // Null: the system dropped the start without a word, so none is owed.
                     if (started == null) {

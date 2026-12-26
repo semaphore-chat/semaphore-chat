@@ -1,6 +1,6 @@
 import { useCallback, useMemo, type HTMLAttributes, type JSX, type ReactNode } from 'react';
 import { ThemeProvider, useTheme, type Theme } from '@mui/material/styles';
-import { derivePalette, type IntensityName, type ModeName } from '../../theme/derive/derivePalette';
+import { derivePalette, type IntensityName, type ModeName, type Palette } from '../../theme/derive/derivePalette';
 import { createLoungeTheme, type LoungeTheme } from './createLoungeTheme';
 // The kit bundles its own fonts; import them wherever a KitProvider renders.
 import '../fonts';
@@ -11,26 +11,28 @@ export interface KitProviderProps {
   base: string;
   mode: ModeName;
   intensity: IntensityName;
+  /** Finished palettes (a named theme, a custom look). Left out, both modes are derived from `base` and `intensity`. */
+  palettes?: Readonly<Record<ModeName, Palette>>;
   children: ReactNode;
 }
 
 /**
- * The kit's theme boundary: derives the palette and theme from `base`, `mode`
- * and `intensity`, and hands them to a nested MUI tree.
+ * The kit's theme boundary: takes the mode's palette (given, or derived from `base` and `intensity`), builds the theme
+ * and hands it to a nested MUI tree.
  *
  * The function form of `theme` replaces the outer theme instead of being
  * shallow-merged over it, so old-screen theme entries (typography variants,
  * component overrides) never leak into kit components.
  */
-export function KitProvider({ base, mode, intensity, children }: KitProviderProps): JSX.Element {
-  const theme = useMemo(
-    () => createLoungeTheme(derivePalette(base, mode, intensity), mode),
-    [base, mode, intensity],
+export function KitProvider({ base, mode, intensity, palettes, children }: KitProviderProps): JSX.Element {
+  const paletteFor = useCallback(
+    (of: ModeName) => palettes?.[of] ?? derivePalette(base, of, intensity),
+    [base, intensity, palettes],
   );
+  const theme = useMemo(() => createLoungeTheme(paletteFor(mode), mode), [paletteFor, mode]);
   const themeFn = useCallback(() => theme, [theme]);
-  const appearance = useMemo(() => ({ base, intensity }), [base, intensity]);
   return (
-    <KitAppearanceContext.Provider value={appearance}>
+    <KitAppearanceContext.Provider value={paletteFor}>
       <ThemeProvider theme={themeFn}>
         <BehaviourHost>{children}</BehaviourHost>
       </ThemeProvider>

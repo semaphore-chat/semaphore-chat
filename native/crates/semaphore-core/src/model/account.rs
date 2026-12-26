@@ -1,6 +1,6 @@
 //! This account's sessions and appearance settings. Unit W3-core.
 
-use super::LoadState;
+use super::{CustomPick, LoadState, ThemePick, ThemeSettings};
 
 /// One signed-in device, from `GET /auth/sessions`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -242,7 +242,7 @@ fn oklab(Rgb { r, g, b }: Rgb) -> [f64; 3] {
 
 /// The theme, synced through the server (`appearance-settings`), as the web's `useThemeSync`.
 /// The defaults are the server's.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Appearance {
     pub mode: ThemeMode,
     pub accent: AccentColor,
@@ -255,6 +255,9 @@ pub struct Appearance {
     /// `loadRemoteContent`: pictures, site icons, GIFs and webhook avatars from other sites may
     /// load. The server's default is on.
     pub load_remote_content: bool,
+    /// The themes and custom looks; `None` on a server without them. Then `base`, `accent` and
+    /// `intensity` are all there is; otherwise they are what an app without themes would draw.
+    pub themes: Option<ThemeSettings>,
 }
 
 impl Default for Appearance {
@@ -266,6 +269,7 @@ impl Default for Appearance {
             base: DEFAULT_BASE,
             match_system: false,
             load_remote_content: true,
+            themes: None,
         }
     }
 }
@@ -278,7 +282,7 @@ pub const DEFAULT_BASE: Rgb = Rgb {
 };
 
 /// What `Core::update_appearance` changes: each `None` is left as it is.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AppearancePatch {
     pub mode: Option<ThemeMode>,
     pub accent: Option<AccentColor>,
@@ -288,6 +292,12 @@ pub struct AppearancePatch {
     pub match_system: Option<bool>,
     /// `loadRemoteContent`: the Privacy switch.
     pub load_remote_content: Option<bool>,
+    /// The next four need a server with themes and are dropped without one.
+    pub dark_theme: Option<ThemePick>,
+    pub light_theme: Option<ThemePick>,
+    /// Also picks Custom for its mode.
+    pub custom_dark: Option<CustomPick>,
+    pub custom_light: Option<CustomPick>,
 }
 
 /// `Core::appearance`: read at sign-in, so the theme can apply before anything opens settings.
@@ -296,6 +306,27 @@ pub struct AppearancePatch {
 pub struct AppearanceView {
     pub state: LoadState,
     pub appearance: Appearance,
+    /// A change of mode or look was refused or never arrived. It stays as picked, not saved:
+    /// `Core::retry_appearance_save`, or the next change, sends everything not saved.
+    pub save_failed: bool,
+    /// A change of mode or look is on its way: `appearance` shows it, the server may yet refuse it.
+    pub saving: bool,
+}
+
+/// `Core::replay_voice_setting`: "Keep my voice out of replays", with its words.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReplayVoiceSetting {
+    pub state: LoadState,
+    /// Loaded, and the server knows the setting: the switch can be used.
+    pub available: bool,
+    pub on: bool,
+    /// A choice is on its way: `on` isn't saved yet.
+    pub saving: bool,
+    pub label: String,
+    /// Under the switch.
+    pub note: String,
+    /// Why it can't be used, or that the last choice wasn't saved.
+    pub problem: Option<String>,
 }
 
 /// `Core::privacy`: the settings page's Privacy section. `ViewKey::Appearance` says when to read

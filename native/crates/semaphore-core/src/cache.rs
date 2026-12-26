@@ -144,7 +144,7 @@ pub enum CacheValue {
     Sessions(Vec<wire::SessionInfoDto>),
     SignInMethods(Box<wire::AuthMethodsResponseDto>),
     /// W3: the theme the server keeps.
-    Appearance(wire::AppearanceSettingsResponseDto),
+    Appearance(Box<wire::AppearanceSettingsResponseDto>),
     /// This user's spelling dictionary.
     Dictionary(wire::DictionaryResponseDto),
     /// W3: this user's instance roles.
@@ -375,7 +375,7 @@ impl QueryCache {
         appearance,
         appearance_mut,
         Appearance,
-        wire::AppearanceSettingsResponseDto
+        Box<wire::AppearanceSettingsResponseDto>
     );
     typed_read!(
         communities,

@@ -178,6 +178,18 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
     }
     wasBlocked.current = blocked;
   }, [blockedPartnerId, touch, inputRef]);
+  // The slow-mode line counts down each second: announce it once per wait, not every tick, and only once the send
+  // has settled (a refused or failed one takes the wait away again).
+  const slowmode = composer.slowmodeWait;
+  const slowmodePending = composer.slowmodePending;
+  const slowmodeAnnounced = useRef(false);
+  useEffect(() => {
+    if (slowmode === null) slowmodeAnnounced.current = false;
+    else if (!slowmodePending && !slowmodeAnnounced.current) {
+      slowmodeAnnounced.current = true;
+      announce(slowmode);
+    }
+  }, [slowmode, slowmodePending, announce]);
   const notice: ComposerNotice | undefined =
     composer.notice === null
       ? undefined
@@ -229,7 +241,14 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
         emoji={
           <>
             {gifSearch && (
-              <IconButton ref={gifButton} icon="ImagePlay" label="Send a GIF" onClick={() => setPicker('gif')} />
+              <IconButton
+                ref={gifButton}
+                icon="ImagePlay"
+                label="Send a GIF"
+                aria-disabled={slowmode !== null}
+                onUnavailablePress={() => announce(slowmode ?? '')}
+                onClick={() => setPicker('gif')}
+              />
             )}
             <IconButton ref={emojiButton} icon="Smile" label="Add emoji" onClick={() => setPicker('emoji')} />
           </>
@@ -237,7 +256,9 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
         canSend={composer.canSend}
         counter={composer.counter}
         onSendUnavailablePress={() =>
-          announce(composer.over ? tooLongText(composer.remaining) : 'Write a message or attach a file first')
+          announce(
+            composer.over ? tooLongText(composer.remaining) : (slowmode ?? 'Write a message or attach a file first'),
+          )
         }
         sending={composer.sending}
         submitOnEnter={!touch}
@@ -247,6 +268,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
         onAttachUnavailablePress={() => announce(attach.unavailableText)}
         banner={banner}
         notice={notice}
+        slowmode={slowmode ?? undefined}
         attachments={
           attach.queued.length > 0 ? (
             <>

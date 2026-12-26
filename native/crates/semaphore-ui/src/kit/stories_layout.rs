@@ -700,23 +700,26 @@ impl Demo {
                         .variant(IconButtonVariant::Danger),
                 ),
         );
-        let surface = Card::new("stack-surface").padding(Padding::Md).child(
-            column()
-                .child(meta(
-                    "Taller than two fifths of the frame: it scrolls here.",
-                    cx,
-                ))
-                .children((1..=14).map(|row| {
-                    ListRow::new(
-                        SharedString::from(format!("surface-row-{row}")),
-                        SharedString::from(format!("Surface row {row}")),
-                    )
-                    .trailing(
-                        Button::new(SharedString::from(format!("watch-{row}")), "Watch")
-                            .size(ButtonSize::Sm),
-                    )
-                })),
-        );
+        let surface = Card::new("stack-surface")
+            .padding(Padding::Md)
+            .fill_from_call_slot()
+            .child(
+                column()
+                    .child(meta(
+                        "Taller than two fifths of the frame: it scrolls here.",
+                        cx,
+                    ))
+                    .children((1..=14).map(|row| {
+                        ListRow::new(
+                            SharedString::from(format!("surface-row-{row}")),
+                            SharedString::from(format!("Surface row {row}")),
+                        )
+                        .trailing(
+                            Button::new(SharedString::from(format!("watch-{row}")), "Watch")
+                                .size(ButtonSize::Sm),
+                        )
+                    })),
+            );
         let summary = Card::new("stack-summary")
             .padding(Padding::Md)
             .child(ListRow::new(
@@ -796,7 +799,24 @@ fn demo(mode: Mode, setup: Setup, window: &mut Window, cx: &mut App) -> AnyView 
     .into()
 }
 
+/// A layout under a named theme: its frame behind the islands, the call surface's corners cut
+/// from a gradient, and a high-contrast theme's island outlines.
+fn themed(id: &'static str, setup: Setup, window: &mut Window, cx: &mut App) -> AnyView {
+    let theme = semaphore_design::THEMES
+        .iter()
+        .find(|theme| theme.id == id)
+        .expect("a named theme");
+    let view = demo(theme.mode, setup, window, cx);
+    theme::apply(ThemeInput::named(theme), cx);
+    view
+}
+
 pub fn stories() -> Vec<Story> {
+    macro_rules! theme_story {
+        ($name:literal, $theme:literal, $setup:expr) => {
+            Story::new($name, |_, window, cx| themed($theme, $setup, window, cx))
+        };
+    }
     macro_rules! story {
         ($name:literal, $mode:expr, $setup:expr) => {
             Story::new($name, |_, window, cx| demo($mode, $setup, window, cx))
@@ -809,6 +829,12 @@ pub fn stories() -> Vec<Story> {
     const STAGE: Setup = with(Screen::Stage);
     const STACK: Setup = with(Screen::CallStack);
     vec![
+        theme_story!("kit-theme-northern-lights-call", "northern-lights", STACK),
+        theme_story!("kit-theme-fire-truck-call", "fire-truck", STACK),
+        theme_story!("kit-theme-sherbet-call", "sherbet", STACK),
+        theme_story!("kit-theme-sherbet-chat", "sherbet", CHAT),
+        theme_story!("kit-theme-chalkboard-chat", "chalkboard", CHAT),
+        theme_story!("kit-theme-permanent-marker-chat", "permanent-marker", CHAT),
         story!("kit-app-frame-empty", Mode::Dark, with(Screen::EmptyFrame)),
         story!(
             "kit-app-frame-with-banner",

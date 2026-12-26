@@ -2,6 +2,7 @@
 
 package app.semaphorechat.android.kit
 
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,19 +24,36 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import app.semaphorechat.android.design.Icons
+import androidx.compose.ui.unit.dp
 import app.semaphorechat.android.design.Tokens
 
 /** The web kit's `AlertSeverity`. */
 enum class AlertSeverity { Info, Success, Warning, Danger }
 
-/** An alert's action: a label and what it does. */
-data class AlertAction(val label: String, val onClick: () -> Unit)
+/**
+ * An alert's action: a label and what it does. [positive] draws it as a filled positive button
+ * (answering a call) instead of a text button (the web's `action.variant`).
+ */
+data class AlertAction(val label: String, val positive: Boolean, val onClick: () -> Unit) {
+    constructor(label: String, onClick: () -> Unit) : this(label, false, onClick)
+
+    /** What a compact alert draws the action as, its [label] said for it. */
+    var icon: ImageVector? = null
+        private set
+
+    constructor(label: String, icon: ImageVector, onClick: () -> Unit) : this(label, false, onClick) {
+        this.icon = icon
+    }
+
+    internal fun variant(plain: ButtonVariant) = if (positive) ButtonVariant.Positive else plain
+}
 
 /**
  * A message in the flow of a screen (the web kit's `Alert`): an icon in the severity's colour,
  * an optional [title], the [message], up to two actions, and Dismiss when [onClose] is given.
  * [announce] makes it a polite live region (off for one that is there when the screen opens);
- * [oneLine] runs the title and text on one line, cut with an ellipsis.
+ * [oneLine] runs the title and text on one line, cut with an ellipsis. [compact] is for where
+ * height is short: tight padding, with the [action] (its icon) and Dismiss beside the text.
  */
 @Composable
 fun Alert(
@@ -48,6 +66,7 @@ fun Alert(
     onClose: (() -> Unit)? = null,
     announce: Boolean = true,
     oneLine: Boolean = false,
+    compact: Boolean = false,
 ) {
     val palette = Kit.palette
     val (icon, tint) = when (severity) {
@@ -65,7 +84,7 @@ fun Alert(
             .clip(shape)
             .background(palette.standOutFill(Kit.surface))
             .padding(
-                if (oneLine) {
+                if (oneLine || compact) {
                     androidx.compose.foundation.layout.PaddingValues(horizontal = Tokens.Space.Md, vertical = Tokens.Space.Sm)
                 } else {
                     androidx.compose.foundation.layout.PaddingValues(Tokens.Space.Lg)
@@ -82,25 +101,35 @@ fun Alert(
             Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(Tokens.Icon.Md))
         }
         CompositionLocalProvider(LocalKitSurface provides KitSurface.Fill) {
-            if (oneLine) {
+            if (compact) {
+                // The buttons stay at the top, in view where the text is taller than the room.
+                Text(message, modifier = Modifier.weight(1f))
+                action?.let { act ->
+                    val lifted = Modifier.offset(y = -Tokens.Space.Xs)
+                    act.icon?.let { IconButton(it, label = act.label, onClick = act.onClick, modifier = lifted, size = ButtonSize.Sm) }
+                        ?: Button(act.label, act.onClick, lifted, variant = act.variant(ButtonVariant.Text), size = ButtonSize.Sm)
+                }
+            } else if (oneLine) {
                 Row(modifier = Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
                     if (title != null) Text(title, variant = TextVariant.BodyStrong, truncate = true)
                     Text(message, truncate = true, modifier = Modifier.weight(1f, fill = false))
                 }
-                action?.let { Button(it.label, it.onClick, variant = ButtonVariant.Text, size = ButtonSize.Sm) }
+                action?.let { Button(it.label, it.onClick, variant = it.variant(ButtonVariant.Text), size = ButtonSize.Sm) }
             } else {
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
                     if (title != null) Text(title, variant = TextVariant.BodyStrong)
                     Text(message)
                     if (action != null || secondaryAction != null) {
                         Row(
-                            // The first text button lines its label up with the text above.
-                            modifier = Modifier.padding(top = Tokens.Space.Sm).offset(x = -Tokens.Space.Md),
+                            // A first text button lines its label up with the text above; a filled one
+                            // lines up by its fill.
+                            modifier = Modifier.padding(top = Tokens.Space.Sm)
+                                .offset(x = if ((action ?: secondaryAction)?.positive == true) 0.dp else -Tokens.Space.Md),
                             horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm),
                         ) {
-                            action?.let { Button(it.label, it.onClick, variant = ButtonVariant.Text, size = ButtonSize.Sm) }
+                            action?.let { Button(it.label, it.onClick, variant = it.variant(ButtonVariant.Text), size = ButtonSize.Sm) }
                             secondaryAction?.let {
-                                Button(it.label, it.onClick, variant = ButtonVariant.Ghost, size = ButtonSize.Sm)
+                                Button(it.label, it.onClick, variant = it.variant(ButtonVariant.Ghost), size = ButtonSize.Sm)
                             }
                         }
                     }
@@ -112,7 +141,13 @@ fun Alert(
                     label = KitText.DISMISS,
                     onClick = onClose,
                     size = ButtonSize.Sm,
-                    modifier = Modifier.offset(y = if (oneLine) Tokens.Space.None else -Tokens.Space.Sm),
+                    modifier = Modifier.offset(
+                        y = when {
+                            oneLine -> Tokens.Space.None
+                            compact -> -Tokens.Space.Xs
+                            else -> -Tokens.Space.Sm
+                        },
+                    ),
                 )
             }
         }

@@ -4,7 +4,7 @@
  * actions come from the screen, which also places it (under the conversation's header, over the message list).
  *
  * - `available`: who is in the call (up to four faces and "+N"), how many, and Join call;
- * - `ringing`: "{caller} is calling…", Join and Decline;
+ * - `ringing`: "{caller} is calling…", Join (`positive`: it answers) and Decline;
  * - `rejoining`: "Rejoining…" with nothing to press (the connection is being recovered);
  * - `elsewhere`: while you are in another call, Join says what it does: "Joining moves you from {name}".
  */
@@ -89,7 +89,7 @@ export function DmCallPrompt({
           </Stack>
         </div>
         <Stack direction="row" gap="sm" wrap>
-          <Button variant="primary" onClick={onJoin} aria-describedby={elsewhere !== null ? hintId : undefined}>
+          <Button variant={ringing ? 'positive' : 'primary'} onClick={onJoin} aria-describedby={elsewhere !== null ? hintId : undefined}>
             Join call
           </Button>
           {ringing && (

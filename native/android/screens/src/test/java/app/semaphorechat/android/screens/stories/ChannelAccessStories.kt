@@ -31,7 +31,7 @@ import app.semaphorechat.android.screens.WebhooksScreen
 
 private val CHANNELS = listOf(
     ChannelAdminItem("c-general", "general", managePermissions = true),
-    ChannelAdminItem("c-walks", "photo-walks", slowmodeSeconds = 30, managePermissions = true),
+    ChannelAdminItem("c-walks", "photo-walks", slowmodeSeconds = 30, slowmodeLabel = "30 seconds", managePermissions = true),
     ChannelAdminItem("c-mods", "mods-only", isPrivate = true, managePermissions = true),
     ChannelAdminItem("v-lounge", "Lounge", ChannelType.Voice),
     ChannelAdminItem("v-studio", "Studio session", ChannelType.Voice, isPrivate = true),
@@ -124,14 +124,35 @@ val CHANNEL_ACCESS_STORIES: List<Story> = listOf(
     // The editor's rows: a private text channel shows both.
     Story("channel-edit-members-webhooks") {
         ChannelEditScreen(
-            Load.Ready(ChannelEditForm(MODS, canEdit = true, canDelete = true, canMembers = true, canWebhooks = true)),
+            Load.Ready(
+                ChannelEditForm(
+                    MODS,
+                    canEdit = true,
+                    canDelete = true,
+                    canMembers = true,
+                    canWebhooks = true,
+                    slowmodeOptions = SAMPLE_SLOWMODE_OPTIONS,
+                    slowmodeHelper = SAMPLE_SLOWMODE_HELPER,
+                ),
+            ),
             ChannelEditActions(),
             onBack = {},
         )
     },
     // MANAGE_WEBHOOKS only: the fields locked, Webhooks open.
     Story("channel-edit-webhooks-only") {
-        ChannelEditScreen(Load.Ready(ChannelEditForm(WALKS, canWebhooks = true)), ChannelEditActions(), onBack = {})
+        ChannelEditScreen(
+            Load.Ready(
+                ChannelEditForm(
+                    WALKS,
+                    canWebhooks = true,
+                    slowmodeOptions = SAMPLE_SLOWMODE_OPTIONS,
+                    slowmodeHelper = SAMPLE_SLOWMODE_HELPER,
+                ),
+            ),
+            ChannelEditActions(),
+            onBack = {},
+        )
     },
     Story("channel-settings-webhooks-only") {
         ChannelsScreen(ChannelsPageModel(Load.Ready(CHANNELS), ChannelRights(webhooks = true)), ChannelsPageActions(), onBack = {})

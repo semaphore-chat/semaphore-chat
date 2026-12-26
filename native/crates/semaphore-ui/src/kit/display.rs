@@ -15,6 +15,7 @@ use gpui_kit::accesskit::Live;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use semaphore_core::servers::ServerId;
 use semaphore_design::lounge::{
     self as tokens, AVATAR_LG, AVATAR_MD, AVATAR_SM, AVATAR_XL, AVATAR_XS, BORDER_HAIRLINE,
     BORDER_SELECTED, CONTROL_LG, CONTROL_MD, CONTROL_SM, ICON_LG, ICON_MD, ICON_SM, ICON_XL,
@@ -360,18 +361,27 @@ pub struct Avatar {
     font_size: Option<f32>,
 }
 
-/// A file id to a resource, once its bytes are at hand.
-pub type AvatarResolver = std::rc::Rc<dyn Fn(&str) -> Option<Resource>>;
+/// A server's file id to a resource, once its bytes are at hand.
+pub type AvatarResolver = std::rc::Rc<dyn Fn(&ServerId, &str) -> Option<Resource>>;
 
 /// Where avatar files come from in the app: a resource for a file id once its bytes are at hand
 /// (`None` while they aren't, or never will be), and the bounded cache the decodes live in. Without
 /// it, as in stories, avatars are initials.
 pub struct AvatarImages {
+    /// The server whose screens are drawn: the file ids they name are its.
+    pub server: ServerId,
     pub resolve: AvatarResolver,
     pub cache: Entity<crate::messages::LruImageCache>,
 }
 
 impl Global for AvatarImages {}
+
+impl AvatarImages {
+    /// The resource for one of the drawn server's files.
+    pub fn get(&self, file_id: &str) -> Option<Resource> {
+        (self.resolve)(&self.server, file_id)
+    }
+}
 
 impl Avatar {
     /// Who it is: the accessible name, and where the initials come from.
@@ -510,7 +520,7 @@ impl RenderOnce for Avatar {
         };
         let file = self.file.as_ref().and_then(|file_id| {
             let images = cx.try_global::<AvatarImages>()?;
-            let resource = crate::messages::SizeHint::AVATAR.apply((images.resolve)(file_id)?);
+            let resource = crate::messages::SizeHint::AVATAR.apply(images.get(file_id)?);
             Some((resource, images.cache.clone()))
         });
         let picture = match (self.image, file) {
@@ -1896,6 +1906,8 @@ pub struct Alert {
     title: Option<SharedString>,
     message: SharedString,
     action: Option<(SharedString, Handler)>,
+    /// `action` is a filled positive button.
+    action_positive: bool,
     secondary_action: Option<(SharedString, Handler)>,
     on_close: Option<Handler>,
     announce: bool,
@@ -1916,6 +1928,7 @@ impl Alert {
             title: None,
             message: message.into(),
             action: None,
+            action_positive: false,
             secondary_action: None,
             on_close: None,
             announce: true,
@@ -1936,6 +1949,18 @@ impl Alert {
         handler: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Self {
         self.action = Some((label.into(), Rc::new(handler)));
+        self
+    }
+
+    /// `action` drawn as a filled positive button (answering a call): the web's
+    /// `action.variant: 'positive'`.
+    pub fn positive_action(
+        mut self,
+        label: impl Into<SharedString>,
+        handler: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.action = Some((label.into(), Rc::new(handler)));
+        self.action_positive = true;
         self
     }
 
@@ -1994,9 +2019,15 @@ impl RenderOnce for Alert {
         .into_iter()
         .flatten()
         .map(|(label, handler, name)| {
-            action_button(format!("{base}-{name}").into(), label, handler)
+            let button = action_button(format!("{base}-{name}").into(), label, handler);
+            if name == "action" && self.action_positive {
+                button.positive()
+            } else {
+                button
+            }
         })
         .collect();
+        let filled_first = self.action_positive;
         let body = div()
             .flex_1()
             .min_w_0()
@@ -2016,7 +2047,9 @@ impl RenderOnce for Alert {
                         .gap_x(px(SPACE_SM))
                         .gap_y(px(SPACE_XS))
                         .mt(px(SPACE_SM))
-                        .ml(px(-BUTTON_PADDING_SM))
+                        // A text button lines its label up with the text above; a filled one
+                        // lines up by its fill.
+                        .when(!filled_first, |row| row.ml(px(-BUTTON_PADDING_SM)))
                         .max_w_full()
                         .children(actions.into_iter().map(|button| {
                             div().min_w_0().max_w_full().overflow_hidden().child(button)
@@ -2110,6 +2143,7 @@ pub struct Toast {
     message: SharedString,
     tone: ToastTone,
     action: Option<(SharedString, Handler)>,
+    also: Vec<(SharedString, Handler)>,
     on_close: Option<Handler>,
     announce: bool,
     /// A child for the surface tests.
@@ -2131,6 +2165,7 @@ impl Toast {
             message: message.into(),
             tone: ToastTone::Neutral,
             action: None,
+            also: Vec::new(),
             on_close: None,
             announce: true,
             #[cfg(test)]
@@ -2151,6 +2186,16 @@ impl Toast {
         handler: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Self {
         self.action = Some((label.into(), Rc::new(handler)));
+        self
+    }
+
+    /// A further action beside [`Toast::action`]. With any, the actions go on their own line.
+    pub fn also(
+        mut self,
+        label: impl Into<SharedString>,
+        handler: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.also.push((label.into(), Rc::new(handler)));
         self
     }
 
@@ -2184,19 +2229,32 @@ impl RenderOnce for Toast {
             .aria_label(self.message.clone())
             .when_some(live_of(role), |toast, live| toast.aria_live(live))
             .children(mark.map(|(icon, tone)| Icon::new(icon).size(ICON_LG).color(tone)))
-            .child(div().flex_1().min_w_0().child(self.message))
             .map(|toast| {
-                #[cfg(test)]
-                let toast = toast.children(self.probe);
-                toast
+                let message = div().flex_1().min_w_0().child(self.message);
+                let mut actions = self.action.into_iter().chain(self.also).enumerate().map(
+                    |(at, (label, handler))| {
+                        let id = match at {
+                            0 => format!("{base}-action"),
+                            at => format!("{base}-action-{at}"),
+                        };
+                        div()
+                            .flex_shrink_0()
+                            .child(action_button(id.into(), label, handler))
+                    },
+                );
+                let first = actions.next();
+                let rest: Vec<Div> = actions.collect();
+                if rest.is_empty() {
+                    let toast = toast.child(message);
+                    #[cfg(test)]
+                    let toast = toast.children(self.probe);
+                    toast.children(first)
+                } else {
+                    let row = div().flex().flex_wrap().children(first).children(rest);
+                    let column = div().flex().flex_col().flex_1().min_w_0();
+                    toast.child(column.child(message).child(row))
+                }
             })
-            .children(self.action.map(|(label, handler)| {
-                div().flex_shrink_0().child(action_button(
-                    format!("{base}-action").into(),
-                    label,
-                    handler,
-                ))
-            }))
             .children(self.on_close.map(|handler| {
                 div()
                     .flex_shrink_0()

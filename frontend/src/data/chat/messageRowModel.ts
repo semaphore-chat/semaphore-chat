@@ -179,6 +179,8 @@ export interface AttachmentView {
   /** The type the server reported: decides whether pressing it opens or downloads it. */
   mimeType: string;
   detail: string;
+  /** Bytes. */
+  size: number;
   width: number | null;
   height: number | null;
   /** The server made a still of it (a video's poster). */
@@ -198,6 +200,7 @@ export function toAttachmentViews(attachments: Message['attachments']): Attachme
     name: a.filename,
     mimeType: a.mimeType ?? '',
     detail: formatFileSize(a.size),
+    size: a.size,
     width: a.width ?? null,
     height: a.height ?? null,
     hasThumbnail: !!a.hasThumbnail,

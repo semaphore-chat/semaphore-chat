@@ -1,4 +1,4 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class VapidPublicKeyResponseDto {
   publicKey: string | null;
@@ -17,5 +17,8 @@ export class TestPushResponseDto {
   sent: number;
   @ApiProperty({ type: 'integer' })
   failed: number;
+  /** HTTP status the push service refused the notification with, if any. */
+  @ApiPropertyOptional({ type: 'integer' })
+  pushServiceStatusCode?: number;
   message: string;
 }

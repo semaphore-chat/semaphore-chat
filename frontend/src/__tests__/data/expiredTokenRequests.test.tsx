@@ -62,7 +62,8 @@ describe('clip download', () => {
   it('saves the file under its name after a refresh', async () => {
     expiringServer();
     refreshSucceeds();
-    expect(await run()).toEqual(['match.mp4']);
+    await run();
+    expect(downloadBlob).toHaveBeenCalledWith('blob:x', 'match.mp4');
     expect(showNotice).not.toHaveBeenCalled();
   });
 

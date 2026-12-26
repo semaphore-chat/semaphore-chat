@@ -540,6 +540,66 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// One server as a notification, a push registration or a tap names it
+/// (`semaphore_core::servers::KnownServer`).
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ServerRef {
+    pub id: String,
+    pub url: String,
+    /// It owns what names no server: the push registration and notifications this install had
+    /// before there were ids.
+    pub legacy: bool,
+}
+
+impl From<servers::KnownServer> for ServerRef {
+    fn from(server: servers::KnownServer) -> Self {
+        Self {
+            id: server.id.to_string(),
+            url: server.url,
+            legacy: server.legacy,
+        }
+    }
+}
+
+/// A notification tag and the server it names.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ServerTag {
+    pub server: String,
+    pub tag: String,
+}
+
+/// Every server in the list under `data_dir`. Reads files only: no runtime, no core.
+#[uniffi::export]
+pub fn known_servers(data_dir: String) -> Vec<ServerRef> {
+    let known = servers::known_servers(Path::new(&data_dir));
+    known.into_iter().map(ServerRef::from).collect()
+}
+
+/// The server at `url` (`semaphore_core::servers::known_server`).
+#[uniffi::export]
+pub fn known_server(data_dir: String, url: String) -> Option<ServerRef> {
+    servers::known_server(Path::new(&data_dir), &url).map(ServerRef::from)
+}
+
+/// `tag` naming `server_id` (`semaphore_core::servers::scoped_tag`). One that names a server
+/// already, and one for an id that isn't a server's, comes back as it was.
+#[uniffi::export]
+pub fn server_tag(server_id: String, tag: String) -> String {
+    match servers::ServerId::try_from(server_id) {
+        Ok(id) if servers::split_tag(&tag).is_none() => servers::scoped_tag(&id, &tag),
+        _ => tag,
+    }
+}
+
+/// `semaphore_core::servers::split_tag`. `None`: a tag that names no server.
+#[uniffi::export]
+pub fn split_server_tag(tag: String) -> Option<ServerTag> {
+    servers::split_tag(&tag).map(|(server, tag)| ServerTag {
+        server: server.to_string(),
+        tag: tag.to_owned(),
+    })
+}
+
 /// Durable when it returns `Ok`: the temp file is synced before it replaces the old one, and
 /// the directory after, so a power loss leaves the old name or the new one, never an empty file.
 pub fn write_last_server(data_dir: &Path, url: &str) -> std::io::Result<()> {

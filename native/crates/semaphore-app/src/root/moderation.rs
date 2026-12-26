@@ -15,6 +15,7 @@
 use super::AppRoot;
 use super::account::ProfileFrom;
 use super::roles::member_user;
+use super::server_root::ServerRoot;
 use gpui_kit::*;
 use semaphore_core::CoreEvent;
 use semaphore_core::model::{CommunityCaps, RemovalCause, UserView, ViewKey};
@@ -223,7 +224,7 @@ pub(crate) fn enqueue(queue: &mut VecDeque<Removal>, showing: Option<&str>, remo
     }
 }
 
-impl AppRoot {
+impl ServerRoot {
     /// Signed out: no menu, dialog, notice or timer of the last session stays.
     pub(super) fn drop_moderation(&mut self) {
         self.moderation = Moderation::default();
@@ -310,7 +311,7 @@ impl AppRoot {
         let Some(next) = self.moderation.queue.pop_front() else {
             return;
         };
-        let time = self.config.time;
+        let time = self.time;
         let notice = match &self.moderation.notice {
             Some(notice) => notice.view.clone(),
             None => {
@@ -402,7 +403,7 @@ impl AppRoot {
     fn arm_timeout(&mut self, community_id: String, until: Option<i64>, cx: &mut Context<Self>) {
         let m = &mut self.moderation;
         let fired = m.fired.get(&community_id).copied();
-        let Some(delay) = wake_in(self.config.clock.now_ms(), until, fired) else {
+        let Some(delay) = wake_in(self.clock.now_ms(), until, fired) else {
             m.timers.remove(&community_id);
             m.fired.remove(&community_id);
             return;
@@ -436,7 +437,7 @@ impl AppRoot {
             return;
         }
         m.timers.remove(&community_id);
-        let now = self.config.clock.now_ms();
+        let now = self.clock.now_ms();
         if u64::try_from(until).unwrap_or(0) > now {
             // Early by core's clock: wait for the rest.
             self.arm_timeout(community_id, Some(until), cx);
@@ -478,7 +479,7 @@ impl AppRoot {
             return Some(tab.view.clone().into());
         }
         let view = cx.new(|cx| ModerationTab::new(window, cx));
-        let time = self.config.time;
+        let time = self.time;
         view.update(cx, |tab, cx| tab.set_time(time, cx));
         let events = cx.subscribe_in(&view, window, Self::on_moderation_tab);
         self.moderation.tab = Some(TabOpen {
@@ -523,9 +524,11 @@ impl AppRoot {
                 cx,
             ),
             ModerationTabEvent::Filter(filter) => core.set_moderation_log_filter(c, filter),
-            ModerationTabEvent::MoreLog => self.w5_fire("reading more of the moderation log", {
-                async move { core.more_moderation_log(c).await }
-            }),
+            ModerationTabEvent::MoreLog => self.w5_fire(
+                "reading more of the moderation log",
+                async move { core.more_moderation_log(c).await },
+                cx,
+            ),
             ModerationTabEvent::Retry => core.retry_failed(),
         }
     }
@@ -546,7 +549,7 @@ impl AppRoot {
         let user = member_user(&core, &community_id, &user_id);
         let position = position.unwrap_or_else(|| window.mouse_position());
         let target = core.moderation_target(community_id.clone(), user_id.clone());
-        let time = self.config.time;
+        let time = self.time;
         let view = cx.new(|cx| {
             let mut menu = ModerationMenu::new(user, position, cx);
             menu.set_target(target, cx);
@@ -643,7 +646,7 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         self.moderation.menu = None;
-        let time = self.config.time;
+        let time = self.time;
         let view = cx.new(|cx| ModerationDialog::new(window, cx));
         view.update(cx, |dialog, cx| {
             dialog.set_time(time, cx);
@@ -682,36 +685,45 @@ impl AppRoot {
         // The dialog follows its action to its end (`AdminOp::finished`) and closes itself.
         let c = open.community_id.clone();
         match event.clone() {
-            ModerationDialogEvent::Ban { user_id, request } => self
-                .w5_fire("banning", async move {
-                    core.ban_member(c, user_id, request).await
-                }),
-            ModerationDialogEvent::Kick { user_id, reason } => self
-                .w5_fire("kicking", async move {
-                    core.kick_member(c, user_id, reason).await
-                }),
-            ModerationDialogEvent::Timeout { user_id, request } => self
-                .w5_fire("timing out", async move {
-                    core.timeout_member(c, user_id, request).await
-                }),
-            ModerationDialogEvent::Unban { user_id, reason } => self
-                .w5_fire("lifting a ban", async move {
-                    core.unban_member(c, user_id, reason).await
-                }),
-            ModerationDialogEvent::RemoveTimeout { user_id, reason } => self
-                .w5_fire("lifting a timeout", async move {
-                    core.remove_timeout(c, user_id, reason).await
-                }),
+            ModerationDialogEvent::Ban { user_id, request } => self.w5_fire(
+                "banning",
+                async move { core.ban_member(c, user_id, request).await },
+                cx,
+            ),
+            ModerationDialogEvent::Kick { user_id, reason } => self.w5_fire(
+                "kicking",
+                async move { core.kick_member(c, user_id, reason).await },
+                cx,
+            ),
+            ModerationDialogEvent::Timeout { user_id, request } => self.w5_fire(
+                "timing out",
+                async move { core.timeout_member(c, user_id, request).await },
+                cx,
+            ),
+            ModerationDialogEvent::Unban { user_id, reason } => self.w5_fire(
+                "lifting a ban",
+                async move { core.unban_member(c, user_id, reason).await },
+                cx,
+            ),
+            ModerationDialogEvent::RemoveTimeout { user_id, reason } => self.w5_fire(
+                "lifting a timeout",
+                async move { core.remove_timeout(c, user_id, reason).await },
+                cx,
+            ),
             ModerationDialogEvent::Cancel | ModerationDialogEvent::Succeeded { .. } => {
                 self.moderation.dialog = None;
                 cx.notify();
             }
         }
     }
+}
 
+impl AppRoot {
     /// Whether a moderation dialog is open, and of which kind, for the rig.
     pub fn moderation_dialog_open(&self, cx: &App) -> bool {
-        self.moderation
+        self.server_root
+            .read(cx)
+            .moderation
             .dialog
             .as_ref()
             .is_some_and(|dialog| dialog.view.read(cx).is_open())
@@ -720,7 +732,7 @@ impl AppRoot {
     /// The removal notice on screen, for the rig: its community and `banned`, `kicked` or
     /// `deleted`.
     pub fn removed_notice(&self, cx: &App) -> Option<(String, &'static str)> {
-        let notice = self.moderation.notice.as_ref()?;
+        let notice = self.server_root.read(cx).moderation.notice.as_ref()?;
         let removal = notice.showing.as_ref()?;
         notice.view.read(cx).is_shown().then(|| {
             let cause = match removal.cause {

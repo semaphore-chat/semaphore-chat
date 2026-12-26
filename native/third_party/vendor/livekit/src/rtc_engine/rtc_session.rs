@@ -2134,7 +2134,16 @@ impl SessionInner {
         let transceiver = self.publisher_pc.peer_connection().add_transceiver(rtc_track, init)?;
 
         if kind == TrackKind::Video {
-            transceiver.sender().set_video_encoder_backend(options.video_encoder);
+            // Semaphore patch: only a screen share's primary encoder is tapped, never a
+            // camera's or a backup codec's.
+            match options
+                .encoder_tap
+                .as_ref()
+                .filter(|_| !is_backup && options.source == TrackSource::Screenshare)
+            {
+                Some(tap) => transceiver.sender().set_video_encoder_tap(options.video_encoder, tap),
+                None => transceiver.sender().set_video_encoder_backend(options.video_encoder),
+            }
 
             // LocalParticipant already settled on a codec this sender can
             // produce. Offer only that codec, and never fall back to an empty

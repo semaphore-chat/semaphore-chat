@@ -338,7 +338,7 @@ export const CreateCommunityNotAllowed = defineComponent(
 // Part 2: Channels and Private channels
 
 const CHANNELS_URL = `/api/channels/community/${LOUNGE_COMMUNITY_ID}`;
-const adminChannel = (id: string, name: string, type: 'TEXT' | 'VOICE', position: number, isPrivate = false, preset = 'NORMAL') => ({
+const adminChannel = (id: string, name: string, type: 'TEXT' | 'VOICE', position: number, isPrivate = false, preset = 'NORMAL', slowmodeSeconds = 0) => ({
   id,
   name,
   communityId: LOUNGE_COMMUNITY_ID,
@@ -346,7 +346,7 @@ const adminChannel = (id: string, name: string, type: 'TEXT' | 'VOICE', position
   isPrivate,
   createdAt: AT,
   position,
-  slowmodeSeconds: 0,
+  slowmodeSeconds,
   preset,
 });
 const ADMIN_CHANNELS = [
@@ -510,6 +510,19 @@ export const ChannelCreateTaken = channelStory('channels', {
 
 /** The channel editor, General: the name; Permissions and Webhooks tabs for a manager. */
 export const ChannelEdit = channelStory('channels', { clicks: () => [...rowAction('Edit #general', '#general', 'Edit channel')] });
+
+const slowmodeChannels = (seconds: number) =>
+  channelsHandler(ADMIN_CHANNELS.map((channel) => (channel.id === 'ch-general' ? { ...channel, slowmodeSeconds: seconds } : channel)));
+const editGeneral = (): DriverStep[] => [...rowAction('Edit #general', '#general', 'Edit channel')];
+
+/** The editor's Slow mode off. */
+export const ChannelEditSlowmodeOff = channelStory('channels', { handlers: [slowmodeChannels(0)], clicks: editGeneral });
+
+/** The editor's Slow mode set to a preset (1 minute). */
+export const ChannelEditSlowmodeOn = channelStory('channels', { handlers: [slowmodeChannels(60)], clicks: editGeneral });
+
+/** The editor with a slow mode another client set that is not in the list (45 seconds): shown as it is. */
+export const ChannelEditSlowmodeUnlisted = channelStory('channels', { handlers: [slowmodeChannels(45)], clicks: editGeneral });
 
 /** The editor's Permissions: Private and the presets (Normal stored). */
 export const ChannelEditPermissions = channelStory('channels', {

@@ -53,8 +53,8 @@ sealed interface NotificationAction {
 }
 
 /** A friend request notification's Accept or Decline. */
-data class FriendAction(val friendshipId: String, val accept: Boolean, val owner: PushOwner?) {
-    val tag: String get() = friendRequestTag(friendshipId)
+data class FriendAction(val friendshipId: String, val accept: Boolean, val owner: PushOwner?, val server: String? = null) {
+    val tag: String get() = Servers.tag(server, friendRequestTag(friendshipId))
 }
 
 /**
@@ -121,21 +121,25 @@ object NotificationActions {
     }
 
     /** The intent for Accept or Decline on the request [friendshipId]. */
-    fun friendIntent(context: Context, friendshipId: String, accept: Boolean, owner: PushOwner): Intent {
+    fun friendIntent(context: Context, friendshipId: String, accept: Boolean, owner: PushOwner, server: String? = null): Intent {
         val action = if (accept) ACTION_ACCEPT_FRIEND else ACTION_DECLINE_FRIEND
         return Intent(context, NotificationActionService::class.java)
             .setAction(action)
-            .setData(Uri.Builder().scheme("semaphore-action").authority(action.substringAfterLast('.')).path(friendshipId).build())
+            .setData(
+                Uri.Builder().scheme("semaphore-action").authority(action.substringAfterLast('.'))
+                    .path(Servers.tag(server, friendshipId)).build(),
+            )
+            .apply { server?.let { putExtra(TapExtras.SERVER, it) } }
             .putExtra(EXTRA_FRIENDSHIP, friendshipId)
             .putExtra(EXTRA_SERVER, owner.server)
             .putExtra(EXTRA_USER, owner.userId)
     }
 
-    fun friendAction(context: Context, friendshipId: String, accept: Boolean, owner: PushOwner): NotificationCompat.Action {
-        val intent = friendIntent(context, friendshipId, accept, owner)
+    fun friendAction(context: Context, friendshipId: String, accept: Boolean, owner: PushOwner, server: String? = null): NotificationCompat.Action {
+        val intent = friendIntent(context, friendshipId, accept, owner, server)
         val pending = PendingIntent.getForegroundService(
             context,
-            requestCode(checkNotNull(intent.action), friendRequestTag(friendshipId)),
+            requestCode(checkNotNull(intent.action), Servers.tag(server, friendRequestTag(friendshipId))),
             intent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
@@ -155,14 +159,17 @@ object NotificationActions {
         val id = extras?.getString(EXTRA_FRIENDSHIP)?.takeIf(TapExtras.UUID::matches) ?: return null
         val server = extras.getString(EXTRA_SERVER)
         val user = extras.getString(EXTRA_USER)
-        return FriendAction(id, accept, if (server != null && user != null) PushOwner(server, user) else null)
+        val from = extras.getString(TapExtras.SERVER)
+        if (from != null && !Servers.ID.matches(from)) return null
+        return FriendAction(id, accept, if (server != null && user != null) PushOwner(server, user) else null, from)
     }
 
     /** The action an intent carries, or null when it isn't one of ours or its ids aren't sound. */
     fun parse(action: String?, extras: Bundle?, replyText: CharSequence?): NotificationAction? {
         val tag = extras?.getString(EXTRA_TAG) ?: return null
         val tap = TapExtras.tapOf(extras) ?: return null
-        if (tagOf(tap.link.conversation) != tag) return null
+        // The tag names the server the tap does; an older build's names none in either.
+        if (tagOf(tap.link.conversation) != Servers.untagged(tag) || Servers.serverOf(tag) != tap.server) return null
         val server = extras.getString(EXTRA_SERVER)
         val user = extras.getString(EXTRA_USER)
         val target = ActionTarget(tag, tap, if (server != null && user != null) PushOwner(server, user) else null)

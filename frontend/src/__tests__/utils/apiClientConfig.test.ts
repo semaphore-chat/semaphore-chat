@@ -29,7 +29,14 @@ vi.mock('../../utils/tokenService', async (importOriginal) => {
 
 import { configureApiClient } from '../../api-client-config';
 import {
+  authControllerGetSessions,
   authControllerLogin,
+  authMethodsControllerMethods,
+  deviceLinkControllerApprove,
+  deviceLinkControllerRefuse,
+  deviceLinkControllerStart,
+  deviceLinkControllerStatus,
+  oidcControllerStartLinked,
   oidcControllerLinkExisting,
   oidcControllerResolve,
 } from '../../api-client/sdk.gen';
@@ -182,6 +189,29 @@ describe('REST 401 interceptor (configureApiClient)', () => {
       statusCode: 503,
     });
     expect(authFailure).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['get', '/api/auth/methods', () => authMethodsControllerMethods()],
+    ['get', '/api/auth/sessions', () => authControllerGetSessions()],
+    ['post', '/api/auth/oidc/start-linked', () => oidcControllerStartLinked({ body: { purpose: 'confirm' } })],
+    ['post', '/api/auth/device-link', () => deviceLinkControllerStart({ body: { password: 'p' } })],
+    ['get', '/api/auth/device-link/x', () => deviceLinkControllerStatus({ path: { id: 'x' } })],
+    ['post', '/api/auth/device-link/x/approve', () => deviceLinkControllerApprove({ path: { id: 'x' } })],
+    ['delete', '/api/auth/device-link/x', () => deviceLinkControllerRefuse({ path: { id: 'x' } })],
+  ] as const)('refreshes and retries once for the signed-in call %s %s', async (method, path, call) => {
+    let refreshes = 0;
+    const sent: (string | null)[] = [];
+    server.use(
+      refreshEndpoint(200, 'fresh', () => refreshes++),
+      http[method](`${API}${path}`, ({ request }) => {
+        sent.push(request.headers.get('Authorization'));
+        return HttpResponse.json({ statusCode: 401 }, { status: 401 });
+      }),
+    );
+    await call();
+    expect(refreshes).toBe(1);
+    expect(sent).toEqual(['Bearer expired', 'Bearer fresh']);
   });
 
   describe('requests with a body', () => {

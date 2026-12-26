@@ -52,10 +52,10 @@ import { useUsers } from '../../../../hooks/useUser';
 import { UserProfileContext } from '../../../../contexts/UserProfileContext';
 import { getFileUrl } from '../../../../utils/fileHelpers';
 import { getHttpStatus } from '../../../../utils/httpError';
-import { previousPathname } from '../../../routeMemory';
 import { noteVoiceChannels } from '../../../voiceChannelMemory';
 import type { SearchEntryState } from '../ChannelSearchScreen';
 import { useLoungeLinks } from '../../links';
+import { useCommunityBack } from '../../useCommunityBack';
 import { useScreenChrome, type LoungeScreenProps } from '../../screen';
 import { ChatHeader } from './ChatHeader';
 import { ChatList } from './ChatList';
@@ -124,25 +124,6 @@ function StateMessage({ title, line, action }: { title: string; line?: string; a
       {action}
     </Stack>
   );
-}
-
-/**
- * Back (B6): to the community's home. When the screen before this one was that home, it is a step back in the
- * history (its scroll and the channel row's focus come back); a cold deep link replaces this entry instead.
- * (The app's hash history keeps no index in history.state, so the frame's own record of the Lounge path shown
- * before this one decides; it is cleared whenever a page without the shell shows in between.) `goHome` always replaces.
- */
-function useChatBack(communityId: string): { onBack: (() => void) | undefined; goHome: () => void } {
-  const navigate = useNavigate();
-  // Back is a phone's: at compact and wide the community's list is on screen beside the chat.
-  const phone = useWidthRange() === 'phone';
-  const homePath = pathOf(useLoungeLinks().community(communityId));
-  const onBack = useCallback(() => {
-    if (previousPathname() === homePath) navigate(-1);
-    else navigate(homePath, { replace: true });
-  }, [homePath, navigate]);
-  const goHome = useCallback(() => navigate(homePath, { replace: true }), [homePath, navigate]);
-  return { onBack: phone ? onBack : undefined, goHome };
 }
 
 /**
@@ -550,7 +531,10 @@ function ChannelChatBody({ communityId, channelId, search }: { communityId: stri
   const { sendMessage: rawSend } = useSendMessage(VoiceSessionType.Channel);
   const rawSendRef = useRef(rawSend);
   rawSendRef.current = rawSend;
-  const retrySend = useCallback((message: Message) => retryOptimisticMessage(queryClient, rawSendRef.current, message), [queryClient]);
+  const retrySend = useCallback(
+    (message: Message) => retryOptimisticMessage(queryClient, rawSendRef.current, message, reportOpenError),
+    [queryClient, reportOpenError],
+  );
   const removeFailed = useCallback((message: Message) => removeOptimisticRow(queryClient, message), [queryClient]);
   const escapeToInput = useCallback(() => inputRef.current?.focus({ preventScroll: true }), []);
 
@@ -632,7 +616,7 @@ function ChannelChatBody({ communityId, channelId, search }: { communityId: stri
     ],
   );
 
-  const { onBack } = useChatBack(communityId);
+  const { onBack } = useCommunityBack(communityId);
   // The channel's notification level, for a channel the reader can see.
   const notifications = useChannelNotifications(channelId, writable);
 
@@ -845,7 +829,7 @@ function ChannelChatState({
   isPrivate: boolean;
   state: JSX.Element;
 }): JSX.Element {
-  const { onBack } = useChatBack(communityId);
+  const { onBack } = useCommunityBack(communityId);
   return (
     <ChatPane
       header={<ChatHeader title={title} isPrivate={isPrivate} onBack={onBack} />}
@@ -855,7 +839,7 @@ function ChannelChatState({
 }
 
 function GoneState({ communityId }: { communityId: string }): JSX.Element {
-  const { goHome } = useChatBack(communityId);
+  const { goHome } = useCommunityBack(communityId);
   return (
     <StateMessage
       title="Channel not found"
@@ -866,7 +850,7 @@ function GoneState({ communityId }: { communityId: string }): JSX.Element {
 }
 
 function NoAccessState({ communityId }: { communityId: string }): JSX.Element {
-  const { goHome } = useChatBack(communityId);
+  const { goHome } = useCommunityBack(communityId);
   return (
     <StateMessage
       title="You don't have access to this channel"
@@ -878,7 +862,7 @@ function NoAccessState({ communityId }: { communityId: string }): JSX.Element {
 
 /** A voice channel has no chat: the channel route's screen shows its room instead (`ChannelChatScreen`'s kind). */
 function VoiceChannelState({ communityId }: { communityId: string }): JSX.Element {
-  const { goHome } = useChatBack(communityId);
+  const { goHome } = useCommunityBack(communityId);
   return (
     <StateMessage
       title="Voice channel"

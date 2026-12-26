@@ -207,7 +207,7 @@ class DeviceTelecomIncomingTest : DeviceTelecom() {
             if (stage == Stage.CREATED && created.count > 0) {
                 created.countDown()
                 val end = SystemClock.uptimeMillis() + HOLD_MS
-                fun answered() = Answers.answer.value != null && dm !in ActiveRings.shown.value
+                fun answered() = Answers.answer.value != null && scoped(dm) !in ActiveRings.shown.value
                 while (!answered() && SystemClock.uptimeMillis() < end) Thread.sleep(1)
                 heldToTheEnd.set(!answered())
             }

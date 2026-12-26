@@ -21,15 +21,17 @@ pub(super) struct App {
 
 /// Signed in, with the app's own pane and shell, on the channel.
 pub(super) fn app(cx: &mut TestAppContext, width: f32) -> App {
-    app_over(cx, width, fake_server(10, 9, 0), |_| {})
+    app_over(cx, width, fake_server(10, 9, 0), None, |_| {}, |_| {})
 }
 
 /// [`app`] over `rig`, started with `saved` already in the settings.
-fn app_over(
+pub(super) fn app_over(
     cx: &mut TestAppContext,
     width: f32,
     rig: Rig,
+    server_url: Option<&str>,
     saved: impl FnOnce(&mut crate::settings::Settings),
+    served: impl FnOnce(&mut crate::services::Services),
 ) -> App {
     rig.backend.set_messages(history("m", 10));
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -44,10 +46,15 @@ fn app_over(
         Arc::new(TestClock),
         activity.clone(),
     );
+    if let Some(url) = server_url {
+        use semaphore_core::backend::SessionBackend as _;
+        services.backend.set_server_url(url.into());
+    }
     services.core = Arc::new(core.core.clone());
     services.exec = Exec::new(runtime.handle().clone(), activity);
     // Nothing a test writes lands in the source tree.
     services.data_dir = std::env::temp_dir().join("semaphore-app-reopen-tests");
+    served(&mut services);
     cx.update_window(app.window, |_, window, cx| {
         app.root.update(cx, |root, cx| {
             // A test never reaches outside: started as it is, the app would fetch OpenH264.
@@ -78,7 +85,8 @@ impl App {
             });
             cx.run_until_parked();
             for event in self.core.events.take() {
-                cx.update(|cx| semaphore_ui::kit::emit_core_event(&event, cx));
+                let server = semaphore_ui::kit::story_server();
+                cx.update(|cx| semaphore_ui::kit::emit_core_event(&server, &event, cx));
             }
             cx.update_window(self.app.window, |_, window, cx| window.render_frame(cx))
                 .expect("window");
@@ -136,18 +144,18 @@ fn a_picked_emoji_is_recently_used_in_the_settings_and_in_the_next_pane(cx: &mut
     use semaphore_core::backend::SessionBackend as _;
 
     let mut app = app(cx, 900.);
-    app.app.root.read_with(cx, |root, _| {
-        let backend = &root.services.as_ref().expect("services").backend;
+    app.app.root.read_with(cx, |root, cx| {
+        let backend = root.services(cx).expect("services").backend.clone();
         backend.set_server_url("https://a.example".into());
     });
     // The second of "Frequently Used", then the first again from there.
     app.pick(cx, &["right", "enter"]);
-    let kept = app.app.root.read_with(cx, |root, _| root.recent_emoji());
+    let kept = app.app.root.read_with(cx, |root, cx| root.recent_emoji(cx));
     assert_eq!(kept, ["\u{1F44E}"]);
     // The keyboard now starts on it, in "Recently used".
     app.pick(cx, &["enter"]);
     app.pick(cx, &["down", "enter"]);
-    let kept = app.app.root.read_with(cx, |root, _| root.recent_emoji());
+    let kept = app.app.root.read_with(cx, |root, cx| root.recent_emoji(cx));
     assert_eq!(kept, ["\u{1F44D}", "\u{1F44E}"]);
     app.app.root.read_with(cx, |root, _| {
         assert_eq!(
@@ -158,7 +166,8 @@ fn a_picked_emoji_is_recently_used_in_the_settings_and_in_the_next_pane(cx: &mut
     let next = cx
         .update_window(app.app.window, |_, window, cx| {
             app.app.root.update(cx, |root, cx| {
-                let pane = root.build_pane(window, cx);
+                root.build_pane(window, cx);
+                let pane = root.pane(cx).expect("the pane");
                 pane.read(cx).recent_emoji.clone()
             })
         })
@@ -170,7 +179,7 @@ impl App {
     /// Opens the reaction picker, presses `keys` in it.
     fn pick(&mut self, cx: &mut TestAppContext, keys: &[&str]) {
         cx.update_window(self.app.window, |_, window, cx| {
-            let pane = self.app.root.read(cx).pane.clone().expect("the pane");
+            let pane = self.app.root.read(cx).pane(cx).expect("the pane");
             pane.update(cx, |pane, cx| {
                 let what = crate::conversation::PickFor::React {
                     message_id: "m-9".into(),
@@ -196,8 +205,8 @@ fn saving_app(cx: &mut TestAppContext, name: &str) -> (App, std::path::PathBuf) 
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let app = app(cx, 900.);
-    app.app.root.update(cx, |root, _| {
-        let backend = &root.services.as_ref().expect("services").backend;
+    app.app.root.update(cx, |root, cx| {
+        let backend = root.services(cx).expect("services").backend.clone();
         backend.set_server_url("https://a.example".into());
         root.settings = crate::settings::SettingsStore::load(&dir);
     });
@@ -222,7 +231,7 @@ fn a_pick_is_saved_later_and_one_still_waiting_is_saved_at_quit(cx: &mut TestApp
     let (mut app, file) = saving_app(cx, "quit");
     app.pick(cx, &["enter"]);
     assert!(!file.exists(), "not written as the pick is made");
-    app.app.root.update(cx, |root, _| root.shutdown());
+    app.app.root.update(cx, |root, cx| root.shutdown(cx));
     assert_eq!(written(&file), [["\u{1F44D}"]]);
 }
 
@@ -248,13 +257,39 @@ fn a_pick_that_changes_nothing_writes_nothing(cx: &mut TestAppContext) {
     // The first of "Recently used" again.
     app.pick(cx, &["enter"]);
     save_timer_runs(cx);
-    app.app.root.update(cx, |root, _| root.shutdown());
+    app.app.root.update(cx, |root, cx| root.shutdown(cx));
     assert!(!file.exists());
+}
+
+/// Avatars are looked up by server and file: another server's same file id is not this one's.
+#[gpui_kit::test]
+fn an_avatar_is_the_drawn_servers_file(cx: &mut TestAppContext) {
+    use semaphore_core::servers::ServerId;
+    let _app = app(cx, 900.);
+    let here = semaphore_ui::kit::story_server();
+    let there = ServerId::try_from("00000000000000b0".to_owned()).unwrap();
+    let store = crate::files::store();
+    let path = crate::files::file_path(&here, "avatar-of-two", false);
+    let mut png = Vec::new();
+    image::RgbaImage::new(1, 1)
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    assert!(store.begin(&path));
+    assert_eq!(store.finish(&path, Ok(png)), crate::files::Stored::Kept);
+    cx.update(|cx| {
+        let images = cx.global::<semaphore_ui::kit::AvatarImages>();
+        assert_eq!(
+            images.get("avatar-of-two"),
+            Some(Resource::Embedded(path.clone().into()))
+        );
+        assert_eq!((images.resolve)(&there, "avatar-of-two"), None);
+    });
 }
 
 /// An app whose core has an engine that records what it's asked.
 fn sound_app(cx: &mut TestAppContext, saved: impl FnOnce(&mut crate::settings::Settings)) -> App {
-    app_over(cx, 900., fake_server_on(Rig::with_media(), 10, 9, 0), saved)
+    let rig = fake_server_on(Rig::with_media(), 10, 9, 0);
+    app_over(cx, 900., rig, Some("https://a.example"), saved, |_| {})
 }
 
 fn asked(app: &App, prefix: &str) -> Vec<String> {
@@ -310,7 +345,8 @@ fn the_menus_mute_soundboard_is_saved_and_reaches_core(cx: &mut TestAppContext) 
         .update_window(app.app.window, |_, window, cx| {
             app.app.root.update(cx, |root, cx| {
                 root.open_participant_menu("u-ann".into(), Point::default(), window, cx);
-                root.calls.menu.as_ref().expect("the menu").0.clone()
+                let server = root.server_root.read(cx);
+                server.calls.menu.as_ref().expect("the menu").0.clone()
             })
         })
         .expect("window");
@@ -324,8 +360,13 @@ fn the_menus_mute_soundboard_is_saved_and_reaches_core(cx: &mut TestAppContext) 
             })
         });
         app.pump(cx);
-        let saved = app.app.root.read_with(cx, |root, _| {
-            root.settings.get().soundboard_muted.contains("u-ann")
+        let saved = app.app.root.read_with(cx, |root, cx| {
+            let account = root.people(cx).expect("signed in");
+            assert!(account.scope.starts_with("https://a.example "));
+            root.settings
+                .get()
+                .soundboard_muted_of(&account)
+                .contains("u-ann")
         });
         assert_eq!(saved, muted);
         assert_eq!(app.core.core.soundboard_muted().contains("u-ann"), muted);
@@ -356,15 +397,6 @@ fn a_join_dropped_for_a_named_reason_shows_that_endings_notice(cx: &mut TestAppC
     })
     .expect("window");
     app.pump(cx);
-    // This rig's root doesn't hear core: tell it, as `on_core` would.
-    app.app.root.update(cx, |root, cx| {
-        root.calls_on_core(
-            &semaphore_core::CoreEvent::ViewChanged {
-                view: semaphore_core::model::ViewKey::Voice,
-            },
-            cx,
-        )
-    });
     assert_eq!(
         app.app
             .root
@@ -389,7 +421,7 @@ fn the_call_is_drawn_again_when_my_timeout_passes(cx: &mut TestAppContext) {
             "timedOutUntil": "1970-01-01T00:20:00.000Z",
         }],
     }));
-    let mut app = app_over(cx, 900., rig, |_| {});
+    let mut app = app_over(cx, 900., rig, None, |_| {}, |_| {});
     let clock = app.core.clock.clone();
     app.core.core.channels("comm".into());
     app.pump(cx);
@@ -485,6 +517,13 @@ fn the_menus_remove_from_call_asks_first(cx: &mut TestAppContext) {
     use semaphore_ui::voice::ParticipantMenuEvent;
     let mut app = sound_app(cx, |_| {});
     *app.core.backend.actions.role_actions.lock().unwrap() = vec!["MUTE_PARTICIPANT"];
+    // The open channel already read your roles.
+    app.core
+        .core
+        .ingest(semaphore_core::realtime::RealtimeEvent::Event {
+            name: "roleUpdated".into(),
+            payload: serde_json::json!({ "communityId": "comm", "roleId": "r1", "roleName": "r" }),
+        });
     app.core.core.channels("comm".into());
     app.pump(cx);
     app.runtime
@@ -515,7 +554,8 @@ fn the_menus_remove_from_call_asks_first(cx: &mut TestAppContext) {
         cx.update_window(app.app.window, |_, window, cx| {
             app.app.root.update(cx, |root, cx| {
                 root.open_participant_menu("u-zed".into(), Point::default(), window, cx);
-                let menu = root.calls.menu.as_ref().expect("the menu").0.clone();
+                let server = root.server_root.read(cx);
+                let menu = server.calls.menu.as_ref().expect("the menu").0.clone();
                 menu.update(cx, |_, cx| {
                     cx.emit(ParticipantMenuEvent::RemoveFromCall {
                         identity: "u-zed".into(),
@@ -528,9 +568,9 @@ fn the_menus_remove_from_call_asks_first(cx: &mut TestAppContext) {
         app.pump(cx);
     };
     let open = |app: &App, cx: &mut TestAppContext| {
-        app.app
-            .root
-            .read_with(cx, |root, _| root.calls.removal.is_some())
+        app.app.root.read_with(cx, |root, cx| {
+            root.server_root.read(cx).calls.removal.is_some()
+        })
     };
     let removed = |app: &App| {
         let calls = app.core.backend.w4.calls();
@@ -544,15 +584,6 @@ fn the_menus_remove_from_call_asks_first(cx: &mut TestAppContext) {
 
     app.core.core.ingest_media(call, report(Vec::new()));
     app.pump(cx);
-    // This rig's root doesn't hear core: tell it, as `on_core` would.
-    app.app.root.update(cx, |root, cx| {
-        root.calls_on_core(
-            &semaphore_core::CoreEvent::ViewChanged {
-                view: semaphore_core::model::ViewKey::Voice,
-            },
-            cx,
-        )
-    });
     assert!(!open(&app, cx));
 
     app.core.core.ingest_media(call, report(vec![zed.clone()]));
@@ -569,18 +600,6 @@ fn the_menus_remove_from_call_asks_first(cx: &mut TestAppContext) {
 
     // The server refuses: the question stays with the reason, even once the reread of presence
     // says they're out of reach.
-    let changed = |app: &mut App, cx: &mut TestAppContext| {
-        app.pump(cx);
-        // This rig's root doesn't hear core: tell it, as `on_core` would.
-        app.app.root.update(cx, |root, cx| {
-            root.calls_on_core(
-                &semaphore_core::CoreEvent::ViewChanged {
-                    view: semaphore_core::model::ViewKey::Voice,
-                },
-                cx,
-            )
-        });
-    };
     let press = |app: &mut App, cx: &mut TestAppContext| {
         cx.update_window(app.app.window, |_, window, cx| {
             window.render_frame(cx);
@@ -602,7 +621,7 @@ fn the_menus_remove_from_call_asks_first(cx: &mut TestAppContext) {
     ask(&mut app, cx);
     press(&mut app, cx);
     app.core.core.ingest_media(call, report(Vec::new()));
-    changed(&mut app, cx);
+    app.pump(cx);
     assert!(open(&app, cx), "a refusal is kept until it is read");
     cx.update_window(app.app.window, |_, window, cx| {
         window.render_frame(cx);
@@ -624,12 +643,18 @@ fn the_menus_remove_from_call_asks_first(cx: &mut TestAppContext) {
             name: "roleUpdated".into(),
             payload: serde_json::json!({ "communityId": "comm", "roleId": "r1", "roleName": "r" }),
         });
-    changed(&mut app, cx);
-    changed(&mut app, cx);
+    app.pump(cx);
+    app.pump(cx);
     assert!(!open(&app, cx), "the right is gone");
 
     // The question is for the room it was asked in.
     *app.core.backend.actions.role_actions.lock().unwrap() = vec!["MUTE_PARTICIPANT"];
+    app.core
+        .core
+        .ingest(semaphore_core::realtime::RealtimeEvent::Event {
+            name: "roleUpdated".into(),
+            payload: serde_json::json!({ "communityId": "comm", "roleId": "r1", "roleName": "r" }),
+        });
     app.runtime
         .block_on(app.core.core.join_voice(CHANNEL.into()))
         .expect("joined");
@@ -645,8 +670,107 @@ fn the_menus_remove_from_call_asks_first(cx: &mut TestAppContext) {
     let call = *app.core.media.last_call.lock().unwrap();
     app.core.core.ingest_media(call, report(vec![zed]));
     app.core.core.voice_moderation_caps("vc-other".into());
-    changed(&mut app, cx);
+    app.pump(cx);
     assert!(!open(&app, cx), "the call changed rooms");
+}
+
+/// A sign-out during a call, with a capture dialog, a "Remove from call" question and a voice
+/// channel's pre-join up: none of it is left for the next session.
+#[gpui_kit::test]
+fn a_sign_out_clears_the_call_capture_and_pre_join(cx: &mut TestAppContext) {
+    use semaphore_ui::voice::ParticipantMenuEvent;
+    let rig = fake_server_on(Rig::with_media(), 10, 9, 0);
+    rig.backend
+        .channels
+        .lock()
+        .unwrap()
+        .push(serde_json::json!({
+            "id": "lounge", "name": "lounge", "communityId": "comm", "type": "VOICE", "position": 2,
+            "slowmodeSeconds": 0, "preset": "PUBLIC", "isPrivate": false,
+            "createdAt": "2026-09-22T18:00:00.000Z",
+        }));
+    let mut app = app_over(cx, 900., rig, Some("https://a.example"), |_| {}, |_| {});
+    *app.core.backend.actions.role_actions.lock().unwrap() = vec!["MUTE_PARTICIPANT"];
+    app.core
+        .core
+        .ingest(semaphore_core::realtime::RealtimeEvent::Event {
+            name: "roleUpdated".into(),
+            payload: serde_json::json!({ "communityId": "comm", "roleId": "r1", "roleName": "r" }),
+        });
+    app.core.core.channels("comm".into());
+    app.pump(cx);
+    app.runtime
+        .block_on(app.core.core.join_voice(CHANNEL.into()))
+        .expect("joined");
+    let call = *app.core.media.last_call.lock().unwrap();
+    app.core.core.ingest_media(
+        call,
+        semaphore_core::model::VoiceView {
+            status: semaphore_core::model::VoiceStatus::Connected,
+            participants: vec![semaphore_core::model::ParticipantView {
+                identity: "u-zed".into(),
+                user: semaphore_core::model::UserView {
+                    id: "u-zed".into(),
+                    username: "zed".into(),
+                    display_name: None,
+                    avatar_file_id: None,
+                },
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+    );
+    app.core.core.voice_moderation_caps(CHANNEL.into());
+    app.pump(cx);
+    app.go(cx, "/community/comm/channel/lounge");
+    let menu = cx
+        .update_window(app.app.window, |_, window, cx| {
+            app.app.root.update(cx, |root, cx| {
+                root.open_capture(window, cx);
+                root.open_participant_menu("u-zed".into(), Point::default(), window, cx);
+                let server = root.server_root.read(cx);
+                server.calls.menu.as_ref().expect("the menu").0.clone()
+            })
+        })
+        .expect("window");
+    cx.update(|cx| {
+        menu.update(cx, |_, cx| {
+            cx.emit(ParticipantMenuEvent::RemoveFromCall {
+                identity: "u-zed".into(),
+                name: "zed".into(),
+            })
+        })
+    });
+    app.pump(cx);
+    cx.update_window(app.app.window, |_, window, cx| {
+        app.app.root.update(cx, |root, cx| {
+            root.open_participant_menu("u-zed".into(), Point::default(), window, cx)
+        })
+    })
+    .expect("window");
+    app.pump(cx);
+
+    let left = |app: &App, cx: &mut TestAppContext| {
+        app.app.root.read_with(cx, |root, cx| {
+            let server = root.server_root.read(cx);
+            [
+                ("menu", server.calls.menu.is_some()),
+                ("removal", server.calls.removal.is_some()),
+                ("capture", !server.replay_overlays().is_empty()),
+                ("pre-join", server.prejoin.room().is_some()),
+            ]
+            .into_iter()
+            .filter_map(|(name, on)| on.then_some(name))
+            .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(left(&app, cx), ["menu", "removal", "capture", "pre-join"]);
+
+    app.runtime
+        .block_on(app.core.core.sign_out())
+        .expect("signed out");
+    app.pump(cx);
+    assert_eq!(left(&app, cx), Vec::<&str>::new());
 }
 
 /// #1274 from HTTP: the server's `canModerate` reaches the menu. A moderator of the same rank as
@@ -806,8 +930,13 @@ impl semaphore_core::platform::ScreenCapture for RepeatingPicker {
 
 fn picking_app(cx: &mut TestAppContext, picker: Arc<RepeatingPicker>) -> App {
     let app = app(cx, 900.);
-    app.app.root.update(cx, |root, _| {
-        root.services.as_mut().expect("services").screens = picker;
+    app.app.root.update(cx, |root, cx| {
+        root.server_root.update(cx, |server, _| {
+            let services = server.services.as_mut().expect("services");
+            std::rc::Rc::get_mut(services)
+                .expect("no other holder")
+                .screens = picker;
+        });
     });
     app
 }
@@ -853,4 +982,363 @@ fn signing_out_forgets_the_system_choice(cx: &mut TestAppContext) {
         .expect("signed out");
     app.pump(cx);
     assert!(forgotten() >= 1);
+}
+
+/// Signs out, and in again as `user` on the same address.
+fn change_account(app: &mut App, cx: &mut TestAppContext, user: &str) {
+    app.runtime
+        .block_on(app.core.core.sign_out())
+        .expect("signed out");
+    app.pump(cx);
+    app.core.backend.w3.answer(
+        "profile",
+        crate::conversation::reopen_tests::common::user_json(user),
+    );
+    app.runtime
+        .block_on(
+            app.core
+                .core
+                .sign_in("http://server".into(), user.into(), "pw".into()),
+        )
+        .expect("signed in");
+    app.pump(cx);
+}
+
+/// What the engine was last told about `identity`, of the orders that start with `what`.
+fn engine_has(app: &App, what: &str, identity: &str) -> Option<String> {
+    asked(app, &format!("{what} {identity} ")).pop()
+}
+
+#[gpui_kit::test]
+fn the_next_account_hears_none_of_the_last_ones_volumes_or_mutes(cx: &mut TestAppContext) {
+    // Saved by an older build: the first account's from its first sign-in, and nobody else's.
+    let mut app = sound_app(cx, |settings| {
+        settings.user_volumes.insert("u-bob".into(), 40);
+        settings.screen_share_volumes.insert("u-bob".into(), 30);
+        settings.soundboard_muted.insert("u-ann".into());
+    });
+    let join = |app: &App, cx: &mut TestAppContext| {
+        app.app.root.update(cx, |root, cx| root.prepare_join(cx));
+    };
+    join(&app, cx);
+    let has = |app: &App| {
+        [
+            engine_has(app, "volume", "u-bob"),
+            engine_has(app, "share-volume", "u-bob"),
+            engine_has(app, "board-muted", "u-ann"),
+        ]
+        .map(Option::unwrap)
+    };
+    assert_eq!(
+        has(&app),
+        [
+            "volume u-bob 40",
+            "share-volume u-bob 30",
+            "board-muted u-ann true"
+        ]
+    );
+    let lifted = [
+        "volume u-bob 100",
+        "share-volume u-bob 100",
+        "board-muted u-ann false",
+    ];
+
+    change_account(&mut app, cx, "u-two");
+    join(&app, cx);
+    assert_eq!(has(&app), lifted);
+    assert!(app.core.core.soundboard_muted().is_empty());
+    app.app.root.read_with(cx, |root, cx| {
+        let account = root.people(cx).expect("signed in");
+        assert!(account.scope.ends_with(" u-two"), "{}", account.scope);
+        let settings = root.settings.get();
+        assert!(settings.user_volumes_of(&account).is_empty());
+        assert_eq!(settings.user_volumes["u-bob"], 40);
+    });
+}
+
+/// A view that draws one picture from the cache.
+struct Probe(Entity<semaphore_ui::messages::LruImageCache>);
+
+impl Render for Probe {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let resource = Resource::Embedded("semaphore-file/none".into());
+        img(ImageSource::Resource(resource))
+            .image_cache(&self.0)
+            .size(px(10.))
+    }
+}
+
+/// A change of server in one run keeps the run's id: no decoded picture stays under it.
+#[gpui_kit::test]
+fn a_sign_out_releases_the_avatar_pictures(cx: &mut TestAppContext) {
+    let mut app = sound_app(cx, |_| {});
+    let cache = cx.update(|cx| cx.global::<semaphore_ui::kit::AvatarImages>().cache.clone());
+    let (_, probe) = cx.add_window_view(|_, _| Probe(cache.clone()));
+    probe.run_until_parked();
+    assert_eq!(cache.read_with(probe, |cache, _| cache.entries()), 1);
+    // Gone, or a redraw would load the picture again.
+    probe.update(|window, _| window.remove_window());
+    probe.run_until_parked();
+    app.runtime
+        .block_on(app.core.core.sign_out())
+        .expect("signed out");
+    app.pump(cx);
+    assert_eq!(cache.read_with(cx, |cache, _| cache.entries()), 0);
+}
+
+/// A download on its way when its server's files are cleared is not put back.
+#[gpui_kit::test]
+fn a_file_that_lands_after_a_sign_out_is_dropped(cx: &mut TestAppContext) {
+    use semaphore_ui::messages::MediaSource as _;
+    let mut app = sound_app(cx, |_| {});
+    // A store of this test's own: other tests clear the process's.
+    let media = app.app.root.read_with(cx, |root, cx| {
+        let media = root.media(cx).expect("the media");
+        crate::files::AppMedia {
+            server: media.server.clone(),
+            core: media.core.clone(),
+            exec: media.exec.clone(),
+            store: Default::default(),
+            previews: media.previews.clone(),
+            arrived: media.arrived.clone(),
+            community: Default::default(),
+            upload_previews: Default::default(),
+        }
+    });
+    let path = crate::files::file_path(&media.server, "late", false);
+    media.avatar("late");
+    assert_eq!(media.store.fetching(), 1);
+    media.store.clear(&media.server);
+    app.pump(cx);
+    assert_eq!(media.store.have(&path), crate::files::Have::Nothing);
+}
+
+/// The session's end takes every part of this server's calls state with it.
+#[gpui_kit::test]
+fn ending_a_session_drops_the_ring_the_menu_and_the_removal(cx: &mut TestAppContext) {
+    use semaphore_ui::voice::ParticipantMenuEvent;
+    let mut app = sound_app(cx, |_| {});
+    *app.core.backend.actions.role_actions.lock().unwrap() = vec!["MUTE_PARTICIPANT"];
+    app.core
+        .core
+        .ingest(semaphore_core::realtime::RealtimeEvent::Event {
+            name: "roleUpdated".into(),
+            payload: serde_json::json!({ "communityId": "comm", "roleId": "r1", "roleName": "r" }),
+        });
+    app.core.core.channels("comm".into());
+    app.pump(cx);
+    app.runtime
+        .block_on(app.core.core.join_voice(CHANNEL.into()))
+        .expect("joined");
+    let call = *app.core.media.last_call.lock().unwrap();
+    app.core.core.ingest_media(
+        call,
+        semaphore_core::model::VoiceView {
+            status: semaphore_core::model::VoiceStatus::Connected,
+            participants: vec![semaphore_core::model::ParticipantView {
+                identity: "u-zed".into(),
+                user: semaphore_core::model::UserView {
+                    id: "u-zed".into(),
+                    username: "zed".into(),
+                    display_name: None,
+                    avatar_file_id: None,
+                },
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+    );
+    app.core.core.voice_moderation_caps(CHANNEL.into());
+    app.pump(cx);
+
+    let open_menu = |app: &mut App, cx: &mut TestAppContext| {
+        let menu = cx
+            .update_window(app.app.window, |_, window, cx| {
+                app.app.root.update(cx, |root, cx| {
+                    root.open_participant_menu("u-zed".into(), Point::default(), window, cx);
+                    let server = root.server_root.read(cx);
+                    server.calls.menu.as_ref().expect("the menu").0.clone()
+                })
+            })
+            .expect("window");
+        app.pump(cx);
+        menu
+    };
+    let menu = open_menu(&mut app, cx);
+    cx.update(|cx| {
+        menu.update(cx, |_, cx| {
+            cx.emit(ParticipantMenuEvent::RemoveFromCall {
+                identity: "u-zed".into(),
+                name: "zed".into(),
+            })
+        })
+    });
+    app.pump(cx);
+    open_menu(&mut app, cx);
+
+    let server = app
+        .app
+        .root
+        .read_with(cx, |root, _| root.server_root.clone());
+    server.update(cx, |server, _| {
+        server.calls.accepting = true;
+        server.calls.ring_timer = Some((1, Task::ready(())));
+    });
+    let left = |cx: &mut TestAppContext| {
+        server.read_with(cx, |server, _| {
+            [
+                ("accepting", server.calls.accepting),
+                ("ring timer", server.calls.ring_timer.is_some()),
+                ("menu", server.calls.menu.is_some()),
+                ("removal", server.calls.removal.is_some()),
+            ]
+            .into_iter()
+            .filter_map(|(name, on)| on.then_some(name))
+            .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(left(cx), ["accepting", "ring timer", "menu", "removal"]);
+    server.update(cx, |server, cx| server.end_session(cx));
+    assert_eq!(left(cx), Vec::<&str>::new());
+}
+
+/// The app's ring timer gives the ring up at its expiry by core's clock, trying again if it is
+/// early.
+#[gpui_kit::test]
+fn a_ring_is_given_up_by_the_servers_timer(cx: &mut TestAppContext) {
+    let rig = fake_server_on(Rig::with_media(), 10, 9, 0);
+    let mut app = app_over(cx, 900., rig, None, |_| {}, |_| {});
+    let user = serde_json::json!({
+        "id": "bob", "username": "bob", "displayName": "bob", "avatarUrl": null,
+        "joinedAt": "2026-09-22T18:00:00.000Z", "isDeafened": false, "isServerMuted": false,
+    });
+    app.core
+        .backend
+        .w4
+        .answer("dm_users", serde_json::json!([user]));
+    let clock: Arc<dyn semaphore_core::platform::Clock> = app.core.clock.clone();
+    let server = app
+        .app
+        .root
+        .read_with(cx, |root, _| root.server_root.clone());
+    server.update(cx, |server, _| server.clock = clock);
+    app.core
+        .core
+        .ingest(semaphore_core::realtime::RealtimeEvent::Event {
+            name: "dmVoiceCallStarted".into(),
+            payload: serde_json::json!({ "dmGroupId": "dm-1", "startedBy": "bob", "starter": user }),
+        });
+    app.pump(cx);
+    assert!(app.core.core.incoming_call().is_some(), "ringing");
+    let ms = semaphore_core::model::RING_MS;
+    // The app's timer is a moment early by core's clock: it tries again.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(ms));
+    app.pump(cx);
+    assert!(
+        app.core.core.incoming_call().is_some(),
+        "early by core's clock"
+    );
+    app.core.clock.advance(ms);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(60));
+    app.pump(cx);
+    assert!(app.core.core.incoming_call().is_none(), "given up");
+    let left = server.read_with(cx, |server, _| server.calls.ring_timer.is_some());
+    assert!(!left, "no timer left");
+}
+
+/// A replay event the app gets reaches this server's capture dialog.
+#[gpui_kit::test]
+fn a_replay_event_reaches_the_capture_dialog(cx: &mut TestAppContext) {
+    let app = sound_app(cx, |_| {});
+    cx.update_window(app.app.window, |_, window, cx| {
+        app.app
+            .root
+            .update(cx, |root, cx| root.open_capture(window, cx));
+        window.render_frame(cx);
+        assert!(window.try_find("capture-body").is_some(), "the dialog");
+        assert!(window.try_find("capture-busy-note").is_none());
+        app.app.root.update(cx, |root, cx| {
+            root.on_core(&semaphore_core::CoreEvent::ReplayBusy { busy: true }, cx)
+        });
+        window.render_frame(cx);
+        assert!(window.try_find("capture-busy-note").is_some());
+    })
+    .expect("window");
+}
+
+/// The app listens to the pre-join panel it made: its Join starts the join.
+#[gpui_kit::test]
+fn pressing_join_on_the_pre_join_panel_joins(cx: &mut TestAppContext) {
+    let rig = fake_server_on(Rig::with_media(), 10, 9, 0);
+    rig.backend
+        .channels
+        .lock()
+        .unwrap()
+        .push(serde_json::json!({
+            "id": "lounge", "name": "lounge", "communityId": "comm", "type": "VOICE", "position": 2,
+            "slowmodeSeconds": 0, "preset": "PUBLIC", "isPrivate": false,
+            "createdAt": "2026-09-22T18:00:00.000Z",
+        }));
+    let mut app = app_over(cx, 900., rig, Some("https://a.example"), |_| {}, |_| {});
+    app.core.core.channels("comm".into());
+    app.pump(cx);
+    app.go(cx, "/community/comm/channel/lounge");
+    assert!(app.core.core.voice().room.is_none());
+    cx.update_window(app.app.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("voice-prejoin-join", cx);
+    })
+    .expect("window");
+    app.pump(cx);
+    let room = app.core.core.voice().room;
+    assert!(
+        matches!(
+            &room,
+            Some(semaphore_core::model::VoiceRoom::Channel { channel_id, .. })
+                if channel_id == "lounge"
+        ),
+        "{room:?}"
+    );
+}
+
+/// A clip's row on my profile says it is downloading once its save starts.
+#[gpui_kit::test]
+fn a_clips_download_marks_its_row(cx: &mut TestAppContext) {
+    let mut app = sound_app(cx, |_| {});
+    app.core.backend.w4.answer(
+        "clips",
+        serde_json::json!([crate::conversation::reopen_tests::common::w4::clip_json(
+            "c1", false
+        )]),
+    );
+    let semaphore_core::model::SessionState::SignedIn { me } = app.core.core.session() else {
+        panic!("signed in");
+    };
+    let target = std::env::temp_dir().join("semaphore-app-reopen-tests-clip.mp4");
+    cx.update(|cx| {
+        cx.set_global(crate::Seams {
+            pick_files: std::rc::Rc::new(|_, _| Task::ready(None)),
+            save_path: std::rc::Rc::new(move |_, _| Task::ready(Ok(Some(target.clone())))),
+            open_url: std::rc::Rc::new(|_, _| {}),
+            open_path: std::rc::Rc::new(|_, _| {}),
+        })
+    });
+    // Tall enough for the card's buttons to be on screen.
+    cx.simulate_window_resize(app.app.window, size(px(900.), px(2000.)));
+    app.go(cx, &format!("/profile/{}", me.id));
+    cx.update_window(app.app.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("clip-download-c1", cx);
+    })
+    .expect("window");
+    // The fetch waits for the runtime, which only `pump` runs: the download is still on its way.
+    cx.run_until_parked();
+    cx.update_window(app.app.window, |_, window, cx| {
+        window.render_frame(cx);
+        // The spinner takes the button's place.
+        assert!(window.try_find("clip-download-c1").is_none());
+    })
+    .expect("window");
 }

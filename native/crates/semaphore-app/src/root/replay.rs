@@ -22,22 +22,35 @@
 //!   session's token gone ([`Replay::session`]) and are dropped.
 
 mod jobs;
+mod local;
+pub(super) use local::CLIP_ROW;
+#[cfg(test)]
+mod local_tests;
+
+#[cfg(test)]
+pub(crate) use local::save_clip;
 
 use super::AppRoot;
+use super::calls::call_community;
 use super::downloads::Download;
+use super::server_root::{ServerEvent, ServerRoot};
 use crate::files;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use jobs::{ClipEnd, ClipJobs};
+use semaphore_core::backend::{FileWriteError, FileWriter};
 use semaphore_core::model::{
     ChannelKind, ClipDestination, LoadState, QueuedCapture, ReplayClipResult, ReplayMinutes,
-    ReplayState, ReplayTrim, ReplayWait, ShareVp8Reason, ViewKey, VoiceRoom,
-    replay_unsupported_line,
+    ReplayState, ReplayTrim, ReplayWait, ShareVp8Reason, ViewKey, replay_unsupported_line,
 };
 use semaphore_core::platform::CoreError;
+use semaphore_core::uploads::FileSaveError;
 use semaphore_core::{Core, CoreEvent};
+use semaphore_ui::kit::RowAction;
 use semaphore_ui::kit::ToastRequest;
+use semaphore_ui::player::Players;
 use semaphore_ui::profile::ProfilePage;
+use semaphore_ui::replay::model::BufferStatus;
 use semaphore_ui::replay::{
     CaptureEvent, CaptureReplayDialog, Choices, ClipEvent, ClipLibrary, DestinationKind,
     PickOption, ShareClipDialog, ShareEvent,
@@ -49,7 +62,14 @@ use std::time::Duration;
 /// The replay toasts' subject: one at a time, a newer one replaces the last.
 pub const REPLAY_TOAST: &str = "replay-toast";
 
-/// This session's replay UI. Rebuilt empty on sign-out (`drop_replay`).
+/// What the open capture dialog shows, for rigs.
+pub struct CaptureSeen {
+    pub status: BufferStatus,
+    /// The trim's `(start, end, length)`, in seconds.
+    pub trim: Option<(u32, u32, u32)>,
+}
+
+/// This session's replay UI for one server. Rebuilt empty on sign-out (`drop_replay`).
 #[derive(Default)]
 pub(super) struct Replay {
     /// This session, for results on their way: they hold a `Weak` of it and are dropped once it's
@@ -67,6 +87,13 @@ pub(super) struct Replay {
     /// Whether the last voice view had a share replay can't record: the failure toast shows once
     /// per share, not on every voice change.
     unsupported: bool,
+    /// Local replays: the recording whose failure has been said.
+    said_local_failure: Option<u64>,
+    /// Local replays: the clips on their way.
+    sending: Vec<local::Sending>,
+    /// Their rows in the transfer stack, and the last one there when it was hidden.
+    rows: Vec<semaphore_ui::kit::TransferRow>,
+    rows_hidden_up_to: u64,
 }
 
 struct Capture {
@@ -79,6 +106,8 @@ struct Capture {
     /// The busy waits of the requests asked for here, one per request (a snapshot, a capture, a
     /// download), so a newer request doesn't forget an older one still waiting.
     waits: Waits,
+    /// Recording on this computer: the dialog's hold on it.
+    local: Option<local::LocalCapture>,
     _subscription: Subscription,
 }
 
@@ -204,6 +233,49 @@ fn community_choices(core: &Core) -> Choices {
 }
 
 impl AppRoot {
+    /// The voice bar's (or the "more" sheet's) Capture: the server's dialog, with the window's
+    /// players for its preview.
+    pub(super) fn open_capture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let players = self.players.clone();
+        self.server_root
+            .update(cx, |server, cx| server.open_capture(players, window, cx));
+    }
+
+    /// The capture dialog's trim preview, while one is open (rigs).
+    pub fn trim_preview(&self, cx: &App) -> Option<Entity<semaphore_ui::replay::TrimPreview>> {
+        let capture = self.server_root.read(cx).replay.capture.as_ref()?;
+        let trim = capture.dialog.read(cx).trim().clone();
+        trim.read(cx).preview_entity().cloned()
+    }
+
+    /// The open capture dialog's buffer status and trim, `(start, end, length)` (rigs).
+    pub fn capture_status(&self, cx: &App) -> Option<CaptureSeen> {
+        let capture = self.server_root.read(cx).replay.capture.as_ref()?;
+        let dialog = capture.dialog.read(cx);
+        let range = dialog.trim().read(cx).range();
+        Some(CaptureSeen {
+            status: dialog.status(cx),
+            trim: range.map(|range| (range.start, range.end, range.max)),
+        })
+    }
+
+    /// A clip's row shows "downloading" from the moment its save starts until it ends.
+    pub(super) fn mark_clip_downloading(
+        &mut self,
+        download: &Download,
+        on: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if download.clip.is_none() {
+            return;
+        }
+        self.server_root.update(cx, |server, cx| {
+            server.mark_clip_downloading(download, on, cx)
+        });
+    }
+}
+
+impl ServerRoot {
     pub(super) fn replay_on_core(&mut self, event: &CoreEvent, cx: &mut Context<Self>) {
         if let CoreEvent::ReplayClipFinished { job_id, result } = event {
             return self.clip_finished(job_id, result.clone(), cx);
@@ -230,6 +302,7 @@ impl AppRoot {
             }
             ViewKey::ReplaySession => self.refresh_capture(&core, cx),
             ViewKey::Clips => {
+                self.sync_clip_uploads(cx);
                 if let Some(library) = self.replay.library.as_ref().filter(|l| l.own) {
                     let view = core.clips();
                     library
@@ -252,7 +325,7 @@ impl AppRoot {
             }
             ViewKey::Channels { community_id } => {
                 if let Some(capture) = self.replay.capture.as_ref().filter(|c| c.wants_channels)
-                    && Self::call_community(&core).as_deref() == Some(community_id.as_str())
+                    && call_community(&core).as_deref() == Some(community_id.as_str())
                 {
                     let (dialog, choices) =
                         (capture.dialog.clone(), channel_choices(&core, community_id));
@@ -311,14 +384,38 @@ impl AppRoot {
         }
     }
 
-    /// Signed out: no dialog, library or timer of this session stays, and nothing on its way
-    /// lands in the next one.
-    pub(super) fn drop_replay(&mut self) {
+    /// Hide on the transfer stack: these rows stay away, newer ones show.
+    pub(super) fn hide_clip_rows(&mut self) {
+        let newest = self
+            .replay
+            .rows
+            .iter()
+            .filter(|row| !matches!(row.controls, semaphore_ui::kit::RowControls::Stopped { .. }))
+            .map(|row| row.id & !local::CLIP_ROW)
+            .max();
+        self.replay.rows_hidden_up_to = newest.unwrap_or(self.replay.rows_hidden_up_to);
+        // A stopped clip's row is the way back to it.
+        self.replay
+            .rows
+            .retain(|row| matches!(row.controls, semaphore_ui::kit::RowControls::Stopped { .. }));
+    }
+
+    /// Signed out: no dialog, library, timer or notice of this session stays, and nothing on
+    /// its way lands in the next one.
+    pub(super) fn drop_replay(&mut self, cx: &mut Context<Self>) {
+        for sent in &self.replay.sending {
+            self.toasts().dismiss(&local::notice_id(sent.id), cx);
+        }
         self.replay = Replay::default();
     }
 
+    /// The clips' rows in the transfer stack.
+    pub(super) fn clip_rows(&self) -> &[semaphore_ui::kit::TransferRow] {
+        &self.replay.rows
+    }
+
     /// The capture and share dialogs over the shell.
-    pub(super) fn replay_overlays(&self, _cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn replay_overlays(&self) -> Vec<AnyElement> {
         let mut overlays: Vec<AnyElement> = Vec::new();
         if let Some(capture) = &self.replay.capture {
             overlays.push(capture.dialog.clone().into_any_element());
@@ -329,15 +426,19 @@ impl AppRoot {
         overlays
     }
 
-    /// The capture dialog's trim preview, while one is open (rigs).
-    pub fn trim_preview(&self, cx: &App) -> Option<Entity<semaphore_ui::replay::TrimPreview>> {
-        let capture = self.replay.capture.as_ref()?;
-        let trim = capture.dialog.read(cx).trim().clone();
-        trim.read(cx).preview_entity().cloned()
+    /// What a clip captured now is called when it is given no name.
+    fn default_clip_name(&self) -> String {
+        let now_ms = i64::try_from(self.clock.now_ms()).unwrap_or(i64::MAX);
+        semaphore_ui::replay::model::default_name(&self.time, now_ms)
     }
 
     /// The voice bar's (or the "more" sheet's) Capture: open the capture dialog.
-    pub(super) fn open_capture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_capture(
+        &mut self,
+        players: Option<Players>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(core) = self.core() else {
             return;
         };
@@ -345,14 +446,14 @@ impl AppRoot {
             return;
         }
         let dialog = cx.new(|cx| CaptureReplayDialog::new(window, cx));
-        let voice = core.voice();
-        let session = core.replay_session();
-        let note = screen_replay_note(&voice);
-        let players = self.players.clone();
+        let default_name = self.default_clip_name();
+        let local = self.local_replays().map(|replays| {
+            dialog.update(cx, |dialog, cx| dialog.set_local(cx));
+            self.watch_local(replays, window, cx)
+        });
         dialog.update(cx, |dialog, cx| {
+            dialog.set_default_name(default_name, cx);
             dialog.set_players(players, cx);
-            dialog.set_state(voice.replay, session, cx);
-            dialog.set_screen_replay_note(note, cx);
         });
         let subscription = cx.subscribe_in(&dialog, window, Self::on_capture);
         self.replay.capture = Some(Capture {
@@ -361,9 +462,38 @@ impl AppRoot {
             wants_dms: false,
             job: None,
             waits: Waits::default(),
+            local,
             _subscription: subscription,
         });
+        // The buffer as it is now; a recording on this computer never asks the server for one.
+        self.refresh_capture(&core, cx);
+        if self.local_capture().is_some() {
+            self.refresh_clip_server(core, window, cx);
+        }
         cx.notify();
+    }
+
+    /// Asks the server again what it takes: it may have been updated since sign-in.
+    fn refresh_clip_server(
+        &mut self,
+        core: Arc<Core>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(exec) = self.services.as_ref().map(|s| s.exec.clone()) else {
+            return;
+        };
+        let session = Rc::downgrade(&self.replay.session);
+        exec.run(
+            window,
+            cx,
+            async move { core.refresh_clip_server().await },
+            move |root, (), _, cx| {
+                if session.upgrade().is_some() {
+                    root.sync_clip_uploads(cx);
+                }
+            },
+        );
     }
 
     /// A profile page was made for `user_id` (`own`: mine): give it its clip library.
@@ -372,13 +502,13 @@ impl AppRoot {
         page: &Entity<ProfilePage>,
         user_id: &str,
         own: bool,
+        players: Option<Players>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(core) = self.core() else {
             return;
         };
-        let players = self.players.clone();
         let entity = cx.new(|cx| ClipLibrary::new(own, players, cx));
         let view = if own {
             core.clips()
@@ -402,19 +532,13 @@ impl AppRoot {
 
     // ---- Capture. ----
 
-    /// The call's community (for "Share to channel", the voice menu's Timeout and Ban); `None` in a
-    /// DM call or out of one.
-    pub(super) fn call_community(core: &Core) -> Option<String> {
-        match core.voice().room {
-            Some(VoiceRoom::Channel { community_id, .. }) => community_id,
-            _ => None,
-        }
-    }
-
     fn refresh_capture(&mut self, core: &Core, cx: &mut Context<Self>) {
         let Some(capture) = &self.replay.capture else {
             return;
         };
+        if capture.local.is_some() {
+            return self.refresh_local(core, cx);
+        }
         let (voice, session) = (core.voice(), core.replay_session());
         let note = screen_replay_note(&voice);
         capture.dialog.update(cx, |dialog, cx| {
@@ -435,7 +559,7 @@ impl AppRoot {
         };
         match event.clone() {
             CaptureEvent::NeedDestinations(DestinationKind::Channel) => {
-                let choices = match Self::call_community(&core) {
+                let choices = match call_community(&core) {
                     Some(community_id) => channel_choices(&core, &community_id),
                     None => Some(Vec::new()),
                 };
@@ -450,6 +574,17 @@ impl AppRoot {
                 }
                 let choices = dm_choices(&core);
                 dialog.update(cx, |dialog, cx| dialog.set_dms(choices, window, cx));
+            }
+            CaptureEvent::NeedSnapshot(generation) if self.local_capture().is_some() => {
+                self.local_snapshot(dialog, generation, window, cx);
+            }
+            CaptureEvent::DownloadOnly {
+                minutes: _,
+                trim,
+                snapshot_id,
+            } if self.local_capture().is_some() => {
+                let part = (trim, snapshot_id);
+                self.save_local(dialog, part, window, cx);
             }
             CaptureEvent::NeedSnapshot(generation) => {
                 let Some(exec) = self.services.as_ref().map(|s| s.exec.clone()) else {
@@ -484,11 +619,44 @@ impl AppRoot {
                     capture.waits.register(wait);
                 }
             }
+            CaptureEvent::SetPublic { clip_id, public } => {
+                let Some(exec) = self.services.as_ref().map(|s| s.exec.clone()) else {
+                    return;
+                };
+                let weak = dialog.downgrade();
+                exec.run(
+                    window,
+                    cx,
+                    async move { core.set_clip_public(clip_id, public).await },
+                    move |_, result, _, cx| {
+                        let error = result
+                            .err()
+                            .map(|error| refusal("Failed to update clip visibility", &error));
+                        weak.update(cx, |dialog, cx| dialog.set_public_result(public, error, cx))
+                            .ok();
+                    },
+                );
+            }
+            CaptureEvent::RetryUpload(id) => core.retry_clip_upload(id),
+            CaptureEvent::CancelUpload(id) => {
+                core.cancel_clip_upload(id);
+            }
+            CaptureEvent::DownloadUpload(id) => {
+                self.stopped_clip(id, RowAction::Download, window, cx)
+            }
+            CaptureEvent::UploadToLibrary(id) => core.save_clip_to_library(id),
+            CaptureEvent::Capture(request) if self.local_capture().is_some() => {
+                self.send_local(dialog, request, window, cx);
+            }
             CaptureEvent::Capture(request) => {
                 self.queue_capture(dialog, request, window, cx);
             }
-            CaptureEvent::DownloadOnly { minutes, trim } => {
-                let now_ms = self.config.clock.now_ms();
+            CaptureEvent::DownloadOnly {
+                minutes,
+                trim,
+                snapshot_id,
+            } => {
+                let now_ms = self.clock.now_ms();
                 // The share's codec decides the name before the dialog opens it, so the path the
                 // user confirms is the one written, overwrite prompt included.
                 let extension = files::replay_extension(core.voice().local.screen_codec);
@@ -512,7 +680,8 @@ impl AppRoot {
                     };
                     this.update_in(cx, |root, window, cx| {
                         if session.upgrade().is_some() {
-                            root.download_replay(weak, minutes, trim, path, window, cx);
+                            let part = (minutes, trim, snapshot_id);
+                            root.download_replay(weak, part, path, window, cx);
                         }
                     })
                     .ok();
@@ -525,7 +694,9 @@ impl AppRoot {
                 if let Some(line) = jobs::closing_toast(dialog.read(cx).processing()) {
                     self.show_toast(line, cx);
                 }
-                self.close_capture(&dialog.downgrade(), cx)
+                self.note_closed_on_clip(dialog, cx);
+                self.close_capture(&dialog.downgrade(), cx);
+                self.sync_clip_uploads(cx);
             }
         }
     }
@@ -534,7 +705,7 @@ impl AppRoot {
     fn queue_capture(
         &mut self,
         dialog: &Entity<CaptureReplayDialog>,
-        request: semaphore_core::model::CaptureRequest,
+        mut request: semaphore_core::model::CaptureRequest,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -544,7 +715,10 @@ impl AppRoot {
         ) else {
             return;
         };
+        let default_name = self.default_clip_name();
+        let name = request.name.get_or_insert(default_name).clone();
         dialog.update(cx, |dialog, cx| {
+            dialog.set_sent_name(name);
             dialog.set_failed(None, cx);
             dialog.set_busy(true, cx);
         });
@@ -631,9 +805,11 @@ impl AppRoot {
             .as_ref()
             .map(|capture| capture.dialog.clone());
         match (jobs::route(job_id, result, waiting.as_deref()), dialog) {
-            (ClipEnd::CloseSaved, Some(dialog)) => {
-                self.close_capture(&dialog.downgrade(), cx);
-                self.show_toast("Recording saved", cx);
+            (ClipEnd::ShowSaved(clip_id), Some(dialog)) => {
+                if let Some(capture) = &mut self.replay.capture {
+                    capture.job = None;
+                }
+                dialog.update(cx, |dialog, cx| dialog.set_saved(clip_id, cx));
             }
             (ClipEnd::DialogFailed(message), Some(dialog)) => {
                 if let Some(capture) = &mut self.replay.capture {
@@ -644,7 +820,7 @@ impl AppRoot {
                     dialog.set_failed(Some(message), cx);
                 });
             }
-            (ClipEnd::CloseSaved | ClipEnd::SavedToast, _) => {
+            (ClipEnd::ShowSaved(_) | ClipEnd::SavedToast, _) => {
                 self.show_toast("Recording saved", cx)
             }
             (ClipEnd::DialogFailed(message) | ClipEnd::FailureToast(message), _) => {
@@ -657,8 +833,7 @@ impl AppRoot {
     fn download_replay(
         &mut self,
         dialog: WeakEntity<CaptureReplayDialog>,
-        minutes: ReplayMinutes,
-        trim: Option<ReplayTrim>,
+        (minutes, trim, snapshot_id): (ReplayMinutes, Option<ReplayTrim>, Option<String>),
         path: std::path::PathBuf,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -678,16 +853,52 @@ impl AppRoot {
         let session = Rc::downgrade(&self.replay.session);
         let wait = ReplayWait::default();
         let task_wait = wait.clone();
-        exec.run(
+        let options = files::SaveOptions {
+            data_dir: self
+                .services
+                .as_ref()
+                .map(|services| services.data_dir.clone()),
+            ..files::SaveOptions::default()
+        };
+        let abort = exec.run_abortable(
             window,
             cx,
             async move {
-                let download = core
-                    .download_replay_waiting(minutes, trim, &task_wait)
-                    .await?;
+                let pending = Arc::new(
+                    files::PendingDownload::begin_at(path.clone(), options)
+                        .await
+                        .map_err(|reason| CoreError::Failed {
+                            message: format!("couldn't save the replay: {reason:?}"),
+                        })?,
+                );
+                let writer: Arc<dyn FileWriter> = pending.clone();
+                let content_type = match core
+                    .download_replay_to_waiting(
+                        minutes,
+                        trim,
+                        snapshot_id,
+                        &task_wait,
+                        writer,
+                    )
+                    .await
+                {
+                    Ok(content_type) => content_type,
+                    Err(FileSaveError::Write(FileWriteError::Cancelled))
+                    | Err(FileSaveError::Download(CoreError::Cancelled { .. })) => {
+                        return Err(CoreError::Cancelled {
+                            what: "the replay download".to_owned(),
+                        });
+                    }
+                    Err(FileSaveError::Write(reason)) => {
+                        return Err(CoreError::Failed {
+                            message: format!("couldn't save the replay: {reason:?}"),
+                        });
+                    }
+                    Err(FileSaveError::Download(error)) => return Err(error),
+                };
                 // The name came from the share's codec, so the server should agree. If it
                 // doesn't, keep the path the user confirmed: it's theirs to choose.
-                if let Some(content_type) = download.content_type.as_deref()
+                if let Some(content_type) = content_type.as_deref()
                     && !files::replay_content_type_matches(&path, content_type)
                 {
                     log::warn!(
@@ -695,18 +906,16 @@ impl AppRoot {
                         path.display()
                     );
                 }
-                files::write_file(path, download.bytes)
-                    .await
-                    .map_err(|reason| CoreError::Failed {
-                        message: format!("couldn't save the replay: {reason:?}"),
-                    })
+                pending.commit().await.map_err(|reason| CoreError::Failed {
+                    message: format!("couldn't save the replay: {reason:?}"),
+                })
             },
             move |root, result, _, cx| {
                 if session.upgrade().is_none() {
                     return;
                 }
                 match result {
-                    Ok(()) => {
+                    Ok(_) => {
                         root.close_capture(&dialog, cx);
                         root.show_toast("Replay clip downloaded successfully!", cx);
                     }
@@ -725,6 +934,7 @@ impl AppRoot {
                 }
             },
         );
+        cx.emit(ServerEvent::StopOnSignOut(abort));
         if let Some(capture) = &mut self.replay.capture {
             capture.waits.register(wait);
         }
@@ -765,6 +975,12 @@ impl AppRoot {
                     log::warn!("changing a clip's visibility: {error}");
                 }
             }),
+            ClipEvent::Rename { clip_id, name } => exec.fire(async move {
+                // A failure shows in the library (`ClipsView::error`).
+                if let Err(error) = core.rename_clip(clip_id, name).await {
+                    log::warn!("renaming a clip: {error}");
+                }
+            }),
             ClipEvent::Delete { clip_id } => exec.fire(async move {
                 if let Err(error) = core.delete_clip(clip_id).await {
                     log::warn!("deleting a clip: {error}");
@@ -781,7 +997,7 @@ impl AppRoot {
                 let mut download = Download::new(&filename, &file_id);
                 download.toast_id = Some(REPLAY_TOAST.to_owned());
                 download.clip = Some((clip_id, Rc::downgrade(&self.replay.session)));
-                self.download(download, cx);
+                cx.emit(ServerEvent::ClipDownload(download));
             }
             ClipEvent::Share { clip_id } => self.open_share(clip_id, window, cx),
             ClipEvent::Retry => core.retry_failed(),
@@ -935,6 +1151,7 @@ impl AppRoot {
     /// A share the encoder couldn't encode went out as VP8: say once, while it is shared, that
     /// replay can't record it and what to lower. The capture dialog says the same while it's open.
     fn note_unsupported_share(&mut self, core: &Core, cx: &mut Context<Self>) {
+        self.note_local_failure(core, cx);
         let state = core.voice().replay;
         let unsupported = matches!(state, ReplayState::Unsupported { .. });
         if unsupported == self.replay.unsupported {
@@ -958,7 +1175,7 @@ impl AppRoot {
             self.replay.audio_wait = None;
             return;
         };
-        let delay = Duration::from_millis(until.saturating_sub(self.config.clock.now_ms()));
+        let delay = Duration::from_millis(until.saturating_sub(self.clock.now_ms()));
         let core = Arc::downgrade(core);
         let timer = cx.spawn(async move |_, cx| {
             cx.background_executor().timer(delay).await;

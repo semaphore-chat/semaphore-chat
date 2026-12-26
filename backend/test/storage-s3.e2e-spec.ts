@@ -403,6 +403,21 @@ describeS3('Storage (S3) e2e', () => {
       Buffer.compare(rangeRes.body as Buffer, PNG_FIXTURE.subarray(0, 10)),
     ).toBe(0);
 
+    // Continuing a download: the ETag through If-Range, and 304.
+    const etag = rangeRes.headers['etag'];
+    expect(etag).toBe(`"${fileId}-${PNG_FIXTURE.length}"`);
+    await request(app.getHttpServer())
+      .get(`/api/file/${fileId}`)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .set('Range', 'bytes=10-')
+      .set('If-Range', etag)
+      .expect(206);
+    await request(app.getHttpServer())
+      .get(`/api/file/${fileId}`)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .set('If-None-Match', etag)
+      .expect(304);
+
     // Delete path: soft-delete (physical S3 object cleanup runs on
     // FileService's cron — covered by file.service.spec.ts unit tests).
     await app.get(FileUploadService).remove(fileId, user.id);

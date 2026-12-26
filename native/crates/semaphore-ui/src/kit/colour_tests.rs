@@ -204,11 +204,9 @@ fn a_disabled_field_takes_nothing(cx: &mut TestAppContext) {
 #[test]
 fn the_preview_draws_each_theme_with_its_own_ink() {
     let input = ThemeInput::new(DEFAULT_BASE, Mode::Dark, Intensity::Minimal);
-    let dark = preview_ink(input, Mode::Dark, Some("#000080"));
-    let light = preview_ink(input, Mode::Light, Some("#000080"));
+    let other = ThemeInput::new(DEFAULT_BASE, Mode::Light, Intensity::Minimal);
+    let dark = preview_ink(input, Some("#000080"));
+    let light = preview_ink(other, Some("#000080"));
     assert!(dark.l > light.l, "navy is lifted on dark");
-    assert_ne!(
-        preview_ink(input, Mode::Dark, None),
-        preview_ink(input, Mode::Light, None)
-    );
+    assert_ne!(preview_ink(input, None), preview_ink(other, None));
 }

@@ -27,6 +27,7 @@ const APP_OPENERS: &[(&str, usize)] = &[
     ("root/onboarding.rs", 1),
     ("root/u9.rs", 1),
     ("root/admin.rs", 2),
+    ("root/server_account.rs", 1),
     ("root/update.rs", 1),
     ("conversation/actions.rs", 1),
 ];

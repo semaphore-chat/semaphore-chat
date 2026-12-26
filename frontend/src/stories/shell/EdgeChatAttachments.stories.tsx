@@ -9,6 +9,7 @@ import {
   channelPath,
   mediaChannel,
   filesChannel,
+  thumbsChannel,
   useDriver,
   useInjectOptimisticMessages,
   mediaSettled,
@@ -24,6 +25,9 @@ function channelStory(channel: Channel, overlay?: React.ReactNode): LadleStoryCo
 
 /** A 400×2400 image, a 3200×300 panorama, and a 16×16 image with no caption. */
 export const TallWideTiny = channelStory(mediaChannel);
+
+/** Pictures with and without thumbnails; one too large to load without one is a file tile. */
+export const Thumbnails = channelStory(thumbsChannel);
 
 const Inject: React.FC<{ channel: Channel; specs: OptimisticSpec[] }> = ({ channel, specs }) => {
   useInjectOptimisticMessages({ channelId: channel.id }, specs);

@@ -47,8 +47,8 @@ impl ClipJobs {
 /// Where a queued clip's end goes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum ClipEnd {
-    /// Its dialog is open: close it and say "Recording saved".
-    CloseSaved,
+    /// Its dialog is open: it shows the saved clip (this id).
+    ShowSaved(String),
     /// Its dialog is open: the failure in it.
     DialogFailed(String),
     /// No dialog waits for it (closed, or a newer one): "Recording saved" as a toast.
@@ -61,7 +61,7 @@ pub(super) enum ClipEnd {
 pub(super) fn route(job_id: &str, result: ReplayClipResult, waiting: Option<&str>) -> ClipEnd {
     let ours = waiting == Some(job_id);
     match result {
-        ReplayClipResult::Saved { .. } if ours => ClipEnd::CloseSaved,
+        ReplayClipResult::Saved { clip } if ours => ClipEnd::ShowSaved(clip.clip_id),
         ReplayClipResult::Saved { .. } => ClipEnd::SavedToast,
         ReplayClipResult::Failed { message } if ours => ClipEnd::DialogFailed(message),
         ReplayClipResult::Failed { message } => ClipEnd::FailureToast(message),
@@ -110,7 +110,10 @@ mod tests {
             route("job-2", failed("x"), Some("job-2")),
             ClipEnd::DialogFailed("x".into())
         );
-        assert_eq!(route("job-1", saved(), Some("job-1")), ClipEnd::CloseSaved);
+        assert_eq!(
+            route("job-1", saved(), Some("job-1")),
+            ClipEnd::ShowSaved("c".into())
+        );
     }
 
     #[test]

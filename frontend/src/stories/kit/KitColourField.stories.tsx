@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ACCENT_NAMES, ACCENT_PRIMARY } from '@semaphore-chat/shared';
-import { ColourDot, ColourField, NameColourPreview, PEOPLE_COLOURS, type ColourFieldProps } from '../../kit';
+import { ColourDot, ColourField, NameColourPreview, PEOPLE_COLOURS, Text, type ColourFieldProps } from '../../kit';
 import type { IntensityName, ModeName } from '../../theme/derive/derivePalette';
 import { KitStage } from '../fixtures/kitStory';
 
@@ -66,6 +66,41 @@ function NoneDemo({ initial }: { initial: string | null }) {
 export const None = () => (
   <KitStage mode="dark">
     <NoneDemo initial={null} />
+  </KitStage>
+);
+
+function PickerDemo({ disabled = false }: { disabled?: boolean }) {
+  const [value, setValue] = useState<string>(ACCENT_PRIMARY.blue);
+  const [preview, setPreview] = useState<string | null>(null);
+  return (
+    <>
+      <ColourField
+        label="Accent"
+        swatches={SWATCHES}
+        value={preview ?? value}
+        onChange={setValue}
+        onPreview={setPreview}
+        disabled={disabled}
+      />
+      <Text tone="secondary">{`Chosen: ${value}`}</Text>
+    </>
+  );
+}
+
+/** With the color picker at the end of the hex field: dragging draws, the choice is made when it rests. */
+export const Picker = () => (
+  <KitStage mode="dark">
+    <PickerDemo />
+  </KitStage>
+);
+
+/** The picker on the light theme, in a narrow column, and disabled. */
+export const PickerNarrowLight = () => (
+  <KitStage mode="light">
+    <div style={{ maxWidth: 200 }}>
+      <PickerDemo />
+    </div>
+    <PickerDemo disabled />
   </KitStage>
 );
 

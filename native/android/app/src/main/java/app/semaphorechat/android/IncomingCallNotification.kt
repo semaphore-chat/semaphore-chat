@@ -20,6 +20,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
 import androidx.core.text.BidiFormatter
+import org.unifiedpush.android.connector.INSTANCE_DEFAULT
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -44,6 +45,7 @@ object RingExtras {
     private const val EXPIRES = "ring.expires"
     private const val TOKEN = "ring.token"
     private const val AVATAR = "ring.avatar"
+    private const val SERVER = "ring.server"
 
     fun put(intent: Intent, ring: Ring): Intent = intent.apply {
         putExtra(DM, ring.dmGroupId)
@@ -55,6 +57,7 @@ object RingExtras {
         putExtra(EXPIRES, ring.expiresAtMs)
         ring.declineToken?.let { putExtra(TOKEN, it) }
         ring.callerAvatarFileId?.let { putExtra(AVATAR, it) }
+        ring.server?.let { putExtra(SERVER, it) }
     }
 
     fun of(extras: Bundle?): Ring? {
@@ -70,8 +73,13 @@ object RingExtras {
             expiresAtMs = extras.getLong(EXPIRES),
             declineToken = extras.getString(TOKEN),
             callerAvatarFileId = extras.getString(AVATAR),
+            server = extras.getString(SERVER)?.takeIf(Servers.ID::matches),
         )
     }
+
+    /** [of], with the legacy server for extras an older build wrote. */
+    fun of(context: Context, extras: Bundle?): Ring? =
+        of(extras)?.let { ring -> if (ring.server != null) ring else ring.copy(server = Servers.byId(context, null)?.id) }
 }
 
 /** The ring's words: "Alice is calling", with the name isolated so a right-to-left one can't reorder it. */
@@ -111,40 +119,43 @@ object IncomingCallNotification {
     const val ACTION_ANSWER = "app.semaphorechat.android.ANSWER_CALL"
     const val ACTION_SHOW = "app.semaphorechat.android.SHOW_CALL"
 
-    fun tag(dmGroupId: String) = "call:$dmGroupId"
+    fun tag(dmGroupId: String, server: String? = null) = Servers.tag(server, "call:$dmGroupId")
 
-    fun missedTag(dmGroupId: String) = "$MISSED_TAG_PREFIX$dmGroupId"
+    fun missedTag(dmGroupId: String, server: String? = null) = Servers.tag(server, "$MISSED_TAG_PREFIX$dmGroupId")
 
     const val MISSED_TAG_PREFIX = "missed-call:"
 
-    private fun uri(kind: String, dmGroupId: String): Uri =
-        Uri.Builder().scheme("semaphore-call").authority(kind).appendPath(dmGroupId).build()
+    private fun uri(kind: String, dmGroupId: String, server: String?): Uri =
+        Uri.Builder().scheme("semaphore-call").authority(kind)
+            .apply { server?.let(::appendPath) }
+            .appendPath(dmGroupId).build()
 
     /** Answer: [CallIntentActivity] hands it to the app, which joins the call (the mic dialog needs an activity). */
     fun answerIntent(context: Context, ring: Ring): Intent =
         RingExtras.put(Intent(context, CallIntentActivity::class.java), ring)
             .setAction(ACTION_ANSWER)
-            .setData(uri("answer", ring.dmGroupId))
+            .setData(uri("answer", ring.dmGroupId, ring.server))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
 
     /** A tap on the notification: the DM, with the ring in the app. */
     fun showIntent(context: Context, ring: Ring): Intent =
         RingExtras.put(Intent(context, CallIntentActivity::class.java), ring)
             .setAction(ACTION_SHOW)
-            .setData(uri("show", ring.dmGroupId))
+            .setData(uri("show", ring.dmGroupId, ring.server))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
 
     fun declineIntent(context: Context, ring: Ring): Intent =
         Intent(context, CallActionReceiver::class.java)
             .setAction(CallActionReceiver.ACTION_DECLINE)
-            .setData(uri("decline", ring.dmGroupId))
+            .setData(uri("decline", ring.dmGroupId, ring.server))
             .putExtra(CallActionReceiver.EXTRA_DM, ring.dmGroupId)
             .apply { ring.declineToken?.let { putExtra(CallActionReceiver.EXTRA_TOKEN, it) } }
+            .apply { ring.server?.let { putExtra(CallActionReceiver.EXTRA_SERVER, it) } }
 
     fun build(context: Context, ring: Ring, remainingMs: Long, inCall: Boolean, callStyle: Boolean = true): Notification {
         AndroidNotifier.createChannels(context)
         val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        val code = ring.dmGroupId.hashCode()
+        val code = ring.key.hashCode()
         val answer = PendingIntent.getActivity(context, code, answerIntent(context, ring), flags)
         val decline = PendingIntent.getBroadcast(context, code, declineIntent(context, ring), flags)
         val open = PendingIntent.getActivity(context, code, showIntent(context, ring), flags)
@@ -152,7 +163,7 @@ object IncomingCallNotification {
             context,
             code,
             RingExtras.put(Intent(context, IncomingCallActivity::class.java), ring)
-                .setData(uri("ring", ring.dmGroupId))
+                .setData(uri("ring", ring.dmGroupId, ring.server))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION),
             flags,
         )
@@ -191,20 +202,20 @@ object IncomingCallNotification {
     private fun shows(ring: Ring) = "${ring.startedAtMs} ${ring.isGroup} ${ring.name}"
 
     /** The start of the call a push or a posted ring holds for this DM, or `null` with none. */
-    fun shownStartMs(context: Context, dmGroupId: String): Long? {
+    fun shownStartMs(context: Context, dmGroupId: String, server: String? = null): Long? {
         val posted = context.getSystemService(NotificationManager::class.java)?.activeNotifications
-            ?.firstOrNull { it.tag == tag(dmGroupId) && it.id == 0 }
+            ?.firstOrNull { it.tag == tag(dmGroupId, server) && it.id == 0 }
             ?.notification?.extras?.getString(EXTRA_SHOWS)?.substringBefore(' ')?.toLongOrNull()
-        val held = LastPushedRing.held?.takeIf { it.dmGroupId == dmGroupId }?.startedAtMs
+        val held = LastPushedRing.held(dmGroupId, server)?.startedAtMs
         return listOfNotNull(posted, held).maxOrNull()
     }
 
-    /** The start of the ring shown or held for each DM, as this process knows it: asks no service. */
+    /** The start of the ring shown or held for each [Ring.key], as this process knows it: asks no service. */
     private val shownStarts = ConcurrentHashMap<String, Long>()
 
-    fun knownStartMs(dmGroupId: String): Long? {
-        val held = LastPushedRing.held?.takeIf { it.dmGroupId == dmGroupId }?.startedAtMs
-        return listOfNotNull(shownStarts[dmGroupId], held).maxOrNull()
+    fun knownStartMs(dmGroupId: String, server: String? = null): Long? {
+        val held = LastPushedRing.held(dmGroupId, server)?.startedAtMs
+        return listOfNotNull(shownStarts[ringKey(server, dmGroupId)], held).maxOrNull()
     }
 
     /**
@@ -227,70 +238,75 @@ object IncomingCallNotification {
         val fullScreen = NotificationManagerCompat.from(context).canUseFullScreenIntent()
         // Before the post: the full-screen ring can open the moment it is posted, and it closes
         // itself when its ring is not in [ActiveRings].
-        ActiveRings.shown(ring.dmGroupId)
-        shownStarts[ring.dmGroupId] = ring.startedAtMs
+        ActiveRings.shown(ring.key)
+        shownStarts[ring.key] = ring.startedAtMs
+        val tag = tag(ring.dmGroupId, ring.server)
         val channel = if (inCall) NotifyChannels.CALL_WAITING else NotifyChannels.INCOMING_CALLS
         try {
             // Built either way: that refreshes what Answer and Decline carry.
             val notification = build(context, ring, remainingMs, inCall)
             // Posting a ring again, even unchanged, stops its sound (FLAG_ONLY_ALERT_ONCE).
             if (manager.activeNotifications.any {
-                    it.tag == tag(ring.dmGroupId) && it.id == 0 && it.notification.channelId == channel &&
+                    it.tag == tag && it.id == 0 && it.notification.channelId == channel &&
                         it.notification.extras.getString(EXTRA_SHOWS) == shows(ring)
                 }
             ) {
                 AppLog.d(TAG, "incoming call notification already shown dm=${ring.dmGroupId} channel=$channel id=0")
                 return
             }
-            manager.notify(tag(ring.dmGroupId), 0, notification)
+            manager.notify(tag, 0, notification)
             AppLog.i(TAG, "ringing (call style, full-screen ${if (fullScreen) "allowed" else "denied"})")
             AppLog.d(TAG, "incoming call notification shown dm=${ring.dmGroupId} channel=$channel id=0")
         } catch (refused: IllegalArgumentException) {
             AppLog.w(TAG, "call style refused (${refused.javaClass.simpleName}); ringing as a plain notification")
-            val plain = runCatching { manager.notify(tag(ring.dmGroupId), 0, build(context, ring, remainingMs, inCall, callStyle = false)) }
-            if (plain.isFailure) ActiveRings.gone(ring.dmGroupId)
+            val plain = runCatching { manager.notify(tag, 0, build(context, ring, remainingMs, inCall, callStyle = false)) }
+            if (plain.isFailure) ActiveRings.gone(ring.key)
             else AppLog.d(TAG, "incoming call notification shown dm=${ring.dmGroupId} channel=$channel id=0 style=plain")
         } catch (refused: SecurityException) {
             AppLog.w(TAG, "not ringing: ${refused.javaClass.simpleName}")
-            ActiveRings.gone(ring.dmGroupId)
+            ActiveRings.gone(ring.key)
         }
     }
 
-    fun withdraw(context: Context, dmGroupId: String): Unit = withdraw(context, dmGroupId) { true }
+    fun withdraw(context: Context, dmGroupId: String, server: String? = null): Unit =
+        withdraw(context, dmGroupId, server) { true }
 
     /**
      * [withdraw] for a ring declined when [knownStartMs] was [declinedStartMs], and run later: a
      * newer ring of the same DM, shown meanwhile, stays.
      */
-    fun withdrawDeclined(context: Context, dmGroupId: String, declinedStartMs: Long?): Unit =
-        withdraw(context, dmGroupId) {
-            val now = knownStartMs(dmGroupId)
+    fun withdrawDeclined(context: Context, dmGroupId: String, declinedStartMs: Long?, server: String? = null): Unit =
+        withdraw(context, dmGroupId, server) {
+            val now = knownStartMs(dmGroupId, server)
             now == null || (declinedStartMs != null && now <= declinedStartMs)
         }
 
-    private fun withdraw(context: Context, dmGroupId: String, wanted: () -> Boolean) {
+    private fun withdraw(context: Context, dmGroupId: String, server: String?, wanted: () -> Boolean) {
         val manager = context.getSystemService(NotificationManager::class.java)
         // With [show], so none is posted between the check and the cancel.
         synchronized(this) {
-            if (wanted()) cancelRing(manager, dmGroupId)
+            if (wanted()) cancelRing(context, manager, dmGroupId, server)
         }
     }
 
-    private fun cancelRing(manager: NotificationManager?, dmGroupId: String) {
-        val channel = manager?.activeNotifications?.firstOrNull { it.tag == tag(dmGroupId) && it.id == 0 }?.notification?.channelId ?: "unknown"
-        manager?.cancel(tag(dmGroupId), 0)
+    private fun cancelRing(context: Context, manager: NotificationManager?, dmGroupId: String, server: String?) {
+        val tag = tag(dmGroupId, server)
+        val channel = manager?.activeNotifications?.firstOrNull { it.tag == tag && it.id == 0 }?.notification?.channelId ?: "unknown"
+        manager?.cancel(tag, 0)
+        // A ring an older build posted named no server.
+        if (server != null && Servers.isLegacy(context, server)) manager?.cancel(tag(dmGroupId), 0)
         AppLog.d(TAG, "incoming call notification cancelled dm=$dmGroupId channel=$channel id=0")
-        ActiveRings.gone(dmGroupId)
-        LastPushedRing.clear(dmGroupId)
-        shownStarts.remove(dmGroupId)
+        ActiveRings.gone(ringKey(server, dmGroupId))
+        LastPushedRing.clear(dmGroupId, server)
+        shownStarts.remove(ringKey(server, dmGroupId))
     }
 
-    fun answeringTag(dmGroupId: String) = "answering:$dmGroupId"
+    fun answeringTag(dmGroupId: String, server: String? = null) = Servers.tag(server, "answering:$dmGroupId")
 
     /** The full-screen call screen for a system answer: what it draws is [app.semaphorechat.android.telecom.Answers]. */
     fun answeringIntent(context: Context, ring: Ring): Intent =
         RingExtras.put(Intent(context, IncomingCallActivity::class.java), ring)
-            .setData(uri("answering", ring.dmGroupId))
+            .setData(uri("answering", ring.dmGroupId, ring.server))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION)
 
     /** [NotifyChannels.ANSWERING], made only where DM calls go through Telecom. Idempotent, as the other channels. */
@@ -331,7 +347,7 @@ object IncomingCallNotification {
     fun answeringNotification(context: Context, ring: Ring): Notification {
         createAnsweringChannel(context)
         val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        val screen = PendingIntent.getActivity(context, ring.dmGroupId.hashCode(), answeringIntent(context, ring), flags)
+        val screen = PendingIntent.getActivity(context, ring.key.hashCode(), answeringIntent(context, ring), flags)
         return NotificationCompat.Builder(context, NotifyChannels.ANSWERING)
             .setSmallIcon(android.R.drawable.stat_sys_phone_call)
             .setContentTitle(RingText.title(ring))
@@ -354,8 +370,8 @@ object IncomingCallNotification {
         }
         val manager = context.getSystemService(NotificationManager::class.java) ?: return false
         return try {
-            manager.cancel(answeringTag(ring.dmGroupId), 0)
-            manager.notify(answeringTag(ring.dmGroupId), 0, answeringNotification(context, ring))
+            manager.cancel(answeringTag(ring.dmGroupId, ring.server), 0)
+            manager.notify(answeringTag(ring.dmGroupId, ring.server), 0, answeringNotification(context, ring))
             AppLog.i(TAG, "answering screen posted")
             true
         } catch (refused: SecurityException) {
@@ -364,8 +380,8 @@ object IncomingCallNotification {
         }
     }
 
-    fun withdrawAnswering(context: Context, dmGroupId: String) {
-        context.getSystemService(NotificationManager::class.java)?.cancel(answeringTag(dmGroupId), 0)
+    fun withdrawAnswering(context: Context, dmGroupId: String, server: String? = null) {
+        context.getSystemService(NotificationManager::class.java)?.cancel(answeringTag(dmGroupId, server), 0)
     }
 
     /** Whether the posted ring is the call-style one (the device test reads it). */
@@ -373,19 +389,19 @@ object IncomingCallNotification {
         notification.extras.getString(Notification.EXTRA_TEMPLATE) == CALL_TEMPLATE
 
     /** "Missed call from Alice" after a call that ended without this user; a tap opens the DM. */
-    fun showMissed(context: Context, dmGroupId: String, callerName: String) {
+    fun showMissed(context: Context, dmGroupId: String, callerName: String, server: String? = null) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         if (!manager.areNotificationsEnabled()) return
         AndroidNotifier.createChannels(context)
         val link = MessageLink(null, Conversation.DirectMessage(dmGroupId), null)
         val tap = PendingIntent.getActivity(
             context,
-            dmGroupId.hashCode(),
+            ringKey(server, dmGroupId).hashCode(),
             TapExtras.put(
                 Intent(context, MainActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                    .setData(uri("missed", dmGroupId)),
-                TapExtras.of(link, null),
+                    .setData(uri("missed", dmGroupId, server)),
+                TapExtras.of(link, null, server),
             ),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
@@ -398,7 +414,7 @@ object IncomingCallNotification {
             .setAutoCancel(true)
             .setContentIntent(tap)
             .build()
-        runCatching { manager.notify(missedTag(dmGroupId), 0, missed) }
+        runCatching { manager.notify(missedTag(dmGroupId, server), 0, missed) }
             .onSuccess { AppLog.d(TAG, "notification posted channel=${NotifyChannels.DIRECT_MESSAGES} id=0 dm=$dmGroupId") }
     }
 }
@@ -430,17 +446,24 @@ object RingDecline {
     /** Inside a broadcast's time (10 s in the foreground): the request has 8. */
     private const val DECLINE_TIMEOUT_MS = 8_000L
 
+    /** Where a decline token of a ring from [server] goes: that server, or nowhere. */
+    internal fun declineAddress(context: Context, server: String?): String? {
+        val ref = Servers.byId(context, server)
+        if (ref == null && server != null) return null
+        return PrefsPushStore(context, ref?.instance ?: INSTANCE_DEFAULT).owner?.server
+    }
+
     /**
      * The notification goes beside the decline: Telecom's controller declines on its own line,
      * which must not wait for the notification service ([Answering.answer]).
      */
-    suspend fun decline(context: Context, dm: String, token: String?): Unit = coroutineScope {
+    suspend fun decline(context: Context, dm: String, token: String?, server: String? = null): Unit = coroutineScope {
         // Read now: by the time the withdraw runs, this DM may be ringing again.
-        val declined = IncomingCallNotification.knownStartMs(dm)
-        launch(Dispatchers.IO) { IncomingCallNotification.withdrawDeclined(context, dm, declined) }
-        val session = SemaphoreHost.onlyServer()
+        val declined = IncomingCallNotification.knownStartMs(dm, server)
+        launch(Dispatchers.IO) { IncomingCallNotification.withdrawDeclined(context, dm, declined, server) }
+        val session = SemaphoreHost.server(server)
         val core = session?.host?.core()
-        val server = PrefsPushStore(context).owner?.server
+        val address = declineAddress(context, server)
         // Core's own ring for this DM: its decline tells the server with the session. A ring core
         // doesn't hold (it came by push to a session that wasn't signed in yet) takes the token.
         val plan = declinePlan(
@@ -448,25 +471,25 @@ object RingDecline {
             coreRingDm = core?.incomingCall()?.dmGroupId,
             dm = dm,
             token = token,
-            server = server,
+            server = address,
         )
         when (plan) {
             DeclinePlan.Core -> {
                 core!!.declineIncomingCall()
-                RingTokens.put(dm, null)
+                RingTokens.put(dm, null, server)
                 AppLog.i(TAG, "declined through core")
             }
             DeclinePlan.LocalOnly -> AppLog.i(TAG, "declined here only: no session and no decline token")
             DeclinePlan.Token -> {
                 val result = withTimeoutOrNull(DECLINE_TIMEOUT_MS) {
-                    runCatching { declinePushedCall(server!!, token!!, SemaphoreHost.userAgent(context)) }
+                    runCatching { declinePushedCall(address!!, token!!, SemaphoreHost.userAgent(context)) }
                 }
                 when {
                     result == null -> AppLog.w(TAG, "the decline timed out")
                     result.isFailure -> AppLog.w(TAG, "the decline failed: ${result.exceptionOrNull()?.javaClass?.simpleName}")
                     else -> AppLog.i(TAG, "declined with the push token")
                 }
-                RingTokens.put(dm, null)
+                RingTokens.put(dm, null, server)
             }
         }
     }
@@ -482,17 +505,20 @@ class CallActionReceiver : BroadcastReceiver() {
         if (intent.action != ACTION_DECLINE) return
         val dm = intent.getStringExtra(EXTRA_DM) ?: return
         AppLog.d(TAG, "notification action invoked kind=decline dm=$dm")
-        val token = intent.getStringExtra(EXTRA_TOKEN) ?: RingTokens.get(dm)
-        IncomingCallNotification.withdraw(context, dm)
+        // None from a notification an older build posted: the legacy server's.
+        val server = intent.getStringExtra(EXTRA_SERVER) ?: Servers.byId(context, null)?.id
+        val token = intent.getStringExtra(EXTRA_TOKEN) ?: RingTokens.get(dm, server)
+        IncomingCallNotification.withdraw(context, dm, server)
         // Null only where a test calls onReceive directly, with no broadcast behind it.
         val pending: PendingResult? = goAsync()
         CoroutineScope(Dispatchers.Default).launch {
             try {
-                val telecom = TelecomRuntime.controller
+                // Telecom's controller is one session's; another server's ring isn't its to decline.
+                val telecom = TelecomRuntime.controller?.takeIf { TelecomRuntime.holds(server) }
                 if (telecom != null) {
                     telecom.decline(dm, token).join()
                 } else {
-                    RingDecline.decline(context.applicationContext, dm, token)
+                    RingDecline.decline(context.applicationContext, dm, token, server)
                 }
             } catch (failed: Exception) {
                 // The ring is down already; a failure here must not take the process with it.
@@ -508,5 +534,6 @@ class CallActionReceiver : BroadcastReceiver() {
         const val ACTION_DECLINE = "app.semaphorechat.android.DECLINE_CALL"
         const val EXTRA_DM = "dm"
         const val EXTRA_TOKEN = "token"
+        const val EXTRA_SERVER = "server"
     }
 }

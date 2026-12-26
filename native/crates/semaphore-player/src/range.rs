@@ -19,6 +19,7 @@ use crate::buffered::{BufferedReport, merged_ranges};
 use crate::engine::{Cancel, Opened, Opener};
 use semaphore_core::backend::client_codes;
 use semaphore_core::player::{PlaybackSource, PlayerError};
+use semaphore_core::servers::ServerId;
 use semaphore_net::HttpBackend;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
@@ -797,20 +798,30 @@ impl Drop for RangeSource {
     }
 }
 
+/// What [`BlockCache`] holds a file's blocks under: two servers may hand out the same file id.
+pub fn cache_key(server: &ServerId, file_id: &str) -> String {
+    format!("{server}/{file_id}")
+}
+
 /// Opens attachments from the backend: a [`RangeSource`] over [`HttpFile`], sharing `cache`. A
 /// replay preview snapshot opens the same way, its size learnt from the first answer.
-pub fn http_opener(backend: HttpBackend, cache: Arc<BlockCache>, runtime: Handle) -> Opener {
+pub fn http_opener(
+    server: ServerId,
+    backend: HttpBackend,
+    cache: Arc<BlockCache>,
+    runtime: Handle,
+) -> Opener {
     Arc::new(
         move |source: &PlaybackSource, cancel: &Cancel, buffered: &BufferedReport| {
             let (fetch, key, size) = match source {
                 PlaybackSource::Attachment(file) => (
                     HttpFile::new(backend.clone(), file.file_id.clone()),
-                    file.file_id.clone(),
+                    cache_key(&server, &file.file_id),
                     (file.size > 0).then_some(file.size),
                 ),
                 PlaybackSource::ReplaySnapshot { snapshot_id, .. } => (
                     HttpFile::snapshot(backend.clone(), snapshot_id.clone()),
-                    source.id(),
+                    cache_key(&server, &source.id()),
                     None,
                 ),
             };

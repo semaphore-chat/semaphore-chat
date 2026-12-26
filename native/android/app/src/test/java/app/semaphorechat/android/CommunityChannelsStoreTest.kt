@@ -34,6 +34,8 @@ import uniffi.semaphore.ChannelKind
 import uniffi.semaphore.ChannelMove
 import uniffi.semaphore.CoreException
 import uniffi.semaphore.ViewKey
+import uniffi.semaphore.slowmodeHelper
+import uniffi.semaphore.slowmodeOptions
 
 /** Settings > Channels, Create channel and Edit channel over a fake core. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -151,6 +153,26 @@ class CommunityChannelsStoreTest {
         assertEquals(2 to 2, core.reads to core.rightsReads)
         store.refresh(emptySet(), requested = true)
         assertEquals(3 to 3, core.reads to core.rightsReads)
+    }
+
+    @Test
+    fun theEditorsSlowmodeOptionsAndHelperComeFromCore() = runTest {
+        val core = FakeBackend()
+        core.list[1] = core.list[1].copy(slowmodeSeconds = 45)
+        val store = store(core)
+        store.openEditor("clips")
+        val form = store.form("clips")
+        assertEquals(slowmodeHelper(), form.slowmodeHelper)
+        assertEquals(slowmodeOptions(45u).map { it.seconds.toInt() to it.label }, form.slowmodeOptions)
+        assertEquals("45 seconds", form.slowmodeOptions.first { it.first == 45 }.second)
+        // After another value is picked, the stored one stays listed.
+        store.setSlowmode("clips", 30)
+        assertTrue(store.form("clips").slowmodeOptions.any { it.first == 45 })
+        // A picked value core doesn't preset is listed in its place too, beside the stored one.
+        store.setSlowmode("clips", 90)
+        val odd = store.form("clips").slowmodeOptions
+        assertEquals("90 seconds", odd.first { it.first == 90 }.second)
+        assertEquals(listOf(45, 90, 120), odd.map { it.first }.filter { it == 45 || it == 90 || it == 120 })
     }
 
     @Test

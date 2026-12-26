@@ -4,8 +4,9 @@
  * button. Nothing joins by itself: the only join is a press. Presentational; `VoiceRoom` connects it.
  */
 import type { JSX } from 'react';
-import { Button, Stack, StageLayout, Text } from '../../../../kit';
+import { Button, IconButton, Stack, StageLayout, Text } from '../../../../kit';
 import type { VoiceJoinMode } from '../../../../data/voiceJoin';
+import { replayMarkLine } from '../../../../data/replayNotice';
 import type { VoiceRoomPerson } from '../../../../data/voiceRoom';
 import { AvatarPersonTile } from './RoomTile';
 import { hereLine } from './RoomCall';
@@ -13,6 +14,8 @@ import { hereLine } from './RoomCall';
 export interface RoomPreJoinProps {
   name: string;
   people: readonly VoiceRoomPerson[];
+  /** Your user id: your own replay mark says "Your". */
+  youId?: string | null;
   count: number;
   mode: VoiceJoinMode;
   /** A saved connection is being recovered into this room: nothing to join meanwhile. */
@@ -24,11 +27,14 @@ export interface RoomPreJoinProps {
   /** Some other join is running (another room's card, Retry, a recovery): nothing here can start one. */
   locked?: boolean;
   onJoin(options?: { startMuted?: boolean }): void;
+  /** A phone's way out of the room without joining (nothing else is on screen there). */
+  onBack?: () => void;
 }
 
 export function RoomPreJoin({
   name,
   people,
+  youId = null,
   count,
   mode,
   rejoining,
@@ -36,6 +42,7 @@ export function RoomPreJoin({
   joining,
   locked = false,
   onJoin,
+  onBack,
 }: RoomPreJoinProps): JSX.Element {
   const unavailable = rejoining || joining || locked;
   const buttons =
@@ -59,13 +66,16 @@ export function RoomPreJoin({
       inIsland
       stageLabel={name}
       header={
-        <Stack fill gap="xs">
-          <Text variant="title" as="h1" truncate>
-            {name}
-          </Text>
-          <Text variant="meta" tone="secondary">
-            {hereLine(count)}
-          </Text>
+        <Stack fill direction="row" gap="sm">
+          {onBack !== undefined && <IconButton icon="ArrowLeft" label="Back to the community" variant="ghost" onClick={onBack} />}
+          <Stack fill gap="xs">
+            <Text variant="title" as="h1" truncate>
+              {name}
+            </Text>
+            <Text variant="meta" tone="secondary">
+              {hereLine(count)}
+            </Text>
+          </Stack>
         </Stack>
       }
       stage={
@@ -92,6 +102,7 @@ export function RoomPreJoin({
                 avatarFileId={person.avatarFileId}
                 deafened={person.deafened}
                 serverMuted={person.serverMuted}
+                replayNote={replayMarkLine(person, youId)}
               />
             ))}
           </div>

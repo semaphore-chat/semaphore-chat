@@ -1,5 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { abortAllAttachmentSends } from "./attachmentSend";
+import { clearSlowmode } from "../data/slowmode";
 import { cancelNotificationsRefetch } from "../socket-hub/handlers/notificationsRefetch";
 import { cancelListsRefetch } from "../socket-hub/handlers/listsRefetch";
 
@@ -23,6 +24,8 @@ export function clearSessionCaches(queryClient: QueryClient): void {
   removeRetiredStorage();
   // In-flight uploads and their pending tiles belong to the account too.
   abortAllAttachmentSends();
+  // Slow-mode waits belong to the account too.
+  clearSlowmode();
 }
 
 /** What earlier versions kept in localStorage: profiles (`user_<id>`) and the community last opened. */

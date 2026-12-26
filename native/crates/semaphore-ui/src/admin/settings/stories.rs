@@ -220,7 +220,7 @@ pub(crate) fn stories() -> Vec<Story> {
                         None,
                         None,
                         Some("0"),
-                        Some("2000"),
+                        Some("3000"),
                         window,
                         cx,
                     )
@@ -260,11 +260,11 @@ pub(crate) fn stories() -> Vec<Story> {
                 op(vec![state(
                     K::UpdateInstanceSettings,
                     false,
-                    Some("maxFileSizeBytes must not be greater than 1073741824"),
+                    Some("maxFileSizeBytes must not be greater than 2146435072"),
                 )]),
             );
             settings_page(caps_owner(), view, window, cx, |page, window, cx| {
-                page.preset(None, None, None, None, Some("1024"), window, cx)
+                page.preset(None, None, None, None, Some("2047"), window, cx)
             })
         }),
         ("admin-settings-long", |_, window, cx| {
@@ -274,7 +274,7 @@ pub(crate) fn stories() -> Vec<Story> {
                 Some(&long_description()),
                 RegistrationMode::Open,
                 250 * GIB,
-                1024 * MIB,
+                2047 * MIB,
                 AdminOp::default(),
             );
             settings_page(caps_owner(), view, window, cx, |_, _, _| {})

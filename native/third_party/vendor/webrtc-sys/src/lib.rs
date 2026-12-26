@@ -52,6 +52,8 @@ pub mod rtp_sender;
 pub mod rtp_transceiver;
 pub mod video_frame;
 pub mod video_encoder_probe;
+// Semaphore patch: the encoded-frame tap for a recorder.
+pub mod encoder_tap;
 pub mod video_decoder_probe;
 pub mod video_frame_buffer;
 pub mod video_track;

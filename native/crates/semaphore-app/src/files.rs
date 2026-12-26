@@ -3,7 +3,8 @@
 //! - **Fetching** goes through `Core::file` (the session's auth and refresh) on the net runtime, or
 //!   for preview images through [`PreviewFetcher`], never on the UI thread.
 //! - **Encoded bytes** live in one in-memory LRU, [`FileStore`], bounded at [`STORE_BUDGET_BYTES`].
-//!   Nothing is written to disk.
+//!   Nothing is written to disk. Every path names its server (`semaphore-file/<ServerId>/…`): two
+//!   servers may hand out the same file id, and one's sign-out clears only its own.
 //! - **Decoding** is GPUI's: [`AppAssets`] serves the store's bytes under `semaphore-file/`, and
 //!   `ImageCacheItem` loads them on its background executor into the list's bounded caches.
 //! - **Untrusted images are checked before anyone decodes them**: past [`MAX_IMAGE_BYTES`] or
@@ -18,8 +19,10 @@
 //!   kept: GPUI decodes every frame of a GIF or WebP up front, whoever sent it.
 //! - **Video posters** are the server's thumbnails, through the same store ([`poster_resolver`]).
 //! - **Saving** a download asks where with the system's save dialog ([`ask_save_path`]), then
-//!   writes off the UI thread ([`write_file`]). The rigs' headless platform never answers that
-//!   dialog, so nothing is saved, or shown, on the machine running them.
+//!   streams the bytes off the UI thread into a temporary file ([`PendingDownload`]), fsynced
+//!   and renamed into place. Temporary files left by a crash are removed at the next start
+//!   ([`clean_partial_downloads`]). The rigs' headless platform never answers that dialog, so nothing
+//!   is saved, or shown, on the machine running them.
 
 pub mod budget;
 
@@ -37,17 +40,21 @@ const _: () = assert!(
 use crate::runtime::Exec;
 use gpui_kit::{AssetSource, RenderImage, Resource, SharedString};
 use semaphore_core::Core;
+use semaphore_core::backend::DownloadPause;
 use semaphore_core::model::{AttachmentKind, AttachmentView, ShareVideoCodec};
+use semaphore_core::servers::ServerId;
 use semaphore_ui::kit::UiAssets;
 use semaphore_ui::messages::{MediaRef, MediaSource};
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 // The fetcher's tests below count requests.
 #[cfg(test)]
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::AtomicUsize;
 
 /// Encoded bytes kept, across every kind of file. Pictures are drawn from the decoded caches, which
 /// now hold them at about their drawn size, so the store mostly serves a decode once and the
@@ -175,6 +182,8 @@ struct StoreInner {
     slots: HashMap<String, Slot>,
     bytes: usize,
     tick: u64,
+    /// How often each server was cleared, by [`server_prefix`].
+    cleared: HashMap<String, u64>,
 }
 
 /// What the store has for a path.
@@ -288,8 +297,37 @@ impl FileStore {
         fetched: Result<Vec<u8>, FetchFailure>,
         now: Instant,
     ) -> Stored {
+        let accepted = Self::accept(fetched);
+        Self::put(&mut self.lock(), path, accepted, now)
+    }
+
+    /// How often `server` was cleared: a fetch takes it along, for [`Self::finish_since`].
+    pub fn generation(&self, server: &ServerId) -> u64 {
+        let of = server_prefix(server);
+        self.lock().cleared.get(&of).copied().unwrap_or(0)
+    }
+
+    /// [`Self::finish`] for a fetch begun at `generation`. `None`: the server was cleared since,
+    /// and the answer is dropped, leaving a later fetch of the same path as it is.
+    pub fn finish_since(
+        &self,
+        server: &ServerId,
+        generation: u64,
+        path: &str,
+        fetched: Result<Vec<u8>, FetchFailure>,
+    ) -> Option<Stored> {
+        let accepted = Self::accept(fetched);
+        let of = server_prefix(server);
+        let mut inner = self.lock();
+        (inner.cleared.get(&of).copied().unwrap_or(0) == generation)
+            .then(|| Self::put(&mut inner, path, accepted, Instant::now()))
+    }
+
+    fn accept(
+        fetched: Result<Vec<u8>, FetchFailure>,
+    ) -> Result<(Vec<u8>, budget::Plan), FetchFailure> {
         // Bytes that arrived and can't be drawn are a refusal: they'd be the same next time.
-        let accepted = fetched
+        fetched
             .and_then(|bytes| {
                 decodable(&bytes)
                     .map_err(|refusal| format!("{refusal:?}"))
@@ -301,8 +339,15 @@ impl FileStore {
                 // file and not counted by the budget.
                 bytes.shrink_to_fit();
                 (bytes, plan)
-            });
-        let mut inner = self.lock();
+            })
+    }
+
+    fn put(
+        inner: &mut StoreInner,
+        path: &str,
+        accepted: Result<(Vec<u8>, budget::Plan), FetchFailure>,
+        now: Instant,
+    ) -> Stored {
         match accepted {
             Ok((bytes, plan)) => {
                 inner.tick += 1;
@@ -318,7 +363,7 @@ impl FileStore {
                 if let Some(Slot::Ready { bytes, .. }) = previous {
                     inner.bytes -= bytes.len();
                 }
-                Self::evict(&mut inner, path);
+                Self::evict(inner, path);
                 match plan {
                     budget::Plan::FirstFrame => Stored::FirstFrame,
                     _ => Stored::Kept,
@@ -443,13 +488,16 @@ impl FileStore {
 
     /// Drops every third-party picture kept or refused, leaving fetches on their way to drop
     /// themselves when they land (see [`third_party`]).
-    pub fn purge_third_party(&self) {
+    pub fn purge_third_party(&self, server: &ServerId) {
+        let of = server_prefix(server);
         let mut inner = self.lock();
         let gone: Vec<String> = inner
             .slots
             .iter()
             .filter(|(path, slot)| {
-                is_third_party_path(path) && !matches!(slot, Slot::Fetching { .. })
+                path.starts_with(&of)
+                    && is_third_party_path(path)
+                    && !matches!(slot, Slot::Fetching { .. })
             })
             .map(|(path, _)| path.clone())
             .collect();
@@ -460,11 +508,22 @@ impl FileStore {
         }
     }
 
-    /// Everything goes: a sign-out must not leave the last session's files in memory.
-    pub fn clear(&self) {
+    /// Everything of one server goes: a sign-out must not leave the last session's files in
+    /// memory.
+    pub fn clear(&self, server: &ServerId) {
+        let of = server_prefix(server);
         let mut inner = self.lock();
-        inner.slots.clear();
-        inner.bytes = 0;
+        *inner.cleared.entry(of.clone()).or_default() += 1;
+        inner.slots.retain(|path, _| !path.starts_with(&of));
+        let kept = inner
+            .slots
+            .values()
+            .map(|slot| match slot {
+                Slot::Ready { bytes, .. } => bytes.len(),
+                _ => 0,
+            })
+            .sum();
+        inner.bytes = kept;
     }
 }
 
@@ -495,18 +554,34 @@ impl AssetSource for AppAssets {
     }
 }
 
-pub(crate) fn file_path(file_id: &str, thumbnail: bool) -> String {
+/// What every path of one server's files starts with.
+fn server_prefix(server: &ServerId) -> String {
+    format!("{ASSET_PREFIX}{server}/")
+}
+
+pub fn file_path(server: &ServerId, file_id: &str, thumbnail: bool) -> String {
     format!(
-        "{ASSET_PREFIX}{}/{file_id}",
+        "{}{}/{file_id}",
+        server_prefix(server),
         if thumbnail { "thumbnail" } else { "file" }
     )
 }
 
-fn third_party_path(kind: ThirdPartyKind, url: &str) -> String {
+/// Where `server`'s files are written for the OS to open ([`open_externally_name`]).
+pub fn open_directory(data_dir: &std::path::Path, server: &ServerId) -> std::path::PathBuf {
+    data_dir.join("open").join(server.as_str())
+}
+
+fn third_party_path(server: &ServerId, kind: ThirdPartyKind, url: &str) -> String {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     url.hash(&mut hasher);
-    format!("{ASSET_PREFIX}{}/{:016x}", kind.folder(), hasher.finish())
+    format!(
+        "{}{}/{:016x}",
+        server_prefix(server),
+        kind.folder(),
+        hasher.finish()
+    )
 }
 
 fn is_third_party_path(path: &str) -> bool {
@@ -514,7 +589,8 @@ fn is_third_party_path(path: &str) -> bool {
         .iter()
         .any(|kind| {
             path.strip_prefix(ASSET_PREFIX)
-                .and_then(|rest| rest.strip_prefix(kind.folder()))
+                .and_then(|rest| rest.split_once('/'))
+                .and_then(|(_, rest)| rest.strip_prefix(kind.folder()))
                 .is_some_and(|rest| rest.starts_with('/'))
         })
 }
@@ -528,13 +604,14 @@ pub fn third_party(
     store: &Arc<FileStore>,
     exec: &Exec,
     arrived: &async_channel::Sender<()>,
+    server: &ServerId,
     kind: ThirdPartyKind,
     url: &str,
 ) -> MediaRef {
     if !previews.allowed() || !fetchable(url) {
         return MediaRef::Missing;
     }
-    let path = third_party_path(kind, url);
+    let path = third_party_path(server, kind, url);
     match store.have(&path) {
         Have::Ready => return resource(path),
         Have::Unavailable => return MediaRef::Missing,
@@ -548,6 +625,7 @@ pub fn third_party(
         let (previews, store, arrived) = (previews.clone(), store.clone(), arrived.clone());
         let handle = exec.handle().clone();
         let url = url.to_owned();
+        let (server, generation) = (server.clone(), store.generation(server));
         exec.fire(async move {
             let report = previews.fetch_report(&url, kind.max_bytes()).await;
             let (kept, fetched_path) = (store.clone(), path.clone());
@@ -555,10 +633,14 @@ pub fn third_party(
                 .spawn_blocking(move || {
                     let mut report = report;
                     let result = third_party_answer(&mut report);
-                    let outcome = if previews.allowed() {
+                    let outcome = if store.generation(&server) != generation {
+                        "dropped: signed out meanwhile".into()
+                    } else if previews.allowed() {
                         // The budget reads the header, and may decode one frame: off the workers.
                         // A failed fetch comes back as "not drawn: <why>".
-                        store.finish(&path, result).label()
+                        store
+                            .finish_since(&server, generation, &path, result)
+                            .map_or_else(|| "dropped: signed out meanwhile".into(), |s| s.label())
                     } else {
                         store.forget(&path);
                         "dropped: images from other sites were turned off meanwhile".into()
@@ -587,10 +669,10 @@ fn third_party_answer(
 
 /// The switch changed: the fetcher follows it, and turning it off drops every picture from another
 /// site kept so far.
-pub fn set_third_party(previews: &PreviewFetcher, store: &FileStore, on: bool) {
+pub fn set_third_party(previews: &PreviewFetcher, store: &FileStore, server: &ServerId, on: bool) {
     previews.set_allowed(on);
     if !on {
-        store.purge_third_party();
+        store.purge_third_party(server);
     }
 }
 
@@ -601,6 +683,8 @@ fn resource(path: String) -> MediaRef {
 /// The list's `MediaSource` over the store: what's here is a resource GPUI decodes off the UI
 /// thread; what isn't is fetched once, and `Pending` until then.
 pub struct AppMedia {
+    /// Whose files these are: `core`'s server.
+    pub server: ServerId,
     pub core: Arc<Core>,
     pub exec: Exec,
     pub store: Arc<FileStore>,
@@ -656,6 +740,7 @@ impl AppMedia {
             let (core, store, arrived) =
                 (self.core.clone(), self.store.clone(), self.arrived.clone());
             let handle = self.exec.handle().clone();
+            let (server, generation) = (self.server.clone(), store.generation(&self.server));
             self.exec.fire(async move {
                 let fetched = core
                     .file_or_failure(file_id, thumbnail)
@@ -670,8 +755,10 @@ impl AppMedia {
                 // The header check reads a little of the image: off the async workers.
                 let _ = handle
                     .spawn_blocking(move || {
-                        let stored = store.finish(&path, fetched);
-                        if stored != Stored::Kept {
+                        if let Some(stored) =
+                            store.finish_since(&server, generation, &path, fetched)
+                            && stored != Stored::Kept
+                        {
                             log::info!("{path}: {}", stored.label());
                         }
                     })
@@ -684,8 +771,11 @@ impl AppMedia {
 
     /// An image attachment at full size, for the viewer.
     pub fn full_image(&self, attachment: &AttachmentView) -> MediaRef {
+        if too_large_to_draw(attachment) {
+            return MediaRef::Missing;
+        }
         self.fetch_file(
-            file_path(&attachment.file_id, false),
+            file_path(&self.server, &attachment.file_id, false),
             attachment.file_id.clone(),
             false,
         )
@@ -693,7 +783,7 @@ impl AppMedia {
 
     /// The "Load images from other sites" switch: see [`set_third_party`].
     pub fn set_third_party(&self, on: bool) {
-        set_third_party(&self.previews, &self.store, on);
+        set_third_party(&self.previews, &self.store, &self.server, on);
     }
 
     fn third_party(&self, kind: ThirdPartyKind, url: &str) -> MediaRef {
@@ -702,6 +792,7 @@ impl AppMedia {
             &self.store,
             &self.exec,
             &self.arrived,
+            &self.server,
             kind,
             url,
         )
@@ -722,8 +813,11 @@ impl MediaSource for AppMedia {
             return MediaRef::Missing;
         }
         let thumbnail = attachment.has_thumbnail;
+        if !thumbnail && too_large_to_draw(attachment) {
+            return MediaRef::Missing;
+        }
         self.fetch_file(
-            file_path(&attachment.file_id, thumbnail),
+            file_path(&self.server, &attachment.file_id, thumbnail),
             attachment.file_id.clone(),
             thumbnail,
         )
@@ -738,7 +832,9 @@ impl MediaSource for AppMedia {
             .custom_emoji_by_id(community.clone(), emoji_id.to_owned())
             .map(|emoji| emoji.file_id);
         match file_id {
-            Some(file_id) => self.fetch_file(file_path(&file_id, false), file_id, false),
+            Some(file_id) => {
+                self.fetch_file(file_path(&self.server, &file_id, false), file_id, false)
+            }
             // Unknown only once the list is here: until then a row keeps the emoji's room rather
             // than flickering through its `:name:`.
             None if !self.core.custom_emojis_loaded(community) => MediaRef::Pending,
@@ -751,7 +847,7 @@ impl MediaSource for AppMedia {
             return MediaRef::Missing;
         }
         self.fetch_file(
-            file_path(&attachment.file_id, true),
+            file_path(&self.server, &attachment.file_id, true),
             attachment.file_id.clone(),
             true,
         )
@@ -769,7 +865,11 @@ impl MediaSource for AppMedia {
     }
 
     fn avatar(&self, file_id: &str) -> MediaRef {
-        self.fetch_file(file_path(file_id, false), file_id.to_owned(), false)
+        self.fetch_file(
+            file_path(&self.server, file_id, false),
+            file_id.to_owned(),
+            false,
+        )
     }
 
     fn link_image(&self, url: &str) -> MediaRef {
@@ -779,6 +879,12 @@ impl MediaSource for AppMedia {
     fn gif(&self, url: &str) -> MediaRef {
         self.third_party(ThirdPartyKind::Gif, url)
     }
+}
+
+/// Whether the file itself is over what is decoded ([`MAX_IMAGE_BYTES`]), so it isn't fetched
+/// to be drawn.
+fn too_large_to_draw(attachment: &AttachmentView) -> bool {
+    attachment.size_bytes > MAX_IMAGE_BYTES as u64
 }
 
 /// Creates `directory` (and its parents) for this user only: mode 0700 on Unix. Used for files
@@ -805,7 +911,7 @@ pub fn poster_resolver(media: &std::rc::Rc<AppMedia>) -> semaphore_ui::player::P
         let (media, file_id) = (media.clone(), attachment.file_id.clone());
         Some(gpui_kit::ImageSource::from(
             move |window: &mut gpui_kit::Window, cx: &mut gpui_kit::App| match media.fetch_file(
-                file_path(&file_id, true),
+                file_path(&media.server, &file_id, true),
                 file_id.clone(),
                 true,
             ) {
@@ -870,6 +976,424 @@ fn write_error(error: &std::io::Error) -> WriteError {
     }
 }
 
+/// Called as a streamed save writes bytes, from the runtime thread: bytes written so far, the
+/// whole length when the server has said, and why it is waiting, when it is.
+pub type SaveProgress = Arc<dyn Fn(u64, Option<u64>, Option<DownloadPause>) + Send + Sync>;
+
+/// Why a streamed write stopped.
+fn file_write_error(error: &std::io::Error) -> semaphore_core::backend::FileWriteError {
+    use semaphore_core::backend::FileWriteError;
+    use std::io::ErrorKind;
+    match error.kind() {
+        ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem => FileWriteError::Permission,
+        ErrorKind::StorageFull | ErrorKind::QuotaExceeded => FileWriteError::Full,
+        _ => FileWriteError::Other,
+    }
+}
+
+/// Whether a save may still be cancelled: not once it has started putting the file in place.
+#[derive(Debug, Default)]
+pub struct CommitGate(AtomicU8);
+
+const OPEN: u8 = 0;
+const COMMITTING: u8 = 1;
+const CANCELLED: u8 = 2;
+
+impl CommitGate {
+    /// Cancels the save, unless its file is already going into place.
+    pub fn cancel(&self) -> bool {
+        self.turn(CANCELLED)
+    }
+
+    pub(crate) fn start_commit(&self) -> bool {
+        self.turn(COMMITTING)
+    }
+
+    fn turn(&self, to: u8) -> bool {
+        match self
+            .0
+            .compare_exchange(OPEN, to, Ordering::SeqCst, Ordering::SeqCst)
+        {
+            Ok(_) => true,
+            Err(now) => now == to,
+        }
+    }
+}
+
+/// How a save is made.
+#[derive(Clone)]
+pub struct SaveOptions {
+    pub progress: Option<SaveProgress>,
+    /// Where temporary files in progress are written down, for [`clean_partial_downloads`].
+    pub data_dir: Option<PathBuf>,
+    /// Refuse to keep a file that can't carry the downloaded mark: it is going to be opened.
+    pub require_mark: bool,
+    pub mark: fn(&Path) -> std::io::Result<()>,
+    pub gate: Arc<CommitGate>,
+}
+
+impl Default for SaveOptions {
+    fn default() -> Self {
+        Self {
+            progress: None,
+            data_dir: None,
+            require_mark: false,
+            mark: semaphore_platform_desktop::download_mark::mark_downloaded,
+            gate: Arc::default(),
+        }
+    }
+}
+
+/// A download being written to a temporary file beside its final name. Dropping it before
+/// [`Self::commit`] removes the temporary file, so a failure, cancel or sign-out leaves nothing
+/// behind.
+pub struct PendingDownload {
+    inner: tokio::sync::Mutex<PendingInner>,
+    options: SaveOptions,
+    destination: Destination,
+    cleanup: Arc<Cleanup>,
+}
+
+/// The name the finished file takes.
+#[derive(Clone)]
+enum Destination {
+    /// The path the user confirmed.
+    At(PathBuf),
+    /// A free name for this one in the folder, taken when the file is complete.
+    New { dir: PathBuf, name: String },
+}
+
+struct PendingInner {
+    file: Option<tokio::fs::File>,
+    written: u64,
+    length: Option<u64>,
+}
+
+struct Cleanup {
+    temp: PathBuf,
+    /// The note of `temp` in the app's data folder.
+    record: Option<PathBuf>,
+    armed: AtomicBool,
+}
+
+impl Cleanup {
+    /// Makes the temporary file in `dir`, noted down first. The guard exists as soon as the file
+    /// does, so a caller dropped meanwhile leaves nothing.
+    fn create(dir: &Path, data_dir: Option<&Path>) -> std::io::Result<(Self, std::fs::File)> {
+        for _ in 0..8 {
+            let id = uuid::Uuid::new_v4();
+            let temp = dir.join(partial_name(&id));
+            let record = data_dir.and_then(|data| record_partial(data, &id, &temp));
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&temp)
+            {
+                Ok(file) => {
+                    let armed = AtomicBool::new(true);
+                    return Ok((
+                        Self {
+                            temp,
+                            record,
+                            armed,
+                        },
+                        file,
+                    ));
+                }
+                Err(error) => {
+                    if let Some(record) = record {
+                        let _ = std::fs::remove_file(record);
+                    }
+                    if error.kind() != std::io::ErrorKind::AlreadyExists {
+                        return Err(error);
+                    }
+                }
+            }
+        }
+        Err(std::io::ErrorKind::AlreadyExists.into())
+    }
+
+    /// Gives the temporary file its name.
+    fn place(&self, destination: &Destination) -> std::io::Result<PathBuf> {
+        let (path, reserved) = match destination {
+            Destination::At(path) => (path.clone(), false),
+            Destination::New { dir, name } => (reserve_name(dir, name)?, true),
+        };
+        if let Err(error) = std::fs::rename(&self.temp, &path) {
+            if reserved {
+                let _ = std::fs::remove_file(&path);
+            }
+            return Err(error);
+        }
+        self.armed.store(false, Ordering::SeqCst);
+        if let Some(record) = &self.record {
+            let _ = std::fs::remove_file(record);
+        }
+        Ok(path)
+    }
+}
+
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        if !self.armed.load(Ordering::SeqCst) {
+            return;
+        }
+        let gone = match std::fs::remove_file(&self.temp) {
+            Ok(()) => true,
+            Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+        };
+        // A file that couldn't be removed stays noted, for the next start.
+        if gone && let Some(record) = &self.record {
+            let _ = std::fs::remove_file(record);
+        }
+    }
+}
+
+/// The folder in the app's data folder that notes the temporary files in progress.
+const PARTIALS: &str = "partial-downloads";
+
+fn partial_name(id: &uuid::Uuid) -> String {
+    format!(".semaphore-{id}.part")
+}
+
+fn record_partial(data_dir: &Path, id: &uuid::Uuid, temp: &Path) -> Option<PathBuf> {
+    if data_dir.as_os_str().is_empty() {
+        return None;
+    }
+    let text = temp.to_str()?;
+    let folder = data_dir.join(PARTIALS);
+    let record = folder.join(id.to_string());
+    match create_private_dir(&folder).and_then(|()| std::fs::write(&record, text)) {
+        Ok(()) => Some(record),
+        Err(error) => {
+            log::warn!("noting a download in progress: {:?}", error.kind());
+            None
+        }
+    }
+}
+
+/// Removes the temporary files a crash or a kill left behind: only paths written down here, and
+/// only under the name this app gives them. Call it before any download starts.
+pub fn clean_partial_downloads(data_dir: &Path) {
+    if data_dir.as_os_str().is_empty() {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(data_dir.join(PARTIALS)) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let record = entry.path();
+        let id = entry
+            .file_name()
+            .to_str()
+            .and_then(|name| uuid::Uuid::parse_str(name).ok());
+        let Some(id) = id else {
+            continue;
+        };
+        let partial = std::fs::read_to_string(&record).ok().map(PathBuf::from);
+        if let Some(partial) = partial
+            && partial.file_name() == Some(std::ffi::OsStr::new(&partial_name(&id)))
+            && let Err(error) = std::fs::remove_file(&partial)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            // Perhaps a drive that isn't there now: kept for a later start.
+            log::warn!("removing an unfinished download: {:?}", error.kind());
+            continue;
+        }
+        let _ = std::fs::remove_file(&record);
+    }
+}
+
+impl PendingDownload {
+    /// Starts a save at `path`, replacing what is there once the whole file is written. `path`'s
+    /// folder must exist.
+    pub async fn begin_at(path: PathBuf, options: SaveOptions) -> Result<Self, WriteError> {
+        let dir = path
+            .parent()
+            .filter(|dir| !dir.as_os_str().is_empty())
+            .unwrap_or(Path::new("."))
+            .to_owned();
+        Self::begin_in(dir, Destination::At(path), options).await
+    }
+
+    /// Starts a "Save to Downloads" save under a free name for `name` in `dir`: never replaces a
+    /// file.
+    pub async fn begin_new(
+        dir: PathBuf,
+        name: String,
+        options: SaveOptions,
+    ) -> Result<Self, WriteError> {
+        Self::begin_in(dir.clone(), Destination::New { dir, name }, options).await
+    }
+
+    async fn begin_in(
+        dir: PathBuf,
+        destination: Destination,
+        options: SaveOptions,
+    ) -> Result<Self, WriteError> {
+        let data_dir = options.data_dir.clone();
+        let (cleanup, file) =
+            tokio::task::spawn_blocking(move || Cleanup::create(&dir, data_dir.as_deref()))
+                .await
+                .unwrap_or_else(|_| Err(std::io::ErrorKind::Other.into()))
+                .map_err(|error| {
+                    log::warn!("saving a download: {:?}", error.kind());
+                    write_error(&error)
+                })?;
+        Ok(Self {
+            inner: tokio::sync::Mutex::new(PendingInner {
+                file: Some(tokio::fs::File::from_std(file)),
+                written: 0,
+                length: None,
+            }),
+            options,
+            destination,
+            cleanup: Arc::new(cleanup),
+        })
+    }
+
+    fn report(&self, written: u64, length: Option<u64>) {
+        if let Some(progress) = &self.options.progress {
+            progress(written, length, None);
+        }
+    }
+
+    /// Makes `source`, a finished file, what this save holds, by moving it: `false` when it
+    /// can't be moved there (another disk), and it is to be written as usual.
+    pub async fn take_over(&self, source: &Path) -> Result<bool, WriteError> {
+        let mut inner = self.inner.lock().await;
+        // Closed for the move: Windows replaces no open file.
+        if inner.file.take().is_none() {
+            return Err(WriteError::Other);
+        }
+        // The guard goes along, so a save dropped meanwhile removes the file after the move.
+        let (source, cleanup) = (source.to_owned(), self.cleanup.clone());
+        let (moved, file) = tokio::task::spawn_blocking(move || {
+            let moved = std::fs::rename(&source, &cleanup.temp).is_ok();
+            let file = std::fs::OpenOptions::new().write(true).open(&cleanup.temp);
+            (moved, file)
+        })
+        .await
+        .map_err(|_| WriteError::Other)?;
+        let file = file.map_err(|error| write_error(&error))?;
+        inner.file = Some(tokio::fs::File::from_std(file));
+        Ok(moved)
+    }
+
+    /// Finishes the file: flushes and fsyncs it, marks it as downloaded, and renames it into place.
+    pub async fn commit(&self) -> Result<PathBuf, WriteError> {
+        use tokio::io::AsyncWriteExt as _;
+        let mut inner = self.inner.lock().await;
+        let Some(mut file) = inner.file.take() else {
+            return Err(WriteError::Other);
+        };
+        drop(inner);
+        if let Err(error) = file.flush().await {
+            log::warn!("saving a download: {:?}", error.kind());
+            return Err(write_error(&error));
+        }
+        if let Err(error) = file.sync_all().await {
+            log::warn!("saving a download: {:?}", error.kind());
+            return Err(write_error(&error));
+        }
+        drop(file);
+        let (mark, temp) = (self.options.mark, self.cleanup.temp.clone());
+        let marked = tokio::task::spawn_blocking(move || mark(&temp))
+            .await
+            .unwrap_or_else(|_| Err(std::io::ErrorKind::Other.into()));
+        if let Err(error) = marked {
+            if self.options.require_mark {
+                log::warn!("not keeping a download without its downloaded mark: {error}");
+                return Err(write_error(&error));
+            }
+            log::warn!("a download is saved without its downloaded mark: {error}");
+        }
+        if !self.options.gate.start_commit() {
+            return Err(WriteError::Other);
+        }
+        let (cleanup, destination) = (self.cleanup.clone(), self.destination.clone());
+        tokio::task::spawn_blocking(move || cleanup.place(&destination))
+            .await
+            .unwrap_or_else(|_| Err(std::io::ErrorKind::Other.into()))
+            .map_err(|error| {
+                log::warn!("saving a download: {:?}", error.kind());
+                write_error(&error)
+            })
+    }
+}
+
+#[async_trait::async_trait]
+impl semaphore_core::backend::FileWriter for PendingDownload {
+    async fn set_length(
+        &self,
+        length: Option<u64>,
+    ) -> Result<(), semaphore_core::backend::FileWriteError> {
+        let (written, length) = {
+            let mut inner = self.inner.lock().await;
+            inner.length = length;
+            (inner.written, inner.length)
+        };
+        self.report(written, length);
+        Ok(())
+    }
+
+    async fn write(&self, bytes: &[u8]) -> Result<(), semaphore_core::backend::FileWriteError> {
+        use tokio::io::AsyncWriteExt as _;
+        let (written, length) = {
+            let mut inner = self.inner.lock().await;
+            let file = inner
+                .file
+                .as_mut()
+                .ok_or(semaphore_core::backend::FileWriteError::Other)?;
+            file.write_all(bytes)
+                .await
+                .map_err(|error| file_write_error(&error))?;
+            inner.written += bytes.len() as u64;
+            (inner.written, inner.length)
+        };
+        self.report(written, length);
+        Ok(())
+    }
+
+    fn paused(&self, why: DownloadPause) {
+        // Nothing is writing while the download waits.
+        let Ok((written, length)) = self
+            .inner
+            .try_lock()
+            .map(|inner| (inner.written, inner.length))
+        else {
+            return;
+        };
+        if let Some(progress) = &self.options.progress {
+            progress(written, length, Some(why));
+        }
+    }
+
+    async fn restart(&self) -> Result<(), semaphore_core::backend::FileWriteError> {
+        use tokio::io::{AsyncSeekExt as _, AsyncWriteExt as _};
+        let (written, length) = {
+            let mut inner = self.inner.lock().await;
+            let file = inner
+                .file
+                .as_mut()
+                .ok_or(semaphore_core::backend::FileWriteError::Other)?;
+            file.flush()
+                .await
+                .map_err(|error| file_write_error(&error))?;
+            file.set_len(0)
+                .await
+                .map_err(|error| file_write_error(&error))?;
+            file.seek(std::io::SeekFrom::Start(0))
+                .await
+                .map_err(|error| file_write_error(&error))?;
+            inner.written = 0;
+            (inner.written, inner.length)
+        };
+        self.report(written, length);
+        Ok(())
+    }
+}
+
 /// The folder a save starts in, and "Save to Downloads" writes to: the user's Downloads, or their
 /// home folder when there is no Downloads folder. No last-used folder: the system's dialog often
 /// remembers it.
@@ -881,60 +1405,6 @@ pub fn downloads_dir() -> std::path::PathBuf {
         Some(downloads) if downloads.is_dir() => downloads.to_path_buf(),
         _ => user.home_dir().to_path_buf(),
     }
-}
-
-static NEXT_PART: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-/// Writes `path` through a temp file beside it that `fill` writes, then renames it into place: a
-/// failure leaves no half file, and an existing file stays as it was. The temp file is marked as
-/// downloaded from the internet (Windows' Mark-of-the-Web, as a browser does) before it gets its
-/// name, so the file is never seen without it. A volume that can't hold the mark (FAT32) keeps
-/// the file: the user chose where it goes, and nothing opens it from here.
-fn write_atomic(
-    path: &std::path::Path,
-    fill: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
-) -> std::io::Result<()> {
-    use std::io::Write as _;
-    let dir = path
-        .parent()
-        .filter(|dir| !dir.as_os_str().is_empty())
-        .unwrap_or(std::path::Path::new("."));
-    let part = dir.join(format!(
-        ".semaphore-{}-{}.part",
-        std::process::id(),
-        NEXT_PART.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    ));
-    let written = (|| {
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&part)?;
-        fill(&mut file)?;
-        file.flush()?;
-        file.sync_all()?;
-        drop(file);
-        if let Err(error) = semaphore_platform_desktop::download_mark::mark_downloaded(&part) {
-            log::warn!("a download is saved without its downloaded mark: {error}");
-        }
-        std::fs::rename(&part, path)
-    })();
-    if written.is_err() {
-        let _ = std::fs::remove_file(&part);
-    }
-    written
-}
-
-/// Writes a download where the user chose, on a blocking thread of the net runtime ([`write_atomic`]).
-pub async fn write_file(path: std::path::PathBuf, bytes: Vec<u8>) -> Result<(), WriteError> {
-    use std::io::Write as _;
-    tokio::task::spawn_blocking(move || {
-        write_atomic(&path, |file| file.write_all(&bytes)).map_err(|error| {
-            log::warn!("saving a download: {:?}", error.kind());
-            write_error(&error)
-        })
-    })
-    .await
-    .unwrap_or(Err(WriteError::Other))
 }
 
 /// Takes the first free name for `name` in `dir`: `name`, then `name (1).ext`, `name (2).ext`...
@@ -964,32 +1434,6 @@ fn reserve_name(dir: &std::path::Path, name: &str) -> std::io::Result<std::path:
         }
     }
     Err(std::io::ErrorKind::AlreadyExists.into())
-}
-
-/// "Save to Downloads": writes `bytes` into `dir` under a free name for `name` and says which. It
-/// never replaces a file; a failed write takes its reserved name back.
-pub async fn write_new(
-    dir: std::path::PathBuf,
-    name: String,
-    bytes: Vec<u8>,
-) -> Result<std::path::PathBuf, WriteError> {
-    let reserved = {
-        let dir = dir.clone();
-        tokio::task::spawn_blocking(move || reserve_name(&dir, &name))
-            .await
-            .unwrap_or_else(|_| Err(std::io::ErrorKind::Other.into()))
-            .map_err(|error| {
-                log::warn!("choosing a name in Downloads: {:?}", error.kind());
-                write_error(&error)
-            })?
-    };
-    match write_file(reserved.clone(), bytes).await {
-        Ok(()) => Ok(reserved),
-        Err(error) => {
-            let _ = std::fs::remove_file(&reserved);
-            Err(error)
-        }
-    }
 }
 
 /// What "Open externally" may hand to the OS's default app: audio and video, the only kinds the
@@ -1103,6 +1547,14 @@ mod tests {
     use super::*;
     use std::prelude::rust_2024::test;
 
+    fn here() -> ServerId {
+        semaphore_ui::kit::story_server()
+    }
+
+    fn there() -> ServerId {
+        ServerId::try_from("00000000000000b0".to_owned()).unwrap()
+    }
+
     /// A PNG's signature and IHDR claiming `width` x `height`: enough for a header read.
     fn png_header(width: u32, height: u32) -> Vec<u8> {
         let mut bytes = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
@@ -1151,6 +1603,64 @@ mod tests {
             decodable(&huge),
             Err(Refusal::TooManyBytes(MAX_IMAGE_BYTES + 1))
         );
+    }
+
+    #[test]
+    fn a_picture_over_the_decode_limit_is_not_fetched() {
+        struct Stopped;
+        impl semaphore_core::platform::Clock for Stopped {
+            fn now_ms(&self) -> u64 {
+                0
+            }
+        }
+        impl semaphore_core::platform::EventSink for Stopped {
+            fn on_event(&self, _: semaphore_core::CoreEvent) {}
+        }
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("runtime");
+        let media = AppMedia {
+            server: semaphore_ui::kit::story_server(),
+            core: Arc::new(Core::new(Arc::new(Stopped), Arc::new(Stopped))),
+            exec: Exec::new(runtime.handle().clone(), Arc::default()),
+            store: Arc::default(),
+            previews: Arc::new(PreviewFetcher::new(false)),
+            arrived: async_channel::unbounded().0,
+            community: RefCell::new(None),
+            upload_previews: Default::default(),
+        };
+        let picture = |file_id: &str, size_bytes, has_thumbnail| AttachmentView {
+            file_id: file_id.into(),
+            filename: "a.png".into(),
+            mime_type: "image/png".into(),
+            size_bytes,
+            kind: AttachmentKind::Image,
+            has_thumbnail,
+            width: None,
+            height: None,
+        };
+        let over = MAX_IMAGE_BYTES as u64 + 1;
+
+        let large = picture("large", over, false);
+        assert!(matches!(media.attachment(&large), MediaRef::Missing));
+        assert!(matches!(media.full_image(&large), MediaRef::Missing));
+        assert!(matches!(
+            media.store.have(&file_path(&media.server, "large", false)),
+            Have::Nothing
+        ));
+
+        let with_thumbnail = picture("thumbed", over, true);
+        assert!(matches!(
+            media.attachment(&with_thumbnail),
+            MediaRef::Pending
+        ));
+        assert!(matches!(
+            media.full_image(&with_thumbnail),
+            MediaRef::Missing
+        ));
+
+        let fits = picture("fits", over - 1, false);
+        assert!(matches!(media.full_image(&fits), MediaRef::Pending));
     }
 
     fn passing() -> Result<Vec<u8>, FetchFailure> {
@@ -1359,11 +1869,47 @@ mod tests {
         // The connection is back: only the one that might work now is asked for again, and it
         // looks as it did while that runs.
         parts.store.retry_failed();
-        let path = third_party_path(ThirdPartyKind::Gif, &busy);
+        let path = third_party_path(&here(), ThirdPartyKind::Gif, &busy);
         assert_eq!(parts.store.have(&path), Have::Nothing);
         assert!(is_missing(&parts.get(ThirdPartyKind::Gif, &busy)));
         assert!(!parts.store.begin(&path), "asked for again");
         assert!(is_missing(&parts.get(ThirdPartyKind::Gif, &gone)));
+    }
+
+    #[test]
+    fn an_answer_from_before_a_clear_is_dropped_and_leaves_the_next_fetch_alone() {
+        let store = FileStore::default();
+        let path = file_path(&here(), "f", false);
+        let other = file_path(&there(), "f", false);
+        assert!(store.begin(&path) && store.begin(&other));
+        let (before, theirs) = (store.generation(&here()), store.generation(&there()));
+        store.clear(&here());
+        assert!(store.begin(&path), "the next session asks again");
+        let late = store.finish_since(&here(), before, &path, Ok(png_header(2, 2)));
+        assert_eq!(late, None);
+        assert_eq!(store.have(&path), Have::Fetching);
+        assert_eq!(store.bytes(), 0);
+        let now = store.generation(&here());
+        let landed = store.finish_since(&here(), now, &path, Ok(png_header(2, 2)));
+        assert_eq!(landed, Some(Stored::Kept));
+        // Another server's fetch is its own.
+        let landed = store.finish_since(&there(), theirs, &other, Ok(png_header(2, 2)));
+        assert_eq!(landed, Some(Stored::Kept));
+    }
+
+    #[tokio::test]
+    async fn a_picture_from_another_site_that_lands_after_a_clear_is_dropped() {
+        semaphore_net::install_crypto_provider();
+        let (base, _) = serve_bytes(vec![answer("200 OK", "image/png", "x").into_bytes()]).await;
+        let parts = Parts::new(true);
+        for kind in KINDS {
+            let url = format!("{base}/{}.png", kind.folder());
+            assert!(matches!(parts.get(kind, &url), MediaRef::Pending));
+            parts.store.clear(&here());
+            parts.landed.recv().await.unwrap();
+            let path = third_party_path(&here(), kind, &url);
+            assert_eq!(parts.store.have(&path), Have::Nothing);
+        }
     }
 
     #[test]
@@ -1385,8 +1931,45 @@ mod tests {
         assert!(store.bytes() <= STORE_BUDGET_BYTES);
         assert_eq!(store.have("p"), Have::Nothing, "the oldest went first");
         assert_eq!(store.have("t"), Have::Ready);
-        store.clear();
-        assert_eq!(store.bytes(), 0);
+    }
+
+    #[test]
+    fn two_servers_with_the_same_file_id_keep_their_own_and_one_clears_alone() {
+        let store = FileStore::default();
+        let (mine, theirs) = (png_header(2, 2), png_header(3, 3));
+        for thumbnail in [false, true] {
+            for (server, bytes) in [(here(), &mine), (there(), &theirs)] {
+                let path = file_path(&server, "f", thumbnail);
+                store.begin(&path);
+                store.finish(&path, Ok(bytes.clone()));
+            }
+        }
+        let kept = |server| store.get(&file_path(&server, "f", false));
+        assert_eq!(kept(here()).as_deref(), Some(&mine));
+        assert_eq!(kept(there()).as_deref(), Some(&theirs));
+
+        // Pictures from other sites go for the server that turned them off, and no other.
+        let url = "http://a/x.gif";
+        let gif = |server| third_party_path(&server, ThirdPartyKind::Gif, url);
+        for server in [here(), there()] {
+            store.begin(&gif(server.clone()));
+            store.finish(&gif(server), Ok(png_header(2, 2)));
+        }
+        store.purge_third_party(&here());
+        assert_eq!(store.have(&gif(here())), Have::Nothing);
+        assert_eq!(store.have(&gif(there())), Have::Ready);
+
+        // Signing out of one.
+        store.clear(&here());
+        assert!(kept(here()).is_none());
+        assert_eq!(kept(there()).as_deref(), Some(&theirs));
+        assert_eq!(store.bytes(), 2 * theirs.len() + png_header(2, 2).len());
+
+        let data = std::path::Path::new("/data");
+        assert_ne!(
+            open_directory(data, &here()),
+            open_directory(data, &there())
+        );
     }
 
     #[test]
@@ -1579,55 +2162,107 @@ mod tests {
         assert!(safe_file_name(&"y".repeat(500)).chars().count() <= 100);
     }
 
+    fn run<T>(future: impl Future<Output = T>) -> T {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(future)
+    }
+
+    async fn save(pending: PendingDownload, bytes: &[u8]) -> Result<PathBuf, WriteError> {
+        use semaphore_core::backend::FileWriter as _;
+        pending.write(bytes).await.unwrap();
+        pending.commit().await
+    }
+
     #[test]
-    fn a_failed_write_keeps_the_old_file_and_leaves_no_temp_file() {
+    fn a_save_that_fails_keeps_the_old_file_and_leaves_no_temp_file() {
         let dir = SaveDir::new();
         let target = dir.0.join("report.pdf");
         std::fs::write(&target, b"the old file").unwrap();
-        let failed = write_atomic(&target, |file| {
-            use std::io::Write as _;
-            file.write_all(b"half of the new file")?;
-            Err(std::io::ErrorKind::StorageFull.into())
+        run(async {
+            use semaphore_core::backend::FileWriter as _;
+            let pending = PendingDownload::begin_at(target.clone(), SaveOptions::default())
+                .await
+                .unwrap();
+            pending.write(b"half of the new file").await.unwrap();
         });
-        assert_eq!(failed.unwrap_err().kind(), std::io::ErrorKind::StorageFull);
         assert_eq!(std::fs::read(&target).unwrap(), b"the old file");
         assert_eq!(dir.names(), ["report.pdf"], "no half file is left");
     }
 
     #[test]
-    fn a_failed_write_to_a_new_name_leaves_nothing() {
-        let dir = SaveDir::new();
-        let target = dir.0.join("new.bin");
-        let failed = write_atomic(&target, |_| Err(std::io::ErrorKind::Other.into()));
-        assert!(failed.is_err());
-        assert!(dir.names().is_empty(), "{:?}", dir.names());
-    }
-
-    #[test]
-    fn a_good_write_replaces_the_file_whole() {
+    fn a_good_save_replaces_the_file_whole() {
         let dir = SaveDir::new();
         let target = dir.0.join("report.pdf");
         std::fs::write(&target, b"old and longer than the new one").unwrap();
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .build()
-            .unwrap();
-        runtime
-            .block_on(write_file(target.clone(), b"new".to_vec()))
-            .unwrap();
+        run(async {
+            let pending = PendingDownload::begin_at(target.clone(), SaveOptions::default())
+                .await
+                .unwrap();
+            save(pending, b"new").await.unwrap();
+        });
         assert_eq!(std::fs::read(&target).unwrap(), b"new");
         assert_eq!(dir.names(), ["report.pdf"]);
     }
 
+    /// A real write that fails: `/dev/full` answers every write with "no space left".
+    #[cfg(target_os = "linux")]
     #[test]
-    fn a_write_that_cannot_start_says_why_by_kind() {
+    fn a_full_disk_is_named_and_the_temp_file_removed() {
+        let dir = SaveDir::new();
+        let written = run(async {
+            use semaphore_core::backend::FileWriter as _;
+            let pending = PendingDownload::begin_at(dir.0.join("a.bin"), SaveOptions::default())
+                .await
+                .unwrap();
+            let full = std::fs::OpenOptions::new()
+                .write(true)
+                .open("/dev/full")
+                .unwrap();
+            pending.inner.lock().await.file = Some(tokio::fs::File::from_std(full));
+            // Tokio reports a failed write at the next one.
+            let first = pending.write(&[1; 4096]).await;
+            first.and(pending.write(&[1; 4096]).await)
+        });
+        assert_eq!(written, Err(semaphore_core::backend::FileWriteError::Full));
+        assert!(dir.names().is_empty(), "{:?}", dir.names());
+    }
+
+    /// A file that is going to be opened is not kept without its downloaded mark.
+    #[test]
+    fn a_save_that_needs_the_mark_fails_without_it() {
+        fn no_mark(_: &Path) -> std::io::Result<()> {
+            Err(std::io::ErrorKind::Unsupported.into())
+        }
+        let dir = SaveDir::new();
+        for (require_mark, kept) in [(true, false), (false, true)] {
+            let target = dir.0.join(format!("{require_mark}.mp4"));
+            let saved = run(async {
+                let options = SaveOptions {
+                    require_mark,
+                    mark: no_mark,
+                    ..SaveOptions::default()
+                };
+                let pending = PendingDownload::begin_at(target.clone(), options)
+                    .await
+                    .unwrap();
+                save(pending, b"video").await
+            });
+            assert_eq!(saved.is_ok(), kept);
+            assert_eq!(target.exists(), kept);
+        }
+        assert_eq!(dir.names(), ["false.mp4"]);
+    }
+
+    #[test]
+    fn a_save_that_cannot_start_says_why_by_kind() {
         let dir = SaveDir::new();
         let missing = dir.0.join("no-such-folder").join("a.txt");
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .build()
-            .unwrap();
         assert_eq!(
-            runtime.block_on(write_file(missing, Vec::new())),
-            Err(WriteError::Other)
+            run(PendingDownload::begin_at(missing, SaveOptions::default())).err(),
+            Some(WriteError::Other)
         );
         for (kind, reason) in [
             (std::io::ErrorKind::PermissionDenied, WriteError::Permission),
@@ -1642,6 +2277,94 @@ mod tests {
         ] {
             assert_eq!(write_error(&kind.into()), reason, "{kind:?}");
         }
+    }
+
+    #[test]
+    fn cancel_and_commit_cannot_both_win() {
+        let gate = CommitGate::default();
+        assert!(gate.cancel());
+        assert!(!gate.start_commit());
+        let gate = CommitGate::default();
+        assert!(gate.start_commit());
+        assert!(!gate.cancel(), "the file is already going into place");
+    }
+
+    #[test]
+    fn a_cancelled_save_is_not_put_in_place() {
+        let dir = SaveDir::new();
+        let target = dir.0.join("a.pdf");
+        std::fs::write(&target, b"mine").unwrap();
+        run(async {
+            let options = SaveOptions::default();
+            let gate = options.gate.clone();
+            let pending = PendingDownload::begin_at(target.clone(), options)
+                .await
+                .unwrap();
+            gate.cancel();
+            assert!(save(pending, b"theirs").await.is_err());
+        });
+        assert_eq!(std::fs::read(&target).unwrap(), b"mine");
+        assert_eq!(dir.names(), ["a.pdf"]);
+    }
+
+    /// A kill leaves the temporary file and its note; the next start removes both.
+    #[test]
+    fn the_next_start_removes_an_unfinished_download() {
+        let data = SaveDir::new();
+        let user = SaveDir::new();
+        run(async {
+            let options = SaveOptions {
+                data_dir: Some(data.0.clone()),
+                ..SaveOptions::default()
+            };
+            let pending = PendingDownload::begin_new(user.0.clone(), "a.bin".into(), options)
+                .await
+                .unwrap();
+            std::mem::forget(pending);
+        });
+        assert_eq!(
+            user.names().len(),
+            1,
+            "only the temporary file, no empty name"
+        );
+        clean_partial_downloads(&data.0);
+        assert!(user.names().is_empty(), "{:?}", user.names());
+        assert_eq!(std::fs::read_dir(data.0.join(PARTIALS)).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn cleaning_never_removes_a_file_of_another_name() {
+        let data = SaveDir::new();
+        let user = SaveDir::new();
+        let folder = data.0.join(PARTIALS);
+        std::fs::create_dir_all(&folder).unwrap();
+        let mine = user.0.join("thesis.docx");
+        let other = user.0.join(partial_name(&uuid::Uuid::new_v4()));
+        for path in [&mine, &other] {
+            std::fs::write(path, b"keep").unwrap();
+            // Noted under an id that isn't the file's.
+            let record = folder.join(uuid::Uuid::new_v4().to_string());
+            std::fs::write(record, path.to_str().unwrap()).unwrap();
+        }
+        clean_partial_downloads(&data.0);
+        assert_eq!(user.names().len(), 2);
+    }
+
+    #[test]
+    fn a_finished_save_leaves_no_note() {
+        let data = SaveDir::new();
+        let user = SaveDir::new();
+        run(async {
+            let options = SaveOptions {
+                data_dir: Some(data.0.clone()),
+                ..SaveOptions::default()
+            };
+            let pending = PendingDownload::begin_at(user.0.join("a.bin"), options)
+                .await
+                .unwrap();
+            save(pending, b"all").await.unwrap();
+        });
+        assert_eq!(std::fs::read_dir(data.0.join(PARTIALS)).unwrap().count(), 0);
     }
 
     #[test]
@@ -1660,28 +2383,19 @@ mod tests {
     }
 
     #[test]
-    fn save_to_downloads_never_overwrites_and_leaves_no_empty_file_on_failure() {
+    fn save_to_downloads_never_overwrites() {
         let dir = SaveDir::new();
         std::fs::write(dir.0.join("clip.mp4"), b"mine").unwrap();
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .build()
-            .unwrap();
-        let saved = runtime
-            .block_on(write_new(
-                dir.0.clone(),
-                "clip.mp4".into(),
-                b"theirs".to_vec(),
-            ))
-            .unwrap();
+        let saved = run(async {
+            let options = SaveOptions::default();
+            let pending = PendingDownload::begin_new(dir.0.clone(), "clip.mp4".into(), options)
+                .await
+                .unwrap();
+            save(pending, b"theirs").await.unwrap()
+        });
         assert_eq!(saved.file_name().unwrap(), "clip (1).mp4");
         assert_eq!(std::fs::read(&saved).unwrap(), b"theirs");
         assert_eq!(std::fs::read(dir.0.join("clip.mp4")).unwrap(), b"mine");
-        // A folder that isn't there: nothing is made.
-        let gone = dir.0.join("gone");
-        assert_eq!(
-            runtime.block_on(write_new(gone, "a.txt".into(), Vec::new())),
-            Err(WriteError::Other)
-        );
         assert_eq!(dir.names(), ["clip (1).mp4", "clip.mp4"]);
     }
 
@@ -2066,6 +2780,7 @@ mod tests {
                 &self.store,
                 &self.exec,
                 &self.arrived,
+                &here(),
                 kind,
                 url,
             )
@@ -2079,7 +2794,7 @@ mod tests {
         }
 
         fn set(&self, on: bool) {
-            set_third_party(&self.previews, &self.store, on);
+            set_third_party(&self.previews, &self.store, &here(), on);
         }
 
         fn requests(&self) -> usize {
@@ -2152,8 +2867,8 @@ mod tests {
         assert_eq!(parts.requests(), 2);
         // The same URL as the other kind is kept apart.
         assert_ne!(
-            third_party_path(ThirdPartyKind::Gif, &gif_url),
-            third_party_path(ThirdPartyKind::LinkImage, &gif_url)
+            third_party_path(&here(), ThirdPartyKind::Gif, &gif_url),
+            third_party_path(&here(), ThirdPartyKind::LinkImage, &gif_url)
         );
     }
 
@@ -2168,7 +2883,7 @@ mod tests {
         let parts = Parts::new(true);
         let url = format!("{base}/gif-2.gif");
         assert!(is_resource(&parts.fetched(ThirdPartyKind::Gif, &url).await));
-        let path = third_party_path(ThirdPartyKind::Gif, &url);
+        let path = third_party_path(&here(), ThirdPartyKind::Gif, &url);
 
         parts.set(false);
         for _ in 0..5 {
@@ -2193,11 +2908,11 @@ mod tests {
     fn turning_off_purges_third_party_pictures_but_keeps_files() {
         let store = FileStore::default();
         let previews = local_fetcher(true);
-        let file = file_path("abc", false);
-        let gif = third_party_path(ThirdPartyKind::Gif, "http://a/x.gif");
-        let link = third_party_path(ThirdPartyKind::LinkImage, "http://a/x.png");
-        let refused = third_party_path(ThirdPartyKind::Gif, "http://a/bad.gif");
-        let fetching = third_party_path(ThirdPartyKind::Gif, "http://a/slow.gif");
+        let file = file_path(&here(), "abc", false);
+        let gif = third_party_path(&here(), ThirdPartyKind::Gif, "http://a/x.gif");
+        let link = third_party_path(&here(), ThirdPartyKind::LinkImage, "http://a/x.png");
+        let refused = third_party_path(&here(), ThirdPartyKind::Gif, "http://a/bad.gif");
+        let fetching = third_party_path(&here(), ThirdPartyKind::Gif, "http://a/slow.gif");
         for path in [&file, &gif, &link] {
             assert!(store.begin(path));
             store.finish(path, Ok(png_header(2, 2)));
@@ -2206,7 +2921,7 @@ mod tests {
         store.finish(&refused, Err(FetchFailure::refused("no")));
         assert!(store.begin(&fetching));
 
-        set_third_party(&previews, &store, false);
+        set_third_party(&previews, &store, &here(), false);
         assert!(!previews.allowed());
         assert_eq!(store.have(&file), Have::Ready, "the server's files stay");
         assert_eq!(store.have(&gif), Have::Nothing);
@@ -2220,7 +2935,7 @@ mod tests {
         assert_eq!(store.bytes(), png_header(2, 2).len());
 
         // Turning it on keeps everything.
-        set_third_party(&previews, &store, true);
+        set_third_party(&previews, &store, &here(), true);
         assert_eq!(store.have(&file), Have::Ready);
         assert!(is_third_party_path(&gif) && is_third_party_path(&link));
         assert!(!is_third_party_path(&file));
@@ -2254,7 +2969,7 @@ mod tests {
         parts.set(false);
         release.notify_one();
         parts.landed.recv().await.unwrap();
-        let path = third_party_path(ThirdPartyKind::Gif, &url);
+        let path = third_party_path(&here(), ThirdPartyKind::Gif, &url);
         assert_eq!(parts.store.have(&path), Have::Nothing);
         assert_eq!(parts.store.bytes(), 0);
         assert!(is_missing(&parts.get(ThirdPartyKind::Gif, &url)));
@@ -2436,7 +3151,7 @@ mod tests {
         ));
         let kept = parts
             .store
-            .get(&third_party_path(ThirdPartyKind::Gif, &big_url))
+            .get(&third_party_path(&here(), ThirdPartyKind::Gif, &big_url))
             .unwrap();
         assert!(
             kept.starts_with(&[0x89, b'P', b'N', b'G']),

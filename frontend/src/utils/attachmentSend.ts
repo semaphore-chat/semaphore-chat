@@ -73,6 +73,7 @@ import { getHttpStatus } from "./httpError";
 import { applyToMessage, replacedBy } from "../socket-hub/messageSync";
 import { VoiceSessionType } from "../contexts/VoiceContext";
 import { logger } from "./logger";
+import { recordSlowmodeSavedSend } from "../data/slowmode";
 
 /** What a run needs from the app, captured when the message is sent. */
 export interface AttachmentSendRuntime {
@@ -360,7 +361,10 @@ export async function sendMessageWithAttachments({
   else if (!result.success) {
     // An ack can time out for a message the server did save: then its files still go up.
     const saved = findSavedByNonce(queryClient.getQueryData<MessagesInfiniteData>(queryKey), clientNonce);
-    if (saved) result = { success: true, messageId: saved.id };
+    if (saved) {
+      recordSlowmodeSavedSend(wirePayload.channelId, saved.sentAt, wirePayload.sentAt);
+      result = { success: true, messageId: saved.id };
+    }
   }
   if (result.success && result.messageId) {
     startAttachmentUploads(clientId, result.messageId);

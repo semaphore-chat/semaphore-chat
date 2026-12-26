@@ -38,6 +38,9 @@ import uniffi.semaphore.CoreException
 import uniffi.semaphore.LoadState
 import uniffi.semaphore.SemaphoreCoreInterface
 import uniffi.semaphore.ViewKey
+import uniffi.semaphore.slowmodeHelper as coreSlowmodeHelper
+import uniffi.semaphore.slowmodeLabel as coreSlowmodeLabel
+import uniffi.semaphore.slowmodeOptions as coreSlowmodeOptions
 
 /** The calls Settings > Channels makes on core; a fake in the unit tests. */
 interface ChannelAdminBackend {
@@ -81,8 +84,22 @@ fun channelAdminItem(row: ChannelRow) = ChannelAdminItem(
     type = if (row.kind == ChannelKind.VOICE) ChannelType.Voice else ChannelType.Text,
     isPrivate = row.isPrivate,
     slowmodeSeconds = row.slowmodeSeconds.toInt(),
+    slowmodeLabel = row.slowmodeSeconds.takeIf { it > 0u }?.let { coreSlowmodeLabel(it) },
     managePermissions = row.permissions?.managePermissions,
 )
+
+/**
+ * Core's slow mode choices for a channel stored at [stored], plus [chosen] in its place when it is
+ * none of them, so neither the stored nor a picked odd value stops being listed.
+ */
+fun slowmodeChoices(stored: Int, chosen: Int): List<Pair<Int, String>> {
+    val choices = coreSlowmodeOptions(stored.toUInt()).map { it.seconds.toInt() to it.label }.toMutableList()
+    if (choices.none { it.first == chosen }) {
+        val at = choices.indexOfFirst { it.first > chosen }
+        choices.add(if (at < 0) choices.size else at, chosen to coreSlowmodeLabel(chosen.toUInt()))
+    }
+    return choices
+}
 
 private fun ChannelType.kind() = if (this == ChannelType.Voice) ChannelKind.VOICE else ChannelKind.TEXT
 
@@ -157,6 +174,7 @@ data class ChannelAdminState(
         val edit = edit?.takeIf { it.channelId == channelId } ?: ChannelEditState(channelId)
         val channelRights = ChannelRights.of(rights)
         val draft = edit.draft ?: ChannelEdits.of(channel)
+        val slowmode = channel.type == ChannelType.Text
         return Load.Ready(
             ChannelEditForm(
                 channel = channel,
@@ -175,6 +193,8 @@ data class ChannelAdminState(
                 confirmDelete = edit.confirmDelete,
                 deleting = edit.deleting,
                 deleteError = edit.deleteError,
+                slowmodeOptions = if (slowmode) slowmodeChoices(channel.slowmodeSeconds, draft.slowmodeSeconds) else emptyList(),
+                slowmodeHelper = if (slowmode) coreSlowmodeHelper() else "",
             ),
         )
     }

@@ -9,6 +9,7 @@ import { CommunityService } from '@/community/community.service';
 import { CommunityRolesService } from '@/roles/community-roles.service';
 import { PermissionsCacheService } from '@/roles/permissions-cache.service';
 import { InviteService } from '@/invite/invite.service';
+import { CustomLinkService } from '@/invite/custom-link.service';
 import type { InstanceInviteWithRelations } from '@/invite/invite.service';
 import { MembershipResponseDto } from './dto/membership-response.dto';
 
@@ -41,6 +42,7 @@ describe('MembershipService', () => {
   let eventEmitter: Mocked<EventEmitter2>;
   let permissionsCacheService: Mocked<PermissionsCacheService>;
   let inviteService: Mocked<InviteService>;
+  let customLinkService: Mocked<CustomLinkService>;
   let websocketServiceMock: Mocked<WebsocketService>;
   let channelAccessService: Mocked<ChannelAccessService>;
   let presenceService: Mocked<PresenceService>;
@@ -61,6 +63,7 @@ describe('MembershipService', () => {
     eventEmitter = unitRef.get(EventEmitter2);
     permissionsCacheService = unitRef.get(PermissionsCacheService);
     inviteService = unitRef.get(InviteService);
+    customLinkService = unitRef.get(CustomLinkService);
     websocketServiceMock = unitRef.get(WebsocketService);
     channelAccessService = unitRef.get(ChannelAccessService);
     presenceService = unitRef.get(PresenceService);
@@ -469,11 +472,96 @@ describe('MembershipService', () => {
     });
   });
 
+  describe('acceptInvite with a custom link', () => {
+    const link = {
+      communityId: 'c1',
+      name: 'our-name',
+      uses: 0,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+    const community = { id: 'c1', name: 'name-c1' };
+
+    beforeEach(() => {
+      inviteService.validateInviteCode.mockReset();
+      inviteService.validateInviteCode.mockResolvedValue(null);
+      inviteService.redeemForExistingUser.mockReset();
+      customLinkService.findByName.mockReset();
+      customLinkService.findByName.mockResolvedValue(link);
+      customLinkService.countJoin.mockReset();
+      mockDatabase.community.findUnique.mockResolvedValue(community);
+      mockDatabase.membership.findUnique.mockResolvedValue(null);
+    });
+
+    it('joins its community and counts the join', async () => {
+      const create = jest
+        .spyOn(service, 'create')
+        .mockResolvedValue(
+          new MembershipResponseDto(MembershipFactory.build()),
+        );
+
+      await expect(service.acceptInvite('Our-Name', 'u1')).resolves.toEqual({
+        joined: [community],
+        skipped: [],
+      });
+      expect(create).toHaveBeenCalledWith({ userId: 'u1', communityId: 'c1' });
+      expect(customLinkService.countJoin).toHaveBeenCalledWith(
+        mockDatabase,
+        link,
+      );
+      expect(inviteService.redeemForExistingUser).not.toHaveBeenCalled();
+    });
+
+    it('counts nothing for a member', async () => {
+      mockDatabase.membership.findUnique.mockResolvedValue({ id: 'm1' });
+      const create = jest.spyOn(service, 'create');
+
+      await expect(service.acceptInvite('our-name', 'u1')).resolves.toEqual({
+        joined: [],
+        skipped: [{ ...community, reason: 'already_member' }],
+      });
+      expect(create).not.toHaveBeenCalled();
+      expect(customLinkService.countJoin).not.toHaveBeenCalled();
+    });
+
+    it('skips a banned account and counts nothing', async () => {
+      jest
+        .spyOn(service, 'create')
+        .mockRejectedValue(
+          new ForbiddenException('You are banned from this community'),
+        );
+
+      await expect(service.acceptInvite('our-name', 'u1')).resolves.toEqual({
+        joined: [],
+        skipped: [{ ...community, reason: 'banned' }],
+      });
+      expect(customLinkService.countJoin).not.toHaveBeenCalled();
+    });
+
+    it('refuses a code that is no custom link either', async () => {
+      customLinkService.findByName.mockResolvedValue(null);
+
+      await expect(service.acceptInvite('nope', 'u1')).rejects.toThrow(
+        'No invite found for the provided code.',
+      );
+    });
+
+    it('refuses a link whose community is gone', async () => {
+      mockDatabase.community.findUnique.mockResolvedValue(null);
+
+      await expect(service.acceptInvite('our-name', 'u1')).rejects.toThrow(
+        'No invite found for the provided code.',
+      );
+    });
+  });
+
   describe('acceptInvite', () => {
     const inviteFor = (
       ...communityIds: string[]
     ): InstanceInviteWithRelations => {
       const invite = InstanceInviteFactory.build({ code: 'INV' });
+      // What the invite opens once the use is locked in
+      inviteService.lockCommunitiesForUse.mockResolvedValue(communityIds);
       return {
         ...invite,
         defaultCommunities: communityIds.map((communityId) => ({
@@ -491,7 +579,11 @@ describe('MembershipService', () => {
       ids.map((id) => ({ id, name: `name-${id}` }));
 
     beforeEach(() => {
-      mockDatabase.$transaction.mockImplementation((cb: any) => cb({}));
+      mockDatabase.$transaction.mockImplementation((cb: any) =>
+        cb(mockDatabase),
+      );
+      mockDatabase.communityBan.findMany.mockResolvedValue([]);
+      inviteService.lockCommunitiesForUse.mockReset();
       inviteService.validateInviteCode.mockReset();
       inviteService.redeemForExistingUser.mockReset();
       inviteService.redeemForExistingUser.mockResolvedValue('redeemed');
@@ -523,6 +615,23 @@ describe('MembershipService', () => {
       expect(inviteService.redeemForExistingUser).toHaveBeenCalledTimes(1);
     });
 
+    it('leaves out a community the invite stopped naming before the use', async () => {
+      inviteService.validateInviteCode.mockResolvedValue(inviteFor('c1', 'c2'));
+      inviteService.lockCommunitiesForUse.mockResolvedValue(['c2']);
+      mockDatabase.community.findMany.mockResolvedValue(
+        communities('c1', 'c2'),
+      );
+      mockDatabase.membership.findMany.mockResolvedValue([]);
+      const create = jest
+        .spyOn(service, 'create')
+        .mockResolvedValue(joinedOk());
+
+      const result = await service.acceptInvite('INV', 'u1');
+
+      expect(result.joined).toEqual([{ id: 'c2', name: 'name-c2' }]);
+      expect(create).toHaveBeenCalledTimes(1);
+    });
+
     it('does not spend a use when the user is already in every community', async () => {
       inviteService.validateInviteCode.mockResolvedValue(inviteFor('c1'));
       mockDatabase.community.findMany.mockResolvedValue(communities('c1'));
@@ -538,6 +647,38 @@ describe('MembershipService', () => {
         { id: 'c1', name: 'name-c1', reason: 'already_member' },
       ]);
       expect(create).not.toHaveBeenCalled();
+      expect(inviteService.redeemForExistingUser).not.toHaveBeenCalled();
+    });
+
+    it('spends no use when nothing is left to join once the use is locked in', async () => {
+      inviteService.validateInviteCode.mockResolvedValue(inviteFor('c1', 'c2'));
+      inviteService.lockCommunitiesForUse.mockResolvedValue(['c2']);
+      mockDatabase.community.findMany.mockResolvedValue(
+        communities('c1', 'c2'),
+      );
+      mockDatabase.membership.findMany.mockResolvedValue([
+        { communityId: 'c2' },
+      ]);
+
+      const result = await service.acceptInvite('INV', 'u1');
+
+      expect(result.joined).toEqual([]);
+      expect(inviteService.redeemForExistingUser).not.toHaveBeenCalled();
+    });
+
+    it('spends no use when the user is banned from everything left to join', async () => {
+      inviteService.validateInviteCode.mockResolvedValue(inviteFor('c1'));
+      mockDatabase.community.findMany.mockResolvedValue(communities('c1'));
+      mockDatabase.membership.findMany.mockResolvedValue([]);
+      mockDatabase.communityBan.findMany.mockResolvedValue([
+        { communityId: 'c1' },
+      ]);
+
+      const result = await service.acceptInvite('INV', 'u1');
+
+      expect(result.skipped).toEqual([
+        { id: 'c1', name: 'name-c1', reason: 'banned' },
+      ]);
       expect(inviteService.redeemForExistingUser).not.toHaveBeenCalled();
     });
 

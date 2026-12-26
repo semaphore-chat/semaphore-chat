@@ -267,7 +267,7 @@ impl ConversationPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        on_core_event(cx.entity().downgrade(), Self::on_core, cx);
+        on_core_event(&media.server, cx.entity().downgrade(), Self::on_core, cx);
         // Core takes an app as focused until told otherwise, and marks only then.
         core.set_focused(window.is_window_active());
         let panel_clock = time.now;

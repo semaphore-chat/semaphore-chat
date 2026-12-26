@@ -7141,6 +7141,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "qrcodegen"
+version = "1.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4339fc7a1021c9c1621d87f5e3505f2805c8c105420ba2f2a4df86814590c142"
+
+[[package]]
 name = "quick-error"
 version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7780,6 +7786,7 @@ dependencies = [
  "semaphore-fake-server",
  "semaphore-media-livekit",
  "semaphore-platform-desktop",
+ "semaphore-player",
  "semaphore-ui",
  "serde_json",
  "sha2 0.10.9",
@@ -8334,6 +8341,7 @@ dependencies = [
  "semaphore-net",
  "semaphore-platform-desktop",
  "semaphore-player",
+ "semaphore-replay",
  "semaphore-sysaudio",
  "semaphore-ui",
  "semaphore-update",
@@ -8356,6 +8364,8 @@ dependencies = [
  "jiff",
  "log",
  "proptest",
+ "qrcodegen",
+ "semaphore-design",
  "semaphore-wire",
  "serde",
  "serde_json",
@@ -8400,6 +8410,7 @@ dependencies = [
  "ring",
  "rustls",
  "semaphore-core",
+ "semaphore-design",
  "semaphore-wire",
  "serde",
  "serde_json",
@@ -8452,6 +8463,7 @@ dependencies = [
  "log",
  "rtrb",
  "semaphore-core",
+ "semaphore-replay",
  "semaphore-ui",
  "serde_json",
  "sha2 0.10.9",
@@ -8556,6 +8568,18 @@ dependencies = [
  "tokio",
  "webrtc-sys",
  "webrtc-sys-build",
+]
+
+[[package]]
+name = "semaphore-replay"
+version = "0.0.0"
+dependencies = [
+ "getrandom 0.4.3",
+ "libc",
+ "semaphore-player",
+ "thiserror 2.0.21",
+ "webrtc-sys",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

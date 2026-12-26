@@ -20,9 +20,28 @@ import app.semaphorechat.android.screens.CreateChannelModel
 import app.semaphorechat.android.screens.CreateChannelSheet
 import app.semaphorechat.android.screens.Load
 
+/** Slowmode's options and helper as the app hands them to the screen. */
+internal val SAMPLE_SLOWMODE_OPTIONS = listOf(
+    0 to "Off",
+    5 to "5 seconds",
+    10 to "10 seconds",
+    15 to "15 seconds",
+    30 to "30 seconds",
+    60 to "1 minute",
+    120 to "2 minutes",
+    300 to "5 minutes",
+    600 to "10 minutes",
+    900 to "15 minutes",
+    1_800 to "30 minutes",
+    3_600 to "1 hour",
+    7_200 to "2 hours",
+    21_600 to "6 hours",
+)
+internal const val SAMPLE_SLOWMODE_HELPER = "How long members wait between messages."
+
 private val CHANNELS = listOf(
     ChannelAdminItem("c-general", "general", managePermissions = true),
-    ChannelAdminItem("c-walks", "photo-walks", slowmodeSeconds = 30, managePermissions = true),
+    ChannelAdminItem("c-walks", "photo-walks", slowmodeSeconds = 30, slowmodeLabel = "30 seconds", managePermissions = true),
     ChannelAdminItem("c-gear", "gear-talk", managePermissions = true),
     ChannelAdminItem("c-mods", "mods-only", isPrivate = true, managePermissions = true),
     ChannelAdminItem("v-lounge", "Lounge", ChannelType.Voice),
@@ -30,8 +49,13 @@ private val CHANNELS = listOf(
 )
 
 private val LONG_CHANNELS = CHANNELS + listOf(
-    ChannelAdminItem("c-long", "a-channel-name-that-goes-on-and-on-well-past-the-width-of-any-phone-screen", slowmodeSeconds = 21_600),
-    ChannelAdminItem("c-odd", "odd-slowmode", slowmodeSeconds = 45),
+    ChannelAdminItem(
+        "c-long",
+        "a-channel-name-that-goes-on-and-on-well-past-the-width-of-any-phone-screen",
+        slowmodeSeconds = 21_600,
+        slowmodeLabel = "6 hours",
+    ),
+    ChannelAdminItem("c-odd", "odd-slowmode", slowmodeSeconds = 45, slowmodeLabel = "45 seconds"),
 ) + (1..8).map { ChannelAdminItem("c-extra-$it", "extra-$it") }
 
 private val ALL = ChannelRights(create = true, update = true, delete = true)
@@ -47,7 +71,13 @@ private fun Create(model: CreateChannelModel) = CreateChannelSheet(model, Create
 
 private val WALKS = CHANNELS[1]
 
-private val EDIT = ChannelEditForm(WALKS, canEdit = true, canDelete = true)
+private val EDIT = ChannelEditForm(
+    WALKS,
+    canEdit = true,
+    canDelete = true,
+    slowmodeOptions = SAMPLE_SLOWMODE_OPTIONS,
+    slowmodeHelper = SAMPLE_SLOWMODE_HELPER,
+)
 
 @Composable
 private fun Edit(form: ChannelEditForm?) = ChannelEditScreen(form?.let { Load.Ready(it) } ?: Load.Loading, ChannelEditActions(), onBack = {})
@@ -96,8 +126,28 @@ val CHANNEL_SETTINGS_STORIES: List<Story> = listOf(
     Story("channel-edit-saved") { Edit(EDIT.copy(notice = ChannelText.SAVED)) },
     Story("channel-edit-voice") { Edit(ChannelEditForm(CHANNELS[4], canEdit = true, canDelete = true)) },
     Story("channel-edit-delete-only") { Edit(EDIT.copy(canEdit = false)) },
-    Story("channel-edit-general") { Edit(ChannelEditForm(CHANNELS[0], canEdit = true, canDelete = false)) },
-    Story("channel-edit-long") { Edit(ChannelEditForm(LONG_CHANNELS[6], canEdit = true, canDelete = true)) },
+    Story("channel-edit-general") {
+        Edit(
+            ChannelEditForm(
+                CHANNELS[0],
+                canEdit = true,
+                canDelete = false,
+                slowmodeOptions = SAMPLE_SLOWMODE_OPTIONS,
+                slowmodeHelper = SAMPLE_SLOWMODE_HELPER,
+            ),
+        )
+    },
+    Story("channel-edit-long") {
+        Edit(
+            ChannelEditForm(
+                LONG_CHANNELS[6],
+                canEdit = true,
+                canDelete = true,
+                slowmodeOptions = SAMPLE_SLOWMODE_OPTIONS,
+                slowmodeHelper = SAMPLE_SLOWMODE_HELPER,
+            ),
+        )
+    },
     Story("channel-edit-delete") { Edit(EDIT.copy(confirmDelete = true)) },
     Story("channel-edit-deleting") { Edit(EDIT.copy(confirmDelete = true, deleting = true)) },
 )

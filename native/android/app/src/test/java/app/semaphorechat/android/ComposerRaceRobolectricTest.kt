@@ -104,7 +104,7 @@ class ComposerRaceRobolectricTest {
     }
 
     private fun show() = rule.setContent {
-        SemaphoreTheme(KitPalette.fromPacked(List(16) { 0x808080FFL }, dark = true)) {
+        SemaphoreTheme(KitPalette.fromPacked(List(17) { 0x808080FFL }, dark = true)) {
             KitRoot {
                 val state by composer.state.collectAsState()
                 ChatScreen(

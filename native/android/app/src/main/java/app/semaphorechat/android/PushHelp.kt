@@ -35,14 +35,18 @@ import uniffi.semaphore.SessionState
  * enough.
  */
 object PushTestProbe {
-    private val last = MutableStateFlow(0L)
+    /** When the last one arrived, and on which server's registration (null: not known). */
+    private val last = MutableStateFlow(0L to (null as String?))
 
-    fun arrived(atMs: Long = System.currentTimeMillis()) {
-        last.value = atMs
+    fun arrived(atMs: Long = System.currentTimeMillis(), server: String? = null) {
+        last.value = atMs to server
     }
 
-    suspend fun await(sinceMs: Long, timeoutMs: Long): Boolean =
-        withTimeoutOrNull(timeoutMs) { last.first { it >= sinceMs } } != null
+    /** Waits for one from [server]: another server's test says nothing about this one. */
+    suspend fun await(sinceMs: Long, timeoutMs: Long, server: String? = null): Boolean =
+        withTimeoutOrNull(timeoutMs) {
+            last.first { (atMs, from) -> atMs >= sinceMs && (server == null || from == null || from == server) }
+        } != null
 }
 
 /**
@@ -121,9 +125,13 @@ object AndroidPushFacts {
 }
 
 /** [PushFactSources] over the device, the connector, [PrefsPushStore] and the signed-in core. */
-class AndroidPushSources(private val app: Context, private val activity: Activity?) : PushFactSources {
+class AndroidPushSources(
+    private val app: Context,
+    private val activity: Activity?,
+    /** The server asked about: the one on screen. */
+    private val session: ServerSession? = SemaphoreHost.current(),
+) : PushFactSources {
     private val manager = app.getSystemService(NotificationManager::class.java)
-    private val session = SemaphoreHost.current()
     private val core = session?.host?.core()
     private val distributor = UnifiedPushDistributor(app)
 
@@ -145,14 +153,19 @@ class AndroidPushSources(private val app: Context, private val activity: Activit
     override fun saved(): String? = runCatching { distributor.saved() }.getOrNull()
     override suspend fun vapidKey(): String? = checkNotNull(core) { "no core" }.pushVapidKey()
     override fun phoneOff(): Boolean = PrefsPushStore(app).phoneOff
-    override fun accepted(): Boolean = session?.model?.server?.let { PrefsPushStore(app).acceptedFor(it) } == true
+    override fun accepted(): Boolean = session?.model?.server?.let { url -> session.pushInstance?.let { PrefsPushStore(app, it).acceptedFor(url) } } == true
 }
 
 /** [PushTester] over core and the device. */
-class AndroidPushTester(private val context: Context, private val core: SemaphoreCore) : PushTester {
+class AndroidPushTester(
+    private val context: Context,
+    private val core: SemaphoreCore,
+    /** The id of [core]'s server. */
+    private val server: String? = null,
+) : PushTester {
     override suspend fun sendTest(): TestSend = core.pushTest().let { TestSend(it.sent.toInt(), it.failed.toInt()) }
 
-    override suspend fun awaitArrival(sinceMs: Long, timeoutMs: Long): Boolean = PushTestProbe.await(sinceMs, timeoutMs)
+    override suspend fun awaitArrival(sinceMs: Long, timeoutMs: Long): Boolean = PushTestProbe.await(sinceMs, timeoutMs, server)
 
     override fun postLocal(): Boolean = TestNotification.post(context)
 

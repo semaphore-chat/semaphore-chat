@@ -99,7 +99,7 @@ impl Default for Updates {
 impl AppRoot {
     /// Starts the updater, if this build and install can update.
     pub(super) fn start_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (UpdateStart::On(options), Some(services)) = (&self.config.update, &self.services)
+        let (UpdateStart::On(options), Some(services)) = (&self.config.update, self.services(cx))
         else {
             if let UpdateStart::Off(why) = &self.config.update {
                 self.updates.off = Some(*why);
@@ -313,8 +313,7 @@ impl AppRoot {
     /// are on their way it asks first (`quit`), before anything is started, unless `confirmed`.
     pub(super) fn restart_to_update(&mut self, confirmed: bool, cx: &mut Context<Self>) {
         let in_call = self
-            .services
-            .as_ref()
+            .services(cx)
             .is_some_and(|services| services.core.voice().room.is_some());
         if in_call {
             self.show_restart_problem(

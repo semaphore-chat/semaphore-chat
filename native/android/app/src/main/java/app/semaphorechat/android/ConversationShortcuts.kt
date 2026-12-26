@@ -37,13 +37,13 @@ fun interface NotificationAvatars {
  */
 object ConversationShortcuts {
     /** Pushes the conversation's shortcut; whether there is one to name. */
-    fun push(context: Context, plan: NotificationPlan, sender: Person, tap: Intent): Boolean {
+    fun push(context: Context, id: String, plan: NotificationPlan, sender: Person, tap: Intent): Boolean {
         val label = plan.conversationTitle ?: plan.senderName
-        val builder = ShortcutInfoCompat.Builder(context, plan.tag)
+        val builder = ShortcutInfoCompat.Builder(context, id)
             .setShortLabel(label.take(SHORT_LABEL))
             .setLongLabel(label)
             .setLongLived(true)
-            .setLocusId(LocusIdCompat(plan.tag))
+            .setLocusId(LocusIdCompat(id))
             // A conversation, and a direct-share target (res/xml/shortcuts.xml): the share sheet
             // offers it, and a share to it skips the picker (#1178).
             .setCategories(setOf(CONVERSATION_CATEGORY, SHARE_TARGET_CATEGORY))
@@ -56,12 +56,13 @@ object ConversationShortcuts {
         return true
     }
 
-    fun removeAll(context: Context) {
+    /** Removes the conversations' shortcuts whose id is [mine]: one server's. */
+    fun removeAll(context: Context, mine: (String) -> Boolean = { true }) {
         val ids = ShortcutManagerCompat.getShortcuts(
             context,
             ShortcutManagerCompat.FLAG_MATCH_DYNAMIC or ShortcutManagerCompat.FLAG_MATCH_CACHED,
-        ).map { it.id }
-        ShortcutManagerCompat.removeAllDynamicShortcuts(context)
+        ).map { it.id }.filter(mine)
+        if (ids.isNotEmpty()) ShortcutManagerCompat.removeDynamicShortcuts(context, ids)
         if (ids.isNotEmpty()) ShortcutManagerCompat.removeLongLivedShortcuts(context, ids)
     }
 

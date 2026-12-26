@@ -105,8 +105,8 @@ fn validated(body: &Value) -> Result<Value, String> {
         if max < 1_048_576 {
             return Err("maxFileSizeBytes must not be less than 1048576".into());
         }
-        if max > 1_073_741_824 {
-            return Err("maxFileSizeBytes must not be greater than 1073741824".into());
+        if max > 2_146_435_072 {
+            return Err("maxFileSizeBytes must not be greater than 2146435072".into());
         }
         changes.insert("maxFileSizeBytes".into(), Value::from(max));
     }

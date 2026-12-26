@@ -29,7 +29,7 @@ use axum::response::{IntoResponse, Response};
 use jiff::{SignedDuration, Timestamp};
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -79,6 +79,7 @@ pub(crate) struct SendFault {
 pub(crate) struct RouteFault {
     pub status: u16,
     pub code: String,
+    pub retry_after_ms: Option<u64>,
 }
 
 /// What `set_channel_caps` overrides in a channel's capabilities: `None` leaves it as computed.
@@ -106,6 +107,10 @@ pub(crate) struct Faults {
     pub large_images: Option<u32>,
     pub fail_next_send: Option<SendFault>,
     pub fail_routes: HashMap<String, RouteFault>,
+    /// Bytes to cut off the next file downloads after, once each.
+    pub file_cuts: VecDeque<u64>,
+    /// A server that ignores `Range` on file downloads, answering the whole file.
+    pub ignore_file_range: bool,
     /// How long a named operation's handler waits after its request arrives.
     pub delay_routes: HashMap<String, Duration>,
     /// `hold_route`: named operations whose requests wait, as `delay_routes` does, until released.
@@ -258,6 +263,8 @@ pub(crate) struct Inner {
     pub gifs: Mutex<gifs::Gifs>,
     /// D8's Web Push subscriptions, and the messages a test has built for one.
     pub push: Mutex<push::Push>,
+    /// Bumped each time a stored file's bytes change, so its ETag changes.
+    pub file_versions: Mutex<HashMap<String, u64>>,
     pub faults: Mutex<Faults>,
     /// The latest control calls' answers, for one that is sent again.
     pub control_ids: http::ControlIds,
@@ -324,6 +331,7 @@ impl Inner {
             w6_roles,
             gifs,
             push,
+            file_versions,
             faults,
             count_uploads,
             upload_digests,
@@ -352,6 +360,7 @@ impl Inner {
         *lock(presence) = presence::Presence::seed(scenario);
         *lock(accounts) = accounts::Accounts::new();
         *lock(calls) = Default::default();
+        lock(file_versions).clear();
         *lock(admin) = Default::default();
         *lock(rbac) = Default::default();
         *lock(w6_instance) = Default::default();
@@ -528,6 +537,31 @@ impl Inner {
         )
     }
 
+    pub fn error_after(
+        &self,
+        status: u16,
+        code: &str,
+        message: impl Into<String>,
+        retryable: bool,
+        retry_after_ms: Option<u64>,
+    ) -> Response {
+        let body = error_body(status, code, message.into(), retryable, retry_after_ms);
+        let mut response = (
+            axum::http::StatusCode::from_u16(status)
+                .unwrap_or(axum::http::StatusCode::INTERNAL_SERVER_ERROR),
+            Json(body),
+        )
+            .into_response();
+        if let Some(ms) = retry_after_ms
+            && let Ok(value) = axum::http::HeaderValue::from_str(&format!("{}", ms as f64 / 1000.0))
+        {
+            response
+                .headers_mut()
+                .insert(axum::http::header::RETRY_AFTER, value);
+        }
+        response
+    }
+
     pub fn error(
         &self,
         status: u16,
@@ -550,6 +584,14 @@ impl Inner {
     pub fn take_route_fault(&self, operation: Option<&str>) -> Option<RouteFault> {
         let operation = operation?;
         lock(&self.faults).fail_routes.remove(operation)
+    }
+
+    pub fn take_file_cut(&self) -> Option<u64> {
+        lock(&self.faults).file_cuts.pop_front()
+    }
+
+    pub fn ignores_file_range(&self) -> bool {
+        lock(&self.faults).ignore_file_range
     }
 
     /// How long this operation's next requests wait before the handler runs.
@@ -633,13 +675,34 @@ impl Inner {
     }
 
     pub fn fail_route(&self, operation: &str, status: u16, code: &str) {
+        self.fail_route_with_retry_after(operation, status, code, None);
+    }
+
+    pub fn fail_route_with_retry_after(
+        &self,
+        operation: &str,
+        status: u16,
+        code: &str,
+        retry_after_ms: Option<u64>,
+    ) {
         lock(&self.faults).fail_routes.insert(
             operation.to_owned(),
             RouteFault {
                 status,
                 code: code.to_owned(),
+                retry_after_ms,
             },
         );
+    }
+
+    /// Cuts the next file download after `after` bytes, once, closing the connection.
+    pub fn cut_file_download(&self, after: u64) {
+        lock(&self.faults).file_cuts.push_back(after);
+    }
+
+    /// Serves the whole file whatever `Range` asks, as a server that ignores ranges.
+    pub fn ignore_file_range(&self, on: bool) {
+        lock(&self.faults).ignore_file_range = on;
     }
 
     pub fn current_access_token(&self) -> String {
@@ -781,6 +844,7 @@ impl FakeServer {
             gifs: Mutex::new(Default::default()),
             push: Mutex::new(push::Push::new()),
             faults: Mutex::new(Faults::default()),
+            file_versions: Mutex::new(HashMap::new()),
             control_ids: Default::default(),
             next_sid: std::sync::atomic::AtomicU64::new(0),
             next_message: std::sync::atomic::AtomicU64::new(0),
@@ -904,6 +968,16 @@ impl FakeServer {
         messages::find_message(&lock(&self.inner.data), id)
     }
 
+    /// The messages in a channel or a DM group, oldest first.
+    pub fn messages_in(&self, id: &str) -> Vec<semaphore_wire::types::MessageDto> {
+        let data = lock(&self.inner.data);
+        data.channel_messages
+            .get(id)
+            .or_else(|| data.dm_messages.get(id))
+            .cloned()
+            .unwrap_or_default()
+    }
+
     /// Send a server event to every connected socket.
     pub async fn emit(&self, event: &str, payload: Value) {
         self.inner.broadcast(event, payload);
@@ -948,6 +1022,71 @@ impl FakeServer {
         self.inner.fail_route(operation, status, code);
     }
 
+    /// [`Self::fail_route`] with a `Retry-After` header and `retryAfterMs` in the body.
+    pub fn fail_route_with_retry_after(
+        &self,
+        operation: &str,
+        status: u16,
+        code: &str,
+        retry_after_ms: u64,
+    ) {
+        self.inner
+            .fail_route_with_retry_after(operation, status, code, Some(retry_after_ms));
+    }
+
+    /// Cut the next file download after `after` bytes, once, as a dropped connection.
+    pub fn cut_file_download(&self, after: u64) {
+        self.inner.cut_file_download(after);
+    }
+
+    /// A server that ignores `Range` on file downloads, answering the whole file (200).
+    pub fn ignore_file_range(&self, on: bool) {
+        self.inner.ignore_file_range(on);
+    }
+
+    /// Store a file the file routes serve back, as an upload would. For a file larger than a test
+    /// wants to send through multipart.
+    pub fn put_file(
+        &self,
+        id: &str,
+        filename: &str,
+        mime_type: &str,
+        resource_type: &str,
+        bytes: Vec<u8>,
+    ) {
+        lock(&self.inner.data).files.insert(
+            id.to_owned(),
+            StoredFile {
+                uploaded_by: self.inner.scenario.me.id.clone(),
+                resource_type: resource_type.to_owned(),
+                community_id: None,
+                message_id: None,
+                filename: filename.to_owned(),
+                mime_type: mime_type.to_owned(),
+                bytes,
+                width: None,
+                height: None,
+                thumbnail: None,
+            },
+        );
+    }
+
+    /// Replace a stored file's bytes and bump its ETag, as a file changed on the server. `false`
+    /// if no such file was stored.
+    pub fn replace_file(&self, id: &str, bytes: Vec<u8>) -> bool {
+        {
+            let mut data = lock(&self.inner.data);
+            let Some(file) = data.files.get_mut(id) else {
+                return false;
+            };
+            file.bytes = bytes;
+        }
+        let mut versions = lock(&self.inner.file_versions);
+        let version = versions.entry(id.to_owned()).or_insert(0);
+        *version += 1;
+        true
+    }
+
     /// Rotate the refresh token on every refresh, and refuse (401) a refresh token this server
     /// never issued or has already rotated away, as the real backend's rotation and reuse
     /// detection do. Off by default: a refresh then answers any token, and returns the same one.
@@ -981,6 +1120,18 @@ impl FakeServer {
     /// returns too. Until this is called, any non-empty bearer is accepted.
     pub fn expire_access_token(&self) {
         self.inner.expire_access_token();
+    }
+
+    /// The public address a sign-in code's link names (`PUBLIC_APP_URL`); `None`: none.
+    pub fn set_public_url(&self, url: Option<&str>) {
+        lock(&self.inner.accounts).public_url = url.map(str::to_owned);
+    }
+
+    /// Signing in with a code: `Some(false)` switched off, `None` a server without it.
+    pub fn set_device_link_sign_in(&self, on: Option<bool>) {
+        lock(&self.inner.accounts)
+            .public_settings
+            .insert("deviceLinkSignIn".to_owned(), serde_json::json!(on));
     }
 
     /// Whether it is a server older than the apps work with (`old_server` on the control).
@@ -1172,6 +1323,23 @@ impl FakeServer {
     /// `false` if no buffer is running.
     pub fn emit_replay_stopped(&self) -> bool {
         calls::end_replay(&self.inner, None)
+    }
+
+    /// The `clip_not_posted` control: registered clips aren't posted, for this reason.
+    pub fn clip_not_posted(&self, reason: Option<&str>) {
+        lock(&self.inner.calls).clip_not_posted = reason.map(str::to_owned);
+    }
+
+    /// The `lose_clip_answers` control: `count` registrations are done and answer 502.
+    pub fn lose_clip_answers(&self, count: u32) {
+        lock(&self.inner.calls).lose_clip_answers = count;
+    }
+
+    /// The `public_settings` control for one field.
+    pub fn set_public_setting(&self, key: &str, value: serde_json::Value) {
+        lock(&self.inner.accounts)
+            .public_settings
+            .insert(key.to_owned(), value);
     }
 
     /// Put a clip in `user_id`'s library (its file serves the fixture MP4). Its id and file id.

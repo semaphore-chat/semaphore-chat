@@ -164,6 +164,11 @@ pub(crate) struct Accounts {
     pub invites: Vec<Invite>,
     pub password_resets: Vec<PasswordReset>,
     pub grants: HashMap<String, Grant>,
+    /// Signing in with a code (`http/device_link.rs`).
+    pub device_links: crate::http::DeviceLinks,
+    /// The public address the server says a code's link should name (`PUBLIC_APP_URL`), from
+    /// the `public_url` control. `None`: the app's own.
+    pub public_url: Option<String>,
     pub appearance: BTreeMap<String, AppearanceSettingsResponseDto>,
     pub communities: Vec<CreatedCommunity>,
     pub profile_order: ProfileOrder,
@@ -191,6 +196,8 @@ impl Accounts {
             invites: Vec::new(),
             password_resets: Vec::new(),
             grants: HashMap::new(),
+            device_links: Default::default(),
+            public_url: None,
             appearance: BTreeMap::new(),
             communities: Vec::new(),
             profile_order: ProfileOrder::default(),
@@ -328,8 +335,15 @@ impl Accounts {
                         .expect("the default base color is #rrggbb"),
                     base_color: DEFAULT_BASE_COLOR.to_owned(),
                     created_at: now,
+                    custom_base_color: None,
+                    custom_dark: None,
+                    custom_intensity: None,
+                    custom_light: None,
+                    dark_theme: None,
                     id,
                     intensity: "minimal".to_owned(),
+                    keep_voice_out_of_replays: Some(false),
+                    light_theme: None,
                     load_remote_content: true,
                     match_system: false,
                     theme_mode: "dark".to_owned(),
@@ -341,6 +355,14 @@ impl Accounts {
         self.appearance
             .get_mut(user_id)
             .expect("the row was just stored")
+    }
+
+    /// The appearance row an account is created with: the new-account themes over the defaults.
+    pub fn create_appearance(&mut self, user_id: &str, now: Timestamp) {
+        let [dark, light] = crate::appearance::NEW_ACCOUNT_THEMES;
+        let row = self.appearance_for(user_id, now);
+        row.dark_theme = Some(dark.to_owned());
+        row.light_theme = Some(light.to_owned());
     }
 
     /// Mints a grant for an approved sign-in: the 43-character code a browser would have handed

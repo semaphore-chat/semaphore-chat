@@ -1,20 +1,9 @@
 import { Injectable } from '@nestjs/common';
-import { execFile } from 'child_process';
-import * as ffmpeg from 'fluent-ffmpeg';
-import { MEDIA_MAX_PIXELS } from '@/common/constants/media-limits.constant';
-
-/**
- * Interface for FFmpeg command that can be chained
- */
-export interface FfmpegCommand {
-  input: (source: string) => FfmpegCommand;
-  inputOptions: (...options: string[]) => FfmpegCommand;
-  outputOptions: (...options: string[]) => FfmpegCommand;
-  output: (target: string) => FfmpegCommand;
-  on: (event: string, callback: (...args: unknown[]) => void) => FfmpegCommand;
-  run: () => void;
-  kill: (signal?: string) => void;
-}
+import {
+  MEDIA_MAX_PIXELS,
+  MEDIA_PROBE_MAX_MS,
+} from '@/common/constants/media-limits.constant';
+import { runFfmpeg } from '../ffmpeg-exec';
 
 /** The `-show_streams` fields the backend reads. */
 export interface FfprobeStream {
@@ -25,9 +14,32 @@ export interface FfprobeStream {
   side_data_list?: Array<{ rotation?: number | string } | undefined>;
 }
 
+/** One component of a stream group, such as a tile grid. */
+export interface FfprobeStreamGroupComponent {
+  nb_tiles?: number;
+  width?: number;
+  height?: number;
+  coded_width?: number;
+  coded_height?: number;
+}
+
+/** The `-show_stream_groups` fields the backend reads. */
+export interface FfprobeStreamGroup {
+  type?: string;
+  components?: FfprobeStreamGroupComponent[];
+  tags?: Record<string, string | undefined>;
+  side_data_list?: Array<{ rotation?: number | string } | undefined>;
+}
+
 /** The parsed output of `ffprobe -print_format json -show_streams`. */
 export interface FfprobeStreams {
   streams: FfprobeStream[];
+  stream_groups?: FfprobeStreamGroup[];
+}
+
+/** A probe's streams and the container's fields the backend reads. */
+export interface FfprobeData extends FfprobeStreams {
+  format?: { duration?: number };
 }
 
 /**
@@ -36,95 +48,95 @@ export interface FfprobeStreams {
  */
 const MAX_PIXELS_OPTION = ['-max_pixels', String(MEDIA_MAX_PIXELS)];
 
-/** ffprobe's JSON for a file's streams is small; cap it anyway. */
-const FFPROBE_MAX_BUFFER = 1024 * 1024;
-
 /**
  * FFmpeg Provider
  *
- * Wraps fluent-ffmpeg to enable proper dependency injection and testability.
- * This abstraction allows services to use FFmpeg without directly importing
- * the library, making unit tests cleaner and more reliable.
+ * Makes the media tools injectable, so that services can be unit tested
+ * without them. Every process goes through `runFfmpeg`, which sets the limits.
  */
 @Injectable()
 export class FfmpegProvider {
-  /**
-   * Create a new FFmpeg command instance
-   */
-  createCommand(): FfmpegCommand {
-    return ffmpeg();
+  /** Run ffmpeg, killed once `timeoutMs` passes. */
+  async run(args: string[], timeoutMs: number): Promise<void> {
+    await runFfmpeg(args, { timeoutMs });
   }
 
   /**
-   * Probe media file to get metadata
+   * Probe a media file's container and streams.
    *
-   * @param filePath - Path to media file
-   * @returns Promise with ffprobe metadata
+   * @param filePath - Path to media file, passed as its own argument
    */
-  ffprobe(filePath: string): Promise<ffmpeg.FfprobeData> {
-    return new Promise((resolve, reject) => {
-      ffmpeg.ffprobe(filePath, MAX_PIXELS_OPTION, (err, metadata) => {
-        if (err) {
-          reject(err as Error);
-        } else {
-          resolve(metadata);
-        }
-      });
-    });
+  async ffprobe(filePath: string): Promise<FfprobeData> {
+    const { streams, format } = await this.probe(
+      filePath,
+      ['-show_format', '-show_streams'],
+      MEDIA_PROBE_MAX_MS,
+    );
+    const duration = Number(format?.duration);
+    return {
+      streams,
+      format: { duration: Number.isFinite(duration) ? duration : undefined },
+    };
   }
 
   /**
    * Probe a media file's streams, killing ffprobe once `timeoutMs` passes.
    *
-   * fluent-ffmpeg's ffprobe() cannot be stopped from outside, so a probe that
-   * hangs on a bad file would outlive the caller. This runs the same binary
-   * (`FFPROBE_PATH` when set, otherwise `ffprobe` from `PATH`) directly.
-   *
    * @param filePath - Path to media file, passed as its own argument
-   * @param timeoutMs - Time after which ffprobe is killed with SIGKILL
+   * @param options.tiles - Also ask how tiles make up the picture (HEIC;
+   *   needs FFmpeg 7 or later, which other files don't)
    * @returns Promise with the parsed `-show_streams` output
    */
-  probeStreams(filePath: string, timeoutMs: number): Promise<FfprobeStreams> {
-    // `Promise.withResolvers` is not in this tsconfig's lib target.
-    return new Promise<FfprobeStreams>((resolve, reject) => {
-      execFile(
-        process.env.FFPROBE_PATH?.trim() || 'ffprobe',
-        [
-          '-v',
-          'error',
-          '-print_format',
-          'json',
-          '-show_streams',
-          ...MAX_PIXELS_OPTION,
-          filePath,
-        ],
-        {
-          timeout: timeoutMs,
-          killSignal: 'SIGKILL',
-          maxBuffer: FFPROBE_MAX_BUFFER,
-        },
-        (error, stdout) => {
-          if (error) {
-            reject(
-              error.killed
-                ? new Error(`ffprobe timed out after ${timeoutMs} ms`)
-                : error,
-            );
-            return;
-          }
+  async probeStreams(
+    filePath: string,
+    timeoutMs: number,
+    { tiles = false } = {},
+  ): Promise<FfprobeStreams> {
+    const { streams, stream_groups } = await this.probe(
+      filePath,
+      tiles ? ['-show_streams', '-show_stream_groups'] : ['-show_streams'],
+      timeoutMs,
+    );
+    return { streams, stream_groups };
+  }
 
-          try {
-            const parsed = JSON.parse(stdout) as {
-              streams?: FfprobeStream[];
-            };
-            resolve({
-              streams: Array.isArray(parsed?.streams) ? parsed.streams : [],
-            });
-          } catch {
-            reject(new Error('ffprobe returned unparsable output'));
-          }
-        },
-      );
-    });
+  private async probe(
+    filePath: string,
+    show: string[],
+    timeoutMs: number,
+  ): Promise<{
+    streams: FfprobeStream[];
+    stream_groups: FfprobeStreamGroup[];
+    format?: { duration?: string };
+  }> {
+    const stdout = await runFfmpeg(
+      [
+        '-v',
+        'error',
+        '-print_format',
+        'json',
+        ...show,
+        ...MAX_PIXELS_OPTION,
+        filePath,
+      ],
+      { timeoutMs, binary: 'ffprobe' },
+    );
+    let parsed: {
+      streams?: FfprobeStream[];
+      stream_groups?: FfprobeStreamGroup[];
+      format?: { duration?: string };
+    };
+    try {
+      parsed = JSON.parse(stdout) as typeof parsed;
+    } catch {
+      throw new Error('ffprobe returned unparsable output');
+    }
+    return {
+      streams: Array.isArray(parsed?.streams) ? parsed.streams : [],
+      stream_groups: Array.isArray(parsed?.stream_groups)
+        ? parsed.stream_groups
+        : [],
+      format: parsed?.format,
+    };
   }
 }

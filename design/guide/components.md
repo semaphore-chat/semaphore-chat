@@ -15,11 +15,11 @@ hyphens. The export `States` in `KitButton.stories.tsx` is `kit-button--states`.
 The stories show each component in dark, light and tinted colour, and in its
 states. Copy from them, not from a picture.
 
-Sixty-two components exist so far: Text, Button, Icon, IconButton, PillButton (native kit only so far), KeyCap,
-Tabs, Switch, Checkbox, RadioGroup, Slider, TextField, SelectField, Avatar,
+Sixty-five components exist so far: Text, Button, Icon, IconButton, PillButton (native kit only so far), KeyCap,
+Tabs, Switch, Checkbox, RadioGroup, Slider, TrimTimeline (web kit only so far), TextField, SelectField, Avatar,
 AvatarStack, MediaTile, SplitHandle (native kit only), VideoPreview, Badge, Pill, Spinner, LinearProgress, SignalBars,
-MediaLoading, LevelMeter, Skeleton, Alert, LoadState,
-Toast, ListRow, ActionArea (web kit only so far), PickerGrid, Table, Menu, Popover, Tooltip, Dialog, ConfirmDialog, MediaViewer, Island,
+MediaLoading, LevelMeter, QrCode, Skeleton, Alert, LoadState,
+Toast, TransferStack (native only), ListRow, ActionArea (web kit only so far), PickerGrid, Table, Menu, Popover, Tooltip, Dialog, ConfirmDialog, MediaViewer, Island,
 Card, Sheet, Dock, DockDivider, DockItem, Stack, CallStack, CallFooter, PanelPane, and the chat pieces
 MessageRow, MessageText, ListSeparator, ReactionChip, Composer, JumpToLatest,
 UnreadBar, SeenLine, ChatPane, MessageQuote, AttachmentTile, LinkCard, TypingLine and SuggestionList.
@@ -105,7 +105,7 @@ with the `text` variant.
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
 |`variant`|`title`, `section`, `name`, `body`, `bodyStrong`, `meta`, `small`, `tag`|`body`|The type style. The sizes are in the Tokens and colour chapter.|
-|`tone`|`default`, `secondary`, `dim`, `accent`, `danger`|`default`|The colour role of the words.|
+|`tone`|`default`, `secondary`, `dim`, `accent`, `positive` (web), `danger`|`default`|The colour role of the words.|
 |`as`|`span`, `p`, `div`, `label`, `h1` to `h6`|none|The page element, for structure. It does not change the look.|
 |`truncate`|true, false|false|Cuts long text to one line with an ellipsis.|
 |`preserveSpaces`|true, false|false|Web. Shows runs of spaces as they are (a name to be typed back); lines still wrap. GPUI and Compose text does already.|
@@ -125,7 +125,7 @@ setting on or off. Use Switch.
 
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
-|`variant`|`primary`, `soft`, `ghost`, `danger`, `quietDanger`, `text`|`soft`|How loud the button is. See the guide below.|
+|`variant`|`primary`, `soft`, `ghost`, `positive`, `danger`, `quietDanger`, `text`|`soft`|How loud the button is. See the guide below.|
 |`size`|`sm`, `md`, `lg`|`md`|The size of the button.|
 |`startIcon`|an icon|none|An icon before the label.|
 |`fullWidth`|true, false|false|Stretches the button to the width of its space.|
@@ -144,6 +144,12 @@ minimum, `layout.touchTarget`. Web kit only so far.
 - `primary`: the one main action on a surface. Use one per surface.
 - `soft`: ordinary actions.
 - `ghost`: low-emphasis actions in toolbars and rows.
+- `positive`: accepting something that is happening now, such as answering a
+  call: Answer in the full-screen ring, Join in the card or banner of a ring.
+  Green in every theme, so it stays apart from Decline when the accent is red.
+  Do not use it for saving, confirming or joining something that is not ringing
+  you: that is `primary`. The desktop client's ring draws it as a round icon
+  button.
 - `danger`: a destructive action that is the main action of a confirmation.
 - `quietDanger`: a destructive action that sits among other actions.
 - `text`: an inline action that reads like a link.
@@ -151,6 +157,8 @@ minimum, `layout.touchTarget`. Web kit only so far.
 Stories: `kit-button--variants`, `kit-button--states`,
 `kit-button--long-label`, `kit-button--focused`,
 `kit-button--focused-ghost`, `kit-button--focused-danger`,
+`kit-button--focused-positive`, `kit-button--positive-fire-truck`,
+`kit-button--positive-cherry-cola`, `kit-button--positive-pine`,
 `kit-button--variants-light`, `kit-button--variants-tinted`.
 
 ## Icon
@@ -281,6 +289,22 @@ Stories: `kit-icon-button--variants`, `kit-icon-button--states`,
 `kit-icon-button--hold-light`, `kit-icon-button--unavailable`,
 `kit-icon-button--unavailable-light`.
 
+## InfoMark
+
+A small icon mark that stands for one sentence: the sentence is its name and its tooltip, and a press shows it in a
+popover, so it can be read on touch.
+
+- Use it when a person or a row has a standing fact to mark and no room for the words ("Mike's replay includes
+  voices").
+- Do not use it for an action (that is an IconButton), for a fact that needs no words on touch (a labelled Icon), or
+  inside another button (say the sentence in that button's name).
+
+```tsx
+<InfoMark icon="History" label="Mike's replay includes voices" />
+```
+
+Web only so far.
+
 ## KeyCap
 
 A small key shape that shows one keyboard key, such as a shortcut hint.
@@ -408,11 +432,12 @@ single on or off (use Switch or Checkbox).
 |`labelHidden`|true, false|false|Hides the group label from the eye. It still names the group.|
 |`options`|a list of `value`, `label`, and optionally `description` and `disabled`|none (required)|The choices.|
 |`orientation`|`vertical`, `horizontal`|`vertical`|How the options are laid out.|
+|`appearance`|`list`, `tiles`|`list`|`tiles`: boxes in a row (two across on a phone), each label over its description, the chosen one filled. For a few short choices compared side by side, such as how much to capture; not for long labels. Web kit only so far: the desktop dialog draws its own ([#1778](https://github.com/semaphore-chat/semaphore-chat/issues/1778)).|
 |`disabled`|true, false|false|The whole group is not available.|
 
 Stories: `kit-radio-group--states`, `kit-radio-group--focused`,
 `kit-radio-group--long-label`, `kit-radio-group--radio-group-light`,
-`kit-radio-group--radio-group-tinted`.
+`kit-radio-group--radio-group-tinted`, `kit-radio-group--tiles`.
 
 ## TriState
 
@@ -473,6 +498,38 @@ Stories: `kit-slider--states`, `kit-slider--focused`,
 `kit-slider--focused-at-min`, `kit-slider--focused-at-max`,
 `kit-slider--formatted`, `kit-slider--long-label`,
 `kit-slider--slider-light`, `kit-slider--slider-tinted`.
+
+## TrimTimeline
+
+A start and an end handle over one bar with a time ruler, the selection between
+them, and "Start", "Duration" and "End" under it.
+
+**Use it when** the user cuts a stretch out of a recording.
+
+**Do not use it when** one number is chosen (use Slider).
+
+|Prop|Values|Default|Meaning|
+|---|---|---|---|
+|`max`|whole seconds|none (required)|The recording's length.|
+|`start`, `end`|whole seconds|none (required)|The selection, at least a second long.|
+|`onStartChange`, `onEndChange`|functions|none (required)|A handle moved.|
+|`onSeek`|a function|none|A press away from the handles seeks the preview. Without it the press moves the nearer handle there.|
+|`playhead`|seconds|none|The preview's position, drawn as a line.|
+|`formatValue`|a function from seconds to text|none (required)|The ruler, the times and what each handle is read as.|
+|`hint`|text|none|A line under the times.|
+
+The handles are sliders named "Trim start time" and "Trim end time": arrows
+move 1 s (Shift or Page Up and Down: 10 s), Home and End go as far as the
+handle can. The ruler labels every 30 s, every minute past 5 minutes, fewer on
+a phone or wherever the labels would not fit. A finger takes a handle from 22 px
+away and the drag does not scroll.
+
+Web kit only so far: the desktop client draws its own timeline in
+`replay/trim.rs`
+([#1778](https://github.com/semaphore-chat/semaphore-chat/issues/1778)).
+
+Stories: `kit--trim-timeline--states`, `kit--trim-timeline--trim-timeline-light`,
+`kit--trim-timeline--trim-timeline-tinted`, `kit--trim-timeline--narrow`.
 
 ## TextField
 
@@ -569,6 +626,7 @@ picked).
 |`swatches`|a list of `value` (`#rrggbb`) and `label`|none (required)|The ready-made colours. `label` names each swatch for screen readers and as its tooltip.|
 |`helper`|text|none|A line of help under the hex field.|
 |`disabled`|true, false|false|Nothing can change it.|
+|`onPreview`|a function|none|Web only so far. Adds a ColourPicker at the end of the hex field, named "`label` picker". Called with each color passed over while it is dragged and with none when that ends: draw it without saving. `onChange` gets the settled color once.|
 |`labelHidden`|true, false|false|Hides the label from the eye (a heading above already says it). It still names the group.|
 
 On a touch screen (a coarse pointer) each swatch takes a press over
@@ -595,7 +653,71 @@ draws a name in a colour on the dark and light themes, and `ColourDot` marks a r
 Stories: `kit-colour-field--default`, `kit-colour-field--custom`,
 `kit-colour-field--disabled`, `kit-colour-field--narrow`,
 `kit-colour-field--light`, `kit-colour-field--tinted`,
-`kit-colour-field--none`. Desktop also `--invalid`.
+`kit-colour-field--none`, `kit-colour-field--picker`,
+`kit-colour-field--picker-narrow-light`. Desktop also `--invalid`.
+
+## ColourPicker
+
+The browser's own color picker (`input type="color"`) behind a round swatch of
+the current color, with the tooltip "Pick a color". Web only so far; the desktop
+and Android kits follow.
+
+**Use it when** a color that can be anything is worth finding by eye. It is
+normally part of a ColourField (`onPreview`), beside the hex field.
+
+**Do not use it when** the choice is one of a fixed few (RadioGroup, or a
+ColourField's swatches alone), or alone where someone must be able to type the
+color.
+
+|Prop|Values|Default|Meaning|
+|---|---|---|---|
+|`label`|text|none (required)|The accessible name.|
+|`value`|`#rrggbb`|none (required)|The color the swatch shows.|
+|`onPreview`|a function|none|Each color passed over while picking, then none once the choice is made.|
+|`onChange`|a function|none (required)|Called once with the color the picker rested on for 600 ms, or had when it lost focus or went away. Not called when that is the color it started on.|
+|`disabled`|true, false|false|Nothing can change it.|
+
+On a touch screen it takes a press over `layout.touchTarget`. Stories:
+`kit-colour-field--picker`, `kit-colour-field--picker-narrow-light`.
+
+## ThemeGrid
+
+A grid of looks to pick one of: each tile is a small drawing of the app (frame,
+two islands, accent bar, lines of text, composer) in the look's own colors, with
+its name below. Web only so far; the desktop and Android kits follow.
+
+**Use it when** the user picks a whole look: the themes in Settings > Appearance.
+
+**Do not use it when** the choice is one color (ColourField) or a few named
+options (RadioGroup).
+
+|Prop|Values|Default|Meaning|
+|---|---|---|---|
+|`label`|text|none (required)|Names the radio group. Say it in a heading too: it is not drawn.|
+|`value`|an option's `value` or none (`null` on the web)|none (required)|The picked tile.|
+|`onChange`|a function|none (required)|Called with the picked option's `value`.|
+|`options`|a list of `value`, `name`, `line`, `highContrast` and `palette`|none (required)|The tiles. A tile reads its name, then its line, then "High contrast." where it applies.|
+
+Tiles are native radios, so the arrows move and pick. A grid has at least three
+columns, and tiles of 132 px or more where there is room. The picked tile has a
+2 px ring in `text` with a gap, a check and a heavier name: never color alone.
+Stories: `kit-theme-grid--dark`, `--light`, `--none-picked`.
+
+## ThemeGrid
+
+The named themes and the custom look as tiles, one radio group named "Dark themes" or "Light
+themes". A tile is a small drawing of the app in that theme's colors (frame, two islands, accent
+bar, text lines, composer) with the name under it; it reads name, then the theme's line, then
+"High contrast" where it applies. The chosen tile has a 2 px ring in `text` with a gap, and a
+check on its drawing: never color alone. Tiles wrap; arrows move and choose.
+
+**Desktop.** `kit::ThemeGrid` with a `ThemeTile` for each choice. Stories:
+`settings-appearance-themes*`.
+
+**Android.** `ThemeGrid` with a `ThemeOption` for each choice: equal-width tiles,
+three in a row on a phone (two with a large font), more on a tablet or an
+unfolded phone. The whole tile is the touch target. Stories: `kit-theme-grid-*`,
+`settings-appearance-themes*`.
 
 ## PictureField
 
@@ -687,7 +809,8 @@ name goes beside it. For a person, use Avatar.
 
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
-|`colour`|`#rrggbb`; on the web also `null`|none (required)|The role's stored colour, drawn through the role-colour rule ([Role colours](tokens-and-colour.md#role-colours)); anything else is `text`.|
+|`colour`|`#rrggbb`; on the web also `null`|none|The role's stored colour, drawn through the role-colour rule ([Role colours](tokens-and-colour.md#role-colours)); anything else is `text`.|
+|`tone`|`positive`|none|Web. A status instead of a colour: the green dot beside "Recording", with the words next to it.|
 
 It is hidden from screen readers. Stories: `kit-colour-field--dots`; desktop also
 `--dots-light`.
@@ -707,7 +830,7 @@ whichever theme is on now.
 |`name`|text|none (required)|The name drawn. A long one is cut with an ellipsis.|
 |`colour`|`#rrggbb` or none (`null` on the web)|none (required)|The chosen colour; none draws `text`.|
 
-Both themes are derived from the colour and intensity in use. It is a group named
+The two halves use the palettes of the dark and the light look in use (a named theme or a custom look). It is a group named
 "Name preview"; each half says which theme it shows. Stories:
 `kit-colour-field--preview`; desktop also `--preview-light`.
 
@@ -871,8 +994,8 @@ have no video, their avatar.
 screen: the call surface, the voice room.
 
 **Do not use it when** you show a person in a list (use ListRow with an Avatar)
-or a small round picture (use Avatar). It draws no controls: put buttons beside
-it, not in it.
+or a small round picture (use Avatar). Put buttons beside it, not in it, except
+the one `action` over its middle and the two corner actions.
 
 The tile is one group named by its `label`, with ", speaking" added while
 `speaking` is on; the ring is the same green ring Avatar uses for speaking, so
@@ -911,6 +1034,24 @@ turns the camera off, pass `undefined` (and, for a camera, change `kind` to
 and its `object-fit` changes. Until the first frame the tile shows only its fill
 and the chip.
 
+**Status marks.** Muted, muted by a moderator, deafened and, natively so far,
+"Replay includes voices" (the history icon) on someone whose app keeps the
+call's voices. A voice room's person row carries the same mark, with their name
+in its sentence.
+
+**Corner actions.** `cornerAction` (top right, before the status marks) and `footAction` (bottom right) each
+take one `sm` IconButton over a `screen` or `camera` tile's picture, such as "Stop watching" and a share's volume.
+With a pointer that hovers they show on hover, on focus within the tile and while the button's popover is open; on
+touch they always show. Mark a control that must stay (a muted share's speaker) with `data-kit-keep`. The name
+keeps clear of the foot action. A pressable tile takes neither. Stories: `kit-media-tile--corner-actions`,
+`kit-media-tile--corner-actions-focused`. In the native kit these are `.controls(..)` (top left) and the screen's
+own speaker at the bottom right.
+
+**Full screen.** `fullScreen` adds a button in the top corner, before `cornerAction`, that puts the tile's video
+full screen. It belongs to the kit because the kit owns the `<video>`: an iPhone can only show the video element's
+own player full screen. Used for a watched shared screen; not on a pressable tile. Web only: the native clients
+have their own screen viewing. Story: `kit-media-tile--full-screen-button`.
+
 **Small tiles.** The tile measures its own width (a container query, widths
 from the avatar, spacing and text tokens). An avatar tile below about 203 px steps
 the avatar from `xl` to `lg`, below about 168 px it also takes the smaller
@@ -937,6 +1078,7 @@ the tile's bottom-left corner, so the menu opens at the tile.
 |`kind`|`screen`, `camera`, `avatar`|none (required)|What the tile is. `avatar` never draws a video.|
 |`speaking`|true, false|false|The speaking ring, and ", speaking" in the name.|
 |`sound`|`{ emoji, name }`|none|The soundboard sound the person is playing: an emoji (a speaker without one) and the name on a chip at the top left, cut with an ellipsis, and ", playing <name>" in the tile's name.|
+|`detail`|text|none|A few words about the picture on a chip at the top left, such as a shared screen's `1080p 60`. It lies over the picture, so it comes and goes without moving anything, and it is not in the tile's name. Not drawn while there is a `sound`, which has that corner. Web kit only so far.|
 |`videoRef`|a callback `(element: HTMLVideoElement or null) => void`|none|Draws a `<video>` for `screen` and `camera` and hands it to you; called with `null` when it goes. See above.|
 |`onOpenActions`|a callback `(at: { x, y }) => void`|none|A right-click or the context-menu key on the tile: the point to open at (the cursor's, or the tile's bottom-left from the keyboard), with the browser's menu held back. It is not a second button; give the screen a visible actions button too.|
 
@@ -944,10 +1086,14 @@ Stories: `kit-media-tile--kinds`, `kit-media-tile--kinds-light`,
 `kit-media-tile--kinds-tinted`, `kit-media-tile--speaking`,
 `kit-media-tile--speaking-light`, `kit-media-tile--long-label`,
 `kit-media-tile--small-tiles`, `kit-media-tile--small-tiles-light`,
-`kit-media-tile--phone-pair`, `kit-media-tile--open-actions`. The native kit adds `kit-media-tile--sound`,
+`kit-media-tile--phone-pair`, `kit-media-tile--open-actions`,
+`kit-media-tile--detail`. The native kit adds `kit-media-tile--sound`,
 `kit-media-tile--sound-light`, `kit-media-tile--speaking-cropped`,
 `kit-media-tile--speaking-cropped-light`, `kit-media-tile--blank-label`,
 `kit-media-tile--blank-label-light` and `kit-media-tile--long-label-light`.
+
+`replayNote` marks a person whose replay keeps the call's voices: a mark beside the status marks that says the
+sentence (an InfoMark; on a pressable tile an icon, with the sentence in the tile's name). Web only so far.
 
 **In the native kit** the tile is `MediaTile::new(id, label, kind)` with
 `.speaking(..)`, `.sound(emoji, name)`, `.controls(elements, wrap)`,
@@ -1011,7 +1157,8 @@ client it is this component. Stories: `kit-split-handle`,
 
 ## VideoPreview
 
-A 16:9 box holding a video the screen drives itself. It draws no controls and has no source of its own: the owner
+A 16:9 box holding a video the screen drives itself, at most 40% of the window high (the picture is letterboxed
+then; web kit). It draws no controls and has no source of its own: the owner
 sets both through `videoRef`, and its buttons are the player.
 
 **Use it when** the screen has to play, seek and loop a video from its own controls, such as the replay trim.
@@ -1225,6 +1372,36 @@ threshold is set the meter also says it, in `aria-valuetext` ("40, threshold
 Stories: `kit-level-meter--states`, `kit-level-meter--states-light`,
 `kit-level-meter--states-tinted`.
 
+## QrCode
+
+A text drawn as a QR code, for a phone's camera to read.
+
+**Use it when** something on this screen has to reach another device without
+being typed, such as a sign-in link.
+
+**Do not use it when** the reader is on the same device (give a link or a copy
+button), or as the only way through: a camera can be missing or broken, so
+offer a typed way beside it.
+
+It is black on white in every theme, with a margin of four modules, at error
+correction level M. The text may be a secret: the component only draws it, and
+it is written into no label, log, message or debug output (the drawing itself can
+of course be read back). While the text is not
+there yet the same space holds a Spinner, so nothing moves when the code
+arrives. A text no code can hold (empty or too long) shows "Can't show the
+code." The web client loads the drawing library on first use, and offers "Try
+again" when that fails; both clients
+paint hard module edges (the native one on whole device pixels).
+
+|Prop|Values|Default|Meaning|
+|---|---|---|---|
+|`text`|text, or none while loading|none (required)|What the code holds. Never shown as text.|
+|`label`|text|none (required)|The accessible name of the code and of the wait. Say what to do with it, not what it holds.|
+|`size`|`sm`, `md`|`md`|`layout.codeSm` (160) or `layout.codeMd` (200) pixels square.|
+
+Stories: `kit-qr-code--states`, `kit-qr-code--states-light`,
+`kit-qr-code--states-tinted`.
+
 ## Skeleton
 
 A grey placeholder in the shape of content that is still loading.
@@ -1265,11 +1442,12 @@ that field.
 |`severity`|`info`, `success`, `warning`, `danger`|none (required)|What kind of message. It sets the icon and its colour. `danger` also has a `border.selected` border in `danger`, the invalid field's mark, so an error reads at a glance (web kit only so far).|
 |`title`|text|none|A bold first line.|
 |`children`|text or content|none (required)|The message.|
-|`action`|a `label` and an `onClick`|none|One action, shown as a text button under the message.|
+|`action`|a `label`, an `onClick` and an optional `variant` (`positive`)|none|One action, shown as a text button under the message. With `positive` it is a filled positive button, for answering a call. Android writes `positive = true` on the action; the desktop client has `positive_action`.|
 |`secondaryAction`|a `label` and an `onClick`|none|A second text button beside `action` (Join and Decline on an incoming call). It is a choice, not a dismiss: dismissing is `onClose`. The buttons wrap onto a second line when they do not fit.|
 |`onClose`|a function|none|Adds a Dismiss button. Without it the alert cannot be dismissed.|
 |`announce`|true, false|true|Whether screen readers speak it when it appears.|
-|`oneLine`|true, false|false|One line, for the banner row while a phone's on-screen keyboard is up: the title and the text run together and are cut with an ellipsis; the actions and Dismiss stay beside them. The whole text stays in the alert for screen readers. Web kit only so far.|
+|`oneLine`|true, false|false|One line, for the banner row while a phone's on-screen keyboard is up: the title and the text run together and are cut with an ellipsis; the actions and Dismiss stay beside them. The whole text stays in the alert for screen readers. The Android kit has it too.|
+|`compact`|true, false|false|Where height is short (Android kit only so far): tight padding, with `action` (drawn as its `icon` when it has one, the label said for it) and Dismiss beside it.|
 
 `warning` and `danger` interrupt screen readers when they appear. `info` and
 `success` wait for a pause. Screen readers speak a live message when it shows
@@ -1282,6 +1460,7 @@ Stories: `kit-alert--severities`, `kit-alert--severities-light`,
 `kit-alert--long-text`, `kit-alert--secondary-action`,
 `kit-alert--secondary-action-light`, `kit-alert--secondary-action-long`,
 `kit-alert--secondary-action-one-long`, `kit-alert--one-line`, `kit-alert--one-line-light`.
+The Android kit's compact form is its story `kit-alert-compact`.
 
 ## LoadState
 
@@ -1376,6 +1555,27 @@ Stories: `kit-toast--tones`, `kit-toast--tones-light`,
 `kit-toast--tones-tinted`, `kit-toast--long-message`; the region on the
 templates: `kit-toast-region--in-call` and the others listed in
 [Layouts](layouts.md#where-toasts-sit).
+
+## TransferStack
+
+The downloads that are running, in a card in the corner where toasts show, above
+them. Native client only: the web hands downloads to the browser.
+
+**Use it when** work goes on for long enough that a person may want to watch or
+stop it, and there can be several at once. **Do not use it when** you report a
+result. Use Toast.
+
+It draws up to three rows (name, LinearProgress, the amount or a state such as
+"Waiting for the server", Cancel), counts the rest ("and 2 more"), and can be
+hidden; its owner brings it back only for new work. Nothing in it is a live
+region: the owner announces the start, a wait and the end. The result is a
+normal Toast. A screen never renders it: its owner hands it to the toast area
+(`Toasts::set_standing`), so it sits clear of the composer and the call
+controls.
+
+Stories: `download-stack-one`, `download-stack-three`, `download-stack-five`,
+`download-stack-unknown-length`, `download-stack-waiting`,
+`download-stack-long-name`, `download-stack-light`, `download-stack-narrow`.
 
 ## ListRow
 
@@ -1631,15 +1831,16 @@ optional `inset`.
 |`fill`|true, false|false|In a row: this Stack takes the room the others leave, and text in it can cut with an ellipsis (`truncate`). Use it for the name and line beside an avatar. It is for a child of a row only.|
 |`align`|`stretch`, `start`|`stretch`|In a column: `start` keeps each child its own width (a Pill under a name), never wider than the Stack.|
 |`wrap`|true, false|false|In a row: children that do not fit go to the next line, each no wider than the row (a row of buttons or fields on a phone).|
+|`justify`|`start`, `center`|`start`|In a row: `center` puts the children in the middle of the width (a video's controls).|
 |`inset`|`xs`, `sm`, `md`, `lg`, `xl`|none|Space at both sides, from the space tokens. Use it to line text or a button up with inset content beside it (the reason and Stop under a soundboard's PickerGrid). Not for padding a whole panel: the Card, Popover or Sheet does that.|
 
 A row is for a few pieces that belong together on one line: an avatar, a name with
 its line under it, and a control at the end (a header, the user's card, a voice
 room's title). A list of things is still ListRows. A row centres its children on the
-cross axis; there is no justify. `wrap` lets a row of controls (two time fields, a
+cross axis; `justify` `center` puts them in the middle of the width. `wrap` lets a row of controls (two time fields, a
 few buttons) break onto more lines on a phone instead of overflowing.
 
-`direction`, `fill`, `align`, `wrap` and `inset` are web kit only so far; the native kit has not
+`direction`, `fill`, `align`, `wrap`, `justify` and `inset` are web kit only so far; the native kit has not
 caught up (see [Extending the system](extending.md#the-native-kit-is-catching-up)).
 
 Web kit only so far; the native kit has not caught up (see
@@ -2239,6 +2440,10 @@ reader cannot see. A screen never positions these itself.
 **Use it when** you build a channel, DM or thread conversation. **Do not use it**
 for a list that is not messages.
 
+A split call never gets less height than its content needs (its header and
+controls), however short the window: the list gives up room first (web only so
+far).
+
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
 |`header`|kit pieces|none|The conversation's header (Back, its name, buttons).|
@@ -2676,13 +2881,13 @@ confirmation too; keep the safe action first.
 |`children`|content|none|The body, such as a field. It sits between the description and the actions.|
 |`actions`|Buttons|none (required)|The buttons, safe action first.|
 |`initialFocus`|a ref|none|Where focus starts instead of the first action, for a dialog whose first step is in its body (a field to type in). GPUI: `focus_body()`, and `aria_note` adds a body line to what describes the dialog.|
-|`size`|`sm`, `md`|`sm`|The width. `sm` is 400 pixels and `md` is 560. On a narrow screen the dialog keeps the page gutter on both sides.|
+|`size`|`sm`, `md`, `lg`|`sm`|The width. `sm` is 400 pixels, `md` is 560 and `lg` is 1000 (a dialog built around a video or a timeline; web kit only so far). On a narrow screen the dialog keeps the page gutter on both sides.|
 |`scroll`|`dialog`, `body`|`dialog`|What scrolls when the content is taller than the screen: the whole box, or (`body`) only the content, so the title and the actions stay in view. Use `body` for a long form with a Save. Web only so far.|
 
 Stories: `kit-dialog--confirm`, `kit-dialog--with-content`,
 `kit-dialog--phone`, `kit-dialog--confirm-light`,
 `kit-dialog--confirm-tinted`, `kit-dialog--with-select`,
-`kit-dialog--from-card`, `kit-dialog--long-content`.
+`kit-dialog--from-card`, `kit-dialog--long-content`, `kit-dialog--large`.
 
 ## ConfirmDialog
 
@@ -2856,7 +3061,8 @@ a member list. Every part of a screen sits on an island.
 **Do not use it when** you want a block inside an island. Use Card. Do not put
 an island inside an island.
 
-An island has no border and is lifted by a shadow. It does not set the gap to
+An island is lifted by a shadow. It has no border, except in a high contrast
+theme, where the web draws its `edge` outline. It does not set the gap to
 the next island. The layout does. In a row of islands, give each one its width
 from the layout, because an island is only as wide as its content.
 

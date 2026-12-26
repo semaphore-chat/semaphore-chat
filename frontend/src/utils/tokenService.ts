@@ -9,7 +9,7 @@ import axios from "axios";
 import { getApiUrl } from "../config/env";
 import { logger } from "./logger";
 import { nextSessionRefreshDelayMs } from "./sessionRefreshPolicy";
-import { deviceIdHeaders } from "./deviceId";
+import { clearOwnSessionNeeded, deviceIdHeaders, isOwnSessionNeeded } from "./deviceId";
 import { claimComposerDrafts } from "../hooks/useComposerDraft";
 import type { SessionTerminatedReason } from "@semaphore-chat/shared";
 
@@ -30,8 +30,8 @@ const authFailureListeners: Set<AuthFailureListener> = new Set();
 /**
  * How a token refresh went:
  * - refreshed: a new access token
- * - rejected: the server refused the session (401/403), or a sign-out is
- *   still owed to it; only signing in again helps
+ * - rejected: the server refused the session (401/403), a sign-out is still
+ *   owed to it, or this app must sign in itself first; only signing in helps
  * - unavailable: no answer about the session (network error, 5xx, 429...);
  *   trying again later may work
  */
@@ -82,8 +82,12 @@ export const REFRESH_REQUEST_TIMEOUT_MS = 10_000;
 /** Web Lock that serializes refreshes across tabs of this origin. */
 export const REFRESH_LOCK_NAME = "semaphore:auth-refresh";
 
-/** Thrown when a refresh is not sent, or its token not kept, because a server sign-out is owed. */
-class SignOutOwedError extends Error {}
+/**
+ * Thrown when a refresh is not sent, or its token not kept, because the cookie's
+ * session must not be used here: a server sign-out is owed, or this is an app
+ * made by Safari that has not signed in yet (isOwnSessionNeeded).
+ */
+class UnusableSessionError extends Error {}
 
 // In-memory access token storage.
 // Stored in a module-scoped variable instead of localStorage to prevent
@@ -107,6 +111,8 @@ export function setAccessToken(token: string): void {
   // A new session (a deliberate sign-in, or a refresh, whose token is not kept
   // while a server sign-out is owed) supersedes the old one's owed sign-out.
   clearServerSignOutOwed();
+  // Likewise a sign-in in a Home Screen app: the cookie is its own now
+  clearOwnSessionNeeded();
   const userId = tokenUserId(token);
   if (userId) claimComposerDrafts(userId);
 }
@@ -290,7 +296,12 @@ async function performRefresh(): Promise<string> {
     // A sign-out the server never confirmed: the cookie may still hold the
     // signed-out session, which must not come back silently.
     if (isServerSignOutOwed()) {
-      throw new SignOutOwedError("A server sign-out is still owed; not refreshing");
+      throw new UnusableSessionError("A server sign-out is still owed; not refreshing");
+    }
+
+    // The cookie here may be a copy of Safari's: using it would end both
+    if (isOwnSessionNeeded()) {
+      throw new UnusableSessionError("This app has not signed in yet; not refreshing");
     }
 
     const refreshResponse = await axios.post<RefreshResponseBody>(
@@ -304,7 +315,7 @@ async function performRefresh(): Promise<string> {
       if (generation !== sessionGeneration) throw new SessionClearedError();
       // Looked at again: signing out while refreshing stays signed out
       if (isServerSignOutOwed()) {
-        throw new SignOutOwedError("Signed out while refreshing; dropping the token");
+        throw new UnusableSessionError("Signed out while refreshing; dropping the token");
       }
 
       const signedInAs = getAccessTokenUserId();
@@ -374,7 +385,7 @@ async function performRefreshWithCrossTabLock(): Promise<string> {
 
 /** Whether a refresh failure means the server refused the session. */
 function isRefusal(error: unknown): boolean {
-  if (error instanceof SignOutOwedError) return true;
+  if (error instanceof UnusableSessionError) return true;
   // No response (network error, timeout) is not a refusal
   const status = axios.isAxiosError(error) ? error.response?.status : undefined;
   return status === 401 || status === 403;

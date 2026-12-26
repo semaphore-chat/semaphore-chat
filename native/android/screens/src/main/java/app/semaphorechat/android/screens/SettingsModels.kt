@@ -7,6 +7,9 @@
 
 package app.semaphorechat.android.screens
 
+import app.semaphorechat.android.kit.RadioOption
+import app.semaphorechat.android.kit.SelectOption
+import app.semaphorechat.android.kit.ThemeOption
 import app.semaphorechat.android.kit.voice.VideoSurface
 import androidx.compose.ui.graphics.ImageBitmap
 
@@ -80,6 +83,8 @@ object SettingsText {
     const val UNTIL = "Until"
 
     // Appearance.
+    const val THEMES_LOADING = "Loading themes"
+    const val LOAD_FAILED_BODY = "Check your connection and try again."
     const val APPEARANCE_DESCRIPTION = "Pick a color and the app works out the rest. Changes apply as you go."
     const val COLOUR_HELPER = "Any color works: the app keeps text readable on it."
     const val COLOUR_ERROR = "Use a color like #8e75ff."
@@ -97,6 +102,7 @@ object SettingsText {
     const val PRIVACY_FAILED = "Couldn't load your privacy settings"
     const val PRIVACY_FAILED_BODY = "Check your connection and try again."
     const val PRIVACY_HELD_OFF = "Couldn't save the setting. Pictures from other sites stay off on this device until it saves."
+    const val REPLAY_SAVING = "Saving…"
     const val PRIVACY_SAVE_FAILED = "Couldn't save the setting. Try again."
 
     // Sessions.
@@ -216,12 +222,29 @@ data class PrivacyModel(
     val saving: Boolean = false,
     val heldOff: Boolean = false,
     val saveFailed: Boolean = false,
+    /** "Keep my voice out of replays"; null until core has been read. */
+    val replay: ReplayVoiceModel? = null,
+)
+
+/**
+ * "Keep my voice out of replays" as core has it (`ReplayVoiceSetting`), with its words. Not
+ * [available] until loaded, or on a server that doesn't know it. [on] isn't saved while
+ * [saving]. [problem]: why it can't be used, or that the last choice wasn't saved.
+ */
+data class ReplayVoiceModel(
+    val label: String,
+    val note: String,
+    val available: Boolean = false,
+    val on: Boolean = false,
+    val saving: Boolean = false,
+    val problem: String? = null,
 )
 
 class PrivacyActions(
     val onSet: (Boolean) -> Unit = {},
     val onRetrySave: () -> Unit = {},
     val onRetryRead: () -> Unit = {},
+    val onKeepVoiceOut: (Boolean) -> Unit = {},
 )
 
 /** A result said above a section's content, until dismissed (the web's toasts). */
@@ -445,15 +468,55 @@ private val HEX = Regex("#[0-9a-fA-F]{6}")
 /** `#rrggbb`, which is all core takes. */
 fun validColour(text: String): Boolean = HEX.matches(text.trim())
 
+/** Whether the server's appearance is here to show. */
+enum class AppearanceLoad { Loading, Failed, Ready }
+
+/** The Custom controls under a grid: what they show ([strength] is the tint in hundredths). */
+data class ThemeCustomModel(
+    val background: String,
+    val accent: String,
+    val strength: String,
+    val shade: String,
+    val shades: List<SelectOption>,
+    /** A look is stored, so there is something to reset. */
+    val stored: Boolean = false,
+    val accentNote: String? = null,
+)
+
+/** One mode's grid ([selected] the marked tile's key) and what goes under it. */
+data class ThemeGridModel(
+    val mode: ModeChoice,
+    val tiles: List<ThemeOption>,
+    val selected: String? = null,
+    /** "Start from this theme" is offered: a named theme is marked. */
+    val canStart: Boolean = false,
+    val copyNote: String? = null,
+    val custom: ThemeCustomModel? = null,
+)
+
+/** The grids in the order shown, and the strengths to choose from. */
+data class ThemesModel(val grids: List<ThemeGridModel>, val strengths: List<RadioOption>)
+
+/** A change of one Custom control. */
+sealed interface CustomChange {
+    data class Background(val hex: String) : CustomChange
+    data class Accent(val hex: String) : CustomChange
+    data class Strength(val value: String) : CustomChange
+    data class Shade(val value: String) : CustomChange
+}
+
 /**
  * The appearance as the section shows it. [mode] is the mode in effect (the system's while
- * [matchSystem]).
+ * [matchSystem]). [themes] is null on a server without them, which keeps one color and intensity.
  */
 data class AppearanceModel(
     val mode: ModeChoice = ModeChoice.Dark,
     val matchSystem: Boolean = false,
     val colourHex: String = "#8b5cf6",
     val intensity: IntensityChoice = IntensityChoice.Minimal,
+    val load: AppearanceLoad = AppearanceLoad.Ready,
+    val saveFailed: Boolean = false,
+    val themes: ThemesModel? = null,
 )
 
 class AppearanceActions(
@@ -461,6 +524,12 @@ class AppearanceActions(
     val onMatchSystem: (Boolean) -> Unit = {},
     val onColour: (String) -> Unit = {},
     val onIntensity: (IntensityChoice) -> Unit = {},
+    val onTheme: (ModeChoice, String) -> Unit = { _, _ -> },
+    val onStart: (ModeChoice) -> Unit = {},
+    val onCustom: (ModeChoice, CustomChange) -> Unit = { _, _ -> },
+    val onReset: (ModeChoice) -> Unit = {},
+    val onRetrySave: () -> Unit = {},
+    val onRetryRead: () -> Unit = {},
 )
 
 // ----- voice & video -------------------------------------------------------------------------------

@@ -110,7 +110,8 @@ mod tests {
             .update_window(window, |_, window, cx| {
                 root.update(cx, |root, cx| {
                     // No core, as before the services are up.
-                    root.services = None;
+                    root.server_root
+                        .update(cx, |server, _| server.services = None);
                     root.build_account(window, cx);
                     root.appearance_tab(cx).expect("the settings screen")
                 })

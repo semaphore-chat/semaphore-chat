@@ -3,6 +3,7 @@
  * (spotlight): without it adaptiveStream sends the layer that fits the element.
  */
 import { describe, expect, it, vi } from 'vitest';
+import { screen } from '@testing-library/react';
 import { renderWithKit } from '../../../test-utils/renderWithKit';
 import { RoomTile, type RoomTileStage } from '../../../../shell/lounge/screens/room/RoomTile';
 import { FOCUSED_SCREEN_SHARE_PIXEL_DENSITY } from '../../../../utils/screenShareViewQuality';
@@ -19,7 +20,7 @@ const fakeTrack = () => ({
   updateDimensions: vi.fn(),
 });
 
-const stage: RoomTileStage = { watch: vi.fn(), stopWatchingTile: vi.fn(), setFocus: vi.fn() };
+const stage: RoomTileStage = { watch: vi.fn(), stopWatchingTile: vi.fn() };
 
 const share = (track: ReturnType<typeof fakeTrack>): StageTile => ({
   id: 'u1:screen',
@@ -52,5 +53,15 @@ describe('RoomTile: a screen share on stage', () => {
     const track = fakeTrack();
     renderWithKit(<RoomTile tile={{ ...share(track), kind: 'camera' }} stage={stage} focused />);
     expect(track.updateDimensions).not.toHaveBeenCalled();
+  });
+});
+
+describe('RoomTile: full screen', () => {
+  it.each([
+    ['a watched share', false, true],
+    ['your own share', true, false],
+  ])('offers it for %s: %s', (_name, isLocal, offered) => {
+    renderWithKit(<RoomTile tile={{ ...share(fakeTrack()), isLocal }} stage={stage} />);
+    expect(screen.queryAllByRole('button', { name: 'Full screen' })).toHaveLength(offered ? 1 : 0);
   });
 });

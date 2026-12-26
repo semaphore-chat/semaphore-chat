@@ -4,6 +4,7 @@
  */
 import { useCallback, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { format } from 'date-fns';
 import {
   channelsControllerFindAllForCommunityOptions,
   communityControllerFindAllMineOptions,
@@ -20,6 +21,7 @@ import { getApiUrl } from '../config/env';
 import { getAccessToken } from '../utils/tokenService';
 import { fetchWithSession } from '../utils/authenticatedFetch';
 import { getErrorMessage } from '../utils/format';
+import { saveFile } from '../utils/saveFile';
 import { invalidateClipQueries } from '../utils/queryInvalidation';
 import { logger } from '../utils/logger';
 import type { Community } from '../types/community.type';
@@ -33,6 +35,16 @@ export function formatClipDuration(seconds: number): string {
   const mins = Math.floor(seconds / 60);
   const secs = seconds % 60;
   return mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
+}
+
+/** What a clip is called when its owner gives it no name: "Replay, Dec 25, 8:06 PM", in local time. */
+export function defaultClipName(captured: Date): string {
+  return `Replay, ${format(captured, 'MMM d, h:mm a')}`;
+}
+
+/** A clip's name on screen; one captured before clips had names gets the default for its time. */
+export function clipTitle(clip: Pick<Clip, 'name' | 'capturedAt'>): string {
+  return clip.name ?? defaultClipName(new Date(clip.capturedAt));
 }
 
 /** Your own clips when `isOwn`, else `userId`'s public ones. */
@@ -51,7 +63,10 @@ export function useClips(userId: string, isOwn: boolean) {
   };
 }
 
-/** What can be done to a clip. Visibility and download report themselves; `remove` rejects for the caller. */
+/**
+ * What can be done to a clip. Visibility and download report themselves (`togglePublic` answers whether it
+ * worked); `remove` and `rename` reject for the caller.
+ */
 export function useClipActions() {
   const queryClient = useQueryClient();
   const onSuccess = () => invalidateClipQueries(queryClient);
@@ -65,10 +80,19 @@ export function useClipActions() {
       try {
         await updateClip({ path: { clipId }, body: { isPublic: !currentValue } });
         showNotice(!currentValue ? 'Clip is now visible on your profile' : 'Clip is now private', 'success');
+        return true;
       } catch (err) {
         logger.error('Failed to update clip visibility:', err);
         showNotice(getErrorMessage(err, 'Failed to update clip visibility'), 'error');
+        return false;
       }
+    },
+    [updateClip],
+  );
+
+  const rename = useCallback(
+    async (clipId: string, name: string) => {
+      await updateClip({ path: { clipId }, body: { name } });
     },
     [updateClip],
   );
@@ -90,25 +114,15 @@ export function useClipActions() {
 
       setDownloadingClipId(clip.id);
       try {
-        const response = await fetchWithSession(getApiUrl(clip.downloadUrl));
-        if (!response.ok) {
-          logger.error('Failed to download clip:', response.status, response.statusText);
-          showNotice('Failed to download clip', 'error');
-          return;
-        }
-
-        const blob = await response.blob();
-        const blobUrl = URL.createObjectURL(blob);
-        try {
-          const link = document.createElement('a');
-          link.href = blobUrl;
-          link.download = clip.filename;
-          document.body.appendChild(link);
-          link.click();
-          document.body.removeChild(link);
-        } finally {
-          URL.revokeObjectURL(blobUrl);
-        }
+        const outcome = await saveFile(`clip:${clip.id}`, clip.filename, async () => {
+          const response = await fetchWithSession(getApiUrl(clip.downloadUrl));
+          if (!response.ok) {
+            logger.error('Failed to download clip:', response.status, response.statusText);
+            throw new Error('Failed to download clip');
+          }
+          return response.blob();
+        });
+        if (outcome === 'tap-again') showNotice('The clip is ready. Press Download again to save it.', 'info');
       } catch (err) {
         logger.error('Failed to download clip:', err);
         showNotice(getErrorMessage(err, 'Failed to download clip'), 'error');
@@ -119,7 +133,7 @@ export function useClipActions() {
     [],
   );
 
-  return { togglePublic, remove, download, downloadingClipId };
+  return { togglePublic, rename, remove, download, downloadingClipId };
 }
 
 /** Sharing a clip to a channel of one of your communities, or to a DM. */

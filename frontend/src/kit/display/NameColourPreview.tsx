@@ -1,6 +1,6 @@
 import { useContext, type JSX } from 'react';
 import { tokens } from '../../theme/generated/tokens';
-import { derivePalette, type ModeName } from '../../theme/derive/derivePalette';
+import type { ModeName } from '../../theme/derive/derivePalette';
 import { roleColour } from '../../theme/derive/roleColour';
 import { KitAppearanceContext } from '../theme/KitAppearance';
 
@@ -17,17 +17,16 @@ const MODES: readonly { mode: ModeName; label: string }[] = [
 ];
 
 /**
- * A name in its role colour as it will look on the dark and on the light theme, whichever is on now. Both are derived
- * from the colour and intensity of the `KitProvider` it is in.
+ * A name in its role colour as it will look on the dark and on the light theme, whichever is on now: the two palettes
+ * of the `KitProvider` it is in.
  */
 export function NameColourPreview({ name, colour }: NameColourPreviewProps): JSX.Element {
-  const appearance = useContext(KitAppearanceContext);
-  if (appearance === null) throw new Error('Kit components must be rendered inside <KitProvider>.');
-  const { base, intensity } = appearance;
+  const paletteFor = useContext(KitAppearanceContext);
+  if (paletteFor === null) throw new Error('Kit components must be rendered inside <KitProvider>.');
   return (
     <div role="group" aria-label="Name preview" style={{ display: 'flex', flexWrap: 'wrap', gap: tokens.space.sm, minWidth: 0 }}>
       {MODES.map(({ mode, label }) => {
-        const palette = derivePalette(base, mode, intensity);
+        const palette = paletteFor(mode);
         return (
           <div
             key={mode}

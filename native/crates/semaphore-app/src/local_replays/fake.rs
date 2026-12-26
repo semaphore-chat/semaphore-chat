@@ -1,0 +1,325 @@
+//! A recording engine for tests: it keeps real recordings (pushed pictures, no encoder), and
+//! notes what it was asked.
+
+use super::{Kept, Recordings, Taken, lock};
+use semaphore_media_livekit::{ReplayOptions, ReplayState, ReplayStatus};
+use semaphore_replay::{ClipError, ClipOptions, Limits, Recorder, Snapshot};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, Weak};
+use std::thread::ThreadId;
+use std::time::{Duration, Instant};
+
+/// Longer than anything here takes: a wait that runs out fails its test.
+pub const LIMIT: Duration = Duration::from_secs(10);
+
+/// A folder of its own, removed when the test ends.
+pub struct Folder(pub PathBuf);
+
+impl Folder {
+    pub fn new() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "semaphore-app-replays-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).expect("a test folder");
+        Self(path)
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Waits for `condition`, by polling.
+pub fn until(what: &str, mut condition: impl FnMut() -> bool) {
+    let deadline = Instant::now() + LIMIT;
+    while !condition() {
+        assert!(Instant::now() < deadline, "timed out: {what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// A recorder with `seconds + 1` pictures, a second apart.
+pub fn recorder(folder: &Path, seconds: u64) -> Arc<Recorder> {
+    let limits = Limits {
+        min_free_to_start: 0,
+        min_free_after: 0,
+        ..Limits::default()
+    };
+    let recorder = Arc::new(Recorder::open(folder, limits).expect("a recorder"));
+    push(&recorder, 0..=seconds);
+    recorder
+}
+
+/// A picture for each of `seconds` on the recording's own clock: nothing waits for them to pass.
+fn push(recorder: &Recorder, seconds: std::ops::RangeInclusive<u64>) {
+    for second in seconds {
+        let picture = [
+            0, 0, 0, 1, 0x67, 0x42, 0xc0, 0x1f, 0, 0, 0, 1, 0x68, 0xce, 0x3c, 0x80, 0, 0, 0, 1,
+            0x65, 0x88, 0x84, 0x00,
+        ];
+        recorder.push_video(second * 1_000_000, 640, 360, true, &picture);
+    }
+    // Waits for the writer.
+    drop(recorder.snapshot());
+}
+
+/// Says on which thread the engine's hold went.
+struct DropNote(Arc<Mutex<Vec<ThreadId>>>);
+
+impl Drop for DropNote {
+    fn drop(&mut self) {
+        lock(&self.0).push(std::thread::current().id());
+    }
+}
+
+struct Running {
+    id: u64,
+    recorder: Arc<Recorder>,
+    keeps: Vec<Weak<Mutex<Option<Taken>>>>,
+}
+
+#[derive(Default)]
+struct State {
+    options: bool,
+    /// What the engine was last told to keep.
+    limits: Option<Limits>,
+    voices: Vec<bool>,
+    running: Option<Running>,
+    last_id: u64,
+    full: bool,
+}
+
+pub struct Fake {
+    pub folder: Folder,
+    state: Mutex<State>,
+    /// Snapshots taken of a running recording.
+    pub snapshots: AtomicUsize,
+    /// Looks at the status.
+    pub looks: AtomicUsize,
+    /// The threads that dropped what was held.
+    pub dropped: Arc<Mutex<Vec<ThreadId>>>,
+    /// The free space every disk says it has.
+    pub free: AtomicU64,
+    /// A writer that waits to be called off.
+    pub slow_writer: AtomicBool,
+    /// Whether the writer says voices went into its clips.
+    pub voices_in_clip: AtomicBool,
+    /// Clips begun, and clips the writer was told to stop.
+    pub writes: AtomicUsize,
+    pub called_off: AtomicUsize,
+    /// Run once, as the engine is next switched on or off and before it takes it.
+    pub as_recording_is_set: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// The inode of the last clip written.
+    pub clip_inode: AtomicU64,
+    /// Where the last clip written was asked to start.
+    pub clip_start: AtomicU64,
+}
+
+impl Fake {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self {
+            folder: Folder::new(),
+            state: Mutex::default(),
+            snapshots: AtomicUsize::new(0),
+            looks: AtomicUsize::new(0),
+            dropped: Arc::default(),
+            free: AtomicU64::new(u64::MAX),
+            slow_writer: AtomicBool::new(false),
+            voices_in_clip: AtomicBool::new(false),
+            writes: AtomicUsize::new(0),
+            called_off: AtomicUsize::new(0),
+            clip_inode: AtomicU64::new(0),
+            clip_start: AtomicU64::new(0),
+            as_recording_is_set: Mutex::default(),
+        })
+    }
+
+    /// Whether the engine is switched on.
+    pub fn recording_on(&self) -> bool {
+        lock(&self.state).options
+    }
+
+    pub fn voices_asked(&self) -> Vec<bool> {
+        lock(&self.state).voices.clone()
+    }
+
+    /// A share starts and records `seconds`. Its recording's id.
+    pub fn share(&self, seconds: u64) -> u64 {
+        self.end_share();
+        let recorder = recorder(&self.folder.0.join("engine"), 0);
+        if let Some(limits) = lock(&self.state).limits.clone() {
+            recorder.set_keep(limits.keep, limits.max_total_bytes);
+        }
+        push(&recorder, 1..=seconds);
+        let mut state = lock(&self.state);
+        state.last_id += 1;
+        let id = state.last_id;
+        state.full = false;
+        state.running = Some(Running {
+            id,
+            recorder,
+            keeps: Vec::new(),
+        });
+        id
+    }
+
+    /// The running share records on, to `seconds` from its start.
+    pub fn record_until(&self, from: u64, seconds: u64) {
+        let state = lock(&self.state);
+        let running = state.running.as_ref().expect("a share");
+        push(&running.recorder, from..=seconds);
+    }
+
+    /// What the engine was last told to keep.
+    pub fn limits(&self) -> Option<Limits> {
+        lock(&self.state).limits.clone()
+    }
+
+    /// The running share's picture, in whole seconds.
+    pub fn recorded_seconds(&self) -> u64 {
+        let state = lock(&self.state);
+        let running = state.running.as_ref().expect("a share");
+        let (first, last) = running.recorder.video_span().expect("pictures");
+        (last - first) / 1_000_000
+    }
+
+    /// The running recording's disk is full.
+    pub fn fill_disk(&self) {
+        lock(&self.state).full = true;
+    }
+
+    /// The share ends: who keeps the recording gets its files.
+    pub fn end_share(&self) {
+        let Some(running) = lock(&self.state).running.take() else {
+            return;
+        };
+        for keep in running.keeps.iter().filter_map(Weak::upgrade) {
+            *lock(&keep) = self.taken(&running);
+        }
+        running.recorder.stop();
+    }
+
+    fn taken(&self, running: &Running) -> Option<Taken> {
+        Some(Taken {
+            recording: running.id,
+            snapshot: Arc::new(running.recorder.snapshot()?),
+            held: Box::new((DropNote(self.dropped.clone()), running.recorder.clone())),
+        })
+    }
+}
+
+struct FakeKept(Arc<Mutex<Option<Taken>>>);
+
+impl Kept for FakeKept {
+    fn take(&self, _wait: Duration) -> Option<Taken> {
+        lock(&self.0).take()
+    }
+}
+
+impl Recordings for Fake {
+    fn record(&self, options: Option<ReplayOptions>) {
+        let first = lock(&self.as_recording_is_set).take();
+        if let Some(run) = first {
+            run();
+        }
+        let on = options.is_some();
+        {
+            let mut state = lock(&self.state);
+            state.options = on;
+            if let Some(options) = options {
+                state.limits = Some(options.limits);
+            }
+        }
+        if !on {
+            self.end_share();
+        }
+    }
+
+    fn set_voices(&self, on: bool) {
+        lock(&self.state).voices.push(on);
+    }
+
+    fn set_limits(&self, limits: Limits) {
+        let mut state = lock(&self.state);
+        if let Some(running) = &state.running {
+            running
+                .recorder
+                .set_keep(limits.keep, limits.max_total_bytes);
+        }
+        state.limits = Some(limits);
+    }
+
+    fn status(&self) -> ReplayStatus {
+        self.looks.fetch_add(1, Ordering::SeqCst);
+        let state = lock(&self.state);
+        let running = state.running.as_ref();
+        ReplayStatus {
+            state: match running {
+                Some(_) if state.full => ReplayState::DiskFull,
+                Some(_) => ReplayState::Recording,
+                None => ReplayState::Stopped,
+            },
+            recording: state.last_id,
+            video_us: running.and_then(|running| running.recorder.video_span()),
+            ..ReplayStatus::default()
+        }
+    }
+
+    fn snapshot(&self) -> Option<Taken> {
+        let state = lock(&self.state);
+        let taken = self.taken(state.running.as_ref()?)?;
+        self.snapshots.fetch_add(1, Ordering::SeqCst);
+        Some(taken)
+    }
+
+    fn keep(&self, recording: u64) -> Option<Box<dyn Kept>> {
+        let mut state = lock(&self.state);
+        let running = state.running.as_mut().filter(|r| r.id == recording)?;
+        let slot = Arc::new(Mutex::new(None));
+        running.keeps.push(Arc::downgrade(&slot));
+        Some(Box::new(FakeKept(slot)))
+    }
+
+    fn write_clip(
+        &self,
+        _: &Snapshot,
+        options: &ClipOptions,
+        path: &Path,
+        cancel: &AtomicBool,
+    ) -> Result<bool, ClipError> {
+        self.writes.fetch_add(1, Ordering::SeqCst);
+        self.clip_start.store(options.start_us, Ordering::SeqCst);
+        if self.slow_writer.load(Ordering::SeqCst) {
+            let deadline = Instant::now() + LIMIT;
+            while !cancel.load(Ordering::SeqCst) {
+                if Instant::now() > deadline {
+                    // Never called off: the clip is finished, as a real writer would.
+                    std::fs::write(path, b"clip")?;
+                    return Ok(self.voices_in_clip.load(Ordering::SeqCst));
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            self.called_off.fetch_add(1, Ordering::SeqCst);
+            return Err(ClipError::Cancelled);
+        }
+        std::fs::write(path, b"clip")?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt as _;
+            self.clip_inode
+                .store(std::fs::metadata(path)?.ino(), Ordering::SeqCst);
+        }
+        Ok(self.voices_in_clip.load(Ordering::SeqCst))
+    }
+
+    fn free_bytes(&self, _: &Path) -> std::io::Result<u64> {
+        Ok(self.free.load(Ordering::SeqCst))
+    }
+}

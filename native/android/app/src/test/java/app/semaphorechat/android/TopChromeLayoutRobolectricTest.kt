@@ -2,6 +2,13 @@
 
 package app.semaphorechat.android
 
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.platform.LocalDensity
+import app.semaphorechat.android.kit.voice.CallBarText
+import app.semaphorechat.android.kit.KitText
+import app.semaphorechat.android.screens.ReplayNoticeItem
+import app.semaphorechat.android.screens.ReplayNotices
 import android.app.Application
 import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
@@ -68,7 +75,7 @@ class TopChromeLayoutRobolectricTest {
 
     @Composable
     private fun Page() {
-        SemaphoreTheme(KitPalette.fromPacked(List(16) { 0x808080FFL }, dark = true)) {
+        SemaphoreTheme(KitPalette.fromPacked(List(17) { 0x808080FFL }, dark = true)) {
             KitRoot {
                 TopChromeLayout(
                     chrome = {
@@ -127,7 +134,7 @@ class TopChromeLayoutRobolectricTest {
 
     @Composable
     private fun Themed(content: @Composable () -> Unit) {
-        SemaphoreTheme(KitPalette.fromPacked(List(16) { 0x808080FFL }, dark = true)) { KitRoot { content() } }
+        SemaphoreTheme(KitPalette.fromPacked(List(17) { 0x808080FFL }, dark = true)) { KitRoot { content() } }
     }
 
     // A phone on its side with the keyboard up has little height: the rows scroll in their share.
@@ -157,6 +164,63 @@ class TopChromeLayoutRobolectricTest {
         assertEquals(112f, composer.height, 1f)
         assertTrue("composer $composer under header $header", composer.top >= header.bottom)
         assertTrue("composer above the keyboard: $composer", composer.bottom <= 822 - keyboard)
+    }
+
+    // The largest font on a small phone, a long list of people recording.
+    private fun muteAndLeaveStayWholeUnderTheReplayCard(keyboard: Int) {
+        val people = listOf("A person with a very long display name", "Priya Raman", "Sam Okafor", "Noor Haddad")
+        val items = people.map { ReplayNoticeItem(it, "$it's replay includes voices") }
+        show(statusBar = 48, keyboard = keyboard) {
+            Themed {
+                val density = LocalDensity.current
+                CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                    TopChromeLayout(
+                        chrome = {},
+                        bar = { CallBar("Lounge", "Connected", muted = false, deafened = false, onMute = {}, onDeafen = {}, onLeave = {}, onResume = {}) },
+                        notice = { short ->
+                            ReplayNotices(items, "Replay includes voices: " + people.joinToString(), {}, {}, Modifier.testTag("card"), short)
+                        },
+                    ) {
+                        Box(Modifier.fillMaxSize().safeDrawingPadding().testTag("page"))
+                    }
+                }
+            }
+        }
+        val window = rule.onRoot().fetchSemanticsNode().boundsInRoot
+        for (button in listOf(CallBarText.MUTE, CallBarText.LEAVE)) {
+            val node = rule.onNodeWithContentDescription(button).fetchSemanticsNode()
+            assertEquals("$button is clipped", node.size.height.toFloat(), node.boundsInRoot.height, 1f)
+            assertTrue("$button is under the keyboard", node.boundsInRoot.bottom <= window.bottom - keyboard)
+        }
+        // Dismiss is at the card's top, so it shows whole even where the card has to scroll.
+        val dismiss = rule.onNodeWithContentDescription(KitText.DISMISS).fetchSemanticsNode()
+        assertEquals("Dismiss is clipped", dismiss.size.height.toFloat(), dismiss.boundsInRoot.height, 1f)
+        val card = bounds("card")
+        assertTrue("the card takes at most a third: $card", card.height <= window.height / 3 + 1)
+        // There is little height at this font size: core's one line, with or without the keyboard.
+        rule.onNodeWithText("Replay includes voices:", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h800dp-xhdpi")
+    fun theReplayCardLeavesMuteAndLeaveAtTheLargestFont() = muteAndLeaveStayWholeUnderTheReplayCard(keyboard = 0)
+
+    @Test
+    @Config(qualifiers = "w360dp-h800dp-xhdpi")
+    fun theReplayCardLeavesMuteAndLeaveOverTheKeyboard() = muteAndLeaveStayWholeUnderTheReplayCard(keyboard = 640)
+
+    @Test
+    @Config(qualifiers = "w360dp-h800dp-xhdpi")
+    fun theReplayCardSaysEachPersonWhereThereIsHeightForIt() {
+        show(statusBar = 48) {
+            Themed {
+                val items = listOf(ReplayNoticeItem("mike", "Mike's replay includes voices"))
+                TopChromeLayout(chrome = {}, notice = { short -> ReplayNotices(items, "the line", {}, {}, short = short) }) {
+                    Box(Modifier.fillMaxSize())
+                }
+            }
+        }
+        rule.onNodeWithText("Mike's replay includes voices").assertIsDisplayed()
     }
 
     // Without the keyboard there is room for a ringing call with its buttons.

@@ -10,7 +10,7 @@
  * follows it. A save refused because someone else changed the permissions keeps both changes (`rebaseDraft`). Mount it with a fresh `key` each time it opens (`useChannelEditor`).
  */
 import { useCallback, useEffect, useId, useState, type JSX } from 'react';
-import { Alert, Button, Stack, Tabs, Text, TextField, tabElementId, useConfirmDestructive } from '../../../../kit';
+import { Alert, Button, SelectField, Stack, Tabs, Text, TextField, tabElementId, useConfirmDestructive } from '../../../../kit';
 import {
   CHANNEL_NAME_MAX,
   ChannelSaveError,
@@ -18,6 +18,7 @@ import {
   channelNameTaken,
   channelSaveMessage,
   channelUpdateBody,
+  slowmodeOptions,
   asRows,
   storedSetLines,
   useChannelPresetData,
@@ -67,8 +68,13 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
   const canView = () => can('view');
   const showWebhooks = webhooks && channel.type === 'TEXT';
   const [tab, setTab] = useState<EditTab>('general');
-  const [base, setBase] = useState<ChannelBase>(() => ({ name: channel.name, isPrivate: channel.isPrivate }));
+  const [base, setBase] = useState<ChannelBase>(() => ({
+    name: channel.name,
+    isPrivate: channel.isPrivate,
+    slowmodeSeconds: channel.slowmodeSeconds,
+  }));
   const [name, setName] = useState(channel.name);
+  const [slowmode, setSlowmode] = useState(channel.slowmodeSeconds);
   // Null while the switch is untouched: it shows the stored privacy
   const [privacy, setPrivacy] = useState<boolean | null>(null);
   const [presetBase, setPresetBase] = useState<PresetBase | null>(null);
@@ -117,7 +123,7 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
   const isPrivate = privacy ?? basePrivate;
   const privacyChanged = managePermissions && isPrivate !== basePrivate;
   // The privacy is saved with the permissions
-  const body = channelUpdateBody(name, base.name);
+  const body = channelUpdateBody(name, base.name, channel.type === 'TEXT' ? slowmode : base.slowmodeSeconds, base.slowmodeSeconds);
   const presetDirty =
     managePermissions && preset !== null && presetBase !== null && accessChanged(preset, presetBase.stored, storedRows, roles, actor);
   const permissionsDirty = presetDirty || privacyChanged;
@@ -184,7 +190,11 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
     try {
       await save(channel.id, { body, preset: change, expectedRevision: presetBase?.revision }, () =>
         // A retry of the other half starts from what is stored now
-        setBase({ name: name.trim(), isPrivate: basePrivate }),
+        setBase({
+          name: name.trim(),
+          isPrivate: basePrivate,
+          slowmodeSeconds: channel.type === 'TEXT' ? slowmode : base.slowmodeSeconds,
+        }),
       );
       onClose();
     } catch (cause) {
@@ -257,24 +267,36 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
     panel = <ChannelWebhooksPanel channelId={channel.id} secretUrl={webhookSecret} onSecretUrlChange={setWebhookSecret} />;
   } else {
     panel = (
-      <TextField
-        label="Channel name"
-        value={name}
-        onChange={(next) => {
-          setName(next);
-          setNameFailure(null);
-        }}
-        required
-        maxLength={CHANNEL_NAME_MAX + 20}
-        error={nameFailure ?? (tried ? (nameError ?? undefined) : undefined)}
-        disabled={saving}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter') {
-            event.preventDefault();
-            void submit();
-          }
-        }}
-      />
+      <Stack gap="lg">
+        <TextField
+          label="Channel name"
+          value={name}
+          onChange={(next) => {
+            setName(next);
+            setNameFailure(null);
+          }}
+          required
+          maxLength={CHANNEL_NAME_MAX + 20}
+          error={nameFailure ?? (tried ? (nameError ?? undefined) : undefined)}
+          disabled={saving}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              void submit();
+            }
+          }}
+        />
+        {channel.type === 'TEXT' && (
+          <SelectField
+            label="Slow mode"
+            helper="How long members wait between messages."
+            value={String(slowmode)}
+            onChange={(next) => setSlowmode(Number(next))}
+            options={slowmodeOptions(base.slowmodeSeconds, slowmode).map(({ seconds, label }) => ({ value: String(seconds), label }))}
+            disabled={saving}
+          />
+        )}
+      </Stack>
     );
   }
 

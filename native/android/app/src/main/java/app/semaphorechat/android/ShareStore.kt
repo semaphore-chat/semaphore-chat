@@ -266,7 +266,7 @@ fun failureText(failures: List<Pair<String, ShareFailure>>, perFileLimit: Long):
         ShareFailure.Unreadable, ShareFailure.Stalled -> "Couldn't read \"$shown\""
         ShareFailure.TooLarge -> fileTooLarge(shown, fileSizeText(perFileLimit))
         ShareFailure.TotalTooLarge -> "These files are too large to share at once (max ${fileSizeText(SHARE_TOTAL_BYTES)})"
-        ShareFailure.NoSpace -> "Not enough free space on this phone for \"$shown\""
+        ShareFailure.NoSpace -> noSpaceText(shown)
     }
     val more = failures.size - 1
     return if (more > 0) "$first and $more more" else first

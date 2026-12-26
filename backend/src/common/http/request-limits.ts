@@ -5,7 +5,8 @@ import type { NextFunction, Request, Response } from 'express';
  * How long a client may take to send a whole request, headers and body. Node's
  * default of 5 minutes fails any large upload on a slow connection wherever
  * the reverse proxy streams the body through (Caddy does): 500 MB needs about
- * 14 Mbit/s to arrive in 5 minutes. 2 hours fits 500 MB at 0.6 Mbit/s. It
+ * 14 Mbit/s to arrive in 5 minutes. 2 hours fits 1 GB at 1.2 Mbit/s, and the
+ * largest limit an admin can set (2047 MB) at 2.4 Mbit/s. It
  * does not limit responses (downloads, long polls) or websockets.
  */
 export const REQUEST_TIMEOUT_MS = 2 * 60 * 60 * 1000;

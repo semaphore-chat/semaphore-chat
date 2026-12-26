@@ -80,6 +80,7 @@ export class ReplayClipOutcomeService {
         ServerEvents.REPLAY_CLIP_FAILED,
         {
           jobId,
+          clipId: clip.clipId,
           error: `Your clip was saved to your library but not posted: ${notPosted}`,
         },
       );

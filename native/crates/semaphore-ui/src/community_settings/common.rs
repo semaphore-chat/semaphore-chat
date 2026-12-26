@@ -437,6 +437,6 @@ pub(crate) fn stored_image(
 ) -> Option<Img> {
     let file_id = file_id?;
     let images = cx.try_global::<crate::kit::AvatarImages>()?;
-    let resource = hint.apply((images.resolve)(file_id)?);
+    let resource = hint.apply(images.get(file_id)?);
     Some(img(ImageSource::Resource(resource)).image_cache(&images.cache))
 }

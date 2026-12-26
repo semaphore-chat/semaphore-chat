@@ -196,16 +196,21 @@ export const NOT_FOUND_NOTICE: Partial<VoiceNotice> = {
 };
 
 /** A track whose picture is a canvas stream (a story stand-in for a LiveKit video track). */
-export function canvasTrack(colour: string, text: string): CallVideoTrack {
+export function canvasTrack(
+  colour: string,
+  text: string,
+  /** The picture's size, and the frame rate its stats report (none: stats that do not say yet). */
+  { width = 640, height = 360, fps }: { width?: number; height?: number; fps?: number } = {},
+): CallVideoTrack & { getRTCStatsReport(): Promise<RTCStatsReport> } {
   let stream: MediaStream | null = null;
   const make = () => {
     const canvas = document.createElement('canvas');
-    canvas.width = 640;
-    canvas.height = 360;
+    canvas.width = width;
+    canvas.height = height;
     const ctx = canvas.getContext('2d');
     if (ctx) {
       ctx.fillStyle = colour;
-      ctx.fillRect(0, 0, 640, 360);
+      ctx.fillRect(0, 0, width, height);
       ctx.fillStyle = '#ffffff';
       ctx.font = '32px sans-serif';
       ctx.fillText(text, 32, 64);
@@ -213,6 +218,8 @@ export function canvasTrack(colour: string, text: string): CallVideoTrack {
     return typeof canvas.captureStream === 'function' ? canvas.captureStream(1) : null;
   };
   return {
+    getRTCStatsReport: async () =>
+      new Map([['video', { type: 'inbound-rtp', kind: 'video', framesPerSecond: fps }]]) as unknown as RTCStatsReport,
     attach(element) {
       stream ??= make();
       element.srcObject = stream;
