@@ -197,9 +197,11 @@ impl ServerRoot {
         };
         let share_over = voice.replay == ReplayState::Off;
         let takes = core.takes_clip_uploads();
+        let limit = core.max_clip_bytes();
         capture.dialog.update(cx, |dialog, cx| {
             dialog.set_clip_server(takes, cx);
             dialog.set_local_length(length, bits, cx);
+            dialog.set_local_limit(limit, cx);
             match held {
                 // Named for the recording the dialog holds, whatever is shared now: its trim
                 // stays.

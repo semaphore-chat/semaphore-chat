@@ -114,6 +114,8 @@ pub struct Fake {
     /// Clips begun, and clips the writer was told to stop.
     pub writes: AtomicUsize,
     pub called_off: AtomicUsize,
+    /// Run once, as the engine is next switched on or off and before it takes it.
+    pub as_recording_is_set: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// The inode of the last clip written.
     pub clip_inode: AtomicU64,
     /// Where the last clip written was asked to start.
@@ -135,6 +137,7 @@ impl Fake {
             called_off: AtomicUsize::new(0),
             clip_inode: AtomicU64::new(0),
             clip_start: AtomicU64::new(0),
+            as_recording_is_set: Mutex::default(),
         })
     }
 
@@ -222,6 +225,10 @@ impl Kept for FakeKept {
 
 impl Recordings for Fake {
     fn record(&self, options: Option<ReplayOptions>) {
+        let first = lock(&self.as_recording_is_set).take();
+        if let Some(run) = first {
+            run();
+        }
         let on = options.is_some();
         {
             let mut state = lock(&self.state);

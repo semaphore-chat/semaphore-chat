@@ -486,3 +486,33 @@ fn a_preview_keeps_what_it_covers_when_the_length_is_shortened() {
     assert_eq!(preview.info().duration.as_secs(), 1200);
     assert_eq!(trim.files.video(), Some((0, 1200 * SECOND)));
 }
+
+/// The right to record comes and goes while the length changes: the engine must end up with the
+/// newer length.
+#[test]
+fn a_length_changed_as_recording_is_switched_on_is_the_one_kept() {
+    let rig = Rig::new();
+    let replays = rig.replays.clone();
+    let (started, finished) = std::sync::mpsc::channel();
+    let (applied, was_applied) = std::sync::mpsc::channel();
+    *rig.fake.as_recording_is_set.lock().unwrap() = Some(Box::new(move || {
+        std::thread::spawn(move || {
+            replays.apply_settings(&crate::settings::VoiceSettings {
+                replay_minutes: 20,
+                ..Default::default()
+            });
+            let _ = applied.send(());
+        });
+        // It gets its turn if nothing holds it back.
+        let _ = started.send(was_applied.recv_timeout(Duration::from_millis(300)).is_ok());
+    }));
+    let mut recording = false;
+    rig.replays.step(&rig.core, &mut recording);
+    finished.recv().expect("switched on");
+    until("the new length", || rig.replays.minutes() == 20);
+    until("the engine to have it", || {
+        rig.fake
+            .limits()
+            .is_some_and(|limits| limits.keep.as_secs() == 1200)
+    });
+}

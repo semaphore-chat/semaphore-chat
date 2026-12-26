@@ -24,7 +24,7 @@ use gpui_kit::*;
 use semaphore_core::model::{
     CLIP_MAYBE_SAVED, CLIP_NAME_MAX_LENGTH, CLIP_SAVING, CaptureRequest, ClipDestination,
     ClipUploadView, LOCAL_REPLAY_DEFAULT_MINUTES, LOCAL_REPLAY_LOW_DISK, LoadState, ReplayMinutes,
-    ReplaySessionView, ReplayState, local_replay_presets,
+    ReplaySessionView, ReplayState, clip_may_be_too_large_line, local_replay_presets,
 };
 use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::SPACE_SM;
@@ -70,6 +70,8 @@ pub struct CaptureReplayDialog {
     local_length: u32,
     /// Local: what the recording takes, in bits a second, when the share's size is known.
     local_bits: Option<u64>,
+    /// Local: the largest file the server takes, when it has said.
+    local_limit: Option<u64>,
     trim_on: bool,
     trim: Entity<TrimTimeline>,
     target: CaptureTarget,
@@ -140,6 +142,7 @@ impl CaptureReplayDialog {
             minutes: DEFAULT_PRESET.minutes(),
             local_length: LOCAL_REPLAY_DEFAULT_MINUTES,
             local_bits: None,
+            local_limit: None,
             trim_on: false,
             trim,
             target: CaptureTarget::Library,
@@ -206,8 +209,8 @@ impl CaptureReplayDialog {
     }
 
     /// Local: how long the recording keeps, and what it takes a second
-    /// (`semaphore_core::model::LOCAL_REPLAY_LENGTHS`). A preset longer than the length
-    /// becomes the length.
+    /// (`semaphore_core::model::LOCAL_REPLAY_LENGTHS`). A preset that is no longer offered
+    /// becomes the longest one that isn't longer.
     pub fn set_local_length(
         &mut self,
         length: u32,
@@ -219,7 +222,10 @@ impl CaptureReplayDialog {
         }
         self.local_length = length;
         self.local_bits = bits_per_second;
-        self.minutes = self.minutes.min(length);
+        self.minutes = local_replay_presets(length)
+            .into_iter()
+            .rfind(|&minutes| minutes <= self.minutes)
+            .unwrap_or(length);
         cx.notify();
     }
 
@@ -236,6 +242,37 @@ impl CaptureReplayDialog {
             5 => ReplayMinutes::Five,
             _ => ReplayMinutes::Ten,
         }
+    }
+
+    /// Local: the largest file the server takes, to say before a clip is made that it will be
+    /// over.
+    pub fn set_local_limit(&mut self, bytes: Option<u64>, cx: &mut Context<Self>) {
+        if self.local_limit != bytes {
+            self.local_limit = bytes;
+            cx.notify();
+        }
+    }
+
+    /// The line for a clip that will clearly be over the server's limit. "Download only" still
+    /// takes it.
+    fn too_large_note(&self, cx: &App) -> Option<String> {
+        if !self.local || self.download_only {
+            return None;
+        }
+        let seconds = if self.trim_on {
+            self.trim.read(cx).range()?.duration()
+        } else {
+            // Only what is recorded goes in.
+            match self.status(cx) {
+                BufferStatus::Recording {
+                    seconds: Some(held),
+                }
+                | BufferStatus::Stopped { seconds: held } => held.min(self.minutes * 60),
+                _ => return None,
+            }
+        };
+        let estimate = u64::from(seconds) * (self.local_bits? / 8);
+        clip_may_be_too_large_line(estimate, self.local_limit?)
     }
 
     /// Local: whether the server takes a clip made here. While it doesn't, only "Download only"
@@ -1099,6 +1136,17 @@ impl Render for CaptureReplayDialog {
             .when(self.trim_on, |body| {
                 body.child(div().mt(px(16.)).child(self.trim.clone()))
             })
+            .children(self.too_large_note(cx).map(|line| {
+                div()
+                    .id("capture-may-be-too-large")
+                    .test_support()
+                    .mt(px(SPACE_SM))
+                    .child(Alert::new(
+                        "replay-capture-may-be-too-large",
+                        Severity::Warning,
+                        line,
+                    ))
+            }))
             .when(
                 self.local || self.target != CaptureTarget::Download,
                 |body| {

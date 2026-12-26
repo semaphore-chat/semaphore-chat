@@ -698,7 +698,6 @@ impl AppRoot {
         })
         .detach();
         voice.apply_settings(&self.settings.get().voice);
-        self.apply_replay_settings(cx);
         let controller: Arc<dyn VoiceController> = voice.clone();
         let model = VoiceStageModel::default();
         self.frames = Some(frames.clone());
@@ -713,6 +712,8 @@ impl AppRoot {
         let services = Rc::new(services);
         self.server_root
             .update(cx, |server, _| server.services = Some(services));
+        // The saved replay length, now that there are services to tell.
+        self.apply_replay_settings(cx);
         in_use::keep_fresh(cx, |this: &Self, cx| {
             let signed_in = matches!(this.core(cx)?.session(), SessionState::SignedIn { .. });
             let services = this.services(cx).filter(|_| signed_in)?;
@@ -2061,6 +2062,7 @@ impl AppRoot {
         };
         let settings = share_settings_of(model);
         self.update_settings(cx, |s| s.voice.screen_share = settings);
+        self.apply_replay_settings(cx);
     }
 
     /// Share: closes the dialog and starts the share the dialog describes.
@@ -2073,6 +2075,7 @@ impl AppRoot {
         };
         let settings = share_settings_of(&model);
         self.update_settings(cx, |s| s.voice.screen_share = settings);
+        self.apply_replay_settings(cx);
         if let Some(voice) = &self.voice {
             voice.start_share(model.request());
         }

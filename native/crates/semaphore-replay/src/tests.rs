@@ -4,8 +4,8 @@ use crate::clip::{range, write_clip_hooked};
 use crate::mix::{CEILING, Mixer};
 use crate::opus::{Encoder, PACKET_FRAMES};
 use crate::{
-    ClipError, ClipOptions, Limits, Preview, Recorder, Snapshot, Track, annexb, sweep_clips,
-    write_clip,
+    ClipError, ClipOptions, Limits, Preview, Recorder, RecorderState, Snapshot, StopReason, Track,
+    annexb, sweep_clips, write_clip,
 };
 use semaphore_player::{Frame, Kind, Media};
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -1139,4 +1139,49 @@ fn a_length_changed_mid_recording_keeps_more_or_lets_the_oldest_go() {
     for (path, ..) in held.held_files(&Track::Video) {
         assert!(path.exists(), "a held file went");
     }
+}
+
+/// The free space a test says the disk has.
+struct SaidFree(Arc<AtomicU64>);
+
+impl crate::DiskSpace for SaidFree {
+    fn free_bytes(&self, _: &Path) -> std::io::Result<u64> {
+        Ok(self.0.load(Ordering::SeqCst))
+    }
+}
+
+#[test]
+fn a_shorter_length_frees_the_disk_after_recording_stopped_for_space() {
+    let dir = TempDir::new();
+    let free = Arc::new(AtomicU64::new(u64::MAX));
+    let limits = Limits {
+        keep: Duration::from_secs(20 * 60),
+        min_free_to_start: 0,
+        min_free_after: 1_000,
+        free_check_interval: Duration::ZERO,
+        ..Limits::default()
+    };
+    let recorder = Recorder::open_with(
+        &dir.0,
+        limits,
+        Arc::new(crate::SystemClock),
+        Arc::new(SaidFree(free.clone())),
+    )
+    .unwrap();
+    record_seconds(&recorder, 0, 1200);
+    free.store(0, Ordering::SeqCst);
+    record_seconds(&recorder, 1201, 1202);
+    assert_eq!(
+        recorder.state(),
+        RecorderState::Stopped(StopReason::LowSpace)
+    );
+    assert!(kept_seconds(&recorder) > 1100);
+
+    recorder.set_keep(Duration::from_secs(5 * 60), 2_500_000_000);
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while kept_seconds(&recorder) > 330 {
+        assert!(std::time::Instant::now() < deadline, "the old files stay");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(kept_seconds(&recorder) >= 270);
 }

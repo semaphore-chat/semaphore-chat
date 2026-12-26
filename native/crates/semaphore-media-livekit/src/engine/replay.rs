@@ -536,6 +536,42 @@ mod tests {
     }
 
     #[test]
+    fn a_shorter_length_reaches_the_recording_that_runs() {
+        let folder = Folder::new("shorter");
+        let engine = sharing();
+        let mut options = folder.options();
+        options.limits.roll_interval = Duration::from_millis(100);
+        engine.set_replay_recording(Some(options.clone()));
+        record(&engine);
+        start_share_sound(&engine);
+        let first = |snapshot: &ReplaySnapshot| {
+            let records = snapshot.files.records(&Track::ShareSound, 0).next();
+            records.map(|record| record.time)
+        };
+        let began = loop {
+            if let Some(time) = engine.replay_snapshot().as_ref().and_then(first) {
+                break time;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        engine.set_replay_limits(Limits {
+            keep: Duration::from_millis(300),
+            ..options.limits
+        });
+        let deadline = Instant::now() + WAIT;
+        while engine
+            .replay_snapshot()
+            .as_ref()
+            .and_then(first)
+            .is_none_or(|time| time < began + 1_000_000)
+        {
+            assert!(Instant::now() < deadline, "the old sound stays");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        engine.inner.end_share();
+    }
+
+    #[test]
     fn a_full_disk_is_over_with_its_share() {
         let folder = Folder::new("full-then");
         let engine = sharing();

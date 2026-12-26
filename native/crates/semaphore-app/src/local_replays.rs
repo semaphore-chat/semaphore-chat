@@ -322,7 +322,8 @@ pub struct LocalReplays {
     /// The preview last made: the player opens it by id while its dialog holds the files. With
     /// the minutes it covers.
     preview: Mutex<Option<(String, Weak<Snapshot>, u32)>>,
-    /// How long a recording keeps, in minutes, and the share quality that is set.
+    /// How long a recording keeps, in minutes, and the share quality that is set. Held while the
+    /// engine is told the length, so that an older one can't arrive after a newer one.
     quality: Mutex<Quality>,
     wake: tokio::sync::Notify,
     next: AtomicU64,
@@ -569,11 +570,13 @@ impl LocalReplays {
         })
     }
 
-    fn options(&self) -> ReplayOptions {
-        ReplayOptions {
+    /// Switches the engine's recording on, with the length as it is now, or off.
+    fn record(&self, on: bool) {
+        let quality = lock(&self.quality);
+        self.engine.record(on.then(|| ReplayOptions {
             folder: self.recordings.clone(),
-            limits: limits(self.minutes()),
-        }
+            limits: limits(quality.minutes),
+        }));
     }
 
     /// How long a recording keeps, in minutes.
@@ -590,11 +593,14 @@ impl LocalReplays {
             fps: voice.screen_share.fps,
             audio: voice.screen_share.audio,
         };
-        let before = std::mem::replace(&mut *lock(&self.quality), now);
-        if before.minutes == now.minutes {
-            return;
+        {
+            let mut quality = lock(&self.quality);
+            let before = std::mem::replace(&mut *quality, now);
+            if before.minutes == now.minutes {
+                return;
+            }
+            self.engine.set_limits(limits(now.minutes));
         }
-        self.engine.set_limits(limits(now.minutes));
         if let Some(watching) = lock(&self.watching).as_ref() {
             let _ = watching.changed.try_send(());
         }
@@ -627,7 +633,7 @@ impl LocalReplays {
     /// Records from the next share on, sweeps what was left, and keeps core told until it goes.
     pub fn start(self: &Arc<Self>, core: Weak<Core>) {
         self.engine.set_voices(false);
-        self.engine.record(Some(self.options()));
+        self.record(true);
         if let Some(core) = core.upgrade() {
             core.set_local_replay(LocalReplayStatus::Off);
         }
@@ -673,7 +679,7 @@ impl LocalReplays {
         let allowed = !in_call || core.local_replay_allowed();
         if allowed != *recording {
             *recording = allowed;
-            self.engine.record(allowed.then(|| self.options()));
+            self.record(allowed);
         }
         let now = self.engine.status();
         let id = now.recording;

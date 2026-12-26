@@ -156,7 +156,9 @@ impl Recorder {
     }
 
     /// Changes how much is kept, from the next record written on: longer keeps more from then,
-    /// shorter lets the oldest go. Files a [`Snapshot`] holds stay until it drops.
+    /// shorter lets the oldest go. A recording that stopped by itself (a full disk, a write
+    /// error) lets them go now, on a thread of its own. Files a [`Snapshot`] holds stay until it
+    /// drops. Never waits for the disk.
     pub fn set_keep(&self, keep: Duration, max_total_bytes: u64) {
         let shared = &self.shared;
         shared
@@ -165,6 +167,14 @@ impl Recorder {
         shared
             .max_total_bytes
             .store(max_total_bytes, Ordering::Relaxed);
+        // Nothing more is written, so no write will tidy.
+        if self.state() != RecorderState::Recording {
+            let shared = Arc::clone(shared);
+            // With no thread to be had they stay until the recording is let go of.
+            let _ = std::thread::Builder::new()
+                .name("replay-trim".into())
+                .spawn(move || shared.evict_stopped());
+        }
     }
 
     /// Push one H.264 video frame. `time_us` is its capture time on the app's monotonic clock,
@@ -353,6 +363,19 @@ impl Recorder {
 impl Drop for Recorder {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+impl Shared {
+    /// [`Writer::tidy`]'s eviction for a recording nothing is written to any more: "now" is the
+    /// last thing recorded.
+    fn evict_stopped(&self) {
+        let Ok(mut store) = self.store.lock() else {
+            return;
+        };
+        let newest = store.newest();
+        store.evict_age(newest, self.keep_micros.load(Ordering::Relaxed));
+        store.evict_size(self.max_total_bytes.load(Ordering::Relaxed));
     }
 }
 
@@ -768,6 +791,8 @@ impl Writer {
         }
         self.close_all();
         self.close_queue();
+        // A change of the limits that came just before the stop.
+        self.shared.evict_stopped();
     }
 
     /// Refuse new events and drop the waiting ones. Dropping a reply sender wakes its caller.

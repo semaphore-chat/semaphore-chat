@@ -105,14 +105,29 @@ pub fn local_replay_bytes(minutes: u32, bits_per_second: u64) -> u64 {
 
 /// `bytes` as an estimate is read: `"675 MB"`, `"1.4 GB"` (decimal, as disks are sold).
 pub fn local_replay_size(bytes: u64) -> String {
-    const MB: u64 = 1_000_000;
-    let megabytes = (bytes + MB / 2) / MB;
+    written_size((bytes + MB / 2) / MB, 50)
+}
+
+const MB: u64 = 1_000_000;
+
+/// `megabytes` as `"675 MB"` or `"1.4 GB"`. `up` is added before cutting to a tenth of a GB:
+/// 50 rounds to the nearest, 99 up, 0 down.
+fn written_size(megabytes: u64, up: u64) -> String {
     if megabytes < 1000 {
         format!("{megabytes} MB")
     } else {
-        let tenths = (megabytes + 50) / 100;
+        let tenths = (megabytes + up) / 100;
         format!("{}.{} GB", tenths / 10, tenths % 10)
     }
+}
+
+/// A clip's size and the server's limit, in the unit of [`local_replay_size`]. The size is
+/// rounded up and the limit down, so that one over the other never reads as equal or under.
+fn over_limit(size_bytes: u64, limit_bytes: u64) -> (String, String) {
+    (
+        written_size(size_bytes.div_ceil(MB), 99),
+        written_size(limit_bytes / MB, 0),
+    )
 }
 
 /// The line under the Replay length setting. `cost` is the estimate and the share quality it is
@@ -133,20 +148,30 @@ pub fn local_replay_length_line(minutes: u32, cost: Option<(u64, &str)>) -> Stri
 /// As [`clip_too_large_line`], when the server refused the size and its limit isn't known.
 pub fn clip_size_refused_line(size_bytes: u64) -> String {
     format!(
-        "This clip is {} MB, and this server doesn't take a file that large. Download it, or trim it.",
-        size_bytes.div_ceil(1024 * 1024)
+        "This clip is {}, and this server doesn't take a file that large. Download it, or trim it.",
+        written_size(size_bytes.div_ceil(MB), 99)
     )
 }
 
 /// Said before an upload the server would refuse for its size. Sizes are rounded up to a whole
 /// megabyte, so a clip just over the limit doesn't read as the limit itself.
 pub fn clip_too_large_line(size_bytes: u64, limit_bytes: u64) -> String {
-    const MB: u64 = 1024 * 1024;
+    let (size, limit) = over_limit(size_bytes, limit_bytes);
     format!(
-        "This clip is {} MB, and this server takes files up to {} MB. Download it, or trim it.",
-        size_bytes.div_ceil(MB),
-        limit_bytes / MB
+        "This clip is {size}, and this server takes files up to {limit}. Download it, or trim it."
     )
+}
+
+/// Said before a clip is made, when its estimated size is clearly over the server's limit: more
+/// than a tenth over, since the estimate is from the share's bitrate ceiling.
+pub fn clip_may_be_too_large_line(estimate_bytes: u64, limit_bytes: u64) -> Option<String> {
+    (estimate_bytes > limit_bytes.saturating_add(limit_bytes / 10)).then(|| {
+        let (size, limit) = over_limit(estimate_bytes, limit_bytes);
+        format!(
+            "This clip could be about {size}, and this server takes files up to {limit}. \
+             Download it, or trim it."
+        )
+    })
 }
 
 /// A clip made on this computer, to go to the library and, if chosen, a channel or DM.
@@ -565,8 +590,25 @@ mod local_replay_length_tests {
         let clip = local_replay_bytes(20, 25_628_000);
         assert_eq!(
             clip_too_large_line(clip, 1024 * 1024 * 1024),
-            "This clip is 3667 MB, and this server takes files up to 1024 MB. \
+            "This clip is 3.9 GB, and this server takes files up to 1.0 GB. \
              Download it, or trim it."
+        );
+    }
+
+    #[test]
+    fn a_clip_that_will_clearly_be_too_large_is_said_beforehand() {
+        let limit = 1_000_000_000;
+        assert_eq!(
+            clip_may_be_too_large_line(1_100_000_000, limit),
+            None,
+            "a tenth over is within the estimate"
+        );
+        assert_eq!(
+            clip_may_be_too_large_line(1_374_000_000, limit).as_deref(),
+            Some(
+                "This clip could be about 1.4 GB, and this server takes files up to 1.0 GB. \
+                 Download it, or trim it."
+            )
         );
     }
 }

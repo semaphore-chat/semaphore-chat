@@ -772,3 +772,89 @@ fn an_open_dialog_follows_the_length_and_cuts_to_the_preset(cx: &mut TestAppCont
     );
     assert_eq!(cx.read(|cx| dialog.read(cx).minutes()), 5);
 }
+
+/// The length the engine was last told, in seconds.
+fn kept(fake: &Fake) -> Option<u64> {
+    fake.limits().map(|limits| limits.keep.as_secs())
+}
+
+#[gpui_kit::test]
+fn a_saved_length_is_in_force_from_the_start(cx: &mut TestAppContext) {
+    let fake = Fake::new();
+    let cache = Folder::new();
+    let (engine, folder) = (fake.clone(), cache.0.clone());
+    let mut made = None;
+    let _app = app_over(
+        cx,
+        900.,
+        fake_server_on(Rig::with_media(), 10, 9, 0),
+        Some("https://a.example"),
+        |settings| settings.voice.replay_minutes = 20,
+        |services| {
+            let replays = LocalReplays::new(
+                engine,
+                &folder,
+                services.exec.handle().clone(),
+                Arc::default(),
+            );
+            replays.start(Arc::downgrade(&services.core));
+            services.local_replays = Some(replays.clone());
+            made = Some(replays);
+        },
+    );
+    assert_eq!(made.expect("made").minutes(), 20);
+    assert_eq!(kept(&fake), Some(1200));
+}
+
+#[gpui_kit::test]
+fn a_length_picked_in_settings_is_saved_and_reaches_the_recording(cx: &mut TestAppContext) {
+    use semaphore_ui::settings::{SettingsTab, VoiceSettingsEvent};
+    let mut local = sharing(cx, &["CAPTURE_REPLAY"]);
+    local.app.app.root.update(cx, |root, cx| {
+        root.open_settings(SettingsTab::VoiceVideo, cx)
+    });
+    local.settle(cx);
+    let tab = local
+        .app
+        .app
+        .root
+        .read_with(cx, |root, cx| root.voice_tab(cx))
+        .expect("the voice tab");
+    let mut state = tab.read_with(cx, |tab, _| tab.state().clone());
+    state.replay_minutes = 20;
+    tab.update(cx, |_, cx| cx.emit(VoiceSettingsEvent::Changed(state)));
+    local.settle(cx);
+    let saved = local
+        .app
+        .app
+        .root
+        .read_with(cx, |root, _| root.settings.get().voice.replay_minutes);
+    assert_eq!(saved, 20);
+    assert_eq!(kept(&local.fake), Some(1200));
+    local.fake.record_until(4, 900);
+    assert_eq!(local.fake.recorded_seconds(), 900);
+}
+
+#[gpui_kit::test]
+fn the_share_dialogs_sound_switch_reaches_the_estimate(cx: &mut TestAppContext) {
+    let mut local = sharing(cx, &["CAPTURE_REPLAY"]);
+    let with_sound = local.replays.share_bits(None).expect("a set size");
+    cx.update_window(local.app.app.window, |_, window, cx| {
+        local.app.app.root.update(cx, |root, cx| {
+            let kind = semaphore_core::platform::PickerKind::System;
+            root.voice_request(
+                crate::voice::VoiceRequest::OpenShareDialog(kind),
+                window,
+                cx,
+            );
+            root.share
+                .as_mut()
+                .expect("the share dialog")
+                .set_audio(false);
+            root.persist_share_settings(cx);
+        });
+    })
+    .expect("window");
+    local.settle(cx);
+    assert_eq!(local.replays.share_bits(None), Some(with_sound - 128_000));
+}

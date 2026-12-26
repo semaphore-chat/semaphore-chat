@@ -549,4 +549,59 @@ mod tests {
             "the snapshots changed the sound"
         );
     }
+
+    /// A length changed before the recorder is open is the one it keeps.
+    #[test]
+    fn a_length_changed_while_the_recorder_opens_is_kept() {
+        let folder = std::env::temp_dir().join(format!("replay-early-{}", std::process::id()));
+        // Old files to clear keep the recorder from opening at once.
+        let old = folder.join("999999-aaaaaaaaaaaaaaaa");
+        std::fs::create_dir_all(&old).unwrap();
+        for i in 0..20_000 {
+            std::fs::write(old.join(format!("s-{i}.rec")), b"").unwrap();
+        }
+        let limits = Limits {
+            roll_interval: Duration::from_millis(500),
+            min_free_to_start: 0,
+            min_free_after: 0,
+            ..Limits::default()
+        };
+        let session = Session::start(
+            1,
+            Arc::default(),
+            folder.clone(),
+            limits,
+            false,
+            Box::new(|| {}),
+        )
+        .unwrap();
+        session.set_keep(Duration::from_secs(1), u64::MAX);
+        let keep = session.keep();
+        let queue = session.queue();
+        let source: Arc<str> = Arc::from("");
+        let began = crate::replay::now_us();
+        // Ten seconds of sound, on its own clock.
+        for i in 0..1000i64 {
+            queue
+                .send(Msg::Sound(Sound {
+                    voice: Voice::Share,
+                    source: source.clone(),
+                    at_us: began + i * 10_000,
+                    samples: Samples::Share(vec![0.1; 960]),
+                }))
+                .unwrap();
+        }
+        drop(queue);
+        let thread = session.stop();
+        let (files, recorder) = keep.take(WAIT).expect("the files of the end");
+        thread.join().unwrap();
+        let first = files.records(&Track::ShareSound, 0).next().expect("sound");
+        assert!(
+            first.time - began as u64 > 7_000_000,
+            "kept from {}",
+            first.time - began as u64
+        );
+        drop((files, recorder));
+        let _ = std::fs::remove_dir_all(&folder);
+    }
 }

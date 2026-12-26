@@ -1004,12 +1004,12 @@ impl AppRoot {
     }
 }
 
-/// The voice tab's values, from the local settings.
 /// What a share at this quality records, for the Replay length line.
 fn replay_rate(share: &ShareQuality) -> Option<u64> {
     crate::local_replays::quality_bits(share.resolution, share.fps, share.audio)
 }
 
+/// The voice tab's values, from the local settings.
 pub fn voice_state(voice: &crate::settings::VoiceSettings) -> VoiceVideoState {
     VoiceVideoState {
         processing: Processing {
@@ -1096,6 +1096,7 @@ mod tests {
             push_to_talk_key: Some("f13".into()),
             openh264: false,
             video_encoder: Some("vaapi:/dev/dri/renderD128".into()),
+            replay_minutes: 20,
             ..VoiceSettings::default()
         };
         voice.screen_share.resolution = ShareSize::P720;

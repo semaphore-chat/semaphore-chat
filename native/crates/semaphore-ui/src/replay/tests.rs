@@ -2108,6 +2108,56 @@ fn a_clip_on_its_way_is_cancelled_retried_or_left(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_preset_stays_picked_whatever_the_length_becomes(cx: &mut TestAppContext) {
+    let rig = rig_sized(cx, 1000., 1400., CaptureReplayDialog::new);
+    rig.with(cx, |dialog, _, cx| {
+        dialog.update(cx, |dialog, cx| {
+            dialog.set_local(cx);
+            dialog.set_local_length(15, None, cx);
+            dialog.set_preset(15, cx);
+            for (length, picked) in [(20, 10), (5, 5), (20, 5)] {
+                dialog.set_local_length(length, None, cx);
+                assert_eq!(dialog.minutes(), picked, "length {length}");
+            }
+        })
+    });
+}
+
+#[gpui_kit::test]
+fn a_clip_that_will_be_too_large_for_the_server_is_said_before_it_is_made(cx: &mut TestAppContext) {
+    const LINE: &str = "capture-may-be-too-large";
+    let rig = rig_sized(cx, 1000., 1400., CaptureReplayDialog::new);
+    let set = |cx: &mut TestAppContext, held: u32, preset: u32, limit: Option<u64>| {
+        rig.with(cx, |dialog, _, cx| {
+            dialog.update(cx, |dialog, cx| {
+                dialog.set_local(cx);
+                dialog.set_local_length(20, Some(9_128_000), cx);
+                dialog.set_local_limit(limit, cx);
+                dialog.set_local_buffer("local-a".into(), held, false, cx);
+                dialog.set_preset(preset, cx);
+            })
+        });
+    };
+    let gigabyte = Some(1024 * 1024 * 1024);
+    set(cx, 1200, 20, gigabyte);
+    assert!(rig.has(cx, LINE));
+    // It doesn't stop the capture.
+    rig.click(cx, "capture-go");
+    assert_eq!(rig.events().len(), 1);
+    // A shorter preset, little recorded, and a server that hasn't said its limit.
+    for (held, preset, limit) in [(1200, 10, gigabyte), (200, 20, gigabyte), (1200, 20, None)] {
+        set(cx, held, preset, limit);
+        assert!(!rig.has(cx, LINE), "{held} {preset} {limit:?}");
+    }
+    // Only downloaded: there is no limit to be over.
+    set(cx, 1200, 20, gigabyte);
+    rig.with(cx, |dialog, _, cx| {
+        dialog.update(cx, |dialog, cx| dialog.set_clip_server(false, cx))
+    });
+    assert!(!rig.has(cx, LINE));
+}
+
+#[gpui_kit::test]
 fn a_local_replay_offers_the_presets_of_the_length_kept(cx: &mut TestAppContext) {
     let rig = rig_sized(cx, 1000., 1400., CaptureReplayDialog::new);
     let ids = [
