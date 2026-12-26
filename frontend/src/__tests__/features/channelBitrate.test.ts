@@ -1,9 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Room } from 'livekit-client';
-import { QueryClient } from '@tanstack/react-query';
 import { applyChannelBitrate } from '../../features/voice/channelBitrate';
-import { channelsControllerFindOneQueryKey } from '../../api-client/@tanstack/react-query.gen';
-import { handleChannelUpdated } from '../../socket-hub/handlers/communityHandlers';
 
 function fakeRoom(maxBitrate = 96_000) {
   const parameters = { encodings: [{ maxBitrate }] };
@@ -54,20 +51,5 @@ describe('applyChannelBitrate', () => {
     sender.setParameters.mockRejectedValue(new Error('InvalidModificationError'));
 
     await expect(applyChannelBitrate(room, 64)).resolves.toBeUndefined();
-  });
-});
-
-describe('CHANNEL_UPDATED', () => {
-  it("refetches the channel's own query, which a call in it follows", () => {
-    const queryClient = new QueryClient();
-    const queryKey = channelsControllerFindOneQueryKey({ path: { id: 'ch-1' } });
-    queryClient.setQueryData(queryKey, { id: 'ch-1' } as never);
-
-    handleChannelUpdated(
-      { communityId: 'c1', channel: { id: 'ch-1' } } as Parameters<typeof handleChannelUpdated>[0],
-      queryClient,
-    );
-
-    expect(queryClient.getQueryState(queryKey)?.isInvalidated).toBe(true);
   });
 });

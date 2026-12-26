@@ -68,15 +68,11 @@ export const handleChannelCreated: SocketEventHandler<typeof ServerEvents.CHANNE
 };
 
 export const handleChannelUpdated: SocketEventHandler<typeof ServerEvents.CHANNEL_UPDATED> = (
-  payload,
+  _payload,
   queryClient: QueryClient,
 ) => {
   queryClient.invalidateQueries({
     queryKey: byOperation('channelsControllerFindAllForCommunity'),
-  });
-  // The channel's own query too: a call in it follows its bitrate
-  queryClient.invalidateQueries({
-    queryKey: byOperation('channelsControllerFindOne', { path: { id: payload.channel.id } }),
   });
 };
 
