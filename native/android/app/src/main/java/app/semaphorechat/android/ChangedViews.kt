@@ -26,6 +26,8 @@ internal class ChangedViews(views: Set<ViewKey>) {
         private set
     var browserSignIn = false
         private set
+    var codeSignIn = false
+        private set
 
     /** Community ids, except [privateMembers] (channel ids) and [profiles] (user ids). */
     val channels = mutableSetOf<String>()
@@ -48,6 +50,7 @@ internal class ChangedViews(views: Set<ViewKey>) {
             ViewKey.Friends -> friends = true
             ViewKey.Notifications -> notifications = true
             ViewKey.BrowserSignIn -> browserSignIn = true
+            ViewKey.CodeSignIn -> codeSignIn = true
             is ViewKey.Channels -> channels += view.communityId
             is ViewKey.Mentionables -> mentionables += view.communityId
             is ViewKey.Members -> members += view.communityId
@@ -80,8 +83,8 @@ internal class ChangedViews(views: Set<ViewKey>) {
             -> Unit
 
             // Ignored on Android:
-            // Signing in with a code: no screen for it yet, and Android never shows one.
-            ViewKey.CodeSignIn, ViewKey.ShowCode,
+            // Android never shows a code.
+            ViewKey.ShowCode,
             // The counts it shows come with `Rail` and the lists.
             ViewKey.Badge,
             // No spelling dictionary of its own: the keyboard's.

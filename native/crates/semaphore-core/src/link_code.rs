@@ -148,20 +148,57 @@ pub(crate) fn read_typed_code(typed: &str) -> Option<Secret> {
 }
 
 /// What the typing field shows for `input`: the code's letters only, upper case, with the dash
-/// after the fourth once there is a fifth.
+/// after the fourth once there is a fifth. A code with other text around it (a paste) is taken out
+/// of it; a longer text with no code, or more than one, shows nothing rather than letters picked
+/// from its words.
 pub fn format_typed_code(input: &str) -> String {
+    let letters = match codes_in(input).as_slice() {
+        [code] => code.clone(),
+        // One more than a code is typing on past a full field.
+        _ if input.chars().filter(|c| !separator(*c)).count() > LETTERS + 1 => String::new(),
+        _ => input
+            .chars()
+            .map(|c| c.to_ascii_uppercase())
+            .filter(|c| ALPHABET.contains(*c))
+            .take(LETTERS)
+            .collect(),
+    };
     let mut out = String::with_capacity(LETTERS + 1);
-    let letters = input
-        .chars()
-        .map(|c| c.to_ascii_uppercase())
-        .filter(|c| ALPHABET.contains(*c));
-    for (index, letter) in letters.take(LETTERS).enumerate() {
+    for (index, letter) in letters.chars().enumerate() {
         if index == LETTERS / 2 {
             out.push('-');
         }
         out.push(letter);
     }
     out
+}
+
+/// The codes standing on their own in `text`: four letters and four more, with or without spaces
+/// and dashes between the halves, and no letter or digit on either side.
+fn codes_in(text: &str) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let code_at = |start: usize| {
+        if start > 0 && chars[start - 1].is_alphanumeric() {
+            return None;
+        }
+        let mut code = String::with_capacity(LETTERS);
+        let mut at = start;
+        while code.len() < LETTERS {
+            let c = *chars.get(at)?;
+            if code.len() == LETTERS / 2 && separator(c) {
+                at += 1;
+                continue;
+            }
+            let c = c.to_ascii_uppercase();
+            if !ALPHABET.contains(c) {
+                return None;
+            }
+            code.push(c);
+            at += 1;
+        }
+        (!chars.get(at).is_some_and(|c| c.is_alphanumeric())).then_some(code)
+    };
+    (0..chars.len()).filter_map(code_at).collect()
 }
 
 #[cfg(test)]
@@ -334,6 +371,23 @@ mod tests {
             ("KXRT-WMPB", "KXRT-WMPB"),
             ("kxrt wmpb zz", "KXRT-WMPB"),
             ("a1e\u{212a}b", "B"),
+        ] {
+            assert_eq!(format_typed_code(input), shown, "{input:?}");
+        }
+    }
+
+    #[test]
+    fn a_code_is_taken_out_of_the_text_around_it() {
+        for (input, shown) in [
+            ("chat.example.com KXRT-WMPB", "KXRT-WMPB"),
+            ("Code: kxrt wmpb.", "KXRT-WMPB"),
+            ("Your code is KXRTWMPB, use it", "KXRT-WMPB"),
+            // None, and two: nothing is guessed from the other letters.
+            ("chat.example.com", ""),
+            ("Sign in at chat.example.com", ""),
+            ("KXRT-WMPB or BCDF-GHJK", ""),
+            // Typing on past a full field is not a paste.
+            ("KXRTWMPBZ", "KXRT-WMPB"),
         ] {
             assert_eq!(format_typed_code(input), shown, "{input:?}");
         }

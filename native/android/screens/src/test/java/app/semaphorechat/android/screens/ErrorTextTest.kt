@@ -18,9 +18,8 @@ class ErrorTextTest {
         val offline = startUnreachableText(StartState.Unreachable(server, "CLIENT_UNREACHABLE", "x"))
         assertEquals("Can't reach chat.lumen.studio", offline.first)
         assertTrue(offline.second.startsWith("Check your connection"))
-        val tls = startUnreachableText(StartState.Unreachable(server, "CLIENT_TLS", "x"))
-        assertEquals("The connection isn't secure", tls.first)
-        assertTrue(!tls.second.contains("Check your connection"))
+        val tls = startUnreachableText(StartState.Unreachable(server, "CLIENT_TLS", "core's line", "core's title"))
+        assertEquals("core's title" to "core's line", tls)
         val storage = startUnreachableText(StartState.Unreachable(server, StartState.STORE_UNREADABLE, ""))
         assertTrue(storage.second.contains("doesn't sign you out"))
         val line = "The server answered with an error. Try again in a moment."

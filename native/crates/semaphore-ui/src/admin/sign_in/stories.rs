@@ -18,6 +18,8 @@ fn caps() -> InstanceAdminCaps {
 
 fn view(rows: &[(&str, &str)]) -> SignInSettingsView {
     SignInSettingsView {
+        code_sign_in: None,
+        op: Default::default(),
         state: LoadState::Ready,
         rows: rows
             .iter()
@@ -97,6 +99,8 @@ pub(super) fn stories() -> Vec<Story> {
         }),
         ("admin-sign-in-failed", |_, window, cx| {
             let failed = SignInSettingsView {
+                code_sign_in: None,
+                op: Default::default(),
                 state: LoadState::Failed {
                     error: ErrorView {
                         code: "INTERNAL".into(),
