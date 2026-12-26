@@ -114,6 +114,34 @@ export function trimWaiting(trim: {
   return trim.maxDuration === 0 || trim.isLoading || trim.isBuffering;
 }
 
+/** How often the buffer's length is read again while the line counts (the server sends one about every 30 s). */
+const BUFFER_POLL_MS = 30_000;
+/** How far the line counts past the last answer, and the longest buffer (the desktop client's rule). */
+const BUFFER_LEAD = 40;
+const BUFFER_CAP = 600;
+
+/** The seconds buffered now, counting up between the server's answers; undefined while nothing is recorded. */
+export function useBufferedSeconds(enabled: boolean): number | undefined {
+  const { data, dataUpdatedAt } = useQuery({
+    ...livekitControllerGetSessionInfoOptions(),
+    enabled,
+    staleTime: 0,
+    refetchOnWindowFocus: false,
+    refetchInterval: BUFFER_POLL_MS,
+  });
+  const total = enabled && data?.hasActiveSession ? Math.floor(data.totalDurationSeconds ?? 0) : 0;
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (total <= 0) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1_000);
+    return () => clearInterval(timer);
+  }, [total, dataUpdatedAt]);
+  if (total <= 0) return undefined;
+  const ahead = Math.min(BUFFER_LEAD, Math.max(0, Math.floor((now - dataUpdatedAt) / 1000)));
+  return Math.min(BUFFER_CAP, total + ahead);
+}
+
 export interface UseReplayTrimOptions {
   onRangeChange: (startSeconds: number, endSeconds: number) => void;
   /** The preview snapshot the range is relative to (sent with the capture),
@@ -173,6 +201,10 @@ export function useReplayTrim({ onRangeChange, onSnapshotChange, initialSeconds 
   // Only updated on initial load or when the user clicks "Refresh segments".
   const [maxDuration, setMaxDuration] = useState(0);
 
+  // Automatic re-snapshots only cover a warming buffer: stop on any other
+  // failure (manual Retry resumes) and after MAX_WARMUP_SNAPSHOTS tries.
+  const autoStoppedRef = useRef(false);
+
   const {
     data: sessionInfo,
     dataUpdatedAt: sessionInfoUpdatedAt,
@@ -205,9 +237,6 @@ export function useReplayTrim({ onRangeChange, onSnapshotChange, initialSeconds 
 
   // Whether the latest snapshot request has answered (with a snapshot or an error)
   const snapshotSettledRef = useRef(false);
-  // Automatic re-snapshots only cover a warming buffer: stop on any other
-  // failure (manual Retry resumes) and after MAX_WARMUP_SNAPSHOTS tries.
-  const autoStoppedRef = useRef(false);
   const autoCountRef = useRef(0);
   const autoRequestRef = useRef(false);
 
@@ -407,6 +436,9 @@ export function useReplayTrim({ onRangeChange, onSnapshotChange, initialSeconds 
 
       // Update current time on every frame for smooth playhead movement
       setCurrentTime(time);
+
+      // A press on the timeline may seek past the selection: only playback loops or stops there
+      if (video.paused && !video.ended) return;
 
       // Stop or loop at end of selection - use refs for current values
       // Add small buffer (0.1s) to avoid race conditions with ref updates

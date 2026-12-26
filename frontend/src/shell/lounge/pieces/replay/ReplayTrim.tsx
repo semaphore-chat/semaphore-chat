@@ -1,9 +1,9 @@
 /**
- * The capture dialog's custom trim (`useReplayTrim`, shared with the old `TrimPreview`): the buffer's snapshot in a
- * video box, its playback controls, and the range as a Start and an End slider, one second apart at the least.
+ * The capture dialog's custom trim (`useReplayTrim`): the buffer's snapshot in a video box, its playback controls,
+ * and the range on the kit's TrimTimeline, one second apart at the least.
  */
 import { useEffect, type JSX } from 'react';
-import { Alert, IconButton, Slider, Stack, Switch, Text, VideoPreview } from '../../../../kit';
+import { Alert, Button, IconButton, Stack, Text, TrimTimeline, VideoPreview } from '../../../../kit';
 import { trimWaiting, useReplayTrim, type UseReplayTrimOptions } from '../../../../data/replayTrim';
 import { formatPlaybackTime } from '../../../../utils/format';
 
@@ -22,7 +22,7 @@ export function ReplayTrimView({ trim }: { trim: ReturnType<typeof useReplayTrim
   const { error, maxDuration, sessionLoading } = trim;
   if (!sessionLoading) {
     if (!trim.hasActiveSession) {
-      return <Alert severity="warning">No replay yet. Start screen sharing to record a replay.</Alert>;
+      return <Alert severity="info">No replay yet. Start screen sharing to record a replay.</Alert>;
     }
     if (maxDuration === 0 && error) {
       return (
@@ -56,7 +56,7 @@ export function ReplayTrimView({ trim }: { trim: ReturnType<typeof useReplayTrim
 }
 
 function TrimControls({ trim }: { trim: ReturnType<typeof useReplayTrim> }): JSX.Element {
-  const { maxDuration, startTime, endTime } = trim;
+  const { maxDuration, startTime, endTime, loopEnabled } = trim;
   return (
     <>
       <Stack direction="row" gap="xs" wrap>
@@ -67,30 +67,36 @@ function TrimControls({ trim }: { trim: ReturnType<typeof useReplayTrim> }): JSX
           variant="ghost"
           onClick={trim.togglePlay}
         />
-        <IconButton icon="RotateCcw" label="Play selection from start" variant="ghost" onClick={trim.playSelection} />
+        <IconButton icon="RotateCcw" label="Play selection from start" variant="soft" onClick={trim.playSelection} />
         <IconButton icon="SkipForward" label="Jump to end of selection" variant="ghost" onClick={trim.jumpToEnd} />
-        <IconButton icon="RefreshCw" label="Refresh segments" variant="ghost" onClick={trim.refresh} />
+        <Button
+          size="sm"
+          variant={loopEnabled ? 'primary' : 'soft'}
+          aria-pressed={loopEnabled}
+          aria-label="Loop playback"
+          onClick={() => trim.setLoopEnabled(!loopEnabled)}
+        >
+          {loopEnabled ? 'Loop ON' : 'Loop OFF'}
+        </Button>
+        <IconButton icon="RefreshCw" label="Refresh preview" variant="ghost" onClick={trim.refresh} />
       </Stack>
-      <Switch label="Loop playback" checked={trim.loopEnabled} onChange={trim.setLoopEnabled} />
-      <Slider
-        label="Start"
-        min={0}
-        max={maxDuration}
-        value={startTime}
-        onChange={trim.setStart}
-        formatValue={formatPlaybackTime}
-      />
-      <Slider
-        label="End"
-        min={0}
-        max={maxDuration}
-        value={endTime}
-        onChange={trim.setEnd}
-        formatValue={formatPlaybackTime}
-      />
-      <Text variant="meta" tone="secondary">
-        {`Selected ${formatPlaybackTime(endTime - startTime)} of ${formatPlaybackTime(maxDuration)}`}
-      </Text>
+      <Stack gap="xs">
+        <Text variant="name" as="h3">
+          Trim the clip
+        </Text>
+        <TrimTimeline
+          max={maxDuration}
+          start={startTime}
+          end={endTime}
+          onStartChange={trim.setStart}
+          onEndChange={trim.setEnd}
+          // With no picture to seek, a press moves the nearer handle
+          onSeek={trim.error ? undefined : trim.seek}
+          playhead={trim.error || trim.isLoading ? undefined : trim.currentTime}
+          formatValue={formatPlaybackTime}
+          hint={`Drag the green and red handles, or use the arrow keys, to set the clip. Buffer: ${formatPlaybackTime(maxDuration)} total`}
+        />
+      </Stack>
     </>
   );
 }

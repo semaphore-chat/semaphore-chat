@@ -5,9 +5,24 @@
  * (`useReplayClipJobs`, the shell). Closing it cancels a request still on its way.
  */
 import { useState, type JSX } from 'react';
-import { Alert, Button, Icon, RadioGroup, SelectField, Spinner, Stack, Switch, Text, TextField } from '../../../../kit';
+import {
+  Alert,
+  Button,
+  ColourDot,
+  Icon,
+  RadioGroup,
+  SelectField,
+  Spinner,
+  Stack,
+  Switch,
+  Text,
+  TextField,
+  useWidthRange,
+} from '../../../../kit';
 import { CLIP_NAME_MAX_LENGTH } from '@semaphore-chat/shared';
 import { defaultClipName, useClipActions } from '../../../../data/clips';
+import { useBufferedSeconds } from '../../../../data/replayTrim';
+import { formatPlaybackTime } from '../../../../utils/format';
 import {
   DURATION_PRESETS,
   useReplayCapture,
@@ -86,6 +101,16 @@ export function CaptureResult({ name, clipId, error, lost = false }: CaptureResu
   );
 }
 
+/** "Recording. 4:12 buffered.", as the desktop dialog says above its choices. */
+export function BufferLine({ seconds }: { seconds: number }): JSX.Element {
+  return (
+    <Stack direction="row" gap="xs">
+      <ColourDot tone="positive" />
+      <Text tone="secondary">{`Recording. ${formatPlaybackTime(seconds)} buffered.`}</Text>
+    </Stack>
+  );
+}
+
 export default function CaptureDialog({ open, communityId, onClose }: CaptureDialogProps): JSX.Element {
   const capture = useReplayCapture({ open, communityId, onClose });
   const { customTrim, destination, duration, isCapturing, isDownloading } = capture;
@@ -94,6 +119,8 @@ export default function CaptureDialog({ open, communityId, onClose }: CaptureDia
   const waitingForPreview = customTrim && capture.snapshotId === null;
   const preset = DURATION_PRESETS.find((p) => p.minutes === duration);
   const { job, close } = capture;
+  const buffered = useBufferedSeconds(open);
+  const phone = useWidthRange() === 'phone';
   const saved = job?.clipId !== undefined;
   return (
     <AdaptiveDialog
@@ -114,7 +141,7 @@ export default function CaptureDialog({ open, communityId, onClose }: CaptureDia
             </Button>
             <Button
               variant="primary"
-              startIcon={<Icon name="ImagePlay" size="sm" />}
+              startIcon={<Icon name="Video" size="sm" />}
               loading={busy}
               disabled={waitingForPreview}
               onClick={() => void capture.capture()}
@@ -131,9 +158,10 @@ export default function CaptureDialog({ open, communityId, onClose }: CaptureDia
       <div hidden={job !== null}>
       <Stack gap="lg">
         <Stack gap="sm">
+          {buffered !== undefined && <BufferLine seconds={buffered} />}
           <RadioGroup
             label="How much time would you like to capture?"
-            orientation="horizontal"
+            appearance="tiles"
             value={customTrim ? '' : String(duration)}
             onChange={(value) => {
               capture.setDuration(Number(value) as ReplayMinutes);
@@ -146,36 +174,44 @@ export default function CaptureDialog({ open, communityId, onClose }: CaptureDia
               description: `~${p.estimatedSizeMB}MB`,
             }))}
           />
-          {!customTrim && (
-            <Button
-              variant="text"
-              startIcon={<Icon name="Play" size="sm" />}
-              disabled={busy}
-              // The trim, started at this length: the same preview, snapshot and rate limit
-              onClick={() => {
-                capture.setTrimSeconds(duration * 60);
-                capture.setSnapshotId(null);
-                capture.setCustomTrim(true);
-              }}
-            >
-              {`Preview last ${preset?.label}`}
-            </Button>
-          )}
-          <Button
-            variant={customTrim ? 'primary' : 'soft'}
-            startIcon={<Icon name="Scissors" size="sm" />}
-            aria-pressed={customTrim}
-            fullWidth
-            disabled={busy}
-            onClick={() => {
-              // A new preview gives its own range and snapshot.
-              capture.setTrimSeconds(60);
-              capture.setSnapshotId(null);
-              capture.setCustomTrim(!customTrim);
-            }}
-          >
-            {customTrim ? 'Custom Trim (Active)' : 'Custom Trim'}
-          </Button>
+          {/* A phone is too narrow for both labels side by side */}
+          <Stack direction={phone ? 'column' : 'row'} gap="sm">
+            {!customTrim && (
+              <Stack gap="xs" fill={!phone}>
+                <Button
+                  variant="text"
+                  fullWidth
+                  startIcon={<Icon name="Play" size="sm" />}
+                  disabled={busy}
+                  // The trim, started at this length: the same preview, snapshot and rate limit
+                  onClick={() => {
+                    capture.setTrimSeconds(duration * 60);
+                    capture.setSnapshotId(null);
+                    capture.setCustomTrim(true);
+                  }}
+                >
+                  {`Preview last ${preset?.label}`}
+                </Button>
+              </Stack>
+            )}
+            <Stack gap="xs" fill={!phone}>
+              <Button
+                variant={customTrim ? 'primary' : 'soft'}
+                startIcon={<Icon name="Scissors" size="sm" />}
+                aria-pressed={customTrim}
+                fullWidth
+                disabled={busy}
+                onClick={() => {
+                  // A new preview gives its own range and snapshot.
+                  capture.setTrimSeconds(60);
+                  capture.setSnapshotId(null);
+                  capture.setCustomTrim(!customTrim);
+                }}
+              >
+                {customTrim ? 'Custom Trim (Active)' : 'Custom Trim'}
+              </Button>
+            </Stack>
+          </Stack>
           {customTrim && (
             <ReplayTrim
               initialSeconds={capture.trimSeconds}
@@ -191,7 +227,6 @@ export default function CaptureDialog({ open, communityId, onClose }: CaptureDia
             value={capture.name}
             onChange={capture.setName}
             placeholder={defaultClipName(new Date())}
-            helper="Leave empty to use the date and time."
             maxLength={CLIP_NAME_MAX_LENGTH}
             disabled={busy}
           />

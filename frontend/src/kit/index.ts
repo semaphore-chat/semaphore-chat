@@ -20,6 +20,8 @@ export { TriState } from './controls/TriState';
 export type { TriStateChoice, TriStateProps, TriStateValue } from './controls/TriState';
 export { Slider } from './controls/Slider';
 export type { SliderProps } from './controls/Slider';
+export { TrimTimeline } from './controls/TrimTimeline';
+export type { TrimTimelineProps } from './controls/TrimTimeline';
 export { TextField } from './fields/TextField';
 export type { TextFieldProps } from './fields/TextField';
 export { PasswordField } from './fields/PasswordField';

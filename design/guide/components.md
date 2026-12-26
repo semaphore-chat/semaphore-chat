@@ -16,7 +16,7 @@ The stories show each component in dark, light and tinted colour, and in its
 states. Copy from them, not from a picture.
 
 Sixty-two components exist so far: Text, Button, Icon, IconButton, PillButton (native kit only so far), KeyCap,
-Tabs, Switch, Checkbox, RadioGroup, Slider, TextField, SelectField, Avatar,
+Tabs, Switch, Checkbox, RadioGroup, Slider, TrimTimeline (web and desktop), TextField, SelectField, Avatar,
 AvatarStack, MediaTile, SplitHandle (native kit only), VideoPreview, Badge, Pill, Spinner, LinearProgress, SignalBars,
 MediaLoading, LevelMeter, Skeleton, Alert, LoadState,
 Toast, ListRow, ActionArea (web kit only so far), PickerGrid, Table, Menu, Popover, Tooltip, Dialog, ConfirmDialog, MediaViewer, Island,
@@ -105,7 +105,7 @@ with the `text` variant.
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
 |`variant`|`title`, `section`, `name`, `body`, `bodyStrong`, `meta`, `small`, `tag`|`body`|The type style. The sizes are in the Tokens and colour chapter.|
-|`tone`|`default`, `secondary`, `dim`, `accent`, `danger`|`default`|The colour role of the words.|
+|`tone`|`default`, `secondary`, `dim`, `accent`, `positive` (web), `danger`|`default`|The colour role of the words.|
 |`as`|`span`, `p`, `div`, `label`, `h1` to `h6`|none|The page element, for structure. It does not change the look.|
 |`truncate`|true, false|false|Cuts long text to one line with an ellipsis.|
 |`preserveSpaces`|true, false|false|Web. Shows runs of spaces as they are (a name to be typed back); lines still wrap. GPUI and Compose text does already.|
@@ -408,11 +408,12 @@ single on or off (use Switch or Checkbox).
 |`labelHidden`|true, false|false|Hides the group label from the eye. It still names the group.|
 |`options`|a list of `value`, `label`, and optionally `description` and `disabled`|none (required)|The choices.|
 |`orientation`|`vertical`, `horizontal`|`vertical`|How the options are laid out.|
+|`appearance`|`list`, `tiles`|`list`|`tiles`: boxes in a row (two across on a phone), each label over its description, the chosen one filled. For a few short choices compared side by side, such as how much to capture; not for long labels. Web kit (the desktop dialog draws its own).|
 |`disabled`|true, false|false|The whole group is not available.|
 
 Stories: `kit-radio-group--states`, `kit-radio-group--focused`,
 `kit-radio-group--long-label`, `kit-radio-group--radio-group-light`,
-`kit-radio-group--radio-group-tinted`.
+`kit-radio-group--radio-group-tinted`, `kit-radio-group--tiles`.
 
 ## TriState
 
@@ -473,6 +474,34 @@ Stories: `kit-slider--states`, `kit-slider--focused`,
 `kit-slider--focused-at-min`, `kit-slider--focused-at-max`,
 `kit-slider--formatted`, `kit-slider--long-label`,
 `kit-slider--slider-light`, `kit-slider--slider-tinted`.
+
+## TrimTimeline
+
+A start and an end handle over one bar with a time ruler, the selection between
+them, and "Start", "Duration" and "End" under it.
+
+**Use it when** the user cuts a stretch out of a recording.
+
+**Do not use it when** one number is chosen (use Slider).
+
+|Prop|Values|Default|Meaning|
+|---|---|---|---|
+|`max`|whole seconds|none (required)|The recording's length.|
+|`start`, `end`|whole seconds|none (required)|The selection, at least a second long.|
+|`onStartChange`, `onEndChange`|functions|none (required)|A handle moved.|
+|`onSeek`|a function|none|A press away from the handles seeks the preview. Without it the press moves the nearer handle there.|
+|`playhead`|seconds|none|The preview's position, drawn as a line.|
+|`formatValue`|a function from seconds to text|none (required)|The ruler, the times and what each handle is read as.|
+|`hint`|text|none|A line under the times.|
+
+The handles are sliders named "Trim start time" and "Trim end time": arrows
+move 1 s (Shift or Page Up and Down: 10 s), Home and End go as far as the
+handle can. The ruler labels every 30 s, every minute past 5 minutes, fewer on
+a phone. A finger takes a handle from 22 px away and the drag does not scroll.
+The desktop client's is `replay/trim.rs`.
+
+Stories: `kit-trim-timeline--states`, `kit-trim-timeline--trim-timeline-light`,
+`kit-trim-timeline--trim-timeline-tinted`.
 
 ## TextField
 
@@ -687,7 +716,8 @@ name goes beside it. For a person, use Avatar.
 
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
-|`colour`|`#rrggbb`; on the web also `null`|none (required)|The role's stored colour, drawn through the role-colour rule ([Role colours](tokens-and-colour.md#role-colours)); anything else is `text`.|
+|`colour`|`#rrggbb`; on the web also `null`|none|The role's stored colour, drawn through the role-colour rule ([Role colours](tokens-and-colour.md#role-colours)); anything else is `text`.|
+|`tone`|`positive`|none|Web. A status instead of a colour: the green dot beside "Recording", with the words next to it.|
 
 It is hidden from screen readers. Stories: `kit-colour-field--dots`; desktop also
 `--dots-light`.
