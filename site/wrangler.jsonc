@@ -1,0 +1,11 @@
+// Cloudflare static hosting of dist/. Nothing deploys it yet; no account is set up.
+// _headers (public/_headers) is read from dist/.
+{
+  "name": "semaphore-chat-site",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist",
+    "html_handling": "drop-trailing-slash",
+    "not_found_handling": "404-page"
+  }
+}

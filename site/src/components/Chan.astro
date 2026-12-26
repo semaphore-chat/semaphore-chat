@@ -1,0 +1,7 @@
+---
+// A #channel link in running text.
+import { PAGES, type PageKey } from '../data/pages';
+interface Props { page: PageKey }
+const { href, channel } = PAGES[Astro.props.page];
+---
+<a class="at" href={href}>#{channel}</a>

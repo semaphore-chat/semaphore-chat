@@ -38,6 +38,23 @@ pub trait VoiceBackend: Send + Sync {
         body: wire::UpdateDeafenStateDto,
     ) -> BackendResult<wire::RefreshPresenceResponseDto>;
 
+    /// Says this app keeps other people's voices for a replay in the channel's call, or no longer.
+    async fn voice_presence_controller_update_replay_voices(
+        &self,
+        _channel_id: String,
+        _body: wire::UpdateReplayVoicesDto,
+    ) -> BackendResult<wire::RefreshPresenceResponseDto> {
+        Err(unsupported("voices in replays"))
+    }
+    /// The same in a DM's call.
+    async fn dm_voice_presence_controller_update_dm_replay_voices(
+        &self,
+        _dm_group_id: String,
+        _body: wire::UpdateReplayVoicesDto,
+    ) -> BackendResult<wire::RefreshDmPresenceResponseDto> {
+        Err(unsupported("voices in replays"))
+    }
+
     // W4: DM calls and moderator voice actions.
     /// A token for the DM group's room (`roomId` is the group's id).
     async fn livekit_controller_generate_dm_token(

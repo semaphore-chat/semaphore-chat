@@ -1,0 +1,12 @@
+---
+// A clip posted in the channel: at rest the still, the round Play and the name with its size;
+// pressed, the player and its bar. Without the video, only the still and the name.
+import Icon from './Icon.astro';
+import Img from './Img.astro';
+import { picture, videos } from '../lib/pics';
+interface Props { game: string; name: string; size: string; seconds: number }
+const { game, name, size, seconds } = Astro.props;
+const still = `video/${game}`;
+const sources = videos(game);
+---
+<div class="clip muted"><Img name={still} alt="A clip of the shared screen" />{sources.length > 0 && <><video class="scv" muted playsinline preload="none" data-poster={picture(still).src} aria-hidden="true" tabindex="-1">{sources.map((s) => <source data-src={s.src} type={s.type} />)}</video><button type="button" class="cbig" aria-label={`Play video ${name}, ${size}`}><Icon name="play" size={28} /></button></>}<span class="ccap"><span>{name}</span><span>{size}</span></span>{sources.length > 0 && <div class="cbar"><input type="range" class="cseek" min="0" max={seconds} step="0.1" value="0" aria-label="Seek" /><div><button type="button" class="ib cplay" aria-label="Play"><span class="o0"><Icon name="play" size={18} /></span><span class="o1"><Icon name="pause" size={18} /></span></button><span class="ctime">0:00 / 0:{String(seconds).padStart(2, '0')}</span><i></i><select class="cspeed" aria-label="Playback speed">{['0.5', '1', '1.25', '1.5', '2'].map((x) => <option selected={x === '1'} value={x}>{x}x</option>)}</select><a class="ib" href={sources[0]!.src} download={name} aria-label="Download"><Icon name="download" size={18} /></a><button type="button" class="ib cmute" aria-label="Unmute"><span class="o0"><Icon name="volume-2" size={18} /></span><span class="o1"><Icon name="volume-x" size={18} /></span></button><input type="range" class="cvol" min="0" max="100" value="100" aria-label="Volume" /><button type="button" class="ib cfull" aria-label="Full screen"><span class="o0"><Icon name="maximize" size={18} /></span><span class="o1"><Icon name="x" size={18} /></span></button></div></div>}</div>

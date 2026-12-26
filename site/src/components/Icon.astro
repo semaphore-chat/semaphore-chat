@@ -1,0 +1,16 @@
+---
+// The app's own icon set (design/icons/lucide), and the send arrow and hash the preview drew.
+const lucide = import.meta.glob<string>('../../../design/icons/lucide/*.svg', { eager: true, query: '?raw', import: 'default' });
+const own: Record<string, string> = {
+  hash: '<path d="M4 9h16M4 15h16M10 3 8 21M16 3l-2 18"/>',
+  send: '<path d="m22 2-7 20-4-9-9-4zM22 2 11 13"/>',
+  book: '<path d="M4 4h6a2 2 0 0 1 2 2v14a2 2 0 0 0-2-2H4zM20 4h-6a2 2 0 0 0-2 2v14a2 2 0 0 1 2-2h6z"/>',
+  code: '<path d="m8 6-6 6 6 6M16 6l6 6-6 6"/>',
+};
+interface Props { name: string; size?: number }
+const { name, size = 20 } = Astro.props;
+const file = lucide[`../../../design/icons/lucide/${name}.svg`];
+const paths = file ? file.replace(/^[\s\S]*?<svg[^>]*>|<\/svg>[\s\S]*$/g, '').replace(/\s+/g, ' ').trim() : own[name];
+if (!paths) throw new Error(`unknown icon: ${name}`);
+---
+<svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" set:html={paths} />

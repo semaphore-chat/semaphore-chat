@@ -1,0 +1,7 @@
+---
+import mark from '../data/mark.svg?raw';
+interface Props { size: number }
+const { size } = Astro.props;
+const paths = mark.slice(mark.indexOf('<path'), mark.indexOf('</g>')).replaceAll('fill="#0D9388"', 'fill="currentColor"');
+---
+<svg aria-hidden="true" width={size} height={size} viewBox="0 0 2000 2000"><g transform="translate(0,2000) scale(0.1,-0.1)" set:html={paths} /></svg>

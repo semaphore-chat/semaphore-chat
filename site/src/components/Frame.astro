@@ -1,0 +1,15 @@
+---
+// Everything around a page's content: sidebar, header with the Dark/Light switch, footer and the
+// phone's bar. Swap the site's frame here (and styles/frame.css); pages only fill the slots.
+import Footer from './Footer.astro';
+import Sidebar from './Sidebar.astro';
+import Tabs from './Tabs.astro';
+import Topbar from './Topbar.astro';
+import type { PageKey } from '../data/pages';
+interface Props { page: PageKey; channel: string; topic: string }
+const { page, channel, topic } = Astro.props;
+---
+<Sidebar current={page} />
+<main class="isl"><Topbar channel={channel} topic={topic} /><div class="col"><slot /><Footer /></div></main>
+<slot name="right" />
+<Tabs current={page} />

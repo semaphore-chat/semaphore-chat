@@ -1,0 +1,5 @@
+---
+// voice/soundboard.rs. The rules for which Stop button shows are in styles/controls.css (twelve sounds).
+const SOUNDS = [['📣', 'Airhorn'], ['😐', 'Bruh'], ['🦗', 'Crickets'], ['🔔', 'Dinner bell'], ['🥁', 'Drum roll'], ['🐐', 'Goat'], ['🫖', 'Kettle'], ['😬', 'Oh no'], ['🎺', 'Sad trombone'], ['👏', 'Slow clap'], ['🏆', 'Victory'], ['🙅', 'Wrong answer']] as const;
+---
+<div class="sbw" id="soundboard"><form class="card sb"><p class="ct"><b>Soundboard</b></p><div class="pads">{SOUNDS.map(([e, n]) => <label class="pad"><input type="checkbox" aria-label={`Play ${n}`} /><span aria-hidden="true">{e}</span><small>{n}</small></label>)}</div>{SOUNDS.map(([, n], k) => <button type="reset" class={`stopb s${k + 1}`}>Stop {n}</button>)}</form><p class="soft sm">They light up here and stay quiet. In the app everyone in the room hears it.</p></div>

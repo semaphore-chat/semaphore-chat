@@ -1,0 +1,62 @@
+.pickc{gap:10px}
+.pickc.short{max-height:560px;overflow-y:auto}
+.lbl{font-weight:700;font-size:16px;margin-top:6px;padding:0}
+.grids{display:flex;flex-direction:column;gap:18px}
+.site:has(#lt:checked) .tg-light{order:-1}
+.tg{display:flex;flex-direction:column;gap:10px}
+.tts{display:flex;flex-wrap:wrap;gap:8px}
+.tt{width:132px;display:flex;flex-direction:column;gap:2px;padding:2px;border-radius:18px;border:2px solid transparent}
+.dr{height:76px;display:flex;gap:4px;padding:5px;border-radius:10px;background:linear-gradient(var(--t-frame),var(--t-frameEnd))}
+.is{display:flex;flex-direction:column;gap:5px;padding:6px;border-radius:10px;background:var(--t-surface);border:1px solid var(--t-edge)}
+.is.kl{width:34px;flex:none}
+.is.kr{flex:1}
+.is>i{height:4px;border-radius:2px;flex:none}
+.is .ka{background:var(--t-accent)}
+.is .kd{background:var(--t-textDim)}
+.is .kx{background:var(--t-text)}
+.is .ky{background:var(--t-textSecondary)}
+.is u{text-decoration:none;margin-top:auto;height:10px;border-radius:3px;background:var(--t-fill);display:flex;justify-content:flex-end;align-items:center;padding:0 2px}
+.is u i{width:6px;height:6px;border-radius:3px;background:var(--t-accent)}
+.tn{font-size:13px;padding:0 4px 2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ck{display:none;position:absolute;top:8px;right:8px;width:22px;height:22px;border-radius:50%;background:var(--text);color:var(--surface);place-items:center}
+.site:not(:has(#lt:checked)) .tg-dark .tt:has(:checked),.site:has(#lt:checked) .tg-light .tt:has(:checked),.pickc.match .tt:has(:checked){border-color:var(--text)}
+.site:not(:has(#lt:checked)) .tg-dark .tt:has(:checked) .ck,.site:has(#lt:checked) .tg-light .tt:has(:checked) .ck,.pickc.match .tt:has(:checked) .ck{display:grid}
+.used,.start,.own,.pickc .reset{display:none}
+.pickc.match .used{display:block}
+@media(scripting:enabled){.site:not(:has(#lt:checked)) .tg-dark:not(:has([value=custom]:checked)) .start,.site:has(#lt:checked) .tg-light:not(:has([value=custom]:checked)) .start,.site .pickc.match .tg:not(:has([value=custom]:checked)) .start{display:grid;justify-items:start;gap:4px}
+.site:not(:has(#lt:checked)) .tg-dark:has([value=custom]:checked) .own,.site:has(#lt:checked) .tg-light:has([value=custom]:checked) .own,.site .pickc.match .tg:has([value=custom]:checked) .own{display:grid;gap:12px}}
+.own.stored .reset{display:inline-flex;justify-self:start}
+.sws{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0}
+.sw0{width:32px;height:32px;padding:0;border-radius:50%;border:1px solid var(--hairline);background:var(--c);cursor:pointer;display:grid;place-items:center;color:#111214}
+.sw0 svg{display:none}
+.sw0[aria-pressed=true]{outline:2px solid var(--text);outline-offset:2px}
+.sw0[aria-pressed=true] svg{display:block}
+.hex{display:grid;gap:4px;font-size:15px;font-weight:700;color:var(--textSecondary)}
+.hex input{min-height:48px;border:0;border-radius:14px;padding:0 14px;background:var(--surface);color:var(--text);font:500 16px inherit;width:100%}
+.mnote:empty,.cnote:empty{display:none}
+.shade{display:grid;gap:4px;font-size:15px;font-weight:700;color:var(--textSecondary)}
+.shade select{min-height:48px;border-radius:14px;border:0;padding:0 14px;background:var(--surface);color:var(--text);font:500 16px inherit;width:100%}
+.pbtn s,.pbtn u{text-decoration:none;border-radius:99px;padding:1px 12px;font-size:13px;font-weight:700}
+@media(max-width:760px){.tts{gap:4px}
+.tt{width:calc(33.3% - 3px)}
+.ck{top:6px;right:6px}
+.tn{font-size:12px;padding:0 2px 2px}}
+.sb:has(.pad:nth-child(1) :checked) .s1,.sb:has(.pad:nth-child(2) :checked) .s2,.sb:has(.pad:nth-child(3) :checked) .s3,.sb:has(.pad:nth-child(4) :checked) .s4,.sb:has(.pad:nth-child(5) :checked) .s5,.sb:has(.pad:nth-child(6) :checked) .s6,.sb:has(.pad:nth-child(7) :checked) .s7,.sb:has(.pad:nth-child(8) :checked) .s8,.sb:has(.pad:nth-child(9) :checked) .s9,.sb:has(.pad:nth-child(10) :checked) .s10,.sb:has(.pad:nth-child(11) :checked) .s11,.sb:has(.pad:nth-child(12) :checked) .s12{display:block}
+.qual:has(.r0 input:checked):has(.f0 input:checked) .u0-0{display:block}
+.qual:has(.r0 input:checked):has(.f1 input:checked) .u0-1{display:block}
+.qual:has(.r0 input:checked):has(.f2 input:checked) .u0-2{display:block}
+.qual:has(.r1 input:checked):has(.f0 input:checked) .u1-0{display:block}
+.qual:has(.r1 input:checked):has(.f1 input:checked) .u1-1{display:block}
+.qual:has(.r1 input:checked):has(.f2 input:checked) .u1-2{display:block}
+.qual:has(.r2 input:checked):has(.f0 input:checked) .u2-0{display:block}
+.qual:has(.r2 input:checked):has(.f1 input:checked) .u2-1{display:block}
+.qual:has(.r2 input:checked):has(.f2 input:checked) .u2-2{display:block}
+.qual:has(.r3 input:checked):has(.f0 input:checked) .u3-0{display:block}
+.qual:has(.r3 input:checked):has(.f1 input:checked) .u3-1{display:block}
+.qual:has(.r3 input:checked):has(.f2 input:checked) .u3-2{display:block}
+.qual:has(.r4 input:checked):has(.f0 input:checked) .u4-0{display:block}
+.qual:has(.r4 input:checked):has(.f1 input:checked) .u4-1{display:block}
+.qual:has(.r4 input:checked):has(.f2 input:checked) .u4-2{display:block}
+.qual:has(.r5 input:checked):has(.f0 input:checked) .u5-0{display:block}
+.qual:has(.r5 input:checked):has(.f1 input:checked) .u5-1{display:block}
+.qual:has(.r5 input:checked):has(.f2 input:checked) .u5-2{display:block}

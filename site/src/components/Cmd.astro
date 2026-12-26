@@ -1,0 +1,6 @@
+---
+import Icon from './Icon.astro';
+interface Props { text: string }
+const { text } = Astro.props;
+---
+<div class={`cmdw${text.length > 30 ? ' tallc' : ''}`}><code class="cmd">{text}</code><button type="button" class="copy" aria-label="Copy the command"><Icon name="copy" size={18} /><span>Copy</span></button></div>
