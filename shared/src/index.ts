@@ -1,4 +1,5 @@
 export type * from './generated';
+export * from './clipNames';
 export * from './credentialRules';
 export * from './messageLimits';
 export * from './errors';

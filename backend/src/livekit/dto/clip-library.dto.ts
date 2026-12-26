@@ -6,6 +6,7 @@ import {
   ValidateIf,
 } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
+import { ClipNameField } from '../clip-name';
 
 /**
  * DTO for updating a replay clip (e.g., toggling public visibility)
@@ -17,6 +18,12 @@ export class UpdateClipDto {
   @IsOptional()
   @IsBoolean()
   isPublic?: boolean;
+
+  /**
+   * A new name. It also names the downloaded and posted file.
+   */
+  @ClipNameField()
+  name?: string;
 }
 
 /**
@@ -69,6 +76,17 @@ export class ClipResponseDto {
   @ApiProperty({ type: 'integer', format: 'int64' })
   sizeBytes: number;
   filename: string;
+
+  /**
+   * The name its owner gave it; null for a clip that was never named
+   */
+  @ApiProperty({ type: String, nullable: true })
+  name: string | null;
+
+  /**
+   * Whether /file/{fileId}/thumbnail has a picture of the clip
+   */
+  hasThumbnail: boolean;
 }
 
 /**

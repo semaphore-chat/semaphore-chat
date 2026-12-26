@@ -195,6 +195,44 @@ describe('ClipLibraryService', () => {
       );
     });
 
+    it('renames the clip and its file', async () => {
+      const clip = {
+        id: 'clip-1',
+        fileId: 'file-1',
+        name: null,
+        file: {
+          id: 'file-1',
+          filename: 'replay-1.mp4',
+          size: 1,
+          thumbnailPath: '/t.jpg',
+        },
+      };
+      mockDatabaseService.replayClip.findFirst.mockResolvedValue(clip);
+      mockDatabaseService.replayClip.update.mockResolvedValue({
+        ...clip,
+        name: 'Boss: down',
+        file: { ...clip.file, filename: 'Boss. down.mp4' },
+      });
+
+      const result = await service.updateClip('user-123', 'clip-1', {
+        name: 'Boss: down',
+      });
+
+      expect(mockDatabaseService.replayClip.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: {
+            name: 'Boss: down',
+            file: { update: { filename: 'Boss. down.mp4' } },
+          },
+        }),
+      );
+      expect(result).toMatchObject({
+        name: 'Boss: down',
+        filename: 'Boss. down.mp4',
+        hasThumbnail: true,
+      });
+    });
+
     it('should throw NotFoundException when clip not found', async () => {
       mockDatabaseService.replayClip.findFirst.mockResolvedValue(null);
 

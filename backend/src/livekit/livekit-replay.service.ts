@@ -51,6 +51,7 @@ import {
 } from './replay-passthrough.service';
 import { SNAPSHOT_PREVIEW } from './replay-media';
 import type { PreviewFile } from './replay-preview-response';
+import { clipFileName } from './clip-name';
 import { SlotWaitTimeoutError } from '@/common/utils/process-slots.util';
 import { ReplayBusyException } from './exceptions/replay-busy.exception';
 import { assertH264Codec } from './replay-recorder.util';
@@ -711,6 +712,7 @@ export class LivekitReplayService implements OnModuleDestroy {
     targetDirectMessageGroupId?: string;
     clipPath: string;
     clipFilename: string;
+    name?: string;
     estimatedDurationSeconds: number;
     requestedDurationSeconds: number;
   }): Promise<{ clip: CaptureReplayResponseDto; notPosted?: string }> {
@@ -722,6 +724,7 @@ export class LivekitReplayService implements OnModuleDestroy {
       targetDirectMessageGroupId,
       clipPath,
       clipFilename,
+      name,
       estimatedDurationSeconds,
       requestedDurationSeconds,
     } = params;
@@ -807,6 +810,7 @@ export class LivekitReplayService implements OnModuleDestroy {
         fileId: file.id,
         channelId,
         durationSeconds: actualDurationSeconds,
+        name,
       },
     });
 
@@ -1061,6 +1065,7 @@ export class LivekitReplayService implements OnModuleDestroy {
         destination: dto.destination,
         targetChannelId: dto.targetChannelId,
         targetDirectMessageGroupId: dto.targetDirectMessageGroupId,
+        name: dto.name,
         requestedDurationSeconds: isCustomRange
           ? dto.endSeconds! - dto.startSeconds!
           : (dto.durationMinutes || 1) * 60,
@@ -1127,13 +1132,13 @@ export class LivekitReplayService implements OnModuleDestroy {
         `Clip for ${data.userId} not posted to ${data.destination}: ${error.message}`,
       );
     }
-    const clipFilename = `replay-${Date.now()}.mp4`;
+    const diskName = `replay-${Date.now()}`;
+    const clipFilename = data.name
+      ? clipFileName(data.name)
+      : `${diskName}.mp4`;
     const userClipsDir = path.join(this.clipsPath, data.userId);
     // Two clips can finish in the same millisecond: the file on disk is unique
-    const clipPath = path.join(
-      userClipsDir,
-      `${path.parse(clipFilename).name}-${randomUUID()}.mp4`,
-    );
+    const clipPath = path.join(userClipsDir, `${diskName}-${randomUUID()}.mp4`);
     await this.storageService.ensureDirectory(userClipsDir);
     try {
       await fsPromises.rename(encodedPath, clipPath);
@@ -1151,6 +1156,7 @@ export class LivekitReplayService implements OnModuleDestroy {
       targetDirectMessageGroupId: data.targetDirectMessageGroupId,
       clipPath,
       clipFilename,
+      name: data.name,
       estimatedDurationSeconds: data.estimatedDurationSeconds,
       requestedDurationSeconds: data.requestedDurationSeconds,
     });

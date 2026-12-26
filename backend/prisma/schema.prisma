@@ -911,6 +911,7 @@ model ReplayClip {
   file            File     @relation(fields: [fileId], references: [id], onDelete: Cascade)
   channelId       String? // Optional: which channel it was captured from
   durationSeconds Int // Duration of the clip in seconds
+  name            String? // Given by its owner; null: never named
   isPublic        Boolean  @default(false) // Show on user's public profile
   capturedAt      DateTime @default(now())
 

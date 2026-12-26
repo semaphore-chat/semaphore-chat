@@ -11,6 +11,7 @@ import {
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ClipNameField } from '../clip-name';
 
 /** Present means "sent": 0 is a valid value, unlike an absent field. */
 const isGiven = (value: unknown): boolean =>
@@ -131,6 +132,12 @@ export class CaptureReplayDto extends ReplayRangeDto {
   @ValidateIf((o: CaptureReplayDto) => isGiven(o.snapshotId))
   @IsUUID()
   snapshotId?: string;
+
+  /**
+   * The clip's name. It also names the clip's file.
+   */
+  @ClipNameField({ blankIsAbsent: true })
+  name?: string;
 }
 
 /**
