@@ -7,8 +7,8 @@ use super::model::{
     TileFilter, VoiceStageModel, Watch, WatchSet,
 };
 use super::picker::{
-    PickerModel, PickerSource, ShareDialogActions, ShareDialogModel, ShareMode, UploadEstimate,
-    thumbnail_image,
+    PickerModel, PickerSource, ShareDialogActions, ShareDialogModel, ShareMode, ShareReplay,
+    UploadEstimate, thumbnail_image,
 };
 use super::stage::VoiceStage;
 use crate::stories::{Story, StoryEnv};
@@ -662,6 +662,42 @@ fn picker_error(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
     )
 }
 
+/// Replays recorded on this computer: what a 1080p60 one takes, and how much of it fits.
+fn replay_share(minutes: u32, limit_bytes: Option<u64>) -> ShareDialogModel {
+    let mut model = portal_share(true);
+    model.set_fps(60);
+    model.upload = Some(UploadEstimate {
+        bits_per_second: 12_100_000,
+        at_most: true,
+        ..UPLOAD_1080P30
+    });
+    model.replay = Some(ShareReplay {
+        minutes,
+        bits_per_second: Some(9_128_000),
+        limit_bytes,
+    });
+    model
+}
+
+const GIB: u64 = 1024 * 1024 * 1024;
+
+fn share_dialog_replay_fits(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    share_story(replay_share(10, Some(GIB)), window, cx)
+}
+
+fn share_dialog_replay_over(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    share_story(replay_share(20, Some(GIB)), window, cx)
+}
+
+fn share_dialog_replay_no_limit(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    share_story(replay_share(20, None), window, cx)
+}
+
+fn share_dialog_replay_over_light(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    light(cx);
+    share_story(replay_share(20, Some(GIB)), window, cx)
+}
+
 fn share_dialog(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
     share_story(portal_share(true), window, cx)
 }
@@ -1247,6 +1283,16 @@ pub fn stories() -> Vec<Story> {
         Story::new("voice-picker-empty", picker_empty),
         Story::new("voice-picker-error", picker_error),
         Story::new("voice-share-dialog", share_dialog),
+        Story::new("voice-share-dialog-replay-fits", share_dialog_replay_fits),
+        Story::new("voice-share-dialog-replay-over", share_dialog_replay_over),
+        Story::new(
+            "voice-share-dialog-replay-no-limit",
+            share_dialog_replay_no_limit,
+        ),
+        Story::new(
+            "voice-share-dialog-replay-over-light",
+            share_dialog_replay_over_light,
+        ),
         Story::new("voice-share-dialog-no-audio", share_dialog_no_audio),
         Story::new("voice-share-dialog-again", share_dialog_again),
         Story::new(

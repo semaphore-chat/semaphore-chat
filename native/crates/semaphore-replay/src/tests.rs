@@ -4,8 +4,8 @@ use crate::clip::{range, write_clip_hooked};
 use crate::mix::{CEILING, Mixer};
 use crate::opus::{Encoder, PACKET_FRAMES};
 use crate::{
-    ClipError, ClipOptions, Limits, Preview, Recorder, Snapshot, Track, annexb, sweep_clips,
-    write_clip,
+    ClipError, ClipOptions, Limits, Preview, Recorder, RecorderState, Snapshot, StopReason, Track,
+    annexb, sweep_clips, write_clip,
 };
 use semaphore_player::{Frame, Kind, Media};
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -1075,4 +1075,113 @@ fn write_a_sample() {
     let dir = TempDir::new();
     let snapshot = usual(&dir).snapshot().unwrap();
     write(&snapshot, &options(0, 2 * SECOND), Path::new(&to)).unwrap();
+}
+
+/// A picture a second (the records' own clock: nothing waits) up to and with `to`.
+fn record_seconds(recorder: &Recorder, from: u64, to: u64) {
+    let (key, data) = h264().remove(0);
+    for second in from..=to {
+        recorder.push_video(T0 + second * SECOND, 640, 360, key, &data);
+    }
+    drop(recorder.snapshot());
+}
+
+fn kept_seconds(recorder: &Recorder) -> u64 {
+    drop(recorder.snapshot());
+    let (first, last) = recorder.video_span().expect("a recording");
+    (last - first) / SECOND
+}
+
+fn keeping(dir: &TempDir, minutes: u64) -> Recorder {
+    let limits = Limits {
+        keep: Duration::from_secs(minutes * 60),
+        min_free_to_start: 0,
+        min_free_after: 0,
+        ..Limits::default()
+    };
+    Recorder::open(&dir.0, limits).unwrap()
+}
+
+#[test]
+fn each_length_keeps_that_much_and_one_file_more() {
+    for minutes in [5, 10, 15, 20] {
+        let dir = TempDir::new();
+        let recorder = keeping(&dir, minutes);
+        record_seconds(&recorder, 0, minutes * 60 + 300);
+        let kept = kept_seconds(&recorder);
+        assert!(
+            (minutes * 60..=minutes * 60 + 30).contains(&kept),
+            "{minutes} min kept {kept} s"
+        );
+    }
+}
+
+#[test]
+fn a_length_changed_mid_recording_keeps_more_or_lets_the_oldest_go() {
+    let dir = TempDir::new();
+    let recorder = keeping(&dir, 5);
+    record_seconds(&recorder, 0, 600);
+    assert!((300..=330).contains(&kept_seconds(&recorder)));
+
+    // Longer: nothing that went comes back, and more is kept from here on.
+    recorder.set_keep(Duration::from_secs(20 * 60), 5_000_000_000);
+    record_seconds(&recorder, 601, 1800);
+    let kept = kept_seconds(&recorder);
+    assert!((1200..=1230).contains(&kept), "{kept}");
+
+    // Shorter, while the files are held: the holder keeps them.
+    let held = recorder.snapshot().expect("files");
+    let held_files = held.files(&Track::Video).len();
+    recorder.set_keep(Duration::from_secs(5 * 60), 2_500_000_000);
+    record_seconds(&recorder, 1801, 1802);
+    assert!((300..=330).contains(&kept_seconds(&recorder)));
+    assert_eq!(held.files(&Track::Video).len(), held_files);
+    for (path, ..) in held.held_files(&Track::Video) {
+        assert!(path.exists(), "a held file went");
+    }
+}
+
+/// The free space a test says the disk has.
+struct SaidFree(Arc<AtomicU64>);
+
+impl crate::DiskSpace for SaidFree {
+    fn free_bytes(&self, _: &Path) -> std::io::Result<u64> {
+        Ok(self.0.load(Ordering::SeqCst))
+    }
+}
+
+#[test]
+fn a_shorter_length_frees_the_disk_after_recording_stopped_for_space() {
+    let dir = TempDir::new();
+    let free = Arc::new(AtomicU64::new(u64::MAX));
+    let limits = Limits {
+        keep: Duration::from_secs(20 * 60),
+        min_free_to_start: 0,
+        min_free_after: 1_000,
+        free_check_interval: Duration::ZERO,
+        ..Limits::default()
+    };
+    let recorder = Recorder::open_with(
+        &dir.0,
+        limits,
+        Arc::new(crate::SystemClock),
+        Arc::new(SaidFree(free.clone())),
+    )
+    .unwrap();
+    record_seconds(&recorder, 0, 1200);
+    free.store(0, Ordering::SeqCst);
+    record_seconds(&recorder, 1201, 1202);
+    assert_eq!(
+        recorder.state(),
+        RecorderState::Stopped(StopReason::LowSpace)
+    );
+    assert!(kept_seconds(&recorder) > 1100);
+
+    recorder.set_keep(Duration::from_secs(5 * 60), 2_500_000_000);
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while kept_seconds(&recorder) > 330 {
+        assert!(std::time::Instant::now() < deadline, "the old files stay");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(kept_seconds(&recorder) >= 270);
 }
