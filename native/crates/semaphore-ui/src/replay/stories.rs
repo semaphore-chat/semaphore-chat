@@ -837,6 +837,15 @@ pub fn stories() -> Vec<Story> {
             }
             .story(window, cx)
         }),
+        // 45 seconds recorded: the lengths it doesn't have are disabled.
+        Story::new("replay-trim-short-replay", |_, window, cx| {
+            Capture {
+                snapshot: snapshot(45),
+                session: session(45),
+                ..Capture::new()
+            }
+            .story(window, cx)
+        }),
         Story::new("replay-trim-long-buffer", |_, window, cx| {
             Capture {
                 snapshot: snapshot(1500),

@@ -62,7 +62,7 @@ impl Rig {
         self.runtime.block_on(save_clip(
             self.replays.clone(),
             taking,
-            Part::Last { minutes: 1 },
+            Part::Last { seconds: 60 },
             to.to_owned(),
             SaveOptions::default(),
         ))
@@ -71,14 +71,14 @@ impl Rig {
 
 #[test]
 fn a_preset_takes_the_last_minutes_and_no_voices() {
-    let options = clip_options(Part::Last { minutes: 2 }, 500 * SECOND);
+    let options = clip_options(Part::Last { seconds: 120 }, 500 * SECOND);
     assert_eq!(
         (options.start_us, options.end_us, options.sound),
         (380 * SECOND, u64::MAX, ClipSound::default())
     );
     // Less recorded than asked for: from the start.
     assert_eq!(
-        clip_options(Part::Last { minutes: 5 }, 40 * SECOND).start_us,
+        clip_options(Part::Last { seconds: 300 }, 40 * SECOND).start_us,
         0
     );
 }
@@ -356,7 +356,7 @@ fn a_dropped_save_calls_the_writer_off() {
     let save = rig.runtime.spawn(save_clip(
         rig.replays.clone(),
         taking,
-        Part::Last { minutes: 1 },
+        Part::Last { seconds: 60 },
         chosen.0.join("ace.mp4"),
         SaveOptions::default(),
     ));
@@ -519,4 +519,10 @@ fn a_length_changed_as_recording_is_switched_on_is_the_one_kept() {
             .limits()
             .is_some_and(|limits| limits.keep.as_secs() == 1200)
     });
+}
+
+#[test]
+fn a_length_under_a_minute_takes_that_many_seconds() {
+    let options = clip_options(Part::Last { seconds: 30 }, 500 * SECOND);
+    assert_eq!(options.start_us, 470 * SECOND);
 }

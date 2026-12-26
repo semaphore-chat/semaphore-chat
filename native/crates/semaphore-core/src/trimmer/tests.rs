@@ -211,3 +211,24 @@ fn the_words() {
     assert_eq!(words::end_value(at.end, &at), "4:20.0, clip is 20 s");
     assert_eq!(words::shows(230., 252.), "The timeline shows 3:50 to 4:12");
 }
+
+#[test]
+fn a_fresh_copy_keeps_the_moments_of_a_clip() {
+    let clip = Clip {
+        max: 600.,
+        start: 240.,
+        end: 250.,
+        head: 245.,
+    };
+    // Twenty seconds more, the oldest twenty gone: the moments stand 20 s earlier.
+    let moved = clip.moved(-20., 600.);
+    assert_eq!((moved.start, moved.end, moved.head), (220., 230., 225.));
+    // A longer copy with the same beginning: nothing moves.
+    let moved = clip.moved(0., 640.);
+    assert_eq!((moved.max, moved.start, moved.end), (640., 240., 250.));
+    // What has gone is cut off, down to the shortest clip.
+    let moved = clip.moved(-245., 600.);
+    assert_eq!((moved.start, moved.end, moved.head), (0., 5., 0.));
+    let moved = clip.moved(-400., 600.);
+    assert_eq!((moved.start, moved.end), (0., 1.));
+}

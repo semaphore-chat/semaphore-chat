@@ -137,10 +137,16 @@ impl Clip {
         moved
     }
 
-    /// A fresh copy of the replay, `max` long: the clip keeps its length and ends at the new
-    /// end.
-    pub fn renewed(&self, max: f64) -> Self {
-        Self::last(max, self.end - self.start)
+    /// The same moments in a fresh copy of the replay, `max` long, which holds them `by` seconds
+    /// later than this one did (earlier when negative). What the copy no longer holds is cut off.
+    pub fn moved(&self, by: f64, max: f64) -> Self {
+        let start = tenth(self.start + by).min(max - MIN_CLIP).max(0.);
+        Self {
+            max,
+            start,
+            end: tenth(self.end + by).max(start + MIN_CLIP).min(max),
+            head: (self.head + by).clamp(0., max),
+        }
     }
 
     /// The clip in milliseconds from the replay's start.

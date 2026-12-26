@@ -19,7 +19,7 @@ const SLOP: f64 = 3.;
 /// A press this close to the playhead takes it where it is.
 const HEAD_REACH: f64 = 14.;
 /// Seconds the keys move, with the arrows, Shift or Page, and comma or period.
-const STEP: f64 = 1.;
+pub(super) const STEP: f64 = 1.;
 const BIG_STEP: f64 = 10.;
 const FINE_STEP: f64 = 0.1;
 
@@ -82,6 +82,14 @@ impl TrimTimeline {
             return goal;
         }
         from.glide(&goal, k)
+    }
+
+    /// A button pressed with the pointer hands the focus to the timeline, so Space then plays
+    /// instead of pressing it again. By keyboard the focus stays on the button.
+    pub(super) fn clicked(&self, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(event, ClickEvent::Mouse(_)) && self.clip.is_some() {
+            window.focus(&self.head_focus.clone(), cx);
+        }
     }
 
     pub fn zoomed(&self) -> bool {
@@ -177,6 +185,7 @@ impl TrimTimeline {
             return;
         };
         clip.set_end(end, seconds);
+        self.by_hand = true;
         self.changed(before, cx);
     }
 
@@ -204,7 +213,7 @@ impl TrimTimeline {
     }
 
     /// The "Last" row: the last `seconds` of the replay, taking a fresh copy of the buffer when
-    /// more has been recorded.
+    /// the one on screen is old.
     pub fn last(&mut self, seconds: u32, window: &mut Window, cx: &mut Context<Self>) {
         self.choose_last(seconds, cx);
         if let Some(clip) = self.clip {
@@ -216,7 +225,7 @@ impl TrimTimeline {
     /// As [`Self::last`], saying nothing.
     pub fn choose_last(&mut self, seconds: u32, cx: &mut Context<Self>) {
         self.last_picked = seconds;
-        self.initial = seconds;
+        self.by_hand = false;
         self.stop(cx);
         self.note = None;
         let before = self.clip;
@@ -232,26 +241,21 @@ impl TrimTimeline {
         let fit = (self.zoomed() && next.short()).then(|| Span::fit(&next));
         self.glide_to(fit, cx);
         self.changed(before, cx);
-        let grown = self
-            .snapshot
-            .as_ref()
-            .is_some_and(|held| self.session.total_seconds > held.duration_seconds);
-        if grown {
-            self.relast = Some((next.start, next.end));
+        if self.stale(cx.background_executor().now()) {
             self.refresh(cx);
         }
     }
 
     /// "Start here" and "End here".
     pub fn here(&mut self, end: End, window: &mut Window, cx: &mut Context<Self>) {
-        self.take_position(cx);
-        self.stop(cx);
+        self.pause_here(cx);
         let before = self.clip;
         let Some(clip) = &mut self.clip else {
             return;
         };
         let moved = clip.here(end);
         let clip = *clip;
+        self.by_hand = true;
         self.note = words::moved_note(moved);
         let far = self.note.is_some();
         self.pop(far || end == End::Start, far || end == End::End, cx);
@@ -283,9 +287,24 @@ impl TrimTimeline {
             .is_some_and(|(preview, _)| preview.read(cx).playing())
     }
 
+    /// Pauses. The playhead stays where the caller has it: the player's last report, which the
+    /// pause falls back to, is up to a quarter of a second old.
     fn stop(&mut self, cx: &mut Context<Self>) {
         if let Some((preview, _)) = &self.preview {
             preview.update(cx, |preview, cx| preview.pause(cx));
+        }
+        self.was_playing = false;
+    }
+
+    /// Pauses where playing has got to, and shows that frame.
+    fn pause_here(&mut self, cx: &mut Context<Self>) {
+        if !self.playing(cx) {
+            return;
+        }
+        self.take_position(cx);
+        self.stop(cx);
+        if let Some(clip) = self.clip {
+            self.look(clip.head, cx);
         }
     }
 
@@ -293,8 +312,7 @@ impl TrimTimeline {
     /// the clip again; outside the clip it plays on.
     pub fn toggle_play(&mut self, cx: &mut Context<Self>) {
         if self.playing(cx) {
-            self.take_position(cx);
-            self.stop(cx);
+            self.pause_here(cx);
             return self.settle(cx);
         }
         let Some(clip) = self.clip else {
@@ -500,6 +518,7 @@ impl TrimTimeline {
         };
         self.note = None;
         clip.set_end(end, at.clamp(0., clip.max));
+        self.by_hand = true;
         let at = clip.at(end);
         self.look(at, cx);
         self.flash(cx);
@@ -697,7 +716,7 @@ impl TrimTimeline {
         true
     }
 
-    fn step(&mut self, end: Option<End>, by: f64, cx: &mut Context<Self>) {
+    pub(super) fn step(&mut self, end: Option<End>, by: f64, cx: &mut Context<Self>) {
         self.take_position(cx);
         self.stop(cx);
         self.note = None;
@@ -740,22 +759,18 @@ impl TrimTimeline {
         }
     }
 
-    /// An end slider reached by the keyboard: go there, so the picture shows it.
+    /// An end slider reached by the keyboard: a short clip is brought into view. The focus moves
+    /// no time, so the playhead stays.
     pub(super) fn focus_moved(&mut self, end: Option<End>, cx: &mut Context<Self>) {
         if self.focused_end == end {
             return;
         }
         self.focused_end = end;
-        let (Some(end), None, Some(clip)) = (end, self.drag, self.clip) else {
+        let (Some(_), None, Some(clip)) = (end, self.drag, self.clip) else {
             return;
         };
-        if !self.playing(cx) {
-            self.look(clip.at(end), cx);
-            if clip.short() {
-                self.show_clip(cx);
-            } else {
-                self.settle(cx);
-            }
+        if !self.playing(cx) && clip.short() {
+            self.show_clip(cx);
         }
     }
 }

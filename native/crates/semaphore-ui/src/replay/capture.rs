@@ -248,9 +248,22 @@ impl CaptureReplayDialog {
         cx.notify();
     }
 
-    /// The last this many minutes: what a capture with no preview is cut to.
+    /// The last this many minutes, as a capture with no preview asks the server.
     pub fn minutes(&self) -> u32 {
         self.minutes
+    }
+
+    /// The "Last" length chosen, in seconds: what a recording on this computer is cut to with no
+    /// preview.
+    pub fn last_seconds(&self, cx: &App) -> u32 {
+        self.trim.read(cx).last_picked()
+    }
+
+    /// The server's recorder, asked for less than a minute of a replay it hasn't shown, sends the
+    /// last minute: it cuts such a capture by whole minutes.
+    fn sends_a_minute(&self, cx: &App) -> bool {
+        let trim = self.trim.read(cx);
+        !self.local && trim.clip().is_none() && trim.last_picked() < 60
     }
 
     /// The preset as the server takes it. A longer local one is only read from [`Self::minutes`].
@@ -259,6 +272,20 @@ impl CaptureReplayDialog {
             1 => ReplayMinutes::One,
             2 => ReplayMinutes::Two,
             5 => ReplayMinutes::Five,
+            _ => ReplayMinutes::Ten,
+        }
+    }
+
+    /// The minutes a capture asks for: the server reads them only with no `trim`, and then they
+    /// are the "Last" length in whole minutes (30 s becomes 1).
+    fn asked_minutes(&self, trim: Option<ReplayTrim>, cx: &App) -> ReplayMinutes {
+        if trim.is_some() {
+            return self.server_minutes();
+        }
+        match self.last_seconds(cx) {
+            0..=60 => ReplayMinutes::One,
+            61..=120 => ReplayMinutes::Two,
+            121..=300 => ReplayMinutes::Five,
             _ => ReplayMinutes::Ten,
         }
     }
@@ -285,7 +312,9 @@ impl CaptureReplayDialog {
                 BufferStatus::Recording {
                     seconds: Some(held),
                 }
-                | BufferStatus::Stopped { seconds: held } => f64::from(held.min(self.minutes * 60)),
+                | BufferStatus::Stopped { seconds: held } => {
+                    f64::from(held.min(self.last_seconds(cx)))
+                }
                 _ => return None,
             },
         };
@@ -653,7 +682,7 @@ impl CaptureReplayDialog {
                     Err(line) => return self.refuse(line, cx),
                 };
                 cx.emit(CaptureEvent::DownloadOnly {
-                    minutes: self.server_minutes(),
+                    minutes: self.asked_minutes(trim, cx),
                     trim,
                     snapshot_id,
                 });
@@ -678,7 +707,7 @@ impl CaptureReplayDialog {
             Err(line) => return self.refuse(line, cx),
         };
         cx.emit(CaptureEvent::Capture(CaptureRequest {
-            minutes: self.server_minutes(),
+            minutes: self.asked_minutes(trim, cx),
             trim,
             destination,
             snapshot_id,
@@ -686,28 +715,22 @@ impl CaptureReplayDialog {
         }));
     }
 
-    /// The part to take: the trimmer's clip and its snapshot. With no preview, the "Last"
-    /// length: as minutes when it is whole minutes, else (the server's recorder) as a trim of
-    /// the buffer.
+    /// The part to take: the trimmer's clip and its snapshot, and nothing else while a clip is on
+    /// screen. With no clip, the "Last" length, in whole minutes for the server (30 s becomes 1).
     fn chosen(
         &mut self,
         cx: &mut Context<Self>,
     ) -> Result<(Option<ReplayTrim>, Option<String>), &'static str> {
         let trimmer = self.trim.read(cx);
-        if let (Some(trim), Some(snapshot_id)) = (trimmer.trim(), trimmer.snapshot_id()) {
-            return Ok((Some(trim), Some(snapshot_id.to_owned())));
+        if let Some(trim) = trimmer.trim() {
+            if let Some(snapshot_id) = trimmer.snapshot_id() {
+                return Ok((Some(trim), Some(snapshot_id.to_owned())));
+            }
+            // Its snapshot is gone and no other has come: ask again, unless one is on its way.
+            self.trim.update(cx, |trim, cx| trim.refresh(cx));
+            return Err("The replay preview is still loading");
         }
-        let last = trimmer.last_picked();
-        if last.is_multiple_of(60) {
-            self.minutes = last / 60;
-            return Ok((None, None));
-        }
-        let held = self.session.total_seconds;
-        if !self.local && held > 0 {
-            let trim = ReplayTrim::seconds(held.saturating_sub(last), held);
-            return Ok((Some(trim), None));
-        }
-        Err("The replay preview is still loading")
+        Ok((None, None))
     }
 
     fn refuse(&mut self, message: &str, cx: &mut Context<Self>) {
@@ -1117,7 +1140,8 @@ impl Render for CaptureReplayDialog {
             .gap(px(SPACE_SM))
             .max_h(px(body_max))
             .overflow_y_scroll()
-            // I, O, Space and the sliders' keys, anywhere in the dialog but the name field.
+            // I and O anywhere in the dialog but the name field; Space and the sliders' keys while
+            // a slider has the focus, which a click on a trimmer button leaves it with.
             .on_key_down(cx.listener(|dialog, event: &KeyDownEvent, window, cx| {
                 let typing = dialog.name.read(cx).focus_handle(cx).is_focused(window);
                 if !typing
@@ -1175,6 +1199,9 @@ impl Render for CaptureReplayDialog {
         let label = match self.trim.read(cx).clip() {
             Some(clip) if label == "Capture" => {
                 format!("Capture {}", trim_words::span(clip.length()))
+            }
+            None if label == "Capture" && can_capture && self.sends_a_minute(cx) => {
+                format!("Capture {}", trim_words::span(60.))
             }
             _ => label.to_owned(),
         };

@@ -45,6 +45,9 @@ pub enum PreviewEvent {
 pub const SCRUB_EVERY: Duration = Duration::from_millis(150);
 /// How often a drag seeks a recording on this computer.
 pub const SCRUB_EVERY_LOCAL: Duration = Duration::from_millis(33);
+/// Positions come every 250 ms: a stop further off than this waits for a later one, so a picture
+/// that stands still is never stopped by the clock.
+const NEAR_STOP: Duration = Duration::from_millis(500);
 /// Positions this close to the stop count as at it.
 const STOP_SLACK: Duration = Duration::from_millis(30);
 
@@ -213,7 +216,7 @@ impl TrimPreview {
     pub fn position_now(&self, now: Instant) -> Duration {
         match self.reported {
             Some((at, then)) if self.playing && self.playback.phase == Phase::Playing => {
-                (at + now.saturating_duration_since(then)).min(self.stop)
+                (at + now.saturating_duration_since(then).min(NEAR_STOP)).min(self.stop)
             }
             _ => self.playback.position,
         }
@@ -280,7 +283,10 @@ impl TrimPreview {
         ) {
             return false;
         }
-        self.scrub_to = None;
+        // A look still waiting is where to play from.
+        if let Some(to) = self.scrub_to.take() {
+            self.playback.seek(to);
+        }
         self.playing = true;
         self.stop = stop;
         self.reported = None;
@@ -360,10 +366,16 @@ impl TrimPreview {
                     let now = cx.background_executor().now();
                     self.reported = Some((position, now));
                     let left = self.stop.saturating_sub(position);
-                    self.stopper = Some(cx.spawn(async move |this, cx| {
-                        cx.background_executor().timer(left).await;
-                        this.update(cx, |view, cx| view.stop_here(cx)).ok();
-                    }));
+                    self.stopper = (left <= NEAR_STOP).then(|| {
+                        cx.spawn(async move |this, cx| {
+                            cx.background_executor().timer(left).await;
+                            this.update(cx, |view, cx| view.stop_here(cx)).ok();
+                        })
+                    });
+                }
+                Phase::Buffering => {
+                    self.reported = None;
+                    self.stopper = None;
                 }
                 _ => {}
             }

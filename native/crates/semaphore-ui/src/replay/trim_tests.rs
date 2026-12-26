@@ -464,7 +464,8 @@ fn play_stops_at_the_clips_end_and_outside_it_plays_on(cx: &mut TestAppContext) 
     play(&rig, cx);
     assert_eq!(fake.calls(), [Call::Seek(s(40)), Call::Play]);
     play(&rig, cx);
-    assert_eq!(fake.calls(), [Call::Pause]);
+    assert_eq!(fake.calls()[0], Call::Pause);
+    assert!(matches!(fake.calls()[1..], [Call::Seek(_)]));
     paused(&rig, cx);
 
     // Outside the clip it plays on to the replay's end.
@@ -705,6 +706,301 @@ fn letters_typed_into_the_name_are_not_the_trimmers(cx: &mut TestAppContext) {
     assert_eq!(held(&rig, cx).start, 590.);
 }
 
+/// Past the age at which a "Last" press takes a fresh snapshot.
+fn age(cx: &mut TestAppContext) {
+    cx.executor().advance_clock(STALE_AFTER);
+    cx.run_until_parked();
+}
+
+/// Answers the request on its way with a snapshot whose first frame is at `start_ms`.
+fn answer(rig: &Trimmer, cx: &mut TestAppContext, seconds: u32, start_ms: i64) {
+    rig.with(cx, move |trim, _, cx| {
+        trim.update(cx, |trim, cx| {
+            let generation = trim.pending_snapshot().expect("a request on its way");
+            let snapshot = ReplaySnapshot {
+                snapshot_id: "next".into(),
+                duration_seconds: seconds,
+                start_ms,
+            };
+            trim.set_snapshot(generation, Ok(ReplaySnapshotResult::Ready { snapshot }), cx);
+        })
+    });
+}
+
+fn asked(rig: &Trimmer) -> usize {
+    rig.events()
+        .iter()
+        .filter(|event| matches!(event, TrimEvent::NeedSnapshot(_)))
+        .count()
+}
+
+#[gpui_kit::test]
+fn a_last_press_takes_a_full_buffer_anew_once_its_snapshot_is_old(cx: &mut TestAppContext) {
+    let rig = trimmer(cx, 600, None);
+    rig.click(cx, "trim-last-30");
+    assert_eq!(asked(&rig), 0, "just taken");
+    age(cx);
+    // Full: no longer than before.
+    rig.click(cx, "trim-last-30");
+    assert_eq!(asked(&rig), 1);
+    rig.click(cx, "trim-last-60");
+    assert_eq!(asked(&rig), 1, "one at a time");
+    answer(&rig, cx, 600, 120_000);
+    rig.clear();
+    rig.click(cx, "trim-last-60");
+    assert_eq!(asked(&rig), 0, "the new one is young");
+    let now = clip(&rig, cx);
+    assert_eq!((now.start, now.end), (540., 600.));
+}
+
+#[gpui_kit::test]
+fn a_clip_set_while_a_snapshot_loads_keeps_its_moments(cx: &mut TestAppContext) {
+    let rig = trimmer(cx, 600, None);
+    age(cx);
+    rig.click(cx, "trim-last-30");
+    rig.with(cx, |trim, _, cx| {
+        trim.update(cx, |trim, cx| {
+            trim.set_handle(End::Start, 240., cx);
+            trim.set_handle(End::End, 250., cx);
+        })
+    });
+    // The buffer rolled on by 20 seconds.
+    answer(&rig, cx, 600, 20_000);
+    let now = clip(&rig, cx);
+    assert_eq!((now.start, now.end, now.head), (220., 230., 230.));
+}
+
+#[gpui_kit::test]
+fn an_untouched_last_choice_follows_the_newest_end(cx: &mut TestAppContext) {
+    let rig = trimmer(cx, 100, None);
+    age(cx);
+    rig.click(cx, "trim-last-60");
+    // A look around is no change of the clip.
+    rig.with(cx, |trim, _, cx| {
+        trim.update(cx, |trim, cx| trim.set_head(50., cx))
+    });
+    answer(&rig, cx, 130, 0);
+    let now = clip(&rig, cx);
+    assert_eq!((now.start, now.end, now.head), (70., 130., 50.));
+}
+
+#[gpui_kit::test]
+fn a_length_the_replay_does_not_have_is_disabled(cx: &mut TestAppContext) {
+    let rig = trimmer(cx, 45, None);
+    let off = |cx: &mut TestAppContext| {
+        rig.with(cx, |_, window, _| {
+            ["trim-last-30", "trim-last-60", "trim-last-300"]
+                .map(|id| window.find(id).disabled() == Some(true))
+        })
+    };
+    assert_eq!(off(cx), [false, true, true]);
+    rig.click(cx, "trim-last-300");
+    assert_eq!(clip(&rig, cx).length(), 30.);
+    // More is recorded: the length can be had with a fresh snapshot.
+    rig.with(cx, |trim, _, cx| {
+        trim.update(cx, |trim, cx| trim.set_session(session(70), cx))
+    });
+    assert_eq!(off(cx), [false, false, true]);
+}
+
+#[gpui_kit::test]
+fn a_drag_ends_when_the_recording_stops(cx: &mut TestAppContext) {
+    let rig = trimmer(cx, 600, None);
+    let from = grip(&rig, cx, End::Start);
+    down(&rig, cx, from);
+    moved(&rig, cx, from - point(px(20.), px(0.)));
+    rig.with(cx, |trim, _, cx| {
+        trim.update(cx, |trim, cx| {
+            trim.set_session(
+                ReplaySessionView {
+                    active: false,
+                    ..session(600)
+                },
+                cx,
+            );
+            trim.set_session(session(600), cx);
+        })
+    });
+    answer(&rig, cx, 600, 0);
+    // The release went unheard; the pointer moves on with the button down again.
+    moved(&rig, cx, from - point(px(200.), px(0.)));
+    let now = clip(&rig, cx);
+    assert_eq!((now.start, now.end), (570., 600.));
+}
+
+#[gpui_kit::test]
+fn focus_alone_never_moves_the_playhead(cx: &mut TestAppContext) {
+    let rig = trimmer(cx, 600, None);
+    rig.with(cx, |trim, _, cx| {
+        trim.update(cx, |trim, cx| trim.set_head(240., cx))
+    });
+    rig.with(cx, |trim, window, cx| {
+        let focus = trim.read(cx).end_slider();
+        window.focus(&focus, cx);
+    });
+    rig.with(cx, |_, window, _| window.refresh());
+    assert_eq!(clip(&rig, cx).head, 240.);
+}
+
+/// A clip of 10 to 90 s of 100, playing from 40, its last report at 41.
+fn playing(cx: &mut TestAppContext, fake: &FakeOpener) -> Trimmer {
+    let rig = trimmer(cx, 100, Some(fake));
+    rig.with(cx, |trim, _, cx| {
+        trim.update(cx, |trim, cx| {
+            trim.set_handle(End::Start, 10., cx);
+            trim.set_handle(End::End, 90., cx);
+            trim.set_head(40., cx);
+        })
+    });
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    rig.click(cx, "trim-play");
+    emit(&rig, cx, fake, PlayerEvent::State(PlaybackState::Playing));
+    emit(
+        &rig,
+        cx,
+        fake,
+        PlayerEvent::Position(Duration::from_secs(41)),
+    );
+    rig
+}
+
+fn emit(rig: &Trimmer, cx: &mut TestAppContext, fake: &FakeOpener, event: PlayerEvent) {
+    rig.with(cx, |_, _, _| fake.handle().emit(event));
+}
+
+#[gpui_kit::test]
+fn start_here_while_playing_keeps_the_position_shown(cx: &mut TestAppContext) {
+    let fake = opened();
+    let rig = playing(cx, &fake);
+    // 200 ms after the last report.
+    cx.executor().advance_clock(Duration::from_millis(200));
+    cx.run_until_parked();
+    fake.clear();
+    rig.click(cx, "trim-start-here");
+    emit(&rig, cx, &fake, PlayerEvent::State(PlaybackState::Paused));
+    let now = clip(&rig, cx);
+    assert_eq!((now.start, now.head), (41.2, 41.2));
+    let seeks: Vec<Call> = fake
+        .calls()
+        .into_iter()
+        .filter(|call| matches!(call, Call::Seek(_)))
+        .collect();
+    assert_eq!(seeks, [Call::Seek(Duration::from_millis(41_200))]);
+}
+
+#[gpui_kit::test]
+fn a_stalled_picture_is_not_stopped_by_the_clock(cx: &mut TestAppContext) {
+    let fake = opened();
+    let rig = playing(cx, &fake);
+    // A position near the end arms the timer; then the picture stalls.
+    emit(
+        &rig,
+        cx,
+        &fake,
+        PlayerEvent::Position(Duration::from_millis(89_700)),
+    );
+    emit(
+        &rig,
+        cx,
+        &fake,
+        PlayerEvent::State(PlaybackState::Buffering),
+    );
+    fake.clear();
+    cx.executor().advance_clock(Duration::from_secs(5));
+    cx.run_until_parked();
+    assert!(fake.calls().is_empty(), "{:?}", fake.calls());
+
+    // And one that only stops reporting, far from the end.
+    emit(&rig, cx, &fake, PlayerEvent::State(PlaybackState::Playing));
+    emit(
+        &rig,
+        cx,
+        &fake,
+        PlayerEvent::Position(Duration::from_secs(85)),
+    );
+    cx.executor().advance_clock(Duration::from_secs(30));
+    cx.run_until_parked();
+    assert!(fake.calls().is_empty(), "{:?}", fake.calls());
+    assert!(rig.with(cx, |trim, _, cx| trim.read(cx).playing(cx)));
+}
+
+#[gpui_kit::test]
+fn play_right_after_a_look_plays_from_there(cx: &mut TestAppContext) {
+    let fake = opened();
+    let rig = trimmer(cx, 100, Some(&fake));
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    fake.clear();
+    // Two steps inside 150 ms: the second seek waits.
+    assert!(key(&rig, cx, "right"));
+    assert!(key(&rig, cx, "right"));
+    assert!(key(&rig, cx, "space"));
+    assert_eq!(
+        fake.calls(),
+        [
+            Call::Seek(Duration::from_secs(71)),
+            Call::Seek(Duration::from_secs(72)),
+            Call::Play
+        ]
+    );
+}
+
+#[gpui_kit::test]
+fn space_plays_after_a_click_on_a_trimmer_button(cx: &mut TestAppContext) {
+    let rig = trimmer(cx, 600, None);
+    for button in [
+        "trim-start-here",
+        "trim-end-here",
+        "trim-zoom",
+        "trim-last-30",
+    ] {
+        rig.click(cx, button);
+        assert!(key(&rig, cx, "space"), "after {button}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_name_being_typed_when_the_snapshot_comes_keeps_the_keys(cx: &mut TestAppContext) {
+    let rig = crate::dms::rig::rig_sized(cx, 1280., 800., CaptureReplayDialog::new);
+    rig.with(cx, |dialog, _, cx| {
+        dialog.update(cx, |dialog, cx| {
+            dialog.set_state(
+                semaphore_core::model::ReplayState::Recording {
+                    session_id: "s".into(),
+                },
+                session(600),
+                cx,
+            )
+        })
+    });
+    rig.click(cx, "capture-name");
+    rig.with(cx, |dialog, _, cx| {
+        dialog.update(cx, |dialog, cx| {
+            let generation = dialog
+                .trim()
+                .read(cx)
+                .pending_snapshot()
+                .expect("asked for");
+            let snapshot = ReplaySnapshot {
+                snapshot_id: "s".into(),
+                duration_seconds: 600,
+                start_ms: 0,
+            };
+            dialog.set_snapshot(generation, Ok(ReplaySnapshotResult::Ready { snapshot }), cx);
+        })
+    });
+    rig.with(cx, |_, window, _| window.refresh());
+    cx.simulate_keystrokes(rig.window, "i o");
+    let (name, now) = rig.with(cx, |dialog, _, cx| {
+        let dialog = dialog.read(cx);
+        (dialog.typed_name(cx), dialog.trim().read(cx).clip())
+    });
+    assert_eq!(name.as_deref(), Some("io"));
+    let now = now.expect("a clip");
+    assert_eq!((now.start, now.end), (570., 600.));
+}
+
 #[gpui_kit::test]
 fn a_last_length_asks_for_all_of_it_once_more_is_recorded(cx: &mut TestAppContext) {
     // Opened a second into the recording: that is all there is to choose from.
@@ -713,6 +1009,7 @@ fn a_last_length_asks_for_all_of_it_once_more_is_recorded(cx: &mut TestAppContex
     rig.with(cx, |trim, _, cx| {
         trim.update(cx, |trim, cx| trim.set_session(session(90), cx))
     });
+    age(cx);
     rig.click(cx, "trim-last-30");
     rig.with(cx, |trim, _, cx| {
         trim.update(cx, |trim, cx| {

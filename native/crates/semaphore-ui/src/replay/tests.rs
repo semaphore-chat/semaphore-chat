@@ -284,6 +284,119 @@ fn ready(clips: Vec<Clip>) -> ClipsView {
     }
 }
 
+fn go_label(
+    rig: &crate::dms::rig::Rig<CaptureReplayDialog, CaptureEvent>,
+    cx: &mut TestAppContext,
+) -> String {
+    use gpui_kit::test::TestWindowExt as _;
+    rig.with(cx, |_, window, _| {
+        window
+            .find("capture-go")
+            .label()
+            .map(str::to_owned)
+            .unwrap_or_default()
+    })
+}
+
+#[gpui_kit::test]
+fn a_failed_preview_leaves_the_server_the_last_minute_or_five(cx: &mut TestAppContext) {
+    let rig = rig_sized(cx, 1000., 1400., CaptureReplayDialog::new);
+    rig.with(cx, |dialog, _, cx| {
+        dialog.update(cx, |dialog, cx| {
+            dialog.set_state(recording(), session(400), cx);
+            let generation = dialog.trim().read(cx).pending_snapshot().unwrap();
+            dialog.set_snapshot(generation, Err("No preview.".into()), cx);
+        })
+    });
+    for (preset, label, minutes) in [
+        (None, "Capture 1 min", ReplayMinutes::One),
+        (Some(ReplayMinutes::Five), "Capture", ReplayMinutes::Five),
+    ] {
+        if let Some(preset) = preset {
+            rig.with(cx, move |dialog, _, cx| {
+                dialog.update(cx, |dialog, cx| dialog.set_minutes(preset, cx))
+            });
+        }
+        assert_eq!(go_label(&rig, cx), label);
+        rig.clear();
+        rig.click(cx, "capture-go");
+        assert_eq!(
+            rig.events(),
+            [CaptureEvent::Capture(CaptureRequest {
+                minutes,
+                trim: None,
+                destination: ClipDestination::Library,
+                snapshot_id: None,
+                name: None,
+            })]
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn a_clip_without_its_snapshot_is_not_swapped_for_another_part(cx: &mut TestAppContext) {
+    let rig = rig_sized(cx, 1000., 1400., CaptureReplayDialog::new);
+    let answer = |cx: &mut TestAppContext, result: Result<ReplaySnapshotResult, String>| {
+        rig.with(cx, |dialog, _, cx| {
+            dialog.update(cx, |dialog, cx| {
+                let generation = dialog.trim().read(cx).pending_snapshot().unwrap();
+                dialog.set_snapshot(generation, result, cx);
+            })
+        })
+    };
+    rig.with(cx, |dialog, _, cx| {
+        dialog.update(cx, |dialog, cx| {
+            dialog.set_state(recording(), session(400), cx)
+        })
+    });
+    answer(cx, ready_snapshot("snap-1", 400));
+    rig.with(cx, |dialog, _, cx| {
+        dialog.update(cx, |dialog, cx| dialog.snapshot_gone(cx))
+    });
+    let refused = |cx: &mut TestAppContext| {
+        rig.clear();
+        rig.click(cx, "capture-go");
+        assert!(rig.has(cx, "replay-capture-alert-4"), "it says why");
+        rig.events()
+    };
+    // The new one is on its way: nothing is sent, and nothing more is asked.
+    assert!(refused(cx).is_empty());
+    // It failed: nothing is sent, and it is asked for again.
+    answer(cx, Err("No preview.".into()));
+    let events = refused(cx);
+    assert!(
+        matches!(events[..], [CaptureEvent::NeedSnapshot(_)]),
+        "{events:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn a_local_replay_with_no_preview_captures_the_last_thirty_seconds(cx: &mut TestAppContext) {
+    let rig = rig_sized(cx, 1000., 1400., CaptureReplayDialog::new);
+    rig.with(cx, |dialog, _, cx| {
+        dialog.update(cx, |dialog, cx| {
+            dialog.set_local(cx);
+            dialog.set_local_buffer("local-a".into(), 400, false, cx);
+            let generation = dialog.trim().read(cx).pending_snapshot().unwrap();
+            dialog.set_snapshot(generation, Err("No preview.".into()), cx);
+        })
+    });
+    rig.clear();
+    rig.click(cx, "capture-go");
+    assert!(
+        matches!(
+            rig.events()[..],
+            [CaptureEvent::Capture(CaptureRequest { trim: None, .. })]
+        ),
+        "{:?}",
+        rig.events()
+    );
+    assert_eq!(
+        rig.with(cx, |dialog, _, cx| dialog.read(cx).last_seconds(cx)),
+        30
+    );
+}
+
 #[gpui_kit::test]
 fn capture_sends_the_last_length_or_the_clip(cx: &mut TestAppContext) {
     let rig = rig(cx, 1000., CaptureReplayDialog::new);
@@ -292,14 +405,15 @@ fn capture_sends_the_last_length_or_the_clip(cx: &mut TestAppContext) {
             dialog.set_state(recording(), session(252), cx)
         })
     });
-    // Before the preview is in: the server takes the last 30 seconds of its buffer.
+    // Before the preview is in: the server cuts whole minutes, so it is the last one.
+    assert_eq!(go_label(&rig, cx), "Capture 1 min");
     rig.clear();
     rig.click(cx, "capture-go");
     assert_eq!(
         rig.events(),
         [CaptureEvent::Capture(CaptureRequest {
-            minutes: ReplayMinutes::Five,
-            trim: Some(ReplayTrim::seconds(222, 252)),
+            minutes: ReplayMinutes::One,
+            trim: None,
             destination: ClipDestination::Library,
             snapshot_id: None,
             name: None,
@@ -386,8 +500,8 @@ fn a_channel_needs_its_list_and_a_pick(cx: &mut TestAppContext) {
     assert_eq!(
         rig.events(),
         [CaptureEvent::Capture(CaptureRequest {
-            minutes: ReplayMinutes::Five,
-            trim: Some(ReplayTrim::seconds(30, 60)),
+            minutes: ReplayMinutes::One,
+            trim: None,
             destination: ClipDestination::Channel {
                 channel_id: "c1".into()
             },
@@ -896,7 +1010,9 @@ mod preview {
         });
         assert!(rig.events().is_empty());
 
-        // A "Last" length after more was recorded takes a fresh copy of the buffer.
+        // A "Last" length on an old snapshot takes a fresh copy of the buffer.
+        cx.executor().advance_clock(STALE_AFTER);
+        cx.run_until_parked();
         rig.click(cx, "trim-last-60");
         assert_eq!(asks(&rig.events()), 1);
         rig.click(cx, "trim-last-60");
@@ -911,8 +1027,8 @@ mod preview {
         });
         assert_eq!(
             rig.events().last(),
-            Some(&TrimEvent::Changed(ReplayTrim::seconds(110, 130))),
-            "the clip's length kept, ending at the new end"
+            Some(&TrimEvent::Changed(ReplayTrim::seconds(80, 100))),
+            "the clip that was set, at the same moments"
         );
         assert!(
             fake.calls()
@@ -1179,7 +1295,7 @@ mod preview {
             "{events:?}"
         );
         assert!(rig.has(cx, "capture-notice"));
-        // The fresh one keeps the selection's length (30 s) at its new end.
+        // The fresh one keeps the clip that was set, at the same moments.
         answer_dialog(&rig, cx, "snap-2", 160);
         rig.clear();
         rig.click(cx, "capture-go");
@@ -1187,7 +1303,7 @@ mod preview {
             rig.events(),
             [CaptureEvent::Capture(CaptureRequest {
                 minutes: ReplayMinutes::Five,
-                trim: Some(ReplayTrim::seconds(130, 160)),
+                trim: Some(ReplayTrim::seconds(70, 100)),
                 destination: ClipDestination::Library,
                 snapshot_id: Some("snap-2".into()),
                 name: None,
@@ -1569,6 +1685,16 @@ fn a_clip_that_will_be_too_large_for_the_server_is_said_before_it_is_made(cx: &m
         });
     };
     let gigabyte = Some(1024 * 1024 * 1024);
+    // Five minutes is over this limit; the 30 s a fresh dialog would take is not.
+    rig.with(cx, |dialog, _, cx| {
+        dialog.update(cx, |dialog, cx| {
+            dialog.set_local(cx);
+            dialog.set_local_length(20, Some(9_128_000), cx);
+            dialog.set_local_limit(Some(100 * 1024 * 1024), cx);
+            dialog.set_local_buffer("local-a".into(), 1200, false, cx);
+        })
+    });
+    assert!(!rig.has(cx, LINE));
     set(cx, 1200, 20, gigabyte);
     assert!(rig.has(cx, LINE));
     rig.clear();

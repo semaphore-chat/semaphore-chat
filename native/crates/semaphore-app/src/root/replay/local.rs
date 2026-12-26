@@ -60,7 +60,7 @@ impl LocalCapture {
     fn choose(
         &self,
         exec: &Exec,
-        (minutes, trim, snapshot_id): (u32, Option<ReplayTrim>, Option<String>),
+        (seconds, trim, snapshot_id): (u32, Option<ReplayTrim>, Option<String>),
     ) -> Option<(Taking, Part)> {
         match trim {
             Some(trim) => self
@@ -78,7 +78,7 @@ impl LocalCapture {
                     (exec.handle().spawn_blocking(move || Some(files)), part)
                 }),
             None => self.watch.source().map(|source| {
-                let part = Part::Last { minutes };
+                let part = Part::Last { seconds };
                 (exec.handle().spawn_blocking(move || source.files()), part)
             }),
         }
@@ -249,7 +249,6 @@ impl ServerRoot {
             return;
         };
         let replays = local.replays.clone();
-        let start_ms = i64::try_from(self.clock.now_ms()).unwrap_or(i64::MAX);
         let weak = dialog.downgrade();
         exec.run(
             window,
@@ -272,6 +271,8 @@ impl ServerRoot {
                 };
                 let result = match result {
                     Ok(Ok(trim)) => {
+                        // On the recording's own clock: what two previews of it are lined up by.
+                        let start_ms = i64::try_from(trim.start_us / 1_000).unwrap_or(i64::MAX);
                         let snapshot = ReplaySnapshot {
                             snapshot_id: trim.id.clone(),
                             duration_seconds: trim.seconds,
@@ -310,8 +311,8 @@ impl ServerRoot {
             return;
         };
         // The part and the files are chosen now: the save window may stay open for long.
-        let minutes = dialog.read(cx).minutes();
-        let Some((taking, part)) = local.choose(&exec, (minutes, trim, snapshot_id)) else {
+        let seconds = dialog.read(cx).last_seconds(cx);
+        let Some((taking, part)) = local.choose(&exec, (seconds, trim, snapshot_id)) else {
             dialog.update(cx, |dialog, cx| {
                 dialog.set_failed(Some(SAVE_FAILED.to_owned()), cx)
             });
@@ -426,7 +427,11 @@ impl ServerRoot {
         ) else {
             return;
         };
-        let asked = (dialog.read(cx).minutes(), request.trim, request.snapshot_id);
+        let asked = (
+            dialog.read(cx).last_seconds(cx),
+            request.trim,
+            request.snapshot_id,
+        );
         let Some((taking, part)) = local.choose(&exec, asked) else {
             dialog.update(cx, |dialog, cx| {
                 dialog.set_failed(Some(CLIP_FAILED.to_owned()), cx)

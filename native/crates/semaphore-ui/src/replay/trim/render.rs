@@ -2,7 +2,7 @@
 //! the bar and the zoom button, the timeline, "Start here", Play, "End here", and the clip line.
 
 use super::super::preview::{loading_view, loading_words};
-use super::act::Target;
+use super::act::{STEP, Target};
 use super::paint::{self, BLEED, HEIGHT, RULE_TOP, Scene, TOP};
 use super::{TrimEvent, TrimTimeline};
 use crate::kit::{Alert, Button, KeyCap, Severity, Variant, icon_path, live_node, text};
@@ -10,11 +10,12 @@ use crate::panel::common::is_phone;
 use crate::theme::SemTheme as _;
 use gpui_kit::accesskit::Live;
 use gpui_kit::base::TestSupportExt as _;
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::LoadState;
 use semaphore_core::trimmer::view::{END_HIT, END_WIDTH};
-use semaphore_core::trimmer::{Clip, End, LAST, words};
+use semaphore_core::trimmer::{Clip, End, LAST, MIN_CLIP, words};
 use semaphore_design::LoungeIcon;
 
 /// The window at least this wide has the dialog's two columns, and less height for the picture.
@@ -43,8 +44,8 @@ fn icon(icon: LoungeIcon, size: f32, color: Hsla) -> Svg {
         .text_color(color)
 }
 
-/// A dark pill over the picture, the same in both modes.
-fn pill() -> Div {
+/// A pill over the picture, as a media tile's caption is drawn.
+fn pill(sem: &crate::theme::Sem) -> Div {
     div()
         .flex()
         .items_center()
@@ -52,8 +53,8 @@ fn pill() -> Div {
         .px(px(12.))
         .py(px(5.))
         .rounded_full()
-        .bg(rgba(0x101217d9))
-        .text_color(rgb(0xf1f2f5))
+        .bg(sem.role.surface)
+        .text_color(sem.role.text)
 }
 
 fn under_picture() -> Div {
@@ -75,34 +76,34 @@ impl TrimTimeline {
                 clip.is_last(f64::from(seconds))
             });
             let label = words::span(f64::from(seconds));
+            let id = SharedString::from(format!("trim-last-{seconds}"));
+            let name = SharedString::from(format!("Last {label}"));
             let hover = sem.role.text.opacity(semaphore_design::lounge::STATE_HOVER);
-            div()
-                .id(SharedString::from(format!("trim-last-{seconds}")))
+            // A length the replay doesn't have yet can't be chosen.
+            if (1..seconds).contains(&self.held()) {
+                let off = gpui_kit::base::Button::new(id)
+                    .role(Role::RadioButton)
+                    .accessibility_label(name)
+                    .disabled(true);
+                return last_choice(off, chosen, label, &sem)
+                    .opacity(semaphore_design::lounge::STATE_DISABLED)
+                    .into_any_element();
+            }
+            let on = div()
+                .id(id)
                 .test_support()
                 .role(Role::RadioButton)
-                .aria_label(SharedString::from(format!("Last {label}")))
+                .aria_label(name)
                 .aria_selected(chosen)
                 .tab_index(0)
-                .flex_1()
-                .flex()
-                .items_center()
-                .justify_center()
-                .min_h(px(36.))
-                .px(px(2.))
-                .rounded_full()
                 .cursor_pointer()
-                .whitespace_nowrap()
-                .border_2()
-                .border_color(transparent_black())
                 .focus_visible(|style| style.border_color(sem.role.text))
-                .map(|el| match chosen {
-                    true => el.bg(sem.role.accent).text_color(sem.role.on_accent),
-                    false => el
-                        .text_color(sem.role.text)
-                        .hover(move |style| style.bg(hover)),
-                })
-                .child(text(Variant::Subtitle2, label))
-                .on_click(cx.listener(move |view, _, window, cx| view.last(seconds, window, cx)))
+                .when(!chosen, |el| el.hover(move |style| style.bg(hover)))
+                .on_click(cx.listener(move |view, event, window, cx| {
+                    view.clicked(event, window, cx);
+                    view.last(seconds, window, cx)
+                }));
+            last_choice(on, chosen, label, &sem).into_any_element()
         });
         // With large text the lengths go under their heading, side by side still.
         div()
@@ -141,6 +142,7 @@ impl TrimTimeline {
         });
         let big = self.flash && !playing;
         let tip = !self.looked && !playing && !big && self.note.is_none();
+        let sem = cx.sem().clone();
         let frame = match &self.preview {
             Some((preview, _)) => {
                 preview.update(cx, |preview, cx| preview.set_height(height, cx));
@@ -181,7 +183,7 @@ impl TrimTimeline {
                         .flex()
                         .justify_center()
                         .child(
-                            pill()
+                            pill(&sem)
                                 .id("trim-big")
                                 .test_support()
                                 .flex_col()
@@ -196,17 +198,17 @@ impl TrimTimeline {
             .when(tip, |el| {
                 el.child(
                     under_picture().child(
-                        pill()
+                        pill(&sem)
                             .id("trim-tip")
                             .test_support()
-                            .child(icon(LoungeIcon::MoveHorizontal, 16., rgb(0xf1f2f5).into()))
+                            .child(icon(LoungeIcon::MoveHorizontal, 16., sem.role.text))
                             .child(text(Variant::Subtitle2, words::PICTURE_TIP)),
                     ),
                 )
             })
             .children(self.note.map(|note| {
                 under_picture().child(
-                    pill()
+                    pill(&sem)
                         .id("trim-note")
                         .test_support()
                         .rounded(px(16.))
@@ -312,7 +314,10 @@ impl TrimTimeline {
             .hover(move |style| style.bg(hover).text_color(sem.role.text))
             .child(icon(mark, 18., sem.role.text_secondary))
             .child(text(Variant::Subtitle2, label).whitespace_nowrap())
-            .on_click(cx.listener(|view, _, window, cx| view.toggle_zoom(window, cx)));
+            .on_click(cx.listener(|view, event, window, cx| {
+                view.clicked(event, window, cx);
+                view.toggle_zoom(window, cx)
+            }));
         div()
             .flex()
             .items_center()
@@ -334,6 +339,7 @@ impl TrimTimeline {
         let x = |at: f64| span.x_of(at, self.px()) as f32;
         let (start, end) = (x(clip.start), x(clip.end));
         let max_hit = END_HIT as f32;
+        let entity = cx.entity();
         // An end off the strip can't be pressed; its slider is still there for the keys.
         let start_shown = start > 4. && start < width + END_WIDTH as f32 + 6.;
         let end_shown = end < width - 4. && end > -(END_WIDTH as f32) - 6.;
@@ -353,6 +359,13 @@ impl TrimTimeline {
                 })
                 .aria_numeric_value(at)
                 .aria_value(SharedString::from(words::end_value(at, &clip)))
+                .map(|el| {
+                    let (least, most) = match which {
+                        End::Start => (0., clip.end - MIN_CLIP),
+                        End::End => (clip.start + MIN_CLIP, clip.max),
+                    };
+                    adjustable(el, Some(which), least, most, entity.clone())
+                })
                 .absolute()
                 .top(px(8.))
                 .h(px(68.))
@@ -366,7 +379,7 @@ impl TrimTimeline {
                                 End::Start => view.start_focus.clone(),
                                 End::End => view.end_focus.clone(),
                             };
-                            // A press is no reason to go to the end.
+                            // A press is no reason to refit the view.
                             view.focused_end = Some(which);
                             window.focus(&focus, cx);
                             cx.stop_propagation();
@@ -383,6 +396,7 @@ impl TrimTimeline {
             .aria_label("Look through the replay")
             .aria_numeric_value(clip.head)
             .aria_value(SharedString::from(words::head_value(&clip)))
+            .map(|el| adjustable(el, None, 0., clip.max, entity.clone()))
             .absolute()
             .top_0()
             .left(px(BLEED))
@@ -424,8 +438,8 @@ impl TrimTimeline {
                 )
             })
             .collect();
-        let entity = cx.entity();
         let (bounds, measured) = (self.bounds.clone(), self.width.clone());
+        let follow = entity.clone();
         let drawing = canvas(
             move |place, window, _| {
                 bounds.set(place);
@@ -439,7 +453,7 @@ impl TrimTimeline {
                 let sem = sem.clone();
                 move |place, _, window, cx| {
                     paint::timeline(&scene, &sem, place, window, cx);
-                    follow_pointer(entity.clone(), window);
+                    follow_pointer(follow.clone(), window);
                 }
             },
         )
@@ -532,7 +546,10 @@ impl TrimTimeline {
                 .border_color(transparent_black())
                 .focus_visible(|style| style.border_color(sem.role.text))
                 .hover(move |style| style.bg(sem.role.fill.blend(hover)))
-                .on_click(cx.listener(move |view, _, window, cx| view.here(which, window, cx)));
+                .on_click(cx.listener(move |view, event, window, cx| {
+                    view.clicked(event, window, cx);
+                    view.here(which, window, cx)
+                }));
             let mark = icon(mark, 18., sem.role.text);
             if start {
                 button
@@ -573,7 +590,10 @@ impl TrimTimeline {
                 24.,
                 sem.role.text,
             ))
-            .on_click(cx.listener(|view, _, _, cx| view.toggle_play(cx)));
+            .on_click(cx.listener(|view, event, window, cx| {
+                view.clicked(event, window, cx);
+                view.toggle_play(cx)
+            }));
         div()
             .flex()
             .flex_wrap()
@@ -686,6 +706,54 @@ impl TrimTimeline {
     }
 }
 
+/// What assistive technology needs to move a slider: its limits, and one step of 1 s each way.
+fn adjustable<E: StatefulInteractiveElement>(
+    slider: E,
+    end: Option<End>,
+    least: f64,
+    most: f64,
+    trim: Entity<TrimTimeline>,
+) -> E {
+    let step = |by: f64| {
+        let trim = trim.clone();
+        move |_: Option<&gpui_kit::accesskit::ActionData>, _: &mut Window, cx: &mut App| {
+            trim.update(cx, |trim, cx| trim.step(end, by, cx));
+        }
+    };
+    slider
+        .aria_min_numeric_value(least)
+        .aria_max_numeric_value(most)
+        .aria_numeric_value_step(STEP)
+        .on_a11y_action(AccessibleAction::Increment, step(STEP))
+        .on_a11y_action(AccessibleAction::Decrement, step(-STEP))
+}
+
+/// One length in the "Last" row, however it takes presses.
+fn last_choice<E: Styled + ParentElement>(
+    choice: E,
+    chosen: bool,
+    label: String,
+    sem: &crate::theme::Sem,
+) -> E {
+    let mut choice = choice
+        .flex_1()
+        .flex()
+        .items_center()
+        .justify_center()
+        .min_h(px(36.))
+        .px(px(2.))
+        .rounded_full()
+        .whitespace_nowrap()
+        .border_2()
+        .border_color(transparent_black());
+    choice = if chosen {
+        choice.bg(sem.role.accent).text_color(sem.role.on_accent)
+    } else {
+        choice.text_color(sem.role.text)
+    };
+    choice.child(text(Variant::Subtitle2, label))
+}
+
 /// The one handler of every drag: moves and the release are heard wherever the pointer is.
 fn follow_pointer(entity: Entity<TrimTimeline>, window: &mut Window) {
     let moved = entity.clone();
@@ -726,8 +794,11 @@ impl Render for TrimTimeline {
                 if !self.focused_once {
                     // So that I, O and Space work at once.
                     self.focused_once = true;
-                    let focus = self.head_focus.clone();
-                    window.focus(&focus, cx);
+                    // Never from a text field: its letters would cut the clip.
+                    if !window.has_focused_input(cx) {
+                        let focus = self.head_focus.clone();
+                        window.focus(&focus, cx);
+                    }
                 }
                 let end = if self.start_focus.is_focused(window) {
                     Some(End::Start)

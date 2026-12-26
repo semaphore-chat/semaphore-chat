@@ -873,6 +873,24 @@ fn an_open_dialog_follows_the_length_and_cuts_to_the_preset(cx: &mut TestAppCont
     assert_eq!(cx.read(|cx| dialog.read(cx).minutes()), 5);
 }
 
+#[gpui_kit::test]
+fn with_no_preview_a_capture_takes_the_last_thirty_seconds(cx: &mut TestAppContext) {
+    let mut local = sharing(cx, &["CAPTURE_REPLAY"]);
+    local.fake.share(700);
+    local.settle(cx);
+    local.open(cx);
+    local.capture(cx);
+    let path = local.cache.0.join("short.mp4");
+    cx.simulate_new_path_selection(move |_| Some(path));
+    local.wait(cx, "the writer", |fake| {
+        fake.writes.load(Ordering::SeqCst) == 1
+    });
+    assert_eq!(
+        local.fake.clip_start.load(Ordering::SeqCst),
+        (700 - 30) * 1_000_000
+    );
+}
+
 /// The length the engine was last told, in seconds.
 fn kept(fake: &Fake) -> Option<u64> {
     fake.limits().map(|limits| limits.keep.as_secs())

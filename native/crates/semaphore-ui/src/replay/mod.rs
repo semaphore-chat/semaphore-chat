@@ -31,7 +31,7 @@ pub use model::{Choices, PickOption};
 pub use preview::{PREVIEW_ERROR, PreviewEvent, TrimPreview, VIDEO_ONLY};
 pub use share::ShareClipDialog;
 pub use trim::sound::{SOUND_HEADING, SoundChoices};
-pub use trim::{BUSY_RETRIES, FilmStill, ReplayOverview, TrimEvent, TrimTimeline};
+pub use trim::{BUSY_RETRIES, FilmStill, ReplayOverview, STALE_AFTER, TrimEvent, TrimTimeline};
 
 use semaphore_core::model::{CaptureRequest, ClipDestination, ReplayMinutes, ReplayTrim};
 

@@ -8,8 +8,9 @@
 //!   and the window has [`Players`]. Without one the timeline and its buttons still work.
 //! - **The buffer** is a snapshot: shown, the trimmer asks its owner for one
 //!   ([`TrimEvent::NeedSnapshot`]), and its length is the timeline's. The first chooses the last
-//!   30 seconds; a later one (a "Last" length after more was recorded, or Retry) keeps the
-//!   clip's length, ending at its new end. The capture sends the snapshot's id with the clip
+//!   30 seconds. A later one (a "Last" press once this one is [`STALE_AFTER`] old, Retry, a
+//!   renewal) keeps a clip the person set, at the same moments, and gives an untouched "Last"
+//!   choice its length at the new end. The capture sends the snapshot's id with the clip
 //!   ([`TrimTimeline::snapshot_id`]).
 //!   - Each request has a generation: an answer to an older one (asked before the share
 //!     changed, say) is dropped.
@@ -65,6 +66,10 @@ pub const BUSY_RETRIES: [Duration; 5] = [
     Duration::from_secs(15),
 ];
 
+/// A "Last" press takes a fresh snapshot once the one on screen is this old. The server takes 10
+/// a minute from one user.
+pub const STALE_AFTER: Duration = Duration::from_secs(6);
+
 pub struct TrimTimeline {
     session: ReplaySessionView,
     clip: Option<Clip>,
@@ -85,7 +90,8 @@ pub struct TrimTimeline {
     end_focus: FocusHandle,
     /// The end slider that had the focus at the last frame.
     focused_end: Option<End>,
-    /// The first clip gave the timeline the focus, so the keys work at once.
+    /// The first clip has been drawn: it gave the timeline the focus, so the keys work at once,
+    /// unless a text field had it.
     focused_once: bool,
     /// The picture's words about the end that had to move.
     note: Option<&'static str>,
@@ -99,9 +105,12 @@ pub struct TrimTimeline {
     pop_task: Option<Task<()>>,
     /// The "Last" length picked latest, in seconds.
     last_picked: u32,
-    /// The clip a "Last" press made on an out-of-date snapshot: while it stands, the fresh one
-    /// gives the whole length that was asked for.
-    relast: Option<(f64, f64)>,
+    /// An end was set by hand since the latest "Last" choice.
+    by_hand: bool,
+    /// Where the clip's times count from: its snapshot's `start_ms`.
+    origin_ms: Option<i64>,
+    /// When the snapshot came.
+    taken_at: Option<Instant>,
     scrub_every: Duration,
     /// Bytes a second of the replay, for the clip's size; `None` says no size.
     rate: Option<u64>,
@@ -114,8 +123,6 @@ pub struct TrimTimeline {
     /// The trimmer is on screen: only then is a preview open.
     shown: bool,
     preview: Option<(Entity<TrimPreview>, [Subscription; 2])>,
-    /// How much of the buffer's end a fresh clip takes, in seconds.
-    initial: u32,
     /// The buffer's snapshot, which the clip and the preview are of.
     snapshot: Option<ReplaySnapshot>,
     /// A snapshot is on its way.
@@ -158,7 +165,9 @@ impl TrimTimeline {
             popped: (false, false),
             pop_task: None,
             last_picked: DEFAULT_LAST,
-            relast: None,
+            by_hand: false,
+            origin_ms: None,
+            taken_at: None,
             scrub_every: SCRUB_EVERY,
             rate: None,
             overview: Arc::default(),
@@ -166,7 +175,6 @@ impl TrimTimeline {
             session_id: None,
             shown: false,
             preview: None,
-            initial: DEFAULT_LAST,
             snapshot: None,
             fetching: false,
             snapshot_error: None,
@@ -304,21 +312,30 @@ impl TrimTimeline {
             return self.snapshot_failed(super::PREVIEW_ERROR.to_owned(), cx);
         }
         let max = f64::from(snapshot.duration_seconds);
-        let relast = self.relast.take();
+        // How much later the new copy holds a moment than the old one did.
+        let by = self
+            .origin_ms
+            .map_or(0., |old| (old - snapshot.start_ms) as f64 / 1000.);
         let clip = match self.clip {
-            Some(clip) if relast == Some((clip.start, clip.end)) => {
-                Clip::last(max, f64::from(self.last_picked))
+            Some(clip) if self.by_hand => clip.moved(by, max),
+            old => {
+                let mut next = Clip::last(max, f64::from(self.last_picked));
+                // A playhead taken somewhere stays on that moment.
+                if let Some(old) = old.filter(|old| old.head != old.start) {
+                    next.set_head(old.head + by);
+                }
+                next
             }
-            // A later stretch: the clip's length, ending at the new end.
-            Some(clip) => clip.renewed(max),
-            None => Clip::last(max, f64::from(self.initial)),
         };
-        // A new length: all of it in view again.
-        if self.clip.is_none_or(|old| old.max != max) {
+        // Other times under the same places: all of it in view again, and no drag goes on.
+        if self.clip.is_some_and(|old| old.max != max || by != 0.) {
             self.zoom = None;
             self.tween = None;
+            self.drag = None;
         }
         self.clip = Some(clip);
+        self.origin_ms = Some(snapshot.start_ms);
+        self.taken_at = Some(cx.background_executor().now());
         let snapshot_id = snapshot.snapshot_id.clone();
         self.snapshot = Some(snapshot);
         cx.emit(TrimEvent::Changed(trim_of(&clip)));
@@ -389,6 +406,9 @@ impl TrimTimeline {
         self.snapshot_error = None;
         self.fetching = false;
         self.clip = None;
+        self.by_hand = false;
+        self.origin_ms = None;
+        self.taken_at = None;
         self.zoom = None;
         self.tween = None;
         self.drag = None;
@@ -452,8 +472,7 @@ impl TrimTimeline {
     /// still until a "Last" length takes a fresh copy.
     pub fn set_session(&mut self, session: ReplaySessionView, cx: &mut Context<Self>) {
         if !session.active && session.state == LoadState::Ready {
-            self.clip = None;
-            self.snapshot = None;
+            self.forget_snapshot();
         }
         self.session = session;
         self.sync_preview(cx);
@@ -515,6 +534,23 @@ impl TrimTimeline {
         self.slow = true;
         self.slow_timer = Some(Task::ready(()));
         cx.notify();
+    }
+
+    /// How much of the replay there is, in whole seconds; 0 while not known.
+    fn held(&self) -> u32 {
+        let shown = self
+            .snapshot
+            .as_ref()
+            .map_or(0, |snapshot| snapshot.duration_seconds);
+        shown.max(self.session.total_seconds)
+    }
+
+    /// The snapshot on screen is old enough to take anew.
+    fn stale(&self, now: Instant) -> bool {
+        self.snapshot.is_some()
+            && self
+                .taken_at
+                .is_some_and(|at| now.saturating_duration_since(at) >= STALE_AFTER)
     }
 
     /// Refresh: ask for a snapshot of the buffer as it is now, and reopen the preview with it at
