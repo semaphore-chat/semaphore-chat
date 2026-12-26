@@ -183,7 +183,7 @@ class DeviceDmTest {
             shell("input keyevent KEYCODE_HOME")
             until("the activity stopped") { activitiesIn(Stage.STOPPED) == 1 && activitiesIn(Stage.RESUMED) == 0 }
             postDm(server, priya.id, priya.people.single().id, "a DM in the background")
-            val tag = "dm:${priya.id}"
+            val tag = scoped("dm:${priya.id}")
             until("the DM in the shade") { manager.activeNotifications.any { it.tag == tag } }
             val shown = manager.activeNotifications.first { it.tag == tag }.notification
             assertEquals(NotifyChannels.DIRECT_MESSAGES, shown.channelId)

@@ -135,95 +135,103 @@ interface PushStore {
     fun acceptedFor(server: String): Boolean =
         endpoint != null && endpointServer?.let { sameServer(it, server) } == true
 
+    /** Whether no other server's record has a signed-in owner: what the phone has once may go. */
+    val lastSignedIn: Boolean get() = true
+
     /** Forgets the subscription, any pending endpoint and its owner; the sound setting stays. */
     fun clear()
 }
 
-/** [PushStore] in SharedPreferences, so the connector's service sees it before a session exists. */
-class PrefsPushStore(context: Context) : PushStore {
+/**
+ * [PushStore] in SharedPreferences, so the connector's service sees it before a session exists. A
+ * record per registration ([instance]): the legacy server's is under the keys it has always had,
+ * another's under its own prefix. "Notifications on this phone" and the retired endpoints (each
+ * names its server) are the phone's.
+ */
+class PrefsPushStore(context: Context, private val instance: String = INSTANCE_DEFAULT) : PushStore {
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     override var endpoint: String?
-        get() = synchronized(lock) { prefs.getString(ENDPOINT, null) }
+        get() = synchronized(lock) { prefs.getString(key(ENDPOINT), null) }
         set(value) = synchronized(lock) {
-            prefs.edit().putString(ENDPOINT, value).apply()
+            prefs.edit().putString(key(ENDPOINT), value).apply()
         }
 
     override var endpointServer: String?
-        get() = synchronized(lock) { prefs.getString(ENDPOINT_SERVER, null) }
+        get() = synchronized(lock) { prefs.getString(key(ENDPOINT_SERVER), null) }
         set(value) = synchronized(lock) {
-            prefs.edit().putString(ENDPOINT_SERVER, value).apply()
+            prefs.edit().putString(key(ENDPOINT_SERVER), value).apply()
         }
 
     override var endpointPubKey: String?
-        get() = synchronized(lock) { prefs.getString(ENDPOINT_PUB_KEY, null) }
+        get() = synchronized(lock) { prefs.getString(key(ENDPOINT_PUB_KEY), null) }
         set(value) = synchronized(lock) {
-            prefs.edit().putString(ENDPOINT_PUB_KEY, value).apply()
+            prefs.edit().putString(key(ENDPOINT_PUB_KEY), value).apply()
         }
 
     override var endpointAuth: String?
-        get() = synchronized(lock) { prefs.getString(ENDPOINT_AUTH, null) }
+        get() = synchronized(lock) { prefs.getString(key(ENDPOINT_AUTH), null) }
         set(value) = synchronized(lock) {
-            prefs.edit().putString(ENDPOINT_AUTH, value).apply()
+            prefs.edit().putString(key(ENDPOINT_AUTH), value).apply()
         }
 
     override var pendingServer: String?
-        get() = synchronized(lock) { prefs.getString(PENDING_SERVER, null) }
+        get() = synchronized(lock) { prefs.getString(key(PENDING_SERVER), null) }
         set(value) = synchronized(lock) {
-            prefs.edit().putString(PENDING_SERVER, value).apply()
+            prefs.edit().putString(key(PENDING_SERVER), value).apply()
         }
 
     override var registeredFor: String?
-        get() = synchronized(lock) { prefs.getString(REGISTERED_FOR, null) }
+        get() = synchronized(lock) { prefs.getString(key(REGISTERED_FOR), null) }
         set(value) = synchronized(lock) {
-            prefs.edit().putString(REGISTERED_FOR, value).apply()
+            prefs.edit().putString(key(REGISTERED_FOR), value).apply()
         }
 
     override var owner: PushOwner?
         get() = synchronized(lock) {
-            val server = prefs.getString(OWNER_SERVER, null) ?: return null
-            val userId = prefs.getString(OWNER_USER, null) ?: return null
+            val server = prefs.getString(key(OWNER_SERVER), null) ?: return null
+            val userId = prefs.getString(key(OWNER_USER), null) ?: return null
             PushOwner(server, userId)
         }
         set(value) = synchronized(lock) {
             prefs.edit().apply {
                 if (value == null) {
-                    remove(OWNER_SERVER)
-                    remove(OWNER_USER)
+                    remove(key(OWNER_SERVER))
+                    remove(key(OWNER_USER))
                 } else {
-                    putString(OWNER_SERVER, value.server)
-                    putString(OWNER_USER, value.userId)
+                    putString(key(OWNER_SERVER), value.server)
+                    putString(key(OWNER_USER), value.userId)
                 }
             }.apply()
         }
 
     override var pending: PushEndpointKeys?
         get() = synchronized(lock) {
-            val url = prefs.getString(PENDING_URL, null) ?: return null
-            val pubKey = prefs.getString(PENDING_PUB_KEY, null) ?: return null
-            val auth = prefs.getString(PENDING_AUTH, null) ?: return null
+            val url = prefs.getString(key(PENDING_URL), null) ?: return null
+            val pubKey = prefs.getString(key(PENDING_PUB_KEY), null) ?: return null
+            val auth = prefs.getString(key(PENDING_AUTH), null) ?: return null
             PushEndpointKeys(url, pubKey, auth)
         }
         set(value) = synchronized(lock) {
             prefs.edit().apply {
                 if (value == null) {
-                    remove(PENDING_URL)
-                    remove(PENDING_PUB_KEY)
-                    remove(PENDING_AUTH)
+                    remove(key(PENDING_URL))
+                    remove(key(PENDING_PUB_KEY))
+                    remove(key(PENDING_AUTH))
                 } else {
-                    putString(PENDING_URL, value.url)
-                    putString(PENDING_PUB_KEY, value.pubKey)
-                    putString(PENDING_AUTH, value.auth)
+                    putString(key(PENDING_URL), value.url)
+                    putString(key(PENDING_PUB_KEY), value.pubKey)
+                    putString(key(PENDING_AUTH), value.auth)
                 }
             }.apply()
         }
 
     override var playSound: Boolean
-        get() = synchronized(lock) { prefs.getBoolean(PLAY_SOUND, true) }
+        get() = synchronized(lock) { prefs.getBoolean(key(PLAY_SOUND), true) }
         set(value) = synchronized(lock) {
-            if (prefs.getBoolean(PLAY_SOUND, true) != value) {
-                prefs.edit().putBoolean(PLAY_SOUND, value).apply()
+            if (prefs.getBoolean(key(PLAY_SOUND), true) != value) {
+                prefs.edit().putBoolean(key(PLAY_SOUND), value).apply()
             }
         }
 
@@ -245,19 +253,26 @@ class PrefsPushStore(context: Context) : PushStore {
             prefs.edit().putStringSet(STALE, value.map { "${it.server}\n${it.endpoint}" }.toSet()).apply()
         }
 
+    private fun key(name: String) = if (instance == INSTANCE_DEFAULT) name else "$instance/$name"
+
+    override val lastSignedIn: Boolean
+        get() = synchronized(lock) {
+            prefs.all.keys.none { (it == OWNER_USER || it.endsWith("/$OWNER_USER")) && it != key(OWNER_USER) }
+        }
+
     override fun clear(): Unit = synchronized(lock) {
         prefs.edit()
-            .remove(ENDPOINT)
-            .remove(ENDPOINT_SERVER)
-            .remove(ENDPOINT_PUB_KEY)
-            .remove(ENDPOINT_AUTH)
-            .remove(OWNER_SERVER)
-            .remove(OWNER_USER)
-            .remove(PENDING_URL)
-            .remove(PENDING_PUB_KEY)
-            .remove(PENDING_AUTH)
-            .remove(PENDING_SERVER)
-            .remove(REGISTERED_FOR)
+            .remove(key(ENDPOINT))
+            .remove(key(ENDPOINT_SERVER))
+            .remove(key(ENDPOINT_PUB_KEY))
+            .remove(key(ENDPOINT_AUTH))
+            .remove(key(OWNER_SERVER))
+            .remove(key(OWNER_USER))
+            .remove(key(PENDING_URL))
+            .remove(key(PENDING_PUB_KEY))
+            .remove(key(PENDING_AUTH))
+            .remove(key(PENDING_SERVER))
+            .remove(key(REGISTERED_FOR))
             .apply()
     }
 
@@ -307,16 +322,16 @@ interface PushDistributor {
 }
 
 /** [PushDistributor] over the UnifiedPush Android connector. */
-class UnifiedPushDistributor(context: Context) : PushDistributor {
+class UnifiedPushDistributor(context: Context, private val instance: String = INSTANCE_DEFAULT) : PushDistributor {
     private val app = context.applicationContext
 
     override fun installed(): List<String> = runCatching { UnifiedPush.getDistributors(app) }.getOrDefault(emptyList())
     override fun saved(): String? = UnifiedPush.getSavedDistributor(app)
     override fun save(distributor: String) = UnifiedPush.saveDistributor(app, distributor)
     override fun register(vapid: String, message: String) =
-        UnifiedPush.register(app, INSTANCE_DEFAULT, message, vapid)
+        UnifiedPush.register(app, instance, message, vapid)
 
-    override fun unregister() = UnifiedPush.unregister(app, INSTANCE_DEFAULT)
+    override fun unregister() = UnifiedPush.unregister(app, instance)
 
     override fun removeSaved() = UnifiedPush.removeDistributor(app)
 }
@@ -493,7 +508,7 @@ class PushRegistrar(
             log("unregister failed: ${failed.javaClass.simpleName}")
         }
         store.clear()
-        store.phoneOff = false
+        if (store.lastSignedIn) store.phoneOff = false
         log("session ended: push cleared")
         runCatching { AppLog.d(TAG, "push endpoint unregistered reason=session_ended") }
     }
@@ -548,7 +563,8 @@ class PushRegistrar(
     suspend fun registrationFailed(reason: String) = lock.withLock {
         store.clear()
         try {
-            distributors.removeSaved()
+            // The distributor is every server's: one's refusal leaves it for the others.
+            if (store.lastSignedIn) distributors.removeSaved()
         } catch (failed: RuntimeException) {
             log("removing the distributor failed: ${failed.javaClass.simpleName}")
         }
@@ -659,28 +675,30 @@ object PushController {
     private val lock = Mutex()
 
     /**
-     * Runs the decision now: the socket service starts at once when push is not already accepted,
-     * then the VAPID key and the distributors are read and the mode is applied.
+     * Runs the decision now, for every server: the socket service starts at once when push is not
+     * already accepted, then the VAPID key and the distributors are read and the mode is applied.
      */
-    fun refresh(context: Context) {
-        val session = SemaphoreHost.onlyServer() ?: return
+    fun refresh(context: Context) = SemaphoreHost.servers().forEach { refresh(context, it) }
+
+    private fun refresh(context: Context, session: ServerSession) {
         val core = session.host.core()
         val state = core.session()
+        val instance = session.pushInstance
         if (state !is SessionState.SignedIn || !notificationsAllowed(context)) {
-            ConnectionService.stop(context)
+            ConnectionDemand.release(context, instance)
             return
         }
         val server = session.model.server ?: return
+        val store = PrefsPushStore(context, instance)
         // A push delivered after this is for this session, not the one before it.
-        PrefsPushStore(context).owner = PushOwner(server, state.me.id)
-        val store = PrefsPushStore(context)
+        store.owner = PushOwner(server, state.me.id)
         if (store.phoneOff) {
-            ConnectionService.stop(context)
+            ConnectionDemand.release(context, instance)
         } else if (!store.acceptedFor(server)) {
-            ConnectionService.start(context, server)
+            ConnectionDemand.need(context, instance, server)
         }
         session.scope.launch {
-            lock.withLock { evaluate(context, session, server) }
+            lock.withLock { evaluate(context, session, server, instance) }
         }
     }
 
@@ -690,28 +708,36 @@ object PushController {
      */
     fun setPhoneNotifications(context: Context, on: Boolean) {
         PrefsPushStore(context).phoneOff = !on
-        SemaphoreHost.onlyServer()?.host?.core()?.setDeviceNotifications(on)
+        SemaphoreHost.servers().forEach { it.host.core().setDeviceNotifications(on) }
         AppLog.i(TAG, "notifications on this phone ${if (on) "on" else "off"}")
         refresh(context)
     }
 
-    /** The distributor's endpoint: kept for the next start when there is no session yet. */
-    fun onEndpoint(context: Context, endpoint: PushEndpointKeys) {
-        val store = PrefsPushStore(context)
+    /**
+     * The distributor's endpoint: kept for the next start when there is no session yet. One for a
+     * registration no listed server has is dropped.
+     */
+    fun onEndpoint(context: Context, endpoint: PushEndpointKeys, instance: String = INSTANCE_DEFAULT) {
+        val ref = Servers.byInstance(context, instance)
+        if (ref == null && instance != INSTANCE_DEFAULT) {
+            AppLog.i(TAG, "dropped an endpoint: no such server")
+            return
+        }
+        val store = PrefsPushStore(context, instance)
         // Read now: a registration for another server may be made before the work below runs.
         val madeFor = store.registrationServer()
         store.pending = endpoint
         store.pendingServer = madeFor
         val distributor = runCatching { UnifiedPushDistributor(context).saved() }.getOrNull()
         AppLog.d(TAG, "push endpoint changed distributor=${distributor ?: "none"}")
-        val session = SemaphoreHost.onlyServer() ?: return
+        val session = SemaphoreHost.server(ref?.id) ?: return
         val state = session.host.core().session()
         if (state !is SessionState.SignedIn) return
         val server = session.model.server ?: return
-        PrefsPushStore(context).owner = PushOwner(server, state.me.id)
+        store.owner = PushOwner(server, state.me.id)
         session.scope.launch {
             lock.withLock {
-                registrar(context)
+                registrar(context, instance)
                     .onEndpoint(endpoint, SemaphorePushCore(session.host.core()), server, madeFor)
             }
         }
@@ -722,32 +748,34 @@ object PushController {
      * applied again now, which starts [ConnectionService]; from the background it waits for the
      * next foreground, since a foreground service cannot be started there.
      */
-    fun registrationFailed(context: Context, reason: String) {
-        val session = SemaphoreHost.onlyServer()
-        val work: suspend () -> Unit = {
-            registrar(context).registrationFailed(reason)
-            refreshAfterRefusal(SemaphoreHost.inForeground) { refresh(context) }
-        }
-        if (session != null) session.scope.launch { work() } else runBlocking { work() }
-    }
+    fun registrationFailed(context: Context, reason: String, instance: String = INSTANCE_DEFAULT) =
+        refused(context, instance) { registrationFailed(reason) }
 
     /** The distributor unregistered this app (or was uninstalled): the same fallback as a refusal. */
-    fun unregistered(context: Context) {
-        val session = SemaphoreHost.onlyServer()
+    fun unregistered(context: Context, instance: String = INSTANCE_DEFAULT) =
+        refused(context, instance) { unregistered() }
+
+    private fun refused(context: Context, instance: String, forget: suspend PushRegistrar.() -> Unit) {
+        val session = sessionOf(context, instance)
         val work: suspend () -> Unit = {
-            registrar(context).unregistered()
+            registrar(context, instance).forget()
             refreshAfterRefusal(SemaphoreHost.inForeground) { refresh(context) }
         }
         if (session != null) session.scope.launch { work() } else runBlocking { work() }
     }
 
-    /** The session ended: forget the owner, the registration and the subscription. */
-    fun sessionEnded(context: Context) {
+    /** The session of [instance]'s server ended: forget its owner, registration and subscription. */
+    fun sessionEnded(context: Context, instance: String = INSTANCE_DEFAULT) {
         // At once, so a push arriving while the rest runs cannot post for the ended session.
-        PrefsPushStore(context).owner = null
-        val session = SemaphoreHost.onlyServer()
-        val work: suspend () -> Unit = { registrar(context).sessionEnded() }
+        PrefsPushStore(context, instance).owner = null
+        val session = sessionOf(context, instance)
+        val work: suspend () -> Unit = { registrar(context, instance).sessionEnded() }
         if (session != null) session.scope.launch { work() } else runBlocking { work() }
+    }
+
+    private fun sessionOf(context: Context, instance: String): ServerSession? {
+        val ref = Servers.byInstance(context, instance)
+        return if (ref == null && instance != INSTANCE_DEFAULT) null else SemaphoreHost.server(ref?.id)
     }
 
     /**
@@ -758,8 +786,8 @@ object PushController {
     fun registerAgain(context: Context) = retireThen(context) {}
 
     /**
-     * Uses [packageName] as the distributor: the old endpoint is retired (the server is told
-     * first), the old distributor's registration goes, and registration runs for the new one.
+     * Uses [packageName] as the distributor: each old endpoint is retired (its server is told
+     * first), the old distributor's registrations go, and registration runs for the new one.
      */
     fun switchDistributor(context: Context, packageName: String) {
         val distributors = UnifiedPushDistributor(context)
@@ -770,48 +798,53 @@ object PushController {
         AppLog.d(TAG, "push endpoint changed distributor=$packageName")
         retireThen(context) {
             if (runCatching { distributors.saved() }.getOrNull() != null) {
-                runCatching { distributors.unregister() }
+                val instances = SemaphoreHost.servers().map { it.pushInstance }.ifEmpty { listOf(INSTANCE_DEFAULT) }
+                instances.forEach { runCatching { UnifiedPushDistributor(context, it).unregister() } }
             }
             distributors.save(packageName)
         }
     }
 
     private fun retireThen(context: Context, then: () -> Unit) {
-        val session = SemaphoreHost.onlyServer()
+        val sessions = SemaphoreHost.servers()
         val work: suspend () -> Unit = {
             lock.withLock {
-                val core = session?.host?.core()?.takeIf { it.session() is SessionState.SignedIn }
-                registrar(context).retire(core?.let(::SemaphorePushCore), session?.model?.server)
+                if (sessions.isEmpty()) registrar(context, INSTANCE_DEFAULT).retire(null, null)
+                sessions.forEach { session ->
+                    val core = session.host.core().takeIf { it.session() is SessionState.SignedIn }
+                    registrar(context, session.pushInstance).retire(core?.let(::SemaphorePushCore), session.model.server)
+                }
                 then()
             }
             refresh(context)
         }
-        if (session != null) session.scope.launch { work() } else runBlocking { work() }
+        val first = sessions.firstOrNull()
+        if (first != null) first.scope.launch { work() } else runBlocking { work() }
     }
 
-    private suspend fun evaluate(context: Context, session: ServerSession, server: String) {
+    private suspend fun evaluate(context: Context, session: ServerSession, server: String, instance: String) {
         val core = session.host.core()
         if (core.session() !is SessionState.SignedIn || !notificationsAllowed(context)) {
-            ConnectionService.stop(context)
+            ConnectionDemand.release(context, instance)
             return
         }
         val push = SemaphorePushCore(core)
         applyDelivery(
             // The same facts the notification screens show: one gatherer, so they cannot disagree.
-            gather = { gatherPushFacts(AndroidPushSources(context.applicationContext, activity = null)) },
+            gather = { gatherPushFacts(AndroidPushSources(context.applicationContext, activity = null, session = session)) },
             signedIn = { core.session() is SessionState.SignedIn },
-            start = { ConnectionService.start(context, server) },
-            stop = { ConnectionService.stop(context) },
-            register = { registrar(context).register(push, server) },
-            mute = { registrar(context).mute(push, server) },
+            start = { ConnectionDemand.need(context, instance, server) },
+            stop = { ConnectionDemand.release(context, instance) },
+            register = { registrar(context, instance).register(push, server) },
+            mute = { registrar(context, instance).mute(push, server) },
         )
     }
 
-    private fun registrar(context: Context) = PushRegistrar(
-        store = PrefsPushStore(context),
-        distributors = UnifiedPushDistributor(context),
+    private fun registrar(context: Context, instance: String) = PushRegistrar(
+        store = PrefsPushStore(context, instance),
+        distributors = UnifiedPushDistributor(context, instance),
         userAgent = SemaphoreHost.userAgent(context),
-        onAccepted = { ConnectionService.stop(context) },
+        onAccepted = { ConnectionDemand.release(context, instance) },
         log = { AppLog.i(TAG, it) },
     )
 
@@ -876,7 +909,8 @@ internal interface CancelCore {
  * core and no network, which is the point of push.
  */
 class SemaphorePushService : PushService() {
-    private val notifier by lazy { AndroidNotifier(this) }
+    /** Posts and withdraws as [server]'s: the one the push's registration is for. */
+    private fun notifier(server: String?) = AndroidNotifier(this, server = { server })
 
     /** Whether the app is on screen; a test says otherwise. */
     internal var appOnScreen: () -> Boolean = { SemaphoreHost.readable }
@@ -887,13 +921,22 @@ class SemaphorePushService : PushService() {
             AppLog.i(TAG, "an endpoint without Web Push keys: nothing to subscribe")
             return
         }
-        PushController.onEndpoint(this, PushEndpointKeys(endpoint.url, keys.pubKey, keys.auth))
+        PushController.onEndpoint(this, PushEndpointKeys(endpoint.url, keys.pubKey, keys.auth), instance)
     }
 
     override fun onMessage(message: PushMessage, instance: String) {
-        // No signed-in session owns this registration: the server may still post here until its
-        // own bookkeeping catches up, but nothing is shown for it.
-        if (PrefsPushStore(this).owner == null) {
+        // Which server it is comes from the registration it arrived on, never from the payload.
+        // No listed server, or no signed-in session owns it: the server may still post here until
+        // its own bookkeeping catches up, but nothing is shown for it. The first registration's
+        // server owns it even where the list can't be read.
+        val ref = Servers.byInstance(this, instance)
+        val store = PrefsPushStore(this, instance)
+        if (ref == null && instance != INSTANCE_DEFAULT) {
+            AppLog.d(TAG, "push received kind=other")
+            AppLog.i(TAG, "dropped a push: no such server")
+            return
+        }
+        if (store.owner == null) {
             AppLog.d(TAG, "push received kind=other")
             AppLog.i(TAG, "dropped a push: no session owner")
             return
@@ -905,6 +948,8 @@ class SemaphorePushService : PushService() {
             AppLog.i(TAG, "dropped an undecrypted push")
             return
         }
+        val server = ref?.id
+        val notifier = notifier(server)
         when (val payload = parsePush(message.content)) {
             null -> {
                 AppLog.d(TAG, "push received kind=other")
@@ -918,17 +963,17 @@ class SemaphorePushService : PushService() {
                 // saw core's notification settings. Silence is the same plan AndroidNotifier posts.
                 val notification = payload.notification
                 AppLog.d(TAG, "push received kind=message id=${notification.id} tag=${notification.tag}")
-                val shown = if (PrefsPushStore(this).playSound) notification else notification.copy(sound = null)
+                val shown = if (store.playSound) notification else notification.copy(sound = null)
                 notifier.show(shown)
             }
             is PushPayload.CallRing -> {
                 AppLog.d(TAG, "push received kind=ring dm=${payload.ring.dmGroupId}")
                 // Switched off, calls ring only while the app is open.
-                if (!silenced()) ring(payload.ring)
+                if (!silenced()) ring(payload.ring, server)
             }
             is PushPayload.CallCancel -> {
                 AppLog.d(TAG, "push received kind=decline dm=${payload.cancel.dmGroupId}")
-                cancel(payload.cancel)
+                cancel(payload.cancel, server = server)
             }
             // The troubleshooter's test (`POST /api/push/test`): shown on the mention channel,
             // and its arrival recorded for the screen waiting on it.
@@ -960,16 +1005,16 @@ class SemaphorePushService : PushService() {
      * as the call notification. With none (a process the push started), the call notification is
      * posted here, from the payload alone. Its decline token is kept for the Decline button.
      */
-    private fun ring(ring: PushedCallRing) {
-        RingTokens.put(ring.dmGroupId, ring.declineToken)
-        CancelledRings.ringPushed(ring.dmGroupId)
-        val core = SemaphoreHost.onlyServer()?.host?.core()
+    private fun ring(ring: PushedCallRing, server: String?) {
+        RingTokens.put(ring.dmGroupId, ring.declineToken, server)
+        CancelledRings.ringPushed(ring.dmGroupId, server)
+        val core = SemaphoreHost.server(server)?.host?.core()
         if (core != null && core.session() is SessionState.SignedIn) {
             core.pushIncomingCall(ring)
             AppLog.i(TAG, "handed a call ring to core")
             return
         }
-        val shown = Ring.of(ring)
+        val shown = Ring.of(ring, server)
         val remaining = ringRemainingMs(shown.expiresAtMs, System.currentTimeMillis())
         if (remaining <= 0) {
             AppLog.i(TAG, "dropped a call ring that is over")
@@ -984,27 +1029,29 @@ class SemaphorePushService : PushService() {
      * leaves "Missed call from X", unless this device is in that call. A late cancel of an earlier
      * call than the one ringing (core's, or the one a push posted here) leaves that ring alone.
      */
-    internal fun cancel(cancel: PushedCallCancel, core: CancelCore? = sessionCancelCore()) {
+    internal fun cancel(cancel: PushedCallCancel, core: CancelCore? = null, server: String? = null) {
+        @Suppress("NAME_SHADOWING")
+        val core = core ?: sessionCancelCore(server)
         val start = cancel.startedAtMs?.toLong()
         // Read before core hears of it, while the ring it stops is still up.
-        val shown = IncomingCallNotification.shownStartMs(this, cancel.dmGroupId)
+        val shown = IncomingCallNotification.shownStartMs(this, cancel.dmGroupId, server)
         val applies = core?.callCancelled(cancel.dmGroupId, cancel.startedAtMs) ?: true
         if (applies && (start == null || shown == null || shown <= start)) {
-            IncomingCallNotification.withdraw(this, cancel.dmGroupId)
-            RingTokens.put(cancel.dmGroupId, null)
-            CancelledRings.add(cancel.dmGroupId, start)
+            IncomingCallNotification.withdraw(this, cancel.dmGroupId, server)
+            RingTokens.put(cancel.dmGroupId, null, server)
+            CancelledRings.add(cancel.dmGroupId, start, server = server)
         }
         val inThatCall = core?.inCall(cancel.dmGroupId) == true
         if (cancel.reason == CallCancelReason.ENDED && !inThatCall && !silenced()) {
-            IncomingCallNotification.showMissed(this, cancel.dmGroupId, cancel.callerName)
+            IncomingCallNotification.showMissed(this, cancel.dmGroupId, cancel.callerName, server)
         }
     }
 
     /** This phone's notifications are off and the app is not on screen: nothing new is shown. */
     private fun silenced() = PrefsPushStore(this).phoneOff && !appOnScreen()
 
-    private fun sessionCancelCore(): CancelCore? {
-        val core = SemaphoreHost.onlyServer()?.host?.core() ?: return null
+    private fun sessionCancelCore(server: String?): CancelCore? {
+        val core = SemaphoreHost.server(server)?.host?.core() ?: return null
         return object : CancelCore {
             override fun callCancelled(dmGroupId: String, startedAtMs: ULong?) =
                 core.pushCallCancelled(dmGroupId, startedAtMs)
@@ -1015,13 +1062,13 @@ class SemaphorePushService : PushService() {
     }
 
     override fun onRegistrationFailed(reason: FailedReason, instance: String) {
-        PushController.registrationFailed(this, reason.name)
+        PushController.registrationFailed(this, reason.name, instance)
     }
 
     override fun onUnregistered(instance: String) {
         // PushController also starts the socket now if the app is in the foreground. Never from
         // the background: a foreground service started there is refused.
-        PushController.unregistered(this)
+        PushController.unregistered(this, instance)
     }
 
     companion object {

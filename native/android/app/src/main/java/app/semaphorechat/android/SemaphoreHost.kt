@@ -12,6 +12,8 @@ import android.content.Context
 import android.os.Build
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -66,11 +68,23 @@ object SemaphoreHost {
     fun current(): ServerSession? = sessions.firstOrNull()
 
     /**
-     * The server meant by what carries no server yet: a tap, a link, a push, a notification's
-     * action, a service. There is only one; brief 6 of the several-servers design (#1575) puts the
-     * server into those, and replaces this.
+     * The running session of the server [id] names, which a tap, a push, a ring or a
+     * notification's action carries; null [id] (an older build's) is the legacy server's. Null:
+     * none running, or a server this phone doesn't know.
      */
-    fun onlyServer(): ServerSession? = sessions.singleOrNull()
+    fun server(id: String?): ServerSession? {
+        val running = sessions
+        if (running.isEmpty()) return null
+        val app = appHost?.app ?: return null
+        val known = Servers.all(app)
+        // Nothing listed yet (never signed in): the only session.
+        val meant = (if (id == null) known.firstOrNull { it.legacy } else known.firstOrNull { it.id == id })
+            ?: return running.singleOrNull().takeIf { id == null }
+        return running.firstOrNull { it.serverId == meant.id }
+    }
+
+    /** The session holding the call, else the one on screen: what the call's services act on. */
+    fun callServer(): ServerSession? = sessions.firstOrNull { it.voice.call.value != null } ?: current()
 
     /** Every running server: for what asks about all of them. */
     fun servers(): List<ServerSession> = sessions
@@ -134,7 +148,8 @@ object SemaphoreHost {
     fun openAppLink(link: String) {
         if (!isDeepLink(link)) return
         val started = synchronized(lifecycle) {
-            val server = onlyServer()
+            // A link names no server: the one on screen.
+            val server = current()
             if (server == null) pendingAppLink = link
             server
         } ?: return
@@ -151,7 +166,7 @@ object SemaphoreHost {
         val running = synchronized(lifecycle) {
             // No session: the attempt died with the process. Only that is kept, never the link,
             // and sign-in says so once the session is up.
-            val server = onlyServer()
+            val server = current()
             if (server == null && isBrowserSignInCode(link)) pendingBrowserSignInExpired = true
             server
         }
@@ -175,9 +190,8 @@ object SemaphoreHost {
     /** A ring's notification, its Answer or the full-screen ring's Answer (CallIntentActivity's intent). */
     fun callTapped(tap: CallTap) {
         val started = synchronized(lifecycle) {
-            val server = onlyServer()
-            if (server == null) pendingCall = tap
-            server
+            if (sessions.isEmpty()) pendingCall = tap
+            server(tap.ring.server)
         } ?: return
         started.model.callTapped(tap)
     }
@@ -185,9 +199,8 @@ object SemaphoreHost {
     /** A notification was tapped (MainActivity's intent): opens its conversation, now or once started. */
     fun openTapped(tap: NotificationTap) {
         val started = synchronized(lifecycle) {
-            val server = onlyServer()
-            if (server == null) pendingTap = tap
-            server
+            if (sessions.isEmpty()) pendingTap = tap
+            server(tap.server)
         } ?: return
         started.model.openLink(tap.link, tap.parentMessageId)
     }
@@ -195,9 +208,8 @@ object SemaphoreHost {
     /** A friend request's notification was tapped: Friends > Pending, now or once started. */
     fun openFriendRequests(tap: FriendsTap) {
         val started = synchronized(lifecycle) {
-            val server = onlyServer()
-            if (server == null) pendingFriends = tap
-            server
+            if (sessions.isEmpty()) pendingFriends = tap
+            server(tap.server)
         } ?: return
         started.model.openFriendRequests(tap)
     }
@@ -284,7 +296,8 @@ object SemaphoreHost {
             suspend -> started.forEach { it.host.core().suspend() }
             idle -> idleSender.sync { value -> started.forEach { it.host.core().setIdle(value) } }
         }
-        runBlocking(Dispatchers.IO) { started.forEach { it.host.flush(FLUSH_BOUND_MS) } }
+        // Side by side: the bound is for all of them, not each.
+        runBlocking(Dispatchers.IO) { started.map { async { it.host.flush(FLUSH_BOUND_MS) } }.awaitAll() }
     }
 
     /**
@@ -301,8 +314,14 @@ object SemaphoreHost {
      */
     fun inCall(on: Boolean) = applyLifecycle { state.inCall(on) }
 
-    /** Something sent is unfinished, or no longer is ([UploadWatch]): like [inCall]. */
-    fun sending(on: Boolean) = applyLifecycle { state.sending(on) }
+    /** Whose sends are unfinished: one server's settling doesn't settle another's. */
+    private val sendingFor = mutableSetOf<Any>()
+
+    /** Something [source] sent is unfinished, or no longer is ([UploadWatch]): like [inCall]. */
+    fun sending(source: Any, on: Boolean) = applyLifecycle {
+        if (on) sendingFor += source else sendingFor -= source
+        state.sending(sendingFor.isNotEmpty())
+    }
 
     /**
      * A notification's Reply or Mark as read started or ended ([NotificationActionService]):
@@ -310,7 +329,6 @@ object SemaphoreHost {
      */
     fun notificationAction(on: Boolean) {
         applyLifecycle { state.notificationAction(on) }
-        if (on) onlyServer()?.model?.actionBegan()
     }
 
     private fun applyLifecycle(change: () -> HostLifecycle.Action) {
@@ -353,7 +371,7 @@ object SemaphoreHost {
 
     /** The call's store, for [smallWindow]; replaced only by a test. */
     @Volatile
-    internal var windowVoice: () -> VoiceStore? = { onlyServer()?.voice }
+    internal var windowVoice: () -> VoiceStore? = { callServer()?.voice }
 
     /** The app is on screen at full size: it can show a ring or a friend request itself. */
     val readable: Boolean get() = inForeground && !small
@@ -393,6 +411,8 @@ object SemaphoreHost {
                 appHost = null
                 small = false
                 state.ended()
+                sendingFor.clear()
+                ConnectionDemand.resetForTest()
             }
         }
     }
@@ -440,9 +460,10 @@ object SemaphoreHost {
         startedSession.published()
         // Before the taps: they open over it.
         model.restorePlace(place)
-        tapped?.let { model.openLink(it.link, it.parentMessageId) }
-        friends?.let(model::openFriendRequests)
-        call?.let(model::callTapped)
+        // Only this server's: one for a server this phone no longer has is dropped.
+        tapped?.takeIf { server(it.server) === startedSession }?.let { model.openLink(it.link, it.parentMessageId) }
+        friends?.takeIf { server(it.server) === startedSession }?.let(model::openFriendRequests)
+        call?.takeIf { server(it.ring.server) === startedSession }?.let(model::callTapped)
         appLink?.let(model::openAppLink)
         if (browserSignInExpired) model.auth.browserSignInExpired()
         // The foreground as it is now: the activity may have come and gone during the start.

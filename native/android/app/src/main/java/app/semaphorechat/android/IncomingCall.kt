@@ -59,7 +59,12 @@ data class Ring(
     val callerAvatarFileId: String? = null,
     /** The name of the other server a call is on, if one is: answering leaves it. */
     val callElsewhere: String? = null,
+    /** The id of the server it rings on ([Servers]); null where none is named. */
+    val server: String? = null,
 ) {
+    /** What tells this ring from another server's of the same DM id. */
+    val key: String get() = ringKey(server, dmGroupId)
+
     /** The picture the ring shows: the caller's in a 1:1, none for a group (its name is shown). */
     val picture: String? get() = callerAvatarFileId.takeIf { !isGroup }
 
@@ -75,7 +80,7 @@ data class Ring(
     )
 
     companion object {
-        fun of(view: IncomingCallView, declineToken: String?): Ring = Ring(
+        fun of(view: IncomingCallView, declineToken: String?, server: String? = null): Ring = Ring(
             dmGroupId = view.dmGroupId,
             name = view.groupName,
             callerId = view.caller.id,
@@ -86,9 +91,10 @@ data class Ring(
             declineToken = declineToken,
             callerAvatarFileId = view.caller.avatarFileId,
             callElsewhere = view.callElsewhere,
+            server = server,
         )
 
-        fun of(push: PushedCallRing): Ring = Ring(
+        fun of(push: PushedCallRing, server: String? = null): Ring = Ring(
             dmGroupId = push.dmGroupId,
             name = push.callerName,
             callerId = push.callerId,
@@ -97,9 +103,13 @@ data class Ring(
             startedAtMs = push.startedAtMs.toLong(),
             expiresAtMs = push.expiresAtMs.toLong(),
             declineToken = push.declineToken,
+            server = server,
         )
     }
 }
+
+/** A DM's ring on [server]: the DM id alone where no server is named. */
+fun ringKey(server: String?, dmGroupId: String): String = Servers.tag(server, dmGroupId)
 
 /**
  * How long a ring has left, from its expiry on the server's clock: never more than [RING_MS], so
@@ -116,10 +126,11 @@ object CancelledRings {
     /** [startedAtMs]: the cancelled call's start; null from a server that doesn't say. */
     private data class Cancelled(val startedAtMs: Long?, val atMs: Long)
 
+    /** By [ringKey]. */
     private val byDm = java.util.concurrent.ConcurrentHashMap<String, Cancelled>()
 
-    fun add(dmGroupId: String, startedAtMs: Long?, nowMs: Long = System.currentTimeMillis()) {
-        byDm.compute(dmGroupId) { _, known ->
+    fun add(dmGroupId: String, startedAtMs: Long?, nowMs: Long = System.currentTimeMillis(), server: String? = null) {
+        byDm.compute(ringKey(server, dmGroupId)) { _, known ->
             // A late cancel of an earlier call doesn't take a later one's place.
             val later = known?.startedAtMs?.takeIf { startedAtMs != null && it > startedAtMs }
             Cancelled(later ?: startedAtMs, nowMs)
@@ -127,8 +138,8 @@ object CancelledRings {
     }
 
     /** A new ring was pushed: a cancel that named no call was about one before it. */
-    fun ringPushed(dmGroupId: String) {
-        byDm.computeIfPresent(dmGroupId) { _, known -> known.takeIf { it.startedAtMs != null } }
+    fun ringPushed(dmGroupId: String, server: String? = null) {
+        byDm.computeIfPresent(ringKey(server, dmGroupId)) { _, known -> known.takeIf { it.startedAtMs != null } }
     }
 
     /**
@@ -137,7 +148,7 @@ object CancelledRings {
      * lasts only as long as a ring can.
      */
     fun cancelled(ring: Ring, heldStartMs: Long?, nowMs: Long): Boolean {
-        val known = byDm[ring.dmGroupId] ?: return false
+        val known = byDm[ring.key] ?: return false
         val start = known.startedAtMs ?: return heldStartMs == null && nowMs - known.atMs < RING_MS
         return maxOf(ring.startedAtMs, heldStartMs ?: 0L) <= start
     }
@@ -159,7 +170,7 @@ interface RingOutputs {
     /** Posts (or replaces) the ring's call notification; [inCall] picks the quiet channel. */
     fun showNotification(ring: Ring, remainingMs: Long, inCall: Boolean)
 
-    fun withdrawNotification(dmGroupId: String)
+    fun withdrawNotification(dmGroupId: String, server: String?)
 
     /** Rings in the app: the ringtone and vibration, or one short buzz while in another call. */
     fun startRinger(inCall: Boolean)
@@ -217,9 +228,9 @@ class IncomingCallController(
         val next = ringPlace(ring != null, foreground)
         // What was shown, and is not what shows now, goes first.
         if (previous != null && place == RingPlace.Notification &&
-            (next != RingPlace.Notification || previous.dmGroupId != ring?.dmGroupId)
+            (next != RingPlace.Notification || previous.key != ring?.key)
         ) {
-            outputs.withdrawNotification(previous.dmGroupId)
+            outputs.withdrawNotification(previous.dmGroupId, previous.server)
         }
         if (place == RingPlace.InApp && (next != RingPlace.InApp || placedInCall != inCall)) {
             outputs.stopRinger()
@@ -229,8 +240,8 @@ class IncomingCallController(
             RingPlace.InApp -> {
                 // A notification for this ring that this didn't post (the push service's, from a
                 // process with no core) goes too, now the app shows the ring.
-                val withdrawn = previous?.dmGroupId == ring!!.dmGroupId && place == RingPlace.Notification
-                if (place != RingPlace.InApp && !withdrawn) outputs.withdrawNotification(ring.dmGroupId)
+                val withdrawn = previous?.key == ring!!.key && place == RingPlace.Notification
+                if (place != RingPlace.InApp && !withdrawn) outputs.withdrawNotification(ring.dmGroupId, ring.server)
                 if (place != RingPlace.InApp || placedInCall != inCall) outputs.startRinger(inCall)
             }
             RingPlace.Notification -> if (place != RingPlace.Notification || previous != ring || placedInCall != inCall) {
@@ -258,53 +269,70 @@ class IncomingCallController(
 }
 
 /**
- * Decline tokens from ring pushes, by DM group, for the call notification's Decline button: in a
- * process that has died meanwhile, the token is all that can decline. Process-wide, as the push
- * service and the session both reach it.
+ * Decline tokens from ring pushes, by server and DM group, for the call notification's Decline
+ * button: in a process that has died meanwhile, the token is all that can decline. Process-wide, as
+ * the push service and the sessions both reach it.
  */
 object RingTokens {
     private val tokens = ConcurrentHashMap<String, String>()
 
-    fun put(dmGroupId: String, token: String?) {
-        if (token == null) tokens.remove(dmGroupId) else tokens[dmGroupId] = token
+    fun put(dmGroupId: String, token: String?, server: String? = null) {
+        val key = ringKey(server, dmGroupId)
+        if (token == null) tokens.remove(key) else tokens[key] = token
     }
 
-    fun get(dmGroupId: String): String? = tokens[dmGroupId]
+    fun get(dmGroupId: String, server: String? = null): String? = tokens[ringKey(server, dmGroupId)]
 
     fun clear() = tokens.clear()
+
+    /** A session ended: its server's tokens go, another's stay. */
+    fun clearServer(server: String?) {
+        // One that names no server goes with any.
+        if (server == null) tokens.clear() else tokens.keys.removeAll { key -> Servers.serverOf(key).let { it == null || it == server } }
+    }
 }
 
 /**
- * The last ring a push posted as a notification with no signed-in session to hand it to. The app
- * opening later hands it to core once signed in, so the in-app ring and the notification agree.
- * Process-wide, as the push service and the session both reach it.
+ * The last ring a push posted as a notification for each DM with no signed-in session to hand it
+ * to. The app opening later hands its server's to that core once signed in, so the in-app ring and
+ * the notification agree. Process-wide, as the push service and the sessions both reach it.
  */
 object LastPushedRing {
-    @Volatile
-    private var ring: Ring? = null
+    /** By [Ring.key], the newest last. */
+    private val rings = LinkedHashMap<String, Ring>()
 
+    @Synchronized
     fun put(ring: Ring) {
-        this.ring = ring
+        rings.remove(ring.key)
+        rings[ring.key] = ring
     }
 
-    /** The held ring, without taking it (for the tests: whether the session has handled it). */
-    val held: Ring? get() = ring
+    /** The newest held ring, without taking it (for the tests: whether the session has handled it). */
+    val held: Ring? get() = synchronized(this) { rings.values.lastOrNull() }
 
-    /** The held ring, once: it is cleared as it is taken. */
-    fun take(): Ring? = synchronized(this) { ring.also { ring = null } }
+    @Synchronized
+    fun held(dmGroupId: String, server: String?): Ring? = rings[ringKey(server, dmGroupId)]
+
+    /** [server]'s newest held ring (any with null), once: it is cleared as it is taken. */
+    @Synchronized
+    fun take(server: String? = null): Ring? {
+        val ring = rings.values.lastOrNull { server == null || it.server == null || it.server == server }
+        ring?.let { rings.remove(it.key) }
+        return ring
+    }
 
     /** The ring for [dmGroupId] stopped (answered, declined, cancelled): nothing to hand over. */
-    fun clear(dmGroupId: String) = synchronized(this) {
-        if (ring?.dmGroupId == dmGroupId) ring = null
+    @Synchronized
+    fun clear(dmGroupId: String, server: String? = null) {
+        rings.remove(ringKey(server, dmGroupId))
     }
 
-    fun clear() {
-        ring = null
-    }
+    @Synchronized
+    fun clear() = rings.clear()
 }
 
 /**
- * The DM groups whose call notification is up, so the full-screen ring screen closes when its
+ * The rings ([Ring.key]) whose call notification is up, so the full-screen ring screen closes when its
  * ring stops (withdrawn, timed out, cancelled, answered elsewhere).
  */
 object ActiveRings {
@@ -389,7 +417,8 @@ class AndroidRingOutputs(private val context: Context) : RingOutputs {
         IncomingCallNotification.show(context, ring, remainingMs, inCall)
     }
 
-    override fun withdrawNotification(dmGroupId: String) = IncomingCallNotification.withdraw(context, dmGroupId)
+    override fun withdrawNotification(dmGroupId: String, server: String?) =
+        IncomingCallNotification.withdraw(context, dmGroupId, server)
 
     override fun startRinger(inCall: Boolean) = ringer.start(inCall)
 
@@ -417,6 +446,8 @@ class IncomingCalls(
     private val answered: (Ring) -> Boolean = { false },
     /** "Notifications on this phone" is off: a ring is for the app on screen only. */
     private val phoneOff: () -> Boolean = { false },
+    /** The id of the session's server. */
+    private val server: () -> String? = { null },
 ) {
     val controller = IncomingCallController(outputs, scope, expire = expire)
 
@@ -441,7 +472,7 @@ class IncomingCalls(
 
     fun refresh() = controller.update {
         val view = runCatching { read() }.getOrNull()
-        val ring = view?.let { Ring.of(it, RingTokens.get(it.dmGroupId)) }
+        val ring = view?.let { held -> server().let { Ring.of(held, RingTokens.get(held.dmGroupId, it), it) } }
             ?.takeUnless { !foreground && phoneOff() }
         val room = callRoom()
         val inCall = ring?.callElsewhere != null || (room != null && room != DmCallRef(ring?.dmGroupId ?: ""))

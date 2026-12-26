@@ -85,7 +85,7 @@ class IncomingCallActivity : ComponentActivity() {
                     val shown = answer?.ring ?: rung ?: return@KitRoot
                     // The caller's picture through the running session's loader, if there is one:
                     // the ring never starts a core of its own, so a cold start shows initials.
-                    val avatars = remember { SemaphoreHost.onlyServer()?.avatars }
+                    val avatars = remember(shown.server) { SemaphoreHost.server(shown.server)?.avatars }
                     CompositionLocalProvider(LocalAvatarImages provides (avatars ?: LocalAvatarImages.current)) {
                         IncomingCallScreen(
                             name = shown.name,
@@ -107,7 +107,7 @@ class IncomingCallActivity : ComponentActivity() {
      * so a ring that is gone because it was answered always finds its answer.
      */
     private fun nothingLeft(): Boolean {
-        val stopped = ring.value?.dmGroupId !in ActiveRings.shown.value
+        val stopped = ring.value?.key !in ActiveRings.shown.value
         return stopped && Answers.answer.value == null
     }
 
@@ -120,7 +120,7 @@ class IncomingCallActivity : ComponentActivity() {
 
     /** Shows the ring in [intent] and closes at its end, whatever else is or isn't posted. */
     private fun show(intent: Intent): Boolean {
-        val next = RingExtras.of(intent.extras) ?: return false
+        val next = RingExtras.of(this, intent.extras) ?: return false
         ring.value = next
         ringEnd?.cancel()
         ringEnd = lifecycleScope.launch {

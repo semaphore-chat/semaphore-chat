@@ -304,8 +304,8 @@ class DeviceTelecomCallTest : DeviceTelecom() {
             val token = checkNotNull(connectorToken())
             control(server, "dm_call_join", """{"dmGroupId":"$dm","userId":"$priya"}""")
             pushCall(server, token, """{"dmGroupId":"$dm","callerId":"$priya","callerName":"Priya","startedAt":${laterCall()}}""")
-            until("the ordinary incoming call notification") { posted(IncomingCallNotification.tag(dm)) != null }
-            val ringing = checkNotNull(posted(IncomingCallNotification.tag(dm)))
+            until("the ordinary incoming call notification") { posted(scoped(IncomingCallNotification.tag(dm))) != null }
+            val ringing = checkNotNull(posted(scoped(IncomingCallNotification.tag(dm))))
             Log.i(
                 TAG,
                 "off ring: channel=${ringing.channelId} callStyle=${IncomingCallNotification.isCallStyle(ringing)} " +
@@ -318,7 +318,7 @@ class DeviceTelecomCallTest : DeviceTelecom() {
             Log.i(TAG, "off ring telecom: ${telecomCalls().joinToString(" | ") { it.trim() }}")
 
             control(server, "dm_call_leave", """{"dmGroupId":"$dm","userId":"$priya"}""")
-            until("the ring stopped") { posted(IncomingCallNotification.tag(dm)) == null }
+            until("the ring stopped") { posted(scoped(IncomingCallNotification.tag(dm))) == null }
         } catch (failed: Throwable) {
             logFailure(failed)
             throw failed

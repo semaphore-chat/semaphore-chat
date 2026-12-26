@@ -121,9 +121,13 @@ object AndroidPushFacts {
 }
 
 /** [PushFactSources] over the device, the connector, [PrefsPushStore] and the signed-in core. */
-class AndroidPushSources(private val app: Context, private val activity: Activity?) : PushFactSources {
+class AndroidPushSources(
+    private val app: Context,
+    private val activity: Activity?,
+    /** The server asked about: the one on screen. */
+    private val session: ServerSession? = SemaphoreHost.current(),
+) : PushFactSources {
     private val manager = app.getSystemService(NotificationManager::class.java)
-    private val session = SemaphoreHost.current()
     private val core = session?.host?.core()
     private val distributor = UnifiedPushDistributor(app)
 
@@ -145,7 +149,7 @@ class AndroidPushSources(private val app: Context, private val activity: Activit
     override fun saved(): String? = runCatching { distributor.saved() }.getOrNull()
     override suspend fun vapidKey(): String? = checkNotNull(core) { "no core" }.pushVapidKey()
     override fun phoneOff(): Boolean = PrefsPushStore(app).phoneOff
-    override fun accepted(): Boolean = session?.model?.server?.let { PrefsPushStore(app).acceptedFor(it) } == true
+    override fun accepted(): Boolean = session?.model?.server?.let { PrefsPushStore(app, session.pushInstance).acceptedFor(it) } == true
 }
 
 /** [PushTester] over core and the device. */

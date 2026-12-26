@@ -122,7 +122,7 @@ class TelecomRuntimeRobolectricTest {
     private class Outputs : RingOutputs {
         val log = java.util.concurrent.CopyOnWriteArrayList<String>()
         override fun showNotification(ring: Ring, remainingMs: Long, inCall: Boolean) { log += "show" }
-        override fun withdrawNotification(dmGroupId: String) { log += "withdraw" }
+        override fun withdrawNotification(dmGroupId: String, server: String?) { log += "withdraw" }
         override fun startRinger(inCall: Boolean) { log += "ringer" }
         override fun stopRinger() { log += "quiet" }
     }

@@ -338,6 +338,53 @@ pub fn record_session(data_dir: &Path, core: &crate::Core, url: &str, name: Opti
     });
 }
 
+/// One server as a notification names it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct KnownServer {
+    pub id: ServerId,
+    pub url: String,
+    /// [`ServerList::legacy_owner`]: it owns what names no server.
+    pub legacy: bool,
+}
+
+/// Every server the list has. Without a list yet (the first run after the update, or a push that
+/// started the process), it is made from `last-server` and saved first, so its ids stay.
+pub fn known_servers(data_dir: &Path) -> Vec<KnownServer> {
+    // Only then: a list a session just changed must not follow `last-server` back.
+    if !data_dir.join(SERVERS_FILE).exists() {
+        start(data_dir, |_| None);
+    }
+    let list = ServerList::load(data_dir, read_last_server(data_dir).as_deref());
+    let owner = list.legacy_owner().map(|entry| entry.id.clone());
+    list.servers
+        .into_iter()
+        .map(|entry| KnownServer {
+            legacy: owner.as_ref() == Some(&entry.id),
+            id: entry.id,
+            url: entry.url,
+        })
+        .collect()
+}
+
+/// The server at `url`, adding it as a sign-in there would if the list doesn't have it: a
+/// session's notifications can be posted before [`record_session`] has run.
+pub fn known_server(data_dir: &Path, url: &str) -> Option<KnownServer> {
+    let url = canonical(url)?;
+    let at = || {
+        // Of two accounts on one address, the one that owns what names no server.
+        let mut at: Vec<_> = known_servers(data_dir)
+            .into_iter()
+            .filter(|server| server.url == url)
+            .collect();
+        at.sort_by_key(|server| !server.legacy);
+        at.into_iter().next()
+    };
+    at().or_else(|| {
+        update(data_dir, |list, _| list.follow(&url));
+        at()
+    })
+}
+
 /// `url`'s session was ended by the app itself, which is about to point `core` elsewhere.
 pub fn record_sign_out(data_dir: &Path, url: &str) {
     update(data_dir, |list, _| list.signed_out(url));

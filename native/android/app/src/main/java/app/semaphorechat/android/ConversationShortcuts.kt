@@ -56,12 +56,13 @@ object ConversationShortcuts {
         return true
     }
 
-    fun removeAll(context: Context) {
+    /** Removes the conversations' shortcuts whose id is [mine]: one server's. */
+    fun removeAll(context: Context, mine: (String) -> Boolean = { true }) {
         val ids = ShortcutManagerCompat.getShortcuts(
             context,
             ShortcutManagerCompat.FLAG_MATCH_DYNAMIC or ShortcutManagerCompat.FLAG_MATCH_CACHED,
-        ).map { it.id }
-        ShortcutManagerCompat.removeAllDynamicShortcuts(context)
+        ).map { it.id }.filter(mine)
+        if (ids.isNotEmpty()) ShortcutManagerCompat.removeDynamicShortcuts(context, ids)
         if (ids.isNotEmpty()) ShortcutManagerCompat.removeLongLivedShortcuts(context, ids)
     }
 

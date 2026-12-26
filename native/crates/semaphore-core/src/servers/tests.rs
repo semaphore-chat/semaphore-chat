@@ -481,3 +481,37 @@ fn the_old_files_belong_to_last_server_and_without_one_to_the_lists_owner() {
     std::fs::remove_file(dir.0.join(LAST_SERVER_FILE)).unwrap();
     assert_eq!(legacy_address(&dir.0).as_deref(), Some(A));
 }
+
+#[test]
+fn a_known_server_keeps_its_id_and_names_the_legacy_one() {
+    let dir = Dir::new();
+    dir.last_server("https://a.example");
+    let first = known_servers(&dir.0);
+    assert_eq!(first.len(), 1);
+    assert!(first[0].legacy);
+    assert_eq!(known_servers(&dir.0), first);
+    assert_eq!(
+        known_server(&dir.0, "https://a.example/"),
+        Some(first[0].clone())
+    );
+
+    // A server signed in to before `last-server` names it: added, and reading doesn't undo it.
+    let next = known_server(&dir.0, "https://b.example").unwrap();
+    assert_ne!(next.id, first[0].id);
+    assert_eq!(known_servers(&dir.0), vec![next]);
+}
+
+#[test]
+fn of_two_servers_only_one_is_the_legacy_one() {
+    let dir = Dir::new();
+    dir.write(
+        r#"{"version":1,"last":"000000000000000b","servers":[
+        {"id":"000000000000000a","url":"https://a.example","legacy":true},
+        {"id":"000000000000000b","url":"https://b.example","legacy":false}]}"#,
+    );
+    let known = known_servers(&dir.0);
+    assert_eq!(
+        known.iter().map(|s| s.legacy).collect::<Vec<_>>(),
+        [true, false]
+    );
+}

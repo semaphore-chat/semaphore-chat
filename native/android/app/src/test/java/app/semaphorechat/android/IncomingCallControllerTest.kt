@@ -39,7 +39,7 @@ class IncomingCallControllerTest {
             remaining += remainingMs
         }
 
-        override fun withdrawNotification(dmGroupId: String) {
+        override fun withdrawNotification(dmGroupId: String, server: String?) {
             log += "withdraw $dmGroupId"
         }
 

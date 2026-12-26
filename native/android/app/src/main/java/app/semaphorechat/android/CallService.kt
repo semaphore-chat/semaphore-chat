@@ -138,9 +138,9 @@ open class CallService : Service() {
     override fun onCreate() {
         super.onCreate()
         controls = controlsForTest ?: CoreCallControls(
-            core = { SemaphoreHost.onlyServer()?.host?.core() },
-            resume = { SemaphoreHost.onlyServer()?.voice?.resumeHeld() },
-            leaveStore = { SemaphoreHost.onlyServer()?.voice?.let { it.leaveAndWait(); true } ?: false },
+            core = { SemaphoreHost.callServer()?.host?.core() },
+            resume = { SemaphoreHost.callServer()?.voice?.resumeHeld() },
+            leaveStore = { SemaphoreHost.callServer()?.voice?.let { it.leaveAndWait(); true } ?: false },
         )
     }
 

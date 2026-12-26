@@ -338,7 +338,7 @@ class DeviceDmCallTest {
             DeviceUi.waitUntilAtLeastOneExists(compose, hasContentDescription(DmCallText.VOICE), timeoutMs)
             control(server, "dm_call_join", """{"dmGroupId":"$dm","userId":"$priya"}""")
             DeviceUi.waitUntilAtLeastOneExists(compose, hasText(IncomingCallText.DECLINE) and hasClickAction(), timeoutMs)
-            assertTrue("in the app: no call notification", posted(IncomingCallNotification.tag(dm)) == null)
+            assertTrue("in the app: no call notification", posted(scoped(IncomingCallNotification.tag(dm))) == null)
             compose.onNode(hasText(IncomingCallText.DECLINE) and hasClickAction()).whenStill(compose).performClick()
             compose.waitForIdle()
             until("the server heard the decline") { (dm to me) in declines(server, "declines") }
@@ -359,8 +359,8 @@ class DeviceDmCallTest {
             until("in the background") { !SemaphoreHost.inForeground }
             control(server, "dm_call_join", """{"dmGroupId":"$dm","userId":"$priya"}""")
             pushCall(server, token, """{"dmGroupId":"$dm","callerId":"$priya","callerName":"Priya","startedAt":${laterCall()}}""")
-            until("the call notification") { posted(IncomingCallNotification.tag(dm)) != null }
-            val ringing = checkNotNull(posted(IncomingCallNotification.tag(dm)))
+            until("the call notification") { posted(scoped(IncomingCallNotification.tag(dm))) != null }
+            val ringing = checkNotNull(posted(scoped(IncomingCallNotification.tag(dm))))
             assertTrue("call style", IncomingCallNotification.isCallStyle(ringing))
             assertEquals(NotifyChannels.INCOMING_CALLS, ringing.channelId)
             assertEquals(Notification.CATEGORY_CALL, ringing.category)
@@ -370,7 +370,7 @@ class DeviceDmCallTest {
             untilShown("answered into the DM call") {
                 session().voice.call.value?.status == CallStatus.Connected && session().voice.currentRoom() == DmCallRef(dm)
             }
-            until("the ring stopped") { posted(IncomingCallNotification.tag(dm)) == null }
+            until("the ring stopped") { posted(scoped(IncomingCallNotification.tag(dm))) == null }
             assertTrue("under its service", CallService.running)
             leaveCall(server, dm, me)
             control(server, "dm_call_leave", """{"dmGroupId":"$dm","userId":"$priya"}""")
@@ -394,8 +394,8 @@ class DeviceDmCallTest {
             // A late Answer: the caller hangs up with no cancel reaching this phone.
             control(server, "dm_call_join", """{"dmGroupId":"$dm","userId":"$priya"}""")
             pushCall(server, token, """{"dmGroupId":"$dm","callerId":"$priya","callerName":"Priya","startedAt":${laterCall()}}""")
-            until("the ring to answer late") { posted(IncomingCallNotification.tag(dm)) != null }
-            val late = action(checkNotNull(posted(IncomingCallNotification.tag(dm))), Notification.EXTRA_ANSWER_INTENT, "Answer")
+            until("the ring to answer late") { posted(scoped(IncomingCallNotification.tag(dm))) != null }
+            val late = action(checkNotNull(posted(scoped(IncomingCallNotification.tag(dm)))), Notification.EXTRA_ANSWER_INTENT, "Answer")
             control(server, "dm_call_leave", """{"dmGroupId":"$dm","userId":"$priya"}""")
             tap(late)
             DeviceUi.waitUntilAtLeastOneExists(compose, hasText(CALL_OVER), timeoutMs)
@@ -413,18 +413,18 @@ class DeviceDmCallTest {
             runBlocking { SemaphoreHost.shutdownForTest() }
             control(server, "dm_call_join", """{"dmGroupId":"$dm","userId":"$priya"}""")
             val cold = pushCall(server, token, """{"dmGroupId":"$dm","callerId":"$priya","callerName":"Priya","startedAt":${laterCall()}}""")
-            until("the cold call notification") { posted(IncomingCallNotification.tag(dm)) != null }
-            tap(action(checkNotNull(posted(IncomingCallNotification.tag(dm))), Notification.EXTRA_DECLINE_INTENT, "Decline"))
-            until("the ring stopped") { posted(IncomingCallNotification.tag(dm)) == null }
+            until("the cold call notification") { posted(scoped(IncomingCallNotification.tag(dm))) != null }
+            tap(action(checkNotNull(posted(scoped(IncomingCallNotification.tag(dm)))), Notification.EXTRA_DECLINE_INTENT, "Decline"))
+            until("the ring stopped") { posted(scoped(IncomingCallNotification.tag(dm))) == null }
             until("the server heard the token decline") { (dm to me) in declines(server, "byToken") }
             assertTrue(cold.getString("declineToken").isNotEmpty())
 
             // 5. A cancel for a call that ended: the ring goes and "Missed call" stays.
             pushCall(server, token, """{"dmGroupId":"$dm","callerId":"$priya","callerName":"Priya","startedAt":${laterCall()}}""")
-            until("the ring") { posted(IncomingCallNotification.tag(dm)) != null }
+            until("the ring") { posted(scoped(IncomingCallNotification.tag(dm))) != null }
             pushCall(server, token, """{"kind":"cancel","dmGroupId":"$dm","reason":"ended","callerName":"Priya"}""")
-            until("the missed call") { posted(IncomingCallNotification.missedTag(dm)) != null }
-            assertTrue(posted(IncomingCallNotification.tag(dm)) == null)
+            until("the missed call") { posted(scoped(IncomingCallNotification.missedTag(dm))) != null }
+            assertTrue(posted(scoped(IncomingCallNotification.tag(dm))) == null)
             control(server, "dm_call_leave", """{"dmGroupId":"$dm","userId":"$priya"}""")
 
             // 6. Android 14 with the full-screen intent denied: the ring still posts.
@@ -433,12 +433,12 @@ class DeviceDmCallTest {
                 !androidx.core.app.NotificationManagerCompat.from(context).canUseFullScreenIntent()
             }
             pushCall(server, token, """{"dmGroupId":"$dm","callerId":"$priya","callerName":"Priya","startedAt":${laterCall()}}""")
-            until("the ring without the full-screen intent") { posted(IncomingCallNotification.tag(dm)) != null }
-            val denied = checkNotNull(posted(IncomingCallNotification.tag(dm)))
+            until("the ring without the full-screen intent") { posted(scoped(IncomingCallNotification.tag(dm))) != null }
+            val denied = checkNotNull(posted(scoped(IncomingCallNotification.tag(dm))))
             Log.i(TAG, "full-screen intent denied: call style ${if (IncomingCallNotification.isCallStyle(denied)) "kept" else "refused, plain heads-up"}")
             assertEquals(NotifyChannels.INCOMING_CALLS, denied.channelId)
             IncomingCallNotification.withdraw(context, dm)
-            assertFalse(dm in ActiveRings.shown.value)
+            assertFalse(scoped(dm) in ActiveRings.shown.value)
         } finally {
             runCatching { scenario.close() }
             manager.cancelAll()

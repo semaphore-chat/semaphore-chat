@@ -155,6 +155,8 @@ class AppModel(
     private val inForeground: () -> Boolean = { true },
     /** Whether a notification's Reply or Mark as read is running: it retries a restore as the screen does. */
     private val actionRunning: () -> Boolean = { false },
+    /** The id of the server this session is on ([Servers]). */
+    private val serverId: () -> String? = { null },
 ) {
     val navigator = Navigator(Route.Start, onGone = ::gone)
 
@@ -822,7 +824,7 @@ class AppModel(
                 invite?.takeIf { it != registeredWith }?.let(store.communityAdd::openInvite)
                 // A ring a push posted with no session to hand it to: core rings it now, if it is
                 // still going.
-                LastPushedRing.take()?.let { held ->
+                LastPushedRing.take(serverId())?.let { held ->
                     if (ringRemainingMs(held.expiresAtMs, System.currentTimeMillis()) > 0) {
                         runCatching { core.pushIncomingCall(held.toPushed()) }
                     }
@@ -980,7 +982,8 @@ class AppModel(
     /** An answered ring that is over: nothing is joined. A missed-call notice stays. */
     private fun callOver(dmGroupId: String) {
         // Or a ring held from the push would ring once signed in.
-        if (LastPushedRing.held?.dmGroupId == dmGroupId) LastPushedRing.take()
+        LastPushedRing.clear(dmGroupId, serverId())
+        LastPushedRing.clear(dmGroupId)
         runCatching { AppLog.i("SemaphoreRing", "answer for a call that is over") }
         linkNoticeState.value = CALL_OVER
     }
@@ -1459,7 +1462,10 @@ class AppModel(
      * `dm:<id>` or `channel:<id>`), if this account has it now; else null and the picker opens.
      */
     fun shareTargetOf(shortcutId: String): ShareTarget? {
-        val (kind, id) = shortcutId.split(':', limit = 2).takeIf { it.size == 2 && it[1].isNotEmpty() } ?: return null
+        // Another server's conversation is not this one's, whatever its id.
+        val named = Servers.serverOf(shortcutId)
+        if (named != null && named != serverId()) return null
+        val (kind, id) = Servers.untagged(shortcutId).split(':', limit = 2).takeIf { it.size == 2 && it[1].isNotEmpty() } ?: return null
         return when (kind) {
             "dm" -> ShareTarget.Dm(id).takeIf { store.inbox.dms.value.containsKey(id) }
             "channel" -> communityOfChannel(id)?.let { ShareTarget.Channel(it, id) }
