@@ -239,12 +239,14 @@ impl State {
             .map(|(_, channel)| channel_bitrate_kbps(channel.voice_bitrate_kbps))
     }
 
-    /// The server said what `channel_id` sends at: the engine hears it if that's our call.
+    /// The server said what `channel_id` sends at: kept if that's the call we are in or joining,
+    /// and the engine hears it once it has the call.
     pub(crate) fn channel_bitrate_seen(&mut self, channel_id: &str, kbps: Option<u32>) {
-        if self.voice.channel_id.as_deref() != Some(channel_id)
-            || self.w4_platform.engine_call != self.call
-            || self.w4_platform.channel_kbps == kbps
-        {
+        if self.voice.channel_id.as_deref() != Some(channel_id) {
+            return;
+        }
+        self.w4_platform.heard_kbps = Some(kbps);
+        if self.w4_platform.engine_call != self.call || self.w4_platform.channel_kbps == kbps {
             return;
         }
         self.w4_platform.channel_kbps = kbps;
@@ -387,7 +389,7 @@ impl Core {
         if let Some(kbps) = self.unlisted_channel_bitrate(&room).await {
             self.write(|state, _| {
                 // A change heard meanwhile is newer than this answer.
-                if state.w4_platform.channel_kbps.is_none() {
+                if state.w4_platform.heard_kbps.is_none() {
                     state.channel_bitrate_seen(&channel_id, Some(kbps));
                 }
             });
@@ -567,6 +569,7 @@ impl Core {
                 state.voice.muted = options.muted;
                 state.voice.deafened = options.deafened;
             }
+            state.w4_platform.heard_kbps = None;
             state.w4_platform.join_room_muted = options.is_some_and(|options| options.room_muted);
             state.view_changed(ViewKey::Voice);
             state.ensure_query(State::room_presence_key(&room));
@@ -670,9 +673,13 @@ impl Core {
                     state.w4.diagnostics.server_host = url_host(&url);
                     state.w4_platform.engine_call = call;
                     let channel_kbps = match &room {
-                        VoiceRoom::Channel { channel_id, .. } => state
-                            .cached_channel_bitrate(channel_id)
-                            .unwrap_or(read_kbps),
+                        VoiceRoom::Channel { channel_id, .. } => {
+                            state.w4_platform.heard_kbps.unwrap_or_else(|| {
+                                state
+                                    .cached_channel_bitrate(channel_id)
+                                    .unwrap_or(read_kbps)
+                            })
+                        }
                         VoiceRoom::Dm { .. } => None,
                     };
                     state.w4_platform.channel_kbps = channel_kbps;

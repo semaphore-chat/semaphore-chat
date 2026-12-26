@@ -64,7 +64,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import livekit.org.webrtc.RTCStatsReport
 import uniffi.semaphore.ConnectionQuality
-import uniffi.semaphore.voiceBitrateBps
 
 /**
  * Whether a disconnect is worth rejoining: not our own leave
@@ -122,11 +121,16 @@ class LiveKitRoomGateway(
     /** The mic's input volume and voice-activity gate, after WebRTC's own processing. */
     private val mic = MicProcessor(soundboard = soundboard)
 
-    /** The call's channel's own bitrate; it wins over the preset's. */
-    @Volatile private var channelKbps: UInt? = null
-
-    /** Changes to the mic's sender run one at a time, so the newest rate lands last. */
-    private val bitrateOrder = Any()
+    /** What the published mic is sent at; the channel's own rate wins over the preset's. */
+    private val micBitrate = MicBitrate(
+        mic = {
+            lifetime.whileLive {
+                room.localParticipant.getTrackPublication(Track.Source.MICROPHONE)?.track as? LocalAudioTrack
+            }
+        },
+        presetBps = { settings.micPreset.bitrate },
+        failed = { AppLog.w(TAG, "the mic's bitrate did not change; it applies at the next publish", it) },
+    )
 
     /** Settings > Voice & video, as last applied. */
     @Volatile private var settings = MediaSettings()
@@ -233,6 +237,7 @@ class LiveKitRoomGateway(
 
     override suspend fun connect(url: String, token: String) {
         mic.newCall()
+        micBitrate.newCall()
         val live = liveRoom()
         connecting = true
         audioFollower.beforeConnect()
@@ -269,37 +274,18 @@ class LiveKitRoomGateway(
 
     override suspend fun setMicrophoneEnabled(on: Boolean) {
         liveRoom().localParticipant.enableMicrophone(on)
-        if (on) applyMicBitrate()
+        if (on) micBitrate.apply()
     }
 
     override fun setChannelBitrate(kbps: UInt?) {
-        channelKbps = kbps
+        micBitrate.set(kbps)
         lifetime.whileLive { room.localParticipant.audioTrackPublishDefaults = publishDefaults() }
-        applyMicBitrate()
     }
 
     private fun publishDefaults() = AudioTrackPublishDefaults(
-        audioBitrate = micBitrate(),
+        audioBitrate = micBitrate.bps(),
         dtx = settings.micPreset.dtx,
     )
-
-    private fun micBitrate(): Int = voiceBitrateBps(channelKbps, settings.micPreset.bitrate.toULong()).toInt()
-
-    /**
-     * Puts the published mic's sender on the rate it should be at, with no republish. Also after a
-     * publish and a reconnect: a republish goes by the options the mic was first published with.
-     */
-    private fun applyMicBitrate() {
-        lifetime.whileLive {
-            synchronized(bitrateOrder) {
-                val track = room.localParticipant.getTrackPublication(Track.Source.MICROPHONE)?.track as? LocalAudioTrack
-                if (track != null) {
-                    runCatching { MicSender.setMaxBitrate(track, micBitrate()) }
-                        .onFailure { AppLog.w(TAG, "the mic's bitrate did not change; it applies at the next publish", it) }
-                }
-            }
-        }
-    }
 
     override fun setMicOpen(open: Boolean) = mic.setOpen(open)
 
@@ -512,7 +498,7 @@ class LiveKitRoomGateway(
             }
             is RoomEvent.Reconnecting -> send(RoomGateway.Event.Reconnecting)
             is RoomEvent.Reconnected -> {
-                applyMicBitrate()
+                micBitrate.onEvent(event) { room.localParticipant }
                 lifetime.whileLive { readPermissions(room) }
                 send(RoomGateway.Event.Reconnected)
             }
@@ -575,9 +561,7 @@ class LiveKitRoomGateway(
                 }
             }
             is RoomEvent.TrackPublished -> {
-                if (event.participant === room.localParticipant && event.publication.source == Track.Source.MICROPHONE) {
-                    applyMicBitrate()
-                }
+                micBitrate.onEvent(event) { room.localParticipant }
                 val identity = event.participant.identity?.value ?: ""
                 if (event.publication.kind == Track.Kind.VIDEO) {
                     send(RoomGateway.Event.VideoPublished(identity, event.publication.sid))

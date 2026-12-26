@@ -242,6 +242,9 @@ pub struct W4Platform {
     pub(crate) join_room_muted: bool,
     /// The call's channel's own bitrate, as the engine was last told it.
     pub(crate) channel_kbps: Option<u32>,
+    /// What the server has said the channel sends at since this join began, if anything
+    /// (`Some(None)`: Default). It is newer than anything read for the join.
+    pub(crate) heard_kbps: Option<Option<u32>>,
     /// The clock at the change being settled.
     pub(crate) now_ms: u64,
     pub(crate) ringing: bool,

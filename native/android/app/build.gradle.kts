@@ -277,6 +277,8 @@ dependencies {
     testImplementation("io.livekit:livekit-android-test:2.31.0") {
         exclude(group = "net.java.dev.jna")
     }
+    // MicBitrateTest's fake sender is a mock. The version livekit-android-test runs with.
+    testImplementation("org.mockito:mockito-core:4.11.0")
     // The hosts' tests: their sheets as a reader presses them (the same rule as the kit's tests).
     testImplementation(platform("androidx.compose:compose-bom:2025.04.01"))
     testImplementation("androidx.compose.ui:ui-test-junit4")
