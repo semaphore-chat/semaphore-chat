@@ -6,6 +6,7 @@ import {
   dmCallPushTag,
   type DmCallCancelPushPayload,
   type DmCallCancelReason,
+  type DmCallHandledPushPayload,
   type DmCallRingPushPayload,
 } from '@semaphore-chat/shared';
 import { REDIS_CLIENT } from '@/redis/redis.constants';
@@ -48,6 +49,22 @@ export const DM_CALL_RUNG_TTL_SECONDS = 24 * 60 * 60;
 interface Rung {
   userIds: string[];
   callerName: string;
+}
+
+/**
+ * Replaces the ring (same tag) where a push must show something. Service
+ * workers that don't know the type show it as a plain notification.
+ */
+function handledPayload(
+  cancel: DmCallCancelPushPayload,
+  reason: DmCallHandledPushPayload['data']['reason'],
+): DmCallHandledPushPayload {
+  return {
+    title: `Call ${reason} on another device`,
+    body: `Call from ${cancel.data.callerName}`,
+    tag: cancel.tag,
+    data: { ...cancel.data, type: 'DM_CALL_HANDLED', reason },
+  };
 }
 
 /**
@@ -360,9 +377,17 @@ export class DmCallPushService {
       },
     };
     try {
+      // The service worker shows nothing for answered/declined and closes the
+      // ring; `ended` leaves a visible "Missed call". WebKit withdraws push
+      // permission after three invisible pushes, so Apple gets a visible
+      // replacement. Which device joined is not known (LiveKit reports the
+      // user only), so that one gets it too.
       await this.pushNotificationsService.sendToUser(userId, payload, {
         urgency: 'high',
         ttlSeconds: DM_CALL_CANCEL_TTL_SECONDS,
+        ...(reason === 'ended'
+          ? {}
+          : { applePayload: handledPayload(payload, reason) }),
       });
     } catch (error) {
       this.logger.error(

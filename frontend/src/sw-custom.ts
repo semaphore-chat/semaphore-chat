@@ -11,16 +11,11 @@ import { ExpirationPlugin } from 'workbox-expiration';
 import { swDbGet, swDbSet, SW_DB_KEYS } from './utils/swDb';
 import { askPageToOpen } from './utils/notificationOpen';
 import {
-  buildCallRingOptions,
-  buildMissedCallNotification,
-  isStaleCancel,
-  buildNotificationOptions,
-  classifyPush,
   getDeclineRequest,
   getMarkReadRequest,
-  handleFriendRequestPush,
-  shouldShowRing,
   getNavigationHash,
+  handlePush,
+  isApplePushEndpoint,
   supportsNotificationActions,
   type PushNotificationData,
 } from './utils/swPush';
@@ -128,88 +123,35 @@ function hasVisibleClient(): Promise<boolean> {
     .catch(() => false);
 }
 
+/** Whether this worker's subscription is with Apple's push service. */
+async function isApple(): Promise<boolean> {
+  const subscription = await self.registration.pushManager.getSubscription();
+  return isApplePushEndpoint(subscription?.endpoint);
+}
+
 // Handle push notifications
 self.addEventListener('push', (event: PushEvent) => {
-  if (!event.data) {
-    console.log('[SW] Push event with no data');
-    return;
-  }
-
-  let classified: ReturnType<typeof classifyPush>;
+  let raw: unknown = null;
   try {
-    classified = classifyPush(event.data.json());
+    raw = event.data?.json() ?? null;
   } catch {
     console.error('[SW] Failed to parse push data');
-    return;
   }
-  if (!classified) {
-    console.error('[SW] Push data is not a notification');
-    return;
-  }
-
-  // In SW scope the global `Notification` constructor exists but isn't in
-  // the `webworker` lib types under that name in all contexts — cast as needed.
-  const supportsActions = supportsNotificationActions(Notification as unknown);
-
-  if (classified.kind === 'ring') {
-    const ring = classified.payload;
-    event.waitUntil(
-      hasVisibleClient().then((visible) => {
-        if (!shouldShowRing(ring, Date.now(), visible)) return;
-        return self.registration.showNotification(
-          ring.title,
-          buildCallRingOptions(ring, supportsActions),
-        );
-      }),
-    );
-    return;
-  }
-
-  if (classified.kind === 'cancel') {
-    const cancel = classified.payload;
-    // Stop the ring. An `ended` call leaves "Missed call from X" in its
-    // place; `declined`/`answered` close it and show nothing.
-    event.waitUntil(
-      self.registration
-        .getNotifications({ tag: cancel.tag })
-        .then((open) => {
-          // A late cancel of an earlier call changes nothing
-          if (isStaleCancel(cancel, open.map((n) => n.data))) return;
-          open.forEach((notification) => notification.close());
-          const missed = buildMissedCallNotification(cancel);
-          if (!missed) return;
-          return self.registration.showNotification(
-            missed.title,
-            missed.options,
-          );
-        }),
-    );
-    return;
-  }
-
-  if (classified.kind === 'friendRequest') {
-    event.waitUntil(
-      handleFriendRequestPush(classified.payload, {
-        hasVisibleClient,
-        show: (title, options) =>
-          self.registration.showNotification(title, options),
-        setBadge: () => setBadgeFlag(true),
-      }),
-    );
-    return;
-  }
-
-  const data = classified.payload;
-  const options = buildNotificationOptions(data, supportsActions);
 
   event.waitUntil(
-    Promise.all([
-      self.registration.showNotification(data.title, options),
+    handlePush(raw, {
+      show: (title, options) => self.registration.showNotification(title, options),
+      getNotifications: (filter) => self.registration.getNotifications(filter),
+      hasVisibleClient,
       // Flag the app icon (Badging API, Chromium-only). Count-less form: the
       // SW doesn't know the total unread count; the app sets the exact count
       // via useAppBadge whenever it's running.
-      setBadgeFlag(true),
-    ]),
+      setBadge: () => setBadgeFlag(true),
+      isApple,
+      // In SW scope the global `Notification` constructor exists but isn't in
+      // the `webworker` lib types under that name in all contexts.
+      supportsActions: supportsNotificationActions(Notification as unknown),
+    }),
   );
 });
 
