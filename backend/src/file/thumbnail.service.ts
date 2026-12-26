@@ -77,24 +77,26 @@ export class ThumbnailService {
       storageType,
       (inputPath, outputPath) =>
         this.runThumbnailExtraction(
-[
-          '-ss',
-          '1', // Seek to 1 second (fast, before decoding)
-          '-max_pixels',
-          String(MEDIA_MAX_PIXELS), // Refuse frames over the pixel cap
-          '-i',
-          inputPath,
-          '-y',
-          '-vframes',
-          '1', // Extract single frame
-          '-vf',
-          'scale=480:-1', // Scale to 480px wide, preserve aspect ratio
-          '-f',
-          'image2', // Output as image
-          '-q:v',
-          '5', // JPEG quality (2=best, 31=worst)
-          outputPath,
-], { inSlot }),
+          [
+            '-ss',
+            '1', // Seek to 1 second (fast, before decoding)
+            '-max_pixels',
+            String(MEDIA_MAX_PIXELS), // Refuse frames over the pixel cap
+            '-i',
+            inputPath,
+            '-y',
+            '-vframes',
+            '1', // Extract single frame
+            '-vf',
+            'scale=480:-1', // Scale to 480px wide, preserve aspect ratio
+            '-f',
+            'image2', // Output as image
+            '-q:v',
+            '5', // JPEG quality (2=best, 31=worst)
+            outputPath,
+          ],
+          { inSlot },
+        ),
     );
   }
 
