@@ -58,7 +58,7 @@ const TEST_BODY: &str = "This is a test notification from Semaphore Chat";
 /// The app's side of the inbox: what isn't one server's (`server_root` has the rest).
 #[derive(Default)]
 pub(super) struct Inbox {
-    sounds: Option<Sounds>,
+    pub(super) sounds: Option<Sounds>,
     last_input: Rc<Cell<Option<Instant>>>,
     idle: bool,
 }
@@ -349,32 +349,11 @@ impl AppRoot {
                 self.play_sound_preview(*rate, samples)
             }
             ServerEvent::SoundPreviewStopped => self.stop_playing_preview(),
-            ServerEvent::ProfileAsked {
-                user_id,
-                community_id,
-            } => {
-                let (user_id, from) = (
-                    user_id.clone(),
-                    ProfileFrom::Community(community_id.clone()),
-                );
-                // A profile card needs the window.
-                let (window, root) = (self.window, cx.entity().downgrade());
-                cx.defer(move |cx| {
-                    window
-                        .update(cx, |_, window, cx| {
-                            root.update(cx, |root, cx| {
-                                root.open_profile(user_id, from, window, cx)
-                            })
-                            .ok();
-                        })
-                        .ok();
-                });
-            }
+            ServerEvent::InviteCardDismissed => self.keep_invite_dismissed(cx),
+            ServerEvent::NotificationsAsked => self.toggle_centre(cx),
         }
     }
 
-    /// From the app's own handling of core's events, so that a later call cue isn't cut off by an
-    /// earlier notification's sound.
     pub(super) fn play(&self, sound: NotifySound) {
         if let Some(sounds) = &self.inbox.sounds {
             sounds.play(sound, self.settings.get().voice.output_device.clone());

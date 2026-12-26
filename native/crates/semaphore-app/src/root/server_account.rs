@@ -3,30 +3,61 @@
 
 use super::AppRoot;
 use super::account::ProfileFrom;
+use super::server_root::{ServerEvent, ServerRoot};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use semaphore_core::CoreEvent;
 use semaphore_core::model::{
     AdminPage, ChannelKind, DraftFile, InstanceInviteDraft, LoadState, ProfileView, SessionState,
     ViewKey,
 };
 use semaphore_core::platform::CoreError;
 use semaphore_ui::home::{
-    CreateCommunityEvent, CreateCommunityForm, HomeData, HomeEvent, HomeMention, HomeVoiceChannel,
-    INVITE_DAYS, INVITE_USES, InviteCardModel, InviteCommunity, InviteEvent, InviteNotice,
-    NOTICE_COPY_FAILED, NOTICE_COPY_FAILED_AFTER_CREATE, NOTICE_CREATE_FAILED, Section,
-    quick_invite_targets,
+    CreateCommunityEvent, CreateCommunityForm, HomeData, HomeEvent, HomeMention, HomeScreen,
+    HomeVoiceChannel, INVITE_DAYS, INVITE_USES, InviteCardModel, InviteCommunity, InviteEvent,
+    InviteNotice, NOTICE_COPY_FAILED, NOTICE_COPY_FAILED_AFTER_CREATE, NOTICE_CREATE_FAILED,
+    Section, ZeroCommunityGate, quick_invite_targets,
 };
 use semaphore_ui::kit::{Alert, Button, Severity, ToastRequest};
 use semaphore_ui::nav::Route;
 use semaphore_ui::profile::{
     FriendAction, ProfileActions, ProfileEditEvent, ProfileEditForm, ProfileEvent, ProfileMember,
-    ProfileModal, ProfileRole,
+    ProfileModal, ProfilePage, ProfileRole,
 };
 use semaphore_ui::settings::{SessionsEvent, SessionsSettings, SettingsTab};
 use semaphore_ui::theme::SemTheme as _;
 
 /// The invite card's notices' subject: one at a time, a newer one replaces the last.
 pub(super) const INVITE_NOTICE: &str = "home-invite-notice";
+
+/// This session's account screens for the server.
+#[derive(Default)]
+pub(super) struct ServerAccount {
+    modal: Option<Entity<ProfileModal>>,
+    /// The community the profile card was opened in, for its roles and "Member since".
+    modal_community: Option<String>,
+    page: Option<Entity<ProfilePage>>,
+    edit: Option<Entity<ProfileEditForm>>,
+    /// The settings page's sessions tab; the page itself is the app's.
+    sessions: Option<Entity<SessionsSettings>>,
+    home: Option<Entity<HomeScreen>>,
+    gate: Option<Entity<ZeroCommunityGate>>,
+    /// Home's invite card: its part (in flight, the last code, the notice), while
+    /// `refresh_home` adds what core knows.
+    invite: InviteCardModel,
+    /// The person dismissed the invite card: the app's saved setting.
+    invite_dismissed: bool,
+    create: Option<Entity<CreateCommunityForm>>,
+    desktop_sign_in: Option<DesktopSignIn>,
+    subscriptions: Vec<Subscription>,
+}
+
+/// A profile page just made, for what the app adds to it (the clip library).
+pub(super) struct ProfilePageOpened {
+    pub(super) page: Entity<ProfilePage>,
+    pub(super) user_id: String,
+    pub(super) own: bool,
+}
 
 /// A desktop app signed in to this account: where from, and when.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,8 +67,216 @@ pub struct DesktopSignIn {
 }
 
 impl AppRoot {
-    pub(super) fn my_id(&self, cx: &App) -> Option<String> {
-        match self.core(cx)?.session() {
+    /// The profile card for this user, over whatever is on screen (`ServerRoot::open_profile`).
+    pub fn open_profile(
+        &mut self,
+        user_id: String,
+        from: ProfileFrom,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.server_root.update(cx, |server, cx| {
+            server.open_profile(user_id, from, window, cx)
+        });
+    }
+
+    pub(super) fn open_create_community(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.server_root
+            .update(cx, |server, cx| server.open_create_community(window, cx));
+    }
+
+    /// Whose profile card is open, for the rig.
+    pub fn profile_open(&self, cx: &App) -> Option<String> {
+        self.server_root
+            .read(cx)
+            .account
+            .modal
+            .as_ref()
+            .map(|modal| modal.read(cx).user_id().to_owned())
+    }
+
+    /// The banner's notice, for the rig.
+    pub fn desktop_sign_in<'a>(&self, cx: &'a App) -> Option<&'a DesktopSignIn> {
+        self.server_root.read(cx).account.desktop_sign_in.as_ref()
+    }
+
+    /// The invite card was dismissed: kept on this device.
+    pub(super) fn keep_invite_dismissed(&mut self, cx: &mut Context<Self>) {
+        self.update_settings(cx, |settings| settings.home_invite_dismissed = true);
+    }
+}
+
+impl ServerRoot {
+    /// The session's Home and sessions list, with the shell. `sessions` is the settings page's
+    /// tab, `invite_dismissed` what this device saved.
+    pub(super) fn build_account(
+        &mut self,
+        sessions: Entity<SessionsSettings>,
+        invite_dismissed: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let home = cx.new(HomeScreen::new);
+        let gate = cx.new(ZeroCommunityGate::new);
+        let clock = self.time.now;
+        sessions.update(cx, |sessions, cx| sessions.set_clock(clock, cx));
+        self.account = ServerAccount {
+            subscriptions: vec![
+                cx.subscribe_in(&sessions, window, Self::on_sessions),
+                cx.subscribe_in(&home, window, Self::on_home),
+                cx.subscribe_in(&gate, window, Self::on_home),
+            ],
+            sessions: Some(sessions),
+            home: Some(home),
+            gate: Some(gate),
+            invite_dismissed,
+            ..ServerAccount::default()
+        };
+        self.refresh_home(cx);
+    }
+
+    /// Signed out: nothing of this session's account stays.
+    pub(super) fn drop_account(&mut self) {
+        self.account = ServerAccount::default();
+    }
+
+    pub(super) fn account_on_core(&mut self, event: &CoreEvent, cx: &mut Context<Self>) {
+        match event {
+            CoreEvent::ViewChanged {
+                view: ViewKey::Profile { user_id },
+            } => self.refresh_profile(user_id, cx),
+            CoreEvent::ViewChanged {
+                view: ViewKey::Members { community_id },
+            } if self.account.modal_community.as_deref() == Some(community_id.as_str()) => {
+                self.refresh_profile_member(cx)
+            }
+            CoreEvent::ViewChanged {
+                view: ViewKey::ProfileEdit,
+            } => self.refresh_profile_edit(cx),
+            CoreEvent::ViewChanged {
+                view: ViewKey::Sessions,
+            } => self.refresh_sessions(cx),
+            CoreEvent::ViewChanged {
+                view:
+                    ViewKey::Communities
+                    | ViewKey::Channels { .. }
+                    | ViewKey::DirectMessages
+                    | ViewKey::InstancePermissions
+                    | ViewKey::CommunityPermissions { .. },
+            } => self.refresh_home(cx),
+            CoreEvent::DesktopSignedIn {
+                ip_address, at_ms, ..
+            } => {
+                self.account.desktop_sign_in = Some(DesktopSignIn {
+                    ip_address: ip_address.clone(),
+                    at_ms: *at_ms,
+                });
+                cx.notify();
+            }
+            _ => {}
+        }
+    }
+
+    /// The shell went somewhere: the page there reads what it shows. A profile page made for it
+    /// is handed back.
+    pub(super) fn account_navigated(
+        &mut self,
+        route: &Route,
+        max_file_bytes: Option<u64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<ProfilePageOpened> {
+        let mut opened = None;
+        match route {
+            Route::Settings { tab } => {
+                // As the web's list refetching when it mounts: another device's sign-in comes with
+                // no event to this one.
+                if *tab == SettingsTab::Sessions
+                    && let Some(core) = self.core()
+                {
+                    core.invalidate(&semaphore_core::cache::keys::op(
+                        semaphore_core::cache::keys::SESSIONS,
+                    ));
+                }
+                self.refresh_sessions(cx);
+            }
+            Route::Profile { user_id } => {
+                if self
+                    .account
+                    .page
+                    .as_ref()
+                    .is_none_or(|page| page.read(cx).user_id() != user_id)
+                {
+                    let page = cx.new(|cx| ProfilePage::new(user_id.clone(), cx));
+                    self.account.subscriptions.push(cx.subscribe_in(
+                        &page,
+                        window,
+                        Self::on_profile,
+                    ));
+                    let own = self.my_id().as_deref() == Some(user_id.as_str());
+                    opened = Some(ProfilePageOpened {
+                        page: page.clone(),
+                        user_id: user_id.clone(),
+                        own,
+                    });
+                    self.account.page = Some(page);
+                }
+                self.refresh_profile(user_id, cx);
+            }
+            Route::ProfileEdit => {
+                let form = cx.new(|cx| ProfileEditForm::new(window, cx));
+                self.account.subscriptions.push(cx.subscribe_in(
+                    &form,
+                    window,
+                    Self::on_profile_edit,
+                ));
+                if let Some(max) = max_file_bytes {
+                    form.update(cx, |form, cx| form.set_max_file_bytes(Some(max), cx));
+                }
+                self.account.edit = Some(form);
+                if let Some(me) = self.my_id() {
+                    self.refresh_profile(&me, cx);
+                }
+                self.refresh_profile_edit(cx);
+            }
+            _ => {}
+        }
+        opened
+    }
+
+    /// The middle column for the server's account routes.
+    pub(super) fn account_content(&self, route: &Route) -> Option<AnyElement> {
+        match route {
+            Route::Profile { .. } => self.account.page.clone().map(IntoElement::into_any_element),
+            Route::ProfileEdit => self.account.edit.clone().map(IntoElement::into_any_element),
+            Route::Home => {
+                if ZeroCommunityGate::applies(&self.home_communities()) {
+                    self.account.gate.clone().map(IntoElement::into_any_element)
+                } else {
+                    self.account.home.clone().map(IntoElement::into_any_element)
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// The account's dialogs and banner over the shell.
+    pub(super) fn account_overlays(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut overlays: Vec<AnyElement> = Vec::new();
+        if let Some(modal) = &self.account.modal {
+            overlays.push(modal.clone().into_any_element());
+        }
+        if let Some(form) = &self.account.create {
+            overlays.push(form.clone().into_any_element());
+        }
+        if let Some(signed_in) = &self.account.desktop_sign_in {
+            overlays.push(self.desktop_sign_in_banner(signed_in, cx));
+        }
+        overlays
+    }
+
+    pub(super) fn my_id(&self) -> Option<String> {
+        match self.core()?.session() {
             SessionState::SignedIn { me } => Some(me.id),
             _ => None,
         }
@@ -79,7 +318,7 @@ impl AppRoot {
     /// in (`Core::members`, which loads them if they haven't been). Not there (yet): none.
     pub(super) fn refresh_profile_member(&mut self, cx: &mut Context<Self>) {
         let (Some(core), Some(modal), Some(community_id)) = (
-            self.core(cx),
+            self.core(),
             self.account.modal.clone(),
             self.account.modal_community.clone(),
         ) else {
@@ -108,16 +347,8 @@ impl AppRoot {
         modal.update(cx, |modal, cx| modal.set_member(member, cx));
     }
 
-    /// Whose profile card is open, for the rig.
-    pub fn profile_open(&self, cx: &App) -> Option<String> {
-        self.account
-            .modal
-            .as_ref()
-            .map(|modal| modal.read(cx).user_id().to_owned())
-    }
-
-    pub(super) fn profile_actions(&self, user_id: &str, cx: &App) -> ProfileActions {
-        let Some(core) = self.core(cx) else {
+    pub(super) fn profile_actions(&self, user_id: &str) -> ProfileActions {
+        let Some(core) = self.core() else {
             return ProfileActions::default();
         };
         let friends = core.friends();
@@ -140,12 +371,12 @@ impl AppRoot {
     }
 
     pub(super) fn refresh_profile(&mut self, user_id: &str, cx: &mut Context<Self>) {
-        let Some(core) = self.core(cx) else {
+        let Some(core) = self.core() else {
             return;
         };
         let wanted = |id: &str| id == user_id;
         let view = || core.profile(user_id.to_owned());
-        let actions = self.profile_actions(user_id, cx);
+        let actions = self.profile_actions(user_id);
         if let Some(modal) = self.account.modal.clone()
             && wanted(modal.read(cx).user_id())
         {
@@ -165,7 +396,7 @@ impl AppRoot {
             });
         }
         if let Some(form) = self.account.edit.clone()
-            && self.my_id(cx).as_deref() == Some(user_id)
+            && self.my_id().as_deref() == Some(user_id)
         {
             let view: ProfileView = view();
             // In a frame of its own: this may run inside the window's own update (a route change).
@@ -181,7 +412,7 @@ impl AppRoot {
     }
 
     pub(super) fn refresh_profile_edit(&mut self, cx: &mut Context<Self>) {
-        let (Some(core), Some(form)) = (self.core(cx), self.account.edit.clone()) else {
+        let (Some(core), Some(form)) = (self.core(), self.account.edit.clone()) else {
             return;
         };
         let edit = core.profile_edit();
@@ -196,8 +427,8 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         let (Some(core), Some(exec)) = (
-            self.core(cx),
-            self.services(cx).map(|services| services.exec.clone()),
+            self.core(),
+            self.services.as_ref().map(|services| services.exec.clone()),
         ) else {
             return;
         };
@@ -208,11 +439,11 @@ impl AppRoot {
             }
             ProfileEvent::OpenPage { user_id } => {
                 self.account.modal = None;
-                self.shell_navigate(Route::Profile { user_id }, cx);
+                self.navigate(Route::Profile { user_id }, cx);
             }
             ProfileEvent::Edit => {
                 self.account.modal = None;
-                self.shell_navigate(Route::ProfileEdit, cx);
+                self.navigate(Route::ProfileEdit, cx);
             }
             ProfileEvent::Message { user_id } => {
                 self.account.modal = None;
@@ -221,9 +452,7 @@ impl AppRoot {
                     cx,
                     async move { core.create_dm(vec![user_id], None).await },
                     |this, result, _, cx| match result {
-                        Ok(dm_id) => {
-                            this.shell_navigate(Route::DirectMessage { dm_group_id: dm_id }, cx)
-                        }
+                        Ok(dm_id) => this.navigate(Route::DirectMessage { dm_group_id: dm_id }, cx),
                         Err(error) => log::warn!("opening the DM failed: {error}"),
                     },
                 );
@@ -242,7 +471,7 @@ impl AppRoot {
                     },
                 );
             }
-            ProfileEvent::Back => self.shell_back(cx),
+            ProfileEvent::Back => self.go_back(cx),
             ProfileEvent::Retry => core.retry_failed(),
         }
     }
@@ -255,8 +484,8 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         let (Some(core), Some(exec)) = (
-            self.core(cx),
-            self.services(cx).map(|services| services.exec.clone()),
+            self.core(),
+            self.services.as_ref().map(|services| services.exec.clone()),
         ) else {
             return;
         };
@@ -289,11 +518,11 @@ impl AppRoot {
                 async move { core.update_profile(*patch).await },
                 |this, result, _, cx| match result {
                     // Saved: back to where the edit started (the profile page).
-                    Ok(()) => this.shell_back(cx),
+                    Ok(()) => this.go_back(cx),
                     Err(error) => log::warn!("saving the profile failed: {error}"),
                 },
             ),
-            ProfileEditEvent::Cancel => self.shell_back(cx),
+            ProfileEditEvent::Cancel => self.go_back(cx),
             ProfileEditEvent::Retry => core.retry_failed(),
         }
     }
@@ -304,7 +533,7 @@ impl AppRoot {
             .shell
             .as_ref()
             .is_some_and(|shell| matches!(shell.read(cx).nav().current(), Route::Settings { .. }));
-        let (Some(core), Some(tab)) = (self.core(cx), self.sessions_tab(cx)) else {
+        let (Some(core), Some(tab)) = (self.core(), self.account.sessions.clone()) else {
             return;
         };
         if !on_settings {
@@ -326,8 +555,8 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         let (Some(core), Some(exec)) = (
-            self.core(cx),
-            self.services(cx).map(|services| services.exec.clone()),
+            self.core(),
+            self.services.as_ref().map(|services| services.exec.clone()),
         ) else {
             return;
         };
@@ -374,8 +603,8 @@ impl AppRoot {
         }
     }
 
-    pub(super) fn home_communities(&self, cx: &App) -> Section<String> {
-        let Some(core) = self.core(cx) else {
+    pub(super) fn home_communities(&self) -> Section<String> {
+        let Some(core) = self.core() else {
             return Section::Loading;
         };
         match core.load_state(ViewKey::Communities) {
@@ -388,13 +617,13 @@ impl AppRoot {
     }
 
     pub(super) fn refresh_home(&mut self, cx: &mut Context<Self>) {
-        let Some(core) = self.core(cx) else {
+        let Some(core) = self.core() else {
             return;
         };
         if !matches!(core.session(), SessionState::SignedIn { .. }) {
             return;
         }
-        let communities = self.home_communities(cx);
+        let communities = self.home_communities();
         let rows = core.communities();
         let mut mentions = Vec::new();
         let mut voice = Vec::new();
@@ -471,23 +700,23 @@ impl AppRoot {
             HomeEvent::OpenChannel {
                 community_id,
                 channel_id,
-            } => self.shell_navigate(
+            } => self.navigate(
                 Route::Channel {
                     community_id,
                     channel_id,
                 },
                 cx,
             ),
-            HomeEvent::OpenDm { group_id } => self.shell_navigate(
+            HomeEvent::OpenDm { group_id } => self.navigate(
                 Route::DirectMessage {
                     dm_group_id: group_id,
                 },
                 cx,
             ),
-            HomeEvent::OpenNotifications => self.toggle_centre(cx),
-            HomeEvent::OpenDms => self.shell_navigate(Route::DirectMessages, cx),
+            HomeEvent::OpenNotifications => cx.emit(ServerEvent::NotificationsAsked),
+            HomeEvent::OpenDms => self.navigate(Route::DirectMessages, cx),
             HomeEvent::Retry(_) => {
-                if let Some(core) = self.core(cx) {
+                if let Some(core) = self.core() {
                     core.retry_failed();
                 }
             }
@@ -507,7 +736,7 @@ impl AppRoot {
         let instance = core.instance_permissions();
         let previous = &self.account.invite;
         let mut model = InviteCardModel {
-            visible: instance.can_create_invite && !self.settings.get().home_invite_dismissed,
+            visible: instance.can_create_invite && !self.account.invite_dismissed,
             can_manage: instance.admin.invites_read,
             loading: false,
             communities: Vec::new(),
@@ -556,8 +785,8 @@ impl AppRoot {
         match event {
             InviteEvent::QuickInvite => {
                 let (Some(core), Some(exec)) = (
-                    self.core(cx),
-                    self.services(cx).map(|services| services.exec.clone()),
+                    self.core(),
+                    self.services.as_ref().map(|services| services.exec.clone()),
                 ) else {
                     return;
                 };
@@ -568,7 +797,7 @@ impl AppRoot {
                 self.account.invite.creating = true;
                 self.toasts().dismiss(INVITE_NOTICE, cx);
                 self.refresh_home(cx);
-                let now = i64::try_from(self.config.clock.now_ms()).unwrap_or(i64::MAX);
+                let now = i64::try_from(self.clock.now_ms()).unwrap_or(i64::MAX);
                 let draft = InstanceInviteDraft {
                     community_ids: targets,
                     max_uses: Some(INVITE_USES),
@@ -627,7 +856,7 @@ impl AppRoot {
                 self.refresh_home(cx);
             }
             InviteEvent::Manage => {
-                self.shell_navigate(
+                self.navigate(
                     Route::Admin {
                         page: AdminPage::Invites,
                     },
@@ -635,7 +864,8 @@ impl AppRoot {
                 );
             }
             InviteEvent::Dismiss => {
-                self.update_settings(cx, |settings| settings.home_invite_dismissed = true);
+                self.account.invite_dismissed = true;
+                cx.emit(ServerEvent::InviteCardDismissed);
                 self.refresh_home(cx);
             }
         }
@@ -645,7 +875,8 @@ impl AppRoot {
     /// session has no server to build the link from.
     pub(super) fn copy_home_invite(&self, code: &str, cx: &mut Context<Self>) -> bool {
         let Some(base) = self
-            .services(cx)
+            .services
+            .as_ref()
             .and_then(|services| services.backend.server_url())
         else {
             return false;
@@ -674,8 +905,8 @@ impl AppRoot {
         match event.clone() {
             CreateCommunityEvent::Submit(community) => {
                 let (Some(core), Some(exec)) = (
-                    self.core(cx),
-                    self.services(cx).map(|services| services.exec.clone()),
+                    self.core(),
+                    self.services.as_ref().map(|services| services.exec.clone()),
                 ) else {
                     return;
                 };
@@ -691,7 +922,7 @@ impl AppRoot {
                     move |this, result, _, cx| match result {
                         Ok(created) => {
                             this.account.create = None;
-                            this.shell_navigate(
+                            this.navigate(
                                 Route::Community {
                                     community_id: created.id,
                                 },
@@ -770,7 +1001,12 @@ impl AppRoot {
                                         review
                                             .update(cx, |this, cx| {
                                                 this.account.desktop_sign_in = None;
-                                                this.open_settings(SettingsTab::Sessions, cx);
+                                                this.navigate(
+                                                    Route::Settings {
+                                                        tab: SettingsTab::Sessions,
+                                                    },
+                                                    cx,
+                                                );
                                             })
                                             .ok();
                                     }),
@@ -778,11 +1014,6 @@ impl AppRoot {
                     ),
             )
             .into_any_element()
-    }
-
-    /// The banner's notice, for the rig.
-    pub fn desktop_sign_in(&self) -> Option<&DesktopSignIn> {
-        self.account.desktop_sign_in.as_ref()
     }
 }
 

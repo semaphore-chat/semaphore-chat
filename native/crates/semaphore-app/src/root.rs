@@ -2504,7 +2504,10 @@ impl AppRoot {
             .capture_key_up(cx.listener(Self::ptt_key_up));
         if let Some(shell) = &self.shell {
             let mut overlays = self.inbox_overlays(cx);
-            overlays.extend(self.account_overlays(cx));
+            overlays.extend(
+                self.server_root
+                    .update(cx, |server, cx| server.account_overlays(cx)),
+            );
             overlays.extend(self.calls_overlays(window, cx));
             overlays.extend(self.replay_overlays(cx));
             overlays.extend(self.server_root.update(cx, |server, cx| {
@@ -2743,6 +2746,8 @@ mod downloads_tests;
 mod quit_tests;
 #[cfg(test)]
 mod reopen_tests;
+#[cfg(test)]
+mod server_events_tests;
 #[cfg(test)]
 mod servers_tests;
 #[cfg(test)]

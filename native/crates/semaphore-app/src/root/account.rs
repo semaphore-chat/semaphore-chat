@@ -15,21 +15,18 @@
 //! - **`CoreEvent::DesktopSignedIn`**: a banner until dismissed, with a way to the sessions.
 
 use super::AppRoot;
-use super::server_account::DesktopSignIn;
 use crate::settings::{InputMode, MicQuality, ShareSize};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::CoreEvent;
 use semaphore_core::model::{LoadState, SessionState, ShareResolution, ViewKey};
-use semaphore_ui::home::{CreateCommunityForm, HomeScreen, InviteCardModel, ZeroCommunityGate};
 use semaphore_ui::kit::Severity;
 use semaphore_ui::nav::Route;
-use semaphore_ui::profile::{ProfileEditForm, ProfileModal, ProfilePage};
 use semaphore_ui::settings::{
     AppearanceEvent, AppearanceSettings, CameraTestEvent, DesktopAppEvent, DesktopAppSettings,
     DesktopAppState, DeviceLists, DeviceOption, EncoderOption, LinkHandler, PrivacyEvent,
-    PrivacySettings, Processing, SessionsSettings, SettingsScreen, SettingsShellEvent, SettingsTab,
-    ShareQuality, VoiceLimits, VoiceSettingsEvent, VoiceVideoSettings, VoiceVideoState,
+    PrivacySettings, Processing, SettingsScreen, SettingsShellEvent, SettingsTab, ShareQuality,
+    VoiceLimits, VoiceSettingsEvent, VoiceVideoSettings, VoiceVideoState,
 };
 
 /// How often the mic test's meter is fed while a test runs.
@@ -91,19 +88,6 @@ mod profile_from_tests {
 #[derive(Default)]
 pub(super) struct Account {
     pub(super) settings: Option<Entity<SettingsScreen>>,
-    pub(super) modal: Option<Entity<ProfileModal>>,
-    /// The community the profile card was opened in, for its roles and "Member since".
-    pub(super) modal_community: Option<String>,
-    pub(super) page: Option<Entity<ProfilePage>>,
-    pub(super) edit: Option<Entity<ProfileEditForm>>,
-    pub(super) home: Option<Entity<HomeScreen>>,
-    pub(super) gate: Option<Entity<ZeroCommunityGate>>,
-    /// Home's invite card: the app's part (in flight, the last code, the notice), while
-    /// `refresh_home` adds what core knows.
-    pub(super) invite: InviteCardModel,
-    /// Takes the invite card's notice away after a while, as the web's snackbar hides.
-    pub(super) create: Option<Entity<CreateCommunityForm>>,
-    pub(super) desktop_sign_in: Option<DesktopSignIn>,
     links: LinkHandler,
     /// W4: the settings page's mic test while it runs, and the task feeding its meter. Dropping it
     /// closes the mic.
@@ -115,15 +99,13 @@ pub(super) struct Account {
     appearance_read_failed: bool,
     /// The outcome of the last "Export logs", shown under the button.
     logs_note: Option<(Severity, String)>,
-    pub(super) subscriptions: Vec<Subscription>,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl AppRoot {
     /// The session's account screens, with the shell.
     pub(super) fn build_account(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let screen = cx.new(|cx| SettingsScreen::new(window, cx));
-        let home = cx.new(HomeScreen::new);
-        let gate = cx.new(ZeroCommunityGate::new);
         let (notifications, voice, appearance, privacy, sessions, desktop) = {
             let screen = screen.read(cx);
             (
@@ -141,23 +123,16 @@ impl AppRoot {
         voice.update(cx, |voice, cx| voice.set_limits(VoiceLimits::default(), cx));
         let zoom_percent = self.settings.get().zoom_percent;
         appearance.update(cx, |tab, cx| tab.set_zoom(zoom_percent, window, cx));
-        let clock = self.config.time.now;
-        sessions.update(cx, |sessions, cx| sessions.set_clock(clock, cx));
         self.account = Account {
-            subscriptions: vec![
+            _subscriptions: vec![
                 cx.subscribe_in(&screen, window, Self::on_settings_shell),
                 cx.subscribe_in(&voice, window, Self::on_voice_settings),
                 cx.subscribe_in(&appearance, window, Self::on_appearance),
                 cx.subscribe_in(&privacy, window, Self::on_privacy),
                 cx.subscribe_in(&screen.read(cx).language(), window, Self::on_language),
-                cx.subscribe_in(&sessions, window, Self::on_sessions),
                 cx.subscribe_in(&desktop, window, Self::on_desktop_settings),
-                cx.subscribe_in(&home, window, Self::on_home),
-                cx.subscribe_in(&gate, window, Self::on_home),
             ],
             settings: Some(screen),
-            home: Some(home),
-            gate: Some(gate),
             ..Account::default()
         };
         // W2's notification settings section, now the settings page's first tab.
@@ -172,7 +147,10 @@ impl AppRoot {
         self.start_dictionary(cx);
         self.refresh_desktop_tab(cx);
         self.refresh_links(cx);
-        self.refresh_home(cx);
+        let invite_dismissed = self.settings.get().home_invite_dismissed;
+        self.server_root.update(cx, |server, cx| {
+            server.build_account(sessions, invite_dismissed, window, cx)
+        });
     }
 
     /// Signed out: nothing of this session's account stays.
@@ -181,44 +159,15 @@ impl AppRoot {
     }
 
     pub(super) fn account_on_core(&mut self, event: &CoreEvent, cx: &mut Context<Self>) {
+        self.server_root
+            .update(cx, |server, cx| server.account_on_core(event, cx));
         match event {
-            CoreEvent::ViewChanged {
-                view: ViewKey::Profile { user_id },
-            } => self.refresh_profile(user_id, cx),
-            CoreEvent::ViewChanged {
-                view: ViewKey::Members { community_id },
-            } if self.account.modal_community.as_deref() == Some(community_id.as_str()) => {
-                self.refresh_profile_member(cx)
-            }
-            CoreEvent::ViewChanged {
-                view: ViewKey::ProfileEdit,
-            } => self.refresh_profile_edit(cx),
-            CoreEvent::ViewChanged {
-                view: ViewKey::Sessions,
-            } => self.refresh_sessions(cx),
             CoreEvent::ViewChanged {
                 view: ViewKey::Appearance,
             } => self.refresh_appearance(cx),
             CoreEvent::ViewChanged {
                 view: ViewKey::Dictionary,
             } => self.refresh_dictionary(cx),
-            CoreEvent::ViewChanged {
-                view:
-                    ViewKey::Communities
-                    | ViewKey::Channels { .. }
-                    | ViewKey::DirectMessages
-                    | ViewKey::InstancePermissions
-                    | ViewKey::CommunityPermissions { .. },
-            } => self.refresh_home(cx),
-            CoreEvent::DesktopSignedIn {
-                ip_address, at_ms, ..
-            } => {
-                self.account.desktop_sign_in = Some(DesktopSignIn {
-                    ip_address: ip_address.clone(),
-                    at_ms: *at_ms,
-                });
-                cx.notify();
-            }
             _ => {}
         }
     }
@@ -240,67 +189,26 @@ impl AppRoot {
             self.stop_mic_test(cx);
             self.stop_camera_test(cx);
         }
+        if let Route::Settings { tab } = route
+            && let Some(screen) = self.account.settings.clone()
+            && screen.read(cx).tab() != *tab
+        {
+            screen.update(cx, |screen, cx| screen.set_tab(*tab, cx));
+        }
+        let max_file_bytes = self.max_file_bytes();
+        let opened = self.server_root.update(cx, |server, cx| {
+            server.account_navigated(route, max_file_bytes, window, cx)
+        });
+        if let Some(opened) = opened {
+            self.replay_profile_opened(&opened.page, &opened.user_id, opened.own, window, cx);
+        }
         match route {
-            Route::Settings { tab } => {
-                if let Some(screen) = self.account.settings.clone()
-                    && screen.read(cx).tab() != *tab
-                {
-                    screen.update(cx, |screen, cx| screen.set_tab(*tab, cx));
-                }
-                // As the web's list refetching when it mounts: another device's sign-in comes with
-                // no event to this one.
-                if *tab == SettingsTab::Sessions
-                    && let Some(core) = self.core(cx)
-                {
-                    core.invalidate(&semaphore_core::cache::keys::op(
-                        semaphore_core::cache::keys::SESSIONS,
-                    ));
-                }
-                self.refresh_sessions(cx);
+            Route::Settings { .. } => {
                 self.refresh_voice_tab(window, cx);
                 self.refresh_desktop_tab(cx);
                 self.refresh_links(cx);
             }
-            Route::Profile { user_id } => {
-                if self
-                    .account
-                    .page
-                    .as_ref()
-                    .is_none_or(|page| page.read(cx).user_id() != user_id)
-                {
-                    let page = cx.new(|cx| ProfilePage::new(user_id.clone(), cx));
-                    self.account.subscriptions.push(cx.subscribe_in(
-                        &page,
-                        window,
-                        Self::on_profile,
-                    ));
-                    let own = self.my_id(cx).as_deref() == Some(user_id.as_str());
-                    self.replay_profile_opened(&page, user_id, own, window, cx);
-                    self.account.page = Some(page);
-                }
-                self.refresh_profile(user_id, cx);
-            }
             Route::Invite { invite_code } => self.signed_in_invite(invite_code, window, cx),
-            Route::ProfileEdit => {
-                let form = cx.new(|cx| ProfileEditForm::new(window, cx));
-                self.account.subscriptions.push(cx.subscribe_in(
-                    &form,
-                    window,
-                    Self::on_profile_edit,
-                ));
-                if let Some(max) = self
-                    .server_info
-                    .as_ref()
-                    .and_then(|info| info.max_file_bytes)
-                {
-                    form.update(cx, |form, cx| form.set_max_file_bytes(Some(max), cx));
-                }
-                self.account.edit = Some(form);
-                if let Some(me) = self.my_id(cx) {
-                    self.refresh_profile(&me, cx);
-                }
-                self.refresh_profile_edit(cx);
-            }
             _ => {}
         }
     }
@@ -310,7 +218,7 @@ impl AppRoot {
         self.account.settings.clone()
     }
 
-    /// The middle column for the routes this module owns.
+    /// The middle column for the routes this module owns, and the server's account routes.
     pub(super) fn account_content(&self, route: &Route, cx: &App) -> Option<AnyElement> {
         match route {
             Route::Settings { .. } => self
@@ -318,35 +226,9 @@ impl AppRoot {
                 .settings
                 .clone()
                 .map(IntoElement::into_any_element),
-            Route::Profile { .. } => self.account.page.clone().map(IntoElement::into_any_element),
-            Route::ProfileEdit => self.account.edit.clone().map(IntoElement::into_any_element),
             Route::Invite { invite_code } => self.signed_in_invite_element(invite_code),
-            Route::Home => {
-                let communities = self.home_communities(cx);
-                if ZeroCommunityGate::applies(&communities) {
-                    self.account.gate.clone().map(IntoElement::into_any_element)
-                } else {
-                    let _ = cx;
-                    self.account.home.clone().map(IntoElement::into_any_element)
-                }
-            }
-            _ => None,
+            _ => self.server_root.read(cx).account_content(route),
         }
-    }
-
-    /// The account's dialogs and banner over the shell.
-    pub(super) fn account_overlays(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let mut overlays: Vec<AnyElement> = Vec::new();
-        if let Some(modal) = &self.account.modal {
-            overlays.push(modal.clone().into_any_element());
-        }
-        if let Some(form) = &self.account.create {
-            overlays.push(form.clone().into_any_element());
-        }
-        if let Some(signed_in) = &self.account.desktop_sign_in {
-            overlays.push(self.desktop_sign_in_banner(signed_in, cx));
-        }
-        overlays
     }
 
     pub(super) fn shell_navigate(&mut self, route: Route, cx: &mut Context<Self>) {
@@ -839,15 +721,6 @@ impl AppRoot {
             AppearanceEvent::Retry => core.retry_failed(),
             AppearanceEvent::SetZoom(_) => {}
         }
-    }
-
-    // ---- Sessions. ----
-
-    pub(super) fn sessions_tab(&self, cx: &App) -> Option<Entity<SessionsSettings>> {
-        self.account
-            .settings
-            .as_ref()
-            .map(|screen| screen.read(cx).sessions())
     }
 
     // ---- The desktop app. ----

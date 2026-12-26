@@ -1,7 +1,9 @@
 //! What belongs to one server (#1575): its core and services, its id, its files, its conversation
-//! pane and its inbox's data and notifications. `AppRoot` keeps the window, the route, the dock,
-//! the engine's call and the app's settings; it calls down into its one [`ServerRoot`], which
-//! answers upward only with [`ServerEvent`]s and never updates `AppRoot` itself.
+//! pane, its inbox's data and notifications, its community settings, roles, moderation and admin
+//! screens, and its account screens (profile, sessions, Home). `AppRoot` keeps the window, the
+//! route, the dock, the engine's call and the app's settings; it calls down into its one
+//! [`ServerRoot`], which answers upward only with [`ServerEvent`]s and never updates `AppRoot`
+//! itself.
 
 use super::AppRoot;
 use super::admin::AdminArea;
@@ -9,6 +11,7 @@ use super::community::CommunityAdmin;
 use super::inbox::{mention_tag, popup_tag};
 use super::moderation::Moderation;
 use super::roles::Roles;
+use super::server_account::ServerAccount;
 use crate::conversation::ConversationPane;
 use crate::files::AppMedia;
 use crate::services::Services;
@@ -46,11 +49,10 @@ pub(super) enum ServerEvent {
     SoundPreviewReady { rate: u32, samples: Vec<i16> },
     /// The soundboard preview stops, if one plays.
     SoundPreviewStopped,
-    /// The moderation menu's "View profile", opened from this community.
-    ProfileAsked {
-        user_id: String,
-        community_id: String,
-    },
+    /// Home's invite card was dismissed: the app saves that on this device.
+    InviteCardDismissed,
+    /// Home's notifications link: the app opens the centre.
+    NotificationsAsked,
 }
 
 /// The inbox's views, data and notifications for one session with one server.
@@ -93,6 +95,7 @@ pub struct ServerRoot {
     pub(super) roles: Roles,
     pub(super) moderation: Moderation,
     pub(super) admin: AdminArea,
+    pub(super) account: ServerAccount,
     /// How times are shown, and core's clock.
     pub(super) time: TimeFormat,
     pub(super) clock: Arc<dyn Clock>,
@@ -161,6 +164,7 @@ impl ServerRoot {
             roles: Roles::default(),
             moderation: Moderation::default(),
             admin: AdminArea::default(),
+            account: ServerAccount::default(),
             time,
             clock,
             notifier,
@@ -193,10 +197,17 @@ impl ServerRoot {
         self.pane = None;
         self.pane_subscription = None;
         self.drop_inbox();
+        self.drop_account();
         self.drop_community(cx);
         self.drop_roles();
         self.drop_moderation();
         self.drop_admin();
+    }
+
+    pub(super) fn go_back(&mut self, cx: &mut Context<Self>) {
+        if let Some(shell) = self.shell.clone() {
+            shell.update(cx, |shell, cx| shell.go_back(cx));
+        }
     }
 
     /// Goes to `route` in the session's shell.

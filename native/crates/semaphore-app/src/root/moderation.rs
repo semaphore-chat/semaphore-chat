@@ -13,8 +13,9 @@
 //!   removal closes the menu, dialog and tab for that community and drops its timer.
 
 use super::AppRoot;
+use super::account::ProfileFrom;
 use super::roles::member_user;
-use super::server_root::{ServerEvent, ServerRoot};
+use super::server_root::ServerRoot;
 use gpui_kit::*;
 use semaphore_core::CoreEvent;
 use semaphore_core::model::{CommunityCaps, RemovalCause, UserView, ViewKey};
@@ -584,10 +585,7 @@ impl ServerRoot {
         match event.clone() {
             ModerationMenuEvent::ViewProfile { user_id } => {
                 self.moderation.menu = None;
-                cx.emit(ServerEvent::ProfileAsked {
-                    user_id,
-                    community_id: c,
-                });
+                self.open_profile(user_id, ProfileFrom::Community(c), window, cx);
             }
             ModerationMenuEvent::ChangeRoles { user_id } => {
                 self.moderation.menu = None;
