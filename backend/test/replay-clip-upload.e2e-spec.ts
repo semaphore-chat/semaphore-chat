@@ -14,6 +14,13 @@ import { ClipUploadService } from '@/livekit/clip-upload.service';
 import { runFfmpeg } from '@/livekit/ffmpeg-exec';
 import { authzFixture, AuthzFixture } from './helpers/authz-fixture';
 
+/** The private steps of registering that a test stands in for. */
+type Steps = {
+  checkFile: () => Promise<unknown>;
+  localCopy: () => Promise<unknown>;
+};
+type Transaction = (...args: unknown[]) => Promise<unknown>;
+
 type Who = 'owner' | 'maker' | 'friend' | 'outsider';
 
 describe('Uploaded clips (e2e)', () => {
@@ -159,6 +166,7 @@ describe('Uploaded clips (e2e)', () => {
   const uploaded = async (who: Who, body?: Buffer) =>
     ((await upload(who, body).expect(201)).body as { id: string }).id;
 
+  const steps = () => f.app.get<ClipUploadService, Steps>(ClipUploadService);
   const register = (who: Who, body: Record<string, unknown>) =>
     f
       .http()
@@ -304,6 +312,32 @@ describe('Uploaded clips (e2e)', () => {
     expect((after.body as Registered).messageId).toBeUndefined();
     expect((after.body as Registered).notPosted).toBeUndefined();
     expect(await messagesWith(fileId)).toHaveLength(0);
+  });
+
+  it('makes one clip when two requests save at the same moment', async () => {
+    const fileId = await uploaded('maker');
+    // Both are past the file check before either saves
+    let arrived = 0;
+    let both!: () => void;
+    const together = new Promise<void>((resolve) => (both = resolve));
+    const spy = jest
+      .spyOn(steps(), 'checkFile')
+      .mockImplementation(async () => {
+        if (++arrived === 2) both();
+        await together;
+        return { seconds: 2, thumbnailPath: null };
+      });
+    try {
+      const [first, twin] = await Promise.all([
+        register('maker', { fileId }).expect(201),
+        register('maker', { fileId }).expect(201),
+      ]);
+      expect((twin.body as Registered).id).toBe((first.body as Registered).id);
+    } finally {
+      spy.mockRestore();
+    }
+
+    expect(await clipsOf(fileId)).toHaveLength(1);
   });
 
   it('posts to a DM', async () => {
@@ -456,14 +490,14 @@ describe('Uploaded clips (e2e)', () => {
 
   it('makes no clip of an upload released just before it is saved', async () => {
     const fileId = await uploaded('maker');
-    const db = f.app.get(DatabaseService);
-    const transaction = db.$transaction.bind(db);
-    const spy = jest.spyOn(db, '$transaction').mockImplementationOnce((async (
-      ...args: Parameters<typeof transaction>
-    ) => {
-      await release(fileId);
-      return transaction(...args);
-    }) as never);
+    const db: { $transaction: Transaction } = f.app.get(DatabaseService);
+    const transaction = db.$transaction.bind(db) as Transaction;
+    const spy = jest
+      .spyOn(db, '$transaction')
+      .mockImplementationOnce(async (...args) => {
+        await release(fileId);
+        return transaction(...args);
+      });
     try {
       await register('maker', { fileId }).expect(404);
     } finally {
@@ -476,12 +510,7 @@ describe('Uploaded clips (e2e)', () => {
   it('answers not found when the upload is released while it is read', async () => {
     const fileId = await uploaded('maker');
     const spy = jest
-      .spyOn(
-        f.app.get(ClipUploadService) as unknown as {
-          localCopy: () => Promise<unknown>;
-        },
-        'localCopy',
-      )
+      .spyOn(steps(), 'localCopy')
       .mockImplementationOnce(async () => {
         await release(fileId);
         return { path: join(dir, 'gone.mp4'), remove: async () => {} };

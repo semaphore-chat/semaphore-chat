@@ -182,7 +182,7 @@ export class ClipUploadService {
     }
     const { seconds, thumbnailPath } = checked;
 
-    return await this.databaseService.$transaction(async (tx) => {
+    return this.databaseService.$transaction(async (tx) => {
       // The user's row, then the file's, as where uploads are released: the
       // clean-up can't take the file from under the clip, and two requests
       // for one file make one clip
