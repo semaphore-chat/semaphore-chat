@@ -86,7 +86,10 @@ class NotificationActionService : Service() {
                 val handler = NotificationActionHandler(
                     core = {
                         // Starting core here also starts its session restore (AppModel).
-                        runCatching { SemaphoreActionCore(SemaphoreHost.get(applicationContext).host.core()) }.getOrNull()
+                        runCatching {
+                            SemaphoreHost.get(applicationContext)
+                            SemaphoreActionCore(checkNotNull(SemaphoreHost.onlyServer()).host.core())
+                        }.getOrNull()
                     },
                     notifier = notifier,
                 )

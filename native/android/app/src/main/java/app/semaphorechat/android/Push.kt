@@ -663,7 +663,7 @@ object PushController {
      * then the VAPID key and the distributors are read and the mode is applied.
      */
     fun refresh(context: Context) {
-        val session = SemaphoreHost.current() ?: return
+        val session = SemaphoreHost.onlyServer() ?: return
         val core = session.host.core()
         val state = core.session()
         if (state !is SessionState.SignedIn || !notificationsAllowed(context)) {
@@ -690,7 +690,7 @@ object PushController {
      */
     fun setPhoneNotifications(context: Context, on: Boolean) {
         PrefsPushStore(context).phoneOff = !on
-        SemaphoreHost.current()?.host?.core()?.setDeviceNotifications(on)
+        SemaphoreHost.onlyServer()?.host?.core()?.setDeviceNotifications(on)
         AppLog.i(TAG, "notifications on this phone ${if (on) "on" else "off"}")
         refresh(context)
     }
@@ -704,7 +704,7 @@ object PushController {
         store.pendingServer = madeFor
         val distributor = runCatching { UnifiedPushDistributor(context).saved() }.getOrNull()
         AppLog.d(TAG, "push endpoint changed distributor=${distributor ?: "none"}")
-        val session = SemaphoreHost.current() ?: return
+        val session = SemaphoreHost.onlyServer() ?: return
         val state = session.host.core().session()
         if (state !is SessionState.SignedIn) return
         val server = session.model.server ?: return
@@ -723,7 +723,7 @@ object PushController {
      * next foreground, since a foreground service cannot be started there.
      */
     fun registrationFailed(context: Context, reason: String) {
-        val session = SemaphoreHost.current()
+        val session = SemaphoreHost.onlyServer()
         val work: suspend () -> Unit = {
             registrar(context).registrationFailed(reason)
             refreshAfterRefusal(SemaphoreHost.inForeground) { refresh(context) }
@@ -733,7 +733,7 @@ object PushController {
 
     /** The distributor unregistered this app (or was uninstalled): the same fallback as a refusal. */
     fun unregistered(context: Context) {
-        val session = SemaphoreHost.current()
+        val session = SemaphoreHost.onlyServer()
         val work: suspend () -> Unit = {
             registrar(context).unregistered()
             refreshAfterRefusal(SemaphoreHost.inForeground) { refresh(context) }
@@ -745,7 +745,7 @@ object PushController {
     fun sessionEnded(context: Context) {
         // At once, so a push arriving while the rest runs cannot post for the ended session.
         PrefsPushStore(context).owner = null
-        val session = SemaphoreHost.current()
+        val session = SemaphoreHost.onlyServer()
         val work: suspend () -> Unit = { registrar(context).sessionEnded() }
         if (session != null) session.scope.launch { work() } else runBlocking { work() }
     }
@@ -777,7 +777,7 @@ object PushController {
     }
 
     private fun retireThen(context: Context, then: () -> Unit) {
-        val session = SemaphoreHost.current()
+        val session = SemaphoreHost.onlyServer()
         val work: suspend () -> Unit = {
             lock.withLock {
                 val core = session?.host?.core()?.takeIf { it.session() is SessionState.SignedIn }
@@ -963,7 +963,7 @@ class SemaphorePushService : PushService() {
     private fun ring(ring: PushedCallRing) {
         RingTokens.put(ring.dmGroupId, ring.declineToken)
         CancelledRings.ringPushed(ring.dmGroupId)
-        val core = SemaphoreHost.current()?.host?.core()
+        val core = SemaphoreHost.onlyServer()?.host?.core()
         if (core != null && core.session() is SessionState.SignedIn) {
             core.pushIncomingCall(ring)
             AppLog.i(TAG, "handed a call ring to core")
@@ -1004,7 +1004,7 @@ class SemaphorePushService : PushService() {
     private fun silenced() = PrefsPushStore(this).phoneOff && !appOnScreen()
 
     private fun sessionCancelCore(): CancelCore? {
-        val core = SemaphoreHost.current()?.host?.core() ?: return null
+        val core = SemaphoreHost.onlyServer()?.host?.core() ?: return null
         return object : CancelCore {
             override fun callCancelled(dmGroupId: String, startedAtMs: ULong?) =
                 core.pushCallCancelled(dmGroupId, startedAtMs)

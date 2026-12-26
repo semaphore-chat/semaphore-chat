@@ -85,7 +85,7 @@ class IncomingCallActivity : ComponentActivity() {
                     val shown = answer?.ring ?: rung ?: return@KitRoot
                     // The caller's picture through the running session's loader, if there is one:
                     // the ring never starts a core of its own, so a cold start shows initials.
-                    val avatars = remember { SemaphoreHost.current()?.avatars }
+                    val avatars = remember { SemaphoreHost.onlyServer()?.avatars }
                     CompositionLocalProvider(LocalAvatarImages provides (avatars ?: LocalAvatarImages.current)) {
                         IncomingCallScreen(
                             name = shown.name,

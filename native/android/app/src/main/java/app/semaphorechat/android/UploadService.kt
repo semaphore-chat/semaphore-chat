@@ -40,7 +40,7 @@ open class UploadService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    internal open fun watch(): UploadWatch? = SemaphoreHost.current()?.uploads
+    internal open fun watch(): UploadWatch? = SemaphoreHost.onlyServer()?.uploads
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         lastStartId = startId
