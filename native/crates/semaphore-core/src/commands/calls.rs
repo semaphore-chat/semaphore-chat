@@ -561,6 +561,7 @@ impl State {
             is_group,
             started_at_ms: start.server_ms.unwrap_or(start.local_ms),
             expires_at_ms,
+            call_elsewhere: None,
         });
         self.view_changed(ViewKey::IncomingCall);
         // To name a group DM that isn't listed yet: `w4_dms_arrived` renames the ring.
@@ -1099,7 +1100,11 @@ impl Core {
 
     /// The call ringing now, if any (`ViewKey::IncomingCall`).
     pub fn incoming_call(&self) -> Option<IncomingCallView> {
-        self.read(|state| state.w4.incoming.clone())
+        self.read(|state| {
+            let mut ring = state.w4.incoming.clone()?;
+            ring.call_elsewhere = state.call_elsewhere.clone();
+            Some(ring)
+        })
     }
 
     /// Answers the ringing call: stops the ring and joins it (`join_dm_call`). If the join fails

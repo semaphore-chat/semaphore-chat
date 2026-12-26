@@ -171,6 +171,7 @@ impl Inner {
         url: &str,
         token: &mut String,
         leave: &mut watch::Receiver<bool>,
+        call: u64,
     ) -> Result<(Arc<Room>, mpsc::UnboundedReceiver<RoomEvent>), RejoinEnd> {
         let policy = self.rejoin_policy;
         let mut delay = policy.first_delay;
@@ -198,7 +199,7 @@ impl Inner {
             if let Some(source) = &source {
                 // A token fetch against a frozen backend can take its whole 30 s read timeout.
                 let fetched = tokio::select! {
-                    fetched = source.token() => fetched,
+                    fetched = source.token(call) => fetched,
                     _ = leave.changed() => return Err(RejoinEnd::Left),
                 };
                 match fetched {
@@ -291,7 +292,7 @@ mod tests {
         let (leave, mut leave_rx) = watch::channel(false);
         let task = tokio::spawn(async move {
             let mut token = "token".to_owned();
-            match inner.rejoin(DEAD, &mut token, &mut leave_rx).await {
+            match inner.rejoin(DEAD, &mut token, &mut leave_rx, 1).await {
                 Ok(_) => panic!("nothing listens there"),
                 Err(end) => end,
             }
@@ -394,11 +395,14 @@ mod tests {
     struct NoCall;
 
     impl TokenSource for NoCall {
-        fn room_close_ends_call(&self) -> bool {
+        fn room_close_ends_call(&self, _call: u64) -> bool {
             false
         }
 
-        fn token(&self) -> Pin<Box<dyn Future<Output = Result<String, CoreError>> + Send>> {
+        fn token(
+            &self,
+            _call: u64,
+        ) -> Pin<Box<dyn Future<Output = Result<String, CoreError>> + Send>> {
             Box::pin(async {
                 Err(CoreError::Unavailable {
                     what: "a voice token outside a call".into(),

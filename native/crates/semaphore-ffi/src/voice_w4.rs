@@ -60,6 +60,8 @@ pub struct VoicePreJoinView {
     pub mode: VoiceJoinMode,
     pub timed_out_until_ms: Option<i64>,
     pub connected_elsewhere: Option<String>,
+    #[uniffi(default = None)]
+    pub elsewhere_note: Option<String>,
     pub muted: bool,
     pub deafened: bool,
 }
@@ -89,6 +91,8 @@ pub struct IncomingCallView {
     pub is_group: bool,
     pub started_at_ms: u64,
     pub expires_at_ms: u64,
+    #[uniffi(default = None)]
+    pub call_elsewhere: Option<String>,
 }
 
 #[uniffi::remote(Enum)]

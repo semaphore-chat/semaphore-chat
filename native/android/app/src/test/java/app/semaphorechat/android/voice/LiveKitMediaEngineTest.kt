@@ -1256,6 +1256,20 @@ class LiveKitMediaEngineTest {
         assertEquals("the third attempt connects", 2, gateway.connects.size)
         assertEquals(MediaStatus.Connected, core.reports.last().second.status)
         assertEquals(listOf("token-1", "token-2", "token-3"), core.tokens)
+        assertEquals("a token request names its call", listOf<ULong>(1u, 1u, 1u), core.tokenCalls)
+    }
+
+    @Test
+    fun aConnectNumberedBeforeTheLatestIsRefused() = runTest {
+        val gateway = FakeRoomGateway()
+        val engine = newEngine(gateway, FakeCore())
+        runCurrent()
+        engine.connect("wss://livekit.example", "newer", 2u)
+
+        val older = runCatching { engine.connect("wss://livekit.example", "older", 1u) }
+
+        assertTrue(older.exceptionOrNull() is MediaException.Failed)
+        assertEquals(listOf("newer"), gateway.connects.map { it.second })
     }
 
     @Test

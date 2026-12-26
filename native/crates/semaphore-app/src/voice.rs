@@ -1,9 +1,9 @@
 //! Voice: the LiveKit engine wired to core and to the stage.
 //!
 //! - The engine reports to core: a task forwards `LiveKitEngine::subscribe()` to
-//!   `Core::ingest_media` with the call number each report carries.
-//! - Rejoins get fresh tokens from `Core::voice_token`, on the net runtime where reqwest lives.
-//! - The presence heartbeat: `Core::refresh_voice_presence` on an interval for the app's life.
+//!   `CallSlot::ingest_media` with the call number each report carries.
+//! - Rejoins get fresh tokens from `CallSlot::voice_token`, on the net runtime where reqwest lives.
+//! - The presence heartbeat: `CallSlot::refresh_voice_presence` on an interval while the slot lives.
 //! - Frames go from the engine's media threads straight into the window's `VideoFrames`.
 //! - The stage's buttons come back here as a `VoiceController`.
 
@@ -12,6 +12,7 @@ use crate::settings::StoredCallView;
 use semaphore_core::Core;
 use semaphore_core::model::{LocalShare, ScreenShareRequest, VideoDemand};
 use semaphore_core::platform::{CaptureSource, CoreError, PickerKind, ScreenCapture};
+use semaphore_core::servers::CallSlot;
 use semaphore_media_livekit::audio::AudioDevices;
 use semaphore_media_livekit::{LiveKitEngine, TokenSource, VideoFrameRef, VideoSink};
 use semaphore_ui::voice::{
@@ -19,26 +20,36 @@ use semaphore_ui::voice::{
 };
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, RwLock, Weak};
 use std::time::Duration;
 
 /// How often the server hears this client is still in its call. Its presence TTL is 90 s.
 pub const HEARTBEAT: Duration = Duration::from_secs(30);
 
-/// Fresh tokens for the engine's rejoins, from core, on the net runtime.
-struct CoreTokens {
-    core: Arc<Core>,
+/// Fresh tokens for the engine's rejoins, from the core whose call it is, on the net runtime. Holds
+/// the slot weakly: the slot holds the engine, which holds this.
+struct SlotTokens {
+    slot: Weak<CallSlot>,
     net: tokio::runtime::Handle,
 }
 
-impl TokenSource for CoreTokens {
-    fn room_close_ends_call(&self) -> bool {
-        self.core.room_close_ends_call()
+impl TokenSource for SlotTokens {
+    fn room_close_ends_call(&self, call: u64) -> bool {
+        self.slot
+            .upgrade()
+            .is_some_and(|slot| slot.room_close_ends_call(call))
     }
 
-    fn token(&self) -> Pin<Box<dyn Future<Output = Result<String, CoreError>> + Send>> {
-        let core = self.core.clone();
-        let task = self.net.spawn(async move { core.voice_token().await });
+    fn token(&self, call: u64) -> Pin<Box<dyn Future<Output = Result<String, CoreError>> + Send>> {
+        let slot = self.slot.upgrade();
+        let task = self.net.spawn(async move {
+            match slot {
+                Some(slot) => slot.voice_token(call).await,
+                None => Err(CoreError::Unavailable {
+                    what: "voice".into(),
+                }),
+            }
+        });
         Box::pin(async move {
             task.await.map_err(|error| CoreError::Failed {
                 message: error.to_string(),
@@ -90,30 +101,36 @@ impl VideoSink for FramesSink {
     }
 }
 
-/// Wires an engine to core. Call once, from the thread that built them, before any join.
+/// Wires an engine to the call slot every core goes through. Call once, from the thread that built
+/// them, before any join. What it starts holds no core and not the slot either: it ends when they
+/// go.
 pub fn wire(
     engine: &Arc<LiveKitEngine>,
-    core: &Arc<Core>,
+    slot: &Arc<CallSlot>,
     net: &tokio::runtime::Runtime,
     heartbeat: Duration,
     activity: Arc<Activity>,
 ) -> Arc<FramesSink> {
-    engine.set_token_source(Arc::new(CoreTokens {
-        core: core.clone(),
+    engine.set_token_source(Arc::new(SlotTokens {
+        slot: Arc::downgrade(slot),
         net: net.handle().clone(),
     }));
     let sink = Arc::new(FramesSink::default());
     engine.set_video_sink(sink.clone());
 
     let mut reports = engine.subscribe();
-    let forwarded = core.clone();
+    let forwarded = Arc::downgrade(slot);
     net.spawn(async move {
         loop {
             let (call, voice) = {
                 let snapshot = reports.borrow_and_update();
                 (snapshot.call, snapshot.voice.clone())
             };
-            forwarded.ingest_media(call, voice);
+            let Some(slot) = forwarded.upgrade() else {
+                return;
+            };
+            slot.ingest_media(call, voice);
+            drop(slot);
             activity.bump();
             if reports.changed().await.is_err() {
                 return;
@@ -121,14 +138,17 @@ pub fn wire(
         }
     });
 
-    let beating = core.clone();
+    let beating = Arc::downgrade(slot);
     net.spawn(async move {
         let mut interval = tokio::time::interval(heartbeat);
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             interval.tick().await;
+            let Some(slot) = beating.upgrade() else {
+                return;
+            };
             // Nothing outside a connected call, so a plain timer is enough.
-            beating.refresh_voice_presence().await;
+            slot.refresh_voice_presence().await;
         }
     });
     sink
@@ -583,5 +603,102 @@ mod device_label_tests {
         );
         assert_ne!(device_label(Some("another")), label);
         assert_eq!(device_label(None), "system-default");
+    }
+}
+
+#[cfg(test)]
+mod wire_tests {
+    use super::*;
+    use semaphore_core::platform::{CoreEvent, EventSink, SecretStore};
+    use semaphore_media_livekit::EngineOptions;
+    use semaphore_net::{ClientInfo, ServerAt, Shared, open_server};
+
+    struct NoSecrets;
+
+    impl SecretStore for NoSecrets {
+        fn load(&self, _key: String) -> Result<Option<String>, CoreError> {
+            Ok(None)
+        }
+        fn save(&self, _key: String, _value: String) -> Result<(), CoreError> {
+            Ok(())
+        }
+        fn delete(&self, _key: String) -> Result<(), CoreError> {
+            Ok(())
+        }
+    }
+
+    struct FixedClock;
+
+    impl semaphore_core::platform::Clock for FixedClock {
+        fn now_ms(&self) -> u64 {
+            1
+        }
+    }
+
+    struct NoEvents;
+
+    impl EventSink for NoEvents {
+        fn on_event(&self, _event: CoreEvent) {}
+    }
+
+    fn freed(what: impl Fn() -> bool) -> bool {
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        while !what() && std::time::Instant::now() < until {
+            std::thread::yield_now();
+        }
+        what()
+    }
+
+    #[test]
+    fn what_wire_starts_keeps_neither_a_closed_core_nor_the_slot() {
+        semaphore_net::install_crypto_provider();
+        let runtime = crate::runtime::net_runtime();
+        let engine = Arc::new(LiveKitEngine::new(EngineOptions {
+            audio_io: Arc::new(semaphore_media_livekit::audio::virtual_io::VirtualIo::new()),
+            openh264_from_env: false,
+            ..EngineOptions::default()
+        }));
+        let slot = CallSlot::new(engine.clone());
+        let handle = slot.handle();
+        let shared = Shared::new(
+            runtime.handle().clone(),
+            Arc::new(FixedClock),
+            Arc::new(NoSecrets),
+            ClientInfo::desktop(),
+            "0".into(),
+            None,
+        );
+        let sink = Arc::new(NoEvents);
+        let core_alive = Arc::downgrade(&sink);
+        let stack = open_server(
+            &shared,
+            ServerAt::Movable { last_server: None },
+            sink,
+            Some(handle.clone()),
+        )
+        .expect("a movable stack always opens");
+        handle.attach(stack.core());
+        drop(handle);
+        let frames = wire(
+            &engine,
+            &slot,
+            &runtime,
+            Duration::from_millis(1),
+            Arc::default(),
+        );
+
+        stack.close();
+        drop(stack);
+        assert!(
+            freed(|| core_alive.strong_count() == 0),
+            "something keeps the closed core"
+        );
+        let slot_alive = Arc::downgrade(&slot);
+        drop(slot);
+        assert!(
+            freed(|| slot_alive.strong_count() == 0),
+            "something keeps the slot"
+        );
+        drop(frames);
     }
 }

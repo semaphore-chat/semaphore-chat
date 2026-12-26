@@ -62,6 +62,8 @@ data class PrejoinModel(
     val timedOutUntil: String? = null,
     /** The room of the call you are in now, when it is another one. */
     val elsewhere: String? = null,
+    /** Core's whole line for a call on another server, shown in place of [elsewhere]'s. */
+    val elsewhereServer: String? = null,
     /** The join from this sheet that is running, as its muted flag; `null` when none is. */
     val joiningMuted: Boolean? = null,
 )
@@ -164,8 +166,8 @@ fun ColumnScope.PrejoinContent(
         prejoinNote(model)?.let {
             Text(it, variant = TextVariant.Meta, tone = TextTone.Secondary, modifier = Modifier.fillMaxWidth())
         }
-        model.elsewhere?.takeIf { model.mode != JoinMode.None }?.let {
-            Text(elsewhereNote(it), variant = TextVariant.Meta, tone = TextTone.Secondary, modifier = Modifier.fillMaxWidth())
+        (model.elsewhereServer ?: model.elsewhere?.let(::elsewhereNote))?.takeIf { model.mode != JoinMode.None }?.let {
+            Text(it, variant = TextVariant.Meta, tone = TextTone.Secondary, modifier = Modifier.fillMaxWidth())
         }
     }
 }

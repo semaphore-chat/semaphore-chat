@@ -266,6 +266,9 @@ pub(crate) struct State {
     pub media: Option<VoiceView>,
     /// The number of the last `join_voice`: reports carrying another are from some other call.
     pub call: u64,
+    /// The server a call of this app's is on, when that isn't this core's
+    /// ([`Core::set_call_elsewhere`]): its name.
+    pub call_elsewhere: Option<String>,
     /// The one sender of my deafen state is at work.
     pub deafen_sending: bool,
     /// A deafen change the server hasn't confirmed.
@@ -360,6 +363,7 @@ impl State {
             voice: VoiceView::default(),
             media: None,
             call: 0,
+            call_elsewhere: None,
             deafen_sending: false,
             deafen_unsent: false,
             deafen_change: 0,
@@ -663,6 +667,25 @@ pub struct Core {
     /// Set on the copy a query fetch runs on: the REST failure behind its error, which says how
     /// long to wait before asking again (`crate::retry`). `None` everywhere else.
     failure_probe: Option<Arc<Mutex<Option<BackendError>>>>,
+}
+
+/// A core that doesn't keep it alive, for what the core itself holds (`servers::CallSlot`).
+#[derive(Clone)]
+pub(crate) struct WeakCore(std::sync::Weak<Inner>);
+
+impl WeakCore {
+    pub(crate) fn upgrade(&self) -> Option<Core> {
+        Some(Core {
+            inner: self.0.upgrade()?,
+            failure_probe: None,
+        })
+    }
+}
+
+impl Core {
+    pub(crate) fn downgrade(&self) -> WeakCore {
+        WeakCore(Arc::downgrade(&self.inner))
+    }
 }
 
 type Task = Pin<Box<dyn Future<Output = ()> + Send>>;

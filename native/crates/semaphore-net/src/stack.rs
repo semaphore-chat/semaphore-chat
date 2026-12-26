@@ -194,7 +194,6 @@ impl ServerStack {
     /// thread, and more than once. It does not leave a call, and a command the host is still
     /// running finishes on its own; a host that leaves a call or waits for a token refresh does
     /// so first.
-    /// The tasks `semaphore-app`'s `voice::wire` starts also outlive it (#1575, brief 3).
     pub fn close(&self) {
         if let Some((retrying, number)) = &self.timed {
             lock(retrying).retain(|(known, _)| known != number);

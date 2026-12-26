@@ -39,6 +39,7 @@ import app.semaphorechat.android.voice.MediaEngineCore
 import uniffi.semaphore.VoiceRoom
 import uniffi.semaphore.MediaReport
 import uniffi.semaphore.NetworkState
+import uniffi.semaphore.SemaphoreCallSlot
 import uniffi.semaphore.SemaphoreCore
 import uniffi.semaphore.SessionState
 import uniffi.semaphore.SessionStorage
@@ -513,7 +514,7 @@ object SemaphoreHost {
             engine,
         )
         val core = unfocusedCore(started)
-        mediaCore.core = core
+        mediaCore.slot = started.callSlot()
         voiceSettings.bindSoundboard { core.setSoundboardVolume(it.toUInt()) }
         // Core turns this on when a call starts connecting and off when it ends; idle otherwise.
         core.setKeepAwake(KeepAwake(app))
@@ -856,20 +857,21 @@ private class AndroidUploadHost(
 }
 
 /**
- * Core's media hooks for [LiveKitMediaEngine] until `start` has returned the core that wants
- * them: the engine is built first, since core takes it at start.
+ * The call slot's media hooks for [LiveKitMediaEngine] until `start` has returned the slot: the
+ * engine is built first, since core takes it at start.
  */
 private class PendingMediaCore : MediaEngineCore {
     @Volatile
-    var core: SemaphoreCore? = null
+    var slot: SemaphoreCallSlot? = null
 
     override fun ingestMediaReport(call: ULong, report: MediaReport) {
-        core?.ingestMediaReport(call, report)
+        slot?.ingestMediaReport(call, report)
     }
 
-    override suspend fun voiceToken(): String = checkNotNull(core) { "core is starting" }.voiceToken()
+    override suspend fun voiceToken(call: ULong): String =
+        checkNotNull(slot) { "core is starting" }.voiceToken(call)
 
-    override fun roomCloseEndsCall(): Boolean = core?.roomCloseEndsCall() == true
+    override fun roomCloseEndsCall(call: ULong): Boolean = slot?.roomCloseEndsCall(call) == true
 }
 
 /**

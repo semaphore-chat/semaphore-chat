@@ -59,6 +59,9 @@ pub(super) fn stories() -> Vec<Story> {
         ("voice-prejoin-elsewhere", |_, w, cx| {
             panel(elsewhere(), true, w, cx)
         }),
+        ("voice-prejoin-elsewhere-server", |_, w, cx| {
+            panel(elsewhere_server(), true, w, cx)
+        }),
         ("voice-prejoin-marks", |_, window, cx| {
             let users = few();
             let marks = PreJoinMarks {

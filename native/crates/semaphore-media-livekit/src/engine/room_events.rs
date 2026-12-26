@@ -89,16 +89,17 @@ impl Inner {
             self.clear_media();
             self.set_room(None);
             self.set_status(call, VoiceStatus::Reconnecting, None);
-            let (next_room, next_events) = match self.rejoin(&url, &mut token, &mut leave).await {
-                Ok(joined) => joined,
-                Err(RejoinEnd::Left) => return,
-                Err(RejoinEnd::GaveUp(reason)) => {
-                    if !*leave.borrow() {
-                        self.end_call(call, reason);
+            let (next_room, next_events) =
+                match self.rejoin(&url, &mut token, &mut leave, call).await {
+                    Ok(joined) => joined,
+                    Err(RejoinEnd::Left) => return,
+                    Err(RejoinEnd::GaveUp(reason)) => {
+                        if !*leave.borrow() {
+                            self.end_call(call, reason);
+                        }
+                        return;
                     }
-                    return;
-                }
-            };
+                };
             room = next_room;
             events = next_events;
             self.update_snapshot(|snapshot| {
@@ -386,7 +387,7 @@ impl Inner {
                     if our_own {
                         log::info!("thrown out by a connect of ours that we gave up on: rejoining");
                     }
-                    return if self.ends_the_call(reason) && !our_own {
+                    return if self.ends_the_call(reason, call) && !our_own {
                         RoomEnd::Ended(format!("{reason:?}"))
                     } else {
                         RoomEnd::Lost
@@ -399,7 +400,7 @@ impl Inner {
     }
 
     /// Whether `reason` ends the call in progress for good, rather than losing it.
-    fn ends_the_call(&self, reason: DisconnectReason) -> bool {
+    fn ends_the_call(&self, reason: DisconnectReason, call: u64) -> bool {
         server_meant_it(reason)
             || (reason == DisconnectReason::RoomClosed
                 && self
@@ -407,7 +408,7 @@ impl Inner {
                     .read()
                     .unwrap_or_else(|p| p.into_inner())
                     .as_ref()
-                    .is_some_and(|source| source.room_close_ends_call()))
+                    .is_some_and(|source| source.room_close_ends_call(call)))
     }
 }
 
@@ -447,11 +448,14 @@ mod tests {
     struct RoomClose(bool);
 
     impl TokenSource for RoomClose {
-        fn token(&self) -> Pin<Box<dyn Future<Output = Result<String, CoreError>> + Send>> {
+        fn token(
+            &self,
+            _call: u64,
+        ) -> Pin<Box<dyn Future<Output = Result<String, CoreError>> + Send>> {
             Box::pin(async { Ok("token".into()) })
         }
 
-        fn room_close_ends_call(&self) -> bool {
+        fn room_close_ends_call(&self, _call: u64) -> bool {
             self.0
         }
     }
@@ -460,17 +464,22 @@ mod tests {
     fn a_closed_room_ends_a_dm_call_and_a_channels_is_rejoined() {
         let (engine, _) = engine();
         let closed = DisconnectReason::RoomClosed;
-        assert!(!engine.inner.ends_the_call(closed), "no call to ask about");
-        engine.set_token_source(Arc::new(RoomClose(true)));
-        assert!(engine.inner.ends_the_call(closed), "a DM call ends");
         assert!(
-            !engine.inner.ends_the_call(DisconnectReason::ServerShutdown),
+            !engine.inner.ends_the_call(closed, 1),
+            "no call to ask about"
+        );
+        engine.set_token_source(Arc::new(RoomClose(true)));
+        assert!(engine.inner.ends_the_call(closed, 1), "a DM call ends");
+        assert!(
+            !engine
+                .inner
+                .ends_the_call(DisconnectReason::ServerShutdown, 1),
             "a lost DM call is still rejoined"
         );
-        assert!(engine.inner.ends_the_call(DisconnectReason::RoomDeleted));
+        assert!(engine.inner.ends_the_call(DisconnectReason::RoomDeleted, 1));
         engine.set_token_source(Arc::new(RoomClose(false)));
         assert!(
-            !engine.inner.ends_the_call(closed),
+            !engine.inner.ends_the_call(closed, 1),
             "a voice channel rejoins"
         );
     }

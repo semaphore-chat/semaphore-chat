@@ -27,6 +27,9 @@ pub struct IncomingCallView {
     /// When the ring gives up, by our clock. The host calls `Core::expire_incoming_call` then:
     /// core has no timers.
     pub expires_at_ms: u64,
+    /// The name of the other server a call of this app's is on, if one is
+    /// (`Core::set_call_elsewhere`): answering leaves it.
+    pub call_elsewhere: Option<String>,
 }
 
 /// A sound core decided to play (`CoreEvent::Sound`). The host maps each to the web's file.

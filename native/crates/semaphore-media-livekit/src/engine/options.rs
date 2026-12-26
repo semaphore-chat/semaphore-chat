@@ -60,10 +60,10 @@ pub struct MediaSnapshot {
 /// `CoreError::Unavailable` means there is no call to rejoin any more (core ended it, or the
 /// session went): the engine stops. Any other error is passing, and the old token is tried.
 pub trait TokenSource: Send + Sync {
-    fn token(&self) -> Pin<Box<dyn Future<Output = Result<String, CoreError>> + Send>>;
+    fn token(&self, call: u64) -> Pin<Box<dyn Future<Output = Result<String, CoreError>> + Send>>;
     /// Whether the call in progress ends when its room is closed (`Core::room_close_ends_call`),
     /// rather than being rejoined.
-    fn room_close_ends_call(&self) -> bool;
+    fn room_close_ends_call(&self, call: u64) -> bool;
 }
 
 #[derive(Debug, Clone, Copy)]

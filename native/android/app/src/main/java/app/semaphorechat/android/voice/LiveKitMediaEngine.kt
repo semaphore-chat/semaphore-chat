@@ -36,7 +36,7 @@ import uniffi.semaphore.MediaLocal
 import uniffi.semaphore.MediaParticipant
 import uniffi.semaphore.MediaReport
 import uniffi.semaphore.MediaStatus
-import uniffi.semaphore.SemaphoreCore
+import uniffi.semaphore.SemaphoreCallSlot
 import uniffi.semaphore.Reception
 import uniffi.semaphore.VideoDemand
 import uniffi.semaphore.VoiceRoom
@@ -46,12 +46,12 @@ import uniffi.semaphore.WatchedStream
 
 /**
  * What the engine needs from core: the reports it reads, the token a rejoin takes, and whether
- * the call is a DM's.
+ * the call is a DM's. Each names its call by the number `connect` got.
  */
 interface MediaEngineCore {
     fun ingestMediaReport(call: ULong, report: MediaReport)
-    suspend fun voiceToken(): String
-    fun roomCloseEndsCall(): Boolean
+    suspend fun voiceToken(call: ULong): String
+    fun roomCloseEndsCall(call: ULong): Boolean
 }
 
 /**
@@ -62,14 +62,14 @@ fun interface VoiceLog {
     fun error(message: String, error: Throwable)
 }
 
-/** [MediaEngineCore] over the generated [SemaphoreCore]. */
-class SemaphoreMediaCore(private val core: SemaphoreCore) : MediaEngineCore {
+/** [MediaEngineCore] over the app's call slot: a report's call number is the slot's. */
+class SlotMediaCore(private val slot: SemaphoreCallSlot) : MediaEngineCore {
     override fun ingestMediaReport(call: ULong, report: MediaReport) =
-        core.ingestMediaReport(call, report)
+        slot.ingestMediaReport(call, report)
 
-    override suspend fun voiceToken(): String = core.voiceToken()
+    override suspend fun voiceToken(call: ULong): String = slot.voiceToken(call)
 
-    override fun roomCloseEndsCall(): Boolean = core.roomCloseEndsCall()
+    override fun roomCloseEndsCall(call: ULong): Boolean = slot.roomCloseEndsCall(call)
 }
 
 /**
@@ -178,6 +178,9 @@ class LiveKitMediaEngine(
 
     /** [cameraOn] without the turn-ons still under way: what a failed one goes back to. */
     private var cameraKept = false
+
+    /** The highest call number `connect` has had. */
+    private var latestConnect: ULong = 0u
 
     /** Counts [setCamera]'s calls: one that fails late must not undo a newer choice. */
     private var cameraRequests = 0
@@ -300,6 +303,9 @@ class LiveKitMediaEngine(
     }
 
     override suspend fun connect(url: String, token: String, call: ULong) = onEngine {
+        // Numbers rise with each connect, and two can reach the engine's turn out of order.
+        if (call < latestConnect) throw MediaException.Failed(reason = "a newer join replaced this one")
+        latestConnect = call
         leaving = false
         synchronized(micGate) { askedLeave = false }
         rejoin?.cancel()
@@ -916,7 +922,7 @@ class LiveKitMediaEngine(
             is RoomGateway.Event.Disconnected -> {
                 // A closed DM room is the call's end: rejoining an empty one would ring the other
                 // person.
-                val closedDm = event.reason == DisconnectReason.ROOM_CLOSED.name && core.roomCloseEndsCall()
+                val closedDm = event.reason == DisconnectReason.ROOM_CLOSED.name && call?.let(core::roomCloseEndsCall) == true
                 if (leaving) {
                     link = Link.Disconnected(event.reason)
                 } else if (event.rejoinable && !closedDm && canRejoin(event)) {
@@ -1057,7 +1063,7 @@ class LiveKitMediaEngine(
                 }
                 if (leaving || call != joined) return@launchEngine
                 val token = try {
-                    core.voiceToken()
+                    core.voiceToken(joined)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (failed: Exception) {

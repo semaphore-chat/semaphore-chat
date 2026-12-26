@@ -57,6 +57,8 @@ data class Ring(
     val declineToken: String? = null,
     /** The caller's avatar file id, for a 1:1 ring core knows of; a push ring has none. */
     val callerAvatarFileId: String? = null,
+    /** The name of the other server a call is on, if one is: answering leaves it. */
+    val callElsewhere: String? = null,
 ) {
     /** The picture the ring shows: the caller's in a 1:1, none for a group (its name is shown). */
     val picture: String? get() = callerAvatarFileId.takeIf { !isGroup }
@@ -83,6 +85,7 @@ data class Ring(
             expiresAtMs = view.expiresAtMs.toLong(),
             declineToken = declineToken,
             callerAvatarFileId = view.caller.avatarFileId,
+            callElsewhere = view.callElsewhere,
         )
 
         fun of(push: PushedCallRing): Ring = Ring(
@@ -441,7 +444,7 @@ class IncomingCalls(
         val ring = view?.let { Ring.of(it, RingTokens.get(it.dmGroupId)) }
             ?.takeUnless { !foreground && phoneOff() }
         val room = callRoom()
-        val inCall = room != null && room != DmCallRef(ring?.dmGroupId ?: "")
+        val inCall = ring?.callElsewhere != null || (room != null && room != DmCallRef(ring?.dmGroupId ?: ""))
         telecom?.push(ring)
         RingNow(ring?.takeUnless(answered), foreground, inCall)
     }

@@ -68,6 +68,7 @@ pub(super) fn ready(mode: VoiceJoinMode, users: Vec<UserView>) -> VoicePreJoinVi
         mode,
         timed_out_until_ms: None,
         connected_elsewhere: None,
+        elsewhere_note: None,
         muted: false,
         deafened: false,
     }
@@ -114,6 +115,14 @@ pub(super) fn timed_out(next_day: bool) -> VoicePreJoinView {
 pub(super) fn elsewhere() -> VoicePreJoinView {
     VoicePreJoinView {
         connected_elsewhere: Some("Gaming".into()),
+        ..ready(VoiceJoinMode::Full, few())
+    }
+}
+
+/// The call is on another of the app's servers.
+pub(super) fn elsewhere_server() -> VoicePreJoinView {
+    VoicePreJoinView {
+        elsewhere_note: Some(semaphore_core::wording::call_elsewhere_note("moss.social")),
         ..ready(VoiceJoinMode::Full, few())
     }
 }

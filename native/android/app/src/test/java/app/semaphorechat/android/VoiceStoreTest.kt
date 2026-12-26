@@ -1380,8 +1380,8 @@ class VoiceStoreTest {
             gateway,
             object : app.semaphorechat.android.voice.MediaEngineCore {
                 override fun ingestMediaReport(call: ULong, report: uniffi.semaphore.MediaReport) = Unit
-                override suspend fun voiceToken(): String = "token"
-                override fun roomCloseEndsCall(): Boolean = false
+                override suspend fun voiceToken(call: ULong): String = "token"
+                override fun roomCloseEndsCall(call: ULong): Boolean = false
             },
             backgroundScope,
             app.semaphorechat.android.voice.VoiceLog { _, _ -> },
