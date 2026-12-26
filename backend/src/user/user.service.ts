@@ -58,6 +58,7 @@ import { lockOidcSettings } from '@/auth/session-lock.util';
 import { linkedOwnersWhere } from '@/oidc/provider-proof';
 import { ErrorCode } from '@semaphore-chat/shared';
 import { lockCommunityShared } from '@/channels/channel-lock.util';
+import { disableInvitesOfAccount } from '@/invite/invite-lifecycle.util';
 import {
   HashedPassword,
   hashPassword,
@@ -294,6 +295,7 @@ export class UserService {
             let memberRole =
               await this.communityRolesService.getCommunityMemberRole(
                 communityId,
+                tx,
               );
 
             // If Member role doesn't exist for this community, create it
@@ -309,6 +311,7 @@ export class UserService {
               memberRole =
                 await this.communityRolesService.getCommunityMemberRole(
                   communityId,
+                  tx,
                 );
             }
 
@@ -993,6 +996,15 @@ export class UserService {
       await tx.$queryRaw`
         SELECT "id" FROM "User" WHERE "id" = ${targetUserId} FOR UPDATE`;
       await releaseOwnedFiles(tx, { userId: targetUserId });
+      // Memberships before invites (channel-lock.util): a community deletion
+      // holds the former while it asks for the latter
+      await tx.$queryRaw`
+        SELECT count(*)::int FROM (
+          SELECT "id" FROM "Membership" WHERE "userId" = ${targetUserId}
+          ORDER BY "id" FOR UPDATE
+        ) locked`;
+      // Before the delete, which clears the invites' creator
+      await disableInvitesOfAccount(tx, targetUserId);
       await tx.user.delete({ where: { id: targetUserId } });
     }, BULK_DELETE_TRANSACTION);
 

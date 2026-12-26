@@ -22,6 +22,15 @@ import { Prisma } from '@prisma/client';
  * quoted message, webhook, mentioned community, channel and alias group,
  * emoji); and the attached files last (FOR SHARE).
  *
+ * InstanceInvite rows come after the User and Membership rows, in id order.
+ * A use of an invite locks its own User row (key share) and the creator's (FOR
+ * SHARE, which a ban of the creator waits for), in user id order, then the
+ * invite. Account deletion (User, then its Membership rows) and community
+ * deletion lock the invites they change afterwards (invite-lifecycle.util);
+ * community deletion does so right after its Membership rows, because deleting
+ * the account of someone who invited to it without being a member holds those
+ * invites with no Membership row to wait on. Bans don't touch invites.
+ *
  * UserRoles rows: rights rechecks share-lock one user's rows of one community
  * (lockUserRoles, in id order) after that user's membership. Leaving and
  * taking a role lock every top-role holder's row (assertKeepsTopHolder), so

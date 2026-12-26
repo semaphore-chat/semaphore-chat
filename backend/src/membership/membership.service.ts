@@ -51,6 +51,7 @@ import {
   lockUserForMembership,
   lockMembershipForRemoval,
 } from '@/channels/channel-lock.util';
+import { activeBan } from '@/invite/invite-lifecycle.util';
 import { toRoleDto } from '@/roles/role.mapper';
 
 @Injectable()
@@ -244,7 +245,8 @@ export class MembershipService {
           'User is already a member of this community',
         );
       }
-      if (isPrismaError(error, 'P2025')) {
+      // P2003: the account was deleted while joining
+      if (isPrismaError(error, 'P2025') || isPrismaError(error, 'P2003')) {
         throw new NotFoundException('User or community not found');
       }
 
@@ -258,9 +260,9 @@ export class MembershipService {
    * The code is validated like registration (one service function, so the same
    * refusals); each community goes through `create()` above, so default roles,
    * general-channel membership, events and bans behave as for any other
-   * membership. A banned user is skipped for that community only. The use is
-   * counted only when at least one community was actually joined, so someone
-   * who is already in every community doesn't spend it.
+   * membership. A banned user is skipped for that community only. No use is
+   * spent when there is nothing to join: already in or banned from every
+   * community the invite opens.
    */
   async acceptInvite(
     code: string,
@@ -284,12 +286,20 @@ export class MembershipService {
     });
     const alreadyIn = new Set(memberships.map((row) => row.communityId));
 
+    const bans = await this.databaseService.communityBan.findMany({
+      where: { userId, communityId: { in: communityIds }, ...activeBan() },
+      select: { communityId: true },
+    });
+    const bannedFrom = new Set(bans.map((row) => row.communityId));
+
     const joined: InviteCommunityDto[] = [];
     const skipped: SkippedInviteCommunityDto[] = [];
     const pending: InviteCommunityDto[] = [];
     for (const community of communities) {
       if (alreadyIn.has(community.id)) {
         skipped.push({ ...community, reason: 'already_member' });
+      } else if (bannedFrom.has(community.id)) {
+        skipped.push({ ...community, reason: 'banned' });
       } else {
         pending.push(community);
       }
@@ -303,18 +313,36 @@ export class MembershipService {
     // so the use limit and expiry hold however many users accept at once. A
     // user who already spent a use on a still-usable invite gets
     // 'already_used': no second use. A past use is no pass once the invite is
-    // disabled, expired or used up (otherwise a kicked member could rejoin). If
-    // every join below then fails (e.g. banned everywhere) the use stays
-    // consumed: the invite was valid and the user took part in it.
-    const redemption = await this.databaseService.$transaction((tx) =>
-      this.inviteService.redeemForExistingUser(tx, invite.code, userId),
+    // disabled, expired or used up (otherwise a kicked member could rejoin).
+    // A ban or deletion that lands after this transaction comes after the use:
+    // a join it refuses doesn't give the use back.
+    const { redemption, open } = await this.databaseService.$transaction(
+      async (tx) => {
+        // What the invite opens may have changed since it was validated
+        const open = await this.inviteService.lockCommunitiesForUse(
+          tx,
+          invite.code,
+          userId,
+        );
+        if (!open) return { redemption: 'unusable' as const, open: [] };
+        if (!pending.some(({ id }) => open.includes(id))) {
+          return { redemption: 'nothing_to_join' as const, open };
+        }
+        const redemption = await this.inviteService.redeemForExistingUser(
+          tx,
+          invite.code,
+          userId,
+        );
+        return { redemption, open };
+      },
     );
     if (redemption === 'unusable') {
       // Same answer as registration gives for an invite that can't be used.
       throw new NotFoundException('No invite found for the provided code.');
     }
 
-    for (const community of pending) {
+    let gone: NotFoundException | undefined;
+    for (const community of pending.filter(({ id }) => open.includes(id))) {
       try {
         await this.create({ userId, communityId: community.id });
         joined.push(community);
@@ -329,9 +357,17 @@ export class MembershipService {
           skipped.push({ ...community, reason: 'already_member' });
           continue;
         }
+        // Deleted meanwhile: the others are still joined
+        if (error instanceof NotFoundException) {
+          gone = error;
+          continue;
+        }
         throw error;
       }
     }
+
+    // Nothing was left to join
+    if (gone && joined.length === 0) throw gone;
 
     return { joined, skipped };
   }
