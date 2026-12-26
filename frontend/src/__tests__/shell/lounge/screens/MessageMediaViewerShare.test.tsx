@@ -24,7 +24,8 @@ describe('MessageMediaViewer download', () => {
     Object.defineProperty(navigator, 'share', { configurable: true, value: share });
     const file = { id: 'f1', filename: 'cat.png', mimeType: 'image/png', fileType: 'IMAGE', size: 1 };
     const request = { message: { id: 'm1', attachments: [file] }, fileId: 'f1' } as unknown as ViewerRequest;
-    renderWithKit(<MessageMediaViewer request={request} opener={{ open: vi.fn() } as never} onDone={() => {}} />);
+    const opener = { open: vi.fn(), download: vi.fn(), isBusy: () => false, subscribe: () => () => {} };
+    renderWithKit(<MessageMediaViewer request={request} opener={opener} onDone={() => {}} />);
     await userEvent.click(await screen.findByRole('button', { name: /Download/ }));
     await waitFor(() => expect(share).toHaveBeenCalledTimes(1));
     expect(share.mock.calls[0][0].files[0].name).toBe('cat.png');
