@@ -95,6 +95,6 @@ Some pictures show other people's art inside the app:
 - [STK track 5](https://commons.wikimedia.org/wiki/File:STK_track_5.png), SuperTuxKart contributors, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), resized
 - [0 A.D. - Iberian curtain walls](https://commons.wikimedia.org/wiki/File:0_A.D._-_Iberian_curtain_walls.png), Wildfire Games, [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0), cropped
 - [Xonotic 0.8.2 rocket](https://commons.wikimedia.org/wiki/File:Xonotic_0.8.2_rocket.jpg), Xonotic developers, [GPL](https://www.gnu.org/licenses/gpl.html), cropped
-- [Veloren 0.17 sunset](https://commons.wikimedia.org/wiki/File:Veloren-0.17-screenshot-sunset.jpg), Antimundo, CC0
+- [Veloren 0.17 sunset](https://commons.wikimedia.org/wiki/File:Veloren-0.17-screenshot-sunset.jpg), screenshot by Antimundo, game art by the Veloren contributors, [GPL-3.0](https://www.gnu.org/licenses/gpl-3.0.html)
 
 Photos and avatars are CC0 pictures from Wikimedia Commons. Community logos and plain color banners were drawn for this project.
