@@ -104,7 +104,7 @@ function uploadLine(): string {
   const { resolution, fps } = DEFAULT_SCREEN_SHARE_SETTINGS;
   const size = getResolutionConfig(resolution, fps);
   const mbps = screenShareUploadMbps(size.width ?? 1920, size.height ?? 1080, fps);
-  return `Sharing uses up to about ${mbps} Mbps of your upload.`;
+  return `Sharing usually uses about ${mbps} Mbps of your upload.`;
 }
 export const SCREEN_SHARE_UPLOAD_LINE = uploadLine();
 

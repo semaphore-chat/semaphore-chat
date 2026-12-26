@@ -8,6 +8,8 @@ import {
   type VoiceJoinTarget,
   type VoiceState,
 } from "./VoiceContext";
+import { keepCallViewFor } from '../data/callViewStore';
+import { dmPlaceKey } from '../data/callPlace';
 
 const initialState: VoiceState = {
   isConnected: false,
@@ -208,6 +210,12 @@ export const VoiceProvider: React.FC<{
   useEffect(() => {
     stateRef.current = state;
   }, [state]);
+
+  // The call screen's view lasts as long as the call it belongs to.
+  const callPlace = state.currentChannelId ?? (state.currentDmGroupId ? dmPlaceKey(state.currentDmGroupId) : null);
+  useEffect(() => {
+    keepCallViewFor(callPlace);
+  }, [callPlace]);
 
   // Memoize dispatch context value so consumers (like RoomProvider) that only
   // need dispatch/stateRef don't re-render on every VoiceState change.

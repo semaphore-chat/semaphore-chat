@@ -12,6 +12,7 @@
 import { useMemo, type JSX } from 'react';
 import { Alert, IconButton, type ChatPaneCallSize } from '../../../../kit';
 import { useCallStage, type Member } from '../../../../data/voiceStage';
+import { dmPlaceKey } from '../../../../data/callPlace';
 import { useDmCallRing } from '../../../../data/dmCallRing';
 import { useDmGroup } from '../../../../hooks/useDmGroup';
 import { useVoiceSettings } from '../../../../hooks/useVoiceSettings';
@@ -82,6 +83,8 @@ export function DmInlineCall({ dmGroupId, name, size, onSize, joining }: DmInlin
       }
     >
       <RoomCall
+        key={dmGroupId}
+        callKey={dmPlaceKey(dmGroupId)}
         variant="inline"
         layout={callLayout}
         onLayoutChange={setCallLayout}

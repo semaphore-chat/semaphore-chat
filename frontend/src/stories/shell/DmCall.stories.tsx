@@ -20,6 +20,7 @@ import {
   Text,
 } from '../../kit';
 import type { CallVideo } from '../../data/callVideo';
+import type { CallLayout } from '../../data/callLayout';
 import { absentTiles, stageTiles, type Member, type VoiceStage } from '../../data/voiceStage';
 import type { VoiceRoomPeople, VoiceRoomPerson } from '../../data/voiceRoom';
 import { RoomCall } from '../../shell/lounge/screens/room/RoomCall';
@@ -105,6 +106,8 @@ interface DmCallProps {
   remote?: CallVideo['tiles'];
   size?: ChatPaneCallSize;
   ratio?: number;
+  /** The layout last chosen. */
+  layout?: CallLayout;
 }
 
 /** An inline DM call in a conversation, its size toggles in the call's header (they work: the size is state). */
@@ -118,6 +121,7 @@ function DmCall({
   remote = [],
   size: initialSize = 'split',
   ratio: initialRatio = 0.55,
+  layout = 'grid',
 }: DmCallProps): JSX.Element {
   const [focus, setFocus] = useState<string | null>(null);
   const [size, setSize] = useState<ChatPaneCallSize>(initialSize);
@@ -158,7 +162,7 @@ function DmCall({
               variant="inline"
               name={name}
               stage={stage}
-              layout="grid"
+              layout={layout}
               onLayoutChange={noop}
               communityId={null}
               headerActions={toggles}
@@ -188,6 +192,10 @@ export const InlineGroupAbsentLight = () => <DmCall mode="light" name="Squad" pe
 /** You started a group call and it is ringing the others: "Calling…" pulses on their tiles. */
 export const InlineRinging = () => <DmCall name="Squad" people={[YOU]} members={GROUP} ringing />;
 export const InlineRingingLight = () => <DmCall mode="light" name="Squad" people={[YOU]} members={GROUP} ringing />;
+/** Sidebar remembered and nobody has answered: still the grid, with who is being called. */
+export const InlineRingingSidebarRemembered = () => (
+  <DmCall name="Squad" people={[YOU]} members={GROUP} ringing layout="sidebar" />
+);
 /** A share on stage in the split, with the strip and the absent member in the grid-less strip. */
 export const InlineFocusedShare = () => (
   <DmCall name="Squad" people={[YOU, AIKO, PRI]} members={GROUP.slice(0, 4)} remote={[SHARE]} ratio={0.6} />

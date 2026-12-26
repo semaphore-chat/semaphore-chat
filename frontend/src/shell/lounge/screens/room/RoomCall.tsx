@@ -11,11 +11,14 @@
  * a right-click on their tile opens it at the cursor with the tile as its opener, and the focused share's Volume
  * button is its own small popover.
  *
+ * Keyboard: a tile that moves (another layout, its picture arriving) keeps the focus, as in the desktop client.
+ * The view lasts the call (`data/callViewStore`), not only while this screen is open.
+ *
  * Sizing: one tile alone, and the focused tile, take the biggest 16:9 box the stage holds (the stage is a size
  * container); several tiles share a grid that scrolls inside the stage rather than cutting tiles off. Strip tiles
  * are a fixed 160 px: a row scrolling sideways on a phone, Sidebar's column scrolling down elsewhere.
  */
-import { useEffect, useRef, useState, type CSSProperties, type JSX, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FocusEvent, type JSX, type ReactNode } from 'react';
 import { Button, Card, IconButton, ListRow, Pill, Stack, StageLayout, Text, useWidthRange, type IconName } from '../../../../kit';
 import {
   arrange,
@@ -30,6 +33,7 @@ import {
   watchInSpotlight,
   type CallLayout,
 } from '../../../../data/callLayout';
+import { readCallView, saveCallView } from '../../../../data/callViewStore';
 import type { StageTile, VoiceStage } from '../../../../data/voiceStage';
 import type { VoiceRoomPerson } from '../../../../data/voiceRoom';
 import { RoomPeople } from './RoomPeople';
@@ -62,6 +66,53 @@ export interface RoomCallProps {
   headerActions?: ReactNode;
   /** Start with the People Sheet open (stories). */
   peopleOpen?: boolean;
+  /** The call's place (`data/callViewStore`): its view is kept while the call lasts. Absent: only while shown. */
+  callKey?: string;
+}
+
+/** A tile's name for the focus: the same before and after its picture arrives. */
+const tileKey = (tile: StageTile) => `${tile.identity}:${tile.kind === 'screen' ? 'screen' : 'person'}`;
+
+/** The focus key of the Spotlight rows: after one is dismissed, the next one, else the large tile. */
+const OFFERS_KEY = 'offers';
+
+/**
+ * Keeps the keyboard's place (the desktop's `keep_focus`): when what had the focus is gone because its tile moved
+ * or changed, the focus goes to that tile's button, or to its named group, where it now is. A mouse is left alone.
+ */
+function useKeptFocus() {
+  const root = useRef<HTMLDivElement>(null);
+  const held = useRef<{ key: string; element: Element } | null>(null);
+  const keyboard = useRef(false);
+  useLayoutEffect(() => {
+    const lost = held.current;
+    if (!keyboard.current || lost === null || lost.element.isConnected) return;
+    if (document.activeElement !== null && document.activeElement !== document.body) return;
+    const find = (selector: string) => root.current?.querySelector<HTMLElement>(selector);
+    const place =
+      lost.key === OFFERS_KEY ? find('[data-offers] button') : find(`[data-tile="${CSS.escape(lost.key)}"]`);
+    const next = place ?? find('[data-testid="lounge-room-stage"]');
+    const target = next?.matches('button') ? next : next?.querySelector<HTMLElement>('button, [role="group"]');
+    if (!target) return;
+    if (!target.matches('button')) target.tabIndex = -1;
+    target.focus();
+  });
+  return {
+    ref: root,
+    onKeyDownCapture: () => {
+      keyboard.current = true;
+    },
+    onPointerDownCapture: () => {
+      keyboard.current = false;
+    },
+    onFocus: (event: FocusEvent<HTMLDivElement>) => {
+      const element = event.target as Element;
+      // Not what is portaled out of the screen (a menu, a popover).
+      if (!root.current?.contains(element)) return;
+      const key = element.closest('[data-tile]')?.getAttribute('data-tile') ?? (element.closest('[data-offers]') && OFFERS_KEY);
+      held.current = key ? { key, element } : null;
+    },
+  };
 }
 
 /** The space between grid tiles. */
@@ -138,6 +189,7 @@ function TileSlot({
     // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions
     <div
       ref={opener}
+      data-tile={tileKey(tile)}
       style={style}
       data-testid={testId}
       onClick={
@@ -173,16 +225,32 @@ export function RoomCall({
   variant = 'stage',
   headerActions,
   peopleOpen = false,
+  callKey,
 }: RoomCallProps): JSX.Element {
   const [open, setOpen] = useState(peopleOpen);
   const [menu, setMenu] = useState<MenuTarget | null>(null);
   const { tiles, people, setFocus } = stage;
   const count = people.count;
   const phone = useWidthRange() === 'phone';
-  const [view, setView] = useState(() => startView(layout));
-  const [dismissed, setDismissed] = useState<ReadonlySet<string>>(() => new Set());
+  const [view, setView] = useState(() => (callKey ? readCallView(callKey)?.view : undefined) ?? startView(layout));
+  const [dismissed, setDismissed] = useState<ReadonlySet<string>>(
+    () => (callKey ? readCallView(callKey)?.dismissed : undefined) ?? new Set(),
+  );
+  useEffect(() => {
+    if (callKey) saveCallView(callKey, { view, dismissed });
+  }, [callKey, view, dismissed]);
+  // A share that ended is forgotten: the next one by the same person is offered again.
+  useEffect(() => {
+    if (tiles.length === 0) return;
+    setDismissed((current) => {
+      const kept = [...current].filter((id) => tiles.some((tile) => tile.id === id));
+      return kept.length === current.size ? current : new Set(kept);
+    });
+  }, [tiles]);
+  const focusKeeper = useKeptFocus();
   // A phone has one arrangement (a watched share on stage over a strip, else the grid); elsewhere the chosen layout.
-  const arranged = phone ? null : arrange(tiles, view);
+  // With nothing to choose between (alone, no share) it is the grid, which also shows who is not here.
+  const arranged = phone || !offersLayouts(tiles, count) ? null : arrange(tiles, view);
   const large = arranged !== null && arranged.layout !== 'grid' ? arranged : null;
   const focus = phone ? stage.focus : (large?.main ?? null);
   const strip = phone ? stage.strip : large?.layout === 'sidebar' ? large.rest : [];
@@ -243,8 +311,12 @@ export function RoomCall({
     return {
       onPress: click,
       ...(leaving && { pressLabel: 'Leave spotlight' }),
-      // Watched from the strip, it goes large.
-      onWatched: place === 'strip' ? () => setView((current) => pinTile(current, tile.id)) : undefined,
+      // Watched from the strip, it goes large. An offered camera is still the person's avatar tile: pin the
+      // camera's own id, which is the tile once its picture arrives.
+      onWatched:
+        place === 'strip'
+          ? () => setView((current) => pinTile(current, tile.kind === 'avatar' ? `${tile.identity}:camera` : tile.id))
+          : undefined,
     };
   };
   const header = (
@@ -328,7 +400,10 @@ export function RoomCall({
   };
 
   const offerRows = offers.length > 0 && (
-    <div style={{ position: 'absolute', top: GAP, left: GAP, right: GAP, display: 'flex', justifyContent: 'center' }}>
+    <div
+      data-offers
+      style={{ position: 'absolute', top: GAP, left: GAP, right: GAP, display: 'flex', justifyContent: 'center' }}
+    >
       <div style={{ width: '100%', maxWidth: OFFERS_MAX_WIDTH }}>
         <Card>
           {offers.slice(0, MAX_OFFERS).map((tile) => (
@@ -441,7 +516,7 @@ export function RoomCall({
     );
 
   return (
-    <>
+    <div {...focusKeeper} style={{ display: 'contents' }}>
       <StageLayout
         inIsland
         compact={inline}
@@ -480,6 +555,6 @@ export function RoomCall({
           onClose={() => setMenu(null)}
         />
       )}
-    </>
+    </div>
   );
 }

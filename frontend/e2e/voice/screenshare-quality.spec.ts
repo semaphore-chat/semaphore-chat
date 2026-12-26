@@ -275,4 +275,67 @@ test.describe('Screen share quality over real LiveKit', () => {
 
     await stopScreenShare(sharer);
   });
+
+  test('a watched share not on screen in Spotlight stops arriving, and resumes when shown', async () => {
+    // The last test's share must be gone first: a watch on its publication is dropped when it unpublishes.
+    await expect
+      .poll(async () => (await getSubscriptionState(viewer, sharer.identity))?.screenShare.published ?? false, {
+        timeout: 15_000,
+        message: 'the last share is still published',
+      })
+      .toBe(false);
+    const started = await startScreenShare(sharer, { resolution: '1080p', fps: 30 });
+    test.skip(!started, 'Headless Chromium screen capture is unavailable in this env.');
+    await expect
+      .poll(
+        async () => (await getSubscriptionState(viewer, sharer.identity))?.screenShare.published ?? false,
+        { timeout: 15_000, message: 'screenshare publication never propagated' },
+      )
+      .toBe(true);
+    await watchScreenShareOf(viewer, sharer.identity);
+    await viewer.page.getByRole('button', { name: 'Grid layout' }).click();
+    await waitForVideoFlow(viewer, sharer, 'screenshare');
+
+    const bytes = async () => (await getInboundVideoStats(viewer, sharer.identity))?.bytesReceived ?? 0;
+    const WINDOW_MS = 3000;
+    const arrivingInWindow = async () => {
+      const before = await bytes();
+      await viewer.page.waitForTimeout(WINDOW_MS);
+      return (await bytes()) - before;
+    };
+    const shown = await arrivingInWindow();
+    note('share bytes in 3 s, shown', shown);
+
+    // A click on a person's tile in the grid: them alone, the share not drawn.
+    const stage = viewer.page.getByTestId('lounge-room-stage');
+    await stage.getByRole('group').first().click();
+    await expect(viewer.page.getByRole('button', { name: 'Spotlight layout' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(stage.locator('video')).toHaveCount(0);
+    // Trailing packets and padding, not a picture: far under what the shown share took (the fake capture is a
+    // near-still picture, so the figures are small).
+    const idle = shown / 4;
+    expect(shown).toBeGreaterThan(20_000);
+    let hidden = Number.POSITIVE_INFINITY;
+    await expect
+      .poll(async () => (hidden = await arrivingInWindow()), {
+        timeout: 30_000,
+        message: 'the hidden share keeps arriving',
+      })
+      .toBeLessThan(idle);
+    note('share bytes in 3 s, hidden', hidden);
+    // Paused, not dropped: it is still watched.
+    expect((await getSubscriptionState(viewer, sharer.identity))?.screenShare.subscribed).toBe(true);
+
+    await viewer.page.getByRole('button', { name: 'Grid layout' }).click();
+    await waitForVideoFlow(viewer, sharer, 'screenshare');
+    await expect
+      .poll(() => stage.locator('video').evaluate((el: HTMLVideoElement) => el.videoWidth).catch(() => 0), {
+        timeout: 20_000,
+        message: 'the share does not decode again',
+      })
+      .toBeGreaterThan(0);
+    note('share bytes in 3 s, shown again', await arrivingInWindow());
+
+    await stopScreenShare(sharer);
+  });
 });

@@ -131,7 +131,7 @@ describe('RoomControlsView on a phone', () => {
     const sheet = await screen.findByRole('dialog', { name: 'More' });
     // Its row says what a share can upload, before it is started.
     expect(
-      within(sheet).getByRole('button', { name: /^Share your screen.*up to about 11 Mbps of your upload\./ }),
+      within(sheet).getByRole('button', { name: /^Share your screen.*usually uses about 11 Mbps of your upload\./ }),
     ).toBeInTheDocument();
     expect(within(sheet).getByRole('button', { name: 'Voice settings' })).toBeInTheDocument();
     const soundboard = within(sheet).getByRole('button', { name: 'Soundboard' });

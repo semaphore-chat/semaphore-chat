@@ -4,14 +4,16 @@
  * - a watched remote video or one of your own tracks is a `VideoTile` (your own camera mirrored);
  * - a share or camera that is published but not watched is offered, with a "Watch" action that watches it and, for a
  *   share on a phone, puts it on stage (nothing is received until someone presses it);
- * - a tile given `onPress` is pressable ("Show <name> on stage"); the focused remote one has "Stop watching";
+ * - a tile given `onPress` is pressable ("Show <name> on stage"); the focused remote one has "Stop watching" in its
+ *   top-right corner and a share's volume bottom right, both shown on hover and focus (always on touch, and the
+ *   volume while muted);
  * - someone else's watched screen says what is arriving ("1080p 60");
  * - a person with no video is an avatar tile. Deafened and server-muted are marks on every kind;
  * - a DM member who is not in the call is an absent tile: greyed, "Calling…" (pulsing) while the call rings them and
  *   "Not in the call" otherwise. It has no menu, no Watch and no actions.
  */
 import type { JSX } from 'react';
-import { Button, MediaTile, Stack, type MediaTileStatus } from '../../../../kit';
+import { Button, IconButton, MediaTile, Stack, type MediaTileStatus } from '../../../../kit';
 import type { StageTile, VoiceStage } from '../../../../data/voiceStage';
 import { useSoundBadge } from '../../../../data/soundboard';
 import { useAuthenticatedImage } from '../../../../hooks/useAuthenticatedImage';
@@ -177,22 +179,22 @@ export function RoomTile({
       <VideoTile
         {...video}
         topLayer={tile.kind === 'screen'}
-        action={
-          <Stack direction="row" gap="xs" wrap>
-            <Button
-              variant="soft"
-              size="sm"
-              onClick={() => {
-                stopWatchingTile({ identity: tile.identity, kind: tile.kind as 'screen' | 'camera' });
-                onStopped?.();
-              }}
-            >
-              Stop watching
-            </Button>
-            {tile.kind === 'screen' && (
-              <RoomShareVolumeButton key={tile.identity} identity={tile.identity} name={tile.name} />
-            )}
-          </Stack>
+        cornerAction={
+          <IconButton
+            icon="EyeOff"
+            label="Stop watching"
+            size="sm"
+            variant="soft"
+            onClick={() => {
+              stopWatchingTile({ identity: tile.identity, kind: tile.kind as 'screen' | 'camera' });
+              onStopped?.();
+            }}
+          />
+        }
+        footAction={
+          tile.kind === 'screen' ? (
+            <RoomShareVolumeButton key={tile.identity} identity={tile.identity} name={tile.name} />
+          ) : undefined
         }
       />
     );

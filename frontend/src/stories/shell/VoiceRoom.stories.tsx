@@ -417,6 +417,34 @@ export const CallLongName = () => (
   />
 );
 
+/** A watched share large in Spotlight: Stop watching in its top-right corner (hidden until hover with a mouse). */
+export const CallWatchedShare = () => <Call layout="spotlight" people={SHARE_PEOPLE} remote={[SHARE]} />;
+
+/** The same as hover and keyboard focus show it: Stop watching focused. */
+export const CallWatchedShareControls = () => (
+  <FocusControl label="Stop watching">
+    <Call layout="spotlight" people={SHARE_PEOPLE} remote={[SHARE]} />
+  </FocusControl>
+);
+
+/** Puts the focus on a control once it is there, so a story shows what hover and focus show. */
+function FocusControl({ label, children }: { label: string; children: JSX.Element }): JSX.Element {
+  const host = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // The room's frame mounts a frame or two after the story.
+    const timer = window.setTimeout(
+      () => host.current?.querySelector<HTMLElement>(`[aria-label="${label}"]`)?.focus(),
+      200,
+    );
+    return () => window.clearTimeout(timer);
+  }, [label]);
+  return (
+    <div ref={host} style={{ display: 'contents' }}>
+      {children}
+    </div>
+  );
+}
+
 // --- layouts ------------------------------------------------------------------------------------------------
 // Sizes and frame rates are the fake tracks' own, so each share's tile says what it would really say.
 

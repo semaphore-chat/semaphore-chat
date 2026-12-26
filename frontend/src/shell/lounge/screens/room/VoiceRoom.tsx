@@ -33,6 +33,8 @@ function ConnectedCall({ channel, communityId, joining }: { channel: Channel; co
   const { callLayout, setCallLayout } = useVoiceSettings();
   return (
     <RoomCall
+      key={channel.id}
+      callKey={channel.id}
       layout={callLayout}
       onLayoutChange={setCallLayout}
       name={channel.name}

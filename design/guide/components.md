@@ -871,8 +871,8 @@ have no video, their avatar.
 screen: the call surface, the voice room.
 
 **Do not use it when** you show a person in a list (use ListRow with an Avatar)
-or a small round picture (use Avatar). It draws no controls: put buttons beside
-it, not in it.
+or a small round picture (use Avatar). Put buttons beside it, not in it, except
+the one `action` over its middle and the two corner actions.
 
 The tile is one group named by its `label`, with ", speaking" added while
 `speaking` is on; the ring is the same green ring Avatar uses for speaking, so
@@ -910,6 +910,14 @@ turns the camera off, pass `undefined` (and, for a camera, change `kind` to
 `null`. When `kind` changes between `screen` and `camera` the same element stays
 and its `object-fit` changes. Until the first frame the tile shows only its fill
 and the chip.
+
+**Corner actions.** `cornerAction` (top right, before the status marks) and `footAction` (bottom right) each
+take one `sm` IconButton over a `screen` or `camera` tile's picture, such as "Stop watching" and a share's volume.
+With a pointer that hovers they show on hover, on focus within the tile and while the button's popover is open; on
+touch they always show. Mark a control that must stay (a muted share's speaker) with `data-kit-keep`. The name
+keeps clear of the foot action. A pressable tile takes neither. Stories: `kit-media-tile--corner-actions`,
+`kit-media-tile--corner-actions-focused`. In the native kit these are `.controls(..)` (top left) and the screen's
+own speaker at the bottom right.
 
 **Small tiles.** The tile measures its own width (a container query, widths
 from the avatar, spacing and text tokens). An avatar tile below about 203 px steps

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import { QUALITY_INTERVAL_MS, useStreamQuality } from '../../hooks/useStreamQuality';
 
-let onScreen: (visible: boolean) => void;
+let onScreen: (...visible: boolean[]) => void;
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -10,7 +10,7 @@ beforeEach(() => {
     'IntersectionObserver',
     class {
       constructor(callback: (entries: { isIntersecting: boolean }[]) => void) {
-        onScreen = (visible) => callback([{ isIntersecting: visible }]);
+        onScreen = (...visible) => callback(visible.map((isIntersecting) => ({ isIntersecting })));
       }
       observe() {}
       disconnect() {}
@@ -69,6 +69,15 @@ describe('useStreamQuality', () => {
     unmount();
     await tick(QUALITY_INTERVAL_MS * 3);
     expect(track.getRTCStatsReport).toHaveBeenCalledTimes(calls);
+  });
+
+  it('takes the last of a batch: scrolled in and out again, it reads nothing', async () => {
+    const track = trackWith(60);
+    const element = video(1920, 1080);
+    renderHook(() => useStreamQuality(element, track));
+    onScreen(true, false);
+    await tick(QUALITY_INTERVAL_MS * 3);
+    expect(track.getRTCStatsReport).not.toHaveBeenCalled();
   });
 
   it('is nothing with no element', () => {

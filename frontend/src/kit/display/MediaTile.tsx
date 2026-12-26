@@ -23,10 +23,14 @@ const STATUS: Record<MediaTileStatus, { icon: IconProps['name']; label: string }
  * One control per clickable surface: either the whole tile is the button (`onPress`, named by `pressLabel`), or
  * one `action` button sits over a `screen` or `camera` tile (an `avatar` tile draws no action). Never both: a button
  * cannot hold a button.
+ *
+ * `cornerAction` (top right, before the status marks) and `footAction` (bottom right) are one small IconButton each,
+ * over a `screen` or `camera` tile's picture. With a pointer that hovers they show on hover, on focus within the
+ * tile and while the button's popover is open (and always when marked `data-kit-keep`); on touch they stay.
  */
 export type MediaTileControl =
-  | { action?: ReactNode; onPress?: never; pressLabel?: never }
-  | { action?: never; onPress: () => void; pressLabel: string };
+  | { action?: ReactNode; cornerAction?: ReactNode; footAction?: ReactNode; onPress?: never; pressLabel?: never }
+  | { action?: never; cornerAction?: never; footAction?: never; onPress: () => void; pressLabel: string };
 
 interface MediaTileBaseProps {
   /** Whose tile or what it shows: the accessible name, the caption, and where an avatar tile's initials come from. */
@@ -119,9 +123,16 @@ const rootStyle =
         color: 'inherit',
         textAlign: 'inherit',
         cursor: 'pointer',
-        '&:focus-visible': focusRing(palette),
       }),
       ...($speaking && { boxShadow: speakingRing(palette, tintBase(palette, $on)) }),
+      // A screen may move the focus to the tile itself (`tabIndex={-1}`).
+      '&:focus-visible': focusRing(palette),
+      '@media (hover: hover)': {
+        '& [data-kit-reveal]:not(:has([data-kit-keep]))': { opacity: 0 },
+        '&:hover [data-kit-reveal], &:focus-within [data-kit-reveal], & [data-kit-reveal]:has([aria-expanded="true"])': {
+          opacity: 1,
+        },
+      },
     };
   };
 
@@ -153,13 +164,40 @@ const Video = styled('video', { shouldForwardProp: transientProps })<{ $contain:
   ...($mirrored && { transform: 'scaleX(-1)' }),
 }));
 
-/** The status marks: one opaque chip in the top-right corner, so it reads on any picture. */
+/** The top-right corner: the corner action, then the status marks. */
+const TopEnd = styled('span')({
+  position: 'absolute',
+  top: `${tokens.space.sm}px`,
+  right: `${tokens.space.sm}px`,
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: `${tokens.space.xs}px`,
+});
+
+/** An opaque round backing for a corner button, so it reads on any picture. */
+const Reveal = styled('span')(({ theme }) => {
+  const { palette } = kitTheme(theme);
+  return {
+    display: 'inline-flex',
+    borderRadius: `${tokens.radius.full}px`,
+    background: palette.surface,
+  };
+});
+
+const FootEnd = styled('span')({
+  position: 'absolute',
+  right: `${tokens.space.sm}px`,
+  bottom: `${tokens.space.sm}px`,
+  display: 'inline-flex',
+});
+
+/** The room a corner button takes from the chip or caption across from it. */
+const BESIDE_ACTION = tokens.control.sm + tokens.space.xs;
+
+/** The status marks: one opaque chip, so it reads on any picture. */
 const StatusChip = styled('span')(({ theme }) => {
   const { palette } = kitTheme(theme);
   return {
-    position: 'absolute',
-    top: `${tokens.space.sm}px`,
-    right: `${tokens.space.sm}px`,
     display: 'inline-flex',
     alignItems: 'center',
     gap: `${tokens.space.xs}px`,
@@ -287,14 +325,14 @@ const CentreLabel = styled('span', { shouldForwardProp: transientProps })<{ $abs
 }));
 
 /** Over video the label sits on its own opaque chip, so it reads on any picture. */
-const Caption = styled('span')(({ theme }) => {
+const Caption = styled('span', { shouldForwardProp: transientProps })<{ $beside: boolean }>(({ theme, $beside }) => {
   const { palette } = kitTheme(theme);
   return {
     ...labelStyle(theme),
     position: 'absolute',
     left: `${tokens.space.sm}px`,
     bottom: `${tokens.space.sm}px`,
-    maxWidth: `calc(100% - ${2 * tokens.space.sm}px)`,
+    maxWidth: `calc(100% - ${2 * tokens.space.sm + ($beside ? BESIDE_ACTION : 0)}px)`,
     boxSizing: 'border-box',
     padding: `0 ${tokens.space.sm}px`,
     borderRadius: `${tokens.radius.sm}px`,
@@ -321,6 +359,8 @@ export function MediaTile({
   onOpenActions,
   absent,
   action,
+  cornerAction,
+  footAction,
   onPress,
   pressLabel,
 }: MediaTileProps): JSX.Element {
@@ -328,6 +368,9 @@ export function MediaTile({
   const hasVideo = kind !== 'avatar' && videoRef !== undefined;
   // With an action the centre belongs to the button, so the label moves to the corner chip, as over video.
   const captioned = hasVideo || (kind !== 'avatar' && action !== undefined);
+  // Corner buttons, like the action, belong to a screen or camera tile.
+  const hasCorner = kind !== 'avatar' && cornerAction !== undefined;
+  const hasFoot = kind !== 'avatar' && footAction !== undefined;
   const name = label.trim() === '' ? UNNAMED : label;
   const pressable = onPress !== undefined;
   const pressName = pressable && pressLabel?.trim() ? pressLabel : name;
@@ -369,7 +412,9 @@ export function MediaTile({
               {hasVideo && (
                 <Video ref={videoRef} autoPlay muted playsInline aria-hidden="true" $contain={kind === 'screen'} $mirrored={mirrored} />
               )}
-              <Caption aria-hidden="true">{label}</Caption>
+              <Caption aria-hidden="true" $beside={hasFoot}>
+                {label}
+              </Caption>
             </>
           ) : (
             <Centre $absent={absentOn}>
@@ -403,14 +448,24 @@ export function MediaTile({
           </SoundChip>
         )}
         {detail && !sound && <DetailChip data-testid="media-tile-detail">{detail}</DetailChip>}
-        {status.length > 0 && (
-          <StatusChip>
-            {status.map((key) => (
-              <Icon key={key} name={STATUS[key].icon} size="sm" label={pressable ? undefined : STATUS[key].label} tip={STATUS[key].label} />
-            ))}
-          </StatusChip>
-        )}
       </Frame>
+      {(hasCorner || status.length > 0) && (
+        <TopEnd>
+          {hasCorner && <Reveal data-kit-reveal>{cornerAction}</Reveal>}
+          {status.length > 0 && (
+            <StatusChip>
+              {status.map((key) => (
+                <Icon key={key} name={STATUS[key].icon} size="sm" label={pressable ? undefined : STATUS[key].label} tip={STATUS[key].label} />
+              ))}
+            </StatusChip>
+          )}
+        </TopEnd>
+      )}
+      {hasFoot && (
+        <FootEnd>
+          <Reveal data-kit-reveal>{footAction}</Reveal>
+        </FootEnd>
+      )}
       {/* An action belongs to a screen or camera tile, where the label moves aside; an avatar tile has no room for one. */}
       {action !== undefined && kind !== 'avatar' && <ActionSlot>{action}</ActionSlot>}
     </>

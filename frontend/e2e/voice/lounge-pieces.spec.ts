@@ -1628,17 +1628,17 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     if (!started) return;
     const watch = a.page.getByRole('button', { name: /^Watch .+'s screen$/ }).filter({ visible: true }).first();
     await expect(watch).toBeVisible({ timeout: 20_000 });
+    // Watch subscribes only what is published at the press, and the share's audio follows its picture.
+    await expect
+      .poll(async () => (await countScreenShareAudio(a)).published, { timeout: 5_000 })
+      .toBeGreaterThan(0)
+      .catch(() => {});
     await watch.click();
     // The volume is on the large tile: Sidebar puts the share there.
     await a.page.getByRole('button', { name: 'Sidebar layout' }).click();
     const stage = a.page.getByTestId('lounge-room-stage');
     const volume = stage.getByRole('button', { name: /^Stream volume for / });
 
-    // A share with audio appears a little after the tile: give the publication up to 5 s before deciding.
-    await expect
-      .poll(async () => (await countScreenShareAudio(a)).published, { timeout: 5_000 })
-      .toBeGreaterThan(0)
-      .catch(() => {});
     const audio = await countScreenShareAudio(a);
     // Headless Chromium's fake display capture has no capturable audio, so the share publishes none and only
     // the absent case is reachable here.

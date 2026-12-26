@@ -44,7 +44,8 @@ export function useStreamQuality(element: HTMLVideoElement | null, track: unknow
     const observer =
       typeof IntersectionObserver === 'function'
         ? new IntersectionObserver((entries) => {
-            const seen = entries.some((entry) => entry.isIntersecting);
+            // A batch is in order of time: only the last entry says where the element is now.
+            const seen = entries[entries.length - 1]?.isIntersecting ?? false;
             const appeared = seen && !visible;
             visible = seen;
             if (appeared) void read();
