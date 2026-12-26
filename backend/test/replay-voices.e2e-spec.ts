@@ -4,6 +4,7 @@ import type Redis from 'ioredis';
 import { REDIS_CLIENT } from '@/redis/redis.constants';
 import { VoicePresenceService } from '@/voice-presence/voice-presence.service';
 import { WebsocketService } from '@/websocket/websocket.service';
+import { LivekitService } from '@/livekit/livekit.service';
 import { createE2eApp, E2eApp } from './helpers/e2e-app';
 import { authzFixture, AuthzFixture } from './helpers/authz-fixture';
 
@@ -116,7 +117,7 @@ describe('Replay voices (e2e)', () => {
     const redis = f.app.get<Redis>(REDIS_CLIENT);
     const keys = [
       ...(await redis.keys('*voice_presence*')),
-      ...(await redis.keys('voice_replay_recording*')),
+      ...(await redis.keys('voice_replay_*')),
     ];
     if (keys.length) await redis.del(...keys);
     await f.db.userAppearanceSettings.updateMany({
@@ -269,6 +270,305 @@ describe('Replay voices (e2e)', () => {
       expect(
         await redis.exists(`voice_replay_recording:${channel}:${f.id.alice}`),
       ).toBe(0);
+    });
+  });
+
+  /** What LiveKit answers for who is in a room; null when it can't be asked. */
+  const inLivekit = (
+    sids: Partial<Record<Who, string>> | null,
+    notice = true,
+  ) =>
+    jest.spyOn(f.app.get(LivekitService), 'roomSessions').mockResolvedValue(
+      sids &&
+        new Map(
+          Object.entries(sids).map(([who, sid]) => [
+            f.id[who as Who],
+            {
+              sid,
+              joinedAt: Date.now() - 600_000,
+              ...(notice ? { replayNotice: true as const } : {}),
+            },
+          ]),
+        ),
+    );
+  const roomOf = (kind: 'channel' | 'dm') => (kind === 'channel' ? channel : dm);
+  const pathOf = (kind: 'channel' | 'dm') =>
+    kind === 'channel' ? `channels/${channel}` : `dm-groups/${dm}`;
+  const listed = (kind: 'channel' | 'dm', who: Who) =>
+    presence(pathOf(kind), who, 'alice');
+  const dataKey = (kind: 'channel' | 'dm', who: Who) =>
+    `${kind === 'channel' ? 'voice_presence' : 'dm_voice_presence'}:user:${roomOf(kind)}:${f.id[who]}`;
+  const redisOf = () => f.app.get<Redis>(REDIS_CLIENT);
+  const refresh = (kind: 'channel' | 'dm', who: Who) =>
+    kind === 'channel'
+      ? voice.refreshPresence(channel, f.id[who])
+      : voice.refreshDmPresence(dm, f.id[who]);
+  /** Everything the first copy sends about one user, in order. */
+  const record = (who: Who) => {
+    const send = jest.spyOn(f.app.get(WebsocketService), 'sendToRoom');
+    return () =>
+      (
+        send.mock.calls as unknown as [
+          string,
+          ServerEvents,
+          {
+            userId?: string;
+            user?: {
+              id: string;
+              voiceInReplays?: boolean;
+              recordsVoices?: boolean;
+              isServerMuted?: boolean;
+            };
+          },
+        ][]
+      )
+        .filter(([, , p]) => (p.userId ?? p.user?.id) === f.id[who])
+        .map(([, event, p]) => ({ event, ...p.user }));
+  };
+  const settle = () => new Promise((r) => setTimeout(r, 1000));
+  const updatedEvent = (kind: 'channel' | 'dm') =>
+    kind === 'channel'
+      ? ServerEvents.VOICE_CHANNEL_USER_UPDATED
+      : ServerEvents.DM_VOICE_USER_UPDATED;
+  /** Hold the next read of the settings until released. */
+  const holdSettingsRead = () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const read = jest
+      .spyOn(f.db.userAppearanceSettings, 'findMany')
+      .mockImplementationOnce((() => gate.then(() => [])) as never);
+    return { release, read };
+  };
+
+  describe('through a reconnect', () => {
+    it.each(['channel', 'dm'] as const)(
+      'keeps the new session’s %s notice when the old session’s leave arrives late',
+      async (kind) => {
+        const room = roomOf(kind);
+        inLivekit({ alice: 'A1', bob: 'B1' });
+        await join(room, 'bob', 'B1');
+        await join(room, 'alice', 'A1');
+        // LiveKit has A2, its webhooks are still on their way
+        inLivekit({ alice: 'A2', bob: 'B1' });
+        await notice(pathOf(kind), 'alice', true).expect(201);
+
+        await voice.handleWebhookParticipantLeft(room, f.id.alice, 'A1');
+        await join(room, 'alice', 'A2');
+
+        expect(await listed(kind, 'alice')).toMatchObject({
+          recordsVoices: true,
+          voiceInReplays: true,
+        });
+      },
+    );
+
+    it('keeps a notice given while LiveKit can’t be asked through the session’s own join', async () => {
+      inLivekit(null);
+      await join(channel, 'alice', 'A1');
+      await notice(`channels/${channel}`, 'alice', true).expect(201);
+      await join(channel, 'alice', 'A2');
+      expect(await inChannel('alice')).toMatchObject({ recordsVoices: true });
+    });
+
+    it('does not let a deafen that overlaps a takeover by an old app bring the notice back', async () => {
+      inLivekit({ alice: 'A1' });
+      await join(channel, 'alice', 'A1');
+      const redis = redisOf();
+      const get = redis.get.bind(redis);
+      let takeOver = true;
+      jest.spyOn(redis, 'get').mockImplementation((async (key: string) => {
+        const value = await get(key);
+        if (takeOver && key === dataKey('channel', 'alice')) {
+          takeOver = false;
+          await join(channel, 'alice', 'A2', false);
+        }
+        return value;
+      }) as never);
+
+      await voice.updateDeafenState(channel, f.id.alice, true);
+
+      expect(await inChannel('alice')).toMatchObject({ voiceInReplays: false });
+    });
+
+    it.each(['channel', 'dm'] as const)(
+      'forgets a %s notice of the session that leaves',
+      async (kind) => {
+        const room = roomOf(kind);
+        const mark = `voice_replay_recording:${room}:${f.id.alice}`;
+        inLivekit({ alice: 'A1', bob: 'B1' });
+        await join(room, 'bob', 'B1');
+        await join(room, 'alice', 'A1');
+        await notice(pathOf(kind), 'alice', true).expect(201);
+        expect(await redisOf().get(mark)).toBe('A1');
+
+        await voice.handleWebhookParticipantLeft(room, f.id.alice, 'A1');
+
+        expect(await redisOf().exists(mark)).toBe(0);
+      },
+    );
+
+    it('keeps a DM notice when the same call registers them again', async () => {
+      // No session is known, so only the rejoin itself can keep the mark
+      await join(dm, 'bob', 'B1');
+      await join(dm, 'alice', 'A1');
+      await notice(`dm-groups/${dm}`, 'alice', true).expect(201);
+      await redisOf().del(dataKey('dm', 'alice'));
+
+      await join(dm, 'alice', 'A1');
+
+      expect(await inDm('alice')).toMatchObject({ recordsVoices: true });
+    });
+  });
+
+  describe('what the app can show', () => {
+    it('is taken from LiveKit when presence is registered directly', async () => {
+      inLivekit({ alice: 'A1' });
+      await voice.joinVoiceChannelDirect(channel, f.id.alice);
+      expect(await inChannel('alice')).toMatchObject({ voiceInReplays: true });
+    });
+
+    it.each(['channel', 'dm'] as const)(
+      'is taken from LiveKit when a %s heartbeat registers them',
+      async (kind) => {
+        inLivekit({ alice: 'A1' });
+        await refresh(kind, 'alice');
+        expect(await listed(kind, 'alice')).toMatchObject({
+          voiceInReplays: true,
+        });
+      },
+    );
+  });
+
+  describe('a change reaches the call', () => {
+    it.each(['channel', 'dm'] as const)(
+      'also in a %s call while their presence entry has lapsed',
+      async (kind) => {
+        const room = roomOf(kind);
+        inLivekit({ alice: 'A1', bob: 'B1' });
+        await join(room, 'bob', 'B1');
+        await join(room, 'alice', 'A1');
+        await redisOf().del(dataKey(kind, 'alice'));
+        const sent = record('alice');
+
+        await setKeepOut('first', 'alice', true).expect(200);
+        await settle();
+        const updates = () =>
+          sent().filter((e) => e.event === updatedEvent(kind));
+        expect(updates()).toEqual([
+          expect.objectContaining({ voiceInReplays: false }),
+        ]);
+
+        // Registered again: clients that list them ignore "joined"
+        await refresh(kind, 'alice');
+        expect(updates()).toHaveLength(2);
+        expect(updates()[1]).toMatchObject({ voiceInReplays: false });
+      },
+    );
+
+    it('after one failed read of their calls', async () => {
+      inLivekit({ alice: 'A1' });
+      await join(channel, 'alice', 'A1');
+      const sent = record('alice');
+      jest
+        .spyOn(redisOf(), 'smembers')
+        .mockRejectedValueOnce(new Error('redis timeout'));
+
+      await setKeepOut('first', 'alice', true).expect(200);
+      await settle();
+
+      expect(sent()).toContainEqual(
+        expect.objectContaining({ voiceInReplays: false }),
+      );
+    });
+
+    it.each(['channel', 'dm'] as const)(
+      'on the next %s heartbeat when every try failed',
+      async (kind) => {
+        const room = roomOf(kind);
+        inLivekit({ alice: 'A1', bob: 'B1' });
+        await join(room, 'bob', 'B1');
+        await join(room, 'alice', 'A1');
+        const sent = record('alice');
+        const smembers = jest
+          .spyOn(redisOf(), 'smembers')
+          .mockRejectedValue(new Error('redis down'));
+        await setKeepOut('first', 'alice', true).expect(200);
+        await new Promise((r) => setTimeout(r, 1500));
+        expect(sent()).toEqual([]);
+        smembers.mockRestore();
+
+        await refresh(kind, 'alice');
+        await refresh(kind, 'alice');
+
+        expect(sent()).toEqual([
+          expect.objectContaining({
+            event: updatedEvent(kind),
+            voiceInReplays: false,
+          }),
+        ]);
+      },
+    );
+  });
+
+  describe('the notice is confirmed', () => {
+    it('only when the mark can be read back', async () => {
+      inLivekit({ alice: 'A1' });
+      await join(channel, 'alice', 'A1');
+      const redis = redisOf();
+      const mget = redis.mget.bind(redis) as (
+        ...args: unknown[]
+      ) => Promise<(string | null)[]>;
+      jest
+        .spyOn(redis, 'mget')
+        .mockImplementation(((...args: unknown[]) =>
+          String(args[0]).startsWith('voice_replay_recording')
+            ? Promise.reject(new Error('redis timeout'))
+            : mget(...args)) as never);
+      const sent = record('alice');
+
+      await notice(`channels/${channel}`, 'alice', true).expect(503);
+
+      expect(sent()).toEqual([]);
+    });
+  });
+
+  describe('events keep the order of the changes', () => {
+    it('never lists a DM member as joined after their leave', async () => {
+      inLivekit({ alice: 'A1', bob: 'B1' });
+      await join(dm, 'alice', 'A1');
+      await join(dm, 'bob', 'B1');
+      await voice.handleWebhookParticipantLeft(dm, f.id.bob, 'B1');
+      const sent = record('bob');
+      const held = holdSettingsRead();
+
+      const joining = join(dm, 'bob', 'B1');
+      await until(() => held.read.mock.calls.length > 0);
+      // Nothing is stored while the settings are read, so no leave can get
+      // between the write and the event
+      expect(await redisOf().exists(dataKey('dm', 'bob'))).toBe(0);
+      held.release();
+      await joining;
+      await voice.handleWebhookParticipantLeft(dm, f.id.bob, 'B1');
+
+      expect(sent().at(-1)?.event).toBe(ServerEvents.DM_VOICE_USER_LEFT);
+    });
+
+    it('ends on the last of two quick server mute changes', async () => {
+      inLivekit({ alice: 'A1' });
+      await join(channel, 'alice', 'A1');
+      const sent = record('alice');
+      const held = holdSettingsRead();
+
+      const first = voice.updateServerMuteState(channel, f.id.alice, true);
+      await until(() => held.read.mock.calls.length > 0);
+      await voice.updateServerMuteState(channel, f.id.alice, false);
+      held.release();
+      await first;
+
+      expect(sent().at(-1)?.isServerMuted).toBe(false);
+      expect(
+        (await voice.getUserPresence(channel, f.id.alice))?.isServerMuted,
+      ).toBe(false);
     });
   });
 

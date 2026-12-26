@@ -770,6 +770,23 @@ describe('LivekitService', () => {
       );
     });
 
+    it('marks only the participants whose app shows the notice', async () => {
+      mockRoomServiceClient.listParticipants.mockResolvedValueOnce([
+        {
+          identity: 'new',
+          sid: 'PA_1',
+          joinedAt: BigInt(1),
+          attributes: { 'semaphore.replayNotice': '1' },
+        },
+        { identity: 'old', sid: 'PA_2', joinedAt: BigInt(1), attributes: {} },
+      ]);
+
+      const sessions = await service.roomSessions('dm-1');
+
+      expect(sessions?.get('new')).toHaveProperty('replayNotice', true);
+      expect(sessions?.get('old')).not.toHaveProperty('replayNotice');
+    });
+
     it('is empty when LiveKit knows no such room', async () => {
       mockRoomServiceClient.listParticipants.mockRejectedValueOnce(
         Object.assign(new Error('room not found'), {
