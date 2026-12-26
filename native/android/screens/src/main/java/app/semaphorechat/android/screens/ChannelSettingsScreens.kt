@@ -420,6 +420,7 @@ private fun ChannelEditFields(form: ChannelEditForm, actions: ChannelEditActions
     if (form.bitrateOptions.isNotEmpty()) {
         // Its words are long: the picker goes under them, not beside.
         Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
+            Text(form.bitrateLabel, tone = if (editable) TextTone.Default else TextTone.Dim)
             SelectField(
                 form.draft.bitrateKbps?.toString() ?: DEFAULT_BITRATE,
                 { actions.onBitrate(it.toIntOrNull()) },

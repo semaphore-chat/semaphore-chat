@@ -81,7 +81,7 @@ private fun bitrateForm(kbps: Int?, canEdit: Boolean = true) = ChannelEditForm(
     bitrateHelper = when (kbps) {
         null -> "Everyone sends their voice at the quality picked in their own Voice & video settings."
         else -> "Everyone in this channel sends their voice at this rate. Higher sounds better: each listener uses " +
-            "up to about ${if (kbps > 256) 182 else 67} MB an hour for each person talking." +
+            "up to about ${if (kbps > 256) 124 else 67} MB an hour for each person talking." +
             (if (kbps > 256) " At most about 256 kbps of voice is sent." else "") + " Changes apply right away."
     },
     bitrateLabel = "Bitrate",
