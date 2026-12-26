@@ -48,7 +48,7 @@ wait core element show-code-qr
 wait idle
 shot 03-waiting
 click show-code-copy
-expect clipboard "-"
+expect clipboard "HPVR-JTGR"
 
 # 3. The phone reads it. The approve button takes no press at once, then signs the phone in.
 server phone_scans "{\"name\": \"Pixel 8\", \"clientType\": \"mobile-native\"}"
@@ -56,6 +56,7 @@ wait core element show-code-approve
 click show-code-approve
 tick 1100
 wait idle
+expect core requests DeviceLinkController_approve == 0
 expect core element show-code-approve
 shot 04-scanned
 click show-code-approve

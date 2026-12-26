@@ -117,12 +117,12 @@ fn waiting() -> ShowCodeView {
 
 fn scanned_view(digits: &str, approving: bool) -> ShowCodeView {
     let kind = DeviceKind::Phone;
-    let body = format!(
-        "{} {}\n{}",
-        wording::device_wants_in("Pixel 8"),
-        kind.same_digits(),
-        kind.warning()
-    );
+    // As `Core` words it.
+    let mut body = wording::device_wants_in("Pixel 8");
+    if !digits.is_empty() {
+        body = format!("{body} {}", kind.same_digits());
+    }
+    let body = format!("{body}\n{}", kind.warning());
     let (device_name, digits, approve) = (
         "Pixel 8".to_owned(),
         Private::new(digits.into()),
@@ -300,6 +300,40 @@ fn approve_ignores_presses_for_its_first_second(cx: &mut TestAppContext) {
     wait(cx, APPROVE_GUARD);
     rig.click(cx, "show-code-approve");
     assert_eq!(events(&rig), [ShowCodeEvent::Approve]);
+}
+
+/// A press can land on a button drawn before the window was hidden, so the handler checks too.
+#[gpui_kit::test]
+fn a_press_that_reaches_approve_during_its_first_second_does_nothing(cx: &mut TestAppContext) {
+    let rig = dialog(cx, waiting());
+    set(&rig, cx, scanned());
+    let press = |cx: &mut TestAppContext| {
+        rig.with(cx, |settings, _, cx| {
+            settings.update(cx, |settings, cx| settings.press_approve(cx))
+        })
+    };
+    press(cx);
+    assert!(events(&rig).is_empty(), "{:?}", events(&rig));
+    wait(cx, APPROVE_GUARD);
+    press(cx);
+    assert_eq!(events(&rig), [ShowCodeEvent::Approve]);
+}
+
+#[gpui_kit::test]
+fn closing_the_dialog_drops_the_typed_password_without_a_frame(cx: &mut TestAppContext) {
+    let rig = dialog(cx, prove(true, false, false));
+    keys(&rig, cx, "a b");
+    rig.with(cx, |settings, _, cx| {
+        settings.update(cx, |settings, cx| {
+            assert!(settings.code.password.is_some());
+            settings.set_show_code(true, ShowCodeView::default(), cx);
+            assert!(settings.code.password.is_none());
+        })
+    });
+    // And the next dialog has an empty field of its own.
+    set(&rig, cx, prove(true, false, false));
+    rig.click(cx, "show-code-prove");
+    assert!(events(&rig).is_empty());
 }
 
 #[gpui_kit::test]

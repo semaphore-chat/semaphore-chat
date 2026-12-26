@@ -62,12 +62,12 @@ fn waiting(server: &str) -> ShowCodeView {
 }
 
 fn scanned(kind: DeviceKind, name: &str, digits: &str, approving: bool) -> ShowCodeView {
-    let body = format!(
-        "{} {}\n{}",
-        wording::device_wants_in(name),
-        kind.same_digits(),
-        kind.warning()
-    );
+    // As `Core` words it: with no digits, no number to compare.
+    let mut body = wording::device_wants_in(name);
+    if !digits.is_empty() {
+        body = format!("{body} {}", kind.same_digits());
+    }
+    let body = format!("{body}\n{}", kind.warning());
     let (device_name, digits, approve) = (
         name.to_owned(),
         Private::new(digits.to_owned()),

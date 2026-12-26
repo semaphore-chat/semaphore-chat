@@ -148,12 +148,23 @@ pub(crate) fn test_services(
     clock: Arc<dyn Clock>,
     activity: Arc<Activity>,
 ) -> (Services, Arc<Core>) {
+    let (services, core, _) = test_services_heard(backend, clock, activity);
+    (services, core)
+}
+
+/// [`test_services`] with what core announces, for a test that passes it on to the screens.
+#[cfg(test)]
+pub(crate) fn test_services_heard(
+    backend: HttpBackend,
+    clock: Arc<dyn Clock>,
+    activity: Arc<Activity>,
+) -> (Services, Arc<Core>, async_channel::Receiver<CoreEvent>) {
     let runtime = net_runtime();
     let realtime = semaphore_net::SocketRealtime::new(
         semaphore_net::socket::SocketConfig::new("unused"),
         backend.clone(),
     );
-    let (events_sender, _events) = async_channel::unbounded();
+    let (events_sender, events) = async_channel::unbounded();
     let sink = Arc::new(ChannelSink {
         sender: events_sender,
         activity: activity.clone(),
@@ -199,7 +210,7 @@ pub(crate) fn test_services(
         stack,
         runtime: Some(runtime).into(),
     };
-    (services, core)
+    (services, core, events)
 }
 
 pub struct Started {

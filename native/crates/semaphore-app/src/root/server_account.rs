@@ -222,6 +222,7 @@ impl ServerRoot {
                     core.invalidate(&semaphore_core::cache::keys::op(
                         semaphore_core::cache::keys::SESSIONS,
                     ));
+                    self.reread_server(window, cx);
                 }
                 self.refresh_sessions(cx);
             }
@@ -552,6 +553,30 @@ impl ServerRoot {
         }
     }
 
+    /// Asks the server about itself again: whether it offers signing in with a code may have
+    /// changed since sign-in. A change arrives as `ViewKey::Session`.
+    fn reread_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(core), Some(exec)) = (
+            self.core(),
+            self.services.as_ref().map(|services| services.exec.clone()),
+        ) else {
+            return;
+        };
+        let Some(server) = core.server_info() else {
+            return;
+        };
+        exec.run(
+            window,
+            cx,
+            async move { core.probe_server(server.url).await },
+            |_, result, _, _| {
+                if let Err(error) = result {
+                    log::debug!("asking the server about itself: {error}");
+                }
+            },
+        );
+    }
+
     /// Only while the settings page is open: the list is a request of its own.
     pub(super) fn refresh_sessions(&mut self, cx: &mut Context<Self>) {
         let on_settings = self
@@ -561,17 +586,18 @@ impl ServerRoot {
         let (Some(core), Some(tab)) = (self.core(), self.account.sessions.clone()) else {
             return;
         };
+        // Also away from settings, so a closed dialog drops what it held. Asks the server nothing.
+        let offered = core
+            .server_info()
+            .is_some_and(|server| server.device_link_sign_in);
+        let code = core.show_code();
+        tab.update(cx, |tab, cx| tab.set_show_code(offered, code, cx));
         if !on_settings {
             return;
         }
         let view = core.sessions();
         let methods = core.sign_in_methods();
-        let offered = core
-            .server_info()
-            .is_some_and(|server| server.device_link_sign_in);
-        let code = core.show_code();
         tab.update(cx, |tab, cx| {
-            tab.set_show_code(offered, code, cx);
             tab.set_view(view, cx);
             tab.set_sign_in_methods(methods, cx);
         });

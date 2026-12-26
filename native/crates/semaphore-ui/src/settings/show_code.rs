@@ -14,7 +14,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{Private, ShowCodeStep, ShowCodeView};
 use semaphore_core::wording::{
-    self, CONTINUE_IN_BROWSER, COPY_CODE, SEE_DEVICES, SHOW_CODE, SHOW_CODE_LIFE, SHOW_CODE_REFUSE,
+    CONTINUE_IN_BROWSER, COPY_CODE, SEE_DEVICES, SHOW_CODE, SHOW_CODE_LIFE, SHOW_CODE_REFUSE,
     SHOW_CODE_ROW_HINT, SHOW_CODE_TITLE, SHOW_CODE_TYPE_INSTEAD, SHOW_NEW_CODE,
 };
 use std::mem::{Discriminant, discriminant};
@@ -101,17 +101,13 @@ fn asks_and_warning(body: &str) -> (&str, &str) {
 /// What a step that appears in an open dialog says aloud. Never the code or its letters.
 fn announcement(view: &ShowCodeView) -> Option<String> {
     match &view.step {
-        ShowCodeStep::Scanned {
-            device_name,
-            digits,
-            ..
-        } => {
+        ShowCodeStep::Scanned { digits, .. } => {
             let (asks, _) = asks_and_warning(&view.body);
-            Some(if digits.text().is_empty() {
-                format!("{} {}", view.title, wording::device_wants_in(device_name))
-            } else {
-                format!("{} {asks} {}", view.title, spoken_digits(digits.text()))
-            })
+            let said = [view.title.as_str(), asks, &spoken_digits(digits.text())]
+                .join(" ")
+                .trim_end()
+                .to_owned();
+            Some(said)
         }
         ShowCodeStep::NoWayToProve => Some(view.body.clone()),
         ShowCodeStep::Done | ShowCodeStep::Expired | ShowCodeStep::CouldNotTell => {
@@ -127,6 +123,13 @@ impl SessionsSettings {
     pub fn set_show_code(&mut self, offered: bool, view: ShowCodeView, cx: &mut Context<Self>) {
         self.code.offered = offered;
         self.code.view = view;
+        // Now, not at the next frame: the tab may not be drawn again, and the typed password
+        // must not outlive the dialog.
+        if self.code.view.step == ShowCodeStep::Closed {
+            self.code.password = None;
+            self.code.field_events.clear();
+            self.code.seen = None;
+        }
         cx.notify();
     }
 
@@ -239,6 +242,15 @@ impl SessionsSettings {
                 .ok();
             })
         });
+    }
+
+    /// A press on the approve button. Checked again here: a press can land on a frame drawn
+    /// before the second started again.
+    fn press_approve(&mut self, cx: &mut Context<Self>) {
+        let scanned = matches!(self.code.view.step, ShowCodeStep::Scanned { .. });
+        if self.code.ready && self.code.shown && scanned {
+            self.emit_code(ShowCodeEvent::Approve, cx);
+        }
     }
 
     fn submit_password(&mut self, cx: &mut Context<Self>) {
@@ -425,26 +437,17 @@ impl SessionsSettings {
                     .action(Button::new("show-code-copy", COPY_CODE).on_click(copy))
             }
             ShowCodeStep::Scanned {
-                device_name,
-                digits,
-                approve,
+                digits, approve, ..
             }
             | ShowCodeStep::Approving {
-                device_name,
-                digits,
-                approve,
+                digits, approve, ..
             } => {
                 let approving = matches!(view.step, ShowCodeStep::Approving { .. });
                 let (asks, warning) = asks_and_warning(&view.body);
                 let digits = digits.text();
-                let asks = if digits.is_empty() {
-                    wording::device_wants_in(device_name)
-                } else {
-                    asks.to_owned()
-                };
                 let body = column()
                     .children(alert(Severity::Warning))
-                    .child(line(asks))
+                    .child(line(asks.to_owned()))
                     .children((!digits.is_empty()).then(|| centred(Variant::H5, digits.to_owned())))
                     .child(Alert::new(
                         "show-code-warning",
@@ -465,7 +468,8 @@ impl SessionsSettings {
                     dialog
                 } else {
                     dialog.action(
-                        button(cx, "show-code-approve", approve, ShowCodeEvent::Approve)
+                        Button::new("show-code-approve", approve.clone())
+                            .on_click(cx.listener(|this, _, _, cx| this.press_approve(cx)))
                             .primary()
                             .loading(approving)
                             .unavailable(!approving && !self.code.ready),
