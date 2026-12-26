@@ -81,7 +81,7 @@ class CodeSignInRouteRobolectricTest {
     fun aRecreationKeepsTheAttemptAndBackEndsIt() {
         val restoration = StateRestorationTester(rule)
         restoration.setContent {
-            SemaphoreTheme(KitPalette.fromPacked(List(16) { 0x808080FFL }, dark = true)) {
+            SemaphoreTheme(KitPalette.fromPacked(List(20) { 0x808080FFL }, dark = true)) {
                 KitRoot {
                     val entry = model.codeSignIn.state.collectOnMain().value
                     if (entry != null) CodeSignInRoute(model, entry)
