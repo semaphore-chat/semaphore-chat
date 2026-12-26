@@ -21,6 +21,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
+import app.semaphorechat.android.kit.RadioOption
+import app.semaphorechat.android.kit.SelectOption
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.runtime.getValue
@@ -612,6 +615,45 @@ class SettingsScreensTest {
         rule.onNodeWithContentDescription("${light.name}. ${light.line}").performScrollTo().assertIsNotSelected().performClick()
         assertEquals(listOf(ModeChoice.Light to light.key), picked)
         assertEquals(listOf(ModeChoice.Dark), started)
+    }
+
+    @Test
+    fun eachCustomControlAndResetSendItsOwnChangeForItsMode() {
+        val changes = mutableListOf<Pair<ModeChoice, CustomChange>>()
+        val resets = mutableListOf<ModeChoice>()
+        val custom = ThemeCustomModel(
+            background = "#101418",
+            accent = "#8e75ff",
+            strength = "100",
+            shade = "soft",
+            shades = listOf(SelectOption("soft", "Soft"), SelectOption("deep", "Deep")),
+            stored = true,
+        )
+        val light = grid(false, "custom").copy(custom = custom)
+        val themes = ThemesModel(listOf(light), listOf(RadioOption("100", "Calm"), RadioOption("500", "Loud")))
+        themed {
+            AppearanceScreen(
+                AppearanceModel(mode = ModeChoice.Light, themes = themes),
+                AppearanceActions(onCustom = { mode, change -> changes += mode to change }, onReset = { resets += it }),
+                onBack = {},
+            )
+        }
+        rule.onNodeWithContentDescription("${SharedWords.BACKGROUND} (hex)").performScrollTo().performTextReplacement("#123456")
+        rule.onNodeWithContentDescription("${SharedWords.ACCENT} (hex)").performScrollTo().performTextReplacement("#654321")
+        rule.onNodeWithText("Loud").performScrollTo().performClick()
+        rule.onNodeWithContentDescription(SharedWords.SHADE).performScrollTo().performClick()
+        rule.onNodeWithText("Deep").performClick()
+        rule.onNodeWithText(SharedWords.RESET).performScrollTo().performClick()
+        assertEquals(
+            listOf(
+                CustomChange.Background("#123456"),
+                CustomChange.Accent("#654321"),
+                CustomChange.Strength("500"),
+                CustomChange.Shade("deep"),
+            ).map { ModeChoice.Light to it },
+            changes,
+        )
+        assertEquals(listOf(ModeChoice.Light), resets)
     }
 
     @Test

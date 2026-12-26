@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -91,6 +92,9 @@ fun ThemeGrid(
     }
 }
 
+/** The check on the chosen tile, for tests. */
+internal const val THEME_CHECK_TAG = "theme-check"
+
 @Composable
 private fun RowScope.Tile(option: ThemeOption, selected: Boolean, onSelect: () -> Unit) {
     val palette = Kit.palette
@@ -118,7 +122,7 @@ private fun RowScope.Tile(option: ThemeOption, selected: Boolean, onSelect: () -
         Box(contentAlignment = Alignment.TopEnd) {
             Drawing(option.palette)
             if (selected) {
-                Box(Modifier.padding(Tokens.Space.Xs).clip(CircleShape).background(palette.text).padding(Tokens.Space.TwoXs)) {
+                Box(Modifier.testTag(THEME_CHECK_TAG).padding(Tokens.Space.Xs).clip(CircleShape).background(palette.text).padding(Tokens.Space.TwoXs)) {
                     Icon(Icons.Check, size = IconSize.Sm, colour = palette.surface)
                 }
             }

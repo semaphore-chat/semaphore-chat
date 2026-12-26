@@ -28,7 +28,10 @@ class ThemeMemoryTest {
         from + 10u, from + 11u, from + 12u, from + 13u, from + 14u, from + 15u, from + 16u, from + 17u, from + 18u,
     )
 
-    private val picks = ThemePicks(ThemeMode.LIGHT, matchSystem = true, dark = palette(1u), light = palette(0xFFFFFF00u - 30u))
+    private fun readable(from: UInt) =
+        palette(from).copy(ground = 0x101418FFu, surface = 0x151A22FFu, text = 0xFFFFFFFFu)
+
+    private val picks = ThemePicks(ThemeMode.LIGHT, matchSystem = true, dark = readable(1u), light = readable(0xFFFFFF00u - 30u))
 
     @Test
     fun whatIsSavedIsReadBack() {
@@ -43,6 +46,24 @@ class ThemeMemoryTest {
             prefs.edit().putString("last_theme", bad).commit()
             assertNull(bad, memory.load())
         }
+    }
+
+    @Test
+    fun colorsThatCantBeReadAreNothing() {
+        val good = palette(0x000000FFu).copy(ground = 0x101418FFu, surface = 0x151A22FFu, text = 0xFFFFFFFFu)
+        fun kept(p: DerivedPalette): ThemePicks? {
+            memory.save(ThemePicks(ThemeMode.DARK, false, dark = good, light = p))
+            return memory.load()
+        }
+        assertEquals(good, kept(good)?.light)
+        val zeros = DerivedPalette(0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u)
+        assertNull("nothing solid", kept(zeros))
+        assertNull("see-through text", kept(good.copy(text = 0xFFFFFF80u)))
+        assertNull("see-through ground", kept(good.copy(ground = 0x10141800u)))
+        assertNull("text on itself", kept(good.copy(ground = 0xFFFFFFFFu)))
+        assertNull("faint on the surface", kept(good.copy(surface = 0xDDDDDDFFu)))
+        memory.save(ThemePicks(ThemeMode.DARK, false, dark = zeros, light = good))
+        assertNull("the dark one too", memory.load())
     }
 
     @Test

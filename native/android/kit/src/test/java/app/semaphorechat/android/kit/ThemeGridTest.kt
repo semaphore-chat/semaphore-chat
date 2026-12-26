@@ -15,6 +15,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import app.semaphorechat.android.kit.stories.themeOptions
@@ -58,5 +59,7 @@ class ThemeGridTest {
             .performClick()
         rule.onNodeWithContentDescription("Midnight. ${options[1].line}").assertIsSelected()
         assertEquals(listOf("custom"), picked)
+        // The chosen tile, and only it, has a check on its drawing: never color alone.
+        rule.onNodeWithTag(THEME_CHECK_TAG, useUnmergedTree = true).assertExists()
     }
 }
