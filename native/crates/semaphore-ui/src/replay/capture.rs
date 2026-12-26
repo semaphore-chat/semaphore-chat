@@ -23,6 +23,7 @@ use semaphore_core::model::{
     ReplaySessionView, ReplayState,
 };
 use semaphore_design::LoungeIcon;
+use semaphore_design::lounge::SPACE_SM;
 use std::time::{Duration, Instant};
 
 /// After a capture found its snapshot expired or of an earlier share, and a fresh one was asked.
@@ -188,6 +189,8 @@ impl CaptureReplayDialog {
     /// The clip this dialog waited for was saved.
     pub fn set_saved(&mut self, clip_id: String, cx: &mut Context<Self>) {
         self.processing = false;
+        // The trim leaves with the form: its preview stops.
+        self.set_trim_on(false, cx);
         self.saved = Some(Saved {
             clip_id,
             public: false,
@@ -417,9 +420,12 @@ impl CaptureReplayDialog {
                 } else {
                     None
                 };
+                let snapshot_id =
+                    trim.and_then(|_| self.trim.read(cx).snapshot_id().map(str::to_owned));
                 cx.emit(CaptureEvent::DownloadOnly {
                     minutes: self.minutes,
                     trim,
+                    snapshot_id,
                 });
                 return;
             }
@@ -491,7 +497,7 @@ impl CaptureReplayDialog {
                 .flex()
                 .flex_col()
                 .items_center()
-                .py(px(if phone { 10. } else { 14. }))
+                .py(px(if phone { 10. } else { SPACE_SM }))
                 .rounded(px(4.))
                 .border_1()
                 .border_color(border)
@@ -656,7 +662,7 @@ impl Render for CaptureReplayDialog {
         } else {
             600.
         };
-        let body_max = (f32::from(viewport.height) - 200.).max(240.);
+        let body_max = (f32::from(viewport.height) - 180.).max(240.);
         let sem = cx.sem().clone();
         let can_capture = self.status(cx).can_capture();
         let view = cx.weak_entity();
@@ -738,7 +744,7 @@ impl Render for CaptureReplayDialog {
             .overflow_y_scroll()
             .children(
                 self.status_line(cx)
-                    .map(|line| div().mb(px(16.)).child(line)),
+                    .map(|line| div().mb(px(SPACE_SM)).child(line)),
             )
             .when(self.processing, |body| {
                 body.child(
@@ -757,46 +763,53 @@ impl Render for CaptureReplayDialog {
             })
             .child(heading("How much time would you like to capture?"))
             .child(self.presets(phone, cx))
-            .when(!self.trim_on, |body| {
-                let seconds = self.minutes.minutes() * 60;
-                body.child(
-                    div().mt(px(8.)).child(
-                        Button::new(
-                            "capture-preview",
-                            format!("Preview last {}", model::preset_label(self.minutes)),
+            .child(
+                div()
+                    .flex()
+                    .gap(px(SPACE_SM))
+                    .mt(px(SPACE_SM))
+                    .when(!self.trim_on, |row| {
+                        let seconds = self.minutes.minutes() * 60;
+                        row.child(
+                            div().flex_1().min_w_0().child(
+                                Button::new(
+                                    "capture-preview",
+                                    format!("Preview last {}", model::preset_label(self.minutes)),
+                                )
+                                .text()
+                                .start_icon(LoungeIcon::Play)
+                                .full_width()
+                                .disabled(self.waiting())
+                                .on_click(cx.listener(
+                                    move |dialog, _, _, cx| {
+                                        dialog
+                                            .trim
+                                            .update(cx, |trim, cx| trim.start_with(seconds, cx));
+                                        dialog.set_trim_on(true, cx);
+                                    },
+                                )),
+                            ),
                         )
-                        .text()
-                        .start_icon(LoungeIcon::Play)
-                        .full_width()
-                        .disabled(self.waiting())
-                        .on_click(cx.listener(move |dialog, _, _, cx| {
-                            dialog
-                                .trim
-                                .update(cx, |trim, cx| trim.start_with(seconds, cx));
-                            dialog.set_trim_on(true, cx);
-                        })),
-                    ),
-                )
-            })
-            .child(div().mt(px(8.)).child(trim_button))
+                    })
+                    .child(div().flex_1().min_w_0().child(trim_button)),
+            )
             .when(self.trim_on, |body| {
                 body.child(div().mt(px(16.)).child(self.trim.clone()))
             })
             .when(self.target != CaptureTarget::Download, |body| {
                 let mut field = TextField::new("capture-name", &self.name, "Clip name")
-                    .disabled(self.waiting())
-                    .helper("Leave empty to use the date and time.");
+                    .disabled(self.waiting());
                 if !self.default_name.is_empty() {
                     field = field.placeholder(self.default_name.clone());
                 }
                 if self.name.read(cx).value().trim().chars().count() > CLIP_NAME_MAX_LENGTH {
                     field = field.helper(NAME_TOO_LONG).error(true);
                 }
-                body.child(div().mt(px(24.)).child(field))
+                body.child(div().mt(px(SPACE_SM)).child(field))
             })
             .child(
                 div()
-                    .mt(px(24.))
+                    .mt(px(SPACE_SM))
                     .child(heading("What would you like to do with the clip?")),
             )
             .child(self.target_row(

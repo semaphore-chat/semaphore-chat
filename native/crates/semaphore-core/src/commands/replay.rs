@@ -443,16 +443,18 @@ impl Core {
         minutes: ReplayMinutes,
         trim: Option<ReplayTrim>,
     ) -> Result<crate::model::ReplayDownload, CoreError> {
-        self.download_replay_waiting(minutes, trim, &ReplayWait::default())
+        self.download_replay_waiting(minutes, trim, None, &ReplayWait::default())
             .await
     }
 
     /// [`Core::download_replay`], with the busy wait `wait` calls off when the dialog closes: no
-    /// retry is sent then, but a request already on the wire finishes.
+    /// retry is sent then, but a request already on the wire finishes. A `trim` chosen on a preview
+    /// goes with its `snapshot_id`, whose seconds it counts.
     pub async fn download_replay_waiting(
         &self,
         minutes: ReplayMinutes,
         trim: Option<ReplayTrim>,
+        snapshot_id: Option<String>,
         wait: &ReplayWait,
     ) -> Result<crate::model::ReplayDownload, CoreError> {
         let services = self
@@ -463,11 +465,16 @@ impl Core {
         let end_seconds =
             trim.and_then(|trim| std::num::NonZeroU64::new(u64::from(trim.end_seconds)));
         let start_seconds = trim.map(|trim| u64::from(trim.start_seconds));
+        let snapshot_id = match (&snapshot_id, trim) {
+            (Some(id), Some(_)) => Some(uuid(id, "the replay preview")?),
+            _ => None,
+        };
         self.replay_request(wait, || {
             services.backend.livekit_controller_stream_replay(
                 duration_minutes.clone(),
                 end_seconds,
                 start_seconds,
+                snapshot_id,
             )
         })
         .await

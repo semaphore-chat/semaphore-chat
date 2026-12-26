@@ -126,19 +126,13 @@ impl TrimTimeline {
         }
     }
 
-    /// Selects the last `seconds` of the buffer (a preset to preview): now when there is a
-    /// snapshot, which is kept, and else once one comes.
+    /// Selects the last `seconds` of the buffer as it is now (a preset to preview): an earlier
+    /// snapshot is dropped, and the range comes with the new one.
     pub fn start_with(&mut self, seconds: u32, cx: &mut Context<Self>) {
         self.initial = seconds;
-        if let Some(range) = self
-            .range
-            .and_then(|range| TrimRange::last(range.max, seconds))
-        {
-            self.range = Some(range);
-            cx.emit(TrimEvent::Changed(range.trim()));
-            self.sync_selection(cx);
-            cx.notify();
-        }
+        self.preview = None;
+        self.forget_snapshot();
+        cx.notify();
     }
 
     /// The snapshot the range is of, sent with the trim.

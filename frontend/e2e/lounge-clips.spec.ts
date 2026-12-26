@@ -26,6 +26,8 @@ const clip = (isPublic: boolean) => ({
   downloadUrl: '/file/e2e-file',
   sizeBytes: 2048,
   filename: 'e2e-replay.mp4',
+  name: 'e2e-replay.mp4',
+  hasThumbnail: false,
 });
 
 /** The clip routes, over one clip in memory. */

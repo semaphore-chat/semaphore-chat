@@ -6727,6 +6727,13 @@ pub mod types {
     ///`ReplayClipFailedPayloadDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct ReplayClipFailedPayloadDto {
+        ///The clip, when it was saved to the library but not posted
+        #[serde(
+            rename = "clipId",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub clip_id: ::std::option::Option<::std::string::String>,
         pub error: ::std::string::String,
         #[serde(rename = "jobId")]
         pub job_id: ::std::string::String,
@@ -8559,11 +8566,13 @@ pub mod types {
             default
         )]
         pub is_public: ::std::option::Option<bool>,
-        ///A new name. It also names the downloaded and posted file.
+        /**A new name. It also names the downloaded file. A clip that is already
+        posted keeps the file name it was posted with.*/
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
         pub name: ::std::option::Option<UpdateClipDtoName>,
     }
-    ///A new name. It also names the downloaded and posted file.
+    /**A new name. It also names the downloaded file. A clip that is already
+    posted keeps the file name it was posted with.*/
     #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
     #[serde(transparent)]
     pub struct UpdateClipDtoName(::std::string::String);

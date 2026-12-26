@@ -548,7 +548,8 @@ fn a_download_takes_the_trim_and_nothing_captures_without_a_buffer(cx: &mut Test
             trim: Some(ReplayTrim {
                 start_seconds: 30,
                 end_seconds: 90
-            })
+            }),
+            snapshot_id: Some("snap-1".into()),
         }]
     );
     rig.clear();
@@ -1760,4 +1761,158 @@ fn renaming_a_clip_takes_the_default_when_left_empty(cx: &mut TestAppContext) {
             name: model::default_name(&TimeFormat::fixed(0), 0),
         }]
     );
+}
+
+/// The capture dialog with players, showing a trim of the last two minutes of its first snapshot.
+fn previewing_two_minutes(
+    cx: &mut TestAppContext,
+) -> (
+    crate::dms::rig::Rig<CaptureReplayDialog, CaptureEvent>,
+    crate::player::fake::FakeOpener,
+) {
+    use crate::player::fake::{FakeOpener, Script};
+    let fake = FakeOpener::new(Script::video());
+    let opener = fake.clone();
+    let rig = rig(cx, 1000., CaptureReplayDialog::new);
+    rig.with(cx, move |dialog, window, cx| {
+        let players = crate::player::Players::new(
+            std::rc::Rc::new(opener),
+            crate::voice::VideoFrames::for_window(window),
+        );
+        dialog.update(cx, |dialog, cx| {
+            dialog.set_players(Some(players), cx);
+            dialog.set_state(recording(), session(252), cx);
+        })
+    });
+    rig.click(cx, "capture-preset-2");
+    rig.click(cx, "capture-preview");
+    answer_preview(&rig, cx, "snap-1");
+    (rig, fake)
+}
+
+fn answer_preview(
+    rig: &crate::dms::rig::Rig<CaptureReplayDialog, CaptureEvent>,
+    cx: &mut TestAppContext,
+    id: &'static str,
+) {
+    rig.with(cx, |dialog, _, cx| {
+        let trim = dialog.read(cx).trim().clone();
+        let generation = trim
+            .read(cx)
+            .pending_snapshot()
+            .expect("a snapshot asked for");
+        trim.update(cx, |trim, cx| {
+            trim.set_snapshot(generation, ready_snapshot(id, 252), cx)
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn a_saved_clip_closes_the_trim_preview(cx: &mut TestAppContext) {
+    let (rig, fake) = previewing_two_minutes(cx);
+    assert_eq!(fake.alive(), 1);
+    rig.with(cx, |dialog, _, cx| {
+        dialog.update(cx, |dialog, cx| dialog.set_saved("c9".into(), cx))
+    });
+    assert_eq!(fake.alive(), 0);
+}
+
+#[gpui_kit::test]
+fn previewing_a_preset_again_takes_the_buffer_as_it_is_now(cx: &mut TestAppContext) {
+    let (rig, fake) = previewing_two_minutes(cx);
+    rig.click(cx, "capture-preset-1");
+    rig.click(cx, "capture-preview");
+    let (pending, range) = rig.with(cx, |dialog, _, cx| {
+        let trim = dialog.read(cx).trim().read(cx);
+        (trim.pending_snapshot(), trim.range())
+    });
+    assert!(pending.is_some(), "a new snapshot is asked for");
+    assert_eq!(range, None);
+    assert_eq!(fake.alive(), 0, "the earlier preview is closed");
+    answer_preview(&rig, cx, "snap-2");
+    let shown = rig.with(cx, |dialog, _, cx| {
+        let trim = dialog.read(cx).trim().read(cx);
+        (
+            trim.snapshot_id().map(str::to_owned),
+            trim.range().map(|range| (range.start, range.end)),
+        )
+    });
+    assert_eq!(shown, (Some("snap-2".into()), Some((192, 252))));
+}
+
+#[gpui_kit::test]
+fn the_capture_dialog_fits_its_choices_at_720_high(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestWindowExt as _;
+    let rig = crate::dms::rig::rig_sized(cx, 1280., 720., CaptureReplayDialog::new);
+    rig.with(cx, |dialog, _, cx| {
+        dialog.update(cx, |dialog, cx| {
+            dialog.set_state(recording(), session(252), cx)
+        })
+    });
+    let (preview, trim, last, body) = rig.with(cx, |_, window, _| {
+        (
+            window.find("capture-preview").bounds(),
+            window.find("capture-trim").bounds(),
+            window.find("capture-target-download").bounds(),
+            window.find("capture-body").bounds(),
+        )
+    });
+    assert_eq!(preview.top(), trim.top(), "side by side");
+    assert!(
+        last.bottom() <= body.bottom(),
+        "{last:?} is below the fold of {body:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn a_refused_rename_keeps_the_dialog_and_says_why(cx: &mut TestAppContext) {
+    let rig = library_with_players(cx, 1000.);
+    rig.with(cx, |library, window, cx| {
+        library.update(cx, |library, cx| {
+            library.set_view(ready(vec![clip("a", false)]), cx);
+            library.ask_rename("a", window, cx);
+            library.confirm_rename(cx);
+            let mut view = ready(vec![clip("a", false)]);
+            view.busy = vec!["a".into()];
+            library.set_view(view, cx);
+            let mut view = ready(vec![clip("a", false)]);
+            view.error = Some(semaphore_core::model::ErrorView {
+                code: "BAD_REQUEST".into(),
+                message: "Not that name".into(),
+                retryable: false,
+                retry_after_ms: None,
+            });
+            library.set_view(view, cx);
+        })
+    });
+    assert!(rig.has(cx, "clip-rename-save"));
+    rig.clear();
+    rig.click(cx, "clip-rename-save");
+    assert!(matches!(
+        rig.events().as_slice(),
+        [ClipEvent::Rename { .. }]
+    ));
+}
+
+#[gpui_kit::test]
+fn a_clips_player_is_labelled_with_its_name(cx: &mut TestAppContext) {
+    let rig = library_with_players(cx, 1000.);
+    let named = |name: &str| {
+        let mut clip = clip("a", false);
+        clip.name = Some(name.into());
+        clip
+    };
+    let first = named("Boss fight");
+    // Renamed after it was posted: the file name stays.
+    let second = named("The comeback");
+    let labels = rig.with(cx, |library, _, cx| {
+        [first, second].map(|clip| {
+            library.update(cx, |library, cx| {
+                library.set_view(ready(vec![clip]), cx);
+                let video = library.play("a", cx).expect("a video");
+                video.read(cx).source().filename.clone()
+            })
+        })
+    });
+    assert_eq!(labels, ["Boss fight", "The comeback"]);
 }

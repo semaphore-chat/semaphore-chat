@@ -211,6 +211,7 @@ function TrimDialog({
               seek: noop,
               playSelection: noop,
               togglePlay: noop,
+              pause: noop,
               jumpToStart: noop,
               jumpToEnd: noop,
               retry: noop,

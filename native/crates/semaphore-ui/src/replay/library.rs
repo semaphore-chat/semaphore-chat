@@ -32,6 +32,8 @@ struct Renaming {
     name: Entity<InputState>,
     /// The rename has been asked.
     asked: bool,
+    /// Why the last Save was refused.
+    error: Option<String>,
 }
 
 pub struct ClipLibrary {
@@ -77,13 +79,13 @@ impl ClipLibrary {
         // A renamed clip's player goes too: it downloads under the name it was made with.
         let before = &self.view.clips;
         self.made.retain(|id, _| {
-            let file = |clips: &[Clip]| {
+            let names = |clips: &[Clip]| {
                 clips
                     .iter()
                     .find(|clip| &clip.id == id)
-                    .map(|clip| clip.filename.clone())
+                    .map(|clip| (clip.filename.clone(), clip.name.clone()))
             };
-            file(&view.clips).is_some_and(|name| file(before).is_none_or(|old| old == name))
+            names(&view.clips).is_some_and(|new| names(before).is_none_or(|old| old == new))
         });
         if let Some((id, asked)) = &self.confirm {
             let gone = !view.clips.iter().any(|clip| &clip.id == id);
@@ -95,12 +97,25 @@ impl ClipLibrary {
         if let Some(rename) = &self.rename {
             let gone = !view.clips.iter().any(|clip| clip.id == rename.clip_id);
             let settled = rename.asked && !view.busy.contains(&rename.clip_id);
-            if gone || settled {
+            let refused = view.error.as_ref().filter(|_| settled && !gone);
+            if gone || (settled && refused.is_none()) {
                 self.rename = None;
+            } else if let Some(error) = refused
+                && let Some(rename) = &mut self.rename
+            {
+                // Kept with what was typed, to put right or try again.
+                rename.asked = false;
+                rename.error = Some(error.line().to_owned());
             }
         }
         self.view = view;
         cx.notify();
+    }
+
+    /// What is shown now (the stories).
+    #[cfg(feature = "stories")]
+    pub(crate) fn view(&self) -> &ClipsView {
+        &self.view
     }
 
     /// The clips whose download is on its way.
@@ -131,6 +146,7 @@ impl ClipLibrary {
             clip_id: clip_id.to_owned(),
             name,
             asked: false,
+            error: None,
         });
         cx.notify();
     }
@@ -156,6 +172,7 @@ impl ClipLibrary {
             name = model::default_name(&self.time, clip.captured_at_ms);
         }
         rename.asked = true;
+        rename.error = None;
         let clip_id = rename.clip_id.clone();
         cx.emit(ClipEvent::Rename { clip_id, name });
         cx.notify();
@@ -183,7 +200,10 @@ impl ClipLibrary {
     ) -> Option<AnyElement> {
         let players = self.players.clone()?;
         let (player, _) = self.made.entry(clip.id.clone()).or_insert_with(|| {
-            let player = players.create(&clip_attachment(clip), cx);
+            // Its label is the clip's name, as the card's, not the file's.
+            let mut attachment = clip_attachment(clip);
+            attachment.filename = model::clip_title(&self.time, clip);
+            let player = players.create(&attachment, cx);
             let subscription = match &player {
                 AttachmentPlayer::Video(video) => {
                     let (clip_id, file_id, filename) =
@@ -559,6 +579,8 @@ impl ClipLibrary {
             TextField::new("clip-rename-name", &rename.name, "Clip name").disabled(asked);
         if too_long {
             field = field.helper(super::capture::NAME_TOO_LONG).error(true);
+        } else if let Some(error) = &rename.error {
+            field = field.helper(error.clone()).error(true);
         }
         let dialog = Dialog::new("rename-clip-dialog", "Rename Clip")
             .width(480.)

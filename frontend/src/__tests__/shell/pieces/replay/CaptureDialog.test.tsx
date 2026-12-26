@@ -38,6 +38,8 @@ beforeEach(() => {
   layout.range = 'wide';
   sent = [];
   server.use(
+    // Read when a clip is queued, to know it by if its event is lost
+    http.get(`${API}/livekit/clips`, () => HttpResponse.json([])),
     http.post(`${API}/livekit/replay/capture-async`, async ({ request }) => {
       sent.push(await request.json());
       return HttpResponse.json({ jobId: 'job-1' }, { status: 202 });

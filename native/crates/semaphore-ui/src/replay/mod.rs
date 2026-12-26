@@ -69,10 +69,11 @@ pub enum CaptureEvent {
     NeedSnapshot(u64),
     /// "Download only": `Core::download_replay(minutes, trim)`, saved to the user's downloads.
     /// With a trim, its seconds go to the stream endpoint and the preset is ignored, as for a
-    /// capture.
+    /// capture; `snapshot_id` is the preview they count in.
     DownloadOnly {
         minutes: ReplayMinutes,
         trim: Option<ReplayTrim>,
+        snapshot_id: Option<String>,
     },
     /// The trim's session view failed and the user asked again: `Core::retry_failed`.
     Retry,

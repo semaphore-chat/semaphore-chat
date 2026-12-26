@@ -283,6 +283,8 @@ pub(crate) struct Library {
     confirm: Option<(&'static str, bool)>,
     /// The clip the rename dialog is open for.
     renaming: Option<&'static str>,
+    /// Why the server refused that rename.
+    refused: Option<&'static str>,
     /// The clip that plays.
     playing: Option<&'static str>,
 }
@@ -295,6 +297,7 @@ impl Library {
             downloading: Vec::new(),
             confirm: None,
             renaming: None,
+            refused: None,
             playing: None,
         }
     }
@@ -331,6 +334,17 @@ impl Library {
             library.set_downloading(self.downloading, cx);
             if let Some(id) = self.renaming {
                 library.ask_rename(id, window, cx);
+                if let Some(message) = self.refused {
+                    library.confirm_rename(cx);
+                    let mut view = library.view().clone();
+                    view.error = Some(semaphore_core::model::ErrorView {
+                        code: "BAD_REQUEST".into(),
+                        message: message.into(),
+                        retryable: false,
+                        retry_after_ms: None,
+                    });
+                    library.set_view(view, cx);
+                }
             }
             if let Some(id) = self.playing {
                 library.play(id, cx);
@@ -752,6 +766,14 @@ pub fn stories() -> Vec<Story> {
         Story::new("replay-library-rename", |_, window, cx| {
             Library {
                 renaming: Some("c3"),
+                ..Library::ready(true, clips())
+            }
+            .story(window, cx)
+        }),
+        Story::new("replay-library-rename-refused", |_, window, cx| {
+            Library {
+                renaming: Some("c3"),
+                refused: Some("The name has a character that isn't allowed"),
                 ..Library::ready(true, clips())
             }
             .story(window, cx)
