@@ -128,8 +128,9 @@ pub struct ServerStack {
     backend: HttpBackend,
     realtime: Arc<SocketRealtime>,
     runtime: Handle,
-    /// Its place in the retry timer.
-    timed: Option<(Weak<Retrying>, u64)>,
+    /// Its place in the retry timer, which this keeps running: an app may drop [`Shared`] once
+    /// its stacks are open.
+    timed: Option<(Arc<Retrying>, u64)>,
 }
 
 impl ServerStack {
@@ -165,10 +166,8 @@ impl ServerStack {
     /// running finishes on its own; a host that leaves a call or waits for a token refresh does
     /// so first.
     pub fn close(&self) {
-        if let Some((retrying, number)) = &self.timed
-            && let Some(retrying) = retrying.upgrade()
-        {
-            lock(&retrying).retain(|(known, _)| known != number);
+        if let Some((retrying, number)) = &self.timed {
+            lock(retrying).retain(|(known, _)| known != number);
         }
         self.core.shutdown();
         // The socket's goodbye is spawned.
@@ -226,6 +225,6 @@ pub fn open_server(
         backend,
         realtime,
         runtime: shared.runtime.clone(),
-        timed: Some((Arc::downgrade(&shared.retrying), number)),
+        timed: Some((shared.retrying.clone(), number)),
     }
 }

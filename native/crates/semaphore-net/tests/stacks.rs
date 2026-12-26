@@ -589,6 +589,8 @@ fn the_one_timer_wakes_the_retries_of_every_server() {
             (App::listed(&shared, &a), &a),
             (App::listed(&shared, &b), &b),
         ];
+        // The timer lives as long as a stack does, not as long as `Shared` is held.
+        drop(shared);
         for (app, server) in &apps {
             // Transient, once: only a retry brings the list.
             server
