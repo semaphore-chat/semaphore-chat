@@ -244,7 +244,11 @@ impl Toasts {
     fn act_also(&self, id: &str, at: usize, window: &mut Window, cx: &mut App) {
         let action = self.host(cx).and_then(|host| {
             let host = host.read(cx);
-            host.toasts.more.get(id)?.get(at).map(|(_, run)| run.clone())
+            host.toasts
+                .more
+                .get(id)?
+                .get(at)
+                .map(|(_, run)| run.clone())
         });
         self.dismiss(id, cx);
         if let Some(action) = action {
@@ -507,7 +511,9 @@ impl RenderOnce for ToastRegion {
             .unwrap_or_default();
         for (at, label) in labels.into_iter().enumerate() {
             let (toasts, id) = (toasts.clone(), toast.id.clone());
-            piece = piece.also(label, move |window, cx| toasts.act_also(&id, at, window, cx));
+            piece = piece.also(label, move |window, cx| {
+                toasts.act_also(&id, at, window, cx)
+            });
         }
         // Laid out where the region is (a template's main pane) and deferred at the lowest
         // priority: painted over the layers that aren't deferred (the image viewer), and under

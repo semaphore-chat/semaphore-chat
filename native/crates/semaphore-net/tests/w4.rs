@@ -1199,7 +1199,9 @@ async fn a_limit_lowered_since_sign_in_is_said_as_too_large() {
     let (upload, _task) = send(core, clip(&path, ClipDestination::Library));
     stopped_view(core).await;
     assert!(
-        stopped(core).unwrap().contains("this server takes files up to"),
+        stopped(core)
+            .unwrap()
+            .contains("this server takes files up to"),
         "{:?}",
         stopped(core)
     );

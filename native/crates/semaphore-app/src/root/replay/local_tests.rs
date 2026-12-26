@@ -8,13 +8,13 @@ use crate::local_replays::LocalReplays;
 use crate::local_replays::fake::{Fake, Folder, until};
 use core::prelude::v1::test;
 use gpui_kit::*;
+use semaphore_core::backend::BackendError;
+use semaphore_core::lifecycle::NetworkState;
 use semaphore_core::model::{
     LocalShare, ParticipantView, ReplayMinutes, UserView, VoiceStatus, VoiceView,
 };
-use semaphore_ui::replay::model::BufferStatus;
-use semaphore_core::backend::BackendError;
-use semaphore_core::lifecycle::NetworkState;
 use semaphore_ui::kit::RowAction;
+use semaphore_ui::replay::model::BufferStatus;
 use semaphore_ui::replay::{CaptureEvent, CaptureReplayDialog};
 use semaphore_wire::enums::ErrorCode;
 use std::sync::Arc;
@@ -559,9 +559,7 @@ impl Local {
 }
 
 #[gpui_kit::test]
-fn a_stopped_clip_stays_a_row_holds_quit_and_leaves_the_next_capture_free(
-    cx: &mut TestAppContext,
-) {
+fn a_stopped_clip_stays_a_row_holds_quit_and_leaves_the_next_capture_free(cx: &mut TestAppContext) {
     let mut local = sharing(cx, &["CAPTURE_REPLAY"]);
     let id = local.send_and_stop(cx, broke(500, ErrorCode::Unknown("INTERNAL".into())));
     assert_eq!(local.rows(cx), 1);
@@ -607,11 +605,7 @@ fn the_notice_goes_when_the_network_saves_the_clip_by_itself(cx: &mut TestAppCon
     let mut local = sharing(cx, &["CAPTURE_REPLAY"]);
     let id = local.send_and_stop(cx, broke(0, ErrorCode::Unknown("NETWORK".into())));
     assert!(local.notice(cx, id).is_some());
-    local
-        .app
-        .core
-        .core
-        .network_changed(NetworkState::Available);
+    local.app.core.core.network_changed(NetworkState::Available);
     local.eventually(cx, "the register", |local, _| local.registers() == 1);
     local.eventually(cx, "the row gone", |local, cx| local.rows(cx) == 0);
     assert_eq!(local.notice(cx, id), None);
@@ -632,7 +626,9 @@ fn a_clip_is_registered_for_the_channel_or_dm_chosen(cx: &mut TestAppContext) {
         let before = local.registers();
         local.open(cx);
         local.send(cx, destination.clone());
-        local.eventually(cx, "the register", |local, _| local.registers() == before + 1);
+        local.eventually(cx, "the register", |local, _| {
+            local.registers() == before + 1
+        });
         local.eventually(cx, "the saved dialog", |local, cx| {
             local.has(cx, "capture-saved")
         });

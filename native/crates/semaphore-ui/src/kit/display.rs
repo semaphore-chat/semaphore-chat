@@ -2244,7 +2244,7 @@ impl RenderOnce for Toast {
                 );
                 let first = actions.next();
                 let rest: Vec<Div> = actions.collect();
-                let toast = if rest.is_empty() {
+                if rest.is_empty() {
                     let toast = toast.child(message);
                     #[cfg(test)]
                     let toast = toast.children(self.probe);
@@ -2253,8 +2253,7 @@ impl RenderOnce for Toast {
                     let row = div().flex().flex_wrap().children(first).children(rest);
                     let column = div().flex().flex_col().flex_1().min_w_0();
                     toast.child(column.child(message).child(row))
-                };
-                toast
+                }
             })
             .children(self.on_close.map(|handler| {
                 div()

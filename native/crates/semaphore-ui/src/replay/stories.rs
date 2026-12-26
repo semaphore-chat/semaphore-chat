@@ -518,7 +518,10 @@ pub fn stories() -> Vec<Story> {
         }),
         Story::new("replay-capture-local-upload-refused", |_, window, cx| {
             Capture {
-                upload: Some((100, Some("You don't have permission to post in that channel."))),
+                upload: Some((
+                    100,
+                    Some("You don't have permission to post in that channel."),
+                )),
                 stopped: (true, true),
                 ..Capture::local(252, false)
             }

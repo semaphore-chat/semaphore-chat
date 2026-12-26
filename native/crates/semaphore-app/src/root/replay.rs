@@ -474,7 +474,12 @@ impl ServerRoot {
     }
 
     /// Asks the server again what it takes: it may have been updated since sign-in.
-    fn refresh_clip_server(&mut self, core: Arc<Core>, window: &mut Window, cx: &mut Context<Self>) {
+    fn refresh_clip_server(
+        &mut self,
+        core: Arc<Core>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(exec) = self.services.as_ref().map(|s| s.exec.clone()) else {
             return;
         };

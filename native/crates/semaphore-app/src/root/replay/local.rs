@@ -21,11 +21,10 @@ use gpui_kit::*;
 use semaphore_core::Core;
 use semaphore_core::backend::{FileWriteError, FileWriter};
 use semaphore_core::model::{
-    CLIP_MAYBE_SAVED, CLIP_SAVING, ErrorView,
-    CaptureRequest, ClipUpload, ClipUploadEnd, ClipUploadView, LOCAL_REPLAY_FAILED,
-    LOCAL_REPLAY_LOW_DISK, LoadState, LocalReplayStatus, ReplayMinutes, ReplaySessionView,
-    ReplaySnapshot, ReplaySnapshotResult, ReplayState, ReplayTrim, VoiceRoom, VoiceStatus,
-    clip_not_posted_line,
+    CLIP_MAYBE_SAVED, CLIP_SAVING, CaptureRequest, ClipUpload, ClipUploadEnd, ClipUploadView,
+    ErrorView, LOCAL_REPLAY_FAILED, LOCAL_REPLAY_LOW_DISK, LoadState, LocalReplayStatus,
+    ReplayMinutes, ReplaySessionView, ReplaySnapshot, ReplaySnapshotResult, ReplayState,
+    ReplayTrim, VoiceRoom, VoiceStatus, clip_not_posted_line,
 };
 use semaphore_ui::downloads as words;
 use semaphore_ui::kit::{RowAction, RowControls, ToastRequest, TransferRow};
@@ -684,10 +683,9 @@ impl ServerRoot {
         };
         let mut request = ToastRequest::new(line).id(notice_id(id)).danger();
         if error.retryable {
-            request = request.action(words::RETRY, act(RowAction::Retry)).also(
-                words::DOWNLOAD_INSTEAD,
-                act(RowAction::Download),
-            );
+            request = request
+                .action(words::RETRY, act(RowAction::Retry))
+                .also(words::DOWNLOAD_INSTEAD, act(RowAction::Download));
         } else {
             request = request.action(words::DOWNLOAD_INSTEAD, act(RowAction::Download));
         }

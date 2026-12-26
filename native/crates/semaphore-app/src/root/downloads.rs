@@ -21,7 +21,7 @@ use semaphore_core::backend::{DownloadPause, FileWriteError, FileWriter};
 use semaphore_core::platform::CoreError;
 use semaphore_core::uploads::FileSaveError;
 use semaphore_ui::downloads as words;
-use semaphore_ui::kit::{RowControls, Politeness, ToastRequest, TransferRow, TransferStack};
+use semaphore_ui::kit::{Politeness, RowControls, ToastRequest, TransferRow, TransferStack};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::rc::Weak;
@@ -516,11 +516,7 @@ impl AppRoot {
             .iter()
             .cloned()
             .partition(|row| matches!(row.controls, RowControls::Stopped { .. }));
-        let words = match (
-            downloads.is_empty(),
-            sending.is_empty(),
-            stopped.is_empty(),
-        ) {
+        let words = match (downloads.is_empty(), sending.is_empty(), stopped.is_empty()) {
             (_, true, true) => words::STACK_WORDS,
             (true, false, true) => words::UPLOAD_STACK_WORDS,
             (true, true, false) => words::STOPPED_STACK_WORDS,
@@ -555,9 +551,7 @@ impl AppRoot {
                     .on_stopped(move |id, action, window, cx| {
                         let id = id & !super::replay::CLIP_ROW;
                         server
-                            .update(cx, |server, cx| {
-                                server.stopped_clip(id, action, window, cx)
-                            })
+                            .update(cx, |server, cx| server.stopped_clip(id, action, window, cx))
                             .ok();
                     })
                 });

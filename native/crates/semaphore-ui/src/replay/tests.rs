@@ -2106,4 +2106,3 @@ fn a_clip_on_its_way_is_cancelled_retried_or_left(cx: &mut TestAppContext) {
     assert!(!rig.has(cx, "capture-cancel-upload"));
     assert!(rig.has(cx, "capture-cancel"));
 }
-

@@ -10,6 +10,7 @@ use super::model::{self, BufferStatus, Choices, DEFAULT_PRESET, PRESETS};
 use super::picker::{Picker, confirmed};
 use super::trim::{TrimEvent, TrimTimeline};
 use super::{CaptureEvent, CaptureTarget, DestinationKind};
+use crate::downloads as words;
 use crate::format::file_size;
 use crate::kit::{
     Alert, AttachmentKind, AttachmentTile, Button, Dialog, Radio, Severity, Spinner, Switch,
@@ -20,11 +21,10 @@ use crate::theme::SemTheme as _;
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use crate::downloads as words;
 use semaphore_core::model::{
-    CLIP_MAYBE_SAVED, CLIP_SAVING,
-    CLIP_NAME_MAX_LENGTH, CaptureRequest, ClipDestination, ClipUploadView, LOCAL_REPLAY_LOW_DISK,
-    LoadState, ReplayMinutes, ReplaySessionView, ReplayState,
+    CLIP_MAYBE_SAVED, CLIP_NAME_MAX_LENGTH, CLIP_SAVING, CaptureRequest, ClipDestination,
+    ClipUploadView, LOCAL_REPLAY_LOW_DISK, LoadState, ReplayMinutes, ReplaySessionView,
+    ReplayState,
 };
 use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::SPACE_SM;
@@ -211,7 +211,10 @@ impl CaptureReplayDialog {
     /// Local: the clip on its way or stopped, `None` once it is over. The controls wait for
     /// one on its way.
     pub fn set_upload(&mut self, upload: Option<ClipUploadView>, cx: &mut Context<Self>) {
-        if upload.as_ref().is_some_and(|upload| upload.failed.is_none()) {
+        if upload
+            .as_ref()
+            .is_some_and(|upload| upload.failed.is_none())
+        {
             self.busy = false;
             self.failed = None;
         }
