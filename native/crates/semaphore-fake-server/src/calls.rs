@@ -1308,7 +1308,7 @@ pub(crate) fn register_clip(
     let not_found = || {
         (
             404,
-            "NOT_FOUND",
+            "CLIP_UPLOAD_NOT_FOUND",
             "That upload could not be found.".to_owned(),
         )
     };
@@ -1346,7 +1346,8 @@ pub(crate) fn register_clip(
                     "That channel could not be found.",
                     "You don't have permission to post in that conversation.",
                 ),
-            )?;
+            )
+            .map_err(|(status, _, message)| (status, "CLIP_DESTINATION_REFUSED", message))?;
             let id = lock(&inner.calls).new_id("clip");
             let mut clip = Clip {
                 id,

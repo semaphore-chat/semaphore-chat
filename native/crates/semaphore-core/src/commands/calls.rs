@@ -189,7 +189,6 @@ pub struct W4State {
     /// Clips made here that are on their way (`commands::clip_upload`). Gone with the session,
     /// which calls off whatever was running.
     pub(crate) clip_uploads: Vec<crate::commands::clip_upload::Job>,
-    pub(crate) next_clip_upload: u64,
     /// The server has no clip route after all (an old copy during an update).
     pub(crate) clip_route_missing: bool,
     /// Clips queued with `Core::queue_replay_capture` whose end hasn't come.

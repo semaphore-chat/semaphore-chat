@@ -151,6 +151,12 @@ impl ReplayBackend for FakeBackend {
         let not_posted = self.clip_not_posted.lock().unwrap().clone();
         let posted = body.target_channel_id.is_some() && not_posted.is_none();
         self.clip_registers.lock().unwrap().push(body.clone());
+        {
+            let mut errors = self.register_errors.lock().unwrap();
+            if !errors.is_empty() {
+                return Err(errors.remove(0));
+            }
+        }
         let mut answer = serde_json::json!({
             "id": "clip-made", "fileId": body.file_id, "channelId": body.channel_id,
             "durationSeconds": 3, "isPublic": false, "capturedAt": "2026-09-22T18:00:00.000Z",

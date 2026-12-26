@@ -14198,7 +14198,7 @@
           },
           "hasVoices": {
             "type": "boolean",
-            "description": "Other people's voices are in the file."
+            "description": "Anyone's voice is in the file, the uploader's own microphone included."
           },
           "targetChannelId": {
             "type": "string",
@@ -14268,7 +14268,7 @@
           },
           "hasVoices": {
             "type": "boolean",
-            "description": "Other people's voices are in it, as the app that made it said. False for\na clip the server captured."
+            "description": "Anyone's voice is in it, its owner's own microphone included, as the app\nthat made it said. False for\na clip the server captured."
           }
         },
         "required": [
@@ -14330,7 +14330,7 @@
           },
           "hasVoices": {
             "type": "boolean",
-            "description": "Other people's voices are in it, as the app that made it said. False for\na clip the server captured."
+            "description": "Anyone's voice is in it, its owner's own microphone included, as the app\nthat made it said. False for\na clip the server captured."
           }
         },
         "required": [
@@ -20668,6 +20668,8 @@
           "UPLOAD_TARGET_NOT_ALLOWED",
           "STORAGE_QUOTA_EXCEEDED",
           "REPLAY_UNSUPPORTED_CODEC",
+          "CLIP_UPLOAD_NOT_FOUND",
+          "CLIP_DESTINATION_REFUSED",
           "INVITE_NOT_FOUND",
           "INVITE_EXPIRED",
           "INVITE_EXHAUSTED",

@@ -61,6 +61,14 @@ pub fn clip_not_posted_line(reason: &str) -> String {
 }
 
 /// Said before an upload the server would refuse for its size. Sizes are rounded up to a whole
+/// The same when the server refused the size and its limit isn't known.
+pub fn clip_size_refused_line(size_bytes: u64) -> String {
+    format!(
+        "This clip is {} MB, and this server doesn't take a file that large. Download it, or trim it.",
+        size_bytes.div_ceil(1024 * 1024)
+    )
+}
+
 /// megabyte, so a clip just over the limit doesn't read as the limit itself.
 pub fn clip_too_large_line(size_bytes: u64, limit_bytes: u64) -> String {
     const MB: u64 = 1024 * 1024;
@@ -83,7 +91,7 @@ pub struct ClipUpload {
     pub name: Option<String>,
     /// The voice channel of the call it was recorded in; none for a DM call.
     pub channel_id: Option<String>,
-    /// Other people's voices are in the file.
+    /// Anyone's voice is in the file, this person's own microphone included.
     pub has_voices: bool,
     pub destination: ClipDestination,
 }
@@ -95,9 +103,24 @@ pub struct ClipUploadView {
     pub title: String,
     pub size_bytes: u64,
     pub sent_bytes: u64,
-    /// Why it stopped, until it's retried or cancelled.
+    /// Why it stopped, until it's retried or discarded. Not `retryable`: trying again can't
+    /// help, so only downloading or discarding is left.
     pub failed: Option<super::ErrorView>,
+    /// The bytes are up and the server is being asked to save and post it: too late to cancel.
+    pub saving: bool,
+    /// Stopped, but an earlier request to save it got no clear answer.
+    pub maybe_saved: bool,
+    /// Stopped because of where it was to be posted: the library still takes it.
+    pub destination_refused: bool,
 }
+
+/// A clip's row while [`ClipUploadView::saving`].
+pub const CLIP_SAVING: &str = "Saving your clip...";
+/// Under a stopped clip that is [`ClipUploadView::maybe_saved`].
+pub const CLIP_MAYBE_SAVED: &str = "It may already be saved or posted. Check your library.";
+/// The upload is gone after a request to save it went unanswered: sending it again could post
+/// it twice.
+pub const CLIP_UPLOAD_GONE: &str = "The server no longer has this upload.";
 
 /// How a clip's upload ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,8 +131,6 @@ pub enum ClipUploadEnd {
         message_id: Option<String>,
         not_posted: Option<String>,
     },
-    /// The server said no for good: nothing is left to retry.
-    Refused { message: String },
     /// Called off, or the session it was made in ended.
     Cancelled,
 }

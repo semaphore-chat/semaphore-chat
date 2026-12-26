@@ -968,6 +968,16 @@ impl FakeServer {
         messages::find_message(&lock(&self.inner.data), id)
     }
 
+    /// The messages in a channel or a DM group, oldest first.
+    pub fn messages_in(&self, id: &str) -> Vec<semaphore_wire::types::MessageDto> {
+        let data = lock(&self.inner.data);
+        data.channel_messages
+            .get(id)
+            .or_else(|| data.dm_messages.get(id))
+            .cloned()
+            .unwrap_or_default()
+    }
+
     /// Send a server event to every connected socket.
     pub async fn emit(&self, event: &str, payload: Value) {
         self.inner.broadcast(event, payload);

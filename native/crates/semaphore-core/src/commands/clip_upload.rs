@@ -2,10 +2,13 @@
 //! /api/livekit/clips`, which names it, puts it in the library and posts it if asked.
 //!
 //! One future per clip ([`Core::run_clip_upload`]) outlives whatever dialog started it and ends
-//! only when the clip is saved, refused for good or called off. Anything else stays on the clip as
-//! its failure, retried the way an attachment is (`uploads`): by hand, and by itself once the
-//! network comes back when no answer came. A retry sends only what is missing: registering the same
-//! file again gives the same clip and the same message.
+//! only when the clip is saved or called off. Anything else, a refusal too, stays on the clip as
+//! its failure with the file kept: it can be downloaded or discarded, or retried the way an
+//! attachment is (`uploads`): by hand, and by itself once the network comes back when no answer
+//! came. A retry sends only what is missing: registering the same file again gives the same clip
+//! and the same message. The file is sent again only when the server says the upload is gone and
+//! no earlier register can have used it. While the server is asked to register it, it can't be
+//! cancelled.
 //!
 //! The session owns the clips: signing out drops them, which stops what is running, and a clip
 //! made in an earlier session is never taken.
@@ -13,14 +16,17 @@
 use crate::backend::{BackendError, FileUpload, UploadProgress, UploadSource};
 use crate::cache::keys;
 use crate::client::{Core, State};
+use crate::lifecycle::{ConnectionState, NetworkState};
 use crate::model::{
     ClipDestination, ClipUpload, ClipUploadEnd, ClipUploadView, ErrorView, FileBody, ViewKey,
 };
 use crate::platform::CoreError;
 use crate::resync::unavailable;
 use crate::uploads::MAX_AUTO_RETRIES;
-use semaphore_wire::enums::{RegisterClipDestination, ResourceType};
+use semaphore_wire::enums::{ErrorCode, RegisterClipDestination, ResourceType};
 use semaphore_wire::types as wire;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::{Notify, oneshot};
 
@@ -31,6 +37,8 @@ const PROGRESS_EVERY_MS: u64 = 100;
 const PROGRESS_EVERY_FRACTION: u64 = 20;
 const REFUSED: &str = "The server didn't accept this clip.";
 const UPLOAD_NAME: &str = "replay.mp4";
+/// Never reused while the app runs: a notice about an earlier session's clip names no other one.
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 pub(crate) struct Job {
     id: u64,
@@ -45,6 +53,11 @@ pub(crate) struct Job {
     auto_retries: u8,
     /// [`State::network_epoch`] when the last attempt began.
     attempt_network: u64,
+    /// A register is being asked for now.
+    registering: bool,
+    /// A register got no clear answer (none, or a 5xx): the clip may be saved and posted.
+    unclear: bool,
+    destination_refused: bool,
     wake: Arc<Notify>,
     /// Dropped with the job, which stops its future. The receiver is the future's.
     _stop: oneshot::Sender<()>,
@@ -59,16 +72,17 @@ impl Job {
             size_bytes: self.clip.size_bytes,
             sent_bytes: self.sent,
             failed: self.failed.clone(),
+            saving: self.registering && self.failed.is_none(),
+            maybe_saved: self.failed.is_some() && self.unclear,
+            destination_refused: self.failed.is_some() && self.destination_refused,
         }
     }
 }
 
 /// Why an attempt didn't save the clip.
 enum Stop {
-    /// Stays on the clip for Retry. `unanswered`: no answer came at all.
+    /// Stays on the clip. `unanswered`: no answer came at all.
     Failed { error: ErrorView, unanswered: bool },
-    /// No retry can change it.
-    Refused(String),
     /// The clip is gone.
     Gone,
 }
@@ -104,6 +118,10 @@ impl State {
 
     /// As [`State::retry_unanswered_uploads`] does for attachments.
     pub(crate) fn retry_unanswered_clips(&mut self) {
+        if self.network != NetworkState::Available || self.connection == ConnectionState::Suspended
+        {
+            return;
+        }
         let epoch = self.network_epoch;
         let mut due = false;
         for job in &mut self.w4.clip_uploads {
@@ -161,8 +179,7 @@ impl Core {
                     what: "saving the clip".into(),
                 });
             }
-            state.w4.next_clip_upload += 1;
-            let id = state.w4.next_clip_upload;
+            let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
             let (stop, stopped) = oneshot::channel();
             state.w4.clip_uploads.push(Job {
                 id,
@@ -174,6 +191,9 @@ impl Core {
                 unanswered: false,
                 auto_retries: 0,
                 attempt_network: state.network_epoch,
+                registering: false,
+                unclear: false,
+                destination_refused: false,
                 wake: Arc::new(Notify::new()),
                 _stop: stop,
                 stopped: Some(stopped),
@@ -183,7 +203,7 @@ impl Core {
         })
     }
 
-    /// Sends the clip, waiting through its failures for a retry, until it is saved, refused or
+    /// Sends the clip, waiting through its failures for a retry, until it is saved or
     /// called off. Run once per clip.
     pub async fn run_clip_upload(&self, id: u64) -> ClipUploadEnd {
         let taken = self.write(|state, _| {
@@ -197,12 +217,12 @@ impl Core {
             loop {
                 match self.send_clip(id).await {
                     Ok(end) => return end,
-                    Err(Stop::Refused(message)) => return ClipUploadEnd::Refused { message },
                     Err(Stop::Gone) => return ClipUploadEnd::Cancelled,
                     Err(Stop::Failed { error, unanswered }) => {
                         self.write(|state, _| {
                             if let Some(job) = state.clip_job(id) {
                                 job.failed = Some(error);
+                                job.registering = false;
                                 job.unanswered = unanswered;
                                 state.view_changed(ViewKey::Clips);
                                 // The network may be back already.
@@ -242,6 +262,7 @@ impl Core {
                 let network = state.network_epoch;
                 let job = state.clip_job(id)?;
                 job.attempt_network = network;
+                job.destination_refused = false;
                 if job.uploaded.is_none() {
                     job.sent = 0;
                 }
@@ -267,11 +288,15 @@ impl Core {
             .filter(|name| !name.is_empty())
             .map(str::parse::<wire::RegisterClipDtoName>)
             .transpose()
-            .map_err(|_| Stop::Refused("A clip name is 1 to 100 characters.".into()))?;
+            .map_err(|_| stopped_with("A clip name is 1 to 100 characters."))?;
 
         let file_id = match uploaded {
             Some(file_id) => file_id,
             None => {
+                // Asked each time: the limit may be known, or changed, since the last try.
+                if let Some(line) = self.clip_too_large(clip.size_bytes) {
+                    return Err(stopped_with(&line));
+                }
                 let mut busy = 0;
                 let answer = loop {
                     let upload = FileUpload {
@@ -288,6 +313,14 @@ impl Core {
                         .await
                     {
                         Ok(file) => break file,
+                        Err(error) if error.status == 413 => {
+                            // The limit held is out of date.
+                            self.refresh_clip_server().await;
+                            let line = self.clip_too_large(clip.size_bytes).unwrap_or_else(|| {
+                                crate::model::clip_size_refused_line(clip.size_bytes)
+                            });
+                            return Err(stopped_with(&line));
+                        }
                         Err(error) => self.wait_out_busy(id, error, &mut busy).await?,
                     }
                 };
@@ -318,10 +351,15 @@ impl Core {
         };
         let mut busy = 0;
         loop {
-            // Signed out since the last answer: this would go as someone else.
-            if self.read(|state| state.w4.clip_uploads.iter().all(|job| job.id != id)) {
-                return Err(Stop::Gone);
-            }
+            // Signed out or discarded since the last answer: this would go as someone else.
+            // From here the server may act, so the clip can't be cancelled any more.
+            self.write(|state, _| {
+                let job = state.clip_job(id)?;
+                job.registering = true;
+                state.view_changed(ViewKey::Clips);
+                Some(())
+            })
+            .ok_or(Stop::Gone)?;
             let error = match services
                 .backend
                 .livekit_controller_register_clip(body.clone())
@@ -336,33 +374,59 @@ impl Core {
                 }
                 Err(error) => error,
             };
-            match error.status {
-                404 if error.message.starts_with("Cannot POST") => {
+            if error.status == 0 || error.status >= 500 {
+                self.write(|state, _| {
+                    if let Some(job) = state.clip_job(id) {
+                        job.unclear = true;
+                    }
+                });
+            }
+            match (error.status, &error.code) {
+                (404, _) if error.message.starts_with("Cannot POST") => {
                     self.write(|state, _| {
                         state.w4.clip_route_missing = true;
                         state.view_changed(ViewKey::Clips);
                     });
+                    return Err(stopped_with(crate::model::CLIP_SERVER_TOO_OLD));
+                }
+                // The upload is gone. Sending it again makes a new file, which the server
+                // can't tell from a new clip.
+                (404, ErrorCode::ClipUploadNotFound) => {
+                    let unclear = self
+                        .write(|state, _| {
+                            let job = state.clip_job(id)?;
+                            if !job.unclear {
+                                job.uploaded = None;
+                            }
+                            Some(job.unclear)
+                        })
+                        .ok_or(Stop::Gone)?;
+                    if !unclear {
+                        return Err(kept(&error));
+                    }
+                    let mut gone = plain(crate::model::CLIP_UPLOAD_GONE);
+                    gone.retryable = false;
                     return Err(Stop::Failed {
-                        error: plain(crate::model::CLIP_SERVER_TOO_OLD),
+                        error: gone,
                         unanswered: false,
                     });
                 }
-                // The upload is gone: a retry sends it again.
-                404 => {
+                (status, code) if (400..500).contains(&status) => {
+                    let refused_there = *code == ErrorCode::ClipDestinationRefused;
                     self.write(|state, _| {
                         if let Some(job) = state.clip_job(id) {
-                            job.uploaded = None;
+                            job.destination_refused = refused_there;
                         }
                     });
-                    return Err(kept(&error));
-                }
-                400 | 403 | 422 => {
-                    let words = view_of(&error).message;
-                    return Err(Stop::Refused(if words.trim().is_empty() {
-                        REFUSED.into()
-                    } else {
-                        words
-                    }));
+                    let mut view = view_of(&error);
+                    if view.message.trim().is_empty() {
+                        view.message = REFUSED.into();
+                    }
+                    view.retryable = true;
+                    return Err(Stop::Failed {
+                        error: view,
+                        unanswered: false,
+                    });
                 }
                 _ => self.wait_out_busy(id, error, &mut busy).await?,
             }
@@ -427,15 +491,65 @@ impl Core {
     }
 
     /// Gives up on a clip: what is running stops and the file goes. An upload already made is
-    /// left to the server's clean-up.
-    pub fn cancel_clip_upload(&self, id: u64) {
+    /// left to the server's clean-up. Refused (`false`) while the server is being asked to save
+    /// it, which stopping here would not stop.
+    pub fn cancel_clip_upload(&self, id: u64) -> bool {
         self.write(|state, _| {
+            let saving = state
+                .clip_job(id)
+                .is_some_and(|job| job.registering && job.failed.is_none());
+            if saving {
+                return false;
+            }
             let had = state.w4.clip_uploads.len();
             state.w4.clip_uploads.retain(|job| job.id != id);
             if state.w4.clip_uploads.len() != had {
                 state.view_changed(ViewKey::Clips);
             }
+            true
+        })
+    }
+
+    /// Saves a clip that stopped to the library only: for one refused where it was to be posted.
+    pub fn save_clip_to_library(&self, id: u64) {
+        self.write(|state, _| {
+            if let Some(job) = state.clip_job(id)
+                && job.failed.is_some()
+            {
+                job.clip.destination = ClipDestination::Library;
+            }
         });
+        self.retry_clip_upload(id);
+    }
+
+    /// The finished file of a clip that stopped, to copy it elsewhere. It stays while the
+    /// returned source is held, whatever happens to the clip.
+    pub fn stopped_clip_file(&self, id: u64) -> Option<(PathBuf, UploadSource)> {
+        self.read(|state| {
+            let job = state
+                .w4
+                .clip_uploads
+                .iter()
+                .find(|job| job.id == id && job.failed.is_some())?;
+            Some((job.clip.path.clone(), job.source.clone()))
+        })
+    }
+
+    /// Asks the server's settings again, which a server updated or reconfigured since sign-in
+    /// answers differently: the size limit, and whether it takes a clip made here.
+    pub async fn refresh_clip_server(&self) {
+        let Some(url) = self.read(|state| state.reading.server_url.clone()) else {
+            return;
+        };
+        if let Ok(info) = self.probe_server(url).await
+            && info.clip_upload
+        {
+            self.write(|state, _| {
+                if std::mem::take(&mut state.w4.clip_route_missing) {
+                    state.view_changed(ViewKey::Clips);
+                }
+            });
+        }
     }
 
     /// The clips on their way, oldest first.
@@ -444,8 +558,15 @@ impl Core {
     }
 }
 
+fn stopped_with(message: &str) -> Stop {
+    Stop::Failed {
+        error: plain(message),
+        unanswered: false,
+    }
+}
+
 fn parse(id: Option<&str>) -> Result<Option<uuid::Uuid>, Stop> {
     id.map(uuid::Uuid::parse_str)
         .transpose()
-        .map_err(|_| Stop::Refused(REFUSED.into()))
+        .map_err(|_| stopped_with(REFUSED))
 }
