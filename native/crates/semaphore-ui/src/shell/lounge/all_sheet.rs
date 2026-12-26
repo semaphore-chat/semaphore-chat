@@ -19,6 +19,7 @@ use crate::theme::SemTheme;
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use semaphore_core::servers::merge::ServerState;
 use semaphore_core::servers::{ServerId, scoped_tag};
 use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{self as t, SPACE_MD, SPACE_XS};
@@ -183,7 +184,7 @@ impl AllCommunitiesSheet {
         self
     }
 
-    /// A group's "Open" row: the server with nothing else to press (signed out, or none yet).
+    /// A group's "Open" or "Sign in" row: the server with nothing else to press (signed out, or none yet).
     pub fn on_server(
         mut self,
         handler: impl Fn(&ServerId, &mut Window, &mut App) + 'static,
@@ -302,7 +303,7 @@ impl RenderOnce for AllCommunitiesSheet {
                     Entry::Community { key, community, .. } => {
                         Some((key.clone(), community.name.clone()))
                     }
-                    Entry::Open { key, .. } => Some((key.clone(), OPEN_SERVER.to_owned())),
+                    Entry::Open { key, label, .. } => Some((key.clone(), (*label).to_owned())),
                     Entry::Heading(_) => None,
                 })
                 .chain(
@@ -332,9 +333,9 @@ impl RenderOnce for AllCommunitiesSheet {
                             .state(group.state.clone())
                             .into_any_element();
                     }
-                    Entry::Open { key, server } => {
+                    Entry::Open { key, server, label } => {
                         let (open, server) = (self.on_server.clone(), server.clone());
-                        let row = ListRow::new(SharedString::from(sheet_row_id(key)), OPEN_SERVER)
+                        let row = ListRow::new(SharedString::from(sheet_row_id(key)), *label)
                             .leading(Icon::new(LoungeIcon::LogOut))
                             .on_click(move |window, cx| {
                                 if let Some(open) = &open {
@@ -500,10 +501,18 @@ enum Entry {
     Open {
         key: String,
         server: ServerId,
+        label: &'static str,
     },
 }
 
-const OPEN_SERVER: &str = "Open";
+/// The row of a server with no community to press: it shows that server's screens.
+fn open_server_label(state: Option<&str>) -> &'static str {
+    if state.is_some() && state == ServerState::SignedOut.label() {
+        "Sign in"
+    } else {
+        "Open"
+    }
+}
 
 /// Each server's heading and its communities that match; a group the filter empties goes.
 fn grouped_entries(groups: &[SheetGroup], on_screen: &ServerId, query: &str) -> Vec<Entry> {
@@ -522,6 +531,7 @@ fn grouped_entries(groups: &[SheetGroup], on_screen: &ServerId, query: &str) -> 
             entries.push(Entry::Open {
                 key: scoped_tag(&group.server, "open"),
                 server: group.server.clone(),
+                label: open_server_label(group.state.as_deref()),
             });
         }
         entries.extend(shown.into_iter().map(|community| Entry::Community {

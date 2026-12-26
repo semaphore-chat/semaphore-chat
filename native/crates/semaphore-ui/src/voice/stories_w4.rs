@@ -140,6 +140,18 @@ fn incoming_server(_: &StoryEnv, _: &mut Window, cx: &mut App) -> AnyView {
     )
 }
 
+fn incoming_server_long(_: &StoryEnv, _: &mut Window, cx: &mut App) -> AnyView {
+    let ava = caller("Ava Chen", true);
+    incoming(
+        cx,
+        ring("Ava Chen", ava),
+        IncomingProps {
+            server: Some("The server with a name far longer than the banner can hold".into()),
+            ..IncomingProps::default()
+        },
+    )
+}
+
 fn incoming_group(_: &StoryEnv, _: &mut Window, cx: &mut App) -> AnyView {
     incoming(
         cx,
@@ -1171,6 +1183,7 @@ pub fn stories() -> Vec<Story> {
     vec![
         Story::new("voice-incoming", incoming_one),
         Story::new("voice-incoming-server", incoming_server),
+        Story::new("voice-incoming-server-long", incoming_server_long),
         Story::new("voice-incoming-group", incoming_group),
         Story::new("voice-incoming-long", incoming_long),
         Story::new("voice-incoming-accepting", incoming_accepting),

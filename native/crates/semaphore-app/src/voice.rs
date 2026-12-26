@@ -435,6 +435,13 @@ impl VoiceController for AppVoice {
     }
 }
 
+/// Before a join that takes over another server's call: the mute and deafen the person has
+/// there, on the core about to join. A moderator's mute there still holds here.
+pub async fn take_over_mute(core: &Core, muted: bool, deafened: bool) {
+    let _ = core.set_muted(muted || deafened).await;
+    let _ = core.set_deafened(deafened).await;
+}
+
 /// A chosen device, in the voice event log: `system-default` when the system picks.
 fn log_device(which: &str, id: Option<&str>) {
     log::debug!(

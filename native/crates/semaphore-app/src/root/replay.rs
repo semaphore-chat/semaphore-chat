@@ -233,9 +233,15 @@ impl AppRoot {
         if download.clip.is_none() {
             return;
         }
-        self.server_root.update(cx, |server, cx| {
-            server.mark_clip_downloading(download, on, cx)
-        });
+        let server = match &download.server {
+            Some(server) => self.server_root_of(server, cx),
+            None => Some(self.server_root.clone()),
+        };
+        if let Some(server) = server {
+            server.update(cx, |server, cx| {
+                server.mark_clip_downloading(download, on, cx)
+            });
+        }
     }
 }
 

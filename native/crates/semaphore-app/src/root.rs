@@ -728,7 +728,10 @@ impl AppRoot {
         self.server_root
             .update(cx, |server, _| server.services = Some(services));
         in_use::keep_fresh(cx, |this: &Self, cx| {
-            let signed_in = matches!(this.core(cx)?.session(), SessionState::SignedIn { .. });
+            let signed_in = this
+                .cores(cx)
+                .iter()
+                .any(|(_, core)| matches!(core.session(), SessionState::SignedIn { .. }));
             let services = this.services(cx).filter(|_| signed_in)?;
             Some(services.data_dir.clone())
         });
@@ -751,10 +754,10 @@ impl AppRoot {
                 let forward = self.startup.os_events();
                 let sink: lifecycle::OsEventSink = Arc::new(move |event| {
                     if let Some(forward) = &forward {
-                        forward.try_send(event.clone()).ok();
+                        forward.try_send(event).ok();
                     }
                     for core in &cores {
-                        let (core, event) = (core.clone(), event.clone());
+                        let core = core.clone();
                         exec.fire(async move { apply_os_event(&core, event) });
                     }
                 });
@@ -1033,7 +1036,12 @@ impl AppRoot {
         self.refresh_participant_menu(cx);
         // The channel list's watch buttons show what is watched.
         if let Some(shell) = &self.shell {
-            let watched = self.watched_streams();
+            // The watched streams are the call's: another server's lists don't show them.
+            let watched = if self.has_several() && self.call_server(cx) != self.server_id(cx) {
+                Default::default()
+            } else {
+                self.watched_streams()
+            };
             shell.update(cx, |shell, cx| shell.set_watched(watched, cx));
         }
         let soundboard = self.soundboard_bar(cx);
@@ -1072,7 +1080,11 @@ impl AppRoot {
         };
         let core = services.core.clone();
         let joining = channel_id.clone();
+        let held = self.held_mute(&core, cx);
         services.exec.fire(async move {
+            if let Some((muted, deafened)) = held {
+                crate::voice::take_over_mute(&core, muted, deafened).await;
+            }
             if let Err(error) = core.join_voice(joining).await {
                 log::warn!("joining voice: {error}");
             }
@@ -1199,7 +1211,7 @@ impl AppRoot {
 
     /// What the OS said, as the watcher would hand it over. The rig calls this directly.
     pub fn os_event(&self, event: OsEvent, cx: &App) {
-        self.retry_on_os_event(event.clone());
+        self.retry_on_os_event(event);
         self.every_core_hears(event, cx);
     }
 
@@ -1234,6 +1246,8 @@ impl AppRoot {
             return;
         };
         let saved = self.settings.get().server_name.clone();
+        // With several the list keeps what each was named; the server's own name doesn't replace it.
+        let listed = self.listed_name(cx);
         let (core, backend) = (services.core.clone(), services.backend.clone());
         let data_dir = services.data_dir.clone();
         self.list_job(
@@ -1243,7 +1257,8 @@ impl AppRoot {
                     let name = saved
                         .as_ref()
                         .filter(|saved| saved.url == url)
-                        .map(|saved| saved.name.as_str());
+                        .map(|saved| saved.name.as_str())
+                        .or(listed.as_deref());
                     servers::record_session(&data_dir, &core, &url, name);
                 }
                 if let Some(last_server) = last_server {
@@ -1783,8 +1798,12 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // A waiting server's shell has nothing to ask of the app.
+        // A waiting server's shell has nothing to ask of the app; where it went is caught up
+        // with when it is shown.
         if self.shell.as_ref() != Some(from) {
+            if matches!(event, ShellEvent::Navigated(_)) {
+                self.note_navigated_away(from, cx);
+            }
             return;
         }
         match event {
@@ -1903,7 +1922,8 @@ impl AppRoot {
     }
 
     fn sign_out(&mut self, cx: &mut Context<Self>) {
-        self.cancel_downloads(None, cx);
+        let only = self.has_several().then(|| self.server_id(cx));
+        self.cancel_downloads(only.as_ref(), cx);
         if let Some(services) = self.services(cx) {
             let core = services.core.clone();
             services.exec.fire(async move {
@@ -1926,10 +1946,8 @@ impl AppRoot {
                 | VoiceRequest::OpenCallView
                 | VoiceRequest::ToggleSoundboard(true)
                 | VoiceRequest::OpenParticipantMenu { .. }
-        ) && self.has_several()
-        {
-            let server = self.call_server(cx);
-            self.show_server(&server, window, cx);
+        ) {
+            self.show_call_server(window, cx);
         }
         match ask {
             VoiceRequest::OpenParticipantMenu { identity, position } => {
@@ -2151,7 +2169,7 @@ impl AppRoot {
     /// The narrow bar's "more": the screen share, which has no room on the bar, and settings.
     fn more_dialog(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let screen = self.stage_model(cx).controls().map(|c| c.screen);
-        let recording = self.core(cx).is_some_and(|core| {
+        let recording = self.call_core(cx).is_some_and(|core| {
             matches!(
                 core.voice().replay,
                 semaphore_core::model::ReplayState::Recording { .. }
@@ -2192,6 +2210,7 @@ impl AppRoot {
                                 capture
                                     .update(cx, |root, cx| {
                                         shut(root, cx);
+                                        root.show_call_server(window, cx);
                                         root.open_capture(window, cx);
                                     })
                                     .ok();

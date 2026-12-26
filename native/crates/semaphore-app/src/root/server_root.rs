@@ -101,6 +101,8 @@ pub struct ServerRoot {
     pub(super) pane_subscription: Option<Subscription>,
     /// The session's shell, for the route the inbox follows.
     pub(super) shell: Option<Entity<Shell>>,
+    /// The shell went somewhere while this server waited off screen.
+    pub(super) navigated_away: bool,
     pub(super) inbox: ServerInbox,
     pub(super) community: CommunityAdmin,
     pub(super) roles: Roles,
@@ -185,6 +187,7 @@ impl ServerRoot {
             pane: None,
             pane_subscription: None,
             shell: None,
+            navigated_away: false,
             inbox: ServerInbox::default(),
             community: CommunityAdmin::default(),
             roles: Roles::default(),

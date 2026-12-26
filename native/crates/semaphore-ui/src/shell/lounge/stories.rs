@@ -974,6 +974,11 @@ pub fn stories() -> Vec<Story> {
             servers: Some(several(2, &[], false)),
             ..sheet()
         }),
+        // A heading with too little room: the name is cut and "as ..." goes.
+        story!("all-communities-sheet-servers-long", || Scene {
+            servers: Some(several(2, &[None, Some("Reconnecting")], true)),
+            ..sheet()
+        }),
         story!("all-communities-sheet-servers-offline-signed-out", || {
             Scene {
                 servers: Some(several(

@@ -19,6 +19,7 @@ use crate::files::{self, WriteError};
 use gpui_kit::*;
 use semaphore_core::backend::{DownloadPause, FileWriteError, FileWriter};
 use semaphore_core::platform::CoreError;
+use semaphore_core::servers::ServerId;
 use semaphore_core::uploads::FileSaveError;
 use semaphore_ui::downloads as words;
 use semaphore_ui::kit::{Politeness, ToastRequest, TransferRow, TransferStack};
@@ -55,6 +56,8 @@ pub(super) struct Download {
     pub clip: Option<(String, Weak<()>)>,
     /// "Open externally": the finished file is opened, not announced.
     pub open: bool,
+    /// The server it was asked of, from the click to the end; the one on screen then, if unset.
+    pub server: Option<ServerId>,
 }
 
 impl Download {
@@ -66,6 +69,7 @@ impl Download {
             toast_id: None,
             clip: None,
             open: false,
+            server: None,
         }
     }
 
@@ -170,8 +174,9 @@ fn pause_words(why: DownloadPause) -> &'static str {
 #[derive(Default)]
 pub(super) struct Active {
     by_id: BTreeMap<u64, Running>,
-    /// Work with no row that signing out still stops (a replay saved from its dialog).
-    quiet: Vec<tokio::task::AbortHandle>,
+    /// Work with no row that signing out of its server still stops (a replay saved from its
+    /// dialog).
+    quiet: Vec<(ServerId, tokio::task::AbortHandle)>,
     /// Downloads up to this id were there when the stack was hidden.
     hidden_up_to: u64,
     stack: Option<Entity<TransferStack>>,
@@ -182,9 +187,9 @@ impl Active {
         self.by_id.insert(id, running);
     }
 
-    pub(super) fn stop_on_sign_out(&mut self, abort: tokio::task::AbortHandle) {
-        self.quiet.retain(|task| !task.is_finished());
-        self.quiet.push(abort);
+    pub(super) fn stop_on_sign_out(&mut self, server: ServerId, abort: tokio::task::AbortHandle) {
+        self.quiet.retain(|(_, task)| !task.is_finished());
+        self.quiet.push((server, abort));
     }
 
     fn ids(&self) -> Vec<u64> {
@@ -324,7 +329,8 @@ enum Update {
 impl AppRoot {
     /// Asks where to save `download`, then saves it. Cancelling does nothing; a dialog that can't
     /// open says so, with "Save to Downloads".
-    pub(super) fn download(&mut self, download: Download, cx: &mut Context<Self>) {
+    pub(super) fn download(&mut self, mut download: Download, cx: &mut Context<Self>) {
+        download.server.get_or_insert_with(|| self.server_id(cx));
         let chosen = crate::ask_save_path(&download.name, cx);
         cx.spawn(async move |this, cx| {
             let chosen = chosen.await;
@@ -354,7 +360,7 @@ impl AppRoot {
     /// says how it went.
     pub(super) fn save_bytes(
         &mut self,
-        download: Download,
+        mut download: Download,
         target: Target,
         cx: &mut Context<Self>,
     ) {
@@ -362,7 +368,11 @@ impl AppRoot {
         if download.is_stale() {
             return;
         }
-        let Some(services) = self.services(cx) else {
+        let server = download
+            .server
+            .get_or_insert_with(|| self.server_id(cx))
+            .clone();
+        let Some(services) = self.services_of(&server, cx) else {
             return;
         };
         let (core, handle) = (services.core.clone(), services.exec.handle().clone());
@@ -417,7 +427,12 @@ impl AppRoot {
         });
         let id = download.id;
         let mut running = Running::new(task.abort_handle(), download.clone());
-        running.server = Some(self.server_id(cx));
+        running.server = Some(
+            download
+                .server
+                .clone()
+                .unwrap_or_else(|| self.server_id(cx)),
+        );
         running.gate = gate_of_commit;
         self.downloads.insert(id, running);
         cx.spawn(async move |this, cx| {
@@ -572,12 +587,13 @@ impl AppRoot {
         only: Option<&semaphore_core::servers::ServerId>,
         cx: &mut Context<Self>,
     ) {
-        // The unshown saves aren't told apart by server: they stop only with a lone one.
-        if only.is_none() {
-            for abort in self.downloads.quiet.drain(..) {
+        self.downloads.quiet.retain(|(server, abort)| {
+            let stops = only.is_none_or(|only| only == server);
+            if stops {
                 abort.abort();
             }
-        }
+            !stops
+        });
         for id in self.downloads.ids() {
             if let Some(running) = self.downloads.by_id.get_mut(&id) {
                 if only.is_some() && running.server.as_ref() != only {
@@ -600,12 +616,19 @@ impl AppRoot {
             return;
         };
         self.show_downloads(cx);
+        // The session asked is its own server's, whatever is on screen.
         let signed_out = running.signed_out
-            || self.core(cx).is_some_and(|core| {
-                !matches!(
-                    core.session(),
-                    semaphore_core::model::SessionState::SignedIn { .. }
-                )
+            || match &download.server {
+                Some(server) => self.server_root_of(server, cx),
+                None => Some(self.server_root.clone()),
+            }
+            .is_none_or(|server| {
+                server.read(cx).core().is_some_and(|core| {
+                    !matches!(
+                        core.session(),
+                        semaphore_core::model::SessionState::SignedIn { .. }
+                    )
+                })
             });
         if signed_out {
             self.mark_clip_downloading(download, false, cx);

@@ -228,6 +228,10 @@ impl CallMemory {
         self.pending.take()
     }
 
+    fn drop_waiting(&mut self) {
+        self.pending = None;
+    }
+
     pub(super) fn waiting(&self) -> bool {
         self.pending.is_some()
     }
@@ -316,7 +320,10 @@ impl AppRoot {
         self.server_root
             .update(cx, |server, _| server.call_memory.signed_out(settings));
         self.call_written(cx);
-        self.call_refresh = None;
+        // The one timer is the call's: another server signing out leaves it running.
+        if self.call_server(cx) == self.server_id(cx) {
+            self.call_refresh = None;
+        }
     }
 
     fn call_rejoined(&mut self, room_id: String, cx: &mut Context<Self>) {
@@ -337,6 +344,12 @@ impl AppRoot {
             server.call_memory.take(&scope, now_ms(), settings)
         });
         self.call_written(cx);
+        // Looking at a server never takes the call from another: the saved one is dropped.
+        if self.call_held_elsewhere(cx) {
+            self.server_root
+                .update(cx, |server, _| server.call_memory.drop_waiting());
+            return;
+        }
         // The call's room is named on the app's bar.
         let name = &mut self.voice_channel_name;
         let ready = |call: &SavedCall| {
@@ -380,7 +393,8 @@ impl AppRoot {
         };
         let joins = self.joins(cx);
         let dm_group_id = call.room_id.clone();
-        exec.run(
+        self.run_for_server(
+            &exec,
             window,
             cx,
             async move { core.dm_call_has_others(dm_group_id).await },
@@ -391,6 +405,7 @@ impl AppRoot {
                     .is_some_and(|core| core.voice().status == VoiceStatus::Disconnected);
                 if !still_going(others)
                     || !idle
+                    || this.call_held_elsewhere(cx)
                     || this.joins(cx) != joins
                     || this.last_channel_scope(cx).as_ref() != Some(&scope)
                 {

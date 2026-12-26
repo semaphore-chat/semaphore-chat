@@ -601,8 +601,9 @@ impl ServerHeading {
 }
 
 impl RenderOnce for ServerHeading {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let role = cx.sem().role;
+        let line_height = window.line_height();
         let name = server_heading_name(
             &self.mark.name,
             self.username.as_deref(),
@@ -623,12 +624,35 @@ impl RenderOnce for ServerHeading {
             .px(px(SPACE_SM))
             .pt(px(SPACE_SM))
             .child(ServerDot::new(self.mark.clone()))
-            .child(line(self.mark.name.clone()).font_weight(FontWeight::BOLD))
-            .when_some(self.username, |row, username| {
-                row.child(line(format!("as {username}").into()).text_color(role.text_secondary))
-            })
+            // One line that wraps and clips: with too little room "as ..." goes to the second
+            // line, out of sight, rather than shrinking to a letter.
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .flex_wrap()
+                    .gap_x(px(SPACE_SM))
+                    .min_w_0()
+                    .h(line_height)
+                    .overflow_hidden()
+                    .child(
+                        line(self.mark.name.clone())
+                            .max_w_full()
+                            .font_weight(FontWeight::BOLD),
+                    )
+                    .when_some(self.username, |names, username| {
+                        names.child(
+                            div()
+                                .flex_none()
+                                .max_w_full()
+                                .truncate()
+                                .text_color(role.text_secondary)
+                                .child(format!("as {username}")),
+                        )
+                    }),
+            )
             .when_some(self.state, |row, state| {
-                row.child(div().flex_1()).child(
+                row.child(
                     div()
                         .flex_none()
                         .text_color(role.text_secondary)
@@ -867,7 +891,9 @@ impl RenderOnce for DockItem {
             .p(px((CONTROL_MD - AVATAR_MD) / 2.))
             .rounded(px(RADIUS_FULL))
             .border(px(RING))
-            .border_color(if self.current {
+            // A border paints over the children, so with a server mark the current ring is a
+            // child drawn before the mark instead.
+            .border_color(if self.current && self.server.is_none() {
                 sem.role.accent
             } else {
                 transparent_black()
@@ -883,6 +909,18 @@ impl RenderOnce for DockItem {
                     .when(self.reconnecting, |picture| picture.opacity(STATE_DISABLED))
                     .child(avatar),
             );
+        if self.current && self.server.is_some() {
+            button = button.child(
+                div()
+                    .absolute()
+                    .top(px(-RING))
+                    .left(px(-RING))
+                    .size(px(outer))
+                    .rounded_full()
+                    .border(px(RING))
+                    .border_color(sem.role.accent),
+            );
+        }
         if count > 0 {
             button = button.child(
                 div()
@@ -917,11 +955,16 @@ impl RenderOnce for DockItem {
             );
         }
         if let Some(server) = self.server {
+            // Outlined as the count badge is, so it parts from the current item's ring.
             button = button.child(
                 div()
                     .absolute()
-                    .left(px(-RING))
-                    .bottom(px(-RING))
+                    .left(px(-2. * RING))
+                    .bottom(px(-2. * RING))
+                    .flex()
+                    .rounded_full()
+                    .border(px(RING))
+                    .border_color(surface)
                     .child(ServerDot::new(server)),
             );
         }

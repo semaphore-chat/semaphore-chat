@@ -14,12 +14,13 @@ use super::{AppRoot, Restore, apply_os_event};
 use crate::OpenUrl;
 use crate::conversation::Hidden;
 use crate::files::AppMedia;
+use crate::runtime::Exec;
 use crate::services::{Other, Services};
 use crate::settings::Account;
 use gpui_kit::*;
 use semaphore_core::auth_forms::retry_delay;
 use semaphore_core::deep_links::AppLink;
-use semaphore_core::model::{LoadState, RestoreOutcome, SessionState, ViewKey};
+use semaphore_core::model::{LoadState, RestoreOutcome, SessionState, ViewKey, VoiceJoinOptions};
 use semaphore_core::platform::{CoreError, KeepAwake, Tray as _};
 use semaphore_core::servers::merge::{
     self, ServerCommunities, ServerState, ServerStatus, all_sheet_model, default_pins, dock_model,
@@ -29,9 +30,10 @@ use semaphore_core::{ConnectionState, Core, CoreEvent};
 use semaphore_platform_desktop::lifecycle::OsEvent;
 use semaphore_ui::kit::{ServerMark, emit_core_event};
 use semaphore_ui::nav::{DeepLink, Route};
-use semaphore_ui::shell::ServersView;
 use semaphore_ui::shell::lounge::{DockCommunity, DockPin, DockRest, SheetCommunity, SheetGroup};
+use semaphore_ui::shell::{ServersView, ShellEvent};
 use std::cell::RefCell;
+use std::future::Future;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -68,6 +70,10 @@ pub(super) struct Several {
     /// The list's names and saved communities, for a server that hasn't listed its own.
     listed: Vec<servers::ServerEntry>,
     pins: Vec<Pin>,
+    /// The room each server's call was last seen in, and whose was the latest to change: the
+    /// call's controls stay with that server after its call ends, until another has one.
+    rooms: std::collections::HashMap<ServerId, semaphore_core::model::VoiceRoom>,
+    call_of: Option<ServerId>,
     /// The start went to another server because the one on screen couldn't be reached.
     fell_back: bool,
 }
@@ -151,19 +157,118 @@ impl AppRoot {
             .collect()
     }
 
-    /// The server the call is on: the one on screen unless only another has one.
+    /// The server the call is on; with none, the one the last call was on. The one on screen
+    /// with one server, or before any call.
     pub(super) fn call_server(&self, cx: &App) -> ServerId {
-        let in_call: Vec<ServerId> = self
-            .cores(cx)
-            .into_iter()
+        let on_screen = self.server_id(cx);
+        let cores = self.cores(cx);
+        let in_call: Vec<&ServerId> = cores
+            .iter()
             .filter(|(_, core)| core.voice().room.is_some())
             .map(|(id, _)| id)
             .collect();
-        let on_screen = self.server_id(cx);
-        match in_call.contains(&on_screen) {
-            true => on_screen,
-            false => in_call.into_iter().next().unwrap_or(on_screen),
+        let latest = self.several.call_of.as_ref();
+        if let Some(latest) = latest.filter(|latest| in_call.contains(latest)) {
+            return latest.clone();
         }
+        if in_call.contains(&&on_screen) {
+            return on_screen;
+        }
+        if let Some(other) = in_call.first() {
+            return (*other).clone();
+        }
+        latest
+            .filter(|latest| cores.iter().any(|(id, _)| id == *latest))
+            .cloned()
+            .unwrap_or(on_screen)
+    }
+
+    /// Notes which server's call changed last.
+    fn follow_call(&mut self, id: &ServerId, cx: &App) {
+        let room = self
+            .cores(cx)
+            .into_iter()
+            .find(|(known, _)| known == id)
+            .and_then(|(_, core)| core.voice().room);
+        match room {
+            Some(room) => {
+                if self.several.rooms.insert(id.clone(), room.clone()) != Some(room) {
+                    self.several.call_of = Some(id.clone());
+                }
+            }
+            None => {
+                self.several.rooms.remove(id);
+            }
+        }
+    }
+
+    /// Shows the server the call is on, for what opens one of its screens.
+    pub(super) fn show_call_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.has_several() {
+            let server = self.call_server(cx);
+            self.show_server(&server, window, cx);
+        }
+    }
+
+    /// A server's stack, on screen or waiting; `None` once it is gone.
+    pub(super) fn server_root_of(&self, id: &ServerId, cx: &App) -> Option<Entity<ServerRoot>> {
+        if *id == self.server_id(cx) {
+            return Some(self.server_root.clone());
+        }
+        self.seat(id, cx)
+            .map(|index| self.several.parked[index].server_root.clone())
+    }
+
+    pub(super) fn services_of(&self, id: &ServerId, cx: &App) -> Option<Rc<Services>> {
+        self.server_root_of(id, cx)?.read(cx).services.clone()
+    }
+
+    /// [`Exec::run`] for what the server on screen was asked: the answer acts on that server,
+    /// wherever the screen has gone meanwhile, and on nothing once it is gone.
+    pub(super) fn run_for_server<R: Send + 'static>(
+        &self,
+        exec: &Exec,
+        window: &Window,
+        cx: &mut Context<Self>,
+        work: impl Future<Output = R> + Send + 'static,
+        done: impl FnOnce(&mut Self, R, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let server = self.server_id(cx);
+        exec.run(window, cx, work, move |this, result, window, cx| {
+            this.with_server(&server, cx, |this, cx| done(this, result, window, cx));
+        });
+    }
+
+    /// Whether a server other than the one on screen holds a call.
+    pub(super) fn call_held_elsewhere(&self, cx: &App) -> bool {
+        let on_screen = self.server_id(cx);
+        self.cores(cx)
+            .into_iter()
+            .any(|(id, core)| id != on_screen && core.voice().room.is_some())
+    }
+
+    /// Mute and deafen are the person's own, on this computer: what they are in the call another
+    /// server than `core`'s holds. A moderator's mute is that server's and isn't part of it.
+    pub(super) fn held_mute(&self, core: &Arc<Core>, cx: &App) -> Option<(bool, bool)> {
+        self.cores(cx)
+            .into_iter()
+            .find(|(_, other)| !Arc::ptr_eq(other, core) && other.voice().room.is_some())
+            .map(|(_, other)| other.own_mute())
+    }
+
+    /// `options` for a call on `core` that takes over from another server's: it never opens a
+    /// microphone, or ears, that the person had shut there.
+    pub(super) fn keeping_mute(
+        &self,
+        mut options: VoiceJoinOptions,
+        core: &Arc<Core>,
+        cx: &App,
+    ) -> VoiceJoinOptions {
+        if let Some((muted, deafened)) = self.held_mute(core, cx) {
+            options.muted |= muted || deafened;
+            options.deafened |= deafened;
+        }
+        options
     }
 
     /// The core the call's controls talk to.
@@ -217,6 +322,19 @@ impl AppRoot {
             Some((url, _)) => self.saved_server_label(url),
             None => String::new(),
         }
+    }
+
+    /// The list's name for the server on screen, with several.
+    pub(super) fn listed_name(&self, cx: &App) -> Option<String> {
+        if !self.has_several() {
+            return None;
+        }
+        let id = self.server_id(cx);
+        self.several
+            .listed
+            .iter()
+            .find(|entry| entry.id == id)
+            .and_then(|entry| entry.name.clone())
     }
 
     /// Takes a second (third, ...) server: its core set up as the first one's was, its events
@@ -390,6 +508,8 @@ impl AppRoot {
             core.set_focused(false);
         }
         self.ptt_release(cx);
+        self.stop_mic_test(cx);
+        self.stop_camera_test(cx);
         if let Some(players) = &self.players {
             players.stop_all(cx);
         }
@@ -405,12 +525,14 @@ impl AppRoot {
         }
         let left = self.server_id(cx);
         self.swap_seat(index);
+        // The arriving server's tries: the screen for waiting takes them over, below. Dropped
+        // before the slot gets the leaving server's.
+        self.several.parked[index].restoring = None;
         if was_restoring {
             self.several.parked[index].restore = Restore::Idle;
             self.restore_parked(&left, window, cx);
         }
         // Arriving.
-        self.several.parked[index].restoring = None;
         if let Some(media) = self.media(cx)
             && cx.has_global::<semaphore_ui::kit::AvatarImages>()
         {
@@ -436,9 +558,36 @@ impl AppRoot {
         self.refresh_dictionary(cx);
         self.refresh_stage(cx);
         self.route_pending_link(cx);
+        self.catch_up_navigation(window, cx);
         self.push_servers_view(cx);
         cx.notify();
         true
+    }
+
+    /// Its shell went somewhere while it waited (an answer to something asked before the
+    /// switch): the rest of the app follows now.
+    fn catch_up_navigation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let away = self
+            .server_root
+            .update(cx, |server, _| std::mem::take(&mut server.navigated_away));
+        if let Some(shell) = self.shell.clone().filter(|_| away) {
+            let route = shell.read(cx).nav().current().clone();
+            self.on_shell_event(&shell, &ShellEvent::Navigated(route), window, cx);
+        }
+    }
+
+    /// A waiting server's shell went somewhere.
+    pub(super) fn note_navigated_away(
+        &mut self,
+        shell: &Entity<semaphore_ui::Shell>,
+        cx: &mut App,
+    ) {
+        for seat in &self.several.parked {
+            if seat.shell.as_ref() == Some(shell) {
+                seat.server_root
+                    .update(cx, |server, _| server.navigated_away = true);
+            }
+        }
     }
 
     fn swap_seat(&mut self, index: usize) {
@@ -462,8 +611,8 @@ impl AppRoot {
         swap(&mut self.server_change, &mut seat.server_change);
     }
 
-    /// Runs what reads and writes "the server's" fields for a waiting one. Nothing that draws
-    /// or asks the window belongs in `run`.
+    /// Runs what reads and writes "the server's" fields for `id`, on screen or waiting; nothing
+    /// if it is gone. Nothing that draws belongs in `run`.
     pub(super) fn with_server(
         &mut self,
         id: &ServerId,
@@ -476,7 +625,8 @@ impl AppRoot {
                 run(self, cx);
                 self.swap_seat(index);
             }
-            None => run(self, cx),
+            None if *id == self.server_id(cx) => run(self, cx),
+            None => {}
         }
     }
 
@@ -502,6 +652,13 @@ impl AppRoot {
         event: &CoreEvent,
         cx: &mut Context<Self>,
     ) {
+        if self.has_several()
+            && let CoreEvent::ViewChanged {
+                view: ViewKey::Voice,
+            } = event
+        {
+            self.follow_call(id, cx);
+        }
         if *id == self.server_id(cx) {
             self.on_core(event, cx);
         } else {
@@ -908,7 +1065,6 @@ impl AppRoot {
                 continue;
             };
             let core = services.core.clone();
-            let event = event.clone();
             services
                 .exec
                 .fire(async move { apply_os_event(&core, event) });
@@ -938,8 +1094,11 @@ impl AppRoot {
             return None;
         }
         self.several.parked.iter().find_map(|seat| {
-            seat.shell.as_ref()?;
-            let id = seat.server_root.read(cx).id.clone();
+            let server = seat.server_root.read(cx);
+            if !matches!(server.core()?.session(), SessionState::SignedIn { .. }) {
+                return None;
+            }
+            let id = server.id.clone();
             let name = self.server_name(&id, cx);
             Some((id, name))
         })

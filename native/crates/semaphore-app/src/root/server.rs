@@ -237,16 +237,24 @@ impl AppRoot {
 
     // ---- The dialog in Settings. ----
 
+    /// Each server is pinned to its address: with several, "Change server" says so and does
+    /// nothing, wherever it is pressed. Adding and removing them is its own screen.
+    pub(super) fn refuse_change_server(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.has_several() {
+            return false;
+        }
+        let message = "Changing a server's address isn't possible with several servers";
+        self.toasts()
+            .show(semaphore_ui::kit::ToastRequest::new(message), cx);
+        true
+    }
+
     /// "Change server" in Settings › Desktop app.
     pub(super) fn open_change_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.server_change.dialog.is_some() {
             return;
         }
-        // Each server is pinned to its address; adding and removing them is its own screen.
-        if self.has_several() {
-            let message = "Changing a server's address isn't possible with several servers";
-            self.toasts()
-                .show(semaphore_ui::kit::ToastRequest::new(message), cx);
+        if self.refuse_change_server(cx) {
             return;
         }
         let Some(url) = self
@@ -309,7 +317,8 @@ impl AppRoot {
             });
         }
         let (core, exec) = (services.core.clone(), services.exec.clone());
-        exec.run(
+        self.run_for_server(
+            &exec,
             window,
             cx,
             async move { core.test_server(url).await },
@@ -386,7 +395,8 @@ impl AppRoot {
                 dialog.set_phase(ChangeServerPhase::SigningOut, cx)
             });
         }
-        exec.run(
+        self.run_for_server(
+            &exec,
             window,
             cx,
             async move { core.sign_out().await },
@@ -447,6 +457,9 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.refuse_change_server(cx) {
+            return;
+        }
         // A sign-in still on its way would end on the server being left.
         self.cancel_restore(cx);
         let current = self.server.as_ref().map(|(url, _)| url.clone());
@@ -528,7 +541,8 @@ impl AppRoot {
             )
         });
         let auth = auth.downgrade();
-        exec.run(
+        self.run_for_server(
+            &exec,
             window,
             cx,
             async move { core.test_server(url).await },

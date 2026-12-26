@@ -89,7 +89,8 @@ impl AppRoot {
     fn uploading(&self, cx: &App) -> bool {
         cx.try_global::<Preparing>()
             .is_some_and(|preparing| Arc::strong_count(&preparing.held) > 1)
-            || self.core(cx).is_some_and(|core| {
+            // Any server's: quitting ends them all.
+            || self.cores(cx).iter().any(|(_, core)| {
                 core.outgoing()
                     .files
                     .iter()

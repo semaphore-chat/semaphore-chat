@@ -781,7 +781,9 @@ fn nothing_is_opened_after_sign_out(cx: &mut TestAppContext) {
     let release = start(cx, &rig, &runtime, subject, Target::ToOpen(path.clone()));
     let quiet = runtime.spawn(std::future::pending::<()>());
     rig.root.update(cx, |root, cx| {
-        root.downloads.stop_on_sign_out(quiet.abort_handle());
+        let server = root.server_id(cx);
+        root.downloads
+            .stop_on_sign_out(server, quiet.abort_handle());
         root.sign_out(cx);
     });
     let _ = release.send(());

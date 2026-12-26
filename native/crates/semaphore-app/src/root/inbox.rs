@@ -362,9 +362,19 @@ impl AppRoot {
                 self.play_sound_preview(*rate, samples)
             }
             ServerEvent::SoundPreviewStopped => self.stop_playing_preview(),
-            ServerEvent::InviteCardDismissed => self.keep_invite_dismissed(cx),
-            ServerEvent::ClipDownload(download) => self.download(download.clone(), cx),
-            ServerEvent::StopOnSignOut(abort) => self.downloads.stop_on_sign_out(abort.clone()),
+            ServerEvent::InviteCardDismissed => {
+                let server = from.read(cx).id.clone();
+                self.with_server(&server, cx, |this, cx| this.keep_invite_dismissed(cx))
+            }
+            ServerEvent::ClipDownload(download) => {
+                let mut download = download.clone();
+                download.server = Some(from.read(cx).id.clone());
+                self.download(download, cx)
+            }
+            ServerEvent::StopOnSignOut(abort) => {
+                let server = from.read(cx).id.clone();
+                self.downloads.stop_on_sign_out(server, abort.clone())
+            }
         }
     }
 
