@@ -17,6 +17,7 @@ import { CreateFileUploadDto } from './dto/create-file-upload.dto';
 import { UploadFileBodyDto } from './dto/upload-file-body.dto';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { RemoveUnstoredUploadInterceptor } from './remove-unstored-upload.interceptor';
+import { UploadSizeInterceptor } from './upload-size.interceptor';
 
 import { JwtAuthGuard } from '@/auth/jwt-auth.guard';
 import { AuthenticatedRequest } from '@/types';
@@ -30,7 +31,11 @@ export class FileUploadController {
   constructor(private readonly fileUploadService: FileUploadService) {}
 
   @Post()
-  @UseInterceptors(FileInterceptor('file'), RemoveUnstoredUploadInterceptor)
+  @UseInterceptors(
+    UploadSizeInterceptor,
+    FileInterceptor('file'),
+    RemoveUnstoredUploadInterceptor,
+  )
   @ApiConsumes('multipart/form-data')
   @ApiBody({ type: UploadFileBodyDto })
   @ApiCreatedResponse({ type: FileUploadResponseDto })

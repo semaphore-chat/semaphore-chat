@@ -62,7 +62,7 @@ Tests different resource types:
 
 ### 5. Validation Tests
 Test error cases:
-- **File Too Large** (>500MB) → 413 Payload Too Large
+- **File Too Large** (over the instance's "Max file size") → 413 Payload Too Large
 - **Wrong MIME Type** (PDF as emoji) → 422 Unprocessable Entity
 - **Exceeds Resource Limit** (>10MB avatar) → 422 Unprocessable Entity
 
@@ -70,10 +70,7 @@ Test error cases:
 
 | Resource Type | Max Size | Allowed Types |
 |--------------|----------|---------------|
-| MESSAGE_ATTACHMENT (video) | 500MB | video/* |
-| MESSAGE_ATTACHMENT (image) | 25MB | image/* |
-| MESSAGE_ATTACHMENT (audio) | 50MB | audio/* |
-| MESSAGE_ATTACHMENT (docs) | 100MB | application/*, text/* |
+| MESSAGE_ATTACHMENT | The instance's "Max file size" (1GB by default, up to 2047MB) | image/*, video/*, audio/*, documents, archives |
 | USER_AVATAR | 10MB | image/* (JPEG, PNG, GIF, WebP) |
 | USER_BANNER | 10MB | image/* (JPEG, PNG, GIF, WebP) |
 | COMMUNITY_AVATAR | 25MB | image/* |

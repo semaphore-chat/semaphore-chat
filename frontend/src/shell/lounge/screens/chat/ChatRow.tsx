@@ -51,6 +51,7 @@ import type { SeenBy } from '../../../../data/chat/seenBy';
 import { useReactionPeople, type ReactionPerson } from '../../../../data/chat/useReactionPeople';
 import { userControllerGetUserByIdOptions } from '../../../../api-client/@tanstack/react-query.gen';
 import { useAuthenticatedFile, useAuthenticatedImage } from '../../../../hooks/useAuthenticatedFile';
+import { MAX_ORIGINAL_PREVIEW_BYTES } from '../../../../constants/messages';
 import { useMessagePermissions } from '../../../../hooks/useMessagePermissions';
 import { useAuthorColour } from '../../../../data/roleStyles';
 import { useMessageActions } from '../../../../data/chat/useMessageActions';
@@ -230,8 +231,13 @@ function FileAttachment({ file, message }: { file: AttachmentView; message?: Mes
   const busy = useAttachmentBusy(opener, file.id);
   // Only a raster picture the opener would show is drawn (its thumbnail, falling back to the file). Any other type,
   // an SVG or a "picture" whose type says otherwise, is a file tile: nothing fetched until pressed, then downloaded.
-  const drawn = file.kind === 'image' && attachmentAction(file.mimeType) === 'open';
-  const { blobUrl } = useAuthenticatedFile(drawn ? file.id : null, { fetchThumbnail: true });
+  const picture = file.kind === 'image' && attachmentAction(file.mimeType) === 'open';
+  const { blobUrl, error } = useAuthenticatedFile(picture ? file.id : null, {
+    fetchThumbnail: true,
+    originalSize: file.size,
+  });
+  // A picture too large to stand in for its missing thumbnail is a file tile.
+  const drawn = picture && !(error && file.size > MAX_ORIGINAL_PREVIEW_BYTES);
   return (
     <AttachmentTile
       kind={drawn ? 'image' : 'file'}

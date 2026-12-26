@@ -1,9 +1,10 @@
 import { stripBidiControls } from '@/common/utils/bidi.utils';
 import {
   BadRequestException,
+  HttpException,
+  HttpStatus,
   Injectable,
   UnprocessableEntityException,
-  PayloadTooLargeException,
   NotFoundException,
   ForbiddenException,
   Logger,
@@ -36,7 +37,8 @@ import { SOUNDBOARD_SOUND_MAX_DURATION_SECONDS } from './validators/strategies/s
 import { FfmpegProvider } from '@/livekit/providers/ffmpeg.provider';
 import { UserEntity } from '@/user/dto/user-response.dto';
 import { FileUploadResponseDto } from './dto/file-upload-response.dto';
-import { normaliseMimeType } from '@/file/file-disposition';
+import { FALLBACK_MIME_TYPE, normaliseMimeType } from '@/file/file-disposition';
+import { uploadRefused } from './upload-refused';
 import { IMAGE_DECODE_MAX_BYTES } from '@/common/constants/media-limits.constant';
 
 /** Uploads of these types get a generated thumbnail, best-effort. */
@@ -149,13 +151,7 @@ export class FileUploadService {
       if (!quotaCheck.canUpload) {
         // Delete file from disk before throwing error
         await this.cleanupFile(file.path);
-        throw new PayloadTooLargeException(
-          quotaCheck.message || 'Storage quota exceeded',
-          {
-            description: 'Payload Too Large',
-            errorCode: ErrorCode.STORAGE_QUOTA_EXCEEDED,
-          },
-        );
+        throw uploadRefused(quotaCheck.message || 'Storage quota exceeded');
       }
 
       // Validate file using strategy pattern
@@ -186,13 +182,7 @@ export class FileUploadService {
         !(await this.storageQuotaService.reserveStorage(user.id, file.size))
       ) {
         await this.cleanupFile(file.path);
-        throw new PayloadTooLargeException(
-          'Upload would exceed storage quota',
-          {
-            description: 'Payload Too Large',
-            errorCode: ErrorCode.STORAGE_QUOTA_EXCEEDED,
-          },
-        );
+        throw uploadRefused('Upload would exceed storage quota');
       }
       const releaseReservation = () =>
         this.storageQuotaService
@@ -212,8 +202,17 @@ export class FileUploadService {
         throw checksumError;
       }
 
-      // Determine file type from MIME type
-      const fileType = this.getFileTypeFromMimeType(file.mimetype);
+      // Images too large for a thumbnail are stored as plain files, which
+      // clients offer to download and do not draw.
+      const plainImage =
+        file.mimetype.startsWith('image/') &&
+        file.size > IMAGE_DECODE_MAX_BYTES;
+      const mimeType = plainImage
+        ? FALLBACK_MIME_TYPE
+        : normaliseMimeType(file.mimetype);
+      const fileType = plainImage
+        ? FileType.OTHER
+        : this.getFileTypeFromMimeType(file.mimetype);
 
       // For S3, stream the staged tmp file up to the bucket now, before
       // creating the DB record — a failed upload must never produce an
@@ -226,7 +225,7 @@ export class FileUploadService {
           await provider.writeStream(
             objectKey,
             this.storageService.createReadStream(file.path),
-            { contentType: file.mimetype },
+            { contentType: mimeType },
           );
         } catch (uploadError) {
           await this.cleanupFile(file.path);
@@ -242,9 +241,7 @@ export class FileUploadService {
         // clients can reserve an attachment's box before it loads.
         // Best-effort: a failed probe leaves both columns null and never
         // fails the upload.
-        const tooBigToDecode =
-          fileType === FileType.IMAGE && file.size > IMAGE_DECODE_MAX_BYTES;
-        const dimensions = tooBigToDecode
+        const dimensions = plainImage
           ? null
           : await this.mediaDimensionsService.read(file.path, file.mimetype);
 
@@ -257,7 +254,7 @@ export class FileUploadService {
               resourceId,
             ),
             filename: this.sanitizeFilename(file.originalname),
-            mimeType: normaliseMimeType(file.mimetype),
+            mimeType,
             fileType,
             size: file.size,
             width: dimensions?.width ?? null,
@@ -273,17 +270,16 @@ export class FileUploadService {
         // responding, so the metadata clients receive carries
         // hasThumbnail: true. Failure (including an image that needs no
         // thumbnail) is non-fatal — the upload succeeds without one.
-        const finalRecord =
-          THUMBNAIL_FILE_TYPES[fileType] && !tooBigToDecode
-            ? ((await this.generateThumbnail(
-                file.path,
-                fileRecord.id,
-                storageType,
-                fileType,
-                file.mimetype,
-                dimensions,
-              )) ?? fileRecord)
-            : fileRecord;
+        const finalRecord = THUMBNAIL_FILE_TYPES[fileType]
+          ? ((await this.generateThumbnail(
+              file.path,
+              fileRecord.id,
+              storageType,
+              fileType,
+              file.mimetype,
+              dimensions,
+            )) ?? fileRecord)
+          : fileRecord;
 
         // The local tmp copy is only scratch space for S3 uploads (ffmpeg
         // thumbnailing needed it above) — safe to remove now. For LOCAL,
@@ -309,8 +305,9 @@ export class FileUploadService {
       // Ensure file is cleaned up on any error
       if (
         error instanceof UnprocessableEntityException ||
-        error instanceof PayloadTooLargeException ||
-        error instanceof BadRequestException
+        error instanceof BadRequestException ||
+        (error instanceof HttpException &&
+          error.getStatus() === Number(HttpStatus.PAYLOAD_TOO_LARGE))
       ) {
         throw error; // Already cleaned up and has proper message
       }

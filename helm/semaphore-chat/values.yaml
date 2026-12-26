@@ -262,9 +262,8 @@ ingress:
     nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
     nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
     nginx.ingress.kubernetes.io/proxy-connect-timeout: "60"
-    # File upload size: the highest "Max file size" an admin can set (2047 MB)
-    # plus overhead. The instance's own limit is the backend's to check.
-    nginx.ingress.kubernetes.io/proxy-body-size: "2048m"
+    # Request body size for everything but uploads (see uploadBodySize)
+    nginx.ingress.kubernetes.io/proxy-body-size: "512m"
     # WebSocket upgrade headers for Socket.IO and LiveKit
     nginx.ingress.kubernetes.io/websocket-services: "semaphore-backend"
     # Cookie-based sticky sessions (required for multi-replica Socket.IO)
@@ -274,6 +273,12 @@ ingress:
     nginx.ingress.kubernetes.io/affinity-mode: "persistent"
     # Additional annotations for your use case
     # nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+
+  # Request body size of the upload route (/api/file-upload), which gets its
+  # own Ingress when className contains "nginx". The default takes the highest
+  # "Max file size" an admin can set (2047 MB) plus overhead; the instance's own
+  # limit is the backend's to check.
+  uploadBodySize: "2048m"
 
   hosts:
     - host: semaphore.local

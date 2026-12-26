@@ -142,6 +142,26 @@ describe('FileUploadService', () => {
         }));
       });
 
+      it('stores it as a plain file that keeps its name', async () => {
+        databaseService.file.create.mockResolvedValue(
+          FileFactory.build({ fileType: FileType.OTHER }),
+        );
+
+        await service.uploadFile(
+          { ...mockFile, size: 50 * 1024 * 1024 + 1 },
+          { resourceType: ResourceType.MESSAGE_ATTACHMENT },
+          mockUser,
+        );
+
+        expect(databaseService.file.create).toHaveBeenCalledWith({
+          data: expect.objectContaining({
+            filename: 'test.png',
+            mimeType: 'application/octet-stream',
+            fileType: FileType.OTHER,
+          }),
+        });
+      });
+
       it('stores a very large image without decoding it', async () => {
         databaseService.file.create.mockResolvedValue(
           FileFactory.build({ fileType: FileType.IMAGE }),
