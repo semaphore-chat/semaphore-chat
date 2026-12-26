@@ -84,6 +84,9 @@ describe('OIDC accounts migration (e2e)', () => {
         'SELECT "passwordSignIn" FROM "InstanceSettings"',
       ),
     ).resolves.toEqual([{ passwordSignIn: true }]);
+    // Today's app needs today's schema
+    const later = all.filter((entry) => entry > MIGRATION);
+    if (later.length) await query(connectionString, ...later.map(sqlOf));
     process.env.DATABASE_URL = connectionString;
     app = await createE2eApp();
     for (const { username, password } of accounts) {
