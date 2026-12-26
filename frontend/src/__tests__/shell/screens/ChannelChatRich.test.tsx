@@ -117,7 +117,7 @@ const touch = vi.hoisted(() => ({ current: true }));
 vi.mock('../../../data/touchFirst', () => ({ useTouchFirst: () => touch.current }));
 
 // Files: every fetch answers at once with a blob address named after the file (thumbnail or whole).
-const files = vi.hoisted(() => ({ asked: [] as string[], fail: new Set<string>() }));
+const files = vi.hoisted(() => ({ asked: [] as string[], fail: new Set<string>(), reached: [] as string[] }));
 vi.mock('../../../hooks/useAuthenticatedFile', () => ({
   useAuthenticatedFile: (id: string | null, options: { fetchThumbnail?: boolean } = {}) => {
     if (id !== null) files.asked.push(`${id}${options.fetchThumbnail ? ':thumb' : ''}`);
@@ -143,7 +143,10 @@ vi.mock('../../../contexts/AvatarCacheContext', async (importOriginal) => {
 });
 // Whether a file can be read by its address (fails for `files.fail`).
 vi.mock('../../../utils/fileDownload', () => ({
-  ensureFileReachable: (id: string) => (files.fail.has(id) ? Promise.reject(new Error('nope')) : Promise.resolve()),
+  ensureFileReachable: (id: string) => {
+    files.reached.push(id);
+    return files.fail.has(id) ? Promise.reject(new Error('nope')) : Promise.resolve();
+  },
 }));
 // The opener: what a press downloads or opens is recorded (its own rules are tested in useAttachmentOpener.test.ts).
 const opened = vi.hoisted(() => ({ files: [] as Array<{ id: string; mimeType?: string }> }));
@@ -462,6 +465,41 @@ describe('ChannelChat rich rows', () => {
     await user.click(within(viewer).getByRole('button', { name: 'Download gone.png' }));
     expect(opened.files.map((f) => f.id)).toEqual(['f-gone']);
     files.fail.delete('f-gone');
+  });
+
+  it('the viewer asks that a large picture is there before drawing it from its address', async () => {
+    files.asked = [];
+    files.reached = [];
+    const big = 30 * 1024 * 1024;
+    const { user } = setup([
+      createMessage({
+        id: 'm-big',
+        authorId: 'u-aiko',
+        spans: words('big'),
+        attachments: [file('f-big', 'big.png', 'image/png', { size: big }), file('f-big2', 'no.png', 'image/png', { size: big })] as never,
+      }),
+    ]);
+    files.fail.add('f-big2');
+    await user.click(screen.getByRole('button', { name: 'Open image big.png' }));
+    const viewer = await screen.findByRole('dialog', { name: 'big.png' });
+    expect(await within(viewer).findByRole('img', { name: 'big.png' })).toHaveAttribute('src', expect.stringMatching(/\/file\/f-big$/));
+    expect(files.reached).toEqual(['f-big']);
+    await user.keyboard('{ArrowRight}');
+    await waitFor(() => expect(screen.getByRole('dialog')).toHaveTextContent("Couldn't load the picture"));
+    expect(within(screen.getByRole('dialog')).queryByRole('img', { name: 'no.png' })).toBeNull();
+    files.fail.delete('f-big2');
+  });
+
+  it('audio that stops playing and cannot be read again becomes its download row', async () => {
+    const { user } = setup([
+      createMessage({ id: 'm-cut', authorId: 'u-aiko', spans: words('cut'), attachments: [file('f-cut', 'cut.ogg', 'audio/ogg')] as never }),
+    ]);
+    await user.click(screen.getByRole('button', { name: 'Play audio cut.ogg, 2 KB' }));
+    await waitFor(() => expect(document.querySelector('audio')).not.toBeNull());
+    files.fail.add('f-cut');
+    fireEvent.error(document.querySelector('audio')!);
+    expect(await screen.findByRole('button', { name: 'Download cut.ogg, 2 KB' })).toBeInTheDocument();
+    files.fail.delete('f-cut');
   });
 
   it('audio that cannot be fetched becomes its download row', async () => {

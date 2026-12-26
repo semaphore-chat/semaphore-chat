@@ -167,7 +167,11 @@ describe('FileController', () => {
 
       service.findOne.mockResolvedValue(mockFile as any);
 
-      const result = await controller.getFileThumbnail(fileId, mockResponse);
+      const result = await controller.getFileThumbnail(
+        fileId,
+        mockRequest(),
+        mockResponse,
+      );
 
       expect(storageService.getProvider).toHaveBeenCalledWith(
         StorageType.LOCAL,
@@ -176,6 +180,7 @@ describe('FileController', () => {
         '/uploads/thumbnails/file-video.jpg',
       );
       expect(mockResponse.set).toHaveBeenCalledWith({
+        ETag: '"file-video-thumbnail"',
         'Content-Type': 'image/jpeg',
         'X-Content-Type-Options': 'nosniff',
         'Content-Security-Policy': "default-src 'none'; sandbox",
@@ -196,7 +201,7 @@ describe('FileController', () => {
 
       service.findOne.mockResolvedValue(mockFile as any);
 
-      await controller.getFileThumbnail(fileId, mockResponse);
+      await controller.getFileThumbnail(fileId, mockRequest(), mockResponse);
 
       expect(storageService.getProvider).toHaveBeenCalledWith(StorageType.S3);
       expect(mockProvider.getReadStream).toHaveBeenCalledWith(
@@ -213,7 +218,11 @@ describe('FileController', () => {
       service.findOne.mockResolvedValue(mockFile as any);
 
       await expect(
-        controller.getFileThumbnail('file-no-thumb', mockResponse),
+        controller.getFileThumbnail(
+          'file-no-thumb',
+          mockRequest(),
+          mockResponse,
+        ),
       ).rejects.toThrow(NotFoundException);
     });
 
@@ -221,7 +230,7 @@ describe('FileController', () => {
       service.findOne.mockResolvedValue(null as any);
 
       await expect(
-        controller.getFileThumbnail('missing', mockResponse),
+        controller.getFileThumbnail('missing', mockRequest(), mockResponse),
       ).rejects.toThrow(NotFoundException);
     });
   });
@@ -813,6 +822,97 @@ describe('FileController', () => {
       } as any);
       const result = await controller.getFileMetadata('f1');
       expect(result.filename).toBe('reportgnp.exe');
+    });
+  });
+
+  describe('validators', () => {
+    const file = {
+      id: 'f1',
+      filename: 'a.bin',
+      mimeType: 'application/octet-stream',
+      size: 100,
+      storageType: StorageType.S3,
+      storagePath: 'uploads/a.bin',
+      thumbnailPath: 'thumbnails/f1.jpg',
+    } as any;
+    const asking = (headers: Record<string, string>): Request =>
+      ({ headers }) as unknown as Request;
+    const etag = '"f1-100"';
+
+    beforeEach(() => service.findOne.mockResolvedValue(file));
+
+    it('sends a strong ETag of the file and its size', async () => {
+      await controller.getFile('f1', asking({}), mockResponse);
+      expect(mockResponse.set).toHaveBeenCalledWith(
+        expect.objectContaining({ ETag: etag }),
+      );
+    });
+
+    it('serves the range when If-Range names this file', async () => {
+      await controller.getFile(
+        'f1',
+        asking({ range: 'bytes=10-', 'if-range': etag }),
+        mockResponse,
+      );
+      expect(mockResponse.status).toHaveBeenCalledWith(206);
+      expect(mockProvider.getReadStream).toHaveBeenCalledWith('uploads/a.bin', {
+        start: 10,
+        end: 99,
+      });
+    });
+
+    it.each(['"f1-99"', `W/${etag}`, 'Sat, 26 Dec 2026 00:00:00 GMT'])(
+      'sends all of the file when If-Range is %s',
+      async (ifRange) => {
+        await controller.getFile(
+          'f1',
+          asking({ range: 'bytes=10-', 'if-range': ifRange }),
+          mockResponse,
+        );
+        expect(mockResponse.status).not.toHaveBeenCalled();
+        expect(mockProvider.getReadStream).toHaveBeenCalledWith(
+          'uploads/a.bin',
+        );
+      },
+    );
+
+    it.each([etag, `W/${etag}`, `"other", ${etag}`, '*'])(
+      'answers 304 for If-None-Match %s without reading the file',
+      async (header) => {
+        await controller.getFile(
+          'f1',
+          asking({ 'if-none-match': header, range: 'bytes=0-1' }),
+          mockResponse,
+        );
+        expect(mockResponse.status).toHaveBeenCalledWith(304);
+        expect(mockProvider.getReadStream).not.toHaveBeenCalled();
+      },
+    );
+
+    it('sends the file when If-None-Match names another', async () => {
+      await controller.getFile(
+        'f1',
+        asking({ 'if-none-match': '"f1-99"' }),
+        mockResponse,
+      );
+      expect(mockProvider.getReadStream).toHaveBeenCalled();
+    });
+
+    it('gives the thumbnail its own ETag and answers 304 for it', async () => {
+      await controller.getFileThumbnail(
+        'f1',
+        asking({ 'if-none-match': '"f1-thumbnail"' }),
+        mockResponse,
+      );
+      expect(mockResponse.set).toHaveBeenCalledWith(
+        expect.objectContaining({
+          ETag: '"f1-thumbnail"',
+          'Content-Type': 'image/jpeg',
+          'Cache-Control': 'private, max-age=86400',
+        }),
+      );
+      expect(mockResponse.status).toHaveBeenCalledWith(304);
+      expect(mockProvider.getReadStream).not.toHaveBeenCalled();
     });
   });
 });

@@ -6,10 +6,12 @@
  */
 import { useEffect, useState, type JSX } from 'react';
 import { MediaViewer } from '../../../../kit';
-import { isLargeFile, viewableImages, type AttachmentOpener } from '../../../../data/chat/useAttachmentOpener';
+import { isLargeFile, useAttachmentBusy, viewableImages, type AttachmentOpener } from '../../../../data/chat/useAttachmentOpener';
 import { useAuthenticatedFile } from '../../../../hooks/useAuthenticatedFile';
 import { useVideoUrl } from '../../../../hooks/useVideoUrl';
+import { ensureFileReachable } from '../../../../utils/fileDownload';
 import { downloadBlob } from '../../../../utils/format';
+import { logger } from '../../../../utils/logger';
 import type { Message } from '../../../../types/message.type';
 
 export interface ViewerRequest {
@@ -39,13 +41,33 @@ function ViewerFor({ request, opener, onDone }: ViewerProps & { request: ViewerR
   useEffect(() => {
     if (!open) onDone();
   }, [open, onDone]);
-  // A large picture is drawn from its own address, not copied into memory first.
+  // A large picture is drawn from its own address, not copied into memory first: asked for by one byte before that,
+  // as the element could neither renew an expired session nor wait.
   const large = !!current && isLargeFile(current.size);
-  const address = useVideoUrl(large ? current.id : null);
+  const largeId = large ? current.id : null;
+  const [asked, setAsked] = useState<{ id: string; there: boolean } | null>(null);
+  useEffect(() => {
+    if (largeId === null) return;
+    let live = true;
+    ensureFileReachable(largeId).then(
+      () => live && setAsked({ id: largeId, there: true }),
+      (cause: unknown) => {
+        logger.warn('[chat] could not show a picture', cause);
+        if (live) setAsked({ id: largeId, there: false });
+      },
+    );
+    return () => {
+      live = false;
+      setAsked(null);
+    };
+  }, [largeId]);
+  const answer = largeId !== null && asked?.id === largeId ? asked : null;
+  const address = useVideoUrl(answer?.there ? largeId : null);
+  const busy = useAttachmentBusy(opener, current?.id ?? '');
   const { blobUrl, error } = useAuthenticatedFile(large ? null : (current?.id ?? null), { fetchBlob: true, fetchMetadata: false });
   const items = images.map((file, i) => ({
     name: file.filename,
-    ...(i === index ? { src: address ?? blobUrl ?? undefined, failed: !!error } : {}),
+    ...(i === index ? { src: address ?? blobUrl ?? undefined, failed: !!error || answer?.there === false } : {}),
   }));
   return (
     <MediaViewer
@@ -60,7 +82,7 @@ function ViewerFor({ request, opener, onDone }: ViewerProps & { request: ViewerR
         if (blobUrl) downloadBlob(blobUrl, current.filename);
         else if (large || error) opener.download({ id: current.id, name: current.filename, mimeType: current.mimeType ?? '' });
       }}
-      downloading={!large && !blobUrl && !error}
+      downloading={busy || (!large && !blobUrl && !error)}
     />
   );
 }

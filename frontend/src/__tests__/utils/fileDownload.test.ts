@@ -11,7 +11,7 @@ vi.mock('../../utils/tokenService', async (importOriginal) => ({
   refreshSessionWithRetry: refresh,
 }));
 
-import { MAX_RATE_LIMIT_WAITS, MAX_RATE_LIMIT_WAIT_MS, retryAfterMs, saveFile } from '../../utils/fileDownload';
+import { BUSY_WAIT_MS, MAX_BUSY_WAITS, MAX_BUSY_WAIT_MS, MAX_RATE_LIMIT_WAITS, MAX_RATE_LIMIT_WAIT_MS, retryAfterMs, saveFile } from '../../utils/fileDownload';
 
 const answer = (status: number, headers: Record<string, string> = {}) => new Response(null, { status, headers });
 
@@ -78,6 +78,24 @@ describe('saveFile', () => {
     await vi.advanceTimersByTimeAsync(MAX_RATE_LIMIT_WAIT_MS * MAX_RATE_LIMIT_WAITS);
     await refused;
     expect(fetcher).toHaveBeenCalledTimes(MAX_RATE_LIMIT_WAITS + 1);
+  });
+
+  it('waits a short, bounded time for a busy server (nginx’s 503)', async () => {
+    vi.useFakeTimers();
+    fetcher.mockResolvedValueOnce(answer(503)).mockResolvedValueOnce(answer(206));
+    const saved = saveFile('f-1', 'a.zip');
+    await vi.advanceTimersByTimeAsync(BUSY_WAIT_MS - 1);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await saved;
+    expect(download).toHaveBeenCalledTimes(1);
+
+    fetcher.mockReset();
+    fetcher.mockResolvedValue(answer(503, { 'Retry-After': '3600' }));
+    const refused = expect(saveFile('f-1', 'a.zip')).rejects.toThrow('503');
+    await vi.advanceTimersByTimeAsync(MAX_BUSY_WAIT_MS * MAX_BUSY_WAITS);
+    await refused;
+    expect(fetcher).toHaveBeenCalledTimes(MAX_BUSY_WAITS + 1);
   });
 
   it('fails for a file the reader may not have', async () => {

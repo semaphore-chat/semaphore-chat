@@ -322,6 +322,16 @@ function AudioAttachment({ file }: { file: AttachmentView }): JSX.Element {
       src={url ?? undefined}
       busy={state === 'asking'}
       onOpen={play}
+      onPlayError={() =>
+        ensureFileReachable(file.id).then(
+          () => true,
+          (error: unknown) => {
+            logger.warn('[chat] could not go on playing a file', error);
+            return false;
+          },
+        )
+      }
+      onLoadError={() => setState('failed')}
     />
   );
 }
