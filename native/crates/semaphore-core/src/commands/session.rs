@@ -14,7 +14,43 @@ use crate::platform::CoreError;
 use crate::resync::{failed, unavailable};
 use semaphore_wire::types as wire;
 
+/// The waits between tries to read the profile once a sign-in's tokens have arrived.
+const PROFILE_RETRY_MS: [u64; 3] = [1_000, 2_000, 4_000];
+
 impl Core {
+    /// The profile of a sign-in whose tokens have arrived, tried a few times. Stops early when
+    /// another attempt has taken over.
+    pub(crate) async fn profile_of_new_sign_in(
+        &self,
+        services: &crate::client::Services,
+        attempt: u64,
+    ) -> Result<wire::UserEntity, BackendError> {
+        let mut waits = PROFILE_RETRY_MS.iter();
+        loop {
+            let error = match services.backend.user_controller_get_profile().await {
+                Ok(profile) => return Ok(profile),
+                Err(error) => error,
+            };
+            let Some(wait) = waits
+                .next()
+                .filter(|_| super::device_link::transient(&error))
+            else {
+                return Err(error);
+            };
+            tokio::time::sleep(std::time::Duration::from_millis(*wait)).await;
+            if self.read(|state| state.sign_in_attempt != attempt) {
+                return Err(error);
+            }
+        }
+    }
+
+    /// The tokens arrived and the sign-in can't go on: drops the login, here and on the server.
+    /// Nothing when another attempt has taken over (that did it). Call while the attempt still
+    /// reads as running.
+    pub(crate) fn abandon_if_current(&self, attempt: u64) {
+        let _ = self.supersede_sign_in(|state| (state.sign_in_attempt == attempt).then_some(()));
+    }
+
     /// Before another sign-in points the backend elsewhere: the established session's socket
     /// ends with it, so nothing of the next one can reach it.
     fn end_live_socket(&self, services: &crate::client::Services) {
@@ -63,9 +99,11 @@ impl Core {
         self.end_live_socket(&services);
         services.backend.set_server_url(server_url.clone());
         let body = wire::LoginRequestDto { password, username };
+        let mut logged_in = false;
         let signed_in = async {
             let login = services.backend.auth_controller_login(body).await?;
-            let profile = services.backend.user_controller_get_profile().await?;
+            logged_in = true;
+            let profile = self.profile_of_new_sign_in(&services, attempt).await?;
             Ok::<_, crate::backend::BackendError>((login, profile))
         }
         .await;
@@ -75,6 +113,9 @@ impl Core {
             }
             // A newer attempt owns the session now: this result writes nothing.
             Err(error) => {
+                if logged_in {
+                    self.abandon_if_current(attempt);
+                }
                 let current = self.write(|state, _| {
                     if state.sign_in_attempt != attempt {
                         return false;
@@ -117,7 +158,7 @@ impl Core {
             let me = user_view(&profile);
             state.me = Some(me.clone());
             // Another way in ends a code still waited for; the code's own is past that.
-            state.end_code_sign_in();
+            state.end_code_sign_in(false);
             state.session = SessionState::SignedIn { me };
             state.sign_out_reason = None;
             state.token_expires_at_ms = jwt_expiry_ms(access_token);

@@ -6,7 +6,7 @@ mod common;
 use common::*;
 use semaphore_core::backend::BackendError;
 use semaphore_core::model::{
-    CodeSignInFailure, CodeSignInStep, SessionState, ShowCodeStep, ViewKey,
+    BrowserSignInView, CodeSignInFailure, CodeSignInStep, SessionState, ShowCodeStep, ViewKey,
 };
 use semaphore_core::wording;
 use semaphore_core::{Core, CoreEvent};
@@ -54,7 +54,7 @@ fn status(status: &str) -> Value {
     let claimed = status != "waiting";
     json!({
         "status": status,
-        "device": claimed.then(|| json!({ "name": "Pixel 8", "clientType": "mobile" })),
+        "device": claimed.then(|| json!({ "name": "Pixel 8", "clientType": "mobile-native" })),
         "digits": claimed.then_some("482913"),
         "expiresInSeconds": 120,
     })
@@ -375,6 +375,7 @@ async fn the_whole_way_waiting_scanned_approved_done() {
     let ShowCodeStep::Scanned {
         device_name,
         digits,
+        approve,
     } = flow.show()
     else {
         unreachable!()
@@ -383,6 +384,7 @@ async fn the_whole_way_waiting_scanned_approved_done() {
         (device_name.as_str(), digits.text()),
         ("Pixel 8", "482 913")
     );
+    assert_eq!(approve, "Sign in this phone");
     assert!(
         flow.core()
             .show_code()
@@ -438,17 +440,6 @@ async fn a_code_that_ran_out_says_so_and_a_new_one_asks_for_the_password_again()
         flow.core().open_show_code().await.unwrap();
         assert!(matches!(flow.show(), ShowCodeStep::Prove { .. }));
     }
-}
-
-#[tokio::test(start_paused = true)]
-async fn an_approved_device_that_never_finishes_says_the_phone_did_not_finish() {
-    let flow = Flow::approving().await;
-    flow.rig
-        .backend
-        .w3
-        .fail_next("link_status", coded(404, ErrorCode::DeviceLinkExpired));
-    tick().await;
-    assert_eq!(flow.show(), ShowCodeStep::DeviceDidNotFinish);
 }
 
 #[tokio::test(start_paused = true)]
@@ -857,6 +848,7 @@ async fn each_refused_claim_ends_with_its_reason() {
             flow.join(),
             CodeSignInStep::Failed {
                 failure,
+                server: Some("chat.example.com".into()),
                 scan_again,
                 use_password
             }
@@ -1054,4 +1046,527 @@ async fn another_server_or_a_password_sign_in_ends_the_wait() {
             view: ViewKey::CodeSignIn
         }
     )));
+}
+
+// ===== nothing saved, nothing left behind =====================================================
+
+fn me() -> Value {
+    common::user_json(common::ME)
+}
+
+fn abandoned(flow: &Flow) -> u64 {
+    flow.rig
+        .backend
+        .abandoned
+        .load(std::sync::atomic::Ordering::SeqCst)
+}
+
+async fn wait(seconds: u64) {
+    tokio::time::sleep(Duration::from_secs(seconds)).await;
+    settle().await;
+}
+
+/// The new device, approved, while the profile can't be read.
+async fn approved_without_a_profile() -> Flow {
+    let flow = Flow::joining().await;
+    flow.answer("profile", me());
+    flow.rig.backend.w3.fail_always("profile", offline());
+    flow.answer("link_poll", json!({ "status": "approved" }));
+    tick().await;
+    flow
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_profile_that_fails_once_is_tried_again() {
+    let flow = Flow::joining().await;
+    flow.answer("profile", me());
+    flow.rig.backend.w3.fail_next("profile", offline());
+    flow.answer("link_poll", json!({ "status": "approved" }));
+    tick().await;
+    wait(2).await;
+    assert_eq!(flow.join(), CodeSignInStep::SignedIn);
+    assert_eq!(abandoned(&flow), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_sign_in_whose_profile_never_loads_is_abandoned() {
+    let flow = approved_without_a_profile().await;
+    assert!(matches!(flow.join(), CodeSignInStep::SigningIn { .. }));
+    assert_eq!(abandoned(&flow), 0);
+    wait(10).await;
+    assert_eq!(flow.failed(), CodeSignInFailure::DidNotFinish);
+    assert_eq!(flow.count("profile"), 4);
+    assert_eq!(abandoned(&flow), 1);
+    assert!(!matches!(
+        flow.core().session(),
+        SessionState::SignedIn { .. }
+    ));
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancel_between_the_tokens_and_the_profile_abandons_the_login() {
+    let flow = approved_without_a_profile().await;
+    flow.core().cancel_code_sign_in();
+    assert_eq!(abandoned(&flow), 1);
+    wait(10).await;
+    assert_eq!(flow.join(), CodeSignInStep::Idle);
+    assert_eq!(flow.count("profile"), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_password_sign_in_whose_profile_never_loads_is_abandoned() {
+    let flow = Flow::signed_out();
+    flow.answer("profile", me());
+    flow.rig.backend.w3.fail_always("profile", offline());
+    flow.core()
+        .sign_in(SERVER.into(), "me".into(), "pw".into())
+        .await
+        .unwrap();
+    assert!(matches!(
+        flow.core().session(),
+        SessionState::SignInFailed { .. }
+    ));
+    assert_eq!(flow.count("profile"), 4);
+    assert_eq!(abandoned(&flow), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_browser_sign_in_whose_profile_never_loads_is_abandoned() {
+    let flow = browser_waiting().await;
+    let url = flow.core().start_app_browser_sign_in().await.unwrap();
+    let state = url.split("state=").nth(1).unwrap();
+    let state = state.split('&').next().unwrap();
+    flow.answer("profile", me());
+    flow.rig.backend.w3.fail_always("profile", offline());
+    let link = format!("app.semaphorechat.android://sign-in?code={CODE}&state={state}");
+    assert!(flow.core().finish_browser_sign_in(link).await);
+    assert!(matches!(
+        flow.core().browser_sign_in(),
+        BrowserSignInView::Failed { .. }
+    ));
+    assert_eq!(flow.count("profile"), 4);
+    assert_eq!(abandoned(&flow), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancel_and_every_failure_go_back_to_the_server_from_before() {
+    let other = "https://evil.example.com";
+    for before in [Some("https://other.example.com"), None] {
+        for how in ["cancel", "refused", "claim", "redeem", "off", "newer code"] {
+            let flow = Flow::signed_out();
+            if let Some(before) = before {
+                flow.core().probe_server(before.into()).await.unwrap();
+            }
+            match how {
+                "claim" => flow
+                    .rig
+                    .backend
+                    .w3
+                    .fail_next("link_claim", coded(404, ErrorCode::DeviceLinkExpired)),
+                "off" => flow.answer("public_settings", settings(Some(false))),
+                "redeem" => flow.rig.backend.w3.fail_next("redeem", refused()),
+                _ => {}
+            }
+            flow.core().scan_sign_in_code(link(other)).unwrap();
+            settle().await;
+            match how {
+                "cancel" => flow.core().cancel_code_sign_in(),
+                "newer code" => flow
+                    .core()
+                    .scan_sign_in_code(format!("{other}/#/link?v=2&s=x"))
+                    .unwrap(),
+                "refused" | "redeem" => {
+                    let answer = if how == "refused" {
+                        "refused"
+                    } else {
+                        "approved"
+                    };
+                    flow.answer("link_poll", json!({ "status": answer }));
+                    tick().await;
+                }
+                _ => {}
+            }
+            let info = flow.core().server_info().map(|info| info.url);
+            assert_eq!(info.as_deref(), before, "{how}");
+            if let Some(before) = before {
+                assert_eq!(
+                    flow.rig.backend.server_url.lock().unwrap().as_deref(),
+                    Some(before),
+                    "{how}"
+                );
+            } else {
+                assert!(
+                    flow.core().type_sign_in_code("KXRTWMPB".into()).is_err(),
+                    "{how}"
+                );
+            }
+            if !matches!(how, "cancel" | "newer code") {
+                let view = flow.core().code_sign_in();
+                assert!(
+                    view.body.contains("Server: evil.example.com"),
+                    "{how}: {view:?}"
+                );
+            }
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_attempt_replacing_another_goes_back_to_where_the_first_began() {
+    let flow = Flow::signed_out();
+    flow.core()
+        .probe_server("https://other.example.com".into())
+        .await
+        .unwrap();
+    flow.scan().await;
+    flow.core()
+        .scan_sign_in_code(link("https://second.example.com"))
+        .unwrap();
+    settle().await;
+    flow.core().cancel_code_sign_in();
+    assert_eq!(
+        flow.rig.backend.server_url.lock().unwrap().as_deref(),
+        Some("https://other.example.com")
+    );
+}
+
+// ===== an approval that is out ==================================================================
+
+fn unknown() -> (String, String) {
+    (
+        "We couldn't tell if your phone finished".into(),
+        "Check your list of devices.".into(),
+    )
+}
+
+fn shown(flow: &Flow) -> (String, String) {
+    let view = flow.core().show_code();
+    (view.title, view.body)
+}
+
+fn gone(flow: &Flow, op: &'static str) {
+    flow.rig
+        .backend
+        .w3
+        .fail_next(op, coded(404, ErrorCode::DeviceLinkExpired));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_approval_is_watched_while_hidden_and_a_forgotten_code_claims_nothing() {
+    let flow = Flow::approving().await;
+    flow.core().set_show_code_shown(false);
+    let asked = flow.count("link_status");
+    tick().await;
+    assert!(flow.count("link_status") > asked);
+    gone(&flow, "link_status");
+    tick().await;
+    assert_eq!(flow.show(), ShowCodeStep::CouldNotTell);
+    assert_eq!(shown(&flow), unknown());
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_approval_is_still_asked_about_after_a_long_sleep() {
+    let flow = Flow::approving().await;
+    flow.rig.backend.w3.fail_next("link_status", offline());
+    flow.rig.clock.advance(3_600_000);
+    tick().await;
+    assert!(matches!(flow.show(), ShowCodeStep::Approving { .. }));
+    flow.answer("link_status", status("done"));
+    wait(31).await;
+    assert_eq!(flow.show(), ShowCodeStep::Done);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_lost_approval_answer_then_a_forgotten_code_claims_nothing() {
+    for again in [false, true] {
+        let flow = Flow::scanned().await;
+        flow.rig.backend.w3.fail_next("link_approve", offline());
+        flow.core().approve_show_code().await.unwrap();
+        assert!(matches!(flow.show(), ShowCodeStep::Scanned { .. }));
+        if again {
+            gone(&flow, "link_approve");
+            flow.core().approve_show_code().await.unwrap();
+        } else {
+            gone(&flow, "link_status");
+            tick().await;
+        }
+        assert_eq!(shown(&flow), unknown(), "{again}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn dont_sign_in_too_late_to_hear_claims_nothing_and_can_be_closed() {
+    let flow = Flow::approving().await;
+    gone(&flow, "link_refuse");
+    flow.core().close_show_code().await.unwrap();
+    assert_eq!(shown(&flow), unknown());
+    flow.core().close_show_code().await.unwrap();
+    assert_eq!(flow.show(), ShowCodeStep::Closed);
+    // Unreachable for longer than the code could live: the dialog still lets go.
+    let flow = Flow::approving().await;
+    flow.rig.backend.w3.fail_next("link_refuse", offline());
+    flow.rig.clock.advance(3_600_000);
+    flow.core().close_show_code().await.unwrap();
+    assert_eq!(shown(&flow), unknown());
+}
+
+// ===== limits, waits and words ==================================================================
+
+fn limited(seconds: u64) -> BackendError {
+    BackendError {
+        retry_after_ms: Some(seconds * 1000),
+        ..coded(429, ErrorCode::RateLimited)
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_limit_before_or_after_the_claim_is_waited_out() {
+    let flow = Flow::signed_out();
+    flow.rig
+        .backend
+        .w3
+        .fail_next("public_settings", limited(10));
+    flow.scan().await;
+    wait(11).await;
+    assert!(
+        matches!(flow.join(), CodeSignInStep::Waiting { .. }),
+        "{:?}",
+        flow.join()
+    );
+    flow.rig.backend.w3.fail_next("link_poll", limited(60));
+    tick().await;
+    let asked = flow.count("link_poll");
+    wait(30).await;
+    assert_eq!(flow.count("link_poll"), asked, "backed off");
+    flow.answer("link_poll", json!({ "status": "approved" }));
+    wait(31).await;
+    assert_eq!(flow.join(), CodeSignInStep::SignedIn);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_computer_asks_again_after_a_limit() {
+    let flow = Flow::waiting().await;
+    flow.rig
+        .backend
+        .w3
+        .fail_next("link_status", coded(429, ErrorCode::RateLimited));
+    flow.answer("link_status", status("scanned"));
+    tick().await;
+    assert_eq!(
+        flow.core().show_code().alert.as_deref(),
+        Some(wording::SHOW_CODE_OFFLINE)
+    );
+    wait(5).await;
+    assert!(matches!(flow.show(), ShowCodeStep::Scanned { .. }));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_long_retry_after_is_cut_to_the_time_left() {
+    // Connecting: the code's five minutes.
+    let flow = Flow::signed_out();
+    flow.rig
+        .backend
+        .w3
+        .fail_always("public_settings", limited(3_600));
+    flow.scan().await;
+    flow.rig.clock.advance(300_000);
+    wait(301).await;
+    assert_eq!(flow.failed(), CodeSignInFailure::Expired);
+    // Waiting.
+    let flow = Flow::joining().await;
+    flow.rig.backend.w3.fail_always("link_poll", limited(3_600));
+    tick().await;
+    flow.rig.clock.advance(180_000);
+    wait(181).await;
+    assert_eq!(flow.failed(), CodeSignInFailure::Expired);
+    // Showing.
+    let flow = Flow::waiting().await;
+    flow.rig
+        .backend
+        .w3
+        .fail_always("link_status", limited(3_600));
+    tick().await;
+    flow.rig.clock.advance(300_000);
+    wait(301).await;
+    assert_eq!(flow.show(), ShowCodeStep::Expired);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_wrong_address_reads_as_it_does_on_the_connect_screen() {
+    for (error, title, detail) in [
+        (
+            unparsed_error(404, "Not Found"),
+            wording::NOT_SEMAPHORE_TITLE,
+            wording::NOT_SEMAPHORE_BODY.to_owned(),
+        ),
+        (
+            BackendError {
+                code: ErrorCode::Unknown("CLIENT_TLS".into()),
+                ..offline()
+            },
+            wording::TLS_TITLE,
+            wording::tls_body("device"),
+        ),
+    ] {
+        let flow = Flow::signed_out();
+        flow.rig.backend.w3.fail_next("public_settings", error);
+        flow.scan().await;
+        assert_eq!(flow.failed(), CodeSignInFailure::Unusable);
+        let view = flow.core().code_sign_in();
+        assert_eq!(view.title, title);
+        assert_eq!(view.body, format!("{detail}\nServer: chat.example.com"));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_words_name_what_the_device_is() {
+    for (client_type, noun) in [
+        ("mobile-native", "phone"),
+        ("desktop-native", "computer"),
+        ("electron", "computer"),
+        ("web", "browser"),
+        ("watch", "device"),
+    ] {
+        let flow = Flow::waiting().await;
+        let mut answer = status("scanned");
+        answer["device"]["clientType"] = json!(client_type);
+        flow.answer("link_status", answer);
+        tick().await;
+        let view = flow.core().show_code();
+        assert_eq!(view.title, format!("Sign in this {noun}?"));
+        assert!(
+            view.body
+                .contains(&format!("Your {noun} should show the same number."))
+        );
+        let ShowCodeStep::Scanned { approve, .. } = view.step else {
+            panic!("{view:?}")
+        };
+        assert_eq!(approve, format!("Sign in this {noun}"));
+        flow.core().approve_show_code().await.unwrap();
+        let mut answer = status("done");
+        answer["device"]["clientType"] = json!(client_type);
+        flow.answer("link_status", answer);
+        tick().await;
+        assert_eq!(
+            flow.core().show_code().title,
+            format!("Your {noun} is signed in")
+        );
+    }
+}
+
+// ===== what else is going on ====================================================================
+
+#[tokio::test(start_paused = true)]
+async fn a_link_from_outside_leaves_an_attempt_under_way_alone() {
+    let outside = link("https://evil.example.com");
+    let newer = "https://evil.example.com/#/link?v=2&s=x".to_owned();
+    for held in ["public_settings", "link_poll", "redeem"] {
+        let flow = Flow::signed_out();
+        let gate = flow.rig.backend.w3.hold(held);
+        if held == "redeem" {
+            flow.answer("link_poll", json!({ "status": "approved" }));
+        }
+        flow.scan().await;
+        if held != "public_settings" {
+            tick().await;
+        }
+        let view = flow.core().code_sign_in();
+        for url in [&outside, &newer] {
+            assert_eq!(flow.core().open_sign_in_link(url.clone()), Ok(true));
+            assert_eq!(flow.core().code_sign_in(), view, "{held}");
+        }
+        drop(gate);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_question_survives_a_server_change_and_not_a_sign_in() {
+    let flow = Flow::signed_out();
+    flow.core().open_sign_in_link(link(SERVER)).unwrap();
+    flow.core()
+        .probe_server("https://other.example.com".into())
+        .await
+        .unwrap();
+    assert!(matches!(flow.join(), CodeSignInStep::Confirm { .. }));
+    flow.core().continue_code_sign_in();
+    settle().await;
+    assert!(matches!(flow.join(), CodeSignInStep::Waiting { .. }));
+    // A restore that succeeds answers it.
+    let flow = Flow::signed_out();
+    *flow.rig.backend.stored_session.lock().unwrap() = true;
+    flow.answer("profile", me());
+    flow.core().open_sign_in_link(link(SERVER)).unwrap();
+    flow.core()
+        .restore_session("https://other.example.com".into())
+        .await
+        .unwrap();
+    assert!(matches!(
+        flow.core().session(),
+        SessionState::SignedIn { .. }
+    ));
+    assert_eq!(flow.join(), CodeSignInStep::Idle);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_second_code_waits_for_the_first_to_finish_signing_in() {
+    let flow = Flow::joining().await;
+    let _held = flow.rig.backend.w3.hold("redeem");
+    flow.answer("link_poll", json!({ "status": "approved" }));
+    tick().await;
+    for result in [
+        flow.core().scan_sign_in_code(link(SERVER)),
+        flow.core().type_sign_in_code("KXRTWMPB".into()),
+    ] {
+        assert_eq!(result.unwrap_err().to_string(), wording::ALREADY_SIGNING_IN);
+    }
+    assert!(matches!(flow.join(), CodeSignInStep::SigningIn { .. }));
+}
+
+/// Signed out, on a server that hands a browser sign-in back to the app.
+async fn browser_waiting() -> Flow {
+    let flow = Flow::signed_out();
+    let mut offered = settings(Some(true));
+    offered["appBrowserLogin"] = json!(true);
+    flow.answer("public_settings", offered);
+    flow.core().probe_server(SERVER.into()).await.unwrap();
+    flow
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_browser_sign_in_ends_a_waiting_code() {
+    let flow = browser_waiting().await;
+    flow.scan().await;
+    assert!(matches!(flow.join(), CodeSignInStep::Waiting { .. }));
+    flow.core().start_app_browser_sign_in().await.unwrap();
+    assert_eq!(flow.join(), CodeSignInStep::Idle);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_code_ends_a_waiting_browser_sign_in() {
+    let flow = browser_waiting().await;
+    flow.core().start_app_browser_sign_in().await.unwrap();
+    let waiting = flow.core().browser_sign_in();
+    assert_ne!(waiting, BrowserSignInView::Idle);
+    flow.scan().await;
+    assert_eq!(flow.core().browser_sign_in(), BrowserSignInView::Idle);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_code_ends_a_running_restore() {
+    let flow = Flow::signed_out();
+    *flow.rig.backend.stored_session.lock().unwrap() = true;
+    let release = flow.rig.backend.w3.hold("refresh");
+    let core = flow.core().clone();
+    let restore = tokio::spawn(async move { core.restore_session(SERVER.into()).await });
+    settle().await;
+    assert_eq!(flow.core().session(), SessionState::SigningIn);
+    flow.scan().await;
+    release.send(()).unwrap();
+    restore.await.unwrap().unwrap();
+    settle().await;
+    assert!(!matches!(
+        flow.core().session(),
+        SessionState::SignedIn { .. }
+    ));
+    assert!(matches!(flow.join(), CodeSignInStep::Waiting { .. }));
 }

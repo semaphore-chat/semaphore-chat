@@ -47,6 +47,7 @@ pub enum CodeSignInStep {
     SignedIn,
     Failed {
         failure: CodeSignInFailure,
+        server: Option<String>,
         scan_again: bool,
         use_password: bool,
     },

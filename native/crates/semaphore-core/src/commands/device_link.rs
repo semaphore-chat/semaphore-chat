@@ -19,17 +19,18 @@ use tokio::sync::Notify;
 use crate::backend::{BackendError, client_codes};
 use crate::client::{Core, Effect, Services, State};
 use crate::commands::account::web_url;
+use crate::commands::session::probe_failure;
 use crate::compat::{server_too_old_text, too_old_name};
 use crate::link_code::{self, LinkCode, LinkCodeError};
 use crate::model::{
-    CodeSignInFailure, CodeSignInStep, CodeSignInView, CodeToShow, Private, SessionState,
-    ShowCodeStep, ShowCodeView, ViewKey,
+    CodeSignInFailure, CodeSignInStep, CodeSignInView, CodeToShow, Private, ProbeOutcome,
+    ServerInfo, SessionState, ShowCodeStep, ShowCodeView, ViewKey,
 };
 use crate::pkce::{self, Secret};
 use crate::platform::CoreError;
 use crate::resync::unavailable;
-use crate::wording;
-use semaphore_wire::enums::{DeviceLinkPollStatus, DeviceLinkStatus};
+use crate::wording::{self, DeviceKind};
+use semaphore_wire::enums::{ClientType, DeviceLinkPollStatus, DeviceLinkStatus};
 use semaphore_wire::types as wire;
 
 /// How often each side asks, while its screen is shown.
@@ -53,8 +54,11 @@ pub(crate) struct ShowState {
     view: ShowCodeView,
     /// The code open on the server.
     id: Option<String>,
-    /// "Sign in this phone" was pressed, so closing has to hear the server take it back.
+    /// The approve button was pressed, so closing has to hear the server take it back, and
+    /// nothing may say the device didn't get in.
     approval_sent: bool,
+    /// What the device that read the code is.
+    kind: DeviceKind,
     /// Waiting to hear that.
     closing: bool,
     shown: bool,
@@ -69,6 +73,7 @@ impl Default for ShowState {
             view: ShowCodeView::default(),
             id: None,
             approval_sent: false,
+            kind: DeviceKind::default(),
             closing: false,
             shown: true,
             expires_at_ms: 0,
@@ -82,9 +87,18 @@ pub(crate) struct JoinState {
     view: CodeSignInView,
     /// The server and what to present to it, until the claim is answered.
     pending: Option<Pending>,
+    /// The code's server, as the screens write it.
+    server: Option<String>,
+    /// The server in use before the attempt moved to the code's, to go back to.
+    before: Option<Before>,
     shown: bool,
     wake: Arc<Notify>,
     cancel: Arc<Notify>,
+}
+
+struct Before {
+    server_url: Option<String>,
+    server_info: Option<ServerInfo>,
 }
 
 impl Default for JoinState {
@@ -93,6 +107,8 @@ impl Default for JoinState {
             number: 0,
             view: CodeSignInView::default(),
             pending: None,
+            server: None,
+            before: None,
             shown: true,
             wake: Arc::default(),
             cancel: Arc::default(),
@@ -141,9 +157,17 @@ fn local_host(server_url: &str) -> Option<String> {
     local.then(|| url.host_str().unwrap_or_default().to_owned())
 }
 
+/// The wait, cut to the time left before `deadline_ms`.
+fn within(wait: u64, now_ms: u64, deadline_ms: u64) -> u64 {
+    match deadline_ms.saturating_sub(now_ms) {
+        0 => wait.min(POLL_BACKOFF_MAX_MS),
+        left => wait.min(left.max(POLL_MS)),
+    }
+}
+
 /// Nothing says the request was refused: no answer, a server error, a limit, or an old copy of
 /// the server during an update (a 404 that isn't about the code).
-fn transient(error: &BackendError) -> bool {
+pub(crate) fn transient(error: &BackendError) -> bool {
     let code = error.code.as_str();
     match error.status {
         0 => code != client_codes::CLIENT_TLS && code != client_codes::CLIENT_INVALID_RESPONSE,
@@ -196,32 +220,46 @@ fn expired() -> ShowCodeView {
     )
 }
 
-fn unfinished() -> ShowCodeView {
+fn could_not_tell(kind: DeviceKind) -> ShowCodeView {
     show_view(
-        wording::SHOW_CODE_UNFINISHED,
-        wording::SHOW_CODE_UNFINISHED_BODY,
-        ShowCodeStep::DeviceDidNotFinish,
+        &kind.unknown(),
+        wording::SHOW_CODE_UNKNOWN_BODY,
+        ShowCodeStep::CouldNotTell,
     )
 }
 
-fn done(device_name: &str) -> ShowCodeView {
+fn done(kind: DeviceKind, device_name: &str) -> ShowCodeView {
     show_view(
-        wording::SHOW_CODE_DONE,
+        &kind.signed_in(),
         wording::device_signed_in(device_name),
         ShowCodeStep::Done,
     )
 }
 
-fn confirm_body(device_name: &str) -> String {
+fn confirm_body(kind: DeviceKind, device_name: &str) -> String {
     format!(
         "{} {}\n{}",
         wording::device_wants_in(device_name),
-        wording::SHOW_CODE_SAME_DIGITS,
-        wording::SHOW_CODE_WARNING
+        kind.same_digits(),
+        kind.warning()
     )
 }
 
-fn join_failed(failure: CodeSignInFailure, message: String) -> CodeSignInView {
+fn device_kind(client_type: &ClientType) -> DeviceKind {
+    match client_type {
+        ClientType::MobileNative => DeviceKind::Phone,
+        ClientType::Electron | ClientType::DesktopNative => DeviceKind::Computer,
+        ClientType::Web => DeviceKind::Browser,
+        _ => DeviceKind::Device,
+    }
+}
+
+fn join_failed(
+    failure: CodeSignInFailure,
+    title: String,
+    detail: Option<&str>,
+    server: Option<String>,
+) -> CodeSignInView {
     use CodeSignInFailure as F;
     let (scan_again, use_password) = match failure {
         F::Refused => (true, true),
@@ -229,12 +267,15 @@ fn join_failed(failure: CodeSignInFailure, message: String) -> CodeSignInView {
         F::Off => (false, true),
         F::NeedsNewerApp | F::ServerTooOld | F::Unusable => (false, false),
     };
+    let named = server.as_deref().map(wording::code_server);
+    let lines: Vec<&str> = detail.into_iter().chain(named.as_deref()).collect();
     CodeSignInView {
-        title: message,
-        body: String::new(),
+        title,
+        body: lines.join("\n"),
         alert: None,
         step: CodeSignInStep::Failed {
             failure,
+            server,
             scan_again,
             use_password,
         },
@@ -255,6 +296,7 @@ impl State {
         show.number += 1;
         show.id = None;
         show.approval_sent = false;
+        show.kind = DeviceKind::default();
         show.closing = false;
         show.shown = true;
         show.wake.notify_one();
@@ -279,6 +321,7 @@ impl State {
         let join = &mut self.device_link.join;
         join.number += 1;
         join.pending = None;
+        join.server = None;
         join.shown = true;
         join.cancel.notify_one();
         join.wake.notify_one();
@@ -288,8 +331,19 @@ impl State {
     }
 
     /// Ends the new device's attempt, unless it is past cancelling here (signing in: that needs
-    /// [`Core::cancel_code_sign_in`], which abandons the login too).
-    pub(crate) fn end_code_sign_in(&mut self) {
+    /// [`Core::cancel_code_sign_in`], which abandons the login too). `keep_question`: a
+    /// "Sign in to …?" not yet answered stays, as it has its own server.
+    pub(crate) fn end_code_sign_in(&mut self, keep_question: bool) {
+        // Whoever ends it here has chosen a server.
+        self.device_link.join.before = None;
+        if keep_question
+            && matches!(
+                self.device_link.join.view.step,
+                CodeSignInStep::Confirm { .. }
+            )
+        {
+            return;
+        }
         if matches!(
             self.device_link.join.view.step,
             CodeSignInStep::Idle | CodeSignInStep::SigningIn { .. } | CodeSignInStep::SignedIn
@@ -298,6 +352,33 @@ impl State {
         }
         self.next_join();
         self.set_join(CodeSignInView::default());
+    }
+
+    /// Puts the server back as it was before the attempt, and returns it, for the caller to
+    /// point the backend at (outside the lock).
+    fn return_to_server(&mut self) -> Option<String> {
+        let before = self.device_link.join.before.take()?;
+        if before.server_url == self.auth.server_url {
+            return None;
+        }
+        self.auth.server_url = before.server_url.clone();
+        self.auth.server_info = before.server_info;
+        let codes: Vec<String> = self.auth.invites.drain().map(|(code, _)| code).collect();
+        for code in codes {
+            self.view_changed(ViewKey::InvitePreview { code });
+        }
+        self.view_changed(ViewKey::Session);
+        before.server_url
+    }
+
+    /// A link from outside must not replace an attempt under way.
+    fn code_sign_in_under_way(&self) -> bool {
+        matches!(
+            self.device_link.join.view.step,
+            CodeSignInStep::Connecting { .. }
+                | CodeSignInStep::Waiting { .. }
+                | CodeSignInStep::SigningIn { .. }
+        )
     }
 
     pub(crate) fn code_sign_in_redeeming(&self) -> bool {
@@ -535,26 +616,28 @@ impl Core {
     /// "Sign in this phone".
     pub async fn approve_show_code(&self) -> Result<(), CoreError> {
         let (services, epoch) = self.begin("signing in with a code")?;
-        let Some((number, id)) = self.write(|state, _| {
+        let Some((number, id, sent_before)) = self.write(|state, _| {
             let ShowCodeStep::Scanned {
                 device_name,
                 digits,
+                approve,
             } = state.device_link.show.view.step.clone()
             else {
                 return None;
             };
             let id = state.device_link.show.id.clone()?;
-            state.device_link.show.approval_sent = true;
+            let sent_before = std::mem::replace(&mut state.device_link.show.approval_sent, true);
             let view = ShowCodeView {
                 alert: None,
                 step: ShowCodeStep::Approving {
                     device_name,
                     digits,
+                    approve,
                 },
                 ..state.device_link.show.view.clone()
             };
             state.set_show(view);
-            Some((state.device_link.show.number, id))
+            Some((state.device_link.show.number, id, sent_before))
         }) else {
             return Ok(());
         };
@@ -570,6 +653,11 @@ impl Core {
             };
             match error.code.as_str().as_ref() {
                 "DEVICE_LINK_OFF" => state.finish_show(switched_off()),
+                // An earlier approval may have arrived, and been used.
+                "DEVICE_LINK_EXPIRED" if sent_before => {
+                    let view = could_not_tell(state.device_link.show.kind);
+                    state.finish_show(view);
+                }
                 "DEVICE_LINK_EXPIRED" => state.finish_show(expired()),
                 // Approved already: the watch says how it went.
                 _ if error.status == 409 => show.wake.notify_one(),
@@ -579,6 +667,7 @@ impl Core {
                     if let ShowCodeStep::Approving {
                         device_name,
                         digits,
+                        approve,
                     } = view.step
                     {
                         state.set_show(ShowCodeView {
@@ -586,6 +675,7 @@ impl Core {
                             step: ShowCodeStep::Scanned {
                                 device_name,
                                 digits,
+                                approve,
                             },
                             ..view
                         });
@@ -597,8 +687,9 @@ impl Core {
     }
 
     /// "Don't sign in", Cancel, Escape and leaving the screen: closes the dialog and the code on
-    /// the server. After "Sign in this phone" it takes the approval back, and if the device has
-    /// signed in by then, or the server can't be told, the dialog stays and says so.
+    /// the server. After the approve button it takes the approval back, and if the device has
+    /// signed in by then, or nothing says whether it did, or the server can't be told, the dialog
+    /// stays and says so.
     pub async fn close_show_code(&self) -> Result<(), CoreError> {
         let (services, epoch) = self.begin("signing in with a code")?;
         let (id, number, wait) = self.write(|state, _| {
@@ -622,11 +713,12 @@ impl Core {
             return Ok(());
         };
         let closed = services.backend.device_link_controller_refuse(id).await;
-        self.write(|state, _| {
+        self.write(|state, now| {
             let show = &mut state.device_link.show;
             if show.number != number || state.session_epoch != epoch {
                 return;
             }
+            let (kind, over) = (show.kind, now >= show.expires_at_ms);
             match closed {
                 // Too late: it has signed in.
                 Err(error) if error.status == 409 => {
@@ -635,7 +727,14 @@ impl Core {
                         | ShowCodeStep::Approving { device_name, .. } => device_name.clone(),
                         _ => return,
                     };
-                    state.finish_show(done(&name));
+                    state.finish_show(done(kind, &name));
+                }
+                Err(error) if error.code.as_str() == "DEVICE_LINK_EXPIRED" => {
+                    state.finish_show(could_not_tell(kind));
+                }
+                // The code can't still be there, and the dialog must be closable.
+                Err(error) if transient(&error) && over => {
+                    state.finish_show(could_not_tell(kind));
                 }
                 Err(error) if transient(&error) => {
                     show.closing = false;
@@ -671,7 +770,7 @@ impl Core {
                 let show = &state.device_link.show;
                 if show.number != number || state.session_epoch != epoch {
                     Watch::Over
-                } else if !show.shown || show.closing {
+                } else if show.closing || (!show.shown && !show.approval_sent) {
                     Watch::Hidden
                 } else {
                     Watch::Ask
@@ -695,7 +794,12 @@ impl Core {
                 }
                 Err(error) => {
                     failures += 1;
-                    backoff(failures, error.retry_after_ms)
+                    let expires_at_ms = self.read(|state| state.device_link.show.expires_at_ms);
+                    within(
+                        backoff(failures, error.retry_after_ms),
+                        self.now_ms(),
+                        expires_at_ms,
+                    )
                 }
             };
             self.write(|state, now| {
@@ -750,6 +854,9 @@ impl Core {
         if matches!(code, Err(LinkCodeError::NotOurs)) {
             return Ok(false);
         }
+        if self.read(State::code_sign_in_under_way) {
+            return Ok(true);
+        }
         self.refuse_code_while_signed_in()?;
         match code {
             Ok(code) => self.accept_code(code, true),
@@ -780,24 +887,42 @@ impl Core {
     fn refuse_code_while_signed_in(&self) -> Result<(), CoreError> {
         self.services()
             .ok_or_else(|| unavailable("signing in with a code"))?;
-        if self.read(|state| {
-            matches!(state.session, SessionState::SignedIn { .. }) || state.code_sign_in_redeeming()
-        }) {
-            return Err(CoreError::Failed {
-                message: wording::ALREADY_SIGNED_IN.into(),
-            });
+        let refusal = self.read(|state| {
+            if matches!(state.session, SessionState::SignedIn { .. }) {
+                Some(wording::ALREADY_SIGNED_IN)
+            } else {
+                state
+                    .code_sign_in_redeeming()
+                    .then_some(wording::ALREADY_SIGNING_IN)
+            }
+        });
+        match refusal {
+            Some(message) => Err(CoreError::Failed {
+                message: message.into(),
+            }),
+            None => Ok(()),
         }
-        Ok(())
     }
 
     fn code_needs_newer_app(&self) {
-        self.write(|state, _| {
+        let back = self.write(|state, _| {
             state.next_join();
+            let back = state.return_to_server();
             state.set_join(join_failed(
                 CodeSignInFailure::NeedsNewerApp,
                 wording::CODE_NEEDS_NEWER_APP.into(),
+                None,
+                None,
             ));
+            back
         });
+        self.point_back(back);
+    }
+
+    fn point_back(&self, server_url: Option<String>) {
+        if let (Some(url), Some(services)) = (server_url, self.services()) {
+            services.backend.set_server_url(url);
+        }
     }
 
     fn accept_code(&self, code: LinkCode, from_outside: bool) {
@@ -811,8 +936,10 @@ impl Core {
             return;
         }
         let server = server_name(&pending.server_url);
-        self.write(|state, _| {
+        let back = self.write(|state, _| {
             state.next_join();
+            // A question replaces an attempt that may have moved the server.
+            let back = state.return_to_server();
             state.device_link.join.pending = Some(pending);
             state.set_join(CodeSignInView {
                 title: wording::sign_in_to(&server),
@@ -828,7 +955,9 @@ impl Core {
                     from_outside,
                 },
             });
+            back
         });
+        self.point_back(back);
     }
 
     /// "Sign in" (from outside) and "Continue" (plain `http`).
@@ -847,10 +976,22 @@ impl Core {
         self.cancel_restore();
         self.write(|state, _| {
             state.sign_out_reason = None;
+            // An attempt replacing another keeps what was there before the first.
+            let before = state
+                .device_link
+                .join
+                .before
+                .take()
+                .unwrap_or_else(|| Before {
+                    server_url: state.auth.server_url.clone(),
+                    server_info: state.auth.server_info.clone(),
+                });
             // Before the attempt's number: a change of server ends the one before.
             state.use_server(&pending.server_url);
             let number = state.next_join();
+            state.device_link.join.before = Some(before);
             let server = server_name(&pending.server_url);
+            state.device_link.join.server = Some(server.clone());
             state.set_join(CodeSignInView {
                 title: wording::connecting_to(&server),
                 body: String::new(),
@@ -865,39 +1006,65 @@ impl Core {
     /// Cancel, Back, "Scan again", "Use a password", and clearing "Signed in as". While signing
     /// in, the login is abandoned.
     pub fn cancel_code_sign_in(&self) {
-        if self.read(State::code_sign_in_redeeming) {
-            let _ = self.supersede_sign_in(|state| {
-                state.next_join();
-                state.set_join(CodeSignInView::default());
+        let end = |state: &mut State| {
+            state.next_join();
+            let back = state.return_to_server();
+            state.set_join(CodeSignInView::default());
+            back
+        };
+        let back = if self.read(State::code_sign_in_redeeming) {
+            self.supersede_sign_in(|state| {
+                let back = end(state);
                 state.take_over_sign_in();
-                Some(())
-            });
+                Some(back)
+            })
+            .flatten()
         } else {
-            self.write(|state, _| {
-                state.next_join();
-                state.set_join(CodeSignInView::default());
-            });
-        }
+            self.write(|state, _| end(state))
+        };
+        self.point_back(back);
     }
 
     /// Ends the attempt with a failure, if it is still the current one.
     fn fail_code_sign_in(&self, number: u64, failure: CodeSignInFailure, message: &str) {
-        self.write(|state, _| {
-            if state.device_link.join.number == number {
-                state.device_link.join.pending = None;
-                state.set_join(join_failed(failure, message.to_owned()));
-            }
-        });
+        self.fail_code_sign_in_saying(number, failure, message, None);
     }
 
-    /// The end a refused request leads to; `false` when it is worth trying again.
-    fn code_request_failed(&self, number: u64, error: &BackendError, server: &str) -> bool {
+    fn fail_code_sign_in_saying(
+        &self,
+        number: u64,
+        failure: CodeSignInFailure,
+        title: &str,
+        detail: Option<&str>,
+    ) {
+        let back = self.write(|state, _| {
+            if state.device_link.join.number != number {
+                return None;
+            }
+            state.device_link.join.pending = None;
+            let server = state.device_link.join.server.clone();
+            let back = state.return_to_server();
+            state.set_join(join_failed(failure, title.to_owned(), detail, server));
+            back
+        });
+        self.point_back(back);
+    }
+
+    /// The end a refused request leads to; `false` when it is worth trying again. A limit ends
+    /// only the claim: before and after it, the attempt waits and asks again.
+    fn code_request_failed(
+        &self,
+        number: u64,
+        error: &BackendError,
+        server: &str,
+        claiming: bool,
+    ) -> bool {
         use CodeSignInFailure as F;
         let (failure, message) = match (error.status, error.code.as_str().as_ref()) {
             (_, "DEVICE_LINK_USED") => (F::AlreadyUsed, wording::CODE_USED.to_owned()),
             (_, "DEVICE_LINK_EXPIRED") => (F::Expired, wording::CODE_EXPIRED.to_owned()),
             (_, "DEVICE_LINK_OFF") => (F::Off, wording::CODE_OFF.to_owned()),
-            (429, _) => (F::TooManyTries, wording::TOO_MANY_TRIES.to_owned()),
+            (429, _) if claiming => (F::TooManyTries, wording::TOO_MANY_TRIES.to_owned()),
             _ if transient(error) => return false,
             _ => (F::Unusable, wording::cant_reach(server)),
         };
@@ -1040,7 +1207,29 @@ impl Core {
                             );
                             return None;
                         }
-                        None => error,
+                        // No server, or none that can be trusted: said as the connect screen
+                        // says it.
+                        None => match probe_failure(pending.server_url.clone(), &error) {
+                            ProbeOutcome::TlsRefused { .. } => {
+                                self.fail_code_sign_in_saying(
+                                    number,
+                                    CodeSignInFailure::Unusable,
+                                    wording::TLS_TITLE,
+                                    Some(&wording::tls_body("device")),
+                                );
+                                return None;
+                            }
+                            ProbeOutcome::NotSemaphore => {
+                                self.fail_code_sign_in_saying(
+                                    number,
+                                    CodeSignInFailure::Unusable,
+                                    wording::NOT_SEMAPHORE_TITLE,
+                                    Some(wording::NOT_SEMAPHORE_BODY),
+                                );
+                                return None;
+                            }
+                            _ => error,
+                        },
                     },
                     Err(error) => {
                         self.fail_code_sign_in(
@@ -1052,7 +1241,7 @@ impl Core {
                     }
                 }
             };
-            if self.code_request_failed(number, &error, &server) {
+            if self.code_request_failed(number, &error, &server, offered) {
                 return None;
             }
             failures += 1;
@@ -1061,7 +1250,8 @@ impl Core {
                 return None;
             }
             self.set_join_alert(number, Some(wording::cant_reach_retrying(&server)));
-            let wait = Duration::from_millis(backoff(failures, error.retry_after_ms));
+            let wait = backoff(failures, error.retry_after_ms);
+            let wait = Duration::from_millis(within(wait, self.now_ms(), deadline_ms));
             self.unless_cancelled(cancel, tokio::time::sleep(wait))
                 .await?;
         }
@@ -1164,11 +1354,12 @@ impl Core {
                     }
                 }
                 Err(error) => {
-                    if self.code_request_failed(number, &error, &server) {
+                    if self.code_request_failed(number, &error, &server, false) {
                         return false;
                     }
                     failures += 1;
-                    delay = backoff(failures, error.retry_after_ms);
+                    let wait = backoff(failures, error.retry_after_ms);
+                    delay = within(wait, self.now_ms(), deadline_ms);
                     if self.now_ms() >= deadline_ms {
                         self.fail_code_sign_in(
                             number,
@@ -1224,12 +1415,14 @@ impl Core {
                 return;
             }
         };
+        let mut logged_in = false;
         let redeemed = async {
             let login = services
                 .backend
                 .auth_controller_redeem_desktop_login(body)
                 .await?;
-            let profile = services.backend.user_controller_get_profile().await?;
+            logged_in = true;
+            let profile = self.profile_of_new_sign_in(&services, attempt).await?;
             Ok::<_, BackendError>((login, profile))
         }
         .await;
@@ -1260,16 +1453,25 @@ impl Core {
                 }
             }
             // Cancelled or replaced: core keeps nothing of it.
-            _ if !still => self.write(|state, _| {
-                if state.device_link.join.number == number {
-                    state.set_join(CodeSignInView::default());
+            _ if !still => {
+                // Still this attempt when only the server moved under it.
+                self.abandon_if_current(attempt);
+                self.write(|state, _| {
+                    if state.device_link.join.number == number {
+                        state.set_join(CodeSignInView::default());
+                    }
+                });
+            }
+            _ => {
+                if logged_in {
+                    self.abandon_if_current(attempt);
                 }
-            }),
-            _ => self.fail_code_sign_in(
-                number,
-                CodeSignInFailure::DidNotFinish,
-                wording::CODE_DID_NOT_FINISH,
-            ),
+                self.fail_code_sign_in(
+                    number,
+                    CodeSignInFailure::DidNotFinish,
+                    wording::CODE_DID_NOT_FINISH,
+                );
+            }
         }
     }
 }
@@ -1289,7 +1491,8 @@ fn claim_body(presented: &Presented, challenge: String) -> Option<wire::ClaimDev
 
 impl State {
     /// What a status answer does to the dialog. The steps only move forward: an answer made
-    /// before "Sign in this phone" doesn't bring the question back.
+    /// before the approve button doesn't bring the question back. Once approved, only the server
+    /// ends the watch: a passed expiry says nothing about whether the device got in.
     fn show_code_status(
         &mut self,
         status: Result<wire::DeviceLinkResponseDto, BackendError>,
@@ -1297,30 +1500,37 @@ impl State {
     ) {
         let view = self.device_link.show.view.clone();
         let approved = self.device_link.show.approval_sent;
+        let kind = self.device_link.show.kind;
         match status {
             Err(error) if error.code.as_str() == "DEVICE_LINK_EXPIRED" => {
-                if matches!(view.step, ShowCodeStep::Approving { .. }) {
-                    self.finish_show(unfinished());
+                self.finish_show(if approved {
+                    could_not_tell(kind)
                 } else {
-                    self.finish_show(expired());
-                }
+                    expired()
+                });
             }
             Err(error) if error.code.as_str() == "DEVICE_LINK_OFF" => {
                 self.finish_show(switched_off());
             }
             Err(error) => {
-                if now >= self.device_link.show.expires_at_ms {
-                    let gave_up = if approved { unfinished() } else { expired() };
-                    self.finish_show(gave_up);
+                let over = now >= self.device_link.show.expires_at_ms;
+                if over && !approved {
+                    self.finish_show(expired());
                 } else if transient(&error) {
                     self.set_show(ShowCodeView {
                         alert: Some(wording::SHOW_CODE_OFFLINE.to_owned()),
                         ..view
                     });
+                } else if over {
+                    self.finish_show(could_not_tell(kind));
                 }
             }
             Ok(answer) => {
                 self.device_link.show.expires_at_ms = now + seconds_ms(answer.expires_in_seconds);
+                if let Some(device) = &answer.device {
+                    self.device_link.show.kind = device_kind(&device.client_type);
+                }
+                let kind = self.device_link.show.kind;
                 let name = answer.device.map(|device| device.name).unwrap_or_default();
                 let digits = Private::new(wording::code_digits(
                     answer.digits.as_deref().unwrap_or_default(),
@@ -1335,14 +1545,15 @@ impl State {
                     view
                 };
                 match answer.status {
-                    DeviceLinkStatus::Done => self.finish_show(done(&name)),
+                    DeviceLinkStatus::Done => self.finish_show(done(kind, &name)),
                     DeviceLinkStatus::Approved => {
                         self.device_link.show.approval_sent = true;
                         self.set_show(ShowCodeView {
-                            title: wording::SHOW_CODE_CONFIRM.to_owned(),
-                            body: confirm_body(&name),
+                            title: kind.confirm_title(),
+                            body: confirm_body(kind, &name),
                             alert: None,
                             step: ShowCodeStep::Approving {
+                                approve: kind.approve(),
                                 device_name: name,
                                 digits,
                             },
@@ -1352,10 +1563,11 @@ impl State {
                         if matches!(view.step, ShowCodeStep::Waiting { .. }) =>
                     {
                         self.set_show(ShowCodeView {
-                            title: wording::SHOW_CODE_CONFIRM.to_owned(),
-                            body: confirm_body(&name),
+                            title: kind.confirm_title(),
+                            body: confirm_body(kind, &name),
                             alert: None,
                             step: ShowCodeStep::Scanned {
+                                approve: kind.approve(),
                                 device_name: name,
                                 digits,
                             },

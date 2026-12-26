@@ -68,19 +68,23 @@ pub enum ShowCodeStep {
     Scanned {
         device_name: String,
         digits: Private,
+        /// The approve button's words.
+        approve: String,
     },
     /// Approved, or being approved, and not signed in yet: the button is busy. "Don't sign in"
     /// still takes it back.
     Approving {
         device_name: String,
         digits: Private,
+        approve: String,
     },
     /// The device signed in.
     Done,
     /// "Show a new code".
     Expired,
-    /// Approved, but the device never finished: "Show a new code".
-    DeviceDidNotFinish,
+    /// Approved, and nothing says whether the device got in: "See your devices"
+    /// ([`crate::wording::SEE_DEVICES`]) or "Show a new code".
+    CouldNotTell,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -137,9 +141,11 @@ pub enum CodeSignInStep {
     },
     /// Signed in: the title is "Signed in as Ana". `Core::cancel_code_sign_in` once it is shown.
     SignedIn,
-    /// Which buttons to offer: "Scan again", "Use a password". With neither, "Back".
+    /// Which buttons to offer: "Scan again", "Use a password". With neither, "Back". The app is
+    /// back on the server it had before the attempt; `server` is the code's, when it could be read.
     Failed {
         failure: CodeSignInFailure,
+        server: Option<String>,
         scan_again: bool,
         use_password: bool,
     },
