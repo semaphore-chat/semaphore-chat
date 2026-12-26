@@ -38,29 +38,34 @@ const TOLD_PREFIX = 'voice_replay_told';
 const TTL = 24 * 60 * 60;
 
 /**
- * Forget a recording mark that a previous LiveKit session left. Kept when
- * either session id is unknown: showing the notice too long is the safe side.
- * Returns 1 when it was removed.
+ * Forget a recording mark that a previous LiveKit session left. One without a
+ * session is kept and becomes the joining session's: showing the notice too
+ * long is the safe side. Returns 1 when it was removed.
  *
  * KEYS: recording
  * ARGV: the joining session id
  */
 const FORGET_OLD_RECORDING_SCRIPT = `
 local sid = redis.call('GET', KEYS[1])
-if not sid or sid == '' or sid == ARGV[1] then return 0 end
+if not sid or sid == ARGV[1] then return 0 end
+if sid == '' then
+  redis.call('SET', KEYS[1], ARGV[1], 'KEEPTTL')
+  return 0
+end
 return redis.call('DEL', KEYS[1])
 `;
 
 /**
- * A leave forgets the recording mark only when it is the leaving session's or
- * has no session.
+ * A leave forgets the recording mark only when it is the leaving session's.
+ * One without a session may belong to a newer one, so it stays; it doesn't show
+ * while the person isn't in the call.
  *
  * KEYS: recording
  * ARGV: the leaving session id, '' when unknown
  */
 export const FORGET_LEFT_RECORDING_SCRIPT = `
 local sid = redis.call('GET', KEYS[1])
-if not sid or (sid ~= '' and sid ~= ARGV[1]) then return 0 end
+if not sid or sid == '' or sid ~= ARGV[1] then return 0 end
 return redis.call('DEL', KEYS[1])
 `;
 

@@ -90,7 +90,7 @@ type CallKind = 'channel' | 'dm';
 /**
  * Take an expired presence out of its sets, unless the user has rejoined since
  * it was read (their data key is back). Of two replicas only one is told 1.
- * The recording mark stays unless it is the leaving session's or has none.
+ * The recording mark stays unless it is the leaving session's.
  *
  * KEYS: user data, room members, user's rooms, replay recording, notice, told
  * ARGV: userId, roomId, the leaving session id ('' when unknown)
@@ -99,7 +99,7 @@ const REMOVE_EXPIRED_SCRIPT = `
 if redis.call('EXISTS', KEYS[1]) == 1 then return 0 end
 redis.call('SREM', KEYS[3], ARGV[2])
 local mark = redis.call('GET', KEYS[4])
-if mark and (mark == '' or mark == ARGV[3]) then redis.call('DEL', KEYS[4]) end
+if mark and mark ~= '' and mark == ARGV[3] then redis.call('DEL', KEYS[4]) end
 redis.call('DEL', KEYS[5], KEYS[6])
 return redis.call('SREM', KEYS[2], ARGV[1])
 `;
@@ -109,7 +109,7 @@ return redis.call('SREM', KEYS[2], ARGV[1])
  * start and declines go in the same step, so a call that starts right after
  * keeps its own. Only while their data is what the caller read (ARGV 3, '' for
  * expired), so a session that began since stays. A rejoin keeps the replay
- * keys; a leave keeps a recording mark of another session.
+ * keys; a leave takes only the leaving session's recording mark.
  *
  * KEYS: user data, call members, user's DMs, call id, call start, declines,
  * replay recording, notice, told
@@ -124,7 +124,7 @@ local listed = redis.call('SREM', KEYS[2], ARGV[1])
 redis.call('SREM', KEYS[3], ARGV[2])
 if ARGV[4] ~= '1' then
   local mark = redis.call('GET', KEYS[7])
-  if mark and (mark == '' or mark == ARGV[5]) then redis.call('DEL', KEYS[7]) end
+  if mark and mark ~= '' and mark == ARGV[5] then redis.call('DEL', KEYS[7]) end
   redis.call('DEL', KEYS[8], KEYS[9])
 end
 if listed == 0 or redis.call('SCARD', KEYS[2]) > 0 then

@@ -229,6 +229,11 @@ describe('Replay voices (e2e)', () => {
         const path =
           kind === 'channel' ? `channels/${channel}` : `dm-groups/${dm}`;
         const read = kind === 'channel' ? inChannel : inDm;
+        jest
+          .spyOn(f.app.get(LivekitService), 'roomSessions')
+          .mockResolvedValue(
+            new Map([[f.id.alice, { sid: 'A1', joinedAt: Date.now() }]]),
+          );
         await join(room, 'alice', 'A1');
 
         await notice(path, 'alice', true).expect(201);
@@ -267,12 +272,17 @@ describe('Replay voices (e2e)', () => {
     });
 
     it('goes with the presence when it expires', async () => {
+      jest
+        .spyOn(f.app.get(LivekitService), 'roomSessions')
+        .mockResolvedValue(
+          new Map([[f.id.alice, { sid: 'A1', joinedAt: Date.now() }]]),
+        );
       await join(channel, 'alice', 'A1');
       await notice(`channels/${channel}`, 'alice', true).expect(201);
       const redis = f.app.get<Redis>(REDIS_CLIENT);
       await redis.del(`voice_presence:user:${channel}:${f.id.alice}`);
 
-      await voice.handleWebhookParticipantLeft(channel, f.id.alice);
+      await voice.handleWebhookParticipantLeft(channel, f.id.alice, 'A1');
 
       expect(
         await redis.exists(`voice_replay_recording:${channel}:${f.id.alice}`),
@@ -377,6 +387,29 @@ describe('Replay voices (e2e)', () => {
       await join(channel, 'alice', 'A2');
       expect(await inChannel('alice')).toMatchObject({ recordsVoices: true });
     });
+
+    it.each(['channel', 'dm'] as const)(
+      'a %s notice without a session outlasts an older session’s late leave, and goes with the session that joined',
+      async (kind) => {
+        const room = roomOf(kind);
+        inLivekit(null);
+        await join(room, 'bob', 'B1');
+        await join(room, 'alice', 'A1');
+        await notice(pathOf(kind), 'alice', true).expect(201);
+
+        await voice.handleWebhookParticipantLeft(room, f.id.alice, 'A1');
+        await join(room, 'alice', 'A2');
+        expect(await listed(kind, 'alice')).toMatchObject({
+          recordsVoices: true,
+        });
+
+        await voice.handleWebhookParticipantLeft(room, f.id.alice, 'A2');
+        await join(room, 'alice', 'A3');
+        expect(await listed(kind, 'alice')).toMatchObject({
+          recordsVoices: false,
+        });
+      },
+    );
 
     it('does not let a deafen that overlaps a takeover by an old app bring the notice back', async () => {
       inLivekit({ alice: 'A1' });
