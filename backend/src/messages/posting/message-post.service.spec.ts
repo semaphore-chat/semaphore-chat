@@ -200,6 +200,7 @@ describe('MessagePostService', () => {
         'slowmode',
         'attach files',
         'own files',
+        'slowmode',
         'lock Channel',
         'lock User',
         'insert',
@@ -229,6 +230,7 @@ describe('MessagePostService', () => {
         'slowmode',
         'attach files',
         'own files',
+        'slowmode',
         'lock Channel',
         'lock User',
         'lock User',
@@ -257,6 +259,140 @@ describe('MessagePostService', () => {
     it('webhook: no sender checks', async () => {
       await service.post(toWebhook());
       expect(steps).toEqual(['lock Channel', 'insert']);
+    });
+  });
+
+  describe('slow mode, checked together with the write', () => {
+    beforeEach(() => {
+      db.channel.findUnique.mockImplementation(({ select }: any) => {
+        if (select?.slowmodeSeconds) steps.push('slowmode');
+        return Promise.resolve({ slowmodeSeconds: 60, communityId: 'c1' });
+      });
+      db.message.findFirst.mockImplementation(() => {
+        steps.push('last message');
+        return Promise.resolve(null);
+      });
+      db.$executeRaw.mockImplementation(() => {
+        steps.push('advisory lock');
+        return Promise.resolve(1);
+      });
+      db.message.findUnique.mockImplementation(({ where }: any) => {
+        if (where.authorId_clientNonce) steps.push('nonce');
+        return Promise.resolve(null);
+      });
+    });
+
+    const recheck = [
+      'slowmode',
+      'advisory lock',
+      'nonce',
+      'slowmode',
+      'last message',
+      'lock Channel',
+    ];
+
+    it('locks first, then looks for the nonce, then checks again', async () => {
+      await service.post(toChannel({ clientNonce: NONCE }));
+
+      expect(steps).toEqual([
+        'nonce',
+        'timeout',
+        'create message',
+        'slowmode',
+        'last message',
+        ...recheck,
+        'lock User',
+        'insert',
+      ]);
+      expect(db.$executeRaw.mock.calls[0][1]).toBe('slowmode:channel-1:user-1');
+    });
+
+    it('does the same for a thread reply', async () => {
+      db.message.findUnique.mockImplementation(({ where, select }: any) => {
+        if (where.authorId_clientNonce) {
+          steps.push('nonce');
+          return Promise.resolve(null);
+        }
+        return Promise.resolve(
+          select?.replyCount
+            ? { replyCount: 1, lastReplyAt: new Date() }
+            : parent(),
+        );
+      });
+
+      await service.post(toThread({ clientNonce: NONCE }));
+
+      expect(steps.join()).toContain(recheck.join());
+    });
+
+    it('refuses on what the second check finds, and writes nothing', async () => {
+      db.message.findFirst
+        .mockResolvedValueOnce(null)
+        .mockResolvedValue({ sentAt: new Date() });
+
+      await expect(service.post(toChannel())).rejects.toMatchObject({
+        response: { errorCode: ErrorCode.SLOWMODE },
+      });
+      expect(db.message.create).not.toHaveBeenCalled();
+    });
+
+    it('stores the message if slow mode was switched off during the wait', async () => {
+      let on = true;
+      db.channel.findUnique.mockImplementation(() =>
+        Promise.resolve({ slowmodeSeconds: on ? 60 : 0, communityId: 'c1' }),
+      );
+      db.$executeRaw.mockImplementation(() => {
+        on = false;
+        return Promise.resolve(1);
+      });
+      db.message.findFirst
+        .mockResolvedValueOnce(null)
+        .mockResolvedValue({ sentAt: new Date() });
+
+      await service.post(toChannel());
+
+      expect(db.message.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('returns a message stored meanwhile, without announcing it', async () => {
+      const stored = row({
+        id: 'twin',
+        channelId: 'channel-1',
+        authorId: 'user-1',
+        clientNonce: NONCE,
+      });
+      db.message.findUnique
+        .mockResolvedValueOnce(null)
+        .mockResolvedValue(stored);
+      db.message.findFirst
+        .mockResolvedValueOnce(null)
+        .mockResolvedValue({ sentAt: new Date() });
+
+      const result = await service.post(toChannel({ clientNonce: NONCE }));
+      await flush();
+
+      expect(result.id).toBe('twin');
+      expect(db.message.create).not.toHaveBeenCalled();
+      expect(dispatch.dispatch).not.toHaveBeenCalled();
+      expect(readReceipts.markAsRead).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['a webhook', () => toWebhook()],
+      ['a DM', () => toDm()],
+    ])('takes no advisory lock for %s', async (_name, build) => {
+      await service.post(build());
+
+      expect(db.$executeRaw).not.toHaveBeenCalled();
+      expect(steps).not.toContain('slowmode');
+    });
+
+    it('takes no advisory lock in a channel without slow mode', async () => {
+      db.channel.findUnique.mockResolvedValue({ slowmodeSeconds: 0 });
+
+      await service.post(toChannel());
+
+      expect(db.$executeRaw).not.toHaveBeenCalled();
     });
   });
 
