@@ -53,8 +53,7 @@ data class AlertAction(val label: String, val positive: Boolean, val onClick: ()
  * an optional [title], the [message], up to two actions, and Dismiss when [onClose] is given.
  * [announce] makes it a polite live region (off for one that is there when the screen opens);
  * [oneLine] runs the title and text on one line, cut with an ellipsis. [compact] is for where
- * height is short: the text takes two lines at most, cut at its end, with the [action] (its icon)
- * and Dismiss beside it.
+ * height is short: tight padding, with the [action] (its icon) and Dismiss beside the text.
  */
 @Composable
 fun Alert(
@@ -103,7 +102,7 @@ fun Alert(
         }
         CompositionLocalProvider(LocalKitSurface provides KitSurface.Fill) {
             if (compact) {
-                Text(message, maxLines = 2, modifier = Modifier.weight(1f))
+                Text(message, modifier = Modifier.weight(1f))
                 action?.let { act ->
                     act.icon?.let { IconButton(it, label = act.label, onClick = act.onClick, size = ButtonSize.Sm) }
                         ?: Button(act.label, act.onClick, variant = act.variant(ButtonVariant.Text), size = ButtonSize.Sm)
