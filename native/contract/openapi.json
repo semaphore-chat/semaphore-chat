@@ -1545,6 +1545,125 @@
         ]
       }
     },
+    "/api/invite/custom/{communityId}": {
+      "get": {
+        "operationId": "InviteController_getCustomLink",
+        "parameters": [
+          {
+            "name": "communityId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomLinkDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Invite"
+        ]
+      },
+      "put": {
+        "operationId": "InviteController_setCustomLink",
+        "parameters": [
+          {
+            "name": "communityId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetCustomLinkDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomLinkDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Invite"
+        ]
+      },
+      "delete": {
+        "operationId": "InviteController_removeCustomLink",
+        "parameters": [
+          {
+            "name": "communityId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Invite"
+        ]
+      }
+    },
     "/api/invite": {
       "post": {
         "operationId": "InviteController_createInvite",
@@ -2738,6 +2857,253 @@
         ]
       }
     },
+    "/api/instance/settings/public": {
+      "get": {
+        "operationId": "InstanceController_getPublicSettings",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicSettingsResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Get instance settings (public - needed for registration mode)",
+        "tags": [
+          "Instance"
+        ]
+      }
+    },
+    "/api/instance/settings": {
+      "get": {
+        "operationId": "InstanceController_getSettings",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstanceSettingsResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Get full instance settings (admin only)",
+        "tags": [
+          "Instance"
+        ]
+      },
+      "patch": {
+        "operationId": "InstanceController_updateSettings",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateInstanceSettingsDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstanceSettingsResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Update instance settings (admin only)",
+        "tags": [
+          "Instance"
+        ]
+      }
+    },
+    "/api/instance/stats": {
+      "get": {
+        "operationId": "InstanceController_getStats",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstanceStatsResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Get instance statistics (admin only)",
+        "tags": [
+          "Instance"
+        ]
+      }
+    },
+    "/api/instance/oidc": {
+      "get": {
+        "operationId": "OidcSettingsController_get",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OidcSettingsResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "OidcSettings"
+        ]
+      },
+      "patch": {
+        "operationId": "OidcSettingsController_update",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateOidcSettingsDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OidcSettingsResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "OidcSettings"
+        ]
+      }
+    },
+    "/api/instance/oidc/check": {
+      "post": {
+        "operationId": "OidcSettingsController_check",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckOidcProviderDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OidcProviderCheckResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "OidcSettings"
+        ]
+      }
+    },
     "/api/channels": {
       "post": {
         "operationId": "ChannelsController_create",
@@ -3087,253 +3453,6 @@
         },
         "tags": [
           "Channels"
-        ]
-      }
-    },
-    "/api/instance/settings/public": {
-      "get": {
-        "operationId": "InstanceController_getPublicSettings",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PublicSettingsResponseDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Get instance settings (public - needed for registration mode)",
-        "tags": [
-          "Instance"
-        ]
-      }
-    },
-    "/api/instance/settings": {
-      "get": {
-        "operationId": "InstanceController_getSettings",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/InstanceSettingsResponseDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Get full instance settings (admin only)",
-        "tags": [
-          "Instance"
-        ]
-      },
-      "patch": {
-        "operationId": "InstanceController_updateSettings",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdateInstanceSettingsDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/InstanceSettingsResponseDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Update instance settings (admin only)",
-        "tags": [
-          "Instance"
-        ]
-      }
-    },
-    "/api/instance/stats": {
-      "get": {
-        "operationId": "InstanceController_getStats",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/InstanceStatsResponseDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Get instance statistics (admin only)",
-        "tags": [
-          "Instance"
-        ]
-      }
-    },
-    "/api/instance/oidc": {
-      "get": {
-        "operationId": "OidcSettingsController_get",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OidcSettingsResponseDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "OidcSettings"
-        ]
-      },
-      "patch": {
-        "operationId": "OidcSettingsController_update",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdateOidcSettingsDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OidcSettingsResponseDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "OidcSettings"
-        ]
-      }
-    },
-    "/api/instance/oidc/check": {
-      "post": {
-        "operationId": "OidcSettingsController_check",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CheckOidcProviderDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OidcProviderCheckResponseDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "OidcSettings"
         ]
       }
     },
@@ -12245,6 +12364,7 @@
         "properties": {
           "code": {
             "type": "string",
+            "maxLength": 64,
             "description": "Invite code. Required when the instance is invite-only; optional when registration is open."
           },
           "username": {
@@ -12547,6 +12667,47 @@
           "blocked"
         ]
       },
+      "CustomLinkDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "nullable": true,
+            "description": "Null when the community has no custom link."
+          },
+          "uses": {
+            "type": "integer",
+            "description": "How many people joined with it; 0 when off."
+          },
+          "communityId": {
+            "type": "string"
+          },
+          "allowsSignUp": {
+            "type": "boolean",
+            "description": "Whether someone without an account can register through it."
+          }
+        },
+        "required": [
+          "name",
+          "uses",
+          "communityId",
+          "allowsSignUp"
+        ]
+      },
+      "SetCustomLinkDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 32,
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
       "CreateInviteDto": {
         "type": "object",
         "properties": {
@@ -12732,6 +12893,10 @@
                 "$ref": "#/components/schemas/PublicInviteCreatorDto"
               }
             ]
+          },
+          "allowsSignUp": {
+            "type": "boolean",
+            "description": "Whether someone without an account can register with this code. False only\nfor a community's custom link on a server that isn't open."
           }
         },
         "required": [
@@ -12739,7 +12904,8 @@
           "maxUses",
           "code",
           "validUntil",
-          "disabled"
+          "disabled",
+          "allowsSignUp"
         ]
       },
       "UserRoleResourceType": {
@@ -13115,147 +13281,6 @@
         },
         "required": [
           "userId"
-        ]
-      },
-      "ChannelType": {
-        "type": "string",
-        "enum": [
-          "TEXT",
-          "VOICE"
-        ]
-      },
-      "CreateChannelDto": {
-        "type": "object",
-        "properties": {
-          "type": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ChannelType"
-              }
-            ]
-          },
-          "position": {
-            "type": "integer"
-          },
-          "slowmodeSeconds": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 21600
-          },
-          "isPrivate": {
-            "type": "boolean"
-          },
-          "name": {
-            "type": "string",
-            "maxLength": 100
-          },
-          "communityId": {
-            "type": "string",
-            "format": "uuid"
-          }
-        },
-        "required": [
-          "type",
-          "isPrivate",
-          "name",
-          "communityId"
-        ]
-      },
-      "ChannelPreset": {
-        "type": "string",
-        "enum": [
-          "NORMAL",
-          "READ_ONLY",
-          "ANNOUNCEMENT",
-          "MODS_ONLY",
-          "CUSTOM"
-        ],
-        "description": "Display label for the permission preset (enforcement uses overwrites)."
-      },
-      "ChannelDto": {
-        "type": "object",
-        "properties": {
-          "type": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ChannelType"
-              }
-            ]
-          },
-          "position": {
-            "type": "integer"
-          },
-          "slowmodeSeconds": {
-            "type": "integer"
-          },
-          "preset": {
-            "description": "Display label for the permission preset (enforcement uses overwrites).",
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ChannelPreset"
-              }
-            ]
-          },
-          "id": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "communityId": {
-            "type": "string"
-          },
-          "createdAt": {
-            "format": "date-time",
-            "type": "string"
-          },
-          "isPrivate": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "type",
-          "position",
-          "slowmodeSeconds",
-          "preset",
-          "id",
-          "name",
-          "communityId",
-          "createdAt",
-          "isPrivate"
-        ]
-      },
-      "UpdateChannelDto": {
-        "type": "object",
-        "properties": {
-          "slowmodeSeconds": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 21600
-          },
-          "position": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "name": {
-            "type": "string",
-            "maxLength": 100
-          },
-          "isPrivate": {
-            "type": "boolean"
-          }
-        }
-      },
-      "MoveChannelDto": {
-        "type": "object",
-        "properties": {
-          "communityId": {
-            "type": "string",
-            "format": "uuid"
-          }
-        },
-        "required": [
-          "communityId"
         ]
       },
       "RegistrationMode": {
@@ -13730,6 +13755,147 @@
         },
         "required": [
           "ok"
+        ]
+      },
+      "ChannelType": {
+        "type": "string",
+        "enum": [
+          "TEXT",
+          "VOICE"
+        ]
+      },
+      "CreateChannelDto": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ChannelType"
+              }
+            ]
+          },
+          "position": {
+            "type": "integer"
+          },
+          "slowmodeSeconds": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 21600
+          },
+          "isPrivate": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "communityId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "type",
+          "isPrivate",
+          "name",
+          "communityId"
+        ]
+      },
+      "ChannelPreset": {
+        "type": "string",
+        "enum": [
+          "NORMAL",
+          "READ_ONLY",
+          "ANNOUNCEMENT",
+          "MODS_ONLY",
+          "CUSTOM"
+        ],
+        "description": "Display label for the permission preset (enforcement uses overwrites)."
+      },
+      "ChannelDto": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ChannelType"
+              }
+            ]
+          },
+          "position": {
+            "type": "integer"
+          },
+          "slowmodeSeconds": {
+            "type": "integer"
+          },
+          "preset": {
+            "description": "Display label for the permission preset (enforcement uses overwrites).",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ChannelPreset"
+              }
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "communityId": {
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "isPrivate": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "type",
+          "position",
+          "slowmodeSeconds",
+          "preset",
+          "id",
+          "name",
+          "communityId",
+          "createdAt",
+          "isPrivate"
+        ]
+      },
+      "UpdateChannelDto": {
+        "type": "object",
+        "properties": {
+          "slowmodeSeconds": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 21600
+          },
+          "position": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "isPrivate": {
+            "type": "boolean"
+          }
+        }
+      },
+      "MoveChannelDto": {
+        "type": "object",
+        "properties": {
+          "communityId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "communityId"
         ]
       },
       "OidcStartRequestDto": {
@@ -21235,7 +21401,9 @@
           "USERNAME_TAKEN",
           "DEVICE_LINK_OFF",
           "DEVICE_LINK_USED",
-          "DEVICE_LINK_EXPIRED"
+          "DEVICE_LINK_EXPIRED",
+          "CUSTOM_LINK_TAKEN",
+          "CUSTOM_LINK_NO_SIGN_UP"
         ]
       },
       "SendAckErrorDto": {
