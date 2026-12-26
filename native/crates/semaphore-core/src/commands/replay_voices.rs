@@ -134,9 +134,8 @@ impl Core {
         self.write(|state, _| {
             let key = keys::op(keys::APPEARANCE);
             state.ensure_query(key.clone());
-            let load = state.query_load_state(&key);
+            let load = state.appearance_load_state();
             let saved = state.saved_keep_voice_out();
-            // A failed re-read keeps what was read before.
             let available = saved.is_some();
             let failed = state.w3.voice_out_failed;
             let problem = if load == LoadState::Ready && saved.is_none() {

@@ -757,6 +757,12 @@ impl Local {
 fn someone_keeping_voices_is_said_and_their_notice_stays_closed(cx: &mut TestAppContext) {
     let mut local = sharing(cx, &["CAPTURE_REPLAY"]);
     assert!(local.shows(cx, "replay-notice"));
+    let role = cx
+        .update_window(local.app.app.window, |_, window, _| {
+            window.find("replay-notice-alert").role()
+        })
+        .expect("window");
+    assert_eq!(role, Some(Role::Status), "a screen reader says it");
     local.click(cx, "replay-notice-alert-dismiss");
     assert!(!local.shows(cx, "replay-notice"));
 }
@@ -779,4 +785,32 @@ fn an_app_without_replays_of_its_own_shows_neither(cx: &mut TestAppContext) {
     local.settle(cx);
     assert!(local.shows(cx, "privacy-remote-content"));
     assert!(!local.shows(cx, "privacy-keep-voice-out"));
+}
+
+#[gpui_kit::test]
+fn a_reread_that_fails_keeps_other_sites_pictures_and_the_privacy_rows(cx: &mut TestAppContext) {
+    let mut local = sharing(cx, &["CAPTURE_REPLAY"]);
+    let allowed = |local: &Local, cx: &mut TestAppContext| {
+        local.app.app.root.read_with(cx, |root, cx| {
+            root.media(cx).map(|media| media.previews.allowed())
+        })
+    };
+    assert_eq!(allowed(&local, cx), Some(true));
+    local.app.core.backend.w3.fail_always(
+        "appearance",
+        BackendError {
+            status: 502,
+            code: ErrorCode::Unknown("BAD_GATEWAY".into()),
+            message: "BAD_GATEWAY".into(),
+            retryable: false,
+            retry_after_ms: None,
+        },
+    );
+    local.app.app.root.update(cx, |root, cx| {
+        root.open_settings(semaphore_ui::settings::SettingsTab::Privacy, cx)
+    });
+    local.settle(cx);
+    assert_eq!(allowed(&local, cx), Some(true));
+    assert!(local.shows(cx, "privacy-remote-content"));
+    assert!(local.shows(cx, "privacy-keep-voice-out"));
 }
