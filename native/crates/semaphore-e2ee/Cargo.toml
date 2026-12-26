@@ -1,6 +1,6 @@
 [package]
 name = "semaphore-e2ee"
-description = "Device logs and device approval for end-to-end encryption. Nothing uses it yet."
+description = "Device lists and list comparison for end-to-end encryption. Nothing uses it yet."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -12,7 +12,6 @@ ed25519-dalek = { version = "3", default-features = false, features = ["fast", "
 sha2 = "0.11"
 subtle = "2.6"
 thiserror.workspace = true
-url = "2.5"
 zeroize = "1.9"
 
 [dev-dependencies]

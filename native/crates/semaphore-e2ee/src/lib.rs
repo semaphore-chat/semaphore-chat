@@ -1,208 +1,384 @@
-//! The part of end-to-end encryption where a mistake is a security bug: who a person's devices
-//! are, and how a new one is approved. Pure: no network, clock, storage or logging. Random bytes
-//! are passed in. Nothing in any app uses it yet.
+//! Common rules for the encrypted DM formats: keys, hashes and signatures (2.0 and 2.1).
+//! Pure: no network, clock, storage or randomness. Random bytes and the time are passed in.
 //!
-//! # What it promises
+//! Formats are read whole. A reader has three outcomes: good, too new (`UnknownVersion`: an
+//! unknown version, suite or `v`), or damaged (everything else). Nothing is read from a format
+//! before the checks it needs passed.
 //!
-//! - A [`DeviceLog`] only exists if every entry in it was signed by a device that was on the log
-//!   at that point, every added device proved that it holds its key and agreed to be added by
-//!   that signer, and it was made for this [`Scope`] (server and user). A server can't write in
-//!   it.
-//! - A log is only handed out against what the app already knows ([`Known`]): one that is
-//!   shorter than, different from, or of another identity than the [`Pinned`] one is refused. A
-//!   new identity is reported, never taken over.
-//! - The [`approval`] digits of two devices agree only if both saw the same keys, identity and
-//!   log head, except with a chance of one in a million for each attempt the approving device
-//!   shows.
-//!
-//! # What it does not promise
-//!
-//! - The first time a log is seen there is nothing to compare it with. Only people comparing
-//!   [`DeviceLog::identity_code`] closes that.
-//! - A removed device together with the server can continue the log from before its removal,
-//!   toward anyone who has not seen the removal. It can even take the other devices off that
-//!   copy. The identity and its code stay the same. The group layer has to close this: devices
-//!   in a group send each other the head (number and hash) they hold for each person, inside the
-//!   encrypted group, and a difference stops sending and warns.
-//! - A server can hold back new entries. A pin only stops going back.
-//! - It encrypts nothing.
-//! - Our own code here has had no outside review.
-//!
-//! # Starting again
-//!
-//! A person who has lost every device starts a new log with a **new** device key. The same key
-//! would make the same first entry, so the same identity, and others would see a log that got
-//! shorter. [`DeviceLog::first`] refuses a key of the log it replaces when it is given that log,
-//! and the server does with [`check_first`].
+//! Secret keys are wiped on drop and never printed by `Debug`.
 
-pub mod approval;
-mod log;
-mod scope;
+mod list;
 
-pub use log::{
-    DeviceLog, Known, LogError, MAX_ACTIVE_DEVICES, MAX_ENTRIES, MAX_ENTRY_BYTES, MAX_LOG_BYTES,
-    OpenError, PinError, Pinned, Proposed, check_entry, check_first,
+pub use list::{
+    Comparison, Head, Kind, List, ListError, Outcome, Role, Subject, compare, next_generation,
 };
-pub use scope::{Scope, ScopeError};
 
-use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
+use ed25519_dalek::VerifyingKey;
 use sha2::{Digest, Sha256};
 use std::fmt;
 use zeroize::{Zeroize, Zeroizing};
 
-/// An Ed25519 public key.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PublicKey(pub [u8; 32]);
+/// The prefix of every label in `L(x)`.
+const LABEL_PREFIX: &[u8] = b"semaphore e2ee v1 ";
+
+/// Labels used in section 2. Each is used in one place only.
+mod label {
+    pub const DEVICE_ID: &[u8] = b"device id";
+    pub const KEY_ID: &[u8] = b"key id";
+    pub const IDENTITY: &[u8] = b"identity";
+    pub const ENTRY_HASH: &[u8] = b"list entry hash";
+    pub const ENTRY: &[u8] = b"list entry";
+    pub const JOIN: &[u8] = b"join";
+}
+
+/// An id: a UUID as its 16 raw bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Id(pub [u8; 16]);
+
+impl Id {
+    pub fn new(bytes: [u8; 16]) -> Self {
+        Self(bytes)
+    }
+
+    pub fn as_bytes(&self) -> &[u8; 16] {
+        &self.0
+    }
+}
+
+impl From<[u8; 16]> for Id {
+    fn from(bytes: [u8; 16]) -> Self {
+        Self(bytes)
+    }
+}
 
 /// A SHA-256 hash.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Hash(pub [u8; 32]);
 
-/// Names one approval attempt: 16 random bytes from the new device.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct AttemptId(pub [u8; 16]);
-
-/// 32 random bytes that go into one approval attempt. Secret until its owner sends it. Erased
-/// from memory when dropped.
-#[derive(Clone, PartialEq, Eq)]
-pub struct Random(pub [u8; 32]);
-
-impl fmt::Debug for Random {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Random(..)")
+impl Hash {
+    pub fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
     }
 }
 
-impl Drop for Random {
-    fn drop(&mut self) {
-        self.0.zeroize();
+/// Why a public key is refused by the rules of 2.1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum KeyError {
+    #[error("sign key is not below the field prime")]
+    SignKeyRange,
+    #[error("sign key is a refused key")]
+    SignKeyRefused,
+    #[error("seal key is not below the field prime")]
+    SealKeyRange,
+    #[error("seal key has its top bit set")]
+    SealKeyTopBit,
+    #[error("seal key is a refused key")]
+    SealKeyRefused,
+}
+
+/// Why checking a signature was refused, in the order of 2.1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum SignatureError {
+    #[error("check 1, key: {0}")]
+    Key(KeyError),
+    #[error("check 2, first half: {0}")]
+    FirstHalf(KeyError),
+    #[error("check 3, last half is not below the group order")]
+    LastHalf,
+    #[error("check 4, signature did not verify")]
+    Verify,
+}
+
+// The field prime p = 2^255 - 19, little-endian.
+const FIELD_PRIME: [u8; 32] = [
+    0xed, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f,
+];
+
+// The group order L = 2^252 + 27742317777372353535851937790883648493, little-endian.
+const GROUP_ORDER: [u8; 32] = [
+    0xed, 0xd3, 0xf5, 0x5c, 0x1a, 0x63, 0x12, 0x58, 0xd6, 0x9c, 0xf7, 0xa2, 0xde, 0xf9, 0xde, 0x14,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10,
+];
+
+const REFUSED_SIGN_KEYS: [[u8; 32]; 10] = [
+    [
+        0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0,
+    ],
+    [
+        0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0x80,
+    ],
+    [
+        0xec, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xff, 0x7f,
+    ],
+    [
+        0xec, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xff, 0xff,
+    ],
+    [
+        0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0,
+    ],
+    [
+        0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0x80,
+    ],
+    [
+        0x26, 0xe8, 0x95, 0x8f, 0xc2, 0xb2, 0x27, 0xb0, 0x45, 0xc3, 0xf4, 0x89, 0xf2, 0xef, 0x98,
+        0xf0, 0xd5, 0xdf, 0xac, 0x05, 0xd3, 0xc6, 0x33, 0x39, 0xb1, 0x38, 0x02, 0x88, 0x6d, 0x53,
+        0xfc, 0x05,
+    ],
+    [
+        0x26, 0xe8, 0x95, 0x8f, 0xc2, 0xb2, 0x27, 0xb0, 0x45, 0xc3, 0xf4, 0x89, 0xf2, 0xef, 0x98,
+        0xf0, 0xd5, 0xdf, 0xac, 0x05, 0xd3, 0xc6, 0x33, 0x39, 0xb1, 0x38, 0x02, 0x88, 0x6d, 0x53,
+        0xfc, 0x85,
+    ],
+    [
+        0xc7, 0x17, 0x6a, 0x70, 0x3d, 0x4d, 0xd8, 0x4f, 0xba, 0x3c, 0x0b, 0x76, 0x0d, 0x10, 0x67,
+        0x0f, 0x2a, 0x20, 0x53, 0xfa, 0x2c, 0x39, 0xcc, 0xc6, 0x4e, 0xc7, 0xfd, 0x77, 0x92, 0xac,
+        0x03, 0x7a,
+    ],
+    [
+        0xc7, 0x17, 0x6a, 0x70, 0x3d, 0x4d, 0xd8, 0x4f, 0xba, 0x3c, 0x0b, 0x76, 0x0d, 0x10, 0x67,
+        0x0f, 0x2a, 0x20, 0x53, 0xfa, 0x2c, 0x39, 0xcc, 0xc6, 0x4e, 0xc7, 0xfd, 0x77, 0x92, 0xac,
+        0x03, 0xfa,
+    ],
+];
+
+const REFUSED_SEAL_KEYS: [[u8; 32]; 5] = [
+    [
+        0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0,
+    ],
+    [
+        0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0,
+    ],
+    [
+        0xec, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xff, 0x7f,
+    ],
+    [
+        0xe0, 0xeb, 0x7a, 0x7c, 0x3b, 0x41, 0xb8, 0xae, 0x16, 0x56, 0xe3, 0xfa, 0xf1, 0x9f, 0xc4,
+        0x6a, 0xda, 0x09, 0x8d, 0xeb, 0x9c, 0x32, 0xb1, 0xfd, 0x86, 0x62, 0x05, 0x16, 0x5f, 0x49,
+        0xb8, 0x00,
+    ],
+    [
+        0x5f, 0x9c, 0x95, 0xbc, 0xa3, 0x50, 0x8c, 0x24, 0xb1, 0xd0, 0xb1, 0x55, 0x9c, 0x83, 0xef,
+        0x5b, 0x04, 0x44, 0x5c, 0xc4, 0x58, 0x1c, 0x8e, 0x86, 0xd8, 0x22, 0x4e, 0xdd, 0xd0, 0x9f,
+        0x11, 0x57,
+    ],
+];
+
+/// Whether the little-endian value with its top bit cleared is below the field prime.
+fn below_field_prime(bytes: &[u8; 32]) -> bool {
+    let mut value = *bytes;
+    value[31] &= 0x7f;
+    for (a, b) in value.iter().zip(FIELD_PRIME.iter()).rev() {
+        if a != b {
+            return a < b;
+        }
+    }
+    false
+}
+
+/// The sign key rule of 2.1.
+pub fn check_sign_key(key: &[u8; 32]) -> Result<(), KeyError> {
+    if !below_field_prime(key) {
+        return Err(KeyError::SignKeyRange);
+    }
+    if REFUSED_SIGN_KEYS.contains(key) {
+        return Err(KeyError::SignKeyRefused);
+    }
+    Ok(())
+}
+
+/// The seal key rule of 2.1.
+pub fn check_seal_key(key: &[u8; 32]) -> Result<(), KeyError> {
+    if !below_field_prime(key) {
+        return Err(KeyError::SealKeyRange);
+    }
+    if key[31] & 0x80 != 0 {
+        return Err(KeyError::SealKeyTopBit);
+    }
+    if REFUSED_SEAL_KEYS.contains(key) {
+        return Err(KeyError::SealKeyRefused);
+    }
+    Ok(())
+}
+
+/// Whether the little-endian signature scalar is below the group order.
+fn scalar_in_range(scalar: &[u8; 32]) -> bool {
+    for (a, b) in scalar.iter().zip(GROUP_ORDER.iter()).rev() {
+        if a != b {
+            return a < b;
+        }
+    }
+    false
+}
+
+/// A validated sign public key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SignKey([u8; 32]);
+
+impl SignKey {
+    pub fn new(bytes: [u8; 32]) -> Result<Self, KeyError> {
+        check_sign_key(&bytes)?;
+        Ok(Self(bytes))
+    }
+
+    pub(crate) fn from_validated(bytes: [u8; 32]) -> Self {
+        Self(bytes)
+    }
+
+    pub fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
     }
 }
 
-/// A device's name: the first 16 bytes of a hash of its key, so a new key is a new device.
-pub type DeviceId = [u8; 16];
+/// A validated seal public key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SealKey([u8; 32]);
 
-/// What a device signs or hashes starts with one of these. Each ends in a zero byte, so none is
-/// the start of another. The `v1` covers the version of what follows.
-mod label {
-    pub const ENTRY: &[u8] = b"semaphore e2ee v1 log entry\0";
-    pub const PROOF: &[u8] = b"semaphore e2ee v1 key proof\0";
-    pub const IDENTITY: &[u8] = b"semaphore e2ee v1 identity\0";
-    pub const DEVICE: &[u8] = b"semaphore e2ee v1 device id\0";
-    pub const NEW_COMMITMENT: &[u8] = b"semaphore e2ee v1 approval new device commitment\0";
-    pub const OLD_COMMITMENT: &[u8] = b"semaphore e2ee v1 approval old device commitment\0";
-    pub const DIGITS: &[u8] = b"semaphore e2ee v1 approval digits\0";
-}
-
-fn hash(parts: &[&[u8]]) -> Hash {
-    let mut h = Sha256::new();
-    for part in parts {
-        h.update(part);
+impl SealKey {
+    pub fn new(bytes: [u8; 32]) -> Result<Self, KeyError> {
+        check_seal_key(&bytes)?;
+        Ok(Self(bytes))
     }
-    Hash(h.finalize().into())
+
+    pub(crate) fn from_validated(bytes: [u8; 32]) -> Self {
+        Self(bytes)
+    }
+
+    pub fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
 }
 
-/// The scope with its length in front, so it can't run into what follows.
-fn framed(scope: &Scope) -> Vec<u8> {
-    let bytes = scope.as_bytes();
-    let mut out = (bytes.len() as u64).to_be_bytes().to_vec();
-    out.extend_from_slice(bytes);
+fn labeled(label: &[u8], message: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(LABEL_PREFIX.len() + label.len() + 1 + message.len());
+    out.extend_from_slice(LABEL_PREFIX);
+    out.extend_from_slice(label);
+    out.push(0);
+    out.extend_from_slice(message);
     out
 }
 
-pub fn device_id(key: &PublicKey) -> DeviceId {
-    let mut id = [0; 16];
-    id.copy_from_slice(&hash(&[label::DEVICE, &key.0]).0[..16]);
-    id
+/// `H(x; a ‖ b)` of 2.0.
+pub(crate) fn hash(label: &[u8], message: &[u8]) -> Hash {
+    let mut hasher = Sha256::new();
+    hasher.update(LABEL_PREFIX);
+    hasher.update(label);
+    hasher.update([0]);
+    hasher.update(message);
+    Hash(hasher.finalize().into())
 }
 
-/// The one accepted form of a key: canonically encoded, and in the prime-order subgroup.
-fn parse_key(key: &PublicKey) -> Option<VerifyingKey> {
-    let parsed = VerifyingKey::from_bytes(&key.0).ok()?;
-    let point = parsed.to_edwards();
-    (!parsed.is_weak() && point.is_torsion_free() && point.compress().to_bytes() == key.0)
-        .then_some(parsed)
+/// Check a signature in the order of 2.1: the key, the first half, the last half, then the
+/// library's own check. The signed message is `L(label) ‖ message`.
+pub fn verify(
+    key: &[u8; 32],
+    label: &[u8],
+    message: &[u8],
+    signature: &[u8; 64],
+) -> Result<(), SignatureError> {
+    check_sign_key(key).map_err(SignatureError::Key)?;
+    let first_half: [u8; 32] = signature[..32].try_into().expect("first half is 32 bytes");
+    check_sign_key(&first_half).map_err(SignatureError::FirstHalf)?;
+    let last_half: [u8; 32] = signature[32..].try_into().expect("last half is 32 bytes");
+    if !scalar_in_range(&last_half) {
+        return Err(SignatureError::LastHalf);
+    }
+    let verifying = VerifyingKey::from_bytes(key).map_err(|_| SignatureError::Verify)?;
+    let signed = labeled(label, message);
+    verifying
+        .verify_strict(&signed, &ed25519_dalek::Signature::from_bytes(signature))
+        .map_err(|_| SignatureError::Verify)
 }
 
-fn verify(key: &PublicKey, message: &[u8], signature: &[u8; 64]) -> bool {
-    parse_key(key).is_some_and(|key| {
-        key.verify_strict(message, &Signature::from_bytes(signature))
-            .is_ok()
-    })
+/// A device's Ed25519 signing key. The seed is wiped on drop and never printed.
+pub struct SigningKey {
+    seed: [u8; 32],
 }
 
-/// A device's own key. Erased from memory when dropped.
-pub struct DeviceKey(SigningKey);
-
-impl DeviceKey {
-    /// `seed` is 32 random bytes for a new device, or what [`DeviceKey::seed`] returned.
+impl SigningKey {
+    /// `seed` is 32 random bytes for a new device, or what [`SigningKey::seed`] returned.
     pub fn from_seed(seed: &[u8; 32]) -> Self {
-        Self(SigningKey::from_bytes(seed))
+        Self { seed: *seed }
     }
 
-    /// The secret, to seal and save.
+    /// The secret, to seal and save. Wiped when dropped.
     pub fn seed(&self) -> Zeroizing<[u8; 32]> {
-        Zeroizing::new(self.0.to_bytes())
+        Zeroizing::new(self.seed)
     }
 
-    pub fn public(&self) -> PublicKey {
-        PublicKey(self.0.verifying_key().to_bytes())
+    pub fn public(&self) -> SignKey {
+        let key = ed25519_dalek::SigningKey::from_bytes(&self.seed);
+        SignKey::from_validated(key.verifying_key().to_bytes())
     }
 
-    pub fn id(&self) -> DeviceId {
+    pub fn id(&self) -> Id {
         device_id(&self.public())
     }
 
-    fn sign(&self, message: &[u8]) -> [u8; 64] {
-        self.0.sign(message).to_bytes()
+    pub(crate) fn sign_labeled(&self, label: &[u8], message: &[u8]) -> [u8; 64] {
+        use ed25519_dalek::Signer;
+        let key = ed25519_dalek::SigningKey::from_bytes(&self.seed);
+        key.sign(&labeled(label, message)).to_bytes()
     }
 }
 
-/// What the device logs say about a device and the key it shows.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Standing {
-    Active {
-        /// Whose log it is on. Take a member's owner only from here.
-        owner: Scope,
-    },
-    /// Really that device's key, since taken off its log.
-    Revoked { owner: Scope },
-    /// Not in any log given. The copy may be old: fetch it again before refusing.
-    Unknown,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum StandingError {
-    /// One key is on the logs of two people, so it says nothing about whose device it is.
-    #[error("one key is on the logs of two people")]
-    TwoOwners,
-    /// A log is not the one pinned: for example one of an identity given up.
-    #[error(transparent)]
-    Pin(#[from] PinError),
-}
-
-/// The standing of a device over the logs of everyone concerned, each with the pin the app holds
-/// for that person **now**: take it from what is saved, not from when the log was opened.
-pub fn standing<'a>(
-    logs: impl IntoIterator<Item = (&'a DeviceLog, &'a Pinned)>,
-    id: &DeviceId,
-    key: &PublicKey,
-) -> Result<Standing, StandingError> {
-    let mut found = Standing::Unknown;
-    for (log, pin) in logs {
-        log.check(pin)?;
-        let next = log.standing(id, key);
-        found = match (found, next) {
-            (found, Standing::Unknown) => found,
-            (Standing::Unknown, next) => next,
-            (
-                Standing::Active { owner } | Standing::Revoked { owner },
-                Standing::Active { owner: other } | Standing::Revoked { owner: other },
-            ) if owner != other => return Err(StandingError::TwoOwners),
-            // Two copies of one person's log: a removal is for good.
-            (revoked @ Standing::Revoked { .. }, _) => revoked,
-            (_, next) => next,
-        };
+impl fmt::Debug for SigningKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("SigningKey(..)")
     }
-    Ok(found)
 }
+
+impl Drop for SigningKey {
+    fn drop(&mut self) {
+        self.seed.zeroize();
+    }
+}
+
+/// A sending key: 32 random bytes for AES-256-GCM. Wiped on drop and never printed.
+pub struct SendingKey {
+    bytes: [u8; 32],
+}
+
+impl SendingKey {
+    pub fn new(bytes: [u8; 32]) -> Self {
+        Self { bytes }
+    }
+
+    /// `H(key id; sending key)`.
+    pub fn key_id(&self) -> Hash {
+        hash(label::KEY_ID, &self.bytes)
+    }
+}
+
+impl fmt::Debug for SendingKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("SendingKey(..)")
+    }
+}
+
+impl Drop for SendingKey {
+    fn drop(&mut self) {
+        self.bytes.zeroize();
+    }
+}
+
+/// The first 16 bytes of `H(device id; sign key)`.
+pub fn device_id(key: &SignKey) -> Id {
+    let digest = hash(label::DEVICE_ID, key.as_bytes());
+    Id(digest.0[..16].try_into().expect("first 16 bytes"))
+}
+
+#[cfg(test)]
+mod tests;

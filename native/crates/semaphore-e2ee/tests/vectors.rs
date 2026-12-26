@@ -1,12 +1,12 @@
-//! Golden vectors: fixed keys and random bytes, and the exact bytes they give. A later
-//! WebAssembly test reads the same file, and `vectors.py` makes it without the crate. A change
-//! here changes what is stored on servers.
+//! Golden vectors: fixed keys, lists, errors and comparisons. `vectors.py` makes the same file
+//! without the crate, using only the Python standard library. A change here changes what is
+//! stored on servers.
 
-use semaphore_e2ee::approval::{Approver, Joiner};
 use semaphore_e2ee::{
-    AttemptId, DeviceKey, DeviceLog, Known, Random, Scope, check_entry, check_first, device_id,
+    Comparison, Id, KeyError, List, ListError, Outcome, Role, SealKey, SignKey, SigningKey,
+    Subject, compare, device_id,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
@@ -20,152 +20,250 @@ fn unhex(value: &Value) -> Vec<u8> {
         .collect()
 }
 
+fn unhex_n<const N: usize>(value: &Value) -> [u8; N] {
+    unhex(value).try_into().unwrap()
+}
+
 fn stored() -> Value {
     serde_json::from_str(include_str!("vectors.json")).unwrap()
 }
 
-/// A approves `new`; returns the longer log and what went over the wire.
-fn approve(log: &DeviceLog, by: &DeviceKey, new: &DeviceKey) -> (DeviceLog, Value) {
-    let (attempt, random_new, random_old) = ([0x44; 16], [0x55; 32], [0x66; 32]);
-    let (mut joiner, request) =
-        Joiner::start(log.scope(), new, AttemptId(attempt), Random(random_new));
-    let mut approver = Approver::new();
-    let reply = approver
-        .start(by, log, &request, Random(random_old))
-        .unwrap();
-    let reveal = joiner.reply(&reply).unwrap();
-    let (opening, on_old) = approver.reveal(&reveal).unwrap();
-    let on_new = joiner.opening(&opening).unwrap();
-    assert_eq!(on_new.digits(), on_old.digits());
-    let (confirmed, expected) = joiner.confirm(new, &on_new).unwrap();
-    let proposed = approver.approve(by, log, &on_old, &confirmed).unwrap();
-    let wire = json!({
-        "attempt": hex(&attempt),
-        "random_new": hex(&random_new),
-        "random_old": hex(&random_old),
-        "request": hex(&request.to_bytes()),
-        "reply": hex(&reply.to_bytes()),
-        "reveal": hex(&reveal.to_bytes()),
-        "opening": hex(&opening.to_bytes()),
-        "confirmed": hex(&confirmed.to_bytes()),
-        "expected": hex(&expected.to_bytes()),
-        "digits": on_new.digits().to_string(),
-    });
-    let sent = [log.bytes(), proposed.entry()].concat();
-    (proposed.taken(&sent, Known::First).unwrap().0, wire)
-}
-
 #[test]
-fn vectors() {
-    let (server, user_id) = ("https://chat.example", "user-1");
-    let scope = Scope::new(server, user_id).unwrap();
-    let seeds = [[0x11; 32], [0x22; 32], [0x33; 32]];
-    let [a, n, other] = seeds.map(|s| DeviceKey::from_seed(&s));
-
-    let proposed = DeviceLog::first(&scope, &a, None).unwrap();
-    let first = proposed.taken(proposed.entry(), Known::First).unwrap().0;
-    let (added, approval) = approve(&first, &a, &n);
-    let (grown, _) = approve(&added, &n, &other);
-    let proposed = grown.remove(&n, a.public()).unwrap();
-    let log = proposed
-        .taken(&[grown.bytes(), proposed.entry()].concat(), Known::First)
-        .unwrap()
-        .0;
+fn fixed_key_examples() {
+    let stored = stored();
+    let sign_key: [u8; 32] = unhex_n(&stored["device_id"]["sign_key"]);
+    let sign = SignKey::new(sign_key).unwrap();
     assert_eq!(
-        DeviceLog::open(&scope, log.bytes(), Known::First)
-            .unwrap()
-            .0,
-        log
+        hex(device_id(&sign).as_bytes()),
+        stored["device_id"]["device_id"].as_str().unwrap()
     );
+    let sending = semaphore_e2ee::SendingKey::new(unhex_n(&stored["key_id"]["sending_key"]));
+    assert_eq!(
+        hex(sending.key_id().as_bytes()),
+        stored["key_id"]["key_id"].as_str().unwrap()
+    );
+}
 
-    let devices: Vec<Value> = [&a, &n, &other]
+#[test]
+fn key_rule_vectors() {
+    let stored = stored();
+    let sign_checks = stored["sign_key_checks"].as_array().unwrap();
+    assert!(sign_checks.len() >= 12);
+    for check in sign_checks {
+        let key: [u8; 32] = unhex_n(&check["key"]);
+        let result = match semaphore_e2ee::check_sign_key(&key) {
+            Ok(()) => "ok".to_owned(),
+            Err(KeyError::SignKeyRange) => "range".to_owned(),
+            Err(KeyError::SignKeyRefused) => "refused".to_owned(),
+            Err(other) => panic!("unexpected sign key error {other:?}"),
+        };
+        assert_eq!(
+            result,
+            check["result"].as_str().unwrap(),
+            "{}",
+            check["key"]
+        );
+    }
+    let seal_checks = stored["seal_key_checks"].as_array().unwrap();
+    assert!(seal_checks.len() >= 7);
+    for check in seal_checks {
+        let key: [u8; 32] = unhex_n(&check["key"]);
+        let result = match semaphore_e2ee::check_seal_key(&key) {
+            Ok(()) => "ok".to_owned(),
+            Err(KeyError::SealKeyRange) => "range".to_owned(),
+            Err(KeyError::SealKeyTopBit) => "top bit".to_owned(),
+            Err(KeyError::SealKeyRefused) => "refused".to_owned(),
+            Err(other) => panic!("unexpected seal key error {other:?}"),
+        };
+        assert_eq!(
+            result,
+            check["result"].as_str().unwrap(),
+            "{}",
+            check["key"]
+        );
+    }
+}
+
+fn role(value: &Value) -> Role {
+    match value.as_u64().unwrap() {
+        1 => Role::App,
+        2 => Role::Recovery,
+        other => panic!("unknown role {other}"),
+    }
+}
+
+fn build_from_in(input: &Value) -> List {
+    let user = Id::new(unhex_n(&input["user"]));
+    let generation = input["generation"].as_u64().unwrap() as u32;
+    let devices: Vec<SigningKey> = input["devices"]
+        .as_array()
+        .unwrap()
         .iter()
-        .map(|k| {
-            json!({
-                "seed": hex(k.seed().as_slice()),
-                "public": hex(&k.public().0),
-                "id": hex(&device_id(&k.public())),
-            })
-        })
+        .map(|device| SigningKey::from_seed(&unhex_n(&device["seed"])))
         .collect();
-    let made: Value = json!({
-        "server": server,
-        "user_id": user_id,
-        "scope": hex(scope.as_bytes()),
-        "devices": devices,
-        "entries": (1..=log.number()).map(|i| hex(log.entry(i).unwrap())).collect::<Vec<_>>(),
-        "identity": hex(&log.identity().0),
-        "identity_code": log.identity_code(),
-        "head": hex(&log.head().0),
-        "approval": approval,
-    });
-    let mut stored = stored();
-    for other in ["entry_checks", "first_checks", "addresses"] {
-        stored.as_object_mut().unwrap().remove(other);
+    let mut active: Vec<(usize, Subject)> = Vec::new();
+    let mut list: Option<List> = None;
+    for step in input["steps"].as_array().unwrap() {
+        let extension = step.get("extension").map(unhex).unwrap_or_default();
+        let index = |key: &str| step[key].as_u64().unwrap() as usize;
+        match step["op"].as_str().unwrap() {
+            "first" => {
+                let seal = SealKey::new(unhex_n(&step["seal"])).unwrap();
+                let device = index("device");
+                list = Some(
+                    List::start(user, generation, &devices[device], &seal, &extension).unwrap(),
+                );
+                active.push((
+                    device,
+                    Subject {
+                        sign: devices[device].public(),
+                        seal,
+                        role: Role::App,
+                    },
+                ));
+            }
+            "add" => {
+                let list = list.as_mut().unwrap();
+                let signer = index("signer");
+                let subject = index("subject");
+                let seal = SealKey::new(unhex_n(&step["seal"])).unwrap();
+                let subject_role = role(&step["role"]);
+                let subject_key = devices[subject].public();
+                let consent = devices[subject].consent(user, list.identity(), subject_role, &seal);
+                list.append_add(
+                    &devices[signer],
+                    Subject {
+                        sign: subject_key,
+                        seal,
+                        role: subject_role,
+                    },
+                    consent,
+                    &extension,
+                )
+                .unwrap();
+                active.push((
+                    subject,
+                    Subject {
+                        sign: subject_key,
+                        seal,
+                        role: subject_role,
+                    },
+                ));
+            }
+            "remove" => {
+                let list = list.as_mut().unwrap();
+                let signer = index("signer");
+                let subject = index("subject");
+                let position = active
+                    .iter()
+                    .position(|(device, _)| *device == subject)
+                    .unwrap();
+                let subject_entry = active.swap_remove(position).1;
+                list.append_remove(&devices[signer], subject_entry, &extension)
+                    .unwrap();
+            }
+            "new_seal" => {
+                let list = list.as_mut().unwrap();
+                let signer = index("signer");
+                let seal = SealKey::new(unhex_n(&step["seal"])).unwrap();
+                list.append_new_seal_key(&devices[signer], seal, &extension)
+                    .unwrap();
+                let entry = active
+                    .iter_mut()
+                    .find(|(device, _)| *device == signer)
+                    .unwrap();
+                entry.1.seal = seal;
+            }
+            other => panic!("unknown op {other}"),
+        }
     }
-    assert_eq!(made, stored, "vectors changed");
+    list.unwrap()
 }
 
 #[test]
-fn entries_a_server_must_take_or_refuse() {
+fn list_vectors() {
     let stored = stored();
-    let scope = Scope::new(
-        stored["server"].as_str().unwrap(),
-        stored["user_id"].as_str().unwrap(),
-    )
-    .unwrap();
-    let checks = stored["entry_checks"].as_array().unwrap();
-    assert!(checks.len() > 15);
-    for check in checks {
-        let result = match check_entry(&scope, &unhex(&check["log"]), &unhex(&check["entry"])) {
-            Ok(()) => "Ok".to_owned(),
-            Err(e) => format!("{e:?}"),
-        };
+    for case in stored["lists"].as_array().unwrap() {
+        let list = build_from_in(&case["in"]);
         assert_eq!(
-            result,
-            check["result"].as_str().unwrap(),
+            hex(list.bytes()),
+            case["bytes"].as_str().unwrap(),
             "{}",
-            check["name"]
+            case["name"]
+        );
+        assert_eq!(
+            hex(list.identity().as_bytes()),
+            case["out"]["identity"].as_str().unwrap()
+        );
+        assert_eq!(
+            hex(&list.head().to_bytes()),
+            case["out"]["head"].as_str().unwrap()
+        );
+        let read = List::read(list.user(), &unhex(&case["bytes"])).unwrap();
+        assert_eq!(read, list);
+    }
+}
+
+fn outcome_name(outcome: Outcome) -> &'static str {
+    match outcome {
+        Outcome::TooNew => "too new",
+        Outcome::Damaged => "damaged",
+    }
+}
+
+#[test]
+fn reader_error_vectors() {
+    let stored = stored();
+    let cases = stored["list_errors"].as_array().unwrap();
+    assert!(cases.len() >= 10);
+    for case in cases {
+        let user = Id::new(unhex_n(&case["context"]["user"]));
+        let bytes = unhex(&case["bytes"]);
+        let error: ListError = List::read(user, &bytes).unwrap_err();
+        assert_eq!(
+            error.step() as u64,
+            case["step"].as_u64().unwrap(),
+            "{}",
+            case["name"]
+        );
+        assert_eq!(
+            outcome_name(error.outcome()),
+            case["error"].as_str().unwrap(),
+            "{}",
+            case["name"]
         );
     }
 }
 
 #[test]
-fn new_first_entries_a_server_must_take_or_refuse() {
+fn compare_vectors() {
     let stored = stored();
-    let scope = Scope::new(
-        stored["server"].as_str().unwrap(),
-        stored["user_id"].as_str().unwrap(),
-    )
-    .unwrap();
-    let checks = stored["first_checks"].as_array().unwrap();
-    assert!(checks.len() > 3);
-    for check in checks {
-        let result = match check_first(&scope, &unhex(&check["old_log"]), &unhex(&check["entry"])) {
-            Ok(()) => "Ok".to_owned(),
-            Err(e) => format!("{e:?}"),
+    let cases = stored["compare"].as_array().unwrap();
+    assert!(cases.len() >= 6);
+    for case in cases {
+        let user = Id::new(unhex_n(&case["user"]));
+        let known = List::read(user, &unhex(&case["known"])).unwrap();
+        let server = List::read(user, &unhex(&case["server"])).unwrap();
+        let got = compare(&known, &server);
+        let name = match &got {
+            Comparison::Same => "Same".to_owned(),
+            Comparison::Longer => "Longer".to_owned(),
+            Comparison::Shorter { .. } => "Shorter".to_owned(),
+            Comparison::Fork => "Fork".to_owned(),
+            Comparison::StartedOver => "StartedOver".to_owned(),
+            Comparison::Old => "Old".to_owned(),
         };
-        assert_eq!(
-            result,
-            check["result"].as_str().unwrap(),
-            "{}",
-            check["name"]
-        );
-    }
-}
-
-/// The web app holds its address rule to the same list.
-#[test]
-fn addresses_have_one_origin_or_are_refused() {
-    let stored = stored();
-    let addresses = stored["addresses"].as_array().unwrap();
-    assert!(addresses.len() > 30);
-    for pair in addresses {
-        let address = pair[0].as_str().unwrap();
-        let want = pair[1].as_str().map(|origin| format!("{origin}\0u"));
-        let got = Scope::new(address, "u")
-            .ok()
-            .map(|scope| String::from_utf8(scope.as_bytes().to_vec()).unwrap());
-        assert_eq!(got, want, "{address:?}");
+        assert_eq!(name, case["result"].as_str().unwrap(), "{}", case["name"]);
+        let missing: Vec<String> = match got {
+            Comparison::Shorter { missing } => missing.iter().map(|e| hex(e)).collect(),
+            _ => Vec::new(),
+        };
+        let want: Vec<String> = case["missing"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(missing, want, "{}", case["name"]);
     }
 }
