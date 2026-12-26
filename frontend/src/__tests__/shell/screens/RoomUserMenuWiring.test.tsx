@@ -75,7 +75,7 @@ const tile = (overrides: Partial<StageTile> = {}): StageTile => ({
 });
 
 function stageOf(overrides: Partial<VoiceStage> = {}): VoiceStage {
-  return {
+  const stage = {
     focus: null,
     strip: [],
     grid: [tile()],
@@ -86,10 +86,11 @@ function stageOf(overrides: Partial<VoiceStage> = {}): VoiceStage {
     setFocus: noop,
     ...overrides,
   };
+  return { ...stage, tiles: [...(stage.focus ? [stage.focus] : []), ...stage.strip, ...stage.grid] };
 }
 
 function renderRoom(stage: VoiceStage): JSX.Element {
-  return <RoomCall name="Squad Up" stage={stage} controls={<div />} communityId="c-1" />;
+  return <RoomCall layout={stage.focus ? 'sidebar' : 'grid'} onLayoutChange={() => {}} name="Squad Up" stage={stage} controls={<div />} communityId="c-1" />;
 }
 
 beforeEach(() => {
@@ -205,7 +206,7 @@ describe('the voice stage menu wiring', () => {
 describe('"Mute soundboard" on the stage menu (#1309)', () => {
   const open = async (dm = false) => {
     const stage = stageOf();
-    const view = renderWithKit(<RoomCall name="Squad Up" stage={stage} controls={<div />} communityId={dm ? null : 'c-1'} />);
+    const view = renderWithKit(<RoomCall layout="grid" onLayoutChange={() => {}} name="Squad Up" stage={stage} controls={<div />} communityId={dm ? null : 'c-1'} />);
     fireEvent.contextMenu(screen.getByRole('group', { name: 'pri' }), { clientX: 30, clientY: 40 });
     await screen.findByRole('dialog', { name: 'Options for pri' });
     return view;
@@ -248,7 +249,7 @@ describe('the in-call menu and the route', () => {
 
 describe('"Remove from call" on the stage menu (#1270)', () => {
   const openMenu = async (communityId: string | null = 'c-1') => {
-    const view = renderWithKit(<RoomCall name="Squad Up" stage={stageOf()} controls={<div />} communityId={communityId} />);
+    const view = renderWithKit(<RoomCall layout="grid" onLayoutChange={() => {}} name="Squad Up" stage={stageOf()} controls={<div />} communityId={communityId} />);
     fireEvent.contextMenu(screen.getByRole('group', { name: 'pri' }), { clientX: 30, clientY: 40 });
     await screen.findByRole('dialog', { name: 'Options for pri' });
     return view;

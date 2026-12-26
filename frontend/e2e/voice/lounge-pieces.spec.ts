@@ -1628,15 +1628,17 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     if (!started) return;
     const watch = a.page.getByRole('button', { name: /^Watch .+'s screen$/ }).filter({ visible: true }).first();
     await expect(watch).toBeVisible({ timeout: 20_000 });
-    await watch.click();
-    const stage = a.page.getByTestId('lounge-room-stage');
-    const volume = stage.getByRole('button', { name: /^Stream volume for / });
-
-    // A share with audio appears a little after the tile: give the publication up to 5 s before deciding.
+    // Watch subscribes only what is published at the press, and the share's audio follows its picture.
     await expect
       .poll(async () => (await countScreenShareAudio(a)).published, { timeout: 5_000 })
       .toBeGreaterThan(0)
       .catch(() => {});
+    await watch.click();
+    // The volume is on the large tile: Sidebar puts the share there.
+    await a.page.getByRole('button', { name: 'Sidebar layout' }).click();
+    const stage = a.page.getByTestId('lounge-room-stage');
+    const volume = stage.getByRole('button', { name: /^Stream volume for / });
+
     const audio = await countScreenShareAudio(a);
     // Headless Chromium's fake display capture has no capturable audio, so the share publishes none and only
     // the absent case is reachable here.
@@ -1967,7 +1969,7 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     await waitForAudioFlow(b, a);
   });
 
-  test('V31: a share is the focus of the inline stage; the call bar elsewhere leads back; Ctrl+Shift+D on the conversation', async () => {
+  test('V31: a share is large on the inline stage in Sidebar; the call bar elsewhere leads back; Ctrl+Shift+D on the conversation', async () => {
     test.setTimeout(300_000);
     const dmGroupId = await startAndAnswerDmCall(1440);
     const before = await tagDmCall(a, b);
@@ -1980,6 +1982,7 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
       const watch = a.page.getByRole('button', { name: /^Watch .+'s screen$/ }).filter({ visible: true }).first();
       await expect(watch).toBeVisible({ timeout: 20_000 });
       await watch.click();
+      await a.page.getByRole('button', { name: 'Sidebar layout' }).click();
       // The watched share is the focus: the stage's one video, decoding.
       const stageVideo = a.page.locator('[data-testid="lounge-room-stage"] video');
       await expect

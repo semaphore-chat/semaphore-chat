@@ -53,7 +53,7 @@ const tile = (overrides: Partial<StageTile> = {}): StageTile => ({
   ...overrides,
 });
 
-const stageApi = { watch: vi.fn(), stopWatchingTile: vi.fn(), setFocus: vi.fn() };
+const stageApi = { watch: vi.fn(), stopWatchingTile: vi.fn() };
 
 describe('RoomTile: absent', () => {
   it('"Not in the call" when the call is not ringing them', () => {
@@ -94,10 +94,12 @@ const PEOPLE: VoiceRoomPeople = {
 const avatar = (id: string, name: string): StageTile => tile({ id: `${id}:avatar`, kind: 'avatar', identity: id, name });
 
 function stageOf(): VoiceStage {
+  const grid = [avatar('me', 'you'), avatar('u-aiko', 'aiko'), tile()];
   return {
+    tiles: grid,
     focus: null,
     strip: [],
-    grid: [avatar('me', 'you'), avatar('u-aiko', 'aiko'), tile()],
+    grid,
     people: PEOPLE,
     watch: noop,
     stopWatchingTile: noop,
@@ -108,17 +110,17 @@ function stageOf(): VoiceStage {
 
 describe('RoomCall: inline', () => {
   it('stage (default) names the room in an h1; inline does not, and says who is here', () => {
-    const { unmount } = renderWithKit(<RoomCall name="Squad" stage={stageOf()} controls={<div />} communityId="c-1" />);
+    const { unmount } = renderWithKit(<RoomCall layout="grid" onLayoutChange={() => {}} name="Squad" stage={stageOf()} controls={<div />} communityId="c-1" />);
     expect(screen.getByRole('heading', { level: 1, name: 'Squad' })).toBeInTheDocument();
     unmount();
-    renderWithKit(<RoomCall variant="inline" name="Squad" stage={stageOf()} controls={<div />} communityId={null} />);
+    renderWithKit(<RoomCall layout="grid" onLayoutChange={() => {}} variant="inline" name="Squad" stage={stageOf()} controls={<div />} communityId={null} />);
     expect(screen.queryByRole('heading')).toBeNull();
     expect(screen.getByText('2 here')).toBeInTheDocument();
   });
 
   it('shows the header actions (inline only), before People', () => {
     renderWithKit(
-      <RoomCall
+      <RoomCall layout="grid" onLayoutChange={() => {}}
         variant="inline"
         name="Squad"
         stage={stageOf()}
@@ -132,7 +134,7 @@ describe('RoomCall: inline', () => {
   });
 
   it('draws the absent tile in the grid, and a right-click on it opens no menu', () => {
-    renderWithKit(<RoomCall variant="inline" name="Squad" stage={stageOf()} controls={<div />} communityId={null} />);
+    renderWithKit(<RoomCall layout="grid" onLayoutChange={() => {}} variant="inline" name="Squad" stage={stageOf()} controls={<div />} communityId={null} />);
     const absent = screen.getByRole('group', { name: 'pri, not in the call' });
     fireEvent.contextMenu(absent, { clientX: 5, clientY: 5 });
     expect(screen.queryByRole('dialog')).toBeNull();
@@ -140,7 +142,7 @@ describe('RoomCall: inline', () => {
 
   it('a person in the call opens a menu with no server mute when the community is null', async () => {
     menu.communityIds.length = 0;
-    renderWithKit(<RoomCall variant="inline" name="Squad" stage={stageOf()} controls={<div />} communityId={null} />);
+    renderWithKit(<RoomCall layout="grid" onLayoutChange={() => {}} variant="inline" name="Squad" stage={stageOf()} controls={<div />} communityId={null} />);
     fireEvent.contextMenu(screen.getByRole('group', { name: 'aiko' }), { clientX: 5, clientY: 5 });
     expect(await screen.findByRole('dialog', { name: 'Options for aiko' })).toBeInTheDocument();
     expect(menu.communityIds.every((id) => id === null)).toBe(true);

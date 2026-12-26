@@ -3,22 +3,24 @@
  *
  * - a watched remote video or one of your own tracks is a `VideoTile` (your own camera mirrored);
  * - a share or camera that is published but not watched is offered, with a "Watch" action that watches it and, for a
- *   share, puts it on stage (nothing is received until someone presses it);
- * - a watched tile in the strip or the grid is pressable ("Show <name> on stage"); the focused remote one has
- *   "Stop watching";
+ *   share on a phone, puts it on stage (nothing is received until someone presses it);
+ * - a tile given `onPress` is pressable ("Show <name> on stage"); the focused remote one has "Stop watching" in its
+ *   top-right corner and a share's volume bottom right, both shown on hover and focus (always on touch, and the
+ *   volume while muted);
+ * - someone else's watched screen says what is arriving ("1080p 60");
  * - a person with no video is an avatar tile. Deafened and server-muted are marks on every kind;
  * - a DM member who is not in the call is an absent tile: greyed, "Calling…" (pulsing) while the call rings them and
  *   "Not in the call" otherwise. It has no menu, no Watch and no actions.
  */
 import type { JSX } from 'react';
-import { Button, MediaTile, Stack, type MediaTileStatus } from '../../../../kit';
+import { Button, IconButton, MediaTile, Stack, type MediaTileStatus } from '../../../../kit';
 import type { StageTile, VoiceStage } from '../../../../data/voiceStage';
 import { useSoundBadge } from '../../../../data/soundboard';
 import { useAuthenticatedImage } from '../../../../hooks/useAuthenticatedImage';
 import { VideoTile } from '../../call/VideoTile';
 import { RoomShareVolumeButton } from './RoomUserMenu';
 
-export type RoomTileStage = Pick<VoiceStage, 'watch' | 'stopWatchingTile' | 'setFocus'>;
+export type RoomTileStage = Pick<VoiceStage, 'watch' | 'stopWatchingTile'>;
 
 export function marksOf(person: { deafened: boolean; serverMuted: boolean }): MediaTileStatus[] {
   return [...(person.deafened ? (['deafened'] as const) : []), ...(person.serverMuted ? (['muted'] as const) : [])];
@@ -66,6 +68,10 @@ export function RoomTile({
   stage,
   focused = false,
   onOpenActions,
+  onPress,
+  pressLabel = `Show ${tile.name} on stage`,
+  onWatched,
+  onStopped,
 }: {
   tile: StageTile;
   stage: RoomTileStage;
@@ -73,8 +79,15 @@ export function RoomTile({
   focused?: boolean;
   /** A right-click (or the menu key) on the tile: open the person's menu at that point. */
   onOpenActions?: (at: { x: number; y: number }) => void;
+  /** Makes a video tile a button (not the focused remote one, whose button is its action). */
+  onPress?: () => void;
+  pressLabel?: string;
+  /** Its Watch was pressed. */
+  onWatched?: () => void;
+  /** Its Stop watching was pressed. */
+  onStopped?: () => void;
 }): JSX.Element {
-  const { watch, stopWatchingTile, setFocus } = stage;
+  const { watch, stopWatchingTile } = stage;
   const status = marksOf(tile);
   // On the person's camera or avatar tile, not their shared screen.
   const sound = useSoundBadge(tile.kind === 'camera' || tile.kind === 'avatar' ? tile.identity : '');
@@ -112,7 +125,10 @@ export function RoomTile({
           variant="soft"
           size="sm"
           aria-label={`Watch ${tile.name}'s camera`}
-          onClick={() => watch({ identity: tile.identity, kind: 'camera' })}
+          onClick={() => {
+            watch({ identity: tile.identity, kind: 'camera' });
+            onWatched?.();
+          }}
         >
           Watch
         </Button>
@@ -137,7 +153,7 @@ export function RoomTile({
             aria-label={`Watch ${tile.name}'s ${what}`}
             onClick={() => {
               watch({ identity: tile.identity, kind: tile.kind as 'screen' | 'camera' });
-              if (tile.kind === 'screen') setFocus(tile.id);
+              onWatched?.();
             }}
           >
             Watch
@@ -154,32 +170,34 @@ export function RoomTile({
     mirrored: tile.isLocal && tile.kind === 'camera',
     label: tile.isLocal && tile.kind === 'screen' ? 'Your screen' : undefined,
     onOpenActions,
+    showQuality: tile.kind === 'screen' && !tile.isLocal,
   };
-  if (tile.isLocal) return <VideoTile {...video} />;
+  const pressable = onPress ? <VideoTile {...video} onPress={onPress} pressLabel={pressLabel} /> : <VideoTile {...video} />;
+  if (tile.isLocal) return pressable;
   if (focused) {
     return (
       <VideoTile
         {...video}
         topLayer={tile.kind === 'screen'}
-        action={
-          <Stack direction="row" gap="xs" wrap>
-            <Button
-              variant="soft"
-              size="sm"
-              onClick={() => {
-                stopWatchingTile({ identity: tile.identity, kind: tile.kind as 'screen' | 'camera' });
-                setFocus(null);
-              }}
-            >
-              Stop watching
-            </Button>
-            {tile.kind === 'screen' && (
-              <RoomShareVolumeButton key={tile.identity} identity={tile.identity} name={tile.name} />
-            )}
-          </Stack>
+        cornerAction={
+          <IconButton
+            icon="EyeOff"
+            label="Stop watching"
+            size="sm"
+            variant="soft"
+            onClick={() => {
+              stopWatchingTile({ identity: tile.identity, kind: tile.kind as 'screen' | 'camera' });
+              onStopped?.();
+            }}
+          />
+        }
+        footAction={
+          tile.kind === 'screen' ? (
+            <RoomShareVolumeButton key={tile.identity} identity={tile.identity} name={tile.name} />
+          ) : undefined
         }
       />
     );
   }
-  return <VideoTile {...video} onPress={() => setFocus(tile.id)} pressLabel={`Show ${tile.name} on stage`} />;
+  return pressable;
 }
