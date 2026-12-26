@@ -342,7 +342,8 @@ export function ChatPane({
   // The call may leave the pane while the focus is in it (the call ended, and its controls went with it).
   const hadCall = useRef(hasCall);
   // Thousandths, so the two tracks keep their proportion whatever the pane's height (fr sums under 1 would not fill).
-  const rows = split ? `minmax(0, ${Math.round(ratio * 1000)}fr) auto minmax(0, ${Math.round((1 - ratio) * 1000)}fr)` : undefined;
+  // The call never gets less than its content needs (its header and controls), however short the window.
+  const rows = split ? `minmax(min-content, ${Math.round(ratio * 1000)}fr) auto minmax(0, ${Math.round((1 - ratio) * 1000)}fr)` : undefined;
   useLayoutEffect(() => {
     const before = sizeBefore.current;
     sizeBefore.current = callSize;
