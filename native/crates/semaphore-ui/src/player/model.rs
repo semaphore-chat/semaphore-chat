@@ -2,6 +2,7 @@
 //! keys, and the box a video takes in a message. No GPUI here, so all of it is tested directly.
 
 use semaphore_core::player::{PlaybackState, PlayerError};
+use semaphore_core::servers::ServerId;
 use std::time::Duration;
 
 /// Controls hide after this long without the pointer moving, while playing.
@@ -346,7 +347,8 @@ pub fn bar_parts(width: f32, time_chars: usize) -> BarParts {
     }
 }
 
-/// The surface key the call tiles' `VideoFrames` holds this attachment's frames under.
-pub fn surface_key(file_id: &str) -> String {
-    format!("player:{file_id}")
+/// The surface key the call tiles' `VideoFrames` holds this attachment's frames under: two
+/// servers may hand out the same file id.
+pub fn surface_key(server: &ServerId, file_id: &str) -> String {
+    format!("player:{server}/{file_id}")
 }

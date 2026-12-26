@@ -1,6 +1,7 @@
 //! The pure half (state mapping, scrubber maths, time, keys, sizes), the session (opening,
 //! commands, stale events), then both views in a window driven by the fake.
 
+use semaphore_core::servers::ServerId;
 use super::fake::{Call, FakeOpener, Script};
 use super::fullscreen::{self, LateWindow};
 use super::model::*;
@@ -215,7 +216,11 @@ fn a_video_box_keeps_the_frame_inside_the_webs_limits() {
 
 #[test]
 fn surface_keys() {
-    assert_eq!(surface_key("abc"), "player:abc");
+    let a = crate::kit::story_server();
+    let b = ServerId::try_from("00000000000000b0".to_owned()).unwrap();
+    assert_eq!(surface_key(&a, "abc"), "player:0000000000000000/abc");
+    // The same file id on two servers is two surfaces.
+    assert_ne!(surface_key(&a, "abc"), surface_key(&b, "abc"));
 }
 
 // ---- The session. ----
@@ -326,7 +331,7 @@ fn video(cx: &mut TestAppContext, script: Script) -> (VideoRig, FakeOpener) {
     let (opener, fake) = FakeOpener::rc(script);
     let rig = rig(cx, 1000., move |window, cx| {
         let frames = VideoFrames::for_window(window);
-        VideoPlayer::new(source("video"), (Some(1280), Some(720)), opener, frames, cx)
+        VideoPlayer::new(source("video"), (Some(1280), Some(720)), opener, crate::kit::story_server(), frames, cx)
     });
     (rig, fake)
 }
@@ -443,7 +448,7 @@ fn the_narrowest_bar_keeps_download_and_drops_the_volume_slider(cx: &mut TestApp
     let (opener, _) = FakeOpener::rc(Script::video());
     let rig: VideoRig = rig(cx, 1000., move |window, cx| {
         let frames = VideoFrames::for_window(window);
-        VideoPlayer::new(source("video"), (Some(720), Some(1280)), opener, frames, cx)
+        VideoPlayer::new(source("video"), (Some(720), Some(1280)), opener, crate::kit::story_server(), frames, cx)
     });
     rig.click(cx, "player-big-play");
     assert!(rig.has(cx, "player-save"));
@@ -833,7 +838,11 @@ fn the_registry_gives_videos_with_a_thumbnail_their_poster(cx: &mut TestAppConte
     };
     let rig: VideoRig = rig(cx, 600., |window, cx| {
         let (opener, _) = FakeOpener::rc(Script::video());
-        let players = Players::new(opener, VideoFrames::for_window(window));
+        let players = Players::new(
+            crate::kit::story_server(),
+            opener,
+            VideoFrames::for_window(window),
+        );
         let poster =
             |players: &Players, file_id: &str, thumb: bool, cx: &mut gpui_kit::App| match players
                 .create(&attachment(file_id, thumb), cx)
@@ -854,6 +863,7 @@ fn the_registry_gives_videos_with_a_thumbnail_their_poster(cx: &mut TestAppConte
             source("video"),
             (None, None),
             FakeOpener::rc(Script::video()).0,
+            crate::kit::story_server(),
             VideoFrames::for_window(window),
             cx,
         )

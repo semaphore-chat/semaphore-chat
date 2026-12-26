@@ -17,6 +17,7 @@
 use crate::runtime::Activity;
 use crate::services::Services;
 use semaphore_media_livekit::soundboard::SoundDecoder;
+use semaphore_core::servers::ServerId;
 use semaphore_ui::player::Players;
 use semaphore_ui::voice::VideoFrames;
 use std::sync::Arc;
@@ -24,6 +25,7 @@ use std::sync::Arc;
 /// The window's players, or `None` when the app is built without them.
 #[cfg(feature = "player")]
 pub fn players(
+    server: ServerId,
     services: &Services,
     activity: Arc<Activity>,
     frames: Arc<VideoFrames>,
@@ -83,16 +85,21 @@ pub fn players(
 
     let cache = Arc::new(BlockCache::default());
     let runtime = services.exec.handle().clone();
-    let attachments = http_opener(services.backend.clone(), cache, runtime);
+    let attachments = http_opener(server.clone(), services.backend.clone(), cache, runtime);
     let opener: semaphore_player::Opener = attachments;
     let players = semaphore_player::DesktopPlayers::new(services.audio.clone(), opener);
     let engine: Rc<dyn PlayerOpener> = Rc::new(Engine { players, activity });
-    Some(Players::new(engine, frames))
+    Some(Players::new(server, engine, frames))
 }
 
 /// The window's players, or `None` when the app is built without them.
 #[cfg(not(feature = "player"))]
-pub fn players(_: &Services, _: Arc<Activity>, _: Arc<VideoFrames>) -> Option<Players> {
+pub fn players(
+    _: ServerId,
+    _: &Services,
+    _: Arc<Activity>,
+    _: Arc<VideoFrames>,
+) -> Option<Players> {
     None
 }
 

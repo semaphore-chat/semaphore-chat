@@ -134,7 +134,7 @@ fn attachment_players(window: &mut Window, cx: &mut App) -> AnyView {
     }
     let top = rows[first].seq;
     let (opener, _) = FakeOpener::rc(Script::audio());
-    let players = Players::new(opener, crate::voice::VideoFrames::for_window(window));
+    let players = Players::new(crate::kit::story_server(), opener, crate::voice::VideoFrames::for_window(window));
     cx.new(|cx| {
         let list = MessageList::new(
             ListData {
@@ -193,7 +193,7 @@ fn replay_clip(window: &mut Window, cx: &mut App) -> AnyView {
     );
     let rows = vec![clip, after];
     let (opener, _) = FakeOpener::rc(Script::audio());
-    let players = Players::new(opener, crate::voice::VideoFrames::for_window(window));
+    let players = Players::new(crate::kit::story_server(), opener, crate::voice::VideoFrames::for_window(window));
     cx.new(|cx| {
         let list = MessageList::new(
             ListData {

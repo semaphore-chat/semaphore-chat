@@ -566,7 +566,7 @@ fn library_with_players(
     let (opener, _) = FakeOpener::rc(Script::video());
     rig(cx, width, move |window, cx| {
         let players =
-            crate::player::Players::new(opener, crate::voice::VideoFrames::for_window(window));
+            crate::player::Players::new(crate::kit::story_server(), opener, crate::voice::VideoFrames::for_window(window));
         ClipLibrary::new(true, Some(players), cx)
     })
 }
@@ -873,7 +873,7 @@ mod preview {
         let opener = fake.cloned();
         rig.with(cx, move |trim, window, cx| {
             let players = opener.map(|opener| {
-                Players::new(std::rc::Rc::new(opener), VideoFrames::for_window(window))
+                Players::new(crate::kit::story_server(), std::rc::Rc::new(opener), VideoFrames::for_window(window))
             });
             trim.update(cx, |trim, cx| {
                 trim.set_players(players, cx);
@@ -1267,7 +1267,7 @@ mod preview {
         let rig = rig(cx, 1000., |_, cx| TrimTimeline::new(cx));
         let opener = fake.clone();
         rig.with(cx, move |trim, window, cx| {
-            let players = Players::new(std::rc::Rc::new(opener), VideoFrames::for_window(window));
+            let players = Players::new(crate::kit::story_server(), std::rc::Rc::new(opener), VideoFrames::for_window(window));
             trim.update(cx, |trim, cx| {
                 trim.set_players(Some(players), cx);
                 trim.set_session(session(100), cx);

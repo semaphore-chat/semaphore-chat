@@ -7,6 +7,7 @@
 use super::model::{self, Phase};
 use crate::voice::VideoFrames;
 use gpui_kit::{Context, Nv12Frame, Task};
+use semaphore_core::servers::ServerId;
 use semaphore_core::player::{
     MediaPlayer, PlaybackSource, PlayerEvent, PlayerEvents, PlayerFactory,
 };
@@ -235,8 +236,9 @@ impl WaitSpinner {
 pub(crate) struct Playback {
     pub source: PlaybackSource,
     opener: Rc<dyn PlayerOpener>,
-    /// Video only: where frames go.
+    /// Video only: where frames go, and whose file they are of.
     frames: Option<Arc<VideoFrames>>,
+    server: Option<ServerId>,
     player: Option<Box<dyn MediaPlayer>>,
     pub inbox: Arc<Inbox>,
     generation: u64,
@@ -266,8 +268,9 @@ impl Playback {
     pub fn new(
         source: PlaybackSource,
         opener: Rc<dyn PlayerOpener>,
-        frames: Option<Arc<VideoFrames>>,
+        video: Option<(ServerId, Arc<VideoFrames>)>,
     ) -> Self {
+        let (server, frames) = video.unzip();
         Self {
             source,
             opener,
@@ -275,6 +278,7 @@ impl Playback {
             has_audio: true,
             autoplay: true,
             frames,
+            server,
             player: None,
             inbox: Arc::default(),
             generation: 0,
@@ -292,7 +296,9 @@ impl Playback {
     }
 
     pub fn key(&self) -> String {
-        model::surface_key(&self.source.id())
+        self.server.as_ref().map_or_else(String::new, |server| {
+            model::surface_key(server, &self.source.id())
+        })
     }
 
     pub fn has_frame(&self) -> bool {

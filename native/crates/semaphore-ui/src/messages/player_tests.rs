@@ -87,7 +87,7 @@ fn open(cx: &mut TestAppContext, rows: Vec<MessageRow>, with_players: bool) -> O
     let made: Rc<RefCell<Option<Players>>> = Rc::default();
     let slot = made.clone();
     let (view, cx) = cx.add_window_view(move |window, cx| {
-        let players = with_players.then(|| Players::new(opener, VideoFrames::for_window(window)));
+        let players = with_players.then(|| Players::new(crate::kit::story_server(), opener, VideoFrames::for_window(window)));
         *slot.borrow_mut() = players.clone();
         MessageList::new(
             ListData {
