@@ -1,18 +1,10 @@
-//! W3's signed-in wiring: profiles, the settings page, Home and creating a community.
+//! The settings page (`Route::Settings { tab }`), one `SettingsScreen` per session: notifications
+//! (W2's section, unchanged), voice and video (the local settings, applied to the engine at once),
+//! appearance (`Core::appearance`, drawn by the whole app as soon as it's read) and the desktop app
+//! (close to tray, `semaphore://` links, link preview images).
 //!
-//! - **Profiles.** A click on a user (a message's author or avatar, a mention, a member, a friend's
-//!   "View Profile", a one-to-one DM's name) opens `ProfileModal` over the shell; "View Profile"
-//!   goes to `Route::Profile`, and on this user's own page "Edit Profile" to `Route::ProfileEdit`,
-//!   whose pictures come from the file picker (`crate::pick_files`). Driven by `Core::profile`,
-//!   `Core::profile_edit` and `Core::update_profile`.
-//! - **Settings** (`Route::Settings { tab }`), one `SettingsScreen` per session: notifications
-//!   (W2's section, unchanged), voice and video (the local settings, applied to the engine at once),
-//!   appearance (`Core::appearance`, drawn by the whole app as soon as it's read), sessions, and the
-//!   desktop app (close to tray, `semaphore://` links, link preview images).
-//! - **Home** (`Route::Home`): `HomeScreen`, or `ZeroCommunityGate` for someone in no community.
-//!   "Create a community" there and the rail's "+" open `CreateCommunityForm`; a created community
-//!   opens.
-//! - **`CoreEvent::DesktopSignedIn`**: a banner until dismissed, with a way to the sessions.
+//! What belongs to one server (profiles, sessions, Home, creating a community, the new sign-in
+//! banner) is in `server_account.rs`.
 
 use super::AppRoot;
 use crate::settings::{InputMode, MicQuality, ShareSize};

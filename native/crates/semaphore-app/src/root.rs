@@ -222,17 +222,13 @@ pub struct AppRoot {
     calls: calls::Calls,
     /// W4: capture, the clip library and sharing (`replay`).
     replay: replay::Replay,
-    /// W5: community settings (`community`).
     /// UI freeze hubs: WA, WM, WU, WP (each lane reads its own).
-    #[allow(dead_code)]
     #[allow(dead_code)]
     media_area: media::MediaArea,
     #[allow(dead_code)]
     u9: u9::U9Area,
     #[allow(dead_code)]
     prejoin: prejoin::PreJoinArea,
-    /// W5: roles, assignment and channel overrides (`roles`).
-    /// W5: the moderation menu, dialogs, tab, removal notice and timeout timers (`moderation`).
     /// W13: the updater, the update card and the settings row (`update`).
     updates: update::Updates,
     /// Cisco's OpenH264: its background job and status (`openh264`).

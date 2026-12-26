@@ -200,6 +200,28 @@ fn a_sign_out_clears_the_servers_screens(cx: &mut TestAppContext) {
             "admin page",
         ]
     );
-    on_server(&rig, cx, |server, _, cx| server.end_session(cx));
+    // The account signs out, and the app takes it from there.
+    net.block_on(core.sign_out()).expect("signed out");
+    cx.update_window(rig.window, |_, window, cx| {
+        rig.root.update(cx, |root, cx| {
+            root.restore = super::Restore::Idle;
+            root.reconcile(window, cx);
+        })
+    })
+    .expect("window");
     assert_eq!(open_things(&rig, cx), Vec::<&str>::new());
+}
+
+#[gpui_kit::test]
+fn the_app_redraws_when_the_server_changes(cx: &mut TestAppContext) {
+    let rig = app_rig(cx, false);
+    let told = Rc::new(std::cell::Cell::new(0));
+    let _told = cx.update(|cx| {
+        let told = told.clone();
+        cx.observe(&rig.root, move |_, _| told.set(told.get() + 1))
+    });
+    cx.run_until_parked();
+    let before = told.get();
+    on_server(&rig, cx, |_, _, cx| cx.notify());
+    assert!(told.get() > before);
 }

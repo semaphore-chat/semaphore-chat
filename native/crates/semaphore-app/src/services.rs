@@ -181,7 +181,8 @@ pub(crate) fn test_services(
         exec: Exec::new(runtime.handle().clone(), activity).without_foreground(),
         backend,
         last_server: None,
-        data_dir: PathBuf::new(),
+        // Made by no one: a test that records its server writes nothing, here or in the sources.
+        data_dir: std::env::temp_dir().join(format!("semaphore-app-none-{}", std::process::id())),
         engine,
         frames,
         screens,
