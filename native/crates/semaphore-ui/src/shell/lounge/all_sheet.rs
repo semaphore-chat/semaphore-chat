@@ -12,8 +12,8 @@ use super::lines::{
 };
 use super::{Face, IdAct, Rows, ServerAct, ServerIdAct, column, focused, text_line};
 use crate::kit::{
-    Avatar, AvatarShape, AvatarSize, Badge, BadgeTone, FieldShape, Icon, ListRow, RowSize, Sheet,
-    SheetCloseReason, ServerHeading, ServerMark, TextField,
+    Avatar, AvatarShape, AvatarSize, Badge, BadgeTone, FieldShape, Icon, ListRow, RowSize,
+    ServerHeading, ServerMark, Sheet, SheetCloseReason, TextField,
 };
 use crate::theme::SemTheme;
 use gpui_kit::component::input::InputState;
@@ -184,7 +184,10 @@ impl AllCommunitiesSheet {
     }
 
     /// A group's "Open" row: the server with nothing else to press (signed out, or none yet).
-    pub fn on_server(mut self, handler: impl Fn(&ServerId, &mut Window, &mut App) + 'static) -> Self {
+    pub fn on_server(
+        mut self,
+        handler: impl Fn(&ServerId, &mut Window, &mut App) + 'static,
+    ) -> Self {
         self.on_server = Some(Rc::new(handler));
         self
     }
@@ -281,10 +284,7 @@ impl RenderOnce for AllCommunitiesSheet {
             .count();
         speak_filter_result(filtering && ready, &query, found, window, cx);
         let current = match &self.groups {
-            Some((_, on_screen)) => self
-                .current
-                .as_deref()
-                .map(|id| scoped_tag(on_screen, id)),
+            Some((_, on_screen)) => self.current.as_deref().map(|id| scoped_tag(on_screen, id)),
             None => self.current.clone(),
         };
         let foot = foot_rows(self.can_create, self.phone_foot, self.admin);
@@ -334,16 +334,13 @@ impl RenderOnce for AllCommunitiesSheet {
                     }
                     Entry::Open { key, server } => {
                         let (open, server) = (self.on_server.clone(), server.clone());
-                        let row = ListRow::new(
-                            SharedString::from(sheet_row_id(key)),
-                            OPEN_SERVER,
-                        )
-                        .leading(Icon::new(LoungeIcon::LogOut))
-                        .on_click(move |window, cx| {
-                            if let Some(open) = &open {
-                                open(&server, window, cx);
-                            }
-                        });
+                        let row = ListRow::new(SharedString::from(sheet_row_id(key)), OPEN_SERVER)
+                            .leading(Icon::new(LoungeIcon::LogOut))
+                            .on_click(move |window, cx| {
+                                if let Some(open) = &open {
+                                    open(&server, window, cx);
+                                }
+                            });
                         return focused(row, &rows, key, cx).into_any_element();
                     }
                     Entry::Community {
@@ -500,7 +497,10 @@ enum Entry {
         community: SheetCommunity,
     },
     /// A server with no community to press.
-    Open { key: String, server: ServerId },
+    Open {
+        key: String,
+        server: ServerId,
+    },
 }
 
 const OPEN_SERVER: &str = "Open";

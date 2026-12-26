@@ -159,9 +159,8 @@ impl RenderOnce for ShellDock {
             None => (shown, None),
         };
         let loading = self.status == DockStatus::Loading && pins.is_none();
-        let has_items = !shown.is_empty()
-            || loading
-            || pins.is_some_and(|(pins, _)| !pins.is_empty());
+        let has_items =
+            !shown.is_empty() || loading || pins.is_some_and(|(pins, _)| !pins.is_empty());
         let on_home = self.on_home.clone();
         let home = IconButton::new("dock-home", LoungeIcon::House, "Home")
             .variant(IconButtonVariant::Soft)
@@ -193,10 +192,14 @@ impl RenderOnce for ShellDock {
                 }
             });
         let all = match self.rest {
-            DockRest { mentions: 0, unread: 0 } => all,
-            DockRest { mentions: 0, unread } => {
-                all.badge(unread, count_words(unread, CountMeaning::Unread))
-            }
+            DockRest {
+                mentions: 0,
+                unread: 0,
+            } => all,
+            DockRest {
+                mentions: 0,
+                unread,
+            } => all.badge(unread, count_words(unread, CountMeaning::Unread)),
             DockRest { mentions, .. } => {
                 all.badge(mentions, count_words(mentions, CountMeaning::Mentions))
             }

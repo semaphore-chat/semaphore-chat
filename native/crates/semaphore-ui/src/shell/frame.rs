@@ -31,11 +31,11 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::ConnectionState;
-use semaphore_core::servers::ServerId;
 use semaphore_core::model::{
     ChannelKind, ChannelNotifyLevelView, ChannelPreset, ChannelRow, CommunityRow, LoadState,
     MemberSource, NotifyLevel, ParticipantView, SessionState, UserView, VoiceRoom, VoiceStatus,
 };
+use semaphore_core::servers::ServerId;
 use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{LAYOUT_GUTTER, SPACE_SM};
 use std::borrow::Cow;
@@ -143,35 +143,34 @@ impl Shell {
                         .ok();
                 });
         }
-        dock
-            .on_home(move |_, cx| {
-                home.update(cx, |shell, cx| shell.navigate(Route::Home, cx))
-                    .ok();
-            })
-            .on_inbox(move |_, cx| {
-                inbox
-                    .update(cx, |shell, cx| {
-                        shell.navigate(Route::DirectMessages, cx);
-                        cx.emit(ShellEvent::OpenInbox);
-                    })
-                    .ok();
-            })
-            .on_all(move |_, cx| {
-                all.update(cx, |shell, cx| {
-                    shell.sheet_open = true;
-                    cx.notify();
+        dock.on_home(move |_, cx| {
+            home.update(cx, |shell, cx| shell.navigate(Route::Home, cx))
+                .ok();
+        })
+        .on_inbox(move |_, cx| {
+            inbox
+                .update(cx, |shell, cx| {
+                    shell.navigate(Route::DirectMessages, cx);
+                    cx.emit(ShellEvent::OpenInbox);
                 })
                 .ok();
+        })
+        .on_all(move |_, cx| {
+            all.update(cx, |shell, cx| {
+                shell.sheet_open = true;
+                cx.notify();
             })
-            .on_community(move |id, _, cx| {
-                let community_id = id.to_owned();
-                open.update(cx, |shell, cx| {
-                    // A phone opens the community's home: its channels and rooms (`navigate`
-                    // takes the pane from the route asked for).
-                    shell.navigate(Route::Community { community_id }, cx);
-                })
-                .ok();
+            .ok();
+        })
+        .on_community(move |id, _, cx| {
+            let community_id = id.to_owned();
+            open.update(cx, |shell, cx| {
+                // A phone opens the community's home: its channels and rooms (`navigate`
+                // takes the pane from the route asked for).
+                shell.navigate(Route::Community { community_id }, cx);
             })
+            .ok();
+        })
     }
 
     /// A community of any server: this one's opens here, another's is the owner's to show.

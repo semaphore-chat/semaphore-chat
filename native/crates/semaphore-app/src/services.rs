@@ -360,8 +360,7 @@ pub fn start(options: StartOptions, activity: Arc<Activity>) -> Started {
                     last_server.clone(),
                 ),
             };
-            let mut services =
-                build(at, events_sender, own).expect("nothing else is open yet");
+            let mut services = build(at, events_sender, own).expect("nothing else is open yet");
             for entry in listed.others {
                 let (sender, events) = async_channel::unbounded();
                 match build(ServerAt::Listed(&entry), sender, Some(entry.url.clone())) {
@@ -371,7 +370,9 @@ pub fn start(options: StartOptions, activity: Arc<Activity>) -> Started {
                         events,
                     }),
                     // Two accounts on one address: one token is stored for it.
-                    Err(error) => log::warn!("a second account on one server isn't opened: {error}"),
+                    Err(error) => {
+                        log::warn!("a second account on one server isn't opened: {error}")
+                    }
                 }
             }
             if services_sender.send_blocking(services).is_err() {

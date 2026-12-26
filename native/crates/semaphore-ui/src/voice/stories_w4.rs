@@ -128,6 +128,18 @@ fn incoming_one(_: &StoryEnv, _: &mut Window, cx: &mut App) -> AnyView {
     incoming(cx, ring("Ava Chen", ava), IncomingProps::default())
 }
 
+fn incoming_server(_: &StoryEnv, _: &mut Window, cx: &mut App) -> AnyView {
+    let ava = caller("Ava Chen", true);
+    incoming(
+        cx,
+        ring("Ava Chen", ava),
+        IncomingProps {
+            server: Some("Harbor".into()),
+            ..IncomingProps::default()
+        },
+    )
+}
+
 fn incoming_group(_: &StoryEnv, _: &mut Window, cx: &mut App) -> AnyView {
     incoming(
         cx,
@@ -1158,6 +1170,7 @@ fn debug_long_log(_: &StoryEnv, _: &mut Window, cx: &mut App) -> AnyView {
 pub fn stories() -> Vec<Story> {
     vec![
         Story::new("voice-incoming", incoming_one),
+        Story::new("voice-incoming-server", incoming_server),
         Story::new("voice-incoming-group", incoming_group),
         Story::new("voice-incoming-long", incoming_long),
         Story::new("voice-incoming-accepting", incoming_accepting),

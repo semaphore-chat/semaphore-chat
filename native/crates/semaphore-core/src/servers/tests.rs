@@ -581,9 +581,14 @@ fn an_entry_off_screen_signs_in_and_out_without_becoming_the_last() {
     let mut list = ServerList::default();
     list.signed_in("https://a.example", "u1", "amy", None);
     let a = list.last.clone().expect("a");
-    list.signed_in("https://a.example", "u2", "bob", None);
-    let b = list.last.clone().expect("b");
-    assert_eq!(list.servers.len(), 2);
+    // A second entry, as PR 3's "Add" will make one.
+    let mut second = list.servers[0].clone();
+    second.id = ServerId::random().expect("an id");
+    second.url = "https://b.example".into();
+    second.legacy = false;
+    let b = second.id.clone();
+    list.servers.push(second);
+    list.last = Some(b.clone());
     let saved = vec![SavedCommunity {
         id: "c1".into(),
         name: "Moss".into(),

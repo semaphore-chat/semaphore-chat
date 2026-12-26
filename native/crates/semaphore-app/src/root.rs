@@ -27,8 +27,7 @@ use semaphore_platform_desktop::lifecycle::{self, OsEvent, OsWatcher};
 use semaphore_ui::Shell;
 use semaphore_ui::auth::{AuthEvent, AuthScreen, AuthStep};
 use semaphore_ui::kit::{
-    Button, Dialog, IconSize, Menu, MenuCloseReason, MenuItem, Spinner, Variant,
-    text,
+    Button, Dialog, IconSize, Menu, MenuCloseReason, MenuItem, Spinner, Variant, text,
 };
 use semaphore_ui::messages::LruImageCache;
 use semaphore_ui::nav::Route;
@@ -2815,6 +2814,6 @@ mod server_events_tests;
 #[cfg(test)]
 mod servers_tests;
 #[cfg(test)]
-mod several_tests;
-#[cfg(test)]
 mod settings_notice_tests;
+#[cfg(test)]
+mod several_tests;

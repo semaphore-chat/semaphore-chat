@@ -208,7 +208,10 @@ impl From<Arc<Core>> for CallCore {
 
 impl CallCore {
     pub fn get(&self) -> Arc<Core> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).clone()
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     pub fn set(&self, core: Arc<Core>) {

@@ -7,16 +7,19 @@
 use super::lines::{CallStatus, MemberGroups, Mic, group_summaries};
 use super::{
     AllCommunitiesSheet, ChannelItem, ChannelSection, CommunityHeader, CommunityLeft,
-    CommunityLeftAccess, DockCommunity, DockCurrent, DockStatus, Face, MemberSummary,
-    MembersIsland, Retry, RoomPeople, RoomPerson, SheetCommunity, ShellDock, UserCard,
-    VoiceRoomCard, column, text_line,
+    CommunityLeftAccess, DockCommunity, DockCurrent, DockPin, DockRest, DockStatus, Face,
+    MemberSummary, MembersIsland, Retry, RoomPeople, RoomPerson, SheetCommunity, SheetGroup,
+    ShellDock, UserCard, VoiceRoomCard, column, text_line,
 };
+use crate::kit::ServerMark;
 use crate::kit::{AppFrame, Avatar, PhonePane, ThreeIslands, WidthRange, text_state};
+use crate::shell::ServersView;
 use crate::stories::Story;
 use crate::theme::{self, DEFAULT_BASE, SemTheme, ThemeInput};
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use semaphore_core::servers::ServerId;
 use semaphore_design::lounge::{self as t, SPACE_LG, SPACE_MD, SPACE_XL};
 use semaphore_design::{Intensity, Mode, person_colour};
 use std::collections::HashSet;
@@ -450,6 +453,8 @@ struct Scene {
     filter: &'static str,
     notifications: u32,
     header: Option<String>,
+    /// How several servers are drawn; none is one server.
+    servers: Option<ServersView>,
     around: Option<u32>,
     can_settings: bool,
     menu: bool,
@@ -470,8 +475,76 @@ struct Scene {
     banner: Option<([u8; 3], [u8; 3])>,
 }
 
+/// `count` servers over the first communities: each has the same ids. `states` in order.
+fn several(count: usize, states: &[Option<&str>], long: bool) -> ServersView {
+    const SERVERS: [&str; 5] = ["moss.social", "Harbor", "Attic", "Studio", "Family"];
+    const LONG: &str = "The server with a name far longer than its heading can hold";
+    let groups: Vec<SheetGroup> = (0..count)
+        .map(|index| {
+            let state = states.get(index).copied().flatten();
+            let name = if long && index == 1 {
+                LONG
+            } else {
+                SERVERS[index % SERVERS.len()]
+            };
+            SheetGroup {
+                server: ServerId::try_from(format!("{:016x}", index + 1)).expect("an id"),
+                mark: ServerMark {
+                    name: name.into(),
+                    index,
+                },
+                username: (state != Some("Signed out")).then(|| "alexk".into()),
+                state: state.map(str::to_owned),
+                communities: if state == Some("Signed out") {
+                    Vec::new()
+                } else {
+                    mockup(if count > 2 { 2 } else { 4 })
+                        .into_iter()
+                        .map(|community| SheetCommunity {
+                            id: community.id,
+                            name: community.name,
+                            file: None,
+                            mentions: community.mentions,
+                            new_messages: community.new_messages,
+                            in_your_call: community.in_call && index == 0,
+                        })
+                        .collect()
+                },
+            }
+        })
+        .collect();
+    let pins = groups
+        .iter()
+        .flat_map(|group| {
+            group.communities.iter().map(|community| DockPin {
+                server: group.server.clone(),
+                mark: group.mark.clone(),
+                community: DockCommunity {
+                    id: community.id.clone(),
+                    name: community.name.clone(),
+                    file: None,
+                    mentions: community.mentions,
+                    new_messages: community.new_messages,
+                },
+                reconnecting: group.state.as_deref() == Some("Reconnecting"),
+            })
+        })
+        .take(6)
+        .collect();
+    ServersView {
+        pins,
+        rest: DockRest {
+            mentions: 4,
+            unread: 9,
+        },
+        inbox_count: 12,
+        groups,
+    }
+}
+
 fn base() -> Scene {
     Scene {
+        servers: None,
         mode: Mode::Dark,
         communities: mockup(5),
         current: DockCurrent::Community("c-1".into()),
@@ -612,7 +685,7 @@ impl Render for Demo {
                 });
             }
         };
-        let dock = ShellDock::new(
+        let mut dock = ShellDock::new(
             s.communities
                 .iter()
                 .map(|community| DockCommunity {
@@ -628,6 +701,13 @@ impl Render for Demo {
         )
         .inbox_count(s.inbox)
         .on_all(open_all);
+        if let Some(servers) = &s.servers {
+            dock = dock.inbox_count(servers.inbox_count).pins(
+                servers.pins.clone(),
+                servers.rest,
+                servers.groups[0].server.clone(),
+            );
+        }
 
         let show_members = {
             let this = this.clone();
@@ -741,6 +821,7 @@ impl Render for Demo {
             );
         }
 
+        let servers = s.servers.clone();
         let sheet = self.sheet.then(|| {
             let close = move |_, _: &mut Window, cx: &mut App| {
                 let _ = this.update(cx, |demo, cx| {
@@ -752,7 +833,7 @@ impl Render for Demo {
                 DockCurrent::Community(id) => Some(id.clone()),
                 _ => None,
             };
-            AllCommunitiesSheet::new(
+            let mut sheet = AllCommunitiesSheet::new(
                 "moss.social",
                 s.communities
                     .iter()
@@ -773,7 +854,12 @@ impl Render for Demo {
             .filter(&self.filter)
             .phone_foot(range.is_phone())
             .notification_count(s.notifications)
-            .on_close(close)
+            .on_close(close);
+            if let Some(servers) = servers {
+                let on_screen = servers.groups[0].server.clone();
+                sheet = sheet.groups(servers.groups, on_screen);
+            }
+            sheet
         });
         div()
             .size_full()
@@ -869,6 +955,47 @@ pub fn stories() -> Vec<Story> {
                 ..base()
             }
         }),
+        // Several servers (#1575): the dock's marks and "All" grouped. One server is every
+        // other story here.
+        story!("shell-dock-servers-two", || Scene {
+            servers: Some(several(2, &[], false)),
+            ..base()
+        }),
+        story!("shell-dock-servers-two-light", || Scene {
+            servers: Some(several(2, &[], false)),
+            mode: Mode::Light,
+            ..base()
+        }),
+        story!("shell-dock-servers-five-offline", || Scene {
+            servers: Some(several(5, &[None, Some("Reconnecting")], false)),
+            ..base()
+        }),
+        story!("all-communities-sheet-servers-two", || Scene {
+            servers: Some(several(2, &[], false)),
+            ..sheet()
+        }),
+        story!("all-communities-sheet-servers-offline-signed-out", || {
+            Scene {
+                servers: Some(several(
+                    5,
+                    &[None, Some("Reconnecting"), Some("Signed out")],
+                    true,
+                )),
+                ..sheet()
+            }
+        }),
+        story!(
+            "all-communities-sheet-servers-offline-signed-out-light",
+            || Scene {
+                servers: Some(several(
+                    5,
+                    &[None, Some("Reconnecting"), Some("Signed out")],
+                    true
+                )),
+                mode: Mode::Light,
+                ..sheet()
+            }
+        ),
         // The "All communities" sheet (`AllCommunitiesSheet.stories.tsx`).
         story!("all-communities-sheet-twelve", sheet),
         story!("all-communities-sheet-twelve-light", || Scene {

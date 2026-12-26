@@ -115,7 +115,11 @@ impl KeepAwake for Holder {
             return Ok(());
         }
         let before = *holders;
-        *holders = if on { before + 1 } else { before.saturating_sub(1) };
+        *holders = if on {
+            before + 1
+        } else {
+            before.saturating_sub(1)
+        };
         match (before, *holders) {
             (0, 1) => self.shared.inner.set(true),
             (1, 0) => self.shared.inner.set(false),
@@ -217,12 +221,7 @@ impl AppRoot {
 
     /// Takes a second (third, ...) server: its core set up as the first one's was, its events
     /// on the bus, and its stored session restored while it waits.
-    pub(super) fn add_server(
-        &mut self,
-        other: Other,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn add_server(&mut self, other: Other, window: &mut Window, cx: &mut Context<Self>) {
         let Other {
             entry,
             services,
@@ -465,7 +464,12 @@ impl AppRoot {
 
     /// Runs what reads and writes "the server's" fields for a waiting one. Nothing that draws
     /// or asks the window belongs in `run`.
-    pub(super) fn with_server(&mut self, id: &ServerId, cx: &mut Context<Self>, run: impl FnOnce(&mut Self, &mut Context<Self>)) {
+    pub(super) fn with_server(
+        &mut self,
+        id: &ServerId,
+        cx: &mut Context<Self>,
+        run: impl FnOnce(&mut Self, &mut Context<Self>),
+    ) {
         match self.seat(id, cx) {
             Some(index) => {
                 self.swap_seat(index);
@@ -492,7 +496,12 @@ impl AppRoot {
     }
 
     /// Core's event from any server.
-    pub(super) fn on_server_core(&mut self, id: &ServerId, event: &CoreEvent, cx: &mut Context<Self>) {
+    pub(super) fn on_server_core(
+        &mut self,
+        id: &ServerId,
+        event: &CoreEvent,
+        cx: &mut Context<Self>,
+    ) {
         if *id == self.server_id(cx) {
             self.on_core(event, cx);
         } else {
@@ -672,9 +681,7 @@ impl AppRoot {
                             .and_then(|entry| entry.account.as_ref())
                             .filter(|_| core.last_sign_out().is_none());
                         match saved {
-                            Some(account) => {
-                                (ServerState::Offline, Some(account.username.clone()))
-                            }
+                            Some(account) => (ServerState::Offline, Some(account.username.clone())),
                             None => (ServerState::SignedOut, None),
                         }
                     }
@@ -720,14 +727,14 @@ impl AppRoot {
         if !self.has_several() {
             return None;
         }
-        let in_call = self.call_core(cx).and_then(|core| {
-            match core.voice().room? {
+        let in_call = self
+            .call_core(cx)
+            .and_then(|core| match core.voice().room? {
                 semaphore_core::model::VoiceRoom::Channel { community_id, .. } => {
                     Some((self.call_server(cx), community_id))
                 }
                 semaphore_core::model::VoiceRoom::Dm { .. } => None,
-            }
-        });
+            });
         let gathered = self.server_communities(cx);
         let inbox_count = gathered
             .iter()
@@ -794,11 +801,9 @@ impl AppRoot {
                         .communities
                         .into_iter()
                         .map(|row| SheetCommunity {
-                            in_your_call: in_call
-                                .as_ref()
-                                .is_some_and(|(server, id)| {
-                                    *server == group.server && id.as_deref() == Some(row.id.as_str())
-                                }),
+                            in_your_call: in_call.as_ref().is_some_and(|(server, id)| {
+                                *server == group.server && id.as_deref() == Some(row.id.as_str())
+                            }),
                             id: row.id,
                             name: row.name,
                             file: row.avatar_file_id,

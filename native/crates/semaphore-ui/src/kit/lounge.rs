@@ -26,10 +26,9 @@ use semaphore_core::servers::ServerId;
 use semaphore_design::Rgba as Token;
 use semaphore_design::behaviour::list_focus;
 use semaphore_design::lounge::{
-    ICON_SM,
-    AVATAR_MD, BORDER_HAIRLINE, BORDER_SELECTED, CONTROL_MD, ICON_XL, LAYOUT_DOCK, RADIUS_CARD,
-    RADIUS_FULL, RADIUS_ISLAND, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS, STATE_DISABLED,
-    STATE_HOVER, STATE_PRESSED,
+    AVATAR_MD, BORDER_HAIRLINE, BORDER_SELECTED, CONTROL_MD, ICON_SM, ICON_XL, LAYOUT_DOCK,
+    RADIUS_CARD, RADIUS_FULL, RADIUS_ISLAND, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS,
+    STATE_DISABLED, STATE_HOVER, STATE_PRESSED,
 };
 use std::rc::Rc;
 
@@ -611,7 +610,10 @@ impl RenderOnce for ServerHeading {
         );
         let line = |content: SharedString| div().min_w_0().truncate().child(content);
         div()
-            .id(SharedString::from(format!("server-heading-{}", self.mark.index)))
+            .id(SharedString::from(format!(
+                "server-heading-{}",
+                self.mark.index
+            )))
             .test_support()
             .role(Role::Heading)
             .aria_label(name)
@@ -623,13 +625,15 @@ impl RenderOnce for ServerHeading {
             .child(ServerDot::new(self.mark.clone()))
             .child(line(self.mark.name.clone()).font_weight(FontWeight::BOLD))
             .when_some(self.username, |row, username| {
-                row.child(
-                    line(format!("as {username}").into()).text_color(role.text_secondary),
-                )
+                row.child(line(format!("as {username}").into()).text_color(role.text_secondary))
             })
             .when_some(self.state, |row, state| {
-                row.child(div().flex_1())
-                    .child(div().flex_none().text_color(role.text_secondary).child(state))
+                row.child(div().flex_1()).child(
+                    div()
+                        .flex_none()
+                        .text_color(role.text_secondary)
+                        .child(state),
+                )
             })
     }
 }

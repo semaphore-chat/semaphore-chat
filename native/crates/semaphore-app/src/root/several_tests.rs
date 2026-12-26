@@ -61,7 +61,10 @@ struct Two {
 
 fn two() -> Two {
     let net = crate::runtime::net_runtime();
-    let fake = |source| net.block_on(FakeServer::start(source)).expect("the scenario");
+    let fake = |source| {
+        net.block_on(FakeServer::start(source))
+            .expect("the scenario")
+    };
     let a = fake(ScenarioSource::Named("showcase"));
     let b = fake(ScenarioSource::Second(Box::new(ScenarioSource::Named(
         "showcase",
@@ -134,7 +137,8 @@ fn launch(cx: &mut TestAppContext, two: &Two) -> AppRig {
         rig.root.update(cx, |root, cx| {
             root.update_settings(cx, |settings| settings.voice.openh264 = false);
             let id = super::server_id_of(&services.data_dir, root.settings.get());
-            root.server_root.update(cx, |server, _| server.id = id.clone());
+            root.server_root
+                .update(cx, |server, _| server.id = id.clone());
             // `AppRoot::new` subscribes and pumps under the id it starts with.
             let subscription = super::server_root::subscribe(&root.server_root, cx);
             root._subscriptions.push(subscription);
@@ -349,7 +353,9 @@ fn one_server_signing_out_leaves_the_other_on_screen(cx: &mut TestAppContext) {
     });
     // Shown, it asks to sign in; the way back leads to the other one.
     show(cx, &rig, &b);
-    until(cx, &rig, "its sign-in screen", |root, _| root.auth.is_some());
+    until(cx, &rig, "its sign-in screen", |root, _| {
+        root.auth.is_some()
+    });
     rig.root.update(cx, |root, cx| {
         assert_eq!(root.way_back(cx).map(|(id, _)| id), Some(a.clone()));
         assert!(listed(root, &a, cx));

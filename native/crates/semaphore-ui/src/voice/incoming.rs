@@ -115,7 +115,10 @@ pub fn incoming_call_banner(
     let size = if props.touch { 44. } else { 40. };
     let name = user_name(&call.caller);
     let subtitle = match &props.server {
-        Some(server) => format!("{} \u{b7} on {server}", incoming_subtitle(call, props.is_group)),
+        Some(server) => format!(
+            "{} \u{b7} on {server}",
+            incoming_subtitle(call, props.is_group)
+        ),
         None => incoming_subtitle(call, props.is_group),
     };
     let busy = props.accepting;
