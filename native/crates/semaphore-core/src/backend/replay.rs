@@ -32,6 +32,7 @@ pub trait ReplayBackend: Send + Sync {
         _duration_minutes: Option<semaphore_wire::enums::ReplayDurationMinutes>,
         _end_seconds: Option<std::num::NonZeroU64>,
         _start_seconds: Option<u64>,
+        _snapshot_id: Option<uuid::Uuid>,
     ) -> BackendResult<ReplayDownload> {
         Err(unsupported("downloading a replay"))
     }

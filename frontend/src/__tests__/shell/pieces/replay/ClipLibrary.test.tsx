@@ -8,6 +8,7 @@ import { delay, http, HttpResponse } from 'msw';
 import { server } from '../../../msw/server';
 import { ClipLibrary } from '../../../../shell/lounge/pieces/replay/ClipLibrary';
 import type { ClipResponseDto } from '../../../../api-client/types.gen';
+import { defaultClipName } from '../../../../data/clips';
 import { API, renderInKit } from './replaySetup';
 import type { CommunityResponseDto } from '../../../../api-client/types.gen';
 
@@ -18,6 +19,11 @@ vi.mock('../../../../api-client/client.gen', async (importOriginal) => {
     client: createClient(createConfig({ baseUrl: 'http://localhost:3000' })),
   };
 });
+// The file cache fetches a thumbnail only with a session.
+vi.mock('../../../../utils/tokenService', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  getAccessToken: () => 'access-token',
+}));
 const videoUrls = vi.hoisted(() => ({ asked: [] as string[] }));
 vi.mock('../../../../hooks/useVideoUrl', () => ({
   useVideoUrl: (fileId: string | null) => {
@@ -36,6 +42,8 @@ const clip = (overrides: Partial<ClipResponseDto> = {}): ClipResponseDto => ({
   downloadUrl: '/file/file-1',
   sizeBytes: 2048,
   filename: 'raid-boss.mp4',
+  name: 'raid-boss.mp4',
+  hasThumbnail: false,
   ...overrides,
 });
 
@@ -166,5 +174,105 @@ describe('ClipLibrary (new design)', () => {
     await user.click(screen.getByRole('button', { name: 'Share' }));
     expect(await screen.findByText('Clip shared successfully')).toBeInTheDocument();
     expect(body).toEqual({ destination: 'dm', targetDirectMessageGroupId: 'dm-1' });
+  });
+});
+
+describe('clip names and pictures', () => {
+  it('calls an unnamed clip by the time it was captured', async () => {
+    serveOwn([clip({ name: null })]);
+    renderInKit(<ClipLibrary userId="me" own />);
+    const title = defaultClipName(new Date('2025-04-05T15:30:00Z'));
+    expect(await screen.findByText(title)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: `Download ${title}` })).toBeInTheDocument();
+  });
+
+  it('renames a clip, and an emptied name takes the default', async () => {
+    const sent: unknown[] = [];
+    serveOwn([clip()]);
+    server.use(
+      http.put(`${API}/livekit/clips/clip-1`, async ({ request }) => {
+        sent.push(await request.json());
+        return HttpResponse.json(clip());
+      }),
+    );
+    const { user } = renderInKit(<ClipLibrary userId="me" own />);
+    await user.click(await screen.findByRole('button', { name: 'Rename raid-boss.mp4' }));
+    const field = screen.getByRole('textbox', { name: 'Clip name' });
+    expect(field).toHaveValue('raid-boss.mp4');
+    await user.clear(field);
+    await user.type(field, 'Top of the mountain');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(sent).toEqual([{ name: 'Top of the mountain' }]));
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Clip name' })).not.toBeInTheDocument());
+
+    await user.click(screen.getByRole('button', { name: 'Rename raid-boss.mp4' }));
+    await user.clear(screen.getByRole('textbox', { name: 'Clip name' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(sent[1]).toEqual({ name: defaultClipName(new Date('2025-04-05T15:30:00Z')) }));
+  });
+
+  it('says why a rename failed and keeps the dialog', async () => {
+    serveOwn([clip()]);
+    server.use(http.put(`${API}/livekit/clips/clip-1`, () => HttpResponse.json({ message: 'name must not be empty' }, { status: 400 })));
+    const { user } = renderInKit(<ClipLibrary userId="me" own />);
+    await user.click(await screen.findByRole('button', { name: 'Rename raid-boss.mp4' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('name must not be empty')).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Clip name' })).toBeInTheDocument();
+  });
+
+  it('opens a rename with the clip’s name, whatever was typed or refused before', async () => {
+    serveOwn([clip()]);
+    server.use(http.put(`${API}/livekit/clips/:id`, () => HttpResponse.json({ message: 'Not that one' }, { status: 400 })));
+    const { user } = renderInKit(<ClipLibrary userId="me" own />);
+    await user.click(await screen.findByRole('button', { name: 'Rename raid-boss.mp4' }));
+    await user.type(screen.getByRole('textbox', { name: 'Clip name' }), ' draft');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Not that one')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+    await user.click(screen.getByRole('button', { name: 'Rename raid-boss.mp4' }));
+    expect(screen.getByRole('textbox', { name: 'Clip name' })).toHaveValue('raid-boss.mp4');
+    expect(screen.queryByText('Not that one')).not.toBeInTheDocument();
+  });
+
+  it('leaves another clip’s rename open when an earlier save ends', async () => {
+    serveOwn([clip(), clip({ id: 'clip-2', fileId: 'file-2', name: 'second' })]);
+    let answer: () => void = () => {};
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    let answered = false;
+    server.use(
+      http.put(`${API}/livekit/clips/clip-1`, async () => {
+        await held;
+        answered = true;
+        return HttpResponse.json(clip());
+      }),
+    );
+    const { user } = renderInKit(<ClipLibrary userId="me" own />);
+    await user.click(await screen.findByRole('button', { name: 'Rename raid-boss.mp4' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await user.click(screen.getByRole('button', { name: 'Rename second' }));
+    answer();
+    await waitFor(() => expect(answered).toBe(true));
+    await delay(50);
+    expect(screen.getByRole('textbox', { name: 'Clip name' })).toHaveValue('second');
+  });
+
+  it('asks for a picture only for a clip that has one', async () => {
+    const asked: string[] = [];
+    server.use(
+      http.get(`${API}/file/:id/thumbnail`, ({ params }) => {
+        asked.push(String(params.id));
+        return HttpResponse.arrayBuffer(new ArrayBuffer(4), { headers: { 'Content-Type': 'image/jpeg' } });
+      }),
+    );
+    serveOwn([clip({ hasThumbnail: true }), clip({ id: 'clip-2', fileId: 'file-2' })]);
+    const { container } = renderInKit(<ClipLibrary userId="me" own />);
+    await waitFor(() => expect(container.querySelector('button img')).not.toBeNull());
+    expect(asked).toEqual(['file-1']);
+    expect(videoUrls.asked).toEqual([]);
   });
 });

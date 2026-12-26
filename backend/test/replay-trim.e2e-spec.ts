@@ -115,5 +115,22 @@ describe('Replay chunk trim (e2e)', () => {
     });
     expect((await probeVideo(clip)).durationSeconds).toBeGreaterThan(0);
     await fs.rm(clip, { force: true });
+
+    // "Download only" from that preview: its range, though the buffer moved
+    const download = await f
+      .http()
+      .get('/api/livekit/replay/stream')
+      .query({
+        startSeconds: 0,
+        endSeconds: 2,
+        snapshotId: snapshot.snapshotId,
+      })
+      .set('Authorization', f.bearer('owner'))
+      .expect(200);
+    expect(download.headers['content-type']).toContain('video/mp4');
+    // The preview is still there for its owner
+    await expect(
+      passthrough.getSnapshot(f.id.owner, snapshot.snapshotId),
+    ).resolves.toBeDefined();
   }, 120_000);
 });

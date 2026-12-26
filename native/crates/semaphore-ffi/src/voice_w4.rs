@@ -200,6 +200,7 @@ pub struct CaptureRequest {
     pub trim: Option<ReplayTrim>,
     pub destination: ClipDestination,
     pub snapshot_id: Option<String>,
+    pub name: Option<String>,
 }
 
 #[uniffi::remote(Record)]
@@ -225,6 +226,7 @@ pub struct Clip {
     pub filename: String,
     pub mime_type: String,
     pub has_thumbnail: bool,
+    pub name: Option<String>,
 }
 
 #[uniffi::remote(Record)]

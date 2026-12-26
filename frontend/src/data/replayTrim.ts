@@ -119,9 +119,11 @@ export interface UseReplayTrimOptions {
   /** The preview snapshot the range is relative to (sent with the capture),
    * or null while there is none. */
   onSnapshotChange?: (snapshotId: string | null) => void;
+  /** How much of the buffer's end the first range takes (a previewed preset), in seconds. */
+  initialSeconds?: number;
 }
 
-export function useReplayTrim({ onRangeChange, onSnapshotChange }: UseReplayTrimOptions) {
+export function useReplayTrim({ onRangeChange, onSnapshotChange, initialSeconds = 60 }: UseReplayTrimOptions) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   // The element as state too: it can mount after the snapshot has answered
   const [videoElement, setVideoElement] = useState<HTMLVideoElement | null>(null);
@@ -278,8 +280,8 @@ export function useReplayTrim({ onRangeChange, onSnapshotChange }: UseReplayTrim
         const keepRange = keepRangeRef.current;
         keepRangeRef.current = false;
         if (!isInitializedRef.current) {
-          // Default to last 60 seconds or full buffer if less
-          const defaultStart = Math.max(0, newMax - 60);
+          // Default to the last `initialSeconds` or the full buffer if less
+          const defaultStart = Math.max(0, newMax - initialSeconds);
           setStartTime(defaultStart);
           setEndTime(newMax);
           onRangeChange(defaultStart, newMax);
@@ -495,6 +497,11 @@ export function useReplayTrim({ onRangeChange, onSnapshotChange }: UseReplayTrim
     [maxDuration]
   );
 
+  const pause = useCallback(() => {
+    videoRef.current?.pause();
+    setIsPlaying(false);
+  }, []);
+
   const resnapshot = useCallback(() => setSnapshotRequest((n) => n + 1), []);
 
   // Retry loading the preview after an error: a fresh snapshot (the old one
@@ -561,6 +568,7 @@ export function useReplayTrim({ onRangeChange, onSnapshotChange }: UseReplayTrim
     jumpToEnd: handleJumpToEnd,
     retry: handleRetry,
     refresh: handleRefreshSegments,
+    pause,
     resnapshot,
   };
 }

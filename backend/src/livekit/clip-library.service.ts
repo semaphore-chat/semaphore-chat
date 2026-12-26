@@ -5,12 +5,13 @@ import {
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
-import { RbacActions } from '@prisma/client';
+import { Prisma, RbacActions } from '@prisma/client';
 import { PermissionsService } from '@/roles/permissions.service';
 import { DatabaseService } from '@/database/database.service';
 import { StorageService } from '@/storage/storage.service';
 import { StorageQuotaService } from '@/storage-quota/storage-quota.service';
 import { EventEmitter2 } from '@nestjs/event-emitter';
+import { clipFileName } from './clip-name';
 import {
   ClipMessageCreateEvent,
   emitClipMessageCreate,
@@ -22,6 +23,14 @@ import {
   ClipResponseDto,
   ShareClipResponseDto,
 } from './dto/clip-library.dto';
+
+/** What a clip's response says about its file. */
+const CLIP_FILE_SELECT = {
+  id: true,
+  filename: true,
+  size: true,
+  thumbnailPath: true,
+} as const;
 
 /**
  * Service for managing the user's clip library (CRUD operations)
@@ -51,10 +60,12 @@ export class ClipLibraryService {
     durationSeconds: number;
     isPublic: boolean;
     capturedAt: Date;
+    name: string | null;
     file: {
       id: string;
       filename: string;
       size: number;
+      thumbnailPath: string | null;
     };
   }): ClipResponseDto {
     return {
@@ -67,6 +78,8 @@ export class ClipLibraryService {
       downloadUrl: `/file/${clip.fileId}`,
       sizeBytes: clip.file.size,
       filename: stripBidiControls(clip.file.filename),
+      name: clip.name,
+      hasThumbnail: !!clip.file.thumbnailPath,
     };
   }
 
@@ -82,13 +95,7 @@ export class ClipLibraryService {
     const clips = await this.databaseService.replayClip.findMany({
       where: { userId },
       include: {
-        file: {
-          select: {
-            id: true,
-            filename: true,
-            size: true,
-          },
-        },
+        file: { select: CLIP_FILE_SELECT },
       },
       orderBy: { capturedAt: 'desc' },
     });
@@ -111,13 +118,7 @@ export class ClipLibraryService {
         isPublic: true,
       },
       include: {
-        file: {
-          select: {
-            id: true,
-            filename: true,
-            size: true,
-          },
-        },
+        file: { select: CLIP_FILE_SELECT },
       },
       orderBy: { capturedAt: 'desc' },
     });
@@ -148,13 +149,7 @@ export class ClipLibraryService {
     const clip = await this.databaseService.replayClip.findFirst({
       where: { id: clipId, userId },
       include: {
-        file: {
-          select: {
-            id: true,
-            filename: true,
-            size: true,
-          },
-        },
+        file: { select: CLIP_FILE_SELECT },
       },
     });
 
@@ -162,22 +157,37 @@ export class ClipLibraryService {
       throw new NotFoundException('Clip not found or access denied');
     }
 
-    // Update clip
-    const updatedClip = await this.databaseService.replayClip.update({
-      where: { id: clipId },
-      data: {
-        ...(dto.isPublic !== undefined && { isPublic: dto.isPublic }),
-      },
-      include: {
-        file: {
-          select: {
-            id: true,
-            filename: true,
-            size: true,
+    const updatedClip = await this.databaseService
+      .$transaction(async (tx) => {
+        // The file takes the name only while no message has it: a posted
+        // clip keeps the file name it was posted with.
+        if (dto.name !== undefined) {
+          await tx.file.updateMany({
+            where: { id: clip.fileId, messageAttachments: { none: {} } },
+            data: { filename: clipFileName(dto.name) },
+          });
+        }
+        return tx.replayClip.update({
+          where: { id: clipId },
+          data: {
+            ...(dto.isPublic !== undefined && { isPublic: dto.isPublic }),
+            ...(dto.name !== undefined && { name: dto.name }),
           },
-        },
-      },
-    });
+          include: {
+            file: { select: CLIP_FILE_SELECT },
+          },
+        });
+      })
+      .catch((error: unknown) => {
+        // Deleted since the ownership check
+        if (
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === 'P2025'
+        ) {
+          throw new NotFoundException('Clip not found or access denied');
+        }
+        throw error;
+      });
 
     this.logger.log(`Updated clip ${clipId}: isPublic=${updatedClip.isPublic}`);
 

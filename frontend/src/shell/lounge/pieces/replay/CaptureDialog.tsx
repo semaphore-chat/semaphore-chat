@@ -1,10 +1,13 @@
 /**
  * Capture a replay, in a call (the old `CaptureReplayModal`, on `useReplayCapture`): how much (a preset or a custom
- * trim) and where it goes. A dialog, a sheet on a phone; its own chunk, fetched when first opened. The clip is made
- * after the dialog closes (`useReplayClipJobs`, the shell). Closing it cancels a request still on its way.
+ * trim), its name and where it goes. A dialog, a sheet on a phone; its own chunk, fetched when first opened. It
+ * waits while the clip is made and then offers to show it on the profile; closed before that, the end is a notice
+ * (`useReplayClipJobs`, the shell). Closing it cancels a request still on its way.
  */
-import { type JSX } from 'react';
-import { Button, Icon, RadioGroup, SelectField, Stack, Text } from '../../../../kit';
+import { useState, type JSX } from 'react';
+import { Alert, Button, Icon, RadioGroup, SelectField, Spinner, Stack, Switch, Text, TextField } from '../../../../kit';
+import { CLIP_NAME_MAX_LENGTH } from '@semaphore-chat/shared';
+import { defaultClipName, useClipActions } from '../../../../data/clips';
 import {
   DURATION_PRESETS,
   useReplayCapture,
@@ -28,6 +31,61 @@ export interface CaptureDialogProps {
   onClose(): void;
 }
 
+export interface CaptureResultProps {
+  name: string;
+  clipId?: string;
+  /** Saved to the library, but not posted: why. */
+  error?: string;
+  /** The connection dropped and the clip isn't in the library: its end may never be heard. */
+  lost?: boolean;
+}
+
+/** The capture queued: being made, or saved with the switch that shows it on the profile. */
+export function CaptureResult({ name, clipId, error, lost = false }: CaptureResultProps): JSX.Element {
+  const { togglePublic } = useClipActions();
+  const [isPublic, setPublic] = useState(false);
+  if (clipId === undefined) {
+    if (lost) {
+      return (
+        <Alert severity="warning">
+          {"The connection dropped, so we can't tell if your clip is done. Check your library in Settings, under Clips."}
+        </Alert>
+      );
+    }
+    return (
+      <Stack direction="row" gap="sm">
+        <Spinner label="Making your clip" />
+        <Stack gap="xs" fill>
+          <Text as="p">{"Making your clip. We'll let you know when it's saved."}</Text>
+        </Stack>
+      </Stack>
+    );
+  }
+  return (
+    <Stack gap="md">
+      {error !== undefined && <Alert severity="warning">{error}</Alert>}
+      <Stack gap="xs">
+        <Text variant="name" as="p">
+          Recording saved
+        </Text>
+        <Text tone="secondary" as="p">
+          <span style={{ overflowWrap: 'anywhere' }}>{name}</span>
+        </Text>
+      </Stack>
+      <Switch
+        label="Visible on profile"
+        checked={isPublic}
+        onChange={(checked) => {
+          setPublic(checked);
+          void togglePublic(clipId, !checked).then((ok) => {
+            if (!ok) setPublic(!checked);
+          });
+        }}
+      />
+    </Stack>
+  );
+}
+
 export default function CaptureDialog({ open, communityId, onClose }: CaptureDialogProps): JSX.Element {
   const capture = useReplayCapture({ open, communityId, onClose });
   const { customTrim, destination, duration, isCapturing, isDownloading } = capture;
@@ -35,30 +93,42 @@ export default function CaptureDialog({ open, communityId, onClose }: CaptureDia
   // A trim has no range until its preview arrives.
   const waitingForPreview = customTrim && capture.snapshotId === null;
   const preset = DURATION_PRESETS.find((p) => p.minutes === duration);
+  const { job, close } = capture;
+  const saved = job?.clipId !== undefined;
   return (
     <AdaptiveDialog
       open={open}
-      onClose={onClose}
+      onClose={job === null ? onClose : close}
       title="Capture Replay"
       size="md"
       keepShape={customTrim}
       actions={
-        <>
-          <Button variant="ghost" disabled={busy} onClick={onClose}>
-            Cancel
+        job !== null ? (
+          <Button variant="primary" onClick={close}>
+            {saved ? 'Done' : 'Close'}
           </Button>
-          <Button
-            variant="primary"
-            startIcon={<Icon name="ImagePlay" size="sm" />}
-            loading={busy}
-            disabled={waitingForPreview}
-            onClick={() => void capture.capture()}
-          >
-            {isDownloading ? 'Downloading...' : isCapturing ? 'Capturing...' : 'Capture'}
-          </Button>
-        </>
+        ) : (
+          <>
+            <Button variant="ghost" disabled={busy} onClick={onClose}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              startIcon={<Icon name="ImagePlay" size="sm" />}
+              loading={busy}
+              disabled={waitingForPreview}
+              onClick={() => void capture.capture()}
+            >
+              {isDownloading ? 'Downloading...' : isCapturing ? 'Capturing...' : 'Capture'}
+            </Button>
+          </>
+        )
       }
     >
+      {job !== null && <CaptureResult name={job.name} clipId={job.clipId} error={job.error} lost={job.lost} />}
+      {/* Kept while the clip is made: one that fails comes back to the same trim */}
+      {!saved && (
+      <div hidden={job !== null}>
       <Stack gap="lg">
         <Stack gap="sm">
           <RadioGroup
@@ -76,6 +146,21 @@ export default function CaptureDialog({ open, communityId, onClose }: CaptureDia
               description: `~${p.estimatedSizeMB}MB`,
             }))}
           />
+          {!customTrim && (
+            <Button
+              variant="text"
+              startIcon={<Icon name="Play" size="sm" />}
+              disabled={busy}
+              // The trim, started at this length: the same preview, snapshot and rate limit
+              onClick={() => {
+                capture.setTrimSeconds(duration * 60);
+                capture.setSnapshotId(null);
+                capture.setCustomTrim(true);
+              }}
+            >
+              {`Preview last ${preset?.label}`}
+            </Button>
+          )}
           <Button
             variant={customTrim ? 'primary' : 'soft'}
             startIcon={<Icon name="Scissors" size="sm" />}
@@ -84,6 +169,7 @@ export default function CaptureDialog({ open, communityId, onClose }: CaptureDia
             disabled={busy}
             onClick={() => {
               // A new preview gives its own range and snapshot.
+              capture.setTrimSeconds(60);
               capture.setSnapshotId(null);
               capture.setCustomTrim(!customTrim);
             }}
@@ -91,9 +177,25 @@ export default function CaptureDialog({ open, communityId, onClose }: CaptureDia
             {customTrim ? 'Custom Trim (Active)' : 'Custom Trim'}
           </Button>
           {customTrim && (
-            <ReplayTrim onRangeChange={capture.setRange} onSnapshotChange={capture.setSnapshotId} />
+            <ReplayTrim
+              initialSeconds={capture.trimSeconds}
+              onRangeChange={capture.setRange}
+              onSnapshotChange={capture.setSnapshotId}
+              paused={job !== null}
+            />
           )}
         </Stack>
+        {destination !== 'download' && (
+          <TextField
+            label="Clip name"
+            value={capture.name}
+            onChange={capture.setName}
+            placeholder={defaultClipName(new Date())}
+            helper="Leave empty to use the date and time."
+            maxLength={CLIP_NAME_MAX_LENGTH}
+            disabled={busy}
+          />
+        )}
         <RadioGroup
           label="What would you like to do with the clip?"
           value={destination}
@@ -136,6 +238,8 @@ export default function CaptureDialog({ open, communityId, onClose }: CaptureDia
           </Text>
         )}
       </Stack>
+      </div>
+      )}
     </AdaptiveDialog>
   );
 }

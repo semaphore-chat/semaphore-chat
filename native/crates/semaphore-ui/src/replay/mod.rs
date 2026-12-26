@@ -69,14 +69,18 @@ pub enum CaptureEvent {
     NeedSnapshot(u64),
     /// "Download only": `Core::download_replay(minutes, trim)`, saved to the user's downloads.
     /// With a trim, its seconds go to the stream endpoint and the preset is ignored, as for a
-    /// capture.
+    /// capture; `snapshot_id` is the preview they count in.
     DownloadOnly {
         minutes: ReplayMinutes,
         trim: Option<ReplayTrim>,
+        snapshot_id: Option<String>,
     },
     /// The trim's session view failed and the user asked again: `Core::retry_failed`.
     Retry,
-    /// Cancel, Escape or the backdrop: the owner drops the dialog.
+    /// "Visible on profile" on the saved clip: `Core::set_clip_public`, answered with
+    /// `set_public_result`.
+    SetPublic { clip_id: String, public: bool },
+    /// Cancel, Done, Escape or the backdrop: the owner drops the dialog.
     Close,
 }
 
@@ -85,6 +89,9 @@ pub enum CaptureEvent {
 pub enum ClipEvent {
     /// The public switch: `Core::set_clip_public`.
     SetPublic { clip_id: String, public: bool },
+    /// Rename, from its dialog: `Core::rename_clip`. The dialog says "Saving..." until the clip
+    /// stops being busy (a failure shows in `ClipsView::error`).
+    Rename { clip_id: String, name: String },
     /// Download (the card's button, or the player's own): save `/file/{file_id}` as `filename`,
     /// with `set_downloading` while it runs.
     Download {

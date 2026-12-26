@@ -210,7 +210,7 @@ async fn user_clips(State(inner): State<Arc<Inner>>, Path(user_id): Path<String>
     json_response(StatusCode::OK, calls::clips_of(&inner, &user_id, true))
 }
 
-/// `UpdateClipDto`: `isPublic`, optional, a boolean.
+/// `UpdateClipDto`: `isPublic`, optional, a boolean; `name`, optional, 1 to 100 characters.
 async fn update_clip(
     State(inner): State<Arc<Inner>>,
     Path(clip_id): Path<String>,
@@ -225,7 +225,14 @@ async fn update_clip(
         Some(Value::Bool(flag)) => Some(*flag),
         Some(_) => return invalid("isPublic must be a boolean value"),
     };
-    let result = calls::update_clip(&inner, &clip_id, is_public);
+    let name = match body.get("name") {
+        None => None,
+        Some(Value::String(name)) if (1..=100).contains(&name.trim().chars().count()) => {
+            Some(name.trim().to_owned())
+        }
+        Some(_) => return invalid("name must not be empty"),
+    };
+    let result = calls::update_clip(&inner, &clip_id, is_public, name);
     answer(&inner, StatusCode::OK, result)
 }
 

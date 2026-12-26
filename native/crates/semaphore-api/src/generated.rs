@@ -3689,6 +3689,9 @@ impl Client {
     User selects from: 1, 2, 5, or 10 minutes
     - `end_seconds`: Custom clip end time in seconds from buffer start
     Required if using custom range (no durationMinutes)
+    - `snapshot_id`: The preview snapshot (replay/preview/snapshot) the range is cut from, as
+    for a capture. Without it the server takes a snapshot of the buffer
+    itself.
     - `start_seconds`: Custom clip start time in seconds from buffer start
     Required if using custom range (no durationMinutes)
     */
@@ -3696,6 +3699,7 @@ impl Client {
         &'a self,
         duration_minutes: Option<&'a semaphore_wire::enums::ReplayDurationMinutes>,
         end_seconds: Option<::std::num::NonZeroU64>,
+        snapshot_id: Option<&'a ::uuid::Uuid>,
         start_seconds: Option<u64>,
     ) -> Result<ResponseValue<ByteStream>, Error<()>> {
         let url = format!("{}/api/livekit/replay/stream", self.baseurl,);
@@ -3715,6 +3719,10 @@ impl Client {
             .query(&progenitor_client::QueryParam::new(
                 "endSeconds",
                 &end_seconds,
+            ))
+            .query(&progenitor_client::QueryParam::new(
+                "snapshotId",
+                &snapshot_id,
             ))
             .query(&progenitor_client::QueryParam::new(
                 "startSeconds",
