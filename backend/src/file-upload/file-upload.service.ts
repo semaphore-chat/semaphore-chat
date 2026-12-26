@@ -1,10 +1,9 @@
 import { stripBidiControls } from '@/common/utils/bidi.utils';
 import {
   BadRequestException,
-  HttpException,
-  HttpStatus,
   Injectable,
   UnprocessableEntityException,
+  PayloadTooLargeException,
   NotFoundException,
   ForbiddenException,
   Logger,
@@ -305,9 +304,8 @@ export class FileUploadService {
       // Ensure file is cleaned up on any error
       if (
         error instanceof UnprocessableEntityException ||
-        error instanceof BadRequestException ||
-        (error instanceof HttpException &&
-          error.getStatus() === Number(HttpStatus.PAYLOAD_TOO_LARGE))
+        error instanceof PayloadTooLargeException ||
+        error instanceof BadRequestException
       ) {
         throw error; // Already cleaned up and has proper message
       }
