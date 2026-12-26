@@ -302,6 +302,8 @@ pub mod enums {
             DeviceLinkOff = "DEVICE_LINK_OFF",
             DeviceLinkUsed = "DEVICE_LINK_USED",
             DeviceLinkExpired = "DEVICE_LINK_EXPIRED",
+            CustomLinkTaken = "CUSTOM_LINK_TAKEN",
+            CustomLinkNoSignUp = "CUSTOM_LINK_NO_SIGN_UP",
         }
     }
 
@@ -3350,11 +3352,61 @@ pub mod types {
     pub struct CreateUserDto {
         ///Invite code. Required when the instance is invite-only; optional when registration is open.
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
-        pub code: ::std::option::Option<::std::string::String>,
+        pub code: ::std::option::Option<CreateUserDtoCode>,
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
         pub email: ::std::option::Option<::std::string::String>,
         pub password: CreateUserDtoPassword,
         pub username: CreateUserDtoUsername,
+    }
+    ///Invite code. Required when the instance is invite-only; optional when registration is open.
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct CreateUserDtoCode(::std::string::String);
+    impl ::std::ops::Deref for CreateUserDtoCode {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<CreateUserDtoCode> for ::std::string::String {
+        fn from(value: CreateUserDtoCode) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for CreateUserDtoCode {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 64usize {
+                return Err("longer than 64 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for CreateUserDtoCode {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for CreateUserDtoCode {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for CreateUserDtoCode {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
     }
     ///`CreateUserDtoPassword`
     #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -3565,6 +3617,20 @@ pub mod types {
         pub file_id: ::std::string::String,
         pub id: ::std::string::String,
         pub name: ::std::string::String,
+    }
+    ///`CustomLinkDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct CustomLinkDto {
+        ///Whether someone without an account can register through it.
+        #[serde(rename = "allowsSignUp")]
+        pub allows_sign_up: bool,
+        #[serde(rename = "communityId")]
+        pub community_id: ::std::string::String,
+        ///Null when the community has no custom link.
+        #[serde(deserialize_with = "::std::option::Option::deserialize", default)]
+        pub name: ::std::option::Option<::std::string::String>,
+        ///How many people joined with it; 0 when off.
+        pub uses: i64,
     }
     ///`CustomLookDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
@@ -6759,6 +6825,14 @@ pub mod types {
     ///`PublicInviteDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct PublicInviteDto {
+        /**Whether someone without an account can register with this code. False only
+        for a community's custom link on a server that isn't open. Missing on a server older than this field (below the contract's floor): None.*/
+        #[serde(
+            rename = "allowsSignUp",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub allows_sign_up: ::std::option::Option<bool>,
         pub code: ::std::string::String,
         #[serde(
             rename = "createdBy",
@@ -8117,6 +8191,71 @@ pub mod types {
         another valid session. ACCOUNT_BANNED, ACCOUNT_DELETED: the account can no
         longer sign in.*/
         pub reason: semaphore_wire::enums::SessionTerminatedReason,
+    }
+    ///`SetCustomLinkDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct SetCustomLinkDto {
+        pub name: SetCustomLinkDtoName,
+    }
+    ///`SetCustomLinkDtoName`
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct SetCustomLinkDtoName(::std::string::String);
+    impl ::std::ops::Deref for SetCustomLinkDtoName {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<SetCustomLinkDtoName> for ::std::string::String {
+        fn from(value: SetCustomLinkDtoName) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for SetCustomLinkDtoName {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 32usize {
+                return Err("longer than 32 characters".into());
+            }
+            if value.chars().count() < 3usize {
+                return Err("shorter than 3 characters".into());
+            }
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+                ::std::sync::LazyLock::new(|| {
+                    ::regress::Regex::new("^[a-z0-9]+(-[a-z0-9]+)*$").unwrap()
+                });
+            if PATTERN.find(value).is_none() {
+                return Err("doesn't match pattern \"^[a-z0-9]+(-[a-z0-9]+)*$\"".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for SetCustomLinkDtoName {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for SetCustomLinkDtoName {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for SetCustomLinkDtoName {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
     }
     ///`SetUserBanStatusDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
