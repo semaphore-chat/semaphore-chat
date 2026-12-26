@@ -1320,6 +1320,27 @@ async fn themes_and_custom_looks_follow_the_backends_patch_rules() {
         assert_eq!(status, 400, "{bad}: {body}");
     }
 
+    // An older app sending all three keeps the themes through mode switches, though it still
+    // holds the color of the mode it loaded in.
+    patch(json!({ "darkTheme": "blue-hour", "lightTheme": "fresh-paint" })).await;
+    for mode in ["light", "dark", "light"] {
+        let (_, row) =
+            patch(json!({ "themeMode": mode, "accentColor": "cyan", "intensity": "vibrant" }))
+                .await;
+        assert_eq!(
+            (&row["darkTheme"], &row["lightTheme"]),
+            (&json!("blue-hour"), &json!("fresh-paint")),
+            "{mode}"
+        );
+    }
+    // An accent alone is a pick, even the name served for the theme (in light mode here).
+    let (_, swatch) = patch(json!({ "accentColor": "blue" })).await;
+    assert_eq!(
+        (&swatch["lightTheme"], &swatch["baseColor"]),
+        (&Value::Null, &json!("#3b82f6"))
+    );
+    patch(json!({ "darkTheme": "from-the-future" })).await;
+
     // A color picked in an older app ends every theme and look.
     let (_, picked) = patch(json!({ "baseColor": "#0d9488" })).await;
     assert_eq!(

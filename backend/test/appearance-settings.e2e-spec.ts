@@ -353,7 +353,6 @@ describe('Appearance settings: themes (e2e)', () => {
     [{ loadRemoteContent: false }],
     [{ baseColor: BLUE_HOUR.baseColor }],
     [{ intensity: BLUE_HOUR.intensity }],
-    [{ accentColor: BLUE_HOUR.accentColor }],
     [
       {
         themeMode: 'light',
@@ -372,6 +371,8 @@ describe('Appearance settings: themes (e2e)', () => {
   it.each([
     [{ baseColor: '#0d9488' }, '#0d9488', 'vibrant'],
     [{ accentColor: 'rose' }, '#f43f5e', 'vibrant'],
+    // An accent alone is a pick, even the name served for the theme.
+    [{ accentColor: BLUE_HOUR.accentColor }, '#06b6d4', 'vibrant'],
     [{ intensity: 'balanced' }, BLUE_HOUR.baseColor, 'balanced'],
   ])(
     'an older app picking %j ends every theme and look',
@@ -389,6 +390,69 @@ describe('Appearance settings: themes (e2e)', () => {
       });
     },
   );
+
+  // A new account's web app switches to light, then picks the Blue swatch: the light theme's name.
+  it('takes the accent an older app picks after a mode switch', async () => {
+    await saved({ themeMode: 'light' });
+    expect(await saved({ accentColor: FRESH_PAINT.accentColor })).toMatchObject(
+      {
+        ...NONE,
+        baseColor: '#3b82f6',
+      },
+    );
+  });
+
+  // An app that echoes all three fields and ignores the answer repeats the color it loaded with.
+  it.each([
+    ['named themes', {}],
+    [
+      'looks of different intensities',
+      { darkTheme: null, customDark: { ...LOOK, tint: 1 } },
+    ],
+  ])(
+    'an older app switching the mode back and forth keeps %s',
+    async (_, setUp) => {
+      await saved(setUp);
+      const before = await get();
+      const echo = {
+        accentColor: before.accentColor,
+        intensity: before.intensity,
+      };
+      for (const themeMode of ['light', 'dark', 'light', 'dark']) {
+        await saved({ themeMode, ...echo });
+      }
+      expect(await get()).toEqual({
+        ...before,
+        updatedAt: expect.any(String) as string,
+      });
+    },
+  );
+
+  const look = JSON.stringify(LOOK).slice(1, -1);
+  it.each(
+    ['customDark', 'customLight'].flatMap((field) =>
+      [
+        '"constructor":1',
+        '"constructor":0',
+        '"constructor":null',
+        '"__proto__":1',
+        '"__proto__":{"a":1}',
+        '"toString":1',
+        '"prototype":1',
+      ].map((key) => [field, key]),
+    ),
+  )('refuses a %s with the key %s', async (field, key) => {
+    const fields =
+      field === 'customLight' ? look.replace('deep', 'paper') : look;
+    const before = await get();
+    await request(app.getHttpServer())
+      .patch('/api/appearance-settings')
+      .set('Authorization', `Bearer ${token}`)
+      .set('Content-Type', 'application/json')
+      .send(`{"${field}":{${fields},${key}}}`)
+      .expect(400);
+    expect(await get()).toEqual(before);
+  });
 
   it('a PATCH waits for one in flight and reads what it wrote', async () => {
     await rows().update({
@@ -426,18 +490,41 @@ describe('Appearance settings: themes (e2e)', () => {
     }
   });
 
-  it('two parallel PATCHes both succeed and end as one of the two orders', async () => {
-    for (let round = 0; round < 10; round++) {
-      await rows().deleteMany({ where: { userId } });
-      const results = await Promise.all([
-        patch({ darkTheme: 'midnight' }),
-        patch({ baseColor: '#0d9488' }),
-      ]);
-      expect(results.map((res) => res.status)).toEqual([200, 200]);
-      const end = await row();
-      // Color first, then the theme; or the theme first, which the color ends.
-      expect(['midnight', null]).toContain(end.darkTheme);
-      expect(end.baseColor).toBe('#0d9488');
+  // Both requests are held at their write, so without the lock the second has already read the
+  // row as it was before the first.
+  it('two PATCHes at once end as if one followed the other', async () => {
+    const other = new Client({ connectionString: process.env.DATABASE_URL });
+    await other.connect();
+    const waiters = async (count: number) => {
+      let waiting = 0;
+      for (let attempt = 0; attempt < 500 && waiting < count; attempt++) {
+        const { rows: locks } = await other.query(
+          'SELECT 1 FROM pg_locks WHERE NOT granted',
+        );
+        waiting = locks.length;
+      }
+      expect(waiting).toBe(count);
+    };
+    try {
+      await other.query('BEGIN');
+      await other.query(
+        'SELECT 1 FROM "UserAppearanceSettings" WHERE "userId" = $1 FOR UPDATE',
+        [userId],
+      );
+      const theme = patch({ darkTheme: 'midnight' }).then((res) => res);
+      await waiters(1);
+      const intensity = patch({ intensity: 'balanced' }).then((res) => res);
+      await waiters(2);
+      await other.query('COMMIT');
+      expect((await theme).body).toMatchObject({ darkTheme: 'midnight' });
+      // An older app's pick keeps the color served when it writes: Midnight's.
+      expect((await intensity).body).toMatchObject({
+        ...NONE,
+        baseColor: '#1d4ed8',
+        intensity: 'balanced',
+      });
+    } finally {
+      await other.end();
     }
   });
 });

@@ -26,9 +26,12 @@ function withAccent(baseColor: string, intensity: string): ServedColors {
   return { baseColor, accentColor: nearestAccent(baseColor), intensity };
 }
 
-/** The look of the `themeMode` column's mode, as an app without themes can draw it. */
-export function servedColors(row: UserAppearanceSettings): ServedColors {
-  const light = row.themeMode === 'light';
+/** The look of a mode (the `themeMode` column's, unless given), as an app without themes can draw it. */
+export function servedColors(
+  row: UserAppearanceSettings,
+  themeMode: string = row.themeMode,
+): ServedColors {
+  const light = themeMode === 'light';
   const themeId = light ? row.lightTheme : row.darkTheme;
   if (themeId) {
     const theme = namedThemes.find(({ id }) => id === themeId);

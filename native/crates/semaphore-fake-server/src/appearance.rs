@@ -39,9 +39,8 @@ pub(crate) fn nearest_accent(base: &str) -> Option<String> {
     Rgb::parse(base).map(|base| AccentColor::nearest_to(base).name().to_owned())
 }
 
-/// `servedColors`: the base colour, accent and intensity an app without themes draws.
-fn served(row: &AppearanceSettingsResponseDto) -> (String, String, String) {
-    let light = row.theme_mode == "light";
+/// `servedColors`: the base colour, accent and intensity an app without themes draws in a mode.
+fn served(row: &AppearanceSettingsResponseDto, light: bool) -> (String, String, String) {
     let theme = if light {
         &row.light_theme
     } else {
@@ -84,7 +83,7 @@ fn served(row: &AppearanceSettingsResponseDto) -> (String, String, String) {
 
 /// The row as `GET` and `PATCH` answer it.
 pub(crate) fn response(row: &AppearanceSettingsResponseDto) -> AppearanceSettingsResponseDto {
-    let (base_color, accent_color, intensity) = served(row);
+    let (base_color, accent_color, intensity) = served(row, row.theme_mode == "light");
     AppearanceSettingsResponseDto {
         custom_base_color: Some(row.base_color.clone()),
         custom_intensity: Some(row.intensity.clone()),
@@ -150,7 +149,8 @@ pub(crate) fn patch(
     raw: &Value,
 ) {
     // Before the mode changes: an older app echoes what it was served.
-    let (served_base, served_accent, served_intensity) = served(row);
+    let (served_base, served_accent, served_intensity) = served(row, row.theme_mode == "light");
+    let looks = [served(row, false), served(row, true)];
     let themed = stored
         && (row.dark_theme.is_some()
             || row.light_theme.is_some()
@@ -204,9 +204,20 @@ pub(crate) fn patch(
             row.custom_light = dto.custom_light.as_ref().map(lowercased);
         }
     } else if themed {
-        base = base.filter(|base| *base != served_base);
-        accent = accent.filter(|accent| *accent != served_accent);
-        intensity = intensity.filter(|intensity| *intensity != served_intensity);
+        // A color served for either mode is an echo: an older app may still hold the other
+        // mode's. An accent alone is always a pick; a lone intensity is compared with the
+        // current mode only.
+        let accent_alone = base.is_none() && intensity.is_none();
+        let intensity_alone = base.is_none() && accent.is_none();
+        base = base.filter(|base| looks.iter().all(|look| look.0 != *base));
+        accent = accent.filter(|accent| accent_alone || looks.iter().all(|look| look.1 != *accent));
+        intensity = intensity.filter(|intensity| {
+            if intensity_alone {
+                *intensity != served_intensity
+            } else {
+                looks.iter().all(|look| look.2 != *intensity)
+            }
+        });
         if base.is_none() && accent.is_none() && intensity.is_none() {
             return;
         }

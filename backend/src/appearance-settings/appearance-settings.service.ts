@@ -6,7 +6,7 @@ import type { AccentName } from '@semaphore-chat/shared';
 import { UpdateAppearanceSettingsDto } from './dto/update-appearance-settings.dto';
 import { AppearanceSettingsResponseDto } from './dto/appearance-settings-response.dto';
 import { CustomLookDto } from './dto/custom-look.dto';
-import { servedColors } from './appearance-look';
+import { servedColors, ServedColors } from './appearance-look';
 
 /** The base colour every new appearance row starts from (the Lounge violet). */
 const DEFAULT_BASE_COLOR = '#8e75ff';
@@ -105,9 +105,12 @@ function jsonColumn(look: CustomLookDto | null | undefined) {
  * 1. A body with any theme or `custom*` field is from an app that knows
  *    themes: write what it sent. `baseColor` and `intensity` beside them are
  *    the person's own color.
- * 2. Otherwise, while a theme or custom look is set, drop the colors and
- *    intensity equal to what is served now. Older apps echo them (with a mode
- *    change, say), and an echo must not end a theme.
+ * 2. Otherwise, while a theme or custom look is set, drop the echoes. Older
+ *    apps send back what they were served (with a mode change, say), and an
+ *    echo must not end a theme. A color equal to the one served for either mode
+ *    is an echo: such an app may still hold the other mode's. An accent alone is
+ *    always a pick (apps since 0.11 send a swatch that way), and a lone
+ *    intensity is compared with the current mode only.
  * 3. A color that is left was picked in an older app: it replaces both themes
  *    and both custom looks.
  * 4. With none set, the colors are stored as they came.
@@ -174,11 +177,20 @@ function patchData(
     };
   }
 
-  const pickedBase = baseColor === served.baseColor ? undefined : baseColor;
+  const looks = [servedColors(row, 'dark'), servedColors(row, 'light')];
+  const echoed = (key: keyof ServedColors, value: string | undefined) =>
+    looks.some((look) => look[key] === value);
+  const pickedBase = echoed('baseColor', baseColor) ? undefined : baseColor;
+  const accentAlone = baseColor === undefined && intensity === undefined;
   const pickedAccent =
-    accentColor === served.accentColor ? undefined : accentColor;
-  const pickedIntensity =
-    intensity === served.intensity ? undefined : intensity;
+    !accentAlone && echoed('accentColor', accentColor)
+      ? undefined
+      : accentColor;
+  const intensityAlone = baseColor === undefined && accentColor === undefined;
+  const intensityEchoed = intensityAlone
+    ? intensity === served.intensity
+    : echoed('intensity', intensity);
+  const pickedIntensity = intensityEchoed ? undefined : intensity;
   if (!pickedBase && !pickedAccent && !pickedIntensity) return rest;
 
   const base =

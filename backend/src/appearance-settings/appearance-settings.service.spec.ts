@@ -440,6 +440,25 @@ describe('AppearanceSettingsService', () => {
         );
       });
 
+      it('changes no color with the other mode echoed after a switch', async () => {
+        const light = theme('fresh-paint');
+        expect(
+          await patch(row(), {
+            themeMode: 'light',
+            accentColor: nearestAccent(light.baseColor),
+            intensity: light.intensity,
+          }),
+        ).toEqual({ themeMode: 'light' });
+      });
+
+      it('takes a lone accent as a pick, even the served one', async () => {
+        const accentColor = echo.accentColor as 'blue';
+        expect(await patch(row(), { accentColor })).toMatchObject({
+          ...cleared,
+          accentColor,
+        });
+      });
+
       it('that picks a base color ends every theme, keeping the served intensity', async () => {
         expect(
           await patch(row({ customDark: look }), { baseColor: '#0d9488' }),

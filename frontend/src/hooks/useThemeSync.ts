@@ -3,7 +3,8 @@
  *
  * Syncs theme settings between the ThemeContext and the server.
  * - On mount: Fetches server settings and applies them (server wins)
- * - On change: Saves the changed fields to the server
+ * - On change: Saves the changed fields to the server, then applies its answer
+ *   (the colors it serves can change with the mode)
  */
 
 import { useEffect, useRef } from 'react';
@@ -133,10 +134,19 @@ export function useThemeSync(): void {
       syncing = true;
       queued = null;
       void updateSettings({ body })
-        .then(() => {
-          syncedSettings.current = acknowledgedSettings(syncedSettings.current ?? previous, body);
+        .then((answer) => {
+          const acknowledged = acknowledgedSettings(syncedSettings.current ?? previous, body);
           syncing = false;
-          flush();
+          if (queued) {
+            // The answer is already out of date: the newer change is sent first.
+            syncedSettings.current = acknowledged;
+            flush();
+            return;
+          }
+          const applied = settingsFromServer(answer, acknowledged);
+          syncedSettings.current = applied;
+          latestSettings.current = applied;
+          applyServerSettings(applied);
         })
         .catch(() => {
           // The server kept its old values: leave the acknowledged settings
@@ -157,5 +167,5 @@ export function useThemeSync(): void {
     });
 
     return unregister;
-  }, [registerOnChange, updateSettings]);
+  }, [registerOnChange, applyServerSettings, updateSettings]);
 }
