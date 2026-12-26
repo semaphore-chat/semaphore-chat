@@ -595,7 +595,7 @@ impl AppRoot {
         if !self.has_local_replays(cx) {
             return None;
         }
-        let notices = self.core(cx)?.voice().replay_notices;
+        let notices = self.call_core(cx)?.voice().replay_notices;
         if notices.is_empty() {
             return None;
         }
@@ -603,15 +603,19 @@ impl AppRoot {
         Some(
             ReplayNoticeBar::new(
                 notices,
-                std::rc::Rc::new(move |_, cx: &mut App| {
+                std::rc::Rc::new(move |window: &mut Window, cx: &mut App| {
                     settings
-                        .update(cx, |root, cx| root.open_settings(SettingsTab::Privacy, cx))
+                        .update(cx, |root, cx| {
+                            // The switch is a setting of the server the call is on.
+                            root.show_call_server(window, cx);
+                            root.open_settings(SettingsTab::Privacy, cx);
+                        })
                         .ok();
                 }),
                 std::rc::Rc::new(move |named, _, cx: &mut App| {
                     dismiss
                         .update(cx, |root, cx| {
-                            if let Some(core) = root.core(cx) {
+                            if let Some(core) = root.call_core(cx) {
                                 core.dismiss_replay_notices(named);
                             }
                         })
