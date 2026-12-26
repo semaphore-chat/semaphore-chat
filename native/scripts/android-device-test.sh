@@ -158,7 +158,7 @@ if [ "${1:-}" != --inner ]; then
   lk_url="$(bash "$LK_STACK" up 40)"
   lk_key="$(bash "$LK_STACK" key)"
   lk_secret="$(bash "$LK_STACK" secret)"
-  # The demo participant is NOT joined here: it publishes a 30-minute file as its microphone and
+  # The demo participant is NOT joined here: it publishes a 90-minute file as its microphone and
   # the CLI unpublishes the track when the file ends (it stays in the room, silent). A cold CI
   # runner can spend a good part of that building before the tests start, so the demo joins when the
   # container says it is about to run them (see the signal below).
@@ -363,8 +363,8 @@ echo "=== microphone and camera permissions for DeviceVoiceTest"
 # read of the peer connections' states must not lose a call's start (#1303).
 "$ADB" logcat -G 16M || true
 
-# The demo participant joins now, not at the start: its tone is 30 minutes long (the run itself takes
-# about 7), and the build above can take a good part of that on a cold runner.
+# The demo participant joins now, not at the start: its tone is 90 minutes long (the full run
+# takes over 30), and the build above can take a good part of that on a cold runner.
 echo "=== demo participant joins LiveKit"
 touch "$DEMO_SIGNAL/go"
 for _ in $(seq 1 240); do
