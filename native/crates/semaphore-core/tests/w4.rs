@@ -1192,22 +1192,33 @@ async fn a_dm_call_uses_dm_presence_and_never_channel_presence() {
 #[tokio::test]
 async fn a_dm_presence_update_replaces_that_entry_and_adds_nobody() {
     let mut rig = in_dm_call(&["bob"]).await;
-    for id in ["bob", "carol"] {
+    let update = |id: &str| {
         let mut user = presence(id);
         user["displayName"] = json!("Renamed");
         user["recordsVoices"] = json!(true);
-        rig.core.ingest(event(
+        event(
             "dmVoiceUserUpdated",
             json!({ "dmGroupId": DM, "userId": id, "user": user }),
-        ));
-    }
+        )
+    };
+    rig.core.ingest(update("bob"));
+    rig.settle().await;
+    let participants = rig.core.voice().participants;
+    assert_eq!(participants.len(), 1, "{participants:?}");
+    assert_eq!(
+        participants[0].user.display_name.as_deref(),
+        Some("Renamed")
+    );
+    // Somebody not listed: the server's list is read again, and doesn't have them.
+    rig.core.ingest(update("carol"));
     rig.settle().await;
     let participants = rig.core.voice().participants;
     assert_eq!(participants.len(), 1, "{participants:?}");
     assert_eq!(participants[0].identity, "bob");
     assert_eq!(
         participants[0].user.display_name.as_deref(),
-        Some("Renamed")
+        Some("bob name"),
+        "as the list just read says"
     );
 }
 
@@ -1277,6 +1288,34 @@ async fn a_server_mute_on_me_shows_and_holds_the_mic() {
     assert!(rig.core.voice().participants[0].server_muted);
     assert!(rig.core.set_muted(false).await.is_err());
     rig.core.set_muted(true).await.unwrap();
+}
+
+/// An update about somebody not in the list reads the list again and adds nobody by itself.
+#[tokio::test]
+async fn an_update_about_somebody_not_listed_reads_the_list_again() {
+    let mut rig = in_channel_call(&[ME]).await;
+    let update = || {
+        event(
+            "voiceChannelUserUpdated",
+            json!({ "channelId": VOICE, "userId": "bob", "user": presence("bob") }),
+        )
+    };
+    let listed = |rig: &Rig| {
+        rig.core
+            .voice_can_moderate(VOICE.into(), "bob".into())
+            .is_some()
+    };
+    // They have left meanwhile: the server's list doesn't have them.
+    rig.core.ingest(update());
+    rig.settle().await;
+    assert!(!listed(&rig));
+    // They are there: the read finds them, with what only the read says.
+    let mut bob = presence("bob");
+    bob["canModerate"] = json!(true);
+    *rig.backend.voice_users.lock().unwrap() = vec![presence(ME), bob];
+    rig.core.ingest(update());
+    rig.settle().await;
+    assert!(listed(&rig));
 }
 
 /// #1274: voice presence says, person by person, whether I may moderate them. An answer without

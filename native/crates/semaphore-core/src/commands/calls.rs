@@ -789,10 +789,16 @@ impl State {
         self.note_direct_update(&key);
         match self.cache.dm_voice_presence_mut(&key) {
             Some(presence) => {
-                if let Some(known) = presence.users.iter_mut().find(|known| known.id == user.id) {
+                let known = presence.users.iter_mut().find(|known| known.id == user.id);
+                let listed = known.is_some();
+                if let Some(known) = known {
                     *known = user;
                 }
                 self.view_changed(ViewKey::Voice);
+                // The event may come after they left: the server's list says who is there.
+                if !listed {
+                    self.invalidate(&key);
+                }
             }
             None => self.invalidate_for("dmVoiceUserUpdated"),
         }
