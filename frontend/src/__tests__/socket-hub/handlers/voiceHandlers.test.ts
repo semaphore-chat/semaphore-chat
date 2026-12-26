@@ -16,6 +16,7 @@ import {
   handleDmVoiceCallStarted,
   handleDmVoiceUserJoined,
   handleDmVoiceUserLeft,
+  handleDmVoiceUserUpdated,
 } from '../../../socket-hub/handlers/voiceHandlers';
 
 // ---------------------------------------------------------------------------
@@ -235,6 +236,20 @@ describe('voiceHandlers — DM', () => {
       handleDmVoiceCallStarted({} as never, queryClient);
 
       expect(spy).toHaveBeenCalled();
+    });
+  });
+
+  describe('handleDmVoiceUserUpdated', () => {
+    it("replaces that user's entry in the DM presence cache", () => {
+      const queryKey = dmVoicePresenceControllerGetDmPresenceQueryKey({ path: { dmGroupId } });
+      queryClient.setQueryData(queryKey, makeDmPresence([makeVoiceUser({ id: 'user-1' })]));
+
+      const user = { ...makeVoiceUser({ id: 'user-1' }), recordsVoices: true };
+      handleDmVoiceUserUpdated({ dmGroupId, userId: 'user-1', user } as never, queryClient);
+
+      const data = queryClient.getQueryData<TestDmPresence>(queryKey);
+      expect(data!.users).toEqual([expect.objectContaining({ recordsVoices: true })]);
+      expect(data!.count).toBe(1);
     });
   });
 
