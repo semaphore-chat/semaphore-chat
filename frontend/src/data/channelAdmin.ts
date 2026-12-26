@@ -110,6 +110,46 @@ export function canDeleteChannel(channel: Pick<ChannelDto, 'name'>, rights: Pick
 /** The server's limit (`CreateChannelDto`, `UpdateChannelDto`). */
 export const CHANNEL_NAME_MAX = 100;
 
+/** Slowmode's choices, Discord's list (the server caps it at six hours), as the native clients have them. */
+export const SLOWMODE_CHOICES = [
+  { seconds: 0, label: 'Off' },
+  { seconds: 5, label: '5 seconds' },
+  { seconds: 10, label: '10 seconds' },
+  { seconds: 15, label: '15 seconds' },
+  { seconds: 30, label: '30 seconds' },
+  { seconds: 60, label: '1 minute' },
+  { seconds: 120, label: '2 minutes' },
+  { seconds: 300, label: '5 minutes' },
+  { seconds: 600, label: '10 minutes' },
+  { seconds: 900, label: '15 minutes' },
+  { seconds: 1800, label: '30 minutes' },
+  { seconds: 3600, label: '1 hour' },
+  { seconds: 7200, label: '2 hours' },
+  { seconds: 21600, label: '6 hours' },
+] as const;
+
+/** Pure: "30 seconds", "2 minutes", "1 hour": a preset's own words, else the largest whole unit. */
+export function slowmodeLabel(seconds: number): string {
+  const preset = SLOWMODE_CHOICES.find((choice) => choice.seconds === seconds);
+  if (preset) return preset.label;
+  const unit = (n: number, one: string) => (n === 1 ? `1 ${one}` : `${n} ${one}s`);
+  if (seconds % 3600 === 0) return unit(seconds / 3600, 'hour');
+  if (seconds % 60 === 0) return unit(seconds / 60, 'minute');
+  return unit(seconds, 'second');
+}
+
+/**
+ * Pure: the choices for a channel set to `current`: the presets, plus `current` in its place when another client
+ * set it to none of them, so the field never shows blank.
+ */
+export function slowmodeOptions(current: number): { seconds: number; label: string }[] {
+  const choices: { seconds: number; label: string }[] = SLOWMODE_CHOICES.map((choice) => ({ ...choice }));
+  if (!choices.some((choice) => choice.seconds === current)) {
+    choices.push({ seconds: current, label: slowmodeLabel(current) });
+  }
+  return choices.sort((a, b) => a.seconds - b.seconds);
+}
+
 /** Pure: what is wrong with a channel name (trimmed; kept as typed otherwise), or null. */
 export function channelNameError(name: string): string | null {
   const trimmed = name.trim();
@@ -443,6 +483,7 @@ export function useChannelPresetData(communityId: string, channelId: string, { e
 export interface ChannelBase {
   name: string;
   isPrivate: boolean;
+  slowmodeSeconds: number;
 }
 
 /** Which step of a save failed: the channel itself (name, privacy) or its permissions. */
@@ -456,10 +497,18 @@ export class ChannelSaveError extends Error {
   }
 }
 
-/** Pure: the PATCH body for what changed from the name the editor opened with, or null when nothing did. */
-export function channelUpdateBody(draftName: string, baseName: string): UpdateChannelDto | null {
+/** Pure: the PATCH body for what changed from the name and slow mode the editor opened with, or null when nothing did. */
+export function channelUpdateBody(
+  draftName: string,
+  baseName: string,
+  draftSlowmodeSeconds = 0,
+  baseSlowmodeSeconds = 0,
+): UpdateChannelDto | null {
   const name = draftName.trim();
-  return name === baseName ? null : { name };
+  const body: UpdateChannelDto = {};
+  if (name !== baseName) body.name = name;
+  if (draftSlowmodeSeconds !== baseSlowmodeSeconds) body.slowmodeSeconds = draftSlowmodeSeconds;
+  return body.name === undefined && body.slowmodeSeconds === undefined ? null : body;
 }
 
 /** The overwrites half of a save. */

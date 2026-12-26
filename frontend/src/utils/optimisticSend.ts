@@ -17,6 +17,7 @@ import type { MessagesInfiniteData } from "./messageCacheUpdaters";
 import { describeSendFailure, isDeletedWhileSending } from "./sendAck";
 import type { Message } from "../types/message.type";
 import type { MessageContext, SendMessageResult } from "../hooks/useSendMessage";
+import { recordSlowmodeResult } from "../data/slowmode";
 
 export type { MessagesInfiniteData };
 export type MessageQueryKey =
@@ -88,6 +89,8 @@ export function reconcileAfterSend(
   optimisticMessage: Message,
   result: SendMessageResult,
 ): void {
+  // The outcome starts (or clears) the channel's slow-mode wait; a DM has none.
+  recordSlowmodeResult(optimisticMessage.channelId, result, Date.now());
   queryClient.setQueryData<MessagesInfiniteData>(queryKey, (typedOld) => {
     if (result.success && result.messageId) {
       const echoAlreadyInserted = !!findMessageInInfinite(typedOld, result.messageId);

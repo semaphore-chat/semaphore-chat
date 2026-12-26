@@ -33,7 +33,8 @@ import { useComposerDraft, useComposerFileRestore } from '../../hooks/useCompose
 import { useMentionAutocomplete, type MentionSuggestion as ListedMention } from '../../hooks/useMentionAutocomplete';
 import { useTypingEmitter } from '../../hooks/useTypingEmitter';
 import { SpanType, type Span } from '../../types/message.type';
-import { formatFileSize } from '../../utils/format';
+import { formatFileSize, formatTimeLeft } from '../../utils/format';
+export { formatTimeLeft };
 import { formatRoleList } from '../../utils/formatRoleList';
 import { insertMention, parseMessageWithMentions, type UserMention, type ChannelMention } from '../../utils/mentionParser';
 import { logger } from '../../utils/logger';
@@ -46,17 +47,7 @@ import { useDmMentionList } from './useDmMentionList';
 import { useDmBlockedPartner } from './useDmBlockedPartner';
 import { draftLength, useMessageLimit } from './messageLimit';
 import { chatTargetContext, chatTargetId, chatTargetIds, resolveChatTarget, type ChatTargetArgs } from './chatTarget';
-
-/** "12 min", "2 h 5 min", "42 s": rounded up so it never reads "0" (as the old composer). */
-export function formatTimeLeft(ms: number): string {
-  const totalSeconds = Math.max(1, Math.ceil(ms / 1000));
-  if (totalSeconds < 60) return `${totalSeconds} s`;
-  const totalMinutes = Math.ceil(totalSeconds / 60);
-  if (totalMinutes < 60) return `${totalMinutes} min`;
-  const hours = Math.floor(totalMinutes / 60);
-  const minutes = totalMinutes % 60;
-  return minutes === 0 ? `${hours} h` : `${hours} h ${minutes} min`;
-}
+import { useSlowmodeWait } from '../slowmode';
 
 export type ComposerNoticeKind = 'read-only' | 'no-permission' | 'timed-out' | 'banned' | 'blocked';
 
@@ -220,6 +211,8 @@ export function useChannelComposer({
   // A private channel's list offers only its members (who can see it).
   const channels = useCommunityChannels(communityId, { enabled: isChannel });
   const listed = isChannel ? channels.all?.find((c) => c.id === id) : undefined;
+  const slowmodeWait = useSlowmodeWait(isChannel ? id : null, listed?.slowmodeSeconds ?? 0);
+  const slowmodeBlocked = slowmodeWait !== null;
   const mentionable = useMentionableUserIds(listed ? { id: listed.id, isPrivate: listed.isPrivate === true, communityId } : null);
   const mentionHook = useMentionAutocomplete({
     communityId,
@@ -310,6 +303,8 @@ export function useChannelComposer({
   // --- Send ---
   const sendingRef = useRef(false);
   const handleSend = useCallback(async () => {
+    // Slow mode: the words and files stay until the wait is over.
+    if (slowmodeBlocked) return;
     const selected = files.selectedFiles;
     if (!text.trim() && selected.length === 0) return;
     // Over the limit the server refuses it: Send is off and Enter does nothing (the counter says why).
@@ -353,7 +348,7 @@ export function useChannelComposer({
       sendingRef.current = false;
       setSending(false);
     }
-  }, [files, text, spans, length.over, send, sendTypingStop, clearDraft, setText, closeMentions, onError, keepUntilSent]);
+  }, [files, text, spans, length.over, slowmodeBlocked, send, sendTypingStop, clearDraft, setText, closeMentions, onError, keepUntilSent]);
 
   const { handleKeyPress } = useComposerKeys({
     inputRef: inputRef as RefObject<HTMLInputElement | null>,
@@ -414,7 +409,7 @@ export function useChannelComposer({
   // the queued files stay.
   const sendLink = useCallback(
     async (url: string) => {
-      if (!canCompose || sendingRef.current) return;
+      if (!canCompose || sendingRef.current || slowmodeBlocked) return;
       sendingRef.current = true;
       setSending(true);
       try {
@@ -427,7 +422,7 @@ export function useChannelComposer({
         setSending(false);
       }
     },
-    [canCompose, send, onError],
+    [canCompose, slowmodeBlocked, send, onError],
   );
 
   const mentions: MentionListView | null =
@@ -464,6 +459,8 @@ export function useChannelComposer({
     remaining: length.remaining,
     notice: composerNotice(availability, blockedPartner),
     channelName: availability.channelName,
+    /** "Slow mode: you can send again in 42 s", while the channel is held; null when it is not. */
+    slowmodeWait,
     attach: {
       allowed: canAttach,
       unavailableText: attachUnavailableText,

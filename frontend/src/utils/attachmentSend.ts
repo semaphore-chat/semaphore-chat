@@ -73,6 +73,11 @@ import { getHttpStatus } from "./httpError";
 import { applyToMessage, replacedBy } from "../socket-hub/messageSync";
 import { VoiceSessionType } from "../contexts/VoiceContext";
 import { logger } from "./logger";
+import {
+  beginSlowmodeSend,
+  endSlowmodeSend,
+  finishSlowmodeSend,
+} from "../data/slowmode";
 
 /** What a run needs from the app, captured when the message is sent. */
 export interface AttachmentSendRuntime {
@@ -321,6 +326,7 @@ export async function sendMessageWithAttachments({
   send,
 }: SendMessageWithAttachmentsOptions): Promise<SendMessageResult> {
   const { queryClient } = runtime;
+  const channelId = runtime.contextType === VoiceSessionType.Channel ? runtime.contextId : null;
   const queryKey = messagesQueryKeyFor(runtime.contextType, runtime.contextId);
   const { clientNonce, clientId } = newSendIdentity(OPTIMISTIC_ID_PREFIX);
   const wirePayload: NewMessagePayload = { ...payload, clientNonce, attachments: [], pendingAttachments: files.length };
@@ -345,6 +351,7 @@ export async function sendMessageWithAttachments({
   }
 
   inFlightClientIds.add(clientId);
+  if (channelId) beginSlowmodeSend(channelId);
   let result: SendMessageResult;
   try {
     result = await whileSending(
@@ -352,6 +359,9 @@ export async function sendMessageWithAttachments({
       () => send(wirePayload),
       (sent) => sent.messageId,
     );
+  } catch (error) {
+    if (channelId) endSlowmodeSend(channelId);
+    throw error;
   } finally {
     inFlightClientIds.delete(clientId);
   }
@@ -362,6 +372,7 @@ export async function sendMessageWithAttachments({
     const saved = findSavedByNonce(queryClient.getQueryData<MessagesInfiniteData>(queryKey), clientNonce);
     if (saved) result = { success: true, messageId: saved.id };
   }
+  if (channelId) finishSlowmodeSend(channelId, result, Date.now());
   if (result.success && result.messageId) {
     startAttachmentUploads(clientId, result.messageId);
   } else if (isDeletedWhileSending(result.error)) {
@@ -400,7 +411,9 @@ export async function sendUnlistedWithAttachments({
   send,
 }: SendUnlistedWithAttachmentsOptions): Promise<string | null> {
   const { clientId } = newSendIdentity(OPTIMISTIC_ID_PREFIX);
+  const channelId = runtime.contextType === VoiceSessionType.Channel ? runtime.contextId : null;
   register(runtime, clientId, files, hasText);
+  if (channelId) beginSlowmodeSend(channelId);
   let messageId: string | null = null;
   try {
     messageId = await whileSending(
@@ -409,7 +422,12 @@ export async function sendUnlistedWithAttachments({
       (id) => id,
     );
   } finally {
-    if (messageId === null) forget(clientId);
+    if (messageId === null) {
+      if (channelId) endSlowmodeSend(channelId);
+      forget(clientId);
+    } else if (channelId) {
+      finishSlowmodeSend(channelId, { success: true }, Date.now());
+    }
   }
   if (messageId !== null) startAttachmentUploads(clientId, messageId);
   return messageId;

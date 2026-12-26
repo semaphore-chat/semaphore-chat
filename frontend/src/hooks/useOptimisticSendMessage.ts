@@ -30,6 +30,7 @@ import {
 } from "../utils/attachmentSend";
 import { EMPTY_MESSAGE_FIELDS, type Message } from "../types/message.type";
 import { isDeletedWhileSending, newSendIdentity } from "../utils/sendAck";
+import { slowmodeWaitNow } from "../data/slowmode";
 
 // reconcileAfterSend and the in-flight guard live in utils/optimisticSend.ts,
 // shared with the attachment sender (utils/attachmentSend.ts).
@@ -171,6 +172,8 @@ export async function retryOptimisticMessage(
   const queryKey = messagesQueryKeyFor(contextType, contextId);
   const clientId = message.clientId;
   if (!clientId) return;
+  // Slow mode: a retry waits too, leaving the failed row and its files untouched.
+  if (message.channelId && slowmodeWaitNow(message.channelId) !== null) return;
   // Guard: a retry already in flight for this clientId (e.g. double-clicked
   // Retry) no-ops rather than firing a second concurrent send.
   if (inFlightClientIds.has(clientId)) return;

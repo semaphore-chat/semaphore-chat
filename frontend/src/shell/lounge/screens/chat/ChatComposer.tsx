@@ -178,6 +178,14 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
     }
     wasBlocked.current = blocked;
   }, [blockedPartnerId, touch, inputRef]);
+  // The slow-mode line counts down each second: announce it once when it appears, not every tick.
+  const slowmode = composer.slowmodeWait;
+  const slowmodeShown = useRef(false);
+  useEffect(() => {
+    if (slowmode !== null && !slowmodeShown.current) announce(slowmode);
+    else if (slowmode === null && slowmodeShown.current) announce('');
+    slowmodeShown.current = slowmode !== null;
+  }, [slowmode, announce]);
   const notice: ComposerNotice | undefined =
     composer.notice === null
       ? undefined
@@ -247,6 +255,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
         onAttachUnavailablePress={() => announce(attach.unavailableText)}
         banner={banner}
         notice={notice}
+        slowmode={slowmode ?? undefined}
         attachments={
           attach.queued.length > 0 ? (
             <>

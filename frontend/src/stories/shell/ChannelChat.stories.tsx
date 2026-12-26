@@ -122,7 +122,7 @@ const channelsPath = `/api/channels/community/${LOUNGE_COMMUNITY_ID}`;
 const messagesPath = `/api/messages/channel/${CHANNEL}`;
 
 /** The channel itself (its name for the composer's label and notices). */
-const channelHandler = (channel: { preset?: string; name?: string } = {}) =>
+const channelHandler = (channel: { preset?: string; name?: string; slowmodeSeconds?: number } = {}) =>
   http.get(`/api/channels/${CHANNEL}`, () =>
     HttpResponse.json({
       id: CHANNEL,
@@ -132,7 +132,7 @@ const channelHandler = (channel: { preset?: string; name?: string } = {}) =>
       isPrivate: false,
       createdAt: '2026-01-01T00:00:00.000Z',
       position: 0,
-      slowmodeSeconds: 0,
+      slowmodeSeconds: channel.slowmodeSeconds ?? 0,
       preset: channel.preset ?? 'NORMAL',
     }),
   );
@@ -532,15 +532,61 @@ export const ChannelListFailed = story({
 // --- Write side (PR 10c-2a) ---
 
 /** The channel's capabilities for the reader (`useComposerAvailability`, reactions), and its name and preset. */
-const capsHandlers = (caps: Partial<Caps>, channel: { preset?: string; name?: string } = {}): HttpHandler[] => [
+const capsHandlers = (caps: Partial<Caps>, channel: { preset?: string; name?: string; slowmodeSeconds?: number } = {}): HttpHandler[] => [
   http.get(`/api/channels/community/${LOUNGE_COMMUNITY_ID}/permissions/me`, () =>
     HttpResponse.json({ communityId: LOUNGE_COMMUNITY_ID, channels: [{ channelId: CHANNEL, ...ALL_CAPS, ...caps }] }),
   ),
   channelHandler(channel),
 ];
 
+/** The channel's list and its own record with a slow mode on. */
+const slowmodeHandlers = (slowmodeSeconds: number): HttpHandler[] => [
+  http.get(channelsPath, () =>
+    HttpResponse.json([
+      {
+        id: CHANNEL,
+        name: 'general',
+        communityId: LOUNGE_COMMUNITY_ID,
+        type: 'TEXT',
+        isPrivate: false,
+        createdAt: '2026-01-01T00:00:00.000Z',
+        position: 0,
+        slowmodeSeconds,
+        preset: 'NORMAL',
+      },
+    ]),
+  ),
+  channelHandler({ slowmodeSeconds }),
+];
+
+/** The composer's Send button (the conversation's, not a thread's while one is open). */
+const sendComposerIn = (scope: string) => ({
+  find: () => document.querySelector<HTMLElement>(`${scope} button[aria-label="Send message"]`),
+  run: (el: HTMLElement) => el.click(),
+});
+const sendComposer = sendComposerIn('');
+const sendThreadComposer = sendComposerIn('[data-chat-thread]');
+
 /** Typing: a draft in the field (Send is available). */
 export const ComposerTyping = story({ draft: 'same time tomorrow? I can host' });
+
+/**
+ * Slow mode is on and a send is in flight: the line over the field holds the channel and counts down. The fake
+ * socket never acks, so the wait stays at the full gap (not a clock-dependent countdown in a screenshot).
+ */
+export const ComposerSlowmode = story({
+  handlers: slowmodeHandlers(60),
+  draft: 'same time tomorrow? I can host',
+  steps: [sendComposer],
+});
+
+/** The same at phone width. */
+export const ComposerSlowmodePhone = story({
+  handlers: slowmodeHandlers(60),
+  draft: 'same time tomorrow? I can host',
+  steps: [sendComposer],
+});
+ComposerSlowmodePhone.meta = { viewports: ['phone', 'phone-small'] };
 
 /** Typing a mention: the suggestion list over the conversation (@here, @channel, the people), the first highlighted. */
 export const ComposerMentionList = story({ draft: 'hey @', steps: [caretToEnd] });
@@ -891,6 +937,26 @@ export const ThreadComposerDraft = story({
   draftKey: `thread:${THREAD_PARENT}`,
   steps: [openRepliesButton],
 });
+
+/**
+ * A thread reply held by its parent channel's slow mode: the reply stays in the thread box while the line shows
+ * over it (the fake socket never acks, so the wait stays at the full gap).
+ */
+export const ThreadComposerSlowmode = story({
+  handlers: [...threadHandlers(), ...slowmodeHandlers(60)],
+  draft: 'I can do 9:15 too',
+  draftKey: `thread:${THREAD_PARENT}`,
+  steps: [openRepliesButton, sendThreadComposer],
+});
+
+/** The thread reply held by slow mode, at phone width. */
+export const ThreadComposerSlowmodePhone = story({
+  handlers: [...threadHandlers(), ...slowmodeHandlers(60)],
+  draft: 'I can do 9:15 too',
+  draftKey: `thread:${THREAD_PARENT}`,
+  steps: [openRepliesButton, sendThreadComposer],
+});
+ThreadComposerSlowmodePhone.meta = { viewports: ['phone', 'phone-small'] };
 
 /** The thread beside the channel in a 1280 px window, where the channel has the least room of the usual desktops. */
 export const ThreadOpen1280 = story({ handlers: threadHandlers(), steps: [openRepliesButton] });

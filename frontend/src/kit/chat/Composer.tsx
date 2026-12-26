@@ -164,6 +164,11 @@ export interface ComposerProps {
   notice?: ComposerNotice;
   /** Files queued with the message: a tray above the field. */
   attachments?: ReactNode;
+  /**
+   * The slow-mode wait: a quiet line above the field, "Slow mode: you can send again in 42 s". It changes each
+   * second, so it is not a live region: the screen announces it once when it appears.
+   */
+  slowmode?: string;
   popup?: ComposerPopup;
   /**
    * The open suggestion list (a `SuggestionList`, its id `popup.listId`): drawn over the conversation, just above
@@ -392,11 +397,30 @@ function CounterText({ remaining, inHint }: { remaining: number; inHint: boolean
   );
 }
 
-const Tray = styled('div')({
+ const Tray = styled('div')({
   display: 'flex',
   flexWrap: 'wrap',
   gap: `${tokens.space.sm}px`,
   minWidth: 0,
+});
+
+const SlowmodeLine = styled('div')(({ theme }) => {
+  const { palette } = kitTheme(theme);
+  const type = tokens.text.small;
+  return {
+    display: 'flex',
+    alignItems: 'center',
+    gap: `${tokens.space.sm}px`,
+    minWidth: 0,
+    paddingInline: `${tokens.space.xs}px`,
+    color: palette.textSecondary,
+    fontFamily: theme.typography.fontFamily,
+    fontSize: `${type.size}px`,
+    lineHeight: `${type.line}px`,
+    fontWeight: type.weight,
+    overflowWrap: 'anywhere',
+    '& > svg': { flexShrink: 0 },
+  };
 });
 
 /**
@@ -431,6 +455,7 @@ export function Composer({
   banner,
   notice,
   attachments,
+  slowmode,
   popup,
   suggestions,
   ref,
@@ -475,6 +500,12 @@ export function Composer({
         </Strip>
       )}
       {attachments !== undefined && notice === undefined && <Tray>{attachments}</Tray>}
+      {slowmode !== undefined && notice === undefined && (
+        <SlowmodeLine data-kit-composer-slowmode="">
+          <Icon name="Info" size="sm" tone="secondary" />
+          <span>{slowmode}</span>
+        </SlowmodeLine>
+      )}
       {notice !== undefined ? (
         <NoticeBox $on={on}>
           <Icon name={notice.icon ?? 'Info'} size="md" tone="secondary" />
