@@ -8,14 +8,14 @@
 use crate::dms::face::user_face;
 use crate::dms::names::user_name;
 use crate::kit::{Action, Icon, LiveElement, Spinner, Variant, reduced_motion, text, with_tip};
-use crate::kit::{ButtonVariant, Surface, button_look, token};
+use crate::kit::{ButtonLook, ButtonVariant, Surface, button_look, token};
 use crate::theme::SemTheme;
 use gpui_kit::accesskit::Live;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{IncomingCallView, VoiceRoom, VoiceStatus, VoiceView};
-use semaphore_design::LoungeIcon;
+use semaphore_design::{LoungeIcon, Palette};
 use std::time::Duration;
 
 /// What the banner shows besides the call itself.
@@ -86,6 +86,11 @@ fn round_action(
     with_tip(button, label)
 }
 
+/// Accept's paint: the kit's `positive` button, drawn round.
+fn answer_look(roles: &Palette) -> ButtonLook {
+    button_look(roles, ButtonVariant::Positive, Surface::Surface)
+}
+
 pub fn incoming_call_banner(
     call: &IncomingCallView,
     props: &IncomingProps,
@@ -94,8 +99,7 @@ pub fn incoming_call_banner(
 ) -> impl IntoElement + use<> {
     let sem = cx.sem();
     let success = sem.role.positive;
-    // Accept is the kit's `positive` button, drawn round.
-    let look = button_look(&sem.roles, ButtonVariant::Positive, Surface::Surface);
+    let look = answer_look(&sem.roles);
     let answer = (
         token(look.resting()),
         token(look.label),
@@ -359,6 +363,16 @@ mod tests {
     use super::*;
     use semaphore_core::model::UserView;
     use std::prelude::rust_2024::test;
+
+    #[test]
+    fn accept_is_the_positive_button_in_every_named_theme() {
+        for theme in semaphore_design::THEMES {
+            let p = theme.palette;
+            let look = answer_look(&p);
+            assert_eq!(look.resting(), p.positive, "{}", theme.id);
+            assert_eq!(look.label, p.on_positive, "{}", theme.id);
+        }
+    }
 
     fn call(group: &str) -> IncomingCallView {
         IncomingCallView {
