@@ -1484,6 +1484,7 @@ fn claim_body(presented: &Presented, challenge: String) -> Option<wire::ClaimDev
     Some(wire::ClaimDeviceLinkRequestDto {
         code_challenge: challenge,
         code_challenge_method: None,
+        device_note: None,
         secret,
         user_code,
     })

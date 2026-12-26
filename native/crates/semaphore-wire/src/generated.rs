@@ -975,6 +975,72 @@ pub mod types {
         #[serde(rename = "userId")]
         pub user_id: ::std::string::String,
     }
+    ///`ApproveDeviceLinkRequestDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Default)]
+    pub struct ApproveDeviceLinkRequestDto {
+        ///Opaque text for the new device: its poll returns it once approved.
+        #[serde(
+            rename = "approvalNote",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub approval_note: ::std::option::Option<ApproveDeviceLinkRequestDtoApprovalNote>,
+    }
+    ///Opaque text for the new device: its poll returns it once approved.
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct ApproveDeviceLinkRequestDtoApprovalNote(::std::string::String);
+    impl ::std::ops::Deref for ApproveDeviceLinkRequestDtoApprovalNote {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<ApproveDeviceLinkRequestDtoApprovalNote> for ::std::string::String {
+        fn from(value: ApproveDeviceLinkRequestDtoApprovalNote) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for ApproveDeviceLinkRequestDtoApprovalNote {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 4096usize {
+                return Err("longer than 4096 characters".into());
+            }
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+                ::std::sync::LazyLock::new(|| ::regress::Regex::new("^[A-Za-z0-9_-]+$").unwrap());
+            if PATTERN.find(value).is_none() {
+                return Err("doesn't match pattern \"^[A-Za-z0-9_-]+$\"".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for ApproveDeviceLinkRequestDtoApprovalNote {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for ApproveDeviceLinkRequestDtoApprovalNote {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for ApproveDeviceLinkRequestDtoApprovalNote {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
     ///`AssignInstanceRoleDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct AssignInstanceRoleDto {
@@ -2066,6 +2132,13 @@ pub mod types {
         )]
         pub code_challenge_method:
             ::std::option::Option<semaphore_wire::enums::CodeChallengeMethod>,
+        ///Opaque text for the signed-in device: the status it polls returns it.
+        #[serde(
+            rename = "deviceNote",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub device_note: ::std::option::Option<ClaimDeviceLinkRequestDtoDeviceNote>,
         ///From the QR code. Either this or `userCode`.
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
         pub secret: ::std::option::Option<ClaimDeviceLinkRequestDtoSecret>,
@@ -2076,6 +2149,61 @@ pub mod types {
             default
         )]
         pub user_code: ::std::option::Option<ClaimDeviceLinkRequestDtoUserCode>,
+    }
+    ///Opaque text for the signed-in device: the status it polls returns it.
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct ClaimDeviceLinkRequestDtoDeviceNote(::std::string::String);
+    impl ::std::ops::Deref for ClaimDeviceLinkRequestDtoDeviceNote {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<ClaimDeviceLinkRequestDtoDeviceNote> for ::std::string::String {
+        fn from(value: ClaimDeviceLinkRequestDtoDeviceNote) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for ClaimDeviceLinkRequestDtoDeviceNote {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 4096usize {
+                return Err("longer than 4096 characters".into());
+            }
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+                ::std::sync::LazyLock::new(|| ::regress::Regex::new("^[A-Za-z0-9_-]+$").unwrap());
+            if PATTERN.find(value).is_none() {
+                return Err("doesn't match pattern \"^[A-Za-z0-9_-]+$\"".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for ClaimDeviceLinkRequestDtoDeviceNote {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for ClaimDeviceLinkRequestDtoDeviceNote {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for ClaimDeviceLinkRequestDtoDeviceNote {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
     }
     ///From the QR code. Either this or `userCode`.
     #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -3955,6 +4083,13 @@ pub mod types {
     pub struct DeviceLinkResponseDto {
         #[serde(deserialize_with = "::std::option::Option::deserialize", default)]
         pub device: ::std::option::Option<LinkedDeviceDto>,
+        ///What the new device sent with its claim, if anything.
+        #[serde(
+            rename = "deviceNote",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub device_note: ::std::option::Option<::std::string::String>,
         ///Six digits the new device shows too.
         #[serde(deserialize_with = "::std::option::Option::deserialize", default)]
         pub digits: ::std::option::Option<::std::string::String>,
@@ -6728,6 +6863,13 @@ pub mod types {
     ///`PollDeviceLinkResponseDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct PollDeviceLinkResponseDto {
+        ///With `approved`: what the signed-in device sent, if anything.
+        #[serde(
+            rename = "approvalNote",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub approval_note: ::std::option::Option<::std::string::String>,
         pub status: semaphore_wire::enums::DeviceLinkPollStatus,
     }
     ///`PresenceOnlineDto`
@@ -6813,6 +6955,15 @@ pub mod types {
         send it: the app hides the button for them.*/
         #[serde(rename = "desktopBrowserLogin")]
         pub desktop_browser_login: bool,
+        /**Signing in with a code passes on the two optional opaque texts:
+        `deviceNote` (claim to status) and `approvalNote` (approve to poll).
+        Older servers don't send it and drop both. Missing on a server older than this field (below the contract's floor): None.*/
+        #[serde(
+            rename = "deviceLinkNotes",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub device_link_notes: ::std::option::Option<bool>,
         /**A signed-in device can show a code that signs another one in
         (/auth/device-link). False when an admin switched it off; older servers
         don't send it: apps treat that as false. Missing on a server older than this field (below the contract's floor): None.*/
