@@ -1872,6 +1872,13 @@ pub mod types {
         pub slowmode_seconds: i64,
         #[serde(rename = "type")]
         pub type_: semaphore_wire::enums::ChannelType,
+        ///Voice channels: microphone bitrate in kbps; null = the client's default.
+        #[serde(
+            rename = "voiceBitrateKbps",
+            deserialize_with = "::std::option::Option::deserialize",
+            default
+        )]
+        pub voice_bitrate_kbps: ::std::option::Option<i64>,
     }
     ///`ChannelMembershipResponseDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
@@ -9848,6 +9855,14 @@ pub mod types {
             default
         )]
         pub slowmode_seconds: ::std::option::Option<i64>,
+        /**Voice channels: the bitrate, in kbps, everyone's microphone is sent at.
+        `null` goes back to each client's own default.*/
+        #[serde(
+            rename = "voiceBitrateKbps",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub voice_bitrate_kbps: ::std::option::Option<::std::option::Option<i64>>,
     }
     ///`UpdateChannelDtoName`
     #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]

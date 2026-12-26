@@ -1192,22 +1192,33 @@ async fn a_dm_call_uses_dm_presence_and_never_channel_presence() {
 #[tokio::test]
 async fn a_dm_presence_update_replaces_that_entry_and_adds_nobody() {
     let mut rig = in_dm_call(&["bob"]).await;
-    for id in ["bob", "carol"] {
+    let update = |id: &str| {
         let mut user = presence(id);
         user["displayName"] = json!("Renamed");
         user["recordsVoices"] = json!(true);
-        rig.core.ingest(event(
+        event(
             "dmVoiceUserUpdated",
             json!({ "dmGroupId": DM, "userId": id, "user": user }),
-        ));
-    }
+        )
+    };
+    rig.core.ingest(update("bob"));
+    rig.settle().await;
+    let participants = rig.core.voice().participants;
+    assert_eq!(participants.len(), 1, "{participants:?}");
+    assert_eq!(
+        participants[0].user.display_name.as_deref(),
+        Some("Renamed")
+    );
+    // Somebody not listed: the server's list is read again, and doesn't have them.
+    rig.core.ingest(update("carol"));
     rig.settle().await;
     let participants = rig.core.voice().participants;
     assert_eq!(participants.len(), 1, "{participants:?}");
     assert_eq!(participants[0].identity, "bob");
     assert_eq!(
         participants[0].user.display_name.as_deref(),
-        Some("Renamed")
+        Some("bob name"),
+        "as the list just read says"
     );
 }
 
@@ -1277,6 +1288,34 @@ async fn a_server_mute_on_me_shows_and_holds_the_mic() {
     assert!(rig.core.voice().participants[0].server_muted);
     assert!(rig.core.set_muted(false).await.is_err());
     rig.core.set_muted(true).await.unwrap();
+}
+
+/// An update about somebody not in the list reads the list again and adds nobody by itself.
+#[tokio::test]
+async fn an_update_about_somebody_not_listed_reads_the_list_again() {
+    let mut rig = in_channel_call(&[ME]).await;
+    let update = || {
+        event(
+            "voiceChannelUserUpdated",
+            json!({ "channelId": VOICE, "userId": "bob", "user": presence("bob") }),
+        )
+    };
+    let listed = |rig: &Rig| {
+        rig.core
+            .voice_can_moderate(VOICE.into(), "bob".into())
+            .is_some()
+    };
+    // They have left meanwhile: the server's list doesn't have them.
+    rig.core.ingest(update());
+    rig.settle().await;
+    assert!(!listed(&rig));
+    // They are there: the read finds them, with what only the read says.
+    let mut bob = presence("bob");
+    bob["canModerate"] = json!(true);
+    *rig.backend.voice_users.lock().unwrap() = vec![presence(ME), bob];
+    rig.core.ingest(update());
+    rig.settle().await;
+    assert!(listed(&rig));
 }
 
 /// #1274: voice presence says, person by person, whether I may moderate them. An answer without
@@ -2038,10 +2077,7 @@ async fn a_capture_is_checked_then_posted() {
     let rig = signed_in().await;
     let bad = CaptureRequest {
         minutes: ReplayMinutes::Five,
-        trim: Some(ReplayTrim {
-            start_seconds: 20,
-            end_seconds: 20,
-        }),
+        trim: Some(ReplayTrim::seconds(20, 20)),
         destination: ClipDestination::Library,
         snapshot_id: None,
         name: None,
@@ -2059,10 +2095,7 @@ async fn a_capture_is_checked_then_posted() {
         .core
         .capture_replay(CaptureRequest {
             minutes: ReplayMinutes::Five,
-            trim: Some(ReplayTrim {
-                start_seconds: 10,
-                end_seconds: 50,
-            }),
+            trim: Some(ReplayTrim::seconds(10, 50)),
             destination: ClipDestination::Channel {
                 channel_id: VOICE.into(),
             },
@@ -3008,10 +3041,7 @@ fn captured_answer(rig: &Rig) {
 fn trim(start_seconds: u32, end_seconds: u32) -> CaptureRequest {
     CaptureRequest {
         minutes: ReplayMinutes::One,
-        trim: Some(ReplayTrim {
-            start_seconds,
-            end_seconds,
-        }),
+        trim: Some(ReplayTrim::seconds(start_seconds, end_seconds)),
         destination: ClipDestination::Library,
         snapshot_id: None,
         name: None,
@@ -3037,6 +3067,24 @@ async fn a_trim_counts_from_the_buffers_start_however_long_the_preset() {
     // Past what the buffer holds: refused here.
     assert!(rig.core.capture_replay(trim(1190, 1210)).await.is_err());
     assert_eq!(rig.backend.w4.count("capture"), 1);
+}
+
+/// The server takes whole seconds: tenths go out around what was chosen, and under a second is
+/// refused here.
+#[tokio::test]
+async fn a_trim_in_tenths_is_sent_as_the_seconds_around_it() {
+    let rig = signed_in().await;
+    captured_answer(&rig);
+    let tenths = |start_ms, end_ms| CaptureRequest {
+        trim: Some(ReplayTrim { start_ms, end_ms }),
+        ..trim(0, 1)
+    };
+    assert!(rig.core.capture_replay(tenths(4_300, 5_200)).await.is_err());
+    assert_eq!(rig.backend.w4.count("capture"), 0);
+    rig.core.capture_replay(tenths(4_300, 9_100)).await.unwrap();
+    let body = capture_body(&rig);
+    assert_eq!(body["startSeconds"], json!(4));
+    assert_eq!(body["endSeconds"], json!(10));
 }
 
 #[tokio::test]
@@ -3114,13 +3162,7 @@ async fn a_trimmed_download_asks_for_the_range_not_the_preset() {
     rig.backend.w4.answer("stream", json!([1, 2, 3, 4]));
 
     rig.core
-        .download_replay(
-            ReplayMinutes::Five,
-            Some(ReplayTrim {
-                start_seconds: 10,
-                end_seconds: 40,
-            }),
-        )
+        .download_replay(ReplayMinutes::Five, Some(ReplayTrim::seconds(10, 40)))
         .await
         .unwrap();
 
@@ -3135,10 +3177,7 @@ async fn a_trimmed_download_asks_for_the_range_not_the_preset() {
     rig.core
         .download_replay_waiting(
             ReplayMinutes::Five,
-            Some(ReplayTrim {
-                start_seconds: 10,
-                end_seconds: 40,
-            }),
+            Some(ReplayTrim::seconds(10, 40)),
             Some(snapshot.into()),
             &Default::default(),
         )

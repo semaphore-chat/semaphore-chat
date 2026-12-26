@@ -1,6 +1,8 @@
 # Regenerating Screenshots
 
-The screenshots and videos in the README and on the [Tour](../tour.md) page are generated from the real UI. The pipeline renders the app in the [Ladle UX sandbox](https://github.com/semaphore-chat/semaphore-chat/tree/main/frontend#ux-sandbox-ladle) against polished demo data, screenshots it with Playwright, records short scripted scenes, and encodes everything with ffmpeg. Everything runs in Docker, so you don't need a backend, a database or LiveKit. Regenerate the media whenever a UI change makes the current screenshots out of date.
+The pictures in the README, on the home page and on the [Tour](../tour.md) page show the desktop and Android apps. They live in `native/` on the `media` branch and are [added by hand](#desktop-and-android-pictures).
+
+The rest of this page is the web app pipeline. Its output is published to the same branch, but the README and the docs don't show it. It renders the app in the [Ladle UX sandbox](https://github.com/semaphore-chat/semaphore-chat/tree/main/frontend#ux-sandbox-ladle) against polished demo data, screenshots it with Playwright, records short scripted scenes, and encodes everything with ffmpeg. Everything runs in Docker, so you don't need a backend, a database or LiveKit. Regenerate the media whenever a UI change makes the current screenshots out of date.
 
 Using Claude Code? The [`regenerate-media` project skill](https://github.com/semaphore-chat/semaphore-chat/tree/main/.claude/skills/regenerate-media) walks through the same generate, review and publish loop, with the full review checklist and the known pitfalls.
 
@@ -72,9 +74,15 @@ frontend/scripts/media/publish-media.sh             # force-push it to origin/me
 The script refuses to publish unless `report.json` comes from an unfiltered screenshot run with no issues, and `screenshots/` holds exactly the screenshots in `catalog.mjs`. Each publish replaces the branch with a single new commit, so the branch history stays at one commit. Browsers and GitHub's image proxy can cache the old files for a few minutes after a publish.
 
 !!! warning "Publish before the change reaches `main`"
-    The README on `main` and the docs site (deployed on every `docs-site/**` push to `main`) load the media straight from the `media` branch. Publish when (or just before) a change that adds or renames media merges, otherwise those images and the video show as broken until someone does. Publishing a little early is fine, as long as the change doesn't rename or remove a file that `main` still uses (each publish replaces the whole branch).
+    The README on `main` and the docs site (deployed on every `docs-site/**` push to `main`) load the media straight from the `media` branch. Publish when (or just before) a change that adds or renames media merges, otherwise those images show as broken until someone does. Publishing a little early is fine, as long as the change doesn't rename or remove a file that `main` still uses (each publish replaces the whole branch).
 
 `social.png` is not used by the README or the docs. After publishing a new one, upload it as the repository's social preview (**Settings → General → Social preview** on GitHub), which is what link previews of the repository show.
+
+## Desktop and Android pictures
+
+`native/` on the `media` branch holds the pictures the README and the docs show, as WebP files, with their credits in `native/CREDITS.md`. No script makes this folder. To change a picture, add a commit on top of `origin/media` (for example in a detached worktree) and push it without force. `publish-media.sh` carries `native/` over unchanged.
+
+Keep the file names: `main` links to them. When a picture shows someone else's art, update the credits in `native/CREDITS.md`, the README and the Tour page.
 
 ## Changing what's captured
 

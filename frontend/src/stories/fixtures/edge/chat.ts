@@ -169,6 +169,7 @@ function addChannel(slug: string, name: string, build: (ctx: { channelId: string
     type: 'TEXT',
     position: 100 + channelBuilds.length,
     slowmodeSeconds: opts.slowmodeSeconds ?? 0,
+    voiceBitrateKbps: null,
     createdAt: timeAgo(60 * 24 * 90),
   });
   const messages = build({ channelId: channel.id, key: slug });

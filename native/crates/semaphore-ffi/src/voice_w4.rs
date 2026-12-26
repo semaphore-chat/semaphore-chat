@@ -190,8 +190,8 @@ pub enum ClipDestination {
 
 #[uniffi::remote(Record)]
 pub struct ReplayTrim {
-    pub start_seconds: u32,
-    pub end_seconds: u32,
+    pub start_ms: u32,
+    pub end_ms: u32,
 }
 
 #[uniffi::remote(Record)]

@@ -391,6 +391,14 @@ describe('/oidc', () => {
     expect(await screen.findByTestId('here')).toHaveTextContent('/settings/sessions');
   });
 
+  it('keeps a confirmed sign-in for the sign-in code, and goes back to Sessions', async () => {
+    resolve({ status: 'confirmed' });
+    rememberAttempt(flow, { purpose: 'confirm', returnTo: '/settings/sessions', codeNonce: 'the-nonce' });
+    render(`/oidc?flow=${flow}`);
+    expect(await screen.findByTestId('here')).toHaveTextContent('/settings/sessions');
+    expect(JSON.parse(sessionStorage.getItem('semaphore:oidc:code-proof')!)).toEqual({ flow, nonce: 'the-nonce' });
+  });
+
   it('keeps a confirmed sign-in for the app that is waiting', async () => {
     resolve({ status: 'confirmed' });
     methods(true, false);

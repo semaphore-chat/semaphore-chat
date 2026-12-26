@@ -13828,6 +13828,11 @@
           "slowmodeSeconds": {
             "type": "integer"
           },
+          "voiceBitrateKbps": {
+            "type": "integer",
+            "nullable": true,
+            "description": "Voice channels: microphone bitrate in kbps; null = the client's default."
+          },
           "preset": {
             "description": "Display label for the permission preset (enforcement uses overwrites).",
             "allOf": [
@@ -13857,6 +13862,7 @@
           "type",
           "position",
           "slowmodeSeconds",
+          "voiceBitrateKbps",
           "preset",
           "id",
           "name",
@@ -13876,6 +13882,13 @@
           "position": {
             "type": "integer",
             "minimum": 0
+          },
+          "voiceBitrateKbps": {
+            "type": "integer",
+            "nullable": true,
+            "description": "Voice channels: the bitrate, in kbps, everyone's microphone is sent at.\n`null` goes back to each client's own default.",
+            "minimum": 8,
+            "maximum": 384
           },
           "name": {
             "type": "string",

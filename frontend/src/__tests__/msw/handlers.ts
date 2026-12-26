@@ -227,6 +227,7 @@ const channelHandlers = [
         createdAt: '2025-01-01T00:00:00Z',
         position: 0,
         slowmodeSeconds: 0,
+        voiceBitrateKbps: null,
         preset: 'NORMAL',
       },
       {
@@ -238,6 +239,7 @@ const channelHandlers = [
         createdAt: '2025-01-01T00:00:00Z',
         position: 1,
         slowmodeSeconds: 0,
+        voiceBitrateKbps: null,
         preset: 'NORMAL',
       },
     ]);

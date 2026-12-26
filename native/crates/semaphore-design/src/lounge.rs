@@ -86,6 +86,14 @@ pub const FONT_HEADING: &str = "Bricolage Grotesque";
 /// `font.body`, font family.
 pub const FONT_BODY: &str = "Figtree";
 
+/// `text.digits`, px size and line height, font weight.
+pub const TEXT_DIGITS: TextStyle = TextStyle {
+    family: "Bricolage Grotesque",
+    size: 40.0,
+    line_height: 48.0,
+    weight: 700,
+};
+
 /// `text.title`, px size and line height, font weight.
 pub const TEXT_TITLE: TextStyle = TextStyle {
     family: "Bricolage Grotesque",

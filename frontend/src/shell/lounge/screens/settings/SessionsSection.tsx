@@ -3,12 +3,14 @@
  * marked, a sign-out per other device, and "Sign out of all other devices" after a question (Discord's "Log out of all
  * known devices"). Results are toasts.
  */
-import { useState, type JSX } from 'react';
+import { useEffect, useState, type JSX } from 'react';
 import { formatDistanceToNow } from 'date-fns';
 import { Alert, Button, IconButton, ListRow, Pill, Stack, Text, useConfirmDestructive, useToasts } from '../../../../kit';
 import { useSessions, type SessionInfo } from '../../../../data/sessions';
+import { useShowCode } from '../../../../data/deviceLink';
 import { logger } from '../../../../utils/logger';
 import { SectionHeading, SectionSkeleton, SettingsGroup } from './parts';
+import { ShowCodeDialog, ShowCodeRow } from './ShowCode';
 import { SignInMethods } from './SignInMethods';
 
 function lastActive(session: SessionInfo): string {
@@ -19,6 +21,15 @@ function lastActive(session: SessionInfo): string {
 export function SessionsSection(): JSX.Element {
   const { sessions, otherCount, loading, error, retrying, refetch, revoke, revokeOthers } = useSessions();
   const toasts = useToasts();
+  const code = useShowCode();
+  // A device that just signed in, or may have, belongs in the list.
+  const codeStep = code.view.step;
+  useEffect(() => {
+    if (codeStep === 'done' || codeStep === 'couldNotTell') refetch();
+    // `refetch` is a new function every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [codeStep]);
+  const codeDialog = <ShowCodeDialog code={code} onSeeDevices={refetch} />;
   const [revoking, setRevoking] = useState<string | null>(null);
   const others = useConfirmDestructive({
     title: 'Sign out of all other devices?',
@@ -45,7 +56,13 @@ export function SessionsSection(): JSX.Element {
   };
 
   const description = 'Every device signed in to your account. Sign out of any you do not recognize.';
-  if (loading || retrying) return <SectionSkeleton title="Sessions" label="Loading sessions" rows={3} />;
+  if (loading || retrying)
+    return (
+      <>
+        <SectionSkeleton title="Sessions" label="Loading sessions" rows={3} />
+        {codeDialog}
+      </>
+    );
   if (error)
     return (
       <Stack gap="lg">
@@ -53,6 +70,7 @@ export function SessionsSection(): JSX.Element {
         <Alert severity="danger" action={{ label: 'Try again', onClick: refetch }}>
           Couldn&apos;t load your sessions.
         </Alert>
+        {codeDialog}
       </Stack>
     );
 
@@ -62,6 +80,7 @@ export function SessionsSection(): JSX.Element {
     <Stack gap="lg">
       <SectionHeading title="Sessions" description={description} />
       <SignInMethods />
+      <ShowCodeRow code={code} />
       <SettingsGroup title="This device">
         {current.map((session) => (
           <ListRow
@@ -108,6 +127,7 @@ export function SessionsSection(): JSX.Element {
         </Stack>
       )}
       {others.dialog}
+      {codeDialog}
     </Stack>
   );
 }

@@ -151,6 +151,37 @@ export function slowmodeOptions(...values: number[]): { seconds: number; label: 
   return choices.sort((a, b) => a.seconds - b.seconds);
 }
 
+/** The bitrates offered for a voice channel, in kbps. The server takes any whole number from 8 to 384. */
+const VOICE_BITRATE_CHOICES = [8, 16, 32, 48, 64, 96, 128, 192, 256, 384];
+
+/** Pure: the offered bitrates, plus each of `values` another client stored, in order. */
+export function voiceBitrateOptions(...values: (number | null)[]): number[] {
+  const extra = values.filter((value): value is number => value !== null);
+  return [...new Set([...VOICE_BITRATE_CHOICES, ...extra])].sort((a, b) => a - b);
+}
+
+/**
+ * Pure: what one listener downloads in an hour of one person talking, in MB.
+ * An upper bound: redundant audio doubles the data up to 192 kbps (above that
+ * it no longer fits), browsers send at most about 256 kbps of voice, and packet
+ * headers add about 20 kbps.
+ */
+export function voiceMegabytesPerHour(kbps: number): number {
+  const audio = kbps <= 192 ? 2 * kbps : Math.min(kbps, 256);
+  return Math.round((audio + 20) * 0.45);
+}
+
+/** Pure: the words under a voice channel's Bitrate field. */
+export function voiceBitrateHelp(kbps: number | null): string {
+  if (kbps === null) return 'Everyone sends their voice at the quality picked in their own Voice & video settings.';
+  const cap = kbps > 256 ? ' Web browsers send at most about 256 kbps of voice.' : '';
+  return (
+    `Everyone in this channel sends their voice at this rate. Higher sounds better: each listener uses up to about ` +
+    `${voiceMegabytesPerHour(kbps)} MB an hour for each person talking.${cap} ` +
+    `Changes apply right away in web browsers. The desktop and Android apps don't use this yet.`
+  );
+}
+
 /** Pure: what is wrong with a channel name (trimmed; kept as typed otherwise), or null. */
 export function channelNameError(name: string): string | null {
   const trimmed = name.trim();
@@ -485,6 +516,7 @@ export interface ChannelBase {
   name: string;
   isPrivate: boolean;
   slowmodeSeconds: number;
+  voiceBitrateKbps: number | null;
 }
 
 /** Which step of a save failed: the channel itself (name, privacy) or its permissions. */
@@ -504,12 +536,15 @@ export function channelUpdateBody(
   baseName: string,
   draftSlowmodeSeconds = 0,
   baseSlowmodeSeconds = 0,
+  draftVoiceBitrateKbps: number | null = null,
+  baseVoiceBitrateKbps: number | null = null,
 ): UpdateChannelDto | null {
   const name = draftName.trim();
   const body: UpdateChannelDto = {};
   if (name !== baseName) body.name = name;
   if (draftSlowmodeSeconds !== baseSlowmodeSeconds) body.slowmodeSeconds = draftSlowmodeSeconds;
-  return body.name === undefined && body.slowmodeSeconds === undefined ? null : body;
+  if (draftVoiceBitrateKbps !== baseVoiceBitrateKbps) body.voiceBitrateKbps = draftVoiceBitrateKbps;
+  return Object.keys(body).length === 0 ? null : body;
 }
 
 /** The overwrites half of a save. */

@@ -270,6 +270,8 @@ pub struct InstanceSettingsPatch {
     pub registration: Option<RegistrationMode>,
     pub default_quota_bytes: Option<u64>,
     pub max_file_bytes: Option<u64>,
+    /// Whether people may sign in with a code.
+    pub code_sign_in: Option<bool>,
 }
 
 // ---- W6-B: users ----
@@ -358,6 +360,10 @@ pub struct SignInSettingsView {
     /// Empty until ready.
     pub rows: Vec<SignInSettingsRow>,
     pub change_url: String,
+    /// The "Sign in with a code" switch; `None` until read, and on a server without the feature.
+    pub code_sign_in: Option<bool>,
+    /// The switch's change (`Core::update_instance_settings`).
+    pub op: AdminOp,
 }
 
 /// `Core::admin_users`. `ViewKey::AdminUsers { query }` says when to read again.

@@ -592,6 +592,7 @@ impl Inner {
                 preset: ChannelPreset::Normal,
                 slowmode_seconds: 0,
                 type_: ChannelType::Text,
+                voice_bitrate_kbps: None,
             }],
         };
         accounts.communities.push(CreatedCommunity {

@@ -1,0 +1,5 @@
+---
+interface Props { title: string; caption: string }
+const { title, caption } = Astro.props;
+---
+<div class="shot"><h3>{title}</h3><figure><slot /><figcaption>{caption}</figcaption></figure></div>

@@ -1,0 +1,25 @@
+@font-face{font-family:UrbanistFallback;font-weight:400 500;src:local(Arial),local(Liberation Sans);size-adjust:98.1%;ascent-override:96.8%;descent-override:25.5%;line-gap-override:0%}
+@font-face{font-family:UrbanistFallback;font-weight:600 700;src:local(Arial Bold),local(Liberation Sans Bold);size-adjust:92.8%;ascent-override:102.4%;descent-override:26.9%;line-gap-override:0%}
+li{text-wrap:pretty}
+*{box-sizing:border-box;min-width:0}
+body{margin:0}
+.site{font:500 18px/1.5 Urbanist, UrbanistFallback, 'Segoe UI', sans-serif;overflow:hidden}
+h1,h2,h3,p,ol,ul,dl,dd{margin:0;padding:0}
+h1,h2,h3{font-family:Urbanist, UrbanistFallback, 'Segoe UI', sans-serif;text-wrap:balance}
+p{text-wrap:pretty}
+img{display:block;max-width:100%}
+a{color:inherit}
+.av{display:block;flex:none;border-radius:50%}
+.ini{display:grid;place-items:center;background:#a4d36c;color:#171d24;font-weight:700;line-height:1}
+:focus-visible{outline:3px solid currentColor;outline-offset:3px}
+.site{--w1:var(--accent);--w2:#FFC45E;--man:color-mix(in srgb,var(--textSecondary) 42%,var(--fill))}
+.site:has(#lt:checked){--w2:#F0A020}
+.site:has(#c-orange:checked){--w2:#6CB4FF}
+.site:has(#lt:checked):has(#c-orange:checked){--w2:#3B8FE0}
+.b1{opacity:.18}
+.b2{opacity:.6}
+.site:has(#lt:checked) .b1{opacity:.25}
+.site:has(#lt:checked) .b2{opacity:1}
+.mar{overflow:visible;flex:none;width:92px;height:86px}
+.mar .aL{transform:rotate(140deg)}
+.mar .aR{transform:rotate(-140deg)}

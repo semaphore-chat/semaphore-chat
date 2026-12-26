@@ -309,7 +309,7 @@ export function VoiceVideoSectionView({
           onChange={(value) => {
             if (isMicQuality(value)) onSetMicQuality(value);
           }}
-          helper={`${MIC_QUALITY_OPTIONS[micQuality].description} Applies the next time you join voice.`}
+          helper={`${MIC_QUALITY_OPTIONS[micQuality].description} Applies the next time you join voice. A voice channel with its own bitrate uses that rate instead.`}
         />
       </SettingsGroup>
 

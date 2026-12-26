@@ -263,6 +263,8 @@ pub struct W4Platform {
     pub(crate) shows_replay_notice: bool,
     /// The replay notices dismissed in the call, by room id.
     pub(crate) replay_dismissed: (String, BTreeSet<String>),
+    /// This app keeping voices: what the server was told and who may be recorded.
+    pub(crate) voices: crate::commands::replay_voices::ReplayKeeping,
     /// `Some`: replays are recorded on this computer, not by the server, and this is what that
     /// recording does (`Core::set_local_replay`).
     pub(crate) local_replay: Option<LocalReplayStatus>,
@@ -789,10 +791,16 @@ impl State {
         self.note_direct_update(&key);
         match self.cache.dm_voice_presence_mut(&key) {
             Some(presence) => {
-                if let Some(known) = presence.users.iter_mut().find(|known| known.id == user.id) {
+                let known = presence.users.iter_mut().find(|known| known.id == user.id);
+                let listed = known.is_some();
+                if let Some(known) = known {
                     *known = user;
                 }
                 self.view_changed(ViewKey::Voice);
+                // The event may come after they left: the server's list says who is there.
+                if !listed {
+                    self.invalidate(&key);
+                }
             }
             None => self.invalidate_for("dmVoiceUserUpdated"),
         }
@@ -892,6 +900,7 @@ impl State {
         self.w4_roster();
         self.w4_server_mute();
         self.w4_replay_notices();
+        self.w4_replay_voices();
         self.w4_sounds();
         self.w4_replay();
     }

@@ -21,7 +21,7 @@ it('carries the kit token groups', () => {
 });
 
 it('resolves text styles to real font families', () => {
-  const names: TextStyleName[] = ['title', 'section', 'name', 'body', 'bodyStrong', 'meta', 'small', 'tag'];
+  const names: TextStyleName[] = ['digits', 'title', 'section', 'name', 'body', 'bodyStrong', 'meta', 'small', 'tag'];
   expect(Object.keys(tokens.text)).toEqual(names);
   expect(tokens.text.title).toEqual({ family: 'Bricolage Grotesque', size: 20, line: 26, weight: 700 });
   expect(tokens.shadow.overlay.css).toBe('0 24px 64px rgba(0, 0, 0, 0.6)');

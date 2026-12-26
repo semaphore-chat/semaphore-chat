@@ -451,6 +451,7 @@ fn seed_private_channel(inner: &Inner, request: &Value) -> Response {
             preset: ChannelPreset::Normal,
             slowmode_seconds: 0,
             type_: ChannelType::Text,
+            voice_bitrate_kbps: None,
         };
         community.channels.push(channel.clone());
         let rows = member_ids

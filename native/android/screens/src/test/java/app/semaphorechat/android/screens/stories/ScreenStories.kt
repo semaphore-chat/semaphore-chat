@@ -119,6 +119,16 @@ private val PICTURED_CHANNELS = LUMEN_CHANNELS.copy(
     },
 )
 
+// Core's sentences; stories have no core to ask.
+private val TLS = ConnectFailure.TlsRefused(
+    "The connection isn't secure",
+    "This device doesn't trust the server's certificate, or the server doesn't use HTTPS at that address.",
+)
+private val NOT_SEMAPHORE = ConnectFailure.NotSemaphore(
+    "That isn't a Semaphore Chat server",
+    "Something answered at that address, but not Semaphore Chat. Check the address.",
+)
+
 @Composable
 private fun Connect(state: ConnectState) =
     ConnectScreen(state, onSchemeChange = {}, onUrlChange = ignore, onConnect = none, onContinue = none, onOpenWeb = ignore)
@@ -175,9 +185,9 @@ val SCREEN_STORIES: List<Story> = listOf(
     Story("screen-connect-unreachable") {
         Connect(ConnectState(url = "chat.lumen.stduio", failure = ConnectFailure.Unreachable))
     },
-    Story("screen-connect-tls") { Connect(ConnectState(url = "192.168.1.20", failure = ConnectFailure.TlsRefused)) },
+    Story("screen-connect-tls") { Connect(ConnectState(url = "192.168.1.20", failure = TLS)) },
     Story("screen-connect-not-semaphore") {
-        Connect(ConnectState(url = "example.com", failure = ConnectFailure.NotSemaphore))
+        Connect(ConnectState(url = "example.com", failure = NOT_SEMAPHORE))
     },
     Story("screen-connect-server-too-old") {
         Connect(ConnectState(url = "chat.lumen.studio", failure = ConnectFailure.ServerTooOld(TOO_OLD_TITLE, tooOldText("Lumen"))))
@@ -248,9 +258,17 @@ val SCREEN_STORIES: List<Story> = listOf(
             none,
         )
     },
+    Story("screen-start-unreachable-link-waiting") {
+        StartScreen(
+            StartState.Unreachable("https://chat.lumen.studio", "CLIENT_UNREACHABLE", "Can't reach the server."),
+            none,
+            none,
+            linkWaiting = true,
+        )
+    },
     Story("screen-start-tls-refused") {
         StartScreen(
-            StartState.Unreachable("https://chat.lumen.studio", "CLIENT_TLS", "This device doesn't trust the server's certificate."),
+            StartState.Unreachable("https://chat.lumen.studio", "CLIENT_TLS", TLS.message, TLS.title),
             none,
             none,
         )

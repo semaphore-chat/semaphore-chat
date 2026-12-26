@@ -597,6 +597,10 @@ pub const CODE_OFF: &str = "This server doesn't allow signing in with a code.";
 pub const CODE_DID_NOT_FINISH: &str =
     "The sign-in didn't finish. Show a new code on your computer.";
 pub const SCAN_AGAIN: &str = "Scan again";
+/// The admin's switch for signing in with a code, and what is under it.
+pub const CODE_SWITCH: &str = "Sign in with a code";
+pub const CODE_SWITCH_HINT: &str =
+    "People can sign in on a phone by scanning a code on a device where they're already signed in.";
 pub const USE_A_PASSWORD: &str = "Use a password";
 
 /// "Sign in to chat.example.com?"

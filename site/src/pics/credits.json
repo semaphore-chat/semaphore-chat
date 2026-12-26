@@ -1,0 +1,114 @@
+{
+  "game-kart": {
+    "title": "STK track 5.png",
+    "author": "SuperTuxKart contributors",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0/",
+    "page": "https://commons.wikimedia.org/wiki/File:STK_track_5.png"
+  },
+  "game-fantasy": {
+    "title": "Veloren-0.17-screenshot-sunset.jpg",
+    "author": "Antimundo",
+    "license": "CC0 1.0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "page": "https://commons.wikimedia.org/wiki/File:Veloren-0.17-screenshot-sunset.jpg"
+  },
+  "game-city": {
+    "title": "0 A.D. - Iberian curtain walls.png",
+    "author": "Wildfire Games",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+    "page": "https://commons.wikimedia.org/wiki/File:0_A.D._-_Iberian_curtain_walls.png"
+  },
+  "game-shooter": {
+    "title": "Xonotic 0.8.2 rocket.jpg",
+    "author": "Xonotic developers",
+    "license": "GPL",
+    "licenseUrl": "http://www.gnu.org/licenses/gpl.html",
+    "page": "https://commons.wikimedia.org/wiki/File:Xonotic_0.8.2_rocket.jpg"
+  },
+  "film": {
+    "title": "Big.Buck.Bunny.-.Landscape.png",
+    "author": "Blender Foundation",
+    "license": "CC BY 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/3.0",
+    "page": "https://commons.wikimedia.org/wiki/File:Big.Buck.Bunny.-.Landscape.png"
+  },
+  "dog-nap": {
+    "title": "2017-365-37 King of the Naps (32635784151).jpg",
+    "author": "cogdogblog",
+    "license": "CC0 1.0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "page": "https://commons.wikimedia.org/wiki/File:2017-365-37_King_of_the_Naps_(32635784151).jpg"
+  },
+  "pizza": {
+    "title": "Homemade Pizza.jpg",
+    "author": "Alanthebox",
+    "license": "CC0 1.0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "page": "https://commons.wikimedia.org/wiki/File:Homemade_Pizza.jpg"
+  },
+  "city-night": {
+    "title": "Perth City at Night across river.jpg",
+    "author": "Yourusernamewillbepublic2",
+    "license": "CC0 1.0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "page": "https://commons.wikimedia.org/wiki/File:Perth_City_at_Night_across_river.jpg"
+  },
+  "av-redpanda": {
+    "title": "Red panda(Ailurus fulgens).jpg",
+    "author": "Mathias Appel",
+    "license": "CC0 1.0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "page": "https://commons.wikimedia.org/wiki/File:Red_panda(Ailurus_fulgens).jpg"
+  },
+  "av-frog": {
+    "title": "The Green and Golden Bell Frog.jpg",
+    "author": "Bernard Spragg. NZ",
+    "license": "CC0 1.0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "page": "https://commons.wikimedia.org/wiki/File:The_Green_and_Golden_Bell_Frog.jpg"
+  },
+  "av-cat": {
+    "title": "Cat-sleeping-curled-up.jpg",
+    "author": "Sonkiki",
+    "license": "CC0 1.0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "page": "https://commons.wikimedia.org/wiki/File:Cat-sleeping-curled-up.jpg"
+  },
+  "av-plant": {
+    "title": "Unidentified succulent in Frankfurt am Main 2021-04-01 01.jpg",
+    "author": "Leonhard Lenz",
+    "license": "CC0 1.0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "page": "https://commons.wikimedia.org/wiki/File:Unidentified_succulent_in_Frankfurt_am_Main_2021-04-01_01.jpg"
+  },
+  "av-mushrooms": {
+    "title": "Brown-capped mushrooms in moss in the Parc national de la Jacques-Cartier.jpg",
+    "author": "Wilfredo Rodríguez (Wilfredor)",
+    "license": "CC0 1.0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "page": "https://commons.wikimedia.org/wiki/File:Brown-capped_mushrooms_in_moss_in_the_Parc_national_de_la_Jacques-Cartier.jpg"
+  },
+  "av-moon": {
+    "title": "Full moon in Sagittarius.jpg",
+    "author": "Joselodos",
+    "license": "CC0 1.0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "page": "https://commons.wikimedia.org/wiki/File:Full_moon_in_Sagittarius.jpg"
+  },
+  "av-coffee": {
+    "title": "Coffee in a mug.jpg",
+    "author": "Kurt Kaiser",
+    "license": "CC0 1.0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "page": "https://commons.wikimedia.org/wiki/File:Coffee_in_a_mug.jpg"
+  },
+  "av-mountains": {
+    "title": "Snowy mountains at dusk (Unsplash).jpg",
+    "author": "Nitish Meena nitishm",
+    "license": "CC0 1.0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "page": "https://commons.wikimedia.org/wiki/File:Snowy_mountains_at_dusk_(Unsplash).jpg"
+  }
+}

@@ -292,6 +292,7 @@ fun InstanceAdminHost(
             model = state.signIn,
             onOpen = openWeb,
             onRetry = model.store::retry,
+            onCodeSignIn = store::setCodeSignIn,
             onBack = model::back,
         )
         route.section == InstanceAdminSection.Invites -> InvitesHost(model, route, state, safeRights)

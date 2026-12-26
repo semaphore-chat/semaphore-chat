@@ -14,6 +14,7 @@ import { useServerMuteEffect } from "../../hooks/useServerMuteEffect";
 import { useRemoteVolumeEffect } from "../../hooks/useRemoteVolumeEffect";
 import { useScreenShareSession } from "../../hooks/useScreenShareSession";
 import { useSoundboardEvents } from "../../hooks/useSoundboardEvents";
+import { useChannelBitrate } from "../../hooks/useChannelBitrate";
 
 /**
  * What a call does while it is active (connected, in a channel or DM),
@@ -52,6 +53,9 @@ const ActiveCallEffects: React.FC = () => {
     onHangup: actions.leaveVoiceChannel,
     onToggleMic: actions.toggleMute,
   });
+
+  // A change to the channel's bitrate reaches the running call
+  useChannelBitrate(state.currentChannelId, state.room);
 
   // Keep voice presence TTL alive in Redis while connected
   useVoicePresenceHeartbeat({
