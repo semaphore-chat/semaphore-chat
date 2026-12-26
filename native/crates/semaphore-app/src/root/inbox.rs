@@ -10,7 +10,8 @@
 //! - **The centre** is the shell's side panel while open: it closes the pane's pins, search or
 //!   thread first, and the pane's next panel closes it.
 //! - **OS notifications.** `CoreEvent::Notify` goes to the [`Notifier`](semaphore_core::platform)
-//!   with its sound, and its link is kept by tag; a click (`open_notification`) marks it read on
+//!   with its sound, under a tag that names the server (`scoped_tag`), and its link is kept by
+//!   that tag; a click (`open_notification`) marks it read on
 //!   the server and opens that link. `WithdrawNotifications` takes it down.
 //! - **Deep links** route at once, or after sign-in when they arrive before it.
 //! - **Idle** (`Core::set_idle`, rule `user_is_idle`): the whole computer idle for 5 minutes, or
@@ -31,6 +32,7 @@ use semaphore_core::model::{
     OsNotification, SessionState, ViewKey,
 };
 use semaphore_core::platform::{CoreError, Tray as _};
+use semaphore_core::servers::scoped_tag;
 use semaphore_ui::dms::names::dm_placeholder;
 use semaphore_ui::dms::{
     CreateDmDialog, CreateDmEvent, DmHeader, DmHeaderEvent, DmHeaderState, SEARCH_LIMIT,
@@ -434,6 +436,7 @@ impl AppRoot {
             CoreEvent::NotificationSound { sound } => self.play(*sound),
             CoreEvent::WithdrawNotifications { tag, .. } => {
                 for key in [tag.clone(), mention_tag(tag)] {
+                    let key = scoped_tag(&self.server_id, &key);
                     self.inbox.raised.remove(&key);
                     if let Some(notifier) = &self.config.notifier {
                         notifier.withdraw(&key);
@@ -445,7 +448,7 @@ impl AppRoot {
     }
 
     fn raise(&mut self, notification: &OsNotification) {
-        let tag = popup_tag(notification);
+        let tag = scoped_tag(&self.server_id, &popup_tag(notification));
         self.inbox.raised.insert(
             tag.clone(),
             Raised::Message {
@@ -468,11 +471,13 @@ impl AppRoot {
 
     /// Silent, as on every client.
     fn raise_friend_request(&mut self, request: &FriendRequestAlert) {
+        let mut request = request.clone();
+        request.tag = scoped_tag(&self.server_id, &request.tag);
         self.inbox
             .raised
             .insert(request.tag.clone(), Raised::FriendRequest);
         if let Some(notifier) = &self.config.notifier
-            && let Err(error) = notifier.show_friend_request(request.clone())
+            && let Err(error) = notifier.show_friend_request(request)
         {
             log::info!("notification not shown: {error}");
         }
@@ -1384,6 +1389,7 @@ pub(super) mod tests {
     };
     use semaphore_core::model::{ParticipantView, VoiceModerationCaps};
     use semaphore_core::platform::{Clock, IdleReading, Notifier, SecretStore, SystemIdle};
+    use semaphore_core::servers::ServerId;
     use semaphore_ui::Shell;
     use semaphore_ui::shell::{Load, MemberRow, RailCounts, ShellSource};
     use semaphore_ui::voice::{
@@ -1557,6 +1563,8 @@ pub(super) mod tests {
     ) -> AppRoot {
         let settings = config.settings.clone();
         AppRoot {
+            server_id: semaphore_ui::kit::story_server(),
+            legacy_address: None,
             config: Rc::new(config),
             activity: Arc::new(crate::runtime::Activity::default()),
             services: None,
@@ -1662,6 +1670,7 @@ pub(super) mod tests {
                         Rc::new(|_, _, _| div().into_any_element());
                     cx.new(|cx| {
                         Shell::new(
+                            &semaphore_ui::kit::story_server(),
                             source,
                             Route::Home,
                             content,
@@ -1848,7 +1857,7 @@ pub(super) mod tests {
         );
         assert_eq!(
             rig.notifier.shown_tags(),
-            ["channel:ch:mention", "channel:ch"]
+            [here("channel:ch:mention"), here("channel:ch")]
         );
         assert_eq!(
             rig.root.read_with(cx, |root, _| root.raised().len()),
@@ -1864,8 +1873,8 @@ pub(super) mod tests {
             },
         );
         let withdrawn = rig.notifier.withdrawn();
-        assert!(withdrawn.contains(&"channel:ch".to_owned()));
-        assert!(withdrawn.contains(&"channel:ch:mention".to_owned()));
+        assert!(withdrawn.contains(&here("channel:ch")));
+        assert!(withdrawn.contains(&here("channel:ch:mention")));
         assert!(
             rig.root.read_with(cx, |root, _| root.raised().is_empty()),
             "reading takes both down"
@@ -1889,7 +1898,7 @@ pub(super) mod tests {
         );
         cx.update_window(rig.window, |_, window, cx| {
             rig.root.update(cx, |root, cx| {
-                root.notification_clicked("channel:ch:mention", window, cx)
+                root.notification_clicked(&here("channel:ch:mention"), window, cx)
             });
         })
         .expect("window");
@@ -1904,6 +1913,54 @@ pub(super) mod tests {
                 channel_id: "ch".into(),
             }
         );
+    }
+
+    /// A second server, which names its DMs as the first does.
+    #[gpui_kit::test]
+    fn a_notification_of_another_server_is_told_apart_and_opens_nothing_here(
+        cx: &mut TestAppContext,
+    ) {
+        let there = ServerId::try_from("00000000000000b0".to_owned()).unwrap();
+        let notify = || CoreEvent::Notify {
+            notification: os_notification(
+                "n-1",
+                "channel:ch",
+                NotificationKind::Mention,
+                channel_link(),
+            ),
+        };
+        let other = app_rig(cx, false);
+        other
+            .root
+            .update(cx, |root, _| root.server_id = there.clone());
+        deliver(cx, &other, notify());
+        let rig = app_rig(cx, true);
+        deliver(cx, &rig, notify());
+        let theirs = other.notifier.shown_tags().remove(0);
+        assert_ne!(theirs, rig.notifier.shown_tags()[0]);
+
+        let route = |cx: &mut TestAppContext| {
+            rig.root.read_with(cx, |root, cx| {
+                let shell = root.shell.as_ref().expect("the shell");
+                shell.read(cx).nav().current().clone()
+            })
+        };
+        let click = |cx: &mut TestAppContext, tag: &str| {
+            cx.update_window(rig.window, |_, window, cx| {
+                rig.root
+                    .update(cx, |root, cx| root.notification_clicked(tag, window, cx));
+            })
+            .expect("window");
+        };
+        click(cx, &theirs);
+        assert_eq!(route(cx), Route::Home);
+        click(cx, &here("channel:ch:mention"));
+        assert!(matches!(route(cx), Route::Channel { .. }));
+    }
+
+    /// `tag` as the rig's server raises it.
+    fn here(tag: &str) -> String {
+        scoped_tag(&semaphore_ui::kit::story_server(), tag)
     }
 
     fn friend_request() -> FriendRequestAlert {
@@ -1929,11 +1986,11 @@ pub(super) mod tests {
         );
         assert_eq!(
             *rig.notifier.friend_requests.lock().unwrap(),
-            ["friend-request:f"]
+            [here("friend-request:f")]
         );
         cx.update_window(rig.window, |_, window, cx| {
             rig.root.update(cx, |root, cx| {
-                root.notification_clicked("friend-request:f", window, cx)
+                root.notification_clicked(&here("friend-request:f"), window, cx)
             });
         })
         .expect("window");
@@ -1955,11 +2012,7 @@ pub(super) mod tests {
                 read: None,
             },
         );
-        assert!(
-            rig.notifier
-                .withdrawn()
-                .contains(&"friend-request:f".to_owned())
-        );
+        assert!(rig.notifier.withdrawn().contains(&here("friend-request:f")));
         assert!(rig.root.read_with(cx, |root, _| root.raised().is_empty()));
     }
 

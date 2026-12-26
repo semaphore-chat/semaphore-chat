@@ -203,11 +203,12 @@ pub struct WindowState {
 pub struct Settings {
     pub version: u32,
     pub voice: VoiceSettings,
-    /// Per-user playback volume in percent (0..=200), by user id.
+    /// Per-user playback volume in percent (0..=200), by `"<server URL> <my id> <their id>"`
+    /// ([`Account`]). A key with their id alone is from before, and the legacy server's.
     pub user_volumes: BTreeMap<String, u8>,
     /// The same for the audio of a user's screen share, which the web keeps apart from the mic.
     pub screen_share_volumes: BTreeMap<String, u8>,
-    /// Whose soundboard sounds are muted here ("Mute soundboard"), by user id.
+    /// Whose soundboard sounds are muted here ("Mute soundboard"), keyed as `user_volumes`.
     pub soundboard_muted: std::collections::BTreeSet<String>,
     pub close_to_tray: bool,
     /// Settings › Desktop app, "Check for updates automatically". On by default, and missing
@@ -377,7 +378,92 @@ pub fn last_channel_scope(server_url: &str, user_id: &str) -> String {
     format!("{server_url} {user_id}")
 }
 
+/// The account that what is kept per person belongs to: two servers, or two accounts, may know
+/// the same user id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Account {
+    /// [`last_channel_scope`].
+    pub scope: String,
+    /// On the server this install had before keys named one: its bare keys are read, and dropped
+    /// when the person goes back to the default.
+    pub legacy: bool,
+}
+
+impl Account {
+    fn key(&self, user_id: &str) -> String {
+        format!("{} {user_id}", self.scope)
+    }
+
+    /// Their id, if `key` is one this account reads. `true`: it names this account.
+    fn reads<'a>(&self, key: &'a str) -> Option<(&'a str, bool)> {
+        if !key.contains(' ') {
+            return self.legacy.then_some((key, false));
+        }
+        let id = key.strip_prefix(&self.scope)?.strip_prefix(' ')?;
+        Some((id, true))
+    }
+
+    /// The account's entries, by their id: its own over a bare one.
+    fn volumes(&self, saved: &BTreeMap<String, u8>) -> BTreeMap<String, u8> {
+        let mut entries: Vec<_> = saved
+            .iter()
+            .filter_map(|(key, percent)| Some((self.reads(key)?, *percent)))
+            .collect();
+        entries.sort_by_key(|((_, own), _)| *own);
+        entries
+            .into_iter()
+            .map(|((id, _), percent)| (id.to_owned(), percent))
+            .collect()
+    }
+
+    fn set_volume(&self, saved: &mut BTreeMap<String, u8>, user_id: &str, percent: u8) {
+        if percent != 100 {
+            saved.insert(self.key(user_id), percent);
+            return;
+        }
+        saved.remove(&self.key(user_id));
+        if self.legacy {
+            saved.remove(user_id);
+        }
+    }
+}
+
 impl Settings {
+    pub fn user_volumes_of(&self, account: &Account) -> BTreeMap<String, u8> {
+        account.volumes(&self.user_volumes)
+    }
+
+    pub fn screen_share_volumes_of(&self, account: &Account) -> BTreeMap<String, u8> {
+        account.volumes(&self.screen_share_volumes)
+    }
+
+    pub fn soundboard_muted_of(&self, account: &Account) -> std::collections::BTreeSet<String> {
+        self.soundboard_muted
+            .iter()
+            .filter_map(|key| Some(account.reads(key)?.0.to_owned()))
+            .collect()
+    }
+
+    /// 100 is the default, and keeps no entry.
+    pub fn set_user_volume_of(&mut self, account: &Account, user_id: &str, percent: u8) {
+        account.set_volume(&mut self.user_volumes, user_id, percent);
+    }
+
+    pub fn set_screen_share_volume_of(&mut self, account: &Account, user_id: &str, percent: u8) {
+        account.set_volume(&mut self.screen_share_volumes, user_id, percent);
+    }
+
+    pub fn set_soundboard_muted_of(&mut self, account: &Account, user_id: &str, muted: bool) {
+        if muted {
+            self.soundboard_muted.insert(account.key(user_id));
+            return;
+        }
+        self.soundboard_muted.remove(&account.key(user_id));
+        if account.legacy {
+            self.soundboard_muted.remove(user_id);
+        }
+    }
+
     /// The channels to reopen for one server and account, by community id.
     pub fn last_channels_for(&self, scope: &str) -> std::collections::HashMap<String, String> {
         self.last_channels
@@ -1597,5 +1683,72 @@ mod tests {
             .update(|settings| settings.zoom_percent = 150)
             .unwrap();
         assert_eq!(SettingsStore::load(&dir.0).get().zoom_percent, 150);
+    }
+
+    fn account(server: &str, me: &str, legacy: bool) -> Account {
+        Account {
+            scope: last_channel_scope(server, me),
+            legacy,
+        }
+    }
+
+    #[test]
+    fn two_servers_with_the_same_ids_keep_their_own_volumes_and_mutes() {
+        let a = account("https://a.example", "me", false);
+        let b = account("https://b.example", "me", false);
+        let mut settings = Settings::default();
+        settings.set_user_volume_of(&a, "u1", 40);
+        settings.set_screen_share_volume_of(&a, "u1", 50);
+        settings.set_soundboard_muted_of(&a, "u1", true);
+        assert!(settings.user_volumes_of(&b).is_empty());
+        assert!(settings.screen_share_volumes_of(&b).is_empty());
+        assert!(settings.soundboard_muted_of(&b).is_empty());
+
+        settings.set_user_volume_of(&b, "u1", 160);
+        settings.set_soundboard_muted_of(&b, "u1", false);
+        assert_eq!(settings.user_volumes_of(&a)["u1"], 40);
+        assert_eq!(settings.user_volumes_of(&b)["u1"], 160);
+        assert!(settings.soundboard_muted_of(&a).contains("u1"));
+        // Another account on the same server, whose id begins the same.
+        let longer = account("https://a.example", "me2", false);
+        assert!(settings.user_volumes_of(&longer).is_empty());
+    }
+
+    #[test]
+    fn values_saved_before_keys_named_an_account_are_the_legacy_servers() {
+        let dir = TempDir::new();
+        std::fs::write(
+            dir.file(),
+            r#"{"version":4,"user_volumes":{"u1":40,"u2":60},
+                "screen_share_volumes":{"u1":30},"soundboard_muted":["u1"]}"#,
+        )
+        .unwrap();
+        let mut store = SettingsStore::load(&dir.0);
+        let old = account("https://a.example", "me", true);
+        let new = account("https://b.example", "me", false);
+        assert_eq!(store.get().user_volumes_of(&old)["u1"], 40);
+        assert_eq!(store.get().screen_share_volumes_of(&old)["u1"], 30);
+        assert!(store.get().soundboard_muted_of(&old).contains("u1"));
+        assert!(store.get().user_volumes_of(&new).is_empty());
+        assert!(store.get().soundboard_muted_of(&new).is_empty());
+
+        store
+            .update(|settings| {
+                // Their own value wins over the old one, which stays for an older build.
+                settings.set_user_volume_of(&old, "u1", 150);
+                // Back to the default, and unmuted: the old entry goes too.
+                settings.set_user_volume_of(&old, "u2", 100);
+                settings.set_screen_share_volume_of(&old, "u1", 100);
+                settings.set_soundboard_muted_of(&old, "u1", false);
+            })
+            .unwrap();
+        let again = SettingsStore::load(&dir.0);
+        let kept = again.get();
+        assert_eq!(kept.version, 4, "an older build still reads the file");
+        assert_eq!(kept.user_volumes_of(&old), [("u1".to_owned(), 150)].into());
+        assert_eq!(kept.user_volumes["u1"], 40);
+        assert!(!kept.user_volumes.contains_key("u2"));
+        assert!(kept.screen_share_volumes_of(&old).is_empty());
+        assert!(kept.soundboard_muted_of(&old).is_empty());
     }
 }

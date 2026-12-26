@@ -21,7 +21,7 @@ pub(super) struct App {
 
 /// Signed in, with the app's own pane and shell, on the channel.
 pub(super) fn app(cx: &mut TestAppContext, width: f32) -> App {
-    app_over(cx, width, fake_server(10, 9, 0), |_| {})
+    app_over(cx, width, fake_server(10, 9, 0), None, |_| {})
 }
 
 /// [`app`] over `rig`, started with `saved` already in the settings.
@@ -29,6 +29,7 @@ fn app_over(
     cx: &mut TestAppContext,
     width: f32,
     rig: Rig,
+    server_url: Option<&str>,
     saved: impl FnOnce(&mut crate::settings::Settings),
 ) -> App {
     rig.backend.set_messages(history("m", 10));
@@ -44,6 +45,10 @@ fn app_over(
         Arc::new(TestClock),
         activity.clone(),
     );
+    if let Some(url) = server_url {
+        use semaphore_core::backend::SessionBackend as _;
+        services.backend.set_server_url(url.into());
+    }
     services.core = Arc::new(core.core.clone());
     services.exec = Exec::new(runtime.handle().clone(), activity);
     // Nothing a test writes lands in the source tree.
@@ -78,7 +83,8 @@ impl App {
             });
             cx.run_until_parked();
             for event in self.core.events.take() {
-                cx.update(|cx| semaphore_ui::kit::emit_core_event(&event, cx));
+                let server = semaphore_ui::kit::story_server();
+                cx.update(|cx| semaphore_ui::kit::emit_core_event(&server, &event, cx));
             }
             cx.update_window(self.app.window, |_, window, cx| window.render_frame(cx))
                 .expect("window");
@@ -252,9 +258,35 @@ fn a_pick_that_changes_nothing_writes_nothing(cx: &mut TestAppContext) {
     assert!(!file.exists());
 }
 
+/// Avatars are looked up by server and file: another server's same file id is not this one's.
+#[gpui_kit::test]
+fn an_avatar_is_the_drawn_servers_file(cx: &mut TestAppContext) {
+    use semaphore_core::servers::ServerId;
+    let _app = app(cx, 900.);
+    let here = semaphore_ui::kit::story_server();
+    let there = ServerId::try_from("00000000000000b0".to_owned()).unwrap();
+    let store = crate::files::store();
+    let path = crate::files::file_path(&here, "avatar-of-two", false);
+    let mut png = Vec::new();
+    image::RgbaImage::new(1, 1)
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    assert!(store.begin(&path));
+    assert_eq!(store.finish(&path, Ok(png)), crate::files::Stored::Kept);
+    cx.update(|cx| {
+        let images = cx.global::<semaphore_ui::kit::AvatarImages>();
+        assert_eq!(
+            images.get("avatar-of-two"),
+            Some(Resource::Embedded(path.clone().into()))
+        );
+        assert_eq!((images.resolve)(&there, "avatar-of-two"), None);
+    });
+}
+
 /// An app whose core has an engine that records what it's asked.
 fn sound_app(cx: &mut TestAppContext, saved: impl FnOnce(&mut crate::settings::Settings)) -> App {
-    app_over(cx, 900., fake_server_on(Rig::with_media(), 10, 9, 0), saved)
+    let rig = fake_server_on(Rig::with_media(), 10, 9, 0);
+    app_over(cx, 900., rig, Some("https://a.example"), saved)
 }
 
 fn asked(app: &App, prefix: &str) -> Vec<String> {
@@ -325,7 +357,12 @@ fn the_menus_mute_soundboard_is_saved_and_reaches_core(cx: &mut TestAppContext) 
         });
         app.pump(cx);
         let saved = app.app.root.read_with(cx, |root, _| {
-            root.settings.get().soundboard_muted.contains("u-ann")
+            let account = root.people().expect("signed in");
+            assert!(account.scope.starts_with("https://a.example "));
+            root.settings
+                .get()
+                .soundboard_muted_of(&account)
+                .contains("u-ann")
         });
         assert_eq!(saved, muted);
         assert_eq!(app.core.core.soundboard_muted().contains("u-ann"), muted);
@@ -389,7 +426,7 @@ fn the_call_is_drawn_again_when_my_timeout_passes(cx: &mut TestAppContext) {
             "timedOutUntil": "1970-01-01T00:20:00.000Z",
         }],
     }));
-    let mut app = app_over(cx, 900., rig, |_| {});
+    let mut app = app_over(cx, 900., rig, None, |_| {});
     let clock = app.core.clock.clone();
     app.core.core.channels("comm".into());
     app.pump(cx);
