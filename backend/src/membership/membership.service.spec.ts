@@ -474,10 +474,8 @@ describe('MembershipService', () => {
       ...communityIds: string[]
     ): InstanceInviteWithRelations => {
       const invite = InstanceInviteFactory.build({ code: 'INV' });
-      // What the invite still names once it is redeemed
-      mockDatabase.instanceInviteDefaultCommunity.findMany.mockResolvedValue(
-        communityIds.map((communityId) => ({ communityId })),
-      );
+      // What the invite opens once the use is locked in
+      inviteService.lockCommunitiesForUse.mockResolvedValue(communityIds);
       return {
         ...invite,
         defaultCommunities: communityIds.map((communityId) => ({
@@ -498,6 +496,8 @@ describe('MembershipService', () => {
       mockDatabase.$transaction.mockImplementation((cb: any) =>
         cb(mockDatabase),
       );
+      mockDatabase.communityBan.findMany.mockResolvedValue([]);
+      inviteService.lockCommunitiesForUse.mockReset();
       inviteService.validateInviteCode.mockReset();
       inviteService.redeemForExistingUser.mockReset();
       inviteService.redeemForExistingUser.mockResolvedValue('redeemed');
@@ -531,9 +531,7 @@ describe('MembershipService', () => {
 
     it('leaves out a community the invite stopped naming before the use', async () => {
       inviteService.validateInviteCode.mockResolvedValue(inviteFor('c1', 'c2'));
-      mockDatabase.instanceInviteDefaultCommunity.findMany.mockResolvedValue([
-        { communityId: 'c2' },
-      ]);
+      inviteService.lockCommunitiesForUse.mockResolvedValue(['c2']);
       mockDatabase.community.findMany.mockResolvedValue(
         communities('c1', 'c2'),
       );
@@ -563,6 +561,38 @@ describe('MembershipService', () => {
         { id: 'c1', name: 'name-c1', reason: 'already_member' },
       ]);
       expect(create).not.toHaveBeenCalled();
+      expect(inviteService.redeemForExistingUser).not.toHaveBeenCalled();
+    });
+
+    it('spends no use when nothing is left to join once the use is locked in', async () => {
+      inviteService.validateInviteCode.mockResolvedValue(inviteFor('c1', 'c2'));
+      inviteService.lockCommunitiesForUse.mockResolvedValue(['c2']);
+      mockDatabase.community.findMany.mockResolvedValue(
+        communities('c1', 'c2'),
+      );
+      mockDatabase.membership.findMany.mockResolvedValue([
+        { communityId: 'c2' },
+      ]);
+
+      const result = await service.acceptInvite('INV', 'u1');
+
+      expect(result.joined).toEqual([]);
+      expect(inviteService.redeemForExistingUser).not.toHaveBeenCalled();
+    });
+
+    it('spends no use when the user is banned from everything left to join', async () => {
+      inviteService.validateInviteCode.mockResolvedValue(inviteFor('c1'));
+      mockDatabase.community.findMany.mockResolvedValue(communities('c1'));
+      mockDatabase.membership.findMany.mockResolvedValue([]);
+      mockDatabase.communityBan.findMany.mockResolvedValue([
+        { communityId: 'c1' },
+      ]);
+
+      const result = await service.acceptInvite('INV', 'u1');
+
+      expect(result.skipped).toEqual([
+        { id: 'c1', name: 'name-c1', reason: 'banned' },
+      ]);
       expect(inviteService.redeemForExistingUser).not.toHaveBeenCalled();
     });
 
