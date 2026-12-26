@@ -20,6 +20,8 @@
 
 use super::AppRoot;
 use super::account::ProfileFrom;
+pub use super::server_root::Raised;
+use super::server_root::{header_state, mention_tag};
 use crate::conversation::ConversationPane;
 use crate::sounds::Sounds;
 use gpui_kit::prelude::*;
@@ -60,58 +62,34 @@ const IDLE_CHECK_EVERY: Duration = Duration::from_secs(5);
 const TEST_TITLE: &str = "Test Notification";
 const TEST_BODY: &str = "This is a test notification from Semaphore Chat";
 
-/// An OS notification core raised, kept by its tag for a click.
-#[derive(Debug, Clone)]
-pub enum Raised {
-    Message {
-        id: String,
-        link: MessageLink,
-        parent_message_id: Option<String>,
-    },
-    /// An incoming friend request: a click opens Friends > Pending.
-    FriendRequest,
-}
-
 #[derive(Default)]
 pub(super) struct Inbox {
     /// B14: the Lounge inbox's left island (All / Messages / Mentions).
-    inbox: Option<Entity<InboxLeft>>,
+    pub(super) inbox: Option<Entity<InboxLeft>>,
     /// B14: a conversation's right island (the other person, or the group's members).
-    aside: Option<Entity<DmAside>>,
-    header: Option<Entity<DmHeader>>,
-    centre: Option<Entity<NotificationCenter>>,
-    centre_open: bool,
-    loading_more: bool,
-    level: Option<Entity<ChannelNotifyMenu>>,
-    level_channel: Option<String>,
-    settings: Option<Entity<NotificationSettingsSection>>,
-    create_dm: Option<Entity<CreateDmDialog>>,
-    raised: HashMap<String, Raised>,
-    pending_link: Option<DeepLink>,
-    sounds: Option<Sounds>,
+    pub(super) aside: Option<Entity<DmAside>>,
+    pub(super) header: Option<Entity<DmHeader>>,
+    pub(super) centre: Option<Entity<NotificationCenter>>,
+    pub(super) centre_open: bool,
+    pub(super) loading_more: bool,
+    pub(super) level: Option<Entity<ChannelNotifyMenu>>,
+    pub(super) level_channel: Option<String>,
+    pub(super) settings: Option<Entity<NotificationSettingsSection>>,
+    pub(super) create_dm: Option<Entity<CreateDmDialog>>,
+    pub(super) raised: HashMap<String, Raised>,
+    pub(super) pending_link: Option<DeepLink>,
+    pub(super) sounds: Option<Sounds>,
     /// Focus the composer when the DM is next drawn: it was just navigated to.
-    focus_dm: Rc<Cell<bool>>,
-    last_input: Rc<Cell<Option<Instant>>>,
-    idle: bool,
-    subscriptions: Vec<Subscription>,
+    pub(super) focus_dm: Rc<Cell<bool>>,
+    pub(super) last_input: Rc<Cell<Option<Instant>>>,
+    pub(super) idle: bool,
+    pub(super) subscriptions: Vec<Subscription>,
 }
 
 impl Inbox {
     /// The app's sounds, once services are up (`start_inbox`).
     pub(super) fn sounds(&self) -> Option<&Sounds> {
         self.sounds.as_ref()
-    }
-}
-
-/// The header for a DM: its row once the list has it, unavailable once the list says it isn't
-/// there, loading meanwhile.
-fn header_state(core: &semaphore_core::Core, dm_id: &str) -> DmHeaderState {
-    match core.dm(dm_id.to_owned()) {
-        Some(row) => DmHeaderState::Ready(row),
-        None => match core.dm_list().state {
-            LoadState::Loading => DmHeaderState::Loading,
-            LoadState::Ready | LoadState::Failed { .. } => DmHeaderState::Unavailable,
-        },
     }
 }
 
@@ -136,11 +114,6 @@ pub fn popup_tag(notification: &OsNotification) -> String {
     } else {
         notification.tag.clone()
     }
-}
-
-/// The tag a personal mention with `tag` is raised under.
-fn mention_tag(tag: &str) -> String {
-    format!("{tag}:mention")
 }
 
 /// A DM in the middle column: its header over the conversation pane.
@@ -360,150 +333,11 @@ impl AppRoot {
         ))
     }
 
-    /// The level menu, for the shell's header once its channel's level is known.
-    fn level_menu(&self) -> Option<AnyView> {
-        self.inbox.level.clone().map(Into::into)
-    }
-
-    /// Signed out: the views go with the shell, and the session's OS notifications come down (they
-    /// were this user's, and a click would act for whoever signs in next). Links stay.
-    pub(super) fn drop_inbox(&mut self) {
-        let Inbox {
-            raised,
-            pending_link,
-            sounds,
-            focus_dm,
-            last_input,
-            idle,
-            ..
-        } = std::mem::take(&mut self.inbox);
-        if let Some(notifier) = &self.config.notifier {
-            for tag in raised.keys() {
-                notifier.withdraw(tag);
-            }
-        }
-        self.inbox = Inbox {
-            pending_link,
-            sounds,
-            focus_dm,
-            last_input,
-            idle,
-            ..Inbox::default()
-        };
-    }
-
     // ---- Core's events. ----
 
-    pub(super) fn inbox_on_core(&mut self, event: &CoreEvent, cx: &mut Context<Self>) {
-        match event {
-            CoreEvent::ViewChanged {
-                view: ViewKey::DirectMessages,
-            } => self.refresh_dms(cx),
-            // The open community's list is in: its channels' levels can load.
-            CoreEvent::ViewChanged {
-                view: ViewKey::Channels { community_id },
-            } if self.route(cx).as_ref().and_then(Route::community_id)
-                == Some(community_id.as_str()) =>
-            {
-                self.load_channel_levels(community_id)
-            }
-            CoreEvent::ViewChanged {
-                view: ViewKey::Notifications,
-            } => {
-                self.refresh_centre(cx);
-                self.refresh_inbox(cx);
-            }
-            CoreEvent::ViewChanged {
-                view: ViewKey::Friends | ViewKey::Voice,
-            } => self.refresh_inbox(cx),
-            CoreEvent::ViewChanged {
-                view: ViewKey::Profile { .. },
-            } => self.refresh_aside(cx),
-            CoreEvent::ViewChanged {
-                view: ViewKey::NotificationSettings,
-            } => {
-                self.refresh_level_default(cx);
-                self.refresh_settings(cx);
-            }
-            CoreEvent::ViewChanged {
-                view: ViewKey::ChannelNotifyLevel { channel_id },
-            } if self.inbox.level_channel.as_ref() == Some(channel_id) => self.refresh_level(cx),
-            CoreEvent::ViewChanged {
-                view: ViewKey::Badge,
-            } => self.refresh_badge(cx),
-            CoreEvent::Notify { notification } => self.raise(notification),
-            CoreEvent::FriendRequestNotify { request } => self.raise_friend_request(request),
-            CoreEvent::NotificationSound { sound } => self.play(*sound),
-            CoreEvent::WithdrawNotifications { tag, .. } => {
-                for key in [tag.clone(), mention_tag(tag)] {
-                    let key = scoped_tag(&self.server_id, &key);
-                    self.inbox.raised.remove(&key);
-                    if let Some(notifier) = &self.config.notifier {
-                        notifier.withdraw(&key);
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-
-    fn raise(&mut self, notification: &OsNotification) {
-        let tag = scoped_tag(&self.server_id, &popup_tag(notification));
-        self.inbox.raised.insert(
-            tag.clone(),
-            Raised::Message {
-                id: notification.id.clone(),
-                link: notification.link.clone(),
-                parent_message_id: notification.parent_message_id.clone(),
-            },
-        );
-        if let Some(sound) = notification.sound {
-            self.play(sound);
-        }
-        if let Some(notifier) = &self.config.notifier {
-            let mut shown = notification.clone();
-            shown.tag = tag;
-            if let Err(error) = notifier.show(shown) {
-                log::info!("notification not shown: {error}");
-            }
-        }
-    }
-
-    /// Silent, as on every client.
-    fn raise_friend_request(&mut self, request: &FriendRequestAlert) {
-        let mut request = request.clone();
-        request.tag = scoped_tag(&self.server_id, &request.tag);
-        self.inbox
-            .raised
-            .insert(request.tag.clone(), Raised::FriendRequest);
-        if let Some(notifier) = &self.config.notifier
-            && let Err(error) = notifier.show_friend_request(request)
-        {
-            log::info!("notification not shown: {error}");
-        }
-    }
-
-    fn play(&self, sound: NotifySound) {
+    pub(super) fn play(&self, sound: NotifySound) {
         if let Some(sounds) = &self.inbox.sounds {
             sounds.play(sound, self.settings.get().voice.output_device.clone());
-        }
-    }
-
-    /// The raised notifications, by tag, for the rig.
-    pub fn raised(&self) -> &HashMap<String, Raised> {
-        &self.inbox.raised
-    }
-
-    fn refresh_dms(&mut self, cx: &mut Context<Self>) {
-        self.refresh_inbox(cx);
-        let (Some(core), Some(header)) = (self.core(), self.inbox.header.clone()) else {
-            return;
-        };
-        if let Some(Route::DirectMessage { dm_group_id }) = self.route(cx) {
-            let state = header_state(&core, &dm_group_id);
-            header.update(cx, |header, cx| header.set_state(state, cx));
-            // UI freeze: WU offers a group's "Add people" and "Leave".
-            self.u9_dm_header_updated(&header, &dm_group_id, cx);
         }
     }
 
@@ -550,165 +384,10 @@ impl AppRoot {
         }
     }
 
-    /// The inbox's rows: core's DM list, its notifications (the Mentions tab) and its mention
-    /// count (the badge's sum with the unread DMs, a DM counted once).
-    fn refresh_inbox(&mut self, cx: &mut Context<Self>) {
-        let (Some(core), Some(inbox)) = (self.core(), self.inbox.inbox.clone()) else {
-            return;
-        };
-        let dms = core.dm_list();
-        let notifications = core.notifications();
-        let mentions = core.inbox_unread().mentions;
-        let me = match core.session() {
-            SessionState::SignedIn { me } => Some(me.id),
-            _ => None,
-        };
-        let friends = core.friends();
-        let friend_requests = friends.incoming.len() as u32;
-        let friends_online = online_count(&friends);
-        let in_call = dm_in_call(&core.voice());
-        inbox.update(cx, |inbox, cx| {
-            inbox.set_in_call(in_call, cx);
-            inbox.set_dms(dms, me, cx);
-            inbox.set_notifications(notifications, mentions, cx);
-            inbox.set_friend_requests(friend_requests, cx);
-            inbox.set_friends_online(friends_online, cx);
-        });
-        self.refresh_aside(cx);
-    }
-
-    /// The open conversation's right island: the other person (a 1:1) or the group's members.
-    fn refresh_aside(&mut self, cx: &mut Context<Self>) {
-        let (Some(core), Some(aside)) = (self.core(), self.inbox.aside.clone()) else {
-            return;
-        };
-        let me = match core.session() {
-            SessionState::SignedIn { me } => Some(me),
-            _ => None,
-        };
-        let mut presence = None;
-        let state = match self.route(cx) {
-            Some(Route::DirectMessage { dm_group_id }) => match core.dm(dm_group_id) {
-                Some(row) => {
-                    if row.is_group {
-                        presence = core.dm_presence(row.id.clone());
-                    }
-                    let profile = if row.is_group {
-                        None
-                    } else {
-                        row.members
-                            .first()
-                            .map(|user| Box::new(core.profile(user.id.clone())))
-                    };
-                    DmAsideState::Ready {
-                        row: Box::new(row),
-                        profile,
-                    }
-                }
-                None => match core.dm_list().state {
-                    LoadState::Loading => DmAsideState::Loading,
-                    LoadState::Ready | LoadState::Failed { .. } => DmAsideState::Missing,
-                },
-            },
-            _ => DmAsideState::Missing,
-        };
-        aside.update(cx, |aside, cx| {
-            aside.set_presence(presence, cx);
-            aside.set_state(state, me, cx)
-        });
-    }
-
-    fn refresh_centre(&mut self, cx: &mut Context<Self>) {
-        let (Some(core), Some(centre)) = (self.core(), self.inbox.centre.clone()) else {
-            return;
-        };
-        if !self.inbox.centre_open {
-            return;
-        }
-        let list = core.notifications();
-        let loading_more = self.inbox.loading_more;
-        centre.update(cx, |centre, cx| centre.set_list(list, loading_more, cx));
-    }
-
-    fn refresh_level(&mut self, cx: &mut Context<Self>) {
-        let (Some(core), Some(level), Some(channel_id)) = (
-            self.core(),
-            self.inbox.level.clone(),
-            self.inbox.level_channel.clone(),
-        ) else {
-            return;
-        };
-        let view = core.channel_notify_level(channel_id);
-        // Until the level is known the shell's own @ button stands in, which looks the same as the
-        // menu's for the default level, rather than the menu's spinner.
-        let loaded = !matches!(view.state, LoadState::Loading);
-        level.update(cx, |level, cx| level.set_view(view, cx));
-        let accessory = self.level_menu().filter(|_| loaded);
-        if let Some(shell) = self.shell.clone() {
-            shell.update(cx, |shell, cx| shell.set_header_accessory(accessory, cx));
-        }
-    }
-
-    fn refresh_level_default(&mut self, cx: &mut Context<Self>) {
-        let (Some(core), Some(level)) = (self.core(), self.inbox.level.clone()) else {
-            return;
-        };
-        let default = core.notification_settings().settings.default_level;
-        level.update(cx, |level, cx| level.set_default(default, cx));
-    }
-
-    fn refresh_settings(&mut self, cx: &mut Context<Self>) {
-        let (Some(core), Some(section)) = (self.core(), self.inbox.settings.clone()) else {
-            return;
-        };
-        let view = core.notification_settings();
-        // In a frame of its own: this may run inside the window's own update (building the screens).
-        let window = self.window;
-        cx.defer(move |cx| {
-            window
-                .update(cx, |_, window, cx| {
-                    section.update(cx, |section, cx| section.set_view(view, window, cx));
-                })
-                .ok();
-        });
-    }
-
-    fn refresh_badge(&mut self, cx: &mut Context<Self>) {
-        let Some(core) = self.core() else {
-            return;
-        };
-        let count = core.badge_count();
-        if let Some(tray) = cx
-            .try_global::<crate::desktop::DesktopShell>()
-            .and_then(|shell| shell.tray())
-        {
-            let _ = tray.set_unread(count);
-        }
-        self.refresh_inbox(cx);
-    }
-
-    fn route(&self, cx: &App) -> Option<Route> {
-        self.shell
-            .as_ref()
-            .map(|shell| shell.read(cx).nav().current().clone())
-    }
-
     fn navigate(&mut self, route: Route, cx: &mut Context<Self>) {
         if let Some(shell) = self.shell.clone() {
             shell.update(cx, |shell, cx| shell.navigate(route, cx));
         }
-    }
-
-    /// Loads the community's channels' notification levels in the background, for the dimming
-    /// of muted ones. Core reads only those it doesn't know or a reconnect left stale.
-    fn load_channel_levels(&self, community_id: &str) {
-        let Some(services) = &self.services else {
-            return;
-        };
-        let (core, community_id) = (services.core.clone(), community_id.to_owned());
-        services
-            .exec
-            .fire(async move { core.load_channel_levels(community_id).await });
     }
 
     /// The shell went somewhere: the DM header and list's selection, and the level menu's channel.

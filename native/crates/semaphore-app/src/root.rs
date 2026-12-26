@@ -66,6 +66,7 @@ pub mod rejoin;
 pub mod replay;
 pub mod roles;
 pub mod server;
+mod server_root;
 pub mod spelling;
 pub mod startup;
 pub mod u9;
