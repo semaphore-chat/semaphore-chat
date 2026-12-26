@@ -375,7 +375,7 @@ impl Render for SessionsSettings {
                 "sessions-settings",
                 "Sessions",
                 Some(
-                    "Every device signed in to your account. Sign out of any you don't recognise."
+                    "Every device signed in to your account. Sign out of any you don't recognize."
                         .into(),
                 ),
                 Vec::new(),

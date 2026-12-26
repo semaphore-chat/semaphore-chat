@@ -19,9 +19,9 @@ libwebrtc (see [Third-party notices](third-party-notices.md)). Those are not sig
 ## Roles
 
 - **Authors** (can change the source code without another review) and **reviewers** (review every change from anyone
-  else): [members of the semaphore-chat organisation](https://github.com/orgs/semaphore-chat/people)
+  else): [members of the semaphore-chat organization](https://github.com/orgs/semaphore-chat/people)
 - **Approvers** (approve each signing request by hand, one release at a time):
-  [owners of the organisation](https://github.com/orgs/semaphore-chat/people?query=role%3Aowner)
+  [owners of the organization](https://github.com/orgs/semaphore-chat/people?query=role%3Aowner)
 
 Everyone in these roles must use multi-factor authentication on GitHub and on SignPath.
 

@@ -83,9 +83,9 @@ pub fn accent_name(accent: AccentColor) -> &'static str {
 
 fn intensity_hint(intensity: ThemeIntensity) -> &'static str {
     match intensity {
-        ThemeIntensity::Minimal => "Neutral backgrounds, with your colour on accents",
-        ThemeIntensity::Balanced => "A tint of your colour in the backgrounds",
-        ThemeIntensity::Vibrant => "Backgrounds full of your colour",
+        ThemeIntensity::Minimal => "Neutral backgrounds, with your color on accents",
+        ThemeIntensity::Balanced => "A tint of your color in the backgrounds",
+        ThemeIntensity::Vibrant => "Backgrounds full of your color",
     }
 }
 
@@ -160,7 +160,7 @@ impl Render for AppearanceSettings {
         tab_page(
             "appearance-settings",
             "Appearance",
-            Some("Pick a colour and the app works out the rest. Changes apply as you go.".into()),
+            Some("Pick a color and the app works out the rest. Changes apply as you go.".into()),
             Vec::new(),
             div()
                 .flex()
@@ -272,7 +272,7 @@ impl AppearanceSettings {
             .find(|(base, _)| *base == appearance.base)
             .map(|(_, name)| format!("{name} ({})", appearance.base.to_hex()))
             .unwrap_or_else(|| appearance.base.to_hex());
-        let colour = section("Colour", cx)
+        let colour = section("Color", cx)
             .child(
                 div()
                     .flex()

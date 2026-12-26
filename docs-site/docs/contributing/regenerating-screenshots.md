@@ -39,7 +39,7 @@ Useful variables:
 - `MEDIA_STEPS=shots,encode` runs only some steps (`shots`, `record`, `encode`). To re-encode only, add `--no-deps` so the capture container isn't started: `MEDIA_STEPS=encode docker compose --profile tools run --rm --no-deps media`.
 - `MEDIA_FILTER=voice` limits the capture to screenshots or scenes whose name contains the text. The encode step ignores it and rebuilds every output from `raw/`, which takes about 15 s. A filtered run keeps the other screenshots and writes a `report.json` that covers only the filtered ones, so finish with an unfiltered run (`MEDIA_STEPS=shots,encode` is enough if no scene changed) before you publish.
 
-Stop the sandbox afterwards with `docker compose stop ladle && docker compose rm -f ladle media-capture`. `media-capture` runs as a dependency of `media`, so `--rm` does not remove it.
+Stop the sandbox afterward with `docker compose stop ladle && docker compose rm -f ladle media-capture`. `media-capture` runs as a dependency of `media`, so `--rm` does not remove it.
 
 !!! note "Added a new story file?"
     Ladle only picks up **new** `*.stories.tsx` files after a restart (`docker compose --profile tools restart ladle`). Otherwise the capture shows "Story not found". The pipeline flags that page as forbidden text in `report.json`.
@@ -49,7 +49,7 @@ Stop the sandbox afterwards with `docker compose stop ladle && docker compose rm
 Look at every output before you publish. Nothing checks taste automatically.
 
 1. `report.json` must show `"issueCount": 0` and `"filter": null` (an unfiltered run). Also check `raw/scenes/scenes.json` for page errors in the recordings.
-2. Open every file in `screenshots/`. Look for realistic content, no loading spinners, no broken images, no error or offline toasts, and no sandbox artefacts. The pipeline also rejects "SIMULATED", "Story not found" and similar text.
+2. Open every file in `screenshots/`. Look for realistic content, no loading spinners, no broken images, no error or offline toasts, and no sandbox artifacts. The pipeline also rejects "SIMULATED", "Story not found" and similar text.
 3. Watch `video/hero.webp` in a browser. It should loop cleanly, and the cursor movement and typing should look human.
 4. Watch `video/tour.mp4`, or pull out one frame per second onto a contact sheet to skim it (40 tiles, enough for the whole ~40 s tour):
 
@@ -83,7 +83,7 @@ The script refuses to publish unless `report.json` comes from an unfiltered scre
 | Demo people, channels, messages, DMs, notifications | `frontend/src/stories/fixtures/showcase.ts` |
 | Avatars, community logos, attached images | `frontend/src/stories/fixtures/showcaseArt.ts` (hand-written SVG, generated locally) |
 | GIFs (picker results and GIF messages) | `frontend/src/stories/fixtures/showcaseGifs.ts` (drawn on a canvas and encoded as GIFs in the browser, served from a mocked GIF provider) |
-| Theme, live socket and voice behaviour (`window.__showcase`) | `frontend/src/stories/fixtures/showcaseStory.ts` |
+| Theme, live socket and voice behavior (`window.__showcase`) | `frontend/src/stories/fixtures/showcaseStory.ts` |
 | Screens (one story per screenshot subject) | `frontend/src/stories/tour/Tour.stories.tsx` (story ids `tour--*`) |
 | Which screenshots, viewports, captions and alt text | `frontend/scripts/media/catalog.mjs` |
 | Video scenes (cursor paths, typing, teammates' actions) | `frontend/scripts/media/record.mjs` |

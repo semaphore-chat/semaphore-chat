@@ -895,7 +895,7 @@ impl AuthScreen {
                 .when(browser_available, |form| {
                     let error = match browser {
                         BrowserLogin::Denied => {
-                            Some((Severity::Info, "Sign-in was cancelled in the browser."))
+                            Some((Severity::Info, "Sign-in was canceled in the browser."))
                         }
                         BrowserLogin::TimedOut => Some((
                             Severity::Danger,

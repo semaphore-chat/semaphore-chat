@@ -16,7 +16,7 @@ export type SessionRequestInit = Omit<RequestInit, "headers"> & {
 function unlessAborted<T>(work: Promise<T>, signal?: AbortSignal | null): Promise<T> {
   if (!signal) return work;
   return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(new DOMException("The request was cancelled.", "AbortError"));
+    const onAbort = () => reject(new DOMException("The request was canceled.", "AbortError"));
     if (signal.aborted) {
       onAbort();
       return;

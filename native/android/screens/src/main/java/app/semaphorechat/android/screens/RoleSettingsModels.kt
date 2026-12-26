@@ -270,15 +270,15 @@ class RoleEditActions(
 
 object RoleText {
     const val APPEARANCE = "Appearance"
-    const val NAME_COLOUR = "Name colour"
-    const val NO_COLOUR = "No colour"
+    const val NAME_COLOUR = "Name color"
+    const val NO_COLOUR = "No color"
     const val COLOUR_HELP = "Adjusted where needed so it stays readable on each theme."
     const val HOIST = "Show members separately in the member list"
-    const val CHANGED_ELSEWHERE = "Someone else changed this role's colour or grouping. Saving again replaces their change with yours."
+    const val CHANGED_ELSEWHERE = "Someone else changed this role's color or grouping. Saving again replaces their change with yours."
     const val USE_THEIRS = "Use theirs"
 
     fun nowSaved(stored: StoredDisplay) =
-        "Now saved: ${stored.colour ?: "no colour"}, ${if (stored.hoist) "shown separately" else "not shown separately"}."
+        "Now saved: ${stored.colour ?: "no color"}, ${if (stored.hoist) "shown separately" else "not shown separately"}."
 
     const val CREATE = "Create role"
     const val NEW = "New role"

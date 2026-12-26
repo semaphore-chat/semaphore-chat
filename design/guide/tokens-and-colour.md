@@ -353,7 +353,7 @@ On the web a screen gets the drawn colour from the kit's `useRoleColour(hex)`, w
 passes it on as `authorColour` (MessageRow, MessageQuote), `primaryColour` (ListRow) or `dotColour` (Pill).
 
 The presets an editor offers are the nine [people colours](#people-colours),
-next to free hex and "No colour". A saved role keeps its own hex.
+next to free hex and "No color". A saved role keeps its own hex.
 `design/gen/colour_ref.py` (`role_colour`) is the reference, and
 `design/vectors/role-colour.json` holds the test vectors every client matches.
 The search costs up to half a millisecond on the web: work a colour out once per

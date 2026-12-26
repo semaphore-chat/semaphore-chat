@@ -3,7 +3,7 @@
 Semaphore Chat is self-hosted. The project runs no chat service, and neither the apps nor the server send telemetry or
 usage statistics to the project.
 
-You connect to a server that someone runs: you, a friend or your organisation. Its operator is responsible for what is
+You connect to a server that someone runs: you, a friend or your organization. Its operator is responsible for what is
 on it and can read it. Messages, files and calls are **not end-to-end encrypted**.
 
 ## What a server stores
@@ -48,7 +48,7 @@ address.
 
 For GitHub's handling of requests, see
 [GitHub's privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
-Cisco's licence for OpenH264 is in [Third-party notices](third-party-notices.md). Links you open yourself, and sign-in
+Cisco's license for OpenH264 is in [Third-party notices](third-party-notices.md). Links you open yourself, and sign-in
 with your browser, open in your browser.
 
 ## What stays on your device

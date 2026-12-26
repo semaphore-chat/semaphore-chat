@@ -83,7 +83,7 @@ object BrowserSignInText {
     const val OPEN_AGAIN = "Open the browser again"
     const val CANCEL = "Cancel"
     const val SIGNING_IN = "Signing you in…"
-    const val DENIED = "Sign-in was cancelled in the browser."
+    const val DENIED = "Sign-in was canceled in the browser."
     const val TIMED_OUT = "The browser didn't finish signing in in time. Try again."
     const val FAILED = "Couldn't sign in through the browser. Try again."
     const val NOT_OFFERED = "This server doesn't offer signing in with the browser."

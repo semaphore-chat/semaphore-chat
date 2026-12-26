@@ -169,7 +169,7 @@ fn colour_change(colour: Option<&String>) -> ColourChange {
 pub fn saved_display(colour: Option<&str>, hoist: bool) -> String {
     format!(
         "Now saved: {}, {}.",
-        colour.unwrap_or("no colour"),
+        colour.unwrap_or("no color"),
         if hoist {
             "shown separately"
         } else {

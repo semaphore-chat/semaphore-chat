@@ -564,7 +564,7 @@ picked).
 |`label`|text|none (required)|Names the group. Shown above it unless `labelHidden`; the hex field is "`label` (hex)".|
 |`value`|`#rrggbb`, any case; also none (`null` on the web) with `noneLabel`|none (required)|The colour.|
 |`onChange`|a function|none (required)|Called with a lower-case `#rrggbb`: a swatch, or a valid hex typed in the field. With `noneLabel`, also with none.|
-|`noneLabel`|text|none|Adds one more radio after the swatches, a struck circle, for no colour ("No colour"). Emptying the hex field chooses it too.|
+|`noneLabel`|text|none|Adds one more radio after the swatches, a struck circle, for no colour ("No color"). Emptying the hex field chooses it too.|
 |`onInvalidChange`|a function|none|Web and Android. Called when the hex field starts or stops holding text that is not a colour, so a form can hold its save. Desktop: `ColourField::is_invalid`.|
 |`swatches`|a list of `value` (`#rrggbb`) and `label`|none (required)|The ready-made colours. `label` names each swatch for screen readers and as its tooltip.|
 |`helper`|text|none|A line of help under the hex field.|
@@ -578,7 +578,7 @@ The swatches are native radios, so the arrows move between them and only the
 chosen one is a Tab stop. The chosen swatch has a ring of the text colour with a
 gap, and a check in whichever of black or white reads on it. The hex field keeps
 what is typed until it is a colour (`#rgb` or `#rrggbb`, the `#` optional), then
-calls `onChange`; until then it says "Enter a colour like #8e75ff." An empty
+calls `onChange`; until then it says "Enter a color like #8e75ff." An empty
 field is not an error. A value from outside (a swatch, a reset) replaces the
 text. `parseHex` (from the kit) is the same parsing for other code.
 

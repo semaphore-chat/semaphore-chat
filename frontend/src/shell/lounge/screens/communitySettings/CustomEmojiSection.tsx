@@ -122,7 +122,7 @@ export function CustomEmojiSection({ communityId }: { communityId: string }): JS
       </Alert>
     );
   } else if (emojis.length === 0) {
-    body = <Text tone="secondary">No custom emoji yet. Upload one to give messages a house flavour.</Text>;
+    body = <Text tone="secondary">No custom emoji yet. Upload one to give messages a house flavor.</Text>;
   } else if (phone) {
     body = (
       <Stack gap="xs">

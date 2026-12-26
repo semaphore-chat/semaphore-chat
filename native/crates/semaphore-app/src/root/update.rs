@@ -318,7 +318,7 @@ impl AppRoot {
             .is_some_and(|services| services.core.voice().room.is_some());
         if in_call {
             self.show_restart_problem(
-                "Leave the call first: restarting now would end it. Retry to restart afterwards."
+                "Leave the call first: restarting now would end it. Retry to restart afterward."
                     .into(),
                 cx,
             );

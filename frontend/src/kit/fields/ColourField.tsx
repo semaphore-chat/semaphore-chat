@@ -174,7 +174,7 @@ export function ColourField({
       <FieldLabelText id={labelId} style={labelHidden ? visuallyHidden : undefined}>
         {label}
       </FieldLabelText>
-      <Swatches role="radiogroup" aria-label={`${label}: ready-made colours`}>
+      <Swatches role="radiogroup" aria-label={`${label}: ready-made colors`}>
         {swatches.map((swatch) => {
           const colour = parseHex(swatch.value) ?? swatch.value;
           const on = colour === current;
@@ -232,7 +232,7 @@ export function ColourField({
         }}
         placeholder="#8e75ff"
         helper={helper}
-        error={invalid ? 'Enter a colour like #8e75ff.' : undefined}
+        error={invalid ? 'Enter a color like #8e75ff.' : undefined}
         disabled={disabled}
         maxLength={7}
         autoComplete="off"

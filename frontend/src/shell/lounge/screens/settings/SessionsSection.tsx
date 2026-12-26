@@ -44,7 +44,7 @@ export function SessionsSection(): JSX.Element {
     }
   };
 
-  const description = 'Every device signed in to your account. Sign out of any you do not recognise.';
+  const description = 'Every device signed in to your account. Sign out of any you do not recognize.';
   if (loading || retrying) return <SectionSkeleton title="Sessions" label="Loading sessions" rows={3} />;
   if (error)
     return (

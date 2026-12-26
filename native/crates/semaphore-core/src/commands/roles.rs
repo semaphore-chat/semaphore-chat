@@ -244,7 +244,7 @@ fn wire_colour<T: std::str::FromStr>(colour: &str) -> Result<T, CoreError> {
         .then(|| colour.to_ascii_lowercase().parse().ok())
         .flatten()
         .ok_or_else(|| CoreError::Failed {
-            message: "A colour is written #rrggbb".into(),
+            message: "A color is written #rrggbb".into(),
         })
 }
 

@@ -25,7 +25,7 @@ export function assertNoDisplayFields(dto: UpdateRoleDto): void {
   const { colour, hoist, baseColour, baseHoist } = dto;
   if ([colour, hoist, baseColour, baseHoist].some((v) => v !== undefined)) {
     throw new BadRequestException(
-      'This role cannot have a colour or be shown separately',
+      'This role cannot have a color or be shown separately',
     );
   }
 }

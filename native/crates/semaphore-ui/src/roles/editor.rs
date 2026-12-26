@@ -25,7 +25,7 @@ use semaphore_core::model::{AdminAction, AdminActionKind, PermissionGroup, RoleD
 use semaphore_design::LoungeIcon;
 use std::collections::{BTreeSet, HashSet};
 
-const CHANGED_ELSEWHERE: &str = "Someone else changed this role's colour or grouping. Saving again replaces their change with yours.";
+const CHANGED_ELSEWHERE: &str = "Someone else changed this role's color or grouping. Saving again replaces their change with yours.";
 
 pub(crate) struct EditorState {
     pub role_id: Option<String>,
@@ -82,8 +82,8 @@ impl EditorState {
         });
         let draft = role.map_or_else(RoleDraftState::create, RoleDraftState::edit);
         let colour = cx.new(|cx| {
-            ColourField::new("role-colour", "Name colour", people_swatches(), window, cx)
-                .none_label("No colour")
+            ColourField::new("role-colour", "Name color", people_swatches(), window, cx)
+                .none_label("No color")
                 .helper("Adjusted where needed so it stays readable on each theme.")
         });
         colour.update(cx, |field, cx| {

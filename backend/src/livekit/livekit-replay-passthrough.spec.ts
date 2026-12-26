@@ -328,7 +328,7 @@ describe('LivekitReplayService (passthrough recording)', () => {
     });
   });
 
-  it('a sync capture that gives up says the clip was cancelled', async () => {
+  it('a sync capture that gives up says the clip was canceled', async () => {
     db.egressSession.findFirst.mockResolvedValue(session);
     passthrough.createSnapshot.mockResolvedValue({
       snapshotId: 'snap-1',
@@ -341,7 +341,7 @@ describe('LivekitReplayService (passthrough recording)', () => {
     passthrough.enqueueClip.mockResolvedValue('job-1');
     passthrough.waitForClip.mockRejectedValue(
       new ClipAbandonedError(
-        'it took too long, so it was cancelled (nothing was saved or posted)',
+        'it took too long, so it was canceled (nothing was saved or posted)',
       ),
     );
     const error = await service
@@ -351,7 +351,7 @@ describe('LivekitReplayService (passthrough recording)', () => {
       } as any)
       .catch((e: unknown) => e);
     expect(error).toBeInstanceOf(BadRequestException);
-    expect((error as Error).message).toContain('cancelled');
+    expect((error as Error).message).toContain('canceled');
   });
 
   it('a download of an H.264 recording is copied in the request, not queued', async () => {

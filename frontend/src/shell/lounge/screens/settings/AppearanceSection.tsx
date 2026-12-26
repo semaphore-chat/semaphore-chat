@@ -20,16 +20,16 @@ const MODE_OPTIONS = [
 ];
 
 const INTENSITY_OPTIONS = [
-  { value: 'minimal', label: 'Minimal', description: 'Backgrounds stay close to grey.' },
-  { value: 'balanced', label: 'Balanced', description: 'A soft tint of your colour in the backgrounds.' },
-  { value: 'vibrant', label: 'Vibrant', description: 'A clear tint of your colour everywhere.' },
+  { value: 'minimal', label: 'Minimal', description: 'Backgrounds stay close to gray.' },
+  { value: 'balanced', label: 'Balanced', description: 'A soft tint of your color in the backgrounds.' },
+  { value: 'vibrant', label: 'Vibrant', description: 'A clear tint of your color everywhere.' },
 ];
 
 export function AppearanceSection(): JSX.Element {
   const appearance = useAppearanceSettings();
   return (
     <Stack gap="lg">
-      <SectionHeading title="Appearance" description="Pick a colour and the app works out the rest. Changes apply as you go." />
+      <SectionHeading title="Appearance" description="Pick a color and the app works out the rest. Changes apply as you go." />
       <SettingsGroup title="Mode">
         <RadioGroup
           label="Mode"
@@ -47,14 +47,14 @@ export function AppearanceSection(): JSX.Element {
           description="Follow your device's light or dark setting."
         />
       </SettingsGroup>
-      <SettingsGroup title="Colour">
+      <SettingsGroup title="Color">
         <ColourField
-          label="Colour"
+          label="Color"
           labelHidden
           value={appearance.baseColor}
           onChange={(hex) => void appearance.setBaseColor(hex)}
           swatches={ACCENT_SWATCHES}
-          helper="Any colour works: the app keeps text readable on it."
+          helper="Any color works: the app keeps text readable on it."
         />
       </SettingsGroup>
       <SettingsGroup title="Intensity">
