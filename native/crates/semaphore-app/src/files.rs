@@ -1277,6 +1277,7 @@ mod tests {
             .build()
             .expect("runtime");
         let media = AppMedia {
+            server: semaphore_ui::kit::story_server(),
             core: Arc::new(Core::new(Arc::new(Stopped), Arc::new(Stopped))),
             exec: Exec::new(runtime.handle().clone(), Arc::default()),
             store: Arc::default(),
@@ -1301,7 +1302,7 @@ mod tests {
         assert!(matches!(media.attachment(&large), MediaRef::Missing));
         assert!(matches!(media.full_image(&large), MediaRef::Missing));
         assert!(matches!(
-            media.store.have(&file_path("large", false)),
+            media.store.have(&file_path(&media.server, "large", false)),
             Have::Nothing
         ));
 
