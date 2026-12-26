@@ -97,7 +97,7 @@ fun IncomingCallBanner(
             Button(
                 IncomingCallText.JOIN,
                 onClick = onJoin,
-                variant = ButtonVariant.Primary,
+                variant = ButtonVariant.Positive,
                 startIcon = Icons.Phone,
                 modifier = Modifier.weight(1f),
                 fullWidth = true,
@@ -149,7 +149,7 @@ fun IncomingCallScreen(
                 Button(
                     IncomingCallText.ANSWER,
                     onClick = onAnswer,
-                    variant = ButtonVariant.Primary,
+                    variant = ButtonVariant.Positive,
                     size = ButtonSize.Lg,
                     startIcon = Icons.Phone,
                     modifier = Modifier.weight(1f),

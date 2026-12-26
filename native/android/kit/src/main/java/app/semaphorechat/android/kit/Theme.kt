@@ -41,6 +41,7 @@ data class KitPalette(
     val warning: Color,
     val danger: Color,
     val onDanger: Color,
+    val onPositive: Color,
     val scrim: Color,
     /** The palette is a dark one: the system bars and the shadows follow it. */
     val dark: Boolean,
@@ -62,21 +63,21 @@ data class KitPalette(
          * The palette from the roles packed `0xRRGGBBAA` (the FFI's and the vectors' form),
          * in `design/gen/colour_ref.py`'s order: ground, surface, fill, hairline, text,
          * textSecondary, textDim, accent, onAccent, accentText, focus, positive, warning,
-         * danger, onDanger, scrim, frame, frameEnd, edge. The first 16 alone (a derived palette of
+         * danger, onDanger, onPositive, scrim, frame, frameEnd, edge. The first 17 alone (a derived palette of
          * one color) draw no frame or outline.
          */
         fun fromPacked(roles: List<Long>, dark: Boolean): KitPalette {
-            require(roles.size == 16 || roles.size == 19) { "a palette has 16 or 19 roles, got ${roles.size}" }
+            require(roles.size == 17 || roles.size == 20) { "a palette has 17 or 20 roles, got ${roles.size}" }
             val c = roles.map(::rgbaColour)
             return KitPalette(
                 ground = c[0], surface = c[1], fill = c[2], hairline = c[3],
                 text = c[4], textSecondary = c[5], textDim = c[6],
                 accent = c[7], onAccent = c[8], accentText = c[9], focus = c[10],
                 positive = c[11], warning = c[12], danger = c[13], onDanger = c[14],
-                scrim = c[15], dark = dark,
-                frame = c.getOrElse(16) { c[0] },
-                frameEnd = c.getOrElse(17) { c[0] },
-                edge = c.getOrElse(18) { c[1] },
+                onPositive = c[15], scrim = c[16], dark = dark,
+                frame = c.getOrElse(17) { c[0] },
+                frameEnd = c.getOrElse(18) { c[0] },
+                edge = c.getOrElse(19) { c[1] },
             )
         }
     }

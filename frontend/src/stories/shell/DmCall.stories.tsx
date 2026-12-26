@@ -55,12 +55,12 @@ function peopleOf(list: VoiceRoomPerson[], speaking: string[] = []): VoiceRoomPe
   };
 }
 
-function Page({ mode, children }: { mode: ModeName; children: JSX.Element }): JSX.Element {
+function Page({ mode, themeId, children }: { mode: ModeName; themeId?: string; children: JSX.Element }): JSX.Element {
   const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false } } }));
   return (
     <QueryClientProvider client={client}>
       <AvatarCacheProvider>
-        <KitFrameStage mode={mode}>
+        <KitFrameStage mode={mode} themeId={themeId}>
           <AppFrame>
             <div style={{ flex: '1 1 0', minHeight: 0, display: 'flex', flexDirection: 'column' }}>{children}</div>
           </AppFrame>
@@ -216,9 +216,9 @@ export const InlineSmallest = () => <DmCall name="Squad" people={[YOU, AIKO]} me
 const COLOURS = ['#FF8FB8', '#6FB1F5', '#5FD49A', '#FFA366', '#B79CFF', '#F5D96F', '#7FD6D6'];
 const FACES = ['aiko', 'pri', 'dropbear', 'mo', 'lune', 'kestrel', 'juno'].map((name, i) => ({ name, colour: COLOURS[i] }));
 
-function Prompt({ theme = 'dark', ...props }: { theme?: ModeName } & DmCallPromptProps): JSX.Element {
+function Prompt({ theme = 'dark', themeId, ...props }: { theme?: ModeName; themeId?: string } & DmCallPromptProps): JSX.Element {
   return (
-    <Page mode={theme}>
+    <Page mode={theme} themeId={themeId}>
       <Island as="main" label="aiko" padding="none" scroll>
         <ChatPane
           header={<Header name="aiko" />}
@@ -250,6 +250,14 @@ export const PromptCountBeyondList = () => <Prompt mode="available" people={FACE
 /** aiko is calling: Join and Decline. */
 export const PromptRinging = () => <Prompt mode="ringing" caller="aiko" people={FACES.slice(0, 1)} />;
 export const PromptRingingLight = () => <Prompt theme="light" mode="ringing" caller="aiko" people={FACES.slice(0, 1)} />;
+/** The ring in a red light, a red dark and a green theme: Join call stays green. */
+export const PromptRingingFireTruck = () => (
+  <Prompt themeId="fire-truck" mode="ringing" caller="aiko" people={FACES.slice(0, 1)} />
+);
+export const PromptRingingCherryCola = () => (
+  <Prompt themeId="cherry-cola" mode="ringing" caller="aiko" people={FACES.slice(0, 1)} />
+);
+export const PromptRingingPine = () => <Prompt themeId="pine" mode="ringing" caller="aiko" people={FACES.slice(0, 1)} />;
 /** A long caller name. */
 export const PromptRingingLongName = () => (
   <Prompt mode="ringing" caller="A person with a very long display name that goes on" people={FACES.slice(0, 1)} />

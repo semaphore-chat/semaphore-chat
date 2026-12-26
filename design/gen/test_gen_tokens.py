@@ -920,7 +920,7 @@ class RenderColourVectorsRsTest(unittest.TestCase):
         )
         self.assertIn(
             "pub(crate) const VECTORS: "
-            "&[(&str, crate::Mode, crate::Intensity, [u32; 19])] = &[",
+            "&[(&str, crate::Mode, crate::Intensity, [u32; 20])] = &[",
             self.rendered,
         )
 

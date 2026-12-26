@@ -41,7 +41,7 @@ import androidx.compose.ui.unit.dp
 import app.semaphorechat.android.design.Tokens
 
 /** The web kit's `ButtonVariant`. */
-enum class ButtonVariant { Primary, Soft, Ghost, Danger, QuietDanger, Text }
+enum class ButtonVariant { Primary, Soft, Ghost, Positive, Danger, QuietDanger, Text }
 
 /** The web kit's `ButtonSize`; the heights are the density's (`density.touch.control`). */
 enum class ButtonSize { Sm, Md, Lg }
@@ -55,6 +55,7 @@ internal fun KitPalette.buttonLook(variant: ButtonVariant, on: KitSurface): Butt
     val behind = tintBase(on)
     return when (variant) {
         ButtonVariant.Primary -> ButtonLook(accent, onAccent, accent, Tokens.State.PressedOnFill)
+        ButtonVariant.Positive -> ButtonLook(positive, onPositive, positive, Tokens.State.PressedOnFill)
         ButtonVariant.Danger -> ButtonLook(danger, onDanger, danger, Tokens.State.PressedOnFill)
         ButtonVariant.Soft -> ButtonLook(soft, text, soft, Tokens.State.Pressed)
         ButtonVariant.QuietDanger -> ButtonLook(soft, danger, soft, Tokens.State.Pressed)

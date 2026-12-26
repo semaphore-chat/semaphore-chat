@@ -156,6 +156,7 @@ function build(
   const warning = status('warning');
   const danger = status('danger');
   const onDanger = contrastRatio(ink, danger) >= contrastRatio(paper, danger) ? ink : paper;
+  const onPositive = contrastRatio(ink, positive) >= contrastRatio(paper, positive) ? ink : paper;
 
   const [scrimL, scrimC, scrimAlpha] = p.scrim;
   const palette: Palette = {
@@ -174,6 +175,7 @@ function build(
     warning: hex(warning),
     danger: hex(danger),
     onDanger: hex(onDanger),
+    onPositive: hex(onPositive),
     scrim: hex(toRgb(scrimL, scrimC * scale, h), scrimAlpha),
     // Named themes paint a frame and island outlines; a derived palette has neither.
     frame: hex(ground),

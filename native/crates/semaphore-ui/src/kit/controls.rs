@@ -149,6 +149,11 @@ impl Button {
         self.variant(ButtonVariant::Ghost)
     }
 
+    /// `variant="positive"`: accepting what is happening now (answering a call).
+    pub fn positive(self) -> Self {
+        self.variant(ButtonVariant::Positive)
+    }
+
     /// `variant="danger"`: the destructive main action of a confirmation.
     pub fn danger(self) -> Self {
         self.variant(ButtonVariant::Danger)

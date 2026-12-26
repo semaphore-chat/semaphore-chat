@@ -7,6 +7,7 @@
 
 use crate::dms::face::user_face;
 use crate::dms::names::user_name;
+use crate::kit::look::{ButtonVariant, Surface, button_look, c};
 use crate::kit::{Action, Icon, LiveElement, Spinner, Variant, reduced_motion, text, with_tip};
 use crate::theme::SemTheme;
 use gpui_kit::accesskit::Live;
@@ -48,7 +49,8 @@ fn round_action(
     id: &'static str,
     glyph: LoungeIcon,
     label: &'static str,
-    fill: Hsla,
+    // The fill, the icon on it, and the fill under the pointer.
+    (fill, ink, hover): (Hsla, Hsla, Hsla),
     size: f32,
     (disabled, busy): (bool, bool),
     on_click: Action,
@@ -68,12 +70,12 @@ fn round_action(
         .child(if busy {
             Spinner::new(SharedString::from(format!("{id}-busy")))
                 .size(crate::kit::IconSize::Lg)
-                .color(gpui_kit::white())
+                .color(ink)
                 .into_any_element()
         } else {
             Icon::new(glyph)
                 .size(24.)
-                .color(gpui_kit::white())
+                .color(ink)
                 .into_any_element()
         });
     let button = if disabled {
@@ -81,7 +83,7 @@ fn round_action(
     } else {
         button
             .cursor_pointer()
-            .hover(move |style| style.bg(fill.opacity(0.85)))
+            .hover(move |style| style.bg(hover))
             .on_click(move |_, window, cx| on_click(window, cx))
     };
     with_tip(button, label)
@@ -95,6 +97,11 @@ pub fn incoming_call_banner(
 ) -> impl IntoElement + use<> {
     let sem = cx.sem();
     let success = sem.role.positive;
+    // Accept is the kit's `positive` button, drawn round.
+    let look = button_look(&sem.roles, ButtonVariant::Positive, Surface::Surface);
+    let answer = (c(look.resting()), c(look.label), c(look.hover(&sem.roles)));
+    let white = gpui_kit::white();
+    let refuse = (sem.role.danger, white, sem.role.danger.opacity(0.85));
     let size = if props.touch { 44. } else { 40. };
     let name = user_name(&call.caller);
     let busy = props.accepting;
@@ -152,7 +159,7 @@ pub fn incoming_call_banner(
                     "incoming-accept",
                     LoungeIcon::Phone,
                     "Accept call",
-                    success,
+                    answer,
                     size,
                     (busy, busy),
                     actions.on_accept,
@@ -161,7 +168,7 @@ pub fn incoming_call_banner(
                     "incoming-decline",
                     LoungeIcon::PhoneOff,
                     "Decline call",
-                    sem.role.danger,
+                    refuse,
                     size,
                     (busy, false),
                     actions.on_decline,

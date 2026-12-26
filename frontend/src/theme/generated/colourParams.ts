@@ -17,6 +17,7 @@ export const colourRoles = [
   'warning',
   'danger',
   'onDanger',
+  'onPositive',
   'scrim',
   'frame',
   'frameEnd',
