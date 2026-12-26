@@ -339,15 +339,13 @@ impl AppRoot {
         event: &ServerEvent,
         cx: &mut Context<Self>,
     ) {
-        match event {
-            ServerEvent::Sound(sound) => self.play(*sound),
-            ServerEvent::DmHeaderShown { header, dm_id } => {
-                self.u9_dm_header_updated(header, dm_id, cx)
-            }
-        }
+        let ServerEvent::DmHeaderShown { header, dm_id } = event;
+        self.u9_dm_header_updated(header, dm_id, cx)
     }
 
-    fn play(&self, sound: NotifySound) {
+    /// From the app's own handling of core's events, so that a later call cue isn't cut off by an
+    /// earlier notification's sound.
+    pub(super) fn play(&self, sound: NotifySound) {
         if let Some(sounds) = &self.inbox.sounds {
             sounds.play(sound, self.settings.get().voice.output_device.clone());
         }
@@ -1096,18 +1094,18 @@ pub fn pane_on_dm(pane: &ConversationPane, dm_id: &str) -> bool {
 pub(super) mod tests {
     use super::*;
     use crate::settings::SettingsStore;
-    use crate::sounds::Sounds;
+    use crate::sounds::{Sound, Sounds};
     use core::prelude::v1::test;
     use gpui_kit::{
         Bounds, Context, Entity, Point, TestAppContext, Window, WindowBounds, WindowOptions, px,
         size,
     };
     use semaphore_core::CoreEvent;
-    use semaphore_core::model::FriendRequestAlert;
     use semaphore_core::model::{
         ChannelRow, CommunityRow, MessageLink, NotificationKind, OsNotification, SessionState,
         VoiceView,
     };
+    use semaphore_core::model::{FriendRequestAlert, SoundCue};
     use semaphore_core::model::{ParticipantView, VoiceModerationCaps};
     use semaphore_core::platform::{Clock, IdleReading, Notifier, SecretStore, SystemIdle};
     use semaphore_core::servers::ServerId;
@@ -1286,15 +1284,14 @@ pub(super) mod tests {
         let settings = config.settings.clone();
         let config = Rc::new(config);
         let window_handle = window.window_handle();
-        let server_root = cx.new(|cx| {
+        let server_root = cx.new(|_| {
             ServerRoot::new(
                 semaphore_ui::kit::story_server(),
                 config.notifier.clone(),
                 window_handle,
-                cx,
             )
         });
-        let asks = cx.subscribe(&server_root, AppRoot::on_server_event);
+        let asks = super::super::server_root::subscribe(&server_root, cx);
         AppRoot {
             server_root,
             volumes_of: None,
@@ -1772,12 +1769,11 @@ pub(super) mod tests {
                 let notifier = rig.root.read(cx).config.notifier.clone();
                 let window = window.window_handle();
                 rig.root.update(cx, |root, cx| {
-                    let next = cx.new(|cx| {
+                    let next = cx.new(|_| {
                         ServerRoot::new(
                             ServerId::try_from("00000000000000b0".to_owned()).unwrap(),
                             notifier,
                             window,
-                            cx,
                         )
                     });
                     std::mem::replace(&mut root.server_root, next).downgrade()
@@ -1788,6 +1784,38 @@ pub(super) mod tests {
         assert!(dropped.upgrade().is_none(), "nothing else holds it");
         late(cx);
         assert_eq!(rig.notifier.shown_tags().len(), 1);
+    }
+
+    /// Core's events arrive a batch per wake, and a new sound stops the one playing.
+    #[gpui_kit::test]
+    fn a_call_cue_after_a_message_in_one_batch_is_the_last_sound(cx: &mut TestAppContext) {
+        let rig = app_rig(cx, false);
+        let sounds = Sounds::start(Arc::new(
+            semaphore_media_livekit::audio::virtual_io::VirtualIo::new(),
+        ));
+        rig.root
+            .update(cx, |root, _| root.inbox.sounds = Some(sounds));
+        let mut notification = os_notification(
+            "n-1",
+            "channel:ch",
+            NotificationKind::Mention,
+            channel_link(),
+        );
+        notification.sound = Some(NotifySound::Mention);
+        let cue = SoundCue::MicMuted;
+        cx.update(|cx| {
+            let server = semaphore_ui::kit::story_server();
+            for event in [CoreEvent::Notify { notification }, CoreEvent::Sound { cue }] {
+                semaphore_ui::kit::emit_core_event(&server, &event, cx);
+            }
+        });
+        let asked = rig
+            .root
+            .read_with(cx, |root, _| root.inbox.sounds.as_ref().map(Sounds::asked));
+        assert_eq!(
+            asked,
+            Some(vec![Sound::Notify(NotifySound::Mention), Sound::Cue(cue)])
+        );
     }
 
     /// `tag` as the rig's server raises it.
@@ -1858,15 +1886,14 @@ pub(super) mod tests {
         ));
         rig.root
             .update(cx, |root, _| root.inbox.sounds = Some(sounds));
-        rig.root.update(cx, |root, cx| {
-            root.server_root.update(cx, |server, cx| {
-                server.on_core(
-                    &CoreEvent::NotificationSound {
-                        sound: NotifySound::Mention,
-                    },
-                    cx,
-                )
-            });
+        cx.update(|cx| {
+            semaphore_ui::kit::emit_core_event(
+                &semaphore_ui::kit::story_server(),
+                &CoreEvent::NotificationSound {
+                    sound: NotifySound::Mention,
+                },
+                cx,
+            )
         });
         assert_eq!(
             rig.root.read_with(cx, |root, _| {

@@ -248,9 +248,9 @@ pub struct Sounds {
     next_preview: AtomicU64,
     /// Every sound's volume but the previews', 0 to 100.
     volume: Arc<AtomicU8>,
-    /// Notification sounds asked for, for the app's tests.
+    /// The one-at-a-time sounds in the order they were asked for, for the app's tests.
     #[cfg(test)]
-    notify_plays: AtomicUsize,
+    asked: Mutex<Vec<Sound>>,
 }
 
 impl Sounds {
@@ -276,7 +276,7 @@ impl Sounds {
             next_preview: AtomicU64::new(1),
             volume,
             #[cfg(test)]
-            notify_plays: AtomicUsize::new(0),
+            asked: Mutex::default(),
         }
     }
 
@@ -338,7 +338,7 @@ impl Sounds {
     /// Plays `sound` on `device` (`None`: the default output), stopping any sound playing.
     pub fn play(&self, sound: NotifySound, device: Option<String>) {
         #[cfg(test)]
-        self.notify_plays.fetch_add(1, Ordering::Relaxed);
+        self.note(Sound::Notify(sound));
         let _ = self.commands.send(Command::Play {
             sound: Sound::Notify(sound),
             device,
@@ -348,7 +348,20 @@ impl Sounds {
     /// How many notification sounds the app asked to play.
     #[cfg(test)]
     pub(crate) fn played_notifications(&self) -> usize {
-        self.notify_plays.load(Ordering::Relaxed)
+        let notify = |sound: &Sound| matches!(sound, Sound::Notify(_));
+        self.asked().iter().filter(|sound| notify(sound)).count()
+    }
+
+    #[cfg(test)]
+    fn note(&self, sound: Sound) {
+        let mut asked = self.asked.lock().unwrap_or_else(|p| p.into_inner());
+        asked.push(sound);
+    }
+
+    /// Notification sounds and cues, in the order they were asked for: the order they start in.
+    #[cfg(test)]
+    pub(crate) fn asked(&self) -> Vec<Sound> {
+        self.asked.lock().unwrap_or_else(|p| p.into_inner()).clone()
     }
 
     /// Core's cue (`CoreEvent::Sound`): a one-shot sound, or the ring started or stopped. The ring
@@ -370,10 +383,14 @@ impl Sounds {
                 self.ringing.store(false, Ordering::Relaxed);
                 Command::StopRing
             }
-            cue => Command::Play {
-                sound: Sound::Cue(cue),
-                device,
-            },
+            cue => {
+                #[cfg(test)]
+                self.note(Sound::Cue(cue));
+                Command::Play {
+                    sound: Sound::Cue(cue),
+                    device,
+                }
+            }
         };
         let _ = self.commands.send(command);
     }

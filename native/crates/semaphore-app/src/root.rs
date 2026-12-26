@@ -28,7 +28,7 @@ use semaphore_ui::Shell;
 use semaphore_ui::auth::{AuthEvent, AuthScreen, AuthStep};
 use semaphore_ui::kit::{
     Button, Dialog, IconSize, Menu, MenuCloseReason, MenuItem, Spinner, Variant, emit_core_event,
-    on_core_event, text,
+    text,
 };
 use semaphore_ui::messages::LruImageCache;
 use semaphore_ui::nav::Route;
@@ -307,18 +307,10 @@ impl AppRoot {
             }
         })
         .detach();
-        on_core_event(&server_id, cx.entity().downgrade(), Self::on_core, cx);
-        // After the line above, so that it hears each event after the app does.
         let window_handle = window.window_handle();
-        let server_root = cx.new(|cx| {
-            ServerRoot::new(
-                server_id.clone(),
-                config.notifier.clone(),
-                window_handle,
-                cx,
-            )
-        });
-        let asks = cx.subscribe(&server_root, Self::on_server_event);
+        let server_root =
+            cx.new(|_| ServerRoot::new(server_id.clone(), config.notifier.clone(), window_handle));
+        let asks = server_root::subscribe(&server_root, cx);
         crate::memory::trim_when_idle(activity.clone(), call_live.clone(), cx);
         let activation = cx.observe_window_activation(window, |this, window, cx| {
             let active = window.is_window_active();
@@ -1288,6 +1280,13 @@ impl AppRoot {
             CoreEvent::ViewChanged {
                 view: ViewKey::Communities,
             } => self.land(cx),
+            // Here and not in `ServerRoot`: sounds start in the order core's events arrive.
+            CoreEvent::Notify { notification } => {
+                if let Some(sound) = notification.sound {
+                    self.play(sound);
+                }
+            }
+            CoreEvent::NotificationSound { sound } => self.play(*sound),
             CoreEvent::ViewChanged {
                 view: ViewKey::Voice,
             } => {

@@ -1,7 +1,6 @@
 //! Each way of quitting, over the real root and core: asks while a file is on its way, and only
 //! then. The socket is down, so the send, and its file, wait.
 
-use super::AppRoot;
 use super::inbox::tests::test_config;
 use super::quit::{Quits, preparing};
 use super::reopen_tests::{App, app, talking_call};
@@ -13,7 +12,6 @@ use gpui_kit::*;
 use semaphore_core::model::{Conversation, FileBody, MessageDraft, OutgoingFile};
 use semaphore_platform_desktop::DesktopEvent;
 use semaphore_platform_desktop::update::{ReadyAction, UpdateState};
-use semaphore_ui::kit::on_core_event;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -27,8 +25,6 @@ fn quitting_app(cx: &mut TestAppContext) -> App {
     // What `AppRoot::new` wires and the rig's root leaves out.
     app.app.root.update(cx, |_, cx| {
         crate::menu::target(cx);
-        let server = semaphore_ui::kit::story_server();
-        on_core_event(&server, cx.entity().downgrade(), AppRoot::on_core, cx);
     });
     app
 }

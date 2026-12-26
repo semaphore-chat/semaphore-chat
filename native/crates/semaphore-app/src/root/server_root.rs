@@ -3,6 +3,7 @@
 //! the engine's call and the app's settings; it calls down into its one [`ServerRoot`], which
 //! answers upward only with [`ServerEvent`]s and never updates `AppRoot` itself.
 
+use super::AppRoot;
 use super::inbox::{mention_tag, popup_tag};
 use crate::conversation::ConversationPane;
 use crate::files::AppMedia;
@@ -11,7 +12,7 @@ use crate::settings::last_channel_scope;
 use gpui_kit::*;
 use semaphore_core::friends::online_count;
 use semaphore_core::model::{
-    FriendRequestAlert, LoadState, MessageLink, NotifySound, OsNotification, SessionState, ViewKey,
+    FriendRequestAlert, LoadState, MessageLink, OsNotification, SessionState, ViewKey,
 };
 use semaphore_core::platform::{Notifier, Tray as _};
 use semaphore_core::servers::{ServerId, scoped_tag};
@@ -31,8 +32,6 @@ use std::sync::Arc;
 
 /// What a [`ServerRoot`] asks of the app.
 pub(super) enum ServerEvent {
-    /// A notification's sound: the app has the one player and the output's setting.
-    Sound(NotifySound),
     /// The DM header shows this conversation: the app adds what it offers there.
     DmHeaderShown {
         header: Entity<DmHeader>,
@@ -107,15 +106,22 @@ pub(super) fn header_state(core: &semaphore_core::Core, dm_id: &str) -> DmHeader
     }
 }
 
+/// Hears the server's core events, the app before its [`ServerRoot`], until either is dropped, and
+/// what the server asks of the app.
+pub(super) fn subscribe(server: &Entity<ServerRoot>, cx: &mut Context<AppRoot>) -> Subscription {
+    let id = server.read(cx).id.clone();
+    on_core_event(&id, cx.entity().downgrade(), AppRoot::on_core, cx);
+    on_core_event(&id, server.downgrade(), ServerRoot::on_core, cx);
+    cx.subscribe(server, AppRoot::on_server_event)
+}
+
 impl ServerRoot {
-    /// Hears its own server's events until it is dropped.
+    /// Hears nothing until [`subscribe`].
     pub(super) fn new(
         id: ServerId,
         notifier: Option<Arc<dyn Notifier>>,
         window: AnyWindowHandle,
-        cx: &mut Context<Self>,
     ) -> Self {
-        on_core_event(&id, cx.entity().downgrade(), Self::on_core, cx);
         Self {
             id,
             services: None,
@@ -219,9 +225,8 @@ impl ServerRoot {
             CoreEvent::ViewChanged {
                 view: ViewKey::Badge,
             } => self.refresh_badge(cx),
-            CoreEvent::Notify { notification } => self.raise(notification, cx),
+            CoreEvent::Notify { notification } => self.raise(notification),
             CoreEvent::FriendRequestNotify { request } => self.raise_friend_request(request),
-            CoreEvent::NotificationSound { sound } => cx.emit(ServerEvent::Sound(*sound)),
             CoreEvent::WithdrawNotifications { tag, .. } => {
                 for key in [tag.clone(), mention_tag(tag)] {
                     let key = scoped_tag(&self.id, &key);
@@ -235,7 +240,7 @@ impl ServerRoot {
         }
     }
 
-    fn raise(&mut self, notification: &OsNotification, cx: &mut Context<Self>) {
+    fn raise(&mut self, notification: &OsNotification) {
         let tag = scoped_tag(&self.id, &popup_tag(notification));
         self.inbox.raised.insert(
             tag.clone(),
@@ -245,9 +250,6 @@ impl ServerRoot {
                 parent_message_id: notification.parent_message_id.clone(),
             },
         );
-        if let Some(sound) = notification.sound {
-            cx.emit(ServerEvent::Sound(sound));
-        }
         if let Some(notifier) = &self.notifier {
             let mut shown = notification.clone();
             shown.tag = tag;

@@ -394,15 +394,6 @@ fn a_join_dropped_for_a_named_reason_shows_that_endings_notice(cx: &mut TestAppC
     })
     .expect("window");
     app.pump(cx);
-    // This rig's root doesn't hear core: tell it, as `on_core` would.
-    app.app.root.update(cx, |root, cx| {
-        root.calls_on_core(
-            &semaphore_core::CoreEvent::ViewChanged {
-                view: semaphore_core::model::ViewKey::Voice,
-            },
-            cx,
-        )
-    });
     assert_eq!(
         app.app
             .root
@@ -523,6 +514,13 @@ fn the_menus_remove_from_call_asks_first(cx: &mut TestAppContext) {
     use semaphore_ui::voice::ParticipantMenuEvent;
     let mut app = sound_app(cx, |_| {});
     *app.core.backend.actions.role_actions.lock().unwrap() = vec!["MUTE_PARTICIPANT"];
+    // The open channel already read your roles.
+    app.core
+        .core
+        .ingest(semaphore_core::realtime::RealtimeEvent::Event {
+            name: "roleUpdated".into(),
+            payload: serde_json::json!({ "communityId": "comm", "roleId": "r1", "roleName": "r" }),
+        });
     app.core.core.channels("comm".into());
     app.pump(cx);
     app.runtime
@@ -582,15 +580,6 @@ fn the_menus_remove_from_call_asks_first(cx: &mut TestAppContext) {
 
     app.core.core.ingest_media(call, report(Vec::new()));
     app.pump(cx);
-    // This rig's root doesn't hear core: tell it, as `on_core` would.
-    app.app.root.update(cx, |root, cx| {
-        root.calls_on_core(
-            &semaphore_core::CoreEvent::ViewChanged {
-                view: semaphore_core::model::ViewKey::Voice,
-            },
-            cx,
-        )
-    });
     assert!(!open(&app, cx));
 
     app.core.core.ingest_media(call, report(vec![zed.clone()]));
@@ -607,18 +596,6 @@ fn the_menus_remove_from_call_asks_first(cx: &mut TestAppContext) {
 
     // The server refuses: the question stays with the reason, even once the reread of presence
     // says they're out of reach.
-    let changed = |app: &mut App, cx: &mut TestAppContext| {
-        app.pump(cx);
-        // This rig's root doesn't hear core: tell it, as `on_core` would.
-        app.app.root.update(cx, |root, cx| {
-            root.calls_on_core(
-                &semaphore_core::CoreEvent::ViewChanged {
-                    view: semaphore_core::model::ViewKey::Voice,
-                },
-                cx,
-            )
-        });
-    };
     let press = |app: &mut App, cx: &mut TestAppContext| {
         cx.update_window(app.app.window, |_, window, cx| {
             window.render_frame(cx);
@@ -640,7 +617,7 @@ fn the_menus_remove_from_call_asks_first(cx: &mut TestAppContext) {
     ask(&mut app, cx);
     press(&mut app, cx);
     app.core.core.ingest_media(call, report(Vec::new()));
-    changed(&mut app, cx);
+    app.pump(cx);
     assert!(open(&app, cx), "a refusal is kept until it is read");
     cx.update_window(app.app.window, |_, window, cx| {
         window.render_frame(cx);
@@ -662,12 +639,18 @@ fn the_menus_remove_from_call_asks_first(cx: &mut TestAppContext) {
             name: "roleUpdated".into(),
             payload: serde_json::json!({ "communityId": "comm", "roleId": "r1", "roleName": "r" }),
         });
-    changed(&mut app, cx);
-    changed(&mut app, cx);
+    app.pump(cx);
+    app.pump(cx);
     assert!(!open(&app, cx), "the right is gone");
 
     // The question is for the room it was asked in.
     *app.core.backend.actions.role_actions.lock().unwrap() = vec!["MUTE_PARTICIPANT"];
+    app.core
+        .core
+        .ingest(semaphore_core::realtime::RealtimeEvent::Event {
+            name: "roleUpdated".into(),
+            payload: serde_json::json!({ "communityId": "comm", "roleId": "r1", "roleName": "r" }),
+        });
     app.runtime
         .block_on(app.core.core.join_voice(CHANNEL.into()))
         .expect("joined");
@@ -683,7 +666,7 @@ fn the_menus_remove_from_call_asks_first(cx: &mut TestAppContext) {
     let call = *app.core.media.last_call.lock().unwrap();
     app.core.core.ingest_media(call, report(vec![zed]));
     app.core.core.voice_moderation_caps("vc-other".into());
-    changed(&mut app, cx);
+    app.pump(cx);
     assert!(!open(&app, cx), "the call changed rooms");
 }
 
