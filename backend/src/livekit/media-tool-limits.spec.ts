@@ -118,8 +118,9 @@ describe('media tool limits, per caller', () => {
   it('video poster', async () => {
     await thumbnails.generateVideoThumbnail('/f.mp4', 'id');
 
-    expect(toolsStarted()).toEqual(['ffmpeg']);
-    expect(timeLimits()).toEqual([30_000]);
+    // The fake writes no picture, so the first one is asked for too
+    expect(toolsStarted()).toEqual(['ffmpeg', 'ffmpeg']);
+    expect(timeLimits()).toEqual([30_000, 30_000]);
   });
 
   it('image thumbnail', async () => {

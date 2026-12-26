@@ -71,7 +71,9 @@ impl Default for ClipSound {
 /// What to put in a clip. Times are on the records' clock, in microseconds.
 #[derive(Clone, Default)]
 pub struct ClipOptions {
-    /// The clip starts at the keyframe at or before this.
+    /// Where the clip starts playing. The file holds the video from the keyframe at or before
+    /// this (up to 4 s earlier, more if the picture stood still), and an edit list hides what
+    /// comes before: that picture is still in the file. The sound of that stretch is silence.
     pub start_us: u64,
     pub end_us: u64,
     /// Whose sound goes in. What is left out is nowhere in the file.
@@ -94,7 +96,7 @@ impl fmt::Debug for ClipOptions {
 /// What a clip or preview holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ClipInfo {
-    /// Where it really starts, on the records' clock.
+    /// Where it starts playing, on the records' clock.
     pub start_us: u64,
     pub duration: Duration,
     pub width: u32,
@@ -109,31 +111,41 @@ pub struct ClipInfo {
     pub bytes: u64,
 }
 
-/// The range after the start was moved to its keyframe.
+/// The range and the keyframe it is decoded from.
 pub(crate) struct Range {
-    /// The first frame's time.
+    /// The first frame's time: a keyframe.
     pub start: u64,
+    /// The frame on screen at `from`; in the file it is stamped `from`, so that playback
+    /// begins with it.
+    shown: u64,
+    /// Time zero of the file's tracks: the keyframe, or `from` when the keyframe is the frame
+    /// on screen there and nothing is to be hidden.
+    pub base: u64,
+    /// Where playback starts.
+    pub from: u64,
     pub end: u64,
     pub width: u16,
     pub height: u16,
 }
 
 impl Range {
+    /// How long it plays.
     pub(crate) fn micros(&self) -> u64 {
-        self.end - self.start
+        self.end - self.from
     }
 
     pub(crate) fn duration_ms(&self) -> u32 {
         (self.micros().div_ceil(1_000)).min(u64::from(u32::MAX)) as u32
     }
 
-    /// The length of the sound.
-    pub(crate) fn sound_frames(&self) -> u64 {
-        self.micros() * u64::from(RATE) / 1_000_000
+    /// What the edit list skips, in ticks of `scale` a second.
+    pub(crate) fn hidden(&self, scale: u32) -> u64 {
+        (self.from - self.base) * u64::from(scale) / 1_000_000
     }
 
     pub(crate) fn video_ticks(&self, time: u64) -> u64 {
-        time.saturating_sub(self.start) * u64::from(VIDEO_SCALE) / 1_000_000
+        let time = if time == self.shown { self.from } else { time };
+        time.saturating_sub(self.base) * u64::from(VIDEO_SCALE) / 1_000_000
     }
 }
 
@@ -179,15 +191,25 @@ pub(crate) fn range(
     if end - start > MAX_MICROS {
         return Err(ClipError::TooLong);
     }
-    Ok((
-        Range {
-            start,
-            end,
-            width,
-            height,
-        },
-        config,
-    ))
+    let from = options.start_us.max(start);
+    let mut range = Range {
+        start,
+        shown: start,
+        base: start,
+        from,
+        end,
+        width,
+        height,
+    };
+    range.shown = frames(snapshot, &range)
+        .map(|record| record.time)
+        .take_while(|&time| time <= from)
+        .last()
+        .unwrap_or(start);
+    if range.shown == start {
+        range.base = from;
+    }
+    Ok((range, config))
 }
 
 /// The keyframe a range from `from` begins with, and its `avcC`: the one at or before `from`.
@@ -372,10 +394,16 @@ pub(crate) fn write_clip_hooked(
         return Err(ClipError::NoVideo);
     }
 
+    // The sound starts where the video does, so that a player which ignores edit lists is early
+    // but in step. What comes before the chosen start is silence: only the chosen part of the
+    // sound is in the file.
+    let sound_frames = (range.end - range.base) * u64::from(RATE) / 1_000_000;
+    let hidden = range.hidden(RATE);
+    let chosen = sound_frames.saturating_sub(hidden);
     let mut mixer = Mixer::new(
         snapshot,
-        range.start,
-        range.sound_frames() as i64,
+        range.from,
+        chosen as i64,
         options.sound,
         &options.volumes,
     );
@@ -385,13 +413,16 @@ pub(crate) fn write_clip_hooked(
         let mut encoder = Encoder::new(BITRATE).ok_or(ClipError::Codec)?;
         preskip = encoder.lookahead();
         // The encoder's delay pushes the end out, so that much more is encoded.
-        let packets = (range.sound_frames() + u64::from(preskip)).div_ceil(PACKET_FRAMES as u64);
+        let packets = (sound_frames + u64::from(preskip)).div_ceil(PACKET_FRAMES as u64);
         let mut pcm = vec![0i16; PACKET_FRAMES * CHANNELS];
         for n in 0..packets {
             check(cancel)?;
             let first = n * PACKET_FRAMES as u64;
-            mixer.read(snapshot, first as i64, &mut pcm)?;
-            let past = range.sound_frames().saturating_sub(first) as usize;
+            mixer.read(snapshot, first as i64 - hidden as i64, &mut pcm)?;
+            // The encoder is never given sound from outside the chosen part.
+            let before = hidden.saturating_sub(first) as usize;
+            pcm[..before.min(PACKET_FRAMES) * CHANNELS].fill(0);
+            let past = sound_frames.saturating_sub(first) as usize;
             pcm[past.min(PACKET_FRAMES) * CHANNELS..].fill(0);
             sound.push(encoder.encode(&pcm).ok_or(ClipError::Codec)?);
         }
@@ -445,7 +476,7 @@ pub(crate) fn write_clip_hooked(
             .map(|(n, _)| n)
             .collect(),
         chunks: video_chunks.clone(),
-        start: 0,
+        start: range.hidden(VIDEO_SCALE) as u32,
     }];
     if !sound.is_empty() {
         tracks.push(mp4::Track {
@@ -455,7 +486,7 @@ pub(crate) fn write_clip_hooked(
             sizes: Sizes::Each(sound.iter().map(|p| p.len() as u32).collect()),
             keys: Vec::new(),
             chunks: sound_chunks.clone(),
-            start: u32::from(preskip),
+            start: u32::from(preskip) + range.hidden(RATE) as u32,
         });
     }
     let head = mp4::head(&tracks, media, range.duration_ms());
@@ -503,7 +534,7 @@ pub(crate) fn write_clip_hooked(
     temp.keep = true;
 
     Ok(ClipInfo {
-        start_us: range.start,
+        start_us: range.from,
         duration: Duration::from_micros(range.micros()),
         width: u32::from(range.width),
         height: u32::from(range.height),

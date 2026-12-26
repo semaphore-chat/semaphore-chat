@@ -22,8 +22,8 @@ use crate::runtime::Activity;
 use crate::settings::VoiceSettings;
 use semaphore_core::Core;
 use semaphore_core::model::{
-    LOCAL_REPLAY_DEFAULT_MINUTES, LocalReplayStatus, ShareVideoFormat, local_replay_disk_cap,
-    local_replay_free_to_start, local_replay_minutes,
+    LOCAL_REPLAY_DEFAULT_MINUTES, LocalReplayStatus, REPLAY_TRIM_MIN_MS, ShareVideoFormat,
+    local_replay_disk_cap, local_replay_free_to_start, local_replay_minutes,
 };
 use semaphore_media_livekit::publish::{
     ShareResolution, bounds, normalize_fps, screen_share_bitrate,
@@ -252,8 +252,8 @@ pub enum Part {
     /// A trim set on a [`TrimSnapshot`]: its `start_us`, the handles and its length.
     Trim {
         start_us: u64,
-        start_seconds: u32,
-        end_seconds: u32,
+        start_ms: u32,
+        end_ms: u32,
         length_seconds: u32,
     },
 }
@@ -451,16 +451,17 @@ pub fn clip_options(part: Part, newest: u64) -> ClipOptions {
         ),
         Part::Trim {
             start_us,
-            start_seconds,
-            end_seconds,
+            start_ms,
+            end_ms,
             length_seconds,
         } => (
-            start_us + u64::from(start_seconds) * MICROS,
+            start_us + u64::from(start_ms) * 1_000,
             // The handle at the end takes the last part of a second too.
-            if end_seconds >= length_seconds {
+            if u64::from(end_ms) >= u64::from(length_seconds) * 1_000 {
                 u64::MAX
             } else {
-                start_us + u64::from(end_seconds) * MICROS
+                let end_ms = end_ms.max(start_ms.saturating_add(REPLAY_TRIM_MIN_MS));
+                start_us + u64::from(end_ms) * 1_000
             },
         ),
     };
