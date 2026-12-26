@@ -65,14 +65,30 @@ describe('FfmpegProvider', () => {
   });
 
   describe('probeStreams', () => {
+    it('asks for tiles only when told to, as an older ffprobe refuses the option', async () => {
+      runMock.mockResolvedValue(JSON.stringify({ streams: [] }));
+      await provider.probeStreams('/uploads/a.jpg', 5000);
+      expect(runMock.mock.calls[0][0]).not.toContain('-show_stream_groups');
+    });
+
     it('passes the path as its own argument under the time limit', async () => {
+      const streamGroup = {
+        type: 'Tile Grid',
+        components: [{ width: 4032, height: 3024 }],
+      };
       runMock.mockResolvedValue(
-        JSON.stringify({ streams: [{ codec_type: 'video', width: 4 }] }),
+        JSON.stringify({
+          streams: [{ codec_type: 'video', width: 4 }],
+          stream_groups: [streamGroup],
+        }),
       );
 
       await expect(
-        provider.probeStreams('/uploads/a b.mp4', 5000),
-      ).resolves.toEqual({ streams: [{ codec_type: 'video', width: 4 }] });
+        provider.probeStreams('/uploads/a b.heic', 5000, { tiles: true }),
+      ).resolves.toEqual({
+        streams: [{ codec_type: 'video', width: 4 }],
+        stream_groups: [streamGroup],
+      });
       expect(runMock).toHaveBeenCalledWith(
         [
           '-v',
@@ -80,8 +96,9 @@ describe('FfmpegProvider', () => {
           '-print_format',
           'json',
           '-show_streams',
+          '-show_stream_groups',
           ...pixels,
-          '/uploads/a b.mp4',
+          '/uploads/a b.heic',
         ],
         { timeoutMs: 5000, binary: 'ffprobe' },
       );

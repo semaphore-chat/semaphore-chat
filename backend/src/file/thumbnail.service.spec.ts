@@ -29,6 +29,7 @@ describe('ThumbnailService', () => {
   const mockFfmpegProvider = {
     run: jest.fn(),
     ffprobe: jest.fn(),
+    probeStreams: jest.fn(),
   };
 
   /** The arguments of the only ffmpeg run. */
@@ -37,6 +38,9 @@ describe('ThumbnailService', () => {
   beforeEach(async () => {
     jest.clearAllMocks();
     mockFfmpegProvider.run.mockReset().mockResolvedValue(undefined);
+    mockFfmpegProvider.probeStreams
+      .mockReset()
+      .mockResolvedValue({ streams: [] });
 
     const { unit, unitRef } = await TestBed.solitary(ThumbnailService)
       .mock(FfmpegProvider)
@@ -148,8 +152,10 @@ describe('ThumbnailService', () => {
       '-y',
       '-frames:v',
       '1',
-      '-vf',
-      scaleFilter,
+      '-filter_complex',
+      `${scaleFilter}[thumbnail]`,
+      '-map',
+      '[thumbnail]',
       '-map_metadata',
       '-1',
       '-f',
@@ -196,7 +202,103 @@ describe('ThumbnailService', () => {
       const result = await generate(null);
 
       expect(result).toBe('uploads/thumbnails/file-image-1.jpg');
-      expect(ranArgs()).toContain(scaleFilter);
+      expect(ranArgs()).toContain(`${scaleFilter}[thumbnail]`);
+      expect(mockFfmpegProvider.probeStreams).not.toHaveBeenCalled();
+    });
+
+    it('generates a thumbnail from the whole picture of a tiled HEIC', async () => {
+      const result = await service.generateImageThumbnail(
+        filePath,
+        fileId,
+        StorageType.LOCAL,
+        'image/heic',
+        { width: 4032, height: 3024 },
+      );
+
+      expect(ranArgs()).toEqual(imageArgs);
+      expect(result).toBe('uploads/thumbnails/file-image-1.jpg');
+      expect(mockFfmpegProvider.probeStreams).not.toHaveBeenCalled();
+    });
+
+    it('probes the whole dimensions when a HEIC has no known dimensions', async () => {
+      mockFfmpegProvider.probeStreams.mockResolvedValueOnce({
+        streams: [{ codec_type: 'video', width: 512, height: 512 }],
+        stream_groups: [
+          {
+            type: 'Tile Grid',
+            components: [{ width: 4032, height: 3024 }],
+          },
+        ],
+      });
+
+      const result = await service.generateImageThumbnail(
+        filePath,
+        fileId,
+        StorageType.LOCAL,
+        'image/heic',
+        null,
+      );
+
+      expect(mockFfmpegProvider.probeStreams).toHaveBeenCalledWith(
+        filePath,
+        expect.any(Number),
+        { tiles: true },
+      );
+      expect(ranArgs()).toEqual(imageArgs);
+      expect(result).toBe('uploads/thumbnails/file-image-1.jpg');
+    });
+
+    it('refuses a tiled HEIC whose known dimensions are over the pixel cap', async () => {
+      const result = await service.generateImageThumbnail(
+        filePath,
+        fileId,
+        StorageType.LOCAL,
+        'image/heic',
+        { width: 10000, height: 6000 },
+      );
+
+      expect(result).toBeNull();
+      expect(mockFfmpegProvider.run).not.toHaveBeenCalled();
+    });
+
+    it('refuses a tiled HEIC over the pixel cap when its dimensions were not known', async () => {
+      mockFfmpegProvider.probeStreams.mockResolvedValueOnce({
+        streams: [],
+        stream_groups: [
+          {
+            type: 'Tile Grid',
+            components: [{ width: 10000, height: 6000 }],
+          },
+        ],
+      });
+
+      const result = await service.generateImageThumbnail(
+        filePath,
+        fileId,
+        StorageType.LOCAL,
+        'image/heic',
+        null,
+      );
+
+      expect(result).toBeNull();
+      expect(mockFfmpegProvider.run).not.toHaveBeenCalled();
+    });
+
+    it('refuses a HEIC when its dimensions cannot be probed', async () => {
+      mockFfmpegProvider.probeStreams.mockRejectedValueOnce(
+        new Error('Invalid data found when processing input'),
+      );
+
+      const result = await service.generateImageThumbnail(
+        filePath,
+        fileId,
+        StorageType.LOCAL,
+        'image/heic',
+        null,
+      );
+
+      expect(result).toBeNull();
+      expect(mockFfmpegProvider.run).not.toHaveBeenCalled();
     });
 
     it('skips SVG, which has no raster pixels to thumbnail', async () => {
