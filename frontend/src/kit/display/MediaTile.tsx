@@ -221,6 +221,12 @@ const StatusChip = styled('span')(({ theme }) => {
   };
 });
 
+/** A pressable mark takes the room of the icon it shows, so the chip is no bigger; its hit area is unchanged. */
+const MarkSlot = styled('span')({
+  display: 'inline-flex',
+  margin: `${-(tokens.control.sm - tokens.icon.sm) / 2}px`,
+});
+
 /** Holds the action button over the tile, centred; only the button takes clicks. */
 const ActionSlot = styled('div')({
   position: 'absolute',
@@ -492,7 +498,9 @@ export function MediaTile({
                 (pressable ? (
                   <Icon name="History" size="sm" tip={replayNote} />
                 ) : (
-                  <InfoMark icon="History" label={replayNote} />
+                  <MarkSlot>
+                    <InfoMark icon="History" label={replayNote} />
+                  </MarkSlot>
                 ))}
               {status.map((key) => (
                 <Icon key={key} name={STATUS[key].icon} size="sm" label={pressable ? undefined : STATUS[key].label} tip={STATUS[key].label} />

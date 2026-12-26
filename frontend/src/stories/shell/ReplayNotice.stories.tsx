@@ -2,6 +2,9 @@
  * "Mike's replay includes voices" over the call bar (one person, two, a long name; on a phone it sits between the
  * pane and the dock), and the replay mark on a person under a voice room.
  */
+import { useState, type JSX } from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { AvatarCacheProvider } from '../../contexts/AvatarCacheContext';
 import { Stack } from '../../kit';
 import { CallBar } from '../../shell/lounge/pieces/call/CallBar';
 import { ReplayNoticeView } from '../../shell/lounge/pieces/call/ReplayNotice';
@@ -34,8 +37,19 @@ export const OnePersonLight = () => <Bar mode="light" people={MIKE} />;
 export const TwoPeople = () => <Bar people={TWO} />;
 export const LongName = () => <Bar people={LONG} />;
 
+/** The card reads people's pictures through a query (none here: no file ids). */
+function Queries({ children }: { children: JSX.Element }): JSX.Element {
+  const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+  return (
+    <QueryClientProvider client={client}>
+      <AvatarCacheProvider>{children}</AvatarCacheProvider>
+    </QueryClientProvider>
+  );
+}
+
 /** Under a voice room: the mark beside someone whose replay includes voices. */
 export const RoomCardMark = () => (
+  <Queries>
   <KitFrameStage mode="dark">
     <div style={{ width: 288, padding: 8 }}>
       <VoiceRoomCard
@@ -58,4 +72,5 @@ export const RoomCardMark = () => (
       />
     </div>
   </KitFrameStage>
+  </Queries>
 );
