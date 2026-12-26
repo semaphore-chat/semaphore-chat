@@ -789,7 +789,7 @@ object PushController {
         if (session != null) session.scope.launch { work() } else runBlocking { work() }
     }
 
-    private suspend fun evaluate(context: Context, session: SemaphoreHost.Session, server: String) {
+    private suspend fun evaluate(context: Context, session: ServerSession, server: String) {
         val core = session.host.core()
         if (core.session() !is SessionState.SignedIn || !notificationsAllowed(context)) {
             ConnectionService.stop(context)
