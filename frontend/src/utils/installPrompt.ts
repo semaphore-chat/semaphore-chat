@@ -50,15 +50,17 @@ export function isStandalone(): boolean {
 }
 
 /**
- * Whether this is an app added to the Home Screen of an iPhone or iPad.
- * iPadOS may call itself a Mac, so a Mac with a touch screen counts as one.
+ * Whether this is an app made by Safari: added to the Home Screen of an iPhone
+ * or iPad, or to the Dock of a Mac. Those start with a copy of Safari's cookies
+ * and storage of their own. (Apps installed by other browsers share both with
+ * the browser. iPadOS may call itself a Mac.)
  */
-export function isIosHomeScreenApp(): boolean {
+export function isSafariApp(): boolean {
   if (typeof window === 'undefined') return false;
   const ua = navigator.userAgent;
-  const isIos =
-    /iPad|iPhone|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
-  return isIos && isStandalone();
+  const isSafari =
+    /iPad|iPhone|iPod/.test(ua) || (/Macintosh/.test(ua) && !/Chrome|Firefox/.test(ua));
+  return isSafari && isStandalone();
 }
 
 /**

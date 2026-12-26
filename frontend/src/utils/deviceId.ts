@@ -1,5 +1,5 @@
 import { getApiBaseUrl } from '../config/env';
-import { isIosHomeScreenApp } from './installPrompt';
+import { isSafariApp } from './installPrompt';
 
 /**
  * The header the backend reads an install's device id from (#563): a sign-in
@@ -12,7 +12,7 @@ export const DEVICE_ID_HEADER = 'X-Device-Id';
 const STORAGE_KEY_PREFIX = 'semaphore:deviceId:';
 
 /**
- * localStorage flag (no user data): this Home Screen app has not signed in
+ * localStorage flag (no user data): this app made by Safari has not signed in
  * itself yet (see isOwnSessionNeeded).
  */
 const OWN_SESSION_NEEDED_KEY = 'semaphore:ownSessionNeeded';
@@ -47,12 +47,14 @@ export function getDeviceId(): string {
     const stored = localStorage.getItem(key);
     if (stored) return stored;
     const id = randomUuid();
-    // No id yet in a Home Screen app on iOS: its first start. Marked before
-    // the id is stored, so a page killed in between starts over.
-    if (isIosHomeScreenApp()) localStorage.setItem(OWN_SESSION_NEEDED_KEY, '1');
+    // No id yet in an app made by Safari: its first start. Marked before the
+    // id is stored, so a page killed in between starts over.
+    if (isSafariApp()) localStorage.setItem(OWN_SESSION_NEEDED_KEY, '1');
     localStorage.setItem(key, id);
     return id;
   } catch {
+    // Without a stored id every page load would look like a first start
+    clearOwnSessionNeeded();
     // Storage blocked (privacy settings): an id per page load, which only
     // means sign-ins from here don't replace earlier sessions
     let id = memoryIds.get(key);
@@ -65,11 +67,11 @@ export function getDeviceId(): string {
 }
 
 /**
- * Whether the refresh cookie here must not be used. iOS copies Safari's cookies
- * into a newly added Home Screen app, but not its storage: both would hold the
- * same one-time refresh token, and the second to use it ends the session for
- * both. So until this app has signed in itself, it sends no refresh. It does not
- * sign out either, which would end Safari's session.
+ * Whether the refresh cookie here must not be used. Safari's cookies are
+ * copied into a newly added Home Screen or Dock app, but not its storage: both
+ * would hold the same one-time refresh token, and the second to use it ends the
+ * session for both. So until this app has signed in itself, it sends no refresh.
+ * It does not sign out either, which would end Safari's session.
  */
 export function isOwnSessionNeeded(): boolean {
   getDeviceId(); // Marks a first start

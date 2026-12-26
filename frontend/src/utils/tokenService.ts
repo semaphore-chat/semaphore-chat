@@ -84,8 +84,8 @@ export const REFRESH_LOCK_NAME = "semaphore:auth-refresh";
 
 /**
  * Thrown when a refresh is not sent, or its token not kept, because the cookie's
- * session must not be used here: a server sign-out is owed, or this is a Home
- * Screen app that has not signed in yet (isOwnSessionNeeded).
+ * session must not be used here: a server sign-out is owed, or this is an app
+ * made by Safari that has not signed in yet (isOwnSessionNeeded).
  */
 class UnusableSessionError extends Error {}
 

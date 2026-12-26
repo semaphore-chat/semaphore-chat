@@ -12,7 +12,7 @@ import {
   getDeviceId,
   isOwnSessionNeeded,
 } from '../../utils/deviceId';
-import { ANDROID_UA, MAC_UA, fakeHomeScreenApp, type FakeDevice } from '../test-utils/fakeHomeScreenApp';
+import { ANDROID_UA, MAC_CHROME_UA, MAC_UA, fakeHomeScreenApp, type FakeDevice } from '../test-utils/fakeHomeScreenApp';
 
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -83,7 +83,7 @@ describe('getDeviceId (#563)', () => {
   });
 });
 
-describe("a Home Screen app's first start on iOS", () => {
+describe("the first start of an app made by Safari", () => {
   let restore = () => {};
 
   beforeEach(() => {
@@ -100,6 +100,7 @@ describe("a Home Screen app's first start on iOS", () => {
   it.each<[string, FakeDevice]>([
     ['an iPhone', {}],
     ['an iPad that calls itself a Mac', { userAgent: MAC_UA }],
+    ['a Mac, from Safari to the Dock', { userAgent: MAC_UA, maxTouchPoints: 0 }],
   ])('needs its own session on %s, until it has signed in', (_name, device) => {
     restore = fakeHomeScreenApp(device);
 
@@ -120,6 +121,29 @@ describe("a Home Screen app's first start on iOS", () => {
     expect(isOwnSessionNeeded()).toBe(true);
   });
 
+  it('is marked before the id is stored, so a page killed in between starts over', () => {
+    restore = fakeHomeScreenApp();
+    const setItem = vi.spyOn(Storage.prototype, 'setItem');
+
+    getDeviceId();
+
+    expect(setItem.mock.calls.map(([key]) => key)).toEqual([
+      'semaphore:ownSessionNeeded',
+      'semaphore:deviceId:/api',
+    ]);
+  });
+
+  it('is not marked when the id cannot be stored, or every page load would ask to sign in', () => {
+    restore = fakeHomeScreenApp();
+    const real = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key, value) {
+      if (key.startsWith('semaphore:deviceId:')) throw new DOMException('full', 'QuotaExceededError');
+      real.call(this, key, value);
+    });
+
+    expect(isOwnSessionNeeded()).toBe(false);
+  });
+
   it('leaves an app that already has an id alone', () => {
     restore = fakeHomeScreenApp();
     localStorage.setItem('semaphore:deviceId:/api', 'from-before-the-update');
@@ -130,7 +154,8 @@ describe("a Home Screen app's first start on iOS", () => {
   it.each<[string, FakeDevice]>([
     ['Safari on an iPhone', { installed: false }],
     ['an installed app on Android', { userAgent: ANDROID_UA }],
-    ['a web app on a Mac', { userAgent: MAC_UA, maxTouchPoints: 0 }],
+    ['Safari on a Mac', { userAgent: MAC_UA, maxTouchPoints: 0, installed: false }],
+    ['an app installed by Chrome on a Mac', { userAgent: MAC_CHROME_UA, maxTouchPoints: 0 }],
   ])('changes nothing for %s', (_name, device) => {
     restore = fakeHomeScreenApp(device);
 
