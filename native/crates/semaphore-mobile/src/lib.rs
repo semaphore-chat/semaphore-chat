@@ -293,8 +293,13 @@ fn build(
         call.as_ref()
             .map(|(_, member)| member.clone() as Arc<dyn MediaEngine>),
     )
-    .map_err(|error| StartError::Failed {
-        reason: error.to_string(),
+    .map_err(|error| {
+        if let Some((slot, member)) = &call {
+            slot.forget(member);
+        }
+        StartError::Failed {
+            reason: error.to_string(),
+        }
     })?;
     if let Some((_, member)) = &call {
         member.attach(stack.core());
