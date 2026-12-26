@@ -21,8 +21,8 @@
   "devDependencies": {
     "@astrojs/check": "^0.9.12",
     "@types/node": "^26.6.12",
-    "node-html-parser": "^9.0.22",
-    "playwright-core": "1.65.2",
+    "node-html-parser": "^9.0.23",
+    "playwright-core": "1.66.1",
     "typescript": "~5.9"
   }
 }
