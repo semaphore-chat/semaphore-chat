@@ -49,12 +49,17 @@ wait core replay grown 12 within 40
 click capture-name
 type "rig clip"
 click capture-target-download
+# The trimmer shows the replay as it was when the dialog opened: a "Last" press takes it anew.
+click trim-last-30
+tick 2000
 wait core preview paused within 30
 wait core preview-frames within 15
 expect core preview-sound yes
 click trim-end
 press left
 press left
+# The clip is long for so short a buffer: zoomed on its end, its start is off screen.
+click trim-zoom
 click trim-start
 press right
 press right
