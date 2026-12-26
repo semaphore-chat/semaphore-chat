@@ -227,7 +227,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Area | Feature | Status | Pointer | Issue |
 |---|---|---|---|---|
 | Platform | Refresh token in the Android keystore | done | `app/KeystoreSecretStore.kt:50` | |
-| Platform | Network loss, suspend and resume | done | `app/HostLifecycle.kt:16`, `app/SemaphoreHost.kt:385` | |
+| Platform | Network loss, suspend and resume | done | `app/HostLifecycle.kt:16`, `app/AppHost.kt` (`watchNetwork`) | |
 | Platform | "You're offline" and "Reconnecting" outside chats | done: a line above every signed-in screen; chats and threads keep their own | `app/TopChromeHost.kt`, `screens/TopChrome.kt` | |
 | Platform | Copy to clipboard | done | `app/MainActivity.kt:910` | |
 | Platform | `semaphore://` links open the app | done: community, channel, DM list, DM, invite and reset-password (signed out); after sign-in when signed out; a place this account can't see says so; a link never joins, sends or calls | `app/src/main/AndroidManifest.xml`, `app/SemaphoreHost.kt` (`openAppLink`), `app/AppModel.kt` | #1177 |

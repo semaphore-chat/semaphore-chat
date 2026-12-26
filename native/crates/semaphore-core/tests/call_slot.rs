@@ -590,3 +590,36 @@ async fn closing_a_server_without_the_call_leaves_the_calls_volumes() {
     let said = std::mem::take(&mut *engine.calls.lock().unwrap());
     assert_eq!(said, Vec::<String>::new());
 }
+
+/// A closing server: it leaves the call it holds, waiting for the engine, and then the slot.
+#[tokio::test]
+async fn a_closed_handle_leaves_its_call_and_no_one_elses() {
+    let two = two().await;
+    let held = two.slot.handle();
+    let other = two.slot.handle();
+    pressed(&held, UNMUTED);
+    connect(&held).await.unwrap();
+    two.clear();
+
+    within(other.close()).await;
+    assert!(two.engine_calls().is_empty(), "{:?}", two.engine_calls());
+
+    let number = two.number();
+    assert_eq!(two.slot.member_of(number), Some(held.id()));
+    within(held.close()).await;
+    assert_eq!(two.engine_calls(), ["disconnect"]);
+    assert_eq!(two.slot.member_of(number), None);
+    two.clear();
+
+    // What it still asks for goes nowhere, and dropping it says nothing more.
+    held.set_muted(true);
+    assert!(connect(&held).await.is_err());
+    drop(held);
+    assert!(two.engine_calls().is_empty(), "{:?}", two.engine_calls());
+
+    // The next server's call is numbered after the closed one's.
+    let next = two.slot.handle();
+    pressed(&next, UNMUTED);
+    connect(&next).await.unwrap();
+    assert!(two.number() > number);
+}

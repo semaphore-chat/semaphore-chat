@@ -16,6 +16,7 @@ import app.semaphorechat.android.voice.LiveKitMediaEngine
 import app.semaphorechat.android.voice.LiveKitRoomGateway
 import app.semaphorechat.android.voice.MediaEngineCore
 import app.semaphorechat.android.voice.RoomGateway
+import app.semaphorechat.android.voice.SlotMediaCore
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -54,9 +55,15 @@ internal class AppHost(
     /** The engine's scope: it outlives the sessions. */
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    private val mediaCore = PendingMediaCore()
+    private val mediaCore = LateMediaCore()
 
     val engine = LiveKitMediaEngine(gateway, mediaCore, scope)
+
+    /**
+     * The app's one call, over the engine: every session's core is started on it, so the engine
+     * reports to one place and its call numbers go on rising from one session to the next.
+     */
+    val callSlot = SemaphoreCallSlot(engine).also { mediaCore.slot = SlotMediaCore(it) }
 
     private val liveKit = gateway as? LiveKitRoomGateway
 
@@ -81,9 +88,6 @@ internal class AppHost(
     var sessions: List<ServerSession> = emptyList()
         private set
 
-    /** Each session's slot, in the order attached. */
-    private val slots = mutableListOf<SemaphoreCallSlot>()
-
     private val soundboards = mutableListOf<(Int) -> Unit>()
 
     private val previews = mutableListOf<(CallSoundRow) -> Boolean>()
@@ -102,25 +106,7 @@ internal class AppHost(
 
     fun add(session: ServerSession) = synchronized(this) { sessions = sessions + session }
 
-    fun remove(session: ServerSession, slot: SemaphoreCallSlot?) {
-        synchronized(this) { sessions = sessions - session }
-        detachSlot(slot)
-    }
-
-    /**
-     * The engine reports to one call slot and asks it for tokens. `start` builds a slot per core,
-     * so the first one attached is used until its session closes. A second server's calls need
-     * `start` to take the app's slot.
-     */
-    fun attachSlot(slot: SemaphoreCallSlot?) = synchronized(slots) {
-        if (slot != null) slots += slot
-        mediaCore.slot = slots.firstOrNull()
-    }
-
-    private fun detachSlot(slot: SemaphoreCallSlot?) = synchronized(slots) {
-        slots.remove(slot)
-        mediaCore.slot = slots.firstOrNull()
-    }
+    fun remove(session: ServerSession) = synchronized(this) { sessions = sessions - session }
 
     /** [apply] gets the soundboard volume now and after every change, until closed. */
     fun bindSoundboard(apply: (Int) -> Unit): AutoCloseable {
@@ -149,7 +135,13 @@ internal class AppHost(
         val connectivity = connectivity ?: return null
         networkListeners += listener
         if (networkCallback == null) {
-            networkCallback = register(connectivity)
+            // Added first, so it hears what the system says at once; a refusal leaves nothing.
+            networkCallback = try {
+                register(connectivity)
+            } catch (refused: Exception) {
+                networkListeners -= listener
+                throw refused
+            }
         } else {
             networkUp?.let(listener)
         }
@@ -201,19 +193,19 @@ internal class AppHost(
 }
 
 /**
- * The call slot's media hooks for [LiveKitMediaEngine] until `start` has returned the slot: the
- * engine is built first, since core takes it at start.
+ * The call slot's media hooks for [LiveKitMediaEngine]: the slot is made over the engine, so the
+ * engine can only get them afterwards.
  */
-private class PendingMediaCore : MediaEngineCore {
+private class LateMediaCore : MediaEngineCore {
     @Volatile
-    var slot: SemaphoreCallSlot? = null
+    var slot: MediaEngineCore? = null
 
     override fun ingestMediaReport(call: ULong, report: MediaReport) {
         slot?.ingestMediaReport(call, report)
     }
 
     override suspend fun voiceToken(call: ULong): String =
-        checkNotNull(slot) { "core is starting" }.voiceToken(call)
+        checkNotNull(slot) { "the app is starting" }.voiceToken(call)
 
     override fun roomCloseEndsCall(call: ULong): Boolean = slot?.roomCloseEndsCall(call) == true
 }

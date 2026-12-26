@@ -29,7 +29,6 @@ import app.semaphorechat.android.telecom.TelecomSession
 import app.semaphorechat.android.telecom.TelecomSwitch
 import app.semaphorechat.android.voice.LiveKitRoomGateway
 import uniffi.semaphore.NetworkState
-import uniffi.semaphore.SemaphoreCallSlot
 import uniffi.semaphore.SemaphoreCore
 import uniffi.semaphore.SessionState
 import uniffi.semaphore.SessionStorage
@@ -55,7 +54,6 @@ class ServerSession private constructor(
     private val mainScope: CoroutineScope,
     /** Its hooks into the app's: the network, the soundboard volume, the settings' preview. */
     private val hooks: List<AutoCloseable>,
-    private val slot: SemaphoreCallSlot?,
     /** The chat's pictures, through core's `file`. */
     val images: AttachmentLoader,
     /** Avatars and community icons, through core's `file`, in caches of their own by drawn size. */
@@ -133,21 +131,23 @@ class ServerSession private constructor(
     /**
      * Ends this server's part of the app; [AppHost]'s engine stays usable. In the app one session
      * lasts the process (only the device tests close one, through [AppHost.close]). [appClosing]:
-     * the app goes with it, so the gateway's room is released after the disconnect.
+     * the app goes with it, so the gateway's room is released after the disconnect. A call of this
+     * server's is left by the engine before its core shuts down; another server's goes on.
      */
     internal fun close(appClosing: Boolean = false) {
         hooks.forEach { it.close() }
-        // Another server's call is not this one's to end.
-        if (device.sessions.all { it === this } || voice.room.value != null) runCatching { device.gateway.disconnect() }
         uploads.close()
         telecom?.close()
-        if (appClosing) device.releaseDevice()
         cues.close()
         events.close()
         scope.cancel()
-        if (appClosing) device.stopEngine()
+        // Waits for the engine to leave this server's call, so before the room and the engine go.
         host.shutdown()
-        device.remove(this, slot)
+        if (appClosing) {
+            device.releaseDevice()
+            device.stopEngine()
+        }
+        device.remove(this)
     }
 
     companion object {
@@ -155,9 +155,21 @@ class ServerSession private constructor(
          * Starts a server's session over [files], on [device]'s engine and settings. Not yet one of
          * [AppHost.sessions]: the caller publishes it ([AppHost.add]), then calls [published].
          *
-         * Call it off the main thread (see [SemaphoreHost.get]).
+         * Call it off the main thread (see [SemaphoreHost.get]). A start that fails leaves nothing
+         * behind: what it attached is undone, its core shut down, and the failure rethrown.
          */
         internal suspend fun open(device: AppHost, serverFiles: ServerFiles): ServerSession {
+            val undo = mutableListOf<() -> Unit>()
+            try {
+                return assemble(device, serverFiles, undo)
+            } catch (failed: Throwable) {
+                undo.asReversed().forEach { step -> runCatching(step) }
+                throw failed
+            }
+        }
+
+        /** [open], adding to [undo] how to take back each thing as it is attached. */
+        private suspend fun assemble(device: AppHost, serverFiles: ServerFiles, undo: MutableList<() -> Unit>): ServerSession {
             val app = device.app
             val engine = device.engine
             val gateway = device.gateway
@@ -178,12 +190,14 @@ class ServerSession private constructor(
                 device.secrets,
                 SystemClock,
                 events,
-                engine,
+                device.callSlot,
             )
+            undo += { started.shutdown() }
+            undo += { modelScope.cancel() }
+            undo += { events.close() }
             val core = unfocusedCore(started)
-            val slot = started.callSlot()
-            device.attachSlot(slot)
             val soundboard = device.bindSoundboard { core.setSoundboardVolume(it.toUInt()) }
+            undo += { soundboard.close() }
             // Core turns this on when a call starts connecting and off when it ends; idle otherwise.
             core.setKeepAwake(KeepAwake(app))
             // Opened files left by an earlier run (another session's, maybe) go first; not another
@@ -215,6 +229,8 @@ class ServerSession private constructor(
                     avatars.retryFailed()
                 }
             }
+            undo += { network?.close() }
+            undo += { uploads.close() }
             // Pictures from other sites: only ever through the library's gate, off until core's rule
             // says otherwise for the account signed in (RemoteContent).
             val pictures = RemotePictureLoader({ url, kind -> started.thirdPartyImage(url, kind.ffi()) }, modelScope, maxSide = { imageSide(app) })
@@ -258,7 +274,9 @@ class ServerSession private constructor(
                 player = SoundPoolCuePlayer(app),
                 joined = { joined(voice.call.value) },
             )
+            undo += { cues.close() }
             val preview = device.bindPreview(cues::preview)
+            undo += { preview.close() }
             // DM rings through the phone's call system (#1008), when it registered; null keeps every ring
             // on the notification path it had before.
             val telecom = TelecomRuntime.platform?.takeIf { TelecomRuntime.registered }?.let { platform ->
@@ -266,6 +284,7 @@ class ServerSession private constructor(
                     app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
                 }
             }
+            undo += { telecom?.close() }
             val telecomFeed = telecom?.let {
                 TelecomFeed(
                     send = { inputs ->
@@ -375,7 +394,7 @@ class ServerSession private constructor(
             val accountNotices = AccountNoticeStore(store.notices, store.session, modelScope) {
                 core.sessionStorage() == SessionStorage.UNAVAILABLE
             }
-            val session = ServerSession(device, started, model, modelScope, events, mainScope, listOfNotNull(network, soundboard, preview), slot, images, avatars, files, saves, voice, incoming, viewerPictures, cues, telecom, uploads, accountNotices)
+            val session = ServerSession(device, started, model, modelScope, events, mainScope, listOfNotNull(network, soundboard, preview), images, avatars, files, saves, voice, incoming, viewerPictures, cues, telecom, uploads, accountNotices)
             telecom?.started(model)
             return session
         }

@@ -8,6 +8,8 @@ package app.semaphorechat.android
 
 import android.app.Application
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.SharedPreferences
 import android.net.ConnectivityManager
 import androidx.test.core.app.ApplicationProvider
 import app.semaphorechat.android.screens.Route
@@ -24,12 +26,20 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowConnectivityManager
+import uniffi.semaphore.ChannelKind
+import uniffi.semaphore.VoiceJoinOptions
+import uniffi.semaphore.VoiceStatus
 import uniffi.semaphore.SessionState
 import uniffi.semaphore_mobile.SecretStore
 
@@ -38,7 +48,7 @@ import uniffi.semaphore_mobile.SecretStore
  * leaves to the app and to the others.
  */
 @RunWith(NativeSharingTestRunner::class)
-@Config(sdk = [34], application = Application::class)
+@Config(sdk = [34], application = Application::class, shadows = [RefusingConnectivity::class])
 class AppHostRobolectricTest {
     private class MemorySecrets : SecretStore {
         val values = ConcurrentHashMap<String, String>()
@@ -56,13 +66,13 @@ class AppHostRobolectricTest {
     private val releases = AtomicInteger()
     private var device: AppHost? = null
 
-    private fun device(): AppHost {
+    private fun device(context: Context = app): AppHost {
         uniffi.semaphore.uniffiCallbackInterfaceCoreListener.register(uniffi.semaphore.UniffiLib)
         uniffi.semaphore.uniffiCallbackInterfaceKeepAwakeHost.register(uniffi.semaphore.UniffiLib)
         uniffi.semaphore.uniffiCallbackInterfaceMediaEngineHost.register(uniffi.semaphore.UniffiLib)
         uniffi.semaphore.uniffiCallbackInterfaceWallClock.register(uniffi.semaphore.UniffiLib)
         uniffi.semaphore_mobile.uniffiCallbackInterfaceSecretStore.register(uniffi.semaphore_mobile.UniffiLib)
-        return AppHost(app, MemorySecrets(), gateway = fake, releaseDevice = { releases.incrementAndGet() })
+        return AppHost(context, MemorySecrets(), gateway = fake, releaseDevice = { releases.incrementAndGet() })
             .also { device = it }
     }
 
@@ -78,6 +88,7 @@ class AppHostRobolectricTest {
 
     @After
     fun stop() {
+        RefusingConnectivity.refusals.set(0)
         device?.close()
     }
 
@@ -132,7 +143,7 @@ class AppHostRobolectricTest {
 
         a.close()
 
-        assertEquals("another server's close leaves the room alone", 0, fake.disconnects)
+        assertEquals("closing without a call leaves the room alone", 0, fake.disconnects)
         assertEquals(listOf(b), device.sessions)
         assertTrue(b.scope.isActive)
         assertTrue(b.host.core().session() !is SessionState.SignedIn)
@@ -142,7 +153,6 @@ class AppHostRobolectricTest {
         device.close()
 
         assertEquals(1, releases.get())
-        assertEquals(1, fake.disconnects)
         assertFalse(b.scope.isActive)
         assertEquals(0, device.networkCallbacks())
         this.device = null
@@ -160,5 +170,146 @@ class AppHostRobolectricTest {
 
         assertTrue(a.host.core().session() is SessionState.SignedIn)
         assertFalse(b.host.core().session() is SessionState.SignedIn)
+    }
+
+    private fun until(what: String, condition: () -> Boolean) {
+        val deadline = System.nanoTime() + 15_000L * 1_000_000
+        while (!condition()) {
+            check(System.nanoTime() < deadline) { "timed out waiting for $what" }
+            Thread.sleep(10)
+        }
+    }
+
+    private fun fakeServer(): String {
+        val server = System.getProperty("semaphore.fakeServer")
+        assumeTrue("android.sh passes the fake server", server != null)
+        return server!!
+    }
+
+    /** Signed in and in a voice channel, as this session's core sees it. */
+    private fun ServerSession.join(server: String) {
+        val core = host.core()
+        if (core.session() !is SessionState.SignedIn) {
+            runBlocking(Dispatchers.Default) { core.signIn(server, "me", "pw") }
+        }
+        fun room() = core.communities().flatMap { core.channels(it.id) }.firstOrNull { it.kind == ChannelKind.VOICE }
+        until("a voice channel") { room() != null }
+        val channel = room()!!.id
+        runBlocking(Dispatchers.Default) {
+            withTimeout(15_000) { core.joinVoiceWith(channel, VoiceJoinOptions(muted = true, deafened = false)) }
+        }
+        until("the call to be connected, as this core hears it") { core.voice().status == VoiceStatus.CONNECTED }
+    }
+
+    private fun AppHost.engineCall() = runBlocking(Dispatchers.Default) { withTimeout(10_000) { engine.callForTest() } }
+
+    @Test(timeout = 90_000)
+    fun aStartThatIsRefusedTheNetworkLeavesNothingAndTheRetryHearsItsCall() {
+        val server = fakeServer()
+        val device = device()
+        RefusingConnectivity.refusals.set(1)
+
+        assertThrows(SecurityException::class.java) { device.openSession() }
+
+        val retried = device.openSession()
+        retried.join(server)
+
+        retried.close()
+        assertEquals("no listener of the failed start keeps the callback", 0, device.networkCallbacks())
+    }
+
+    @Test(timeout = 60_000)
+    fun aStartThatFailsLateTakesBackWhatItAttached() {
+        var refuse = true
+        val context = object : ContextWrapper(app) {
+            override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
+                check(!(refuse && name == PrefsRemoteContent.FILE)) { "no preferences" }
+                return super.getSharedPreferences(name, mode)
+            }
+        }
+        val device = device(context)
+
+        assertThrows(IllegalStateException::class.java) { device.openSession() }
+
+        assertEquals(0, device.networkCallbacks())
+        assertEquals(emptyList<ServerSession>(), device.sessions)
+        refuse = false
+        device.openSession()
+        assertEquals(1, device.networkCallbacks())
+    }
+
+    @Test(timeout = 90_000)
+    fun aSessionOpenedAfterAnothersCallsHearsItsOwn() {
+        val server = fakeServer()
+        val device = device()
+        val first = device.openSession()
+        first.join(server)
+        runBlocking(Dispatchers.Default) { first.host.core().leaveVoice() }
+        first.join(server)
+        first.close()
+
+        device.openSession().join(server)
+    }
+
+    @Test(timeout = 90_000)
+    fun closingTheSessionInACallLeavesIt() {
+        val server = fakeServer()
+        val device = device()
+        val a = device.openSession()
+        val b = device.openSession()
+        a.join(server)
+
+        a.close()
+
+        assertNull("the engine is in no call", device.engineCall())
+        assertEquals(1, fake.disconnects)
+        b.join(server)
+    }
+
+    @Test(timeout = 90_000)
+    fun closingDuringARejoinEndsIt() {
+        val server = fakeServer()
+        val device = device()
+        val a = device.openSession()
+        device.openSession()
+        a.join(server)
+        fake.failConnects = 1_000
+        val before = fake.connects.size
+        fake.drop("UNKNOWN_REASON", rejoinable = true, serverEnded = false)
+        until("a rejoin") { fake.connects.size > before }
+
+        a.close()
+
+        assertNull("the engine is in no call", device.engineCall())
+    }
+
+    @Test(timeout = 90_000)
+    fun closingAnotherSessionLeavesTheCallAlone() {
+        val server = fakeServer()
+        val device = device()
+        val a = device.openSession()
+        val b = device.openSession()
+        a.join(server)
+        val call = device.engineCall()
+
+        b.close()
+
+        assertEquals(call, device.engineCall())
+        assertEquals(0, fake.disconnects)
+        assertEquals(VoiceStatus.CONNECTED, a.host.core().voice().status)
+    }
+}
+
+/** Robolectric's ConnectivityManager, refusing [refusals] default-network callbacks. */
+@Implements(ConnectivityManager::class)
+class RefusingConnectivity : ShadowConnectivityManager() {
+    @Implementation
+    override fun registerDefaultNetworkCallback(callback: ConnectivityManager.NetworkCallback) {
+        if (refusals.getAndUpdate { if (it > 0) it - 1 else 0 } > 0) throw SecurityException("refused")
+        super.registerDefaultNetworkCallback(callback)
+    }
+
+    companion object {
+        val refusals = AtomicInteger()
     }
 }
