@@ -210,7 +210,15 @@ impl TrimTimeline {
                         .id("trim-note")
                         .test_support()
                         .rounded(px(16.))
-                        .child(div().min_w_0().child(text(Variant::Subtitle2, note))),
+                        // Wraps on a narrow window.
+                        .max_w_full()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(text(Variant::Subtitle2, note)),
+                        ),
                 )
             }))
             .on_mouse_down(
