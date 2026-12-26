@@ -109,6 +109,12 @@ export enum ErrorCode {
   DEVICE_LINK_USED = 'DEVICE_LINK_USED',
   /** The code ran out, was refused or closed, or never existed. */
   DEVICE_LINK_EXPIRED = 'DEVICE_LINK_EXPIRED',
+
+  // Custom invite links
+  /** Another community has this name, or it is reserved. */
+  CUSTOM_LINK_TAKEN = 'CUSTOM_LINK_TAKEN',
+  /** A custom link doesn't let anyone make an account on this server. */
+  CUSTOM_LINK_NO_SIGN_UP = 'CUSTOM_LINK_NO_SIGN_UP',
 }
 
 /**
