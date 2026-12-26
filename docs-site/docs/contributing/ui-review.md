@@ -19,7 +19,7 @@ For a change it:
 2. renders them on the merge-base and on your working tree, at phone/tablet/desktop;
 3. pixel-diffs each pair and sorts stories into **changed / new / removed / unchanged**
    (and **unstable**: stories whose difference did not reproduce when captured again);
-4. renders labelled before/after composites narrow enough for a PR description
+4. renders labeled before/after composites narrow enough for a PR description
    (each changed region cropped at up to 1:1, above a full view with the
    changed regions outlined);
 5. optionally publishes the images to the `pr-screenshots` branch and writes a
@@ -245,8 +245,8 @@ it, on both sides, and so does the plain `ux-shots.mjs` sweep.
 ### Diff and classification
 
 [pixelmatch](https://github.com/mapbox/pixelmatch) compares each pair with its
-anti-aliasing detection on (AA pixels never count) and a per-pixel colour
-threshold of 0.03 (pixelmatch's default of 0.1 ignores grey steps below about
+anti-aliasing detection on (AA pixels never count) and a per-pixel color
+threshold of 0.03 (pixelmatch's default of 0.1 ignores gray steps below about
 26/255 — a divider or border opacity tweak; 0.03 still ignores steps below
 about 8/255, and renders are exact run to run). A shot is **changed** when more
 than 24 pixels differ or the page size changed; **new** when the story has no
@@ -343,13 +343,13 @@ Folders of closed PRs are removed automatically by
 - a **daily** run drops every folder whose PR is closed — the safety net for
   closed-PR runs that could not push (pull requests from forks get a read-only
   token; the workflow logs a notice and exits cleanly) or that GitHub
-  cancelled (see below);
+  canceled (see below);
 - it can be run **manually** (Actions → Prune PR screenshots), dry run by default.
 
 The workflow has `contents: write` + `pull-requests: read` only and does
 nothing when the branch doesn't exist yet. Its `concurrency` group runs one
 prune at a time; GitHub keeps only the newest pending run of a group, so when
-several PRs close at once the runs in between are cancelled — the daily run
+several PRs close at once the runs in between are canceled — the daily run
 catches their folders. It runs the same script you can run locally:
 
 ```bash

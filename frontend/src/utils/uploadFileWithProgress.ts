@@ -29,7 +29,7 @@ export interface UploadFileWithProgressOptions {
 /** Thrown when the upload was cancelled through `signal`. */
 export class UploadAbortedError extends Error {
   constructor() {
-    super("Upload cancelled");
+    super("Upload canceled");
     this.name = "UploadAbortedError";
   }
 }

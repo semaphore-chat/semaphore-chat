@@ -89,7 +89,7 @@ let pendingJoin: PendingJoin | null = null;
 /** Thrown inside a join once it has been cancelled; never escapes the join. */
 class JoinCancelledError extends Error {
   constructor() {
-    super('Voice join cancelled');
+    super('Voice join canceled');
     this.name = 'JoinCancelledError';
   }
 }

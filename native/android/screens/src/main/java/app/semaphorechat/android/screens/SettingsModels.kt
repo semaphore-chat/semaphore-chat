@@ -80,15 +80,15 @@ object SettingsText {
     const val UNTIL = "Until"
 
     // Appearance.
-    const val APPEARANCE_DESCRIPTION = "Pick a colour and the app works out the rest. Changes apply as you go."
-    const val COLOUR_HELPER = "Any colour works: the app keeps text readable on it."
-    const val COLOUR_ERROR = "Use a colour like #8e75ff."
+    const val APPEARANCE_DESCRIPTION = "Pick a color and the app works out the rest. Changes apply as you go."
+    const val COLOUR_HELPER = "Any color works: the app keeps text readable on it."
+    const val COLOUR_ERROR = "Use a color like #8e75ff."
     const val MODE = "Mode"
     const val MATCH_SYSTEM = "Match system"
     const val MATCH_SYSTEM_DESCRIPTION = "Follow your device's light or dark setting."
-    const val COLOUR = "Colour"
+    const val COLOUR = "Color"
     const val INTENSITY = "Intensity"
-    const val CUSTOM_COLOUR = "Custom colour"
+    const val CUSTOM_COLOUR = "Custom color"
 
     // Privacy: the web's `PrivacySection.tsx` and desktop's `settings/privacy.rs`, verbatim.
     const val REMOTE_CONTENT_LABEL = "Load pictures and previews from other sites"
@@ -100,7 +100,7 @@ object SettingsText {
     const val PRIVACY_SAVE_FAILED = "Couldn't save the setting. Try again."
 
     // Sessions.
-    const val SESSIONS_DESCRIPTION = "Every device signed in to your account. Sign out of any you do not recognise."
+    const val SESSIONS_DESCRIPTION = "Every device signed in to your account. Sign out of any you do not recognize."
     const val SESSIONS_LOADING = "Loading sessions"
     const val SESSIONS_FAILED = "Couldn't load your sessions."
     const val ALONE = "You are not signed in anywhere else."
@@ -160,10 +160,10 @@ object SettingsText {
 object AboutText {
     const val TITLE = "About"
     const val APP = "Semaphore Chat"
-    const val LICENCE = "Licence: AGPL-3.0-only"
+    const val LICENCE = "License: AGPL-3.0-only"
     const val SOURCE = "Source code"
     const val SOURCE_URL = "https://github.com/semaphore-chat/semaphore-chat"
-    const val THIRD_PARTY = "Third-party licences"
+    const val THIRD_PARTY = "Third-party licenses"
     const val LIBRARIES_TITLE = "Bundled libraries"
     const val LOGGING = "Logging"
     const val DEBUG_LOGGING = "Debug logging"
@@ -173,7 +173,7 @@ object AboutText {
     const val DEBUG_FAILED = "Couldn't change debug logging. Try again."
 
     /** The heading over the full licence texts, below the short list. */
-    const val FULL_LICENCES = "Full licence texts"
+    const val FULL_LICENCES = "Full license texts"
 
     /** The bundled libraries, in the words the About page lists them. */
     val LIBRARIES = listOf(
@@ -417,9 +417,9 @@ class ProfileActions(
 enum class ModeChoice(val label: String) { Light("Light"), Dark("Dark") }
 
 enum class IntensityChoice(val label: String, val description: String) {
-    Minimal("Minimal", "Backgrounds stay close to grey."),
-    Balanced("Balanced", "A soft tint of your colour in the backgrounds."),
-    Vibrant("Vibrant", "A clear tint of your colour everywhere."),
+    Minimal("Minimal", "Backgrounds stay close to gray."),
+    Balanced("Balanced", "A soft tint of your color in the backgrounds."),
+    Vibrant("Vibrant", "A clear tint of your color everywhere."),
 }
 
 /** One of the old shell's named accents, as a ready-made colour (the web's `ACCENT_SWATCHES`). */

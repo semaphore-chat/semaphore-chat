@@ -297,7 +297,7 @@ async fn update_appearance(
         let accent = accent.as_str().into_owned();
         if !stored || row.accent_color != accent {
             row.base_color =
-                crate::appearance::primary(&accent).expect("a known accent has a primary colour");
+                crate::appearance::primary(&accent).expect("a known accent has a primary color");
             row.accent_color = accent;
         }
     }

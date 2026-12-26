@@ -477,7 +477,7 @@ describe('Role colour and grouping', () => {
     const sheet = await screen.findByRole('dialog', { name: `Edit ${name}` });
     return { ...view, sheet };
   };
-  const hexField = (sheet: HTMLElement) => within(sheet).getByRole('textbox', { name: 'Name colour (hex)' });
+  const hexField = (sheet: HTMLElement) => within(sheet).getByRole('textbox', { name: 'Name color (hex)' });
   const groupSwitch = (sheet: HTMLElement) => within(sheet).getByRole('switch', { name: 'Show members separately in the member list' });
   const save = (sheet: HTMLElement) => within(sheet).getByRole('button', { name: 'Save changes' });
   const lastPut = () => requests.filter((r) => r.method === 'PUT').slice(-1)[0]?.body;
@@ -487,7 +487,7 @@ describe('Role colour and grouping', () => {
 
   it('sends only what changed, with what it started from', async () => {
     const { user, sheet } = await openRole('Event host');
-    expect(within(sheet).getByRole('radio', { name: 'No colour' })).toBeChecked();
+    expect(within(sheet).getByRole('radio', { name: 'No color' })).toBeChecked();
     expect(within(sheet).getByRole('group', { name: 'Name preview' })).toHaveTextContent('Dark themeEvent hostLight themeEvent host');
     await user.click(within(sheet).getByRole('radio', { name: 'Blue' }));
     await user.click(save(sheet));
@@ -511,7 +511,7 @@ describe('Role colour and grouping', () => {
   it('a typed hex is sent; text that is not a colour holds Save', async () => {
     const { user, sheet } = await openRole('Event host');
     await user.type(hexField(sheet), '#12');
-    expect(within(sheet).getByText('Enter a colour like #8e75ff.')).toBeInTheDocument();
+    expect(within(sheet).getByText('Enter a color like #8e75ff.')).toBeInTheDocument();
     expect(save(sheet)).toBeDisabled();
     await user.clear(hexField(sheet));
     await user.type(hexField(sheet), '#AA00BB');
@@ -524,7 +524,7 @@ describe('Role colour and grouping', () => {
     roles = roles.map((r) => (r.id === HOST.id ? styled(HOST, '#6fb1f5', false) : r));
     const { user, sheet } = await openRole('Event host');
     expect(within(sheet).getByRole('radio', { name: 'Blue' })).toBeChecked();
-    await user.click(within(sheet).getByRole('radio', { name: 'No colour' }));
+    await user.click(within(sheet).getByRole('radio', { name: 'No color' }));
     expect(hexField(sheet)).toHaveValue('');
     await user.click(save(sheet));
     await waitFor(() => expect(requests.map((r) => r.path)).toContain(PUT));
@@ -608,7 +608,7 @@ describe('Role colour and grouping', () => {
 
   it('the Member role has neither', async () => {
     const { sheet } = await openRole('Member');
-    expect(within(sheet).queryByRole('group', { name: 'Name colour' })).toBeNull();
+    expect(within(sheet).queryByRole('group', { name: 'Name color' })).toBeNull();
     expect(within(sheet).queryByRole('switch', { name: /Show members separately/ })).toBeNull();
   });
 

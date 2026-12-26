@@ -9,7 +9,7 @@ The native apps carry their notices with them:
 | Linux AppImage | The same folder inside the AppImage |
 | Windows installer | `THIRD-PARTY-LICENCES.txt` in the program folder, by default `%LOCALAPPDATA%\Programs\Semaphore` |
 | Windows portable zip | `LICENSE.md` and `THIRD-PARTY-LICENCES.txt` in the zip |
-| Android | In the app's settings, **Third-party licences** |
+| Android | In the app's settings, **Third-party licenses** |
 
 ## FFmpeg (LGPL)
 

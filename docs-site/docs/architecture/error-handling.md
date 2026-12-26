@@ -55,7 +55,7 @@ The failure arrives right away, so a client doesn't have to wait out a timeout. 
 
 ### Retrying safely
 
-Any send, on a socket or over REST (`POST /messages`, `POST /messages/dm`; a thread reply only has the socket), can carry a `clientNonce`: a UUID the client makes for this message. The message and its broadcast carry it back, which is how the sender recognises its own message.
+Any send, on a socket or over REST (`POST /messages`, `POST /messages/dm`; a thread reply only has the socket), can carry a `clientNonce`: a UUID the client makes for this message. The message and its broadcast carry it back, which is how the sender recognizes its own message.
 
 A client that lost an ack, or was suspended mid-send, retries with the same nonce:
 

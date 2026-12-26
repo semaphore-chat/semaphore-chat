@@ -327,7 +327,7 @@ fn render(page: LoopbackPage) -> Vec<u8> {
         ),
         LoopbackPage::Denied => (
             "200 OK",
-            "Sign-in cancelled",
+            "Sign-in canceled",
             "The desktop app wasn\u{2019}t signed in. You can close this tab.",
         ),
         LoopbackPage::BadRequest => (
@@ -465,7 +465,7 @@ mod tests {
                 "HTTP/1.1 200 OK",
                 "You\u{2019}re signed in",
             ),
-            (LoopbackPage::Denied, "HTTP/1.1 200 OK", "Sign-in cancelled"),
+            (LoopbackPage::Denied, "HTTP/1.1 200 OK", "Sign-in canceled"),
             (
                 LoopbackPage::BadRequest,
                 "HTTP/1.1 400 Bad Request",

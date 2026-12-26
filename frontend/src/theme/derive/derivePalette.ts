@@ -71,10 +71,10 @@ export function derivePalette(
   intensity: IntensityName,
 ): Palette {
   if (!Object.prototype.hasOwnProperty.call(colourParams.modes, mode)) {
-    throw new RangeError(`unknown colour mode: ${String(mode)}`);
+    throw new RangeError(`unknown color mode: ${String(mode)}`);
   }
   if (!Object.prototype.hasOwnProperty.call(colourParams.intensity, intensity)) {
-    throw new RangeError(`unknown colour intensity: ${String(intensity)}`);
+    throw new RangeError(`unknown color intensity: ${String(intensity)}`);
   }
   const p = colourParams.modes[mode];
   const direction = mode === 'dark' ? 1 : -1;

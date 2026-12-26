@@ -456,10 +456,10 @@ describe('User settings: Appearance', () => {
   it('any other colour saves as the base colour; the old shell shows its nearest accent', async () => {
     const { user } = renderAt('/settings/appearance');
     await waitFor(() => expect(screen.getByTestId('classic')).toHaveTextContent('purple'));
-    const hex = await screen.findByRole('textbox', { name: /Colour \(hex\)/ });
+    const hex = await screen.findByRole('textbox', { name: /Color \(hex\)/ });
     await user.clear(hex);
     await user.type(hex, '#12345');
-    expect(screen.getByText('Enter a colour like #8e75ff.')).toBeInTheDocument();
+    expect(screen.getByText('Enter a color like #8e75ff.')).toBeInTheDocument();
     await user.type(hex, '6');
     await waitFor(() => expect(last()).toEqual({ method: 'PATCH', path: 'appearance', body: { baseColor: '#123456' } }));
     expect(screen.getByTestId('classic')).toHaveTextContent(`${nearestAccent('#123456')} #123456`);

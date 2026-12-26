@@ -84,7 +84,7 @@ describe('ColourField', () => {
     await user.type(field, '#12');
     expect(onChange).not.toHaveBeenCalled();
     expect(field).toHaveAttribute('aria-invalid', 'true');
-    expect(screen.getByText('Enter a colour like #8e75ff.')).toBeInTheDocument();
+    expect(screen.getByText('Enter a color like #8e75ff.')).toBeInTheDocument();
     await user.type(field, '3');
     // #123 is a colour (#112233) but may be on its way to six digits: not yet.
     expect(onChange).not.toHaveBeenCalled();
@@ -92,7 +92,7 @@ describe('ColourField', () => {
     expect(onChange).toHaveBeenCalledTimes(1);
     expect(onChange).toHaveBeenLastCalledWith('#123456');
     expect(field).toHaveValue('#123456');
-    expect(screen.queryByText('Enter a colour like #8e75ff.')).toBeNull();
+    expect(screen.queryByText('Enter a color like #8e75ff.')).toBeNull();
     // No swatch is that colour.
     for (const radio of screen.getAllByRole('radio')) expect(radio).not.toBeChecked();
   });

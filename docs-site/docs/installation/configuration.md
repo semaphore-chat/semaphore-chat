@@ -20,7 +20,7 @@ Copy `backend/env.sample` to `backend/.env` to get started.
 !!! note "`DATABASE_URL` options: SSL and connection pool"
     The backend connects through node-postgres (`pg`), which reads the options in the URL differently from the Prisma 6 query engine that earlier releases used:
 
-    - **SSL certificates are verified.** `sslmode=require`, `prefer` and `verify-ca` behave like `verify-full`: the server certificate must chain to a trusted CA and match the hostname. Before, `sslmode=require` encrypted without checking the certificate. If your database uses a self-signed or private-CA certificate, mount the CA certificate into the container and add `sslrootcert=/path/to/ca.pem` to the URL; the certificate must also name the host in the URL. To check the CA but not the hostname, use `uselibpqcompat=true&sslmode=verify-ca&sslrootcert=/path/to/ca.pem`. To encrypt without verifying (the old behaviour, not recommended), use `sslmode=no-verify`.
+    - **SSL certificates are verified.** `sslmode=require`, `prefer` and `verify-ca` behave like `verify-full`: the server certificate must chain to a trusted CA and match the hostname. Before, `sslmode=require` encrypted without checking the certificate. If your database uses a self-signed or private-CA certificate, mount the CA certificate into the container and add `sslrootcert=/path/to/ca.pem` to the URL; the certificate must also name the host in the URL. To check the CA but not the hostname, use `uselibpqcompat=true&sslmode=verify-ca&sslrootcert=/path/to/ca.pem`. To encrypt without verifying (the old behavior, not recommended), use `sslmode=no-verify`.
     - **Pool:** each backend process opens at most 10 connections. The backend no longer reads `connection_limit`, `pool_timeout`, `sslaccept` or `schema` from the URL. Keep the tables in the default `public` schema.
 
 !!! danger "Secrets are checked at startup"
@@ -129,7 +129,7 @@ Snapshot and clip copies work in `_replay-work/` under `REPLAY_SEGMENTS_PATH`, a
 
 ### Reverse proxy
 
-If Semaphore Chat runs behind a reverse proxy (Nginx, Traefik, Caddy, a cloud load balancer, etc.), set `TRUST_PROXY` so that rate-limiting (WebSocket connections included), session IPs and refresh token checks use the real client address instead of the proxy's. (A refresh token presented again moments after it was rotated is only honoured for the client that rotated it, by IP address and user agent. Without `TRUST_PROXY`, every client has the proxy's address and only the user agent tells them apart.)
+If Semaphore Chat runs behind a reverse proxy (Nginx, Traefik, Caddy, a cloud load balancer, etc.), set `TRUST_PROXY` so that rate-limiting (WebSocket connections included), session IPs and refresh token checks use the real client address instead of the proxy's. (A refresh token presented again moments after it was rotated is only honored for the client that rotated it, by IP address and user agent. Without `TRUST_PROXY`, every client has the proxy's address and only the user agent tells them apart.)
 
 Set it to the exact number of reverse proxy hops in front of the backend, usually `1`. Never set it higher than the real count, and never to `true`. The backend then takes the client address from the `X-Forwarded-For` header, so its port must only be reachable through the proxy. A client that reaches the backend directly can put any IP in that header. With Docker Compose, publish the backend port on `127.0.0.1` only (`"127.0.0.1:3000:3000"`), or not at all.
 

@@ -59,7 +59,7 @@ export class UpdateAppearanceSettingsDto {
   @ValidateIf((_, value) => value !== undefined)
   @IsString()
   @Matches(/^#[0-9a-fA-F]{6}$/, {
-    message: 'baseColor must be a #rrggbb colour',
+    message: 'baseColor must be a #rrggbb color',
   })
   @Transform(({ value }: { value: unknown }) =>
     typeof value === 'string' ? value.toLowerCase() : value,

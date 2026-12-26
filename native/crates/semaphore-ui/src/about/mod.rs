@@ -138,7 +138,7 @@ impl Render for AboutDialog {
         };
         let licences = self.licences.clone().map(|path| {
             let view = view.clone();
-            crate::kit::link("about-licences", "Open licences", cx, move |_, cx| {
+            crate::kit::link("about-licences", "Open licenses", cx, move |_, cx| {
                 view.update(cx, |_, cx| cx.emit(AboutEvent::OpenUrl(path.to_string())))
                     .ok();
             })

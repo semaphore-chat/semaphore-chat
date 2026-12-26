@@ -532,7 +532,7 @@ impl CallCard {
         }
         let said = if place.minimised != self.place.minimised {
             Some(if place.minimised {
-                "The card is minimised to a pill. Press Enter to expand it".to_owned()
+                "The card is minimized to a pill. Press Enter to expand it".to_owned()
             } else {
                 "The card is expanded".to_owned()
             })
@@ -671,7 +671,7 @@ impl CallCard {
                 IconButton::new(
                     "call-card-minimise",
                     LoungeIcon::Minus,
-                    format!("Minimise {label}"),
+                    format!("Minimize {label}"),
                 )
                 .small()
                 .variant(IconButtonVariant::Soft)
@@ -741,7 +741,7 @@ impl CallCard {
             .test_support()
             .role(Role::Group)
             .aria_label(format!(
-                "{label}, minimised. Arrow keys move it, Enter expands it"
+                "{label}, minimized. Arrow keys move it, Enter expands it"
             ))
             .track_focus(&self.focus)
             .absolute()

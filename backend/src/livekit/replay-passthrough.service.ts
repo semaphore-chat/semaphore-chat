@@ -1510,7 +1510,7 @@ export class ReplayPassthroughService implements OnModuleDestroy {
       );
       if (gaveUp === 'OK') {
         throw new ClipAbandonedError(
-          'it took too long, so it was cancelled (nothing was saved or posted)',
+          'it took too long, so it was canceled (nothing was saved or posted)',
         );
       }
       return (await job.waitUntilFinished(queueEvents, CLIP_LATE_WAIT_MS)) as T;

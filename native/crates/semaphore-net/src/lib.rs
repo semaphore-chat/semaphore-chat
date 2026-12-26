@@ -42,7 +42,7 @@ static ANDROID_INITIALISED: AtomicBool = AtomicBool::new(false);
 fn ensure_tls_ready(is_android: bool, initialised: bool) -> Result<(), CoreError> {
     if is_android && !initialised {
         return Err(CoreError::Failed {
-            message: "TLS isn't initialised: call init_android first".to_owned(),
+            message: "TLS isn't initialized: call init_android first".to_owned(),
         });
     }
     Ok(())

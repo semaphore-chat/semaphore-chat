@@ -31,7 +31,7 @@ pub enum CoreError {
     #[error("{message}")]
     Failed { message: String },
     /// The user called it off (a closed screen picker): not a failure, nothing to report.
-    #[error("{what} was cancelled")]
+    #[error("{what} was canceled")]
     Cancelled { what: String },
     /// The server (or core, on its behalf) refused the request and said why: show `message` as
     /// it is. `code` is the server's `ErrorCode` (`MESSAGE_TOO_LONG`), kept verbatim.
@@ -649,7 +649,7 @@ mod error_tests {
         assert_eq!(server(403, "No").line_or("Couldn't save"), "No");
         assert_eq!(
             CoreError::Cancelled { what: "it".into() }.line_or("x"),
-            "it was cancelled"
+            "it was canceled"
         );
     }
 

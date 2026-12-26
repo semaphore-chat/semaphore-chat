@@ -34,7 +34,7 @@ const PEOPLE_NAMES: [&str; 9] = [
 ];
 
 /// What the hex field says while it holds something that is not a colour.
-pub const COLOUR_INVALID: &str = "Enter a colour like #8e75ff.";
+pub const COLOUR_INVALID: &str = "Enter a color like #8e75ff.";
 
 /// A ready-made colour: `#rrggbb` and the name a screen reader and the tooltip say.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -146,7 +146,7 @@ object UpdateText {
     const val FAILED = "The update failed"
 
     /** The desktop's words for the same refusal, about installing rather than restarting. */
-    const val LEAVE_CALL = "Leave the call first: installing now would end it. Try again afterwards."
+    const val LEAVE_CALL = "Leave the call first: installing now would end it. Try again afterward."
     const val INSTALL_TITLE = "Install update?"
     const val UPLOAD_RUNNING = "An upload is still running."
     const val INSTALL = "Install"

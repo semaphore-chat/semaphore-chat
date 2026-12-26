@@ -26,7 +26,7 @@ Every file, with its version in the name, is on the [latest release page](https:
         Some Windows 11 computers have **Smart App Control** turned on. It blocks apps that are not code-signed, and
         Windows has no way to allow just one. Use Semaphore Chat in your browser instead: Chrome and Edge can install it
         as an app from the address bar. Turning Smart App Control off would let the app run, but Windows then stops
-        blocking other unrecognised programs too.
+        blocking other unrecognized programs too.
 
 === "Linux (AppImage)"
 

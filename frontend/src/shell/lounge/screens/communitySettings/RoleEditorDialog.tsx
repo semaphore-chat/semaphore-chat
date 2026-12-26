@@ -52,7 +52,7 @@ import { logger } from '../../../../utils/logger';
 const PRESET_NAMES = ['Pink', 'Orange', 'Gold', 'Lime', 'Green', 'Teal', 'Blue', 'Periwinkle', 'Purple'];
 const ROLE_COLOUR_SWATCHES = PEOPLE_COLOURS.map((value, index) => ({ value: value.toLowerCase(), label: PRESET_NAMES[index] }));
 
-const CHANGED_ELSEWHERE_MESSAGE = "Someone else changed this role's colour or grouping. Saving again replaces their change with yours.";
+const CHANGED_ELSEWHERE_MESSAGE = "Someone else changed this role's color or grouping. Saving again replaces their change with yours.";
 
 function PersonAvatar({ person }: { person: CommunityPerson }): JSX.Element {
   const { blobUrl } = useAuthenticatedImage(person.avatarFileId);
@@ -320,7 +320,7 @@ export function RoleEditorDialog({ communityId, role, open, onClose, canAssign }
           <Alert severity="danger" action={{ label: 'Use theirs', onClick: useTheirs }}>
             <Text as="p">{CHANGED_ELSEWHERE_MESSAGE}</Text>
             <Text as="p">
-              Now saved: {base.colour ?? 'no colour'}, {base.hoist ? 'shown separately' : 'not shown separately'}.
+              Now saved: {base.colour ?? 'no color'}, {base.hoist ? 'shown separately' : 'not shown separately'}.
             </Text>
           </Alert>
         )}
@@ -346,8 +346,8 @@ export function RoleEditorDialog({ communityId, role, open, onClose, canAssign }
               Appearance
             </Text>
             <ColourField
-              label="Name colour"
-              noneLabel="No colour"
+              label="Name color"
+              noneLabel="No color"
               value={colour}
               onChange={setColour}
               onInvalidChange={setColourInvalid}

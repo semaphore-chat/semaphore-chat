@@ -57,7 +57,7 @@ test.describe('The Lounge user settings', () => {
 
   test('Appearance: a free colour is saved as the base colour, with its nearest accent', async ({ browser, request }, testInfo) => {
     const { user, page, context } = await openSettings(browser, request, '/settings/appearance');
-    const hex = page.getByRole('textbox', { name: 'Colour (hex)' });
+    const hex = page.getByRole('textbox', { name: 'Color (hex)' });
     await expect(hex).toBeVisible(EVENTUAL);
     const patched = page.waitForResponse((res) => res.url().endsWith('/api/appearance-settings') && res.request().method() === 'PATCH');
     await hex.fill('#123456');

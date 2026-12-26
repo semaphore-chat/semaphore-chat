@@ -104,14 +104,14 @@ The same app on your phone: install it to your home screen as a PWA and get push
 
 ## Themes
 
-Light and dark modes, twelve accent colours and three intensity levels.
+Light and dark modes, twelve accent colors and three intensity levels.
 
 <div class="grid tour-desktop" markdown>
 
-![The #dev channel of Lumen Studio, a product team's community, in the light theme with a violet accent: a pull-request link preview, a code block and a five-reply thread.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/chat-light-desktop.webp){ loading=lazy data-gallery="themes" data-title="Light and dark themes with twelve accent colours" }
+![The #dev channel of Lumen Studio, a product team's community, in the light theme with a violet accent: a pull-request link preview, a code block and a five-reply thread.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/chat-light-desktop.webp){ loading=lazy data-gallery="themes" data-title="Light and dark themes with twelve accent colors" }
 
 ![A direct message conversation in the light theme.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/dms-light-desktop.webp){ loading=lazy data-gallery="themes" data-title="Direct messages in the light theme" }
 
-![The "Launch crew" group direct message in the dark theme with a teal accent and vibrant intensity.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/dms-accent-desktop.webp){ loading=lazy data-gallery="themes" data-title="Every accent colour works in both modes" }
+![The "Launch crew" group direct message in the dark theme with a teal accent and vibrant intensity.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/dms-accent-desktop.webp){ loading=lazy data-gallery="themes" data-title="Every accent color works in both modes" }
 
 </div>

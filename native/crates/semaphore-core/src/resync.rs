@@ -959,7 +959,7 @@ impl Drop for LoadGuard {
 
 fn cancelled() -> CoreError {
     CoreError::Failed {
-        message: "the load was cancelled".into(),
+        message: "the load was canceled".into(),
     }
 }
 

@@ -50,7 +50,7 @@ Delete {}? This can't be undone.
 Description must be {} characters or fewer
 Emoji must not exceed 16 characters
 End of the log
-Enter a colour like #8e75ff.
+Enter a color like #8e75ff.
 Enter a whole number of GB
 Enter your account email and we'll send you a link to reset your password.
 Everyone reads. Only chosen roles post or react.
@@ -119,7 +119,7 @@ Password must be at most 128 characters
 Permissions you don't have are off: you can only grant what you hold.
 Pick a channel on the left.
 Pick a channel or a room on the left.
-Pick a colour and the app works out the rest. Changes apply as you go.
+Pick a color and the app works out the rest. Changes apply as you go.
 Play a sound when a notification arrives.
 Quota must be at least {} GB
 Records more detail for 24 hours. Logs stay on this device.
@@ -145,8 +145,8 @@ Show members separately in the member list
 Show the message from {}
 Shown in the moderation log
 Shows link pictures, site icons, GIFs and webhook avatars automatically. Turn this off to keep other sites from seeing your IP address: links then show their text only.
-Sign-in was cancelled in the browser.
-Someone else changed this role's colour or grouping. Saving again replaces their change with yours.
+Sign-in was canceled in the browser.
+Someone else changed this role's color or grouping. Saving again replaces their change with yours.
 Someone joins or leaves
 Something went wrong. Please try again.
 Sound is too large. Maximum size is 1MB.

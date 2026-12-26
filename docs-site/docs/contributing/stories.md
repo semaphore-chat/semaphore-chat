@@ -87,8 +87,8 @@ React and the fixtures, never `@mui/*` or `@emotion/*`: the lint rule applies to
 
 ## Real-browser tests for the kit
 
-jsdom does not lay out, evaluate media queries, honour `inert` or trap focus the
-way a browser does, so a few kit behaviours are tested with Playwright against
+jsdom does not lay out, evaluate media queries, honor `inert` or trap focus the
+way a browser does, so a few kit behaviors are tested with Playwright against
 the stories themselves. The specs live in `frontend/browser-tests/`
 (config `frontend/playwright.kit.config.ts`); each opens a story with
 `openStory(page, '<story-id>', { width, height })` from `browser-tests/story.ts`
@@ -223,9 +223,9 @@ import { bigCommunityScenario } from '../fixtures/scenarios';
 export const Failed = defineComponent(bigCommunityScenario, () => <LoadFailedScreen />, { maxWidth: false });
 ```
 
-Component stories keep the theme's default accent colour, because nothing
+Component stories keep the theme's default accent color, because nothing
 applies the scenario's appearance settings without the shell. A component story
-and a screen story of the same UI can differ in accent colour; that's
+and a screen story of the same UI can differ in accent color; that's
 expected.
 
 ## Edge-case stories
@@ -401,7 +401,7 @@ make sure a story shows each one that could break:
 - [ ] Phone, tablet and desktop (automatic), a narrow phone column when the
       layout is tight, and a `*Keyboard` story when the composer or bottom UI
       matters with the keyboard open.
-- [ ] Dark (the default) and light, when colours are involved.
+- [ ] Dark (the default) and light, when colors are involved.
 - [ ] Offline, disconnected or connected to voice, when the UI reacts to them.
 - [ ] States behind an interaction: open menus, drawers, dialogs, typed
       drafts.

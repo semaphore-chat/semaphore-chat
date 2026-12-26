@@ -38,7 +38,7 @@ pub trait SocialBackend: Send + Sync {
         Err(unsupported("declining friend requests"))
     }
     async fn friends_controller_cancel_friend_request(&self, _id: String) -> BackendResult<()> {
-        Err(unsupported("cancelling friend requests"))
+        Err(unsupported("canceling friend requests"))
     }
     async fn friends_controller_remove_friend(&self, _id: String) -> BackendResult<()> {
         Err(unsupported("removing friends"))

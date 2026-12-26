@@ -55,7 +55,7 @@ fun parseHex(text: String): String? {
 private fun swatchColour(hex: String): Color = rgbaColour((hex.removePrefix("#").toLong(16) shl 8) or 0xFF)
 
 /** The text under the hex field while it holds something that is not a colour. */
-const val COLOUR_INVALID = "Enter a colour like #8e75ff."
+const val COLOUR_INVALID = "Enter a color like #8e75ff."
 
 /**
  * A colour (the web kit's `ColourField`): a row of ready-made swatches, "no colour" when

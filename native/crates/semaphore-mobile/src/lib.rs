@@ -401,7 +401,7 @@ impl MobileHost {
         }));
         let bytes = (&mut fetching.0)
             .await
-            .map_err(|_| refused("the fetch was cancelled".into()))?
+            .map_err(|_| refused("the fetch was canceled".into()))?
             .map_err(refused)?;
         // At the point of return: the setting as it is now, and unchanged since the fetch began.
         let current = lock(&self.previews);
