@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Generate the design token outputs from `design/tokens.json`, `design/colour.json`
-and the behaviour patterns in `design/behaviour/`.
+"""Generate the design token outputs from `design/tokens.json`, `design/colour.json`,
+`design/themes.json` and the behaviour patterns in `design/behaviour/`.
 
 `design/tokens.json` is the single source of truth for spacing, radii,
 control sizes, fonts, text styles, shadows, motion, breakpoints, layout, icon, avatar
 sizes, border widths and state alphas; `design/colour.json` holds the
-parameters of the palette derivation. This program validates both and renders
+parameters of the palette derivation and `design/themes.json` the named themes. This program validates both and renders
 every registered output. Generated files are never edited by hand: fix the
 source or the renderer and re-run
 
@@ -53,12 +53,16 @@ ROLES = [
     "danger",
     "onDanger",
     "scrim",
+    "frame",
+    "frameEnd",
+    "edge",
 ]
 
 ROOT = Path(__file__).resolve().parents[2]
 # Relative to the repo root, so `run` can read it below any checkout.
 SOURCE = Path("design") / "tokens.json"
 COLOUR_SOURCE = Path("design") / "colour.json"
+THEMES_SOURCE = Path("design") / "themes.json"
 
 # Source order is the order the renderers emit.
 GROUPS = (
@@ -112,7 +116,18 @@ COLOUR_FIELDS = (
     "status",
     "people",
     "modes",
+    "shades",
+    "customTint",
+    "theme",
+    "accentMovedL",
 )
+# The roles a shade may replace: all of them, except `normal`, which replaces none.
+SHADE_ROLES = ("ground", "surface", "fill", "hairline")
+CHROMA_TINT_MAX = 100.0
+THEME_REQUIRED = ("id", "name", "mode", "base", "accent", "tint", "line")
+THEME_OPTIONAL = ("shade", "frame", "contrast", "older")
+# A stored theme name: what the server accepts.
+THEME_ID = re.compile(r"[a-z][a-z0-9-]{0,31}")
 COLOUR_INTENSITIES = ("minimal", "balanced", "vibrant")
 COLOUR_STATUS = ("positive", "warning", "danger")
 COLOUR_MODES = ("dark", "light")
@@ -148,7 +163,7 @@ CHROMA_MAX = 0.4
 USAGE = "usage: gen_tokens.py [--check]"
 
 # Output path relative to the repo root -> renderer taking the loaded source
-# documents (`{"tokens": ..., "colour": ..., "icons": ...}`).
+# documents (`{"tokens": ..., "colour": ..., "themes": ..., "icons": ...}`).
 # The TypeScript, Rust and Kotlin renderers register themselves here; `run`
 # merges in the icon set's outputs, whose paths depend on the loaded icons.
 OUTPUTS: dict[Path, Callable[[dict], str]] = {}
@@ -269,7 +284,89 @@ def validate_colour(data: object) -> dict:
     modes = _exact("colour.modes", data["modes"], COLOUR_MODES)
     for name in COLOUR_MODES:
         _colour_mode(f"colour.modes.{name}", modes[name])
+    _shades(data)
+    _numbers("colour.customTint", data["customTint"], (CHROMA_TINT_MAX, CHROMA_TINT_MAX))
+    if data["customTint"][0] >= data["customTint"][1]:
+        _fail("colour.customTint", f"expected lo < hi, got {data['customTint']!r}")
+    theme = _exact("colour.theme", data["theme"], ("accentL", "frameL"))
+    for name in ("accentL", "frameL"):
+        ranges = _exact(f"colour.theme.{name}", theme[name], COLOUR_MODES)
+        for mode in COLOUR_MODES:
+            path = f"colour.theme.{name}.{mode}"
+            _numbers(path, ranges[mode], (LIGHTNESS_MAX, LIGHTNESS_MAX))
+            if ranges[mode][0] >= ranges[mode][1]:
+                _fail(path, f"expected lo < hi, got {ranges[mode]!r}")
+    _positive("colour.accentMovedL", data["accentMovedL"])
     return data
+
+
+def _shades(data: dict) -> None:
+    shades = _exact("colour.shades", data["shades"], COLOUR_MODES)
+    for mode in COLOUR_MODES:
+        ladders = _mapping(f"colour.shades.{mode}", shades[mode])
+        if ladders.get("normal") != {}:
+            _fail(f"colour.shades.{mode}.normal", "expected {}, the mode's own lightnesses")
+        for name, ladder in ladders.items():
+            path = f"colour.shades.{mode}.{name}"
+            _key(path, name)
+            if name == "normal":
+                continue
+            ladder = _exact(path, ladder, SHADE_ROLES)
+            for role in SHADE_ROLES:
+                _numbers(f"{path}.{role}", ladder[role], (LIGHTNESS_MAX, CHROMA_MAX))
+
+
+def validate_themes(data: object, colour: dict) -> list[dict]:
+    """Check the parsed theme recipes against the schema and return the list of them."""
+    themes = _exact("themes", data, ("themes",))["themes"]
+    if not isinstance(themes, list) or not themes:
+        _fail("themes.themes", f"expected a list of themes, got {themes!r}")
+    seen: set[str] = set()
+    names: set[str] = set()
+    for index, theme in enumerate(themes):
+        path = f"themes[{index}]"
+        theme = _mapping(path, theme)
+        for key in THEME_REQUIRED:
+            if key not in theme:
+                _fail(f"{path}.{key}", "missing")
+        for key in theme:
+            if key not in THEME_REQUIRED + THEME_OPTIONAL:
+                _fail(f"{path}.{key}", "unknown field")
+        ident = theme["id"]
+        if not isinstance(ident, str) or not THEME_ID.fullmatch(ident):
+            _fail(f"{path}.id", f"expected a name matching {THEME_ID.pattern}, got {ident!r}")
+        if ident in seen:
+            _fail(f"{path}.id", f"duplicate id {ident!r}")
+        seen.add(ident)
+        path = f"themes.{ident}"
+        for key in ("name", "line"):
+            if not isinstance(theme[key], str) or not theme[key].strip():
+                _fail(f"{path}.{key}", f"expected text, got {theme[key]!r}")
+        if theme["name"] in names:
+            _fail(f"{path}.name", f"duplicate name {theme['name']!r}")
+        names.add(theme["name"])
+        mode = theme["mode"]
+        if mode not in COLOUR_MODES:
+            _fail(f"{path}.mode", f"expected dark or light, got {mode!r}")
+        for key in ("base", "accent"):
+            _hex_colour(f"{path}.{key}", theme[key])
+        _positive(f"{path}.tint", theme["tint"])
+        if theme.get("shade", "normal") not in colour["shades"][mode]:
+            _fail(f"{path}.shade", f"unknown {mode} shade {theme['shade']!r}")
+        if "frame" in theme:
+            frame = theme["frame"]
+            if not isinstance(frame, list) or len(frame) not in (1, 2):
+                _fail(f"{path}.frame", f"expected one or two colours, got {frame!r}")
+            for value in frame:
+                _hex_colour(f"{path}.frame", value)
+        if theme.get("contrast", "high") != "high":
+            _fail(f"{path}.contrast", f"expected 'high' or nothing, got {theme['contrast']!r}")
+        if "older" in theme:
+            older = theme["older"]
+            if not isinstance(older, list) or len(older) != 2 or older[1] not in COLOUR_INTENSITIES:
+                _fail(f"{path}.older", f"expected [colour, intensity], got {older!r}")
+            _hex_colour(f"{path}.older", older[0])
+    return themes
 
 
 def _fields(path: str, value: object, expected: tuple[str, ...]) -> dict:
@@ -428,6 +525,11 @@ def load(path: Path) -> dict:
 def load_colour(path: Path) -> dict:
     """Parse and validate `design/colour.json`; raise `TokenError` when it is wrong."""
     return validate_colour(_read_json(path))
+
+
+def load_themes(path: Path, colour: dict) -> list[dict]:
+    """Parse and validate `design/themes.json`; raise `TokenError` when it is wrong."""
+    return validate_themes(_read_json(path), colour)
 
 
 def fmt_num(value: int | float) -> str:
@@ -992,6 +1094,11 @@ def _rs_number_list(values: list[int | float]) -> str:
     return "[" + ", ".join(_rs_float(value) for value in values) + "]"
 
 
+def _shade_names(colour: dict) -> list[str]:
+    """Every shade of either mode, once each."""
+    return list(dict.fromkeys(name for mode in COLOUR_MODES for name in colour["shades"][mode]))
+
+
 def render_colour_params_ts(sources: dict) -> str:
     """Render the derivation parameters for the web client: tuples, `as const`."""
     colour = sources["colour"]
@@ -1006,7 +1113,26 @@ def render_colour_params_ts(sources: dict) -> str:
         + ", ".join(_ts_string(i) for i in COLOUR_INTENSITIES)
         + "] as const;"
     )
+    shades = _shade_names(colour)
+    lines.append(
+        "export const colourShades = [" + ", ".join(_ts_string(n) for n in shades) + "] as const;"
+    )
     lines.extend(["", "export const colourParams = {"])
+    lines.append(f"  accentMovedL: {fmt_num(colour['accentMovedL'])},")
+    lines.append(f"  customTint: {_number_list(colour['customTint'])},")
+    lines.append("  themeAccentL: {")
+    lines.extend(
+        f"    {mode}: {_number_list(colour['theme']['accentL'][mode])}," for mode in COLOUR_MODES
+    )
+    lines.append("  },")
+    lines.append("  shades: {")
+    for mode in COLOUR_MODES:
+        lines.append(f"    {mode}: {{")
+        for name, ladder in colour["shades"][mode].items():
+            pairs = ", ".join(f"{role}: {_number_list(ladder[role])}" for role in ladder)
+            lines.append(f"      {name}: {{{' ' + pairs + ' ' if pairs else ''}}},")
+        lines.append("    },")
+    lines.append("  },")
     lines.append(f"  chromaReference: {fmt_num(colour['chromaReference'])},")
     lines.append("  intensity: {")
     lines.extend(
@@ -1099,6 +1225,9 @@ def render_colour_params_rs(sources: dict) -> str:
         "/// `colour.paper`: the OKLab lightness and chroma of the light paper.",
         f"pub const PAPER: [f64; 2] = {paper};",
         "",
+        "/// `colour.accentMovedL`: how far in OKLab lightness an accent has moved before it shows.",
+        f"pub const ACCENT_MOVED_L: f64 = {_rs_float(colour['accentMovedL'])};",
+        "",
         "/// `colour.status`: positive, warning and danger as `0xRRGGBB`.",
         f"pub const STATUS: [u32; 3] = [{status}];",
         "",
@@ -1131,6 +1260,37 @@ def render_colour_params_rs(sources: dict) -> str:
             f"    {field}: {_rs_number_list(mode[source])}," for field, source, _ in RS_MODE_PARAMS
         )
         lines.append("};")
+    lines.extend(
+        [
+            "",
+            "/// The range a custom look's tint is clamped to (`colour.customTint`).",
+            f"pub const CUSTOM_TINT: [f64; 2] = {_rs_number_list(colour['customTint'])};",
+        ]
+    )
+    for mode in COLOUR_MODES:
+        lines.extend(
+            [
+                "",
+                f"/// The {mode} accent lightness range of themes and custom looks.",
+                f"pub const {mode.upper()}_THEME_ACCENT_L: [f64; 2] = "
+                f"{_rs_number_list(colour['theme']['accentL'][mode])};",
+            ]
+        )
+    for mode in COLOUR_MODES:
+        names = [n for n in colour["shades"][mode] if n != "normal"]
+        lines.extend(
+            [
+                "",
+                f"/// The {mode} mode's shades besides normal: ground, surface, fill, hairline.",
+                "#[rustfmt::skip]",
+                f"pub const {mode.upper()}_SHADES: [(&str, [[f64; 2]; 4]); {len(names)}] = [",
+            ]
+        )
+        for name in names:
+            ladder = colour["shades"][mode][name]
+            pairs = ", ".join(_rs_number_list(ladder[role]) for role in SHADE_ROLES)
+            lines.append(f'    ("{name}", [{pairs}]),')
+        lines.append("];")
     return "\n".join(lines) + "\n"
 
 
@@ -1148,12 +1308,12 @@ def render_colour_vectors_rs(sources: dict) -> str:
         "",
         "//! The shared palette vectors, generated from `design/colour.json`.",
         "//!",
-        "//! Each row is a base, a mode, an intensity and its 16 roles in `ROLES` order.",
+        f"//! Each row is a base, a mode, an intensity and its {len(ROLES)} roles in `ROLES` order.",
         "",
         "/// Every base x mode x intensity, in `design/vectors/colour.json` order.",
         "#[rustfmt::skip]",
         "pub(crate) const VECTORS: "
-        "&[(&str, crate::Mode, crate::Intensity, [u32; 16])] = &[",
+        f"&[(&str, crate::Mode, crate::Intensity, [u32; {len(ROLES)}])] = &[",
     ]
     for vector in colour_vectors(sources):
         lines.append(
@@ -1169,6 +1329,299 @@ def render_colour_vectors_rs(sources: dict) -> str:
 
 
 OUTPUTS[COLOUR_RS_VECTORS_OUTPUT] = render_colour_vectors_rs
+
+CUSTOM_VECTORS_OUTPUT = Path("design") / "vectors" / "custom-colour.json"
+CUSTOM_TS_OUTPUT = Path("frontend/src/theme/generated/customColourVectors.ts")
+CUSTOM_RS_OUTPUT = Path("native/crates/semaphore-design/src/custom_colour_vectors.rs")
+# (base, accent): one colour twice, black, white, mid grey and the pure hues on each other,
+# the default, and two ordinary pairs.
+CUSTOM_VECTOR_PAIRS = [
+    ("#8E75FF", "#8E75FF"),
+    ("#000000", "#000000"),
+    ("#ffffff", "#ffffff"),
+    ("#808080", "#808080"),
+    ("#ffff00", "#ffff00"),
+    ("#0000ff", "#0000ff"),
+    ("#000000", "#ffffff"),
+    ("#ffffff", "#000000"),
+    ("#ffff00", "#0000ff"),
+    ("#0000ff", "#ffff00"),
+    ("#1e3a5f", "#ffb547"),
+    ("#10b981", "#5a3420"),
+]
+
+
+# Every third one pairs with every shade: below and above the clamp, its ends, and tints that are
+# not whole numbers.
+CUSTOM_VECTOR_TINTS = [0.5, 1, 1.7, 2.5, 2.6, 3.3333333333333335, 4.45, 5, 6, 7.5]
+
+
+def custom_vectors(sources: dict) -> list[dict]:
+    """What `colour_ref.derive_custom` makes of every pair x mode x shade, each at two of the
+    tints, then of the custom look copied from every theme without high contrast."""
+    import colour_ref
+
+    cases = []
+    step = 0
+    for base, accent in CUSTOM_VECTOR_PAIRS:
+        for mode in COLOUR_MODES:
+            for shade in sources["colour"]["shades"][mode]:
+                for _ in range(2):
+                    tint = CUSTOM_VECTOR_TINTS[step % len(CUSTOM_VECTOR_TINTS)]
+                    cases.append((base, accent, mode, tint, shade))
+                    step += 1
+    cases.extend(
+        (t["base"], t["accent"], t["mode"], t["tint"], t.get("shade", "normal"))
+        for t in sources["themes"]
+        if t.get("contrast") != "high"
+    )
+    vectors = []
+    for base, accent, mode, tint, shade in cases:
+        palette, moved = colour_ref.derive_custom(base, accent, mode, tint, shade)
+        vectors.append(
+            {
+                "base": base,
+                "accent": accent,
+                "mode": mode,
+                "tint": tint,
+                "shade": shade,
+                "moved": moved,
+                "roles": {role: palette[role] for role in ROLES},
+            }
+        )
+    return vectors
+
+
+def render_custom_vectors(sources: dict) -> str:
+    return json.dumps(custom_vectors(sources), indent=2) + "\n"
+
+
+def render_custom_vectors_ts(sources: dict) -> str:
+    """A copy for the web client, one vector per line: single quotes, `as const`."""
+    lines = [COLOUR_HEADER, "", "export const customColourVectors = ["]
+    for v in custom_vectors(sources):
+        head = ", ".join(
+            f"{key}: {_ts_string(v[key])}" for key in ("base", "accent", "mode", "shade")
+        )
+        head += f", tint: {fmt_num(v['tint'])}"
+        moved = "null" if v["moved"] is None else _ts_string(v["moved"])
+        roles = ", ".join(f"{role}: {_ts_string(value)}" for role, value in v["roles"].items())
+        lines.append(f"  {{ {head}, moved: {moved}, roles: {{ {roles} }} }},")
+    lines.append("] as const;")
+    return "\n".join(lines) + "\n"
+
+
+def render_custom_vectors_rs(sources: dict) -> str:
+    count = len(ROLES)
+    lines = [
+        COLOUR_HEADER,
+        "",
+        "//! The shared custom-colour vectors (`design/vectors/custom-colour.json`).",
+        "",
+        "use crate::Mode;",
+        "use crate::derive::{Moved, Shade};",
+        "",
+        "/// Base, accent, mode, tint, shade, how the accent moved, and the roles.",
+        "pub(crate) type Row = (",
+        "    &'static str,",
+        "    &'static str,",
+        "    Mode,",
+        "    f64,",
+        "    Shade,",
+        "    Option<Moved>,",
+        f"    [u32; {count}],",
+        ");",
+        "",
+        "#[rustfmt::skip]",
+        "pub(crate) const VECTORS: &[Row] = &[",
+    ]
+    for v in custom_vectors(sources):
+        moved = "None" if v["moved"] is None else f"Some(Moved::{v['moved'].title()})"
+        roles = ", ".join(_rs_rgba(v["roles"][role]) for role in ROLES)
+        lines.append(
+            f'    ("{v["base"]}", "{v["accent"]}", Mode::{v["mode"].title()}, '
+            f'{float(v["tint"])!r}, Shade::{v["shade"].title()}, {moved}, [{roles}]),'
+        )
+    lines.append("];")
+    return "\n".join(lines) + "\n"
+
+
+OUTPUTS[CUSTOM_VECTORS_OUTPUT] = render_custom_vectors
+OUTPUTS[CUSTOM_TS_OUTPUT] = render_custom_vectors_ts
+OUTPUTS[CUSTOM_RS_OUTPUT] = render_custom_vectors_rs
+
+
+THEMES_TS_OUTPUT = Path("shared/src/theme/generated/themes.ts")
+THEMES_RS_OUTPUT = Path("native/crates/semaphore-design/src/themes.rs")
+THEMES_HEADER = (
+    "// @generated by design/gen/gen_tokens.py from design/themes.json and design/colour.json.\n"
+    "// Do not edit by hand: change the source or the generator and re-run it."
+)
+
+
+def theme_rows(sources: dict) -> list[dict]:
+    """Every theme finished: its recipe's identity, what an older app draws, and its palette.
+    A theme that breaks a contrast promise is an error."""
+    import colour_ref
+
+    rows = []
+    for theme in sources["themes"]:
+        high = theme.get("contrast") == "high"
+        palette = colour_ref.derive_theme(theme)
+        broken = [
+            f"{what} is {ratio:.2f}:1, needs {need}:1"
+            for what, ratio, need in colour_ref.promises(palette, high)
+            if ratio < need
+        ]
+        if broken:
+            _fail(f"themes.{theme['id']}", "; ".join(broken))
+        older_base, older_intensity = colour_ref.older_colour(theme, palette)
+        rows.append(
+            {
+                **{key: theme[key] for key in ("id", "name", "line", "mode", "base", "accent")},
+                "tint": theme["tint"],
+                "shade": theme.get("shade", "normal"),
+                "highContrast": high,
+                "older": (older_base, older_intensity),
+                "palette": {role: palette[role] for role in ROLES},
+            }
+        )
+    return rows
+
+
+def render_themes_ts(sources: dict) -> str:
+    colour = sources["colour"]
+    lines = [THEMES_HEADER, "", "/** Every shade each mode has. */", "export const themeShades = {"]
+    for mode in COLOUR_MODES:
+        names = ", ".join(_ts_string(name) for name in colour["shades"][mode])
+        lines.append(f"  {mode}: [{names}],")
+    lines.extend(
+        [
+            "} as const;",
+            "",
+            "export type ThemeShade = (typeof themeShades)[keyof typeof themeShades][number];",
+            "",
+            "/** The lowest and highest tint of a custom look. */",
+            f"export const customTintRange = {_number_list(colour['customTint'])} as const;",
+            "",
+            "export interface ThemePalette {",
+        ]
+    )
+    lines.extend(f"  readonly {role}: string;" for role in ROLES)
+    lines.extend(
+        [
+            "}",
+            "",
+            "export interface NamedTheme {",
+            "  /** Stored and sent by the server; never renamed or reused. */",
+            "  readonly id: string;",
+            "  readonly name: string;",
+            "  readonly line: string;",
+            "  readonly mode: 'dark' | 'light';",
+            "  readonly highContrast: boolean;",
+            "  /** The recipe's colours, tint and shade, to start a custom look from. */",
+            "  readonly base: string;",
+            "  readonly accent: string;",
+            "  readonly tint: number;",
+            "  readonly shade: ThemeShade;",
+            "  /** What an app without themes draws instead. */",
+            "  readonly older: {",
+            "    readonly baseColor: string;",
+            "    readonly intensity: 'minimal' | 'balanced' | 'vibrant';",
+            "  };",
+            "  readonly palette: ThemePalette;",
+            "}",
+            "",
+            "export const namedThemes: readonly NamedTheme[] = [",
+        ]
+    )
+    for row in theme_rows(sources):
+        lines.append("  {")
+        for key in ("id", "name", "line", "mode"):
+            lines.append(f"    {key}: {_ts_string(row[key])},")
+        lines.append(f"    highContrast: {'true' if row['highContrast'] else 'false'},")
+        for key in ("base", "accent"):
+            lines.append(f"    {key}: {_ts_string(row[key])},")
+        lines.append(f"    tint: {fmt_num(row['tint'])},")
+        lines.append(f"    shade: {_ts_string(row['shade'])},")
+        base, intensity = row["older"]
+        lines.append(
+            f"    older: {{ baseColor: {_ts_string(base)}, intensity: {_ts_string(intensity)} }},"
+        )
+        lines.append("    palette: {")
+        lines.extend(f"      {role}: {_ts_string(v)}," for role, v in row["palette"].items())
+        lines.extend(["    },", "  },"])
+    lines.append("];")
+    return "\n".join(lines) + "\n"
+
+
+def _snake(name: str) -> str:
+    return re.sub(r"([A-Z])", lambda m: "_" + m.group(1).lower(), name)
+
+
+def render_themes_rs(sources: dict) -> str:
+    rows = theme_rows(sources)
+    lines = [
+        THEMES_HEADER,
+        "",
+        "//! The named themes, finished: a client looks one up and works out no colour.",
+        "",
+        "use crate::{Intensity, Mode, Palette, Rgba, Shade};",
+        "",
+        "/// One named theme.",
+        "#[derive(Debug, Clone, Copy, PartialEq)]",
+        "pub struct NamedTheme {",
+        "    /// Stored and sent by the server; never renamed or reused.",
+        "    pub id: &'static str,",
+        "    pub name: &'static str,",
+        "    pub line: &'static str,",
+        "    pub mode: Mode,",
+        "    pub high_contrast: bool,",
+        "    /// The recipe's background colour, to start a custom palette from.",
+        "    pub base: Rgba,",
+        "    /// The recipe's accent colour, likewise.",
+        "    pub accent: Rgba,",
+        "    /// The recipe's tint and shade, likewise.",
+        "    pub tint: f64,",
+        "    pub shade: Shade,",
+        "    /// The base colour an app without themes draws instead.",
+        "    pub older_base: Rgba,",
+        "    pub older_intensity: Intensity,",
+        "    pub palette: Palette,",
+        "}",
+        "",
+        "#[rustfmt::skip]",
+        f"pub const THEMES: [NamedTheme; {len(rows)}] = [",
+    ]
+    rgba = lambda value: f"Rgba({_rs_rgba(value)})"
+    for row in rows:
+        base, intensity = row["older"]
+        text = lambda key: json.dumps(row[key], ensure_ascii=False)
+        lines.append("    NamedTheme {")
+        lines.append(f"        id: {text('id')}, name: {text('name')},")
+        lines.append(f"        line: {text('line')},")
+        lines.append(
+            f"        mode: Mode::{row['mode'].title()}, "
+            f"high_contrast: {'true' if row['highContrast'] else 'false'},"
+        )
+        lines.append(f"        base: {rgba(row['base'])}, accent: {rgba(row['accent'])},")
+        lines.append(
+            f"        tint: {float(row['tint'])!r}, shade: Shade::{row['shade'].title()},"
+        )
+        lines.append(
+            f"        older_base: {rgba(base)}, older_intensity: Intensity::{intensity.title()},"
+        )
+        lines.append("        palette: Palette {")
+        lines.extend(
+            f"            {_snake(role)}: {rgba(value)}," for role, value in row["palette"].items()
+        )
+        lines.extend(["        },", "    },"])
+    lines.append("];")
+    return "\n".join(lines) + "\n"
+
+
+OUTPUTS[THEMES_TS_OUTPUT] = render_themes_ts
+OUTPUTS[THEMES_RS_OUTPUT] = render_themes_rs
 
 PERSON_VECTORS_OUTPUT = Path("design") / "vectors" / "person-colour.json"
 PERSON_TS_OUTPUT = Path("frontend/src/theme/generated/personColourVectors.ts")
@@ -1373,6 +1826,7 @@ def run(root: Path, check: bool) -> int:
         "tokens": load(root / SOURCE),
         "colour": load_colour(root / COLOUR_SOURCE),
     }
+    sources["themes"] = load_themes(root / THEMES_SOURCE, sources["colour"])
     # Imported after the token and colour sources: a broken one must reach `main`
     # as one `error:` line, whatever state the icon module is in.
     icons = _icons_module()

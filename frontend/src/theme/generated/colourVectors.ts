@@ -23,6 +23,9 @@ export const colourVectors = [
       danger: '#ff6b7d',
       onDanger: '#121214',
       scrim: '#09081199',
+      frame: '#121214',
+      frameEnd: '#121214',
+      edge: '#1b1b1f',
     },
   },
   {
@@ -46,6 +49,9 @@ export const colourVectors = [
       danger: '#ff6b7d',
       onDanger: '#121214',
       scrim: '#09081199',
+      frame: '#121217',
+      frameEnd: '#121217',
+      edge: '#1b1a24',
     },
   },
   {
@@ -69,6 +75,9 @@ export const colourVectors = [
       danger: '#ff6b7d',
       onDanger: '#121214',
       scrim: '#09081199',
+      frame: '#12111b',
+      frameEnd: '#12111b',
+      edge: '#1b182c',
     },
   },
   {
@@ -92,6 +101,9 @@ export const colourVectors = [
       danger: '#c02f4a',
       onDanger: '#fafafc',
       scrim: '#15151f73',
+      frame: '#f0eff4',
+      frameEnd: '#f0eff4',
+      edge: '#fcfcfe',
     },
   },
   {
@@ -115,6 +127,9 @@ export const colourVectors = [
       danger: '#c02f4a',
       onDanger: '#fafafc',
       scrim: '#15151f73',
+      frame: '#efeffa',
+      frameEnd: '#efeffa',
+      edge: '#fcfcff',
     },
   },
   {
@@ -138,6 +153,9 @@ export const colourVectors = [
       danger: '#c02f4a',
       onDanger: '#fafafc',
       scrim: '#15151f73',
+      frame: '#efeeff',
+      frameEnd: '#efeeff',
+      edge: '#fcfcff',
     },
   },
   {
@@ -161,6 +179,9 @@ export const colourVectors = [
       danger: '#ff6b7d',
       onDanger: '#111312',
       scrim: '#060b0a99',
+      frame: '#111312',
+      frameEnd: '#111312',
+      edge: '#1a1c1c',
     },
   },
   {
@@ -184,6 +205,9 @@ export const colourVectors = [
       danger: '#ff6b7d',
       onDanger: '#111312',
       scrim: '#060b0a99',
+      frame: '#101312',
+      frameEnd: '#101312',
+      edge: '#161d1c',
     },
   },
   {
@@ -207,6 +231,9 @@ export const colourVectors = [
       danger: '#ff6b7d',
       onDanger: '#111312',
       scrim: '#060b0a99',
+      frame: '#0d1413',
+      frameEnd: '#0d1413',
+      edge: '#101f1d',
     },
   },
   {
@@ -230,6 +257,9 @@ export const colourVectors = [
       danger: '#c1304b',
       onDanger: '#f9fafa',
       scrim: '#11181773',
+      frame: '#eef1f0',
+      frameEnd: '#eef1f0',
+      edge: '#fbfdfc',
     },
   },
   {
@@ -253,6 +283,9 @@ export const colourVectors = [
       danger: '#c1304b',
       onDanger: '#f9fafa',
       scrim: '#11181773',
+      frame: '#ebf2f1',
+      frameEnd: '#ebf2f1',
+      edge: '#fafdfd',
     },
   },
   {
@@ -276,6 +309,9 @@ export const colourVectors = [
       danger: '#c1304b',
       onDanger: '#f9fafa',
       scrim: '#11181773',
+      frame: '#e5f4f1',
+      frameEnd: '#e5f4f1',
+      edge: '#f7fefd',
     },
   },
   {
@@ -299,6 +335,9 @@ export const colourVectors = [
       danger: '#ff6b7d',
       onDanger: '#111214',
       scrim: '#060a1199',
+      frame: '#111214',
+      frameEnd: '#111214',
+      edge: '#191c1f',
     },
   },
   {
@@ -322,6 +361,9 @@ export const colourVectors = [
       danger: '#ff6b7d',
       onDanger: '#111214',
       scrim: '#060a1199',
+      frame: '#101217',
+      frameEnd: '#101217',
+      edge: '#161c24',
     },
   },
   {
@@ -345,6 +387,9 @@ export const colourVectors = [
       danger: '#ff6b7d',
       onDanger: '#111214',
       scrim: '#060a1199',
+      frame: '#0d121b',
+      frameEnd: '#0d121b',
+      edge: '#111c2d',
     },
   },
   {
@@ -368,6 +413,9 @@ export const colourVectors = [
       danger: '#c1304b',
       onDanger: '#f9fafc',
       scrim: '#11161f73',
+      frame: '#eef0f4',
+      frameEnd: '#eef0f4',
+      edge: '#fbfcfe',
     },
   },
   {
@@ -391,6 +439,9 @@ export const colourVectors = [
       danger: '#c1304b',
       onDanger: '#f9fafc',
       scrim: '#11161f73',
+      frame: '#ebf1fa',
+      frameEnd: '#ebf1fa',
+      edge: '#fbfcff',
     },
   },
   {
@@ -414,6 +465,9 @@ export const colourVectors = [
       danger: '#c1304b',
       onDanger: '#f9fafc',
       scrim: '#11161f73',
+      frame: '#e8f1ff',
+      frameEnd: '#e8f1ff',
+      edge: '#fbfcff',
     },
   },
   {
@@ -437,6 +491,9 @@ export const colourVectors = [
       danger: '#ff6b7d',
       onDanger: '#141211',
       scrim: '#10070699',
+      frame: '#141211',
+      frameEnd: '#141211',
+      edge: '#1f1a1a',
     },
   },
   {
@@ -460,6 +517,9 @@ export const colourVectors = [
       danger: '#ff6b7d',
       onDanger: '#141211',
       scrim: '#10070699',
+      frame: '#161110',
+      frameEnd: '#161110',
+      edge: '#241817',
     },
   },
   {
@@ -483,6 +543,9 @@ export const colourVectors = [
       danger: '#ff6b7d',
       onDanger: '#141211',
       scrim: '#10070699',
+      frame: '#1a0f0e',
+      frameEnd: '#1a0f0e',
+      edge: '#2b1412',
     },
   },
   {
@@ -506,6 +569,9 @@ export const colourVectors = [
       danger: '#c02f4a',
       onDanger: '#fcf9f9',
       scrim: '#1e131173',
+      frame: '#f4efee',
+      frameEnd: '#f4efee',
+      edge: '#fefcfb',
     },
   },
   {
@@ -529,6 +595,9 @@ export const colourVectors = [
       danger: '#c02f4a',
       onDanger: '#fcf9f9',
       scrim: '#1e131173',
+      frame: '#faedeb',
+      frameEnd: '#faedeb',
+      edge: '#fffbfb',
     },
   },
   {
@@ -552,6 +621,9 @@ export const colourVectors = [
       danger: '#c02f4a',
       onDanger: '#fcf9f9',
       scrim: '#1e131173',
+      frame: '#ffebe9',
+      frameEnd: '#ffebe9',
+      edge: '#fffbfb',
     },
   },
   {
@@ -575,6 +647,9 @@ export const colourVectors = [
       danger: '#ff6b7d',
       onDanger: '#131211',
       scrim: '#0d080499',
+      frame: '#131211',
+      frameEnd: '#131211',
+      edge: '#1d1b18',
     },
   },
   {
@@ -598,6 +673,9 @@ export const colourVectors = [
       danger: '#ff6b7d',
       onDanger: '#131211',
       scrim: '#0d080499',
+      frame: '#15120e',
+      frameEnd: '#15120e',
+      edge: '#201a13',
     },
   },
   {
@@ -621,6 +699,9 @@ export const colourVectors = [
       danger: '#ff6b7d',
       onDanger: '#131211',
       scrim: '#0d080499',
+      frame: '#17110a',
+      frameEnd: '#17110a',
+      edge: '#25190a',
     },
   },
   {
@@ -644,6 +725,9 @@ export const colourVectors = [
       danger: '#c1304b',
       onDanger: '#fbfaf8',
       scrim: '#1b150e73',
+      frame: '#f2f0ed',
+      frameEnd: '#f2f0ed',
+      edge: '#fdfcfb',
     },
   },
   {
@@ -667,6 +751,9 @@ export const colourVectors = [
       danger: '#c02f4a',
       onDanger: '#fbfaf8',
       scrim: '#1b150e73',
+      frame: '#f6efe7',
+      frameEnd: '#f6efe7',
+      edge: '#fffcf8',
     },
   },
   {
@@ -690,6 +777,9 @@ export const colourVectors = [
       danger: '#c02f4a',
       onDanger: '#fbfaf8',
       scrim: '#1b150e73',
+      frame: '#fbeedf',
+      frameEnd: '#fbeedf',
+      edge: '#fffcf8',
     },
   },
   {
@@ -713,6 +803,9 @@ export const colourVectors = [
       danger: '#ff6b7d',
       onDanger: '#111311',
       scrim: '#050c0699',
+      frame: '#111311',
+      frameEnd: '#111311',
+      edge: '#191d1a',
     },
   },
   {
@@ -736,6 +829,9 @@ export const colourVectors = [
       danger: '#ff6b7d',
       onDanger: '#111311',
       scrim: '#050c0699',
+      frame: '#0f1310',
+      frameEnd: '#0f1310',
+      edge: '#151e17',
     },
   },
   {
@@ -759,6 +855,9 @@ export const colourVectors = [
       danger: '#ff6b7d',
       onDanger: '#111311',
       scrim: '#050c0699',
+      frame: '#0c150e',
+      frameEnd: '#0c150e',
+      edge: '#0e2012',
     },
   },
   {
@@ -782,6 +881,9 @@ export const colourVectors = [
       danger: '#c1304b',
       onDanger: '#f9fbf9',
       scrim: '#10191173',
+      frame: '#edf1ee',
+      frameEnd: '#edf1ee',
+      edge: '#fbfdfb',
     },
   },
   {
@@ -805,6 +907,9 @@ export const colourVectors = [
       danger: '#c1304b',
       onDanger: '#f9fbf9',
       scrim: '#10191173',
+      frame: '#eaf3eb',
+      frameEnd: '#eaf3eb',
+      edge: '#f9fefa',
     },
   },
   {
@@ -828,6 +933,9 @@ export const colourVectors = [
       danger: '#c2314c',
       onDanger: '#f9fbf9',
       scrim: '#10191173',
+      frame: '#e3f6e6',
+      frameEnd: '#e3f6e6',
+      edge: '#f7fff8',
     },
   },
   {
@@ -851,6 +959,9 @@ export const colourVectors = [
       danger: '#ff6b7d',
       onDanger: '#141212',
       scrim: '#0f070a99',
+      frame: '#141212',
+      frameEnd: '#141212',
+      edge: '#1f1a1c',
     },
   },
   {
@@ -874,6 +985,9 @@ export const colourVectors = [
       danger: '#ff6b7d',
       onDanger: '#141212',
       scrim: '#0f070a99',
+      frame: '#161012',
+      frameEnd: '#161012',
+      edge: '#23181c',
     },
   },
   {
@@ -897,6 +1011,9 @@ export const colourVectors = [
       danger: '#ff6b7d',
       onDanger: '#141212',
       scrim: '#0f070a99',
+      frame: '#190f13',
+      frameEnd: '#190f13',
+      edge: '#29141d',
     },
   },
   {
@@ -920,6 +1037,9 @@ export const colourVectors = [
       danger: '#c02f4a',
       onDanger: '#fcf9fa',
       scrim: '#1d121773',
+      frame: '#f4eef0',
+      frameEnd: '#f4eef0',
+      edge: '#fefcfc',
     },
   },
   {
@@ -943,6 +1063,9 @@ export const colourVectors = [
       danger: '#c02f4a',
       onDanger: '#fcf9fa',
       scrim: '#1d121773',
+      frame: '#f9ecf1',
+      frameEnd: '#f9ecf1',
+      edge: '#fffbfd',
     },
   },
   {
@@ -966,6 +1089,9 @@ export const colourVectors = [
       danger: '#bf2e4a',
       onDanger: '#fcf9fa',
       scrim: '#1d121773',
+      frame: '#ffeaf1',
+      frameEnd: '#ffeaf1',
+      edge: '#fffbfd',
     },
   },
   {
@@ -989,6 +1115,9 @@ export const colourVectors = [
       danger: '#ff6b7d',
       onDanger: '#121214',
       scrim: '#0a081099',
+      frame: '#121214',
+      frameEnd: '#121214',
+      edge: '#1c1b1f',
     },
   },
   {
@@ -1012,6 +1141,9 @@ export const colourVectors = [
       danger: '#ff6b7d',
       onDanger: '#121214',
       scrim: '#0a081099',
+      frame: '#121116',
+      frameEnd: '#121116',
+      edge: '#1c1a24',
     },
   },
   {
@@ -1035,6 +1167,9 @@ export const colourVectors = [
       danger: '#ff6b7d',
       onDanger: '#121214',
       scrim: '#0a081099',
+      frame: '#13111a',
+      frameEnd: '#13111a',
+      edge: '#1d182c',
     },
   },
   {
@@ -1058,6 +1193,9 @@ export const colourVectors = [
       danger: '#c1304b',
       onDanger: '#fafafc',
       scrim: '#17141e73',
+      frame: '#f0eff4',
+      frameEnd: '#f0eff4',
+      edge: '#fcfcfe',
     },
   },
   {
@@ -1081,6 +1219,9 @@ export const colourVectors = [
       danger: '#c02f4a',
       onDanger: '#fafafc',
       scrim: '#17141e73',
+      frame: '#f0eef9',
+      frameEnd: '#f0eef9',
+      edge: '#fcfcff',
     },
   },
   {
@@ -1104,6 +1245,9 @@ export const colourVectors = [
       danger: '#c02f4a',
       onDanger: '#fafafc',
       scrim: '#17141e73',
+      frame: '#f1edff',
+      frameEnd: '#f1edff',
+      edge: '#fcfcff',
     },
   },
   {
@@ -1127,6 +1271,9 @@ export const colourVectors = [
       danger: '#ff6b7d',
       onDanger: '#111212',
       scrim: '#070b0899',
+      frame: '#111212',
+      frameEnd: '#111212',
+      edge: '#1a1c1b',
     },
   },
   {
@@ -1150,6 +1297,9 @@ export const colourVectors = [
       danger: '#ff6b7d',
       onDanger: '#111212',
       scrim: '#070b0899',
+      frame: '#101311',
+      frameEnd: '#101311',
+      edge: '#181d19',
     },
   },
   {
@@ -1173,6 +1323,9 @@ export const colourVectors = [
       danger: '#ff6b7d',
       onDanger: '#111212',
       scrim: '#070b0899',
+      frame: '#0f1410',
+      frameEnd: '#0f1410',
+      edge: '#141f17',
     },
   },
   {
@@ -1196,6 +1349,9 @@ export const colourVectors = [
       danger: '#c1304b',
       onDanger: '#f9faf9',
       scrim: '#12181473',
+      frame: '#eef1ef',
+      frameEnd: '#eef1ef',
+      edge: '#fcfdfc',
     },
   },
   {
@@ -1219,6 +1375,9 @@ export const colourVectors = [
       danger: '#c1304b',
       onDanger: '#f9faf9',
       scrim: '#12181473',
+      frame: '#ecf2ee',
+      frameEnd: '#ecf2ee',
+      edge: '#fafdfb',
     },
   },
   {
@@ -1242,6 +1401,9 @@ export const colourVectors = [
       danger: '#c2314c',
       onDanger: '#f9faf9',
       scrim: '#12181473',
+      frame: '#e8f4eb',
+      frameEnd: '#e8f4eb',
+      edge: '#f8fefa',
     },
   },
   {
@@ -1265,6 +1427,9 @@ export const colourVectors = [
       danger: '#ff6b7d',
       onDanger: '#121212',
       scrim: '#09090999',
+      frame: '#121212',
+      frameEnd: '#121212',
+      edge: '#1b1b1b',
     },
   },
   {
@@ -1288,6 +1453,9 @@ export const colourVectors = [
       danger: '#ff6b7d',
       onDanger: '#121212',
       scrim: '#09090999',
+      frame: '#121212',
+      frameEnd: '#121212',
+      edge: '#1b1b1b',
     },
   },
   {
@@ -1311,6 +1479,9 @@ export const colourVectors = [
       danger: '#ff6b7d',
       onDanger: '#121212',
       scrim: '#09090999',
+      frame: '#121212',
+      frameEnd: '#121212',
+      edge: '#1b1b1b',
     },
   },
   {
@@ -1334,6 +1505,9 @@ export const colourVectors = [
       danger: '#c1304b',
       onDanger: '#fafafa',
       scrim: '#16161673',
+      frame: '#f0f0f0',
+      frameEnd: '#f0f0f0',
+      edge: '#fcfcfc',
     },
   },
   {
@@ -1357,6 +1531,9 @@ export const colourVectors = [
       danger: '#c1304b',
       onDanger: '#fafafa',
       scrim: '#16161673',
+      frame: '#f0f0f0',
+      frameEnd: '#f0f0f0',
+      edge: '#fcfcfc',
     },
   },
   {
@@ -1380,6 +1557,9 @@ export const colourVectors = [
       danger: '#c1304b',
       onDanger: '#fafafa',
       scrim: '#16161673',
+      frame: '#f0f0f0',
+      frameEnd: '#f0f0f0',
+      edge: '#fcfcfc',
     },
   },
   {
@@ -1403,6 +1583,9 @@ export const colourVectors = [
       danger: '#ff6b7d',
       onDanger: '#121212',
       scrim: '#09090999',
+      frame: '#121212',
+      frameEnd: '#121212',
+      edge: '#1b1b1b',
     },
   },
   {
@@ -1426,6 +1609,9 @@ export const colourVectors = [
       danger: '#ff6b7d',
       onDanger: '#121212',
       scrim: '#09090999',
+      frame: '#121212',
+      frameEnd: '#121212',
+      edge: '#1b1b1b',
     },
   },
   {
@@ -1449,6 +1635,9 @@ export const colourVectors = [
       danger: '#ff6b7d',
       onDanger: '#121212',
       scrim: '#09090999',
+      frame: '#121212',
+      frameEnd: '#121212',
+      edge: '#1b1b1b',
     },
   },
   {
@@ -1472,6 +1661,9 @@ export const colourVectors = [
       danger: '#c1304b',
       onDanger: '#fafafa',
       scrim: '#16161673',
+      frame: '#f0f0f0',
+      frameEnd: '#f0f0f0',
+      edge: '#fcfcfc',
     },
   },
   {
@@ -1495,6 +1687,9 @@ export const colourVectors = [
       danger: '#c1304b',
       onDanger: '#fafafa',
       scrim: '#16161673',
+      frame: '#f0f0f0',
+      frameEnd: '#f0f0f0',
+      edge: '#fcfcfc',
     },
   },
   {
@@ -1518,6 +1713,9 @@ export const colourVectors = [
       danger: '#c1304b',
       onDanger: '#fafafa',
       scrim: '#16161673',
+      frame: '#f0f0f0',
+      frameEnd: '#f0f0f0',
+      edge: '#fcfcfc',
     },
   },
   {
@@ -1541,6 +1739,9 @@ export const colourVectors = [
       danger: '#ff6b7d',
       onDanger: '#121212',
       scrim: '#09090999',
+      frame: '#121212',
+      frameEnd: '#121212',
+      edge: '#1b1b1b',
     },
   },
   {
@@ -1564,6 +1765,9 @@ export const colourVectors = [
       danger: '#ff6b7d',
       onDanger: '#121212',
       scrim: '#09090999',
+      frame: '#121212',
+      frameEnd: '#121212',
+      edge: '#1b1b1b',
     },
   },
   {
@@ -1587,6 +1791,9 @@ export const colourVectors = [
       danger: '#ff6b7d',
       onDanger: '#121212',
       scrim: '#09090999',
+      frame: '#121212',
+      frameEnd: '#121212',
+      edge: '#1b1b1b',
     },
   },
   {
@@ -1610,6 +1817,9 @@ export const colourVectors = [
       danger: '#c1304b',
       onDanger: '#fafafa',
       scrim: '#16161673',
+      frame: '#f0f0f0',
+      frameEnd: '#f0f0f0',
+      edge: '#fcfcfc',
     },
   },
   {
@@ -1633,6 +1843,9 @@ export const colourVectors = [
       danger: '#c1304b',
       onDanger: '#fafafa',
       scrim: '#16161673',
+      frame: '#f0f0f0',
+      frameEnd: '#f0f0f0',
+      edge: '#fcfcfc',
     },
   },
   {
@@ -1656,6 +1869,9 @@ export const colourVectors = [
       danger: '#c1304b',
       onDanger: '#fafafa',
       scrim: '#16161673',
+      frame: '#f0f0f0',
+      frameEnd: '#f0f0f0',
+      edge: '#fcfcfc',
     },
   },
   {
@@ -1679,6 +1895,9 @@ export const colourVectors = [
       danger: '#ff6b7d',
       onDanger: '#141211',
       scrim: '#10070699',
+      frame: '#141211',
+      frameEnd: '#141211',
+      edge: '#1f1a19',
     },
   },
   {
@@ -1702,6 +1921,9 @@ export const colourVectors = [
       danger: '#ff6b7d',
       onDanger: '#141211',
       scrim: '#10070699',
+      frame: '#161110',
+      frameEnd: '#161110',
+      edge: '#241816',
     },
   },
   {
@@ -1725,6 +1947,9 @@ export const colourVectors = [
       danger: '#ff6b7d',
       onDanger: '#141211',
       scrim: '#10070699',
+      frame: '#1a0f0d',
+      frameEnd: '#1a0f0d',
+      edge: '#2b1411',
     },
   },
   {
@@ -1748,6 +1973,9 @@ export const colourVectors = [
       danger: '#c02f4a',
       onDanger: '#fcf9f9',
       scrim: '#1e131173',
+      frame: '#f4efee',
+      frameEnd: '#f4efee',
+      edge: '#fefcfb',
     },
   },
   {
@@ -1771,6 +1999,9 @@ export const colourVectors = [
       danger: '#c02f4a',
       onDanger: '#fcf9f9',
       scrim: '#1e131173',
+      frame: '#faedea',
+      frameEnd: '#faedea',
+      edge: '#fffbfb',
     },
   },
   {
@@ -1794,6 +2025,9 @@ export const colourVectors = [
       danger: '#c02f4a',
       onDanger: '#fcf9f9',
       scrim: '#1e131173',
+      frame: '#ffebe8',
+      frameEnd: '#ffebe8',
+      edge: '#fffbfb',
     },
   },
   {
@@ -1817,6 +2051,9 @@ export const colourVectors = [
       danger: '#ff6b7d',
       onDanger: '#121210',
       scrim: '#0a0a0399',
+      frame: '#121210',
+      frameEnd: '#121210',
+      edge: '#1c1c18',
     },
   },
   {
@@ -1840,6 +2077,9 @@ export const colourVectors = [
       danger: '#ff6b7d',
       onDanger: '#121210',
       scrim: '#0a0a0399',
+      frame: '#12130e',
+      frameEnd: '#12130e',
+      edge: '#1c1c12',
     },
   },
   {
@@ -1863,6 +2103,9 @@ export const colourVectors = [
       danger: '#ff6b7d',
       onDanger: '#121210',
       scrim: '#0a0a0399',
+      frame: '#131309',
+      frameEnd: '#131309',
+      edge: '#1d1d06',
     },
   },
   {
@@ -1886,6 +2129,9 @@ export const colourVectors = [
       danger: '#c02f4a',
       onDanger: '#fafaf8',
       scrim: '#16170c73',
+      frame: '#f0f0ec',
+      frameEnd: '#f0f0ec',
+      edge: '#fcfdfa',
     },
   },
   {
@@ -1909,6 +2155,9 @@ export const colourVectors = [
       danger: '#c1304b',
       onDanger: '#fafaf8',
       scrim: '#16170c73',
+      frame: '#f0f1e6',
+      frameEnd: '#f0f1e6',
+      edge: '#fdfdf7',
     },
   },
   {
@@ -1932,6 +2181,9 @@ export const colourVectors = [
       danger: '#c1304b',
       onDanger: '#fafaf8',
       scrim: '#16170c73',
+      frame: '#f1f2dc',
+      frameEnd: '#f1f2dc',
+      edge: '#fdfef2',
     },
   },
   {
@@ -1955,6 +2207,9 @@ export const colourVectors = [
       danger: '#ff6b7d',
       onDanger: '#111311',
       scrim: '#060b0599',
+      frame: '#111311',
+      frameEnd: '#111311',
+      edge: '#191c19',
     },
   },
   {
@@ -1978,6 +2233,9 @@ export const colourVectors = [
       danger: '#ff6b7d',
       onDanger: '#111311',
       scrim: '#060b0599',
+      frame: '#10130f',
+      frameEnd: '#10130f',
+      edge: '#161e16',
     },
   },
   {
@@ -2001,6 +2259,9 @@ export const colourVectors = [
       danger: '#ff6b7d',
       onDanger: '#111311',
       scrim: '#060b0599',
+      frame: '#0d150c',
+      frameEnd: '#0d150c',
+      edge: '#10200f',
     },
   },
   {
@@ -2024,6 +2285,9 @@ export const colourVectors = [
       danger: '#c1304b',
       onDanger: '#f9fbf9',
       scrim: '#11181073',
+      frame: '#eef1ed',
+      frameEnd: '#eef1ed',
+      edge: '#fbfdfb',
     },
   },
   {
@@ -2047,6 +2311,9 @@ export const colourVectors = [
       danger: '#c1304b',
       onDanger: '#f9fbf9',
       scrim: '#11181073',
+      frame: '#ebf3ea',
+      frameEnd: '#ebf3ea',
+      edge: '#fafef9',
     },
   },
   {
@@ -2070,6 +2337,9 @@ export const colourVectors = [
       danger: '#c2314c',
       onDanger: '#f9fbf9',
       scrim: '#11181073',
+      frame: '#e5f6e3',
+      frameEnd: '#e5f6e3',
+      edge: '#f7fff6',
     },
   },
   {
@@ -2093,6 +2363,9 @@ export const colourVectors = [
       danger: '#ff6b7d',
       onDanger: '#111214',
       scrim: '#06091199',
+      frame: '#111214',
+      frameEnd: '#111214',
+      edge: '#1a1c1f',
     },
   },
   {
@@ -2116,6 +2389,9 @@ export const colourVectors = [
       danger: '#ff6b7d',
       onDanger: '#111214',
       scrim: '#06091199',
+      frame: '#101217',
+      frameEnd: '#101217',
+      edge: '#171c25',
     },
   },
   {
@@ -2139,6 +2415,9 @@ export const colourVectors = [
       danger: '#ff6b7d',
       onDanger: '#111214',
       scrim: '#06091199',
+      frame: '#0e121b',
+      frameEnd: '#0e121b',
+      edge: '#121b2e',
     },
   },
   {
@@ -2162,6 +2441,9 @@ export const colourVectors = [
       danger: '#c1304b',
       onDanger: '#f9fafc',
       scrim: '#11161f73',
+      frame: '#eef0f4',
+      frameEnd: '#eef0f4',
+      edge: '#fbfcfe',
     },
   },
   {
@@ -2185,6 +2467,9 @@ export const colourVectors = [
       danger: '#c02f4a',
       onDanger: '#f9fafc',
       scrim: '#11161f73',
+      frame: '#ebf0fb',
+      frameEnd: '#ebf0fb',
+      edge: '#fbfcff',
     },
   },
   {
@@ -2208,6 +2493,9 @@ export const colourVectors = [
       danger: '#c02f4a',
       onDanger: '#f9fafc',
       scrim: '#11161f73',
+      frame: '#e9f0ff',
+      frameEnd: '#e9f0ff',
+      edge: '#fbfcff',
     },
   },
 ] as const;

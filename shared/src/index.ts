@@ -9,3 +9,4 @@ export * from './type-maps';
 export * from './permissions';
 export * from './theme/oklch';
 export * from './theme/accents';
+export * from './theme/generated/themes';

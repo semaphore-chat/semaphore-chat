@@ -77,7 +77,7 @@ never names a colour. It names a role: `surface`, `text`, `accentText`,
 The one exception is data: a person's or community's own colour, shown by
 Avatar.
 
-Carried by: "The 16 roles" in [Tokens and colour](tokens-and-colour.md).
+Carried by: "The 19 roles" in [Tokens and colour](tokens-and-colour.md).
 
 Story: `kit-text--tones-tinted` shows the roles in a tinted palette.
 

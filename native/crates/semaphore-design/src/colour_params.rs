@@ -19,6 +19,9 @@ pub const INK: [f64; 2] = [0.183, 0.004];
 /// `colour.paper`: the OKLab lightness and chroma of the light paper.
 pub const PAPER: [f64; 2] = [0.985, 0.003];
 
+/// `colour.accentMovedL`: how far in OKLab lightness an accent has moved before it shows.
+pub const ACCENT_MOVED_L: f64 = 0.04;
+
 /// `colour.status`: positive, warning and danger as `0xRRGGBB`.
 pub const STATUS: [u32; 3] = [0x3ddc84, 0xffb84d, 0xff6b7d];
 
@@ -76,3 +79,31 @@ pub const LIGHT: ModeParams = ModeParams {
     accent_l: [0.45, 0.62],
     scrim: [0.2, 0.02, 0.45],
 };
+
+/// The range a custom look's tint is clamped to (`colour.customTint`).
+pub const CUSTOM_TINT: [f64; 2] = [1.0, 6.0];
+
+/// The dark accent lightness range of themes and custom looks.
+pub const DARK_THEME_ACCENT_L: [f64; 2] = [0.55, 0.93];
+
+/// The light accent lightness range of themes and custom looks.
+pub const LIGHT_THEME_ACCENT_L: [f64; 2] = [0.27, 0.68];
+
+/// The dark mode's shades besides normal: ground, surface, fill, hairline.
+#[rustfmt::skip]
+pub const DARK_SHADES: [(&str, [[f64; 2]; 4]); 4] = [
+    ("black", [[0.0, 0.0], [0.178, 0.006], [0.24, 0.009], [0.32, 0.013]]),
+    ("soft", [[0.232, 0.007], [0.288, 0.0095], [0.342, 0.0115], [0.42, 0.016]]),
+    ("deep", [[0.165, 0.008], [0.215, 0.012], [0.27, 0.0145], [0.35, 0.019]]),
+    ("rich", [[0.225, 0.014], [0.29, 0.019], [0.35, 0.021], [0.43, 0.024]]),
+];
+
+/// The light mode's shades besides normal: ground, surface, fill, hairline.
+#[rustfmt::skip]
+pub const LIGHT_SHADES: [(&str, [[f64; 2]; 4]); 5] = [
+    ("paper", [[0.885, 0.0085], [0.955, 0.006], [0.905, 0.0095], [0.82, 0.014]]),
+    ("candy", [[0.8, 0.018], [0.915, 0.012], [0.86, 0.016], [0.77, 0.02]]),
+    ("cloud", [[0.8, 0.007], [0.89, 0.005], [0.835, 0.008], [0.75, 0.011]]),
+    ("sorbet", [[0.9, 0.022], [0.965, 0.012], [0.92, 0.018], [0.83, 0.024]]),
+    ("white", [[0.93, 0.004], [1.0, 0.0], [0.95, 0.004], [0.86, 0.008]]),
+];
