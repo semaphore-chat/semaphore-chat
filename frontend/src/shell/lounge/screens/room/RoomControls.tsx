@@ -249,6 +249,7 @@ export function RoomControlsView({
                   key={action.id}
                   size="lg"
                   primary={action.label}
+                  wrap
                   secondary={off ? UNAVAILABLE_WHILE_RECONNECTING : starting ? SCREEN_SHARE_UPLOAD_LINE : undefined}
                   disabled={off}
                   leading={<Icon name={action.icon} size="md" tone="secondary" />}
