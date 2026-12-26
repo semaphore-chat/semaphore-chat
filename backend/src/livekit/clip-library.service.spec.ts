@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { TestBed } from '@suites/unit';
 import type { Mocked } from '@suites/doubles.jest';
 import { EventEmitter2 } from '@nestjs/event-emitter';
@@ -26,7 +27,9 @@ describe('ClipLibraryService', () => {
     },
     file: {
       delete: jest.fn(),
+      updateMany: jest.fn(),
     },
+    $transaction: jest.fn(),
     channel: {
       findUnique: jest.fn(),
     },
@@ -58,6 +61,10 @@ describe('ClipLibraryService', () => {
 
     // Reset all mocks before each test
     jest.clearAllMocks();
+    mockDatabaseService.$transaction.mockImplementation(
+      (run: (tx: typeof mockDatabaseService) => unknown) =>
+        run(mockDatabaseService),
+    );
   });
 
   describe('getUserClips', () => {
@@ -195,7 +202,24 @@ describe('ClipLibraryService', () => {
       );
     });
 
-    it('renames the clip and its file', async () => {
+    it('answers 404 when the clip is deleted while it is renamed', async () => {
+      mockDatabaseService.replayClip.findFirst.mockResolvedValue({
+        id: 'clip-1',
+        fileId: 'file-1',
+      });
+      mockDatabaseService.replayClip.update.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError('gone', {
+          code: 'P2025',
+          clientVersion: 'x',
+        }),
+      );
+
+      await expect(
+        service.updateClip('user-123', 'clip-1', { name: 'late' }),
+      ).rejects.toThrow(NotFoundException);
+    });
+
+    it('renames the clip, and its file only while no message has it', async () => {
       const clip = {
         id: 'clip-1',
         fileId: 'file-1',
@@ -218,13 +242,12 @@ describe('ClipLibraryService', () => {
         name: 'Boss: down',
       });
 
+      expect(mockDatabaseService.file.updateMany).toHaveBeenCalledWith({
+        where: { id: 'file-1', messageAttachments: { none: {} } },
+        data: { filename: 'Boss. down.mp4' },
+      });
       expect(mockDatabaseService.replayClip.update).toHaveBeenCalledWith(
-        expect.objectContaining({
-          data: {
-            name: 'Boss: down',
-            file: { update: { filename: 'Boss. down.mp4' } },
-          },
-        }),
+        expect.objectContaining({ data: { name: 'Boss: down' } }),
       );
       expect(result).toMatchObject({
         name: 'Boss: down',

@@ -9,6 +9,7 @@ import { delay, http, HttpResponse } from 'msw';
 import { server } from '../../../msw/server';
 import CaptureDialog from '../../../../shell/lounge/pieces/replay/CaptureDialog';
 import { resetClipJobs, useReplayClipJobs } from '../../../../data/replayClipJobs';
+import { handleReconnect } from '../../../../socket-hub/handlers/reconnectHandlers';
 import { API, renderInKit } from './replaySetup';
 
 const layout = vi.hoisted(() => ({ range: 'wide' as 'phone' | 'wide' }));
@@ -221,7 +222,7 @@ describe('CaptureDialog', () => {
       await screen.findByRole('slider', { name: 'End' });
       await user.click(screen.getByRole('radio', { name: 'Download only' }));
       await user.click(capture());
-      await waitFor(() => expect(asked).toEqual(['?startSeconds=123&endSeconds=183']));
+      await waitFor(() => expect(asked).toEqual(['?startSeconds=123&endSeconds=183&snapshotId=snap-1']));
     });
 
     it('under a second of recording is still warming up: nothing to capture yet', async () => {
@@ -243,6 +244,76 @@ describe('CaptureDialog', () => {
       await user.click(screen.getByRole('radio', { name: 'Download only' }));
       expect(screen.getByRole('slider', { name: 'Start' })).toHaveValue('10');
       expect(snapshots.taken).toBe(1);
+    });
+  });
+
+  describe('a clip that was queued', () => {
+    const failed = { jobId: 'job-1', error: 'The clip could not be made. Please try again.' };
+    const saved = (name: string) => ({ id: 'clip-7', name, capturedAt: new Date(0).toISOString() });
+
+    it('that fails comes back to the same trim, on the same preview', async () => {
+      let taken = 0;
+      server.use(
+        http.get(`${API}/livekit/replay/session-info`, () => HttpResponse.json({ hasActiveSession: true })),
+        http.post(`${API}/livekit/replay/preview/snapshot`, () => {
+          taken += 1;
+          return HttpResponse.json({ snapshotId: 'snap-1', durationSeconds: 200, bufferStartTime: new Date(0).toISOString() });
+        }),
+      );
+      const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+      const { user, bus } = open();
+      await user.click(screen.getByRole('button', { name: 'Custom Trim' }));
+      fireEvent.change(await screen.findByRole('slider', { name: 'Start' }), { target: { value: '10' } });
+      fireEvent.change(screen.getByRole('slider', { name: 'End' }), { target: { value: '40' } });
+      pause.mockClear();
+      await user.click(capture());
+      await screen.findByText(/Making your clip/);
+      // Out of sight, and not playing on
+      expect(screen.queryByRole('slider', { name: 'Start' })).not.toBeInTheDocument();
+      expect(pause).toHaveBeenCalled();
+
+      act(() => bus.emit(ServerEvents.REPLAY_CLIP_FAILED, failed));
+      expect(await screen.findByRole('slider', { name: 'Start' })).toHaveValue('10');
+      expect(screen.getByRole('slider', { name: 'End' })).toHaveValue('40');
+      expect(taken).toBe(1);
+      pause.mockRestore();
+    });
+
+    it('that was saved but not posted shows the saved clip and why', async () => {
+      const { user, bus } = open();
+      await user.click(capture());
+      await screen.findByText(/Making your clip/);
+      const error = 'Your clip was saved to your library but not posted: Slow mode is on.';
+      act(() => bus.emit(ServerEvents.REPLAY_CLIP_FAILED, { jobId: 'job-1', clipId: 'clip-9', error }));
+      expect(await screen.findByText('Recording saved')).toBeInTheDocument();
+      expect(screen.getAllByText(error).length).toBeGreaterThan(0);
+      expect(screen.getByRole('switch', { name: 'Visible on profile' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Capture' })).not.toBeInTheDocument();
+    });
+
+    it('whose end was lost with the socket is found in the library after the reconnect', async () => {
+      let clips: unknown[] = [];
+      server.use(http.get(`${API}/livekit/clips`, () => HttpResponse.json(clips)));
+      const { user, queryClient } = open();
+      await user.type(screen.getByRole('textbox', { name: 'Clip name' }), 'Last corner');
+      await user.click(capture());
+      await screen.findByText(/Making your clip/);
+      clips = [saved('Last corner')];
+      act(() => handleReconnect(queryClient));
+      expect(await screen.findByText('Recording saved')).toBeInTheDocument();
+    });
+
+    it('that is not in the library after a reconnect stops saying it is being made', async () => {
+      server.use(http.get(`${API}/livekit/clips`, () => HttpResponse.json([saved('another one')])));
+      const { user, queryClient, bus } = open();
+      await user.click(capture());
+      await screen.findByText(/Making your clip/);
+      act(() => handleReconnect(queryClient));
+      expect(await screen.findByText(/The connection dropped/)).toBeInTheDocument();
+      expect(screen.queryByText(/Making your clip/)).not.toBeInTheDocument();
+      // Still heard if it comes after all
+      act(() => bus.emit(ServerEvents.REPLAY_CLIP_READY, { jobId: 'job-1', clipId: 'clip-9' } as never));
+      expect(await screen.findByText('Recording saved')).toBeInTheDocument();
     });
   });
 

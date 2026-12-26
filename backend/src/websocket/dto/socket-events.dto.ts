@@ -336,6 +336,8 @@ export class ReplayClipReadyPayloadDto {
 export class ReplayClipFailedPayloadDto {
   jobId: string;
   error: string;
+  /** The clip, when it was saved to the library but not posted */
+  clipId?: string;
 }
 
 export class ChannelsReorderedPayloadDto {

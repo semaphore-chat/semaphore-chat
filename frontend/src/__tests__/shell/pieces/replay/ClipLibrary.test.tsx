@@ -221,6 +221,46 @@ describe('clip names and pictures', () => {
     expect(screen.getByRole('textbox', { name: 'Clip name' })).toBeInTheDocument();
   });
 
+  it('opens a rename with the clip’s name, whatever was typed or refused before', async () => {
+    serveOwn([clip()]);
+    server.use(http.put(`${API}/livekit/clips/:id`, () => HttpResponse.json({ message: 'Not that one' }, { status: 400 })));
+    const { user } = renderInKit(<ClipLibrary userId="me" own />);
+    await user.click(await screen.findByRole('button', { name: 'Rename raid-boss.mp4' }));
+    await user.type(screen.getByRole('textbox', { name: 'Clip name' }), ' draft');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Not that one')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+    await user.click(screen.getByRole('button', { name: 'Rename raid-boss.mp4' }));
+    expect(screen.getByRole('textbox', { name: 'Clip name' })).toHaveValue('raid-boss.mp4');
+    expect(screen.queryByText('Not that one')).not.toBeInTheDocument();
+  });
+
+  it('leaves another clip’s rename open when an earlier save ends', async () => {
+    serveOwn([clip(), clip({ id: 'clip-2', fileId: 'file-2', name: 'second' })]);
+    let answer: () => void = () => {};
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    let answered = false;
+    server.use(
+      http.put(`${API}/livekit/clips/clip-1`, async () => {
+        await held;
+        answered = true;
+        return HttpResponse.json(clip());
+      }),
+    );
+    const { user } = renderInKit(<ClipLibrary userId="me" own />);
+    await user.click(await screen.findByRole('button', { name: 'Rename raid-boss.mp4' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await user.click(screen.getByRole('button', { name: 'Rename second' }));
+    answer();
+    await waitFor(() => expect(answered).toBe(true));
+    await delay(50);
+    expect(screen.getByRole('textbox', { name: 'Clip name' })).toHaveValue('second');
+  });
+
   it('asks for a picture only for a clip that has one', async () => {
     const asked: string[] = [];
     server.use(

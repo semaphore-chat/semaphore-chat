@@ -129,7 +129,8 @@ function ClipGrid({ children }: { children: JSX.Element[] }): JSX.Element {
 export function ClipLibrary({ userId, own, heading }: ClipLibraryProps): JSX.Element | null {
   const { clips, isLoading, error, refetch } = useClips(userId, own);
   const { togglePublic, rename, remove, download, downloadingClipId } = useClipActions();
-  const [renaming, setRenaming] = useState<{ clip: Clip; open: boolean } | null>(null);
+  // `opening` counts the dialogs opened: each starts fresh, and a save that ends late closes only its own
+  const [renaming, setRenaming] = useState<{ clip: Clip; open: boolean; opening: number } | null>(null);
   const [sharing, setSharing] = useState<{ id: string; open: boolean } | null>(null);
   const deleting = useRef<string | null>(null);
   const confirm = useConfirmDestructive({
@@ -202,7 +203,7 @@ export function ClipLibrary({ userId, own, heading }: ClipLibraryProps): JSX.Ele
             onDownload={(c) => void download(c)}
             onTogglePublic={(id, current) => void togglePublic(id, current)}
             onShare={(id) => setSharing({ id, open: true })}
-            onRename={(c) => setRenaming({ clip: c, open: true })}
+            onRename={(c) => setRenaming((last) => ({ clip: c, open: true, opening: (last?.opening ?? 0) + 1 }))}
             onDelete={askDelete}
           />
         ))}
@@ -218,11 +219,15 @@ export function ClipLibrary({ userId, own, heading }: ClipLibraryProps): JSX.Ele
       )}
       {own && renaming !== null && (
         <RenameClipDialog
-          key={renaming.clip.id}
+          key={renaming.opening}
           open={renaming.open}
           clip={renaming.clip}
           rename={rename}
-          onClose={() => setRenaming((current) => current && { ...current, open: false })}
+          onClose={() =>
+            setRenaming((current) =>
+              current?.opening === renaming.opening ? { ...current, open: false } : current,
+            )
+          }
         />
       )}
       {confirm.dialog}

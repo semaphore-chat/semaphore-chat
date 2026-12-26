@@ -4,10 +4,11 @@
  * clip does afterwards is `replayClipJobs`.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   channelsControllerFindAllForCommunityOptions,
   directMessagesControllerFindUserDmGroupsOptions,
+  livekitControllerGetMyClipsOptions,
 } from '../api-client/@tanstack/react-query.gen';
 import { livekitControllerCaptureReplayAsync } from '../api-client/sdk.gen';
 import type { LivekitControllerCaptureReplayAsyncData } from '../api-client/types.gen';
@@ -62,7 +63,14 @@ export function useReplayCapture({ open, communityId, onClose }: UseReplayCaptur
   // What the clip will be called; empty takes the default.
   const [name, setName] = useState('');
   // The queued clip the dialog waits for, and then its id once saved
-  const [job, setJob] = useState<{ jobId: string; name: string; clipId?: string } | null>(null);
+  /** The queued clip the dialog waits for; `error`: saved but not posted; `lost`: its end may never come. */
+  const [job, setJob] = useState<{
+    jobId: string;
+    name: string;
+    clipId?: string;
+    error?: string;
+    lost?: boolean;
+  } | null>(null);
   // How much of the buffer a new trim starts with: a previewed preset's length, else a minute
   const [trimSeconds, setTrimSeconds] = useState(60);
   // A busy server (503) says when to come back: show it, then retry once.
@@ -84,6 +92,9 @@ export function useReplayCapture({ open, communityId, onClose }: UseReplayCaptur
     mutationFn: ({ body, signal }: Pick<LivekitControllerCaptureReplayAsyncData, 'body'> & { signal: AbortSignal }) =>
       callReplayApi(() => livekitControllerCaptureReplayAsync({ body, signal }), onBusy, { signal }),
   });
+
+  const queryClient = useQueryClient();
+  const myClips = () => queryClient.fetchQuery({ ...livekitControllerGetMyClipsOptions(), staleTime: 0 });
 
   const changeRange = useCallback((start: number, end: number) => {
     setRange({ start, end });
@@ -157,7 +168,7 @@ export function useReplayCapture({ open, communityId, onClose }: UseReplayCaptur
 
   /** Cancel, Close or Done. */
   const close = () => {
-    if (waitingFor !== null) showNotice("Making your clip. We'll let you know when it's saved.", 'info');
+    if (waitingFor !== null && !job?.lost) showNotice("Making your clip. We'll let you know when it's saved.", 'info');
     onClose();
   };
 
@@ -181,7 +192,7 @@ export function useReplayCapture({ open, communityId, onClose }: UseReplayCaptur
           // A trim downloads the same range it would cut into a clip; the
           // server ignores the preset when a range is sent.
           const query = customTrim
-            ? `startSeconds=${range.start}&endSeconds=${range.end}`
+            ? `startSeconds=${range.start}&endSeconds=${range.end}${snapshotId ? `&snapshotId=${snapshotId}` : ''}`
             : `durationMinutes=${duration}`;
           await downloadReplay(`/livekit/replay/stream?${query}`, signal);
           if (signal.aborted) return;
@@ -214,6 +225,17 @@ export function useReplayCapture({ open, communityId, onClose }: UseReplayCaptur
           };
 
       const clipName = name.trim() || defaultClipName(new Date());
+      // The clips there were before this one, to know it by if its event is lost
+      const before = myClips().then(
+        (clips) => new Set(clips.map((clip) => clip.id)),
+        () => undefined,
+      );
+      const findClip = async () => {
+        const known = await before;
+        if (known === undefined) return undefined;
+        const clips = await myClips();
+        return clips.find((clip) => clip.name === clipName && !known.has(clip.id))?.id;
+      };
       const { jobId } = await captureReplayAsync({
         body: {
           ...captureRequest,
@@ -223,16 +245,22 @@ export function useReplayCapture({ open, communityId, onClose }: UseReplayCaptur
         signal,
       });
       // Closed while the request was out: its end is a notice
-      if (signal.aborted) return addClipJob(jobId);
+      if (signal.aborted) return addClipJob(jobId, null, findClip);
       setJob({ jobId, name: clipName });
-      addClipJob(jobId, (end) => {
-        if ('clipId' in end) {
-          setJob({ jobId, name: clipName, clipId: end.clipId });
-        } else {
-          setJob(null);
-          showNotice(end.error, 'error');
-        }
-      });
+      addClipJob(
+        jobId,
+        (end) => {
+          if ('lost' in end) {
+            setJob({ jobId, name: clipName, lost: true });
+            return;
+          }
+          if ('error' in end) showNotice(end.error, 'error');
+          // Saved, even if not posted: show it. Else back to the form, as it was
+          if (end.clipId === undefined) setJob(null);
+          else setJob({ jobId, name: clipName, clipId: end.clipId, error: 'error' in end ? end.error : undefined });
+        },
+        findClip,
+      );
     } catch (error: unknown) {
       if (isAbortError(error) || signal.aborted) return;
       logger.error('Failed to capture replay:', error);

@@ -92,6 +92,29 @@ describe('Clip names (e2e)', () => {
     );
   });
 
+  it('a clip that is already posted keeps the file name it was posted with', async () => {
+    const { clipId, fileId } = await oldClip();
+    const { generalChannel } = await f.community();
+    await f.db.message.create({
+      data: {
+        channelId: generalChannel,
+        authorId: f.id.owner,
+        sentAt: new Date(),
+        attachments: { create: { fileId, position: 0 } },
+      },
+    });
+
+    const renamed = await rename('owner', clipId, 'New title').expect(200);
+
+    expect(renamed.body).toMatchObject({
+      name: 'New title',
+      filename: 'replay-1766000000000.mp4',
+    });
+    expect(
+      await f.db.file.findUniqueOrThrow({ where: { id: fileId } }),
+    ).toMatchObject({ filename: 'replay-1766000000000.mp4' });
+  });
+
   it('refuses someone else’s rename', async () => {
     const { clipId } = await oldClip();
 

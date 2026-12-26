@@ -497,6 +497,11 @@ export function useReplayTrim({ onRangeChange, onSnapshotChange, initialSeconds 
     [maxDuration]
   );
 
+  const pause = useCallback(() => {
+    videoRef.current?.pause();
+    setIsPlaying(false);
+  }, []);
+
   const resnapshot = useCallback(() => setSnapshotRequest((n) => n + 1), []);
 
   // Retry loading the preview after an error: a fresh snapshot (the old one
@@ -563,6 +568,7 @@ export function useReplayTrim({ onRangeChange, onSnapshotChange, initialSeconds 
     jumpToEnd: handleJumpToEnd,
     retry: handleRetry,
     refresh: handleRefreshSegments,
+    pause,
     resnapshot,
   };
 }

@@ -38,6 +38,7 @@ import { MediaDimensionsService } from '@/file/media-dimensions.service';
 import { FfmpegService } from './ffmpeg.service';
 import {
   CaptureReplayDto,
+  StreamReplayDto,
   CaptureReplayResponseDto,
   ReplaySnapshotResponseDto,
 } from './dto/capture-replay.dto';
@@ -638,7 +639,7 @@ export class LivekitReplayService implements OnModuleDestroy {
    * @param range - How much of the buffer to take: a preset or a custom range
    * @returns Path to temporary MP4 file for streaming
    */
-  async streamReplay(userId: string, range: ReplayRange): Promise<string> {
+  async streamReplay(userId: string, range: StreamReplayDto): Promise<string> {
     this.logger.log(
       `Streaming ${this.describeRange(range)} replay for user ${userId}`,
     );
@@ -1042,16 +1043,7 @@ export class LivekitReplayService implements OnModuleDestroy {
     // Before the snapshot, by the share's codec when known; the snapshot's
     // own codec check follows (it is what decides the clip).
     assertH264Codec(session.videoCodec);
-    const snapshot = dto.snapshotId
-      ? await this.passthrough.getSnapshot(userId, dto.snapshotId)
-      : await this.passthrough.createSnapshot(userId, session, {
-          preview: false,
-        });
-    if (snapshot.sessionId !== session.id) {
-      throw new BadRequestException(
-        'This replay preview belongs to an earlier screen share. Open the preview again.',
-      );
-    }
+    const snapshot = await this.snapshotToCut(userId, session, dto.snapshotId);
     const isCustomRange =
       dto.startSeconds !== undefined && dto.endSeconds !== undefined;
     const range = this.passthrough.resolveRange(snapshot, dto);
@@ -1082,12 +1074,14 @@ export class LivekitReplayService implements OnModuleDestroy {
   private async streamPassthroughReplay(
     userId: string,
     session: EgressSession,
-    request: ReplayRange,
+    request: StreamReplayDto,
   ): Promise<string> {
     assertH264Codec(session.videoCodec);
-    const snapshot = await this.passthrough.createSnapshot(userId, session, {
-      preview: false,
-    });
+    const snapshot = await this.snapshotToCut(
+      userId,
+      session,
+      request.snapshotId,
+    );
     try {
       const range = this.passthrough.resolveRange(snapshot, request);
       return await this.passthrough
@@ -1102,8 +1096,34 @@ export class LivekitReplayService implements OnModuleDestroy {
           );
         });
     } finally {
-      await this.passthrough.discardSnapshot(snapshot);
+      // A preview stays for its owner; one taken here is done with
+      if (!request.snapshotId) {
+        await this.passthrough.discardSnapshot(snapshot);
+      }
     }
+  }
+
+  /**
+   * The snapshot a clip is cut from: the caller's preview when one is named
+   * (it must be of this share), else the buffer as it is now.
+   */
+  private async snapshotToCut(
+    userId: string,
+    session: EgressSession,
+    snapshotId: string | undefined,
+  ) {
+    if (!snapshotId) {
+      return this.passthrough.createSnapshot(userId, session, {
+        preview: false,
+      });
+    }
+    const snapshot = await this.passthrough.getSnapshot(userId, snapshotId);
+    if (snapshot.sessionId !== session.id) {
+      throw new BadRequestException(
+        'This replay preview belongs to an earlier screen share. Open the preview again.',
+      );
+    }
+    return snapshot;
   }
 
   /**

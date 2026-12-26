@@ -87,7 +87,16 @@ export class ReplayRangeDto {
 /**
  * DTO for streaming a replay clip (download-only, no persistence)
  */
-export class StreamReplayDto extends ReplayRangeDto {}
+export class StreamReplayDto extends ReplayRangeDto {
+  /**
+   * The preview snapshot (replay/preview/snapshot) the range is cut from, as
+   * for a capture. Without it the server takes a snapshot of the buffer
+   * itself.
+   */
+  @ValidateIf((o: StreamReplayDto) => isGiven(o.snapshotId))
+  @IsUUID()
+  snapshotId?: string;
+}
 
 /**
  * DTO for capturing and posting a replay clip to channel or DM

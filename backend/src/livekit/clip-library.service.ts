@@ -5,7 +5,7 @@ import {
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
-import { RbacActions } from '@prisma/client';
+import { Prisma, RbacActions } from '@prisma/client';
 import { PermissionsService } from '@/roles/permissions.service';
 import { DatabaseService } from '@/database/database.service';
 import { StorageService } from '@/storage/storage.service';
@@ -157,20 +157,37 @@ export class ClipLibraryService {
       throw new NotFoundException('Clip not found or access denied');
     }
 
-    // Update clip
-    const updatedClip = await this.databaseService.replayClip.update({
-      where: { id: clipId },
-      data: {
-        ...(dto.isPublic !== undefined && { isPublic: dto.isPublic }),
-        ...(dto.name !== undefined && {
-          name: dto.name,
-          file: { update: { filename: clipFileName(dto.name) } },
-        }),
-      },
-      include: {
-        file: { select: CLIP_FILE_SELECT },
-      },
-    });
+    const updatedClip = await this.databaseService
+      .$transaction(async (tx) => {
+        // The file takes the name only while no message has it: a posted
+        // clip keeps the file name it was posted with.
+        if (dto.name !== undefined) {
+          await tx.file.updateMany({
+            where: { id: clip.fileId, messageAttachments: { none: {} } },
+            data: { filename: clipFileName(dto.name) },
+          });
+        }
+        return tx.replayClip.update({
+          where: { id: clipId },
+          data: {
+            ...(dto.isPublic !== undefined && { isPublic: dto.isPublic }),
+            ...(dto.name !== undefined && { name: dto.name }),
+          },
+          include: {
+            file: { select: CLIP_FILE_SELECT },
+          },
+        });
+      })
+      .catch((error: unknown) => {
+        // Deleted since the ownership check
+        if (
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === 'P2025'
+        ) {
+          throw new NotFoundException('Clip not found or access denied');
+        }
+        throw error;
+      });
 
     this.logger.log(`Updated clip ${clipId}: isPublic=${updatedClip.isPublic}`);
 

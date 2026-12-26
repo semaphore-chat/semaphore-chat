@@ -14,6 +14,7 @@ import { markStale, startResync } from '../messageSync';
 import { scheduleListsRefetch } from './listsRefetch';
 import { scheduleOnlineRefetch } from './roleStylesCache';
 import { byOperation, type OperationName } from '../../utils/operationKey';
+import { recheckClipJobs } from '../../data/replayClipJobs';
 
 const MESSAGE_LIST_IDS: OperationName[] = ['messagesControllerFindAllForChannel', 'messagesControllerFindAllForGroup'];
 
@@ -113,6 +114,9 @@ export function handleReconnect(queryClient: QueryClient): void {
   scheduleListsRefetch(queryClient);
 
   catchUpMessageLists(queryClient);
+
+  // A replay clip finished during the gap is not announced again
+  recheckClipJobs();
 
   // Read receipts
   queryClient.invalidateQueries({

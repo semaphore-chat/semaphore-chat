@@ -236,7 +236,7 @@ export const CaptureToDm = dialogStory({ press: ['Share to DM'] });
 export const CaptureDownload = dialogStory({ press: ['Download only'] });
 export const Capturing = dialogStory({ answer: 'pending', press: ['Capture'] });
 /** The clip is made: its name and the profile switch. */
-const resultStory = (name: string, clipId?: string, mode: ModeName = 'dark') =>
+const resultStory = (name: string, clipId?: string, mode: ModeName = 'dark', end: { error?: string; lost?: boolean } = {}) =>
   defineComponent(
     bigCommunityScenario,
     () => (
@@ -252,7 +252,7 @@ const resultStory = (name: string, clipId?: string, mode: ModeName = 'dark') =>
             </Button>
           }
         >
-          <CaptureResult name={name} clipId={clipId} />
+          <CaptureResult name={name} clipId={clipId} {...end} />
         </AdaptiveDialog>
       </KitStage>
     ),
@@ -261,6 +261,12 @@ const resultStory = (name: string, clipId?: string, mode: ModeName = 'dark') =>
 export const CaptureMaking = resultStory('Replay, Mar 5, 3:30 PM');
 export const CaptureSaved = resultStory('Replay, Mar 5, 3:30 PM', 'clip-1');
 export const CaptureSavedLongName = resultStory('a'.repeat(100), 'clip-1', 'light');
+/** Saved, but the channel refused the post. */
+export const CaptureSavedNotPosted = resultStory('Replay, Mar 5, 3:30 PM', 'clip-1', 'dark', {
+  error: 'Your clip was saved to your library but not posted: Slow mode is on in that channel.',
+});
+/** The connection dropped and the clip isn't in the library. */
+export const CaptureConnectionLost = resultStory('Replay, Mar 5, 3:30 PM', undefined, 'dark', { lost: true });
 /** The server has nothing recorded: its message, and the dialog stays. */
 export const CaptureFailed = dialogStory({ answer: 'failed', press: ['Capture'] });
 export const CaptureServerBusy = dialogStory({ answer: 'busy', press: ['Capture'] });

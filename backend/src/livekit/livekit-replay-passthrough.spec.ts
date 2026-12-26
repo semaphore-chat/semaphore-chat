@@ -407,6 +407,55 @@ describe('LivekitReplayService (passthrough recording)', () => {
     });
   });
 
+  it('a download from a preview cuts that snapshot and leaves it', async () => {
+    db.egressSession.findFirst.mockResolvedValue({
+      ...session,
+      videoCodec: 'h264',
+    });
+    const snapshot = { snapshotId: 'snap-1', sessionId: 'session-1' };
+    passthrough.getSnapshot.mockResolvedValue(snapshot);
+    passthrough.resolveRange.mockReturnValue({
+      startSeconds: 10,
+      endSeconds: 40,
+    });
+    passthrough.copyClipNow.mockResolvedValue('/work/clips/x.mp4');
+
+    await service.streamReplay('user-1', {
+      startSeconds: 10,
+      endSeconds: 40,
+      snapshotId: 'snap-1',
+    });
+
+    expect(passthrough.getSnapshot).toHaveBeenCalledWith('user-1', 'snap-1');
+    expect(passthrough.createSnapshot).not.toHaveBeenCalled();
+    expect(passthrough.copyClipNow).toHaveBeenCalledWith(snapshot, {
+      startSeconds: 10,
+      endSeconds: 40,
+    });
+    expect(passthrough.discardSnapshot).not.toHaveBeenCalled();
+  });
+
+  it('a download refuses a preview of an earlier share', async () => {
+    db.egressSession.findFirst.mockResolvedValue({
+      ...session,
+      videoCodec: 'h264',
+    });
+    passthrough.getSnapshot.mockResolvedValue({
+      snapshotId: 'snap-1',
+      sessionId: 'session-0',
+    });
+
+    await expect(
+      service.streamReplay('user-1', {
+        startSeconds: 10,
+        endSeconds: 40,
+        snapshotId: 'snap-1',
+      }),
+    ).rejects.toThrow('earlier screen share');
+
+    expect(passthrough.copyClipNow).not.toHaveBeenCalled();
+  });
+
   it('a download that finds every copy slot taken is a 503 "busy", not a 400', async () => {
     db.egressSession.findFirst.mockResolvedValue({
       ...session,

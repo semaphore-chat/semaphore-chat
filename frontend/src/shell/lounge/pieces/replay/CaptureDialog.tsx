@@ -5,7 +5,7 @@
  * (`useReplayClipJobs`, the shell). Closing it cancels a request still on its way.
  */
 import { useState, type JSX } from 'react';
-import { Button, Icon, RadioGroup, SelectField, Spinner, Stack, Switch, Text, TextField } from '../../../../kit';
+import { Alert, Button, Icon, RadioGroup, SelectField, Spinner, Stack, Switch, Text, TextField } from '../../../../kit';
 import { CLIP_NAME_MAX_LENGTH } from '@semaphore-chat/shared';
 import { defaultClipName, useClipActions } from '../../../../data/clips';
 import {
@@ -31,20 +31,39 @@ export interface CaptureDialogProps {
   onClose(): void;
 }
 
+export interface CaptureResultProps {
+  name: string;
+  clipId?: string;
+  /** Saved to the library, but not posted: why. */
+  error?: string;
+  /** The connection dropped and the clip isn't in the library: its end may never be heard. */
+  lost?: boolean;
+}
+
 /** The capture queued: being made, or saved with the switch that shows it on the profile. */
-export function CaptureResult({ name, clipId }: { name: string; clipId?: string }): JSX.Element {
+export function CaptureResult({ name, clipId, error, lost = false }: CaptureResultProps): JSX.Element {
   const { togglePublic } = useClipActions();
   const [isPublic, setPublic] = useState(false);
   if (clipId === undefined) {
+    if (lost) {
+      return (
+        <Alert severity="warning">
+          {"The connection dropped, so we can't tell if your clip is done. Check your library in Settings, under Clips."}
+        </Alert>
+      );
+    }
     return (
       <Stack direction="row" gap="sm">
         <Spinner label="Making your clip" />
-        <Text as="p">{"Making your clip. We'll let you know when it's saved."}</Text>
+        <Stack gap="xs" fill>
+          <Text as="p">{"Making your clip. We'll let you know when it's saved."}</Text>
+        </Stack>
       </Stack>
     );
   }
   return (
     <Stack gap="md">
+      {error !== undefined && <Alert severity="warning">{error}</Alert>}
       <Stack gap="xs">
         <Text variant="name" as="p">
           Recording saved
@@ -75,47 +94,41 @@ export default function CaptureDialog({ open, communityId, onClose }: CaptureDia
   const waitingForPreview = customTrim && capture.snapshotId === null;
   const preset = DURATION_PRESETS.find((p) => p.minutes === duration);
   const { job, close } = capture;
-  if (job !== null) {
-    return (
-      <AdaptiveDialog
-        open={open}
-        onClose={close}
-        title="Capture Replay"
-        size="md"
-        actions={
-          <Button variant="primary" onClick={close}>
-            {job.clipId === undefined ? 'Close' : 'Done'}
-          </Button>
-        }
-      >
-        <CaptureResult name={job.name} clipId={job.clipId} />
-      </AdaptiveDialog>
-    );
-  }
+  const saved = job?.clipId !== undefined;
   return (
     <AdaptiveDialog
       open={open}
-      onClose={onClose}
+      onClose={job === null ? onClose : close}
       title="Capture Replay"
       size="md"
       keepShape={customTrim}
       actions={
-        <>
-          <Button variant="ghost" disabled={busy} onClick={onClose}>
-            Cancel
+        job !== null ? (
+          <Button variant="primary" onClick={close}>
+            {saved ? 'Done' : 'Close'}
           </Button>
-          <Button
-            variant="primary"
-            startIcon={<Icon name="ImagePlay" size="sm" />}
-            loading={busy}
-            disabled={waitingForPreview}
-            onClick={() => void capture.capture()}
-          >
-            {isDownloading ? 'Downloading...' : isCapturing ? 'Capturing...' : 'Capture'}
-          </Button>
-        </>
+        ) : (
+          <>
+            <Button variant="ghost" disabled={busy} onClick={onClose}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              startIcon={<Icon name="ImagePlay" size="sm" />}
+              loading={busy}
+              disabled={waitingForPreview}
+              onClick={() => void capture.capture()}
+            >
+              {isDownloading ? 'Downloading...' : isCapturing ? 'Capturing...' : 'Capture'}
+            </Button>
+          </>
+        )
       }
     >
+      {job !== null && <CaptureResult name={job.name} clipId={job.clipId} error={job.error} lost={job.lost} />}
+      {/* Kept while the clip is made: one that fails comes back to the same trim */}
+      {!saved && (
+      <div hidden={job !== null}>
       <Stack gap="lg">
         <Stack gap="sm">
           <RadioGroup
@@ -168,6 +181,7 @@ export default function CaptureDialog({ open, communityId, onClose }: CaptureDia
               initialSeconds={capture.trimSeconds}
               onRangeChange={capture.setRange}
               onSnapshotChange={capture.setSnapshotId}
+              paused={job !== null}
             />
           )}
         </Stack>
@@ -224,6 +238,8 @@ export default function CaptureDialog({ open, communityId, onClose }: CaptureDia
           </Text>
         )}
       </Stack>
+      </div>
+      )}
     </AdaptiveDialog>
   );
 }

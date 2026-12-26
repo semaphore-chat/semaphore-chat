@@ -20,7 +20,8 @@ export class UpdateClipDto {
   isPublic?: boolean;
 
   /**
-   * A new name. It also names the downloaded and posted file.
+   * A new name. It also names the downloaded file. A clip that is already
+   * posted keeps the file name it was posted with.
    */
   @ClipNameField()
   name?: string;
