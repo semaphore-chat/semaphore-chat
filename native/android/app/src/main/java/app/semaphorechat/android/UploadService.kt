@@ -23,6 +23,8 @@ import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -40,25 +42,31 @@ open class UploadService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    internal open fun watch(): UploadWatch? = SemaphoreHost.onlyServer()?.uploads
+    /** Every server's, the one the app is on first. */
+    internal open fun watches(): List<UploadWatch> =
+        (listOfNotNull(SemaphoreHost.current()) + SemaphoreHost.servers()).distinct().map { it.uploads }
+
+    /** Those with something on its way. */
+    private fun uploading(): List<UploadWatch> = watches().filter { it.uploading() }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         lastStartId = startId
-        val watch = watch()
+        var watch = uploading().firstOrNull() ?: watches().firstOrNull()
         if (intent?.action == ACTION_CANCEL) {
             AppLog.i(TAG, "cancel asked")
-            watch?.cancel()
+            // Every server's: the one notification stands for them all.
+            uploading().forEach { it.cancel() }
             if (!foreground) stopSelfResult(startId)
             return START_NOT_STICKY
         }
         AndroidNotifier.createChannels(this)
         // Android wants the notification even when everything finished in the meantime.
-        val first = watch?.progress?.value ?: UploadText.preparing()
+        val notice = watch?.progress?.value ?: UploadText.preparing()
         try {
-            enterForeground(UploadNotification.build(this, first))
+            enterForeground(UploadNotification.build(this, notice))
         } catch (failed: RuntimeException) {
             AppLog.w(TAG, "not starting: ${failed.javaClass.simpleName}")
-            watch?.startRefused()
+            uploading().forEach { it.startRefused() }
             stopSelf()
             return START_NOT_STICKY
         }
@@ -74,16 +82,24 @@ open class UploadService : Service() {
         updates = scope.launch {
             var posted = 0L
             val manager = getSystemService(NotificationManager::class.java)
-            watch.progress.collectLatest { notice ->
-                if (notice == null) {
-                    stopSelfResult(lastStartId)
-                    return@collectLatest
+            var following: UploadWatch = watch ?: return@launch
+            while (true) {
+                val watched = following
+                val posting = launch {
+                    watched.progress.filterNotNull().collectLatest { notice ->
+                        // At most once a second: Android drops a faster one.
+                        delay(posted + UPDATE_EVERY_MS - SystemClock.elapsedRealtime())
+                        posted = SystemClock.elapsedRealtime()
+                        manager.notify(UploadNotification.PROGRESS_ID, UploadNotification.build(this@UploadService, notice))
+                    }
                 }
-                // At most once a second: Android drops a faster one.
-                delay(posted + UPDATE_EVERY_MS - SystemClock.elapsedRealtime())
-                posted = SystemClock.elapsedRealtime()
-                manager.notify(UploadNotification.PROGRESS_ID, UploadNotification.build(this@UploadService, notice))
+                // Until this one has nothing left to show; an update still waiting its turn goes.
+                watched.progress.first { it == null }
+                posting.cancel()
+                // Another server's may still be going, and it asked for this service already.
+                following = uploading().firstOrNull { it !== following && it.progress.value != null } ?: break
             }
+            stopSelfResult(lastStartId)
         }
         return START_NOT_STICKY
     }
@@ -100,7 +116,7 @@ open class UploadService : Service() {
     /** Android 15's limit on `dataSync` time: the service must end within seconds. */
     override fun onTimeout(startId: Int, fgsType: Int) {
         AppLog.w(TAG, "timed out")
-        watch()?.timedOut()
+        uploading().forEach { it.timedOut() }
         stopSelf()
     }
 

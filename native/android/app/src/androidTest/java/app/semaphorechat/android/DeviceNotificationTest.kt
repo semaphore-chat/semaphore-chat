@@ -220,16 +220,17 @@ class DeviceNotificationTest {
             // Sign-in lands before the channel lists do.
             until("the channel listed") { core.communities().any { c -> core.channels(c.id).any { it.id == channel } } }
             val community = core.communities().first { c -> core.channels(c.id).any { it.id == channel } }.id
-            val tag = "channel:$channel"
+            val tag = scoped("channel:$channel")
             // A message to answer, as core would post it, with a real id of the channel's.
             val chat = session.model.store.conversation(Conversation.Channel(channel), community)
             chat.open()
             until("a message in the channel") { chat.state.value.messages.any { it.id != null } }
             val messageId = chat.state.value.messages.last { it.id != null }.id!!
-            AndroidNotifier(context).show(
+            // Core's tag names no server: the session's notifier adds its own.
+            AndroidNotifier(context, server = { session.serverId }).show(
                 OsNotification(
                     id = "n-reply",
-                    tag = tag,
+                    tag = "channel:$channel",
                     kind = NotificationKind.MENTION,
                     title = "Priya mentioned you in #general",
                     body = "are you around?",
@@ -243,7 +244,8 @@ class DeviceNotificationTest {
             )
             until("posted") { active(tag) != null }
             val posted = active(tag)!!
-            assertEquals(tag, posted.shortcutId)
+            // The install's first server keeps the bare tag as the conversation's id.
+            assertEquals("channel:$channel", posted.shortcutId)
 
             // Reply, as the shade sends it: the RemoteInput's text in the fill-in intent.
             val reply = action(posted, "Reply")

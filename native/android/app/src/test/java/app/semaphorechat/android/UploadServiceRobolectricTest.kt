@@ -15,6 +15,7 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.os.Looper
 import kotlinx.coroutines.test.TestScope
+import java.time.Duration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -44,9 +45,10 @@ class UploadServiceRobolectricTest {
 
     class Watching : UploadService() {
         var given: UploadWatch? = null
+        var other: UploadWatch? = null
         var refuse = false
 
-        override fun watch() = given
+        override fun watches() = listOfNotNull(given, other)
 
         override fun enterForeground(notification: Notification) {
             if (refuse) throw IllegalStateException("not allowed")
@@ -81,6 +83,32 @@ class UploadServiceRobolectricTest {
         assertTrue(shadowOf(service).isStoppedBySelf)
         controller.destroy()
         assertEquals(false, UploadService.running)
+    }
+
+    @Test
+    fun itGoesOnForAnotherServersUploadsAndCancelReachesBoth() {
+        val otherHost = FakeUploadHost()
+        val other = UploadWatch(otherHost, TestScope(), online = true, away = false, size = { "$it B" })
+        files(1)
+        otherHost.view = OutgoingView(0u, (1..2).map { outgoingFile(it) })
+        other.changed()
+        val controller = service()
+        val service = controller.get().also { it.other = other }
+        service.onStartCommand(Intent(), 0, 1)
+        idle()
+
+        files(0)
+        // The next one's notice waits its turn: at most one a second.
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
+        assertEquals(false, shadowOf(service).isStoppedBySelf)
+        val shown = shadowOf(manager).getNotification(UploadNotification.PROGRESS_ID)
+        assertEquals("Sending 2 files", title(shown))
+
+        files(1)
+        service.onStartCommand(Intent().setAction(UploadService.ACTION_CANCEL), 0, 2)
+        assertEquals(1, host.cancels)
+        assertEquals(1, otherHost.cancels)
+        controller.destroy()
     }
 
     @Test

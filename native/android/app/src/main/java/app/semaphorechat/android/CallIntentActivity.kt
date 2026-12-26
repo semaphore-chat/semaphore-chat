@@ -24,10 +24,10 @@ class CallIntentActivity : Activity() {
         AppLog.d(TAG, "activity created action=${intent?.action ?: "none"} deep_link=${intent?.dataString?.let(SemaphoreHost::isDeepLink) == true}")
         val answer = intent?.action == IncomingCallNotification.ACTION_ANSWER
         val show = intent?.action == IncomingCallNotification.ACTION_SHOW
-        val ring = if (answer || show) RingExtras.of(intent?.extras) else null
+        val ring = if (answer || show) RingExtras.of(this, intent?.extras) else null
         if (ring != null) {
             // Answered: the ring stops now, before the join (core stops its own as it joins).
-            if (answer) IncomingCallNotification.withdraw(this, ring.dmGroupId)
+            if (answer) IncomingCallNotification.withdraw(this, ring.dmGroupId, ring.server)
             AppLog.i("SemaphoreRing", if (answer) "answer tapped" else "ring tapped")
             SemaphoreHost.callTapped(CallTap(ring, answer))
         }

@@ -35,8 +35,9 @@ use crate::links::{ServerScheme, canonical_server_url, split_server_input};
 use crate::model::SessionState;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::path::Path;
-use std::sync::{Mutex, PoisonError};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// The list's file in the data directory.
 pub const SERVERS_FILE: &str = "servers.json";
@@ -90,9 +91,10 @@ pub struct ServerEntry {
     pub account: Option<SavedAccount>,
     /// The server that what this device keeps without naming one belongs to: the default push
     /// registration, and what an older build saved (bare user ids in the desktop's volume and
-    /// mute maps, notification tags). There is one server at a time, so this build writes `true`
-    /// on every entry it uses. A later build may write `false` once nothing of that kind is left,
-    /// and only for a server it added itself.
+    /// mute maps, notification tags). It is the server the install already had: using another
+    /// entry never gives it the flag. Only an entry made when none has it, or made in place of
+    /// (or for another account on the address of) the one in use that has it, gets it. A later
+    /// build may write `false` once nothing of that kind is left.
     #[serde(default)]
     pub legacy: bool,
     #[serde(flatten)]
@@ -195,6 +197,8 @@ impl ServerList {
             Some(index) => index,
             None => {
                 let id = ServerId::random()?;
+                // A change of server, or of account on it: what the one in use owned stays owned.
+                let takes_over = self.last_index().is_some_and(|i| self.servers[i].legacy);
                 if let Some(old) = self.last_index().filter(|&i| self.servers[i].url != url) {
                     let old = self.servers.remove(old);
                     self.pins.retain(|pin| pin.server != old.id);
@@ -204,15 +208,13 @@ impl ServerList {
                     url,
                     name: None,
                     account: None,
-                    legacy: true,
+                    legacy: takes_over || !self.servers.iter().any(|entry| entry.legacy),
                     extra: Map::new(),
                 });
                 self.servers.len() - 1
             }
         };
-        let entry = &mut self.servers[index];
-        entry.legacy = true;
-        self.last = Some(entry.id.clone());
+        self.last = Some(self.servers[index].id.clone());
         Some(index)
     }
 
@@ -281,7 +283,6 @@ impl ServerList {
             return false;
         };
         let before = entry.clone();
-        entry.legacy = true;
         change(entry);
         *entry != before
     }
@@ -300,12 +301,32 @@ fn update(data_dir: &Path, change: impl FnOnce(&mut ServerList, Option<&str>) ->
     let last_server = read_last_server(data_dir);
     let mut list = ServerList::load(data_dir, last_server.as_deref());
     let changed = change(&mut list, last_server.as_deref());
-    if (changed || list.unsaved)
-        && !list.read_only
-        && let Err(error) = list.save(data_dir)
-    {
-        log::warn!("cannot save the server list: {error}");
+    if !(changed || list.unsaved) {
+        return;
     }
+    let saved = !list.read_only
+        && match list.save(data_dir) {
+            Ok(()) => true,
+            Err(error) => {
+                log::warn!("cannot save the server list: {error}");
+                false
+            }
+        };
+    // Kept for this process until it can be written, so that its ids stay the same.
+    let mut unsaved = unsaved_lists();
+    if saved {
+        unsaved.remove(data_dir);
+    } else {
+        list.unsaved = true;
+        unsaved.insert(data_dir.to_owned(), list);
+    }
+}
+
+/// The lists that couldn't be written, by data directory.
+static UNSAVED: Mutex<BTreeMap<PathBuf, ServerList>> = Mutex::new(BTreeMap::new());
+
+fn unsaved_lists() -> MutexGuard<'static, BTreeMap<PathBuf, ServerList>> {
+    UNSAVED.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// At each start, before anything signs in: the list comes to name the server `last-server`
@@ -340,6 +361,54 @@ pub fn record_session(data_dir: &Path, core: &crate::Core, url: &str, name: Opti
         SessionState::SignedOut => core.last_sign_out().is_some() && list.signed_out(url),
         SessionState::SigningIn | SessionState::SignInFailed { .. } => false,
     });
+}
+
+/// One server as a notification names it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct KnownServer {
+    pub id: ServerId,
+    pub url: String,
+    /// [`ServerList::legacy_owner`]: it owns what names no server.
+    pub legacy: bool,
+}
+
+/// Every server the list has. Without a list yet (the first run after the update, or a push that
+/// started the process), it is made from `last-server` and saved first, so its ids stay.
+pub fn known_servers(data_dir: &Path) -> Vec<KnownServer> {
+    let load = || ServerList::load(data_dir, read_last_server(data_dir).as_deref());
+    // Only then: a list a session just changed must not follow `last-server` back.
+    if !data_dir.join(SERVERS_FILE).exists() || load().unsaved {
+        start(data_dir, |_| None);
+    }
+    let list = load();
+    let owner = list.legacy_owner().map(|entry| entry.id.clone());
+    list.servers
+        .into_iter()
+        .map(|entry| KnownServer {
+            legacy: owner.as_ref() == Some(&entry.id),
+            id: entry.id,
+            url: entry.url,
+        })
+        .collect()
+}
+
+/// The server at `url`, adding it as a sign-in there would if the list doesn't have it: a
+/// session's notifications can be posted before [`record_session`] has run.
+pub fn known_server(data_dir: &Path, url: &str) -> Option<KnownServer> {
+    let url = canonical(url)?;
+    let at = || {
+        // Of two accounts on one address, the one that owns what names no server.
+        let mut at: Vec<_> = known_servers(data_dir)
+            .into_iter()
+            .filter(|server| server.url == url)
+            .collect();
+        at.sort_by_key(|server| !server.legacy);
+        at.into_iter().next()
+    };
+    at().or_else(|| {
+        update(data_dir, |list, _| list.follow(&url));
+        at()
+    })
 }
 
 /// `url`'s session was ended by the app itself, which is about to point `core` elsewhere.

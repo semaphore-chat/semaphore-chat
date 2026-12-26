@@ -113,7 +113,7 @@ object UploadNotification {
         val open = Intent(context, MainActivity::class.java)
             .setAction(ACTION_OPEN)
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        notice.tap?.let { TapExtras.put(open, TapExtras.of(it.link, it.parentMessageId)) }
+        notice.tap?.let { TapExtras.put(open, TapExtras.of(it.link, it.parentMessageId, it.server)) }
         val builder = base(notice.title)
             .setContentText(notice.text)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)

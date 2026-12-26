@@ -151,8 +151,8 @@ class DeviceNotifyTest {
             assertEquals(ConnectionState.CONNECTED, core.connection())
 
             mention(server, channel, author, me, "a mention from the background")
-            until("the mention in the shade", DeviceSignIn.timeoutMs) { posted("channel:$channel") != null }
-            val shown = posted("channel:$channel")!!.notification
+            until("the mention in the shade", DeviceSignIn.timeoutMs) { posted(scoped("channel:$channel")) != null }
+            val shown = posted(scoped("channel:$channel"))!!.notification
             assertEquals(NotifyChannels.MENTIONS, shown.channelId)
             assertEquals(android.app.Notification.VISIBILITY_PRIVATE, shown.visibility)
             assertEquals("Semaphore", shown.publicVersion.extras.getString(android.app.Notification.EXTRA_TITLE))
@@ -182,7 +182,7 @@ class DeviceNotifyTest {
             Log.i(DOZE_TAG, "force-idle: $idle; state ${shell("dumpsys deviceidle get deep").trim()}")
             try {
                 mention(server, other, author, me, "a mention in doze")
-                val arrived = within(30_000) { posted("channel:$other") != null }
+                val arrived = within(30_000) { posted(scoped("channel:$other")) != null }
                 Log.i(DOZE_TAG, "a mention under forced Doze ${if (arrived) "arrived" else "did not arrive within 30 s"}; connection ${core.connection()}")
             } finally {
                 shell("dumpsys deviceidle unforce")

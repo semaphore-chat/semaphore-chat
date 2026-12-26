@@ -243,13 +243,14 @@ fun PushTroubleshootHost(model: AppModel) {
                 }
                 CheckFix.SendTest -> {
                     val now = current ?: return@TroubleshootActions
-                    val core = SemaphoreHost.current()?.host?.core() ?: return@TroubleshootActions
+                    val session = SemaphoreHost.current() ?: return@TroubleshootActions
+                    val core = session.host.core()
                     if (test == TestOutcome.Waiting) return@TroubleshootActions
                     dropTest()
                     val run = testRun
                     test = TestOutcome.Waiting
                     testJob = scope.launch(UiDispatcher) {
-                        val outcome = runPushTest(now.mode, AndroidPushTester(context, core))
+                        val outcome = runPushTest(now.mode, AndroidPushTester(context, core, session.serverId))
                         if (run == testRun) test = outcome
                     }
                 }

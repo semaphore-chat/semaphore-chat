@@ -196,14 +196,21 @@ class SettingsPagesHostRobolectricTest {
 
     private fun flagged() = rule.onNodeWithText(SettingsText.CAREFUL).assertExists()
 
+    /** Taps the account card, once it is drawn. */
+    private fun tapAccountCard() {
+        val me = (model.store.session.value as uniffi.semaphore.SessionState.SignedIn).me.username
+        // The open page beside the list may name you too: the card is the one that takes a press.
+        val card = androidx.compose.ui.test.hasText("@$me") and androidx.compose.ui.test.hasClickAction()
+        until("the account card") { runCatching { rule.onNode(card).assertExists() }.isSuccess }
+        rule.onNode(card).performClick()
+    }
+
     @Test
     fun theAccountCardOpensYourOwnProfile() {
         show()
         model.openSettings()
         rule.waitForIdle()
-        val me = (model.store.session.value as uniffi.semaphore.SessionState.SignedIn).me.username
-        // The open page beside the list may name you too: the card is the one that takes a press.
-        rule.onNode(androidx.compose.ui.test.hasText("@$me") and androidx.compose.ui.test.hasClickAction()).performClick()
+        tapAccountCard()
         until("the profile sheet") {
             runCatching { rule.onNodeWithText(app.semaphorechat.android.screens.ProfileText.EDIT).assertExists() }.isSuccess
         }
@@ -211,8 +218,7 @@ class SettingsPagesHostRobolectricTest {
 
     /** The account card, then Edit profile on the sheet it opens. */
     private fun editProfileFromTheCard() {
-        val me = (model.store.session.value as uniffi.semaphore.SessionState.SignedIn).me.username
-        rule.onNode(androidx.compose.ui.test.hasText("@$me") and androidx.compose.ui.test.hasClickAction()).performClick()
+        tapAccountCard()
         val edit = app.semaphorechat.android.screens.ProfileText.EDIT
         until("the profile sheet") { runCatching { rule.onNodeWithText(edit).assertExists() }.isSuccess }
         rule.onNodeWithText(edit).performClick()

@@ -16,6 +16,8 @@ import android.net.Network
 import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
+import org.unifiedpush.android.connector.INSTANCE_DEFAULT
+import uniffi.semaphore_mobile.ServerRef
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -72,11 +74,21 @@ class ServerSession private constructor(
     private val cues: CallCues,
     /** Telecom for DM rings, or null where it is off. */
     private val telecom: TelecomSession? = null,
+    /** Which listed server this is. */
+    private val identity: ServerIdentity,
     /** What is still sending, and what that keeps running (#1622). */
     val uploads: UploadWatch,
     /** Sign-ins on other devices and a session that won't be kept, collected from the start. */
     val accountNotices: AccountNoticeStore? = null,
 ) {
+    /** This server's id on this phone ([Servers]); null before it has signed in anywhere. */
+    val serverId: String?
+        get() = identity.ref()?.id
+
+    /** This server's UnifiedPush registration; null: not known which, so none is to be touched. */
+    val pushInstance: String?
+        get() = identity.pushInstance()
+
     /**
      * How many remote audio tracks of [identity] the room has subscribed (the engine's own
      * view: the device test asserts a call hears the other participant).
@@ -196,6 +208,11 @@ class ServerSession private constructor(
             undo += { modelScope.cancel() }
             undo += { events.close() }
             val core = unfocusedCore(started)
+            // The server's address: the model's once there is one (it is made below).
+            var address: () -> String? = { started.lastServer() }
+            val identity = ServerIdentity(app, core) { address() }
+            val serverId = { identity.ref()?.id }
+            val instance = { identity.pushInstance() }
             val soundboard = device.bindSoundboard { core.setSoundboardVolume(it.toUInt()) }
             undo += { soundboard.close() }
             // Core turns this on when a call starts connecting and off when it ends; idle otherwise.
@@ -214,7 +231,7 @@ class ServerSession private constructor(
             // On the main thread, as the other lifecycle changes are, so none overtakes another.
             val mainScope = CoroutineScope(modelScope.coroutineContext + Dispatchers.Main.immediate)
             val uploads = UploadWatch(
-                AndroidUploadHost(app, core, mainScope),
+                AndroidUploadHost(app, core, mainScope, serverId),
                 mainScope,
                 online = connectivity?.activeNetwork != null,
                 away = !SemaphoreHost.inForeground,
@@ -280,7 +297,7 @@ class ServerSession private constructor(
             // DM rings through the phone's call system (#1008), when it registered; null keeps every ring
             // on the notification path it had before.
             val telecom = TelecomRuntime.platform?.takeIf { TelecomRuntime.registered }?.let { platform ->
-                TelecomSession(platform, app, core, voice, modelScope, audioOwnership) {
+                TelecomSession(platform, app, core, voice, modelScope, audioOwnership, serverId) {
                     app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
                 }
             }
@@ -315,13 +332,17 @@ class ServerSession private constructor(
                 rooms = voice.room.takeIf { telecom != null },
                 answered = { ring -> telecom?.answering?.answered(ring) == true },
                 phoneOff = { PrefsPushStore(app).phoneOff },
+                server = serverId,
             )
             telecom?.incomingCalls(incoming)
             // Cleared when a session really ends, not on the signed-out read a cold start makes.
-            val notifications = SessionNotifications(AndroidNotifier(app), PrefsNotificationOwner(app))
+            val notifications = SessionNotifications(
+                AndroidNotifier(app, server = serverId),
+                PrefsNotificationOwner(app, serverId),
+            )
             val recentEmoji = RecentEmoji(PrefsRecentEmoji(app)) { (core.session() as? SessionState.SignedIn)?.me?.id }
             val store = CoreStore(core, modelScope, events.events, notifier = notifications.forStore,
-                onPlaySound = { PrefsPushStore(app).playSound = it }, onRefreshed = remoteContent::refresh, recentEmoji = recentEmoji,
+                onPlaySound = { on -> instance()?.let { PrefsPushStore(app, it).playSound = on } }, onRefreshed = remoteContent::refresh, recentEmoji = recentEmoji,
                 phoneNotifications = { !PrefsPushStore(app).phoneOff },
                 // In the small window a friend request can only be a notification.
                 inForeground = { SemaphoreHost.readable },
@@ -345,7 +366,7 @@ class ServerSession private constructor(
                 // runs once for the signed-out read every start makes before its restore, which is
                 // when the tap that started the app is still pending. AppModel.openLink decides (a tap
                 // belongs to a restore, and a restore that comes back signed out drops it).
-                ConnectionService.stop(app)
+                instance()?.let { ConnectionDemand.release(app, it) }
                 voice.sessionEnded()
                 telecom?.signOut()
                 // The engine outlives the account: its per-user volumes were this account's.
@@ -359,6 +380,8 @@ class ServerSession private constructor(
                 lastServer = started.lastServer(),
                 networks = connectivity?.let(::connectivityWatch) ?: NetworkWatch.None,
                 onSignedIn = { server ->
+                    // While the session can say which server it is on: its sign-out asks too.
+                    identity.ref()
                     // First: another account's notifications go before this one's are posted.
                     val another = (core.session() as? uniffi.semaphore.SessionState.SignedIn)?.let { notifications.signedIn(server, it.me.id) }
                     // A photo the other account was taking when its process ended.
@@ -366,7 +389,7 @@ class ServerSession private constructor(
                     PushController.refresh(app)
                 },
                 onSignedOut = {
-                    PushController.sessionEnded(app)
+                    instance()?.let { PushController.sessionEnded(app, it) }
                     notifications.sessionEnded()
                     // A share waiting for its conversation, every shared copy and camera capture, was this account's.
                     ShareStore.get(app).dropAll()
@@ -374,9 +397,10 @@ class ServerSession private constructor(
                     store.instanceAdmin.reset()
                 },
                 onRestoredSignedOut = restoredSignedOut(
-                    endPush = { PushController.sessionEnded(app) },
-                    withdrawRing = { IncomingCallNotification.withdraw(app, it) },
+                    endPush = { instance()?.let { PushController.sessionEnded(app, it) } },
+                    withdrawRing = { IncomingCallNotification.withdraw(app, it, serverId()) },
                     notifications,
+                    server = serverId,
                     // A killed process's camera capture was that session's.
                     dropCaptures = { ShareCopier.sweep(captureDir(app)) },
                 ),
@@ -389,12 +413,15 @@ class ServerSession private constructor(
                 recents = FileRecentConversations(serverFiles.recentConversations),
                 inForeground = { SemaphoreHost.inForeground },
                 actionRunning = { SemaphoreHost.actionRunning },
+                serverId = serverId,
+                legacyServer = { Servers.isLegacy(app, serverId()) },
             )
+            address = { model.server ?: started.lastServer() }
 
             val accountNotices = AccountNoticeStore(store.notices, store.session, modelScope) {
                 core.sessionStorage() == SessionStorage.UNAVAILABLE
             }
-            val session = ServerSession(device, started, model, modelScope, events, mainScope, listOfNotNull(network, soundboard, preview), images, avatars, files, saves, voice, incoming, viewerPictures, cues, telecom, uploads, accountNotices)
+            val session = ServerSession(device, started, model, modelScope, events, mainScope, listOfNotNull(network, soundboard, preview), images, avatars, files, saves, voice, incoming, viewerPictures, cues, telecom, identity, uploads, accountNotices)
             telecom?.started(model)
             return session
         }
@@ -440,25 +467,57 @@ class ServerSession private constructor(
     }
 }
 
+/**
+ * Which listed server a session is: the one core's session is on, and after a sign-out still the
+ * one it was on. Before any session, the one at [remembered] (a tap that started the process asks
+ * before the restore has run).
+ */
+internal class ServerIdentity(
+    private val app: Context,
+    private val core: SemaphoreCore,
+    private val remembered: () -> String?,
+) {
+    @Volatile
+    private var signedIn: ServerRef? = null
+
+    fun ref(): ServerRef? {
+        // Only the session's own address is ever listed: a remembered or typed one is only looked up.
+        if (core.session() is SessionState.SignedIn) {
+            core.serverInfo()?.url?.let { url ->
+                (Servers.find(app, url) ?: Servers.signedInAt(app, url))?.let { signedIn = it; return it }
+            }
+        }
+        return signedIn ?: remembered()?.let { Servers.find(app, it) }
+    }
+
+    /** The default registration only when the phone lists no server at all. */
+    fun pushInstance(): String? = ref()?.instance ?: INSTANCE_DEFAULT.takeIf { Servers.all(app).isEmpty() }
+}
+
 /** [UploadWatch]'s way to the app. */
 private class AndroidUploadHost(
     private val app: Context,
     private val core: SemaphoreCore,
     private val scope: CoroutineScope,
+    private val server: () -> String?,
 ) : UploadHost {
     override fun outgoing() = core.outgoing()
 
-    override fun sending(on: Boolean) = SemaphoreHost.sending(on)
+    override fun sending(on: Boolean) = SemaphoreHost.sending(this, on)
 
     override fun startService() = UploadService.start(app)
 
     override fun alert(notice: UploadNotice?) {
         val manager = app.getSystemService(NotificationManager::class.java)
+        val id = server()
+        // The legacy server's has no tag, as before; another's is its own.
+        val tag = id.takeUnless { Servers.isLegacy(app, id) }
         if (notice == null) {
-            manager.cancel(UploadNotification.ALERT_ID)
+            manager.cancel(tag, UploadNotification.ALERT_ID)
         } else {
             AndroidNotifier.createChannels(app)
-            manager.notify(UploadNotification.ALERT_ID, UploadNotification.build(app, notice))
+            val named = notice.copy(tap = notice.tap?.copy(server = id))
+            manager.notify(tag, UploadNotification.ALERT_ID, UploadNotification.build(app, named))
         }
     }
 

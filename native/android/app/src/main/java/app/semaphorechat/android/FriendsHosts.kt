@@ -39,7 +39,7 @@ fun FriendsHost(model: AppModel, onAddFriend: () -> Unit, onOpenProfile: (String
     LaunchedEffect(Unit) { model.store.watchFriends() }
     val friends by store.model.collectOnMain()
     val context = LocalContext.current
-    FriendRequestsSeenEffect(friends.tab) { AndroidNotifier(context).friendRequestsSeen() }
+    FriendRequestsSeenEffect(friends.tab) { AndroidNotifier(context, server = { SemaphoreHost.current()?.serverId }).friendRequestsSeen() }
     val messaging = remember { model.messagePersonStore() }
     val actions = remember(store) {
         FriendsActions(

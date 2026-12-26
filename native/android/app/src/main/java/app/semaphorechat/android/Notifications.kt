@@ -125,12 +125,14 @@ fun restoredSignedOut(
     withdrawRing: (dmGroupId: String) -> Unit,
     notifications: SessionNotifications,
     dropCaptures: () -> Unit = {},
+    /** The id of the session's server: another's held ring and tokens stay. */
+    server: () -> String? = { null },
 ): () -> Unit = {
     dropCaptures()
     endPush()
     // Taken, so no later account is handed it.
-    LastPushedRing.take()?.let { withdrawRing(it.dmGroupId) }
-    RingTokens.clear()
+    LastPushedRing.takeAll(server()).forEach { withdrawRing(it.dmGroupId) }
+    RingTokens.clearServer(server())
     notifications.sessionEnded()
 }
 
@@ -143,23 +145,34 @@ interface NotificationOwnerStore {
     var owner: PushOwner?
 }
 
-class PrefsNotificationOwner(context: Context) : NotificationOwnerStore {
+/** A record per server: the legacy one's under the keys it has always had. */
+class PrefsNotificationOwner(context: Context, private val server: () -> String? = { null }) : NotificationOwnerStore {
+    private val app = context.applicationContext
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     override var owner: PushOwner?
         get() = synchronized(LOCK) {
-            val server = prefs.getString(SERVER, null)
-            val user = prefs.getString(USER, null)
+            val server = prefs.getString(key(SERVER), null)
+            val user = prefs.getString(key(USER), null)
             if (server != null && user != null) PushOwner(server, user) else null
         }
         set(value) {
             synchronized(LOCK) {
                 val edit = prefs.edit()
-                if (value == null) edit.clear() else edit.putString(SERVER, value.server).putString(USER, value.userId)
+                if (value == null) {
+                    edit.remove(key(SERVER)).remove(key(USER))
+                } else {
+                    edit.putString(key(SERVER), value.server).putString(key(USER), value.userId)
+                }
                 edit.commit()
             }
         }
+
+    private fun key(name: String): String {
+        val id = server()
+        return if (Servers.isLegacy(app, id)) name else "$id/$name"
+    }
 
     private companion object {
         const val PREFS = "notification-owner"
@@ -214,19 +227,27 @@ const val FRIEND_REQUEST_TAG_PREFIX = "friend-request:"
 internal object FriendRequestLedger {
     private const val PREFS = "friend-request-alerts"
     private const val KEY = "handled"
+    /** For each server: a busy one can't push out another's. */
     const val KEPT = 50
 
     fun all(context: Context): List<String> =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null)?.split('\n').orEmpty()
 
     fun add(context: Context, tag: String) {
-        val next = (all(context) - tag + tag).takeLast(KEPT)
+        // An untagged one is the legacy server's, and may be there under both names: one request.
+        val legacy = Servers.byId(context, null)?.id
+        val kept = HashMap<String?, HashSet<String>>()
+        val next = (all(context) - tag + tag).asReversed().filter {
+            val requests = kept.getOrPut(Servers.serverOf(it) ?: legacy) { HashSet() }
+            val request = Servers.untagged(it)
+            request in requests || (requests.size < KEPT && requests.add(request))
+        }.asReversed()
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, next.joinToString("\n")).commit()
     }
 }
 
 /** A tap on a friend request: Friends > Pending, for [userId]'s session only (null: not known). */
-data class FriendsTap(val userId: String?)
+data class FriendsTap(val userId: String?, val server: String? = null)
 
 /** What the lock screen may show: the app's name, the kind of a message, and the connection's state. */
 object NotifyText {
@@ -242,7 +263,7 @@ object NotifyText {
 }
 
 /** A notification tap: what it opens, and the thread when the notification was a thread reply. */
-data class NotificationTap(val link: MessageLink, val parentMessageId: String?)
+data class NotificationTap(val link: MessageLink, val parentMessageId: String?, val server: String? = null)
 
 /**
  * A notification tap's extras: the [MessageLink] (and the thread, for a reply) as plain strings,
@@ -261,17 +282,24 @@ object TapExtras {
     /** A friend request's tap: the user id it was posted for, or "". */
     const val FRIENDS = "semaphore.link.friends"
 
+    /** The id of the server it was posted for; none from an older build's. */
+    const val SERVER = "semaphore.link.server"
+
     private const val CHANNEL = "channel"
     private const val DM = "dm"
     private const val THREAD = "thread"
 
     fun friendsTapOf(extras: Bundle?): FriendsTap? =
-        extras?.getString(FRIENDS)?.let { FriendsTap(it.ifEmpty { null }) }
+        extras?.getString(FRIENDS)?.let { user ->
+            val server = extras.getString(SERVER)
+            if (server != null && !Servers.ID.matches(server)) null else FriendsTap(user.ifEmpty { null }, server)
+        }
 
     /** The shape of every id core makes (a server's rows are UUIDs). */
     internal val UUID = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
-    fun of(link: MessageLink, parentMessageId: String?): Map<String, String> = buildMap {
+    fun of(link: MessageLink, parentMessageId: String?, server: String? = null): Map<String, String> = buildMap {
+        server?.let { put(SERVER, it) }
         link.communityId?.let { put(COMMUNITY, it) }
         when (val conversation = link.conversation) {
             is Conversation.Channel -> { put(KIND, CHANNEL); put(ID, conversation.id) }
@@ -292,6 +320,8 @@ object TapExtras {
         val message = get(MESSAGE)
         val parent = get(PARENT)
         val id = get(ID) ?: return null
+        val server = get(SERVER)
+        if (server != null && !Servers.ID.matches(server)) return null
         if (!listOf(community, id, message, parent).all { it == null || UUID.matches(it) }) return null
         val conversation = when (get(KIND)) {
             CHANNEL -> Conversation.Channel(id)
@@ -299,7 +329,7 @@ object TapExtras {
             THREAD -> Conversation.Thread(id)
             else -> return null
         }
-        return NotificationTap(MessageLink(communityId = community, conversation = conversation, messageId = message), parent)
+        return NotificationTap(MessageLink(communityId = community, conversation = conversation, messageId = message), parent, server)
     }
 
     fun put(intent: Intent, extras: Map<String, String>): Intent = intent.apply { extras.forEach { (k, v) -> putExtra(k, v) } }
@@ -360,12 +390,21 @@ data class NotificationPlan(
                 sender.displayName?.takeIf { it.isNotBlank() } ?: sender.username.takeIf { it.isNotBlank() }
             } ?: notification.title
 
-        fun of(notification: OsNotification): NotificationPlan {
+        /** [notification] is core's or a push's, its tag naming no server; [server] is whose it is. */
+        fun of(notification: OsNotification, server: String? = null): NotificationPlan {
             val senderName = senderNameOf(notification)
             val target = TapExtras.tapOf(TapExtras.of(notification.link, notification.parentMessageId)::get)
                 ?.let { ActionTarget(notification.tag, it) }
             val tagged = target != null && NotificationActions.tagOf(target.tap.link.conversation) == notification.tag
-            return plan(notification, senderName, target, tagged)
+            val plan = plan(notification, senderName, target, tagged)
+            return if (server == null) {
+                plan
+            } else {
+                plan.copy(
+                    tag = Servers.tag(server, plan.tag),
+                    extras = TapExtras.of(notification.link, notification.parentMessageId, server),
+                )
+            }
         }
 
         private fun plan(notification: OsNotification, senderName: String, target: ActionTarget?, tagged: Boolean) = NotificationPlan(
@@ -446,10 +485,17 @@ class AndroidNotifier(
     private val context: Context,
     private val avatars: NotificationAvatars = NotificationAvatars.None,
     /** Whose session these are, for the action intents; none (no actions) before a sign-in. */
-    private val owner: () -> PushOwner? = { PrefsNotificationOwner(context).owner },
+    owner: (() -> PushOwner?)? = null,
     /** What Android lists as showing; a test makes it lag, as Android's own does. */
     private val listed: (NotificationManager) -> Array<StatusBarNotification> = { it.activeNotifications },
+    /**
+     * The id of the server these are for. Every tag given here gets it, except one that names a
+     * server already; what is withdrawn or cleared is that server's only. The legacy server's
+     * include what an older build posted, which names none.
+     */
+    private val server: () -> String? = { null },
 ) : Notifier, ActionNotifier {
+    private val owner: () -> PushOwner? = owner ?: { PrefsNotificationOwner(context, server).owner }
     private val manager = context.getSystemService(NotificationManager::class.java)
 
     init {
@@ -458,8 +504,39 @@ class AndroidNotifier(
 
     override fun show(notification: OsNotification): Unit = synchronized(LOCK) { post(notification) }
 
+    /** Which server this call is about, read once per operation. */
+    private inner class Scope {
+        val id = server()
+        val legacy = Servers.isLegacy(context, id)
+
+        /** The legacy server keeps the group and summary an older build's are in. */
+        val group = if (legacy) GROUP else Servers.tag(id, GROUP)
+        val summaryTag = if (legacy) SUMMARY_TAG else Servers.tag(id, SUMMARY_TAG)
+
+        fun tag(tag: String) = Servers.tag(id, tag)
+
+        /**
+         * A conversation's shortcut and locus. The legacy server's stay the bare tags they have
+         * been: Android keeps the person's own settings for a conversation under this id.
+         */
+        fun shortcut(tag: String) = if (legacy) Servers.untagged(tag) else tag
+
+        /** Whether the posted [tag] is this server's to clear. */
+        fun mine(tag: String): Boolean =
+            // The legacy server's also take those of a server the phone no longer lists.
+            Servers.serverOf(tag)?.let { it == id || (legacy && Servers.byId(context, it) == null) } ?: legacy
+
+        /** [tag] as this server's notification is posted now: an older build's has no server. */
+        fun posted(tag: String): String {
+            val scoped = tag(tag)
+            val old = Servers.untagged(scoped)
+            return if (showing(scoped) == null && legacy && old != scoped && showing(old) != null) old else scoped
+        }
+    }
+
     private fun post(notification: OsNotification) {
-        val plan = NotificationPlan.of(notification)
+        val scope = Scope()
+        val plan = NotificationPlan.of(notification, scope.id)
         if (!manager.areNotificationsEnabled()) {
             // Nothing can be shown, so there is nothing to stay connected for either.
             AppLog.i(TAG, "not posting ${notification.id} (${plan.kind}): notifications are off")
@@ -469,7 +546,8 @@ class AndroidNotifier(
         // The server sends a push too while a call or the connection service keeps the socket
         // open in the background, so the same message can arrive twice. One notification per
         // conversation: don't add a message it already holds or alert for it again.
-        val previous = previousStyle(plan.tag)
+        val before = scope.posted(plan.tag)
+        val previous = previousStyle(before)
         val messageId = plan.extras[TapExtras.MESSAGE]
         if (messageId != null && previous?.messages?.any { it.extras.getString(TapExtras.MESSAGE) == messageId } == true) {
             AppLog.d(TAG, "notification already shown channel=${plan.channel} id=${notification.id} tag=${plan.tag} kind=${plan.kind}")
@@ -478,7 +556,8 @@ class AndroidNotifier(
         val sender = person(plan, avatars.icon(notification.sender))
         // The conversation's shortcut first: a notification naming a shortcut that isn't there
         // is shown as a plain one.
-        val shortcut = runCatching { ConversationShortcuts.push(context, plan, sender, tapIntent(plan.tag, plan.extras)) }
+        val shortcutId = scope.shortcut(plan.tag)
+        val shortcut = runCatching { ConversationShortcuts.push(context, shortcutId, plan, sender, tapIntent(plan.tag, plan.extras)) }
             .onFailure { AppLog.w(TAG, "no shortcut: ${it.javaClass.simpleName}") }
             .getOrDefault(false)
         val message = NotificationCompat.MessagingStyle.Message(plan.text, System.currentTimeMillis(), sender)
@@ -502,8 +581,8 @@ class AndroidNotifier(
             .setSilent(plan.silent)
             .setAutoCancel(true)
             .setContentIntent(tap(plan.tag, plan.extras))
-            .setGroup(GROUP)
-        if (shortcut) builder.setShortcutId(plan.tag).setLocusId(LocusIdCompat(plan.tag))
+            .setGroup(scope.group)
+        if (shortcut) builder.setShortcutId(shortcutId).setLocusId(LocusIdCompat(shortcutId))
         // Actions only for a known account: their intents say whose they are.
         owner()?.let { whose ->
             if (plan.replyable) builder.addAction(NotificationActions.replyAction(context, plan.tag, plan.extras, whose))
@@ -511,10 +590,12 @@ class AndroidNotifier(
         }
         val built = builder.build()
         try {
+            // An older build's, joined into this one.
+            if (before != plan.tag) cancel(before)
             manager.notify(plan.tag, 0, built)
             gone.remove(plan.tag)
             posted[plan.tag] = notification.sentAtMs
-            manager.notify(SUMMARY_TAG, 0, summary())
+            manager.notify(scope.summaryTag, 0, summary(scope.group))
             AppLog.i(TAG, "posted ${notification.id} (${plan.kind})")
             AppLog.d(TAG, "notification posted channel=${plan.channel} id=${notification.id} tag=${plan.tag}")
         } catch (refused: SecurityException) {
@@ -533,9 +614,15 @@ class AndroidNotifier(
             ConnectionService.stop(context)
             return@synchronized
         }
-        if (alert.tag in FriendRequestLedger.all(context)) return@synchronized
+        val scope = Scope()
+        val tag = scope.tag(alert.tag)
+        val handled = FriendRequestLedger.all(context)
+        if (tag in handled || (scope.legacy && alert.tag in handled)) return@synchronized
         val whose = owner()
-        val extras = mapOf(TapExtras.FRIENDS to whose?.userId.orEmpty())
+        val extras = buildMap {
+            put(TapExtras.FRIENDS, whose?.userId.orEmpty())
+            scope.id?.let { put(TapExtras.SERVER, it) }
+        }
         val builder = NotificationCompat.Builder(context, NotifyChannels.FRIEND_REQUESTS)
             .setSmallIcon(R.drawable.ic_stat_semaphore)
             .setColor(context.getColor(R.color.brand_accent))
@@ -547,15 +634,15 @@ class AndroidNotifier(
             .setPublicVersion(publicVersion(NotifyChannels.FRIEND_REQUESTS, NotifyText.APP, NotifyText.NEW_FRIEND_REQUEST))
             .setOnlyAlertOnce(true)
             .setAutoCancel(true)
-            .setContentIntent(tap(alert.tag, extras))
+            .setContentIntent(tap(tag, extras))
         // Actions only for a known account: their intents say whose they are.
-        if (whose != null) addFriendActions(builder, alert.friendshipId, whose)
+        if (whose != null) addFriendActions(builder, alert.friendshipId, whose, scope.id)
         try {
-            manager.notify(alert.tag, 0, builder.build())
-            gone.remove(alert.tag)
-            FriendRequestLedger.add(context, alert.tag)
+            manager.notify(tag, 0, builder.build())
+            gone.remove(tag)
+            FriendRequestLedger.add(context, tag)
             AppLog.i(TAG, "posted a friend request")
-            AppLog.d(TAG, "notification posted channel=${NotifyChannels.FRIEND_REQUESTS} tag=${alert.tag}")
+            AppLog.d(TAG, "notification posted channel=${NotifyChannels.FRIEND_REQUESTS} tag=$tag")
         } catch (refused: SecurityException) {
             AppLog.w(TAG, "not posting a friend request: ${refused.javaClass.simpleName}")
         }
@@ -563,37 +650,43 @@ class AndroidNotifier(
 
     /** Accept or Decline is on its way: the buttons go, silently, so only one answer is sent. */
     override fun friendRequestSending(action: FriendAction): Unit = synchronized(LOCK) {
-        val active = showing(action.tag) ?: return@synchronized
-        repost(action.tag, NotificationCompat.Builder(context, active.notification).clearActions())
+        val tag = Scope().posted(action.tag)
+        val active = showing(tag) ?: return@synchronized
+        repost(tag, NotificationCompat.Builder(context, active.notification).clearActions())
     }
 
     /** Accept or Decline didn't go: the request's notification stays, says so and offers them again. */
     override fun friendRequestFailed(action: FriendAction, text: String): Unit = synchronized(LOCK) {
-        val active = showing(action.tag) ?: return@synchronized
+        val scope = Scope()
+        val tag = scope.posted(action.tag)
+        val active = showing(tag) ?: return@synchronized
         val builder = NotificationCompat.Builder(context, active.notification).setContentText(text).clearActions()
-        action.owner?.let { addFriendActions(builder, action.friendshipId, it) }
-        repost(action.tag, builder)
+        action.owner?.let { addFriendActions(builder, action.friendshipId, it, scope.id) }
+        repost(tag, builder)
     }
 
-    private fun addFriendActions(builder: NotificationCompat.Builder, friendshipId: String, whose: PushOwner) {
-        builder.addAction(NotificationActions.friendAction(context, friendshipId, accept = true, whose))
-        builder.addAction(NotificationActions.friendAction(context, friendshipId, accept = false, whose))
+    private fun addFriendActions(builder: NotificationCompat.Builder, friendshipId: String, whose: PushOwner, server: String?) {
+        builder.addAction(NotificationActions.friendAction(context, friendshipId, accept = true, whose, server))
+        builder.addAction(NotificationActions.friendAction(context, friendshipId, accept = false, whose, server))
     }
 
     /** The ledger's too: one posted a moment ago may not be listed yet. */
     override fun friendRequestsSeen(): Unit = synchronized(LOCK) {
-        val active = listed(manager).mapNotNull { it.tag }.filter { it.startsWith(FRIEND_REQUEST_TAG_PREFIX) }
-        (FriendRequestLedger.all(context) + active).distinct().forEach(::cancel)
+        val scope = Scope()
+        val active = listed(manager).mapNotNull { it.tag }
+            .filter { Servers.untagged(it).startsWith(FRIEND_REQUEST_TAG_PREFIX) }
+        (FriendRequestLedger.all(context) + active).distinct().filter(scope::mine).forEach(::cancel)
     }
 
     /** The reply joins the conversation's notification, silently, and its spinner stops. */
     override fun replied(target: ActionTarget, text: String): Unit = synchronized(LOCK) {
-        val active = showing(target.tag) ?: return@synchronized
+        val tag = Scope().posted(target.tag)
+        val active = showing(tag) ?: return@synchronized
         val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(active.notification)
             ?: NotificationCompat.MessagingStyle(me())
         style.addMessage(text, System.currentTimeMillis(), null as Person?)
         trim(style)
-        repost(target.tag, NotificationCompat.Builder(context, active.notification).setStyle(style))
+        repost(tag, NotificationCompat.Builder(context, active.notification).setStyle(style))
     }
 
     /** The reply didn't go: the conversation's notification says so with the text, so it isn't lost. */
@@ -602,7 +695,9 @@ class AndroidNotifier(
             if (why == ReplyFailure.NOT_SIGNED_IN) R.string.notify_reply_sign_in else R.string.notify_reply_not_sent,
             text,
         )
-        val active = showing(target.tag)
+        val scope = Scope()
+        val tag = scope.posted(target.tag)
+        val active = showing(tag)
         val builder = if (active != null) {
             val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(active.notification)
                 ?: NotificationCompat.MessagingStyle(me())
@@ -610,7 +705,7 @@ class AndroidNotifier(
             trim(style)
             NotificationCompat.Builder(context, active.notification).setStyle(style)
         } else {
-            val extras = TapExtras.of(target.tap.link, target.tap.parentMessageId)
+            val extras = TapExtras.of(target.tap.link, target.tap.parentMessageId, scope.id)
             NotificationCompat.Builder(context, NotifyChannels.MENTIONS)
                 .setSmallIcon(R.drawable.ic_stat_semaphore)
                 .setColor(context.getColor(R.color.brand_accent))
@@ -620,10 +715,10 @@ class AndroidNotifier(
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .setPublicVersion(publicVersion(NotifyChannels.MENTIONS, NotifyText.APP, NotifyText.NEW_MESSAGE))
                 .setAutoCancel(true)
-                .setContentIntent(tap(target.tag, extras))
-                .setGroup(GROUP)
+                .setContentIntent(tap(tag, extras))
+                .setGroup(scope.group)
         }
-        repost(target.tag, builder.setContentText(line))
+        repost(tag, builder.setContentText(line))
     }
 
     private fun repost(tag: String, builder: NotificationCompat.Builder) {
@@ -676,8 +771,8 @@ class AndroidNotifier(
         if (tag in gone) null else listed(manager).firstOrNull { it.tag == tag && it.id == 0 }
 
     /** The conversations showing, less those cancelled here that are still listed. */
-    private fun conversations(): List<StatusBarNotification> = listed(manager).filter {
-        it.tag != null && it.tag != SUMMARY_TAG && it.tag !in gone && it.notification.group == GROUP
+    private fun conversations(scope: Scope): List<StatusBarNotification> = listed(manager).filter {
+        it.tag != null && it.tag != scope.summaryTag && it.tag !in gone && it.notification.group == scope.group
     }
 
     private fun cancel(tag: String) {
@@ -691,6 +786,8 @@ class AndroidNotifier(
      * meanwhile; then it stays, silently, with only those (still unread on the server).
      */
     override fun readUpTo(tag: String, messageId: String): Unit = synchronized(LOCK) {
+        @Suppress("NAME_SHADOWING")
+        val tag = Scope().posted(tag)
         val active = showing(tag) ?: return@synchronized
         val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(active.notification)
         val newer = style?.let { newerThan(it.messages, messageId) }.orEmpty()
@@ -706,29 +803,32 @@ class AndroidNotifier(
     }
 
     override fun withdrawReceipt(tag: String, messageId: String, readAtMs: Long): Unit = synchronized(LOCK) {
-        val read = previousStyle(tag)?.messages?.firstOrNull { it.extras.getString(TapExtras.MESSAGE) == messageId }
+        val read = previousStyle(Scope().posted(tag))?.messages?.firstOrNull { it.extras.getString(TapExtras.MESSAGE) == messageId }
         // When that message was sent, if it is here: one that came before it was read is newer still.
         val sentAt = read?.extras?.takeIf { it.containsKey(TapExtras.SENT_AT) }?.getLong(TapExtras.SENT_AT)
         keepAfter(tag, sentAt ?: readAtMs)
     }
 
     override fun withdrawAll(): Unit = synchronized(LOCK) {
-        val active = listed(manager).filter { it.notification.group == GROUP && it.tag != SUMMARY_TAG }
-        val summary = listed(manager).any { it.tag == SUMMARY_TAG }
-        posted.keys.toList().forEach(::cancel)
+        val scope = Scope()
+        val active = listed(manager).filter { it.notification.group == scope.group && it.tag != scope.summaryTag }
+        val summary = listed(manager).any { it.tag == scope.summaryTag }
+        posted.keys.filter(scope::mine).forEach(::cancel)
         if (active.isEmpty() && !summary) return@synchronized
         active.forEach {
             AppLog.d(TAG, "notification cancelled channel=${it.notification.channelId ?: "unknown"} id=${it.id} tag=${it.tag ?: "none"}")
             manager.cancel(it.tag, it.id)
             it.tag?.let(gone::add)
         }
-        manager.cancel(SUMMARY_TAG, 0)
+        manager.cancel(scope.summaryTag, 0)
         AppLog.i(TAG, "withdrew every message notification")
         AppLog.d(TAG, "notifications cancelled count=${active.size}")
     }
 
-    private fun keepAfter(tag: String?, readUpToMs: Long) {
-        val active = if (tag == null) conversations() else listOfNotNull(showing(tag))
+    private fun keepAfter(only: String?, readUpToMs: Long) {
+        val scope = Scope()
+        val tag = only?.let(scope::posted)
+        val active = if (tag == null) conversations(scope) else listOfNotNull(showing(tag))
         active.forEach { current ->
             val currentTag = checkNotNull(current.tag)
             val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(current.notification)
@@ -740,7 +840,7 @@ class AndroidNotifier(
         }
         // Posted a moment ago, so not listed yet, and already read.
         val seen = active.map { it.tag }
-        posted.filter { (other, sentAt) -> (tag == null || other == tag) && other !in seen && (sentAt == null || sentAt <= readUpToMs) }
+        posted.filter { (other, sentAt) -> (if (tag == null) scope.mine(other) else other == tag) && other !in seen && (sentAt == null || sentAt <= readUpToMs) }
             .keys.forEach(::withdraw)
     }
 
@@ -764,51 +864,63 @@ class AndroidNotifier(
     }
 
     override fun withdraw(tag: String): Unit = synchronized(LOCK) {
+        val scope = Scope()
+        val scoped = scope.tag(tag)
+        // And one an older build posted, which names no server.
+        val both = if (scope.legacy) listOf(scoped, Servers.untagged(scoped)).distinct() else listOf(scoped)
+        both.forEach { withdrawPosted(scope, it) }
+    }
+
+    private fun withdrawPosted(scope: Scope, tag: String) {
         // Ended: also when nothing shows, so a late push posts nothing.
-        if (tag.startsWith(FRIEND_REQUEST_TAG_PREFIX)) FriendRequestLedger.add(context, tag)
+        if (Servers.untagged(tag).startsWith(FRIEND_REQUEST_TAG_PREFIX)) FriendRequestLedger.add(context, tag)
         val active = showing(tag)
         val known = active != null || tag in posted
         // Also when it isn't listed: Android lists a notification a moment after it was posted.
         cancel(tag)
-        if (!known) return@synchronized
+        if (!known) return
         // The summary goes with the last of its group.
-        if (conversations().isEmpty()) manager.cancel(SUMMARY_TAG, 0)
-        if (active == null) return@synchronized
-        AppLog.i(TAG, "withdrew a ${tag.substringBefore(':')} notification")
+        if (conversations(scope).isEmpty()) manager.cancel(scope.summaryTag, 0)
+        if (active == null) return
+        val kind = Servers.untagged(tag).substringBefore(':')
+        AppLog.i(TAG, "withdrew a $kind notification")
         AppLog.d(TAG, "notification cancelled channel=${active.notification.channelId ?: "unknown"} id=${active.id} tag=$tag")
     }
 
     override fun clearAll(): Unit = synchronized(LOCK) {
+        val scope = Scope()
         // The missed calls are the session's too, though they are outside the messages' group.
         val active = listed(manager).filter {
-            it.notification.group == GROUP || it.tag == SUMMARY_TAG ||
-                it.tag?.startsWith(IncomingCallNotification.MISSED_TAG_PREFIX) == true ||
-                it.tag?.startsWith(FRIEND_REQUEST_TAG_PREFIX) == true
+            val tag = it.tag
+            it.notification.group == scope.group || tag == scope.summaryTag || tag != null && scope.mine(tag) &&
+                Servers.untagged(tag).let { raw ->
+                    raw.startsWith(IncomingCallNotification.MISSED_TAG_PREFIX) || raw.startsWith(FRIEND_REQUEST_TAG_PREFIX)
+                }
         }
-        posted.keys.toList().forEach(::cancel)
+        posted.keys.filter(scope::mine).forEach(::cancel)
         // A failed upload's notice names the session's files.
-        manager.cancel(UploadNotification.ALERT_ID)
+        manager.cancel(scope.id.takeUnless { scope.legacy }, UploadNotification.ALERT_ID)
         // One posted a moment ago may not be listed yet.
-        FriendRequestLedger.all(context).forEach(::cancel)
+        FriendRequestLedger.all(context).filter(scope::mine).forEach(::cancel)
         active.forEach {
             AppLog.d(TAG, "notification cancelled channel=${it.notification.channelId ?: "unknown"} id=${it.id} tag=${it.tag ?: "none"}")
             manager.cancel(it.tag, it.id)
             it.tag?.let(gone::add)
         }
         // The session's conversations leave Android's shortcut and people lists with it.
-        runCatching { ConversationShortcuts.removeAll(context) }
+        runCatching { ConversationShortcuts.removeAll(context, scope::mine) }
             .onFailure { AppLog.w(TAG, "shortcuts not removed: ${it.javaClass.simpleName}") }
         AppLog.i(TAG, "cleared the session's notifications")
         AppLog.d(TAG, "notifications cleared count=${active.size}")
     }
 
-    private fun summary() = NotificationCompat.Builder(context, NotifyChannels.MENTIONS)
+    private fun summary(group: String) = NotificationCompat.Builder(context, NotifyChannels.MENTIONS)
         .setSmallIcon(R.drawable.ic_stat_semaphore)
         .setColor(context.getColor(R.color.brand_accent))
         .setContentTitle(NotifyText.APP)
         .setContentText(NotifyText.NEW_MESSAGE)
         .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-        .setGroup(GROUP)
+        .setGroup(group)
         .setGroupSummary(true)
         .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
         .setSilent(true)

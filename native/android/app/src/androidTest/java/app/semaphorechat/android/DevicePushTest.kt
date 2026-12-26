@@ -277,8 +277,8 @@ class DevicePushTest {
             )
             deliverMessage(token, ciphertext)
 
-            until("the push notification") { posted("channel:$channel") != null }
-            val shown = checkNotNull(posted("channel:$channel"))
+            until("the push notification") { posted(scoped("channel:$channel")) != null }
+            val shown = checkNotNull(posted(scoped("channel:$channel")))
             assertEquals(NotifyChannels.MENTIONS, shown.channelId)
             assertEquals(Notification.VISIBILITY_PRIVATE, shown.visibility)
             assertEquals("Push mention", shown.extras.getString(Notification.EXTRA_TITLE))
@@ -288,6 +288,32 @@ class DevicePushTest {
             assertEquals("New mention", public.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
             // Push mode: no foreground service is keeping a socket open.
             assertFalse("the connection service is not running in push mode", ConnectionService.running)
+        }
+    }
+
+    /**
+     * The update from 0.17.0, which stored a `last-server` and unnamed push preferences and had no
+     * server list: a push to the registration it had, in a cold process, posts under the server's
+     * name, and nothing registers again. A tap on a server's notification is DeviceNotifyTest's.
+     */
+    @Test
+    fun whatZeroSeventeenStoredStillDelivers() {
+        val channel = argument("channel")
+        withPush { server, token ->
+            val accepted = checkNotNull(PrefsPushStore(context).endpoint)
+            runBlocking { SemaphoreHost.shutdownForTest() }
+            val list = File(Servers.dataDir(context), "servers.json")
+            assertTrue("the list was written", list.delete())
+            val body = controlFor(
+                server,
+                "push_message",
+                """{"notificationId":"${UUID.randomUUID()}","channelId":"$channel",
+                    "communityId":"${UUID.randomUUID()}","type":"USER_MENTION",
+                    "title":"Push mention","body":"after the update","messageId":"${UUID.randomUUID()}"}""",
+            )
+            deliverMessage(token, Base64.decode(JSONObject(body).getString("ciphertext"), Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP))
+            until("the push notification") { list.exists() && posted(scoped("channel:$channel")) != null }
+            assertEquals("the registration it had", accepted, PrefsPushStore(context).endpoint)
         }
     }
 
@@ -340,14 +366,14 @@ class DevicePushTest {
         until("the app in the background") { !SemaphoreHost.inForeground }
     }
 
-    private fun friendRequests() = manager.activeNotifications.filter { it.tag?.startsWith("friend-request:") == true }
+    private fun friendRequests() = manager.activeNotifications.filter { it.tag?.let(Servers::untagged)?.startsWith("friend-request:") == true }
 
     /** A friend request's push and the push that withdraws it, through the distributor (#1251). */
     @Test
     fun aFriendRequestPushShowsOnceAndItsWithdrawalRemovesIt() {
         withPush { server, token ->
             val friendship = UUID.randomUUID().toString()
-            val tag = "friend-request:$friendship"
+            val tag = scoped("friend-request:$friendship")
             fun push(kind: String) {
                 val body = controlFor(
                     server,

@@ -101,6 +101,13 @@ object TelecomRuntime {
         if (make != null) init(context, make) else init(context)
     }
 
+    /** The server of the [controller]'s session. */
+    @Volatile
+    var serverOfController: () -> String? = { null }
+
+    /** Whether a ring of [server]'s is the [controller]'s to hear of. */
+    fun holds(server: String?): Boolean = serverOfController().let { it == null || server == null || it == server }
+
     /** For tests: no stored choice and nothing registered, as before the app's start. */
     internal fun resetForTest(context: Context) {
         context.getSharedPreferences(TelecomSwitch.FILE, Context.MODE_PRIVATE).edit().remove(TelecomSwitch.KEY).commit()

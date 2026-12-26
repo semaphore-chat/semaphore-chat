@@ -33,7 +33,8 @@ import kotlinx.coroutines.launch
  */
 class NotificationActionService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val notifier by lazy { AndroidNotifier(this) }
+    /** Updates the notification of [server]'s the action was on. */
+    private fun notifier(server: String?) = AndroidNotifier(this, server = { server })
     // Stopping the service takes its foreground notification with it. stopSelfResult does nothing
     // when a newer start came in meanwhile, so that start's action keeps the foreground.
     private val runs = ActionRuns(hold = { on -> SemaphoreHost.notificationAction(on) }) { startId -> stopSelfResult(startId) }
@@ -62,7 +63,7 @@ class NotificationActionService : Service() {
             AppLog.w(TAG, "not in the foreground: ${refused.javaClass.simpleName}")
         }
         if (redelivered && friend != null) {
-            notifier.friendRequestFailed(friend, SHARE_NOT_CONNECTED)
+            notifier(friend.server ?: Servers.byId(this, null)?.id).friendRequestFailed(friend, SHARE_NOT_CONNECTED)
             runs.idle(startId)
             return START_NOT_STICKY
         }
@@ -79,6 +80,10 @@ class NotificationActionService : Service() {
         }
         val tag = action?.target?.tag ?: checkNotNull(friend).tag
         AppLog.d(TAG, "notification action invoked kind=$kind tag=$tag message=${action?.target?.tap?.link?.messageId ?: "none"}")
+        // The server the notification came from, whichever is on screen; an older build's names
+        // none and is the legacy server's.
+        val from = action?.target?.tap?.server ?: friend?.server
+        val server = Servers.byId(this, from)?.id ?: from
         val run = runs.begin(startId)
         scope.launch {
             val what = "$kind on a ${tag.substringBefore(':')}"
@@ -88,10 +93,12 @@ class NotificationActionService : Service() {
                         // Starting core here also starts its session restore (AppModel).
                         runCatching {
                             SemaphoreHost.get(applicationContext)
-                            SemaphoreActionCore(checkNotNull(SemaphoreHost.onlyServer()).host.core())
+                            val session = checkNotNull(SemaphoreHost.server(server))
+                            session.model.actionBegan()
+                            SemaphoreActionCore(session.host.core())
                         }.getOrNull()
                     },
-                    notifier = notifier,
+                    notifier = notifier(server),
                 )
                 val done = if (action != null) handler.handle(action) else handler.friend(checkNotNull(friend))
                 AppLog.i(TAG, "$what: ${if (done) "done" else "not done"}")
