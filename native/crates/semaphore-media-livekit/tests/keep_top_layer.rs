@@ -203,10 +203,15 @@ async fn run(url: String) {
     assert_full_share(&frames, "kept").await;
 
     // Publishing renegotiates, and the camera is never tapped even though it carries the tap.
+    // Keeping its top layer does nothing: it is no screen share.
     let (camera, _camera_feeder) = publish(&room, TrackSource::Camera, CAMERA, &tap).await;
-    camera.set_keep_top_layer(true).expect("keep the camera's");
+    camera.set_keep_top_layer(true).expect("ignored");
+    assert!(!camera.keeps_top_layer(), "a camera's layer is not kept");
     assert_full_share(&frames, "after publishing the camera").await;
-    assert!(!active(&camera).is_empty(), "the camera encodes");
+    eventually("dynacast pauses the unwatched camera", || {
+        active(&camera).is_empty()
+    })
+    .await;
     assert_eq!(active(&share), ["h"]);
 
     let before = share.sid();

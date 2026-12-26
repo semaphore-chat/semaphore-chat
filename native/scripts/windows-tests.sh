@@ -32,7 +32,7 @@ case "${1:-}" in
       echo "windows-tests.sh: unknown option $2" >&2
       exit 1
     fi
-    targets=(--lib --test openh264_smoke --test mediafoundation)
+    targets=(--lib --test openh264_smoke --test mediafoundation --test encoder_tap)
     # Every integration test the player has, so a new file is run without an edit here.
     for file in crates/semaphore-player/tests/*.rs; do
       targets+=(--test "$(basename "$file" .rs)")

@@ -81,11 +81,10 @@ namespace livekit_ffi {
 namespace {
 
 constexpr char kBackendParameter[] = "x-livekit-video-encoder-backend";
-// Semaphore patch: an encoder whose format carries this is tapped (src/encoder_tap.rs). Added by
-// the sender's encoder selector (rtp_sender.cpp), and stripped before any backend sees it.
-constexpr char kTapParameter[] = "x-semaphore-encoder-tap";
-// A tapped encoder's top layer is asked for a keyframe this often.
+// A tapped encoder's top layer is asked for a keyframe this often, and again
+// sooner while the tap waits for one that has not come: after 1 s, then 2 s.
 constexpr int64_t kTapKeyframeIntervalUs = 4000000;
+constexpr int64_t kTapKeyframeRetryUs = 1000000;
 constexpr char kPreferredHwEncoderEnv[] = "LIVEKIT_PREFERRED_HW_ENCODER";
 
 // Semaphore patch: the encoder diagnostic ring (see livekit/diagnostics.h).
@@ -225,7 +224,7 @@ webrtc::SdpVideoFormat StripBackendParameter(
     const webrtc::SdpVideoFormat& format) {
   webrtc::SdpVideoFormat stripped = format;
   stripped.parameters.erase(kBackendParameter);
-  stripped.parameters.erase(kTapParameter);
+  stripped.parameters.erase(kEncoderTapParameter);
   return stripped;
 }
 
@@ -994,7 +993,7 @@ class VideoEncoderWrapper final : public webrtc::VideoEncoder,
                                webrtc::SdpVideoFormat format)
       : format_(std::move(format)), encoder_(std::move(encoder)) {
     // Semaphore patch: the tap this encoder was created for.
-    auto tag = format_.parameters.find(kTapParameter);
+    auto tag = format_.parameters.find(kEncoderTapParameter);
     if (tag != format_.parameters.end()) {
       tap_id_ = std::strtoull(tag->second.c_str(), nullptr, 10);
     }
@@ -1100,8 +1099,18 @@ class VideoEncoderWrapper final : public webrtc::VideoEncoder,
             tap_times_.pop_front();
           }
         }
-        if (generation != tap_generation_ ||
-            now_us - last_tap_keyframe_us_ >= kTapKeyframeIntervalUs) {
+        const bool fresh =
+            generation != tap_generation_ ||
+            now_us - last_tap_keyframe_us_ >= kTapKeyframeIntervalUs;
+        const bool wanted = encoder_tap_wants_keyframe(tap_id_);
+        if (!wanted) {
+          tap_retry_us_ = kTapKeyframeRetryUs;
+        }
+        if (fresh ||
+            (wanted && now_us - last_tap_keyframe_us_ >= tap_retry_us_)) {
+          tap_retry_us_ =
+              fresh ? kTapKeyframeRetryUs
+                    : std::min(tap_retry_us_ * 2, kTapKeyframeIntervalUs);
           tap_generation_ = generation;
           last_tap_keyframe_us_ = now_us;
           if (frame_types) {
@@ -1314,6 +1323,7 @@ class VideoEncoderWrapper final : public webrtc::VideoEncoder,
   int top_layer_ = 0;
   uint64_t tap_generation_ = 0;
   int64_t last_tap_keyframe_us_ = 0;
+  int64_t tap_retry_us_ = kTapKeyframeRetryUs;
   std::deque<std::pair<uint32_t, int64_t>> tap_times_;
   static constexpr size_t kMaxTimestampEntries = 300;
   // Semaphore patch: what the 10 s diagnostic line reports.

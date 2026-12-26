@@ -356,10 +356,16 @@ impl LocalVideoTrack {
 
     /// Semaphore patch: keeps the primary codec's top simulcast layer publishing even when
     /// dynacast asks for it to be off (nobody watching), so a recorder gets it at full quality.
-    /// Off by default. Holds across reconnects. Costs the upload of that layer.
+    /// Off by default. Holds across reconnects. Costs the upload of that layer. Only a screen
+    /// share's layer is kept: for any other published track this does nothing.
     pub fn set_keep_top_layer(&self, keep: bool) -> RoomResult<()> {
         // Held while applying, so a dynacast update can't interleave with this.
         let subscribed = self.subscribed_qualities.lock();
+        // Not yet published, the source is unknown: `keeps_top_layer` checks it again.
+        if keep && !matches!(self.source(), TrackSource::Screenshare | TrackSource::Unknown) {
+            log::warn!("set_keep_top_layer ignored: the track is not a screen share");
+            return Ok(());
+        }
         self.keep_top_layer.store(keep, Ordering::Release);
         if self.transceiver().is_none() {
             return Ok(());
@@ -367,9 +373,10 @@ impl LocalVideoTrack {
         self.apply_publishing_layers(subscribed.as_deref().unwrap_or_default())
     }
 
-    /// Semaphore patch: whether [`Self::set_keep_top_layer`] is on.
+    /// Semaphore patch: whether [`Self::set_keep_top_layer`] is on and in effect (the track is a
+    /// published screen share).
     pub fn keeps_top_layer(&self) -> bool {
-        self.keep_top_layer.load(Ordering::Acquire)
+        self.keep_top_layer.load(Ordering::Acquire) && self.source() == TrackSource::Screenshare
     }
 
     pub fn rtc_track(&self) -> RtcVideoTrack {

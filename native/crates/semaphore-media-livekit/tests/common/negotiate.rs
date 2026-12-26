@@ -266,7 +266,7 @@ async fn negotiate(
 
 /// Gives `to` every ICE candidate `from` gathers. Host candidates are enough
 /// for two peer connections in one process.
-fn forward_candidates(from: &PeerConnection, to: &PeerConnection) {
+pub fn forward_candidates(from: &PeerConnection, to: &PeerConnection) {
     let handle = tokio::runtime::Handle::current();
     let to = to.clone();
     from.on_ice_candidate(Some(Box::new(move |candidate| {

@@ -617,7 +617,20 @@ diff -ruN --unidirectional-new-file a/include/livekit/video_decoder_probe.h b/in
 diff -ruN --unidirectional-new-file a/include/livekit/video_encoder_factory.h b/include/livekit/video_encoder_factory.h
 --- a/include/livekit/video_encoder_factory.h
 +++ b/include/livekit/video_encoder_factory.h
-@@ -51,6 +51,9 @@
+@@ -28,6 +28,12 @@
+ namespace livekit_ffi {
+ enum class VideoEncoderBackend : std::int32_t;
+ 
++// Semaphore patch: an encoder whose format carries this is tapped
++// (src/encoder_tap.rs). Only the sender's encoder selector (rtp_sender.cpp) may
++// add it: PeerConnection::set_remote_description strips it from what the other
++// side sent, and the factory strips it before any backend sees it.
++inline constexpr char kEncoderTapParameter[] = "x-semaphore-encoder-tap";
++
+ struct VideoEncoderBackendFactory {
+   VideoEncoderBackend backend;
+   std::unique_ptr<webrtc::VideoEncoderFactory> factory;
+@@ -51,6 +57,9 @@
  
      std::vector<std::string> BackendCodecs(VideoEncoderBackend backend) const;
  
@@ -627,7 +640,7 @@ diff -ruN --unidirectional-new-file a/include/livekit/video_encoder_factory.h b/
     private:
      std::vector<VideoEncoderBackendFactory> factories_;
    };
-@@ -77,5 +80,7 @@
+@@ -77,5 +86,7 @@
  
   private:
    std::unique_ptr<InternalFactory> internal_factory_;
@@ -977,7 +990,7 @@ diff -ruN --unidirectional-new-file a/src/desktop_capturer.rs b/src/desktop_capt
 diff -ruN --unidirectional-new-file a/src/encoder_tap.rs b/src/encoder_tap.rs
 --- a/src/encoder_tap.rs
 +++ b/src/encoder_tap.rs
-@@ -0,0 +1,159 @@
+@@ -0,0 +1,210 @@
 +// Semaphore patch: a tap on the encoded video of one published track, for a recorder that keeps
 +// what is already being sent. `VideoEncoderWrapper` (video_encoder_factory.cpp) copies the top
 +// simulcast layer of an encoder whose format carries the tap's id, and hands it here. Nothing here
@@ -986,6 +999,7 @@ diff -ruN --unidirectional-new-file a/src/encoder_tap.rs b/src/encoder_tap.rs
 +// look a tap up and to queue.
 +
 +use std::collections::BTreeMap;
++use std::hash::{BuildHasher, RandomState};
 +use std::sync::atomic::{AtomicU64, Ordering};
 +use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 +use std::sync::{Arc, Mutex, MutexGuard};
@@ -995,6 +1009,9 @@ diff -ruN --unidirectional-new-file a/src/encoder_tap.rs b/src/encoder_tap.rs
 +    extern "Rust" {
 +        /// Which attachment the tap has, or 0 while no sink is attached.
 +        fn encoder_tap_generation(id: u64) -> u64;
++
++        /// Whether the sink waits for a keyframe and none has reached it since it started to.
++        fn encoder_tap_wants_keyframe(id: u64) -> bool;
 +
 +        fn encoder_tap_deliver(
 +            id: u64,
@@ -1015,6 +1032,7 @@ diff -ruN --unidirectional-new-file a/src/encoder_tap.rs b/src/encoder_tap.rs
 +    pub data: Vec<u8>,
 +    /// When the frame was captured, on libwebrtc's monotonic clock (`webrtc::TimeMicros`).
 +    pub capture_time_us: i64,
++    /// For H264 read from the bytes (an IDR); for other codecs the encoder's word.
 +    pub keyframe: bool,
 +    pub width: u32,
 +    pub height: u32,
@@ -1030,6 +1048,8 @@ diff -ruN --unidirectional-new-file a/src/encoder_tap.rs b/src/encoder_tap.rs
 +    generation: u64,
 +    /// Nothing is queued until a keyframe: at the start, and after a drop.
 +    waiting_for_keyframe: bool,
++    /// A keyframe reached the sink since it started waiting, and found the queue full.
++    keyframe_came: bool,
 +    dropped: bool,
 +}
 +
@@ -1060,9 +1080,12 @@ diff -ruN --unidirectional-new-file a/src/encoder_tap.rs b/src/encoder_tap.rs
 +}
 +
 +impl EncoderTap {
++    /// The id is a random 64-bit number, never 0: nothing outside the process can name a tap.
 +    pub fn new() -> Self {
 +        static NEXT: AtomicU64 = AtomicU64::new(1);
-+        Self(Arc::new(Id(NEXT.fetch_add(1, Ordering::Relaxed))))
++        // The standard library's randomly keyed hasher, over a count.
++        let id = RandomState::new().hash_one(NEXT.fetch_add(1, Ordering::Relaxed));
++        Self(Arc::new(Id(id.max(1))))
 +    }
 +
 +    /// What goes on the encoder's video format.
@@ -1071,7 +1094,11 @@ diff -ruN --unidirectional-new-file a/src/encoder_tap.rs b/src/encoder_tap.rs
 +    }
 +
 +    /// Starts copying frames into a queue of `capacity` frames, replacing any earlier sink. The
-+    /// first frame is a keyframe, and while attached one is asked for every 4 s.
++    /// first frame is a keyframe, and while attached one is asked for every 4 s, and sooner if
++    /// the one the sink waits for does not come.
++    ///
++    /// A share's first frames can be missed: libwebrtc makes its encoder without the tag, and
++    /// the sender's encoder selector then replaces it with a tagged one.
 +    pub fn attach(&self, capacity: usize) -> Receiver<EncodedFrame> {
 +        static GENERATION: AtomicU64 = AtomicU64::new(1);
 +        let (sender, receiver) = sync_channel(capacity.max(1));
@@ -1079,10 +1106,24 @@ diff -ruN --unidirectional-new-file a/src/encoder_tap.rs b/src/encoder_tap.rs
 +            sender,
 +            generation: GENERATION.fetch_add(1, Ordering::Relaxed),
 +            waiting_for_keyframe: true,
++            keyframe_came: false,
 +            dropped: false,
 +        };
 +        sinks().insert(self.id(), sink);
 +        receiver
++    }
++
++    /// For tests: hands the tap a frame as the encoder's wrapper does, with a keyframe flag of
++    /// the test's choosing.
++    #[doc(hidden)]
++    pub fn offer(&self, data: &[u8], keyframe: bool, codec: &str) {
++        encoder_tap_deliver(self.id(), data, 0, keyframe, 0, 0, codec);
++    }
++
++    /// For tests: whether the sink waits for a keyframe and none has reached it.
++    #[doc(hidden)]
++    pub fn wants_keyframe(&self) -> bool {
++        encoder_tap_wants_keyframe(self.id())
 +    }
 +
 +    /// Stops copying. The receiver gets what was queued, then disconnects.
@@ -1095,6 +1136,22 @@ diff -ruN --unidirectional-new-file a/src/encoder_tap.rs b/src/encoder_tap.rs
 +    sinks().get(&id).map_or(0, |sink| sink.generation)
 +}
 +
++fn encoder_tap_wants_keyframe(id: u64) -> bool {
++    sinks()
++        .get(&id)
++        .is_some_and(|sink| sink.waiting_for_keyframe && !sink.keyframe_came)
++}
++
++/// Whether an Annex B H264 access unit is an IDR. It looks no further than the first slice.
++fn h264_is_idr(data: &[u8]) -> bool {
++    data.windows(4)
++        .filter(|w| w[..3] == [0, 0, 1])
++        .map(|w| w[3] & 0x1f)
++        // 1 to 5 are slices and slice partitions; 5 is the IDR one.
++        .find(|kind| (1..=5).contains(kind))
++        == Some(5)
++}
++
 +fn encoder_tap_deliver(
 +    id: u64,
 +    data: &[u8],
@@ -1104,6 +1161,12 @@ diff -ruN --unidirectional-new-file a/src/encoder_tap.rs b/src/encoder_tap.rs
 +    height: u32,
 +    codec: &str,
 +) {
++    // An encoder's flag can say what it was asked for rather than what it made.
++    let keyframe = if codec.eq_ignore_ascii_case("H264") {
++        h264_is_idr(data)
++    } else {
++        keyframe
++    };
 +    // Copied before the lock, so attaching never waits for it.
 +    let mut frame = EncodedFrame {
 +        data: data.to_vec(),
@@ -1129,6 +1192,7 @@ diff -ruN --unidirectional-new-file a/src/encoder_tap.rs b/src/encoder_tap.rs
 +        }
 +        Err(TrySendError::Full(_)) => {
 +            sink.waiting_for_keyframe = true;
++            sink.keyframe_came = keyframe;
 +            sink.dropped = true;
 +        }
 +        // The receiver is gone: the sink is too.
@@ -8812,7 +8876,16 @@ diff -ruN --unidirectional-new-file a/src/openh264.rs b/src/openh264.rs
 diff -ruN --unidirectional-new-file a/src/peer_connection.cpp b/src/peer_connection.cpp
 --- a/src/peer_connection.cpp
 +++ b/src/peer_connection.cpp
-@@ -86,6 +86,12 @@
+@@ -28,6 +28,8 @@
+ #include "livekit/media_stream.h"
+ #include "livekit/rtc_error.h"
+ #include "livekit/rtp_transceiver.h"
++#include "livekit/video_encoder_factory.h"
++#include "pc/session_description.h"
+ #include "rtc_base/logging.h"
+ 
+ namespace livekit_ffi {
+@@ -86,6 +88,12 @@
  
  PeerConnection::~PeerConnection() {
    RTC_LOG(LS_VERBOSE) << "PeerConnection::~PeerConnection()";
@@ -8825,6 +8898,45 @@ diff -ruN --unidirectional-new-file a/src/peer_connection.cpp b/src/peer_connect
  }
  
  bool PeerConnection::Initialize(
+@@ -167,6 +175,27 @@
+   peer_connection_->SetLocalDescription(desc->clone()->release(), observer);
+ }
+ 
++namespace {
++
++// Semaphore patch: the tap tag is only read from our own encoder selector. The
++// encoder's format is built from the remote description, so it must not carry
++// one.
++void strip_encoder_tap(webrtc::SessionDescriptionInterface& description) {
++  for (auto& content : description.description()->contents()) {
++    auto* media = content.media_description();
++    auto codecs = media->codecs();
++    size_t erased = 0;
++    for (auto& codec : codecs) {
++      erased += codec.params.erase(kEncoderTapParameter);
++    }
++    if (erased > 0) {
++      media->set_codecs(codecs);
++    }
++  }
++}
++
++}  // namespace
++
+ void PeerConnection::set_remote_description(
+     std::unique_ptr<SessionDescription> desc,
+     rust::Box<PeerContext> ctx,
+@@ -175,7 +204,9 @@
+       webrtc::make_ref_counted<NativeSetRemoteSdpObserver>(std::move(ctx),
+                                                         on_complete);
+ 
+-  peer_connection_->SetRemoteDescription(desc->clone()->release(), observer);
++  auto description = desc->clone()->release();
++  strip_encoder_tap(*description);
++  peer_connection_->SetRemoteDescription(std::move(description), observer);
+ }
+ 
+ void PeerConnection::restart_ice() const {
 diff -ruN --unidirectional-new-file a/src/peer_connection_factory.cpp b/src/peer_connection_factory.cpp
 --- a/src/peer_connection_factory.cpp
 +++ b/src/peer_connection_factory.cpp
@@ -8855,12 +8967,19 @@ diff -ruN --unidirectional-new-file a/src/peer_connection_factory.cpp b/src/peer
 diff -ruN --unidirectional-new-file a/src/rtp_sender.cpp b/src/rtp_sender.cpp
 --- a/src/rtp_sender.cpp
 +++ b/src/rtp_sender.cpp
-@@ -31,6 +31,8 @@
+@@ -14,6 +14,7 @@
+  * limitations under the License.
+  */
+ 
++#include "livekit/video_encoder_factory.h"
+ #include "livekit/rtp_sender.h"
+ #include "livekit/jsep.h"
+ 
+@@ -31,6 +32,7 @@
  namespace {
  
  constexpr char kBackendParameter[] = "x-livekit-video-encoder-backend";
 +// Semaphore patch: see video_encoder_factory.cpp.
-+constexpr char kTapParameter[] = "x-semaphore-encoder-tap";
  
  const char* BackendName(VideoEncoderBackend backend) {
    switch (backend) {
@@ -8913,13 +9032,13 @@ diff -ruN --unidirectional-new-file a/src/rtp_sender.cpp b/src/rtp_sender.cpp
 +                                        ? format
 +                                        : WithBackend(format, backend_);
 +    if (tap_ != 0) {
-+      tagged.parameters[kTapParameter] = std::to_string(tap_);
++      tagged.parameters[kEncoderTapParameter] = std::to_string(tap_);
 +    }
 +    return tagged;
 +  }
 +
 +  bool HasTap(const webrtc::SdpVideoFormat& format) const {
-+    auto it = format.parameters.find(kTapParameter);
++    auto it = format.parameters.find(kEncoderTapParameter);
 +    return it != format.parameters.end() && it->second == std::to_string(tap_);
    }
  
@@ -10490,7 +10609,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
  #include "vaapi/vaapi_encoder_factory.h"
  #endif
  
-@@ -66,13 +71,78 @@
+@@ -66,13 +71,77 @@
  #include "jetson/jetson_encoder_factory.h"
  #endif
  
@@ -10504,11 +10623,10 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
  namespace {
  
  constexpr char kBackendParameter[] = "x-livekit-video-encoder-backend";
-+// Semaphore patch: an encoder whose format carries this is tapped (src/encoder_tap.rs). Added by
-+// the sender's encoder selector (rtp_sender.cpp), and stripped before any backend sees it.
-+constexpr char kTapParameter[] = "x-semaphore-encoder-tap";
-+// A tapped encoder's top layer is asked for a keyframe this often.
++// A tapped encoder's top layer is asked for a keyframe this often, and again
++// sooner while the tap waits for one that has not come: after 1 s, then 2 s.
 +constexpr int64_t kTapKeyframeIntervalUs = 4000000;
++constexpr int64_t kTapKeyframeRetryUs = 1000000;
  constexpr char kPreferredHwEncoderEnv[] = "LIVEKIT_PREFERRED_HW_ENCODER";
  
 +// Semaphore patch: the encoder diagnostic ring (see livekit/diagnostics.h).
@@ -10569,15 +10687,15 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
  enum class PreferredHwEncoder {
    kNvenc,
    kVaapi,
-@@ -155,6 +225,7 @@
+@@ -155,6 +224,7 @@
      const webrtc::SdpVideoFormat& format) {
    webrtc::SdpVideoFormat stripped = format;
    stripped.parameters.erase(kBackendParameter);
-+  stripped.parameters.erase(kTapParameter);
++  stripped.parameters.erase(kEncoderTapParameter);
    return stripped;
  }
  
-@@ -221,6 +292,47 @@
+@@ -221,6 +291,47 @@
    factories.push_back(VideoEncoderBackendFactory{backend, std::move(factory)});
  }
  
@@ -10625,7 +10743,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
  void AddJetsonFactory(
      std::vector<VideoEncoderBackendFactory>& factories) {
  #if defined(USE_JETSON_VIDEO_CODEC)
-@@ -229,8 +341,10 @@
+@@ -229,8 +340,10 @@
          factories,
          VideoEncoderBackend::Hardware,
          std::make_unique<webrtc::JetsonVideoEncoderFactory>());
@@ -10636,7 +10754,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
  #else
    (void)factories;
  #endif
-@@ -245,9 +359,11 @@
+@@ -245,9 +358,11 @@
          factories,
          VideoEncoderBackend::Nvenc,
          std::make_unique<webrtc::NvidiaVideoEncoderFactory>());
@@ -10648,7 +10766,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
    if (preferred) {
      RTC_LOG(LS_WARNING)
          << "LIVEKIT_PREFERRED_HW_ENCODER=nvenc requested, but NVENC "
-@@ -255,6 +371,7 @@
+@@ -255,6 +370,7 @@
    }
  #else
    (void)factories;
@@ -10656,7 +10774,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
    if (preferred) {
      RTC_LOG(LS_WARNING)
          << "LIVEKIT_PREFERRED_HW_ENCODER=nvenc requested, but NVENC support "
-@@ -267,21 +384,31 @@
+@@ -267,21 +383,31 @@
      std::vector<VideoEncoderBackendFactory>& factories,
      bool preferred) {
  #if defined(USE_VAAPI_VIDEO_CODEC)
@@ -10700,7 +10818,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
    if (preferred) {
      RTC_LOG(LS_WARNING)
          << "LIVEKIT_PREFERRED_HW_ENCODER=vaapi requested, but VAAPI support "
-@@ -292,15 +419,88 @@
+@@ -292,15 +418,88 @@
  
  }  // namespace
  
@@ -10798,7 +10916,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
  
  rust::Vec<VideoEncoderBackend> video_encoder_backend_list() {
    rust::Vec<VideoEncoderBackend> backends;
-@@ -342,6 +542,14 @@
+@@ -342,6 +541,14 @@
    }
  #endif
  
@@ -10813,7 +10931,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
    if (has_hardware_backend && !hardware_backend_listed) {
      backends.push_back(VideoEncoderBackend::Hardware);
    }
-@@ -360,6 +568,7 @@
+@@ -360,6 +567,7 @@
        factories_,
        VideoEncoderBackend::VideoToolbox,
        livekit_ffi::CreateObjCVideoEncoderFactory());
@@ -10821,7 +10939,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
  #endif
  
  #ifdef WEBRTC_ANDROID
-@@ -367,9 +576,11 @@
+@@ -367,9 +575,11 @@
        factories_,
        VideoEncoderBackend::Hardware,
        CreateAndroidVideoEncoderFactory());
@@ -10833,7 +10951,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
  
    const PreferredHwEncoderConfig preferred_hw_encoder =
        GetPreferredHwEncoderConfig();
-@@ -380,6 +591,18 @@
+@@ -380,6 +590,18 @@
      AddNvencFactory(factories_, preferred_hw_encoder.explicitly_set);
      AddVaapiFactory(factories_, false);
    }
@@ -10852,7 +10970,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
  }
  
  std::vector<webrtc::SdpVideoFormat>
-@@ -390,9 +613,14 @@
+@@ -390,9 +612,14 @@
      if (backend_factory.backend == VideoEncoderBackend::PreEncoded) {
        continue;
      }
@@ -10870,7 +10988,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
    }
  
    // Pre-encoded publishing forwards access units the application already
-@@ -597,12 +825,24 @@
+@@ -597,12 +824,24 @@
    auto stripped_format = StripBackendParameter(format);
    bool requested_backend_unavailable = false;
  
@@ -10896,7 +11014,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
        if (encoder) {
          return encoder;
        }
-@@ -655,8 +895,17 @@
+@@ -655,8 +894,17 @@
      }
      for (const auto& supported_format :
           backend_factory.factory->GetSupportedFormats()) {
@@ -10916,7 +11034,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
      }
    }
  
-@@ -665,7 +914,8 @@
+@@ -665,7 +913,8 @@
                                         stripped_format);
  
    if (original_format) {
@@ -10926,7 +11044,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
    }
  
    RTC_LOG(LS_ERROR) << "No VideoEncoder found for " << stripped_format.name;
-@@ -674,6 +924,34 @@
+@@ -674,6 +923,34 @@
  
  VideoEncoderFactory::VideoEncoderFactory() {
    internal_factory_ = std::make_unique<InternalFactory>();
@@ -10961,7 +11079,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
  }
  
  std::vector<webrtc::SdpVideoFormat> VideoEncoderFactory::GetSupportedFormats()
-@@ -712,8 +990,15 @@
+@@ -712,8 +989,15 @@
  class VideoEncoderWrapper final : public webrtc::VideoEncoder,
                                    private webrtc::EncodedImageCallback {
   public:
@@ -10971,7 +11089,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
 +                               webrtc::SdpVideoFormat format)
 +      : format_(std::move(format)), encoder_(std::move(encoder)) {
 +    // Semaphore patch: the tap this encoder was created for.
-+    auto tag = format_.parameters.find(kTapParameter);
++    auto tag = format_.parameters.find(kEncoderTapParameter);
 +    if (tag != format_.parameters.end()) {
 +      tap_id_ = std::strtoull(tag->second.c_str(), nullptr, 10);
 +    }
@@ -10979,7 +11097,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
  
    ~VideoEncoderWrapper() override { Release(); }
  
-@@ -724,7 +1009,32 @@
+@@ -724,7 +1008,32 @@
  
    int InitEncode(const webrtc::VideoCodec* codec_settings,
                   const Settings& settings) override {
@@ -11013,7 +11131,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
    }
  
    int32_t RegisterEncodeCompleteCallback(
-@@ -737,10 +1047,15 @@
+@@ -737,10 +1046,15 @@
      // Release and unregister the backend before clearing local state.
      // The backend holds only a non-owning pointer to this wrapper.
      const int32_t result = encoder_->Release();
@@ -11029,7 +11147,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
      return result;
    }
  
-@@ -766,10 +1081,52 @@
+@@ -766,10 +1080,62 @@
          timestamps_.pop_front();
        }
      }
@@ -11053,8 +11171,18 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
 +            tap_times_.pop_front();
 +          }
 +        }
-+        if (generation != tap_generation_ ||
-+            now_us - last_tap_keyframe_us_ >= kTapKeyframeIntervalUs) {
++        const bool fresh =
++            generation != tap_generation_ ||
++            now_us - last_tap_keyframe_us_ >= kTapKeyframeIntervalUs;
++        const bool wanted = encoder_tap_wants_keyframe(tap_id_);
++        if (!wanted) {
++          tap_retry_us_ = kTapKeyframeRetryUs;
++        }
++        if (fresh ||
++            (wanted && now_us - last_tap_keyframe_us_ >= tap_retry_us_)) {
++          tap_retry_us_ =
++              fresh ? kTapKeyframeRetryUs
++                    : std::min(tap_retry_us_ * 2, kTapKeyframeIntervalUs);
 +          tap_generation_ = generation;
 +          last_tap_keyframe_us_ = now_us;
 +          if (frame_types) {
@@ -11083,7 +11211,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
      encoder_->SetRates(parameters);
    }
  
-@@ -803,20 +1160,171 @@
+@@ -803,20 +1169,172 @@
          output.SetPresentationTimestamp(it->second);
        }
      }
@@ -11241,6 +11369,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
 +  int top_layer_ = 0;
 +  uint64_t tap_generation_ = 0;
 +  int64_t last_tap_keyframe_us_ = 0;
++  int64_t tap_retry_us_ = kTapKeyframeRetryUs;
 +  std::deque<std::pair<uint32_t, int64_t>> tap_times_;
    static constexpr size_t kMaxTimestampEntries = 300;
 +  // Semaphore patch: what the 10 s diagnostic line reports.
@@ -11255,7 +11384,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
    // Destroy the backend before the state its callbacks can access.
    std::unique_ptr<webrtc::VideoEncoder> encoder_;
  };
-@@ -828,12 +1336,21 @@
+@@ -828,12 +1346,21 @@
      const webrtc::SdpVideoFormat& format) {
    std::unique_ptr<webrtc::VideoEncoder> encoder;
    if (format.IsCodecInList(internal_factory_->GetSupportedFormats())) {
@@ -11474,7 +11603,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_probe.cpp b/src/video_en
 +    format->parameters["x-livekit-video-encoder-backend"] = tag;
 +  }
 +  if (tap != 0) {
-+    format->parameters["x-semaphore-encoder-tap"] = std::to_string(tap);
++    format->parameters[kEncoderTapParameter] = std::to_string(tap);
 +  }
 +  // What SDP negotiation would have produced, for a test that needs a level
 +  // other than the factory's 3.1.

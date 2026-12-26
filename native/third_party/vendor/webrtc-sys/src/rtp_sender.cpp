@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+#include "livekit/video_encoder_factory.h"
 #include "livekit/rtp_sender.h"
 #include "livekit/jsep.h"
 
@@ -32,7 +33,6 @@ namespace {
 
 constexpr char kBackendParameter[] = "x-livekit-video-encoder-backend";
 // Semaphore patch: see video_encoder_factory.cpp.
-constexpr char kTapParameter[] = "x-semaphore-encoder-tap";
 
 const char* BackendName(VideoEncoderBackend backend) {
   switch (backend) {
@@ -145,13 +145,13 @@ class FixedVideoEncoderSelector final
                                         ? format
                                         : WithBackend(format, backend_);
     if (tap_ != 0) {
-      tagged.parameters[kTapParameter] = std::to_string(tap_);
+      tagged.parameters[kEncoderTapParameter] = std::to_string(tap_);
     }
     return tagged;
   }
 
   bool HasTap(const webrtc::SdpVideoFormat& format) const {
-    auto it = format.parameters.find(kTapParameter);
+    auto it = format.parameters.find(kEncoderTapParameter);
     return it != format.parameters.end() && it->second == std::to_string(tap_);
   }
 

@@ -189,7 +189,7 @@ EncoderProbeResult encode_probe_tapped(
     format->parameters["x-livekit-video-encoder-backend"] = tag;
   }
   if (tap != 0) {
-    format->parameters["x-semaphore-encoder-tap"] = std::to_string(tap);
+    format->parameters[kEncoderTapParameter] = std::to_string(tap);
   }
   // What SDP negotiation would have produced, for a test that needs a level
   // other than the factory's 3.1.

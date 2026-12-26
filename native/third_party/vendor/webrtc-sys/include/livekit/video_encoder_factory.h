@@ -28,6 +28,12 @@
 namespace livekit_ffi {
 enum class VideoEncoderBackend : std::int32_t;
 
+// Semaphore patch: an encoder whose format carries this is tapped
+// (src/encoder_tap.rs). Only the sender's encoder selector (rtp_sender.cpp) may
+// add it: PeerConnection::set_remote_description strips it from what the other
+// side sent, and the factory strips it before any backend sees it.
+inline constexpr char kEncoderTapParameter[] = "x-semaphore-encoder-tap";
+
 struct VideoEncoderBackendFactory {
   VideoEncoderBackend backend;
   std::unique_ptr<webrtc::VideoEncoderFactory> factory;

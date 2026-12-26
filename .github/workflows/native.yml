@@ -430,6 +430,16 @@ jobs:
           scripts/windows-tests.sh run semaphore-media-livekit openh264_smoke 2>&1 | tee oh264.log
           grep -q ' 1 passed; 0 failed;' oh264.log \
             || { echo "::error title=OpenH264 smoke::the smoke test did not pass"; exit 1; }
+      # The encoder tap's tests, which need no server: the C++ and the peer connections' SDP path
+      # built with MSVC. The NVENC case skips without a GPU.
+      - name: Encoder tap test
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          set -o pipefail
+          export SEMAPHORE_OPENH264_PATH="$(scripts/fetch-openh264.sh windows-x86_64)"
+          export SEMAPHORE_OPENH264_REQUIRED=1
+          scripts/windows-tests.sh run semaphore-media-livekit encoder_tap -- --nocapture
       # The Media Foundation H.264 encoder (third_party/vendor/webrtc-sys/src/mediafoundation):
       # the real encoder factory and SimulcastEncoderAdapter, three layers of 300 frames, every
       # bitstream checked like the other encoders. A hosted runner has Microsoft's software MFT
