@@ -1,6 +1,7 @@
 //! The recorder: a writer thread, a byte-bounded queue, rolling files and eviction.
 
 use crate::Error;
+use crate::annexb;
 use crate::format::{CodecParams, Header, MAX_RECORD_BYTES, Track, write_header, write_record};
 use crate::limits::{Clock, DiskSpace, Limits, OsDiskSpace, SystemClock};
 use crate::store::{FolderLock, LOCK_NAME, NewEntry, Snapshot, Store};
@@ -312,6 +313,8 @@ struct Writer {
     sequences: HashMap<Track, u64>,
     part: u32,
     video_params: Option<CodecParams>,
+    /// The parameter sets of the last keyframe that carried them, as an `avcC`.
+    video_config: Option<Vec<u8>>,
     /// The latest capture time pushed, which is "now" for age and silence.
     newest: u64,
     last_free_check: u64,
@@ -406,6 +409,7 @@ fn run_writer(shared: Arc<Shared>) {
         sequences: HashMap::new(),
         part: 0,
         video_params: None,
+        video_config: None,
         newest: 0,
         last_free_check,
         stopped: false,
@@ -470,16 +474,27 @@ impl Writer {
             return;
         }
         if matches!(item.track, Track::Video) {
-            let changed = self.video_params.as_ref() != Some(&item.params);
-            if changed {
-                if self.video_params.is_some() {
-                    self.close_all();
-                    self.part += 1;
-                    if let Ok(mut store) = self.shared.store.lock() {
-                        store.part = self.part;
-                    }
+            let resized = self.video_params.as_ref() != Some(&item.params);
+            let config = item
+                .keyframe
+                .then(|| annexb::decoder_config(&item.data))
+                .flatten();
+            // Another encoder at the same size: one MP4 sample entry can't describe both.
+            let replaced =
+                config.is_some() && self.video_config.is_some() && config != self.video_config;
+            if (resized || replaced) && self.video_params.is_some() {
+                self.close_all();
+                self.part += 1;
+                if let Ok(mut store) = self.shared.store.lock() {
+                    store.part = self.part;
                 }
+            }
+            if resized {
                 self.video_params = Some(item.params.clone());
+                self.video_config = None;
+            }
+            if config.is_some() {
+                self.video_config = config;
             }
         }
         let roll = Limits::micros(self.shared.limits.roll_interval);

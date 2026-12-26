@@ -18,7 +18,7 @@ const MAX_PERSON_BYTES: usize = 1024 * 1024;
 pub(crate) const RECORD_HEAD: usize = 13;
 
 /// One recording track.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Track {
     /// The screen share's H.264 frames.
     Video,
@@ -28,6 +28,18 @@ pub enum Track {
     Mic,
     /// One other person's voice, keyed by the person's id.
     Person(String),
+}
+
+/// The person's id is left out.
+impl std::fmt::Debug for Track {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Video => "Video",
+            Self::ShareSound => "ShareSound",
+            Self::Mic => "Mic",
+            Self::Person(_) => "Person(..)",
+        })
+    }
 }
 
 /// Codec parameters held in a file header.
@@ -338,6 +350,26 @@ impl FileReader {
             return None;
         }
         Some((len, time, keyframe))
+    }
+
+    /// Like [`Self::next_record`], with where the record's bytes start in the file.
+    pub fn next_located(&mut self) -> Option<(u64, Record)> {
+        let record = self.next_record()?;
+        Some((self.pos - record.data.len() as u64, record))
+    }
+
+    /// The next record's time, flag, offset and length, without loading its bytes.
+    pub fn next_span(&mut self) -> Option<(u64, bool, u64, u32)> {
+        let (len, time, keyframe) = self.read_record_head()?;
+        let at = self.pos;
+        self.file.seek(SeekFrom::Current(len as i64)).ok()?;
+        self.pos += len as u64;
+        Some((time, keyframe, at, len as u32))
+    }
+
+    /// Read the header of the file at `path`.
+    pub fn header(path: &Path) -> Result<Header, Error> {
+        Ok(read_header_bytes(&mut File::open(path)?)?.0)
     }
 
     /// Read the next record. `None` at the end, or at the first torn or corrupt record.

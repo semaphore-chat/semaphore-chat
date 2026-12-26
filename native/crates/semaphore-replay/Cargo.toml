@@ -9,6 +9,9 @@ publish.workspace = true
 [dependencies]
 getrandom = "0.4"
 thiserror.workspace = true
+# Only to link libwebrtc.a, whose libopus decodes and encodes the sound. No features, so it
+# never changes what the app's webrtc-sys builds with.
+webrtc-sys = { version = "0.3.53", default-features = false }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
@@ -18,3 +21,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Storage_FileSystem",
 ] }
+
+[dev-dependencies]
+# Reads written clips and previews back (tests/clip.rs).
+semaphore-player = { path = "../semaphore-player" }
