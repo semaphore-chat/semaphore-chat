@@ -83,6 +83,9 @@ impl Inner {
                     None => return,
                 }
             };
+            if published.is_ok() && options.encoder_tap.is_some() {
+                self.replay_apply_top_layer();
+            }
             // Taken away while it was published: what landed has nothing behind it.
             if lock(self.slot(kind))
                 .as_ref()

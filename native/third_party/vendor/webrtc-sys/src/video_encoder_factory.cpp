@@ -1366,4 +1366,9 @@ std::unique_ptr<webrtc::VideoEncoder> VideoEncoderFactory::Create(
   return encoder;
 }
 
+// Semaphore patch: see the header.
+int64_t webrtc_time_micros() {
+  return webrtc::TimeMicros();
+}
+
 }  // namespace livekit_ffi

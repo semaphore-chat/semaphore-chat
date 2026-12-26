@@ -18,6 +18,7 @@ livekit-protocol = "=0.8.2"
 log = "0.4"
 rtrb = "0.3"
 semaphore-core.workspace = true
+semaphore-replay.workspace = true
 serde_json.workspace = true
 base64 = "0.22"
 # The OpenH264 library's pinned hash (src/openh264.rs).

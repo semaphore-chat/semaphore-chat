@@ -640,13 +640,16 @@ diff -ruN --unidirectional-new-file a/include/livekit/video_encoder_factory.h b/
     private:
      std::vector<VideoEncoderBackendFactory> factories_;
    };
-@@ -77,5 +86,7 @@
+@@ -77,5 +86,10 @@
  
   private:
    std::unique_ptr<InternalFactory> internal_factory_;
 +  // Semaphore patch: OpenH264 behind hardware H264 encoders, per layer.
 +  std::unique_ptr<webrtc::VideoEncoderFactory> software_fallback_factory_;
  };
++// Semaphore patch: the clock of the tap's capture times (src/encoder_tap.rs).
++int64_t webrtc_time_micros();
++
  }  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/include/livekit/video_encoder_probe.h b/include/livekit/video_encoder_probe.h
 --- a/include/livekit/video_encoder_probe.h
@@ -990,7 +993,7 @@ diff -ruN --unidirectional-new-file a/src/desktop_capturer.rs b/src/desktop_capt
 diff -ruN --unidirectional-new-file a/src/encoder_tap.rs b/src/encoder_tap.rs
 --- a/src/encoder_tap.rs
 +++ b/src/encoder_tap.rs
-@@ -0,0 +1,210 @@
+@@ -0,0 +1,222 @@
 +// Semaphore patch: a tap on the encoded video of one published track, for a recorder that keeps
 +// what is already being sent. `VideoEncoderWrapper` (video_encoder_factory.cpp) copies the top
 +// simulcast layer of an encoder whose format carries the tap's id, and hands it here. Nothing here
@@ -1006,6 +1009,12 @@ diff -ruN --unidirectional-new-file a/src/encoder_tap.rs b/src/encoder_tap.rs
 +
 +#[cxx::bridge(namespace = "livekit_ffi")]
 +pub mod ffi {
++    unsafe extern "C++" {
++        include!("livekit/video_encoder_factory.h");
++
++        fn webrtc_time_micros() -> i64;
++    }
++
 +    extern "Rust" {
 +        /// Which attachment the tap has, or 0 while no sink is attached.
 +        fn encoder_tap_generation(id: u64) -> u64;
@@ -1041,6 +1050,12 @@ diff -ruN --unidirectional-new-file a/src/encoder_tap.rs b/src/encoder_tap.rs
 +    /// Frames before this one were lost because the sink was behind. Such a frame is always a
 +    /// keyframe, so the stream decodes from here.
 +    pub after_gap: bool,
++}
++
++/// libwebrtc's monotonic clock now, in microseconds (`webrtc::TimeMicros`): the clock of
++/// [`EncodedFrame::capture_time_us`], for whoever stamps sound next to the video.
++pub fn now_micros() -> i64 {
++    ffi::webrtc_time_micros()
 +}
 +
 +struct Sink {
@@ -11384,7 +11399,7 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
    // Destroy the backend before the state its callbacks can access.
    std::unique_ptr<webrtc::VideoEncoder> encoder_;
  };
-@@ -828,12 +1346,21 @@
+@@ -828,15 +1346,29 @@
      const webrtc::SdpVideoFormat& format) {
    std::unique_ptr<webrtc::VideoEncoder> encoder;
    if (format.IsCodecInList(internal_factory_->GetSupportedFormats())) {
@@ -11408,6 +11423,14 @@ diff -ruN --unidirectional-new-file a/src/video_encoder_factory.cpp b/src/video_
    }
  
    return encoder;
+ }
+ 
++// Semaphore patch: see the header.
++int64_t webrtc_time_micros() {
++  return webrtc::TimeMicros();
++}
++
+ }  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/src/video_encoder_probe.cpp b/src/video_encoder_probe.cpp
 --- a/src/video_encoder_probe.cpp
 +++ b/src/video_encoder_probe.cpp

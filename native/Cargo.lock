@@ -8384,6 +8384,7 @@ dependencies = [
  "log",
  "rtrb",
  "semaphore-core",
+ "semaphore-replay",
  "semaphore-ui",
  "serde_json",
  "sha2 0.10.9",

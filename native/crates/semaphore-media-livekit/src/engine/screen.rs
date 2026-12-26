@@ -98,6 +98,7 @@ fn outbound_video_mime(stats: &[livekit::webrtc::stats::RtcStats]) -> Option<Str
 impl Inner {
     /// What goes with a screen share, once its picture has.
     pub(super) fn end_share(&self) {
+        self.replay_stop();
         self.stop_system_audio();
         *lock(&self.screen_audio_failed) = None;
         *lock(&self.screen_codec_mismatch) = None;
@@ -261,6 +262,7 @@ impl Inner {
                 codec.codec = ShareVideoCodec::Vp8;
                 codec.reason = Some(ShareVp8Reason::EncoderFailed);
             }
+            self.replay_not_h264(Some(ShareVp8Reason::EncoderFailed));
             self.publish_snapshot();
         }
     }
@@ -278,6 +280,7 @@ impl Inner {
         self.stop_system_audio();
         *lock(&self.screen_audio_failed) = None;
         *lock(&self.screen_lost) = None;
+        self.replay_stop();
         self.stop_video(TrackSource::Screenshare).await;
         let room = self.current_room().ok_or("not in a call")?;
         let permission = room.local_participant().permission();
@@ -360,7 +363,7 @@ impl Inner {
                 choice.vp8_reason
             ),
         }
-        let video = self
+        let mut video = self
             .clone()
             .start_video(
                 source,
@@ -396,7 +399,15 @@ impl Inner {
                 .collect::<Vec<_>>()
                 .join(",")
         );
-        let negotiated = self.go_live(video, &mut call_over).await?;
+        // Before the publish: the tap goes on the track's sender as it is made.
+        video.options.encoder_tap = self.replay_begin(choice.codec, choice.vp8_reason);
+        let negotiated = match self.go_live(video, &mut call_over).await {
+            Ok(negotiated) => negotiated,
+            Err(error) => {
+                self.replay_stop();
+                return Err(error.into());
+            }
+        };
         // Whatever InitEncode recorded (settings, the MFT made, a failure) is
         // known now; the 10 s pump takes over from here.
         crate::encoder_log::drain();
@@ -437,6 +448,9 @@ impl Inner {
             height: video.size.1,
             fps: video.fps,
         });
+        if codec != ShareVideoCodec::H264 {
+            self.replay_not_h264(vp8_reason);
+        }
         *lock(&self.screen_codec) = Some(ScreenShareCodec {
             codec,
             reason: vp8_reason,
@@ -454,6 +468,7 @@ impl Inner {
         // Since `go_live` the call may have ended, after its captures were dropped: then what was
         // set up here since goes too.
         if ended(&call_over) {
+            self.replay_stop();
             self.stop_system_audio();
             *lock(&self.screen_audio_failed) = None;
             *lock(&self.screen_codec) = None;
