@@ -30,7 +30,7 @@ import {
 } from "../utils/attachmentSend";
 import { EMPTY_MESSAGE_FIELDS, type Message } from "../types/message.type";
 import { isDeletedWhileSending, newSendIdentity } from "../utils/sendAck";
-import { slowmodeWaitNow } from "../data/slowmode";
+import { isUnansweredSend, slowmodeWaitNow } from "../data/slowmode";
 
 // reconcileAfterSend and the in-flight guard live in utils/optimisticSend.ts,
 // shared with the attachment sender (utils/attachmentSend.ts).
@@ -160,20 +160,27 @@ export interface UseOptimisticMessageRetryResult {
  */
 /**
  * Retry a failed optimistic message (the body of `useOptimisticMessageRetry`, for a caller that holds one sender for
- * a whole list instead of one hook per row): the SAME clientId, never a duplicate row.
+ * a whole list instead of one hook per row): the SAME clientId, never a duplicate row. A retry slow mode holds
+ * does nothing but hand the wait's line to `onHeld`.
  */
 export async function retryOptimisticMessage(
   queryClient: QueryClient,
   rawSendMessage: ReturnType<typeof useSendMessage>["sendMessage"],
   message: Message,
+  onHeld?: (line: string) => void,
 ): Promise<void> {
   const contextType = message.channelId ? VoiceSessionType.Channel : VoiceSessionType.Dm;
   const contextId = message.channelId || message.directMessageGroupId || "";
   const queryKey = messagesQueryKeyFor(contextType, contextId);
   const clientId = message.clientId;
   if (!clientId) return;
-  // Slow mode: a retry waits too, leaving the failed row and its files untouched.
-  if (message.channelId && slowmodeWaitNow(message.channelId) !== null) return;
+  // Slow mode: a retry waits too, leaving the failed row and its files untouched. Not one whose last attempt was
+  // never answered: the server may have it, and checks the nonce before slow mode (as core).
+  const held = isUnansweredSend(message.clientNonce) ? null : slowmodeWaitNow(message.channelId);
+  if (held !== null) {
+    onHeld?.(held);
+    return;
+  }
   // Guard: a retry already in flight for this clientId (e.g. double-clicked
   // Retry) no-ops rather than firing a second concurrent send.
   if (inFlightClientIds.has(clientId)) return;

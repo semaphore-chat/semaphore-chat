@@ -9,6 +9,7 @@
  */
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { ErrorCode } from '@semaphore-chat/shared';
+import { SendFailedError, SendUnansweredError } from '../utils/sendAck';
 import { formatTimeLeft } from '../utils/format';
 
 /** What is known about one channel's wait. */
@@ -17,6 +18,8 @@ export interface SlowmodeMark {
   sentAt: number | null;
   /** Until when the server said to wait. */
   toldUntil: number | null;
+  /** When that refusal arrived, by this device's clock. */
+  toldAt: number | null;
 }
 
 export interface SlowmodeState {
@@ -36,20 +39,24 @@ function refusalFields(error: unknown): { errorCode?: string; retryAfterMs?: num
   };
 }
 
-/** A delivery: the newest sent time wins, and it replaces an earlier refusal. */
+/**
+ * A delivery: the newest sent time wins, and it replaces an earlier refusal. A time later than `now` is left
+ * over from before the clock moved back, and does not win.
+ */
 export function slowmodeDelivered(
   state: SlowmodeState,
   channelId: string | null | undefined,
   sentAt: number,
+  now: number,
 ): SlowmodeState {
   if (!channelId) return state;
-  const previous = state.marks[channelId];
-  const nextSent = previous?.sentAt == null ? sentAt : Math.max(previous.sentAt, sentAt);
+  const previous = state.marks[channelId]?.sentAt;
+  const nextSent = previous == null || previous > now ? sentAt : Math.max(previous, sentAt);
   return {
     ...state,
     marks: {
       ...state.marks,
-      [channelId]: { sentAt: nextSent, toldUntil: null },
+      [channelId]: { sentAt: nextSent, toldUntil: null, toldAt: null },
     },
   };
 }
@@ -65,7 +72,7 @@ export function slowmodeFoundLater(
   if (!channelId) return state;
   const first = Math.min(firstAttemptAt, now);
   const clamped = Math.min(Math.max(sentAt, first), now);
-  return slowmodeDelivered(state, channelId, clamped);
+  return slowmodeDelivered(state, channelId, clamped, now);
 }
 
 /** A refusal with `SLOWMODE` and `retryAfterMs` holds the channel until then. */
@@ -78,12 +85,12 @@ export function slowmodeRefused(
   if (!channelId) return state;
   const { errorCode, retryAfterMs } = refusalFields(error);
   if (errorCode !== ErrorCode.SLOWMODE || retryAfterMs === undefined || !Number.isFinite(retryAfterMs)) return state;
-  const previous = state.marks[channelId] ?? { sentAt: null, toldUntil: null };
+  const previous = state.marks[channelId] ?? { sentAt: null, toldUntil: null, toldAt: null };
   return {
     ...state,
     marks: {
       ...state.marks,
-      [channelId]: { ...previous, toldUntil: now + Math.max(0, retryAfterMs) },
+      [channelId]: { ...previous, toldUntil: now + Math.max(0, retryAfterMs), toldAt: now },
     },
   };
 }
@@ -111,18 +118,28 @@ export interface SlowmodeSendResult {
   error?: unknown;
 }
 
-/** Ends a send's hold and records its outcome (delivery or refusal). */
+/**
+ * Ends a send's hold and records its outcome (delivery or refusal). `sentAt` is when a delivered message was
+ * sent: earlier than `now` when an unanswered attempt may have stored it.
+ */
 export function slowmodeSendSettled(
   state: SlowmodeState,
   channelId: string | null | undefined,
   result: SlowmodeSendResult,
   now: number,
+  sentAt: number = now,
 ): SlowmodeState {
   if (!channelId) return state;
   const ended = slowmodeSendEnded(state, channelId);
   return result.success
-    ? slowmodeDelivered(ended, channelId, now)
+    ? slowmodeDelivered(ended, channelId, sentAt, now)
     : slowmodeRefused(ended, channelId, result.error, now);
+}
+
+/** What is left of the server's refusal. */
+function toldLeftMs(mark: SlowmodeMark | undefined, now: number): number {
+  if (mark?.toldUntil == null || (mark.toldAt ?? 0) > now) return 0;
+  return Math.max(0, mark.toldUntil - now);
 }
 
 /** Milliseconds until this person may send in the channel, 0 when they may. */
@@ -138,9 +155,10 @@ export function slowmodeLeftMs(
   if (gap === 0) return 0;
   const pending = (state.pending[channelId] ?? 0) > 0;
   const mark = state.marks[channelId];
-  const afterSend = mark?.sentAt == null ? 0 : Math.max(0, mark.sentAt + gap - now);
+  // A time recorded later than now is from before the clock moved back: ignored.
+  const afterSend = mark?.sentAt == null || mark.sentAt > now ? 0 : Math.max(0, mark.sentAt + gap - now);
   // Capped: the limit may have been lowered since the server said.
-  const told = mark?.toldUntil == null ? 0 : Math.min(Math.max(0, mark.toldUntil - now), gap);
+  const told = Math.min(toldLeftMs(mark, now), gap);
   return Math.max(afterSend, told, pending ? gap : 0);
 }
 
@@ -169,6 +187,8 @@ let current: SlowmodeState = EMPTY_SLOWMODE_STATE;
 let session = 0;
 const listeners = new Set<() => void>();
 const knownGaps = new Map<string, number>();
+/** Sends whose last attempt got no answer: client nonce to when the first such attempt started. */
+const unansweredSends = new Map<string, number>();
 
 function publish(next: SlowmodeState): void {
   if (next === current) return;
@@ -191,21 +211,41 @@ function slowmodeSnapshot(): SlowmodeState {
 export function clearSlowmode(): void {
   session += 1;
   knownGaps.clear();
+  unansweredSends.clear();
   publish(EMPTY_SLOWMODE_STATE);
 }
 
 /**
  * Holds the channel while a send is in flight (`null`, a DM: nothing). Call the returned function once, with the
- * server's answer: it ends the hold and records the delivery or the refusal.
+ * server's answer: it ends the hold and records the delivery or the refusal. The nonce ties a retry to an attempt
+ * that went unanswered: the server may answer it with the message it stored then, which counts from then.
  */
-export function beginSlowmodeSend(channelId: string | null | undefined): (result: SlowmodeSendResult) => void {
+export function beginSlowmodeSend(
+  channelId: string | null | undefined,
+  clientNonce?: string | null,
+): (result: SlowmodeSendResult) => void {
   if (!channelId) return () => {};
   const startedIn = session;
+  const startedAt = Date.now();
   publish(slowmodeSendStarted(current, channelId));
   return (result) => {
     if (startedIn !== session) return;
-    publish(slowmodeSendSettled(current, channelId, result, Date.now()));
+    const now = Date.now();
+    let sentAt = now;
+    if (clientNonce) {
+      const unansweredAt = unansweredSends.get(clientNonce);
+      if (result.success) sentAt = unansweredAt ?? now;
+      if (result.error instanceof SendUnansweredError) unansweredSends.set(clientNonce, unansweredAt ?? startedAt);
+      // Any answer settles it. A send that never left (no connection) changes nothing.
+      else if (result.success || result.error instanceof SendFailedError) unansweredSends.delete(clientNonce);
+    }
+    publish(slowmodeSendSettled(current, channelId, result, now, sentAt));
   };
+}
+
+/** Whether a send's last attempt got no answer: its retry is not held, the server looks the nonce up first. */
+export function isUnansweredSend(clientNonce: string | null | undefined): boolean {
+  return !!clientNonce && unansweredSends.has(clientNonce);
 }
 
 /**
@@ -227,9 +267,17 @@ export function slowmodeWaitNow(channelId: string | null | undefined, now = Date
   const gap = knownGaps.get(channelId);
   if (gap !== undefined) return slowmodeWait(current, channelId, gap, now);
   // Its gap has not been seen: a server refusal still holds until its told time.
-  const toldUntil = current.marks[channelId]?.toldUntil;
-  const left = toldUntil == null ? 0 : Math.max(0, toldUntil - now);
+  const left = toldLeftMs(current.marks[channelId], now);
   return left > 0 ? slowmodeLine(left) : null;
+}
+
+/** Whether a send to the channel is waiting for the server's answer. */
+export function useSlowmodePending(channelId: string | null | undefined): boolean {
+  return useSyncExternalStore(
+    subscribeSlowmode,
+    () => !!channelId && (current.pending[channelId] ?? 0) > 0,
+    () => false,
+  );
 }
 
 /**

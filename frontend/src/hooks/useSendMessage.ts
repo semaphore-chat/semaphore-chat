@@ -78,7 +78,7 @@ export function useSendMessage(
 
         // A channel send holds its channel until the server answers; a DM never has slow mode.
         const channelId = contextType === VoiceSessionType.Channel ? (payload.channelId ?? null) : null;
-        const recordSlowmode = beginSlowmodeSend(channelId);
+        const recordSlowmode = beginSlowmodeSend(channelId, payload.clientNonce);
         const settle = (result: SendMessageResult): SendMessageResult => {
           recordSlowmode(result);
           return result;

@@ -46,7 +46,7 @@ import { useDmMentionList } from './useDmMentionList';
 import { useDmBlockedPartner } from './useDmBlockedPartner';
 import { draftLength, useMessageLimit } from './messageLimit';
 import { chatTargetContext, chatTargetId, chatTargetIds, resolveChatTarget, type ChatTargetArgs } from './chatTarget';
-import { slowmodeWaitNow, useSlowmodeWait } from '../slowmode';
+import { slowmodeWaitNow, useSlowmodePending, useSlowmodeWait } from '../slowmode';
 
 export type ComposerNoticeKind = 'read-only' | 'no-permission' | 'timed-out' | 'banned' | 'blocked';
 
@@ -211,6 +211,7 @@ export function useChannelComposer({
   const channels = useCommunityChannels(communityId, { enabled: isChannel });
   const listed = isChannel ? channels.all?.find((c) => c.id === id) : undefined;
   const slowmodeWait = useSlowmodeWait(isChannel ? id : null, listed?.slowmodeSeconds ?? 0);
+  const slowmodePending = useSlowmodePending(isChannel ? id : null);
   const mentionable = useMentionableUserIds(listed ? { id: listed.id, isPrivate: listed.isPrivate === true, communityId } : null);
   const mentionHook = useMentionAutocomplete({
     communityId,
@@ -407,7 +408,13 @@ export function useChannelComposer({
   // the queued files stay.
   const sendLink = useCallback(
     async (url: string) => {
-      if (!canCompose || sendingRef.current || (isChannel && slowmodeWaitNow(id) !== null)) return;
+      if (!canCompose || sendingRef.current) return;
+      // Slow mode: the pick is not sent, so say why.
+      const held = isChannel ? slowmodeWaitNow(id) : null;
+      if (held !== null) {
+        onError(held);
+        return;
+      }
       sendingRef.current = true;
       setSending(true);
       try {
@@ -449,7 +456,7 @@ export function useChannelComposer({
     /** Whether the reader can write here (no notice): the pickers are offered only then. */
     canCompose,
     sending,
-    canSend: (text.trim() !== '' || files.selectedFiles.length > 0) && !length.over,
+    canSend: (text.trim() !== '' || files.selectedFiles.length > 0) && !length.over && slowmodeWait === null,
     /** Characters left, shown only in the last tenth of the limit (undefined hides it); negative is over. */
     counter: length.counter,
     /** Over the limit: nothing sends. */
@@ -459,6 +466,8 @@ export function useChannelComposer({
     channelName: availability.channelName,
     /** "Slow mode: you can send again in 42 s", while the channel is held; null when it is not. */
     slowmodeWait,
+    /** A send to this channel has no answer yet: the wait may not stand. */
+    slowmodePending,
     attach: {
       allowed: canAttach,
       unavailableText: attachUnavailableText,

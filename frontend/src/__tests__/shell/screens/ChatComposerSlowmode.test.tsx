@@ -15,6 +15,7 @@ import {
   channelsControllerFindAllForCommunityQueryKey,
   channelsControllerGetMentionableChannelsQueryKey,
   customEmojiControllerListCommunityEmojisQueryKey,
+  instanceControllerGetPublicSettingsQueryKey,
   userControllerGetProfileQueryKey,
   userControllerGetUserByIdQueryKey,
 } from '../../../api-client/@tanstack/react-query.gen';
@@ -22,12 +23,16 @@ import type { ComposerAvailability } from '../../../hooks/useComposerAvailabilit
 import { useSendMessage } from '../../../hooks/useSendMessage';
 import { VoiceSessionType } from '../../../contexts/VoiceContext';
 import { clearComposerDrafts } from '../../../hooks/useComposerDraft';
-import { beginSlowmodeSend, slowmodeWaitNow } from '../../../data/slowmode';
+import { beginSlowmodeSend, useSlowmodeWait } from '../../../data/slowmode';
+import { useChannelComposer } from '../../../data/chat/useChannelComposer';
+import { retryOptimisticMessage } from '../../../hooks/useOptimisticSendMessage';
+import { SEND_ACK_TIMEOUT_MS } from '../../../utils/sendAck';
 import { resetPendingUploadsForTests } from '../../../utils/pendingUploadStore';
 import { resetAttachmentSendsForTests } from '../../../utils/attachmentSend';
 import { SpanType } from '../../../types/message.type';
 import {
   createChannel,
+  createMessage,
   createMockSocket,
   createTestQueryClient,
   createTestWrapper,
@@ -89,6 +94,10 @@ function setup({
   const field = () => screen.getByRole('textbox', { name: thread ? 'Reply in thread' : 'Message #lobby' }) as HTMLTextAreaElement;
   return { ...view, field, queryClient };
 }
+
+/** What the screen reader's live regions say now. */
+const announced = () =>
+  Array.from(document.querySelectorAll('[aria-live], [role="status"]'), (node) => node.textContent).join(' ');
 
 const slowmodeLine = () => document.querySelector('[data-kit-composer-slowmode]')?.textContent ?? null;
 
@@ -260,10 +269,137 @@ describe('ChatComposer slow mode', () => {
     const { result } = renderHook(() => useSendMessage(VoiceSessionType.Dm), {
       wrapper: createTestWrapper({ queryClient, socket }),
     });
+    // A gap is known under the DM's id, so anything recorded for it would show.
+    const wait = renderHook(() => useSlowmodeWait('dm-1', 30));
     act(() => {
       void result.current.sendMessage(payload);
     });
+    expect(wait.result.current).toBeNull();
     await answer({ ok: true, messageId: 'dm-message-1' });
-    expect(slowmodeWaitNow('dm-1', Date.now())).toBeNull();
+    expect(wait.result.current).toBeNull();
+  });
+
+  it('Send is unavailable while held, and says the wait when pressed', async () => {
+    const { field } = setup();
+    fireEvent.change(field(), { target: { value: 'first' } });
+    fireEvent.keyDown(field(), { key: 'Enter' });
+    await settle();
+    // Nothing is announced until the send has settled.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(200);
+    });
+    expect(announced()).not.toContain('Slow mode');
+    await answer({ ok: true, messageId: 'm-1' });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(200);
+    });
+    expect(announced()).toContain('Slow mode: you can send again in');
+
+    fireEvent.change(field(), { target: { value: 'next' } });
+    const send = screen.getByRole('button', { name: 'Send message' });
+    expect(send).toHaveAttribute('aria-disabled', 'true');
+    expect(send).not.toHaveAttribute('aria-busy', 'true');
+    fireEvent.click(send);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(200);
+    });
+    expect(announced()).toContain('Slow mode: you can send again in');
+    expect(socket.emit).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+    });
+    expect(send).not.toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('a GIF picked while held says why and is not sent', async () => {
+    const onError = vi.fn();
+    const send = vi.fn();
+    const queryClient = createTestQueryClient();
+    queryClient.setQueryData(channelsControllerFindAllForCommunityQueryKey({ path: { communityId: 'c-1' } }), [
+      createChannel({ id: 'ch-1', name: 'lobby', communityId: 'c-1', slowmodeSeconds: 30 }),
+    ]);
+    const { result } = renderHook(
+      () => useChannelComposer({ communityId: 'c-1', channelId: 'ch-1', inputRef: createRef(), send, onError, touch: false }),
+      { wrapper: createTestWrapper({ queryClient, socket }) },
+    );
+    act(() => beginSlowmodeSend('ch-1')({ success: true }));
+    await act(() => result.current.sendLink('https://example.com/cat.gif'));
+    expect(send).not.toHaveBeenCalled();
+    expect(onError).toHaveBeenCalledWith('Slow mode: you can send again in 30 s');
+  });
+
+  it('the GIF button is unavailable while held', async () => {
+    const { queryClient } = setup();
+    await act(async () => {
+      queryClient.setQueryData(instanceControllerGetPublicSettingsQueryKey(), { gifSearchEnabled: true });
+      beginSlowmodeSend('ch-1')({ success: true });
+      await vi.advanceTimersByTimeAsync(200);
+    });
+    const gif = screen.getByRole('button', { name: 'Send a GIF' });
+    expect(gif).toHaveAttribute('aria-disabled', 'true');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+    });
+    expect(gif).not.toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('the hold ends when the reconnect wait times out', async () => {
+    socket.connected = false;
+    const { field } = setup();
+    fireEvent.change(field(), { target: { value: 'offline' } });
+    fireEvent.keyDown(field(), { key: 'Enter' });
+    await settle();
+    expect(slowmodeLine()).toBe('Slow mode: you can send again in 30 s');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+    expect(socket.emit).not.toHaveBeenCalled();
+    expect(slowmodeLine()).toBeNull();
+    expect(announced()).not.toContain('Slow mode');
+  });
+
+  it.each([
+    ['a refused send is held, and says so', 'refused' as const],
+    ['an unanswered send goes through', 'unanswered' as const],
+  ])('retry while waiting: %s', async (_name, how) => {
+    const queryClient = createTestQueryClient();
+    const { result } = renderHook(() => useSendMessage(VoiceSessionType.Channel), {
+      wrapper: createTestWrapper({ queryClient, socket }),
+    });
+    const message = createMessage({
+      id: 'optimistic-n-1',
+      clientId: 'optimistic-n-1',
+      clientNonce: 'n-1',
+      channelId: 'ch-1',
+      sendStatus: 'failed',
+    });
+    act(() => {
+      void result.current.sendMessage({ ...message, attachments: [] });
+    });
+    if (how === 'refused') {
+      await answer({ ok: false, error: { errorCode: ErrorCode.INTERNAL, message: 'no', retryable: true } });
+    } else {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(SEND_ACK_TIMEOUT_MS);
+      });
+      acks.shift();
+    }
+    // A composer has seen the gap, and another send starts the wait.
+    renderHook(() => useSlowmodeWait('ch-1', 30));
+    act(() => beginSlowmodeSend('ch-1')({ success: true }));
+    const onHeld = vi.fn();
+    act(() => {
+      void retryOptimisticMessage(queryClient, result.current.sendMessage, message, onHeld);
+    });
+    await settle();
+    if (how === 'refused') {
+      expect(socket.emit).toHaveBeenCalledTimes(1);
+      expect(onHeld).toHaveBeenCalledWith('Slow mode: you can send again in 30 s');
+    } else {
+      expect(socket.emit).toHaveBeenCalledTimes(2);
+      expect(onHeld).not.toHaveBeenCalled();
+      await answer({ ok: true, messageId: 'm-9' });
+    }
   });
 });

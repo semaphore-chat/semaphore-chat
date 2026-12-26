@@ -550,7 +550,10 @@ function ChannelChatBody({ communityId, channelId, search }: { communityId: stri
   const { sendMessage: rawSend } = useSendMessage(VoiceSessionType.Channel);
   const rawSendRef = useRef(rawSend);
   rawSendRef.current = rawSend;
-  const retrySend = useCallback((message: Message) => retryOptimisticMessage(queryClient, rawSendRef.current, message), [queryClient]);
+  const retrySend = useCallback(
+    (message: Message) => retryOptimisticMessage(queryClient, rawSendRef.current, message, reportOpenError),
+    [queryClient, reportOpenError],
+  );
   const removeFailed = useCallback((message: Message) => removeOptimisticRow(queryClient, message), [queryClient]);
   const escapeToInput = useCallback(() => inputRef.current?.focus({ preventScroll: true }), []);
 

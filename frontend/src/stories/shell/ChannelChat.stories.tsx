@@ -20,6 +20,7 @@
  * At phone and tablet width those stories show what a touch-first width keeps: the Sheet, and no toolbar or tooltip.
  */
 import { useEffect, useRef, useState, type JSX } from 'react';
+import { beginSlowmodeSend } from '../../data/slowmode';
 import { http, HttpResponse, delay, type HttpHandler } from 'msw';
 import { IncomingCallProvider } from '../../contexts/IncomingCallContext';
 import { LOUNGE_CHAT_FIXTURE_PATH, LOUNGE_ROUTES, loungeChatFixturePath } from '../../shell/loungeRoutes';
@@ -578,6 +579,22 @@ export const ComposerSlowmode = story({
   handlers: slowmodeHandlers(60),
   draft: 'same time tomorrow? I can host',
   steps: [sendComposer],
+});
+
+/** A send that was delivered just now: the store is told, as the send hooks do when the server acks. */
+function DeliveredSend(): null {
+  useEffect(() => beginSlowmodeSend(CHANNEL)({ success: true }), []);
+  return null;
+}
+
+/**
+ * The wait after a delivered send: the line counts down and Send is unavailable (no spinner). Ten minutes, so the
+ * line reads the same for the first minute.
+ */
+export const ComposerSlowmodeWaiting = story({
+  handlers: slowmodeHandlers(600),
+  draft: 'same time tomorrow? I can host',
+  extra: <DeliveredSend />,
 });
 
 /** The same at phone width. */

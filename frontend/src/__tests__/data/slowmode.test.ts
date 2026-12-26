@@ -8,6 +8,7 @@ import { act, cleanup, renderHook } from '@testing-library/react';
 import {
   EMPTY_SLOWMODE_STATE,
   beginSlowmodeSend,
+  isUnansweredSend,
   clearSlowmode,
   slowmodeDelivered,
   slowmodeFoundLater,
@@ -21,6 +22,7 @@ import {
   useSlowmodeWait,
   type SlowmodeState,
 } from '../../data/slowmode';
+import { SendUnansweredError } from '../../utils/sendAck';
 
 const CHANNEL = 'ch-1';
 const line = (left: string) => `Slow mode: you can send again in ${left}`;
@@ -61,7 +63,7 @@ describe('slowmode pure rules', () => {
     );
     expect(wait(failed, 30, 0)).toBeNull();
 
-    const free = slowmodeDelivered(EMPTY_SLOWMODE_STATE, CHANNEL, 0);
+    const free = slowmodeDelivered(EMPTY_SLOWMODE_STATE, CHANNEL, 0, 0);
     expect(wait(free, 0, 0)).toBeNull();
     const pendingFree = slowmodeSendStarted(EMPTY_SLOWMODE_STATE, CHANNEL);
     expect(wait(pendingFree, 0, 0)).toBeNull();
@@ -71,21 +73,16 @@ describe('slowmode pure rules', () => {
 
   it('an echo that beats the ack starts the wait too', () => {
     let state = slowmodeSendStarted(EMPTY_SLOWMODE_STATE, CHANNEL);
-    state = slowmodeDelivered(state, CHANNEL, 0);
+    state = slowmodeDelivered(state, CHANNEL, 0, 0);
     expect(wait(state, 30, 0)).toBe(line('30 s'));
     state = slowmodeSendSettled(state, CHANNEL, { success: true }, 0);
     expect(wait(state, 30, 0)).toBe(line('30 s'));
   });
 
-  it('a retry counts from the attempt that went unanswered', () => {
-    const state = slowmodeDelivered(EMPTY_SLOWMODE_STATE, CHANNEL, 0);
-    expect(wait(state, 30, 20_000)).toBe(line('10 s'));
-  });
-
   it('a retry of a refused send waits from now', () => {
     let state = slowmodeRefused(EMPTY_SLOWMODE_STATE, CHANNEL, refusal(7_000), 0);
     expect(wait(state, 30, 0)).toBe(line('7 s'));
-    state = slowmodeDelivered(state, CHANNEL, 7_000);
+    state = slowmodeDelivered(state, CHANNEL, 7_000, 7_000);
     expect(wait(state, 30, 7_000)).toBe(line('30 s'));
   });
 
@@ -108,7 +105,7 @@ describe('slowmode pure rules', () => {
 
   it('a delivery replaces the server wait', () => {
     let state = slowmodeRefused(EMPTY_SLOWMODE_STATE, CHANNEL, refusal(30_000), 0);
-    state = slowmodeDelivered(state, CHANNEL, 5_000);
+    state = slowmodeDelivered(state, CHANNEL, 5_000, 5_000);
     expect(wait(state, 30, 5_000)).toBe(line('30 s'));
     expect(wait(state, 30, 25_000)).toBe(line('10 s'));
   });
@@ -123,7 +120,7 @@ describe('slowmode pure rules', () => {
   });
 
   it('one pending send holds the full gap over an older send', () => {
-    let state = slowmodeDelivered(EMPTY_SLOWMODE_STATE, CHANNEL, 0);
+    let state = slowmodeDelivered(EMPTY_SLOWMODE_STATE, CHANNEL, 0, 0);
     expect(wait(state, 30, 25_000)).toBe(line('5 s'));
     state = slowmodeSendStarted(state, CHANNEL);
     expect(wait(state, 30, 25_000)).toBe(line('30 s'));
@@ -163,6 +160,31 @@ describe('slowmode session store', () => {
     const { result } = renderHook(() => useSlowmodeWait(CHANNEL, 30));
     expect(result.current).toBeNull();
     expect(slowmodeWaitNow(CHANNEL)).toBeNull();
+  });
+
+  it('a retry counts from the attempt that went unanswered', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+    beginSlowmodeSend(CHANNEL, 'n-1')({ success: false, error: new SendUnansweredError('lost') });
+    expect(isUnansweredSend('n-1')).toBe(true);
+
+    vi.setSystemTime(20_000);
+    const { result } = renderHook(() => useSlowmodeWait(CHANNEL, 30));
+    // The attempt that never left changes nothing.
+    act(() => beginSlowmodeSend(CHANNEL, 'n-1')({ success: false, error: new Error('Socket not connected') }));
+    expect(isUnansweredSend('n-1')).toBe(true);
+    act(() => beginSlowmodeSend(CHANNEL, 'n-1')({ success: true }));
+    expect(result.current).toBe(line('10 s'));
+    expect(isUnansweredSend('n-1')).toBe(false);
+  });
+
+  it('marks recorded later than now are ignored after the clock moves back', () => {
+    const sent = slowmodeDelivered(EMPTY_SLOWMODE_STATE, CHANNEL, 100_000, 100_000);
+    expect(wait(sent, 30, 40_000)).toBeNull();
+    const refused = slowmodeRefused(EMPTY_SLOWMODE_STATE, CHANNEL, refusal(20_000), 100_000);
+    expect(wait(refused, 30, 40_000)).toBeNull();
+    // Nor does the old mark outlive the next delivery.
+    expect(wait(slowmodeDelivered(sent, CHANNEL, 40_000, 40_000), 30, 50_000)).toBe(line('20 s'));
   });
 
   it('no timer runs while there is no wait', () => {

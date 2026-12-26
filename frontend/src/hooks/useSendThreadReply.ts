@@ -47,7 +47,7 @@ export function useSendThreadReply(parentMessageId: string, channelId?: string) 
         nonceRef.current = { content, clientNonce: randomUuid() };
       }
       // A reply counts against its parent channel.
-      const recordSlowmode = beginSlowmodeSend(channelId);
+      const recordSlowmode = beginSlowmodeSend(channelId, nonceRef.current.clientNonce);
       const result = await emitSend(socket, ClientEvents.SEND_THREAD_REPLY, {
         parentMessageId,
         spans,

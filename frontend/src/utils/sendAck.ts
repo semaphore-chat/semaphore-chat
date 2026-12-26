@@ -15,6 +15,9 @@ export interface SendResult {
   error?: Error;
 }
 
+/** No answer at all: the server may hold the message since that attempt. */
+export class SendUnansweredError extends Error {}
+
 /** A send the server refused. `message` is the server's, for people to read. */
 export class SendFailedError extends Error {
   constructor(
@@ -47,7 +50,7 @@ export function emitSend(
       settled = true;
       resolve({
         success: false,
-        error: new Error("Message send timed out. Please try again."),
+        error: new SendUnansweredError("Message send timed out. Please try again."),
       });
     }, SEND_ACK_TIMEOUT_MS);
 
