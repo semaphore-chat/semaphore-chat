@@ -34,9 +34,9 @@ use semaphore_core::cache::QueryKey;
 use semaphore_core::model::{
     AttachmentKind, AttachmentView, ChannelKind, ChannelModeration, ChannelModerationView,
     ChannelPermissions, ChannelRow, CommunityRow, ConnectionQuality, Conversation, DisplayRole,
-    DraftFile, DraftLength, DraftMention, EmojiView, ErrorView, FileBody, FileRange, Landing,
-    LinkPreviewView, ListOp, LoadState, LocalMediaView, LocalShare, MemberList, MemberView,
-    MentionCandidate, MentionKind, MessageDraft, MessageLink, MessageRow, OutgoingFile,
+    DraftFile, DraftLength, DraftMention, EmojiView, ErrorView, FileBody, FileRange, InboxUnread,
+    Landing, LinkPreviewView, ListOp, LoadState, LocalMediaView, LocalShare, MemberList,
+    MemberView, MentionCandidate, MentionKind, MessageDraft, MessageLink, MessageRow, OutgoingFile,
     OutgoingFileView, OutgoingState, OutgoingView, ParticipantView, PinnedList, PinnedRow,
     RailCounts, ReactionUsers, ReactionView, ReplyToView, SearchHit, SearchScope, SegKind,
     SendState, SessionState, ShareVideoCodec, ShareVideoFormat, ShareVp8Reason, TextSeg, TextStyle,
@@ -1298,6 +1298,11 @@ impl SemaphoreCore {
         self.sync(move |core| core.rail_counts())
     }
 
+    /// One server's counters, for `badge_total` over several.
+    pub fn inbox_unread(&self) -> InboxUnread {
+        self.sync(move |core| core.inbox_unread())
+    }
+
     /// Mentions waiting in text channels, for the inbox's count beside `dm_unread`.
     pub fn inbox_mentions(&self) -> u32 {
         self.sync(move |core| core.inbox_mentions())
@@ -1703,6 +1708,11 @@ mod tests {
         ];
         let listed = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src"))
             .unwrap()
+            // Files only: a part's tests may sit in a folder of its name.
+            .filter(|entry| {
+                let path = entry.as_ref().unwrap().path();
+                path.extension().is_some_and(|extension| extension == "rs")
+            })
             .count();
         assert_eq!(listed, parts.len(), "a new part file must be listed here");
         let needle = ["self", ".core"].concat();

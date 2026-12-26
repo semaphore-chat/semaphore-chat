@@ -55,7 +55,11 @@ fn name_list(names: &[&str]) -> String {
 /// The one line over a combined list naming the servers it can't read; `None` when it can read
 /// them all, and with one server (the app already says so there).
 pub fn servers_notice<'a>(servers: impl IntoIterator<Item = &'a ServerStatus>) -> Option<String> {
-    let servers: Vec<&ServerStatus> = servers.into_iter().collect();
+    notice(&servers.into_iter().collect::<Vec<_>>(), &[])
+}
+
+/// [`servers_notice`], also naming the servers in `failed`: reached, but their list didn't load.
+fn notice(servers: &[&ServerStatus], failed: &[ServerId]) -> Option<String> {
     if servers.len() < 2 {
         return None;
     }
@@ -67,9 +71,15 @@ pub fn servers_notice<'a>(servers: impl IntoIterator<Item = &'a ServerStatus>) -
             .collect();
         (!names.is_empty()).then(|| name_list(&names))
     };
+    let failed: Vec<&str> = servers
+        .iter()
+        .filter(|server| failed.contains(&server.id))
+        .map(|server| server.name.as_str())
+        .collect();
     let lines: Vec<String> = [
         names(ServerState::Offline).map(|names| format!("Can't reach {names}.")),
         names(ServerState::SignedOut).map(|names| format!("Signed out of {names}.")),
+        (!failed.is_empty()).then(|| format!("Can't load {}.", name_list(&failed))),
     ]
     .into_iter()
     .flatten()
@@ -102,13 +112,15 @@ pub struct ServerInbox {
     pub server: ServerStatus,
     pub dms: DmList,
     pub notifications: NotificationList,
+    /// Its last `load_more_notifications` failed.
+    pub page_failed: bool,
 }
 
 impl ServerInbox {
     /// Its oldest loaded notification, when older ones are still to be loaded and can be: a
-    /// server that isn't online holds nothing back.
+    /// server that isn't online, or whose last page failed, holds nothing back.
     fn floor(&self) -> Option<i64> {
-        if !self.can_load_more() {
+        if !self.online() || !self.notifications.has_more || self.page_failed {
             return None;
         }
         self.notifications
@@ -118,8 +130,16 @@ impl ServerInbox {
             .min()
     }
 
-    fn can_load_more(&self) -> bool {
-        self.server.state == ServerState::Online && self.notifications.has_more
+    fn online(&self) -> bool {
+        self.server.state == ServerState::Online
+    }
+
+    /// Online, and a list `tab` shows didn't load.
+    fn failed(&self, tab: InboxTab) -> bool {
+        let failed = |load: &LoadState| matches!(load, LoadState::Failed { .. });
+        self.online()
+            && (tab != InboxTab::Mentions && failed(&self.dms.state)
+                || tab != InboxTab::Messages && failed(&self.notifications.state))
     }
 }
 
@@ -137,6 +157,13 @@ pub struct MergedInbox {
     pub rows: Vec<MergedRow>,
     /// The servers to read a page from (`load_more_notifications`) to see further down.
     pub load_more: Vec<ServerId>,
+    /// With several servers, those that have more but are offline or signed out.
+    pub more_when_back: Vec<ServerId>,
+    /// How far down the list goes: hand it back as `shown_to` next time. `None` on the Messages
+    /// tab and for a list with nothing in it and nothing to load.
+    pub shown_to: Option<i64>,
+    /// The online servers where a list of this tab's didn't load (`Core::retry_failed`).
+    pub failed: Vec<ServerId>,
     /// The DM lists' load together, and the notifications'.
     pub dms: LoadState,
     pub mentions: LoadState,
@@ -146,13 +173,22 @@ pub struct MergedInbox {
 }
 
 /// A tab's rows from every server. With more than one, the list stops at the newest point where
-/// some server still has notifications to load, so that a later page adds nothing above what is
+/// some server still has notifications to load, so that its next page adds nothing above what is
 /// on screen. (The Messages tab has no pages: every DM is loaded.)
-pub fn merge_inbox(tab: InboxTab, servers: &[ServerInbox]) -> MergedInbox {
+///
+/// `shown_to` is how far the list on screen goes ([`MergedInbox::shown_to`]; `None` for a new
+/// screen). The list never stops above it, so it gets no shorter under the reader: the rows of a
+/// server that comes back, or whose first page is late, can then appear above the oldest visible
+/// row, in time order.
+pub fn merge_inbox(tab: InboxTab, servers: &[ServerInbox], shown_to: Option<i64>) -> MergedInbox {
     let show_server = servers.len() > 1;
     let paged = tab != InboxTab::Messages;
     let cut = if paged && show_server {
-        servers.iter().filter_map(ServerInbox::floor).max()
+        servers
+            .iter()
+            .filter_map(ServerInbox::floor)
+            .max()
+            .map(|floor| shown_to.map_or(floor, |shown| floor.min(shown)))
     } else {
         None
     };
@@ -171,23 +207,51 @@ pub fn merge_inbox(tab: InboxTab, servers: &[ServerInbox]) -> MergedInbox {
         .filter(|merged| cut.is_none_or(|cut| merged.row.at_ms() >= cut))
         .collect();
     rows.sort_by_key(|merged| std::cmp::Reverse(merged.row.at_ms()));
+    let has_more = |source: &&ServerInbox| paged && source.notifications.has_more;
+    // One server is read whatever its state, as its own screen does.
+    let readable = |source: &ServerInbox| !show_server || source.online();
     let load_more = servers
         .iter()
-        .filter(|source| paged && source.can_load_more())
-        // Only the servers the list stops at: the others have loaded past it.
-        .filter(|source| cut.is_none() || source.floor().is_none_or(|floor| Some(floor) == cut))
+        .filter(has_more)
+        .filter(|source| readable(source))
+        // Not those that have loaded past where the list stops.
+        .filter(|source| {
+            source
+                .floor()
+                .is_none_or(|floor| cut.is_none_or(|cut| floor >= cut))
+        })
         .map(|source| source.server.id.clone())
         .collect();
+    let more_when_back = servers
+        .iter()
+        .filter(has_more)
+        .filter(|source| !readable(source))
+        .map(|source| source.server.id.clone())
+        .collect();
+    let reached = cut.or_else(|| rows.last().map(|merged| merged.row.at_ms()));
+    let failed: Vec<ServerId> = servers
+        .iter()
+        .filter(|source| source.failed(tab))
+        .map(|source| source.server.id.clone())
+        .collect();
+    let statuses: Vec<&ServerStatus> = servers.iter().map(|s| &s.server).collect();
     MergedInbox {
         rows,
         load_more,
+        more_when_back,
+        shown_to: [reached, shown_to]
+            .into_iter()
+            .flatten()
+            .min()
+            .filter(|_| paged),
         dms: combined_load(servers.iter().map(|s| (s.server.state, &s.dms.state))),
         mentions: combined_load(
             servers
                 .iter()
                 .map(|s| (s.server.state, &s.notifications.state)),
         ),
-        notice: servers_notice(servers.iter().map(|s| &s.server)),
+        notice: notice(&statuses, &failed),
+        failed,
         show_server,
     }
 }
@@ -306,7 +370,7 @@ pub struct DockEntry {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DockModel {
-    /// In the pins' order, at most [`DOCK_PINS`].
+    /// In the pins' order, at most the limit asked for.
     pub pins: Vec<DockEntry>,
     /// What waits in the communities that aren't on the dock, for the "All" button.
     pub rest_mentions: u32,
@@ -314,11 +378,13 @@ pub struct DockModel {
     pub show_server: bool,
 }
 
-/// The dock. A pin whose community isn't known (left, or not loaded) takes no place.
-pub fn dock_model(pins: &[Pin], servers: &[ServerCommunities]) -> DockModel {
+/// The dock, with room for `limit` pins and never more than [`DOCK_PINS`]. A pin whose community
+/// isn't known (left, or not loaded) takes no place.
+pub fn dock_model(pins: &[Pin], servers: &[ServerCommunities], limit: usize) -> DockModel {
+    let limit = limit.min(DOCK_PINS);
     let mut shown: Vec<DockEntry> = Vec::new();
     for pin in pins {
-        if shown.len() == DOCK_PINS {
+        if shown.len() == limit {
             break;
         }
         let Some(source) = servers.iter().find(|s| s.server.id == pin.server) else {

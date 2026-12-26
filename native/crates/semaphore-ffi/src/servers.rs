@@ -46,6 +46,7 @@ pub struct ServerInbox {
     pub server: ServerStatus,
     pub dms: DmList,
     pub notifications: NotificationList,
+    pub page_failed: bool,
 }
 
 #[uniffi::remote(Record)]
@@ -126,6 +127,9 @@ pub struct MergedRowRef {
 pub struct MergedInbox {
     pub rows: Vec<MergedRowRef>,
     pub load_more: Vec<ServerId>,
+    pub more_when_back: Vec<ServerId>,
+    pub shown_to: Option<i64>,
+    pub failed: Vec<ServerId>,
     pub dms: LoadState,
     pub mentions: LoadState,
     pub notice: Option<String>,
@@ -140,8 +144,8 @@ pub struct DockPinRef {
 }
 
 #[uniffi::export]
-pub fn merge_inbox(tab: InboxTab, servers: Vec<ServerInbox>) -> MergedInbox {
-    let merged = merge::merge_inbox(tab, &servers);
+pub fn merge_inbox(tab: InboxTab, servers: Vec<ServerInbox>, shown_to: Option<i64>) -> MergedInbox {
+    let merged = merge::merge_inbox(tab, &servers, shown_to);
     MergedInbox {
         rows: merged
             .rows
@@ -153,6 +157,9 @@ pub fn merge_inbox(tab: InboxTab, servers: Vec<ServerInbox>) -> MergedInbox {
             })
             .collect(),
         load_more: merged.load_more,
+        more_when_back: merged.more_when_back,
+        shown_to: merged.shown_to,
+        failed: merged.failed,
         dms: merged.dms,
         mentions: merged.mentions,
         notice: merged.notice,
@@ -182,7 +189,7 @@ pub fn default_pins(server: ServerId, communities: Vec<CommunityRow>) -> Vec<Doc
 }
 
 #[uniffi::export]
-pub fn dock_model(pins: Vec<DockPinRef>, servers: Vec<ServerCommunities>) -> DockModel {
+pub fn dock_model(pins: Vec<DockPinRef>, servers: Vec<ServerCommunities>, limit: u32) -> DockModel {
     let pins: Vec<Pin> = pins
         .into_iter()
         .map(|pin| Pin {
@@ -191,10 +198,13 @@ pub fn dock_model(pins: Vec<DockPinRef>, servers: Vec<ServerCommunities>) -> Doc
             extra: Default::default(),
         })
         .collect();
-    merge::dock_model(&pins, &servers)
+    merge::dock_model(&pins, &servers, limit as usize)
 }
 
 #[uniffi::export]
 pub fn all_sheet_model(servers: Vec<ServerCommunities>) -> Vec<AllGroup> {
     merge::all_sheet_model(&servers)
 }
+
+#[cfg(test)]
+mod tests;

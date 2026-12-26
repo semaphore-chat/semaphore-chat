@@ -70,6 +70,7 @@ fn inbox(n: usize, dms: &[(&str, i64)], mentions: &[(&str, i64)], has_more: bool
             unread_count: 0,
             has_more,
         },
+        page_failed: false,
     }
 }
 
@@ -90,14 +91,14 @@ const TABS: [InboxTab; 3] = [InboxTab::All, InboxTab::Messages, InboxTab::Mentio
 #[test]
 fn no_server_gives_nothing() {
     for tab in TABS {
-        let merged = merge_inbox(tab, &[]);
+        let merged = merge_inbox(tab, &[], None);
         assert!(merged.rows.is_empty() && merged.load_more.is_empty());
         assert_eq!((merged.notice, merged.show_server), (None, false));
     }
     let friends = merge_friends(FriendsTab::All, "", &[]);
     assert!(friends.groups.is_empty() && !friends.any_friends);
     assert_eq!(badge_total(&[]), InboxUnread::default());
-    let dock = dock_model(&[], &[]);
+    let dock = dock_model(&[], &[], DOCK_PINS);
     assert!(dock.pins.is_empty() && dock.rest_mentions == 0);
     assert!(all_sheet_model(&[]).is_empty());
 }
@@ -112,7 +113,7 @@ fn one_server_is_what_its_core_alone_gives() {
         true,
     );
     for tab in TABS {
-        let merged = merge_inbox(tab, std::slice::from_ref(&one));
+        let merged = merge_inbox(tab, std::slice::from_ref(&one), None);
         let alone = inbox_rows(tab, &one.dms.rows, &one.notifications.rows);
         let rows: Vec<InboxRow> = merged.rows.iter().map(|m| m.row.clone()).collect();
         assert_eq!(rows, alone, "{tab:?}");
@@ -128,9 +129,8 @@ fn one_server_is_what_its_core_alone_gives() {
     for state in [ServerState::Offline, ServerState::SignedOut] {
         let mut alone = one.clone();
         alone.server.state = state;
-        let merged = merge_inbox(InboxTab::All, &[alone]);
+        let merged = merge_inbox(InboxTab::All, &[alone], None);
         assert_eq!((merged.rows.len(), merged.notice), (4, None));
-        assert!(merged.load_more.is_empty());
     }
 }
 
@@ -140,7 +140,7 @@ fn rows_merge_by_time_and_ties_keep_server_order() {
         inbox(1, &[("x", 10)], &[("m", 20), ("n", 5)], false),
         inbox(2, &[("x", 20)], &[("m", 10)], false),
     ];
-    let merged = merge_inbox(InboxTab::All, &servers);
+    let merged = merge_inbox(InboxTab::All, &servers, None);
     assert_eq!(
         shown(&merged),
         [
@@ -154,7 +154,7 @@ fn rows_merge_by_time_and_ties_keep_server_order() {
     assert!(merged.show_server);
     let keys: std::collections::HashSet<_> = merged.rows.iter().map(|m| &m.key).collect();
     assert_eq!(keys.len(), merged.rows.len(), "the same ids on two servers");
-    assert_eq!(merge_inbox(InboxTab::All, &servers), merged);
+    assert_eq!(merge_inbox(InboxTab::All, &servers, None), merged);
 }
 
 #[test]
@@ -162,7 +162,7 @@ fn five_servers_merge_into_one_order() {
     let servers: Vec<ServerInbox> = (1..=5)
         .map(|n| inbox(n, &[("x", 100 - n as i64)], &[("m", n as i64)], false))
         .collect();
-    let merged = merge_inbox(InboxTab::All, &servers);
+    let merged = merge_inbox(InboxTab::All, &servers, None);
     assert_eq!(merged.rows.len(), 10);
     let times: Vec<i64> = merged.rows.iter().map(|m| m.row.at_ms()).collect();
     assert_eq!(times, [99, 98, 97, 96, 95, 5, 4, 3, 2, 1]);
@@ -180,7 +180,7 @@ fn the_list_stops_where_a_server_has_more_to_load() {
         ),
         inbox(2, &[("c", 10)], &[("m", 70), ("n", 50)], true),
     ];
-    let merged = merge_inbox(InboxTab::All, &servers);
+    let merged = merge_inbox(InboxTab::All, &servers, None);
     assert_eq!(
         shown(&merged),
         ["2:mention:m", "1:dm:a", "1:mention:m", "2:mention:n"]
@@ -188,23 +188,23 @@ fn the_list_stops_where_a_server_has_more_to_load() {
     assert_eq!(merged.load_more, [id(2)]);
     // A row at the point itself is shown.
     assert_eq!(merged.rows.last().unwrap().row.at_ms(), 50);
-    let mentions = merge_inbox(InboxTab::Mentions, &servers);
+    let mentions = merge_inbox(InboxTab::Mentions, &servers, None);
     assert_eq!(
         shown(&mentions),
         ["2:mention:m", "1:mention:m", "2:mention:n"]
     );
     // DMs are all loaded, so Messages is never cut.
-    let messages = merge_inbox(InboxTab::Messages, &servers);
+    let messages = merge_inbox(InboxTab::Messages, &servers, None);
     assert_eq!(messages.rows.len(), 4);
     assert!(messages.load_more.is_empty());
     // 2 is done: the list stops at 1's point.
     servers[1].notifications.has_more = false;
-    let merged = merge_inbox(InboxTab::All, &servers);
+    let merged = merge_inbox(InboxTab::All, &servers, None);
     assert_eq!(merged.rows.len(), 6);
     assert_eq!(merged.load_more, [id(1)]);
     // Nothing left to load: everything, the empty DM last.
     servers[0].notifications.has_more = false;
-    let merged = merge_inbox(InboxTab::All, &servers);
+    let merged = merge_inbox(InboxTab::All, &servers, None);
     assert_eq!(merged.rows.len(), 8);
     assert_eq!(shown(&merged).last().unwrap(), "1:dm:e");
     assert!(merged.load_more.is_empty());
@@ -216,7 +216,7 @@ fn two_servers_stopping_at_the_same_time_are_both_read() {
         inbox(1, &[], &[("m", 5)], true),
         inbox(2, &[], &[("m", 5)], true),
     ];
-    let merged = merge_inbox(InboxTab::All, &servers);
+    let merged = merge_inbox(InboxTab::All, &servers, None);
     assert_eq!(merged.load_more, [id(1), id(2)]);
     assert_eq!(merged.rows.len(), 2);
 }
@@ -228,7 +228,7 @@ fn an_offline_or_signed_out_server_keeps_its_rows_and_holds_nothing_back() {
         away.server.state = state;
         away.dms.state = LoadState::Loading;
         let servers = [inbox(1, &[("a", 20)], &[], false), away];
-        let merged = merge_inbox(InboxTab::All, &servers);
+        let merged = merge_inbox(InboxTab::All, &servers, None);
         assert_eq!(shown(&merged), ["2:mention:m", "1:dm:a", "2:dm:c"]);
         assert!(merged.load_more.is_empty());
         assert_eq!(merged.dms, LoadState::Ready);
@@ -403,7 +403,7 @@ fn one_servers_dock_and_all_are_its_own_communities() {
         .map(|id| community(id, 1, 0))
         .collect();
     let one = [communities(1, &rows)];
-    let dock = dock_model(&default_pins(&id(1), &rows), &one);
+    let dock = dock_model(&default_pins(&id(1), &rows), &one, DOCK_PINS);
     let shown: Vec<_> = dock.pins.iter().map(|p| p.community.clone()).collect();
     assert_eq!(shown, rows);
     assert_eq!(
@@ -422,7 +422,7 @@ fn the_dock_holds_six_pins_and_all_counts_the_rest() {
         .collect();
     let pins = default_pins(&id(1), &rows);
     assert_eq!(pins.len(), DOCK_PINS);
-    let dock = dock_model(&pins, &[communities(1, &rows)]);
+    let dock = dock_model(&pins, &[communities(1, &rows)], DOCK_PINS);
     assert_eq!(dock.pins.len(), 6);
     assert_eq!((dock.rest_mentions, dock.rest_unread), (200, 240));
 }
@@ -446,7 +446,7 @@ fn pins_from_two_servers_with_the_same_ids_stay_apart() {
         pin(1, "x"),
         pin(2, "x"),
     ];
-    let dock = dock_model(&pins, &servers);
+    let dock = dock_model(&pins, &servers, DOCK_PINS);
     let shown: Vec<_> = dock
         .pins
         .iter()
@@ -475,4 +475,265 @@ fn all_groups_every_server_and_says_its_state() {
     );
     assert_eq!(all[1].communities.len(), 1, "what is known stays");
     assert!(all[3].communities.is_empty());
+}
+
+/// `after` has every row `before` had.
+fn keeps(before: &MergedInbox, after: &MergedInbox) {
+    let after = shown(after);
+    for row in shown(before) {
+        assert!(after.contains(&row), "{row} left the list: {after:?}");
+    }
+}
+
+/// The All tab of `before`, then of `after` with what `before` said it reached.
+fn then(before: &[ServerInbox], after: &[ServerInbox]) -> (MergedInbox, MergedInbox) {
+    let first = merge_inbox(InboxTab::All, before, None);
+    let next = merge_inbox(InboxTab::All, after, first.shown_to);
+    keeps(&first, &next);
+    (first, next)
+}
+
+#[test]
+fn a_server_that_reconnects_shortens_nothing() {
+    let mut before = [
+        inbox(1, &[("a", 10)], &[("m", 40)], false),
+        inbox(2, &[], &[("m", 50)], true),
+    ];
+    before[1].server.state = ServerState::Offline;
+    let mut after = before.clone();
+    after[1].server.state = ServerState::Online;
+    let (first, next) = then(&before, &after);
+    assert_eq!((first.shown_to, next.shown_to), (Some(10), Some(10)));
+    // It is still to be read from: its floor is above where the list goes.
+    assert_eq!((first.load_more, next.load_more), (vec![], vec![id(2)]));
+}
+
+#[test]
+fn a_first_page_that_is_late_shortens_nothing_and_lands_in_time_order() {
+    let mut before = [
+        inbox(1, &[], &[("m", 40), ("n", 20)], true),
+        inbox(2, &[], &[], false),
+    ];
+    before[1].notifications.state = LoadState::Loading;
+    let mut after = before.clone();
+    after[1] = inbox(2, &[], &[("m", 90), ("n", 60)], true);
+    let (first, next) = then(&before, &after);
+    assert_eq!(shown(&first), ["1:mention:m", "1:mention:n"]);
+    assert_eq!(
+        shown(&next),
+        ["2:mention:m", "2:mention:n", "1:mention:m", "1:mention:n"]
+    );
+    assert_eq!((first.shown_to, next.shown_to), (Some(20), Some(20)));
+}
+
+#[test]
+fn a_dismissed_row_shortens_nothing_else() {
+    let before = [
+        inbox(1, &[("a", 35)], &[("m", 50), ("n", 30)], true),
+        inbox(2, &[], &[("m", 40), ("n", 10)], true),
+    ];
+    let mut after = before.clone();
+    // 1's oldest goes: its floor rises to 50, above 2's row at 40.
+    after[0].notifications.rows.pop();
+    let first = merge_inbox(InboxTab::All, &before, None);
+    let next = merge_inbox(InboxTab::All, &after, first.shown_to);
+    assert_eq!(first.shown_to, Some(30));
+    assert_eq!(
+        shown(&next),
+        ["1:mention:m", "2:mention:m", "1:dm:a"],
+        "only the dismissed row left"
+    );
+    assert_eq!((next.shown_to, next.load_more), (Some(30), vec![id(1)]));
+}
+
+#[test]
+fn a_page_takes_the_list_further_down() {
+    let before = [
+        inbox(1, &[], &[("m", 50)], true),
+        inbox(2, &[], &[("m", 40)], true),
+    ];
+    let mut after = before.clone();
+    after[0] = inbox(1, &[], &[("m", 50), ("n", 20)], true);
+    let (first, next) = then(&before, &after);
+    assert_eq!((first.shown_to, next.shown_to), (Some(50), Some(40)));
+    assert_eq!(next.load_more, [id(2)]);
+}
+
+#[test]
+fn a_server_with_more_and_nothing_loaded_cuts_nothing_and_is_read() {
+    let before = [
+        inbox(1, &[("a", 10)], &[("m", 40)], false),
+        inbox(2, &[], &[("m", 50)], true),
+    ];
+    let mut after = before.clone();
+    after[1].notifications.rows.clear();
+    let first = merge_inbox(InboxTab::All, &before, None);
+    let next = merge_inbox(InboxTab::All, &after, None);
+    assert_eq!(shown(&first), ["2:mention:m"]);
+    assert_eq!(shown(&next), ["1:mention:m", "1:dm:a"]);
+    assert_eq!(
+        (first.load_more, next.load_more),
+        (vec![id(2)], vec![id(2)])
+    );
+}
+
+#[test]
+fn a_failed_page_holds_the_others_back_no_longer_and_is_retried() {
+    let before = [
+        inbox(1, &[("a", 10)], &[("m", 40)], false),
+        inbox(2, &[], &[("m", 50)], true),
+    ];
+    let mut after = before.clone();
+    after[1].page_failed = true;
+    let (first, next) = then(&before, &after);
+    assert_eq!(shown(&first), ["2:mention:m"]);
+    assert_eq!(shown(&next), ["2:mention:m", "1:mention:m", "1:dm:a"]);
+    assert_eq!(
+        (first.load_more, next.load_more),
+        (vec![id(2)], vec![id(2)])
+    );
+    // The retry goes through: what the failure let through stays.
+    let retried = merge_inbox(InboxTab::All, &before, next.shown_to);
+    assert_eq!(shown(&retried), ["2:mention:m", "1:mention:m", "1:dm:a"]);
+}
+
+#[test]
+fn a_server_whose_first_load_failed_is_named() {
+    let failed = || LoadState::Failed {
+        error: ErrorView {
+            code: "x".to_owned(),
+            message: String::new(),
+            retryable: true,
+            retry_after_ms: None,
+        },
+    };
+    let mut servers: Vec<_> = (1..=4)
+        .map(|n| inbox(n, &[("a", 10)], &[], false))
+        .collect();
+    servers[0].dms.state = failed();
+    servers[2].notifications.state = failed();
+    servers[3].notifications.state = failed();
+    servers[3].server.state = ServerState::Offline;
+    for (tab, ids, line) in [
+        (InboxTab::All, vec![id(1), id(3)], "Can't load s1 and s3."),
+        (InboxTab::Messages, vec![id(1)], "Can't load s1."),
+        (InboxTab::Mentions, vec![id(3)], "Can't load s3."),
+    ] {
+        let merged = merge_inbox(tab, &servers, None);
+        assert_eq!(merged.failed, ids, "{tab:?}");
+        assert_eq!(
+            merged.notice,
+            Some(format!("Can't reach s4. {line}")),
+            "{tab:?}"
+        );
+    }
+    let alone = merge_inbox(InboxTab::All, &servers[..1], None);
+    assert_eq!((alone.failed, alone.notice), (vec![id(1)], None));
+}
+
+#[test]
+fn one_server_offers_more_whenever_it_has_more_and_several_say_who_is_away() {
+    for state in [ServerState::Offline, ServerState::SignedOut] {
+        let mut away = inbox(2, &[], &[("m", 5)], true);
+        away.server.state = state;
+        let alone = merge_inbox(InboxTab::All, std::slice::from_ref(&away), None);
+        assert_eq!(
+            (alone.load_more, alone.more_when_back),
+            (vec![id(2)], vec![])
+        );
+        let servers = [inbox(1, &[], &[("m", 9)], true), away];
+        let both = merge_inbox(InboxTab::All, &servers, None);
+        assert_eq!(
+            (both.load_more, both.more_when_back),
+            (vec![id(1)], vec![id(2)])
+        );
+        let messages = merge_inbox(InboxTab::Messages, &servers, Some(1));
+        assert!(messages.load_more.is_empty() && messages.more_when_back.is_empty());
+        assert_eq!(messages.shown_to, None);
+    }
+}
+
+#[test]
+fn a_notification_the_tab_doesnt_show_still_stops_the_list() {
+    let mut servers = [
+        inbox(1, &[], &[("m", 60)], true),
+        inbox(2, &[], &[("m", 40)], false),
+    ];
+    let mut call = mention("call", 50);
+    call.kind = NotificationKind::IncomingCall;
+    servers[0].notifications.rows.push(call);
+    let merged = merge_inbox(InboxTab::Mentions, &servers, None);
+    assert_eq!(shown(&merged), ["1:mention:m"]);
+    assert_eq!(merged.shown_to, Some(50));
+}
+
+#[test]
+fn a_dock_with_less_room_counts_the_rest_under_all() {
+    let rows: Vec<_> = (0..8).map(|n| community(&format!("c{n}"), 2, 1)).collect();
+    let pins: Vec<Pin> = rows
+        .iter()
+        .map(|c| Pin {
+            server: id(1),
+            community_id: c.id.clone(),
+            extra: Default::default(),
+        })
+        .collect();
+    let one = [communities(1, &rows)];
+    for (limit, held) in [(0, 0), (4, 4), (DOCK_PINS, 6), (20, 6)] {
+        let dock = dock_model(&pins, &one, limit);
+        assert_eq!(dock.pins.len(), held, "limit {limit}");
+        let rest = 8 - held as u32;
+        assert_eq!((dock.rest_mentions, dock.rest_unread), (rest, 2 * rest));
+    }
+}
+
+#[test]
+fn an_away_servers_pins_stay_and_five_servers_share_the_dock() {
+    let mut servers: Vec<_> = (1..=5)
+        .map(|n| communities(n, &[community("x", 1, 1), community("y", 1, 0)]))
+        .collect();
+    servers[1].server.state = ServerState::Offline;
+    let pins: Vec<Pin> = ["x", "y"]
+        .iter()
+        .flat_map(|community| {
+            (1..=5).map(move |n| Pin {
+                server: id(n),
+                community_id: (*community).to_owned(),
+                extra: Default::default(),
+            })
+        })
+        .collect();
+    let dock = dock_model(&pins, &servers, DOCK_PINS);
+    let held: Vec<_> = dock
+        .pins
+        .iter()
+        .map(|p| (p.server_name.as_str(), p.community.id.as_str()))
+        .collect();
+    assert_eq!(
+        held,
+        [
+            ("s1", "x"),
+            ("s2", "x"),
+            ("s3", "x"),
+            ("s4", "x"),
+            ("s5", "x"),
+            ("s1", "y")
+        ]
+    );
+    assert_eq!((dock.rest_mentions, dock.rest_unread), (0, 4));
+}
+
+#[test]
+fn friends_name_a_signed_out_server_and_keep_its_rows() {
+    let mut sources = [
+        friends(1, &[("ava", true)], &[]),
+        friends(2, &[("ben", false)], &["cy"]),
+    ];
+    sources[1].server.state = ServerState::SignedOut;
+    sources[1].view.state = LoadState::Loading;
+    let merged = merge_friends(FriendsTab::All, "", &sources);
+    assert_eq!(merged.notice.as_deref(), Some("Signed out of s2."));
+    assert_eq!(merged.state, LoadState::Ready);
+    assert_eq!(merged.groups[1].list.friends.len(), 1);
+    assert_eq!(merged.incoming, 1);
 }
