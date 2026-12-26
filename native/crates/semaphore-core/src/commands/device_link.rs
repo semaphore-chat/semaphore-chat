@@ -351,9 +351,8 @@ impl Core {
             number
         });
         self.close_on_server(&services, old).await;
-        let current = |state: &State| {
-            state.device_link.show.number == number && state.session_epoch == epoch
-        };
+        let current =
+            |state: &State| state.device_link.show.number == number && state.session_epoch == epoch;
         if !self.read(current) {
             return Ok(());
         }
@@ -361,7 +360,11 @@ impl Core {
             .backend
             .instance_controller_get_public_settings()
             .await;
-        let off = show_view(wording::SHOW_CODE_TITLE, wording::CODE_OFF, ShowCodeStep::Off);
+        let off = show_view(
+            wording::SHOW_CODE_TITLE,
+            wording::CODE_OFF,
+            ShowCodeStep::Off,
+        );
         let view = match settings {
             Err(_) => check_failed(wording::SHOW_CODE_UNREACHABLE),
             Ok(settings) if settings.device_link_sign_in != Some(true) => off,
@@ -441,9 +444,8 @@ impl Core {
             view.alert = Some(alert.to_owned());
             view
         };
-        let current = |state: &State| {
-            state.device_link.show.number == number && state.session_epoch == epoch
-        };
+        let current =
+            |state: &State| state.device_link.show.number == number && state.session_epoch == epoch;
         // Longer than any password the server takes.
         let Ok(password) = password.parse() else {
             self.write(|state, _| {
@@ -464,9 +466,7 @@ impl Core {
             Err(error) => {
                 let view = match (error.status, error.code.as_str().as_ref()) {
                     (_, "DEVICE_LINK_OFF") => switched_off(),
-                    (403, "NO_PASSWORD" | "PASSWORD_SIGN_IN_OFF") => {
-                        refused(error.words())
-                    }
+                    (403, "NO_PASSWORD" | "PASSWORD_SIGN_IN_OFF") => refused(error.words()),
                     (403, _) => refused(wording::WRONG_PASSWORD),
                     (429, _) => refused(wording::TOO_MANY_TRIES),
                     _ if transient(&error) => refused(wording::SHOW_CODE_UNREACHABLE),
@@ -658,12 +658,8 @@ impl Core {
             return;
         };
         let Some((wake, epoch)) = self.read(|state| {
-            (state.device_link.show.number == number).then(|| {
-                (
-                    state.device_link.show.wake.clone(),
-                    state.session_epoch,
-                )
-            })
+            (state.device_link.show.number == number)
+                .then(|| (state.device_link.show.wake.clone(), state.session_epoch))
         }) else {
             return;
         };
@@ -769,8 +765,8 @@ impl Core {
         let failed = |message: &str| CoreError::Failed {
             message: message.into(),
         };
-        let letters =
-            link_code::read_typed_code(&letters).ok_or_else(|| failed(wording::NOT_A_SIGN_IN_CODE))?;
+        let letters = link_code::read_typed_code(&letters)
+            .ok_or_else(|| failed(wording::NOT_A_SIGN_IN_CODE))?;
         let server_url = self
             .read(|state| state.auth.server_url.clone())
             .ok_or_else(|| failed("no server is set"))?;
@@ -951,7 +947,15 @@ impl Core {
         };
         drop(pending);
         if !self
-            .wait_for_approval(&services, number, &code, &verifier, &cancel, &wake, deadline_ms)
+            .wait_for_approval(
+                &services,
+                number,
+                &code,
+                &verifier,
+                &cancel,
+                &wake,
+                deadline_ms,
+            )
             .await
         {
             return;
@@ -1008,9 +1012,8 @@ impl Core {
                                     digits: Private::new(wording::code_digits(&claim.digits)),
                                 },
                             });
-                            let deadline_ms = now
-                                + seconds_ms(claim.expires_in_seconds)
-                                + APPROVED_GRACE_MS;
+                            let deadline_ms =
+                                now + seconds_ms(claim.expires_in_seconds) + APPROVED_GRACE_MS;
                             Some((Secret::from(claim.code), verifier, deadline_ms))
                         });
                     }
@@ -1115,7 +1118,11 @@ impl Core {
                 match next {
                     Watch::Over => return false,
                     Watch::Hidden => {
-                        if self.unless_cancelled(cancel, wake.notified()).await.is_none() {
+                        if self
+                            .unless_cancelled(cancel, wake.notified())
+                            .await
+                            .is_none()
+                        {
                             return false;
                         }
                     }
@@ -1315,10 +1322,7 @@ impl State {
             }
             Ok(answer) => {
                 self.device_link.show.expires_at_ms = now + seconds_ms(answer.expires_in_seconds);
-                let name = answer
-                    .device
-                    .map(|device| device.name)
-                    .unwrap_or_default();
+                let name = answer.device.map(|device| device.name).unwrap_or_default();
                 let digits = Private::new(wording::code_digits(
                     answer.digits.as_deref().unwrap_or_default(),
                 ));

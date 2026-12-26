@@ -487,8 +487,7 @@ pub fn code_digits(digits: &str) -> String {
 
 // The new device.
 pub const SCAN_A_CODE: &str = "Scan a code";
-pub const SCAN_A_CODE_HINT: &str =
-    "Signed in on a computer? Open Settings, then Sessions there.";
+pub const SCAN_A_CODE_HINT: &str = "Signed in on a computer? Open Settings, then Sessions there.";
 pub const TYPE_THE_CODE: &str = "Type the code";
 pub const SCAN_PROMPT: &str = "Point your phone at the code on your computer.";
 pub const TYPE_PROMPT: &str = "Enter the code from your computer.";
@@ -499,11 +498,13 @@ pub const CODE_PLAIN_HTTP: &str = "This server's address isn't secure.";
 pub const CODE_APPROVE_TITLE: &str = "Now approve on your computer";
 pub const CODE_SAME_DIGITS: &str = "Your computer should show the same number.";
 pub const CODE_REFUSED: &str = "The sign-in was refused on your computer.";
-pub const CODE_USED: &str = "This code was already used. If that wasn't you, don't approve it on your computer.";
+pub const CODE_USED: &str =
+    "This code was already used. If that wasn't you, don't approve it on your computer.";
 pub const CODE_EXPIRED: &str = "This code has expired. Show a new one on your computer.";
 pub const CODE_NEEDS_NEWER_APP: &str = "This code needs a newer version of the app.";
 pub const CODE_OFF: &str = "This server doesn't allow signing in with a code.";
-pub const CODE_DID_NOT_FINISH: &str = "The sign-in didn't finish. Show a new code on your computer.";
+pub const CODE_DID_NOT_FINISH: &str =
+    "The sign-in didn't finish. Show a new code on your computer.";
 pub const SCAN_AGAIN: &str = "Scan again";
 pub const USE_A_PASSWORD: &str = "Use a password";
 

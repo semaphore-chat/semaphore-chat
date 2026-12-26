@@ -282,7 +282,12 @@ async fn refuse(
     };
     let link = &mut accounts.device_links.links[index];
     if link.status == Status::Done {
-        return inner.error(409, "CONFLICT", "The new device has signed in already", false);
+        return inner.error(
+            409,
+            "CONFLICT",
+            "The new device has signed in already",
+            false,
+        );
     }
     link.status = Status::Refused;
     if let Some(code) = link.code.clone() {
@@ -315,7 +320,12 @@ async fn claim(State(inner): State<Arc<Inner>>, headers: HeaderMap, body: Bytes)
     let links = &mut accounts.device_links;
     let typed_code = dto.user_code.as_ref().map(|code| letters(code.as_str()));
     if typed_code.is_some() && links.failed_claims >= CLAIM_FAILURE_LIMIT {
-        return inner.error(429, "RATE_LIMITED", "Too many wrong codes. Try again later.", false);
+        return inner.error(
+            429,
+            "RATE_LIMITED",
+            "Too many wrong codes. Try again later.",
+            false,
+        );
     }
     let secret = dto.secret.as_ref().map(|secret| secret.as_str());
     let found = links.links.iter_mut().find(|link| {

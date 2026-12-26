@@ -144,7 +144,11 @@ impl Flow {
         flow.core().open_show_code().await.unwrap();
         flow.core().prove_with_password("pw".into()).await.unwrap();
         settle().await;
-        assert!(matches!(flow.show(), ShowCodeStep::Waiting { .. }), "{:?}", flow.show());
+        assert!(
+            matches!(flow.show(), ShowCodeStep::Waiting { .. }),
+            "{:?}",
+            flow.show()
+        );
         flow
     }
 
@@ -152,7 +156,11 @@ impl Flow {
         let flow = Self::waiting().await;
         flow.answer("link_status", status("scanned"));
         tick().await;
-        assert!(matches!(flow.show(), ShowCodeStep::Scanned { .. }), "{:?}", flow.show());
+        assert!(
+            matches!(flow.show(), ShowCodeStep::Scanned { .. }),
+            "{:?}",
+            flow.show()
+        );
         flow
     }
 
@@ -182,7 +190,11 @@ impl Flow {
     async fn joining() -> Self {
         let flow = Self::signed_out();
         flow.scan().await;
-        assert!(matches!(flow.join(), CodeSignInStep::Waiting { .. }), "{:?}", flow.join());
+        assert!(
+            matches!(flow.join(), CodeSignInStep::Waiting { .. }),
+            "{:?}",
+            flow.join()
+        );
         flow
     }
 
@@ -275,13 +287,19 @@ async fn a_refused_password_stays_on_the_field_with_the_reason() {
         flow.core().open_show_code().await.unwrap();
         flow.rig.backend.w3.fail_next("link_start", error);
         flow.core().prove_with_password("no".into()).await.unwrap();
-        assert!(matches!(flow.show(), ShowCodeStep::Prove { busy: false, .. }));
+        assert!(matches!(
+            flow.show(),
+            ShowCodeStep::Prove { busy: false, .. }
+        ));
         assert_eq!(flow.core().show_code().alert.as_deref(), Some(alert));
     }
     let flow = Flow::signed_in().await;
     flow.core().open_show_code().await.unwrap();
     // Longer than the server takes: refused here.
-    flow.core().prove_with_password("x".repeat(129)).await.unwrap();
+    flow.core()
+        .prove_with_password("x".repeat(129))
+        .await
+        .unwrap();
     assert_eq!(flow.count("link_start"), 0);
     assert!(flow.core().show_code().alert.is_some());
 }
@@ -361,15 +379,29 @@ async fn the_whole_way_waiting_scanned_approved_done() {
     else {
         unreachable!()
     };
-    assert_eq!((device_name.as_str(), digits.text()), ("Pixel 8", "482 913"));
-    assert!(flow.core().show_code().body.contains("Pixel 8 wants to sign in as you."));
+    assert_eq!(
+        (device_name.as_str(), digits.text()),
+        ("Pixel 8", "482 913")
+    );
+    assert!(
+        flow.core()
+            .show_code()
+            .body
+            .contains("Pixel 8 wants to sign in as you.")
+    );
     flow.core().approve_show_code().await.unwrap();
     assert!(matches!(flow.show(), ShowCodeStep::Approving { .. }));
-    assert_eq!(flow.rig.backend.w3.calls().last().unwrap(), "link_approve link-1");
+    assert_eq!(
+        flow.rig.backend.w3.calls().last().unwrap(),
+        "link_approve link-1"
+    );
     flow.answer("link_status", status("done"));
     tick().await;
     assert_eq!(flow.show(), ShowCodeStep::Done);
-    assert_eq!(flow.core().show_code().body, wording::device_signed_in("Pixel 8"));
+    assert_eq!(
+        flow.core().show_code().body,
+        wording::device_signed_in("Pixel 8")
+    );
     let asked = flow.count("link_status");
     tick().await;
     tick().await;
@@ -475,7 +507,10 @@ async fn closing_closes_the_code_on_the_server_and_stops_asking() {
     for flow in [Flow::waiting().await, Flow::scanned().await] {
         flow.core().close_show_code().await.unwrap();
         assert_eq!(flow.show(), ShowCodeStep::Closed);
-        assert_eq!(flow.rig.backend.w3.calls().last().unwrap(), "link_refuse link-1");
+        assert_eq!(
+            flow.rig.backend.w3.calls().last().unwrap(),
+            "link_refuse link-1"
+        );
         let asked = flow.count("link_status");
         tick().await;
         tick().await;
@@ -571,7 +606,10 @@ async fn an_approval_that_may_have_arrived_is_still_taken_back_when_closed() {
 #[tokio::test(start_paused = true)]
 async fn approving_an_expired_or_switched_off_code_says_so() {
     for (error, step) in [
-        (coded(404, ErrorCode::DeviceLinkExpired), ShowCodeStep::Expired),
+        (
+            coded(404, ErrorCode::DeviceLinkExpired),
+            ShowCodeStep::Expired,
+        ),
         (coded(403, ErrorCode::DeviceLinkOff), ShowCodeStep::Off),
     ] {
         let flow = Flow::scanned().await;
@@ -605,23 +643,35 @@ async fn a_scanned_code_signs_in_once_approved() {
     let CodeSignInStep::Waiting { server, digits } = view.step else {
         unreachable!()
     };
-    assert_eq!((server.as_str(), digits.text()), ("chat.example.com", "482 913"));
+    assert_eq!(
+        (server.as_str(), digits.text()),
+        ("chat.example.com", "482 913")
+    );
     flow.answer("link_poll", json!({ "status": "approved" }));
     tick().await;
     assert_eq!(flow.join(), CodeSignInStep::SignedIn);
     assert_eq!(flow.core().code_sign_in().title, "Signed in as me");
-    assert!(matches!(flow.core().session(), SessionState::SignedIn { .. }));
+    assert!(matches!(
+        flow.core().session(),
+        SessionState::SignedIn { .. }
+    ));
     assert_eq!(
         flow.rig.backend.server_url.lock().unwrap().as_deref(),
         Some(SERVER)
     );
     // The challenge claimed with is the verifier's, and the verifier redeems the code.
     let calls = flow.rig.backend.w3.calls();
-    let claim = calls.iter().find(|call| call.starts_with("link_claim ")).unwrap();
+    let claim = calls
+        .iter()
+        .find(|call| call.starts_with("link_claim "))
+        .unwrap();
     let body: Value = serde_json::from_str(claim.split_once(' ').unwrap().1).unwrap();
     assert_eq!(body["secret"], SECRET);
     assert!(body.get("userCode").is_none());
-    let redeem = calls.iter().find(|call| call.starts_with("redeem ")).unwrap();
+    let redeem = calls
+        .iter()
+        .find(|call| call.starts_with("redeem "))
+        .unwrap();
     let mut parts = redeem.split(' ').skip(1);
     assert_eq!(parts.next(), Some(CODE));
     let verifier = parts.next().unwrap();
@@ -633,7 +683,10 @@ async fn a_scanned_code_signs_in_once_approved() {
     }
     flow.core().cancel_code_sign_in();
     assert_eq!(flow.join(), CodeSignInStep::Idle);
-    assert!(matches!(flow.core().session(), SessionState::SignedIn { .. }));
+    assert!(matches!(
+        flow.core().session(),
+        SessionState::SignedIn { .. }
+    ));
 }
 
 fn challenge_of(verifier: &str) -> String {
@@ -666,7 +719,10 @@ async fn typed_letters_go_to_the_server_in_use_without_the_dash() {
     flow.core().type_sign_in_code(" kxrt-wmpb ".into()).unwrap();
     settle().await;
     let calls = flow.rig.backend.w3.calls();
-    let claim = calls.iter().find(|call| call.starts_with("link_claim ")).unwrap();
+    let claim = calls
+        .iter()
+        .find(|call| call.starts_with("link_claim "))
+        .unwrap();
     let body: Value = serde_json::from_str(claim.split_once(' ').unwrap().1).unwrap();
     assert_eq!(body["userCode"], "KXRTWMPB");
     assert!(body.get("secret").is_none());
@@ -695,7 +751,10 @@ async fn a_newer_code_asks_for_a_newer_app() {
         .scan_sign_in_code(format!("{SERVER}/#/link?v=2&s=x"))
         .unwrap();
     assert_eq!(flow.failed(), CodeSignInFailure::NeedsNewerApp);
-    assert_eq!(flow.core().code_sign_in().title, wording::CODE_NEEDS_NEWER_APP);
+    assert_eq!(
+        flow.core().code_sign_in().title,
+        wording::CODE_NEEDS_NEWER_APP
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -728,7 +787,11 @@ async fn plain_http_and_links_from_outside_are_asked_about_before_anything_is_se
         assert_eq!(flow.count("link_claim"), 0);
         flow.core().continue_code_sign_in();
         settle().await;
-        assert!(matches!(flow.join(), CodeSignInStep::Waiting { .. }), "{:?}", flow.join());
+        assert!(
+            matches!(flow.join(), CodeSignInStep::Waiting { .. }),
+            "{:?}",
+            flow.join()
+        );
     }
     let flow = Flow::signed_out();
     flow.core().open_sign_in_link(outside).unwrap();
@@ -766,10 +829,25 @@ async fn a_server_without_the_feature_is_never_sent_the_code() {
 async fn each_refused_claim_ends_with_its_reason() {
     use CodeSignInFailure as F;
     for (error, failure, scan_again, use_password) in [
-        (coded(409, ErrorCode::DeviceLinkUsed), F::AlreadyUsed, true, false),
-        (coded(404, ErrorCode::DeviceLinkExpired), F::Expired, true, false),
+        (
+            coded(409, ErrorCode::DeviceLinkUsed),
+            F::AlreadyUsed,
+            true,
+            false,
+        ),
+        (
+            coded(404, ErrorCode::DeviceLinkExpired),
+            F::Expired,
+            true,
+            false,
+        ),
         (coded(403, ErrorCode::DeviceLinkOff), F::Off, false, true),
-        (coded(429, ErrorCode::RateLimited), F::TooManyTries, true, false),
+        (
+            coded(429, ErrorCode::RateLimited),
+            F::TooManyTries,
+            true,
+            false,
+        ),
         (coded(400, ErrorCode::BadRequest), F::Unusable, false, false),
     ] {
         let flow = Flow::signed_out();
@@ -809,10 +887,7 @@ async fn refused_and_expired_answers_end_the_wait() {
 #[tokio::test(start_paused = true)]
 async fn an_unreachable_server_is_retried_while_connecting_and_waiting() {
     let flow = Flow::signed_out();
-    flow.rig
-        .backend
-        .w3
-        .fail_next("public_settings", offline());
+    flow.rig.backend.w3.fail_next("public_settings", offline());
     flow.scan().await;
     assert!(matches!(flow.join(), CodeSignInStep::Connecting { .. }));
     assert_eq!(
@@ -908,7 +983,10 @@ async fn cancel_while_waiting_ignores_an_approval_on_its_way() {
     tick().await;
     assert_eq!(flow.join(), CodeSignInStep::Idle);
     assert_eq!(flow.count("redeem"), 0);
-    assert!(!matches!(flow.core().session(), SessionState::SignedIn { .. }));
+    assert!(!matches!(
+        flow.core().session(),
+        SessionState::SignedIn { .. }
+    ));
 }
 
 #[tokio::test(start_paused = true)]
@@ -922,7 +1000,10 @@ async fn cancel_while_signing_in_abandons_the_login() {
     held.send(()).unwrap();
     settle().await;
     assert_eq!(flow.join(), CodeSignInStep::Idle);
-    assert!(!matches!(flow.core().session(), SessionState::SignedIn { .. }));
+    assert!(!matches!(
+        flow.core().session(),
+        SessionState::SignedIn { .. }
+    ));
     assert!(
         flow.rig
             .backend
@@ -939,7 +1020,10 @@ async fn a_redeem_the_server_refuses_says_the_sign_in_did_not_finish() {
     flow.answer("link_poll", json!({ "status": "approved" }));
     tick().await;
     assert_eq!(flow.failed(), CodeSignInFailure::DidNotFinish);
-    assert!(!matches!(flow.core().session(), SessionState::SignedIn { .. }));
+    assert!(!matches!(
+        flow.core().session(),
+        SessionState::SignedIn { .. }
+    ));
 }
 
 #[tokio::test(start_paused = true)]
@@ -964,16 +1048,10 @@ async fn another_server_or_a_password_sign_in_ends_the_wait() {
     let asked = flow.count("link_poll");
     tick().await;
     assert_eq!(flow.count("link_poll"), asked);
-    assert!(
-        flow.rig
-            .events
-            .take()
-            .iter()
-            .any(|event| matches!(
-                event,
-                CoreEvent::ViewChanged {
-                    view: ViewKey::CodeSignIn
-                }
-            ))
-    );
+    assert!(flow.rig.events.take().iter().any(|event| matches!(
+        event,
+        CoreEvent::ViewChanged {
+            view: ViewKey::CodeSignIn
+        }
+    )));
 }
