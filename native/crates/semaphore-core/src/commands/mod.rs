@@ -42,6 +42,7 @@ mod clip_upload;
 mod communities;
 pub(crate) mod community_admin;
 mod community_assets;
+pub mod device_link;
 mod diagnostics;
 pub mod dictionary;
 mod dms;
@@ -58,6 +59,7 @@ mod profile;
 mod queries;
 pub(crate) mod reading;
 mod replay;
+mod replay_voices;
 pub(crate) mod role_styles;
 mod roles;
 /// W5-B: the channel preset port (`shared/src/permissions/channel-presets.ts`).
@@ -166,7 +168,11 @@ fn jwt_expiry_ms(token: &str) -> Option<u64> {
 /// the presence map, which every open members panel needs before it can say who is online.
 fn fans_out(key: &QueryKey) -> bool {
     // A voice channel's people show in the sidebar and the call views: a failed read is theirs.
-    key.op() == keys::PRESENCE || key.op() == keys::VOICE_PRESENCE
+    // A DM call's people decide its replay notice: a failed read is tried again.
+    matches!(
+        key.op(),
+        keys::PRESENCE | keys::VOICE_PRESENCE | keys::DM_VOICE_PRESENCE
+    )
 }
 
 /// The view that shows a query's data, for the queries a UI shows a loading or failed state for.
@@ -285,7 +291,8 @@ impl State {
     pub(crate) fn new_sign_in_running(&self) -> bool {
         self.sign_in_is_new
             && (matches!(self.session, SessionState::SigningIn)
-                || matches!(self.auth.browser, BrowserSignInView::Redeeming))
+                || matches!(self.auth.browser, BrowserSignInView::Redeeming)
+                || self.code_sign_in_redeeming())
     }
 
     /// A session the server ended or refused: forgotten, with the reason the sign-in screen says.
@@ -319,6 +326,7 @@ impl State {
         self.sign_in_is_new = false;
         let call_live = self.voice.channel_id.is_some() || self.voice.room.is_some();
         self.w4_signed_out();
+        self.device_link_signed_out();
         self.cache.clear();
         self.fetching.clear();
         self.failed_queries.clear();

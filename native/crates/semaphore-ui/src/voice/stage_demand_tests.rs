@@ -1532,3 +1532,32 @@ fn deafened_the_focused_speaker_is_still_seen(cx: &mut TestAppContext) {
     tab_to(cx, &open, "pri-screen Volume");
     assert!(has(cx, &open, "tile-pri-screen-volume-shown"));
 }
+
+#[gpui_kit::test]
+fn a_muted_person_in_a_big_call_on_a_phone_keeps_the_replay_mark(cx: &mut TestAppContext) {
+    let mut model = VoiceStageModel::default();
+    model.voice.status = VoiceStatus::Connected;
+    model.voice.participants = (0..8)
+        .map(|n| ParticipantView {
+            identity: format!("p{n}"),
+            muted: n == 1,
+            replay_label: (n == 1).then(|| "p1's replay includes voices".into()),
+            ..Default::default()
+        })
+        .collect();
+    let open = open_sized(cx, model, 390., 800.);
+    draw(cx, open.window);
+    let label = cx
+        .update_window(open.window, |_, window, _| {
+            for id in ["tile-p1-avatar-badge", "tile-p1-avatar-replay"] {
+                assert!(window.try_find(id).is_some(), "{id}");
+            }
+            assert!(window.try_find("tile-p2-avatar-replay").is_none());
+            window.find("compact-p1-avatar").label().map(str::to_owned)
+        })
+        .expect("window");
+    assert_eq!(
+        label.as_deref(),
+        Some("Unknown user, muted, replay includes voices")
+    );
+}

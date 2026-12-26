@@ -177,6 +177,27 @@ pub struct ParticipantView {
     /// their own rights (`ModerationTargetView`). `None` while unknown: only the engine has seen them, or presence hasn't
     /// said (it isn't in the socket events). Read it with `may_moderate`.
     pub can_moderate: Option<bool>,
+    /// They allow their voice in others' replays and their app shows the notice (voice
+    /// presence). `false` while unknown.
+    pub voice_in_replays: bool,
+    /// While their app keeps the call's voices for a replay: the sentence saying so.
+    pub replay_label: Option<String>,
+}
+
+/// Someone whose replay includes voices, with the sentence saying so.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReplayNotice {
+    pub user_id: String,
+    /// Their name as the sentence has it, for [`crate::wording`]'s one-line form.
+    pub name: String,
+    pub text: String,
+}
+
+/// The call's notices where only a line fits: who they are, names last so that only names
+/// can be cut.
+pub fn replay_notice_line(notices: &[ReplayNotice]) -> String {
+    let names: Vec<&str> = notices.iter().map(|notice| notice.name.as_str()).collect();
+    crate::wording::replay_includes_voices_short(&names)
 }
 
 impl ParticipantView {
@@ -223,6 +244,8 @@ pub struct VoiceView {
     /// `Disconnected`, cleared by the next join or a leave. The call bar's voice notice reads it:
     /// `room` is gone from the view by then.
     pub ended: Option<VoiceEnded>,
+    /// The notices to show in this call, not yet dismissed (`Core::dismiss_replay_notices`).
+    pub replay_notices: Vec<ReplayNotice>,
 }
 
 /// Why a call ended on its own, sorted as the web's `VoiceEndReason` is. The first three are the

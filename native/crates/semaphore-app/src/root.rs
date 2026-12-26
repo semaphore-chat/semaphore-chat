@@ -31,8 +31,9 @@ use semaphore_ui::kit::{
 };
 use semaphore_ui::messages::LruImageCache;
 use semaphore_ui::nav::Route;
-use semaphore_ui::settings::ptt_key_label;
+use semaphore_ui::settings::{SettingsTab, ptt_key_label};
 use semaphore_ui::shell::lounge::InboxHome;
+use semaphore_ui::shell::lounge::call::ReplayNoticeBar;
 use semaphore_ui::shell::{ContentProps, CoreSource, RouteAsideProps, RouteAsideSlot, ShellEvent};
 use semaphore_ui::theme::SemTheme as _;
 use semaphore_ui::voice::{
@@ -586,6 +587,57 @@ impl AppRoot {
                     .ok();
             },
         ))
+    }
+
+    /// The notice that someone in the call keeps its voices, while this app has replays of its
+    /// own: an app without them is left out of everyone's.
+    fn replay_notice_element(&self, root: WeakEntity<Self>, cx: &App) -> Option<AnyElement> {
+        if !self.has_local_replays(cx) {
+            return None;
+        }
+        let notices = self.core(cx)?.voice().replay_notices;
+        if notices.is_empty() {
+            return None;
+        }
+        let (settings, dismiss) = (root.clone(), root);
+        Some(
+            ReplayNoticeBar::new(
+                notices,
+                std::rc::Rc::new(move |_, cx: &mut App| {
+                    settings
+                        .update(cx, |root, cx| root.open_settings(SettingsTab::Privacy, cx))
+                        .ok();
+                }),
+                std::rc::Rc::new(move |named, _, cx: &mut App| {
+                    dismiss
+                        .update(cx, |root, cx| {
+                            if let Some(core) = root.core(cx) {
+                                core.dismiss_replay_notices(named);
+                            }
+                        })
+                        .ok();
+                }),
+            )
+            .into_any_element(),
+        )
+    }
+
+    /// What the frame says over every page.
+    fn frame_notices(&self, root: WeakEntity<Self>, cx: &App) -> Option<AnyElement> {
+        let settings = self.settings_notice_element(root.clone());
+        let replay = self.replay_notice_element(root, cx);
+        match (settings, replay) {
+            (Some(one), Some(other)) => Some(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(semaphore_ui::kit::spacing(1.))
+                    .child(one)
+                    .child(other)
+                    .into_any_element(),
+            ),
+            (one, other) => one.or(other),
+        }
     }
 
     /// A `semaphore://` link the OS handed over, already parsed: routed now, or kept until
@@ -1693,7 +1745,7 @@ impl AppRoot {
         let settings_notice: semaphore_ui::shell::UpdateBannerSlot =
             std::rc::Rc::new(move |_, cx: &mut App| {
                 let root = notice_root.upgrade()?;
-                root.read(cx).settings_notice_element(notice_root.clone())
+                root.read(cx).frame_notices(notice_root.clone(), cx)
             });
         let last_channels = self.last_channels(cx);
         let bar_root = cx.entity().downgrade();

@@ -108,6 +108,12 @@ class VoiceStoreTest {
             presenceGate?.await()
             return others ?: throw IllegalStateException("no network")
         }
+        val replayDismissals = mutableListOf<List<String>>()
+
+        override fun dismissReplayNotices(userIds: List<String>) {
+            replayDismissals += userIds
+        }
+
         val mutes = mutableListOf<Boolean>()
         val deafens = mutableListOf<Boolean>()
         val cameras = mutableListOf<Boolean>()
@@ -358,6 +364,12 @@ class VoiceStoreTest {
 
         override suspend fun updateOnHold(onHold: Boolean) {
             holdUpdates += onHold
+        }
+
+        val replayNotes = mutableListOf<String?>()
+
+        override suspend fun updateReplayNote(note: String?) {
+            replayNotes += note
         }
 
         override val micDowngraded = kotlinx.coroutines.flow.MutableStateFlow(false)
@@ -2355,6 +2367,24 @@ class VoiceStoreTest {
         assertEquals("the service started for it is stopped", 1, platform.stops)
         assertNull(voice.call.value)
         assertNotNull("the notice says what happened", voice.ended.value)
+    }
+
+    @Test
+    fun theNotificationHearsOfAReplayNoticeAndOfItsEnd() = runTest {
+        val core = FakeVoiceCore()
+        val platform = FakePlatform()
+        val voice = voice(core = core, platform = platform)
+        joinSquad(voice)
+        runCurrent()
+        assertEquals(emptyList<String?>(), platform.replayNotes)
+
+        val mike = "Mike's replay includes voices"
+        voiceChanged(core, core.view.copy(replayNotices = listOf(uniffi.semaphore.ReplayNotice("mike", "Mike", mike))))
+        runCurrent()
+        // Dismissed, or the mark gone: core's list is empty either way.
+        voiceChanged(core, core.view.copy(replayNotices = emptyList()))
+        runCurrent()
+        assertEquals(listOf(mike, null), platform.replayNotes)
     }
 
     @Test

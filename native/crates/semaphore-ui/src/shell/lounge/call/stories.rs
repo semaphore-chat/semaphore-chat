@@ -20,8 +20,8 @@ use crate::voice::{
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{
-    CallNotice, JoinFailureClass, LocalMediaView, LocalShare, SendingVideo, VoiceEndReason,
-    VoiceRoom, VoiceStatus, VoiceView, call_ended_notice, join_failed_notice,
+    CallNotice, JoinFailureClass, LocalMediaView, LocalShare, ReplayNotice, SendingVideo,
+    VoiceEndReason, VoiceRoom, VoiceStatus, VoiceView, call_ended_notice, join_failed_notice,
 };
 use semaphore_design::lounge::{self as t, SPACE_SM};
 use semaphore_design::{Intensity, Mode};
@@ -361,6 +361,48 @@ fn cameras(count: usize, watched: usize) -> Vec<SurfaceTile> {
         .collect()
 }
 
+/// The frame's notice that someone keeps voices, on its own, naming `names`.
+fn replay_notice(
+    names: &[&str],
+    light: bool,
+    zoom: f32,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    theme::apply(
+        ThemeInput::new(
+            DEFAULT_BASE,
+            if light { Mode::Light } else { Mode::Dark },
+            Intensity::Minimal,
+        ),
+        cx,
+    );
+    window.set_ui_zoom(zoom, cx);
+    let notices = names
+        .iter()
+        .map(|name| ReplayNotice {
+            user_id: (*name).into(),
+            name: (*name).into(),
+            text: semaphore_core::wording::replay_includes_voices(name, false),
+        })
+        .collect();
+    cx.new(|_| NoticeDemo(notices)).into()
+}
+
+struct NoticeDemo(Vec<ReplayNotice>);
+
+impl Render for NoticeDemo {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().p(px(SPACE_SM)).child(ReplayNoticeBar::new(
+            self.0.clone(),
+            Rc::new(|_, _| {}),
+            Rc::new(|_, _, _| {}),
+        ))
+    }
+}
+
+const LONG_NAME: &str = "Bartholomew Featherstonehaugh-Worthington the Third";
+
 pub fn stories() -> Vec<Story> {
     macro_rules! story {
         ($name:literal, $scene:expr) => {
@@ -368,6 +410,18 @@ pub fn stories() -> Vec<Story> {
         };
     }
     vec![
+        Story::new("shell-replay-notice", |_, window, cx| {
+            replay_notice(&["Mike"], false, 1., window, cx)
+        }),
+        Story::new("shell-replay-notice-light", |_, window, cx| {
+            replay_notice(&["Mike"], true, 1., window, cx)
+        }),
+        Story::new("shell-replay-notice-several", |_, window, cx| {
+            replay_notice(&["Mike", "Ana", LONG_NAME], false, 1., window, cx)
+        }),
+        Story::new("shell-replay-notice-long-largest-text", |_, window, cx| {
+            replay_notice(&[LONG_NAME], false, 2., window, cx)
+        }),
         // The bar (`CallBar.stories.tsx`).
         story!("shell-call-bar-connected", || scene(|_| {})),
         story!("shell-call-bar-other-server", || scene(|bar| {

@@ -501,6 +501,17 @@ model InstanceInviteDefaultCommunity {
   @@index([inviteId])
 }
 
+/// A community's readable invite link. Not an InstanceInvite on purpose: it can be guessed, so it
+/// must never let someone register where an invite is what lets them in.
+model CommunityCustomLink {
+  communityId String    @id
+  community   Community @relation(fields: [communityId], references: [id], onDelete: Cascade)
+  name        String    @unique // lower case, see shared/src/customLink.ts
+  uses        Int       @default(0)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+}
+
 model InstanceSettings {
   id               String           @id @default(uuid())
   name             String           @default("Semaphore Chat")
@@ -603,6 +614,7 @@ model Community {
 
   // Instance invite defaults
   instanceInviteDefaults InstanceInviteDefaultCommunity[]
+  customLink             CommunityCustomLink?
 
   // FK back-references
   mentionSpans  MessageSpan[] @relation("SpanCommunity")

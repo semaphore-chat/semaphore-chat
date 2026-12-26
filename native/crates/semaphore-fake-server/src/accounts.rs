@@ -164,6 +164,11 @@ pub(crate) struct Accounts {
     pub invites: Vec<Invite>,
     pub password_resets: Vec<PasswordReset>,
     pub grants: HashMap<String, Grant>,
+    /// Signing in with a code (`http/device_link.rs`).
+    pub device_links: crate::http::DeviceLinks,
+    /// The public address the server says a code's link should name (`PUBLIC_APP_URL`), from
+    /// the `public_url` control. `None`: the app's own.
+    pub public_url: Option<String>,
     pub appearance: BTreeMap<String, AppearanceSettingsResponseDto>,
     pub communities: Vec<CreatedCommunity>,
     pub profile_order: ProfileOrder,
@@ -191,6 +196,8 @@ impl Accounts {
             invites: Vec::new(),
             password_resets: Vec::new(),
             grants: HashMap::new(),
+            device_links: Default::default(),
+            public_url: None,
             appearance: BTreeMap::new(),
             communities: Vec::new(),
             profile_order: ProfileOrder::default(),

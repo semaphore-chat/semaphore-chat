@@ -53,6 +53,8 @@ const NATIVE_RECONNECT_INVALIDATES: &[&str] = &[
     keys::MESSAGE_READERS,
     // Friendship events missed during the gap: nothing else reads the list again.
     keys::FRIENDS,
+    // Settings changed on another device send no event (keeping your voice out of replays).
+    keys::APPEARANCE,
 ];
 
 /// Fetched again at once on reconnect, used or not: no view's read asks for these (the call bar
@@ -211,6 +213,7 @@ impl State {
                 );
                 views
             }
+            keys::DM_VOICE_PRESENCE => vec![ViewKey::Voice],
             keys::UNREAD => {
                 let mut views = vec![
                     ViewKey::Badge,

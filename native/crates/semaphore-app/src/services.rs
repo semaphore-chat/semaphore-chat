@@ -168,7 +168,10 @@ impl Services {
     /// whichever server holds the call.
     pub(crate) fn record_replays(&mut self, replays: Arc<LocalReplays>) {
         replays.start(Arc::downgrade(&self.core));
+        // This app shows who keeps voices, so its own may be in others' replays.
+        self.core.set_shows_replay_notice(true);
         for other in &mut self.others {
+            other.services.core.set_shows_replay_notice(true);
             replays.attach(Arc::downgrade(&other.services.core));
             other.services.local_replays = Some(replays.clone());
         }

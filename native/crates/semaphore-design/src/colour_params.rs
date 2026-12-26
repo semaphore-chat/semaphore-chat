@@ -31,6 +31,11 @@ pub const PEOPLE: [u32; 9] = [
     0xff8fb8, 0xffa366, 0xe0c060, 0xa6d36a, 0x5fd49a, 0x5ed1d1, 0x6fb1f5, 0x9aa0ff, 0xc792f0,
 ];
 
+/// `colour.code.ink`: a QrCode's dark modules, black in every theme.
+pub const CODE_INK: u32 = 0x000000;
+/// `colour.code.paper`: a QrCode's ground and quiet zone, white in every theme.
+pub const CODE_PAPER: u32 = 0xffffff;
+
 /// One mode's derivation parameters.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ModeParams {

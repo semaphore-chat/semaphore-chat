@@ -15,10 +15,10 @@ hyphens. The export `States` in `KitButton.stories.tsx` is `kit-button--states`.
 The stories show each component in dark, light and tinted colour, and in its
 states. Copy from them, not from a picture.
 
-Sixty-four components exist so far: Text, Button, Icon, IconButton, PillButton (native kit only so far), KeyCap,
+Sixty-five components exist so far: Text, Button, Icon, IconButton, PillButton (native kit only so far), KeyCap,
 Tabs, Switch, Checkbox, RadioGroup, Slider, TrimTimeline (web kit only so far), TextField, SelectField, Avatar,
 AvatarStack, MediaTile, SplitHandle (native kit only), VideoPreview, Badge, Pill, Spinner, LinearProgress, SignalBars,
-MediaLoading, LevelMeter, Skeleton, Alert, LoadState,
+MediaLoading, LevelMeter, QrCode, Skeleton, Alert, LoadState,
 Toast, TransferStack (native only), ListRow, ActionArea (web kit only so far), PickerGrid, Table, Menu, Popover, Tooltip, Dialog, ConfirmDialog, MediaViewer, Island,
 Card, Sheet, Dock, DockDivider, DockItem, Stack, CallStack, CallFooter, PanelPane, and the chat pieces
 MessageRow, MessageText, ListSeparator, ReactionChip, Composer, JumpToLatest,
@@ -1034,6 +1034,11 @@ turns the camera off, pass `undefined` (and, for a camera, change `kind` to
 and its `object-fit` changes. Until the first frame the tile shows only its fill
 and the chip.
 
+**Status marks.** Muted, muted by a moderator, deafened and, natively so far,
+"Replay includes voices" (the history icon) on someone whose app keeps the
+call's voices. A voice room's person row carries the same mark, with their name
+in its sentence.
+
 **Corner actions.** `cornerAction` (top right, before the status marks) and `footAction` (bottom right) each
 take one `sm` IconButton over a `screen` or `camera` tile's picture, such as "Stop watching" and a share's volume.
 With a pointer that hovers they show on hover, on focus within the tile and while the button's popover is open; on
@@ -1367,6 +1372,36 @@ threshold is set the meter also says it, in `aria-valuetext` ("40, threshold
 Stories: `kit-level-meter--states`, `kit-level-meter--states-light`,
 `kit-level-meter--states-tinted`.
 
+## QrCode
+
+A text drawn as a QR code, for a phone's camera to read.
+
+**Use it when** something on this screen has to reach another device without
+being typed, such as a sign-in link.
+
+**Do not use it when** the reader is on the same device (give a link or a copy
+button), or as the only way through: a camera can be missing or broken, so
+offer a typed way beside it.
+
+It is black on white in every theme, with a margin of four modules, at error
+correction level M. The text may be a secret: the component only draws it, and
+it is written into no label, log, message or debug output (the drawing itself can
+of course be read back). While the text is not
+there yet the same space holds a Spinner, so nothing moves when the code
+arrives. A text no code can hold (empty or too long) shows "Can't show the
+code." The web client loads the drawing library on first use, and offers "Try
+again" when that fails; both clients
+paint hard module edges (the native one on whole device pixels).
+
+|Prop|Values|Default|Meaning|
+|---|---|---|---|
+|`text`|text, or none while loading|none (required)|What the code holds. Never shown as text.|
+|`label`|text|none (required)|The accessible name of the code and of the wait. Say what to do with it, not what it holds.|
+|`size`|`sm`, `md`|`md`|`layout.codeSm` (160) or `layout.codeMd` (200) pixels square.|
+
+Stories: `kit-qr-code--states`, `kit-qr-code--states-light`,
+`kit-qr-code--states-tinted`.
+
 ## Skeleton
 
 A grey placeholder in the shape of content that is still loading.
@@ -1411,7 +1446,8 @@ that field.
 |`secondaryAction`|a `label` and an `onClick`|none|A second text button beside `action` (Join and Decline on an incoming call). It is a choice, not a dismiss: dismissing is `onClose`. The buttons wrap onto a second line when they do not fit.|
 |`onClose`|a function|none|Adds a Dismiss button. Without it the alert cannot be dismissed.|
 |`announce`|true, false|true|Whether screen readers speak it when it appears.|
-|`oneLine`|true, false|false|One line, for the banner row while a phone's on-screen keyboard is up: the title and the text run together and are cut with an ellipsis; the actions and Dismiss stay beside them. The whole text stays in the alert for screen readers. Web kit only so far.|
+|`oneLine`|true, false|false|One line, for the banner row while a phone's on-screen keyboard is up: the title and the text run together and are cut with an ellipsis; the actions and Dismiss stay beside them. The whole text stays in the alert for screen readers. The Android kit has it too.|
+|`compact`|true, false|false|Where height is short (Android kit only so far): tight padding, with `action` (drawn as its `icon` when it has one, the label said for it) and Dismiss beside it.|
 
 `warning` and `danger` interrupt screen readers when they appear. `info` and
 `success` wait for a pause. Screen readers speak a live message when it shows
@@ -1424,6 +1460,7 @@ Stories: `kit-alert--severities`, `kit-alert--severities-light`,
 `kit-alert--long-text`, `kit-alert--secondary-action`,
 `kit-alert--secondary-action-light`, `kit-alert--secondary-action-long`,
 `kit-alert--secondary-action-one-long`, `kit-alert--one-line`, `kit-alert--one-line-light`.
+The Android kit's compact form is its story `kit-alert-compact`.
 
 ## LoadState
 

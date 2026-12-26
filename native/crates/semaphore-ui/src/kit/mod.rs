@@ -37,6 +37,9 @@ mod modal;
 pub(crate) mod overlays;
 #[cfg(test)]
 mod password_field_tests;
+mod qr_code;
+#[cfg(test)]
+mod qr_code_tests;
 mod sheet;
 mod split;
 #[cfg(feature = "stories")]
@@ -131,6 +134,7 @@ pub use overlays::{
     tipped_mark, with_tip,
 };
 pub(crate) use overlays::{ignore_held_activation, type_text};
+pub use qr_code::{QrCode, QrCodeSize};
 pub use sheet::{Drawer, Sheet, SheetCloseReason, SheetSize, sheet_is_bottom};
 pub use split::{SplitHandle, split_key};
 pub use surface::{Surface, SurfaceScope};

@@ -6,7 +6,7 @@ use super::display::rgb_token;
 use super::{
     Alert, Avatar, AvatarShape, AvatarSize, AvatarStack, Badge, BadgeTone, ControlHeight,
     IconButton, IconSize, LinearProgress, MediaLoading, Pill, PillSize, PillTone, Presence,
-    ProgressTone, Severity, Skeleton, Spinner, StackPerson, Toast, ToastTone,
+    ProgressTone, QrCode, QrCodeSize, Severity, Skeleton, Spinner, StackPerson, Toast, ToastTone,
 };
 use crate::stories::Story;
 use crate::theme::{self, FONT_FAMILY, SemTheme, ThemeInput};
@@ -661,6 +661,31 @@ fn skeleton_body(cx: &App) -> Vec<AnyElement> {
     ]
 }
 
+// QrCode -----------------------------------------------------------------------------------------
+
+/// As long as a real sign-in link: a server address and a 43-character one-time secret. Not a real
+/// one.
+const QR_LINK: &str =
+    "https://chat.example.com/#/link?v=1&s=Zk3qP9sVbN1xT7mR4cW8yH2jL6dF0aGeUiOoKtBnQwE";
+
+fn qr_body(cx: &App) -> Vec<AnyElement> {
+    let code = |id: &'static str| QrCode::new(id, "Code for your phone");
+    let small = |id: &'static str| code(id).size(QrCodeSize::Sm);
+    vec![
+        row(
+            "md",
+            cx,
+            vec![any(code("md").content(QR_LINK)), any(code("md-wait"))],
+        ),
+        row(
+            "sm",
+            cx,
+            vec![any(small("sm").content(QR_LINK)), any(small("sm-wait"))],
+        ),
+        row("Nothing to show", cx, vec![any(small("empty").content(""))]),
+    ]
+}
+
 // Alert and Toast --------------------------------------------------------------------------------
 
 const BODY: &str = "Something worth knowing happened in this community.";
@@ -882,6 +907,9 @@ pub fn stories() -> Vec<Story> {
         story!("kit-linear-progress--values", Dark, progress_body),
         story!("kit-linear-progress--values-light", Light, progress_body),
         story!("kit-linear-progress--values-tinted", Tinted, progress_body),
+        story!("kit-qr-code--states", Dark, qr_body),
+        story!("kit-qr-code--states-light", Light, qr_body),
+        story!("kit-qr-code--states-tinted", Tinted, qr_body),
         story!("kit-skeleton--shapes", Dark, skeleton_body),
         story!("kit-skeleton--shapes-light", Light, skeleton_body),
         story!("kit-alert--severities", Dark, severities_body),

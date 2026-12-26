@@ -45,7 +45,7 @@ use semaphore_core::model::{
 };
 use semaphore_core::model::{ChannelPreset, RemovalCause, RestoreOutcome, SignOutReason};
 use semaphore_core::model::{
-    PlayingSoundView, ReplayState, ShareTracks, SoundCue, VoiceRoom, WatchedStream,
+    PlayingSoundView, ReplayNotice, ReplayState, ShareTracks, SoundCue, VoiceRoom, WatchedStream,
 };
 use semaphore_core::platform::{Clock, EventSink, ReadMark};
 use semaphore_core::{ConnectionState, Core, CoreError, CoreEvent, NetworkState, ResyncPlan};
@@ -67,6 +67,7 @@ mod chat;
 mod composer;
 pub use composer::*;
 mod design;
+mod device_link;
 mod dms;
 mod emoji;
 mod gifs_w7;
@@ -147,6 +148,8 @@ pub struct ChannelRow {
     pub voice_users: Vec<UserView>,
     pub voice_deafened: Vec<String>,
     pub voice_server_muted: Vec<String>,
+    #[uniffi(default = [])]
+    pub voice_replays: Vec<ReplayNotice>,
     pub slowmode_seconds: u32,
     pub permissions: Option<ChannelPermissions>,
     pub preset: ChannelPreset,
@@ -523,6 +526,17 @@ pub struct ParticipantView {
     pub volume_percent: u32,
     pub screen_share_volume_percent: u32,
     pub can_moderate: Option<bool>,
+    #[uniffi(default = false)]
+    pub voice_in_replays: bool,
+    #[uniffi(default = None)]
+    pub replay_label: Option<String>,
+}
+
+#[uniffi::remote(Record)]
+pub struct ReplayNotice {
+    pub user_id: String,
+    pub name: String,
+    pub text: String,
 }
 
 #[uniffi::remote(Record)]
@@ -546,6 +560,8 @@ pub struct VoiceView {
     pub replay: ReplayState,
     pub replay_audio_wait_until_ms: Option<u64>,
     pub ended: Option<VoiceEnded>,
+    #[uniffi(default = [])]
+    pub replay_notices: Vec<ReplayNotice>,
 }
 
 #[uniffi::remote(Record)]
@@ -676,6 +692,8 @@ pub enum ViewKey {
         code: String,
     },
     BrowserSignIn,
+    ShowCode,
+    CodeSignIn,
     InstancePermissions,
     IncomingCall,
     Soundboard {
@@ -1676,6 +1694,7 @@ mod tests {
             ("admin_w6.rs", include_str!("admin_w6.rs")),
             ("call_words.rs", include_str!("call_words.rs")),
             ("design.rs", include_str!("design.rs")),
+            ("device_link.rs", include_str!("device_link.rs")),
             ("dms.rs", include_str!("dms.rs")),
             ("emoji.rs", include_str!("emoji.rs")),
             ("gifs_w7.rs", include_str!("gifs_w7.rs")),

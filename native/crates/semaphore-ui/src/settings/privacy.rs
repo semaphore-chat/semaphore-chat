@@ -14,6 +14,33 @@ use semaphore_core::model::LoadState;
 /// The web's description under the switch, verbatim.
 pub const REMOTE_CONTENT_DESCRIPTION: &str = "Shows link pictures, site icons, GIFs and webhook avatars automatically. Turn this off to keep other sites from seeing your IP address: links then show their text only.";
 
+impl PrivacySettings {
+    /// "Keep my voice out of replays", in core's words.
+    fn replay_voice_switch(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let setting = self.replay_voice.as_ref()?;
+        let view = cx.weak_entity();
+        let switch = Switch::new("privacy-keep-voice-out", setting.label.clone(), setting.on)
+            .description(setting.note.clone())
+            .disabled(!setting.available)
+            .on_change(move |on, _, cx| {
+                view.update(cx, |_, cx| cx.emit(PrivacyEvent::SetKeepVoiceOut(on)))
+                    .ok();
+            });
+        let problem = setting
+            .problem
+            .clone()
+            .map(|problem| Alert::new("privacy-keep-voice-out-problem", Severity::Danger, problem));
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(spacing(2.))
+                .child(switch)
+                .children(problem),
+        )
+    }
+}
+
 impl Render for PrivacySettings {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let body: AnyElement = match self.view.state {
@@ -79,6 +106,7 @@ impl Render for PrivacySettings {
                     .gap(spacing(2.))
                     .child(remote)
                     .children(failed)
+                    .children(self.replay_voice_switch(cx))
                     .into_any_element()
             }
         };

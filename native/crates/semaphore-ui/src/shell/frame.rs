@@ -1428,6 +1428,14 @@ pub(super) fn room_person(
         watchable: live.is_some_and(|p| !p.is_self),
         watching_screen: live.is_some_and(|p| watching(p, StreamKind::Screen)),
         watching_camera: live.is_some_and(|p| watching(p, StreamKind::Camera)),
+        replay: match live {
+            Some(p) => p.replay_label.clone(),
+            None => row
+                .voice_replays
+                .iter()
+                .find(|mark| mark.user_id == user.id)
+                .map(|mark| mark.text.clone()),
+        },
     }
 }
 

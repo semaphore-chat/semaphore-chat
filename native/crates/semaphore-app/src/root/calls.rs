@@ -2316,6 +2316,7 @@ mod tests {
             voice_users: users,
             voice_deafened: Vec::new(),
             voice_server_muted: Vec::new(),
+            voice_replays: Vec::new(),
             slowmode_seconds: 0,
             permissions: None,
             preset: Default::default(),

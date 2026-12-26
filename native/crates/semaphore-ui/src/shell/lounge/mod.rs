@@ -140,6 +140,8 @@ pub struct RoomPerson {
     pub watching_screen: bool,
     /// You are watching their camera.
     pub watching_camera: bool,
+    /// Their app keeps the room's voices for a replay: core's sentence saying so.
+    pub replay: Option<String>,
 }
 
 /// One member in the members island.

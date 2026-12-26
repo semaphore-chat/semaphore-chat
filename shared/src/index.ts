@@ -1,6 +1,7 @@
 export type * from './generated';
 export * from './clipNames';
 export * from './credentialRules';
+export * from './customLink';
 export * from './messageLimits';
 export * from './errors';
 export * from './events';
