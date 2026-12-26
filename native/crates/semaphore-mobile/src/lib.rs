@@ -165,7 +165,6 @@ const REFRESH_WAIT: Duration = Duration::from_secs(3);
 #[derive(uniffi::Object)]
 pub struct MobileHost {
     core: Arc<SemaphoreCore>,
-    /// `None` without voice.
     /// This core's place in the app's call slot: `None` without voice.
     call: Option<(Arc<SemaphoreCallSlot>, Arc<CallHandle>)>,
     stack: ServerStack,
@@ -206,8 +205,8 @@ pub enum ThirdPartyError {
 /// Reading the device id and the last server's refresh token waits on `secrets`, so this does its
 /// work on a thread of its own and is safe to await from the UI thread's coroutine scope.
 ///
-/// `media` is the host's voice engine, or `None` for a build without voice (`join_voice` is then
-/// unavailable).
+/// `call` is the app's call slot, over its voice engine, the same one for every server; `None` for
+/// a build without voice (`join_voice` is then unavailable).
 #[uniffi::export]
 pub async fn start(
     config: MobileConfig,
