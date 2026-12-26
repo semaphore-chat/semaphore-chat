@@ -386,7 +386,7 @@ fn servers_this_build_is_not_using_are_left_alone() {
     assert_eq!(held(&dir, &[b, c]), others);
     let list = dir.list();
     assert_eq!(list.last.as_ref().unwrap().as_str(), a);
-    assert!(list.servers[0].legacy, "the one in use");
+    assert!(!list.servers[0].legacy, "using it doesn't make it one");
     assert_eq!(list.servers[0].account.as_ref().unwrap().extra["home"], "x");
 
     record_sign_out(&dir.0, A);
@@ -514,4 +514,64 @@ fn of_two_servers_only_one_is_the_legacy_one() {
         known.iter().map(|s| s.legacy).collect::<Vec<_>>(),
         [true, false]
     );
+}
+
+#[test]
+fn using_a_second_server_never_makes_it_the_legacy_one() {
+    let dir = Dir::new();
+    dir.write(&format!(
+        r#"{{"version":1,"last":"000000000000000a","servers":[
+        {{"id":"000000000000000a","url":"{A}","legacy":true}},
+        {{"id":"000000000000000b","url":"{B}","legacy":false}}]}}"#
+    ));
+    dir.last_server(A);
+    let flags = |dir: &Dir| -> Vec<bool> { dir.list().servers.iter().map(|s| s.legacy).collect() };
+    sign_in(&dir, B, "u");
+    rename(&dir.0, B, Some("Work"));
+    record_sign_out(&dir.0, B);
+    dir.start();
+    assert_eq!(flags(&dir), [true, false]);
+    assert_eq!(dir.list().legacy_owner().unwrap().url, A);
+    // A change from it to a server the list doesn't have: still not that one.
+    sign_in(&dir, "https://new.example.com", "u");
+    assert_eq!(flags(&dir), [true, false]);
+    assert_eq!(dir.list().legacy_owner().unwrap().url, A);
+}
+
+#[test]
+fn a_one_server_installs_change_of_server_or_account_stays_the_first_server() {
+    let dir = Dir::new();
+    dir.last_server(A);
+    dir.start();
+    sign_in(&dir, A, "u");
+    record_sign_out(&dir.0, A);
+    sign_in(&dir, B, "v");
+    assert!(only(&dir.list()).legacy);
+    // Another account on the address, with no sign-out recorded: it takes over.
+    sign_in(&dir, B, "w");
+    let list = dir.list();
+    let owner = list.legacy_owner().unwrap();
+    assert_eq!(owner.account.as_ref().unwrap().user_id, "w");
+}
+
+#[test]
+fn ids_stay_the_same_while_the_list_cannot_be_saved() {
+    let dir = Dir::new();
+    dir.last_server(A);
+    // A directory where the file should be: every write fails.
+    std::fs::create_dir(dir.0.join(SERVERS_FILE)).unwrap();
+    let first = known_servers(&dir.0);
+    assert_eq!(known_servers(&dir.0), first);
+    assert_eq!(known_server(&dir.0, A), Some(first[0].clone()));
+    // Once it can be written, those ids are what is saved.
+    std::fs::remove_dir(dir.0.join(SERVERS_FILE)).unwrap();
+    dir.start();
+    assert!(dir.text().contains(first[0].id.as_str()));
+    assert_eq!(known_servers(&dir.0), first);
+
+    // A newer build's file is never written, and its stand-in keeps its ids too.
+    let newer = Dir::new();
+    newer.last_server(A);
+    newer.write(r#"{"version":2}"#);
+    assert_eq!(known_servers(&newer.0), known_servers(&newer.0));
 }

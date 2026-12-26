@@ -157,6 +157,8 @@ class AppModel(
     private val actionRunning: () -> Boolean = { false },
     /** The id of the server this session is on ([Servers]). */
     private val serverId: () -> String? = { null },
+    /** Whether that server owns what names no server. */
+    private val legacyServer: () -> Boolean = { true },
 ) {
     val navigator = Navigator(Route.Start, onGone = ::gone)
 
@@ -824,11 +826,10 @@ class AppModel(
                 invite?.takeIf { it != registeredWith }?.let(store.communityAdd::openInvite)
                 // A ring a push posted with no session to hand it to: core rings it now, if it is
                 // still going.
-                LastPushedRing.take(serverId())?.let { held ->
-                    if (ringRemainingMs(held.expiresAtMs, System.currentTimeMillis()) > 0) {
-                        runCatching { core.pushIncomingCall(held.toPushed()) }
-                    }
-                }
+                // The newest that is still going; the others are dropped with it.
+                LastPushedRing.takeAll(serverId())
+                    .lastOrNull { ringRemainingMs(it.expiresAtMs, System.currentTimeMillis()) > 0 }
+                    ?.let { held -> runCatching { core.pushIncomingCall(held.toPushed()) } }
             }
             SessionState.SignedOut -> if (wasSignedIn) {
                 // Revoked, expired, or signed out elsewhere: back to sign-in, saying so.
@@ -1459,12 +1460,13 @@ class AppModel(
 
     /**
      * The conversation a direct-share shortcut names (its id is the notification's tag,
-     * `dm:<id>` or `channel:<id>`), if this account has it now; else null and the picker opens.
+     * `dm:<id>` or `channel:<id>`, bare for the server that owns what names none), if this
+     * account has it now; else null and the picker opens.
      */
     fun shareTargetOf(shortcutId: String): ShareTarget? {
         // Another server's conversation is not this one's, whatever its id.
         val named = Servers.serverOf(shortcutId)
-        if (named != null && named != serverId()) return null
+        if (if (named == null) !legacyServer() else named != serverId()) return null
         val (kind, id) = Servers.untagged(shortcutId).split(':', limit = 2).takeIf { it.size == 2 && it[1].isNotEmpty() } ?: return null
         return when (kind) {
             "dm" -> ShareTarget.Dm(id).takeIf { store.inbox.dms.value.containsKey(id) }

@@ -244,7 +244,8 @@ class DeviceNotificationTest {
             )
             until("posted") { active(tag) != null }
             val posted = active(tag)!!
-            assertEquals(tag, posted.shortcutId)
+            // The install's first server keeps the bare tag as the conversation's id.
+            assertEquals("channel:$channel", posted.shortcutId)
 
             // Reply, as the shade sends it: the RemoteInput's text in the fill-in intent.
             val reply = action(posted, "Reply")

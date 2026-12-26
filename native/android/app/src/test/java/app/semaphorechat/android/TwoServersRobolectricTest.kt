@@ -110,7 +110,8 @@ class TwoServersRobolectricTest {
         assertEquals("semaphore.messages", posted(tagA).group)
         assertEquals("$b/semaphore.messages", posted(tagB).group)
         assertNotEquals(posted(tagA).contentIntent, posted(tagB).contentIntent)
-        assertEquals(setOf(tagA, tagB), shortcuts())
+        // The first server's keeps the bare id an older build gave it.
+        assertEquals(setOf("dm:$dm", tagB), shortcuts())
 
         notifier(b).withdraw("dm:$dm")
         assertEquals(setOf(tagA, "summary"), tags())
@@ -120,7 +121,7 @@ class TwoServersRobolectricTest {
         notifier(b).show(direct("from b"))
         notifier(b).clearAll()
         assertEquals(setOf(tagA, "summary"), tags())
-        assertEquals(setOf(tagA), shortcuts())
+        assertEquals(setOf("dm:$dm"), shortcuts())
         notifier(b).show(direct("from b"))
         notifier(a).clearAll()
         assertEquals(setOf(tagB, "$b/summary"), tags())

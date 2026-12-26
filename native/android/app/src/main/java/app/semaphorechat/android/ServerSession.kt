@@ -74,6 +74,8 @@ class ServerSession private constructor(
     private val cues: CallCues,
     /** Telecom for DM rings, or null where it is off. */
     private val telecom: TelecomSession? = null,
+    /** Which listed server this is. */
+    private val identity: ServerIdentity,
     /** What is still sending, and what that keeps running (#1622). */
     val uploads: UploadWatch,
     /** Sign-ins on other devices and a session that won't be kept, collected from the start. */
@@ -81,15 +83,11 @@ class ServerSession private constructor(
 ) {
     /** This server's id on this phone ([Servers]); null before it has signed in anywhere. */
     val serverId: String?
-        get() = serverRef()?.id
+        get() = identity.ref()?.id
 
-    /** This server's UnifiedPush registration. */
-    val pushInstance: String
-        get() = serverRef()?.instance ?: INSTANCE_DEFAULT
-
-    // The remembered one until the model has an address: a tap that started the process asks
-    // before the restore has run, and sign-out clears the model's.
-    private fun serverRef(): ServerRef? = serverRefOf(device.app, host.core(), model.server ?: host.lastServer())
+    /** This server's UnifiedPush registration; null: not known which, so none is to be touched. */
+    val pushInstance: String?
+        get() = identity.pushInstance()
 
     /**
      * How many remote audio tracks of [identity] the room has subscribed (the engine's own
@@ -212,9 +210,9 @@ class ServerSession private constructor(
             val core = unfocusedCore(started)
             // The server's address: the model's once there is one (it is made below).
             var address: () -> String? = { started.lastServer() }
-            val ref = { serverRefOf(app, core, address()) }
-            val serverId = { ref()?.id }
-            val instance = { ref()?.instance ?: INSTANCE_DEFAULT }
+            val identity = ServerIdentity(app, core) { address() }
+            val serverId = { identity.ref()?.id }
+            val instance = { identity.pushInstance() }
             val soundboard = device.bindSoundboard { core.setSoundboardVolume(it.toUInt()) }
             undo += { soundboard.close() }
             // Core turns this on when a call starts connecting and off when it ends; idle otherwise.
@@ -344,7 +342,7 @@ class ServerSession private constructor(
             )
             val recentEmoji = RecentEmoji(PrefsRecentEmoji(app)) { (core.session() as? SessionState.SignedIn)?.me?.id }
             val store = CoreStore(core, modelScope, events.events, notifier = notifications.forStore,
-                onPlaySound = { PrefsPushStore(app, instance()).playSound = it }, onRefreshed = remoteContent::refresh, recentEmoji = recentEmoji,
+                onPlaySound = { on -> instance()?.let { PrefsPushStore(app, it).playSound = on } }, onRefreshed = remoteContent::refresh, recentEmoji = recentEmoji,
                 phoneNotifications = { !PrefsPushStore(app).phoneOff },
                 // In the small window a friend request can only be a notification.
                 inForeground = { SemaphoreHost.readable },
@@ -368,7 +366,7 @@ class ServerSession private constructor(
                 // runs once for the signed-out read every start makes before its restore, which is
                 // when the tap that started the app is still pending. AppModel.openLink decides (a tap
                 // belongs to a restore, and a restore that comes back signed out drops it).
-                ConnectionDemand.release(app, instance())
+                instance()?.let { ConnectionDemand.release(app, it) }
                 voice.sessionEnded()
                 telecom?.signOut()
                 // The engine outlives the account: its per-user volumes were this account's.
@@ -382,6 +380,8 @@ class ServerSession private constructor(
                 lastServer = started.lastServer(),
                 networks = connectivity?.let(::connectivityWatch) ?: NetworkWatch.None,
                 onSignedIn = { server ->
+                    // While the session can say which server it is on: its sign-out asks too.
+                    identity.ref()
                     // First: another account's notifications go before this one's are posted.
                     val another = (core.session() as? uniffi.semaphore.SessionState.SignedIn)?.let { notifications.signedIn(server, it.me.id) }
                     // A photo the other account was taking when its process ended.
@@ -389,7 +389,7 @@ class ServerSession private constructor(
                     PushController.refresh(app)
                 },
                 onSignedOut = {
-                    PushController.sessionEnded(app, instance())
+                    instance()?.let { PushController.sessionEnded(app, it) }
                     notifications.sessionEnded()
                     // A share waiting for its conversation, every shared copy and camera capture, was this account's.
                     ShareStore.get(app).dropAll()
@@ -397,7 +397,7 @@ class ServerSession private constructor(
                     store.instanceAdmin.reset()
                 },
                 onRestoredSignedOut = restoredSignedOut(
-                    endPush = { PushController.sessionEnded(app, instance()) },
+                    endPush = { instance()?.let { PushController.sessionEnded(app, it) } },
                     withdrawRing = { IncomingCallNotification.withdraw(app, it, serverId()) },
                     notifications,
                     server = serverId,
@@ -414,13 +414,14 @@ class ServerSession private constructor(
                 inForeground = { SemaphoreHost.inForeground },
                 actionRunning = { SemaphoreHost.actionRunning },
                 serverId = serverId,
+                legacyServer = { Servers.isLegacy(app, serverId()) },
             )
             address = { model.server ?: started.lastServer() }
 
             val accountNotices = AccountNoticeStore(store.notices, store.session, modelScope) {
                 core.sessionStorage() == SessionStorage.UNAVAILABLE
             }
-            val session = ServerSession(device, started, model, modelScope, events, mainScope, listOfNotNull(network, soundboard, preview), images, avatars, files, saves, voice, incoming, viewerPictures, cues, telecom, uploads, accountNotices)
+            val session = ServerSession(device, started, model, modelScope, events, mainScope, listOfNotNull(network, soundboard, preview), images, avatars, files, saves, voice, incoming, viewerPictures, cues, telecom, identity, uploads, accountNotices)
             telecom?.started(model)
             return session
         }
@@ -467,13 +468,30 @@ class ServerSession private constructor(
 }
 
 /**
- * The listed server at [url]. Listed now if a session is signed in there and it isn't yet, so an
- * address only typed never takes a listed server's place.
+ * Which listed server a session is: the one core's session is on, and after a sign-out still the
+ * one it was on. Before any session, the one at [remembered] (a tap that started the process asks
+ * before the restore has run).
  */
-private fun serverRefOf(app: Context, core: SemaphoreCore, url: String?): ServerRef? {
-    url ?: return null
-    return Servers.find(app, url)
-        ?: if (core.session() is SessionState.SignedIn) Servers.signedInAt(app, url) else null
+internal class ServerIdentity(
+    private val app: Context,
+    private val core: SemaphoreCore,
+    private val remembered: () -> String?,
+) {
+    @Volatile
+    private var signedIn: ServerRef? = null
+
+    fun ref(): ServerRef? {
+        // Only the session's own address is ever listed: a remembered or typed one is only looked up.
+        if (core.session() is SessionState.SignedIn) {
+            core.serverInfo()?.url?.let { url ->
+                (Servers.find(app, url) ?: Servers.signedInAt(app, url))?.let { signedIn = it; return it }
+            }
+        }
+        return signedIn ?: remembered()?.let { Servers.find(app, it) }
+    }
+
+    /** The default registration only when the phone lists no server at all. */
+    fun pushInstance(): String? = ref()?.instance ?: INSTANCE_DEFAULT.takeIf { Servers.all(app).isEmpty() }
 }
 
 /** [UploadWatch]'s way to the app. */

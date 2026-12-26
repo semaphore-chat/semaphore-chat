@@ -108,8 +108,11 @@ data class Ring(
     }
 }
 
-/** A DM's ring on [server]: the DM id alone where no server is named. */
-fun ringKey(server: String?, dmGroupId: String): String = Servers.tag(server, dmGroupId)
+/**
+ * A DM's ring on [server]: the DM id alone where no server is named. The server always goes in
+ * front, whatever the DM id looks like: it comes from a push.
+ */
+fun ringKey(server: String?, dmGroupId: String): String = server?.let { "$it/$dmGroupId" } ?: dmGroupId
 
 /**
  * How long a ring has left, from its expiry on the server's clock: never more than [RING_MS], so
@@ -313,13 +316,16 @@ object LastPushedRing {
     @Synchronized
     fun held(dmGroupId: String, server: String?): Ring? = rings[ringKey(server, dmGroupId)]
 
-    /** [server]'s newest held ring (any with null), once: it is cleared as it is taken. */
+    /** [server]'s held rings (all with null), oldest first, once: they are cleared as they are taken. */
     @Synchronized
-    fun take(server: String? = null): Ring? {
-        val ring = rings.values.lastOrNull { server == null || it.server == null || it.server == server }
-        ring?.let { rings.remove(it.key) }
-        return ring
+    fun takeAll(server: String? = null): List<Ring> {
+        val taken = rings.values.filter { server == null || it.server == null || it.server == server }
+        taken.forEach { rings.remove(it.key) }
+        return taken
     }
+
+    /** The newest of [takeAll]: the older ones go with it. */
+    fun take(server: String? = null): Ring? = takeAll(server).lastOrNull()
 
     /** The ring for [dmGroupId] stopped (answered, declined, cancelled): nothing to hand over. */
     @Synchronized

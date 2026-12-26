@@ -131,7 +131,7 @@ fun restoredSignedOut(
     dropCaptures()
     endPush()
     // Taken, so no later account is handed it.
-    LastPushedRing.take(server())?.let { withdrawRing(it.dmGroupId) }
+    LastPushedRing.takeAll(server()).forEach { withdrawRing(it.dmGroupId) }
     RingTokens.clearServer(server())
     notifications.sessionEnded()
 }
@@ -227,13 +227,21 @@ const val FRIEND_REQUEST_TAG_PREFIX = "friend-request:"
 internal object FriendRequestLedger {
     private const val PREFS = "friend-request-alerts"
     private const val KEY = "handled"
+    /** For each server: a busy one can't push out another's. */
     const val KEPT = 50
 
     fun all(context: Context): List<String> =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null)?.split('\n').orEmpty()
 
     fun add(context: Context, tag: String) {
-        val next = (all(context) - tag + tag).takeLast(KEPT)
+        // An untagged one is the legacy server's, and may be there under both names: one request.
+        val legacy = Servers.byId(context, null)?.id
+        val kept = HashMap<String?, HashSet<String>>()
+        val next = (all(context) - tag + tag).asReversed().filter {
+            val requests = kept.getOrPut(Servers.serverOf(it) ?: legacy) { HashSet() }
+            val request = Servers.untagged(it)
+            request in requests || (requests.size < KEPT && requests.add(request))
+        }.asReversed()
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, next.joinToString("\n")).commit()
     }
 }
@@ -507,6 +515,12 @@ class AndroidNotifier(
 
         fun tag(tag: String) = Servers.tag(id, tag)
 
+        /**
+         * A conversation's shortcut and locus. The legacy server's stay the bare tags they have
+         * been: Android keeps the person's own settings for a conversation under this id.
+         */
+        fun shortcut(tag: String) = if (legacy) Servers.untagged(tag) else tag
+
         /** Whether the posted [tag] is this server's to clear. */
         fun mine(tag: String): Boolean =
             // The legacy server's also take those of a server the phone no longer lists.
@@ -542,7 +556,8 @@ class AndroidNotifier(
         val sender = person(plan, avatars.icon(notification.sender))
         // The conversation's shortcut first: a notification naming a shortcut that isn't there
         // is shown as a plain one.
-        val shortcut = runCatching { ConversationShortcuts.push(context, plan, sender, tapIntent(plan.tag, plan.extras)) }
+        val shortcutId = scope.shortcut(plan.tag)
+        val shortcut = runCatching { ConversationShortcuts.push(context, shortcutId, plan, sender, tapIntent(plan.tag, plan.extras)) }
             .onFailure { AppLog.w(TAG, "no shortcut: ${it.javaClass.simpleName}") }
             .getOrDefault(false)
         val message = NotificationCompat.MessagingStyle.Message(plan.text, System.currentTimeMillis(), sender)
@@ -567,7 +582,7 @@ class AndroidNotifier(
             .setAutoCancel(true)
             .setContentIntent(tap(plan.tag, plan.extras))
             .setGroup(scope.group)
-        if (shortcut) builder.setShortcutId(plan.tag).setLocusId(LocusIdCompat(plan.tag))
+        if (shortcut) builder.setShortcutId(shortcutId).setLocusId(LocusIdCompat(shortcutId))
         // Actions only for a known account: their intents say whose they are.
         owner()?.let { whose ->
             if (plan.replyable) builder.addAction(NotificationActions.replyAction(context, plan.tag, plan.extras, whose))

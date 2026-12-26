@@ -683,7 +683,7 @@ object PushController {
     private fun refresh(context: Context, session: ServerSession) {
         val core = session.host.core()
         val state = core.session()
-        val instance = session.pushInstance
+        val instance = session.pushInstance ?: return
         if (state !is SessionState.SignedIn || !notificationsAllowed(context)) {
             ConnectionDemand.release(context, instance)
             return
@@ -798,7 +798,7 @@ object PushController {
         AppLog.d(TAG, "push endpoint changed distributor=$packageName")
         retireThen(context) {
             if (runCatching { distributors.saved() }.getOrNull() != null) {
-                val instances = SemaphoreHost.servers().map { it.pushInstance }.ifEmpty { listOf(INSTANCE_DEFAULT) }
+                val instances = SemaphoreHost.servers().mapNotNull { it.pushInstance }.ifEmpty { listOf(INSTANCE_DEFAULT) }
                 instances.forEach { runCatching { UnifiedPushDistributor(context, it).unregister() } }
             }
             distributors.save(packageName)
@@ -812,7 +812,8 @@ object PushController {
                 if (sessions.isEmpty()) registrar(context, INSTANCE_DEFAULT).retire(null, null)
                 sessions.forEach { session ->
                     val core = session.host.core().takeIf { it.session() is SessionState.SignedIn }
-                    registrar(context, session.pushInstance).retire(core?.let(::SemaphorePushCore), session.model.server)
+                    val instance = session.pushInstance ?: return@forEach
+                    registrar(context, instance).retire(core?.let(::SemaphorePushCore), session.model.server)
                 }
                 then()
             }
@@ -980,7 +981,7 @@ class SemaphorePushService : PushService() {
             is PushPayload.Test -> {
                 AppLog.d(TAG, "push received kind=other")
                 TestNotification.post(this, payload.title, payload.body)
-                PushTestProbe.arrived()
+                PushTestProbe.arrived(server = server)
                 AppLog.i(TAG, "a test push arrived")
             }
             is PushPayload.Read -> {
