@@ -136,6 +136,7 @@ impl Core {
             state.ensure_query(key.clone());
             let load = state.appearance_load_state();
             let saved = state.saved_keep_voice_out();
+            // A failed re-read keeps what was read before.
             let available = saved.is_some();
             let failed = state.w3.voice_out_failed;
             let problem = if load == LoadState::Ready && saved.is_none() {

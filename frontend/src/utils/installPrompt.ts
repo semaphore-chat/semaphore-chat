@@ -50,6 +50,20 @@ export function isStandalone(): boolean {
 }
 
 /**
+ * Whether this is an app made by Safari: added to the Home Screen of an iPhone
+ * or iPad, or to the Dock of a Mac. Those start with a copy of Safari's cookies
+ * and storage of their own. (Apps installed by other browsers share both with
+ * the browser. iPadOS may call itself a Mac.)
+ */
+export function isSafariApp(): boolean {
+  if (typeof window === 'undefined') return false;
+  const ua = navigator.userAgent;
+  const isSafari =
+    /iPad|iPhone|iPod/.test(ua) || (/Macintosh/.test(ua) && !/Chrome|Firefox/.test(ua));
+  return isSafari && isStandalone();
+}
+
+/**
  * Show the browser install prompt. Returns the user's choice, or null if
  * no prompt is available. The captured event is single-use.
  */

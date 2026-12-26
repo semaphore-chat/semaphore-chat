@@ -1,4 +1,4 @@
-//! The last ten minutes of a recording, kept on disk as small rolling files.
+//! The last minutes of a recording (ten unless [`Limits::keep`] says else), in small rolling files.
 //!
 //! Tracks are video (H.264 frames as they come from the encoder), share sound, the user's
 //! microphone and one voice track per other person (Opus packets). Everything is already encoded

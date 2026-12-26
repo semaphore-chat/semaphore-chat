@@ -46,12 +46,12 @@ import {
 import { runFfmpeg } from './ffmpeg-exec';
 
 /**
- * The longest clip: the ten minutes an app keeps, and room for the keyframe
- * before the chosen start.
+ * The longest clip: the twenty minutes an app can keep, and room for the
+ * keyframe before the chosen start.
  */
-export const UPLOADED_CLIP_MAX_SECONDS = 610;
+export const UPLOADED_CLIP_MAX_SECONDS = 1210;
 const PROBE_TIMEOUT_MS = 30_000;
-/** Ten minutes of 240 frames a second, and its sound. */
+/** Twenty minutes of 100 frames a second, and its sound. */
 const MAX_PACKETS = 200_000;
 /** The slot is held while a file is fetched from storage, so that is limited. */
 const COPY_TIMEOUT_MS = 120_000;
@@ -383,7 +383,7 @@ export class ClipUploadService {
       throw new BadClipFile('This video has no length.');
     }
     if (seconds > UPLOADED_CLIP_MAX_SECONDS) {
-      throw new BadClipFile('A clip can be at most 10 minutes long.');
+      throw new BadClipFile('A clip can be at most 20 minutes long.');
     }
     // What the request says, not the file: the upload stays
     if (hasVoices && audio.length === 0) {

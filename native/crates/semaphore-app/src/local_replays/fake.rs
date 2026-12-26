@@ -53,7 +53,13 @@ pub fn recorder(folder: &Path, seconds: u64) -> Arc<Recorder> {
         ..Limits::default()
     };
     let recorder = Arc::new(Recorder::open(folder, limits).expect("a recorder"));
-    for second in 0..=seconds {
+    push(&recorder, 0..=seconds);
+    recorder
+}
+
+/// A picture for each of `seconds` on the recording's own clock: nothing waits for them to pass.
+fn push(recorder: &Recorder, seconds: std::ops::RangeInclusive<u64>) {
+    for second in seconds {
         let picture = [
             0, 0, 0, 1, 0x67, 0x42, 0xc0, 0x1f, 0, 0, 0, 1, 0x68, 0xce, 0x3c, 0x80, 0, 0, 0, 1,
             0x65, 0x88, 0x84, 0x00,
@@ -62,7 +68,6 @@ pub fn recorder(folder: &Path, seconds: u64) -> Arc<Recorder> {
     }
     // Waits for the writer.
     drop(recorder.snapshot());
-    recorder
 }
 
 /// Says on which thread the engine's hold went.
@@ -83,6 +88,8 @@ struct Running {
 #[derive(Default)]
 struct State {
     options: bool,
+    /// What the engine was last told to keep.
+    limits: Option<Limits>,
     voices: Vec<bool>,
     running: Option<Running>,
     last_id: u64,
@@ -107,8 +114,12 @@ pub struct Fake {
     /// Clips begun, and clips the writer was told to stop.
     pub writes: AtomicUsize,
     pub called_off: AtomicUsize,
+    /// Run once, as the engine is next switched on or off and before it takes it.
+    pub as_recording_is_set: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// The inode of the last clip written.
     pub clip_inode: AtomicU64,
+    /// Where the last clip written was asked to start.
+    pub clip_start: AtomicU64,
 }
 
 impl Fake {
@@ -125,6 +136,8 @@ impl Fake {
             writes: AtomicUsize::new(0),
             called_off: AtomicUsize::new(0),
             clip_inode: AtomicU64::new(0),
+            clip_start: AtomicU64::new(0),
+            as_recording_is_set: Mutex::default(),
         })
     }
 
@@ -140,7 +153,11 @@ impl Fake {
     /// A share starts and records `seconds`. Its recording's id.
     pub fn share(&self, seconds: u64) -> u64 {
         self.end_share();
-        let recorder = recorder(&self.folder.0.join("engine"), seconds);
+        let recorder = recorder(&self.folder.0.join("engine"), 0);
+        if let Some(limits) = lock(&self.state).limits.clone() {
+            recorder.set_keep(limits.keep, limits.max_total_bytes);
+        }
+        push(&recorder, 1..=seconds);
         let mut state = lock(&self.state);
         state.last_id += 1;
         let id = state.last_id;
@@ -151,6 +168,26 @@ impl Fake {
             keeps: Vec::new(),
         });
         id
+    }
+
+    /// The running share records on, to `seconds` from its start.
+    pub fn record_until(&self, from: u64, seconds: u64) {
+        let state = lock(&self.state);
+        let running = state.running.as_ref().expect("a share");
+        push(&running.recorder, from..=seconds);
+    }
+
+    /// What the engine was last told to keep.
+    pub fn limits(&self) -> Option<Limits> {
+        lock(&self.state).limits.clone()
+    }
+
+    /// The running share's picture, in whole seconds.
+    pub fn recorded_seconds(&self) -> u64 {
+        let state = lock(&self.state);
+        let running = state.running.as_ref().expect("a share");
+        let (first, last) = running.recorder.video_span().expect("pictures");
+        (last - first) / 1_000_000
     }
 
     /// The running recording's disk is full.
@@ -188,8 +225,18 @@ impl Kept for FakeKept {
 
 impl Recordings for Fake {
     fn record(&self, options: Option<ReplayOptions>) {
+        let first = lock(&self.as_recording_is_set).take();
+        if let Some(run) = first {
+            run();
+        }
         let on = options.is_some();
-        lock(&self.state).options = on;
+        {
+            let mut state = lock(&self.state);
+            state.options = on;
+            if let Some(options) = options {
+                state.limits = Some(options.limits);
+            }
+        }
         if !on {
             self.end_share();
         }
@@ -197,6 +244,16 @@ impl Recordings for Fake {
 
     fn set_voices(&self, on: bool) {
         lock(&self.state).voices.push(on);
+    }
+
+    fn set_limits(&self, limits: Limits) {
+        let mut state = lock(&self.state);
+        if let Some(running) = &state.running {
+            running
+                .recorder
+                .set_keep(limits.keep, limits.max_total_bytes);
+        }
+        state.limits = Some(limits);
     }
 
     fn status(&self) -> ReplayStatus {
@@ -233,11 +290,12 @@ impl Recordings for Fake {
     fn write_clip(
         &self,
         _: &Snapshot,
-        _: &ClipOptions,
+        options: &ClipOptions,
         path: &Path,
         cancel: &AtomicBool,
     ) -> Result<bool, ClipError> {
         self.writes.fetch_add(1, Ordering::SeqCst);
+        self.clip_start.store(options.start_us, Ordering::SeqCst);
         if self.slow_writer.load(Ordering::SeqCst) {
             let deadline = Instant::now() + LIMIT;
             while !cancel.load(Ordering::SeqCst) {

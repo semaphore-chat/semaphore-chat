@@ -5,7 +5,9 @@ Deploy Semaphore Chat with Docker Compose — from first launch to production.
 ## Prerequisites
 
 - **[Docker](https://docs.docker.com/get-docker/)** (v20+) and **Docker Compose** (v2+)
-- A domain name pointing to your server (e.g. `semaphore.example.com`)
+- A domain name pointing to your server (e.g. `semaphore.example.com`), and a second name for LiveKit (`lk.semaphore.example.com`) if you use the bundled LiveKit
+- `openssl`, to generate the secrets
+- A machine your users can reach: see the ports listed under [Start all services](#3-start-all-services)
 
 ## Choose your setup
 
@@ -73,6 +75,8 @@ Copy the Compose file for your chosen setup:
           LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:?Set LIVEKIT_API_KEY in .env}
           LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:?Set LIVEKIT_API_SECRET in .env}
           REPLAY_SEGMENTS_PATH: /app/storage/replay-segments
+          # Saved clips, inside the uploads volume so they survive updates
+          REPLAY_CLIPS_PATH: /app/backend/uploads/replays
           # Caddy is the one proxy hop. The backend publishes no port, so it is only reachable through Caddy.
           TRUST_PROXY: 1
           # Variables in .env reach the backend only when listed here. For
@@ -196,7 +200,7 @@ Copy the Compose file for your chosen setup:
     **You also need a `Caddyfile`** next to your `docker-compose.yml`:
 
     ```title="Caddyfile"
-    {$HOST:?Set HOST in .env} {
+    {$HOST} {
     	handle /api/* {
     		reverse_proxy backend:3000
     	}
@@ -218,7 +222,7 @@ Copy the Compose file for your chosen setup:
     - **Caddy** handles TLS automatically via Let's Encrypt — routes `/api/*` and `/socket.io/*` to the backend, everything else to the frontend, and `lk.` subdomain to LiveKit signaling
     - **LiveKit** uses `udp_port` to multiplex all WebRTC UDP traffic through a single port (no user cap, no port range to forward)
     - **`use_external_ip: true`** — LiveKit discovers its public IP via STUN
-    - **IP watcher** — monitors your public IP and restarts LiveKit if it changes (important for dynamic IPs)
+    - **A changing public IP** needs a LiveKit restart: see [Dynamic IP support](#dynamic-ip-support)
     - **`LIVEKIT_INTERNAL_URL`** — the backend uses this Docker-internal address for server-to-server API calls, while `LIVEKIT_URL` is the browser-facing address returned to clients
     - The LiveKit API key/secret are shared between the backend and LiveKit — the backend uses them to generate tokens and LiveKit uses them to sign webhook payloads
     - **TURN is not enabled** — the LiveKit config in this file has no `turn:` section, so there is no 443 fallback out of the box. Add one for users on networks that only allow HTTPS: [TURN behind a reverse proxy](livekit-turn.md)
@@ -249,6 +253,8 @@ Copy the Compose file for your chosen setup:
           # Must equal the number of proxy hops in front of the backend. See "Reverse proxy and HTTPS".
           TRUST_PROXY: 1
           REPLAY_SEGMENTS_PATH: /app/storage/replay-segments
+          # Saved clips, inside the uploads volume so they survive updates
+          REPLAY_CLIPS_PATH: /app/backend/uploads/replays
         volumes:
           - uploads:/app/backend/uploads
           - replay-data:/app/storage/replay-segments  # shared with the replay recorder
@@ -376,7 +382,7 @@ Copy the Compose file for your chosen setup:
     - `keys` — the API key/secret pair must match what the backend uses, and the **secret must be at least 32 characters** or LiveKit will refuse to start
     - `webhook` — pre-configured to send voice presence events back to the backend (requires `api_key` to sign payloads)
     - `LIVEKIT_INTERNAL_URL` — the backend uses this Docker-internal address for server-to-server API calls, while `LIVEKIT_URL` is the browser-facing address returned to clients
-    - **IP watcher** — monitors your public IP and restarts LiveKit if it changes (important for dynamic IPs)
+    - **A changing public IP** needs a LiveKit restart: see [Dynamic IP support](#dynamic-ip-support)
     - **TURN is not enabled** — the LiveKit config in this file has no `turn:` section, so there is no 443 fallback out of the box. Add one for users on networks that only allow HTTPS: [TURN behind a reverse proxy](livekit-turn.md)
 
     **You need to configure your reverse proxy** to route traffic to these services. See [Reverse proxy and HTTPS](#reverse-proxy-and-https) below.
@@ -563,6 +569,8 @@ docker compose up -d
     | 7881 | TCP | LiveKit WebRTC (TCP) |
     | 7882 | UDP | LiveKit WebRTC (UDP) |
 
+    Nothing else needs to be reachable from outside. Open these in the machine's firewall too.
+
 === "Batteries included"
 
     | Service | Description | URL |
@@ -573,13 +581,12 @@ docker compose up -d
     | **PostgreSQL** | Database | internal only |
     | **Redis** | Cache and pub/sub | internal only |
 
-    **Port forwarding** — forward these on your router:
+    **Port forwarding** — only these need to be reachable from outside:
 
     | Port | Protocol | Service |
     |------|----------|---------|
     | 443 | TCP | Your reverse proxy |
-    | 5173 | TCP | Frontend (or proxy to it) |
-    | 7880 | TCP | LiveKit signaling (or proxy to it) |
+    | 80 | TCP | Your reverse proxy, if it redirects or gets certificates over HTTP |
     | 7881 | TCP | LiveKit WebRTC (TCP) |
     | 7882 | UDP | LiveKit WebRTC (UDP) |
 
@@ -590,6 +597,8 @@ docker compose up -d
     | `your-domain.com` | `localhost:5173` | Frontend (handles `/api` and `/socket.io` internally) |
     | `lk.your-domain.com` | `localhost:7880` | LiveKit signaling — ensure WebSocket upgrade headers are forwarded |
 
+    Ports 3000 and 5173 listen on `127.0.0.1` only. Port 7880 is published on all interfaces; your proxy needs it, but the internet doesn't. If your reverse proxy runs in a container (Nginx Proxy Manager, for example), it can't reach `127.0.0.1`: put it on this Compose project's network and forward to `frontend:5173` and `livekit:7880`.
+
 === "Bring your own LiveKit"
 
     | Service | Description | URL |
@@ -598,6 +607,8 @@ docker compose up -d
     | **Backend** | NestJS API | `http://localhost:3000` |
     | **PostgreSQL** | Database | internal only |
     | **Redis** | Cache and pub/sub | internal only |
+
+    Only your reverse proxy (443, and 80 if it uses it) needs to be reachable from outside, plus whatever your own LiveKit server needs.
 
 ### 4. Open Semaphore Chat
 
@@ -612,7 +623,7 @@ docker compose down
 # Start again (data is persisted in Docker volumes)
 docker compose up -d
 
-# Full reset (removes all data)
+# Full reset: DELETES all accounts, messages and files
 docker compose down -v
 ```
 
@@ -708,7 +719,9 @@ Uploads (`POST /api/file-upload`) can take a long time on a slow connection. The
 
 Docker Compose uses named volumes for PostgreSQL and Redis data. These persist across container restarts.
 
-- **Backup PostgreSQL** regularly: `docker compose exec postgres pg_dump -U semaphore semaphore > backup.sql`
+- **Back up PostgreSQL** regularly: `docker compose exec -T postgres pg_dump -U semaphore semaphore > backup.sql`
+- **Back up uploaded files and clips** too: `docker compose cp backend:/app/backend/uploads ./uploads-backup`
+- **Keep your `.env`** with the backups
 - **Monitor disk usage** — PostgreSQL and uploads can grow over time
 
 ### Resource limits
@@ -742,6 +755,7 @@ services:
       - replay-data:/app/storage/replay-segments
     environment:
       REPLAY_SEGMENTS_PATH: /app/storage/replay-segments
+      REPLAY_CLIPS_PATH: /app/backend/uploads/replays  # inside the uploads volume
 
   recorder:
     image: ghcr.io/semaphore-chat/semaphore-chat-recorder:latest
@@ -807,12 +821,34 @@ If you're using the "Bring your own LiveKit" setup with a self-hosted LiveKit se
 
 ## Updating
 
-```bash
-docker compose pull
-docker compose up -d
-```
+1. Read the release's entry in the [changelog](https://github.com/semaphore-chat/semaphore-chat/blob/main/CHANGELOG.md), especially **Breaking changes / upgrade checklist**. Compose files don't update themselves: new settings have to be added to yours.
+2. [Back up](#data-persistence) the database.
+3. Update the server:
 
-The database schema is automatically updated on container startup.
+    ```bash
+    docker compose pull
+    docker compose up -d
+    ```
+
+4. Then update the apps (they offer it themselves).
+
+The database schema is updated when the backend starts. Keep your `postgres` image's major version: a data volume doesn't start on another one.
+
+### Coming to 0.18.0
+
+Add `VAPID_SUBJECT: ${VAPID_SUBJECT:-https://${HOST}}` under the backend's `environment` (for iPhone notifications), and if you run your own reverse proxy, raise its [request body limit](#large-uploads-behind-your-own-proxy).
+
+### Saved clips from an older copy of these examples
+
+Earlier versions of these examples had no `REPLAY_CLIPS_PATH` line, so saved clips were written outside the uploads volume and are lost when the backend container is recreated (which updating does). If your file has `REPLAY_SEGMENTS_PATH` but no `REPLAY_CLIPS_PATH`, do this **before** `docker compose pull` and `up`:
+
+1. `docker compose cp backend:/app/uploads/replays ./clips-backup`
+2. Add a volume for them: under the backend's `volumes` add `- clips:/app/uploads`, and under the top-level `volumes` add `clips:`.
+3. `docker compose up -d`
+4. `docker compose cp ./clips-backup/. backend:/app/uploads/replays`
+5. `docker compose exec -u root backend chown -R nestjs:nodejs /app/uploads`
+
+Don't add `REPLAY_CLIPS_PATH` to such an install: existing clips are looked up where they were written.
 
 ## Troubleshooting
 
@@ -851,13 +887,14 @@ Common causes:
 
 ### Containers won't start
 
-Try pulling fresh images and recreating:
+Read the logs first: the backend names the setting it refuses.
 
 ```bash
-docker compose down -v
-docker compose pull
-docker compose up -d
+docker compose ps
+docker compose logs backend
 ```
+
+Don't use `docker compose down -v` to fix a start-up problem: it deletes all your data.
 
 ## Next steps
 

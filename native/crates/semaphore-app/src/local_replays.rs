@@ -19,8 +19,15 @@
 //! Everything that waits for the disk runs off the UI thread.
 
 use crate::runtime::Activity;
+use crate::settings::VoiceSettings;
 use semaphore_core::Core;
-use semaphore_core::model::LocalReplayStatus;
+use semaphore_core::model::{
+    LOCAL_REPLAY_DEFAULT_MINUTES, LocalReplayStatus, ShareVideoFormat, local_replay_disk_cap,
+    local_replay_free_to_start, local_replay_minutes,
+};
+use semaphore_media_livekit::publish::{
+    ShareResolution, bounds, normalize_fps, screen_share_bitrate,
+};
 use semaphore_media_livekit::{
     LiveKitEngine, ReplayKeep, ReplayOptions, ReplaySnapshot, ReplayState, ReplayStatus,
 };
@@ -49,8 +56,8 @@ pub fn switched_on() -> bool {
     *ON.get_or_init(|| std::env::var(SWITCH_ENV).is_ok_and(|value| value == "1"))
 }
 
-/// The longest clip, in seconds: the longest preset.
-const LONGEST: u64 = 10 * 60;
+/// What the share's sound takes in a recording (`semaphore-media-livekit`'s replay encoder).
+const SHARE_SOUND_BPS: u64 = 128_000;
 /// How often the recording is looked at.
 const EVERY: Duration = Duration::from_millis(500);
 /// How long a capture waits for the end of a recording to be written.
@@ -68,6 +75,26 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// What this computer's settings say about recordings.
+#[derive(Clone, Copy)]
+struct Quality {
+    minutes: u32,
+    resolution: ShareResolution,
+    fps: u32,
+    audio: bool,
+}
+
+impl Default for Quality {
+    fn default() -> Self {
+        Self {
+            minutes: LOCAL_REPLAY_DEFAULT_MINUTES,
+            resolution: ShareResolution::default(),
+            fps: 30,
+            audio: true,
+        }
+    }
 }
 
 /// A recording's files as the engine gave them.
@@ -106,6 +133,8 @@ impl Kept for ReplayKeep {
 pub trait Recordings: Send + Sync {
     fn record(&self, options: Option<ReplayOptions>);
     fn set_voices(&self, on: bool);
+    /// Changes how much is kept, also by the recording that runs.
+    fn set_limits(&self, limits: Limits);
     fn status(&self) -> ReplayStatus;
     /// The running recording's files as they are now. Waits for the disk.
     fn snapshot(&self) -> Option<Taken>;
@@ -134,6 +163,10 @@ impl Recordings for LiveKitEngine {
 
     fn set_voices(&self, on: bool) {
         self.set_replay_voices(on);
+    }
+
+    fn set_limits(&self, limits: Limits) {
+        self.set_replay_limits(limits);
     }
 
     fn status(&self) -> ReplayStatus {
@@ -184,7 +217,7 @@ impl Drop for Files {
 pub struct Held {
     /// Which recording: it is the same for as long as the dialog is open.
     pub recording: u64,
-    /// Whole seconds of picture, at most ten minutes.
+    /// Whole seconds of picture, at most the length kept.
     pub seconds: u32,
     /// It is over: nothing more comes.
     pub ended: bool,
@@ -286,8 +319,12 @@ pub struct LocalReplays {
     drop_on: Handle,
     activity: Arc<Activity>,
     watching: Mutex<Option<Watching>>,
-    /// The preview last made: the player opens it by id while its dialog holds the files.
-    preview: Mutex<Option<(String, Weak<Snapshot>)>>,
+    /// The preview last made: the player opens it by id while its dialog holds the files. With
+    /// the minutes it covers.
+    preview: Mutex<Option<(String, Weak<Snapshot>, u32)>>,
+    /// How long a recording keeps, in minutes, and the share quality that is set. Held while the
+    /// engine is told the length, so that an older one can't arrive after a newer one.
+    quality: Mutex<Quality>,
     wake: tokio::sync::Notify,
     next: AtomicU64,
     closed: AtomicBool,
@@ -376,9 +413,31 @@ fn span(snapshot: &Snapshot, track: &Track) -> Option<(u64, u64)> {
     Some((files.first()?.first, files.last()?.last))
 }
 
-/// Whole seconds between the two times, at most [`LONGEST`].
-fn seconds_of(first: u64, last: u64) -> u32 {
-    (last.saturating_sub(first) / MICROS).min(LONGEST) as u32
+/// Whole seconds between the two times, at most `minutes` of them.
+fn seconds_of(first: u64, last: u64, minutes: u32) -> u32 {
+    (last.saturating_sub(first) / MICROS).min(u64::from(minutes) * 60) as u32
+}
+
+/// How much a recording that keeps `minutes` takes.
+fn limits(minutes: u32) -> Limits {
+    Limits {
+        keep: Duration::from_secs(u64::from(minutes) * 60),
+        max_total_bytes: local_replay_disk_cap(minutes),
+        min_free_to_start: local_replay_free_to_start(minutes),
+        ..Limits::default()
+    }
+}
+
+/// What a share at `width` x `height` and `fps` records, in bits a second.
+pub(crate) fn share_bits(width: u32, height: u32, fps: u32, audio: bool) -> u64 {
+    screen_share_bitrate(width, height, fps) + if audio { SHARE_SOUND_BPS } else { 0 }
+}
+
+/// [`share_bits`] for a quality from Settings; `None` for the source's own size, which isn't
+/// known before it is shared.
+pub fn quality_bits(resolution: ShareResolution, fps: u32, audio: bool) -> Option<u64> {
+    let (width, height) = bounds(resolution)?;
+    Some(share_bits(width, height, normalize_fps(fps), audio))
 }
 
 /// The range a part asks for, on the recording's clock. `newest` is the last picture's time.
@@ -503,6 +562,7 @@ impl LocalReplays {
             activity,
             watching: Mutex::default(),
             preview: Mutex::default(),
+            quality: Mutex::default(),
             wake: tokio::sync::Notify::new(),
             next: AtomicU64::new(1),
             closed: AtomicBool::new(false),
@@ -510,10 +570,55 @@ impl LocalReplays {
         })
     }
 
-    fn options(&self) -> ReplayOptions {
-        ReplayOptions {
+    /// Switches the engine's recording on, with the length as it is now, or off.
+    fn record(&self, on: bool) {
+        let quality = lock(&self.quality);
+        self.engine.record(on.then(|| ReplayOptions {
             folder: self.recordings.clone(),
-            limits: Limits::default(),
+            limits: limits(quality.minutes),
+        }));
+    }
+
+    /// How long a recording keeps, in minutes.
+    pub fn minutes(&self) -> u32 {
+        lock(&self.quality).minutes
+    }
+
+    /// The voice settings as they are now: the length takes hold at once, also in the recording
+    /// that runs and in an open capture dialog.
+    pub fn apply_settings(&self, voice: &VoiceSettings) {
+        let now = Quality {
+            minutes: local_replay_minutes(u64::from(voice.replay_minutes)),
+            resolution: voice.screen_share.resolution.resolution(),
+            fps: voice.screen_share.fps,
+            audio: voice.screen_share.audio,
+        };
+        {
+            let mut quality = lock(&self.quality);
+            let before = std::mem::replace(&mut *quality, now);
+            if before.minutes == now.minutes {
+                return;
+            }
+            self.engine.set_limits(limits(now.minutes));
+        }
+        if let Some(watching) = lock(&self.watching).as_ref() {
+            let _ = watching.changed.try_send(());
+        }
+        self.wake();
+    }
+
+    /// What a minute of the share takes, in bits a second: of the share that is running
+    /// (`sharing`), else of the quality set. `None` when neither says its size.
+    pub fn share_bits(&self, sharing: Option<ShareVideoFormat>) -> Option<u64> {
+        let quality = *lock(&self.quality);
+        match sharing {
+            Some(format) => Some(share_bits(
+                format.width,
+                format.height,
+                format.fps,
+                quality.audio,
+            )),
+            None => quality_bits(quality.resolution, quality.fps, quality.audio),
         }
     }
 
@@ -528,7 +633,7 @@ impl LocalReplays {
     /// Records from the next share on, sweeps what was left, and keeps core told until it goes.
     pub fn start(self: &Arc<Self>, core: Weak<Core>) {
         self.engine.set_voices(false);
-        self.engine.record(Some(self.options()));
+        self.record(true);
         if let Some(core) = core.upgrade() {
             core.set_local_replay(LocalReplayStatus::Off);
         }
@@ -574,7 +679,7 @@ impl LocalReplays {
         let allowed = !in_call || core.local_replay_allowed();
         if allowed != *recording {
             *recording = allowed;
-            self.engine.record(allowed.then(|| self.options()));
+            self.record(allowed);
         }
         let now = self.engine.status();
         let id = now.recording;
@@ -600,6 +705,7 @@ impl LocalReplays {
 
     /// Brings the watched recording's length up to date. Holds no files.
     fn look(&self, now: &ReplayStatus) {
+        let minutes = self.minutes();
         let Some((number, hold)) = lock(&self.watching).as_ref().map(|watching| {
             let hold = watching.bound.as_ref().map(|bound| bound.hold.clone());
             (watching.number, hold)
@@ -615,7 +721,7 @@ impl LocalReplays {
                 });
                 Some((
                     hold,
-                    Some(seconds_of(first, last)),
+                    Some(seconds_of(first, last, minutes)),
                     now.state != ReplayState::Recording,
                 ))
             }),
@@ -639,7 +745,7 @@ impl LocalReplays {
                 });
                 Some((
                     hold.clone(),
-                    span.map(|(first, last)| seconds_of(first, last)),
+                    span.map(|(first, last)| seconds_of(first, last, minutes)),
                     !(same && now.state == ReplayState::Recording),
                 ))
             }
@@ -685,26 +791,22 @@ impl LocalReplays {
         (watch, receiver)
     }
 
-    /// A preview of `files`, the last ten minutes of them, registered for the player. Reads the
+    /// A preview of `files`, the length kept of them, registered for the player. Reads the
     /// disk: not for a UI thread.
     pub fn prepare_preview(&self, files: Arc<Files>) -> Result<TrimSnapshot, ClipError> {
         let snapshot = files.snapshot().clone();
         let (_, newest) = files.video().ok_or(ClipError::NoVideo)?;
+        let minutes = self.minutes();
         let preview = Preview::open(
             snapshot.clone(),
-            &clip_options(
-                Part::Last {
-                    minutes: (LONGEST / 60) as u32,
-                },
-                newest,
-            ),
+            &clip_options(Part::Last { minutes }, newest),
         )?;
         let info = preview.info();
         let id = format!(
             "{PREVIEW_PREFIX}{}",
             self.next.fetch_add(1, Ordering::Relaxed)
         );
-        *lock(&self.preview) = Some((id.clone(), Arc::downgrade(&snapshot)));
+        *lock(&self.preview) = Some((id.clone(), Arc::downgrade(&snapshot), minutes));
         Ok(TrimSnapshot {
             id,
             files,
@@ -721,17 +823,12 @@ impl LocalReplays {
     /// Opens the preview the player was given. `None` once its dialog let go of it. Reads the
     /// disk: the player's own thread calls it.
     pub fn open_preview(&self, id: &str) -> Option<Result<Preview, ClipError>> {
-        let snapshot = lock(&self.preview)
+        let (snapshot, minutes) = lock(&self.preview)
             .as_ref()
-            .filter(|(known, _)| known == id)
-            .and_then(|(_, snapshot)| snapshot.upgrade())?;
+            .filter(|(known, ..)| known == id)
+            .and_then(|(_, snapshot, minutes)| Some((snapshot.upgrade()?, *minutes)))?;
         let newest = span(&snapshot, &Track::Video)?.1;
-        let options = clip_options(
-            Part::Last {
-                minutes: (LONGEST / 60) as u32,
-            },
-            newest,
-        );
+        let options = clip_options(Part::Last { minutes }, newest);
         Some(Preview::open(snapshot, &options))
     }
 
