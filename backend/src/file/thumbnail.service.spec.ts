@@ -77,6 +77,17 @@ describe('ThumbnailService', () => {
       expect(result).toBe('uploads/thumbnails/file-abc-123.jpg');
     });
 
+    it('takes the first picture when the video ends before the seek', async () => {
+      // ffmpeg succeeds and writes nothing then, as this mock does
+      await service.generateVideoThumbnail(filePath, fileId);
+
+      const [seeked, first] = mockFfmpegProvider.run.mock.calls.map(
+        ([args]) => args as string[],
+      );
+      expect(seeked.slice(0, 2)).toEqual(['-ss', '1']);
+      expect(first).toEqual(seeked.slice(2));
+    });
+
     it('should return null when ensureDirectory fails', async () => {
       storageService.ensureDirectory.mockRejectedValueOnce(
         new Error('Permission denied'),
@@ -513,7 +524,8 @@ describe('ThumbnailService', () => {
       finishFirst();
       await expect(first).resolves.toBe('uploads/thumbnails/a.jpg');
       await expect(second).resolves.toBe('uploads/thumbnails/b.jpg');
-      expect(mockFfmpegProvider.run).toHaveBeenCalledTimes(2);
+      // Two each: this mock writes no picture, so each asks for the first one
+      expect(mockFfmpegProvider.run).toHaveBeenCalledTimes(4);
     });
   });
 });

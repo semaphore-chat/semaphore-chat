@@ -274,6 +274,12 @@ describe('Uploaded clips (e2e)', () => {
     const res = await register('maker', { fileId }).expect(201);
 
     expect(res.body).toMatchObject({ durationSeconds: 1, hasThumbnail: true });
+    // It ends before the second the picture is normally taken at
+    await f
+      .http()
+      .get(`/api/file/${fileId}/thumbnail`)
+      .set('Authorization', f.bearer('maker'))
+      .expect(200);
   });
 
   it.each(['aac', 'silent'])('takes the %s file', async (name) => {

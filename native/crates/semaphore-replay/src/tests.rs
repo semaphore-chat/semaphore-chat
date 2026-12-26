@@ -457,7 +457,11 @@ fn nothing_of_the_sound_outside_the_chosen_part_is_in_the_file() {
     let (start, end) = (hidden, hidden + chosen);
     // All the packets: the hidden stretch, the chosen one and at most one packet more.
     assert!((end..end + 2 * PACKET_FRAMES).contains(&(all.len() / 2)));
-    let peak = |from: usize, to: usize| all[from * 2..to * 2].iter().fold(0f32, |m, s| m.max(s.abs()));
+    let peak = |from: usize, to: usize| {
+        all[from * 2..to * 2]
+            .iter()
+            .fold(0f32, |m, s| m.max(s.abs()))
+    };
     // The last packet before the start holds a little of the chosen sound's own onset.
     let before = peak(0, start - PACKET_FRAMES);
     assert!(before < 0.001, "before the start: {before}");
@@ -467,7 +471,10 @@ fn nothing_of_the_sound_outside_the_chosen_part_is_in_the_file() {
     let (_, played) = pictures(Media::open(Preview::open(snapshot, &clip).unwrap()).unwrap());
     let file = &all[(start + 480) * 2..(end - 480) * 2];
     let want = &played[480 * 2..(chosen - 480) * 2];
-    let worst = file.iter().zip(want).fold(0f32, |m, (a, b)| m.max((a - b).abs()));
+    let worst = file
+        .iter()
+        .zip(want)
+        .fold(0f32, |m, (a, b)| m.max((a - b).abs()));
     assert!(worst < 0.05, "chosen part: {worst}");
     assert!(!info.has_voices, "heard only in the hidden part");
 }

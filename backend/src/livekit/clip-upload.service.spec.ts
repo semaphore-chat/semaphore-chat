@@ -33,7 +33,9 @@ describe('ClipUploadService reading a file', () => {
       const path = args[args.length - 1];
       read.push({ path, bytes: readFileSync(path, 'utf8') });
       if (args.includes('json')) return Promise.resolve(STREAMS);
-      return Promise.resolve(args.includes('-ignore_editlist') ? packets : shown);
+      return Promise.resolve(
+        args.includes('-ignore_editlist') ? packets : shown,
+      );
     });
     saved = jest.fn().mockResolvedValue({ id: 'clip-1' });
     getReadStream = jest.fn(() => Promise.resolve(Readable.from(['video'])));
