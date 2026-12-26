@@ -38,7 +38,8 @@ import app.semaphorechat.android.kit.LocalSheetWatch
 import kotlinx.coroutines.delay
 
 // The most the replay card takes of the height beside the system bars and the keyboard, the least
-// it is given, and the height under which it says its short form.
+// it is given, and the height under which it says its short form (counted in text sizes: at a
+// large font there is less room for it).
 private const val NOTICE_SHARE = 1f / 3
 private val NOTICE_LEAST = 64.dp
 private val SHORT_ROOM = 480.dp
@@ -88,7 +89,7 @@ fun TopChromeLayout(
         }
         val room = (constraints.maxHeight - insets.getTop(this) - insets.getBottom(this)).coerceAtLeast(0)
         val limit = (room * share).toInt()
-        val short = keyboard.getBottom(this) > 0 || room < SHORT_ROOM.roundToPx()
+        val short = keyboard.getBottom(this) > 0 || room / fontScale < SHORT_ROOM.toPx()
         val rows = subcompose(TopSlot.Chrome) {
             RowsAroundNotice(
                 limit = limit,

@@ -433,7 +433,7 @@ val SETTINGS_STORIES: List<Story> = listOf(
     Story("settings-privacy-held-off") { Privacy(PrivacyModel(ready = true, on = false, heldOff = true)) },
     Story("settings-privacy-replay-on") { Privacy(replayPrivacy(on = true)) },
     Story("settings-privacy-replay-saving") { Privacy(replayPrivacy(on = true, saving = true)) },
-    Story("settings-privacy-replay-failed") { Privacy(replayPrivacy(problem = "Couldn't save. Your setting wasn't changed.")) },
+    Story("settings-privacy-replay-failed") { Privacy(replayPrivacy(problem = "Couldn't save the setting. Try again.")) },
     Story("settings-privacy-replay-unavailable") {
         Privacy(replayPrivacy(available = false, problem = "This server needs an update before you can turn this on."))
     },

@@ -1393,7 +1393,7 @@ that field.
 |`onClose`|a function|none|Adds a Dismiss button. Without it the alert cannot be dismissed.|
 |`announce`|true, false|true|Whether screen readers speak it when it appears.|
 |`oneLine`|true, false|false|One line, for the banner row while a phone's on-screen keyboard is up: the title and the text run together and are cut with an ellipsis; the actions and Dismiss stay beside them. The whole text stays in the alert for screen readers. The Android kit has it too.|
-|`compact`|true, false|false|Where height is short (Android kit only so far): the text takes two lines at most, cut at its end, with `action` (drawn as its `icon` when it has one, the label said for it) and Dismiss beside it.|
+|`compact`|true, false|false|Where height is short (Android kit only so far): tight padding, with `action` (drawn as its `icon` when it has one, the label said for it) and Dismiss beside it.|
 
 `warning` and `danger` interrupt screen readers when they appear. `info` and
 `success` wait for a pause. Screen readers speak a live message when it shows
@@ -1406,6 +1406,7 @@ Stories: `kit-alert--severities`, `kit-alert--severities-light`,
 `kit-alert--long-text`, `kit-alert--secondary-action`,
 `kit-alert--secondary-action-light`, `kit-alert--secondary-action-long`,
 `kit-alert--secondary-action-one-long`, `kit-alert--one-line`, `kit-alert--one-line-light`.
+The Android kit's compact form is its story `kit-alert-compact`.
 
 ## LoadState
 

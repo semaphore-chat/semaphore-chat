@@ -196,10 +196,8 @@ class TopChromeLayoutRobolectricTest {
         rule.onNodeWithContentDescription(KitText.DISMISS).assertIsDisplayed()
         val card = bounds("card")
         assertTrue("the card takes at most a third: $card", card.height <= window.height / 3 + 1)
-        // Without the keyboard the sentences are said in full; with it, core's one line.
-        rule.onNodeWithText("Replay includes voices:", substring = true).let {
-            if (keyboard > 0) it.assertIsDisplayed() else it.assertDoesNotExist()
-        }
+        // There is little height at this font size: core's one line, with or without the keyboard.
+        rule.onNodeWithText("Replay includes voices:", substring = true).assertIsDisplayed()
     }
 
     @Test
@@ -209,6 +207,20 @@ class TopChromeLayoutRobolectricTest {
     @Test
     @Config(qualifiers = "w360dp-h800dp-xhdpi")
     fun theReplayCardLeavesMuteAndLeaveOverTheKeyboard() = muteAndLeaveStayWholeUnderTheReplayCard(keyboard = 640)
+
+    @Test
+    @Config(qualifiers = "w360dp-h800dp-xhdpi")
+    fun theReplayCardSaysEachPersonWhereThereIsHeightForIt() {
+        show(statusBar = 48) {
+            Themed {
+                val items = listOf(ReplayNoticeItem("mike", "Mike's replay includes voices"))
+                TopChromeLayout(chrome = {}, notice = { short -> ReplayNotices(items, "the line", {}, {}, short = short) }) {
+                    Box(Modifier.fillMaxSize())
+                }
+            }
+        }
+        rule.onNodeWithText("Mike's replay includes voices").assertIsDisplayed()
+    }
 
     // Without the keyboard there is room for a ringing call with its buttons.
     @Test
