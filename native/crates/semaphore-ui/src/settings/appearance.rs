@@ -26,6 +26,7 @@ use semaphore_core::model::{
 };
 use semaphore_design::lounge::{RADIUS_FULL, RADIUS_MD, RADIUS_SM};
 use semaphore_design::{Intensity, LoungeIcon, Mode, Rgba, Shade};
+use std::cell::Cell;
 
 /// The base colours offered: the design default, then the old accents' primaries, so a colour
 /// picked on an older client shows as picked here.
@@ -109,6 +110,9 @@ pub(super) struct CustomFields {
     background: Entity<ColourField>,
     accent: Entity<ColourField>,
     pub(super) shade: Entity<SelectState<Vec<SharedString>>>,
+    /// The row of the stored shade last given to `shade`. Its index is also the open list's
+    /// cursor, so it's set only when the stored shade changes.
+    shade_row: Cell<Option<usize>>,
 }
 
 impl CustomFields {
@@ -196,6 +200,7 @@ impl CustomFields {
                 background,
                 accent,
                 shade,
+                shade_row: Cell::new(None),
             },
             [one, two, three],
         )
@@ -714,9 +719,11 @@ impl AppearanceSettings {
         let row = themes::shades(mode)
             .iter()
             .position(|shade| *shade == look.shade);
-        fields.shade.update(cx, |select, cx| {
-            select.set_selected_index(row.map(|row| IndexPath::default().row(row)), window, cx)
-        });
+        if fields.shade_row.replace(row) != row {
+            fields.shade.update(cx, |select, cx| {
+                select.set_selected_index(row.map(|row| IndexPath::default().row(row)), window, cx)
+            });
+        }
         let shade = SelectField::new(
             SharedString::from(format!("{prefix}-shade")),
             &fields.shade,

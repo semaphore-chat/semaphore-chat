@@ -15,7 +15,7 @@ use gpui_kit::{
     AppContext as _, Bounds, Context, EventEmitter, Point, Render, Window, WindowBounds,
     WindowOptions, px, size,
 };
-use gpui_kit::{ElementId, TestAppContext};
+use gpui_kit::{ElementId, Focusable as _, TestAppContext};
 use semaphore_core::model::{
     AccentColor, Appearance, AppearancePatch, AppearanceView, ErrorView, PrivacyView, SessionRow,
     ThemeIntensity, ThemeMode,
@@ -1719,4 +1719,33 @@ fn a_refused_change_says_so_and_tries_again(cx: &mut TestAppContext) {
         })
     });
     assert!(rig.has(cx, "appearance-save-failed"));
+    rig.click(cx, "appearance-save-failed-action");
+    assert_eq!(rig.events(), [AppearanceEvent::RetrySave]);
+}
+
+/// The open list's cursor is the keyboard's: a redraw must not put it back on the stored shade.
+#[gpui_kit::test]
+fn the_shade_list_is_picked_from_with_the_arrow_keys(cx: &mut TestAppContext) {
+    let rig = themed_tab(cx, themed(None, None));
+    rig.with(cx, |view, window, cx| {
+        let shade = view.read(cx).custom[0].shade.clone();
+        shade.focus_handle(cx).focus(window, cx);
+    });
+    for key in ["enter", "down", "down", "enter"] {
+        cx.simulate_keystrokes(rig.window, key);
+        rig.with(cx, |view, _, cx| view.update(cx, |_, cx| cx.notify()));
+    }
+    let shade = semaphore_core::model::themes::shades(ThemeMode::Dark)[2].to_owned();
+    let look = themed(None, None)
+        .editable_look(ThemeMode::Dark)
+        .expect("themes");
+    assert_eq!(
+        rig.events(),
+        [AppearanceEvent::Update(AppearancePatch {
+            custom_dark: Some(CustomPick::Look {
+                look: CustomLook { shade, ..look }
+            }),
+            ..AppearancePatch::default()
+        })]
+    );
 }
