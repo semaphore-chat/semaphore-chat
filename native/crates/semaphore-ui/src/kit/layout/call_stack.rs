@@ -1,5 +1,9 @@
 //! CallStack and the three-islands call slot (`frontend/src/kit/layout/CallStack.tsx`).
 
+use crate::kit::lounge::card_paint;
+use crate::kit::surface::Surface;
+use crate::theme::Sem;
+use crate::theme::color::hsla_of;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -63,6 +67,12 @@ impl CallStack {
     }
 }
 
+/// Whether the frame is a colour or a gradient of its own, not the plain ground: then no colour
+/// painted over the call's corners matches what is behind them (the islands' shadows lie on it).
+pub(crate) fn framed(sem: &Sem) -> bool {
+    sem.roles.frame != sem.roles.ground || sem.roles.frame_end != sem.roles.ground
+}
+
 /// Paints `behind` outside a `RADIUS_CARD` outline over its parent's whole box: a border whose
 /// inner edge is the rounded outline, wide enough to reach the corners, clipped to the box by the
 /// parent. Draws nothing over the inside, and takes no input.
@@ -101,7 +111,7 @@ impl CallSlot {
     /// The slot's pieces, each a direct child of the template's column (a flex column of definite
     /// height), so the surface's share resolves against the column: the web's `40cqh` of the grid.
     /// The first piece is a gutter below what is above it.
-    pub(crate) fn into_parts(self, behind: Hsla) -> Vec<AnyElement> {
+    pub(crate) fn into_parts(self, sem: &Sem) -> Vec<AnyElement> {
         let top = match &self {
             CallSlot::Stack(stack) => stack.top.clone(),
             CallSlot::Bar(_) => None,
@@ -162,6 +172,12 @@ impl CallSlot {
                     .mt(px(LAYOUT_GUTTER))
                     .overflow_hidden()
                     .rounded(px(RADIUS_CARD))
+                    // On a colored frame nothing may be painted over the corners, so the fill is
+                    // drawn here, rounded, and the card inside draws none
+                    // (`Card::fill_from_call_slot`).
+                    .when(framed(sem), |slot| {
+                        slot.bg(hsla_of(card_paint(sem, Surface::Ground).0))
+                    })
                     .child(
                         div()
                             .id("kit-call-surface-scroll")
@@ -173,8 +189,9 @@ impl CallSlot {
                             .child(surface),
                     )
                     // The card inside has rounded corners; the scroll box keeps them. GPUI clips
-                    // to rectangles only, so the corners are painted over in the colour behind.
-                    .child(corner_mask(behind))
+                    // to rectangles only, so on a plain ground the corners are painted over in
+                    // the colour behind.
+                    .when(!framed(sem), |slot| slot.child(corner_mask(sem.role.frame)))
                     .children(measure())
                     .into_any_element(),
                 bar(element, SPACE_SM, false),

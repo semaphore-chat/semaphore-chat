@@ -50,6 +50,7 @@ mod tests {
 
     fn view(state: LoadState, load_remote_content: bool) -> AppearanceView {
         AppearanceView {
+            save_failed: false,
             state,
             appearance: Appearance {
                 load_remote_content,

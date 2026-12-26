@@ -8301,6 +8301,7 @@ dependencies = [
  "jiff",
  "log",
  "proptest",
+ "semaphore-design",
  "semaphore-wire",
  "serde",
  "serde_json",

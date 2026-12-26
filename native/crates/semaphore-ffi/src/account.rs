@@ -3,9 +3,9 @@
 use crate::SemaphoreCore;
 use semaphore_core::CoreError;
 use semaphore_core::model::{
-    AccentColor, Appearance, AppearancePatch, AppearanceView, InstancePermissionsView, LoadState,
-    PendingOff, PrivacyView, Rgb, SessionRow, SessionsView, SignInMethodsView, ThemeIntensity,
-    ThemeMode,
+    AccentColor, Appearance, AppearancePatch, AppearanceView, CustomLook, CustomPick,
+    InstancePermissionsView, LoadState, PendingOff, PrivacyView, Rgb, SessionRow, SessionsView,
+    SignInMethodsView, ThemeIntensity, ThemeMode, ThemePick, ThemeSettings,
 };
 
 #[uniffi::remote(Record)]
@@ -91,6 +91,40 @@ pub struct Appearance {
     pub base: Rgb,
     pub match_system: bool,
     pub load_remote_content: bool,
+    #[uniffi(default = None)]
+    pub themes: Option<ThemeSettings>,
+}
+
+#[uniffi::remote(Record)]
+pub struct CustomLook {
+    pub base: Rgb,
+    pub accent: Rgb,
+    pub tint_hundredths: u16,
+    pub shade: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct ThemeSettings {
+    pub dark: Option<String>,
+    pub light: Option<String>,
+    pub custom_base: Rgb,
+    pub custom_intensity: ThemeIntensity,
+    pub custom_dark: Option<CustomLook>,
+    pub custom_light: Option<CustomLook>,
+    #[uniffi(default = None)]
+    pub served_mode: Option<ThemeMode>,
+}
+
+#[uniffi::remote(Enum)]
+pub enum ThemePick {
+    Custom,
+    Named { id: String },
+}
+
+#[uniffi::remote(Enum)]
+pub enum CustomPick {
+    Reset,
+    Look { look: CustomLook },
 }
 
 #[uniffi::remote(Record)]
@@ -101,12 +135,22 @@ pub struct AppearancePatch {
     pub base: Option<Rgb>,
     pub match_system: Option<bool>,
     pub load_remote_content: Option<bool>,
+    #[uniffi(default = None)]
+    pub dark_theme: Option<ThemePick>,
+    #[uniffi(default = None)]
+    pub light_theme: Option<ThemePick>,
+    #[uniffi(default = None)]
+    pub custom_dark: Option<CustomPick>,
+    #[uniffi(default = None)]
+    pub custom_light: Option<CustomPick>,
 }
 
 #[uniffi::remote(Record)]
 pub struct AppearanceView {
     pub state: LoadState,
     pub appearance: Appearance,
+    #[uniffi(default = false)]
+    pub save_failed: bool,
 }
 
 #[uniffi::remote(Record)]
@@ -179,6 +223,11 @@ impl SemaphoreCore {
 
     pub async fn update_appearance(&self, patch: AppearancePatch) -> Result<(), CoreError> {
         self.run(move |core| async move { core.update_appearance(patch).await })
+            .await
+    }
+
+    pub async fn retry_appearance_save(&self) -> Result<(), CoreError> {
+        self.run(move |core| async move { core.retry_appearance_save().await })
             .await
     }
 }

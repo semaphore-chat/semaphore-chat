@@ -245,13 +245,13 @@ async fn update_settings(State(inner): State<Arc<Inner>>, body: Bytes) -> Respon
     if let Some(value) = dto.friend_request_notifications {
         row.friend_request_notifications = value;
     }
-    if let Some(value) = dto.dnd_end_time {
+    if let Some(value) = dto.dnd_end_time.flatten() {
         row.dnd_end_time = Some(value.into());
     }
-    if let Some(value) = dto.dnd_start_time {
+    if let Some(value) = dto.dnd_start_time.flatten() {
         row.dnd_start_time = Some(value.into());
     }
-    if let Some(value) = dto.dnd_timezone {
+    if let Some(value) = dto.dnd_timezone.flatten() {
         row.dnd_timezone = Some(value.into());
     }
     if let Some(value) = dto.do_not_disturb {

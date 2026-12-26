@@ -18,11 +18,20 @@ use crate::voice::{VideoFrames, test_card};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{
-    AccentColor, Appearance, AppearanceView, CAMERA_TEST_TRACK_SID, LoadState,
-    NotificationSettings, NotificationSettingsView, PrivacyView, SessionRow, SessionsView,
-    SignInMethodsView, ThemeIntensity, ThemeMode,
+    AccentColor, Appearance, AppearanceView, CAMERA_TEST_TRACK_SID, CustomLook, LoadState,
+    NotificationSettings, NotificationSettingsView, PrivacyView, Rgb, SessionRow, SessionsView,
+    SignInMethodsView, ThemeIntensity, ThemeMode, ThemeSettings,
 };
 use semaphore_design::{Intensity, Mode};
+
+/// A story at a phone-narrow width.
+struct Narrow(AnyView);
+
+impl Render for Narrow {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().w(px(360.)).h_full().child(self.0.clone())
+    }
+}
 
 const MIN: i64 = 60 * 1000;
 const DAY: i64 = 24 * 60 * MIN;
@@ -193,6 +202,7 @@ fn appearance_view(
 ) -> AppearanceView {
     AppearanceView {
         state: LoadState::Ready,
+        save_failed: false,
         appearance: Appearance {
             mode,
             accent,
@@ -200,6 +210,7 @@ fn appearance_view(
             base: accent.primary(),
             match_system: false,
             load_remote_content: true,
+            themes: None,
         },
     }
 }
@@ -259,6 +270,45 @@ fn language_story(
 
 fn appearance_story(view: AppearanceView, window: &mut Window, cx: &mut App) -> AnyView {
     zoomed_appearance_story(view, crate::zoom::DEFAULT_ZOOM, window, cx)
+}
+
+/// A server with themes: the picks of each mode.
+fn themed_view(mode: ThemeMode, dark: Option<&str>, light: Option<&str>) -> AppearanceView {
+    let mut view = appearance_view(mode, AccentColor::Purple, ThemeIntensity::Minimal);
+    view.appearance.themes = Some(ThemeSettings {
+        dark: dark.map(str::to_owned),
+        light: light.map(str::to_owned),
+        custom_base: AccentColor::Purple.primary(),
+        custom_intensity: ThemeIntensity::Minimal,
+        custom_dark: None,
+        custom_light: None,
+        served_mode: None,
+    });
+    view
+}
+
+fn custom_look(base: &str, accent: &str, tint_hundredths: u16, shade: &str) -> CustomLook {
+    CustomLook {
+        base: Rgb::parse(base).expect("a color"),
+        accent: Rgb::parse(accent).expect("a color"),
+        tint_hundredths,
+        shade: shade.into(),
+    }
+}
+
+/// The dark custom look, with an accent too close to its background, so the line shows.
+fn custom_view() -> AppearanceView {
+    let mut view = themed_view(ThemeMode::Dark, None, Some("fresh-paint"));
+    if let Some(own) = &mut view.appearance.themes {
+        own.custom_dark = Some(custom_look("#101418", "#151a22", 260, "rich"));
+    }
+    view
+}
+
+/// The appearance tab drawn in the theme its view stands for.
+fn themed_story(view: AppearanceView, window: &mut Window, cx: &mut App) -> AnyView {
+    theme::apply(super::theme_input(&view.appearance, Mode::Dark), cx);
+    appearance_story(view, window, cx)
 }
 
 fn zoomed_appearance_story(
@@ -765,6 +815,7 @@ pub fn stories() -> Vec<Story> {
             appearance_story(
                 AppearanceView {
                     state: LoadState::Ready,
+                    save_failed: false,
                     appearance: Appearance::default(),
                 },
                 window,
@@ -784,6 +835,54 @@ pub fn stories() -> Vec<Story> {
                 appearance_view(ThemeMode::Dark, AccentColor::Rose, ThemeIntensity::Vibrant);
             view.appearance.base = semaphore_core::model::Rgb::parse("#e0457b").expect("a colour");
             appearance_story(view, window, cx)
+        }),
+        Story::new("settings-appearance-themes", |_, window, cx| {
+            themed_story(
+                themed_view(ThemeMode::Dark, Some("blue-hour"), Some("fresh-paint")),
+                window,
+                cx,
+            )
+        }),
+        Story::new("settings-appearance-themes-light", |_, window, cx| {
+            themed_story(
+                themed_view(ThemeMode::Light, Some("blue-hour"), Some("fire-truck")),
+                window,
+                cx,
+            )
+        }),
+        Story::new(
+            "settings-appearance-themes-match-system",
+            |_, window, cx| {
+                let mut view =
+                    themed_view(ThemeMode::Dark, Some("ember"), Some("permanent-marker"));
+                view.appearance.match_system = true;
+                themed_story(view, window, cx)
+            },
+        ),
+        Story::new("settings-appearance-themes-custom", |_, window, cx| {
+            themed_story(custom_view(), window, cx)
+        }),
+        Story::new(
+            "settings-appearance-themes-custom-untouched",
+            |_, window, cx| themed_story(themed_view(ThemeMode::Light, None, None), window, cx),
+        ),
+        Story::new("settings-appearance-themes-save-failed", |_, window, cx| {
+            let mut view = themed_view(ThemeMode::Dark, Some("midnight"), None);
+            view.save_failed = true;
+            themed_story(view, window, cx)
+        }),
+        Story::new("settings-appearance-themes-unknown", |_, window, cx| {
+            themed_story(
+                themed_view(ThemeMode::Dark, Some("from-the-future"), None),
+                window,
+                cx,
+            )
+        }),
+        Story::new("settings-appearance-themes-narrow", |_, window, cx| {
+            let view = custom_view();
+            theme::apply(super::theme_input(&view.appearance, Mode::Dark), cx);
+            let tab = appearance_story(view, window, cx);
+            cx.new(|_| Narrow(tab)).into()
         }),
         Story::new("settings-appearance-loading", |_, window, cx| {
             appearance_story(AppearanceView::default(), window, cx)
