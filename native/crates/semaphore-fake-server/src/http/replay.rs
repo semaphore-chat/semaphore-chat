@@ -162,21 +162,24 @@ async fn capture(State(inner): State<Arc<Inner>>, body: Bytes) -> Response {
     answer(&inner, StatusCode::CREATED, result)
 }
 
-/// `GET replay/stream` ("Download only"): `StreamReplayDto` requires `durationMinutes`, one of
-/// 1, 2, 5 or 10 (a query string, converted to a number); then the last minutes as an MP4
-/// attachment, kept nowhere.
+/// `GET replay/stream` ("Download only"): `StreamReplayDto` takes a range (`startSeconds` and
+/// `endSeconds`) or else requires `durationMinutes`, one of 1, 2, 5 or 10 (a query string,
+/// converted to a number); then that part as an MP4 attachment, kept nowhere.
 async fn stream(
     State(inner): State<Arc<Inner>>,
     axum::extract::RawQuery(query): axum::extract::RawQuery,
 ) -> Response {
-    let minutes = query
-        .as_deref()
-        .unwrap_or("")
-        .split('&')
-        .find_map(|pair| pair.strip_prefix("durationMinutes="))
-        .and_then(|value| value.parse::<i64>().ok())
-        .filter(|minutes| [1, 2, 5, 10].contains(minutes));
-    if minutes.is_none() {
+    let value = |name: &str| {
+        query
+            .as_deref()
+            .unwrap_or("")
+            .split('&')
+            .find_map(|pair| pair.strip_prefix(name)?.strip_prefix('='))
+    };
+    let range = value("startSeconds").is_some() && value("endSeconds").is_some();
+    let minutes = value("durationMinutes").map(|value| value.parse::<i64>().ok());
+    let preset = minutes.is_some_and(|m| m.is_some_and(|m| [1, 2, 5, 10].contains(&m)));
+    if !preset && (minutes.is_some() || !range) {
         return invalid("Duration must be 1, 2, 5, or 10 minutes");
     }
     match calls::stream_replay(&inner) {
