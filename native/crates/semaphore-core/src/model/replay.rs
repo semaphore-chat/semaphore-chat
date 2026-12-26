@@ -60,8 +60,7 @@ pub fn clip_not_posted_line(reason: &str) -> String {
     format!("Your clip was saved to your library but not posted: {reason}")
 }
 
-/// Said before an upload the server would refuse for its size. Sizes are rounded up to a whole
-/// The same when the server refused the size and its limit isn't known.
+/// As [`clip_too_large_line`], when the server refused the size and its limit isn't known.
 pub fn clip_size_refused_line(size_bytes: u64) -> String {
     format!(
         "This clip is {} MB, and this server doesn't take a file that large. Download it, or trim it.",
@@ -69,6 +68,7 @@ pub fn clip_size_refused_line(size_bytes: u64) -> String {
     )
 }
 
+/// Said before an upload the server would refuse for its size. Sizes are rounded up to a whole
 /// megabyte, so a clip just over the limit doesn't read as the limit itself.
 pub fn clip_too_large_line(size_bytes: u64, limit_bytes: u64) -> String {
     const MB: u64 = 1024 * 1024;
