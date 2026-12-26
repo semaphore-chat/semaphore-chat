@@ -738,7 +738,10 @@ impl ServerRoot {
         let wait = ReplayWait::default();
         let task_wait = wait.clone();
         let options = files::SaveOptions {
-            data_dir: self.services.as_ref().map(|services| services.data_dir.clone()),
+            data_dir: self
+                .services
+                .as_ref()
+                .map(|services| services.data_dir.clone()),
             ..files::SaveOptions::default()
         };
         let abort = exec.run_abortable(
