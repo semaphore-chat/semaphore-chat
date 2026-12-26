@@ -91,7 +91,11 @@ impl LocalTrackPublication {
             return Ok(());
         };
         let sender = transceiver.sender();
+        // The sender says what is really being sent: the options can be ahead of it.
         let mut parameters = sender.parameters();
+        if parameters.encodings.iter().all(|encoding| encoding.max_bitrate == Some(max_bitrate)) {
+            return Ok(());
+        }
         for encoding in &mut parameters.encodings {
             encoding.max_bitrate = Some(max_bitrate);
         }

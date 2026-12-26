@@ -144,19 +144,16 @@ impl Inner {
         }
     }
 
-    /// Puts the published mic on the rate it should be at. Its sound is not interrupted.
+    /// Puts the published mic's sender on the rate it should be at. Its sound is not
+    /// interrupted. The vendored call changes only a sender that is at another rate.
     pub(super) fn apply_mic_bitrate(&self, room: &Room) {
+        let _order = lock(&self.bitrate_order);
         let bitrate = lock(&self.wanted).mic_bitrate();
         for publication in room.local_participant().track_publications().values() {
-            let asked = publication
-                .publish_options()
-                .audio_encoding
-                .map(|encoding| encoding.max_bitrate);
             if publication.source() == TrackSource::Microphone
-                && asked != Some(bitrate)
                 && let Err(error) = publication.set_audio_max_bitrate(bitrate)
             {
-                // The next join picks it up.
+                // The next publish or change tries again.
                 log::warn!("changing the mic's bitrate failed: {error:?}");
             }
         }

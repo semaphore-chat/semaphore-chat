@@ -1563,7 +1563,7 @@ diff -ruN a/src/rtc_engine/rtc_session.rs b/src/rtc_engine/rtc_session.rs
 +}
 --- a/src/room/publication/local.rs
 +++ b/src/room/publication/local.rs
-@@ -78,6 +78,26 @@
+@@ -78,6 +78,30 @@
          self.local.publish_options.lock().clone()
      }
  
@@ -1580,7 +1580,11 @@ diff -ruN a/src/rtc_engine/rtc_session.rs b/src/rtc_engine/rtc_session.rs
 +            return Ok(());
 +        };
 +        let sender = transceiver.sender();
++        // The sender says what is really being sent: the options can be ahead of it.
 +        let mut parameters = sender.parameters();
++        if parameters.encodings.iter().all(|encoding| encoding.max_bitrate == Some(max_bitrate)) {
++            return Ok(());
++        }
 +        for encoding in &mut parameters.encodings {
 +            encoding.max_bitrate = Some(max_bitrate);
 +        }

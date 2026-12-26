@@ -161,7 +161,11 @@ impl State {
     }
 }
 
-/// A join waits no longer than this for a channel it doesn't have yet: the call matters more.
+/// Once the call token is back, a join waits no longer than this for a channel it doesn't have
+/// yet: the call matters more. A rate that comes later is read again and applied to the call.
+const CHANNEL_BITRATE_GRACE: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// The longest one read of a channel's bitrate takes.
 const CHANNEL_BITRATE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// A token refusal no retry can change: access to the room is gone (403: banned, removed, the
@@ -368,6 +372,25 @@ impl Core {
                 None
             }
             Err(_) => None,
+        }
+    }
+
+    /// The join went ahead without the channel's answer: asks again, for the running call.
+    pub(crate) async fn read_channel_bitrate(&self) {
+        let Some(channel_id) = self.read(|state| state.voice.channel_id.clone()) else {
+            return;
+        };
+        let room = VoiceRoom::Channel {
+            channel_id: channel_id.clone(),
+            community_id: None,
+        };
+        if let Some(kbps) = self.unlisted_channel_bitrate(&room).await {
+            self.write(|state, _| {
+                // A change heard meanwhile is newer than this answer.
+                if state.w4_platform.channel_kbps.is_none() {
+                    state.channel_bitrate_seen(&channel_id, Some(kbps));
+                }
+            });
         }
     }
 
@@ -610,8 +633,21 @@ impl Core {
                 }
             };
             // Alongside the token, so a join doesn't wait for one after the other.
-            let (token, read_kbps) = tokio::join!(asked, self.unlisted_channel_bitrate(&room));
+            let read = self.unlisted_channel_bitrate(&room);
+            tokio::pin!(asked, read);
+            let mut answered = None;
+            let token = loop {
+                tokio::select! {
+                    kbps = &mut read, if answered.is_none() => answered = Some(kbps),
+                    token = &mut asked => break token,
+                }
+            };
             let token = token.map_err(fail)?;
+            if answered.is_none() {
+                answered = tokio::time::timeout(CHANNEL_BITRATE_GRACE, read).await.ok();
+            }
+            let read_late = answered.is_none();
+            let read_kbps = answered.flatten();
             // Missing means a server from before the events: the old way.
             let sounds = asked_for_sounds && token.sound_events == Some(true);
             self.write(|state, _| state.set_sound_events(call, sounds));
@@ -659,6 +695,9 @@ impl Core {
                 .map_err(|error| (JoinFailureClass::MediaUnreachable, error))?;
             if !current() {
                 return stale(true, false);
+            }
+            if read_late {
+                self.write(|state, _| state.push_effect(Effect::ReadChannelBitrate));
             }
             match &room {
                 VoiceRoom::Channel { channel_id, .. } => {

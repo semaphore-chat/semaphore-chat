@@ -5,6 +5,7 @@ import { http, HttpResponse } from 'msw';
 import { server } from '../../../../msw/server';
 import { renderWithProviders } from '../../../../test-utils';
 import { createChannel } from '../../../../test-utils/factories';
+import { voiceMegabytesPerHour } from '../../../../../data/channelAdmin';
 import { KitProvider } from '../../../../../kit';
 import { EditChannelDialog } from '../../../../../shell/lounge/pieces/channelAdmin/EditChannelDialog';
 
@@ -33,8 +34,8 @@ vi.mock('../../../../../data/channelAdmin', async (importOriginal) => ({
   }),
 }));
 
-function renderEditor(type: 'TEXT' | 'VOICE', voiceBitrateKbps: number | null) {
-  const channel = createChannel({ id: 'ch-1', name: 'lounge', communityId: 'community-1', type, voiceBitrateKbps });
+function renderEditor(type: 'TEXT' | 'VOICE', voiceBitrateKbps: number | null | undefined) {
+  const channel = createChannel({ id: 'ch-1', name: 'lounge', communityId: 'community-1', type, voiceBitrateKbps: voiceBitrateKbps as number | null });
   const onClose = vi.fn();
   const bodies: Record<string, unknown>[] = [];
   server.use(
@@ -63,6 +64,17 @@ describe('EditChannelDialog bitrate', () => {
     expect(screen.queryByRole('combobox', { name: 'Bitrate' })).not.toBeInTheDocument();
   });
 
+  it('reads a field an older server leaves out as Default, and does not send it', async () => {
+    const { user, onClose, bodies } = renderEditor('VOICE', undefined);
+    expect(screen.getByRole('combobox', { name: 'Bitrate' })).toHaveTextContent('Default');
+
+    await user.type(screen.getByRole('textbox', { name: /name/i }), '-2');
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(bodies).toEqual([{ name: 'lounge-2' }]);
+  });
+
   it('saves a chosen bitrate alone', async () => {
     const { user, onClose, bodies } = renderEditor('VOICE', null);
     await pick(user, '64 kbps');
@@ -86,5 +98,10 @@ describe('EditChannelDialog bitrate', () => {
     await user.click(screen.getByRole('combobox', { name: 'Bitrate' }));
     await user.click(await screen.findByRole('option', { name: '384 kbps' }));
     expect(screen.getByText(/At most about 256 kbps/)).toBeInTheDocument();
+    expect(screen.getByText(/up to about 124 MB an hour/)).toBeInTheDocument();
+  });
+
+  it('counts redundant audio only up to 192 kbps, and at most 256 kbps of voice above it', () => {
+    expect([64, 192, 256, 384].map(voiceMegabytesPerHour)).toEqual([67, 182, 124, 124]);
   });
 });

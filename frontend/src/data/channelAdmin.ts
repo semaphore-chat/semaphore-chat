@@ -162,11 +162,13 @@ export function voiceBitrateOptions(...values: (number | null)[]): number[] {
 
 /**
  * Pure: what one listener downloads in an hour of one person talking, in MB.
- * An upper bound: redundant audio doubles the data but only fits up to
- * 384 kbps in total, and packet headers add about 20 kbps.
+ * An upper bound: redundant audio doubles the data up to 192 kbps (above that
+ * it no longer fits), browsers send at most about 256 kbps of voice, and packet
+ * headers add about 20 kbps.
  */
 export function voiceMegabytesPerHour(kbps: number): number {
-  return Math.round((Math.min(2 * kbps, 384) + 20) * 0.45);
+  const audio = kbps <= 192 ? 2 * kbps : Math.min(kbps, 256);
+  return Math.round((audio + 20) * 0.45);
 }
 
 /** Pure: the words under a voice channel's Bitrate field. */

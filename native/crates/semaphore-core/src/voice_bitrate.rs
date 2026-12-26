@@ -44,14 +44,13 @@ pub fn voice_bitrate_options(others: &[Option<u32>]) -> Vec<(Option<u32>, String
         .collect()
 }
 
-/// What one listener downloads in an hour of one person talking, in MB. An upper bound:
-/// redundant audio doubles the data but only fits up to 384 kbps in total, and packet headers add
-/// about 20 kbps.
+/// What one listener downloads in an hour of one person talking, in MB. An upper bound, true of
+/// every app: redundant audio doubles the data up to 192 kbps (above that it no longer fits), the
+/// encoders send at most about 256 kbps of voice, and packet headers add about 20 kbps.
 pub fn voice_megabytes_per_hour(kbps: u32) -> u64 {
-    (u64::from(kbps).saturating_mul(2).min(384) + 20)
-        .saturating_mul(45)
-        .saturating_add(50)
-        / 100
+    let kbps = u64::from(kbps);
+    let audio = if kbps <= 192 { 2 * kbps } else { kbps.min(256) };
+    (audio + 20).saturating_mul(45).saturating_add(50) / 100
 }
 
 /// The words under a voice channel's Bitrate field.
@@ -109,7 +108,9 @@ mod tests {
     fn the_words_are_the_webs() {
         assert_eq!(voice_megabytes_per_hour(64), 67);
         assert_eq!(voice_megabytes_per_hour(96), 95);
-        assert_eq!(voice_megabytes_per_hour(384), 182);
+        assert_eq!(voice_megabytes_per_hour(192), 182);
+        assert_eq!(voice_megabytes_per_hour(256), 124);
+        assert_eq!(voice_megabytes_per_hour(384), 124);
         assert_eq!(
             voice_bitrate_help(None),
             "Everyone sends their voice at the quality picked in their own Voice & video settings."

@@ -18,7 +18,12 @@ final class MicSender {
         if (sender == null) {
             return;
         }
+        // The sender says what is really being sent.
         RtpParameters parameters = sender.getParameters();
+        if (parameters.encodings.stream()
+                .allMatch(e -> e.maxBitrateBps != null && e.maxBitrateBps == bitsPerSecond)) {
+            return;
+        }
         for (RtpParameters.Encoding encoding : parameters.encodings) {
             encoding.maxBitrateBps = bitsPerSecond;
         }

@@ -74,3 +74,22 @@ async fn a_channel_that_cannot_be_read_does_not_fail_the_join() {
     rig.settle().await;
     assert_eq!(*rig.media.started_kbps.lock().unwrap(), None);
 }
+
+#[tokio::test]
+async fn a_join_does_not_wait_for_a_slow_channel_and_takes_its_rate_later() {
+    let mut rig = Rig::with_media().signed_in().await;
+    // Made since the lists were read, so the join has to ask for it.
+    rig.backend
+        .channels
+        .lock()
+        .unwrap()
+        .push(channel(json!(256)));
+    let (_never, gate) = tokio::sync::oneshot::channel();
+    *rig.backend.channel_gate.lock().unwrap() = Some(gate);
+    let started = std::time::Instant::now();
+    rig.core.join_voice(VOICE.into()).await.unwrap();
+    assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    assert_eq!(*rig.media.started_kbps.lock().unwrap(), None);
+    rig.settle().await;
+    assert_eq!(bitrates(&rig), ["bitrate Some(256)"]);
+}

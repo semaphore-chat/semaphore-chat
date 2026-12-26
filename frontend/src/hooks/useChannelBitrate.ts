@@ -1,9 +1,10 @@
 import { useEffect } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ServerEvents } from '@semaphore-chat/shared';
-import type { Room } from 'livekit-client';
+import type { Room, RoomEvent } from 'livekit-client';
 import { channelsControllerFindOneOptions } from '../api-client/@tanstack/react-query.gen';
 import { applyChannelBitrate } from '../features/voice/channelBitrate';
+import { ROOM_EVENT } from '../features/voice/livekitEvents';
 import { useServerEvent } from '../socket-hub/useServerEvent';
 
 /**
@@ -25,6 +26,12 @@ export function useChannelBitrate(channelId: string | null, room: Room | null): 
 
   useEffect(() => {
     if (!channelId || !room || kbps === undefined) return;
-    void applyChannelBitrate(room, kbps);
+    const apply = () => void applyChannelBitrate(room, kbps);
+    apply();
+    // A publish under way during a change may still carry the old rate.
+    room.on(ROOM_EVENT.LocalTrackPublished as RoomEvent.LocalTrackPublished, apply);
+    return () => {
+      room.off(ROOM_EVENT.LocalTrackPublished as RoomEvent.LocalTrackPublished, apply);
+    };
   }, [channelId, room, kbps]);
 }

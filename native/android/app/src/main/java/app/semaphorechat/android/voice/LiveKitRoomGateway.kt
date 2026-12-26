@@ -125,6 +125,9 @@ class LiveKitRoomGateway(
     /** The call's channel's own bitrate; it wins over the preset's. */
     @Volatile private var channelKbps: UInt? = null
 
+    /** Changes to the mic's sender run one at a time, so the newest rate lands last. */
+    private val bitrateOrder = Any()
+
     /** Settings > Voice & video, as last applied. */
     @Volatile private var settings = MediaSettings()
 
@@ -288,10 +291,13 @@ class LiveKitRoomGateway(
      */
     private fun applyMicBitrate() {
         lifetime.whileLive {
-            val track = room.localParticipant.getTrackPublication(Track.Source.MICROPHONE)?.track as? LocalAudioTrack
-                ?: return@whileLive
-            runCatching { MicSender.setMaxBitrate(track, micBitrate()) }
-                .onFailure { AppLog.w(TAG, "the mic's bitrate did not change; it applies at the next join", it) }
+            synchronized(bitrateOrder) {
+                val track = room.localParticipant.getTrackPublication(Track.Source.MICROPHONE)?.track as? LocalAudioTrack
+                if (track != null) {
+                    runCatching { MicSender.setMaxBitrate(track, micBitrate()) }
+                        .onFailure { AppLog.w(TAG, "the mic's bitrate did not change; it applies at the next publish", it) }
+                }
+            }
         }
     }
 
@@ -569,6 +575,9 @@ class LiveKitRoomGateway(
                 }
             }
             is RoomEvent.TrackPublished -> {
+                if (event.participant === room.localParticipant && event.publication.source == Track.Source.MICROPHONE) {
+                    applyMicBitrate()
+                }
                 val identity = event.participant.identity?.value ?: ""
                 if (event.publication.kind == Track.Kind.VIDEO) {
                     send(RoomGateway.Event.VideoPublished(identity, event.publication.sid))

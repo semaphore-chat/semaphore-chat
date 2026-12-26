@@ -95,6 +95,7 @@ impl LiveKitEngine {
                 unanswered_republish: Mutex::new(None),
                 mic_losses: AtomicU64::new(0),
                 mic_publishes_started: AtomicU64::new(0),
+                bitrate_order: Mutex::new(()),
                 mic_publishes_in_flight: AtomicU64::new(0),
                 fail_mic_publishes: AtomicU64::new(0),
                 delay_mic_publish_ms: AtomicU64::new(0),
@@ -327,7 +328,6 @@ impl LiveKitEngine {
         self.inner.mixer.screen_share_volume(identity)
     }
 
-    /// Applies at the next join, like the web setting.
     /// The call's channel changed its bitrate. The running mic takes it in place, with no
     /// republish; a call about to connect starts with it.
     pub fn set_channel_bitrate(&self, kbps: Option<u32>) {
@@ -342,6 +342,7 @@ impl LiveKitEngine {
         }
     }
 
+    /// Applies at the next join, like the web setting.
     pub fn set_mic_preset(&self, preset: MicPreset) {
         lock(&self.inner.wanted).preset = preset;
     }

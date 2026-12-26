@@ -296,6 +296,8 @@ pub struct FakeBackend {
     /// Holds the next channel-list read until this fires.
     pub channels_gate: Mutex<Option<oneshot::Receiver<()>>>,
     pub channel_requests: AtomicU64,
+    /// Holds the next read of one channel until this fires.
+    pub channel_gate: Mutex<Option<oneshot::Receiver<()>>>,
     pub presence_requests: AtomicU64,
     pub user_requests: AtomicU64,
     pub login_fails: Mutex<bool>,

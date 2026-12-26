@@ -298,6 +298,24 @@ describe('voiceActions', () => {
       expect(roomCtorArgs[0]).toMatchObject({ publishDefaults: getMicPublishDefaults('high', 64) });
     });
 
+    it('joins without the channel bitrate shortly after the token when the channel never answers', async () => {
+      vi.useFakeTimers();
+      try {
+        vi.mocked(channelsControllerFindOne).mockReturnValueOnce(new Promise(() => {}) as never);
+        const deps = createMockDeps();
+        const joined = joinVoiceChannel({ ...params, channelId: 'ch-silent' }, deps);
+
+        await vi.advanceTimersByTimeAsync(200);
+        expect(roomCtorArgs).toHaveLength(0);
+        await vi.advanceTimersByTimeAsync(100);
+        expect(roomCtorArgs[0]).toMatchObject({ publishDefaults: getMicPublishDefaults('high') });
+        await joined;
+        expect(deps.dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: VoiceActionType.SetConnected }));
+      } finally {
+        vi.useRealTimers();
+      }
+    }, 10_000);
+
     it('joins at the usual quality when the channel cannot be read', async () => {
       vi.mocked(channelsControllerFindOne).mockRejectedValueOnce(new Error('offline'));
       await joinVoiceChannel(params, createMockDeps());
