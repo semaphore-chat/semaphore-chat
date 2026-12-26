@@ -7,6 +7,7 @@
 //! engine owns; core keeps the room, the replay buffer and what a call's end leaves behind.
 
 use crate::{Abandoned, SemaphoreCore};
+use semaphore_core::Core;
 use semaphore_core::model::{
     ConnectionQuality, LocalMediaView, LocalShare, MediaDiagnostics, ParticipantView,
     ScreenShareRequest, ShareTracks, UserView, VideoDemand, VideoTrackView, VoiceStatus, VoiceView,
@@ -459,6 +460,22 @@ impl SemaphoreCallSlot {
     pub fn new(slot: Arc<CallSlot>, runtime: tokio::runtime::Handle) -> Arc<Self> {
         Arc::new(Self { slot, runtime })
     }
+
+    /// As `SemaphoreCore::run`, on the core that has the call.
+    async fn run<F, Fut, R>(&self, command: F) -> Result<R, CoreError>
+    where
+        F: FnOnce(Core) -> Fut,
+        Fut: std::future::Future<Output = Result<R, CoreError>> + Send + 'static,
+        R: Send + 'static,
+        Result<R, CoreError>: Abandoned,
+    {
+        let core = self.slot.holder().ok_or_else(|| CoreError::Unavailable {
+            what: "a voice token outside a call".into(),
+        })?;
+        SemaphoreCore::with_runtime(core, self.runtime.clone())
+            .run(command)
+            .await
+    }
 }
 
 #[uniffi::export]
@@ -471,9 +488,8 @@ impl SemaphoreCallSlot {
 
     /// As `SemaphoreCore::voice_token`.
     pub async fn voice_token(&self) -> Result<String, CoreError> {
-        let slot = self.slot.clone();
-        let task = self.runtime.spawn(async move { slot.voice_token().await });
-        task.await.unwrap_or_else(|_| Abandoned::abandoned())
+        self.run(|core| async move { core.voice_token().await })
+            .await
     }
 
     /// As `SemaphoreCore::room_close_ends_call`.

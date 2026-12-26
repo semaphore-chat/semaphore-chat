@@ -113,7 +113,7 @@ impl CallSlot {
     }
 
     /// The core that has the slot, if it is still there.
-    fn holder(&self) -> Option<Core> {
+    pub fn holder(&self) -> Option<Core> {
         let weak = lock(&self.state).holding()?.core.clone()?;
         weak.upgrade()
     }
@@ -253,23 +253,29 @@ impl CallHandle {
 impl Drop for CallHandle {
     fn drop(&mut self) {
         let _order = lock(&self.slot.order);
-        let mut state = lock(&self.slot.state);
-        if let Some(gone) = state.members.remove(&self.id)
-            && !state.members.is_empty()
-        {
-            // Its volumes must not stay on ids another server may use too.
-            for identity in gone.volumes.into_keys() {
-                self.slot.engine.set_participant_volume(identity, 100);
+        let gone = {
+            let mut state = lock(&self.slot.state);
+            if state.holder == Some(self.id) {
+                state.holder = None;
             }
-            for identity in gone.screen_volumes.into_keys() {
-                self.slot.engine.set_screen_share_volume(identity, 100);
-            }
-            for identity in gone.board_muted.into_keys() {
-                self.slot.engine.set_soundboard_muted(identity, false);
-            }
+            state
+                .members
+                .remove(&self.id)
+                .filter(|_| !state.members.is_empty())
+        };
+        let Some(gone) = gone else {
+            return;
+        };
+        // Its volumes must not stay on ids another server may use too.
+        let engine = &self.slot.engine;
+        for identity in gone.volumes.into_keys() {
+            engine.set_participant_volume(identity, 100);
         }
-        if state.holder == Some(self.id) {
-            state.holder = None;
+        for identity in gone.screen_volumes.into_keys() {
+            engine.set_screen_share_volume(identity, 100);
+        }
+        for identity in gone.board_muted.into_keys() {
+            engine.set_soundboard_muted(identity, false);
         }
     }
 }
