@@ -48,21 +48,33 @@ The chart refuses to render (`helm install`/`upgrade` fails before changing anyt
 
 ### 2. Install the chart
 
-The simplest install uses bundled PostgreSQL and Redis:
+The simplest install uses bundled PostgreSQL and Redis. Put your domain in a values file (a `--set ingress.hosts[0].host=...` would drop the chart's paths, so use a file):
+
+```yaml title="values.yaml"
+ingress:
+  hosts:
+    - host: semaphore.yourdomain.com
+      paths:
+        - { path: /, pathType: Prefix, service: frontend }
+        - { path: /api, pathType: Prefix, service: backend }
+        - { path: /socket.io, pathType: Prefix, service: backend }
+```
 
 ```bash
 helm install semaphore-chat oci://ghcr.io/semaphore-chat/semaphore-chat/charts/semaphore-chat \
+  --values values.yaml \
   --set secrets.jwtSecret="$JWT_SECRET" \
   --set secrets.jwtRefreshSecret="$JWT_REFRESH_SECRET" \
   --set postgresql.auth.password="$POSTGRES_PASSWORD" \
   --set redis.auth.password="$REDIS_PASSWORD" \
-  --set ingress.hosts[0].host=semaphore.yourdomain.com \
   --set livekit.url=wss://your-livekit-server.com \
   --set livekit.apiKey="$LIVEKIT_API_KEY" \
   --set livekit.apiSecret="$LIVEKIT_API_SECRET" \
   --namespace semaphore-chat \
   --create-namespace
 ```
+
+Leave the three `livekit` lines out to run without voice and video. The example turns on no TLS: add `ingress.tls` as in the values file below.
 
 ### 3. Verify
 
@@ -90,12 +102,12 @@ helm install semaphore-chat oci://ghcr.io/semaphore-chat/semaphore-chat/charts/s
 backend:
   image:
     repository: ghcr.io/semaphore-chat/semaphore-chat-backend
-    tag: ""   # empty = the chart's version; pin e.g. "0.5.0" to override
+    tag: ""   # empty = the chart's version; pin e.g. "0.18.0" to override
 
 frontend:
   image:
     repository: ghcr.io/semaphore-chat/semaphore-chat-frontend
-    tag: ""   # empty = the chart's version; pin e.g. "0.5.0" to override
+    tag: ""   # empty = the chart's version; pin e.g. "0.18.0" to override
 
 # --- Secrets ---
 secrets:
@@ -469,13 +481,16 @@ frontend:
 
 ### Upgrading
 
+Read the [changelog](https://github.com/semaphore-chat/semaphore-chat/blob/main/CHANGELOG.md) and back up the database first. The chart's version is the app's version:
+
 ```bash
 helm upgrade semaphore-chat oci://ghcr.io/semaphore-chat/semaphore-chat/charts/semaphore-chat \
-  --reuse-values \
-  --set backend.image.tag=v1.1.0 \
-  --set frontend.image.tag=v1.1.0 \
+  --version 0.18.0 \
+  --values values.yaml \
   --namespace semaphore-chat
 ```
+
+Pass the same secrets as at install (or keep them in your values file or an `existingSecret`).
 
 ### Rollback
 
@@ -522,7 +537,7 @@ Common causes: insufficient resources, PVC not bound, image pull errors.
 
 ```bash
 kubectl get pods -n semaphore-chat -l app.kubernetes.io/name=postgresql
-kubectl exec -it -n semaphore-chat deploy/semaphore-chat-backend -- sh -c 'psql "$DATABASE_URL"'
+kubectl logs -n semaphore-chat -l app.kubernetes.io/component=backend --tail=100
 ```
 
 ### Ingress not working

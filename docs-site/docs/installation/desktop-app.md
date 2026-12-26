@@ -13,7 +13,7 @@ Semaphore Chat has native apps for Windows, Linux and Android. These links alway
 Every file, with its version in the name, is on the [latest release page](https://github.com/semaphore-chat/semaphore-chat/releases/latest).
 
 !!! note "macOS and iOS"
-    There is no macOS or iOS app yet. Use the web app, which you can add to the home screen on iPhone and iPad.
+    There is no macOS or iOS app yet. Use the web app; on iPhone and iPad, [add it to the Home Screen](#iphone-and-ipad).
 
 ## Install the native app
 
@@ -58,7 +58,22 @@ Every file, with its version in the name, is on the [latest release page](https:
     Open `Semaphore-Chat-Android.apk` on your phone and allow the install when Android asks. The app updates itself
     from then on. There is no Play Store or F-Droid listing.
 
-On first launch, enter your server's address (e.g. `https://semaphore-chat.example.com`).
+The apps need a server on version 0.16.0 or later.
+
+## iPhone and iPad
+
+There is no app in the App Store. The web app installs to the Home Screen and can send notifications from there. Your server must be served over HTTPS.
+
+1. Open your server's address in **Safari**.
+2. Tap **Share**, then **Add to Home Screen**.
+3. Open Semaphore Chat from the Home Screen and sign in (the Home Screen app does not share Safari's sign-in).
+4. Turn notifications on when the app offers it, or under **Settings > Notifications**. Notifications need iOS or iPadOS 16.4 or later, and work only from the Home Screen app.
+
+If notifications don't arrive, check the server's [`VAPID_SUBJECT`](push-notifications.md).
+
+## Server address and sign-in
+
+On first launch of a native app, enter your server's address (e.g. `https://semaphore-chat.example.com`).
 
 To sign in with your browser's password manager instead of typing your password, use **Sign in with browser**: see [Sign in with browser](desktop-browser-sign-in.md). The app is signed in to one server at a time.
 
