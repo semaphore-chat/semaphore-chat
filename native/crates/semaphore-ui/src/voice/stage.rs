@@ -1969,6 +1969,7 @@ fn compact_avatar(tile: &Tile, sem: &Sem) -> impl IntoElement {
             VoiceBadgeKind::ServerMuted => 0,
             VoiceBadgeKind::Deafened => 1,
             VoiceBadgeKind::Muted => 2,
+            VoiceBadgeKind::Replay => 3,
         });
     let mut card = div()
         .size_full()
@@ -2113,6 +2114,8 @@ pub enum VoiceBadgeKind {
     /// A moderator's: red, and it wins over a self-mute, since it's the one they can't undo.
     ServerMuted,
     Deafened,
+    /// Their app keeps the call's voices for a replay.
+    Replay,
 }
 
 /// One of the out-of-the-ordinary voice states worth drawing on a tile or a row (the web's
@@ -2130,6 +2133,7 @@ impl VoiceBadge {
         match self.kind {
             VoiceBadgeKind::Deafened => LoungeIcon::HeadphoneOff,
             VoiceBadgeKind::Muted | VoiceBadgeKind::ServerMuted => LoungeIcon::MicOff,
+            VoiceBadgeKind::Replay => LoungeIcon::History,
         }
     }
 }
@@ -2156,6 +2160,13 @@ pub fn voice_badges(participant: &ParticipantView) -> Vec<VoiceBadge> {
             danger: false,
         });
     }
+    if participant.replay_label.is_some() {
+        badges.push(VoiceBadge {
+            kind: VoiceBadgeKind::Replay,
+            label: MediaStatus::Replay.label(),
+            danger: false,
+        });
+    }
     badges
 }
 
@@ -2167,6 +2178,7 @@ fn tile_marks(tile: &Tile) -> Vec<MediaStatus> {
             VoiceBadgeKind::Deafened => MediaStatus::Deafened,
             VoiceBadgeKind::Muted => MediaStatus::Muted,
             VoiceBadgeKind::ServerMuted => MediaStatus::ServerMuted,
+            VoiceBadgeKind::Replay => MediaStatus::Replay,
         })
         .collect()
 }

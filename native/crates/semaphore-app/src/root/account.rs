@@ -204,6 +204,18 @@ impl AppRoot {
                 )
             });
         }
+        // Another device may have changed it since it was read.
+        if matches!(
+            route,
+            Route::Settings {
+                tab: SettingsTab::Privacy
+            }
+        ) && self.has_local_replays(cx)
+            && let Some(core) = self.core(cx)
+        {
+            core.refresh_replay_voice_setting();
+            self.refresh_privacy(cx);
+        }
         match route {
             Route::Settings { .. } => {
                 self.refresh_voice_tab(window, cx);
@@ -676,7 +688,21 @@ impl AppRoot {
             view.held_off = true;
             view.save_failed = !view.saving;
         }
-        tab.update(cx, |tab, cx| tab.set_view(view, cx));
+        let voice = self
+            .has_local_replays(cx)
+            .then(|| core.replay_voice_setting());
+        tab.update(cx, |tab, cx| {
+            tab.set_view(view, cx);
+            if let Some(voice) = voice {
+                tab.set_replay_voice(voice, cx);
+            }
+        });
+    }
+
+    /// Replays are recorded on this computer: their notice and settings are shown.
+    pub(super) fn has_local_replays(&self, cx: &App) -> bool {
+        self.services(cx)
+            .is_some_and(|services| services.local_replays.is_some())
     }
 
     /// The Privacy switch: it moves at once (`media_apply_third_party`), saves the server setting,
@@ -686,7 +712,7 @@ impl AppRoot {
         &mut self,
         _: &Entity<PrivacySettings>,
         event: &PrivacyEvent,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match *event {
@@ -696,6 +722,14 @@ impl AppRoot {
             PrivacyEvent::Retry => {
                 if let Some(core) = self.core(cx) {
                     core.retry_failed();
+                }
+            }
+            PrivacyEvent::SetKeepVoiceOut(on) => {
+                if let (Some(core), Some(services)) = (self.core(cx), self.services(cx)) {
+                    // The choice is taken here, so saves go in the order of the presses. Core
+                    // says how it went through the setting itself.
+                    let save = core.set_keep_voice_out_of_replays(on);
+                    services.exec.run(window, cx, save, |_, _, _, _| {});
                 }
             }
         }

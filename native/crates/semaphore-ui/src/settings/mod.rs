@@ -56,8 +56,8 @@ use gpui_kit::component::select::SelectState;
 use gpui_kit::component::slider::SliderState;
 use gpui_kit::*;
 use semaphore_core::model::{
-    AppearancePatch, AppearanceView, LoadState, PrivacyView, SessionsView, ShareResolution,
-    SignInMethodsView, ThemeMode,
+    AppearancePatch, AppearanceView, LoadState, PrivacyView, ReplayVoiceSetting, SessionsView,
+    ShareResolution, SignInMethodsView, ThemeMode,
 };
 use std::sync::Arc;
 
@@ -556,10 +556,14 @@ pub enum PrivacyEvent {
     Retry,
     /// A save of "off" was refused (`PrivacyView::held_off`) and the user asked again: save off.
     RetrySave,
+    /// "Keep my voice out of replays": `Core::set_keep_voice_out_of_replays`.
+    SetKeepVoiceOut(bool),
 }
 
 pub struct PrivacySettings {
     view: PrivacyView,
+    /// `None` where this app has no voices in replays: the switch isn't shown.
+    replay_voice: Option<ReplayVoiceSetting>,
 }
 
 impl EventEmitter<PrivacyEvent> for PrivacySettings {}
@@ -568,12 +572,19 @@ impl PrivacySettings {
     pub fn new(_: &mut Context<Self>) -> Self {
         Self {
             view: PrivacyView::default(),
+            replay_voice: None,
         }
     }
 
     /// `Core::privacy`, read again on `ViewChanged { Appearance }`.
     pub fn set_view(&mut self, view: PrivacyView, cx: &mut Context<Self>) {
         self.view = view;
+        cx.notify();
+    }
+
+    /// `Core::replay_voice_setting`, read with the view.
+    pub fn set_replay_voice(&mut self, setting: ReplayVoiceSetting, cx: &mut Context<Self>) {
+        self.replay_voice = Some(setting);
         cx.notify();
     }
 }
