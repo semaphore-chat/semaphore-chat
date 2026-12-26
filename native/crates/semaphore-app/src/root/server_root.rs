@@ -6,9 +6,9 @@
 use super::AppRoot;
 use super::admin::AdminArea;
 use super::community::CommunityAdmin;
+use super::inbox::{mention_tag, popup_tag};
 use super::moderation::Moderation;
 use super::roles::Roles;
-use super::inbox::{mention_tag, popup_tag};
 use crate::conversation::ConversationPane;
 use crate::files::AppMedia;
 use crate::services::Services;
@@ -24,8 +24,8 @@ use semaphore_core::{Core, CoreEvent};
 use semaphore_ui::Shell;
 use semaphore_ui::dms::{CreateDmDialog, DmHeader, DmHeaderState};
 use semaphore_ui::kit::on_core_event;
-use semaphore_ui::nav::{DeepLink, Route};
 use semaphore_ui::messages::TimeFormat;
+use semaphore_ui::nav::{DeepLink, Route};
 use semaphore_ui::notifications::{
     ChannelNotifyMenu, NotificationCenter, NotificationSettingsSection,
 };

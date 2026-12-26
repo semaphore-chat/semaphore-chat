@@ -611,9 +611,11 @@ impl ServerRoot {
                 add,
                 remove,
             } => {
-                let (Some(core), Some(services), Some(assign)) =
-                    (self.core(), self.services.clone(), self.roles.assign.as_ref())
-                else {
+                let (Some(core), Some(services), Some(assign)) = (
+                    self.core(),
+                    self.services.clone(),
+                    self.roles.assign.as_ref(),
+                ) else {
                     return;
                 };
                 if assign.view != dialog {

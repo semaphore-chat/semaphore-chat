@@ -13,8 +13,8 @@
 //!   removal closes the menu, dialog and tab for that community and drops its timer.
 
 use super::AppRoot;
-use super::server_root::{ServerEvent, ServerRoot};
 use super::roles::member_user;
+use super::server_root::{ServerEvent, ServerRoot};
 use gpui_kit::*;
 use semaphore_core::CoreEvent;
 use semaphore_core::model::{CommunityCaps, RemovalCause, UserView, ViewKey};

@@ -67,6 +67,7 @@ pub mod rejoin;
 pub mod replay;
 pub mod roles;
 pub mod server;
+pub mod server_account;
 pub mod server_root;
 pub mod spelling;
 pub mod startup;
@@ -304,8 +305,7 @@ impl AppRoot {
         })
         .detach();
         let window_handle = window.window_handle();
-        let server_root =
-            cx.new(|_| {
+        let server_root = cx.new(|_| {
             ServerRoot::new(
                 server_id.clone(),
                 config.notifier.clone(),
@@ -1435,7 +1435,7 @@ impl AppRoot {
                 self.close_change_server(cx);
                 // This session's notices go with it: none waits on the sign-in screen.
                 let toasts = self.toasts();
-                for id in [replay::REPLAY_TOAST, account::INVITE_NOTICE] {
+                for id in [replay::REPLAY_TOAST, server_account::INVITE_NOTICE] {
                     toasts.dismiss(id, cx);
                 }
                 // Why the last session ended, in core's words for it: no notice for a sign-out
@@ -2336,7 +2336,12 @@ fn content(
         }
         (route @ Route::CommunitySettings { .. }, _) => root
             .upgrade()
-            .and_then(|root| root.read(cx).server_root.read(cx).community_content(route, cx))
+            .and_then(|root| {
+                root.read(cx)
+                    .server_root
+                    .read(cx)
+                    .community_content(route, cx)
+            })
             .unwrap_or_else(|| placeholder("Loading".into(), "")),
         // B14: the inbox's quiet centre ("Your inbox"), also for `/notifications` (its Mentions
         // tab); a conversation has its own screen.

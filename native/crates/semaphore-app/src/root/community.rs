@@ -738,15 +738,14 @@ impl ServerRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (Some(core), Some(community_id)) = (self.core(), self.community.community_id())
-        else {
+        let (Some(core), Some(community_id)) = (self.core(), self.community.community_id()) else {
             return;
         };
         match event.clone() {
             OverviewEvent::PickImage { slot } => {
                 let tab = tab.downgrade();
                 self.pick_for_screen(
-                    super::account::read_image,
+                    super::server_account::read_image,
                     window,
                     cx,
                     move |file, _, cx| {
@@ -981,8 +980,7 @@ impl ServerRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (Some(core), Some(community_id)) = (self.core(), self.community.community_id())
-        else {
+        let (Some(core), Some(community_id)) = (self.core(), self.community.community_id()) else {
             return;
         };
         match event.clone() {
@@ -1033,8 +1031,7 @@ impl ServerRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (Some(core), Some(community_id)) = (self.core(), self.community.community_id())
-        else {
+        let (Some(core), Some(community_id)) = (self.core(), self.community.community_id()) else {
             return;
         };
         match event.clone() {
@@ -1069,8 +1066,7 @@ impl ServerRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (Some(core), Some(community_id)) = (self.core(), self.community.community_id())
-        else {
+        let (Some(core), Some(community_id)) = (self.core(), self.community.community_id()) else {
             return;
         };
         match event.clone() {
@@ -1107,8 +1103,7 @@ impl ServerRoot {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (Some(core), Some(community_id)) = (self.core(), self.community.community_id())
-        else {
+        let (Some(core), Some(community_id)) = (self.core(), self.community.community_id()) else {
             return;
         };
         match event.clone() {

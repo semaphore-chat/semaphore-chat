@@ -1099,8 +1099,8 @@ impl AppRoot {
                 self.calls.menu_room = None;
                 if let Some(community_id) = community {
                     self.server_root.update(cx, |server, cx| {
-                    server.open_ban(community_id, user.clone(), window, cx)
-                });
+                        server.open_ban(community_id, user.clone(), window, cx)
+                    });
                 }
             }
             ParticipantMenuEvent::Close => {
