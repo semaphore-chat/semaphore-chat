@@ -3,7 +3,7 @@
 
 use crate::annexb;
 use crate::format::{CodecParams, FileReader, Record, Track};
-use crate::mix::Mixer;
+use crate::mix::{self, Mixer};
 use crate::mp4::{self, Chunk, Format, Sizes, VIDEO_SCALE};
 use crate::opus::{CHANNELS, Encoder, PACKET_FRAMES, RATE};
 use crate::store::Snapshot;
@@ -136,20 +136,22 @@ pub(crate) fn range(
     let newest = snapshot
         .tracks()
         .iter()
+        // Only what is in the clip: a voice left out must not show in its length.
+        .filter(|t| {
+            t.track == Track::Video
+                || mix::gain(&t.track, options.voices, &options.volumes).is_some()
+        })
         .flat_map(|t| &t.files)
         .map(|f| f.last)
         .max()
         .ok_or(ClipError::NoVideo)?;
     let end = options.end_us.min(newest.saturating_add(LAST_PICTURE));
+    if end <= options.start_us {
+        return Err(ClipError::EmptyRange);
+    }
     let (width, height) = video_size(snapshot).ok_or(ClipError::NoVideo)?;
-    // The reader starts at the keyframe at or before the start; one without its parameter sets
-    // can't begin a file, so the next good one does.
-    let (start, config) = snapshot
-        .records(&Track::Video, options.start_us)
-        .take_while(|record| record.time < end)
-        .filter(|record| record.keyframe)
-        .find_map(|record| Some((record.time, annexb::decoder_config(&record.data)?)))
-        .ok_or(ClipError::NoVideo)?;
+    let (start, config) =
+        first_keyframe(snapshot, options.start_us, end).ok_or(ClipError::NoVideo)?;
     if end - start > MAX_MICROS {
         return Err(ClipError::TooLong);
     }
@@ -162,6 +164,29 @@ pub(crate) fn range(
         },
         config,
     ))
+}
+
+/// The keyframe a range from `from` begins with, and its `avcC`: the one at or before `from`.
+/// One without its parameter sets can't begin a file; then the last good one before it does,
+/// else the next good one.
+fn first_keyframe(snapshot: &Snapshot, from: u64, end: u64) -> Option<(u64, Vec<u8>)> {
+    let keyframes = |from| {
+        snapshot
+            .records(&Track::Video, from)
+            .take_while(|record| record.time < end)
+            .filter(|record| record.keyframe)
+    };
+    let usable = |record: Record| Some((record.time, annexb::decoder_config(&record.data)?));
+    keyframes(from)
+        .next()
+        .and_then(usable)
+        .or_else(|| {
+            keyframes(0)
+                .take_while(|record| record.time <= from)
+                .filter_map(usable)
+                .last()
+        })
+        .or_else(|| keyframes(from).find_map(usable))
 }
 
 /// The video records of a range. A frame with nothing in it drops the frames that lean on it,
@@ -198,6 +223,45 @@ struct FrameMeta {
     key: bool,
 }
 
+const TEMP_PREFIX: &str = ".replay-";
+const TEMP_SUFFIX: &str = ".part";
+/// A temporary file untouched this long is nobody's: a write touches it all the way through.
+const TEMP_AGE: Duration = Duration::from_secs(10 * 60);
+
+fn is_temp_name(name: &str) -> bool {
+    name.strip_prefix(TEMP_PREFIX)
+        .and_then(|rest| rest.strip_suffix(TEMP_SUFFIX))
+        .is_some_and(|random| {
+            random.len() == 16
+                && random
+                    .bytes()
+                    .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        })
+}
+
+/// Delete the temporary files that a killed app (or a power cut) left in `folder`, once they are
+/// ten minutes old. They can hold voices: call this at start with every folder clips are written
+/// to. Only files named as [`write_clip`] names them are touched; a missing folder is fine.
+pub fn sweep_clips(folder: &Path) -> io::Result<()> {
+    let entries = match std::fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    for entry in entries.flatten() {
+        let ours = entry.file_name().to_str().is_some_and(is_temp_name)
+            && entry.file_type().is_ok_and(|t| t.is_file());
+        let old = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .is_ok_and(|time| time.elapsed().is_ok_and(|age| age >= TEMP_AGE));
+        if ours && old {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+    Ok(())
+}
+
 /// The temporary file, removed unless it was renamed into place.
 struct Temp {
     path: PathBuf,
@@ -208,12 +272,20 @@ impl Temp {
     fn create(dest: &Path) -> io::Result<(Self, File)> {
         let mut random = [0u8; 8];
         getrandom::fill(&mut random).map_err(|e| io::Error::other(e.to_string()))?;
-        let name = format!(".replay-{:016x}.part", u64::from_le_bytes(random));
+        let name = format!(
+            "{TEMP_PREFIX}{:016x}{TEMP_SUFFIX}",
+            u64::from_le_bytes(random)
+        );
         let path = dest.with_file_name(name);
-        let file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)?;
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        // It can hold voices, so it and the clip it becomes are the user's alone.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let file = options.open(&path)?;
         Ok((Self { path, keep: false }, file))
     }
 }
@@ -243,6 +315,17 @@ pub fn write_clip(
     options: &ClipOptions,
     dest: &Path,
     cancel: &AtomicBool,
+) -> Result<ClipInfo, ClipError> {
+    write_clip_hooked(snapshot, options, dest, cancel, || {})
+}
+
+/// `written` lets tests act once the file is whole, before it gets its name.
+pub(crate) fn write_clip_hooked(
+    snapshot: &Snapshot,
+    options: &ClipOptions,
+    dest: &Path,
+    cancel: &AtomicBool,
+    written: impl FnOnce(),
 ) -> Result<ClipInfo, ClipError> {
     check(cancel)?;
     let (range, config) = range(snapshot, options)?;
@@ -387,6 +470,7 @@ pub fn write_clip(
     let file = out.into_inner().map_err(|e| e.into_error())?;
     file.sync_all()?;
     drop(file);
+    written();
     check(cancel)?;
     if !mixer.all_present(snapshot) {
         return Err(ClipError::Forgotten);

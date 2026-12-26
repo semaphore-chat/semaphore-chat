@@ -2,8 +2,7 @@
 //! 48 kHz track.
 //!
 //! Positions are sample frames from the start of the range, taken from the records' clock. Each
-//! track counts samples from its first packet and is moved back to the clock when the two are
-//! more than 40 ms apart. The sound is a pure function of the position (it is rendered in fixed
+//! track counts samples and follows the clock only where the clock holds (see [`place`]). The sound is a pure function of the position (it is rendered in fixed
 //! blocks, each from its own run-up), so the preview's random reads and the clip's straight one
 //! give the same samples.
 //!
@@ -29,7 +28,11 @@ const RUN_UP: i64 = RATE as i64;
 /// The limiter's look-ahead.
 const AHEAD: usize = 240;
 const RELEASE_SECONDS: f32 = 0.1;
-/// How far a track's sample count may be from the clock: 40 ms.
+/// The packets looked ahead to learn where the clock is: 1 s of 20 ms packets.
+const WINDOW: usize = 50;
+/// With this many of them left (200 ms), 15 ms off is enough to correct; with fewer it takes 40 ms.
+const SURE: usize = 10;
+const SLACK: i64 = 720;
 const DRIFT: i64 = 1_920;
 /// The delay the recording encoders add (their look-ahead), taken back here.
 const SOURCE_DELAY: i64 = 312;
@@ -58,6 +61,56 @@ pub(crate) struct Mixer {
     block: Option<(i64, Vec<i16>)>,
 }
 
+/// The volume a track is mixed at, or `None` when it is not part of the sound. The one rule for
+/// what is in a clip: its length comes from the same answer.
+pub(crate) fn gain(track: &Track, voices: bool, volumes: &HashMap<String, f32>) -> Option<f32> {
+    let gain = match track {
+        Track::Video => return None,
+        Track::ShareSound => 1.0,
+        Track::Mic if voices => 1.0,
+        Track::Person(id) if voices => volumes.get(id).copied().unwrap_or(1.0),
+        _ => return None,
+    };
+    (gain > 0.0).then(|| gain.min(4.0))
+}
+
+/// Where each packet goes, from its place on the clock and its length. A stamp can be late (a
+/// stalled thread) but hardly early, so the smallest offset over the next second is what counts:
+/// a count behind it jumps forward over silence, and one ahead of it gives back one sample a
+/// packet (1000 ppm), so no stretch of recorded sound is ever laid over another.
+fn place(packets: &[(i64, u32)]) -> Vec<i64> {
+    let mut count = 0;
+    // Each packet's clock position less the samples before it.
+    let offsets: Vec<i64> = packets
+        .iter()
+        .map(|&(clock, frames)| {
+            let offset = clock - count;
+            count += i64::from(frames);
+            offset
+        })
+        .collect();
+    let (mut count, mut base) = (0, None);
+    packets
+        .iter()
+        .enumerate()
+        .map(|(i, &(_, frames))| {
+            let window = &offsets[i..offsets.len().min(i + WINDOW)];
+            let held = window.iter().copied().min().unwrap_or_default();
+            let slack = if window.len() >= SURE { SLACK } else { DRIFT };
+            let next = match base {
+                Some(base) if held - base > slack => held,
+                Some(base) if base - held > slack => base - 1,
+                Some(base) => base,
+                None => held,
+            };
+            base = Some(next);
+            let at = count + next;
+            count += i64::from(frames);
+            at
+        })
+        .collect()
+}
+
 /// Microseconds on the records' clock to sample frames from `origin`.
 fn frames_from(origin: u64, time: u64) -> i64 {
     let micros = i128::from(time) - i128::from(origin);
@@ -77,16 +130,9 @@ impl Mixer {
     ) -> Self {
         let mut sources = Vec::new();
         for track in snapshot.tracks().into_iter().map(|t| t.track) {
-            let gain = match &track {
-                Track::Video => continue,
-                Track::ShareSound => 1.0,
-                Track::Mic if voices => 1.0,
-                Track::Person(id) if voices => volumes.get(id).copied().unwrap_or(1.0),
-                _ => continue,
-            };
-            if gain.is_nan() || gain <= 0.0 {
+            let Some(gain) = gain(&track, voices, volumes) else {
                 continue;
-            }
+            };
             let (files, packets) = index(snapshot, &track, origin);
             let sounds = packets
                 .iter()
@@ -94,7 +140,7 @@ impl Mixer {
             if sounds {
                 sources.push(Source {
                     track,
-                    gain: gain.min(4.0),
+                    gain,
                     files,
                     packets,
                 });
@@ -192,26 +238,21 @@ impl Mixer {
 fn index(snapshot: &Snapshot, track: &Track, origin: u64) -> (Vec<PathBuf>, Vec<Packet>) {
     let mut files = Vec::new();
     let mut packets = Vec::new();
-    let mut next: Option<i64> = None;
-    for (path, bytes, last) in snapshot.held_files(track) {
+    for (path, bytes, first, last) in snapshot.held_files(track) {
         let Ok(mut reader) = FileReader::open_upto(&path, bytes) else {
             continue;
         };
         let file = files.len() as u32;
         while let Some((offset, record)) = reader.next_located() {
-            // A time past what was written is damage.
-            let Some(frames) = opus::packet_frames(&record.data).filter(|_| record.time <= last)
-            else {
+            // A time outside what was written is damage, and an early one would move the
+            // packets before it too.
+            let written = (first..=last).contains(&record.time);
+            let Some(frames) = opus::packet_frames(&record.data).filter(|_| written) else {
                 continue;
             };
-            let clock = frames_from(origin, record.time);
-            let at = match next {
-                Some(next) if (clock - next).abs() <= DRIFT => next,
-                _ => clock,
-            };
-            next = Some(at + frames as i64);
             packets.push(Packet {
-                at,
+                // The clock's answer, until every packet is known.
+                at: frames_from(origin, record.time),
                 frames: frames as u32,
                 file,
                 offset,
@@ -220,11 +261,15 @@ fn index(snapshot: &Snapshot, track: &Track, origin: u64) -> (Vec<PathBuf>, Vec<
         }
         files.push(path);
     }
+    let clock: Vec<(i64, u32)> = packets.iter().map(|p| (p.at, p.frames)).collect();
+    for (packet, at) in packets.iter_mut().zip(place(&clock)) {
+        packet.at = at;
+    }
     (files, packets)
 }
 
-/// Decode the packets around `out` (which starts at `from`). Gaps stay silent, and where the
-/// clock cut a track back the later packet wins.
+/// Decode the packets around `out` (which starts at `from`). Gaps stay silent, and where a track
+/// gave a sample back the later packet wins it.
 fn decode_into(source: &Source, from: i64, out: &mut [f32]) -> Result<(), ClipError> {
     let to = from + (out.len() / CHANNELS) as i64;
     let mut decoder = Decoder::new().ok_or(ClipError::Codec)?;
@@ -350,6 +395,61 @@ mod tests {
         // Half a second later the gain is back.
         let i = 40_000;
         assert!((samples[2 * i] - (i as f32 * 0.07).sin() * 0.5).abs() < 0.01);
+    }
+
+    /// `count` 20 ms packets with their true places, and stamps made from those.
+    fn placed(count: i64, stamp: impl Fn(i64) -> i64) -> Vec<i64> {
+        let packets: Vec<(i64, u32)> = (0..count).map(|n| (stamp(n), 960)).collect();
+        place(&packets)
+    }
+
+    fn even(count: i64) -> Vec<i64> {
+        (0..count).map(|n| n * 960).collect()
+    }
+
+    #[test]
+    fn late_stamps_move_nothing() {
+        // The thread stalls 80 ms and hands over four packets with one stamp.
+        let burst = |n: i64| if (50..54).contains(&n) { 54 } else { n } * 960;
+        assert_eq!(placed(200, burst), even(200));
+        // The same as the first thing it records.
+        let first = |n: i64| if n < 4 { 4 } else { n } * 960;
+        assert_eq!(placed(200, first), even(200));
+        // Jitter either way stays inside the slack.
+        let jitter = |n: i64| n * 960 + [0, 600, -100, 300][n as usize % 4];
+        let at = placed(200, jitter);
+        assert!(at.iter().zip(even(200)).all(|(a, b)| (a - b).abs() <= 100));
+    }
+
+    #[test]
+    fn lost_packets_and_pauses_are_silence() {
+        // One and two lost packets, and half a second of nothing.
+        for lost in [1, 2, 25] {
+            let stamp = |n: i64| if n < 50 { n } else { n + lost } * 960;
+            let want: Vec<i64> = (0..200).map(stamp).collect();
+            assert_eq!(placed(200, stamp), want, "{lost}");
+        }
+        // Speech of three packets after a pause, at the very end.
+        let stamp = |n: i64| if n < 50 { n } else { n + 100 } * 960;
+        assert_eq!(placed(53, stamp), (0..53).map(stamp).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_drifting_clock_stays_within_40_ms_without_overlapping_sound() {
+        // Ten minutes, a sound clock 200 ppm off either way.
+        for ppm in [200.0f64, -200.0] {
+            let stamp = |n: i64| (n as f64 * 960.0 * (1.0 + ppm / 1e6)) as i64;
+            let at = placed(30_000, stamp);
+            for (n, pair) in at.windows(2).enumerate() {
+                assert!(pair[1] - pair[0] >= 959, "{ppm} at {n}");
+            }
+            let worst = (0..30_000).map(|n| (at[n as usize] - stamp(n)).abs()).max();
+            assert!(worst.unwrap() <= DRIFT, "{ppm}: {worst:?}");
+        }
+        // A stall longer than the window moves the track; coming back overlaps one sample.
+        let stall = |n: i64| if (50..150).contains(&n) { 150 } else { n } * 960;
+        let at = placed(400, stall);
+        assert!(at.windows(2).all(|pair| pair[1] - pair[0] >= 959));
     }
 
     #[test]

@@ -1,10 +1,11 @@
 //! Clips and previews made from real recordings and read back, by hand and by the player.
 
-use crate::clip::range;
+use crate::clip::{range, write_clip_hooked};
 use crate::mix::{CEILING, Mixer};
 use crate::opus::{Encoder, PACKET_FRAMES};
 use crate::{
-    ClipError, ClipOptions, Limits, Preview, Recorder, Snapshot, Track, annexb, write_clip,
+    ClipError, ClipOptions, Limits, Preview, Recorder, Snapshot, Track, annexb, sweep_clips,
+    write_clip,
 };
 use semaphore_player::{Frame, Kind, Media};
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -669,6 +670,306 @@ fn forgetting_a_person_silences_them_in_an_open_preview() {
 }
 
 #[test]
+fn a_voice_left_out_does_not_show_in_the_length() {
+    let make = |voices: bool, voice_after: bool, volume: f32| {
+        let dir = TempDir::new();
+        let recorder = recorder(&dir);
+        push_video(&recorder, &even());
+        push_tone(&recorder, &Track::ShareSound, 0, &tone(440.0, 0.2, 100));
+        if voice_after {
+            // Talking goes on two seconds after the picture ended.
+            push_tone(&recorder, &ana(), SECOND, &tone(700.0, 0.2, 200));
+        }
+        let mut options = options(0, 10 * SECOND);
+        options.voices = voices;
+        options.volumes.insert("ana".into(), volume);
+        let snapshot = recorder.snapshot().unwrap();
+        write(&snapshot, &options, &dir.0.join("a.mp4")).unwrap()
+    };
+    let without = make(false, false, 1.0);
+    assert!(make(false, true, 1.0) == without, "voices off");
+    assert!(make(true, true, 0.0) == without, "volume 0");
+    assert!(make(true, true, 1.0).len() > without.len());
+}
+
+#[test]
+fn a_start_after_the_data_is_an_empty_range() {
+    let dir = TempDir::new();
+    let out = TempDir::new();
+    let snapshot = usual(&dir).snapshot().unwrap();
+    let got = write_clip(
+        &snapshot,
+        &options(60 * SECOND, 70 * SECOND),
+        &out.0.join("a.mp4"),
+        &AtomicBool::new(false),
+    );
+    assert!(matches!(got, Err(ClipError::EmptyRange)), "{got:?}");
+    assert!(out.names().is_empty());
+}
+
+#[test]
+fn a_start_keyframe_without_parameter_sets_falls_back_to_the_one_before() {
+    let dir = TempDir::new();
+    let recorder = recorder(&dir);
+    for (n, (key, data)) in h264().iter().enumerate() {
+        let data = if n == 5 {
+            // Only the slice.
+            let slice = annexb::nals(data).last().unwrap();
+            [&[0, 0, 0, 1][..], slice].concat()
+        } else {
+            data.clone()
+        };
+        recorder.push_video(T0 + n as u64 * 100_000, 160, 90, *key, &data);
+    }
+    let snapshot = recorder.snapshot().unwrap();
+    let (got, _) = range(&snapshot, &options(700_000, 2 * SECOND)).unwrap();
+    assert_eq!(got.start, T0);
+}
+
+#[test]
+fn a_keyframe_stamped_before_the_recording_is_not_a_start() {
+    let dir = TempDir::new();
+    let snapshot = usual(&dir).snapshot().unwrap();
+    let path = snapshot.files(&Track::Video)[0].file.clone();
+    let mut bytes = std::fs::read(&path).unwrap();
+    // The last keyframe's time, damaged to 1 us.
+    let time = (T0 + 1_500_000).to_le_bytes();
+    let at = bytes.windows(8).position(|w| w == time).unwrap();
+    bytes[at..at + 8].copy_from_slice(&1u64.to_le_bytes());
+    std::fs::write(&path, bytes).unwrap();
+    let (got, _) = range(&snapshot, &options(700_000, 2 * SECOND)).unwrap();
+    assert_eq!(got.start, T0 + 500_000);
+}
+
+#[test]
+fn a_packet_stamped_before_the_recording_moves_nothing() {
+    let dir = TempDir::new();
+    let recorder = recorder(&dir);
+    push_tone(&recorder, &Track::Mic, 0, &tone(440.0, 0.2, 100));
+    let snapshot = recorder.snapshot().unwrap();
+    let path = snapshot.files(&Track::Mic)[0].file.clone();
+    let mut bytes = std::fs::read(&path).unwrap();
+    let time = (T0 + 600_000).to_le_bytes();
+    let at = bytes.windows(8).position(|w| w == time).unwrap();
+    bytes[at..at + 8].copy_from_slice(&1u64.to_le_bytes());
+    std::fs::write(&path, bytes).unwrap();
+    let (first, _) = sounding(&mixed(&snapshot, 96_000));
+    assert!(first < 100, "{first}");
+}
+
+#[test]
+fn new_parameter_sets_at_the_same_size_start_a_new_part() {
+    let dir = TempDir::new();
+    let recorder = recorder(&dir);
+    push_video(&recorder, &even());
+    // Another encoder's SPS: the same stream at another level.
+    for (n, (key, data)) in h264().iter().enumerate() {
+        let mut data = data.clone();
+        if *key {
+            let at = data
+                .windows(5)
+                .position(|w| w == [0, 0, 0, 1, 0x67])
+                .unwrap();
+            data[at + 7] = 0x1f;
+        }
+        let time = T0 + 2 * SECOND + n as u64 * 100_000;
+        recorder.push_video(time, 160, 90, *key, &data);
+    }
+    let snapshot = recorder.snapshot().unwrap();
+    let (got, config) = range(&snapshot, &options(0, 4 * SECOND)).unwrap();
+    assert_eq!((got.start, config[3]), (T0 + 2 * SECOND, 0x1f));
+    let info = write_clip(
+        &snapshot,
+        &options(0, 4 * SECOND),
+        &dir.0.join("a.mp4"),
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    assert_eq!(info.frames, 20);
+}
+
+/// What is at the destination stays when the write stops at the last moment.
+#[test]
+fn a_person_forgotten_or_a_cancel_during_a_write_stops_it() {
+    let dir = TempDir::new();
+    let out = TempDir::new();
+    let to = out.0.join("a.mp4");
+    std::fs::write(&to, b"old").unwrap();
+    let recorder = usual(&dir);
+    let snapshot = recorder.snapshot().unwrap();
+    let all = options(0, 2 * SECOND);
+    let cancel = AtomicBool::new(false);
+    let got = write_clip_hooked(&snapshot, &all, &to, &cancel, || {
+        cancel.store(true, Ordering::Relaxed)
+    });
+    assert!(matches!(got, Err(ClipError::Cancelled)), "{got:?}");
+    cancel.store(false, Ordering::Relaxed);
+    let got = write_clip_hooked(&snapshot, &all, &to, &cancel, || recorder.forget("ana"));
+    assert!(matches!(got, Err(ClipError::Forgotten)), "{got:?}");
+    assert_eq!(std::fs::read(&to).unwrap(), b"old");
+    assert_eq!(out.names(), ["a.mp4"]);
+}
+
+#[test]
+fn an_open_preview_stops_giving_out_a_forgotten_voice() {
+    let dir = TempDir::new();
+    let recorder = usual(&dir);
+    let snapshot = Arc::new(recorder.snapshot().unwrap());
+    let mut preview = Preview::open(snapshot.clone(), &options(0, 2 * SECOND)).unwrap();
+    let mut before = Vec::new();
+    preview.read_to_end(&mut before).unwrap();
+    recorder.forget("ana");
+    preview.rewind().unwrap();
+    let mut after = Vec::new();
+    preview.read_to_end(&mut after).unwrap();
+    assert!(before != after);
+    let mut fresh = Preview::open(snapshot, &options(0, 2 * SECOND)).unwrap();
+    let mut without = Vec::new();
+    fresh.read_to_end(&mut without).unwrap();
+    assert!(after == without);
+}
+
+#[test]
+fn a_preview_read_that_fails_halfway_gives_what_it_read() {
+    let dir = TempDir::new();
+    let snapshot = Arc::new(usual(&dir).snapshot().unwrap());
+    let mut preview = Preview::open(snapshot.clone(), &options(0, 2 * SECOND)).unwrap();
+    let path = snapshot.files(&Track::Video)[0].file.clone();
+    let file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+    file.set_len(30).unwrap();
+    let mut buf = vec![0; 1 << 20];
+    let read = preview.read(&mut buf).unwrap();
+    assert!(read > 0);
+    assert_eq!(preview.stream_position().unwrap(), read as u64);
+    assert!(preview.read(&mut buf).is_err());
+}
+
+#[test]
+fn one_late_burst_of_packets_keeps_the_sound_whole() {
+    let packets = tone(440.0, 0.3, 100);
+    let make = |late: bool| {
+        let dir = TempDir::new();
+        let recorder = recorder(&dir);
+        for (n, packet) in packets.iter().enumerate() {
+            // A stall: packets 50 to 53 are stamped together with 54.
+            let n_at = if late && (50..54).contains(&n) { 54 } else { n };
+            let time = T0 + n_at as u64 * 20_000;
+            recorder.push_audio(time, Track::Mic, 48_000, 2, packet);
+        }
+        mixed(&recorder.snapshot().unwrap(), 96_000)
+    };
+    assert!(make(false) == make(true));
+}
+
+#[test]
+fn old_temporary_files_are_swept_and_nothing_else() {
+    let dir = TempDir::new();
+    let old = std::time::SystemTime::now() - Duration::from_secs(3600);
+    let make = |name: &str, aged: bool| {
+        let file = std::fs::File::create(dir.0.join(name)).unwrap();
+        if aged {
+            file.set_modified(old).unwrap();
+        }
+    };
+    make(".replay-0123456789abcdef.part", true);
+    make(".replay-fedcba9876543210.part", false);
+    make(".replay-notes.part", true);
+    make("replay-0123456789abcdef.mp4", true);
+    sweep_clips(&dir.0).unwrap();
+    let mut left = dir.names();
+    left.sort();
+    assert_eq!(
+        left,
+        [
+            ".replay-fedcba9876543210.part",
+            ".replay-notes.part",
+            "replay-0123456789abcdef.mp4"
+        ]
+    );
+    sweep_clips(&dir.0.join("none")).unwrap();
+}
+
+/// The name the sweep knows is the one a write uses, and only the user can read it.
+#[cfg(unix)]
+#[test]
+fn a_written_clip_is_the_users_alone() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = TempDir::new();
+    let out = TempDir::new();
+    let snapshot = usual(&dir).snapshot().unwrap();
+    let to = out.0.join("a.mp4");
+    let cancel = AtomicBool::new(false);
+    let all = options(0, 2 * SECOND);
+    write_clip_hooked(&snapshot, &all, &to, &cancel, || {
+        let names = out.names();
+        assert_eq!(names.len(), 1);
+        let path = out.0.join(&names[0]);
+        let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.set_modified(std::time::UNIX_EPOCH).unwrap();
+        let mode = file.metadata().unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        sweep_clips(&out.0).unwrap();
+        assert!(!path.exists(), "the sweep did not know {names:?}");
+        std::fs::write(&path, b"back").unwrap();
+    })
+    .unwrap();
+}
+
+#[test]
+fn debug_output_of_a_snapshot_names_no_path_or_person() {
+    let dir = TempDir::new();
+    let snapshot = usual(&dir).snapshot().unwrap();
+    let text = format!("{:?}", snapshot.tracks());
+    assert!(text.contains("Person(..)"), "{text}");
+    for secret in ["ana", "replay-clip", ".rec", "buffer"] {
+        assert!(!text.contains(secret), "{secret} in {text}");
+    }
+}
+
+/// Damaged recordings: no panic, no hang, nothing left behind, never a start before the data.
+#[test]
+fn random_damage_is_survived() {
+    let mut x = 0x9e37_79b9_7f4a_7c15u64;
+    let mut random = move || {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        x as usize
+    };
+    for round in 0..40 {
+        let dir = TempDir::new();
+        let out = TempDir::new();
+        let snapshot = Arc::new(usual(&dir).snapshot().unwrap());
+        for file in snapshot.tracks().into_iter().flat_map(|t| t.files) {
+            let mut bytes = std::fs::read(&file.file).unwrap();
+            match round % 3 {
+                0 => bytes.truncate(random() % (bytes.len() + 1)),
+                1 => {
+                    for _ in 0..3 {
+                        let at = random() % bytes.len();
+                        bytes[at] ^= 1 << (random() % 8);
+                    }
+                }
+                _ => {
+                    let at = random() % bytes.len();
+                    bytes[at..].fill_with(|| random() as u8);
+                }
+            }
+            std::fs::write(&file.file, bytes).unwrap();
+        }
+        let options = options(700_000, 2 * SECOND);
+        let cancel = AtomicBool::new(false);
+        match write_clip(&snapshot, &options, &out.0.join("a.mp4"), &cancel) {
+            Ok(info) => assert!(info.start_us >= T0, "round {round}"),
+            Err(_) => assert!(out.names().is_empty(), "round {round}"),
+        }
+        if let Ok(mut preview) = Preview::open(snapshot, &options) {
+            let _ = preview.read_to_end(&mut Vec::new());
+        }
+    }
+}
+
+#[test]
 fn debug_output_names_nobody() {
     let mut options = options(0, SECOND);
     options.volumes.insert("secret-person".into(), 1.0);
@@ -726,19 +1027,15 @@ fn ten_minutes_without_holding_the_video() {
     let key = h264()[0].1.clone();
     let mut delta = vec![0, 0, 0, 1, 0x41];
     delta.resize(40_000, 0x55);
+    let packets = tone(440.0, 0.2, 50);
+    // In time order, so the files roll as they would.
     for n in 0..3_000u64 {
         let keyframe = n % 20 == 0;
         let data = if keyframe { &key } else { &delta };
         recorder.push_video(T0 + n * 200_000, 160, 90, keyframe, data);
-    }
-    let packets = tone(440.0, 0.2, 50);
-    for second in 0..600 {
-        push_tone(
-            &recorder,
-            &Track::ShareSound,
-            second * SECOND,
-            &packets[..5],
-        );
+        if n % 5 == 0 {
+            push_tone(&recorder, &Track::ShareSound, n * 200_000, &packets[..5]);
+        }
     }
     let snapshot = Arc::new(recorder.snapshot().unwrap());
     let all = options(0, 600 * SECOND);

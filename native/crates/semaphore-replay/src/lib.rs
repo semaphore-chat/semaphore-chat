@@ -3,7 +3,7 @@
 //! Tracks are video (H.264 frames as they come from the encoder), share sound, the user's
 //! microphone and one voice track per other person (Opus packets). Everything is already encoded
 //! when it reaches this crate. The public surface is [`Recorder`], [`Snapshot`], [`RecordReader`],
-//! [`Limits`], [`sweep`] and the file format helpers.
+//! [`Limits`], [`sweep`], [`sweep_clips`] and the file format helpers.
 //!
 //! - Every file starts with a small header (magic, version, track kind, codec parameters and part
 //!   number), then records of length, time in monotonic microseconds, flags and bytes.
@@ -14,6 +14,8 @@
 //!   until the next keyframe and audio packets are dropped; both are counted.
 //! - A [`Snapshot`] keeps its files alive through rolling and stop. Dropping it deletes what is
 //!   no longer needed.
+//! - At start the app calls [`sweep`] on the buffer folder and [`sweep_clips`] on the folders
+//!   clips are written to: a killed app leaves both kinds behind.
 //! - [`write_clip`] makes an MP4 of a range of a snapshot, and [`Preview`] is the same range as
 //!   a file that is never written, for the player. A `Preview` owns its snapshot: drop it (and
 //!   the snapshot) as soon as the capture dialog closes, or the files stay on disk.
@@ -29,7 +31,7 @@ mod preview;
 mod recorder;
 mod store;
 
-pub use clip::{ClipError, ClipInfo, ClipOptions, write_clip};
+pub use clip::{ClipError, ClipInfo, ClipOptions, sweep_clips, write_clip};
 pub use format::{
     CodecParams, Header, MAGIC, MAX_RECORD_BYTES, Record, Track, VERSION, decode_person_file,
     encode_person_file,

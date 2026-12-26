@@ -49,7 +49,7 @@ impl Preview {
         let mut files = Vec::new();
         // (ticks, file, offset, len, key)
         let mut video: Vec<(u64, u32, u64, u32, bool)> = Vec::new();
-        'files: for (path, bytes, _) in snapshot.held_files(&Track::Video) {
+        'files: for (path, bytes, ..) in snapshot.held_files(&Track::Video) {
             let Ok(mut reader) = FileReader::open_upto(&path, bytes) else {
                 continue;
             };
@@ -233,7 +233,13 @@ impl Read for Preview {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let mut done = 0;
         while done < buf.len() {
-            let n = self.read_some(&mut buf[done..])?;
+            let n = match self.read_some(&mut buf[done..]) {
+                Ok(n) => n,
+                // An error says nothing was read, so the bytes so far go out first; the
+                // next read meets it again.
+                Err(_) if done > 0 => break,
+                Err(error) => return Err(error),
+            };
             if n == 0 {
                 break;
             }

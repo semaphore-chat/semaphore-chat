@@ -2,6 +2,7 @@
 
 use crate::format::{FileReader, Record, Track};
 
+use std::fmt;
 use std::fs::{DirEntry, File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -33,11 +34,21 @@ impl Drop for FolderLock {
 }
 
 /// One file in a snapshot: where it is and the time range it covers.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct FileSpan {
     pub file: PathBuf,
     pub first: u64,
     pub last: u64,
+}
+
+/// The path is left out: it names the user's folder and, for a voice, the person.
+impl fmt::Debug for FileSpan {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FileSpan")
+            .field("first", &self.first)
+            .field("last", &self.last)
+            .finish_non_exhaustive()
+    }
 }
 
 /// The files of one track in a snapshot.
@@ -47,7 +58,7 @@ pub struct TrackFiles {
     pub files: Vec<FileSpan>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub(crate) struct HeldFile {
     pub id: u64,
     pub track: Track,
@@ -303,13 +314,13 @@ impl Snapshot {
     }
 
     /// The track's files still held, oldest first, each with how far to read it and the time
-    /// of its last record.
-    pub(crate) fn held_files(&self, track: &Track) -> Vec<(PathBuf, u64, u64)> {
+    /// of its first and last record.
+    pub(crate) fn held_files(&self, track: &Track) -> Vec<(PathBuf, u64, u64, u64)> {
         let store = self.store.lock().unwrap();
         self.held
             .iter()
             .filter(|h| h.track == *track && store.contains(h.id))
-            .map(|h| (h.path.clone(), h.bytes, h.last))
+            .map(|h| (h.path.clone(), h.bytes, h.first, h.last))
             .collect()
     }
 
@@ -336,14 +347,14 @@ impl Snapshot {
     /// keyframe at or before `from`.
     pub fn records(&self, track: &Track, from: u64) -> RecordReader {
         let store = self.store.lock().unwrap();
-        let files = self
+        let (files, spans): (Vec<_>, Vec<_>) = self
             .held
             .iter()
             .filter(|h| h.track == *track && store.contains(h.id))
-            .map(|h| (h.path.clone(), h.bytes))
-            .collect();
+            .map(|h| ((h.path.clone(), h.bytes), (h.first, h.last)))
+            .unzip();
         drop(store);
-        RecordReader::new(files, matches!(track, Track::Video), from)
+        RecordReader::new(files, &spans, matches!(track, Track::Video), from)
     }
 }
 
@@ -369,7 +380,7 @@ pub struct RecordReader {
 }
 
 impl RecordReader {
-    fn new(files: Vec<(PathBuf, u64)>, video: bool, from: u64) -> Self {
+    fn new(files: Vec<(PathBuf, u64)>, spans: &[(u64, u64)], video: bool, from: u64) -> Self {
         let mut reader = Self {
             files,
             video,
@@ -380,7 +391,7 @@ impl RecordReader {
             done: false,
         };
         if video {
-            match find_video_start(&reader.files, from) {
+            match find_video_start(&reader.files, spans, from) {
                 Some((file_index, skip)) => {
                     reader.file_index = file_index;
                     reader.skip = skip;
@@ -442,17 +453,22 @@ impl Iterator for RecordReader {
     }
 }
 
-/// (file index, record index) of the keyframe to start a video read from.
-fn find_video_start(files: &[(PathBuf, u64)], from: u64) -> Option<(usize, usize)> {
+/// (file index, record index) of the keyframe to start a video read from. `spans` are the times
+/// each file was written with; a keyframe stamped outside its file's is damage.
+fn find_video_start(
+    files: &[(PathBuf, u64)],
+    spans: &[(u64, u64)],
+    from: u64,
+) -> Option<(usize, usize)> {
     let mut first_keyframe = None;
     let mut last_before = None;
-    for (file_index, (path, len)) in files.iter().enumerate() {
+    for (file_index, ((path, len), &(first, last))) in files.iter().zip(spans).enumerate() {
         let Ok(mut reader) = FileReader::open_upto(path, *len) else {
             continue;
         };
         let mut record_index = 0usize;
         while let Some((time, keyframe)) = reader.next_meta() {
-            if keyframe {
+            if keyframe && (first..=last).contains(&time) {
                 if first_keyframe.is_none() {
                     first_keyframe = Some((file_index, record_index));
                 }
