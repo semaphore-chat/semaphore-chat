@@ -481,6 +481,11 @@ impl AppRoot {
         }
     }
 
+    /// What this run's files and notification tags name the server, for the rig.
+    pub fn server_id(&self) -> &ServerId {
+        &self.server_id
+    }
+
     pub fn core(&self) -> Option<Arc<Core>> {
         self.services.as_ref().map(|services| services.core.clone())
     }

@@ -515,7 +515,7 @@ fn server_prefix(server: &ServerId) -> String {
     format!("{ASSET_PREFIX}{server}/")
 }
 
-pub(crate) fn file_path(server: &ServerId, file_id: &str, thumbnail: bool) -> String {
+pub fn file_path(server: &ServerId, file_id: &str, thumbnail: bool) -> String {
     format!(
         "{}{}/{file_id}",
         server_prefix(server),

@@ -2087,7 +2087,10 @@ impl Rig {
             return Ok(self.requests(name)? == *count);
         }
         if let Condition::FileReady(file_id) = condition {
-            let path = format!("{}file/{file_id}", semaphore_app::files::ASSET_PREFIX);
+            let app = self.app()?.clone();
+            let path = self.driver.cx.update(|cx| {
+                semaphore_app::files::file_path(app.read(cx).server_id(), file_id, false)
+            });
             return Ok(
                 semaphore_app::files::store().have(&path) == semaphore_app::files::Have::Ready
             );
@@ -3246,7 +3249,16 @@ impl Rig {
                     )?;
                     let wanted: Value =
                         serde_json::from_str(value).unwrap_or_else(|_| Value::from(value.as_str()));
-                    match saved.pointer(pointer) {
+                    // What is kept per person has the account in its key
+                    // (`"<server> <me> <them>"`); a step names them alone.
+                    let per_account = || {
+                        let (map, id) = pointer.rsplit_once('/')?;
+                        let theirs = format!(" {id}");
+                        let entries = saved.pointer(map)?.as_object()?;
+                        let (_, found) = entries.iter().find(|(key, _)| key.ends_with(&theirs))?;
+                        Some(found)
+                    };
+                    match saved.pointer(pointer).or_else(per_account) {
                         Some(found) if *found == wanted => Ok(()),
                         found => Err(anyhow!(
                             "settings.json {pointer} is {found:?}, not {wanted}"
