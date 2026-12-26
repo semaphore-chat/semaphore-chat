@@ -74,7 +74,7 @@ test.describe('The Lounge Friends page', () => {
       await entry.click();
       await expect(page).toHaveURL(hashUrl('/friends'), EVENTUAL);
       await expect(entry).toHaveAttribute('aria-current', /.+/, EVENTUAL);
-      await expect(page.getByRole('heading', { name: 'No friends online' })).toBeVisible(EVENTUAL);
+      await expect(page.getByRole('heading', { name: 'No friends yet' })).toBeVisible(EVENTUAL);
       await shot(page, testInfo, 'i3-friends-empty-wide');
 
       // Add friend: pushed, the field focused; F's match sends a request, then says so.
