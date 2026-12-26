@@ -3,10 +3,11 @@
 //! stored on servers.
 
 use semaphore_e2ee::{
-    Comparison, Id, KeyError, List, ListError, Outcome, Role, SealKey, SignKey, SigningKey,
-    Subject, compare, device_id,
+    CompareError, Comparison, KeyError, List, ListError, Outcome, Role, SealKey, SendingKey,
+    SignKey, SigningKey, Subject, UserId, compare, device_id,
 };
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
@@ -37,7 +38,8 @@ fn fixed_key_examples() {
         hex(device_id(&sign).as_bytes()),
         stored["device_id"]["device_id"].as_str().unwrap()
     );
-    let sending = semaphore_e2ee::SendingKey::new(unhex_n(&stored["key_id"]["sending_key"]));
+    let sending_key: [u8; 32] = unhex_n(&stored["key_id"]["sending_key"]);
+    let sending = SendingKey::new(&sending_key);
     assert_eq!(
         hex(sending.key_id().as_bytes()),
         stored["key_id"]["key_id"].as_str().unwrap()
@@ -92,8 +94,8 @@ fn role(value: &Value) -> Role {
     }
 }
 
-fn build_from_in(input: &Value) -> List {
-    let user = Id::new(unhex_n(&input["user"]));
+fn build_steps(input: &Value, limit: Option<usize>) -> List {
+    let user = UserId::new(unhex_n(&input["user"]));
     let generation = input["generation"].as_u64().unwrap() as u32;
     let devices: Vec<SigningKey> = input["devices"]
         .as_array()
@@ -103,7 +105,9 @@ fn build_from_in(input: &Value) -> List {
         .collect();
     let mut active: Vec<(usize, Subject)> = Vec::new();
     let mut list: Option<List> = None;
-    for step in input["steps"].as_array().unwrap() {
+    let steps = input["steps"].as_array().unwrap();
+    let steps = &steps[..limit.unwrap_or(steps.len())];
+    for step in steps {
         let extension = step.get("extension").map(unhex).unwrap_or_default();
         let index = |key: &str| step[key].as_u64().unwrap() as usize;
         match step["op"].as_str().unwrap() {
@@ -180,27 +184,65 @@ fn build_from_in(input: &Value) -> List {
     list.unwrap()
 }
 
+fn build_from_in(input: &Value) -> List {
+    build_steps(input, None)
+}
+
+fn check_out(list: &List, out: &Value, name: &str) {
+    assert_eq!(
+        hex(list.identity().as_bytes()),
+        out["identity"].as_str().unwrap(),
+        "{name}"
+    );
+    assert_eq!(
+        hex(&list.head().to_bytes()),
+        out["head"].as_str().unwrap(),
+        "{name}"
+    );
+    if let Some(number) = out.get("number") {
+        assert_eq!(list.number() as u64, number.as_u64().unwrap(), "{name}");
+    }
+    if let Some(length) = out.get("length") {
+        assert_eq!(
+            list.bytes().len() as u64,
+            length.as_u64().unwrap(),
+            "{name}"
+        );
+    }
+    if let Some(sha) = out.get("sha256") {
+        assert_eq!(
+            hex(&Sha256::digest(list.bytes())),
+            sha.as_str().unwrap(),
+            "{name}"
+        );
+    }
+}
+
 #[test]
 fn list_vectors() {
     let stored = stored();
     for case in stored["lists"].as_array().unwrap() {
-        let list = build_from_in(&case["in"]);
-        assert_eq!(
-            hex(list.bytes()),
-            case["bytes"].as_str().unwrap(),
-            "{}",
-            case["name"]
-        );
-        assert_eq!(
-            hex(list.identity().as_bytes()),
-            case["out"]["identity"].as_str().unwrap()
-        );
-        assert_eq!(
-            hex(&list.head().to_bytes()),
-            case["out"]["head"].as_str().unwrap()
-        );
-        let read = List::read(list.user(), &unhex(&case["bytes"])).unwrap();
-        assert_eq!(read, list);
+        let name = case["name"].as_str().unwrap();
+        let input = if let Some(input) = case.get("in") {
+            Some(input)
+        } else {
+            case.get("recipe")
+                .map(|recipe| &stored["recipes"][recipe.as_str().unwrap()])
+        };
+        let list = if let Some(input) = input {
+            let list = build_from_in(input);
+            if let Some(bytes) = case.get("bytes") {
+                assert_eq!(hex(list.bytes()), bytes.as_str().unwrap(), "{name}");
+            }
+            list
+        } else {
+            let user = UserId::new(unhex_n(&case["user"]));
+            let bytes = unhex(&case["bytes"]);
+            List::read(user, &bytes).unwrap()
+        };
+        check_out(&list, &case["out"], name);
+        let read = List::read(list.user(), list.bytes()).unwrap();
+        assert_eq!(read, list, "{name}");
     }
 }
 
@@ -215,22 +257,34 @@ fn outcome_name(outcome: Outcome) -> &'static str {
 fn reader_error_vectors() {
     let stored = stored();
     let cases = stored["list_errors"].as_array().unwrap();
-    assert!(cases.len() >= 10);
+    assert!(cases.len() >= 40);
     for case in cases {
-        let user = Id::new(unhex_n(&case["context"]["user"]));
-        let bytes = unhex(&case["bytes"]);
+        let name = case["name"].as_str().unwrap();
+        let user = UserId::new(unhex_n(&case["context"]["user"]));
+        let bytes = if let Some(recipe_name) = case.get("base_recipe") {
+            let recipe = &stored["recipes"][recipe_name.as_str().unwrap()];
+            let steps = recipe["steps"].as_array().unwrap().len();
+            let limit = case
+                .get("base_steps")
+                .map(|value| value.as_u64().unwrap() as usize)
+                .unwrap_or(steps);
+            let base = build_steps(recipe, Some(limit));
+            let mut bytes = base.bytes().to_vec();
+            bytes.extend(unhex(&case["bytes"]));
+            bytes
+        } else {
+            unhex(&case["bytes"])
+        };
         let error: ListError = List::read(user, &bytes).unwrap_err();
         assert_eq!(
             error.step() as u64,
             case["step"].as_u64().unwrap(),
-            "{}",
-            case["name"]
+            "{name}"
         );
         assert_eq!(
             outcome_name(error.outcome()),
             case["error"].as_str().unwrap(),
-            "{}",
-            case["name"]
+            "{name}"
         );
     }
 }
@@ -239,31 +293,32 @@ fn reader_error_vectors() {
 fn compare_vectors() {
     let stored = stored();
     let cases = stored["compare"].as_array().unwrap();
-    assert!(cases.len() >= 6);
+    assert!(cases.len() >= 12);
     for case in cases {
-        let user = Id::new(unhex_n(&case["user"]));
-        let known = List::read(user, &unhex(&case["known"])).unwrap();
-        let server = List::read(user, &unhex(&case["server"])).unwrap();
-        let got = compare(&known, &server);
-        let name = match &got {
-            Comparison::Same => "Same".to_owned(),
-            Comparison::Longer => "Longer".to_owned(),
-            Comparison::Shorter { .. } => "Shorter".to_owned(),
-            Comparison::Fork => "Fork".to_owned(),
-            Comparison::StartedOver => "StartedOver".to_owned(),
-            Comparison::Old => "Old".to_owned(),
+        let name = case["name"].as_str().unwrap();
+        let known_user = UserId::new(unhex_n(&case["user"]));
+        let server_user = UserId::new(unhex_n(&case["server_user"]));
+        let known = List::read(known_user, &unhex(&case["known"])).unwrap();
+        let server = List::read(server_user, &unhex(&case["server"])).unwrap();
+        let (result, missing) = match compare(&known, &server) {
+            Err(CompareError::DifferentUsers) => ("DifferentUsers".to_owned(), Vec::new()),
+            Ok(Comparison::Same) => ("Same".to_owned(), Vec::new()),
+            Ok(Comparison::Longer) => ("Longer".to_owned(), Vec::new()),
+            Ok(Comparison::Shorter { missing }) => {
+                let entries: Vec<String> = missing.iter().map(|entry| hex(entry)).collect();
+                ("Shorter".to_owned(), entries)
+            }
+            Ok(Comparison::Fork) => ("Fork".to_owned(), Vec::new()),
+            Ok(Comparison::StartedOver) => ("StartedOver".to_owned(), Vec::new()),
+            Ok(Comparison::Old) => ("Old".to_owned(), Vec::new()),
         };
-        assert_eq!(name, case["result"].as_str().unwrap(), "{}", case["name"]);
-        let missing: Vec<String> = match got {
-            Comparison::Shorter { missing } => missing.iter().map(|e| hex(e)).collect(),
-            _ => Vec::new(),
-        };
+        assert_eq!(result, case["result"].as_str().unwrap(), "{name}");
         let want: Vec<String> = case["missing"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|v| v.as_str().unwrap().to_owned())
+            .map(|value| value.as_str().unwrap().to_owned())
             .collect();
-        assert_eq!(missing, want, "{}", case["name"]);
+        assert_eq!(missing, want, "{name}");
     }
 }

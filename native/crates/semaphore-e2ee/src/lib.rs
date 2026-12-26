@@ -10,7 +10,8 @@
 mod list;
 
 pub use list::{
-    Comparison, Head, Kind, List, ListError, Outcome, Role, Subject, compare, next_generation,
+    CompareError, Comparison, Head, Kind, List, ListError, Outcome, Role, Subject, compare,
+    next_generation,
 };
 
 use ed25519_dalek::VerifyingKey;
@@ -31,11 +32,11 @@ mod label {
     pub const JOIN: &[u8] = b"join";
 }
 
-/// An id: a UUID as its 16 raw bytes.
+/// A user id: a UUID as its 16 raw bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Id(pub [u8; 16]);
+pub struct UserId(pub [u8; 16]);
 
-impl Id {
+impl UserId {
     pub fn new(bytes: [u8; 16]) -> Self {
         Self(bytes)
     }
@@ -45,7 +46,27 @@ impl Id {
     }
 }
 
-impl From<[u8; 16]> for Id {
+impl From<[u8; 16]> for UserId {
+    fn from(bytes: [u8; 16]) -> Self {
+        Self(bytes)
+    }
+}
+
+/// A device id: the first 16 bytes of `H(device id; sign key)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct DeviceId(pub [u8; 16]);
+
+impl DeviceId {
+    pub fn new(bytes: [u8; 16]) -> Self {
+        Self(bytes)
+    }
+
+    pub fn as_bytes(&self) -> &[u8; 16] {
+        &self.0
+    }
+}
+
+impl From<[u8; 16]> for DeviceId {
     fn from(bytes: [u8; 16]) -> Self {
         Self(bytes)
     }
@@ -282,7 +303,7 @@ pub(crate) fn hash(label: &[u8], message: &[u8]) -> Hash {
 
 /// Check a signature in the order of 2.1: the key, the first half, the last half, then the
 /// library's own check. The signed message is `L(label) ‖ message`.
-pub fn verify(
+pub(crate) fn verify(
     key: &[u8; 32],
     label: &[u8],
     message: &[u8],
@@ -323,7 +344,7 @@ impl SigningKey {
         SignKey::from_validated(key.verifying_key().to_bytes())
     }
 
-    pub fn id(&self) -> Id {
+    pub fn id(&self) -> DeviceId {
         device_id(&self.public())
     }
 
@@ -352,8 +373,8 @@ pub struct SendingKey {
 }
 
 impl SendingKey {
-    pub fn new(bytes: [u8; 32]) -> Self {
-        Self { bytes }
+    pub fn new(bytes: &[u8; 32]) -> Self {
+        Self { bytes: *bytes }
     }
 
     /// `H(key id; sending key)`.
@@ -375,9 +396,9 @@ impl Drop for SendingKey {
 }
 
 /// The first 16 bytes of `H(device id; sign key)`.
-pub fn device_id(key: &SignKey) -> Id {
+pub fn device_id(key: &SignKey) -> DeviceId {
     let digest = hash(label::DEVICE_ID, key.as_bytes());
-    Id(digest.0[..16].try_into().expect("first 16 bytes"))
+    DeviceId(digest.0[..16].try_into().expect("first 16 bytes"))
 }
 
 #[cfg(test)]

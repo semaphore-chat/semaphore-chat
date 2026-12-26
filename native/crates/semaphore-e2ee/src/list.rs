@@ -17,22 +17,23 @@
 //! | 78 | 32 | subject's seal key |
 //! | 110 | 32 | signer's sign key |
 //! | 142 | 64 | kind 2 only: consent of the subject |
-//! | then | 2 + x | extension, at most 1,024 bytes |
+//! | then | 2 + x | extension, at most 2,048 bytes |
 //! | last | 64 | `Sign(list entry; user id ‖ the entry from byte 0 up to here)` |
 //!
-//! Without an extension: 208 bytes, an add 272. The length field is inside the signature. Every
-//! entry is checked in the nine reader steps below; one failure refuses the list.
+//! Without an extension: 208 bytes, an add 272. The largest entry, an add with a 2,048-byte
+//! extension, is 2,320 bytes. The length field is inside the signature. Every entry is checked in
+//! the reader steps below; one failure refuses the list.
 
 use crate::{
-    Hash, Id, KeyError, SealKey, SignKey, SignatureError, SigningKey, check_seal_key,
+    DeviceId, Hash, KeyError, SealKey, SignKey, SignatureError, SigningKey, UserId, check_seal_key,
     check_sign_key, device_id, hash, label, verify,
 };
 
 const VERSION: u8 = 1;
 const SUITE_DEVICE: u8 = 1;
 const MIN_ENTRY_BYTES: usize = 208;
-const MAX_ENTRY_BYTES: usize = 1296;
-const MAX_EXTENSION: usize = 1024;
+const MAX_ENTRY_BYTES: usize = 2320;
+const MAX_EXTENSION: usize = 2048;
 const MAX_ENTRIES: usize = 1024;
 const MAX_ACTIVE_APP_DEVICES: usize = 10;
 const MAX_ACTIVE_RECOVERY_KEYS: usize = 1;
@@ -147,7 +148,7 @@ pub enum ListError {
     Signature(SignatureError),
     #[error("step 8: consent: {0}")]
     Consent(SignatureError),
-    #[error("step 9: too many entries")]
+    #[error("step 0: too many entries")]
     TooManyEntries,
     #[error("step 9: no room left to remove every active device")]
     NoRoomToRemove,
@@ -177,7 +178,8 @@ impl ListError {
             | Self::SubjectNotActive
             | Self::SubjectKeysChanged => 7,
             Self::Signature(_) | Self::Consent(_) => 8,
-            Self::TooManyEntries | Self::NoRoomToRemove => 9,
+            Self::TooManyEntries => 0,
+            Self::NoRoomToRemove => 9,
         }
     }
 
@@ -232,9 +234,17 @@ struct Checked {
     hash: Hash,
 }
 
-/// The generation for a new first entry: `max(highest known + 1, time in seconds)`.
-pub fn next_generation(highest_known: u32, now: u32) -> u32 {
-    highest_known.saturating_add(1).max(now)
+/// The generation for a new first entry: `max(highest known + 1, time in seconds)`, or `None` at
+/// the highest number.
+pub fn next_generation(highest_known: u32, now: u32) -> Option<u32> {
+    highest_known.checked_add(1).map(|next| next.max(now))
+}
+
+/// Why two lists were not compared.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum CompareError {
+    #[error("lists belong to different users")]
+    DifferentUsers,
 }
 
 /// How a server's newest list compares with the newest one an app accepted (3.1).
@@ -249,20 +259,23 @@ pub enum Comparison {
 }
 
 /// Compare the newest list this app accepted (`known`) with a newer-looking list the server holds
-/// (`server`). Both must have passed [`List::read`].
-pub fn compare(known: &List, server: &List) -> Comparison {
+/// (`server`). Both must have passed [`List::read`]; different users are an error.
+pub fn compare(known: &List, server: &List) -> Result<Comparison, CompareError> {
+    if known.user != server.user {
+        return Err(CompareError::DifferentUsers);
+    }
     if server.generation > known.generation {
-        return Comparison::StartedOver;
+        return Ok(Comparison::StartedOver);
     }
     if server.generation < known.generation {
-        return Comparison::Old;
+        return Ok(Comparison::Old);
     }
     if server.number() == known.number() && server.head().hash == known.head().hash {
-        return Comparison::Same;
+        return Ok(Comparison::Same);
     }
     if server.number() > known.number() && server.hash_at(known.number()) == Some(known.head().hash)
     {
-        return Comparison::Longer;
+        return Ok(Comparison::Longer);
     }
     if known.number() > server.number()
         && known.hash_at(server.number()) == Some(server.head().hash)
@@ -270,15 +283,15 @@ pub fn compare(known: &List, server: &List) -> Comparison {
         let missing = (server.number() + 1..=known.number())
             .map(|number| known.entry(number).expect("entry exists").to_vec())
             .collect();
-        return Comparison::Shorter { missing };
+        return Ok(Comparison::Shorter { missing });
     }
-    Comparison::Fork
+    Ok(Comparison::Fork)
 }
 
 /// A checked device list. It exists only after every entry passed the reader of 2.2.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct List {
-    user: Id,
+    user: UserId,
     bytes: Vec<u8>,
     entries: Vec<Checked>,
     identity: Hash,
@@ -286,7 +299,7 @@ pub struct List {
     active: Vec<Subject>,
     ever_sign: Vec<SignKey>,
     ever_seal: Vec<SealKey>,
-    ever_device: Vec<Id>,
+    ever_device: Vec<DeviceId>,
 }
 
 struct NewEntry<'a> {
@@ -303,7 +316,7 @@ struct NewEntry<'a> {
 }
 
 impl List {
-    fn empty(user: Id) -> Self {
+    fn empty(user: UserId) -> Self {
         Self {
             user,
             bytes: Vec::new(),
@@ -317,8 +330,8 @@ impl List {
         }
     }
 
-    /// Read a whole list for `user_id`; one bad entry refuses all of it.
-    pub fn read(user: Id, bytes: &[u8]) -> Result<Self, ListError> {
+    /// Read a whole list for `user`; one bad entry refuses all of it.
+    pub fn read(user: UserId, bytes: &[u8]) -> Result<Self, ListError> {
         if bytes.is_empty() {
             return Err(ListError::TooFewBytes);
         }
@@ -333,7 +346,7 @@ impl List {
 
     /// Start a list with its first entry (kind 1, role app, signed by its own key).
     pub fn start(
-        user: Id,
+        user: UserId,
         generation: u32,
         key: &SigningKey,
         seal: &SealKey,
@@ -437,14 +450,21 @@ impl List {
         Ok(())
     }
 
-    /// Check one entry at the start of `rest` in the nine reader steps of 2.2 and add it.
+    /// Check one entry at the start of `rest` in the reader steps of 2.2 and add it.
     fn push_one(&mut self, rest: &[u8]) -> Result<usize, ListError> {
-        // Step 9: at most 1,024 entries, checked before the next entry is read.
+        // Step 0: at most 1,024 entries, checked before the next entry is read.
         if self.entries.len() >= MAX_ENTRIES {
             return Err(ListError::TooManyEntries);
         }
-        // Step 1: enough bytes, length in range and not past what is left, version, kind, role,
-        // suite.
+        // Step 1: with at least 3 bytes the version is checked, whatever the length says. Then
+        // enough bytes for an entry, the length range and what is left, kind, role, suite.
+        if rest.len() < 3 {
+            return Err(ListError::TooFewBytes);
+        }
+        let version = rest[2];
+        if version != VERSION {
+            return Err(ListError::UnknownVersion(version));
+        }
         if rest.len() < MIN_ENTRY_BYTES {
             return Err(ListError::TooFewBytes);
         }
@@ -456,10 +476,6 @@ impl List {
             return Err(ListError::LengthPastEnd);
         }
         let raw = &rest[..length];
-        let version = raw[2];
-        if version != VERSION {
-            return Err(ListError::UnknownVersion(version));
-        }
         let kind = Kind::from_byte(raw[3]).ok_or(ListError::UnknownKind(raw[3]))?;
         let role = Role::from_byte(raw[4]).ok_or(ListError::UnknownRole(raw[4]))?;
         let suite = raw[5];
@@ -468,7 +484,7 @@ impl List {
         }
 
         // Step 2: the length fits 142 + 64 for an add + 2 + extension + 64; extension at most
-        // 1,024.
+        // 2,048.
         let base = ENTRY_FIELDS_LEN
             + if kind == Kind::Add {
                 ADD_CONSENT_LEN
@@ -696,7 +712,7 @@ impl List {
             .map_or(Hash([0; 32]), |entry| entry.hash)
     }
 
-    pub fn user(&self) -> Id {
+    pub fn user(&self) -> UserId {
         self.user
     }
 
@@ -750,7 +766,7 @@ impl List {
 
 impl SigningKey {
     /// The subject's consent to join a list with this identity, role and public keys.
-    pub fn consent(&self, user: Id, identity: Hash, role: Role, seal: &SealKey) -> [u8; 64] {
+    pub fn consent(&self, user: UserId, identity: Hash, role: Role, seal: &SealKey) -> [u8; 64] {
         let body = [
             user.0.as_slice(),
             identity.0.as_slice(),
@@ -764,7 +780,7 @@ impl SigningKey {
 }
 
 fn encode_entry(
-    user: Id,
+    user: UserId,
     entry: &NewEntry<'_>,
     signing: &SigningKey,
 ) -> Result<Vec<u8>, ListError> {

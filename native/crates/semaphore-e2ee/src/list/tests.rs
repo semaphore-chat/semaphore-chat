@@ -1,9 +1,9 @@
 use super::*;
-use crate::{Hash, Id, label};
+use crate::{Hash, UserId, label};
 use proptest::prelude::*;
 
-fn user(n: u8) -> Id {
-    Id([n; 16])
+fn user(n: u8) -> UserId {
+    UserId([n; 16])
 }
 
 fn key_n(n: u16) -> SigningKey {
@@ -138,7 +138,7 @@ fn raw_first(generation: u32) -> RawEntry<'static> {
     }
 }
 
-fn encode_raw(user: Id, entry: &RawEntry<'_>, signing: &SigningKey) -> Vec<u8> {
+fn encode_raw(user: UserId, entry: &RawEntry<'_>, signing: &SigningKey) -> Vec<u8> {
     let is_add = entry.kind == 2;
     let base = 142 + if is_add { 64 } else { 0 };
     let length = base + 2 + entry.extension.len() + 64;
@@ -317,7 +317,7 @@ fn reader_step_1() {
         Err(ListError::BadLength)
     );
     assert_eq!(
-        List::read(user(1), &with_length(1297)),
+        List::read(user(1), &with_length(2321)),
         Err(ListError::BadLength)
     );
     assert_eq!(
@@ -330,6 +330,13 @@ fn reader_step_1() {
     let error = List::read(user(1), &encode_raw(user(1), &version, &key_n(1))).unwrap_err();
     assert_eq!(error, ListError::UnknownVersion(2));
     assert_eq!(error.step(), 1);
+    assert_eq!(error.outcome(), Outcome::TooNew);
+
+    // The version is checked before the length rules, whatever the length says.
+    let mut version_and_length = encode_raw(user(1), &version, &key_n(1));
+    version_and_length[..2].copy_from_slice(&3000u16.to_be_bytes());
+    let error = List::read(user(1), &version_and_length).unwrap_err();
+    assert_eq!(error, ListError::UnknownVersion(2));
     assert_eq!(error.outcome(), Outcome::TooNew);
 
     let mut kind = raw_first(1);
@@ -345,6 +352,9 @@ fn reader_step_1() {
     assert_eq!(error, ListError::UnknownRole(3));
     assert_eq!(error.step(), 1);
     assert_eq!(error.outcome(), Outcome::Damaged);
+    role.role = 0;
+    let error = List::read(user(1), &encode_raw(user(1), &role, &key_n(1))).unwrap_err();
+    assert_eq!(error, ListError::UnknownRole(0));
 
     let mut suite = raw_first(1);
     suite.suite = 2;
@@ -367,19 +377,32 @@ fn reader_step_1() {
 
 #[test]
 fn reader_step_2() {
-    // The length must match the fields, and the extension may be at most 1,024 bytes.
+    // The length must match the fields, and the extension may be at most 2,048 bytes.
     let valid = List::start(user(1), 1, &key_n(1), &seal_n(1), &[]).unwrap();
     let mut bytes = valid.bytes().to_vec();
     bytes[142..144].copy_from_slice(&1u16.to_be_bytes());
     assert_eq!(List::read(user(1), &bytes), Err(ListError::EntryLength));
 
     let mut too_long = raw_first(1);
-    let extension = vec![0x55; 1025];
+    let extension = vec![0x55; 2049];
     too_long.extension = &extension;
     let encoded = encode_raw(user(1), &too_long, &key_n(1));
     let error = List::read(user(1), &encoded).unwrap_err();
-    assert_eq!(error, ListError::ExtensionTooLong(1025));
+    assert_eq!(error, ListError::ExtensionTooLong(2049));
     assert_eq!(error.step(), 2);
+
+    // A 2,048-byte extension is allowed; an add with one is the largest entry, 2,320 bytes.
+    let mut max_first = raw_first(1);
+    let extension = vec![0x55; 2048];
+    max_first.extension = &extension;
+    let encoded = encode_raw(user(1), &max_first, &key_n(1));
+    assert_eq!(encoded.len(), 2256);
+    assert_eq!(List::read(user(1), &encoded).unwrap().number(), 1);
+    let mut list = List::start(user(1), 1, &key_n(1), &seal_n(1), &extension).unwrap();
+    assert_eq!(list.entry(1).unwrap().len(), 2256);
+    add_device(&mut list, 1, 2, 2, Role::App, &extension).unwrap();
+    assert_eq!(list.entry(2).unwrap().len(), 2320);
+    assert_eq!(List::read(user(1), list.bytes()).unwrap(), list);
 
     // Five bytes of signed extension are skipped.
     let mut list = List::start(user(1), 1, &key_n(1), &seal_n(1), &[1, 2, 3, 4, 5]).unwrap();
@@ -531,6 +554,24 @@ fn reader_step_6() {
     )
     .unwrap_err();
     assert_eq!(error, ListError::SignerNotAllowed);
+
+    // A new seal key with role recovery.
+    let role_recovery = RawEntry {
+        version: 1,
+        kind: 4,
+        role: 2,
+        suite: 1,
+        generation: list.generation(),
+        number: 2,
+        previous: list.head().hash.0,
+        subject_sign: *key_n(1).public().as_bytes(),
+        subject_seal: *seal_n(4).as_bytes(),
+        signer: *key_n(1).public().as_bytes(),
+        consent: None,
+        extension: &[],
+    };
+    let error = read_after(&list, &encode_raw(user(1), &role_recovery, &key_n(1))).unwrap_err();
+    assert_eq!(error, ListError::SignerNotAllowed);
 }
 
 #[test]
@@ -570,6 +611,10 @@ fn reader_step_7() {
 
     // Removing an active device with other keys written.
     let error = read_after(&list, &remove_bytes(&list, 1, 1, 9, Role::App, &[])).unwrap_err();
+    assert_eq!(error, ListError::SubjectKeysChanged);
+
+    // Removing an active device with the wrong role.
+    let error = read_after(&list, &remove_bytes(&list, 1, 1, 1, Role::Recovery, &[])).unwrap_err();
     assert_eq!(error, ListError::SubjectKeysChanged);
 
     // A new seal key that was on the list before.
@@ -664,12 +709,101 @@ fn consent_is_bound_to_list_role_and_user() {
 }
 
 #[test]
+fn refused_appends_leave_the_list_unchanged() {
+    let mut list = sample();
+    let before = list.bytes().to_vec();
+    let head_before = list.head();
+
+    let subject = key_n(20);
+    let seal = seal_n(20);
+    let consent = subject.consent(list.user(), list.identity(), Role::App, &seal);
+    // An add by a signer that is not active.
+    assert!(
+        list.append_add(
+            &key_n(19),
+            Subject {
+                sign: subject.public(),
+                seal,
+                role: Role::App,
+            },
+            consent,
+            &[],
+        )
+        .is_err()
+    );
+    assert_eq!(list.bytes(), before);
+    assert_eq!(list.head(), head_before);
+
+    // An add with a seal key already on the list.
+    let seal_used = seal_n(4);
+    let consent = subject.consent(list.user(), list.identity(), Role::App, &seal_used);
+    assert!(
+        list.append_add(
+            &key_n(1),
+            Subject {
+                sign: subject.public(),
+                seal: seal_used,
+                role: Role::App,
+            },
+            consent,
+            &[],
+        )
+        .is_err()
+    );
+    assert_eq!(list.bytes(), before);
+    assert_eq!(list.head(), head_before);
+
+    // A remove with the wrong role, and one for a device that is not active.
+    assert!(
+        list.append_remove(
+            &key_n(1),
+            Subject {
+                sign: key_n(1).public(),
+                seal: seal_n(4),
+                role: Role::Recovery,
+            },
+            &[],
+        )
+        .is_err()
+    );
+    assert!(
+        list.append_remove(
+            &key_n(1),
+            Subject {
+                sign: key_n(9).public(),
+                seal: seal_n(9),
+                role: Role::App,
+            },
+            &[],
+        )
+        .is_err()
+    );
+    assert_eq!(list.bytes(), before);
+    assert_eq!(list.head(), head_before);
+
+    // A new seal key that was used before, and one by a signer that is not active.
+    assert!(list.append_new_seal_key(&key_n(1), seal_n(4), &[]).is_err());
+    assert!(
+        list.append_new_seal_key(&key_n(9), seal_n(21), &[])
+            .is_err()
+    );
+    assert_eq!(list.bytes(), before);
+    assert_eq!(list.head(), head_before);
+
+    // The same list still accepts a valid append.
+    list.append_new_seal_key(&key_n(1), seal_n(21), &[])
+        .unwrap();
+    assert!(list.bytes().starts_with(&before));
+    assert_eq!(list.number(), 7);
+}
+
+#[test]
 fn reader_step_9() {
     let full = long_list_1024();
     let extra = encode_raw(user(1), &raw_first(1), &key_n(999));
     let error = read_after(&full, &extra).unwrap_err();
     assert_eq!(error, ListError::TooManyEntries);
-    assert_eq!(error.step(), 9);
+    assert_eq!(error.step(), 0);
 
     let mut almost = long_list_1014();
     let error = almost
@@ -718,56 +852,64 @@ fn changed_length_field_is_refused() {
 
 #[test]
 fn compare_follows_the_table() {
-    let user = user(1);
-    let mut base = List::start(user, 100, &key_n(1), &seal_n(1), &[]).unwrap();
+    let owner = user(1);
+    let mut base = List::start(owner, 100, &key_n(1), &seal_n(1), &[]).unwrap();
     add_device(&mut base, 1, 2, 2, Role::App, &[]).unwrap();
-    assert_eq!(compare(&base, &base), Comparison::Same);
+    assert_eq!(compare(&base, &base), Ok(Comparison::Same));
 
     let mut longer = base.clone();
     add_device(&mut longer, 1, 3, 3, Role::App, &[]).unwrap();
-    assert_eq!(compare(&base, &longer), Comparison::Longer);
+    assert_eq!(compare(&base, &longer), Ok(Comparison::Longer));
     assert_eq!(
         compare(&longer, &base),
-        Comparison::Shorter {
+        Ok(Comparison::Shorter {
             missing: vec![longer.entry(3).unwrap().to_vec()],
-        }
+        })
     );
 
-    let mut fork = List::start(user, 100, &key_n(1), &seal_n(1), &[]).unwrap();
+    let mut fork = List::start(owner, 100, &key_n(1), &seal_n(1), &[]).unwrap();
     add_device(&mut fork, 1, 4, 4, Role::App, &[]).unwrap();
-    assert_eq!(compare(&base, &fork), Comparison::Fork);
+    assert_eq!(compare(&base, &fork), Ok(Comparison::Fork));
     let mut fork3 = fork.clone();
     add_device(&mut fork3, 1, 5, 5, Role::App, &[]).unwrap();
-    assert_eq!(compare(&base, &fork3), Comparison::Fork);
-    assert_eq!(compare(&fork3, &base), Comparison::Fork);
+    assert_eq!(compare(&base, &fork3), Ok(Comparison::Fork));
+    assert_eq!(compare(&fork3, &base), Ok(Comparison::Fork));
 
-    let started_over = List::start(user, 101, &key_n(9), &seal_n(9), &[]).unwrap();
-    assert_eq!(compare(&base, &started_over), Comparison::StartedOver);
-    let old = List::start(user, 99, &key_n(1), &seal_n(1), &[]).unwrap();
-    assert_eq!(compare(&base, &old), Comparison::Old);
-    let other_first = List::start(user, 100, &key_n(9), &seal_n(9), &[]).unwrap();
-    assert_eq!(compare(&base, &other_first), Comparison::Fork);
+    let started_over = List::start(owner, 101, &key_n(9), &seal_n(9), &[]).unwrap();
+    assert_eq!(compare(&base, &started_over), Ok(Comparison::StartedOver));
+    let old = List::start(owner, 99, &key_n(1), &seal_n(1), &[]).unwrap();
+    assert_eq!(compare(&base, &old), Ok(Comparison::Old));
+    let other_first = List::start(owner, 100, &key_n(9), &seal_n(9), &[]).unwrap();
+    assert_eq!(compare(&base, &other_first), Ok(Comparison::Fork));
+
+    let other_user = List::start(user(2), 100, &key_n(1), &seal_n(1), &[]).unwrap();
+    assert_eq!(
+        compare(&base, &other_user),
+        Err(CompareError::DifferentUsers)
+    );
 }
 
 #[test]
 fn generation_after_a_restore() {
-    assert_eq!(next_generation(0, 0), 1);
-    assert_eq!(next_generation(0, 1), 1);
-    assert_eq!(next_generation(4, 100), 100);
-    assert_eq!(next_generation(500, 400), 501);
+    assert_eq!(next_generation(0, 0), Some(1));
+    assert_eq!(next_generation(0, 1), Some(1));
+    assert_eq!(next_generation(4, 100), Some(100));
+    assert_eq!(next_generation(500, 400), Some(501));
+    assert_eq!(next_generation(u32::MAX, 0), None);
+    assert_eq!(next_generation(u32::MAX, u32::MAX), None);
 
     let old = List::start(user(1), 2, &key_n(1), &seal_n(1), &[]).unwrap();
     let restored = List::start(
         user(1),
-        next_generation(0, 1_700_000_000),
+        next_generation(0, 1_700_000_000).unwrap(),
         &key_n(9),
         &seal_n(9),
         &[],
     )
     .unwrap();
     assert_eq!(restored.generation(), 1_700_000_000);
-    assert_eq!(compare(&old, &restored), Comparison::StartedOver);
-    assert_eq!(next_generation(old.generation(), 0), 3);
+    assert_eq!(compare(&old, &restored), Ok(Comparison::StartedOver));
+    assert_eq!(next_generation(old.generation(), 0), Some(3));
 }
 
 #[derive(Clone, Copy)]
@@ -777,7 +919,7 @@ struct TestActive {
     role: Role,
 }
 
-fn random_list(user: Id, generation: u32, steps: &[[u8; 32]]) -> List {
+fn random_list(user: UserId, generation: u32, steps: &[[u8; 32]]) -> List {
     let mut list = List::start(user, generation, &key_n(1), &seal_n(1), &[]).unwrap();
     let mut active = vec![TestActive {
         dev: 1,
@@ -913,7 +1055,7 @@ proptest! {
         other_steps in prop::collection::vec(proptest::array::uniform32(any::<u8>()), 0..6),
         positions in proptest::array::uniform4(any::<u32>()),
     ) {
-        let user = Id([base[0]; 16]);
+        let user = UserId([base[0]; 16]);
         let generation =
             u32::from_be_bytes([base[1], base[2], base[3], base[4]]).max(1);
         let list = random_list(user, generation, &steps);
@@ -963,7 +1105,7 @@ proptest! {
         }
 
         // Joining two valid lists is refused.
-        let other_user = Id([other_base[0]; 16]);
+        let other_user = UserId([other_base[0]; 16]);
         let other_generation =
             u32::from_be_bytes([other_base[1], other_base[2], other_base[3], other_base[4]])
                 .max(1);

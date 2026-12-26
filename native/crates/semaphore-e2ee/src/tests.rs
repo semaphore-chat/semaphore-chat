@@ -1,7 +1,7 @@
 use crate::label;
 use crate::{
-    Hash, KeyError, SendingKey, SignatureError, SigningKey, check_seal_key, check_sign_key,
-    device_id, verify,
+    DeviceId, Hash, KeyError, SendingKey, SignatureError, SigningKey, check_seal_key,
+    check_sign_key, device_id, verify,
 };
 
 fn unhex(text: &str) -> [u8; 32] {
@@ -41,12 +41,12 @@ fn fixed_examples_of_2_11() {
     let sign = crate::SignKey::new([0x11; 32]).unwrap();
     assert_eq!(
         device_id(&sign),
-        crate::Id([
+        DeviceId([
             0xc3, 0xa5, 0xbe, 0xa3, 0x44, 0x61, 0x0f, 0x75, 0x2a, 0x91, 0x1c, 0x73, 0xbc, 0x9e,
             0xb9, 0xe3
         ])
     );
-    let sending = SendingKey::new([0x22; 32]);
+    let sending = SendingKey::new(&[0x22; 32]);
     assert_eq!(
         sending.key_id(),
         Hash(unhex(
@@ -182,7 +182,7 @@ fn signature_check_step_4_verifies() {
 #[test]
 fn secret_keys_hide_and_wipe() {
     let key = SigningKey::from_seed(&[9; 32]);
-    let sending = SendingKey::new([9; 32]);
+    let sending = SendingKey::new(&[9; 32]);
     assert_eq!(format!("{key:?}"), "SigningKey(..)");
     assert_eq!(format!("{sending:?}"), "SendingKey(..)");
     assert_eq!(key.seed().as_ref(), &[9; 32]);
