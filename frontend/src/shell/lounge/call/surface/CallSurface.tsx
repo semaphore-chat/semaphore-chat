@@ -73,12 +73,12 @@ export function CallSurface({
           <Stack gap="sm">
             {rows.map((row) =>
               row.length === 1 ? (
-                <VideoTile key={row[0].id} tile={row[0]} />
+                <VideoTile key={row[0].id} tile={row[0]} fullScreen={row[0].kind === 'screen'} />
               ) : (
                 <Stack key={row.map((tile) => tile.id).join('+')} gap="sm" direction="row">
                   {row.map((tile) => (
                     <Stack key={tile.id} gap="sm" fill>
-                      <VideoTile tile={tile} />
+                      <VideoTile tile={tile} fullScreen={tile.kind === 'screen'} />
                     </Stack>
                   ))}
                 </Stack>

@@ -26,6 +26,8 @@ export type VideoTileProps = {
   topLayer?: boolean;
   /** Someone else's screen: say on the tile what is arriving ("1080p 60"). */
   showQuality?: boolean;
+  /** A button that shows the picture full screen. */
+  fullScreen?: boolean;
 } & MediaTileControl;
 
 export function VideoTile({
@@ -37,6 +39,7 @@ export function VideoTile({
   onOpenActions,
   topLayer = false,
   showQuality = false,
+  fullScreen,
   ...control
 }: VideoTileProps): JSX.Element {
   const shown = useRef<{ element: HTMLVideoElement; track: CallVideoTrack } | null>(null);
@@ -70,6 +73,7 @@ export function VideoTile({
       label={label ?? tileLabel(tile)}
       speaking={tile.speaking}
       videoRef={track ? attach : undefined}
+      fullScreen={fullScreen}
       mirrored={mirrored}
       status={status}
       sound={sound}
