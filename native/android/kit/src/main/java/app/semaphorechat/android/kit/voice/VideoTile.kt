@@ -32,10 +32,13 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.semaphorechat.android.design.Icons
@@ -122,16 +125,17 @@ internal fun BoxScope.PictureView(video: VideoSurface, fit: Boolean, mirror: Boo
 internal fun videoBadgeSize(bucket: GridBucket): Dp = if (bucket == GridBucket.Crowd) 16.dp else 20.dp
 
 /**
- * What the camera sees while the app looks for something in it: a 3:4 box, cropped, never
- * mirrored, with a camera mark until [video]'s first frame. It says nothing to TalkBack: the
+ * What the camera sees while the app looks for something in it: a 3:4 box, at most half the screen
+ * high (a phone on its side keeps the buttons under it near), cropped, never mirrored, with a camera mark until [video]'s first frame. It says nothing to TalkBack: the
  * screen's own words say what to point at.
  */
 @Composable
 fun Viewfinder(video: VideoSurface?, modifier: Modifier = Modifier) {
     val palette = Kit.palette
+    val halfHigh = with(LocalDensity.current) { (LocalWindowInfo.current.containerSize.height / 2).toDp() }
     Box(
         modifier = modifier
-            .widthIn(max = Tokens.Layout.LeftColumn)
+            .widthIn(max = min(Tokens.Layout.LeftColumn, halfHigh * VIEWFINDER_RATIO))
             .fillMaxWidth()
             .aspectRatio(VIEWFINDER_RATIO)
             .clip(RoundedCornerShape(Tokens.Radius.Card))
