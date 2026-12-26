@@ -16,9 +16,10 @@ import { describeConnectionQuality, type QualityInfo } from '../../features/voic
 import { stageTiles, type VoiceStage } from '../../data/voiceStage';
 import type { CallLayout } from '../../data/callLayout';
 import type { VoiceRoomPeople, VoiceRoomPerson } from '../../data/voiceRoom';
+import { ReplayNoticeView } from '../../shell/lounge/pieces/call/ReplayNotice';
 import { RoomCall } from '../../shell/lounge/screens/room/RoomCall';
 import { RoomConnectionView } from '../../shell/lounge/screens/room/RoomConnection';
-import { RoomControlsView, type RoomMoreAction } from '../../shell/lounge/screens/room/RoomControls';
+import { RoomControlsView, RoomNoticeRow, type RoomMoreAction } from '../../shell/lounge/screens/room/RoomControls';
 import { RoomOverlay } from '../../shell/lounge/screens/room/RoomOverlay';
 import { RoomSoundboardView } from '../../shell/lounge/screens/room/RoomSoundboard';
 import { RoomVoiceSettingsView, type RoomVoiceSettingsViewProps } from '../../shell/lounge/screens/room/RoomVoiceSettings';
@@ -176,6 +177,8 @@ interface CallProps {
   moreOpen?: boolean;
   /** A join for this room is running (from a card): "Joining…" in the controls. */
   joining?: boolean;
+  /** Whose replay includes voices: the notice over the controls. */
+  replay?: { id: string; name: string }[];
   /** The header's connection control; the default is a good, direct connection. */
   connection?: ReactNode;
 }
@@ -282,6 +285,7 @@ function Call({
   more,
   moreOpen = false,
   joining = false,
+  replay,
   micNotice = null,
   reconnecting = false,
   notice,
@@ -330,6 +334,12 @@ function Call({
           communityId="c-story"
           peopleOpen={peopleOpen}
           controls={
+            <>
+            {replay && (
+              <RoomNoticeRow>
+                <ReplayNoticeView people={replay} onSettings={noop} onDismiss={noop} />
+              </RoomNoticeRow>
+            )}
             <RoomControlsView
               model={fakeCallBarModel({
                 mic: micNotice ? MIC.muted : MIC.live,
@@ -346,6 +356,7 @@ function Call({
               moreOpen={moreOpen}
               joining={joining}
             />
+            </>
           }
         />
         {notice && <Notice message={notice} />}
@@ -685,3 +696,22 @@ export const CallPhoneMoreLight = () => <Call mode="light" people={SHARE_PEOPLE}
 CallPhoneMoreLight.meta = { viewports: ['phone'] };
 
 PreJoinLongName.meta = { viewports: ['phone', 'desktop'] };
+
+const RECORDING = [
+  person('me', 'you', { recordsVoices: true }),
+  person('u-aiko', 'aiko', { recordsVoices: true }),
+  person('u-pri', 'pri', { deafened: true, recordsVoices: true }),
+  person('u-drop', 'dropbear'),
+];
+const TWO_REPLAYS = [
+  { id: 'u-aiko', name: 'aiko' },
+  { id: 'u-pri', name: 'pri' },
+];
+
+/** Two people's replays include voices: the notice over the controls and a mark on each of their tiles. */
+export const CallReplayVoices = () => <Call people={RECORDING} replay={TWO_REPLAYS} />;
+export const CallReplayVoicesLight = () => <Call mode="light" people={RECORDING} replay={TWO_REPLAYS} />;
+/** The People list with the replay marks, your own included. */
+export const CallReplayPeople = () => <Call people={RECORDING} peopleOpen />;
+/** Before joining: the marks on the people already there. */
+export const PreJoinReplayMarks = () => <PreJoin people={RECORDING.slice(1)} count={3} />;

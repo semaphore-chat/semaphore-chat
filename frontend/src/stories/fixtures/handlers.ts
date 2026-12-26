@@ -128,6 +128,7 @@ export function makeHandlers(scenario: Scenario, options: MakeHandlersOptions = 
         appBrowserLogin: true,
         apiLevel: 1,
         passwordSignIn: true,
+        deviceLinkSignIn: true,
         oidc: null,
       } satisfies PublicSettingsResponseDto)),
 
@@ -144,6 +145,7 @@ export function makeHandlers(scenario: Scenario, options: MakeHandlersOptions = 
         vapidPublicKey: null,
         vapidSubject: null,
         passwordSignIn: true,
+        deviceLinkSignIn: true,
       } satisfies InstanceSettingsResponseDto)),
 
     http.get('/api/instance/stats', () =>

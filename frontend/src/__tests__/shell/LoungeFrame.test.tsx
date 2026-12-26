@@ -122,6 +122,13 @@ vi.mock('../../shell/lounge/pieces/MembersIsland', async () => {
   };
 });
 
+// The replay notice's host: what it does is tested with the notice; here, that the frame mounts it.
+const replayHost = vi.hoisted(() => vi.fn());
+vi.mock('../../data/replayNotice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../data/replayNotice')>()),
+  useReplayNoticeHost: replayHost,
+}));
+
 // --- Fixture screens -----------------------------------------------------------
 
 /** Renders of the screens' centres: the banner row's changes must not reach them (I6). */
@@ -308,6 +315,12 @@ afterEach(() => {
 });
 
 describe('descriptors', () => {
+  it('mounts the replay notice host above the screens', async () => {
+    renderFrame('/__lounge');
+    await screen.findByRole('heading', { name: 'New design preview' });
+    expect(replayHost).toHaveBeenCalled();
+  });
+
   it('a bare descriptor (the marker) renders its body in the frame', async () => {
     renderFrame('/__lounge');
     expect(await screen.findByRole('heading', { name: 'New design preview' })).toBeInTheDocument();

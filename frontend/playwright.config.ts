@@ -89,6 +89,14 @@ export default defineConfig({
       dependencies: ['setup'],
     })),
 
+    // An iPhone's Home Screen app runs on WebKit. Chromium runs it in the
+    // `chromium` project.
+    {
+      name: 'installed-app-webkit',
+      use: { browserName: 'webkit' },
+      testMatch: /\/e2e\/installed-app-first-start\.spec\.ts$/,
+    },
+
     // Auth tests — run without saved state so they can test login/register flows
     {
       name: 'auth-tests',

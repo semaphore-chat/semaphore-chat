@@ -11,6 +11,15 @@ use crate::model::ReplayDownload;
 /// Part of [`Backend`](super::Backend). Defaults until a backend has them.
 #[async_trait]
 pub trait ReplayBackend: Send + Sync {
+    /// `POST /api/livekit/clips`: makes a clip of an uploaded MP4 and posts it if asked. Asking
+    /// again for the same file gives the same clip and the same message.
+    async fn livekit_controller_register_clip(
+        &self,
+        _body: wire::RegisterClipDto,
+    ) -> BackendResult<wire::RegisterClipResponseDto> {
+        Err(unsupported("saving a clip made here"))
+    }
+
     async fn livekit_controller_start_replay_buffer(
         &self,
         _body: wire::StartReplayBufferDto,

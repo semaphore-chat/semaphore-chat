@@ -28,6 +28,7 @@ const m = vi.hoisted(() => ({
   absent: [] as unknown[],
   can: { connect: true, speak: true } as Record<string, boolean>,
   publish: { canVideo: true, canShare: true },
+  replay: [] as { id: string; name: string }[],
   watch: vi.fn(),
   stopWatching: vi.fn(),
   stopWatchingTile: vi.fn(),
@@ -73,6 +74,10 @@ vi.mock('../../../data/voiceStage', async (importOriginal) => {
     },
   };
 });
+vi.mock('../../../data/replayNotice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../data/replayNotice')>()),
+  useReplayNotice: () => ({ people: m.replay, dismiss: () => undefined }),
+}));
 vi.mock('../../../data/callBar', () => ({ useCallBarModel: () => m.model }));
 vi.mock('../../../data/touchFirst', () => ({ useTouchFirst: () => false }));
 vi.mock('../../../hooks/useLocalMediaState', () => ({
@@ -82,6 +87,7 @@ vi.mock('../../../hooks/useVoicePublishPermissions', () => ({ useVoicePublishPer
 vi.mock('../../../hooks/useChannelPermissions', () => ({
   useChannelPermissions: () => ({ can: (capability: string) => m.can[capability] ?? true }),
 }));
+vi.mock('../../../hooks/useCurrentUser', () => ({ useCurrentUser: () => ({ user: { id: 'me' } }) }));
 vi.mock('../../../hooks/useAuthenticatedImage', () => ({ useAuthenticatedImage: () => ({ blobUrl: null }) }));
 vi.mock('../../../hooks/useSound', () => ({ playSound: vi.fn(), Sounds: { error: 'error' } }));
 vi.mock('../../../utils/logger', () => ({
@@ -188,6 +194,10 @@ function setDisplayMedia(on: boolean) {
 }
 
 beforeEach(() => {
+  m.replay = [];
+});
+
+beforeEach(() => {
   localStorage.clear();
   vi.clearAllMocks();
   keepCallViewFor(null);
@@ -289,6 +299,16 @@ describe('before joining', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Join muted' }));
     });
     expect(m.joinVoiceChannel).toHaveBeenCalledWith('vc-1', 'Squad Up', 'c-1', false, expect.any(String), { startMuted: true });
+  });
+
+  it('says whose replay includes voices over the controls, and Dismiss hands the focus to the first one', async () => {
+    m.replay = [{ id: 'u-2', name: 'pri' }];
+    m.state = voiceState({ ...IN_ROOM });
+    m.people = peopleOf([person('me', 'you'), person('u-2', 'pri')], { youAreHere: true });
+    const view = renderRoom();
+    expect(await screen.findByTestId('lounge-replay-notice')).toHaveTextContent("pri's replay includes voices");
+    await view.user.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(screen.getByRole('button', { name: 'Mute' })).toHaveFocus();
   });
 
   it('moves focus to the mic when the join lands and the call view replaces the pre-join', async () => {

@@ -72,6 +72,7 @@ const settings = (over: Partial<PublicSettingsResponseDto> = {}): PublicSettings
   appBrowserLogin: true,
   apiLevel: 1,
   passwordSignIn: true,
+  deviceLinkSignIn: true,
   oidc: PROVIDER,
   ...over,
 });
@@ -102,6 +103,7 @@ function methods(linked: boolean, hasPassword: boolean) {
       return HttpResponse.json({
         hasPassword,
         passwordSignIn: true,
+        deviceLinkSignIn: true,
         provider: { buttonText: PROVIDER.buttonText, linked, label: 'alice@example.com' },
       });
     }),

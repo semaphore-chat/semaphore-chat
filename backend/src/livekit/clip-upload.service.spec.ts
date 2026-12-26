@@ -141,6 +141,50 @@ describe('ClipUploadService reading a file', () => {
   });
 });
 
+describe('ClipUploadService refusals', () => {
+  const file = { id: 'file-1' };
+  const service = (upload: unknown, channel: unknown) =>
+    new ClipUploadService(
+      {
+        file: { findFirst: jest.fn().mockResolvedValue(upload) },
+        replayClip: { findFirst: jest.fn().mockResolvedValue(null) },
+        channel: { findUnique: jest.fn().mockResolvedValue(channel) },
+      } as never,
+      {} as never,
+      { userHasChannelActions: () => Promise.resolve(false) } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+  const toChannel = {
+    fileId: 'file-1',
+    hasVoices: false,
+    destination: 'channel' as const,
+    targetChannelId: 'channel-1',
+  };
+
+  it('says the upload is gone with its own code', async () => {
+    await expect(
+      service(null, null).registerClip('user-1', toChannel),
+    ).rejects.toMatchObject({
+      status: 404,
+      response: { errorCode: 'CLIP_UPLOAD_NOT_FOUND' },
+    });
+  });
+
+  it.each([
+    [404, null],
+    [403, { id: 'channel-1' }],
+  ])('says the place refused it (%i)', async (status, channel) => {
+    await expect(
+      service(file, channel).registerClip('user-1', toChannel),
+    ).rejects.toMatchObject({
+      status,
+      response: { errorCode: 'CLIP_DESTINATION_REFUSED' },
+    });
+  });
+});
+
 describe('clipPostNonce', () => {
   it('is a UUID, the same for one clip and place', () => {
     const nonce = clipPostNonce('clip-1', 'channel-1');

@@ -239,7 +239,10 @@ describe('useCallPeople — a DM', () => {
   });
 
   it('reads LiveKit when you are in the DM call, and gets no server mute from the channel socket', async () => {
-    const dmPresence = vi.fn(() => HttpResponse.json({ dmGroupId: 'dm-1', users: [], count: 0 }));
+    // Read in the call too: LiveKit does not carry the replay mark.
+    const dmPresence = vi.fn(() =>
+      HttpResponse.json({ dmGroupId: 'dm-1', users: [{ ...presenceUser('u-1', 'Dropbear'), recordsVoices: true }], count: 1 }),
+    );
     server.use(http.get(`${BASE}/api/dm-groups/dm-1/voice-presence`, dmPresence));
     const lk = fakeRoom({ identity: 'me', name: 'Me' }, [
       { identity: 'u-1', name: 'Dropbear', metadata: JSON.stringify({ isDeafened: true }) },
@@ -258,7 +261,8 @@ describe('useCallPeople — a DM', () => {
     expect(result.current.localIdentity).toBe('me');
     expect(result.current.people[1]).toMatchObject({ id: 'u-1', deafened: true, serverMuted: false });
     expect([...result.current.speaking]).toEqual(['u-1']);
-    expect(dmPresence).not.toHaveBeenCalled();
+    await waitFor(() => expect(result.current.people[1].recordsVoices).toBe(true));
+    expect(result.current.people[0].recordsVoices).toBeFalsy();
 
     // A channel's server-mute event never changes a DM participant.
     act(() => {

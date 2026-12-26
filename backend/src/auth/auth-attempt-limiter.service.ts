@@ -46,6 +46,11 @@ export function loginFailureGroup(username: string): string {
   return `login-fail-keys:${username.toLocaleLowerCase()}`;
 }
 
+const UNDO_ATTEMPT_SCRIPT = `
+if redis.call('EXISTS', KEYS[1]) == 1 then redis.call('DECR', KEYS[1]) end
+return 0
+`;
+
 /**
  * Attempt counters in Redis (shared by every replica), next to the
  * per-address HTTP throttler. Fails open when Redis is down, like
@@ -100,6 +105,20 @@ export class AuthAttemptLimiter {
     } catch (error) {
       this.logger.warn(`Attempt count failed open: ${String(error)}`);
       return 0;
+    }
+  }
+
+  /**
+   * Take back one recordAttempt that turned out not to count (counted before
+   * the attempt, so attempts sent at once can't all pass the limit).
+   */
+  async undoAttempt(key: string): Promise<void> {
+    if (!this.enabled) return;
+    try {
+      // Only a counter that still exists: DECR would make one without a TTL
+      await this.redis.eval(UNDO_ATTEMPT_SCRIPT, 1, key);
+    } catch (error) {
+      this.logger.warn(`Attempt count undo failed: ${String(error)}`);
     }
   }
 
