@@ -65,6 +65,9 @@ class LoungeSettler(
                 record(stack)
                 val top = stack.lastOrNull()
                 loads.values.forEach { load -> if (load is Load.Ready) listedChannels += load.value.ids() }
+                // Read with a width the window no longer has: a phone would get a channel nobody
+                // opened. The new width settles on its own turn.
+                if (widthRange.value != range) return@collect
                 // A top channel the list had and no longer has is gone: leave it, then settle can
                 // pick the community's default again. One the list never had is only ahead of it (a
                 // channel just created opens before the list is read again), so it stays. Phones

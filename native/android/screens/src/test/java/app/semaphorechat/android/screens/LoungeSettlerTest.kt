@@ -5,9 +5,13 @@ package app.semaphorechat.android.screens
 import app.semaphorechat.android.kit.layout.WidthRange
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalForInheritanceCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
@@ -112,6 +116,32 @@ class LoungeSettlerTest {
             assertEquals(listOf(Route.Community("c1"), Route.Channel("c1", "a")), navigator.stack.value)
         } finally {
             job.cancel()
+            scope.cancel()
+        }
+    }
+
+    /** A window that became a phone, whose new width hasn't reached the settler yet. */
+    @OptIn(ExperimentalForInheritanceCoroutinesApi::class)
+    private class LateWidth : StateFlow<WidthRange> {
+        override val value = WidthRange.Phone
+        override val replayCache = listOf(value)
+
+        override suspend fun collect(collector: FlowCollector<WidthRange>): Nothing {
+            collector.emit(WidthRange.Wide)
+            awaitCancellation()
+        }
+    }
+
+    @Test
+    fun aWindowThatJustBecameAPhoneOpensNoChannel() {
+        val navigator = Navigator(Route.Community("c1"))
+        val settler = LoungeSettler(navigator, LateWidth()) { MutableStateFlow(Load.Ready(channelsA)) }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        scope.launch { settler.run() }
+        try {
+            Thread.sleep(200)
+            assertEquals(listOf<Route>(Route.Community("c1")), navigator.stack.value)
+        } finally {
             scope.cancel()
         }
     }
