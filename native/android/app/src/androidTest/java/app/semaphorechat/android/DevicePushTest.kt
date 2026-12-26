@@ -294,10 +294,10 @@ class DevicePushTest {
     /**
      * The update from 0.17.0, which stored a `last-server` and unnamed push preferences and had no
      * server list: a push to the registration it had, in a cold process, posts under the server's
-     * name, nothing registers again, and its tap opens the channel.
+     * name, and nothing registers again. A tap on a server's notification is DeviceNotifyTest's.
      */
     @Test
-    fun whatZeroSeventeenStoredStillDeliversAndItsTapOpensTheChannel() {
+    fun whatZeroSeventeenStoredStillDelivers() {
         val channel = argument("channel")
         withPush { server, token ->
             val accepted = checkNotNull(PrefsPushStore(context).endpoint)
