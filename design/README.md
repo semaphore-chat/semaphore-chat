@@ -64,13 +64,21 @@ difference.
 
 The generator runs the reference for every base in `VECTOR_BASES`, both
 modes (dark, light) and all three intensities (minimal, balanced, vibrant):
-96 palettes, each with all 16 roles in `ROLES` order. They are written to
+96 palettes, each with all 19 roles in `ROLES` order. They are written to
 `design/vectors/colour.json` and, as a TypeScript module, to
 `frontend/src/theme/generated/colourVectors.ts` (the frontend container
 cannot read `design/`). **The vectors are the contract for the ports:** a
 port that disagrees with a vector is wrong. Never edit a vector, the
 reference or `colour.json` to make a port pass; fix the port, or change the
 reference and its parameters and regenerate.
+
+`design/themes.json` holds the recipes of the named themes. The generator
+works each one out once and writes finished tables
+(`shared/src/theme/generated/themes.ts`,
+`native/crates/semaphore-design/src/themes.rs`), so no client derives a theme.
+A person's own custom look is derived in each client by `derive_custom` and
+its ports, held to `design/vectors/custom-colour.json`. See "Named themes" in
+`design/guide/tokens-and-colour.md`.
 
 ## Behaviour
 

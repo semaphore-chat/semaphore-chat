@@ -8,7 +8,9 @@
 
 use crate::Rgba;
 use crate::colour_params::{
-    ACCENT_TEXT_CONTRAST, CHROMA_REFERENCE, DARK, INK, INTENSITY, LIGHT, ModeParams, PAPER, STATUS,
+    ACCENT_MOVED_L, ACCENT_TEXT_CONTRAST, CHROMA_REFERENCE, CUSTOM_TINT, DARK, DARK_SHADES,
+    DARK_THEME_ACCENT_L, INK, INTENSITY, LIGHT, LIGHT_SHADES, LIGHT_THEME_ACCENT_L, ModeParams,
+    PAPER, STATUS,
 };
 
 /// Light or dark: which end of the lightness scale the grounds sit at.
@@ -35,7 +37,77 @@ impl Intensity {
     pub const ALL: [Intensity; 3] = [Intensity::Minimal, Intensity::Balanced, Intensity::Vibrant];
 }
 
-/// One mode's 16 colour roles, packed `0xRRGGBBAA`.
+/// A named set of background lightnesses (`colour.shades`). Each mode has some of them; one it
+/// does not have draws as `Normal`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Shade {
+    Normal,
+    Black,
+    Soft,
+    Deep,
+    Rich,
+    Paper,
+    Candy,
+    Cloud,
+    Sorbet,
+    White,
+}
+
+impl Shade {
+    pub const ALL: [Shade; 10] = [
+        Shade::Normal,
+        Shade::Black,
+        Shade::Soft,
+        Shade::Deep,
+        Shade::Rich,
+        Shade::Paper,
+        Shade::Candy,
+        Shade::Cloud,
+        Shade::Sorbet,
+        Shade::White,
+    ];
+
+    /// The name in `design/colour.json`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Shade::Normal => "normal",
+            Shade::Black => "black",
+            Shade::Soft => "soft",
+            Shade::Deep => "deep",
+            Shade::Rich => "rich",
+            Shade::Paper => "paper",
+            Shade::Candy => "candy",
+            Shade::Cloud => "cloud",
+            Shade::Sorbet => "sorbet",
+            Shade::White => "white",
+        }
+    }
+
+    /// The shade called `name`; an unknown name is `Normal`.
+    pub fn from_name(name: &str) -> Shade {
+        Shade::ALL
+            .into_iter()
+            .find(|shade| shade.name() == name)
+            .unwrap_or(Shade::Normal)
+    }
+}
+
+/// Which way a picked accent's lightness was moved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Moved {
+    Lighter,
+    Darker,
+}
+
+/// A person's custom look for one mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CustomPalette {
+    pub palette: Palette,
+    /// Set when the drawn `accent` differs visibly from the picked one, so a picker can say so.
+    pub accent_moved: Option<Moved>,
+}
+
+/// One mode's 19 colour roles, packed `0xRRGGBBAA`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Palette {
     pub ground: Rgba,
@@ -54,11 +126,17 @@ pub struct Palette {
     pub danger: Rgba,
     pub on_danger: Rgba,
     pub scrim: Rgba,
+    /// The top of the app frame, behind the islands; `ground` except in a named theme.
+    pub frame: Rgba,
+    /// The bottom of the app frame.
+    pub frame_end: Rgba,
+    /// The island outline; `surface` (not drawn) except in a high-contrast theme.
+    pub edge: Rgba,
 }
 
 impl Palette {
     /// The roles in `design/gen/colour_ref.py`'s `ROLES` order.
-    pub fn roles(&self) -> [Rgba; 16] {
+    pub fn roles(&self) -> [Rgba; 19] {
         [
             self.ground,
             self.surface,
@@ -76,6 +154,9 @@ impl Palette {
             self.danger,
             self.on_danger,
             self.scrim,
+            self.frame,
+            self.frame_end,
+            self.edge,
         ]
     }
 }
@@ -182,7 +263,9 @@ pub(crate) fn contrast(x: [u8; 3], y: [u8; 3]) -> f64 {
 }
 
 /// Move lightness in steps of 0.002 until the 8-bit colour reaches `target` on
-/// every background and, when inks are given, until one of them reaches 4.5 on it.
+/// every background and 4.5 on every one of `rows` and, when inks are given, until
+/// one of them reaches 4.5 on it.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn ensure(
     lightness: f64,
     chroma: f64,
@@ -191,11 +274,13 @@ pub(crate) fn ensure(
     target: f64,
     direction: f64,
     inks: Option<&[[u8; 3]]>,
+    rows: &[[u8; 3]],
 ) -> [u8; 3] {
     let mut rgb = [0; 3];
     for i in 0..=500 {
         rgb = to_rgb(lightness + direction * 0.002 * f64::from(i), chroma, hue);
         if against.iter().all(|bg| contrast(rgb, *bg) >= target)
+            && rows.iter().all(|bg| contrast(rgb, *bg) >= 4.5)
             && inks.is_none_or(|inks| inks.iter().any(|ink| contrast(*ink, rgb) >= 4.5))
         {
             return rgb;
@@ -214,21 +299,77 @@ pub(crate) fn rgba(rgb: [u8; 3], alpha: u8) -> Rgba {
     )
 }
 
-/// The 16 roles of `base` in `mode` at `intensity`; the alpha byte of `base` is ignored.
+/// Today's palette of one colour, for a person with no accent of their own: accent = base, the
+/// mode's own lightnesses and its narrow accent range. The alpha byte of `base` is ignored.
 pub fn derive_palette(base: Rgba, mode: Mode, intensity: Intensity) -> Palette {
-    let params: ModeParams = match mode {
-        Mode::Dark => DARK,
-        Mode::Light => LIGHT,
-    };
-    let direction = if mode == Mode::Dark { 1.0 } else { -1.0 };
-    let (base_l, base_c, hue) = to_oklch(channels(base));
-    let scale = (base_c / CHROMA_REFERENCE).min(1.0);
     let tint = match intensity {
         Intensity::Minimal => INTENSITY[0],
         Intensity::Balanced => INTENSITY[1],
         Intensity::Vibrant => INTENSITY[2],
     };
+    let accent_range = match mode {
+        Mode::Dark => DARK.accent_l,
+        Mode::Light => LIGHT.accent_l,
+    };
+    build(mode, base, base, tint, Shade::Normal, accent_range, false)
+}
 
+/// A person's custom look for one mode: the themes' accent range, any `tint` (clamped to
+/// `colour.customTint`) and any shade of the mode. Alpha bytes are ignored.
+pub fn derive_custom(
+    base: Rgba,
+    accent_picked: Rgba,
+    mode: Mode,
+    tint: f64,
+    shade: Shade,
+) -> CustomPalette {
+    let [low, high] = CUSTOM_TINT;
+    let accent_range = match mode {
+        Mode::Dark => DARK_THEME_ACCENT_L,
+        Mode::Light => LIGHT_THEME_ACCENT_L,
+    };
+    // `max` then `min`, not `clamp`: a NaN tint is the low end.
+    let tint = tint.max(low).min(high);
+    let palette = build(mode, base, accent_picked, tint, shade, accent_range, true);
+    let delta = to_oklch(channels(palette.accent)).0 - to_oklch(channels(accent_picked)).0;
+    let accent_moved = if delta.abs() < ACCENT_MOVED_L {
+        None
+    } else if delta > 0.0 {
+        Some(Moved::Lighter)
+    } else {
+        Some(Moved::Darker)
+    };
+    CustomPalette {
+        palette,
+        accent_moved,
+    }
+}
+
+/// How strongly the kits mix the accent into the surface on a mentioned and a highlighted row.
+const ROW_TINTS: [f64; 2] = [0.08, 0.16];
+
+/// Every role. `accent_range` is the lightness range the picked accent is held to, `on_rows`
+/// that `text_secondary` also reads on tinted message rows (themes and custom looks).
+fn build(
+    mode: Mode,
+    base: Rgba,
+    accent_picked: Rgba,
+    tint: f64,
+    shade: Shade,
+    accent_range: [f64; 2],
+    on_rows: bool,
+) -> Palette {
+    let (mut params, shades): (ModeParams, &[_]) = match mode {
+        Mode::Dark => (DARK, &DARK_SHADES),
+        Mode::Light => (LIGHT, &LIGHT_SHADES),
+    };
+    if let Some((_, ladder)) = shades.iter().find(|(name, _)| *name == shade.name()) {
+        [params.ground, params.surface, params.fill, params.hairline] = *ladder;
+    }
+    let direction = if mode == Mode::Dark { 1.0 } else { -1.0 };
+    let (_, base_c, hue) = to_oklch(channels(base));
+    let (picked_l, picked_c, picked_hue) = to_oklch(channels(accent_picked));
+    let scale = (base_c / CHROMA_REFERENCE).min(1.0);
     let tinted = |pair: [f64; 2]| to_rgb(pair[0], pair[1] * scale * tint, hue);
     let ground = tinted(params.ground);
     let surface = tinted(params.surface);
@@ -246,34 +387,61 @@ pub fn derive_palette(base: Rgba, mode: Mode, intensity: Intensity) -> Palette {
                 target,
                 direction,
                 inks,
+                &[],
             )
         };
     let text = ensure_neutral(params.text, &surfaces, 4.5, None);
-    let text_secondary = ensure_neutral(params.text_secondary, &surfaces, 4.5, None);
     let text_dim = ensure_neutral(params.text_dim, &surfaces[..2], 4.5, None);
 
-    let [low, high] = params.accent_l;
-    let accent_l = base_l.clamp(low, high);
+    let [low, high] = accent_range;
+    let accent_l = picked_l.clamp(low, high);
     let ink = to_rgb(INK[0], INK[1] * scale, hue);
     let paper = to_rgb(PAPER[0], PAPER[1] * scale, hue);
     let accent = ensure(
         accent_l,
-        base_c,
-        hue,
+        picked_c,
+        picked_hue,
         &surfaces[..2],
         3.0,
         direction,
         Some(&[ink, paper]),
+        &[],
     );
-    let focus = ensure(accent_l, base_c, hue, &surfaces, 3.0, direction, None);
+    let rows = ROW_TINTS.map(|alpha| {
+        std::array::from_fn(|i| {
+            let (over, under) = (f64::from(accent[i]), f64::from(surface[i]));
+            (under + (over - under) * alpha + 0.5) as u8
+        })
+    });
+    let text_secondary = ensure(
+        params.text_secondary[0],
+        params.text_secondary[1] * scale,
+        hue,
+        &surfaces,
+        4.5,
+        direction,
+        None,
+        if on_rows { &rows } else { &[] },
+    );
+    let focus = ensure(
+        accent_l,
+        picked_c,
+        picked_hue,
+        &surfaces,
+        3.0,
+        direction,
+        None,
+        &[],
+    );
     let accent_text = ensure(
         accent_l,
-        base_c,
-        hue,
+        picked_c,
+        picked_hue,
         &surfaces,
         ACCENT_TEXT_CONTRAST,
         direction,
         None,
+        &[],
     );
     let on = |background: [u8; 3]| {
         if contrast(ink, background) >= contrast(paper, background) {
@@ -295,6 +463,7 @@ pub fn derive_palette(base: Rgba, mode: Mode, intensity: Intensity) -> Palette {
             4.5,
             direction,
             Some(&[ink, paper]),
+            &[],
         )
     };
     let positive = status(STATUS[0]);
@@ -322,5 +491,8 @@ pub fn derive_palette(base: Rgba, mode: Mode, intensity: Intensity) -> Palette {
         danger: rgba(danger, 0xff),
         on_danger: rgba(on_danger, 0xff),
         scrim: rgba(to_rgb(scrim_l, scrim_c * scale, hue), scrim_alpha),
+        frame: rgba(ground, 0xff),
+        frame_end: rgba(ground, 0xff),
+        edge: rgba(surface, 0xff),
     }
 }

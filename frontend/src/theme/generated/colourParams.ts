@@ -18,12 +18,39 @@ export const colourRoles = [
   'danger',
   'onDanger',
   'scrim',
+  'frame',
+  'frameEnd',
+  'edge',
 ] as const;
 
 export const colourModes = ['dark', 'light'] as const;
 export const colourIntensities = ['minimal', 'balanced', 'vibrant'] as const;
+export const colourShades = ['normal', 'black', 'soft', 'deep', 'rich', 'paper', 'candy', 'cloud', 'sorbet', 'white'] as const;
 
 export const colourParams = {
+  accentMovedL: 0.04,
+  customTint: [1, 6],
+  themeAccentL: {
+    dark: [0.55, 0.93],
+    light: [0.27, 0.68],
+  },
+  shades: {
+    dark: {
+      normal: {},
+      black: { ground: [0, 0], surface: [0.178, 0.006], fill: [0.24, 0.009], hairline: [0.32, 0.013] },
+      soft: { ground: [0.232, 0.007], surface: [0.288, 0.0095], fill: [0.342, 0.0115], hairline: [0.42, 0.016] },
+      deep: { ground: [0.165, 0.008], surface: [0.215, 0.012], fill: [0.27, 0.0145], hairline: [0.35, 0.019] },
+      rich: { ground: [0.225, 0.014], surface: [0.29, 0.019], fill: [0.35, 0.021], hairline: [0.43, 0.024] },
+    },
+    light: {
+      normal: {},
+      paper: { ground: [0.885, 0.0085], surface: [0.955, 0.006], fill: [0.905, 0.0095], hairline: [0.82, 0.014] },
+      candy: { ground: [0.8, 0.018], surface: [0.915, 0.012], fill: [0.86, 0.016], hairline: [0.77, 0.02] },
+      cloud: { ground: [0.8, 0.007], surface: [0.89, 0.005], fill: [0.835, 0.008], hairline: [0.75, 0.011] },
+      sorbet: { ground: [0.9, 0.022], surface: [0.965, 0.012], fill: [0.92, 0.018], hairline: [0.83, 0.024] },
+      white: { ground: [0.93, 0.004], surface: [1, 0], fill: [0.95, 0.004], hairline: [0.86, 0.008] },
+    },
+  },
   chromaReference: 0.197,
   intensity: {
     minimal: 1,

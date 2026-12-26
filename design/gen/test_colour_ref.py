@@ -12,8 +12,10 @@ from __future__ import annotations
 import colorsys
 import json
 import pathlib
+import random
 import sys
 import unittest
+from typing import Iterator
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
@@ -40,6 +42,9 @@ DEFAULT = {
     "danger": "#ff6b7d",
     "onDanger": "#121214",
     "scrim": "#09081199",
+    "frame": "#121214",
+    "frameEnd": "#121214",
+    "edge": "#1b1b1f",
 }
 
 # A copy of `gen_tokens.VECTOR_BASES`: this module pins the reference and must
@@ -227,6 +232,126 @@ class RoleColourTest(unittest.TestCase):
                     hovered = min(hovered, ref.contrast(ref.parse(drawn), tint))
         self.assertEqual(round(hovered, 2), 4.04)
         self.assertGreaterEqual(text, 4.5)
+
+THEMES = json.loads((ROOT / "design" / "themes.json").read_text(encoding="utf-8"))["themes"]
+# Frozen: a stored id must keep naming a theme. Add to this list; never change or remove one.
+THEME_IDS = """midnight blue-hour lights-out glow-stick ember cherry-cola espresso pine deep-sea
+northern-lights last-call arcade graphite thunder old-penny swamp grape-soda chalkboard fresh-paint
+newsprint fire-truck lemonade taxi mint-chip matcha peach bubblegum beach-day sherbet pool-party
+cloudy lilac permanent-marker""".split()
+
+
+def broken(palette: dict, high: bool = False) -> list:
+    return [row for row in ref.promises(palette, high) if row[1] < row[2]]
+
+
+class ThemeTest(unittest.TestCase):
+    def test_ids_are_unique_and_none_is_lost(self):
+        ids = [theme["id"] for theme in THEMES]
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertEqual(ids, THEME_IDS)
+
+    def test_every_theme_keeps_every_promise(self):
+        for theme in THEMES:
+            with self.subTest(theme=theme["id"]):
+                palette = ref.derive_theme(theme)
+                self.assertEqual(sorted(palette), sorted(ref.ROLES))
+                self.assertEqual(broken(palette, theme.get("contrast") == "high"), [])
+
+    def test_the_check_looks_inside_the_gradient(self):
+        # Grey text reads on a black end and on a white end, and not half way between.
+        palette = {**ref.derive("#808080", "dark", "minimal"), "ground": "#000000",
+                   "surface": "#000000", "fill": "#000000", "text": "#767676",
+                   "frame": "#000000", "frameEnd": "#ffffff"}
+        ends = [ref.contrast(ref.parse("#767676"), ref.parse(end)) for end in ("#000000", "#ffffff")]
+        self.assertGreaterEqual(min(ends), 4.5)
+        self.assertIn("text", [row[0] for row in broken(palette)])
+
+    def test_an_older_app_gets_the_recipe_colour_or_the_nearest(self):
+        by_id = {theme["id"]: theme for theme in THEMES}
+        for name, want in (("taxi", ("#f5b800", "vibrant")), ("midnight", ("#1d4ed8", "vibrant"))):
+            self.assertEqual(ref.older_colour(by_id[name], ref.derive_theme(by_id[name])), want)
+
+
+# A custom look has no frame. A framed theme's focus ring also has to read on its frame, so the
+# theme draws it further from the background than the copy does. No other role may differ.
+FRAME_ONLY = ("frame", "frameEnd", "edge")
+FOCUS_MOVED_BY_THE_FRAME = {"deep-sea", "arcade", "fire-truck", "beach-day", "sherbet",
+                            "pool-party"}
+# These recipes pick an accent that does not reach 3:1 on their own islands: the theme itself draws
+# it darker, so the copied look says so too.
+ACCENT_MOVED_BY_THE_THEME = {"peach": "darker", "pool-party": "darker"}
+
+
+def random_looks(count: int) -> Iterator[tuple]:
+    """Seeded: base, accent, mode, a tint in and around the range, and any shade of the mode."""
+    rng = random.Random(20261225)
+    for _ in range(count):
+        mode = rng.choice(MODES)
+        yield ("#%06x" % rng.getrandbits(24), "#%06x" % rng.getrandbits(24), mode,
+               rng.uniform(0, 7), rng.choice(list(ref.PARAMS["shades"][mode])))
+
+
+class CustomColourTest(unittest.TestCase):
+    def test_any_look_keeps_every_promise(self):
+        for case in random_looks(3000):
+            palette, moved = ref.derive_custom(*case)
+            with self.subTest(case=case):
+                self.assertEqual(broken(palette), [])
+                self.assertEqual(moved, ref.accent_moved(case[1], palette["accent"]))
+
+    def test_the_look_copied_from_a_theme_is_the_theme(self):
+        for theme in THEMES:
+            if theme.get("contrast") == "high":
+                continue
+            with self.subTest(theme=theme["id"]):
+                want = ref.derive_theme(theme)
+                got, moved = ref.derive_custom(theme["base"], theme["accent"], theme["mode"],
+                                               theme["tint"], theme.get("shade", "normal"))
+                differs = tuple(role for role in ref.ROLES
+                                if role not in FRAME_ONLY and got[role] != want[role])
+                self.assertEqual(differs,
+                                 ("focus",) if theme["id"] in FOCUS_MOVED_BY_THE_FRAME else ())
+                self.assertEqual(moved, ACCENT_MOVED_BY_THE_THEME.get(theme["id"]))
+
+    def test_a_look_without_its_own_accent_is_not_a_custom_look(self):
+        # Today's palette keeps today's narrow accent range; a custom look has the themes' one.
+        self.assertNotEqual(ref.derive_custom("#000080", "#000080", "light", 2.5)[0],
+                            ref.derive("#000080", "light", "balanced"))
+
+    def test_the_tint_is_clamped(self):
+        for given, used in ((0, 1), (-3, 1), (9, 6)):
+            self.assertEqual(ref.derive_custom("#3b82f6", "#ffb547", "dark", given),
+                             ref.derive_custom("#3b82f6", "#ffb547", "dark", used))
+        self.assertNotEqual(ref.derive_custom("#3b82f6", "#ffb547", "dark", 2.5),
+                            ref.derive_custom("#3b82f6", "#ffb547", "dark", 3.3))
+
+    def test_a_non_finite_or_missing_tint_is_an_end_of_the_range(self):
+        look = lambda tint: ref.derive_custom("#3b82f6", "#ffb547", "dark", tint)
+        for tint in (float("nan"), float("-inf"), None):
+            with self.subTest(tint=tint):
+                self.assertEqual(look(tint), look(1))
+        self.assertEqual(look(float("inf")), look(6))
+
+    def test_small_text_reads_on_tinted_rows_and_stays_weaker(self):
+        # A look that drew textSecondary at 3.79 on a highlighted row.
+        palette, _ = ref.derive_custom("#69bcac", "#a1fefe", "dark", 4.72, "rich")
+        self.assertEqual(broken(palette), [])
+        surface = ref.parse(palette["surface"])
+        self.assertLess(ref.contrast(ref.parse(palette["textSecondary"]), surface),
+                        ref.contrast(ref.parse(palette["text"]), surface))
+
+    def test_a_shade_of_the_other_mode_draws_as_normal(self):
+        self.assertEqual(ref.derive_custom("#3b82f6", "#ffb547", "light", 2.5, "deep"),
+                         ref.derive_custom("#3b82f6", "#ffb547", "light", 2.5))
+        self.assertNotEqual(ref.derive_custom("#3b82f6", "#ffb547", "dark", 2.5, "deep"),
+                            ref.derive_custom("#3b82f6", "#ffb547", "dark", 2.5))
+
+    def test_the_accent_says_which_way_it_moved(self):
+        moved = lambda accent, mode: ref.derive_custom("#000000", accent, mode, 1)[1]
+        self.assertEqual(moved("#000000", "dark"), "lighter")
+        self.assertEqual(moved("#ffffff", "light"), "darker")
+        self.assertIsNone(moved("#8E75FF", "dark"))
 
 
 if __name__ == "__main__":

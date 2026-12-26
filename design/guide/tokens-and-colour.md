@@ -216,7 +216,8 @@ Every colour on a screen comes from a palette. The app makes the palette
 from three inputs:
 
 1. **Base colour.** One colour, chosen by the person using the app. It sets
-   the accent and the hue of the greys.
+   the accent and the hue of the grays. (A custom look takes the two apart:
+   see [Custom colors](#custom-colors).)
 2. **Mode.** Dark or light.
 3. **Intensity.** Minimal, balanced or vibrant. It sets how strongly the base
    colour tints the greys (see "What intensity changes").
@@ -224,7 +225,7 @@ from three inputs:
 A screen never uses the base colour directly. It uses the roles below. The
 palette turns each role into a real colour.
 
-### The 16 roles
+### The 19 roles
 
 |Role|What it is for|What it may sit on|
 |---|---|---|
@@ -244,6 +245,13 @@ palette turns each role into a real colour.
 |danger|Error or destructive action|ground, surface or fill|
 |onDanger|Text and icons on top of danger|danger only|
 |scrim|The dim layer behind an overlay such as a dialog or sheet|On top of the whole screen. It is see-through|
+|frame|The top color of the app frame, behind the islands|Nothing. Only islands sit on it|
+|frameEnd|The bottom color of the app frame|Nothing. Only islands sit on it|
+|edge|The 1 px outline of an island|Around an island|
+
+frame, frameEnd and edge exist for [named themes](#named-themes). In every
+other palette frame and frameEnd equal ground, and edge equals surface and is
+not drawn. No client draws them yet.
 
 Use text on accent and danger only through onAccent and onDanger. Use
 accentText, not accent, when you want accent-coloured text.
@@ -268,7 +276,7 @@ readable text.
 The scrim has no contrast promise. It only dims what is behind it.
 
 The palette keeps these promises for every base colour, both modes and all
-three intensities. You do not need to check them. You do need to keep each
+three intensities, and for any [custom look](#custom-colors). You do not need to check them. You do need to keep each
 role on the backgrounds listed in the table above, because the promise only
 covers those.
 
@@ -283,6 +291,64 @@ Intensity tints only ground, surface, fill and hairline. The other roles keep
 their own lightness, nudged only as far as needed to keep their contrast on the
 tinted backgrounds. (A very dull base colour gives less tint at every
 intensity.)
+
+### Custom colors
+
+A person can also make their own look, one per mode. No client offers this yet.
+
+|Input|Values|What it sets|
+|---|---|---|
+|Base|any color|The hue and strength of the grays. Its lightness is not used|
+|Accent|any color|accent, focus and accentText|
+|Mode|dark, light||
+|Tint|any number from 1 to 6 (clamped)|As intensity does: how strongly the base tints the grays|
+|Shade|dark: normal, black, soft, deep, rich. light: normal, paper, candy, cloud, sorbet, white|How light the backgrounds are|
+
+A look uses the accent lightness range of the named themes (`colour.theme.accentL`), so it can be
+copied from a theme: with the theme's base, accent, tint and shade it draws the same palette. Only
+the frame is left out (frame, frameEnd and edge), so a theme with a frame may also draw its focus
+ring further from the background. High contrast themes cannot be copied. A shade the mode does not
+have draws as normal. People never pick text colors: every other role is computed, so no pair of
+colors gives an unreadable screen.
+
+In a custom look and a named theme, textSecondary also reads at 4.5 on a mentioned and a
+highlighted row (the accent mixed into surface at 0.08 and 0.16), where the kits draw small text.
+The palette of one color does not promise this.
+
+A person with no accent of their own is not on these rules. They keep the palette of one base
+color and an intensity, with its narrower accent range (`colour.modes.<mode>.accentL`).
+
+An accent that does not stand out is moved, not refused: its lightness changes
+and its hue stays. The rules also say which way it moved, `lighter` or
+`darker`, when the difference in OKLab lightness is at least
+`colour.accentMovedL` (0.04), so a picker can say so.
+
+|Client|Custom look|One base color|
+|---|---|---|
+|Web|`deriveCustomPalette(base, accent, mode, tint, shade)`|`derivePalette(base, mode, intensity)`|
+|Rust|`semaphore_design::derive_custom(base, accent, mode, tint, shade)`|`semaphore_design::derive_palette(base, mode, intensity)`|
+
+`design/gen/colour_ref.py` (`derive_custom`) is the reference, and
+`design/vectors/custom-colour.json` holds the test vectors.
+
+### Named themes
+
+A named theme is a finished look with one mode. Its recipe is in
+`design/themes.json`: a background color, an accent, a tint strength, a shade,
+and optionally a frame of one or two colors, `"contrast": "high"` (all text at
+7.0 and island outlines at 3.0) and the color an app without themes draws.
+The generator works out every palette once and writes finished tables
+(`shared/src/theme/generated/themes.ts`,
+`native/crates/semaphore-design/src/themes.rs`). Clients look a theme up and
+derive nothing. No client offers themes yet. `shared/` also gets the shades of each mode
+(`themeShades`, `ThemeShade`) and `customTintRange`, so the server can check a custom look.
+
+- A theme may have a frame and high contrast, which a custom look may not.
+- The frame promises only that text (4.5) and the focus ring (3.0) read on it,
+  at every point of a top-to-bottom gradient blended in plain sRGB.
+- The generator fails if a theme breaks a promise or two themes share an id or a name.
+- **An id is never renamed or reused.** It is stored. A new look gets a new id.
+  `design/gen/test_colour_ref.py` lists the ids.
 
 ### People colours
 
