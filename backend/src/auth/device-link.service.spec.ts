@@ -72,6 +72,23 @@ describe('DeviceLinkService without Redis', () => {
   beforeEach(() => jest.spyOn(Logger.prototype, 'error').mockImplementation());
   afterEach(() => jest.restoreAllMocks());
 
+  // ioredis errors carry the failed command and its arguments
+  it('logs only the message of a Redis error', async () => {
+    redis.eval.mockRejectedValueOnce(
+      Object.assign(new Error('READONLY'), {
+        command: { name: 'eval', args: ['the-grant-code', '123456'] },
+      }),
+    );
+
+    await expect(service.approve('id', owner)).rejects.toBeInstanceOf(
+      ServiceUnavailableException,
+    );
+
+    expect((Logger.prototype.error as jest.Mock).mock.calls).toEqual([
+      ['Code sign-in failed in Redis: READONLY'],
+    ]);
+  });
+
   it.each([
     ['start', () => service.start(owner)],
     ['claim', () => service.claim({ secret: 's' }, challenge, device)],
@@ -99,7 +116,7 @@ describe('DeviceLinkService wrong guesses', () => {
     limiter,
   );
 
-  it('are refused after ten, before looking anything up', async () => {
+  it('are refused after ten typed codes, before looking anything up', async () => {
     const claim = () =>
       service.claim({ userCode: 'BBBBBBBB' }, challenge, device);
     for (let i = 0; i < 10; i++) {
@@ -112,6 +129,11 @@ describe('DeviceLinkService wrong guesses', () => {
     });
     expect(redis.eval).toHaveBeenCalledTimes(10);
     expect(counters.ttls.get('device-link-claim-fail:203.0.113.7')).toBe(900);
+    // A QR code's secret can't be guessed: it is looked up all the same
+    await expect(
+      service.claim({ secret: 's'.repeat(43) }, challenge, device),
+    ).rejects.toMatchObject({ status: HttpStatus.NOT_FOUND });
+    expect(redis.eval).toHaveBeenCalledTimes(11);
   });
 });
 

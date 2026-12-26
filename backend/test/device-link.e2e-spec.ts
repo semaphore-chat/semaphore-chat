@@ -362,7 +362,7 @@ describe('Sign-in with a code (e2e)', () => {
     );
   });
 
-  it('lets one of approve and refuse at once win', async () => {
+  it('ends refused when approve and refuse come at once', async () => {
     for (let round = 0; round < 8; round++) {
       const { link, phone, claim } = await claimed();
       const [approved, refused] = await Promise.all(
@@ -373,10 +373,11 @@ describe('Sign-in with a code (e2e)', () => {
               api.approve(alice, link.id),
             ].reverse(),
       );
-      const won = [approved.status, refused.status].filter((s) => s === 204);
-      expect(won).toHaveLength(1);
-      const status = await pollStatus(claim.code, phone.verifier);
-      expect(status).toBe(approved.status === 204 ? 'approved' : 'refused');
+      // Refusing takes an approval back; refused first, there is no link left
+      expect(refused.status).toBe(204);
+      expect([204, 404]).toContain(approved.status);
+      expect(await pollStatus(claim.code, phone.verifier)).toBe('refused');
+      await api.redeem(claim.code, phone.verifier).expect(401);
     }
   });
 
@@ -394,6 +395,146 @@ describe('Sign-in with a code (e2e)', () => {
     expect((await api.status(alice, link.id).expect(200)).body).toMatchObject({
       status: 'done',
     });
+  });
+
+  it('takes an approval back until the new device has redeemed it', async () => {
+    const { link, phone, claim } = await claimed();
+    await api.approve(alice, link.id).expect(204);
+    const before = await sessionCount();
+
+    await api.refuse(alice, link.id).expect(204);
+
+    expect(await pollStatus(claim.code, phone.verifier)).toBe('refused');
+    await api.redeem(claim.code, phone.verifier).expect(401);
+    await expect(sessionCount()).resolves.toBe(before);
+    await api.status(alice, link.id).expect(404);
+  });
+
+  it('cannot take back an approval that was redeemed', async () => {
+    const { link, phone, claim } = await claimed();
+    await api.approve(alice, link.id).expect(204);
+    await api.redeem(claim.code, phone.verifier).expect(200);
+
+    await api.refuse(alice, link.id).expect(409);
+    expect((await api.status(alice, link.id).expect(200)).body).toMatchObject({
+      status: 'done',
+    });
+  });
+
+  it('lets one of redeem and taking it back at once win', async () => {
+    for (let round = 0; round < 6; round++) {
+      await redis.flushdb();
+      const { link, phone, claim } = await claimed();
+      await api.approve(alice, link.id).expect(204);
+      const [redeemed, refused] = await Promise.all([
+        api.redeem(claim.code, phone.verifier),
+        there.refuse(alice, link.id),
+      ]);
+      expect([`${redeemed.status}/${refused.status}`]).toEqual([
+        expect.stringMatching(/^(200\/409|401\/204)$/),
+      ]);
+    }
+  });
+
+  it('names the new session as the approved device, whatever redeems', async () => {
+    const { link, phone, claim } = await claimed();
+    await api.approve(alice, link.id).expect(204);
+    // A browser's request for the code a phone app claimed
+    await request(app.getHttpServer())
+      .post('/api/auth/desktop/token')
+      .set('User-Agent', webUa)
+      .send({ code: claim.code, codeVerifier: phone.verifier })
+      .expect(200);
+
+    const session = await db.refreshToken.findFirst({
+      where: { userId: aliceId },
+      orderBy: { createdAt: 'desc' },
+    });
+    expect(session).toMatchObject({
+      deviceName: 'Pixel 8',
+      clientType: 'mobile-native',
+    });
+  });
+
+  it('leaves an approved code alone when the session makes a new one', async () => {
+    const { link, phone, claim } = await claimed();
+    await api.approve(alice, link.id).expect(204);
+
+    await newLink();
+
+    expect(await pollStatus(claim.code, phone.verifier)).toBe('approved');
+    await api.redeem(claim.code, phone.verifier).expect(200);
+    expect((await api.status(alice, link.id).expect(200)).body).toMatchObject({
+      status: 'done',
+    });
+  });
+
+  it('polls only code sign-ins, not an approved app', async () => {
+    const app_ = pkce();
+    const { code } = (
+      await request(app.getHttpServer())
+        .post('/api/auth/desktop/authorize')
+        .set('Authorization', `Bearer ${alice.accessToken}`)
+        .send({
+          codeChallenge: app_.challenge,
+          codeChallengeMethod: 'S256',
+          password,
+        })
+        .expect(200)
+    ).body as { code: string };
+
+    expect(await pollStatus(code, app_.verifier)).toBe('expired');
+  });
+
+  it('keeps one open code however many are asked for at once', async () => {
+    const results = await Promise.all(
+      Array.from({ length: 12 }, (_, i) => (i % 2 ? api : there).start(alice)),
+    );
+
+    expect(results.map((r) => r.status)).toEqual(Array<number>(12).fill(200));
+    await expect(redis.keys('auth:device-link:*')).resolves.toHaveLength(1);
+    await expect(redis.keys('auth:device-link-by:*')).resolves.toHaveLength(2);
+  });
+
+  it('leaves nothing to approve when a claim and a refusal cross', async () => {
+    for (let round = 0; round < 8; round++) {
+      await redis.flushdb();
+      const link = await newLink();
+      const phone = pkce();
+      const [claim, refused] = await Promise.all([
+        api.claim({ secret: link.secret }, phone.challenge),
+        there.refuse(alice, link.id),
+      ]);
+      expect(refused.status).toBe(204);
+      if (claim.status === 200) {
+        const { code } = claim.body as Claim;
+        expect(await pollStatus(code, phone.verifier)).toBe('refused');
+      } else {
+        expect(claim.status).toBe(404);
+      }
+      await api.approve(alice, link.id).expect(404);
+    }
+  });
+
+  // What was allowed when it was approved can be finished (auth-clients.md)
+  it('lets an approved code be redeemed just after being switched off', async () => {
+    const { link, phone, claim } = await claimed();
+    await api.approve(alice, link.id).expect(204);
+    await db.instanceSettings.updateMany({
+      data: { deviceLinkSignIn: false },
+    });
+    await api.redeem(claim.code, phone.verifier).expect(200);
+  });
+
+  it('lets a code started with a password be finished once passwords are off', async () => {
+    const link = await newLink();
+    await db.instanceSettings.updateMany({ data: { passwordSignIn: false } });
+    const phone = pkce();
+    const { code } = (
+      await api.claim({ secret: link.secret }, phone.challenge).expect(200)
+    ).body as Claim;
+    await api.approve(alice, link.id).expect(204);
+    await api.redeem(code, phone.verifier).expect(200);
   });
 
   describe('refuses, issuing nothing', () => {
@@ -491,7 +632,6 @@ describe('Sign-in with a code (e2e)', () => {
       }
       await api.approve(alice, link.id).expect(204);
       await api.approve(alice, link.id).expect(409);
-      await api.refuse(alice, link.id).expect(409);
       await expect(
         redis.keys('auth:device-login-grant:*'),
       ).resolves.toHaveLength(1);
@@ -643,13 +783,8 @@ describe('Sign-in with a code (e2e)', () => {
       await db.instanceSettings.updateMany({ data: { passwordSignIn: false } });
     });
 
-    /** A finished `confirm` attempt for `nonce`. */
-    const confirmed = async (nonce: string) => {
-      const started = await request(app.getHttpServer())
-        .post('/api/auth/oidc/start-linked')
-        .set('Authorization', `Bearer ${alice.accessToken}`)
-        .send({ purpose: 'confirm', codeChallenge: nonce })
-        .expect(200);
+    /** Finish the provider's part of a started attempt, as the browser. */
+    const finish = async (started: request.Response) => {
       const { flow, url } = started.body as { flow: string; url: string };
       const cookie = getSetCookies(started)
         .find((c) => c.includes('oidc-'))!
@@ -666,6 +801,63 @@ describe('Sign-in with a code (e2e)', () => {
         .expect(200);
       return flow;
     };
+    /** A finished `confirm` attempt for `nonce`. */
+    const confirmed = async (nonce: string, confirmFor?: string) =>
+      finish(
+        await request(app.getHttpServer())
+          .post('/api/auth/oidc/start-linked')
+          .set('Authorization', `Bearer ${alice.accessToken}`)
+          .send({ purpose: 'confirm', codeChallenge: nonce, confirmFor })
+          .expect(200),
+      );
+
+    it.each([
+      ['no purpose named', undefined],
+      ['one made to approve an app', 'approveApp'],
+    ])('makes no code from a proof: %s', async (_name, confirmFor) => {
+      const nonce = pkce().challenge;
+      const flow = await confirmed(nonce, confirmFor);
+
+      const res = await api
+        .start(alice, { oidcFlow: flow, proofNonce: nonce })
+        .expect(400);
+
+      expect(res.body).toMatchObject({
+        errorCode: ErrorCode.OIDC_FLOW_EXPIRED,
+      });
+      await expect(redis.keys('auth:device-link*')).resolves.toEqual([]);
+    });
+
+    it('makes no code from a sign-in', async () => {
+      const nonce = pkce().challenge;
+      const started = await request(app.getHttpServer())
+        .post('/api/auth/oidc/start')
+        .send({ codeChallenge: nonce })
+        .expect(200);
+      const { flow, url } = started.body as { flow: string; url: string };
+      const cookie = getSetCookies(started)
+        .find((c) => c.includes('oidc-'))!
+        .split(';')[0];
+      const callback = fake.authorize(url);
+      await request(app.getHttpServer())
+        .get(`${callback.pathname}${callback.search}`)
+        .set('Cookie', cookie)
+        .expect(302);
+      const signedIn = await request(app.getHttpServer())
+        .post('/api/auth/oidc/resolve')
+        .set('Cookie', cookie)
+        .send({ flow })
+        .expect(200);
+      const browser = {
+        ...alice,
+        accessToken: (signedIn.body as { accessToken: string }).accessToken,
+      };
+
+      await api
+        .start(browser, { oidcFlow: flow, proofNonce: nonce })
+        .expect(400);
+      await expect(redis.keys('auth:device-link*')).resolves.toEqual([]);
+    });
 
     it('refuses a password', async () => {
       const res = await api.start(alice).expect(403);
@@ -677,7 +869,7 @@ describe('Sign-in with a code (e2e)', () => {
 
     it('takes a provider proof, once, for its own nonce', async () => {
       const nonce = pkce().challenge;
-      const flow = await confirmed(nonce);
+      const flow = await confirmed(nonce, 'makeCode');
 
       await api
         .start(alice, { oidcFlow: flow, proofNonce: pkce().challenge })
@@ -752,7 +944,7 @@ describe('Sign-in with a code: wrong guesses (e2e)', () => {
     await app.close();
   });
 
-  it('refuses the address after ten, counting only failures', async () => {
+  it('refuses typed letters after ten failures, and never the secret', async () => {
     const alice = await loginUser(app, 'alice', password);
     const link = async () => (await api.start(alice).expect(200)).body as Link;
     // Successful claims don't count
@@ -770,9 +962,18 @@ describe('Sign-in with a code: wrong guesses (e2e)', () => {
 
     expect(guesses.filter((r) => r.status === 404)).toHaveLength(10);
     expect(guesses.filter((r) => r.status === 429)).toHaveLength(5);
-    await api.claim({ secret: last.secret }, pkce().challenge).expect(429);
+    // Wrong secrets count for nothing, and the right one still works
+    await redis.del(...(await redis.keys('device-link-claim-fail:*')));
+    for (let i = 0; i < 10; i++) {
+      await api
+        .claim({ secret: pkce().challenge }, pkce().challenge)
+        .expect(404);
+    }
+    await expect(redis.keys('device-link-claim-fail:*')).resolves.toEqual([]);
+    await api.claim({ userCode: 'BBBBBBBB' }, pkce().challenge).expect(404);
+    await api.claim({ secret: last.secret }, pkce().challenge).expect(200);
     await expect(redis.keys('auth:device-login-grant:*')).resolves.toHaveLength(
-      3,
+      4,
     );
   });
 });

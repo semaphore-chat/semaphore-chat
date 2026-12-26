@@ -23,9 +23,10 @@ export function deviceLinkKey(id: string): string {
 }
 
 /**
- * Close a link nobody approved: the device that claimed it reads `refused` at
- * its next poll, and an unclaimed secret and letters stop working. `used`
- * markers stay until they expire.
+ * Close a link nobody signed in with: the device that claimed it reads
+ * `refused` at its next poll, an approval it has not redeemed is gone, and an
+ * unclaimed secret and letters stop working. `used` markers stay until they
+ * expire.
  */
 const CLOSE_LINK = `
 local function close(key, id, link)
@@ -33,7 +34,7 @@ local function close(key, id, link)
     local value = redis.call('GET', link.grantKey)
     if value then
       local grant = cjson.decode(value)
-      if grant.status == 'claimed' then
+      if grant.status == 'claimed' or grant.status == 'approved' then
         grant.status = 'refused'
         redis.call('SET', link.grantKey, cjson.encode(grant), 'KEEPTTL')
       end
@@ -131,7 +132,8 @@ return 'ok'
 
 /**
  * KEYS: the link, the session's link pointer. ARGV: the session and user, the
- * link's id. Returns `ok`, `missing` or `conflict` (approved already).
+ * link's id. Returns `ok`, `missing` or `conflict` (redeemed already: the
+ * redeem script takes the grant, so one of the two wins).
  */
 export const REFUSE_DEVICE_LINK_SCRIPT = `
 ${CLOSE_LINK}
@@ -139,7 +141,8 @@ local value = redis.call('GET', KEYS[1])
 if not value then return 'missing' end
 local link = cjson.decode(value)
 if link.sessionId ~= ARGV[1] or link.userId ~= ARGV[2] then return 'missing' end
-if link.status ~= 'waiting' and link.status ~= 'scanned' then
+if link.status == 'done' then return 'conflict' end
+if link.status == 'approved' and redis.call('EXISTS', link.grantKey) == 0 then
   return 'conflict'
 end
 close(KEYS[1], ARGV[3], link)

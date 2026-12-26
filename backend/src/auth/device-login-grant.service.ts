@@ -20,6 +20,7 @@ import {
   AccessTokenClaims,
   TokenBlacklistService,
 } from './token-blacklist.service';
+import type { ClientType } from './client-type.util';
 import {
   DEVICE_LINK_AFTER_APPROVAL_TTL_SECONDS,
   MARK_DEVICE_LINK_DONE_SCRIPT,
@@ -51,7 +52,7 @@ export const GRANT_ID_PATTERN = /^[A-Za-z0-9_-]{43}$/;
  * Where a grant is in its life:
  * - claimed: a new device presented the code a signed-in device shows
  *   (DeviceLinkService) and waits for the person to approve it there;
- * - refused: they said no, or closed the code;
+ * - refused: they said no, closed the code, or took the approval back;
  * - approved: a signed-in user approved it; the requesting device can
  *   redeem it once, with the PKCE verifier, for a session of its own.
  *
@@ -81,6 +82,8 @@ export interface DeviceLoginGrant {
   codeChallenge: string;
   /** The device that claimed the code; null for the desktop flow. */
   requesterInfo: DeviceLoginRequesterInfo | null;
+  /** A code's claimant as the approver saw it: what its session is named. */
+  device?: { name: string; clientType: ClientType };
   /** The user the grant signs in, once approved. */
   userId: string | null;
   /** The session (refresh token family) of the approver's access token. */
@@ -199,7 +202,8 @@ export class DeviceLoginGrantService {
    * revocation), the user's password was reset or the account was banned
    * or deleted since.
    * @param deviceInfo - The REDEEMING device's (user agent, IP, device id):
-   *   the new session is that device's, listed and revoked like any other
+   *   the new session is that device's, listed and revoked like any other.
+   *   A code's session keeps the name and type that were approved.
    */
   async redeem(
     id: string,
@@ -244,7 +248,13 @@ export class DeviceLoginGrantService {
     try {
       tokens = await this.authService.issueLoginTokens(
         new UserEntity(user),
-        deviceInfo,
+        grant.device
+          ? {
+              ...deviceInfo,
+              deviceName: grant.device.name,
+              clientType: grant.device.clientType,
+            }
+          : deviceInfo,
       );
     } catch (error) {
       // A ban landing after the read above is the same generic refusal

@@ -66,17 +66,19 @@ The signed-in device, with its access token in the `Authorization` header
 (a cookie alone is refused):
 
 1. `POST /auth/device-link` with `password`, or `oidcFlow` and `proofNonce` (a
-   `confirm` sign-in at the provider started with `proofNonce` as its
-   `codeChallenge`). Answers `id`, `secret`, `userCode`, `serverUrl` (the
+   `confirm` sign-in at the provider started with `confirmFor: "makeCode"` and
+   `proofNonce` as its `codeChallenge`). Answers `id`, `secret`, `userCode`, `serverUrl` (the
    server's public address, or `null`) and `expiresInSeconds`. A new code
    replaces the session's open one.
 2. `GET /auth/device-link/:id`, every 2 s while the code is on screen.
    `status` is `waiting`, `scanned`, `approved` or `done`; once scanned,
    `device { name, clientType }` and `digits` are set. A code that is gone, or
    another session's, is a 404.
-3. `POST /auth/device-link/:id/approve`, or `DELETE /auth/device-link/:id` to
-   refuse or close the code. 409 if there is nothing to approve, or it was
-   approved already.
+3. `POST /auth/device-link/:id/approve` (409 if there is nothing to approve,
+   or it was approved already).
+4. `DELETE /auth/device-link/:id` refuses or closes the code. After an
+   approval it takes it back, until the new device has redeemed it; after
+   that it answers 409.
 
 The new device, signed out, with the same headers as any sign-in:
 
@@ -91,8 +93,14 @@ The new device, signed out, with the same headers as any sign-in:
 A code works for one claim. It lasts 5 minutes, then 2 minutes from the claim
 to approve it, then 60 seconds to redeem it. Errors carry `errorCode`:
 `DEVICE_LINK_OFF` (403, switched off), `DEVICE_LINK_USED` (409, another device
-claimed it) and `DEVICE_LINK_EXPIRED` (404). After 10 failed claims in 15
-minutes, an address gets 429. While Redis is unreachable every step fails.
+claimed it) and `DEVICE_LINK_EXPIRED` (404). After 10 failed `userCode`
+claims in 15 minutes, an address gets 429 for typed codes; claims by `secret`
+are limited per request only. While Redis is unreachable every step fails.
+
+The new session is listed with the device name and type that were shown for
+approval. A code approved while it was allowed can still be finished: switching
+the feature off leaves the 60 seconds to redeem, and switching password sign-in
+off leaves a code already made with a password up to 8 minutes.
 
 The QR code holds `<server address>/#/link?v=1&s=<secret>`; ignore parameters
 you don't know, and ask for an app update on a higher `v`. Don't log the link,
@@ -128,6 +136,11 @@ account has.
 
 `POST /auth/desktop/authorize` takes **either** `password` **or** `oidcFlow`, a
 provider sign-in made for that app's challenge within the last 5 minutes.
+
+A provider sign-in proves one thing, set when it starts: `start-linked` with
+`purpose: "confirm"` takes `confirmFor`, `approveApp` (the default) or
+`makeCode` (a [sign-in code](#signing-in-with-a-code)). `start` with a
+`codeChallenge` can only approve that app.
 
 ## Refreshing
 

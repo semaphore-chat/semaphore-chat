@@ -46,7 +46,7 @@ import {
 export const USER_CODE_ALPHABET = 'BCDFGHJKLMNPQRSTVWXZ';
 export const USER_CODE_LENGTH = 8;
 
-/** Failed claims from one address before all its claims are refused. */
+/** Failed typed codes from one address before its typed codes are refused. */
 export const CLAIM_FAILURE_LIMIT = 10;
 export const CLAIM_FAILURE_WINDOW_SECONDS = 15 * 60;
 
@@ -194,7 +194,8 @@ export class DeviceLinkService {
    * it will redeem (bound to its PKCE challenge) and the digits both screens
    * show. Nothing is signed in until the link is approved.
    * @throws NotFoundException (DEVICE_LINK_EXPIRED), ConflictException
-   *   (DEVICE_LINK_USED), or a 429 after too many failures from the address
+   *   (DEVICE_LINK_USED), or a 429 for typed letters after too many failures
+   *   from the address
    */
   async claim(
     presented: { secret?: string; userCode?: string },
@@ -207,18 +208,12 @@ export class DeviceLinkService {
     }
     await this.assertOn();
 
-    // Counted before the lookup, so guesses sent at once can't all pass
-    const failures = `device-link-claim-fail:${clientRateKey(device.ipAddress)}`;
-    const attempts = await this.attemptLimiter.recordAttempt(
-      failures,
-      CLAIM_FAILURE_WINDOW_SECONDS,
-    );
-    if (attempts > CLAIM_FAILURE_LIMIT) {
-      throw new HttpException(
-        'Too many wrong codes. Try again later.',
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
-    }
+    // Only the typed letters can be guessed, not the 256-bit secret
+    const failures =
+      presented.userCode == null
+        ? null
+        : `device-link-claim-fail:${clientRateKey(device.ipAddress)}`;
+    if (failures) await this.countAttempt(failures);
 
     const value =
       presented.secret ?? normalizeUserCode(presented.userCode as string);
@@ -226,6 +221,10 @@ export class DeviceLinkService {
 
     const code = randomBytes(32).toString('base64url');
     const digits = String(randomInt(1_000_000)).padStart(6, '0');
+    const shown: LinkedDevice = {
+      name: this.authService.describeDevice(device),
+      clientType: device.clientType,
+    };
     const grant: DeviceLoginGrant = {
       id: code,
       status: 'claimed',
@@ -235,14 +234,11 @@ export class DeviceLinkService {
         ipAddress: device.ipAddress,
         deviceId: device.deviceId,
       },
+      device: shown,
       userId: null,
       approverFamilyId: null,
       approver: null,
       approvedAt: null,
-    };
-    const shown: LinkedDevice = {
-      name: this.authService.describeDevice(device),
-      clientType: device.clientType,
     };
     const outcome = await this.run(() =>
       this.redis.eval(
@@ -261,12 +257,26 @@ export class DeviceLinkService {
     if (outcome === 'used') throw usedException();
     if (outcome !== 'ok') throw expiredException();
 
-    await this.attemptLimiter.undoAttempt(failures);
+    if (failures) await this.attemptLimiter.undoAttempt(failures);
     return {
       code,
       digits,
       expiresInSeconds: DEVICE_LINK_CLAIMED_TTL_SECONDS,
     };
+  }
+
+  /** Counted before the lookup, so guesses sent at once can't all pass. */
+  private async countAttempt(failures: string): Promise<void> {
+    const attempts = await this.attemptLimiter.recordAttempt(
+      failures,
+      CLAIM_FAILURE_WINDOW_SECONDS,
+    );
+    if (attempts > CLAIM_FAILURE_LIMIT) {
+      throw new HttpException(
+        'Too many wrong codes. Try again later.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
   }
 
   /** What the signed-in device's screen shows. Only for the session's own. */
@@ -325,7 +335,10 @@ export class DeviceLinkService {
     this.assertChanged(outcome, 'No device is waiting for this code');
   }
 
-  /** "Don't sign in", or the code was closed. */
+  /**
+   * "Don't sign in", the code was closed, or an approval taken back before the
+   * new device redeemed it.
+   */
   async refuse(id: string, owner: DeviceLinkOwner): Promise<void> {
     const outcome = await this.run(() =>
       this.redis.eval(
@@ -338,7 +351,7 @@ export class DeviceLinkService {
         id,
       ),
     );
-    this.assertChanged(outcome, 'This code was approved already');
+    this.assertChanged(outcome, 'The new device has signed in already');
   }
 
   /**
