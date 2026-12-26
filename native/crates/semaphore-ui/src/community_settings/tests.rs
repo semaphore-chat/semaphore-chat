@@ -880,6 +880,7 @@ fn channel(id: &str, kind: ChannelKind, position: i32, private: bool) -> Channel
         voice_users: Vec::new(),
         voice_deafened: Vec::new(),
         voice_server_muted: Vec::new(),
+        voice_replays: Vec::new(),
         slowmode_seconds: 30,
         voice_bitrate_kbps: None,
         permissions: None,

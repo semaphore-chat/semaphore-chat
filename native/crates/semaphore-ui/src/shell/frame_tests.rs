@@ -55,6 +55,7 @@ fn channel(id: &str, kind: ChannelKind, position: i32) -> ChannelRow {
         voice_users: Vec::new(),
         voice_deafened: Vec::new(),
         voice_server_muted: Vec::new(),
+        voice_replays: Vec::new(),
         slowmode_seconds: 0,
         voice_bitrate_kbps: None,
         permissions: None,
@@ -2095,6 +2096,7 @@ fn voice_row() -> ChannelRow {
         voice_users: vec![user("ana"), user("bo"), user("cy"), user("di")],
         voice_deafened: vec!["ana".into(), "cy".into()],
         voice_server_muted: vec!["bo".into(), "cy".into()],
+        voice_replays: Vec::new(),
         ..channel("squad", ChannelKind::Voice, 1)
     }
 }
@@ -2134,6 +2136,52 @@ fn a_room_you_are_not_in_shows_deafened_and_moderator_muted_from_presence() {
         &Default::default(),
     );
     assert!(!ana.streaming && !ana.camera && !ana.watchable);
+}
+
+#[test]
+fn a_room_you_are_not_in_takes_the_replay_mark_from_presence() {
+    let row = ChannelRow {
+        voice_replays: vec![semaphore_core::model::ReplayNotice {
+            user_id: "bo".into(),
+            name: "Bo".into(),
+            text: "Bo's replay includes voices".into(),
+        }],
+        ..voice_row()
+    };
+    let marks: Vec<Option<String>> = row
+        .voice_users
+        .iter()
+        .map(|user| {
+            super::frame::room_person(&row, user, None, &Default::default(), &Default::default())
+                .replay
+        })
+        .collect();
+    assert_eq!(
+        marks,
+        [None, Some("Bo's replay includes voices".into()), None, None]
+    );
+}
+
+#[test]
+fn your_own_room_takes_the_replay_mark_from_the_call() {
+    let row = voice_row();
+    let ana = semaphore_core::model::ParticipantView {
+        identity: "ana-identity".into(),
+        user: user("ana"),
+        replay_label: Some("Ana's replay includes voices".into()),
+        ..Default::default()
+    };
+    let person = super::frame::room_person(
+        &row,
+        &row.voice_users[0],
+        Some(&ana),
+        &Default::default(),
+        &Default::default(),
+    );
+    assert_eq!(
+        person.replay.as_deref(),
+        Some("Ana's replay includes voices")
+    );
 }
 
 #[test]

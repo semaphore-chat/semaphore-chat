@@ -181,6 +181,9 @@ pub struct ServerInfo {
     pub registration: RegistrationMode,
     pub browser_sign_in: bool,
     pub app_browser_sign_in: bool,
+    /// Offer "Type the code" on the sign-in screen.
+    #[uniffi(default = false)]
+    pub device_link_sign_in: bool,
     pub gif_search: bool,
     pub needs_setup: bool,
     #[uniffi(default = true)]

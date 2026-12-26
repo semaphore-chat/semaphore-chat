@@ -1130,7 +1130,9 @@ impl State {
             }
             ServerEvent::VoiceChannelUserUpdated(event) => {
                 let user = channel_presence_user(event.user);
+                let mut listed = true;
                 self.on_voice_presence(&event.channel_id, name, |users| {
+                    listed = users.iter().any(|existing| existing.id == user.id);
                     if let Some(existing) = users.iter_mut().find(|existing| existing.id == user.id)
                     {
                         // Only the REST answer says whether the caller may moderate them.
@@ -1139,6 +1141,10 @@ impl State {
                         existing.can_moderate = can_moderate;
                     }
                 });
+                // Not added from the event, which may come after they left: the server's list says.
+                if !listed {
+                    self.invalidate(&keys::scoped(keys::VOICE_PRESENCE, &event.channel_id));
+                }
             }
             // W4: the web refetches; the ring is ours.
             ServerEvent::DmVoiceCallStarted(event) => {

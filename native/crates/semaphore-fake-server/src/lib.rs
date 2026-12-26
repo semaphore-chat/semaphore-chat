@@ -1122,6 +1122,18 @@ impl FakeServer {
         self.inner.expire_access_token();
     }
 
+    /// The public address a sign-in code's link names (`PUBLIC_APP_URL`); `None`: none.
+    pub fn set_public_url(&self, url: Option<&str>) {
+        lock(&self.inner.accounts).public_url = url.map(str::to_owned);
+    }
+
+    /// Signing in with a code: `Some(false)` switched off, `None` a server without it.
+    pub fn set_device_link_sign_in(&self, on: Option<bool>) {
+        lock(&self.inner.accounts)
+            .public_settings
+            .insert("deviceLinkSignIn".to_owned(), serde_json::json!(on));
+    }
+
     /// Whether it is a server older than the apps work with (`old_server` on the control).
     pub fn set_old_server(&self, old: bool) {
         lock(&self.inner.accounts).old_server = old;

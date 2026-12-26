@@ -4,8 +4,9 @@ use crate::SemaphoreCore;
 use semaphore_core::CoreError;
 use semaphore_core::model::{
     AccentColor, Appearance, AppearancePatch, AppearanceView, CustomLook, CustomPick,
-    InstancePermissionsView, LoadState, PendingOff, PrivacyView, Rgb, SessionRow, SessionsView,
-    SignInMethodsView, ThemeIntensity, ThemeMode, ThemePick, ThemeSettings,
+    InstancePermissionsView, LoadState, PendingOff, PrivacyView, ReplayVoiceSetting, Rgb,
+    SessionRow, SessionsView, SignInMethodsView, ThemeIntensity, ThemeMode, ThemePick,
+    ThemeSettings,
 };
 
 #[uniffi::remote(Record)]
@@ -164,6 +165,17 @@ pub struct PrivacyView {
     pub held_off: bool,
 }
 
+#[uniffi::remote(Record)]
+pub struct ReplayVoiceSetting {
+    pub state: LoadState,
+    pub available: bool,
+    pub on: bool,
+    pub saving: bool,
+    pub label: String,
+    pub note: String,
+    pub problem: Option<String>,
+}
+
 #[uniffi::remote(Enum)]
 pub enum PendingOff {
     Wait,
@@ -221,6 +233,28 @@ impl SemaphoreCore {
 
     pub fn privacy(&self) -> PrivacyView {
         self.sync(move |core| core.privacy())
+    }
+
+    pub fn replay_voice_setting(&self) -> ReplayVoiceSetting {
+        self.sync(move |core| core.replay_voice_setting())
+    }
+
+    pub async fn set_keep_voice_out_of_replays(&self, on: bool) -> Result<(), CoreError> {
+        // Core takes the choice as `run` calls this, on the caller's thread: press order holds.
+        self.run(move |core| core.set_keep_voice_out_of_replays(on))
+            .await
+    }
+
+    pub fn refresh_replay_voice_setting(&self) {
+        self.sync(move |core| core.refresh_replay_voice_setting())
+    }
+
+    pub fn set_shows_replay_notice(&self, shows: bool) {
+        self.sync(move |core| core.set_shows_replay_notice(shows))
+    }
+
+    pub fn dismiss_replay_notices(&self, user_ids: Vec<String>) {
+        self.sync(move |core| core.dismiss_replay_notices(user_ids))
     }
 
     pub async fn update_appearance(&self, patch: AppearancePatch) -> Result<(), CoreError> {

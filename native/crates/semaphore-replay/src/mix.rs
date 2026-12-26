@@ -10,7 +10,7 @@
 //! that would pass it, 5 ms ahead, and comes back over about 100 ms. Quiet sound is untouched
 //! (no leveling, which would pump game sound up and down).
 
-use crate::clip::ClipError;
+use crate::clip::{ClipError, ClipSound};
 use crate::format::{FileReader, Track};
 use crate::opus::{self, CHANNELS, Decoder, MAX_FRAMES, RATE};
 use crate::store::Snapshot;
@@ -63,12 +63,12 @@ pub(crate) struct Mixer {
 
 /// The volume a track is mixed at, or `None` when it is not part of the sound. The one rule for
 /// what is in a clip: its length comes from the same answer.
-pub(crate) fn gain(track: &Track, voices: bool, volumes: &HashMap<String, f32>) -> Option<f32> {
+pub(crate) fn gain(track: &Track, sound: ClipSound, volumes: &HashMap<String, f32>) -> Option<f32> {
     let gain = match track {
         Track::Video => return None,
-        Track::ShareSound => 1.0,
-        Track::Mic if voices => 1.0,
-        Track::Person(id) if voices => volumes.get(id).copied().unwrap_or(1.0),
+        Track::ShareSound if sound.system => 1.0,
+        Track::Mic if sound.mic => 1.0,
+        Track::Person(id) if sound.others => volumes.get(id).copied().unwrap_or(1.0),
         _ => return None,
     };
     (gain > 0.0).then(|| gain.min(4.0))
@@ -120,17 +120,17 @@ fn frames_from(origin: u64, time: u64) -> i64 {
 
 impl Mixer {
     /// Index the packets of every track that sounds within `frames` samples of `origin`.
-    /// Voices (the microphone and other people) only when `voices`.
+    /// Only the kinds `sound` names.
     pub(crate) fn new(
         snapshot: &Snapshot,
         origin: u64,
         frames: i64,
-        voices: bool,
+        sound: ClipSound,
         volumes: &HashMap<String, f32>,
     ) -> Self {
         let mut sources = Vec::new();
         for track in snapshot.tracks().into_iter().map(|t| t.track) {
-            let Some(gain) = gain(&track, voices, volumes) else {
+            let Some(gain) = gain(&track, sound, volumes) else {
                 continue;
             };
             let (files, packets) = index(snapshot, &track, origin);
@@ -162,6 +162,12 @@ impl Mixer {
         self.sources
             .iter()
             .any(|s| !matches!(s.track, Track::ShareSound))
+    }
+
+    pub(crate) fn has_others(&self) -> bool {
+        self.sources
+            .iter()
+            .any(|s| matches!(s.track, Track::Person(_)))
     }
 
     /// Whether every track that was mixed is still in the snapshot (nobody was forgotten).

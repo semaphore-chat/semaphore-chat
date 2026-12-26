@@ -50,6 +50,9 @@ impl AccountBackend for FakeBackend {
         let body = serde_json::to_string(&body).unwrap();
         self.w3.run("update_profile", &[&body]).await
     }
+    async fn auth_methods_controller_methods(&self) -> BackendResult<wire::AuthMethodsResponseDto> {
+        self.w3.run("sign_in_methods", &[]).await
+    }
     async fn auth_controller_get_sessions(&self) -> BackendResult<Vec<wire::SessionInfoDto>> {
         self.w3.run("sessions", &[]).await
     }
@@ -113,7 +116,10 @@ impl OnboardingBackend for FakeBackend {
         body: wire::CreateUserDto,
     ) -> BackendResult<wire::UserEntity> {
         // `code` is optional: `<no code>` keeps its absence visible in `calls`.
-        let code = body.code.clone().unwrap_or_else(|| "<no code>".into());
+        let code = body
+            .code
+            .map(String::from)
+            .unwrap_or_else(|| "<no code>".into());
         self.w3
             .run("register", &[body.username.as_str(), &code])
             .await

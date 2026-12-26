@@ -38,6 +38,8 @@ pub struct ChannelRow {
     pub voice_deafened: Vec<String>,
     /// Who of `voice_users` a moderator has muted, by user id, from voice presence.
     pub voice_server_muted: Vec<String>,
+    /// Who in the room keeps its voices for a replay, with the sentence saying so.
+    pub voice_replays: Vec<super::ReplayNotice>,
     /// The gap the server enforces between this user's messages. 0 means none.
     pub slowmode_seconds: u32,
     /// `None` while they load, or if they failed to. Fail open then, as the web does: the server

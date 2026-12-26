@@ -106,6 +106,7 @@ impl State {
             self.view_changed(ViewKey::InvitePreview { code });
         }
         self.end_attempt();
+        self.end_code_sign_in(true);
     }
 
     pub(crate) fn server_probed(&mut self, info: &ServerInfo) {
@@ -159,6 +160,7 @@ impl Core {
     async fn start_attempt(&self, via: Via) -> Result<String, CoreError> {
         self.services()
             .ok_or_else(|| unavailable("sign in with browser"))?;
+        self.cancel_code_sign_in();
         if let Some(url) = self.read(|state| state.auth.server_url.clone()) {
             self.refuse_too_old_sign_in(&url)?;
         }
@@ -534,12 +536,14 @@ impl Core {
                 return;
             }
         };
+        let mut logged_in = false;
         let redeemed = async {
             let login = services
                 .backend
                 .auth_controller_redeem_desktop_login(body)
                 .await?;
-            let profile = services.backend.user_controller_get_profile().await?;
+            logged_in = true;
+            let profile = self.profile_of_new_sign_in(&services, attempt).await?;
             Ok::<_, crate::backend::BackendError>((login, profile))
         }
         .await;
@@ -573,6 +577,9 @@ impl Core {
             Err(_) if superseded => dropped(self),
             Err(error) => {
                 log::warn!("redeeming a browser sign-in failed: {error}");
+                if logged_in {
+                    self.abandon_if_current(attempt);
+                }
                 self.write(|state, _| {
                     if matches!(state.auth.browser, BrowserSignInView::Redeeming) {
                         state.browser_failed(BrowserSignInFailure::Refused {

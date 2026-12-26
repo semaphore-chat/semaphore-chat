@@ -122,3 +122,6 @@ backend/test/fixtures/*
 docs-site/docs/design-guide/
 # Android device test: the demo participant's start signal (native/scripts/android-device-test.sh)
 /native/android/.device-test-signal/
+
+# Compiled Python (the guard scripts)
+__pycache__/

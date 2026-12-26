@@ -248,6 +248,36 @@ class CallServiceRobolectricTest {
     }
 
     @Test
+    fun theNotificationSaysAReplayNoticeSilentlyAndWithoutNamesOnALockScreen() {
+        val note = "Mike's replay includes voices"
+        val shown = CallNotification.build(app, "Design standup", micAllowed = true, muted = false, replayNote = note)
+        assertEquals(note, shown.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertEquals(
+            app.getString(R.string.call_replay_voices),
+            shown.publicVersion.extras.getCharSequence(Notification.EXTRA_TEXT).toString(),
+        )
+        assertTrue(shown.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
+    }
+
+    @Test
+    fun aRunningCallsNotificationGainsAndLosesTheReplaySentence() {
+        val service = build()
+        service.onStartCommand(startIntent(), 0, 1)
+        fun text() = checkNotNull(manager.activeNotifications.single().notification)
+            .extras.getCharSequence(Notification.EXTRA_TEXT).toString()
+        fun say(note: String?, startId: Int) {
+            CallService.updateReplayNote(app, note)
+            service.onStartCommand(checkNotNull(shadowOf(app).nextStartedService), 0, startId)
+            idle()
+        }
+        while (shadowOf(app).nextStartedService != null) Unit
+        say("Mike's replay includes voices", 2)
+        assertEquals("Mike's replay includes voices", text())
+        say(null, 3)
+        assertEquals(app.getString(R.string.call_in_progress), text())
+    }
+
+    @Test
     fun listenOnlyUsesMediaPlayback() {
         val service = build()
         val listenOnly = startIntent(micAllowed = false)
