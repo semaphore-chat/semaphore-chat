@@ -701,6 +701,28 @@ impl CaptureReplayDialog {
         Some(div().mb(px(SPACE_SM)).child(tile))
     }
 
+    fn too_large(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let message = self.failed.clone().filter(|_| self.offer_download)?;
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(SPACE_SM))
+                .mb(px(SPACE_SM))
+                .child(Alert::new(
+                    "replay-capture-alert-4",
+                    Severity::Danger,
+                    message,
+                ))
+                .child(
+                    Button::new("capture-download-instead", "Download instead")
+                        .soft()
+                        .start_icon(LoungeIcon::Download)
+                        .on_click(cx.listener(|dialog, _, _, cx| dialog.download_instead(cx))),
+                ),
+        )
+    }
+
     fn status_line(&self, cx: &App) -> Option<AnyElement> {
         let status = self.status(cx);
         // With the trim open, the timeline says it's warming up or not recording itself.
@@ -931,6 +953,7 @@ impl Render for CaptureReplayDialog {
             )
             .children(low_disk)
             .children(self.upload_tile(cx))
+            .children(self.too_large(cx))
             .when(self.processing, |body| {
                 body.child(
                     div()
@@ -1067,25 +1090,26 @@ impl Render for CaptureReplayDialog {
                     .mt(px(16.))
                     .child(Alert::new("replay-capture-busy", Severity::Info, message))
             }))
-            .children(other(&self.failed).map(|message| {
-                div().mt(px(16.)).child(Alert::new(
-                    "replay-capture-alert-4",
-                    Severity::Danger,
-                    message,
-                ))
-            }))
-            .children(self.offer_download.then(|| {
-                div().mt(px(SPACE_SM)).child(
-                    Button::new("capture-download-instead", "Download instead")
-                        .soft()
-                        .start_icon(LoungeIcon::Download)
-                        .on_click(cx.listener(|dialog, _, _, cx| dialog.download_instead(cx))),
-                )
-            }));
+            .children(
+                other(&self.failed)
+                    .filter(|_| !self.offer_download)
+                    .map(|message| {
+                        div().mt(px(16.)).child(Alert::new(
+                            "replay-capture-alert-4",
+                            Severity::Danger,
+                            message,
+                        ))
+                    }),
+            );
         let uploading = self.upload.as_ref().map(|upload| upload.id);
+        // A stopped upload waits for Retry: nothing is on its way.
+        let sending = self
+            .upload
+            .as_ref()
+            .is_some_and(|upload| upload.failed.is_none());
         let label = match (self.busy, self.target) {
             _ if self.processing => "Making clip...",
-            _ if uploading.is_some() => "Uploading...",
+            _ if sending => "Uploading...",
             (true, CaptureTarget::Download) => "Downloading...",
             (true, _) => "Capturing...",
             _ => "Capture",
@@ -1127,8 +1151,8 @@ impl Render for CaptureReplayDialog {
                     Button::new("capture-go", label)
                         .primary()
                         .start_icon(LoungeIcon::Video)
-                        .disabled(!can_capture)
-                        .loading(self.waiting())
+                        .disabled(!can_capture || self.upload.is_some())
+                        .loading(self.busy || self.processing || sending)
                         .on_click(move |_, _, cx| {
                             view.update(cx, |dialog, cx| dialog.capture(cx)).ok();
                         }),
