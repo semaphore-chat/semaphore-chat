@@ -64,7 +64,7 @@ const SHARED_DEVICE_ID_KEY: &str = "device-id";
 const DEVICE_ID_OWNER_KEY: &str = "device-id-server";
 
 /// A server's address in core's normal form, which its device id is kept under.
-fn server_address(url: &str) -> String {
+pub(crate) fn server_address(url: &str) -> String {
     canonical_server_url(&split_server_input(url, ServerScheme::Https))
         .unwrap_or_else(|_| url.trim_end_matches('/').to_owned())
 }
@@ -178,12 +178,15 @@ enum StoreOp {
 struct StoreJob {
     op: StoreOp,
     done: oneshot::Sender<()>,
+    /// The asking backend's: told how the read or write of its token went.
+    storage: Arc<StorageState>,
 }
 
 /// Resolves when a queued store write has finished.
 type Stored = Option<oneshot::Receiver<()>>;
 
-/// What the store thread last saw, readable without waiting on it: a [`SessionStorage`] as a byte.
+/// What the store thread last saw of one backend's token, readable without waiting on it: a
+/// [`SessionStorage`] as a byte.
 #[derive(Default)]
 struct StorageState(AtomicU8);
 
@@ -227,6 +230,8 @@ fn error_kind(error: &CoreError) -> &'static str {
 struct Unsaved {
     value: String,
     tries: u32,
+    /// The backend whose token it is; `None` for a device id, which no backend reports on.
+    storage: Option<Arc<StorageState>>,
     /// `None`: with the next save that works. A desktop keyring that is locked may ask its user on
     /// every try, so nothing but a new save asks it.
     due: Option<Instant>,
@@ -260,7 +265,6 @@ struct StoredId {
 /// The one thread that touches the store, and what it remembers between jobs.
 struct StoreThread {
     secrets: Arc<dyn SecretStore>,
-    storage: Arc<StorageState>,
     device_ids: DeviceIds,
     /// The server signed in to at the last run, as the app gave it.
     last_server: Option<String>,
@@ -288,8 +292,8 @@ impl StoreThread {
                 Some(due) => jobs.recv_timeout(due.saturating_duration_since(Instant::now())),
             };
             match job {
-                Ok(StoreJob { op, done }) => {
-                    self.run_op(op);
+                Ok(StoreJob { op, done, storage }) => {
+                    self.run_op(op, storage);
                     let _ = done.send(());
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {
@@ -305,7 +309,7 @@ impl StoreThread {
         }
     }
 
-    fn run_op(&mut self, op: StoreOp) {
+    fn run_op(&mut self, op: StoreOp, storage: Arc<StorageState>) {
         match op {
             StoreOp::Flush(flushed) => {
                 self.save_again(|unsaved| unsaved.due.is_some());
@@ -318,7 +322,7 @@ impl StoreThread {
                 answer,
             } => {
                 self.load_device_id(address);
-                let _ = answer.send(self.load(&key).ok().flatten());
+                let _ = answer.send(self.load(&key, &storage).ok().flatten());
             }
             StoreOp::Load {
                 address,
@@ -326,20 +330,21 @@ impl StoreThread {
                 answer,
             } => {
                 self.load_device_id(address);
-                let _ = answer.send(self.load(&key));
+                let _ = answer.send(self.load(&key, &storage));
             }
             // A sign-in's: stored with the token queued behind it, so a locked store is asked once.
             StoreOp::Save { key, value } if key.starts_with(DEVICE_ID_PREFIX) => {
                 let unsaved = Unsaved {
                     value,
                     tries: 0,
+                    storage: None,
                     due: None,
                 };
                 self.unsaved.insert(key, unsaved);
             }
             StoreOp::Save { key, value } => {
                 self.unsaved.remove(&key);
-                self.save(key, value, 0);
+                self.save(key, value, 0, Some(storage));
             }
             StoreOp::Delete { key } => {
                 // Also what was still to be saved: a sign-out has the last word.
@@ -355,12 +360,12 @@ impl StoreThread {
     }
 
     /// The token under `key`: one still to be saved comes first.
-    fn load(&self, key: &str) -> Result<Option<Token>, ()> {
+    fn load(&self, key: &str, storage: &StorageState) -> Result<Option<Token>, ()> {
         if let Some(unsaved) = self.unsaved.get(key) {
             return Ok(Some(Token(unsaved.value.clone())));
         }
         let loaded = self.secrets.load(key.to_owned());
-        self.storage.saw(&loaded);
+        storage.saw(&loaded);
         loaded
             .map(|token| token.filter(|token| !token.is_empty()).map(Token))
             .map_err(|error| {
@@ -369,10 +374,10 @@ impl StoreThread {
     }
 
     /// Saves, or keeps the value for another try. `tries` have failed already.
-    fn save(&mut self, key: String, value: String, tries: u32) {
+    fn save(&mut self, key: String, value: String, tries: u32, storage: Option<Arc<StorageState>>) {
         let saved = self.secrets.save(key.clone(), value.clone());
-        if !key.starts_with(SHARED_DEVICE_ID_KEY) {
-            self.storage.saw(&saved);
+        if let Some(storage) = &storage {
+            storage.saw(&saved);
         }
         match saved {
             Ok(()) => {
@@ -393,6 +398,7 @@ impl StoreThread {
                 let unsaved = Unsaved {
                     value,
                     tries: tries.saturating_add(1),
+                    storage,
                     due: (!locked).then(|| Instant::now() + wait),
                 };
                 self.unsaved.insert(key, unsaved);
@@ -406,8 +412,8 @@ impl StoreThread {
             .unsaved
             .extract_if(|_, unsaved| which(unsaved))
             .collect();
-        for (key, Unsaved { value, tries, .. }) in again {
-            self.save(key, value, tries);
+        for (key, unsaved) in again {
+            self.save(key, unsaved.value, unsaved.tries, unsaved.storage);
         }
     }
 
@@ -447,14 +453,14 @@ impl StoreThread {
         let id = device_id.id.to_string();
         drop(device_ids);
         if save {
-            self.save(format!("{DEVICE_ID_PREFIX}{address}"), id.clone(), 0);
+            self.save(format!("{DEVICE_ID_PREFIX}{address}"), id.clone(), 0, None);
         }
         // Also under the shared key, so that an older version run here sends this server the id
         // it knows.
         if first {
             self.device_id_owner = Some(Some(address.clone()));
-            self.save(DEVICE_ID_OWNER_KEY.into(), address, 0);
-            self.save(SHARED_DEVICE_ID_KEY.into(), id, 0);
+            self.save(DEVICE_ID_OWNER_KEY.into(), address, 0, None);
+            self.save(SHARED_DEVICE_ID_KEY.into(), id, 0, None);
         }
     }
 
@@ -496,7 +502,7 @@ impl StoreThread {
             && let Some(last) = self.last_server.clone()
             && self.secrets.load(SHARED_DEVICE_ID_KEY.into())?.is_some()
         {
-            self.save(DEVICE_ID_OWNER_KEY.into(), last.clone(), 0);
+            self.save(DEVICE_ID_OWNER_KEY.into(), last.clone(), 0, None);
             owner = Some(last);
         }
         self.device_id_owner = Some(owner.clone());
@@ -517,7 +523,6 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 pub(crate) struct Secrets {
     jobs: mpsc::Sender<StoreJob>,
     device_ids: DeviceIds,
-    storage: Arc<StorageState>,
 }
 
 impl Secrets {
@@ -529,11 +534,9 @@ impl Secrets {
         retry: Duration,
     ) -> Self {
         let (sender, jobs) = mpsc::channel();
-        let storage = Arc::new(StorageState::default());
         let device_ids = DeviceIds::default();
         let thread = StoreThread {
             secrets,
-            storage: storage.clone(),
             device_ids: device_ids.clone(),
             last_server: last_server.map(server_address),
             device_id_owner: None,
@@ -549,7 +552,6 @@ impl Secrets {
         Self {
             jobs: sender,
             device_ids,
-            storage,
         }
     }
 }
@@ -773,7 +775,8 @@ impl Inner {
     /// there: that is what keeps writes in the order the session changed.
     fn store(&self, op: StoreOp) -> Stored {
         let (done, finished) = oneshot::channel();
-        match self.store.send(StoreJob { op, done }) {
+        let storage = self.storage.clone();
+        match self.store.send(StoreJob { op, done, storage }) {
             Ok(()) => Some(finished),
             Err(_) => {
                 log::warn!("the secret store's thread has stopped, so this write is lost");
@@ -1110,6 +1113,7 @@ impl HttpBackend {
         pin: Option<&str>,
     ) -> Self {
         let restore = restore.map(|url| url.trim_end_matches('/').to_owned());
+        let storage = Arc::new(StorageState::default());
         let stored = restore.as_deref().and_then(|url| {
             let (answer, read) = mpsc::channel();
             let (done, _) = oneshot::channel();
@@ -1118,7 +1122,8 @@ impl HttpBackend {
                 key: secret_key(url),
                 answer,
             };
-            secrets.jobs.send(StoreJob { op, done }).ok()?;
+            let storage = storage.clone();
+            secrets.jobs.send(StoreJob { op, done, storage }).ok()?;
             read.recv().ok().flatten()
         });
         Self {
@@ -1128,7 +1133,7 @@ impl HttpBackend {
                 pin: pin.map(server_address),
                 client,
                 timeouts,
-                storage: secrets.storage.clone(),
+                storage,
                 state: Mutex::new(Session::default()),
                 stored: Mutex::new(restore.zip(stored)),
                 refresh_gate: Arc::new(tokio::sync::Mutex::new(())),
@@ -1150,6 +1155,7 @@ impl HttpBackend {
             .send(StoreJob {
                 op: StoreOp::Flush(flushed),
                 done: sender,
+                storage: self.inner.storage.clone(),
             })
             .is_err()
         {

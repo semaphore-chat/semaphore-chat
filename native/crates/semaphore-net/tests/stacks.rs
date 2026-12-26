@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use semaphore_core::Core;
+use semaphore_core::backend::SessionStorage;
 use semaphore_core::lifecycle::ConnectionState;
 use semaphore_core::model::{
     Conversation, FileBody, ListOp, MessageDraft, MessageRow, OutgoingFile, SendState, SessionState,
@@ -17,7 +18,7 @@ use semaphore_core::platform::{Clock, CoreError, CoreEvent, EventSink, SecretSto
 use semaphore_core::servers::{self, ServerEntry, ServerList};
 use semaphore_fake_server::{FakeServer, Record, ScenarioSource};
 use semaphore_net::socket::SocketConfig;
-use semaphore_net::{ClientInfo, ServerAt, ServerStack, Shared, open_server};
+use semaphore_net::{AlreadyOpen, ClientInfo, ServerAt, ServerStack, Shared, open_server};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::runtime::Runtime;
@@ -26,7 +27,11 @@ use tokio::sync::watch;
 const CHANNEL: &str = "channel-13";
 
 #[derive(Default)]
-struct MemSecrets(Mutex<HashMap<String, String>>);
+struct MemSecrets(
+    Mutex<HashMap<String, String>>,
+    /// A key that cannot be read.
+    Mutex<Option<String>>,
+);
 
 impl MemSecrets {
     fn get(&self, key: &str) -> Option<String> {
@@ -36,6 +41,11 @@ impl MemSecrets {
 
 impl SecretStore for MemSecrets {
     fn load(&self, key: String) -> Result<Option<String>, CoreError> {
+        if self.1.lock().unwrap().as_ref() == Some(&key) {
+            return Err(CoreError::Failed {
+                message: "locked".into(),
+            });
+        }
         Ok(self.get(&key))
     }
     fn save(&self, key: String, value: String) -> Result<(), CoreError> {
@@ -244,7 +254,7 @@ struct App {
 impl App {
     fn open(shared: &Shared, at: ServerAt<'_>) -> Self {
         let events = Arc::new(Recorder::default());
-        let stack = open_server(shared, at, events.clone(), None);
+        let stack = open_server(shared, at, events.clone(), None).expect("not open yet");
         Self { stack, events }
     }
 
@@ -591,26 +601,95 @@ fn the_one_timer_wakes_the_retries_of_every_server() {
         ];
         // The timer lives as long as a stack does, not as long as `Shared` is held.
         drop(shared);
+        let answered = |server: &Server, wanted: u16| {
+            server
+                .fake
+                .requests()
+                .iter()
+                .filter(|record| {
+                    matches!(record, Record::Http { operation, status, .. }
+                        if operation.as_deref() == Some("CommunityController_findAllMine")
+                            && *status == wanted)
+                })
+                .count()
+        };
         for (app, server) in &apps {
+            // No socket at all, so no new connection can be what retries it.
+            server.fake.refuse_connections(true);
             // Transient, once: only a retry brings the list.
             server
                 .fake
                 .fail_route("CommunityController_findAllMine", 429, "RATE_LIMITED");
-            app.sign_in(server).await;
-            let _ = app.core().communities();
-        }
-        for (app, server) in &apps {
-            until("the retried communities", || {
-                !app.core().communities().is_empty()
+            app.core()
+                .sign_in(server.proxy.url.clone(), "me".into(), "pw".into())
+                .await
+                .unwrap();
+            until("a session", || {
+                matches!(app.core().session(), SessionState::SignedIn { .. })
             })
             .await;
-            let refused = server
-                .fake
-                .requests()
-                .iter()
-                .any(|record| matches!(record, Record::Http { status: 429, .. }));
-            assert!(refused, "the first fetch failed");
+            until("the failed fetch", || answered(server, 429) == 1).await;
+            // A screen read it once and shows the failure; nothing reads it again.
+            assert!(app.core().communities().is_empty());
         }
+        for (_, server) in &apps {
+            until("the retry", || answered(server, 200) == 1).await;
+        }
+        for (app, _) in &apps {
+            until("the communities", || !app.core().communities().is_empty()).await;
+            assert_ne!(app.core().connection(), ConnectionState::Connected);
+        }
+    });
+}
+
+#[test]
+fn what_one_servers_store_read_said_stays_that_servers() {
+    run(|net| async move {
+        let (a, b) = Server::pair().await;
+        let secrets = Arc::new(MemSecrets::default());
+        *secrets.1.lock().unwrap() = Some(format!("refresh-token:{}", a.proxy.url));
+        let shared = shared(&net, &secrets, None);
+        let on_a = App::listed(&shared, &a);
+        assert_eq!(on_a.core().session_storage(), SessionStorage::Unavailable);
+        let on_b = App::listed(&shared, &b);
+        assert_eq!(on_b.core().session_storage(), SessionStorage::Stored);
+        assert_eq!(on_a.core().session_storage(), SessionStorage::Unavailable);
+        // Nor does B's saved token.
+        on_b.sign_in(&b).await;
+        assert_eq!(on_a.core().session_storage(), SessionStorage::Unavailable);
+    });
+}
+
+#[test]
+fn a_listed_server_is_open_only_once_at_a_time() {
+    run(|net| async move {
+        let (a, b) = Server::pair().await;
+        let secrets = Arc::new(MemSecrets::default());
+        let shared = shared(&net, &secrets, None);
+        let again = |url: &str| {
+            let mut entry = a.entry();
+            entry.url = url.into();
+            open_server(
+                &shared,
+                ServerAt::Listed(&entry),
+                Arc::new(Recorder::default()),
+                None,
+            )
+        };
+        let first = App::listed(&shared, &a);
+        assert_eq!(again(&a.proxy.url).err(), Some(AlreadyOpen));
+        assert_eq!(again(&format!("{}/", a.proxy.url)).err(), Some(AlreadyOpen));
+        // Another server is another address.
+        let _other = App::listed(&shared, &b);
+        // The refusal took nothing from the open one, and closing frees the address.
+        first.sign_in(&a).await;
+        first.stack.close();
+        let second = again(&a.proxy.url).expect("free again");
+        // Closing the old one once more leaves the address with the new one.
+        first.stack.close();
+        assert_eq!(again(&a.proxy.url).err(), Some(AlreadyOpen));
+        drop(second);
+        assert!(again(&a.proxy.url).is_ok());
     });
 }
 

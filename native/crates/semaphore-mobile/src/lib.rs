@@ -283,7 +283,10 @@ fn build(
             remember: remember.clone(),
         }),
         media.map(|host| Arc::new(ForeignMedia::new(host)) as Arc<dyn MediaEngine>),
-    );
+    )
+    .map_err(|error| StartError::Failed {
+        reason: error.to_string(),
+    })?;
     *lock(&remember.stack) = Some((stack.core().clone(), stack.backend().clone()));
     let core = SemaphoreCore::with_runtime(stack.core().clone(), runtime.handle().clone());
     Ok(Arc::new(MobileHost {

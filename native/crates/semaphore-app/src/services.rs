@@ -263,7 +263,8 @@ pub fn start(options: StartOptions, activity: Arc<Activity>) -> Started {
                 },
                 sink,
                 Some(engine.clone()),
-            );
+            )
+            .expect("only a listed server can be open already");
             let core = Arc::new(stack.core().clone());
             let frames = voice::wire(&engine, &core, &runtime, heartbeat, activity.clone());
             let services = Services {
