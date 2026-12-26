@@ -433,6 +433,7 @@ async fn create_channel(
             preset: semaphore_wire::enums::ChannelPreset::Normal,
             slowmode_seconds: create.slowmode_seconds.unwrap_or(0),
             type_: create.type_.clone(),
+            voice_bitrate_kbps: None,
         };
         community.channels.push(channel.clone());
         // The creator is its first member.

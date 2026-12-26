@@ -270,19 +270,35 @@ pub fn rule(name: &str) -> Option<EventRule> {
             reset: &[],
         },
         "dmVoiceUserUpdated" => EventRule {
-            invalidate: VOICE_FALLBACK,
+            // As VOICE_FALLBACK, plus the web's re-read of a fetch in flight for this group
+            invalidate: &[
+                "dmVoicePresenceControllerGetDmPresence",
+                "dmVoicePresenceControllerGetDmPresence:dmGroupId",
+                "userVoicePresenceControllerGetMyVoiceChannels",
+                "voicePresenceControllerGetChannelPresence",
+            ],
             set: &["dmVoicePresenceControllerGetDmPresence:dmGroupId"],
             remove: &[],
             reset: &[],
         },
-        "voiceChannelUserJoined" | "voiceChannelUserLeft" | "voiceChannelUserUpdated" => {
-            EventRule {
-                invalidate: VOICE_FALLBACK,
-                set: &["voicePresenceControllerGetChannelPresence:channelId"],
-                remove: &[],
-                reset: &[],
-            }
-        }
+        "voiceChannelUserJoined" | "voiceChannelUserLeft" => EventRule {
+            invalidate: VOICE_FALLBACK,
+            set: &["voicePresenceControllerGetChannelPresence:channelId"],
+            remove: &[],
+            reset: &[],
+        },
+        "voiceChannelUserUpdated" => EventRule {
+            // As VOICE_FALLBACK, plus the web's re-read soon of one channel
+            invalidate: &[
+                "dmVoicePresenceControllerGetDmPresence",
+                "userVoicePresenceControllerGetMyVoiceChannels",
+                "voicePresenceControllerGetChannelPresence",
+                "voicePresenceControllerGetChannelPresence:channelId",
+            ],
+            set: &["voicePresenceControllerGetChannelPresence:channelId"],
+            remove: &[],
+            reset: &[],
+        },
         "messagePinned" | "messageUnpinned" => PIN_RULE,
         "newMessage" | "newDirectMessage" => NEW_MESSAGE_RULE,
         "newNotification" => EventRule {
