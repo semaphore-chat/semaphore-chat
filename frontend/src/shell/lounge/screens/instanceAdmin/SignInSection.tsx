@@ -28,6 +28,7 @@ import {
   useSaveOidcSettings,
   type OidcSettingsDraft,
 } from '../../../../data/oidcSettings';
+import { useDeviceLinkSignInSetting } from '../../../../data/adminSettings';
 import { SIGN_IN_METHODS_PATH } from '../../../../data/signInMethods';
 import type { AdminSignInRights } from '../../../../data/instanceAdmin';
 import { copyToClipboard } from '../../../../utils/clipboard';
@@ -70,6 +71,41 @@ function CopyLine({ text, label }: { text: string; label: string }): JSX.Element
         {`Copy ${label}`}
       </Button>
     </Stack>
+  );
+}
+
+/** Its own setting, saved at once: it is not part of the provider's form. */
+function CodeSignInSwitch(): JSX.Element | null {
+  const toasts = useToasts();
+  const { enabled, set, saving } = useDeviceLinkSignInSetting();
+  if (enabled === undefined) return null;
+  const change = async (next: boolean) => {
+    try {
+      await set(next);
+      toasts.show({
+        id: 'sign-in-settings',
+        tone: 'positive',
+        message: next ? 'Signing in with a code turned on' : 'Signing in with a code turned off',
+      });
+    } catch (error) {
+      logger.error('Failed to change signing in with a code:', getErrorMessage(error, 'no message'));
+      toasts.show({
+        id: 'sign-in-settings',
+        tone: 'danger',
+        message: getErrorMessage(error, "Couldn't save the setting. Try again."),
+      });
+    }
+  };
+  return (
+    <SettingsGroup title="Signing in with a code">
+      <Switch
+        label="Sign in with a code"
+        description="People can sign in on a phone by scanning a code on a device where they're already signed in."
+        checked={enabled}
+        disabled={saving}
+        onChange={(next) => void change(next)}
+      />
+    </SettingsGroup>
   );
 }
 
@@ -418,6 +454,7 @@ function SignInForm({ settings }: { settings: OidcSettingsResponseDto }): JSX.El
           ))}
         </Stack>
       </SettingsGroup>
+      <CodeSignInSwitch />
       {turnOff.dialog}
       {confirmChange.dialog}
       {footer}

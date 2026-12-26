@@ -46,6 +46,28 @@ pub enum ClipError {
     Io(#[from] io::Error),
 }
 
+/// The three kinds of sound a recording keeps apart, each in or out on its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClipSound {
+    /// The share's own sound.
+    pub system: bool,
+    /// The user's microphone.
+    pub mic: bool,
+    /// Other people.
+    pub others: bool,
+}
+
+/// The share's sound and nobody's voice.
+impl Default for ClipSound {
+    fn default() -> Self {
+        Self {
+            system: true,
+            mic: false,
+            others: false,
+        }
+    }
+}
+
 /// What to put in a clip. Times are on the records' clock, in microseconds.
 #[derive(Clone, Default)]
 pub struct ClipOptions {
@@ -54,8 +76,8 @@ pub struct ClipOptions {
     /// comes before: that picture is still in the file. The sound of that stretch is silence.
     pub start_us: u64,
     pub end_us: u64,
-    /// The user's microphone and other people. Off: neither is anywhere in the file.
-    pub voices: bool,
+    /// Whose sound goes in. What is left out is nowhere in the file.
+    pub sound: ClipSound,
     /// Volume per person (1 is as recorded, 0 leaves them out); missing people are at 1.
     pub volumes: HashMap<String, f32>,
 }
@@ -65,7 +87,7 @@ impl fmt::Debug for ClipOptions {
         f.debug_struct("ClipOptions")
             .field("start_us", &self.start_us)
             .field("end_us", &self.end_us)
-            .field("voices", &self.voices)
+            .field("sound", &self.sound)
             .field("volumes", &self.volumes.len())
             .finish()
     }
@@ -83,6 +105,8 @@ pub struct ClipInfo {
     pub has_sound: bool,
     /// The microphone or another person is in the sound.
     pub has_voices: bool,
+    /// Another person is in the sound.
+    pub has_others: bool,
     /// The size of the file.
     pub bytes: u64,
 }
@@ -151,7 +175,7 @@ pub(crate) fn range(
         // Only what is in the clip: a voice left out must not show in its length.
         .filter(|t| {
             t.track == Track::Video
-                || mix::gain(&t.track, options.voices, &options.volumes).is_some()
+                || mix::gain(&t.track, options.sound, &options.volumes).is_some()
         })
         .flat_map(|t| &t.files)
         .map(|f| f.last)
@@ -380,7 +404,7 @@ pub(crate) fn write_clip_hooked(
         snapshot,
         range.from,
         chosen as i64,
-        options.voices,
+        options.sound,
         &options.volumes,
     );
     let mut sound: Vec<Vec<u8>> = Vec::new();
@@ -517,6 +541,7 @@ pub(crate) fn write_clip_hooked(
         frames: v as u32,
         has_sound: mixer.has_sound(),
         has_voices: mixer.has_voices(),
+        has_others: mixer.has_others(),
         bytes: head.len() as u64 + media,
     })
 }

@@ -4,6 +4,7 @@ use crate::files::SaveOptions;
 use crate::root::save_clip;
 use crate::settings::VoiceSettings;
 use semaphore_net::{ClientInfo, HttpBackend};
+use semaphore_replay::ClipSound;
 use tokio::runtime::Runtime;
 
 const SECOND: u64 = MICROS;
@@ -72,8 +73,8 @@ impl Rig {
 fn a_preset_takes_the_last_minutes_and_no_voices() {
     let options = clip_options(Part::Last { minutes: 2 }, 500 * SECOND);
     assert_eq!(
-        (options.start_us, options.end_us, options.voices),
-        (380 * SECOND, u64::MAX, false)
+        (options.start_us, options.end_us, options.sound),
+        (380 * SECOND, u64::MAX, ClipSound::default())
     );
     // Less recorded than asked for: from the start.
     assert_eq!(

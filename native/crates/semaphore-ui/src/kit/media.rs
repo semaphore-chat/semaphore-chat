@@ -43,6 +43,8 @@ pub enum MediaStatus {
     Deafened,
     Muted,
     ServerMuted,
+    /// Their app keeps the call's voices for a replay.
+    Replay,
 }
 
 impl MediaStatus {
@@ -52,6 +54,7 @@ impl MediaStatus {
             MediaStatus::Deafened => "Deafened",
             MediaStatus::Muted => "Muted",
             MediaStatus::ServerMuted => "Muted by a moderator",
+            MediaStatus::Replay => "Replay includes voices",
         }
     }
 
@@ -61,6 +64,7 @@ impl MediaStatus {
             MediaStatus::Deafened => "deafened",
             MediaStatus::Muted => "muted",
             MediaStatus::ServerMuted => "muted by a moderator",
+            MediaStatus::Replay => "replay includes voices",
         }
     }
 
@@ -68,6 +72,7 @@ impl MediaStatus {
         match self {
             MediaStatus::Deafened => LoungeIcon::HeadphoneOff,
             MediaStatus::Muted | MediaStatus::ServerMuted => LoungeIcon::MicOff,
+            MediaStatus::Replay => LoungeIcon::History,
         }
     }
 

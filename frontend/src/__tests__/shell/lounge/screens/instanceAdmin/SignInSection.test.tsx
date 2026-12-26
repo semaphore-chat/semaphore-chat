@@ -80,6 +80,7 @@ const field = (name: RegExp | string) => screen.getByLabelText(name, { selector:
 const loaded = () => screen.findByLabelText('Issuer URL', { selector: 'input' });
 
 beforeEach(() => {
+  server.use(http.get('http://localhost:3000/api/instance/settings', () => HttpResponse.json({ name: 'S', deviceLinkSignIn: true })));
   saves = [];
   vi.mocked(copyToClipboard).mockReset().mockResolvedValue(undefined);
   use();
@@ -371,5 +372,48 @@ describe('password sign-in', () => {
     await user.type(field('Client ID'), 'x');
     expect(offButton()).toBeDisabled();
     expect(screen.getByText('Save or reset your changes first.')).toBeInTheDocument();
+  });
+});
+
+describe('signing in with a code', () => {
+  const SETTINGS_URL = 'http://localhost:3000/api/instance/settings';
+  const codeSwitch = () => screen.findByRole('switch', { name: 'Sign in with a code' });
+
+  function instance(deviceLinkSignIn: boolean, patchStatus = 200) {
+    let on = deviceLinkSignIn;
+    const patched: unknown[] = [];
+    server.use(
+      http.get(SETTINGS_URL, () => HttpResponse.json({ name: 'S', deviceLinkSignIn: on })),
+      http.patch(SETTINGS_URL, async ({ request }) => {
+        const body = (await request.json()) as { deviceLinkSignIn: boolean };
+        patched.push(body);
+        if (patchStatus !== 200) return HttpResponse.json({ statusCode: patchStatus }, { status: patchStatus });
+        on = body.deviceLinkSignIn;
+        return HttpResponse.json({ name: 'S', deviceLinkSignIn: on });
+      }),
+    );
+    return patched;
+  }
+
+  it('turns it off at once, without the form', async () => {
+    const patched = instance(true);
+    use();
+    const { user } = render();
+    const toggle = await codeSwitch();
+    expect(toggle).toBeChecked();
+    await user.click(toggle);
+    await waitFor(() => expect(toggle).not.toBeChecked());
+    expect(patched).toEqual([{ deviceLinkSignIn: false }]);
+    expect(saves).toEqual([]);
+  });
+
+  it('stays as it was when the save fails', async () => {
+    instance(false, 500);
+    use();
+    const { user } = render();
+    const toggle = await codeSwitch();
+    await user.click(toggle);
+    expect(await screen.findByText(/Couldn't save the setting|Internal/)).toBeInTheDocument();
+    expect(toggle).not.toBeChecked();
   });
 });

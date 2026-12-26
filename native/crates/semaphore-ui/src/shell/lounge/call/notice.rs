@@ -6,7 +6,8 @@ use super::super::Act;
 use crate::kit::{Alert, Severity};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use semaphore_core::model::{CallNotice, CallNoticeSeverity};
+use semaphore_core::model::{CallNotice, CallNoticeSeverity, ReplayNotice, replay_notice_line};
+use std::rc::Rc;
 
 #[derive(IntoElement)]
 pub struct VoiceNoticeBar {
@@ -41,5 +42,47 @@ impl RenderOnce for VoiceNoticeBar {
             alert = alert.action("Retry", move |window, cx| retry(window, cx));
         }
         div().w_full().child(alert)
+    }
+}
+
+/// Closes the replay notices of these people.
+pub type DismissReplayNotices = Rc<dyn Fn(Vec<String>, &mut Window, &mut App)>;
+
+/// "Ana's replay includes voices", with a way to the setting. One line for everyone at once;
+/// closing it closes the notice of everyone it names.
+#[derive(IntoElement)]
+pub struct ReplayNoticeBar {
+    notices: Vec<ReplayNotice>,
+    on_settings: Act,
+    on_dismiss: DismissReplayNotices,
+}
+
+impl ReplayNoticeBar {
+    pub fn new(
+        notices: Vec<ReplayNotice>,
+        on_settings: Act,
+        on_dismiss: DismissReplayNotices,
+    ) -> Self {
+        Self {
+            notices,
+            on_settings,
+            on_dismiss,
+        }
+    }
+}
+
+impl RenderOnce for ReplayNoticeBar {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let text = match self.notices.as_slice() {
+            [one] => one.text.clone(),
+            many => replay_notice_line(many),
+        };
+        let named: Vec<String> = self.notices.into_iter().map(|n| n.user_id).collect();
+        let (settings, dismiss) = (self.on_settings, self.on_dismiss);
+        div().id("replay-notice").test_support().w_full().child(
+            Alert::new("replay-notice-alert", Severity::Info, text)
+                .action("Settings", move |window, cx| settings(window, cx))
+                .on_close(move |window, cx| dismiss(named.clone(), window, cx)),
+        )
     }
 }

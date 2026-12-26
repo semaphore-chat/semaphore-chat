@@ -1,11 +1,11 @@
 ---
 name: regenerate-media
-description: Regenerate, review and publish Semaphore Chat's README and docs media, all generated from the Ladle sandbox with Playwright and ffmpeg in Docker. That media is the hero loop (hero.webp/hero.gif), the README screenshot grid, the docs Tour page (tour.mp4 plus a gallery grouped by feature) and social.png. Use this skill whenever the published screenshots or videos need to change, e.g. "regenerate the screenshots", "update the README video", "refresh the hero gif", "add a screenshot of X to the docs", "the UI changed, refresh the tour", "fix the caption on the voice screenshot", "publish the media branch", or when a UI change makes the media out of date. Also use it when editing the showcase demo data (frontend/src/stories/fixtures/showcase*.ts), the tour stories, or frontend/scripts/media/.
+description: Regenerate, review and publish Semaphore Chat's web app media, all generated from the Ladle sandbox with Playwright and ffmpeg in Docker: the hero loop (hero.webp/hero.gif), screenshots, tour.mp4 and social.png. The README and docs pictures are the desktop and Android ones in native/ on the media branch, which are added by hand. Use this skill whenever the published screenshots or videos need to change, e.g. "regenerate the screenshots", "update the README video", "refresh the hero gif", "add a screenshot of X to the docs", "the UI changed, refresh the tour", "fix the caption on the voice screenshot", "publish the media branch", or when a UI change makes the media out of date. Also use it when editing the showcase demo data (frontend/src/stories/fixtures/showcase*.ts), the tour stories, or frontend/scripts/media/.
 ---
 
 # Regenerate the README / docs media
 
-The README hero and grid, the docs Tour page (video plus gallery) and `social.png` are screenshots and recordings of the **real UI** in the Ladle sandbox, running against hand-written demo data (the "Couch Co-op" friend group, plus Alex's work community "Lumen Studio", Tuesday 9:04 PM). None of it is edited by hand. The loop is: **snapshot → generate → look at what changed → fix the data, stories or scripts → regenerate → publish** (publish only when asked).
+The web media (hero loop, screenshots, tour video and `social.png`) is screenshots and recordings of the **real UI** in the Ladle sandbox, running against hand-written demo data (the "Couch Co-op" friend group, plus Alex's work community "Lumen Studio", Tuesday 9:04 PM). None of it is edited by hand. The loop is: **snapshot → generate → look at what changed → fix the data, stories or scripts → regenerate → publish** (publish only when asked).
 
 The human-facing guide is `docs-site/docs/contributing/regenerating-screenshots.md`. The design is in `docs/superpowers/specs/2026-09-23-readme-media-design.md`.
 
@@ -32,7 +32,7 @@ The human-facing guide is `docs-site/docs/contributing/regenerating-screenshots.
 | Capture entrypoint / encoding (WebP, hero, tour, poster, social) | `frontend/scripts/media/capture.sh` / `encode.sh` |
 | Compose services `media-capture` (Playwright) → `media` (ffmpeg), profile `tools` | `docker-compose.yml` |
 | Publish to the orphan `media` branch | `frontend/scripts/media/publish-media.sh` |
-| Where the media is shown | `README.md` (hero plus a 2×3 grid), `docs-site/docs/tour.md`, `docs-site/docs/index.md` (hero) |
+| Where media is shown | `README.md`, `docs-site/docs/tour.md` and `index.md` show only `native/` on the `media` branch (desktop and Android pictures, added by hand; see the guide). This pipeline's output isn't shown there; `publish-media.sh` carries `native/` over |
 | Review helpers: what changed, video frames, a docs preview | `.claude/skills/regenerate-media/scripts/` (`changed-media.sh`, `review-frames.sh`, `preview-docs.sh`) |
 
 ## 1. Generate

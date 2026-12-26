@@ -1034,6 +1034,11 @@ turns the camera off, pass `undefined` (and, for a camera, change `kind` to
 and its `object-fit` changes. Until the first frame the tile shows only its fill
 and the chip.
 
+**Status marks.** Muted, muted by a moderator, deafened and, natively so far,
+"Replay includes voices" (the history icon) on someone whose app keeps the
+call's voices. A voice room's person row carries the same mark, with their name
+in its sentence.
+
 **Corner actions.** `cornerAction` (top right, before the status marks) and `footAction` (bottom right) each
 take one `sm` IconButton over a `screen` or `camera` tile's picture, such as "Stop watching" and a share's volume.
 With a pointer that hovers they show on hover, on focus within the tile and while the button's popover is open; on
