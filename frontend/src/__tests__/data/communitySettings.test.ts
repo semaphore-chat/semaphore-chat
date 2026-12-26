@@ -74,6 +74,14 @@ describe('communitySettingsAccess', () => {
     expect(only('VIEW_BAN_LIST')).toEqual(['moderation']);
   });
 
+  it('setting the custom link needs both UPDATE_COMMUNITY and CREATE_INVITE', () => {
+    const may = (...actions: string[]) => communitySettingsAccess(held(...actions), NONE).editCustomLink;
+    expect(may('UPDATE_COMMUNITY', 'CREATE_INVITE')).toBe(true);
+    expect(may('UPDATE_COMMUNITY')).toBe(false);
+    expect(may('CREATE_INVITE')).toBe(false);
+    expect(communitySettingsAccess('all', NONE).editCustomLink).toBe(true);
+  });
+
   it('instance invite authority does not open Invites: the server needs the community’s CREATE_INVITE', () => {
     const access = communitySettingsAccess(NONE, held('CREATE_INSTANCE_INVITE', 'DELETE_INSTANCE_INVITE'));
     expect(access.sections.invites).toBe(false);

@@ -16,6 +16,7 @@ import type {
   PendingRequestsDto,
   MessageDto,
   ThreadMetadataDto,
+  CustomLinkDto,
   PublicSettingsResponseDto,
   InstanceSettingsResponseDto,
   InstanceStatsResponseDto,
@@ -598,6 +599,8 @@ export function makeHandlers(scenario: Scenario, options: MakeHandlersOptions = 
     http.get('/api/alias-groups/community/:communityId', () => HttpResponse.json([])),
     http.get('/api/channels/:channelId/webhooks', () => HttpResponse.json([])),
     http.get('/api/invite', () => HttpResponse.json([])),
+    http.get('/api/invite/custom/:communityId', ({ params }) =>
+      HttpResponse.json({ communityId: String(params.communityId), name: null, uses: 0, allowsSignUp: false } satisfies CustomLinkDto)),
     http.get('/api/auth/sessions', () => HttpResponse.json([])),
 
     // ── Files ────────────────────────────────────────────────────────

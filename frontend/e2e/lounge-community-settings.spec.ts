@@ -195,6 +195,35 @@ test.describe('The Lounge community settings', () => {
     }
   });
 
+  test('Invites: the owner sets a custom link, and someone else opens it in capitals and joins @smoke', async ({ browser, request }, testInfo) => {
+    const world = await loungeWorld(request);
+    const name = `e2e-${Math.random().toString(36).slice(2, 10)}`;
+    const newcomer = await registerFreshUser(request);
+    const owner = await openOn(browser, TEST_USER, `/community/${world.c1.id}/settings/invites`);
+    try {
+      await owner.page.getByRole('button', { name: 'Set a custom link' }).click();
+      const dialog = owner.page.getByRole('dialog', { name: 'Set a custom link' });
+      await dialog.getByRole('textbox', { name: 'Link name' }).fill(name);
+      await dialog.getByRole('button', { name: 'Save link' }).click();
+      await expect(dialog).toBeHidden(EVENTUAL);
+      await expect(owner.page.getByText(`/#/join/${name}`)).toBeVisible();
+      await shot(owner.page, testInfo, 'custom-link');
+    } finally {
+      await owner.context.close();
+    }
+
+    // The join page is a card on its own, not inside the shell.
+    const { context, page } = await openSession(browser, newcomer, WIDE);
+    try {
+      await page.goto(`/#/join/${name.toUpperCase()}`);
+      await page.getByRole('button', { name: 'Accept invite' }).click();
+      await expect(page).toHaveURL(new RegExp(`#/community/${world.c1.id}`), EVENTUAL);
+      await expect(leftIsland(page).getByRole('heading', { name: world.c1.name, level: 2 })).toBeVisible(EVENTUAL);
+    } finally {
+      await context.close();
+    }
+  });
+
   test('a role is given a colour and its own member group, kept across a reload, then cleared', async ({ browser, request }, testInfo) => {
     const world = await loungeWorld(request);
     const name = generateTestName('e2e-colour');

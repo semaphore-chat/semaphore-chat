@@ -59,6 +59,8 @@ export interface CommunitySettingsAccess {
   deleteInvite: boolean;
   /** Delete any invite: the instance's `DELETE_INSTANCE_INVITE`. */
   deleteAnyInvite: boolean;
+  /** Set, change or turn off the custom link: the community's `UPDATE_COMMUNITY` and `CREATE_INVITE`. */
+  editCustomLink: boolean;
   /** What the user may do to the channels: the Channels and Private channels sections, and the channel list. */
   channels: ChannelAdminRights;
   /** What the user may do to the roles: the Roles section. */
@@ -109,6 +111,7 @@ export function communitySettingsAccess(community: HeldActions, instance: HeldAc
     deleteCommunity: holds(community, A.DELETE_COMMUNITY),
     deleteInvite: holds(community, A.DELETE_INVITE),
     deleteAnyInvite: holds(instance, A.DELETE_INSTANCE_INVITE),
+    editCustomLink: holds(community, A.UPDATE_COMMUNITY) && holds(community, A.CREATE_INVITE),
     channels: channelAdminRights(community),
     roles: roleAdminRights(community),
     members: memberAdminRights(community),

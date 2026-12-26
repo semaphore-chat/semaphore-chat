@@ -161,7 +161,7 @@ function CommunitySettingsContent({ params }: LoungeScreenProps): JSX.Element {
     case 'mention-groups':
       return <MentionGroupsSection communityId={communityId} rights={access.mentionGroups} />;
     case 'invites':
-      return <InvitesSection communityId={communityId} deleteInvite={access.deleteInvite} deleteAnyInvite={access.deleteAnyInvite} />;
+      return <InvitesSection communityId={communityId} deleteInvite={access.deleteInvite} deleteAnyInvite={access.deleteAnyInvite} editCustomLink={access.editCustomLink} />;
     case 'moderation':
       return <ModerationSection communityId={communityId} rights={access.moderation} />;
     default:
