@@ -178,6 +178,22 @@ describe('setting and changing', () => {
     expect(dialog.queryByText('That name is taken. Try another.')).toBeNull();
   });
 
+  it('holds both buttons while saving, and sends one request', async () => {
+    let calls = 0;
+    server.use(
+      http.put(URL, async () => {
+        calls++;
+        return delay('infinite');
+      }),
+    );
+    const { user, dialog, field } = await openSet();
+
+    await user.type(field, 'gaming{Enter}{Enter}');
+    await waitFor(() => expect(dialog.getByRole('button', { name: 'Cancel' })).toBeDisabled());
+    expect(dialog.getByRole('button', { name: /Save link/ })).toHaveAttribute('aria-busy', 'true');
+    expect(calls).toBe(1);
+  });
+
   it('keeps the dialog open with an alert on any other failure', async () => {
     server.use(http.put(URL, () => refused(500)));
     const { user, dialog, field, save } = await openSet();
