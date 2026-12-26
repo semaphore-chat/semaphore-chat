@@ -1,6 +1,6 @@
 [package]
 name = "semaphore-e2ee"
-description = "Device lists and list comparison for end-to-end encryption. Nothing uses it yet."
+description = "Device lists and message formats for end-to-end encryption. Nothing uses it yet."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,9 +10,14 @@ publish.workspace = true
 # The versions openmls's crypto provider uses, so the group code brings no second copy.
 ed25519-dalek = { version = "3", default-features = false, features = ["fast", "zeroize"] }
 sha2 = "0.11"
+# Suite 1 of RFC 9180 only: no default features, so no P-256, ChaCha, ML-KEM or own random source.
+hpke = { version = "0.15.2", default-features = false, features = ["alloc", "aes", "x25519"] }
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc", "zeroize"] }
+hkdf = "0.13"
+serde = { workspace = true }
+serde_json = { workspace = true }
 thiserror.workspace = true
 zeroize = "1.9"
 
 [dev-dependencies]
 proptest.workspace = true
-serde_json.workspace = true

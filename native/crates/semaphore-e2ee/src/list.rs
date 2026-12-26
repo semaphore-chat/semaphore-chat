@@ -82,11 +82,14 @@ impl Role {
     }
 }
 
-/// The three outcomes of a reader: good, too new, or damaged.
+/// Why a reader did not return good: the other two outcomes of 2.0, and "waiting" (2.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
     TooNew,
     Damaged,
+    /// A device list that is needed to check this has not been accepted yet. Fetch the lists and
+    /// read again.
+    Waiting,
 }
 
 /// Why a list or an entry is refused, with the reader step of 2.2 that refused it.
@@ -761,6 +764,30 @@ impl List {
 
     pub fn is_active(&self, sign: &SignKey) -> bool {
         self.active.iter().any(|active| active.sign == *sign)
+    }
+
+    /// Kind and subject of each of the first `number` entries, from bytes that passed the reader.
+    fn subjects(&self, number: u32) -> impl Iterator<Item = (Kind, Subject)> + '_ {
+        (1..=number).map_while(|number| {
+            let raw = self.entry(number)?;
+            let subject = Subject {
+                sign: SignKey::from_validated(raw[46..78].try_into().expect("32 bytes")),
+                seal: SealKey::from_validated(raw[78..110].try_into().expect("32 bytes")),
+                role: Role::from_byte(raw[4]).expect("checked role"),
+            };
+            Some((Kind::from_byte(raw[3]).expect("checked kind"), subject))
+        })
+    }
+
+    /// The device with this id, if it was active once entry `number` had been added.
+    pub(crate) fn active_at(&self, number: u32, device: DeviceId) -> Option<Subject> {
+        let mut found = None;
+        for (kind, subject) in self.subjects(number) {
+            if device_id(&subject.sign) == device {
+                found = (kind != Kind::Remove).then_some(subject);
+            }
+        }
+        found
     }
 }
 

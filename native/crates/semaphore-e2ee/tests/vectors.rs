@@ -250,6 +250,7 @@ fn outcome_name(outcome: Outcome) -> &'static str {
     match outcome {
         Outcome::TooNew => "too new",
         Outcome::Damaged => "damaged",
+        Outcome::Waiting => "waiting",
     }
 }
 

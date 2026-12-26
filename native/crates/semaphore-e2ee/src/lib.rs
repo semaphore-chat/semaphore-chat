@@ -5,14 +5,29 @@
 //! unknown version, suite or `v`), or damaged (everything else). Nothing is read from a format
 //! before the checks it needs passed.
 //!
-//! Secret keys are wiped on drop and never printed by `Debug`.
+//! Secret keys are wiped on drop and never printed by `Debug`, and neither is the content of a
+//! message. A writer never takes a nonce, salt or one-time key from its caller: it takes a
+//! [`Random`] source and draws each of them itself.
 
+mod error;
+mod header;
 mod list;
+mod message;
+mod seal;
+mod text;
+
+pub use error::{ReadError, Reason, WriteError};
+pub use header::{Header, HeaderContext, Member, key_ref};
 
 pub use list::{
     CompareError, Comparison, Head, Kind, List, ListError, Outcome, Role, Subject, compare,
     next_generation,
 };
+pub use message::{
+    Body, Content, Expected, FileKey, FileRef, Opened, SealedKind, Span, Thumb, Unopened,
+    read_message, seal_message,
+};
+pub use seal::{SealSecret, open_seal, seal_key};
 
 use ed25519_dalek::VerifyingKey;
 use sha2::{Digest, Sha256};
@@ -30,6 +45,30 @@ mod label {
     pub const ENTRY_HASH: &[u8] = b"list entry hash";
     pub const ENTRY: &[u8] = b"list entry";
     pub const JOIN: &[u8] = b"join";
+    pub const HEADER_HASH: &[u8] = b"header hash";
+    pub const SENDING_KEY: &[u8] = b"sending key";
+    pub const SEALED_KEY: &[u8] = b"sealed key";
+    pub const MESSAGE: &[u8] = b"message";
+    pub const MESSAGE_BODY: &[u8] = b"message body";
+}
+
+/// Where random bytes come from: the system generator (`getrandom`), passed in by the caller.
+/// Every call must return fresh bytes. A writer draws each sending key, nonce, salt and one-time
+/// key from it, so no caller ever holds one and can use it twice. A source that fails must panic.
+pub trait Random {
+    fn fill(&mut self, out: &mut [u8]);
+}
+
+impl<F: FnMut(&mut [u8])> Random for F {
+    fn fill(&mut self, out: &mut [u8]) {
+        self(out)
+    }
+}
+
+pub(crate) fn drawn<const N: usize>(random: &mut dyn Random) -> Zeroizing<[u8; N]> {
+    let mut out = Zeroizing::new([0; N]);
+    random.fill(out.as_mut_slice());
+    out
 }
 
 /// A user id: a UUID as its 16 raw bytes.
@@ -71,6 +110,37 @@ impl From<[u8; 16]> for DeviceId {
         Self(bytes)
     }
 }
+
+macro_rules! id16 {
+    ($(#[$doc:meta])* $name:ident) => {
+        $(#[$doc])*
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        pub struct $name(pub [u8; 16]);
+
+        impl $name {
+            pub fn new(bytes: [u8; 16]) -> Self {
+                Self(bytes)
+            }
+
+            pub fn as_bytes(&self) -> &[u8; 16] {
+                &self.0
+            }
+        }
+    };
+}
+
+id16!(
+    /// A chat's id: a UUID as its 16 raw bytes.
+    ChatId
+);
+id16!(
+    /// A message's id.
+    MessageId
+);
+id16!(
+    /// An uploaded file's id.
+    FileId
+);
 
 /// A SHA-256 hash.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
