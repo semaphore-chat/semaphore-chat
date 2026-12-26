@@ -17,7 +17,7 @@ import {
   buildMissedCallNotification,
   getDeclineRequest,
   DECLINE_TOKEN_TTL_MS,
-  handleFriendRequestPush,
+  handlePush,
 } from '../../utils/swPush';
 
 const db = vi.hoisted(() => new Map<string, unknown>());
@@ -414,7 +414,7 @@ describe('friend request push', () => {
   });
 });
 
-describe('handleFriendRequestPush', () => {
+describe('friend request handling', () => {
   const push = {
     title: 'Mira',
     body: 'Sent you a friend request',
@@ -432,13 +432,16 @@ describe('handleFriendRequestPush', () => {
     hasVisibleClient: vi.fn().mockResolvedValue(visible),
     show: vi.fn().mockResolvedValue(undefined),
     setBadge: vi.fn().mockResolvedValue(undefined),
+    getNotifications: vi.fn().mockResolvedValue([]),
+    isApple: vi.fn().mockResolvedValue(false),
+    supportsActions: false,
   });
 
   beforeEach(() => db.clear());
 
   it('shows it, silent and tagged, and flags the app icon', async () => {
     const sw = worker();
-    await handleFriendRequestPush(push, sw);
+    await handlePush(push, sw);
     expect(sw.show).toHaveBeenCalledWith(
       'Mira',
       expect.objectContaining({ tag: push.tag, data: push.data, silent: true }),
@@ -449,14 +452,14 @@ describe('handleFriendRequestPush', () => {
   it('shows nothing for a request the app saw end', async () => {
     db.set('push:endedFriendRequests', ['f-1']);
     const sw = worker();
-    await handleFriendRequestPush(push, sw);
+    await handlePush(push, sw);
     expect(sw.show).not.toHaveBeenCalled();
     expect(sw.setBadge).not.toHaveBeenCalled();
   });
 
   it('shows nothing while a window of the app is visible', async () => {
     const sw = worker(true);
-    await handleFriendRequestPush(push, sw);
+    await handlePush(push, sw);
     expect(sw.show).not.toHaveBeenCalled();
   });
 

@@ -5,7 +5,7 @@ Semaphore Chat sends standard Web Push (RFC 8030, with VAPID and RFC 8291 encryp
 - **Browsers and the installed web app (PWA)** use the push service built into the browser (Mozilla's for Firefox, Google's for Chrome, Apple's for Safari).
 - **The native Android app** uses [UnifiedPush](https://unifiedpush.org): a distributor app on the phone, such as [ntfy](https://ntfy.sh), gives the app a Web Push endpoint, and the server pushes to it like to any browser. Without a distributor, the app keeps its own connection open with a foreground service instead.
 
-The VAPID keys are generated on first start, or read from `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` (see [Configuration](configuration.md#push-notifications-vapid)). `VAPID_SUBJECT` is optional: it defaults to the server's https public address (`PUBLIC_APP_URL`), and Apple's push service needs a real one.
+The VAPID keys are generated on first start, or read from `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` (see [Configuration](configuration.md#push-notifications-vapid)). `VAPID_SUBJECT` is the contact push services get. Apple's (iPhone, iPad and Safari) refuses one that names `localhost`. Without it the server uses its https address: `PUBLIC_APP_URL`, else the one saved on the [Sign-in page](sign-in-provider.md). If you have set neither, set `VAPID_SUBJECT` (with Docker Compose, add it under the backend's `environment`), then restart the backend.
 
 ## What a push service can see
 
@@ -14,7 +14,7 @@ The notification itself (title, the first 100 characters of the message, which c
 - the endpoint (for ntfy, the topic) the server posts to;
 - when each push is sent, and how big it is;
 - your server's IP address;
-- the VAPID claims: the push service's own address and your `VAPID_SUBJECT` contact (your set value, else the server's https address, else `mailto:admin@localhost`; Apple's push service needs a real one);
+- the VAPID claims: the push service's own address and your `VAPID_SUBJECT` contact (your set value, else the server's https address, else `mailto:admin@localhost`);
 - the TTL (24 hours) and urgency headers: `high` for direct messages, mentions and replies, `normal` for other channel messages.
 
 Users choose their own distributor. If they would rather no third party saw even that, they can point the ntfy app at a self-hosted ntfy server instead of ntfy.sh.

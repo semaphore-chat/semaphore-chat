@@ -76,6 +76,8 @@ Copy the Compose file for your chosen setup:
           # Variables in .env reach the backend only when listed here. For
           # signing in with your own provider you may need:
           # PUBLIC_APP_URL: https://${HOST}
+          # For push notifications on iPhone (a contact Apple accepts):
+          # VAPID_SUBJECT: https://${HOST}
           # NODE_EXTRA_CA_CERTS: /certs/ca.pem  # also mount the file
         volumes:
           - uploads:/app/backend/uploads

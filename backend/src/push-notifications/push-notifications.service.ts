@@ -32,7 +32,7 @@ import {
   isPushHostName,
 } from './push-private-hosts';
 import { isApplePushEndpoint } from './apple-push';
-import { DEFAULT_VAPID_SUBJECT, resolveVapidSubject } from './vapid-subject';
+import { resolveVapidSubject } from './vapid-subject';
 
 /**
  * Domain-separation string used when deriving the push action-token signing
@@ -159,10 +159,11 @@ export interface PushSendOptions {
    */
   userAgentPrefix?: string;
   /**
-   * Do not send to Apple's web push service. Safari/iOS WebKit withdraws
-   * the push permission after three pushes that show no notification.
+   * Sent to Apple's web push service in place of the payload. Safari/iOS
+   * WebKit withdraws the push permission after three pushes that show no
+   * notification, so a push that shows none elsewhere needs one there.
    */
-  skipApplePush?: boolean;
+  applePayload?: PushNotificationPayload;
 }
 
 /** Outcome of one send to all of a user's subscriptions. */
@@ -170,10 +171,14 @@ export interface PushSendResult {
   sent: number;
   failed: number;
   /**
-   * The HTTP status a push service refused a send with. Expired
-   * subscriptions (404/410) are removed instead and leave this unset.
+   * The HTTP status a push service refused a send with: 403 if any did,
+   * else the first. Expired subscriptions (404/410) don't count.
    */
   pushServiceStatusCode?: number;
+  /** Of `failed`: the push service gave no status (not reached). */
+  unreachable?: number;
+  /** Of `failed`: expired subscriptions (404/410), now removed. */
+  expired?: number;
 }
 
 export interface PushNotificationPayload {
@@ -247,22 +252,15 @@ export class PushNotificationsService implements OnModuleInit {
   async onModuleInit() {
     const envPublicKey = this.configService.get<string>('VAPID_PUBLIC_KEY');
     const envPrivateKey = this.configService.get<string>('VAPID_PRIVATE_KEY');
-    const envSubject = this.configService.get<string>('VAPID_SUBJECT');
-    const publicAppUrl = this.configService.get<string>('PUBLIC_APP_URL');
+    // Only an explicit subject is ever stored
+    const envSubject = this.configService.get<string>('VAPID_SUBJECT')?.trim();
+    const storedSubjectData = envSubject ? { vapidSubject: envSubject } : {};
 
     // Tier 1: Use env vars if both keys are present
     if (envPublicKey && envPrivateKey) {
       const settings = await this.findSettingsForSubject();
-      const decision = resolveVapidSubject({
-        envSubject,
-        storedSubject: settings?.vapidSubject,
-        publicAppUrl,
-      });
-      if (decision.replaceStoredSubject && settings) {
-        await this.replaceStoredSubject(settings.id, decision.subject);
-      }
       this.applyVapidDetails(
-        decision.subject,
+        await this.chooseSubject(settings?.vapidSubject),
         envPublicKey,
         envPrivateKey,
         'env vars',
@@ -274,16 +272,8 @@ export class PushNotificationsService implements OnModuleInit {
     try {
       const settings = await this.databaseService.instanceSettings.findFirst();
       if (settings?.vapidPublicKey && settings?.vapidPrivateKey) {
-        const decision = resolveVapidSubject({
-          envSubject,
-          storedSubject: settings.vapidSubject,
-          publicAppUrl,
-        });
-        if (decision.replaceStoredSubject) {
-          await this.replaceStoredSubject(settings.id, decision.subject);
-        }
         this.applyVapidDetails(
-          decision.subject,
+          await this.chooseSubject(settings.vapidSubject),
           settings.vapidPublicKey,
           settings.vapidPrivateKey,
           'database',
@@ -293,12 +283,6 @@ export class PushNotificationsService implements OnModuleInit {
 
       // Tier 3: Auto-generate and persist (multi-instance safe)
       const generated = webpush.generateVAPIDKeys();
-      const decision = resolveVapidSubject({
-        envSubject,
-        storedSubject: settings?.vapidSubject,
-        publicAppUrl,
-      });
-      const subject = decision.subject;
 
       // Persist using conditional write to handle concurrent pod startup.
       // If another instance already wrote keys, updateMany matches 0 rows.
@@ -312,7 +296,7 @@ export class PushNotificationsService implements OnModuleInit {
           data: {
             vapidPublicKey: generated.publicKey,
             vapidPrivateKey: generated.privateKey,
-            vapidSubject: subject,
+            ...storedSubjectData,
           },
         });
 
@@ -321,16 +305,8 @@ export class PushNotificationsService implements OnModuleInit {
           const reloaded =
             await this.databaseService.instanceSettings.findFirst();
           if (reloaded?.vapidPublicKey && reloaded?.vapidPrivateKey) {
-            const effective = resolveVapidSubject({
-              envSubject,
-              storedSubject: reloaded.vapidSubject,
-              publicAppUrl,
-            });
-            if (effective.replaceStoredSubject) {
-              await this.replaceStoredSubject(reloaded.id, effective.subject);
-            }
             this.applyVapidDetails(
-              effective.subject,
+              await this.chooseSubject(reloaded.vapidSubject),
               reloaded.vapidPublicKey,
               reloaded.vapidPrivateKey,
               'database (concurrent)',
@@ -343,13 +319,13 @@ export class PushNotificationsService implements OnModuleInit {
           data: {
             vapidPublicKey: generated.publicKey,
             vapidPrivateKey: generated.privateKey,
-            vapidSubject: subject,
+            ...storedSubjectData,
           },
         });
       }
 
       this.applyVapidDetails(
-        subject,
+        await this.chooseSubject(settings?.vapidSubject),
         generated.publicKey,
         generated.privateKey,
         'auto-generated',
@@ -371,25 +347,34 @@ export class PushNotificationsService implements OnModuleInit {
     }
   }
 
-  /**
-   * Save a better subject without touching the keys. Best effort: the
-   * subject is also used for this run when the write fails.
-   */
-  private async replaceStoredSubject(
-    settingsId: string,
-    subject: string,
-  ): Promise<void> {
+  /** The public address saved on the Sign-in page, if the DB answers. */
+  private async findSavedPublicUrl(): Promise<string | null> {
     try {
-      await this.databaseService.instanceSettings.updateMany({
-        where: { id: settingsId },
-        data: { vapidSubject: subject },
+      const row = await this.databaseService.oidcSettings.findUnique({
+        where: { id: 1 },
+        select: { publicUrl: true },
       });
-    } catch (error) {
+      return row?.publicUrl ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async chooseSubject(
+    storedSubject: string | null | undefined,
+  ): Promise<string> {
+    const decision = resolveVapidSubject({
+      envSubject: this.configService.get<string>('VAPID_SUBJECT'),
+      storedSubject,
+      publicAppUrl: this.configService.get<string>('PUBLIC_APP_URL'),
+      savedPublicUrl: await this.findSavedPublicUrl(),
+    });
+    if (decision.localContact) {
       this.logger.warn(
-        'Failed to save the VAPID subject in the database:',
-        error,
+        `The VAPID contact ${decision.subject} names localhost, which Apple's push service refuses with 403. Set VAPID_SUBJECT to a real contact (mailto:... or an https address).`,
       );
     }
+    return decision.subject;
   }
 
   private applyVapidDetails(
@@ -402,11 +387,6 @@ export class PushNotificationsService implements OnModuleInit {
       webpush.setVapidDetails(subject, publicKey, privateKey);
       this.vapidPublicKey = publicKey;
       this.isConfigured = true;
-      if (subject === DEFAULT_VAPID_SUBJECT) {
-        this.logger.warn(
-          `Using the default VAPID_SUBJECT ${DEFAULT_VAPID_SUBJECT}, which Apple's push service refuses with 403. Set VAPID_SUBJECT to a real contact (mailto:... or an https address).`,
-        );
-      }
       this.logger.log(
         `Push notifications configured successfully (source: ${source})`,
       );
@@ -554,16 +534,11 @@ export class PushNotificationsService implements OnModuleInit {
 
     const allSubscriptions = await this.getUserSubscriptions(userId);
     const prefix = options.userAgentPrefix;
-    const matching = prefix
+    const subscriptions = prefix
       ? allSubscriptions.filter((subscription) =>
           subscription.userAgent?.startsWith(prefix),
         )
       : allSubscriptions;
-    const subscriptions = options.skipApplePush
-      ? matching.filter(
-          (subscription) => !isApplePushEndpoint(subscription.endpoint),
-        )
-      : matching;
     if (subscriptions.length === 0) {
       return { sent: 0, failed: 0 };
     }
@@ -571,6 +546,8 @@ export class PushNotificationsService implements OnModuleInit {
     let sent = 0;
     let failed = 0;
     let refusalStatus: number | undefined;
+    let unreachable = 0;
+    let expired = 0;
 
     // At most SEND_CHUNK_SIZE outbound POSTs are in flight at a time, so a
     // user's subscription list can't turn one send into an unbounded burst.
@@ -584,7 +561,9 @@ export class PushNotificationsService implements OnModuleInit {
         chunk.map((sub) =>
           this.sendToSubscription(
             sub,
-            payload,
+            options.applePayload && isApplePushEndpoint(sub.endpoint)
+              ? options.applePayload
+              : payload,
             options.urgency ?? 'normal',
             options.ttlSeconds ?? DEFAULT_PUSH_TTL_SECONDS,
           ),
@@ -605,9 +584,12 @@ export class PushNotificationsService implements OnModuleInit {
               : undefined;
           if (statusCode === 410 || statusCode === 404) {
             // Subscription expired or not found - remove it
+            expired++;
             await this.removeInvalidSubscription(chunk[i].id);
           } else {
-            if (typeof statusCode === 'number') {
+            if (typeof statusCode !== 'number') {
+              unreachable++;
+            } else if (refusalStatus === undefined || statusCode === 403) {
               refusalStatus = statusCode;
             }
             this.logger.error(
@@ -619,9 +601,15 @@ export class PushNotificationsService implements OnModuleInit {
       }
     }
 
-    return refusalStatus === undefined
-      ? { sent, failed }
-      : { sent, failed, pushServiceStatusCode: refusalStatus };
+    return {
+      sent,
+      failed,
+      ...(refusalStatus === undefined
+        ? {}
+        : { pushServiceStatusCode: refusalStatus }),
+      ...(unreachable ? { unreachable } : {}),
+      ...(expired ? { expired } : {}),
+    };
   }
 
   /**

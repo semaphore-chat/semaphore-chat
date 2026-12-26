@@ -16,7 +16,10 @@ import { JwtAuthGuard } from '@/auth/jwt-auth.guard';
 import { SessionId } from '@/auth/session-id.decorator';
 import { AuthenticatedRequest } from '@/types';
 import { SuccessMessageDto } from '@/common/dto/common-response.dto';
-import { PushNotificationsService } from './push-notifications.service';
+import {
+  PushNotificationsService,
+  type PushSendResult,
+} from './push-notifications.service';
 import { SubscribePushDto, UnsubscribePushDto } from './dto/subscribe.dto';
 import {
   VapidPublicKeyResponseDto,
@@ -24,6 +27,31 @@ import {
   TestPushResponseDto,
 } from './dto/push-notifications-response.dto';
 import { CheckedElsewhere } from '@/auth/checked-elsewhere.decorator';
+
+/** What the push test tells the reader, counting each kind of outcome. */
+function testPushMessage({
+  sent,
+  failed,
+  pushServiceStatusCode,
+  unreachable = 0,
+  expired = 0,
+}: PushSendResult): string {
+  const refused = failed - unreachable - expired;
+  const parts: string[] = [];
+  if (sent) parts.push(`Sent to ${sent} ${sent === 1 ? 'device' : 'devices'}`);
+  if (refused) {
+    parts.push(`${refused} refused (status ${pushServiceStatusCode})`);
+  }
+  if (unreachable) {
+    parts.push(
+      sent || refused
+        ? `${unreachable} not sent (the push service couldn't be reached)`
+        : "The push service couldn't be reached",
+    );
+  }
+  if (expired) parts.push(`${expired} expired and removed`);
+  return parts.join('; ') || 'No active push subscriptions found';
+}
 
 @Controller('push')
 @UseGuards(JwtAuthGuard)
@@ -143,12 +171,7 @@ export class PushNotificationsController {
       ...(result.pushServiceStatusCode !== undefined
         ? { pushServiceStatusCode: result.pushServiceStatusCode }
         : {}),
-      message:
-        result.sent > 0
-          ? `Push notification sent to ${result.sent} device(s)`
-          : result.pushServiceStatusCode !== undefined
-            ? `Push service refused the notification (status ${result.pushServiceStatusCode})`
-            : 'No active push subscriptions found',
+      message: testPushMessage(result),
     };
   }
 }

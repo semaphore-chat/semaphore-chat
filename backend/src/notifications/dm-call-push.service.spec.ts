@@ -413,7 +413,12 @@ describe('DmCallPushService', () => {
       expect(cancels()[0][2]).toEqual({
         urgency: 'high',
         ttlSeconds: 24 * 60 * 60,
-        skipApplePush: true,
+        applePayload: {
+          title: 'Call answered on another device',
+          body: expect.stringMatching(/^Call from .+/) as string,
+          tag: cancels()[0][1].tag,
+          data: { ...cancels()[0][1].data, type: 'DM_CALL_HANDLED' },
+        },
       });
     });
 
@@ -428,7 +433,12 @@ describe('DmCallPushService', () => {
       expect(cancels()[0][2]).toEqual({
         urgency: 'high',
         ttlSeconds: 24 * 60 * 60,
-        skipApplePush: true,
+        applePayload: {
+          title: 'Call declined on another device',
+          body: expect.stringMatching(/^Call from .+/) as string,
+          tag: cancels()[0][1].tag,
+          data: { ...cancels()[0][1].data, type: 'DM_CALL_HANDLED' },
+        },
       });
     });
 

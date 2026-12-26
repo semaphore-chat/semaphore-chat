@@ -193,9 +193,30 @@ describe('PushNotificationsController', () => {
       expect(result.sent).toBe(0);
       expect(result.failed).toBe(1);
       expect(result.pushServiceStatusCode).toBe(403);
-      expect(result.message).toBe(
-        'Push service refused the notification (status 403)',
-      );
+      expect(result.message).toBe('1 refused (status 403)');
+    });
+
+    it.each([
+      [{ sent: 2, failed: 0 }, 'Sent to 2 devices'],
+      [
+        { sent: 1, failed: 1, pushServiceStatusCode: 403 },
+        'Sent to 1 device; 1 refused (status 403)',
+      ],
+      [
+        { sent: 0, failed: 1, unreachable: 1 },
+        "The push service couldn't be reached",
+      ],
+      [
+        { sent: 1, failed: 1, unreachable: 1 },
+        "Sent to 1 device; 1 not sent (the push service couldn't be reached)",
+      ],
+      [{ sent: 0, failed: 2, expired: 2 }, '2 expired and removed'],
+    ])('describes %o', async (outcome, message) => {
+      service.sendToUser = jest.fn().mockResolvedValue(outcome);
+
+      const result = await controller.sendTestPushToSelf(makeReq());
+
+      expect(result.message).toBe(message);
     });
   });
 });
