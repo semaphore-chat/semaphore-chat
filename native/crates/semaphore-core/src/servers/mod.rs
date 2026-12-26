@@ -19,6 +19,7 @@
 
 mod file;
 mod id;
+pub mod merge;
 #[cfg(test)]
 mod tests;
 
