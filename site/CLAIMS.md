@@ -18,6 +18,7 @@ confirmed or made true before the site goes public.
 | Replay: the desktop app keeps the last ten minutes on your own computer (not the server), up to twenty if you set it | welcome, replay clips, overview | `native/crates/semaphore-app/src/local_replays.rs`, `local_replay_minutes` in semaphore-core (#1781, #1799, #1803, #1810) | main |
 | Replay sound: system audio, your microphone, other people's voices, any mix; everyone is told and can keep their voice out | replay clips | `backend/src/appearance-settings/`, #1795, #1804, #1809 | main |
 | The trim dialog on the site matches the app's (sound switches, zoom) | welcome, replay clips | `native/crates/semaphore-ui/src/replay/`; compare again at launch (LAUNCH.md) | open |
+| The "In the app" trimming picture (`trim-*.webp`, also the overview card) is a render of the site's own demo, not of the app: **replace with a real app picture before launch**, once the desktop app ships the new trimmer | replay clips, overview, welcome without script | `src/pics/trim-dark.webp`, `trim-light.webp` | open |
 | "Upload anything until you capture. The recording ... is deleted when you stop sharing" | replay clips | `native/crates/semaphore-app/src/local_replays.rs`; not checked | open |
 | "Semaphore has nowhere to upload an ID" | why-leave | No ID field or upload in the code read; check in the running app | open |
 | "Semaphore started because sharing your screen in good quality on Discord takes a subscription" | why-leave | The owner's line; needs his okay | open |

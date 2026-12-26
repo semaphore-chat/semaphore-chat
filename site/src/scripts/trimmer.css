@@ -1,5 +1,5 @@
 :host{display:block;container-type:inline-size;width:100%;max-width:1000px;margin-inline:auto;color:var(--text);font:500 1rem/1.4 Urbanist,UrbanistFallback,'Segoe UI',sans-serif;text-align:left;letter-spacing:normal}
-.dlg:focus{outline:none}.demo{margin-left:auto;align-self:center;font-size:.75rem;line-height:1;font-weight:600;color:var(--textSecondary);border:1px solid var(--hairline);border-radius:99px;padding:5px 10px}
+.dlg:focus{outline:none}
 *{box-sizing:border-box;min-width:0}
 h3,h4,p,fieldset,legend{margin:0;padding:0;border:0}button,input{font:inherit;color:inherit}button{border:0;cursor:pointer;-webkit-tap-highlight-color:transparent}
 :focus-visible{outline:2px solid var(--focus);outline-offset:2px}.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
@@ -34,7 +34,7 @@ h4,legend{font-size:.9375rem;line-height:1.3;font-weight:600}
 .btn:hover,.playb:hover{background:color-mix(in srgb,var(--text) 10%,var(--fill))}.btn:active,.playb:active{background:color-mix(in srgb,var(--text) 18%,var(--fill))}
 .act .btn{flex:1 1 7.4rem;min-height:56px}.act .btn span{display:grid;text-align:left}.act #eh span{text-align:right}.act small{font-size:.875rem;font-weight:500;color:var(--textSecondary);font-variant-numeric:tabular-nums}.act small b{color:var(--text);font-weight:600}
 @keyframes pop{0%,60%{background:var(--accent);color:var(--onAccent)}}.pop small b{border-radius:4px;box-shadow:0 0 0 2px transparent;animation:pop .9s ease-out}.playb{width:56px;height:56px;border-radius:50%;background:var(--fill);display:grid;place-items:center;flex:none}.playb .pa,.playing .playb .pl{display:none}.playing .playb .pa{display:block}
-kbd{display:none;font:600 .75rem/1 inherit;font-family:inherit;color:var(--textSecondary);border:1px solid var(--hairline);border-radius:6px;padding:3px 6px}@media(hover:hover) and (pointer:fine) and (min-width:700px){.act kbd{display:inline}}
+kbd{display:none;font-family:inherit;color:var(--textSecondary);border:1px solid var(--hairline);border-radius:6px;padding:3px 6px}@media(hover:hover) and (pointer:fine) and (min-width:700px){.act kbd{display:inline}}
 
 .pic{max-height:max(140px,calc(100dvh - 500px))}
 @container (min-width:860px){.pic{max-height:max(150px,calc(100dvh - 600px))}}

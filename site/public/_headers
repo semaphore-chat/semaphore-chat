@@ -17,3 +17,6 @@
 
 /theme.css
   Cache-Control: public, max-age=300
+
+/replay.js
+  Cache-Control: public, max-age=300

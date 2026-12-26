@@ -1,6 +1,7 @@
 ---
 // The app's call view (voice/stage.rs, voice/bar.rs): layout buttons, tiles, the voice bar.
-// On the welcome page dropbear shares; on the voice page three people do. Joining is clicking the
+// On the welcome page dropbear shares, and nothing moves until Play is pressed; on the voice page
+// three people share. Joining is clicking the
 // room's row, as in the app.
 import Avatar from './Avatar.astro';
 import Footage from './Footage.astro';
@@ -26,12 +27,12 @@ const column = people.map(([w, c]) => (shareOf(w) ? screen(shares.indexOf(shareO
 const main: Item[] = [column[0]!];
 const strip: Item[] = [...(home ? [person('dropbear')] : []), ...column.slice(1), person('you', 'me')];
 ---
-<form class="stage call" id={home ? 'couch' : 'rooms-view'} aria-label="The voice room called Couch">
+<form class={`stage call${home ? ' wait' : ''}`} id={home ? 'couch' : 'rooms-view'} aria-label="The voice room called Couch">
 <div class="vr"><label class="vrow"><input type="checkbox" class="rj" id={id('join')} aria-label="Join Couch" /><Icon name="volume-2" size={18} /><b>Couch</b></label>{!home && <span class="soft hint">Click the room to join, as in the app.</span>}</div>
 <div class="tb"><label class="lb2 only"><input type="checkbox" aria-label="Only show people sharing" /><Icon name="users" size={18} /></label>{layouts.map(([v, i, t]) => <label class={`lb2 l-${v}`}><input type="radio" name="lay" aria-label={t} checked={v === mode} /><Icon name={i} size={18} /></label>)}</div>
 <div class="tiles">{[main, strip].map((list, part) => {
   const tiles = list.map(({ who, cls, share, k }) => share ? (
-    <div class={`tile scr ${k === 0 ? 'main' : ''}`}><Footage game={share[1]} alt={`${who}’s shared screen: ${share[2]}`} /><b class="name">{who} - Screen</b>{k === 0 && <label class="vol"><input type="checkbox" aria-label={`Screen volume for ${who}`} /><span class="o0"><Icon name="volume-2" size={18} /></span><span class="o1"><Icon name="volume-x" size={18} /></span></label>}</div>
+    <div class={`tile scr ${k === 0 ? 'main' : ''}`}><Footage game={share[1]} alt={`${who}’s shared screen: ${share[2]}`} />{home && <button type="button" class="roomplay" aria-label="Play"><span><Icon name="play" size={32} /></span></button>}<b class="name">{who} - Screen</b>{k === 0 && <label class="vol"><input type="checkbox" aria-label={`Screen volume for ${who}`} /><span class="o0"><Icon name="volume-2" size={18} /></span><span class="o1"><Icon name="volume-x" size={18} /></span></label>}</div>
   ) : (
     <div class={`tile ${cls}`}><Avatar name={who} size={56} />{who === 'you' && <span class="badges"><span class="mut"><Icon name="mic-off" size={15} /></span><span class="dfn"><Icon name="headphone-off" size={15} /></span></span>}<b class="name">{who}{who === 'you' ? ' (You)' : ''}</b></div>
   ));

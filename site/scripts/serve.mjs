@@ -27,6 +27,20 @@ createServer((request, response) => {
   for (const r of rules) if (r.exact ? path === r.prefix : path.startsWith(r.prefix)) Object.assign(headers, r.headers);
   // http on localhost: a browser must not remember it as https only
   delete headers['Strict-Transport-Security'];
-  response.writeHead(status, headers);
-  response.end(readFileSync(file));
+  let body = readFileSync(file);
+  let code = status;
+  // byte ranges, which a browser needs to jump around in a video
+  const range = status === 200 && /^bytes=(\d+)-(\d*)$/.exec(request.headers.range ?? '');
+  headers['Accept-Ranges'] = 'bytes';
+  if (range) {
+    const start = Number(range[1]);
+    const end = Math.min(range[2] ? Number(range[2]) : body.length - 1, body.length - 1);
+    if (start <= end) {
+      code = 206;
+      headers['Content-Range'] = `bytes ${start}-${end}/${body.length}`;
+      body = body.subarray(start, end + 1);
+    }
+  }
+  response.writeHead(code, headers);
+  response.end(body);
 }).listen(port, () => console.log(`serving ${root} on http://localhost:${port}`));

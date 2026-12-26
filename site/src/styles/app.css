@@ -38,7 +38,7 @@ label:has(>input:checked)>.o0{display:none}
 .scv.on{opacity:1}
 .vstop{display:none;justify-self:start;margin-top:8px;min-height:44px;padding:0 16px;border-radius:14px;border:0;background:var(--surface);color:var(--text);font:600 15px inherit;cursor:pointer}
 @media(scripting:enabled) and (prefers-reduced-motion:no-preference){.vstop{display:block;width:max-content}}
-.vol{position:absolute;right:6px;bottom:6px;width:36px;height:36px;border-radius:50%;display:grid;place-items:center;background:#101114e6;color:#fff}
+.vol{z-index:3;position:absolute;right:6px;bottom:6px;width:36px;height:36px;border-radius:50%;display:grid;place-items:center;background:#101114e6;color:#fff}
 .vol svg{display:block}
 .vol:has(:checked){background:var(--danger);color:var(--onDanger)}
 .vol .o1{place-items:center}
@@ -65,6 +65,17 @@ label:has(>input:checked)>.o0{display:none}
 .call:has(.l-spot :checked) .strip{display:none}
 
 .call .rb.cap{color:var(--positive)}
+/* the welcome room before play: a dimmed still and one button. Nobody is lit, so it does not feel like walking into a live call */
+.roomplay{display:none;position:absolute;inset:0;z-index:2;place-items:center;border:0;padding:0;border-radius:inherit;background:none;cursor:pointer;transition:opacity .25s,visibility .25s}
+.js .roomplay{display:grid}
+.roomplay span{width:72px;height:72px;border-radius:50%;display:grid;place-items:center;background:var(--accent);color:var(--onAccent)}
+.roomplay svg{fill:currentColor;margin-left:4px}
+.roomplay:focus-visible{outline-offset:-4px}
+.call.live .roomplay{opacity:0;visibility:hidden}
+.js .call.wait:not(.live) .scr>img{filter:brightness(.6)}
+.call.wait:not(.live) .tile{box-shadow:none!important;animation:none!important}
+.call.wait:not(.live) .rb.cap{color:var(--textSecondary)}
+.call.wait:not(.live)+.vstop{display:none}
 
 .call:has(.rj:checked) label.vrow{pointer-events:none}
 .vbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 10px;background:var(--fill);border-radius:18px;padding:8px 10px 8px 14px}

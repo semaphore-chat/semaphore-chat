@@ -1,11 +1,13 @@
 ---
 // Capture replay. Without script, or without the video, a still of it.
-import Pic from './Pic.astro';
+import Img from './Img.astro';
 import html from './trimmer.html?raw';
+import styles from '../scripts/trimmer.css?url';
 import { picture, videos } from '../lib/pics';
 const sources = videos('shooter');
-const dialog = html
+const alt = 'Capture replay: the preview, a timeline with the clip marked on it, the sound switches and where the clip goes';
+const dialog = `<link rel="stylesheet" href="${styles}">` + html
   .replace('__SOURCES__', sources.map((s) => `<source data-src="${s.src}" type="${s.type}">`).join(''))
   .replace('__CLIP__', 'Replay, Dec 26, 8:06 PM');
 ---
-<div class="rep" data-still={picture('video/shooter').src} data-film={picture('video/shooter-film').src}><Pic name="trim" alt="Capture replay: the preview, a timeline with the clip marked on it, the sound switches and where the clip goes" />{sources.length > 0 && <template set:html={dialog} />}</div>
+<div class="rep" data-still={picture('video/shooter-clip').src} data-film={picture('video/shooter-film').src}><Img name="trim-dark" alt={alt} class="pd" /><Img name="trim-light" alt={alt} class="pl" />{sources.length > 0 && <template set:html={dialog} />}</div>{sources.length > 0 && <script is:inline src="/replay.js"></script>}

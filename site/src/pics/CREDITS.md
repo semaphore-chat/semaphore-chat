@@ -14,4 +14,4 @@
 | `game.webp` | Kart race still (STK track 5.png, watermark painted out) | SuperTuxKart contributors | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) | [page](https://commons.wikimedia.org/wiki/File:STK_track_5.png) |
 | `video/shooter*.webp`, and the videos | Stills and footage from Xonotic 0-8-2 gameplay, cut, cropped, re-encoded | Drummyfish and the Xonotic developers | [GPLv3](https://www.gnu.org/licenses/gpl-3.0.html) | [page](https://commons.wikimedia.org/wiki/File:Xonotic_0-8-2_gameplay.webm) |
 
-Everything else (`chat`, `voice`, `phone` and the other app pictures) is a render of Semaphore's own app with made-up people; some show the borrowed pictures above.
+Everything else (`chat`, `voice`, `phone` and the other app pictures) is a render of Semaphore's own app with made-up people; some show the borrowed pictures above. The exception is `trim-*`: a render of the site's own trim demo, to be replaced with a real app picture before launch.

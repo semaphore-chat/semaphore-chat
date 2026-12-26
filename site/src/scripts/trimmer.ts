@@ -1,17 +1,13 @@
 // @ts-nocheck
 // Capture replay: the trimmer approved for the website preview, its code taken over as it is, in a
-// shadow root so that its styles and the page's stay apart. Without it the still inside .rep shows.
+// shadow root (attached by /replay.js) so that its styles (trimmer.css, linked in the template) and
+// the page's stay apart. Without it the still inside .rep shows.
 // Same UX as the app's trim dialog: change it only when the app's changes.
-import css from './trimmer.css?inline';
 import { $$ } from './dom';
 import { load } from './video';
 
-// A constructed sheet: the Content-Security-Policy allows it, unlike a <style> element.
 export function trimmer() {
-if (!$$(".rep template").length) return;
-const sheet = new CSSStyleSheet();
-sheet.replaceSync(css);
-for(const box of $$('.rep')){const R=box.attachShadow({mode:'open'});R.adoptedStyleSheets=[sheet];R.append(box.querySelector('template').content.cloneNode(true));
+for(const box of $$('.rep')){const R=box.shadowRoot;
 const $=q=>R.querySelector(q),dlg=$('#dlg'),V=$('#v'),pic=$('#pic'),tl=$('#tl'),cv=$('#cv'),find=$('#find'),HS=$('#hs'),HE=$('#he');
 const MIN=1,LOOP=20,HW=22,G=28,EDGE=56,PIC=.12,calm=matchMedia('(prefers-reduced-motion:reduce)'); // G: room at both sides where the ends stand at 0:00 and at the newest moment. EDGE: room the clip keeps from the sides when zoomed in
 const BLEED=16; // the timeline element is this much wider than what is drawn, on each side, so an end at the very edge keeps 44 px
