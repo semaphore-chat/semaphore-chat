@@ -5,6 +5,7 @@ import { useDeafenEffect } from "../../hooks/useDeafenEffect";
 import { usePushToTalk } from "../../hooks/usePushToTalk";
 import { useVoicePublishPermissions } from "../../hooks/useVoicePublishPermissions";
 import { useWakeLock } from "../../hooks/useWakeLock";
+import { useMicForegroundRecovery } from "../../hooks/useMicForegroundRecovery";
 import { useVoicePresenceHeartbeat } from "../../hooks/useVoicePresenceHeartbeat";
 import { useBackgroundVoiceKeepAlive } from "../../hooks/useBackgroundVoiceKeepAlive";
 import { useVoiceMediaSession } from "../../hooks/useVoiceMediaSession";
@@ -32,6 +33,9 @@ const ActiveCallEffects: React.FC = () => {
   // Keep the screen awake while connected (touch devices); no-op
   // where the Wake Lock API is unsupported.
   useWakeLock(state.isConnected);
+
+  // A microphone the system ended or muted in the background comes back
+  useMicForegroundRecovery(state.room, state.isDeafened);
 
   // Surface the call via the Media Session API (Android ongoing-call
   // notification + higher background process priority, see #350)
