@@ -6,7 +6,7 @@ import type {
   SubscriptionError,
 } from 'livekit-client';
 import { useRoom } from './useRoom';
-import { useVoiceDispatch, VoiceActionType } from '../contexts/VoiceContext';
+import { useVoiceDispatch, VoiceActionType, type VoiceState } from '../contexts/VoiceContext';
 import { logger } from '../utils/logger';
 import { SOUNDBOARD_TRACK_NAME } from '../features/voice/soundboardPlayer';
 import { ROOM_EVENT, TRACK_SOURCE } from '../features/voice/livekitEvents';
@@ -58,6 +58,30 @@ function isOptInSource(source: Track.Source | string): boolean {
   );
 }
 
+/** Whether the user has pressed Watch on the stream this opt-in source belongs to. */
+function isWatched(state: VoiceState, source: Track.Source, identity: string): boolean {
+  return source === TRACK_SOURCE.Camera
+    ? state.watchingCameras.has(identity)
+    : state.watchingScreenShares.has(identity);
+}
+
+/**
+ * Opt-in sources follow the watch state, not the press alone: a track can be published after Watch (a share's audio
+ * follows its picture), and a resumed connection raises Reconnected with everything still watched.
+ */
+function applyOptInPolicy(
+  publication: RemoteTrackPublication,
+  participant: RemoteParticipant,
+  state: VoiceState,
+  reason: string,
+) {
+  if (isWatched(state, publication.source, participant.identity)) {
+    subscribePublication(publication, `${reason}-watched:${participant.identity}`);
+  } else {
+    unsubscribePublication(publication, `${reason}:${participant.identity}`);
+  }
+}
+
 /**
  * Subscribes a mic publication. Always issues the SDK call (no isSubscribed
  * guard) so subscription state can self-heal after reconnects, where the
@@ -100,13 +124,13 @@ function forceResubscribePublication(publication: RemoteTrackPublication, reason
 }
 
 /**
- * Applies subscription policy to a participant: subscribe mic, unsubscribe opt-in sources.
+ * Applies subscription policy to a participant: subscribe mic and watched streams, unsubscribe other opt-in sources.
  * Called on mount for existing participants and when new participants connect.
  *
  * When `force` is true (used after a full reconnect), mic subscriptions are
  * re-issued even if the publication already reports `isSubscribed: true`.
  */
-function applySubscriptionPolicy(participant: RemoteParticipant, force = false) {
+function applySubscriptionPolicy(participant: RemoteParticipant, state: VoiceState, force = false) {
   for (const [, publication] of participant.trackPublications) {
     if (!isRemotePublication(publication)) continue;
     if (
@@ -119,7 +143,7 @@ function applySubscriptionPolicy(participant: RemoteParticipant, force = false) 
         subscribePublication(publication, `auto-subscribe:${participant.identity}`);
       }
     } else if (isOptInSource(publication.source)) {
-      unsubscribePublication(publication, `initial-unsubscribe:${participant.identity}`);
+      applyOptInPolicy(publication, participant, state, 'initial');
     }
   }
 }
@@ -149,16 +173,16 @@ export function useTrackSubscriptionActions(): TrackSubscriptionActions | null {
  * Room is created with autoSubscribe: false, so this hook is responsible for all
  * subscription decisions:
  * - Mic tracks: always subscribed immediately on publish
- * - Camera/ScreenShare/ScreenShareAudio: unsubscribed on publish, selectively
- *   re-subscribed when the user opts in via watch/stop actions.
+ * - Camera/ScreenShare/ScreenShareAudio: subscribed only while the user watches
+ *   that stream (watch/stop actions, and whatever is published meanwhile).
  *
  * Returns actions to be provided via TrackSubscriptionContext.
  */
 export function useTrackSubscription(): TrackSubscriptionActions {
   const { room } = useRoom();
-  const { dispatch } = useVoiceDispatch();
+  const { dispatch, stateRef } = useVoiceDispatch();
 
-  // --- Event handlers: unsubscribe on publish, cleanup on unpublish ---
+  // --- Event handlers: apply the policy on publish, cleanup on unpublish ---
 
   useEffect(() => {
     if (!room) return;
@@ -175,7 +199,7 @@ export function useTrackSubscription(): TrackSubscriptionActions {
       ) {
         subscribePublication(publication, `published-audio:${participant.identity}`);
       } else if (isOptInSource(publication.source)) {
-        unsubscribePublication(publication, `published:${participant.identity}`);
+        applyOptInPolicy(publication, participant, stateRef.current, 'published');
       }
     };
 
@@ -195,12 +219,12 @@ export function useTrackSubscription(): TrackSubscriptionActions {
     const handleParticipantConnected = (participant: RemoteParticipant) => {
       logger.info('[TrackSubscription] ParticipantConnected', participant.identity, 'tracks:', participant.trackPublications.size);
       // Participant may already have published tracks by the time we get this event
-      applySubscriptionPolicy(participant);
+      applySubscriptionPolicy(participant, stateRef.current);
     };
 
-    // Re-apply subscription policy on full reconnect. The SFU has a fresh
-    // session after a reconnect and does not remember prior subscriptions; we
-    // must re-issue them. This is the most common cause of asymmetric audio
+    // Re-apply subscription policy on reconnect. After a full reconnect the SFU
+    // has a fresh session and does not remember prior subscriptions; we must
+    // re-issue them. This is the most common cause of asymmetric audio
     // (a single client's brief network blip silently drops mic subscriptions).
     const handleReconnected = () => {
       logger.info(
@@ -209,7 +233,7 @@ export function useTrackSubscription(): TrackSubscriptionActions {
         'participants',
       );
       for (const [, participant] of room.remoteParticipants) {
-        applySubscriptionPolicy(participant, /* force */ true);
+        applySubscriptionPolicy(participant, stateRef.current, /* force */ true);
       }
     };
 
@@ -254,7 +278,7 @@ export function useTrackSubscription(): TrackSubscriptionActions {
     // Apply subscription policy to existing participants on mount
     logger.info('[TrackSubscription] Applying initial subscription policy to', room.remoteParticipants.size, 'participants');
     for (const [, participant] of room.remoteParticipants) {
-      applySubscriptionPolicy(participant);
+      applySubscriptionPolicy(participant, stateRef.current);
     }
 
     room.on(ROOM_EVENT.TrackPublished, handleTrackPublished);
@@ -272,7 +296,7 @@ export function useTrackSubscription(): TrackSubscriptionActions {
       room.off(ROOM_EVENT.TrackSubscriptionStatusChanged, handleSubscriptionStatusChanged);
       room.off(ROOM_EVENT.TrackSubscriptionFailed, handleSubscriptionFailed);
     };
-  }, [room, dispatch]);
+  }, [room, dispatch, stateRef]);
 
   // --- Watch/stop actions ---
 
