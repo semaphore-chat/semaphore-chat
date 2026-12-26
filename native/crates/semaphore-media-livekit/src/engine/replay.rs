@@ -4,12 +4,14 @@
 //! Off by default: then no encoder is tapped, no layer is kept on and no sound is copied.
 
 use super::*;
-use crate::replay::{Msg, ReplayState, Session};
+use crate::replay::{KeepSlot, Msg, ReplayState, Session};
 use livekit::webrtc::native::encoder_tap::EncoderTap;
 use semaphore_replay::{Limits, Recorder, Snapshot, Track};
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::sync_channel;
+use std::time::Duration;
 
 /// Where recordings go and how much they keep.
 #[derive(Debug, Clone)]
@@ -31,15 +33,64 @@ pub struct ReplayStatus {
     pub sound_dropped: u64,
     /// Records this recording's writer dropped.
     pub write_dropped: u64,
+    /// Which recording the state is of: every share's has its own, and none is 0.
+    pub recording: u64,
+    /// The first and last times of the running recording's picture, on the recording's clock.
+    pub video_us: Option<(u64, u64)>,
 }
 
 /// The recording as it was when asked. Its files stay until this is dropped, also after the share
 /// ends; a voice forgotten meanwhile still goes.
 pub struct ReplaySnapshot {
+    /// Which recording this is of ([`ReplayStatus::recording`]).
+    pub recording: u64,
     pub files: Arc<Snapshot>,
     /// The volume each recorded person was played at when this was taken, in percent.
     pub volumes: HashMap<String, u32>,
     _recorder: Arc<Recorder>,
+}
+
+/// A wish for one recording's files as its end leaves them. Dropped, the wish goes.
+pub struct ReplayKeep {
+    recording: u64,
+    slot: Arc<KeepSlot>,
+    mixer: Arc<Mixer>,
+}
+
+impl ReplayKeep {
+    /// The files, once the recording has ended and written them: `wait` at most for that. `None`
+    /// before then, when nothing was recorded, and after they have been taken.
+    pub fn take(&self, wait: Duration) -> Option<ReplaySnapshot> {
+        let (files, recorder) = self.slot.take(wait)?;
+        Some(ReplaySnapshot::new(
+            self.recording,
+            files,
+            recorder,
+            &self.mixer,
+        ))
+    }
+}
+
+impl ReplaySnapshot {
+    fn new(recording: u64, files: Snapshot, recorder: Arc<Recorder>, mixer: &Mixer) -> Self {
+        let volumes = files
+            .tracks()
+            .into_iter()
+            .filter_map(|track| match track.track {
+                Track::Person(person) => {
+                    let volume = mixer.volume(&person);
+                    Some((person, volume))
+                }
+                _ => None,
+            })
+            .collect();
+        Self {
+            recording,
+            files: Arc::new(files),
+            volumes,
+            _recorder: recorder,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -47,8 +98,10 @@ pub(super) struct ReplayControl {
     options: Option<ReplayOptions>,
     voices: bool,
     session: Option<Session>,
-    /// How the last recording ended, or why one didn't start.
+    /// Why the share that runs has no recording, or how the last one ended.
     last: ReplayState,
+    /// The last recording begun, or that failed to begin.
+    recording: u64,
     /// Threads of stopped recordings, for the engine's drop to wait on.
     ending: Vec<std::thread::JoinHandle<()>>,
 }
@@ -152,29 +205,35 @@ impl LiveKitEngine {
         }
     }
 
-    /// The running recording's files as they are now, `None` when nothing is recorded. Waits for
-    /// the disk: not for a UI thread.
+    /// The running recording's files as they are now, `None` when nothing is recorded. What is
+    /// recorded doesn't change for it. Waits for the disk: not for a UI thread.
     pub fn replay_snapshot(&self) -> Option<ReplaySnapshot> {
-        let queue = lock(&self.inner.replay).session.as_ref()?.queue();
+        let (queue, recording) = {
+            let replay = lock(&self.inner.replay);
+            let session = replay.session.as_ref()?;
+            (session.queue(), session.id())
+        };
         let (answer, files) = sync_channel(1);
         queue.send(Msg::Snapshot(answer)).ok()?;
         drop(queue);
         let (files, recorder) = files.recv().ok()??;
-        let volumes = files
-            .tracks()
-            .into_iter()
-            .filter_map(|track| match track.track {
-                Track::Person(person) => {
-                    let volume = self.inner.mixer.volume(&person);
-                    Some((person, volume))
-                }
-                _ => None,
-            })
-            .collect();
-        Some(ReplaySnapshot {
-            files: Arc::new(files),
-            volumes,
-            _recorder: recorder,
+        Some(ReplaySnapshot::new(
+            recording,
+            files,
+            recorder,
+            &self.inner.mixer,
+        ))
+    }
+
+    /// Asks for `recording`'s files as its end will leave them. `None` when it isn't the one
+    /// that runs.
+    pub fn replay_keep(&self, recording: u64) -> Option<ReplayKeep> {
+        let replay = lock(&self.inner.replay);
+        let session = replay.session.as_ref()?;
+        (session.id() == recording).then(|| ReplayKeep {
+            recording,
+            slot: session.keep(),
+            mixer: self.inner.mixer.clone(),
         })
     }
 
@@ -197,6 +256,8 @@ impl LiveKitEngine {
             write_dropped: session
                 .and_then(Session::recorder)
                 .map_or(0, |recorder| recorder.stats().dropped),
+            recording: replay.recording,
+            video_us: session.and_then(Session::video_span),
         }
     }
 
@@ -225,6 +286,8 @@ impl Inner {
             replay.last = ReplayState::NotH264(reason);
             return None;
         }
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        replay.recording = NEXT.fetch_add(1, Ordering::Relaxed);
         let me = self.me.clone();
         let on_end = Box::new(move || {
             if let Some(inner) = me.upgrade() {
@@ -232,6 +295,7 @@ impl Inner {
             }
         });
         match Session::start(
+            replay.recording,
             self.replay_taps.clone(),
             options.folder,
             options.limits,
@@ -253,7 +317,14 @@ impl Inner {
     /// The share ended, or its call did.
     pub(super) fn replay_stop(&self) {
         let _layer = lock(&self.replay_layer);
-        let stopped = lock(&self.replay).stop();
+        let stopped = {
+            let mut replay = lock(&self.replay);
+            let stopped = replay.stop();
+            // With no share there is nothing to say of one: a full disk or a failure was that
+            // share's.
+            replay.last = ReplayState::Stopped;
+            stopped
+        };
         if stopped {
             self.keep_top_layer(false);
         }
@@ -417,6 +488,58 @@ mod tests {
             assert!(Instant::now() < deadline, "the recording stays");
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    #[test]
+    fn a_kept_recording_outlasts_the_share_and_the_next_has_its_own_id() {
+        let folder = Folder::new("kept");
+        let engine = sharing();
+        engine.set_replay_recording(Some(folder.options()));
+        record(&engine);
+        start_share_sound(&engine);
+        let snapshot = half_a_second_more(&engine);
+        let first = engine.replay_status().recording;
+        assert_eq!(snapshot.recording, first);
+        assert!(first > 0);
+        drop(snapshot);
+        assert!(engine.replay_keep(first + 1).is_none());
+        let keep = engine.replay_keep(first).expect("it runs");
+        assert!(keep.take(Duration::ZERO).is_none(), "not ended");
+
+        engine.inner.end_share();
+        let kept = keep.take(WAIT).expect("the files of the end");
+        assert_eq!(kept.recording, first);
+        assert!(last(&kept, &Track::ShareSound).is_some());
+        assert!(engine.replay_keep(first).is_none(), "it is over");
+
+        record(&engine);
+        start_share_sound(&engine);
+        drop(half_a_second_more(&engine));
+        assert!(engine.replay_status().recording > first);
+        assert!(last(&kept, &Track::ShareSound).is_some(), "still readable");
+        drop((keep, kept));
+        engine.inner.end_share();
+        deleted(&folder);
+    }
+
+    #[test]
+    fn a_full_disk_is_over_with_its_share() {
+        let folder = Folder::new("full-then");
+        let engine = sharing();
+        let mut options = folder.options();
+        options.limits.min_free_to_start = u64::MAX;
+        engine.set_replay_recording(Some(options));
+        record(&engine);
+        let deadline = Instant::now() + WAIT;
+        while engine.replay_status().state != ReplayState::DiskFull {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let first = engine.replay_status().recording;
+        engine.inner.end_share();
+        assert_eq!(engine.replay_status().state, ReplayState::Stopped);
+        record(&engine);
+        assert!(engine.replay_status().recording > first);
     }
 
     fn record(engine: &LiveKitEngine) -> Option<EncoderTap> {

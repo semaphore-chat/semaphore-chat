@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, TryLockError, Weak};
 
-pub(crate) use session::{Msg, Session};
+pub(crate) use session::{KeepSlot, Msg, Session};
 
 /// The clock of everything recorded: the one the encoder tap stamps video with.
 pub(crate) fn now_us() -> i64 {

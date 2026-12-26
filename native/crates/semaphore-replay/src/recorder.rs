@@ -199,6 +199,19 @@ impl Recorder {
         ))
     }
 
+    /// The first and last times of the video that [`Recorder::snapshot`] would hand out, as far
+    /// as it is written. Takes no snapshot and holds no file: cheap enough to ask often.
+    pub fn video_span(&self) -> Option<(u64, u64)> {
+        let ended = self.state() != RecorderState::Recording;
+        let store = self.shared.store.lock().ok()?;
+        let part = if ended {
+            store.latest_part()?
+        } else {
+            store.part
+        };
+        store.video_span(part)
+    }
+
     /// Wait until the writer has handled everything pushed so far.
     fn flush_queue(&self) {
         let Ok(mut queue) = self.shared.queue.lock() else {
