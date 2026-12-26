@@ -7,6 +7,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -31,17 +35,24 @@ class ColourFieldTest {
     private var value by mutableStateOf<String?>("#ff8fb8")
     private val sent = mutableListOf<String?>()
     private var invalid = false
+    private var formDraft = false
+    private var echoes = true
+    private var noneLabel: String? = "No colour"
+
+    private lateinit var focus: FocusManager
 
     @Composable
     private fun Field() {
+        focus = LocalFocusManager.current
         SemaphoreTheme(STORY_THEMES.first().palette) {
             KitRoot {
                 ColourField(
                     "Name colour",
                     value,
-                    { sent += it; value = it },
+                    { sent += it; if (echoes) value = it },
                     listOf(ColourSwatch("#ff8fb8", "Pink")),
-                    noneLabel = "No colour",
+                    noneLabel = noneLabel,
+                    formDraft = formDraft,
                     onInvalidChange = { invalid = it },
                 )
             }
@@ -55,15 +66,96 @@ class ColourFieldTest {
         return hex().fetchSemanticsNode().config[SemanticsProperties.EditableText].text
     }
 
+    private fun type(text: String) {
+        hex().performTextReplacement(text)
+        rule.waitForIdle()
+    }
+
+    private fun done() {
+        hex().performImeAction()
+        rule.waitForIdle()
+    }
+
     @Test
-    fun aShortHexIsSentInFullAndAnEmptyFieldMeansNoColour() {
+    fun sixDigitsAreSentAtOnceAndTheShortFormOnDone() {
         rule.setContent { Field() }
-        hex().performTextReplacement("#ABC")
+        for (part in listOf("#a", "#aa", "#aab", "#aabb", "#aabbc", "#aabbcc")) type(part)
+        assertEquals(listOf<String?>("#aabbcc"), sent)
+        type("#DEF")
+        assertEquals(listOf<String?>("#aabbcc"), sent)
+        done()
+        assertEquals(listOf<String?>("#aabbcc", "#ddeeff"), sent)
+        assertEquals("#DEF", typed())
+    }
+
+    @Test
+    fun theShortFormIsSentWhenFocusLeaves() {
+        rule.setContent { Field() }
+        hex().performClick()
+        type("#abc")
+        assertEquals(emptyList<String?>(), sent)
+        rule.runOnUiThread { focus.clearFocus() }
+        rule.waitForIdle()
+        assertEquals(listOf<String?>("#aabbcc"), sent)
+    }
+
+    @Test
+    fun anEmptiedFieldMeansNoColourOnDone() {
+        rule.setContent { Field() }
+        type("")
+        assertEquals(emptyList<String?>(), sent)
+        done()
+        assertEquals(listOf<String?>(null), sent)
+        assertEquals(false, invalid)
+    }
+
+    @Test
+    fun anEmptiedFieldWithNoSuchChoiceGetsTheColourBack() {
+        noneLabel = null
+        rule.setContent { Field() }
+        type("")
+        done()
+        assertEquals("#ff8fb8", typed())
+        assertEquals(emptyList<String?>(), sent)
+    }
+
+    @Test
+    fun aFormsDraftTakesWhatIsTyped() {
+        formDraft = true
+        rule.setContent { Field() }
+        type("#ABC")
         assertEquals(listOf<String?>("#aabbcc"), sent)
         assertEquals("#ABC", typed())
-        hex().performTextReplacement("")
+        type("")
         assertEquals(listOf<String?>("#aabbcc", null), sent)
-        assertEquals(false, invalid)
+    }
+
+    @Test
+    fun aSentValueComingBackLateKeepsWhatIsTyped() {
+        echoes = false
+        rule.setContent { Field() }
+        type("#aaaaaa")
+        type("#bbbbbb")
+        type("#bbbb")
+        value = "#aaaaaa"
+        assertEquals("#bbbb", typed())
+        value = "#bbbbbb"
+        assertEquals("#bbbb", typed())
+        // The same colour from elsewhere, once its echo has passed, shows.
+        value = "#aaaaaa"
+        assertEquals("#aaaaaa", typed())
+    }
+
+    @Test
+    fun aValueFromElsewhereOrASwatchReplacesTheText() {
+        rule.setContent { Field() }
+        type("#12")
+        value = "#000000"
+        assertEquals("#000000", typed())
+        type("#12")
+        rule.onNodeWithContentDescription("Pink").performClick()
+        assertEquals("#ff8fb8", typed())
+        assertEquals(listOf<String?>("#ff8fb8"), sent)
     }
 
     @Test
