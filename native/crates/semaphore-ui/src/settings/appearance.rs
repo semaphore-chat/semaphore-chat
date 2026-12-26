@@ -16,6 +16,7 @@ use crate::theme::{PickedThemes, Sem, SemTheme, ThemeInput, system_mode};
 use crate::zoom::ZOOM_STEPS;
 use gpui_kit::base;
 use gpui_kit::base::TestSupportExt as _;
+use gpui_kit::component::IndexPath;
 use gpui_kit::component::select::{SelectEvent, SelectState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -25,7 +26,6 @@ use semaphore_core::model::{
 };
 use semaphore_design::lounge::{RADIUS_FULL, RADIUS_MD, RADIUS_SM};
 use semaphore_design::{Intensity, LoungeIcon, Mode, Rgba, Shade};
-use std::rc::Rc;
 
 /// The base colours offered: the design default, then the old accents' primaries, so a colour
 /// picked on an older client shows as picked here.
@@ -103,14 +103,12 @@ pub fn picked_themes(appearance: &Appearance) -> PickedThemes {
     }
 }
 
-/// What a radio of the custom controls does to the look.
-type LookChange = Rc<dyn Fn(usize, &mut CustomLook)>;
-
 /// The custom color fields of one mode.
 pub(super) struct CustomFields {
     mode: ThemeMode,
     background: Entity<ColourField>,
     accent: Entity<ColourField>,
+    pub(super) shade: Entity<SelectState<Vec<SharedString>>>,
 }
 
 impl CustomFields {
@@ -118,7 +116,7 @@ impl CustomFields {
         mode: ThemeMode,
         window: &mut Window,
         cx: &mut Context<AppearanceSettings>,
-    ) -> (Self, [Subscription; 2]) {
+    ) -> (Self, [Subscription; 3]) {
         let prefix = match mode {
             ThemeMode::Dark => "appearance-dark",
             ThemeMode::Light => "appearance-light",
@@ -164,13 +162,42 @@ impl CustomFields {
         };
         let (background, one) = field("background", themes::BACKGROUND);
         let (accent, two) = field("accent", themes::ACCENT);
+        let shades = themes::shades(mode);
+        let shade = crate::kit::select_state(
+            shades
+                .iter()
+                .map(|shade| themes::shade_label(shade).into())
+                .collect(),
+            None,
+            window,
+            cx,
+        );
+        let three = cx.subscribe(
+            &shade,
+            move |this, _, event: &SelectEvent<Vec<SharedString>>, cx| {
+                let SelectEvent::Confirm(Some(label)) = event else {
+                    return;
+                };
+                let chosen = shades
+                    .iter()
+                    .find(|shade| themes::shade_label(shade) == label.as_ref());
+                let (Some(chosen), Some(mut look)) =
+                    (chosen, this.view.appearance.editable_look(mode))
+                else {
+                    return;
+                };
+                look.shade = (*chosen).to_owned();
+                this.update(custom_patch(mode, CustomPick::Look { look }), cx);
+            },
+        );
         (
             Self {
                 mode,
                 background,
                 accent,
+                shade,
             },
-            [one, two],
+            [one, two, three],
         )
     }
 }
@@ -661,51 +688,39 @@ impl AppearanceSettings {
             ThemeMode::Dark => "appearance-dark",
             ThemeMode::Light => "appearance-light",
         };
-        let pick = |id: String,
-                    label: &'static str,
-                    names: Vec<String>,
-                    selected: Option<usize>,
-                    change: LookChange,
-                    cx: &mut Context<Self>| {
+        let strength = {
             let view = cx.weak_entity();
             let current = look.clone();
             RadioGroup::new(
-                SharedString::from(id),
-                label,
-                names.into_iter().map(RadioOption::new).collect(),
-                selected,
+                SharedString::from(format!("{prefix}-strength")),
+                themes::STRENGTH,
+                ThemeStrength::ALL
+                    .into_iter()
+                    .map(|strength| RadioOption::new(strength.name()))
+                    .collect(),
+                ThemeStrength::of(look.tint_hundredths)
+                    .and_then(|chosen| ThemeStrength::ALL.iter().position(|s| *s == chosen)),
             )
             .orientation(Orientation::Horizontal)
             .on_change(move |index, _, cx| {
                 let mut look = current.clone();
-                change(index, &mut look);
+                look.tint_hundredths = ThemeStrength::ALL[index].tint_hundredths();
                 view.update(cx, |this, cx| {
                     this.update(custom_patch(mode, CustomPick::Look { look }), cx)
                 })
                 .ok();
             })
         };
-        let strength = pick(
-            format!("{prefix}-strength"),
-            themes::STRENGTH,
-            ThemeStrength::ALL.map(|s| s.name().to_owned()).to_vec(),
-            ThemeStrength::of(look.tint_hundredths)
-                .and_then(|chosen| ThemeStrength::ALL.iter().position(|s| *s == chosen)),
-            Rc::new(|index, look| {
-                look.tint_hundredths = ThemeStrength::ALL[index].tint_hundredths()
-            }),
-            cx,
-        );
-        let shades = themes::shades(mode);
-        let chosen_shade = shades.iter().position(|shade| *shade == look.shade);
-        let shade_names = shades.iter().map(|s| themes::shade_label(s)).collect();
-        let shade = pick(
-            format!("{prefix}-shade"),
+        let row = themes::shades(mode)
+            .iter()
+            .position(|shade| *shade == look.shade);
+        fields.shade.update(cx, |select, cx| {
+            select.set_selected_index(row.map(|row| IndexPath::default().row(row)), window, cx)
+        });
+        let shade = SelectField::new(
+            SharedString::from(format!("{prefix}-shade")),
+            &fields.shade,
             themes::SHADE,
-            shade_names,
-            chosen_shade,
-            Rc::new(move |index, look| look.shade = shades[index].to_owned()),
-            cx,
         );
         let reset = stored.then(|| {
             let view = cx.weak_entity();

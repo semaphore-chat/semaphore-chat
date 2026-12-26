@@ -1635,11 +1635,15 @@ fn the_custom_controls_change_one_thing_of_the_look(cx: &mut TestAppContext) {
     });
     let stored = own.custom_dark.clone().expect("just set");
     let rig = themed_tab(cx, appearance);
-    // Strength is radio 2 of 3 ("Strong"), shade radio 0 ("Normal").
-    for (group, index) in [("strength", 2), ("shade", 0)] {
-        let id = ElementId::named_usize(format!("appearance-dark-{group}-radio"), index);
-        rig.with(cx, move |_, window, cx| window.click(id, cx));
-    }
+    // Strength is radio 2 of 3 ("Strong"); the shade is picked from its list.
+    let id = ElementId::named_usize("appearance-dark-strength-radio", 2);
+    rig.with(cx, move |_, window, cx| window.click(id, cx));
+    rig.with(cx, |view, _, cx| {
+        let shade = view.read(cx).custom[0].shade.clone();
+        shade.update(cx, |_, cx| {
+            cx.emit(SelectEvent::Confirm(Some("Normal".into())))
+        });
+    });
     rig.click(cx, "appearance-dark-reset");
     let look = |change: CustomLook| {
         AppearanceEvent::Update(AppearancePatch {
