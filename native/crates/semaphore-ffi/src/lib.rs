@@ -1696,6 +1696,7 @@ mod tests {
             ("profile.rs", include_str!("profile.rs")),
             ("reading.rs", include_str!("reading.rs")),
             ("reception.rs", include_str!("reception.rs")),
+            ("servers.rs", include_str!("servers.rs")),
             ("social.rs", include_str!("social.rs")),
             ("voice_w4.rs", include_str!("voice_w4.rs")),
             ("wording.rs", include_str!("wording.rs")),
