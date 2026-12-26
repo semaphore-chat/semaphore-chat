@@ -14,3 +14,11 @@ export function isBoostableAudioTrack(track: unknown): track is BoostableAudioTr
     !!track && typeof (track as BoostableAudioTrack).setVolume === 'function'
   );
 }
+
+/**
+ * Silences a remote track itself, so nothing that plays it (an element, a GainNode) is heard. Element volume and
+ * `muted` are not enough: the first is ignored on iOS, the second is reset when a track is attached.
+ */
+export function setTrackSilenced(track: BoostableAudioTrack, silenced: boolean): void {
+  if (track.mediaStreamTrack) track.mediaStreamTrack.enabled = !silenced;
+}

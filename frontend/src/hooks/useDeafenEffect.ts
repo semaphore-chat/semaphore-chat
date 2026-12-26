@@ -4,7 +4,7 @@ import { useVoice } from '../contexts/VoiceContext';
 import { useRoom } from './useRoom';
 import { Track } from 'livekit-client';
 import { audioBoostManager, boostKey } from '../features/voice/audioBoostManager';
-import { isBoostableAudioTrack } from '../features/voice/isBoostableAudioTrack';
+import { isBoostableAudioTrack, setTrackSilenced } from '../features/voice/isBoostableAudioTrack';
 import { remoteAudioPercent } from '../features/voice/remoteVolume';
 import { SOUNDBOARD_TRACK_NAME } from '../features/voice/soundboardPlayer';
 
@@ -31,7 +31,7 @@ function isDeafenableAudioPublication(publication: {
  * Hook that implements proper deafen functionality by muting received audio tracks
  *
  * When isDeafened is true:
- * - Sets volume to 0 for all remote audio tracks
+ * - Disables every remote audio track and sets its volume to 0 (iOS ignores the volume)
  * - Silences all GainNode boost paths (>100% volumes) via the audioBoostManager
  * - Also mutes the user's microphone (standard deafen behavior)
  *
@@ -61,6 +61,7 @@ export const useDeafenEffect = () => {
           const { track } = publication;
           if (track && isBoostableAudioTrack(track) && isDeafenableAudioPublication(publication)) {
             track.setVolume(0);
+            setTrackSilenced(track, true);
           }
         });
       });
@@ -106,6 +107,8 @@ export const useDeafenEffect = () => {
     // Handle new track publications while deafened
     const handleTrackSubscribed = () => {
       if (isDeafened) {
+        // At once, and again once the element is attached.
+        muteAllRemoteAudio();
         const t = setTimeout(() => muteAllRemoteAudio(), 100);
         timeoutRefs.current.push(t);
       }

@@ -246,3 +246,24 @@ describe('useDeafenEffect', () => {
     renderHook(() => useDeafenEffect());
   });
 });
+
+describe('useDeafenEffect: the tracks themselves', () => {
+  it('disables the track of someone there and of someone who joins later', () => {
+    mockRoom = buildMockRoom();
+    mockIsDeafened = true;
+    const withStream = () => {
+      const publication = createMockTrack('screen_share_audio');
+      const mediaStreamTrack = { enabled: true };
+      return { publication: { ...publication, track: { ...publication.track, mediaStreamTrack } }, mediaStreamTrack };
+    };
+    const first = withStream();
+    addParticipant('a', [first.publication]);
+    renderHook(() => useDeafenEffect());
+    expect(first.mediaStreamTrack.enabled).toBe(false);
+
+    const later = withStream();
+    addParticipant('b', [later.publication]);
+    roomEventHandlers.get('trackSubscribed')!.forEach((handler) => handler());
+    expect(later.mediaStreamTrack.enabled).toBe(false);
+  });
+});
