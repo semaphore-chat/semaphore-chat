@@ -166,8 +166,9 @@ private fun FriendsSkeleton() {
 @Composable
 private fun ColumnScope.FriendsBody(model: FriendsModel, data: FriendsData, actions: FriendsActions) {
     if (tabIsEmpty(model.tab, data)) {
-        Empty(FriendsText.emptyTitle(model.tab), FriendsText.emptyBody(model.tab))
-        if (model.tab == FriendsTab.All || model.tab == FriendsTab.Pending) {
+        val face = model.emptyFace
+        Empty(FriendsText.emptyTitle(face), FriendsText.emptyBody(face))
+        if (face == FriendsTab.All || face == FriendsTab.Pending) {
             Button(FriendsText.ADD_FRIEND, onClick = actions.onAddFriend, variant = ButtonVariant.Primary, startIcon = Icons.UserPlus)
         }
         return

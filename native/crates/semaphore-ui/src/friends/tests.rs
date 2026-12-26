@@ -556,11 +556,9 @@ fn every_tab_has_its_empty_state(cx: &mut TestAppContext) {
         })
     });
     assert!(
-        rig.has(cx, "friends-online-empty"),
-        "Online with no friends at all, as core says"
+        rig.has(cx, "friends-empty"),
+        "Online with no friends at all"
     );
-    show(&rig, cx, FriendsTab::All);
-    assert!(rig.has(cx, "friends-empty"));
     rig.click(cx, "friends-empty-add");
     assert!(
         rig.has(cx, "add-friend-form"),

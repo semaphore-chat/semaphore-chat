@@ -6,6 +6,7 @@ import app.semaphorechat.android.screens.InboxText
 import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.MentionAction
 import app.semaphorechat.android.screens.MentionOptions
+import app.semaphorechat.android.screens.inboxFace
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
@@ -20,6 +21,8 @@ import org.junit.Test
 import uniffi.semaphore.Conversation
 import uniffi.semaphore.CoreException
 import uniffi.semaphore.DmList
+import uniffi.semaphore.DmPreview
+import uniffi.semaphore.DmRow
 import uniffi.semaphore.LoadState
 import uniffi.semaphore.MessageLink
 import uniffi.semaphore.NotificationKind
@@ -33,6 +36,7 @@ import uniffi.semaphore.UserView
 class InboxStoreTest {
     private class FakeInbox : InboxBackend {
         var rows = listOf<NotificationRow>()
+        var conversations = listOf<DmRow>()
         var hasMore = false
         var loadMoreCalls = 0
         /** The next calls wait on this gate (when set), then throw [failure] (when set). */
@@ -48,7 +52,7 @@ class InboxStoreTest {
 
         override fun railCounts() = RailCounts(0u, 0u)
         override fun inboxMentions() = 0u
-        override fun dmList() = DmList(LoadState.Ready, emptyList())
+        override fun dmList() = DmList(LoadState.Ready, conversations)
         override fun notifications() = NotificationList(LoadState.Ready, rows, 0u, hasMore)
         override suspend fun loadMoreNotifications() {
             loadMoreCalls++
@@ -97,6 +101,34 @@ class InboxStoreTest {
         assertEquals("p-1", store.openMention("1")?.parentMessageId)
         advanceUntilIdle()
         assertEquals(listOf("1"), core.read)
+    }
+
+    @Test
+    fun aDmOnlyRefreshKeepsTheMentionsAndMergesTheOrderOnAll() = runTest {
+        val core = FakeInbox().apply { rows = listOf(row("1")) }
+        val store = shown(core)
+        fun dm(id: String, atMs: Long) =
+            DmRow(id, null, false, listOf(UserView("u-$id", id, null, null)), DmPreview("u-$id", "yo", atMs), 0u, 0u, false, false)
+        core.conversations = listOf(dm("new", 2_000L), dm("old", 500L))
+        // The mentions are not read again: a change to them would not be seen.
+        core.rows = emptyList()
+        store.refresh(signedIn = true, meId = "me", counts = false, dms = true, notifications = false)
+        assertEquals(listOf("1"), ids(store))
+        val all = (inboxFace(store.state.value) as Load.Ready).value
+        assertEquals(listOf("dm:new", "mention:1", "dm:old"), all.map { it.key })
+    }
+
+    @Test
+    fun aDmThreadReplyThatMentionsYouIsAMentionRow() = runTest {
+        val sent = row("1").copy(
+            kind = NotificationKind.DIRECT_MESSAGE,
+            link = MessageLink(null, Conversation.DirectMessage("d"), "m-1"),
+            parentMessageId = "p-1",
+            channelName = null,
+        )
+        val store = shown(FakeInbox().apply { rows = listOf(sent, row("2").copy(kind = NotificationKind.DIRECT_MESSAGE)) })
+        assertEquals(listOf("1"), ids(store))
+        assertEquals("Ava replied in a thread", (store.state.value.mentions as Load.Ready).value.single().title)
     }
 
     @Test

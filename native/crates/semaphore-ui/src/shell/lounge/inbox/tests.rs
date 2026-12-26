@@ -688,3 +688,24 @@ fn the_row_of_the_call_you_are_in_says_so(cx: &mut TestAppContext) {
         assert!(!name("dm-row-dm-1").contains("you are in its call"));
     });
 }
+
+#[gpui_kit::test]
+fn a_long_unnamed_groups_extra_count_stays_inside_the_row(cx: &mut TestAppContext) {
+    let rig = inbox_rig(cx, 0, false);
+    rig.with(cx, |inbox, _, cx| {
+        inbox.update(cx, |inbox, cx| {
+            let names: Vec<_> = (0..5)
+                .map(|n| person(&format!("p{n}"), &format!("Somebody With A Long Name {n}")))
+                .collect();
+            let row = dm("dm-crowd", true, names, Some(("hi", NOW)), 0);
+            inbox.dms.rows = vec![row];
+            cx.notify();
+        })
+    });
+    rig.with(cx, |_, window, _| {
+        let row = window.find("dm-row-dm-crowd").bounds();
+        let keep = window.find("dm-row-dm-crowd-keep").bounds();
+        assert!(keep.size.width > px(0.));
+        assert!(keep.right() <= row.right(), "{keep:?} in {row:?}");
+    });
+}

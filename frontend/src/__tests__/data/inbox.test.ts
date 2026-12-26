@@ -195,6 +195,16 @@ describe('mentions', () => {
     expect(toInboxMention(notification({ ...inDm, parentMessageId: null })).path).toBe('/direct-messages/dm-1');
   });
 
+  it('a DM thread reply that mentions you comes as a DIRECT_MESSAGE with its parent: listed, as a thread reply', () => {
+    const sent = notification({ type: 'DIRECT_MESSAGE', communityId: null, channelId: null, channelName: null, directMessageGroupId: 'dm-1', parentMessageId: 'p-1', message: null });
+    expect(isMentionNotification(sent)).toBe(true);
+    const row = toInboxMention(sent);
+    expect(row.title).toBe('aiko replied in a thread');
+    expect(row.preview).toBe('Replied in a thread');
+    expect(row.path).toBe('/direct-messages/dm-1?highlight=p-1');
+    expect(row.isMention).toBe(false);
+  });
+
   it('a mention: "aiko in #general", its words, and the chat jumped to the message', () => {
     expect(toInboxMention(notification())).toEqual({
       id: 'n-1',

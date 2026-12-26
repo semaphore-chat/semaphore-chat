@@ -454,7 +454,7 @@ internal fun LoungeDetail(
                 isGroup = ringHere?.isGroup ?: row?.isGroup ?: false,
                 elsewhere = calls.call?.roomName?.takeIf { !here },
             )
-            val name = row?.let { dmLabel(it) }.orEmpty()
+            val name = remember(row) { row?.let { dmLabel(it) }.orEmpty() }
             val header = row?.let { ChatHeaderModel(name, dm = dmHeader(it), call = callModel, firstLevel = firstLevel) }
                 ?: ChatHeaderModel("", dm = DmHeaderModel(isGroup = false, people = emptyList()), call = callModel, firstLevel = firstLevel)
             val callActions = DmCallActions(

@@ -36,6 +36,15 @@ impl FriendsTab {
         }
     }
 
+    /// The tab whose empty state this one shows: with no friends at all, Online says what All
+    /// does (and offers what it does), not that nobody is online.
+    pub fn empty_face(self, any_friends: bool) -> FriendsTab {
+        match self {
+            FriendsTab::Online if !any_friends => FriendsTab::All,
+            tab => tab,
+        }
+    }
+
     /// The title and hint of a tab with nothing to list.
     pub fn empty(self) -> (&'static str, &'static str) {
         match self {
@@ -144,25 +153,20 @@ pub struct Tie {
     pub friendship: FriendshipState,
 }
 
-/// The tie with everyone on the lists, one each: blocked, else friends, else a request.
-pub fn ties(view: &FriendsView) -> Vec<Tie> {
-    let tie = |user: &UserView, blocked, friendship| Tie {
-        user_id: user.id.clone(),
-        blocked,
-        friendship,
-    };
-    let mut seen = std::collections::HashSet::new();
+/// Everyone on the lists, a person on two of them twice: blocked first, then friends, then
+/// requests, so the first is their tie.
+fn listed(view: &FriendsView) -> impl Iterator<Item = (&UserView, bool, FriendshipState)> {
     let blocked = view
         .blocked
         .iter()
-        .map(|row| tie(&row.user, true, FriendshipState::None));
+        .map(|row| (&row.user, true, FriendshipState::None));
     let friends = view.friends.iter().map(|row| {
         let friendship_id = row.friendship_id.clone();
-        tie(&row.user, false, FriendshipState::Friends { friendship_id })
+        (&row.user, false, FriendshipState::Friends { friendship_id })
     });
     let incoming = view.incoming.iter().map(|row| {
         let friendship_id = row.friendship_id.clone();
-        tie(
+        (
             &row.user,
             false,
             FriendshipState::RequestReceived { friendship_id },
@@ -170,18 +174,35 @@ pub fn ties(view: &FriendsView) -> Vec<Tie> {
     });
     let outgoing = view.outgoing.iter().map(|row| {
         let friendship_id = row.friendship_id.clone();
-        tie(
+        (
             &row.user,
             false,
             FriendshipState::RequestSent { friendship_id },
         )
     });
-    blocked
-        .chain(friends)
-        .chain(incoming)
-        .chain(outgoing)
-        .filter(|tie| seen.insert(tie.user_id.clone()))
+    blocked.chain(friends).chain(incoming).chain(outgoing)
+}
+
+fn tie((user, blocked, friendship): (&UserView, bool, FriendshipState)) -> Tie {
+    Tie {
+        user_id: user.id.clone(),
+        blocked,
+        friendship,
+    }
+}
+
+/// The tie with everyone on the lists, one each: blocked, else friends, else a request.
+pub fn ties(view: &FriendsView) -> Vec<Tie> {
+    let mut seen = std::collections::HashSet::new();
+    listed(view)
+        .filter(|(user, ..)| seen.insert(user.id.as_str()))
+        .map(tie)
         .collect()
+}
+
+/// [`ties`] for one person, without working out everyone else's.
+pub fn tie_with(view: &FriendsView, user_id: &str) -> Option<Tie> {
+    listed(view).find(|(user, ..)| user.id == user_id).map(tie)
 }
 
 #[cfg(test)]
@@ -265,6 +286,19 @@ mod tests {
     }
 
     #[test]
+    fn only_online_with_no_friends_borrows_alls_empty_state() {
+        for tab in FriendsTab::ALL {
+            assert_eq!(tab.empty_face(true), tab);
+            let bare = if tab == FriendsTab::Online {
+                FriendsTab::All
+            } else {
+                tab
+            };
+            assert_eq!(tab.empty_face(false), bare);
+        }
+    }
+
+    #[test]
     fn everyone_has_one_tie_and_blocked_wins() {
         let mut view = view();
         view.blocked.push(BlockedRow {
@@ -293,5 +327,8 @@ mod tests {
         };
         assert_eq!(friendship("zed"), friends);
         assert_eq!(of("nobody"), None);
+        for id in ["ava", "zed", "bo", "cy", "dee", "eve", "nobody"] {
+            assert_eq!(tie_with(&view, id), of(id), "{id}");
+        }
     }
 }

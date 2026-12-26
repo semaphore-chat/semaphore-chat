@@ -43,25 +43,37 @@ impl CompactName {
 
 /// A user's name as the web shows it: the display name, else the username.
 pub fn user_name(user: &UserView) -> String {
-    user.display_name
-        .clone()
+    shown_name(user.display_name.as_deref(), &user.username)
+}
+
+pub(crate) fn shown_name(display_name: Option<&str>, username: &str) -> String {
+    display_name
         .filter(|name| !name.trim().is_empty())
-        .unwrap_or_else(|| user.username.clone())
+        .unwrap_or(username)
+        .to_owned()
 }
 
 /// `getCompactDmName`: a group's own name, the other person in a 1:1, or the members' names.
 /// `DmRow::members` already leaves this user out.
 pub fn dm_name(row: &DmRow) -> CompactName {
+    compact_name(
+        row.name.as_deref(),
+        row.is_group,
+        row.members.iter().map(user_name).collect(),
+    )
+}
+
+/// [`dm_name`] from a conversation's own name and its other members' names.
+pub(crate) fn compact_name(name: Option<&str>, is_group: bool, names: Vec<String>) -> CompactName {
     let whole = |name: String| CompactName {
         names: name.clone(),
         extra: 0,
         full: name,
     };
-    if let Some(name) = row.name.clone().filter(|name| !name.trim().is_empty()) {
-        return whole(name);
+    if let Some(name) = name.filter(|name| !name.trim().is_empty()) {
+        return whole(name.to_owned());
     }
-    let names: Vec<String> = row.members.iter().map(user_name).collect();
-    if !row.is_group {
+    if !is_group {
         return whole(
             names
                 .into_iter()
@@ -190,11 +202,18 @@ fn kind_line(kind: NotificationKind) -> &'static str {
     }
 }
 
+/// A reply in a thread. In a DM or group, one that mentions this user arrives as a
+/// `DirectMessage` with the thread's parent.
+fn is_thread_reply(row: &NotificationRow) -> bool {
+    row.kind == NotificationKind::ThreadReply
+        || (row.kind == NotificationKind::DirectMessage && row.parent_message_id.is_some())
+}
+
 /// Whether a notification belongs on the Mentions tab: a reply in a thread wherever it is (a
 /// conversation's unread count skips replies, so no other tab has it), and anything else but a
 /// DM's or group's (that is the Messages tab's, and counted once there) or an incoming call.
 pub fn is_mention_notification(row: &NotificationRow) -> bool {
-    if row.kind == NotificationKind::ThreadReply {
+    if is_thread_reply(row) {
         return true;
     }
     !matches!(
@@ -216,9 +235,15 @@ pub fn mention_item(row: &NotificationRow) -> Option<MentionItem> {
         .channel_name
         .as_deref()
         .filter(|name| !name.trim().is_empty());
+    // What happened: the kind, but a DM's mention in a thread is a thread reply.
+    let happened = if is_thread_reply(row) {
+        NotificationKind::ThreadReply
+    } else {
+        row.kind
+    };
     let title = match channel {
-        None => format!("{who} {}", kind_line(row.kind).to_lowercase()),
-        Some(channel) if row.kind == NotificationKind::ThreadReply => {
+        None => format!("{who} {}", kind_line(happened).to_lowercase()),
+        Some(channel) if happened == NotificationKind::ThreadReply => {
             format!("{who} replied in #{channel}")
         }
         Some(channel) => format!("{who} in #{channel}"),
@@ -229,7 +254,7 @@ pub fn mention_item(row: &NotificationRow) -> Option<MentionItem> {
         title,
         // `@here` and `@channel` say so here: the title has no room for it beside the channel.
         preview: if preview.is_empty() {
-            kind_line(row.kind).to_owned()
+            kind_line(happened).to_owned()
         } else if row.kind == NotificationKind::MentionEveryone && channel.is_some() {
             format!("{}: {preview}", kind_line(row.kind))
         } else {

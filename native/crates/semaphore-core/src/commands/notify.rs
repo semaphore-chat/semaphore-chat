@@ -14,6 +14,7 @@
 
 use crate::cache::{CacheValue, NotificationPages, QueryKey, keys};
 use crate::client::{Core, Effect, State};
+use crate::inbox::{compact_name, shown_name};
 use crate::model::{
     ChannelNotifyLevelView, Conversation, FriendRequestAlert, LoadState, MessageLink,
     NotificationKind, NotificationList, NotificationRow, NotificationSettings,
@@ -351,27 +352,23 @@ fn push_host(endpoint: &str) -> String {
         .unwrap_or_else(|| "an unknown host".to_owned())
 }
 
+/// A DM's or group's name for an alert, by the inbox's rule; `None` when there is none to say
+/// (a 1:1 without a name: the sender's stands for it).
 fn dm_title(group: &wire::DmGroupResponseDto, me_id: &str) -> Option<String> {
-    if let Some(name) = group.name.as_ref().filter(|name| !name.is_empty()) {
-        return Some(name.clone());
-    }
-    if !group.is_group {
-        return None;
-    }
     let names: Vec<String> = group
         .members
         .iter()
         .filter(|member| member.user_id != me_id)
-        .map(|member| {
-            member
-                .user
-                .display_name
-                .clone()
-                .filter(|name| !name.is_empty())
-                .unwrap_or_else(|| member.user.username.clone())
-        })
+        .map(|member| shown_name(member.user.display_name.as_deref(), &member.user.username))
         .collect();
-    (!names.is_empty()).then(|| names.join(", "))
+    let named = group
+        .name
+        .as_deref()
+        .is_some_and(|name| !name.trim().is_empty());
+    if !named && (!group.is_group || names.is_empty()) {
+        return None;
+    }
+    Some(compact_name(group.name.as_deref(), group.is_group, names).label())
 }
 
 impl State {
@@ -1846,5 +1843,62 @@ mod push_host_tests {
         );
         assert_eq!(push_host("not a URL"), "an unknown host");
         assert_eq!(push_host(""), "an unknown host");
+    }
+}
+
+#[cfg(test)]
+mod dm_title_tests {
+    use super::{dm_title, wire};
+    use serde_json::json;
+
+    /// A conversation of "me" and `others` (username, display name).
+    fn group(
+        name: Option<&str>,
+        is_group: bool,
+        others: &[(&str, Option<&str>)],
+    ) -> wire::DmGroupResponseDto {
+        let members: Vec<_> = std::iter::once(("me", None))
+            .chain(others.iter().copied())
+            .map(|(username, display_name)| {
+                json!({
+                    "id": format!("m-{username}"),
+                    "userId": username,
+                    "joinedAt": "2026-01-01T00:00:00.000Z",
+                    "user": { "id": username, "username": username, "displayName": display_name },
+                })
+            })
+            .collect();
+        serde_json::from_value(json!({
+            "id": "dm",
+            "name": name,
+            "isGroup": is_group,
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "members": members,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_one_to_one_leaves_the_title_to_the_senders_name() {
+        for name in [None, Some(""), Some("   ")] {
+            let one = group(name, false, &[("ava", Some("Ava"))]);
+            assert_eq!(dm_title(&one, "me"), None, "{name:?}");
+        }
+    }
+
+    #[test]
+    fn a_group_is_named_as_the_inbox_names_it() {
+        let five = [
+            ("ava", Some("Ava")),
+            ("ben", Some("  ")),
+            ("cy", None),
+            ("dee", None),
+            ("eve", None),
+        ];
+        let title = |name| dm_title(&group(name, true, &five), "me");
+        assert_eq!(title(None).as_deref(), Some("Ava, ben + 3"));
+        assert_eq!(title(Some("  ")).as_deref(), Some("Ava, ben + 3"));
+        assert_eq!(title(Some("Crew")).as_deref(), Some("Crew"));
+        assert_eq!(dm_title(&group(None, true, &[]), "me"), None);
     }
 }

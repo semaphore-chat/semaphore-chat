@@ -127,6 +127,21 @@ class FriendsStoreTest {
     }
 
     @Test
+    fun onlineWithNoFriendsAtAllShowsAllsEmptyState() = runTest {
+        val backend = FakeFriends().apply { view = VIEW.copy(friends = emptyList()) }
+        val store = store(backend)
+        store.watch()
+        store.refresh(signedIn = true, changed = true)
+        assertEquals(FriendsTab.All, store.model.value.emptyFace)
+        store.setTab(FriendsTab.Blocked)
+        assertEquals(FriendsTab.Blocked, store.model.value.emptyFace)
+        backend.view = VIEW
+        store.setTab(FriendsTab.Online)
+        store.refresh(signedIn = true, changed = true)
+        assertEquals(FriendsTab.Online, store.model.value.emptyFace)
+    }
+
+    @Test
     fun aFailedFirstReadIsAFailureButRowsWinOverALaterOne() = runTest {
         val failed = LoadState.Failed(ErrorView("SERVER_ERROR", "Service Unavailable (503)", true, null))
         val backend = FakeFriends().apply { view = FriendsView(failed, emptyList(), emptyList(), emptyList(), emptyList()) }

@@ -534,8 +534,9 @@ impl FriendsPanel {
             if !self.query.is_empty() && !friends_list(&self.view, tab, "").friends.is_empty() {
                 return vec![self.no_match(cx)];
             }
-            let (title, hint) = tab.empty();
-            let (id, icon, action) = if tab == FriendsTab::Online {
+            let face = tab.empty_face(!self.view.friends.is_empty());
+            let (title, hint) = face.empty();
+            let (id, icon, action) = if face == FriendsTab::Online {
                 ("friends-online-empty", LoungeIcon::Smile, None)
             } else {
                 let add = self.add_friend_button("friends-empty-add", cx);

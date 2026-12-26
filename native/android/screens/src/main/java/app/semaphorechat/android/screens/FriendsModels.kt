@@ -134,6 +134,8 @@ data class FriendsModel(
     val data: Load<FriendsData> = Load.Loading,
     /** What [tab] lists with [query] applied, in core's order (`friends_list`). */
     val shown: FriendsData = (data as? Load.Ready)?.value ?: FriendsData(),
+    /** The tab whose empty state [tab] shows (core's `friends_empty_face`): All's for Online with no friends. */
+    val emptyFace: FriendsTab = tab,
     /** The last action the server refused, until the next one. */
     val error: String? = null,
 )

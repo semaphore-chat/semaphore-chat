@@ -227,7 +227,9 @@ describe('The Friends page', () => {
     pending = { received: [], sent: [] };
     blocked = [];
     const { user: u } = renderFriends();
-    expect(await screen.findByRole('heading', { name: 'No friends online' })).toBeInTheDocument();
+    // With no friends at all, Online says what All says.
+    expect(await screen.findByRole('heading', { name: 'No friends yet' })).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Add friend' })).toHaveLength(2);
     await u.click(screen.getByRole('tab', { name: /All/ }));
     expect(await screen.findByRole('heading', { name: 'No friends yet' })).toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: 'Add friend' })).toHaveLength(2);

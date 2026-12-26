@@ -185,3 +185,19 @@ fn rows_are_newest_first_and_all_merges_both() {
     assert_eq!(keys(InboxTab::Messages), ["dm:a", "dm:c", "dm:b"]);
     assert_eq!(keys(InboxTab::Mentions), ["mention:m2", "mention:m1"]);
 }
+
+#[test]
+fn a_dm_thread_reply_that_mentions_this_user_is_on_the_mentions_tab() {
+    let mut row = notification("n", NotificationKind::DirectMessage, "", 1);
+    row.link.conversation = Conversation::DirectMessage {
+        id: "dm".to_owned(),
+    };
+    row.channel_name = None;
+    assert!(!is_mention_notification(&row), "a DM's own message isn't");
+    row.parent_message_id = Some("parent".to_owned());
+    let item = mention_item(&row).unwrap();
+    assert_eq!(item.title, "Ava replied in a thread");
+    assert_eq!(item.preview, "Replied in a thread");
+    assert_eq!(item.parent_message_id.as_deref(), Some("parent"));
+    assert!(!item.is_mention, "the Mentions count leaves it out");
+}

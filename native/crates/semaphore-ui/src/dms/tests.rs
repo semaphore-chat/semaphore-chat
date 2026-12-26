@@ -7,6 +7,7 @@ use super::rig::rig;
 use super::*;
 use core::prelude::v1::test;
 use gpui_kit::TestAppContext;
+use gpui_kit::test::TestWindowExt as _;
 use semaphore_core::model::{DmPreview, LoadState, UserView};
 use std::time::Duration;
 
@@ -321,6 +322,34 @@ fn the_header_back_arrow_and_buttons_emit_only_when_offered(cx: &mut TestAppCont
         !rig.has(cx, "dm-call-voice") && !rig.has(cx, "dm-header-search"),
         "nothing to call or search when unavailable"
     );
+}
+
+#[gpui_kit::test]
+fn a_long_unnamed_groups_extra_count_stays_inside_the_header(cx: &mut TestAppContext) {
+    let rig = rig(cx, 360., |_, cx| {
+        let mut header = DmHeader::new(cx);
+        let long = [
+            "somebody-with-a-very-long-name-1",
+            "somebody-with-a-very-long-name-2",
+            "somebody-with-a-very-long-name-3",
+            "somebody-with-a-very-long-name-4",
+        ];
+        header.set_state(DmHeaderState::Ready(group(&long)), cx);
+        header.set_back(true, cx);
+        header.set_search(true, cx);
+        header
+    });
+    rig.with(cx, |_, window, _| {
+        let header = window.find("dm-header").bounds();
+        let search = window.find("dm-header-search").bounds();
+        let extra = window.find("dm-header-extra").bounds();
+        assert!(extra.size.width > px(0.));
+        assert!(
+            extra.right() <= search.left(),
+            "{extra:?} before {search:?}"
+        );
+        assert!(extra.right() <= header.right());
+    });
 }
 
 #[gpui_kit::test]

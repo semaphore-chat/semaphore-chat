@@ -138,6 +138,12 @@ pub fn friends_empty_words(tab: FriendsTab) -> EmptyWords {
     words(tab.empty())
 }
 
+/// The tab whose empty state `tab` shows.
+#[uniffi::export]
+pub fn friends_empty_face(tab: FriendsTab, any_friends: bool) -> FriendsTab {
+    tab.empty_face(any_friends)
+}
+
 #[uniffi::export]
 pub fn friends_search_placeholder(tab: FriendsTab) -> String {
     tab.search_placeholder().to_owned()

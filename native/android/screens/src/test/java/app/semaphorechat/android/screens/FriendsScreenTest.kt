@@ -117,6 +117,14 @@ class FriendsScreenTest {
     }
 
     @Test
+    fun onlineWithNoFriendsAtAllSaysAllsWordsAndOffersAddFriend() {
+        val model = FriendsModel(FriendsTab.Online, data = Load.Ready(FriendsData()), emptyFace = FriendsTab.All)
+        themed { FriendsScreen(model, FriendsActions()) }
+        rule.onNodeWithText(FriendsText.emptyTitle(FriendsTab.All)).assertExists()
+        rule.onNodeWithText(FriendsText.ADD_FRIEND).assertExists()
+    }
+
+    @Test
     fun addFriendOffersAddOrAcceptAndShowsWhereYouStand() {
         val calls = mutableListOf<String>()
         val found = listOf(FriendPerson("u-new", "Newcomer", "newcomer"), sam, ava, FriendPerson("u-me", "Me", "me"))

@@ -403,7 +403,7 @@ impl InboxLeft {
     fn dm_row(&self, row: &DmRow, rows: &Rows, cx: &mut Context<Self>) -> AnyElement {
         let sem = cx.sem().clone();
         let selected = self.selected.as_deref() == Some(row.id.as_str());
-        let title = dm_name(row).label();
+        let name = dm_name(row);
         let in_call = self.in_call.as_deref() == Some(row.id.as_str());
         let preview = dm_preview_line(row, self.me.as_deref());
         let time = row
@@ -470,7 +470,12 @@ impl InboxLeft {
         if in_call {
             label.push_str(", you are in its call");
         }
-        let row_element = ListRow::new(SharedString::from(format!("dm-row-{}", row.id)), title)
+        let id_name = SharedString::from(format!("dm-row-{}", row.id));
+        let mut row_element = ListRow::new(id_name, name.names);
+        if name.extra > 0 {
+            row_element = row_element.primary_keep(format!("+ {}", name.extra));
+        }
+        let row_element = row_element
             .size(RowSize::Lg)
             .secondary(preview)
             .leading(leading)

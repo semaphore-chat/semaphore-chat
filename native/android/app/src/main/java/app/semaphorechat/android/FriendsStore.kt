@@ -39,6 +39,7 @@ import uniffi.semaphore.FriendsTab as CoreFriendsTab
 import uniffi.semaphore.FriendshipState
 import uniffi.semaphore.Tie
 import uniffi.semaphore.friendTies
+import uniffi.semaphore.friendsEmptyFace
 import uniffi.semaphore.friendsList
 import uniffi.semaphore.friendsOnlineCount
 import uniffi.semaphore.LoadState
@@ -95,15 +96,25 @@ private fun relation(tie: Tie): Relation = if (tie.blocked) {
     }
 }
 
+private fun coreTab(tab: FriendsTab) = when (tab) {
+    FriendsTab.Online -> CoreFriendsTab.ONLINE
+    FriendsTab.All -> CoreFriendsTab.ALL
+    FriendsTab.Pending -> CoreFriendsTab.PENDING
+    FriendsTab.Blocked -> CoreFriendsTab.BLOCKED
+}
+
+/** The tab whose empty state [tab] shows of [view] (core's `friends_empty_face`). */
+fun emptyFace(view: FriendsView, tab: FriendsTab): FriendsTab =
+    when (friendsEmptyFace(coreTab(tab), view.friends.isNotEmpty())) {
+        CoreFriendsTab.ONLINE -> FriendsTab.Online
+        CoreFriendsTab.ALL -> FriendsTab.All
+        CoreFriendsTab.PENDING -> FriendsTab.Pending
+        CoreFriendsTab.BLOCKED -> FriendsTab.Blocked
+    }
+
 /** What [tab] lists of [view] with [query] applied, in core's order. */
 fun shownData(view: FriendsView, tab: FriendsTab, query: String): FriendsData {
-    val coreTab = when (tab) {
-        FriendsTab.Online -> CoreFriendsTab.ONLINE
-        FriendsTab.All -> CoreFriendsTab.ALL
-        FriendsTab.Pending -> CoreFriendsTab.PENDING
-        FriendsTab.Blocked -> CoreFriendsTab.BLOCKED
-    }
-    val list = friendsList(view, coreTab, query)
+    val list = friendsList(view, coreTab(tab), query)
     return FriendsData(
         friends = list.friends.map(::friendItem),
         incoming = list.incoming.map(::requestItem),
@@ -159,6 +170,9 @@ class FriendsStore(
     private val profileErrorState = MutableStateFlow<ProfileFriendError?>(null)
     private var search: Job? = null
 
+    /** Held by everything that changes what is listed: the tab, the search, the lists. */
+    private val listing = Any()
+
     /** Bumped at sign-out: an action started before then writes nothing. */
     private val session = AtomicInteger()
     private val running = ConcurrentHashMap.newKeySet<Job>()
@@ -193,7 +207,7 @@ class FriendsStore(
             session.incrementAndGet()
             search?.cancel()
             running.forEach { it.cancel() }
-            modelState.value = FriendsModel()
+            synchronized(listing) { modelState.value = FriendsModel() }
             addState.value = AddFriendModel()
             confirmState.value = FriendConfirmState()
             profileErrorState.value = null
@@ -203,14 +217,24 @@ class FriendsStore(
         val read = backend.friends()
         view = read
         val data = friendsData(read)
-        modelState.update { it.copy(data = data).listed() }
+        relist { it.copy(data = data) }
     }
 
-    private fun FriendsModel.listed(): FriendsModel = copy(shown = view?.let { shownData(it, tab, query) } ?: FriendsData())
+    /**
+     * Applies [change] to the tab, the search or the lists and works out once what they list: the
+     * whole view goes over to core for it, so not inside [update], which may run again.
+     */
+    private fun relist(change: (FriendsModel) -> FriendsModel) = synchronized(listing) {
+        val next = change(modelState.value)
+        val read = view
+        val shown = read?.let { shownData(it, next.tab, next.query) } ?: FriendsData()
+        val face = read?.let { emptyFace(it, next.tab) } ?: next.tab
+        modelState.update { it.copy(tab = next.tab, query = next.query, data = next.data, shown = shown, emptyFace = face) }
+    }
 
-    fun setTab(tab: FriendsTab) = modelState.update { it.copy(tab = tab).listed() }
+    fun setTab(tab: FriendsTab) = relist { it.copy(tab = tab) }
 
-    fun setQuery(query: String) = modelState.update { it.copy(query = query).listed() }
+    fun setQuery(query: String) = relist { it.copy(query = query) }
 
     fun dismissError() = modelState.update { it.copy(error = null) }
 

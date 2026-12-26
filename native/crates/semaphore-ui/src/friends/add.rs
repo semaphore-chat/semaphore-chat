@@ -17,7 +17,7 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use semaphore_core::friends::{ADD_IDLE, ties};
+use semaphore_core::friends::{ADD_IDLE, tie_with};
 use semaphore_core::model::{ErrorView, FriendsView, FriendshipState, UserView};
 use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{ICON_SM, RADIUS_FULL};
@@ -77,7 +77,7 @@ pub enum MatchState {
 /// (`relationshipMap`), then a request the server took (`sent`, until the requests are read again)
 /// and one on its way (`sending`).
 pub fn match_state(view: &FriendsView, user_id: &str, sending: bool, sent: bool) -> MatchState {
-    if let Some(tie) = ties(view).into_iter().find(|tie| tie.user_id == user_id) {
+    if let Some(tie) = tie_with(view, user_id) {
         if tie.blocked {
             let busy = view
                 .blocked

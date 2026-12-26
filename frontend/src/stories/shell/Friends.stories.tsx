@@ -142,6 +142,7 @@ export const AddFriendNoMatch = friendsStory(ADD, { data: { search: [] }, steps:
 
 /** Every tab's empty state: no friends, nobody online, no requests. */
 export const OnlineEmpty = friendsStory(ONLINE, { data: { online: [] } });
+export const OnlineNoFriends = friendsStory(ONLINE, { data: { friends: [], online: [] } });
 export const AllEmpty = friendsStory(ALL, { data: { friends: [], online: [] } });
 export const PendingEmpty = friendsStory(PENDING, { data: { pending: { received: [], sent: [] } } });
 

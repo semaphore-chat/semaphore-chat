@@ -74,7 +74,8 @@ private fun ready(tab: FriendsTab, data: FriendsData = DATA, query: String = "")
         outgoing = data.outgoing.filter { keeps(it.person) },
         blocked = data.blocked.filter { keeps(it.person) },
     )
-    return FriendsModel(tab = tab, query = query, data = Load.Ready(data), shown = shown)
+    val face = if (tab == FriendsTab.Online && data.friends.isEmpty()) FriendsTab.All else tab
+    return FriendsModel(tab = tab, query = query, data = Load.Ready(data), shown = shown, emptyFace = face)
 }
 
 @Composable
@@ -107,6 +108,7 @@ val FRIENDS_STORIES: List<Story> = listOf(
     Story("screen-friends-failed") { Friends(FriendsModel(data = Load.Failed("Can't reach the server. Check your connection and try again."))) },
     Story("screen-friends-empty-all") { Friends(ready(FriendsTab.All, FriendsData())) },
     Story("screen-friends-empty-online") { Friends(ready(FriendsTab.Online, DATA.copy(friends = DATA.friends.map { it.copy(online = false) }))) },
+    Story("screen-friends-empty-online-no-friends") { Friends(ready(FriendsTab.Online, FriendsData())) },
     Story("screen-friends-empty-pending") { Friends(ready(FriendsTab.Pending, DATA.copy(incoming = emptyList(), outgoing = emptyList()))) },
     Story("screen-friends-empty-blocked") { Friends(ready(FriendsTab.Blocked, DATA.copy(blocked = emptyList()))) },
     Story("screen-friends-search") { Friends(ready(FriendsTab.All, query = "pri")) },

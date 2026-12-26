@@ -181,13 +181,18 @@ const TYPE_LINE: Record<string, string> = {
   THREAD_REPLY: 'Replied in a thread',
 };
 
+/** A reply in a thread. In a DM or group, one that mentions you arrives as a `DIRECT_MESSAGE` with the parent. Pure. */
+function isThreadReply(notification: NotificationDto): boolean {
+  return notification.type === 'THREAD_REPLY' || (notification.type === 'DIRECT_MESSAGE' && !!notification.parentMessageId);
+}
+
 /**
  * Whether a notification belongs on the Mentions tab: a reply in a thread wherever it is (a conversation's unread
  * count skips replies, so no other tab has it), and everything else but what is from a DM or group, which is the
  * Messages tab's (the inbox count counts a DM once, design F5). Pure.
  */
 export function isMentionNotification(notification: NotificationDto): boolean {
-  if (notification.type === 'THREAD_REPLY') return true;
+  if (isThreadReply(notification)) return true;
   return notification.type !== 'DIRECT_MESSAGE' && !notification.directMessageGroupId;
 }
 
@@ -203,9 +208,10 @@ export function toInboxMention(notification: NotificationDto): InboxMention {
     : null;
   const who = author?.name ?? 'Someone';
   const where = notification.channelName ? `#${notification.channelName}` : null;
-  const thread = notification.type === 'THREAD_REPLY';
+  const thread = isThreadReply(notification);
+  const happened = thread ? 'THREAD_REPLY' : notification.type;
   let title: string;
-  if (where === null) title = `${who} ${(TYPE_LINE[notification.type] ?? 'Notification').toLowerCase()}`;
+  if (where === null) title = `${who} ${(TYPE_LINE[happened] ?? 'Notification').toLowerCase()}`;
   else title = thread ? `${who} replied in ${where}` : `${who} in ${where}`;
   let path: string | null = null;
   if (notification.communityId && notification.channelId) {
@@ -224,7 +230,7 @@ export function toInboxMention(notification: NotificationDto): InboxMention {
   return {
     id: notification.id,
     title,
-    preview: plainText(notification.message?.spans) || (TYPE_LINE[notification.type] ?? 'Notification'),
+    preview: plainText(notification.message?.spans) || (TYPE_LINE[happened] ?? 'Notification'),
     author,
     at: notification.createdAt,
     read: notification.read,

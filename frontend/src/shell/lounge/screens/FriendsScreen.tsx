@@ -243,7 +243,7 @@ function FriendList({ tab, friends, filter, instance, now, busy, onAdd, ...actio
   const shown = useMemo(() => inTab.filter((friend) => matchesFilter(friend, filter)), [inTab, filter]);
   const rows = useMemo(() => shown.map((friend) => ({ id: friend.id, label: friend.name, disabled: false })), [shown]);
   const list = useListFocus({ rows, selected: null });
-  if (inTab.length === 0) return <EmptyTab tab={tab} onAdd={onAdd} />;
+  if (inTab.length === 0) return <EmptyTab tab={friends.length === 0 ? 'all' : tab} onAdd={onAdd} />;
   if (shown.length === 0) return <NoMatch filter={filter} />;
   return (
     <Section title={instance} count={shown.length} dot={personColour(instance)}>
