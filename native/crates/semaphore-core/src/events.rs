@@ -951,6 +951,7 @@ impl State {
     /// One event from the server.
     pub fn apply_event(&mut self, name: &str, payload: serde_json::Value, now: u64) {
         let event = ServerEvent::decode(name, payload);
+        self.replay_voices_event(name);
         // Sounds play and stop by these (#1309). First: a deleted sound is still listed here.
         self.w4_sound_event(&event, now);
         // W5: each lane's own handling, before the shared rules below (which only invalidate).

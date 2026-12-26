@@ -1,0 +1,36 @@
+.tw{border-radius:20px;background:var(--fill);padding:4px 18px}
+table{width:100%;border-collapse:collapse;text-align:left}
+th,td{padding:13px 14px 13px 0;vertical-align:top;border-top:1px solid var(--hairline);line-height:1.35}
+thead th{border:0;font-size:16px;color:var(--textSecondary);font-weight:600}
+tbody th{font-weight:700}
+.need tr:first-child>*,.vs thead td{border:0}
+td small,th small{display:block;font-size:15px;color:var(--textSecondary);font-weight:500}
+.doc{padding:8px 24px 30px;display:grid;gap:30px}
+.doc>section,.doc>div{display:grid;gap:14px;scroll-margin-top:80px}
+.lead{max-width:40em}
+.note{background:var(--fill);border-radius:20px;padding:18px 20px;display:grid;gap:10px;align-content:start}
+.note h3{display:flex;gap:10px;align-items:center}
+.ch2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px}
+.ch2 ul{padding-left:20px;margin:0;display:grid;gap:8px}
+.ch2 li::marker{color:var(--accentText)}
+.warn h3 svg{color:var(--warning)}
+.doc p{max-width:44em}
+.doc .spot,.doc .ends{max-width:none}
+@media(max-width:760px){.doc{padding:6px 12px 24px;gap:26px}
+.tw{padding:4px 14px}}
+.hd{display:flex;justify-content:space-between;align-items:end;gap:16px}
+.hd .mar{margin-right:14px}
+.st{list-style:none;counter-reset:n;display:grid;gap:30px}
+.st>li{counter-increment:n;display:grid;grid-template-columns:42px minmax(0,1fr);gap:14px;scroll-margin-top:80px}
+.st>li::before{content:counter(n);width:42px;height:42px;border-radius:50%;background:var(--accent);color:var(--onAccent);display:grid;place-items:center;font:600 19px/1 Urbanist, UrbanistFallback, 'Segoe UI', sans-serif}
+.st h2{padding:6px 0 6px;font-size:23px}
+.st .tw{margin-top:10px}
+.st p+p{margin-top:8px}
+.need th{width:34%}
+@media(max-width:760px){.st>li{grid-template-columns:34px minmax(0,1fr);gap:10px}
+.st>li::before{width:34px;height:34px;font-size:17px}
+.st h2{padding-top:3px}
+.st .cmdw,.st .tw{margin-left:-44px}
+.need tr{display:grid;padding:10px 0;border-top:1px solid var(--hairline)}
+.need tr:first-child{border:0}
+.need th,.need td{border:0;padding:0;width:auto}}

@@ -80,6 +80,9 @@ const FIRST_CONNECT_INVALIDATES: &[&str] = &[
     keys::NOTIFICATION_COUNT,
     keys::NOTIFICATIONS,
     keys::DMS,
+    // Changes of who allows being recorded went unheard until the rooms were joined.
+    keys::VOICE_PRESENCE,
+    keys::DM_VOICE_PRESENCE,
 ];
 
 impl State {

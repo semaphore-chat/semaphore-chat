@@ -267,6 +267,22 @@ describe('Uploaded clips (e2e)', () => {
     expect(res.body).toMatchObject({ durationSeconds: 1200 });
   });
 
+  // Made by the desktop app's recorder: 1 s chosen, 3.5 s before it hidden
+  it('lists the length that plays of a clip with an edit list', async () => {
+    const body = await readFile(join(__dirname, 'fixtures/clip-edit-list.mp4'));
+    const fileId = await uploaded('maker', body);
+
+    const res = await register('maker', { fileId }).expect(201);
+
+    expect(res.body).toMatchObject({ durationSeconds: 1, hasThumbnail: true });
+    // It ends before the second the picture is normally taken at
+    await f
+      .http()
+      .get(`/api/file/${fileId}/thumbnail`)
+      .set('Authorization', f.bearer('maker'))
+      .expect(200);
+  });
+
   it.each(['aac', 'silent'])('takes the %s file', async (name) => {
     const fileId = await uploaded('maker', videos[name]);
 

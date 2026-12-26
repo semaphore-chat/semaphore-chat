@@ -1,0 +1,12 @@
+---
+import Icon from './Icon.astro';
+import { AREAS, OWN, PAGES, START, type PageKey } from '../data/pages';
+interface Props { current: PageKey }
+const { current } = Astro.props;
+const groups = [
+  ['Start here', START.map(([p, i]) => ({ p, i }))],
+  ['What it does', AREAS.map(([p, i]) => ({ p, i }))],
+  ['Run your own', OWN.map(([p, i]) => ({ p, i }))],
+] as const;
+---
+{groups.map(([heading, list]) => (<><h2>{heading}</h2>{list.map(({ p, i }) => <a class={`ch ${p === current ? 'on' : ''} `} href={PAGES[p].href} aria-current={p === current ? 'page' : undefined}><Icon name={i} /><span>{PAGES[p].channel}</span></a>)}</>))}

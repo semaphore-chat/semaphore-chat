@@ -1,0 +1,5 @@
+---
+interface Props { list: [string, number][] }
+const { list } = Astro.props;
+---
+<div class="res">{list.map(([e, n]) => <label class="re"><input type="checkbox" aria-label={`React with ${e}`} /><span aria-hidden="true">{e}</span><b class="a">{n}</b><b class="b">{n + 1}</b></label>)}</div>

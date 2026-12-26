@@ -18,8 +18,8 @@ mod video;
 pub use camera_test::CameraTest;
 pub use engine::{
     ConnectionQualityView, EngineChoices, EngineOptions, LiveKitEngine, MediaSnapshot, MicPreset,
-    RejoinPolicy, ReplayKeep, ReplayOptions, ReplaySnapshot, ReplayStatus, ShareLayerStats,
-    ShareSendStats, TestHold, TestPoint, TokenSource,
+    RejoinPolicy, ReplayKeep, ReplayOptions, ReplayRecorded, ReplaySnapshot, ReplayStatus,
+    ShareLayerStats, ShareSendStats, TestHold, TestPoint, TokenSource,
 };
 pub use input_test::InputTest;
 pub use replay::ReplayState;

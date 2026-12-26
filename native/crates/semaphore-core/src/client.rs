@@ -72,6 +72,10 @@ pub(crate) enum Effect {
     LeavePresence(String),
     /// The server should hear whether I'm deafened (`commands::voice`, the one sender of it).
     SendDeafen,
+    /// Tells the server whether this app keeps voices, until it has the latest.
+    SendReplayVoices,
+    /// Hands the engine who may be recorded.
+    ReplayRules,
     /// The session ended under a live call: the engine leaves the room. No presence call, because
     /// the session that would make it is gone.
     /// Carries the number of the call that ended: a join since has the engine now.
@@ -1095,6 +1099,8 @@ impl Core {
             Effect::ChannelBitrate => self.send_channel_bitrate(),
             Effect::ReadChannelBitrate => self.read_channel_bitrate().await,
             Effect::SendDeafen => self.send_deafen().await,
+            Effect::SendReplayVoices => self.send_replay_voices().await,
+            Effect::ReplayRules => self.hand_replay_rules(),
             Effect::Upload(nonce) => self.run_uploads(nonce).await,
             Effect::ReleaseSlot { message_id, .. } => self.release_slot(message_id).await,
             Effect::DropEmptyMessage { message_id, .. } => {

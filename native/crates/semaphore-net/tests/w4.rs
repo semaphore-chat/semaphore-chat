@@ -637,10 +637,7 @@ async fn the_buffer_records_previews_captures_everywhere_and_stops_with_the_shar
     let posted = core
         .capture_replay(CaptureRequest {
             minutes: ReplayMinutes::One,
-            trim: Some(semaphore_core::model::ReplayTrim {
-                start_seconds: 5,
-                end_seconds: 25,
-            }),
+            trim: Some(semaphore_core::model::ReplayTrim::seconds(5, 25)),
             destination: ClipDestination::Channel {
                 channel_id: id("cc-clips"),
             },
@@ -758,10 +755,10 @@ async fn a_trim_counts_from_the_buffers_start_and_download_only_keeps_nothing() 
     .await;
     let trimmed = |start_seconds, end_seconds| CaptureRequest {
         minutes: ReplayMinutes::One,
-        trim: Some(semaphore_core::model::ReplayTrim {
+        trim: Some(semaphore_core::model::ReplayTrim::seconds(
             start_seconds,
             end_seconds,
-        }),
+        )),
         destination: ClipDestination::Library,
         snapshot_id: None,
         name: None,
@@ -859,10 +856,7 @@ async fn a_buffer_previews_a_snapshot_and_queues_its_clips() {
     let job = core
         .queue_replay_capture(CaptureRequest {
             minutes: ReplayMinutes::One,
-            trim: Some(semaphore_core::model::ReplayTrim {
-                start_seconds: 10,
-                end_seconds: 40,
-            }),
+            trim: Some(semaphore_core::model::ReplayTrim::seconds(10, 40)),
             destination: ClipDestination::Library,
             snapshot_id: Some(snapshot.snapshot_id.clone()),
             name: None,

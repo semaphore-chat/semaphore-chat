@@ -2077,10 +2077,7 @@ async fn a_capture_is_checked_then_posted() {
     let rig = signed_in().await;
     let bad = CaptureRequest {
         minutes: ReplayMinutes::Five,
-        trim: Some(ReplayTrim {
-            start_seconds: 20,
-            end_seconds: 20,
-        }),
+        trim: Some(ReplayTrim::seconds(20, 20)),
         destination: ClipDestination::Library,
         snapshot_id: None,
         name: None,
@@ -2098,10 +2095,7 @@ async fn a_capture_is_checked_then_posted() {
         .core
         .capture_replay(CaptureRequest {
             minutes: ReplayMinutes::Five,
-            trim: Some(ReplayTrim {
-                start_seconds: 10,
-                end_seconds: 50,
-            }),
+            trim: Some(ReplayTrim::seconds(10, 50)),
             destination: ClipDestination::Channel {
                 channel_id: VOICE.into(),
             },
@@ -3047,10 +3041,7 @@ fn captured_answer(rig: &Rig) {
 fn trim(start_seconds: u32, end_seconds: u32) -> CaptureRequest {
     CaptureRequest {
         minutes: ReplayMinutes::One,
-        trim: Some(ReplayTrim {
-            start_seconds,
-            end_seconds,
-        }),
+        trim: Some(ReplayTrim::seconds(start_seconds, end_seconds)),
         destination: ClipDestination::Library,
         snapshot_id: None,
         name: None,
@@ -3076,6 +3067,24 @@ async fn a_trim_counts_from_the_buffers_start_however_long_the_preset() {
     // Past what the buffer holds: refused here.
     assert!(rig.core.capture_replay(trim(1190, 1210)).await.is_err());
     assert_eq!(rig.backend.w4.count("capture"), 1);
+}
+
+/// The server takes whole seconds: tenths go out around what was chosen, and under a second is
+/// refused here.
+#[tokio::test]
+async fn a_trim_in_tenths_is_sent_as_the_seconds_around_it() {
+    let rig = signed_in().await;
+    captured_answer(&rig);
+    let tenths = |start_ms, end_ms| CaptureRequest {
+        trim: Some(ReplayTrim { start_ms, end_ms }),
+        ..trim(0, 1)
+    };
+    assert!(rig.core.capture_replay(tenths(4_300, 5_200)).await.is_err());
+    assert_eq!(rig.backend.w4.count("capture"), 0);
+    rig.core.capture_replay(tenths(4_300, 9_100)).await.unwrap();
+    let body = capture_body(&rig);
+    assert_eq!(body["startSeconds"], json!(4));
+    assert_eq!(body["endSeconds"], json!(10));
 }
 
 #[tokio::test]
@@ -3153,13 +3162,7 @@ async fn a_trimmed_download_asks_for_the_range_not_the_preset() {
     rig.backend.w4.answer("stream", json!([1, 2, 3, 4]));
 
     rig.core
-        .download_replay(
-            ReplayMinutes::Five,
-            Some(ReplayTrim {
-                start_seconds: 10,
-                end_seconds: 40,
-            }),
-        )
+        .download_replay(ReplayMinutes::Five, Some(ReplayTrim::seconds(10, 40)))
         .await
         .unwrap();
 
@@ -3174,10 +3177,7 @@ async fn a_trimmed_download_asks_for_the_range_not_the_preset() {
     rig.core
         .download_replay_waiting(
             ReplayMinutes::Five,
-            Some(ReplayTrim {
-                start_seconds: 10,
-                end_seconds: 40,
-            }),
+            Some(ReplayTrim::seconds(10, 40)),
             Some(snapshot.into()),
             &Default::default(),
         )

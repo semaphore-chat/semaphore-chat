@@ -119,3 +119,28 @@ export function useSaveInstanceSettings(): { save(draft: InstanceSettingsDraft):
   );
   return { save, saving: mutation.isPending };
 }
+
+/** Instance admin > Sign-in: whether people may sign in another device with a code. Saved at once. */
+export function useDeviceLinkSignInSetting(): {
+  /** Undefined until known, or without the right to read the instance's settings. */
+  enabled: boolean | undefined;
+  set(enabled: boolean): Promise<void>;
+  saving: boolean;
+} {
+  const queryClient = useQueryClient();
+  const { settings } = useInstanceSettings();
+  const { mutateAsync, isPending } = useMutation({
+    ...instanceControllerUpdateSettingsMutation(),
+    onSuccess: (saved) => {
+      queryClient.setQueryData(instanceControllerGetSettingsOptions().queryKey, saved);
+      void queryClient.invalidateQueries({ queryKey: byOperation('instanceControllerGetPublicSettings') });
+    },
+  });
+  const set = useCallback(
+    async (enabled: boolean) => {
+      await mutateAsync({ body: { deviceLinkSignIn: enabled } });
+    },
+    [mutateAsync],
+  );
+  return { enabled: settings?.deviceLinkSignIn, set, saving: isPending };
+}

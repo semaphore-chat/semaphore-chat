@@ -585,7 +585,7 @@ class SettingsStoreTest {
 
     @Test
     fun coresSignInMethodsKeepTheirWordsAndTagOnlyAConnectedAccount() {
-        val words = SignInWords("Methods", "Failed", "Provider", "Connected", "Change", "Caption", "No settings", "Remove link")
+        val words = SignInWords("Methods", "Failed", "Provider", "Connected", "Change", "Caption", "No settings", "Remove link", "Code", "Hint")
         val view = SignInMethodsView(true, LoadState.Ready, "Set", "Not connected", false, null, "https://c.example/x")
         val content = (signInMethodsModel(view, words).content as Load.Ready).value
         assertNull(content.connected)
