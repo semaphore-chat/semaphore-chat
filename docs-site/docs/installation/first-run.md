@@ -27,7 +27,7 @@ See [Configuration](configuration.md#first-run-setup).
 
 The **server** (the docs also say instance) is your machine and everything on it. A **community** is one group on it, with its own channels, members and roles. What Discord calls a server is a community here.
 
-One server can hold several communities. Members see the ones they belong to; the server's owner can see all of them. Friends and direct messages work across communities.
+One server can hold several communities. Members see the ones they belong to; the server's owner can see all of them. Friends and direct messages work across communities. Being a moderator in one community gives no rights in another, and bans, timeouts and the moderation log belong to one community.
 
 1. Open **All communities** (in the dock at the edge of the window) and choose **Create a community**
 2. Enter a community name and optional description
