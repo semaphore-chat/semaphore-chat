@@ -102,6 +102,7 @@ describe('committed openapi.json', () => {
     'directMessageGroupId',
     'pendingAttachments',
     'replyToId',
+    'sealed',
     'spans',
   ];
 

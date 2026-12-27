@@ -1103,6 +1103,7 @@ impl Core {
             pending_attachments: None,
             reply_to_id: None,
             spans: wire_spans,
+            sealed: None,
         };
         let result = services
             .backend

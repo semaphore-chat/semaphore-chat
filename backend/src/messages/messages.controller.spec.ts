@@ -9,6 +9,7 @@ import { ReactionsService } from './reactions.service';
 import { WebsocketService } from '@/websocket/websocket.service';
 import { MessageFactory, UserFactory } from '@/test-utils';
 import { UpdateMessageDto } from './dto/update-message.dto';
+import type { MessageDto } from './dto/message-response.dto';
 import { AddReactionDto } from './dto/add-reaction.dto';
 import { RemoveReactionDto } from './dto/remove-reaction.dto';
 import { AddAttachmentDto } from './dto/add-attachment.dto';
@@ -912,6 +913,96 @@ describe('MessagesController', () => {
         'Failed to enqueue link preview processing on edit',
         expect.any(Error),
       );
+    });
+
+    it('passes a sealed edit straight through and queues no link preview', async () => {
+      const messageId = 'msg-sealed';
+      const updateDto: UpdateMessageDto = { sealed: 'AQID' };
+      const originalMessage = {
+        id: messageId,
+        directMessageGroupId: 'dm-group-123',
+        channelId: null,
+        attachments: [],
+      } as unknown as MessageDto;
+      const updatedMessage = {
+        id: messageId,
+        sealed: 'AQID',
+        revision: 1,
+      } as unknown as MessageDto;
+
+      service.findOne.mockResolvedValue(originalMessage);
+      service.updateSealed.mockResolvedValue({
+        message: updatedMessage,
+        changed: true,
+      });
+
+      const result = await controller.update(
+        messageId,
+        updateDto,
+        authorReq,
+        'session-1',
+      );
+
+      expect(service.assertFilesAttachable).not.toHaveBeenCalled();
+      expect(permissionsService.assertCanAttachFiles).not.toHaveBeenCalled();
+      expect(service.updateSealed).toHaveBeenCalledWith(
+        messageId,
+        updateDto,
+        'session-1',
+        'author-1',
+      );
+      expect(service.update).not.toHaveBeenCalled();
+      expect(websocketService.sendToRoom).toHaveBeenCalledTimes(1);
+      expect(linkPreviewsQueue.add).not.toHaveBeenCalled();
+      expect(result).toEqual(updatedMessage);
+    });
+
+    it('announces nothing for a sealed edit that changed nothing', async () => {
+      const stored = {
+        id: 'msg-same',
+        directMessageGroupId: 'dm-group-123',
+        attachments: [],
+        sealed: 'AQID',
+        revision: 1,
+      } as unknown as MessageDto;
+      service.findOne.mockResolvedValue(stored);
+      service.updateSealed.mockResolvedValue({
+        message: stored,
+        changed: false,
+      });
+
+      await expect(
+        controller.update(stored.id, { sealed: 'AQID' }, authorReq),
+      ).resolves.toEqual(stored);
+
+      expect(websocketService.sendToRoom).not.toHaveBeenCalled();
+    });
+
+    it('queues no link preview for a sealed message even with spans in the DTO', async () => {
+      const messageId = 'msg-sealed-spans';
+      const updateDto: UpdateMessageDto = {
+        spans: [
+          { type: 'PLAINTEXT', text: 'x' },
+        ] as unknown as UpdateMessageDto['spans'],
+      };
+      const originalMessage = {
+        id: messageId,
+        directMessageGroupId: 'dm-group-123',
+        channelId: null,
+        attachments: [],
+      } as unknown as MessageDto;
+      const updatedMessage = {
+        id: messageId,
+        sealed: 'AQID',
+        revision: 1,
+      } as unknown as MessageDto;
+
+      service.findOne.mockResolvedValue(originalMessage);
+      service.update.mockResolvedValue(updatedMessage);
+
+      await controller.update(messageId, updateDto, authorReq);
+
+      expect(linkPreviewsQueue.add).not.toHaveBeenCalled();
     });
 
     it('should handle DM group message updates', async () => {
