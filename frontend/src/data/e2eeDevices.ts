@@ -7,33 +7,42 @@
  */
 import { createContext, useContext, useSyncExternalStore } from 'react';
 import {
+  e2eeCancelTurn,
   e2eeDismiss,
   e2eeNo,
+  e2eeOpenChat,
   e2eeRemove,
   e2eeSendHistory,
   e2eeSignOut,
   e2eeStartOver,
+  e2eeTurn,
+  e2eeWriteReadable,
   e2eeYes,
   getE2eeSnapshot,
   subscribeE2ee,
   type E2eeSnapshot,
+  type E2eeWaiting,
 } from '../e2ee/device';
 import { MAX_ACTIVE_APPS } from '../e2ee/rules';
 import { getAccessTokenUserId } from '../utils/tokenService';
 
-export type { E2eeSnapshot, E2eeWaiting, ListProof, TapAnswer } from '../e2ee/device';
+export type { ChatView, E2eeSnapshot, E2eeWaiting, ListProof, RecordLine, TapAnswer } from '../e2ee/device';
+
+/** A waiting device and the session it waits with: a new sign-in of the device is asked about again. */
+export type SignIn = Pick<E2eeWaiting, 'id' | 'sessionId'>;
+const signInKey = ({ id, sessionId }: SignIn) => `${id}|${sessionId ?? ''}`;
 
 /** What this tab remembers about one user until it is reloaded. */
 export class QuestionMemory {
-  /** Questions closed without an answer: they don't open by themselves again. */
+  /** Questions closed: they don't open by themselves again. */
   private closed = new Set<string>();
   private asked: string | null = null;
   private listeners = new Set<() => void>();
   private version = 0;
   /** Devices said yes to that are not on the list yet, with their names. */
   readonly yes = new Map<string, string>();
-  /** Devices said no to that may still be waiting: no yes is offered for them. */
-  readonly no = new Set<string>();
+  /** Sign-ins said no to that may still be waiting: no yes is offered for them. */
+  private no = new Set<string>();
   /** Notices already shown, by device of this browser and number: the numbers start over. */
   readonly shown = new Set<string>();
 
@@ -49,19 +58,27 @@ export class QuestionMemory {
     return this.asked;
   }
 
-  isClosed(device: string): boolean {
-    return this.closed.has(device);
+  isClosed(sign: SignIn): boolean {
+    return this.closed.has(signInKey(sign));
   }
 
-  close(device: string): void {
-    this.closed.add(device);
-    if (this.asked === device) this.asked = null;
+  close(sign: SignIn): void {
+    this.closed.add(signInKey(sign));
+    if (this.asked === sign.id) this.asked = null;
     this.changed();
+  }
+
+  declined(sign: SignIn): boolean {
+    return this.no.has(signInKey(sign));
+  }
+
+  decline(sign: SignIn): void {
+    this.no.add(signInKey(sign));
   }
 
   /** "Answer" in Settings. */
   ask(device: string): void {
-    this.closed.delete(device);
+    for (const key of this.closed) if (key.startsWith(`${device}|`)) this.closed.delete(key);
     this.asked = device;
     this.changed();
   }
@@ -82,6 +99,10 @@ export interface E2eeSource {
   remove: typeof e2eeRemove;
   sendHistory: typeof e2eeSendHistory;
   startOver: typeof e2eeStartOver;
+  turn: typeof e2eeTurn;
+  cancelTurn: typeof e2eeCancelTurn;
+  writeReadable: typeof e2eeWriteReadable;
+  openChat: typeof e2eeOpenChat;
   memory: QuestionMemory;
 }
 
@@ -98,6 +119,10 @@ const ENGINE: E2eeSource = {
   remove: e2eeRemove,
   sendHistory: e2eeSendHistory,
   startOver: e2eeStartOver,
+  turn: e2eeTurn,
+  cancelTurn: e2eeCancelTurn,
+  writeReadable: e2eeWriteReadable,
+  openChat: e2eeOpenChat,
   get memory() {
     const user = getAccessTokenUserId();
     if (user !== null && user !== rememberedFor) {

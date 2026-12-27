@@ -10,5 +10,6 @@ export const MAX_RECORDS = 1000;
 export const MAX_BAD_KEYS = 1000;
 export const MAX_REMOVING = 1024;
 export const MAX_ADDING = 10;
+export const MAX_REFUSED = 20;
 export const MAX_ENTRIES = 1024;
 export const MAX_ACTIVE_APPS = 10;

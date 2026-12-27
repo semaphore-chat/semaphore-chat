@@ -105,6 +105,7 @@ const MAX_RECORDS: usize = 1000;
 const MAX_BAD_KEYS: usize = 1000;
 const MAX_REMOVING: usize = 1024;
 const MAX_ADDING: usize = 10;
+const MAX_REFUSED: usize = 20;
 
 /// A field that may be `null` but not missing.
 fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {
@@ -201,6 +202,11 @@ pub struct Own {
     pub removing: Vec<Removing>,
     /// Devices that got a yes and are not on the list, with "show older messages".
     pub adding: BTreeMap<Id, bool>,
+    /// Devices this person said no to, the oldest first. One that an accepted list of mine names
+    /// as active is removed, until the list shows that, a yes is given here or the list is
+    /// started over without it. A state without this reads as none.
+    #[serde(default)]
+    pub refused: Vec<Id>,
     /// Tries per key whose own seal did not open.
     pub bad_seals: BTreeMap<Mark, u64>,
 }
@@ -689,6 +695,8 @@ pub enum Answer {
     None,
     /// The screen was old: draw it again.
     Stale,
+    /// The chat is held with somebody else than the one named. Nothing changed; the screen stops.
+    OtherPerson,
     LastDevice,
     /// The app ends this device's session now. Nothing is kept to do it later.
     SignOut,
@@ -736,6 +744,7 @@ impl State {
                 starting: None,
                 removing: Vec::new(),
                 adding: BTreeMap::new(),
+                refused: Vec::new(),
                 bad_seals: BTreeMap::new(),
             },
             people: BTreeMap::new(),
@@ -817,7 +826,24 @@ impl State {
         Unsaved::new(self, answer)
     }
 
+    /// A send or a tap that names somebody else than the one the chat is held with.
+    fn names_another(&self, event: &Event) -> bool {
+        let (Event::TapTurn { chat, with, .. }
+        | Event::TapCancelTurn { chat, with }
+        | Event::TapWriteReadable { chat, with, .. }
+        | Event::Write { chat, with, .. }) = event
+        else {
+            return false;
+        };
+        self.chats
+            .get(chat)
+            .is_some_and(|held| !held.with.is_empty() && held.with != *with)
+    }
+
     fn event(&mut self, event: Event) -> Answer {
+        if self.names_another(&event) && !off("other_person_stops") {
+            return Answer::OtherPerson;
+        }
         match event {
             Event::Lists {
                 user,
@@ -961,6 +987,7 @@ impl State {
 
     /// 2.2, "Goals make tasks": at the end of every event.
     fn goals(&mut self) {
+        self.refusals();
         let mut wanted = Vec::new();
         if self.readable_keys() {
             for device in self.removing_active() {

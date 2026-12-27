@@ -133,6 +133,12 @@ export interface Own {
   starting: number | null;
   removing: Removing[];
   adding: StringMap<boolean>;
+  /**
+   * Devices this person said no to, the oldest first. One that an accepted list of mine names as
+   * active is removed, until the list shows that, a yes is given here or the list is started over
+   * without it.
+   */
+  refused: Id[];
   bad_seals: StringMap<number>;
 }
 
@@ -454,6 +460,8 @@ export type Event =
 export type Answer =
   | { readonly type: 'none' }
   | { readonly type: 'stale' }
+  /** The chat is held with somebody else than the one named: nothing changed. */
+  | { readonly type: 'other_person' }
   | { readonly type: 'last_device' }
   | { readonly type: 'sign_out' }
   | { readonly type: 'session_only' }

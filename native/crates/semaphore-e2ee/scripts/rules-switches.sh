@@ -140,5 +140,15 @@ off_record_keeps_hold case
 stale_while_turning_on case
 contact_is_kept case
 note_in_order_of_contact case
+other_person_stops case
+no_is_remembered case
+refused_is_removed case
+refused_kept_until_signed case
+yes_ends_refusal case
+removal_ends_refusal case
+start_over_ends_refusal case
+refused_oldest_goes case
+no_never_for_itself case
+refusal_removes_apps_only case
 SWITCHES
 exit "$missed"

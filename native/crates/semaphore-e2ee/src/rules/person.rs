@@ -384,6 +384,18 @@ impl State {
         if started_anew.is_some() {
             self.own.removing.clear();
         }
+        // A list started over without a refused device ends the No.
+        let newer = self.people.get(&user).and_then(Person::newest);
+        if mine
+            && let Some(new) = newer
+            && (started_anew.is_some()
+                || before
+                    .as_ref()
+                    .is_some_and(|old| new.generation > old.generation))
+            && !off("start_over_ends_refusal")
+        {
+            self.own.refused.retain(|device| new.names(device));
+        }
         if mine && !server.is_empty() && !off("start_list_goes") {
             self.drop_tasks(|action| matches!(action, Action::StartList { proof: false, .. }));
         }

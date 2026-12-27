@@ -194,10 +194,74 @@ describe('the tap', () => {
     expect(await a.no(device)).toEqual({ type: 'none' });
     expect(server.newest()!.active).toHaveLength(1);
     expect(server.sessions.has(sessionB)).toBe(false);
-    // Off the list: a second no has nothing to look up
+    // Off the list: a second no reads again and changes nothing
     const reads = server.count('me');
     expect(await a.no(device)).toEqual({ type: 'none' });
-    expect(server.count('me')).toBe(reads);
+    expect(server.count('me')).toBeGreaterThan(reads);
+    expect(server.newest()!.active).toHaveLength(1);
+  });
+
+  it('no to a device a list read after it does not name says so', async () => {
+    const { a, device } = await pair();
+    const reads = server.count('me');
+    expect(await a.no(device)).toEqual({ type: 'unlisted' });
+    expect(server.count('me')).toBeGreaterThan(reads);
+  });
+
+  /** Two listed devices; a third waits and is let in by the second, unheard by the first. */
+  async function letInElsewhere() {
+    const made = await pair();
+    const { a, b, device } = made;
+    await yes(a, device, false);
+    await until(a, (s) => s.devices.length === 2);
+    b.nudge();
+    await until(b, (s) => listed(s) && s.devices.length === 2);
+    const session = server.signIn();
+    await until(browser().tab(session), waiting);
+    await eventually(() => server.devices.size === 3);
+    a.nudge();
+    b.nudge();
+    const newest = (await until(a, (s) => s.waiting.length === 1)).waiting[0].id;
+    await until(b, (s) => s.waiting.length === 1);
+    await yes(b, newest, false);
+    await eventually(() => server.newest()!.active.length === 3);
+    return { ...made, session, newest };
+  }
+
+  it('no takes off the list a device another one let in meanwhile', async () => {
+    const { a, session, newest } = await letInElsewhere();
+    expect(await a.no(newest)).toEqual({ type: 'none' });
+    expect(server.newest()!.active).toHaveLength(2);
+    expect(server.sessions.has(session)).toBe(false);
+  });
+
+  it('a no that could not be carried out is carried out later, after a restart too', async () => {
+    const { a, first, sessionA, newest } = await letInElsewhere();
+    server.faults.set('addEntries', Array.from({ length: 50 }, () => ({ ok: false, status: 503, code: null }) as const));
+    expect(await a.no(newest)).toMatchObject({ type: 'refused' });
+    expect(own((await stored(first)).state).refused).toEqual([newest]);
+    await a.stop();
+    server.faults.clear();
+    first.tab(sessionA);
+    await eventually(() => server.newest()!.active.length === 2);
+  });
+
+  it('a no given before the list could be read is carried out when it is', async () => {
+    const { a, newest } = await letInElsewhere();
+    server.faults.set('me', [{ ok: false, status: 503, code: null }]);
+    expect(await a.no(newest)).toEqual({ type: 'none' });
+    a.nudge();
+    await eventually(() => server.newest()!.active.length === 2);
+  });
+
+  it('no says only the session ended from a browser that cannot remove', async () => {
+    const { b, sessionA } = await pair();
+    await b.startOver(null);
+    const [listedRow] = [...server.devices.values()].filter((row) => row.status === 'listed');
+    server.sessions.set(sessionA, USER);
+    expect(await b.no(listedRow.id)).toEqual({ type: 'session_only' });
+    expect(server.sessions.has(sessionA)).toBe(false);
+    expect(server.newest()!.active).toHaveLength(1);
   });
 
   /** A yes whose entry gets no answer, sent to the server or not, and is not tried again by itself. */
@@ -235,7 +299,7 @@ describe('the tap', () => {
   it.each([true, false])('no takes back an entry that did not get through (list read: %s)', async (read) => {
     const { engine, device, sessionB } = await unanswered(false);
     if (!read) server.faults.set('me', [{ ok: false, status: 503, code: null }]);
-    expect(await engine.no(device)).toMatchObject({ type: read ? 'none' : 'refused' });
+    expect(await engine.no(device)).toEqual({ type: read ? 'unlisted' : 'none' });
     // A failed read holds the tasks up until something is new
     engine.nudge();
     await eventually(() => !server.sessions.has(sessionB));

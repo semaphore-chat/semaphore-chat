@@ -49,6 +49,12 @@ export class FakeServer {
   /** The tabs that hear the server's events. */
   readonly told = new Set<DeviceEngine>();
   private nextSession = 0;
+  /** The on/off records of each DM, as the server has them. */
+  records = new Map<string, { bytes: string; time: string }[]>();
+  /** The two people of each DM. */
+  dms = new Map<string, [string, string]>();
+  /** A server that sends the records in another order. */
+  reorder: ((records: string[]) => string[]) | null = null;
 
   signIn(user = USER): string {
     const id = `5e551000-0000-4000-8000-${String(++this.nextSession).padStart(12, '0')}`;
@@ -180,7 +186,69 @@ export class FakeServer {
         ),
       endSession: (id) =>
         call('endSession', async () => (this.sessions.delete(id) ? ok({}) : no(404))),
+      records: (chat) => call('records', async () => ok(this.log(chat))),
+      postRecords: (chat, records) =>
+        call('postRecords', (user) => this.oneAtATime(() => this.postRecords(user, chat, records))),
+      postKey: () => call('postKey', async () => no(400)),
+      deleteSeal: (ref, device) =>
+        call('deleteSeal', async () => {
+          const key = this.keys.find((item) => item.ref === ref);
+          return key?.seals.delete(device) ? ok(undefined) : no(404);
+        }),
     };
+  }
+
+  /** A DM between two users. */
+  dm(chat: string, first = USER, second = OTHER_USER): void {
+    this.dms.set(chat, [first, second]);
+  }
+
+  log(chat: string) {
+    const held = this.records.get(chat) ?? [];
+    const records = held.map((one) => one.bytes);
+    return { records: this.reorder ? this.reorder(records) : records, times: held.map((one) => one.time) };
+  }
+
+  /** As the real server does, with the shared record reader. */
+  private async postRecords(
+    user: string,
+    chat: string,
+    encoded: string[],
+  ): Promise<Reply<{ records: string[]; times: string[] }>> {
+    const people = this.dms.get(chat);
+    if (!people?.includes(user)) return no(403, 'FORBIDDEN');
+    const held = this.records.get(chat) ?? [];
+    this.records.set(chat, held);
+    const stale = (): Reply<never> => ({ ok: false, status: 409, code: 'E2EE_CHANGE_STALE', body: this.log(chat) });
+    for (const text of encoded) {
+      const data = bytes(text);
+      const number = e2ee.readU32BE(data, 19);
+      if (held[number - 1]) {
+        if (held[number - 1].bytes === text) continue;
+        return stale();
+      }
+      if (number !== held.length + 1) return stale();
+      const previous = held[held.length - 1];
+      const read = await e2ee.readRecord(data, {
+        chat: e2ee.uuidToBytes(chat) as e2ee.ChatId,
+        people: [userBytes(people[0]), userBytes(people[1])],
+        previous: previous
+          ? ({ number: held.length, hash: await e2ee.hash('record hash', bytes(previous.bytes)) } as e2ee.Record)
+          : null,
+        lists: people.flatMap((one) => this.lists.get(one) ?? []),
+      });
+      if ('outcome' in read) {
+        if (read.outcome === 'waiting') {
+          return { ok: false, status: 409, code: 'E2EE_SIGNER_UNKNOWN', body: this.log(chat) };
+        }
+        return read.step === 2 ? stale() : no(400);
+      }
+      if (read.kind === 'on' && people.some((one) => !this.newest(one))) {
+        return no(409, 'E2EE_PEOPLE_NOT_READY');
+      }
+      held.push({ bytes: text, time: new Date(1_700_000_000_000 + held.length * 1000).toISOString() });
+    }
+    return ok(this.log(chat));
   }
 
   private listDto(user: string, list: e2ee.DeviceList) {

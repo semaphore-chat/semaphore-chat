@@ -9,7 +9,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { e2ee } from '@semaphore-chat/shared';
+import { e2ee, ErrorCode } from '@semaphore-chat/shared';
 import { E2eeDeviceStatus, Prisma } from '@prisma/client';
 import { assertNotBlockedInDm } from '@/common/utils/user-block.utils';
 import { DatabaseService } from '@/database/database.service';
@@ -881,6 +881,10 @@ export class E2eeKeysService {
     if (!row || row.sessionId !== sessionId) {
       throw new BadRequestException(
         'The session does not stand on this device',
+        {
+          description: 'Bad Request',
+          errorCode: ErrorCode.E2EE_SESSION_NOT_ON_DEVICE,
+        },
       );
     }
     if (row.role !== ROLE_APP || row.status !== E2eeDeviceStatus.LISTED) {

@@ -28,15 +28,22 @@ import {
 import {
   apply,
   askAbout,
+  chat as chatOf,
   consentFactOf,
   listFactOf,
   mayHandOver,
+  mode,
+  nobodyCanRead,
   newState,
   note,
   noteOwed,
+  chatIds,
+  finishing,
   noteFactOf,
   own,
   person,
+  seen,
+  counts,
   stoppedBy,
   todo,
   type Action,
@@ -45,12 +52,30 @@ import {
   type Event,
   type Head,
   type List,
+  type Point,
   type State,
   type Task,
 } from '../rules';
 import type { DeviceApi, ListProof, Reply } from './api';
 import {
+  boundedApi,
+  CHAT_CALL_MS,
+  deleteOwnSeal,
+  fetchRecords,
+  handBackEntries,
+  handBackList,
+  handBackRecords,
+  refusal,
+  signRecord,
+  takeHeader,
+  type ChatHost,
+  type Outcome,
+  type TabHeader,
+} from './chatTasks';
+import { ListBook, sameLists, type AcceptedPeople } from './lists';
+import {
   OFF_SNAPSHOT,
+  type ChatView,
   type E2eeDevice,
   type E2eeSnapshot,
   type E2eeWaiting,
@@ -61,6 +86,7 @@ import {
   StaleStateError,
   type DeviceStore,
   type HistoryMarks,
+  type ListBytes,
   type Loaded,
   type RecordPatch,
   type Registration,
@@ -83,6 +109,13 @@ export const SIGN_OUT_SERVER_MS = 3_000;
 export const HISTORY_BATCH = 300;
 const KEY_REFS_PER_READ = 100;
 
+/** The most headers and messages of other tabs that wait. */
+const MAX_HEADERS = 500;
+const MAX_UNANSWERED = 200;
+/** The most open chats a tab remembers, to have them read again. */
+export const MAX_OPEN_CHATS = 50;
+
+
 export interface EngineDeps {
   readonly userId: string;
   readonly store: DeviceStore;
@@ -99,20 +132,9 @@ export interface EngineDeps {
   /** How long sign-out waits for the server. */
   readonly signOutServer?: number;
   readonly historyBatch?: number;
+  /** How long a call about a chat may take. */
+  readonly callTimeout?: number;
 }
-
-type Outcome =
-  /** The task is done: tell the rules. */
-  | 'done'
-  /** An event did it already, or it has to be seen again. */
-  | 'handled'
-  /** A part is done: the rest at once. */
-  | 'more'
-  /** No answer, or one to try again later. */
-  | 'retry'
-  /** What the server has can't be read: only something new looks again. */
-  | 'wait'
-  | { readonly failed: string };
 
 interface Retry {
   attempts: number;
@@ -141,10 +163,58 @@ type Tap =
   | { what: 'sign_out'; choice: SignOutChoice }
   | { what: 'remove'; devices: readonly string[] }
   | { what: 'history'; device: string }
-  | { what: 'start_over'; proof: ListProof | null };
+  | { what: 'start_over'; proof: ListProof | null }
+  | { what: 'turn'; chat: string; with: string; on: boolean }
+  | { what: 'cancel_turn'; chat: string; with: string }
+  | { what: 'write_readable'; chat: string; with: string; record: Point | null }
+  | ChatNote;
+
+/** What a tab only tells the one that does the work; told again until it was heard. */
+type ChatNote =
+  | { what: 'open_chat'; chat: string; with: string }
+  | { what: 'headers'; chat: string; with: string; headers: readonly string[] };
+
+const isNote = (tap: Tap): tap is ChatNote => tap.what === 'open_chat' || tap.what === 'headers';
+
+/** What this code can carry out; another tab may run newer code, and gets no answer for the rest. */
+const KNOWN_TAPS: Readonly<Record<Tap['what'], true>> = {
+  yes: true,
+  no: true,
+  dismiss: true,
+  sign_out: true,
+  remove: true,
+  history: true,
+  start_over: true,
+  turn: true,
+  cancel_turn: true,
+  write_readable: true,
+  open_chat: true,
+  headers: true,
+};
+
+/** The tasks that post to a chat: their pauses are by kind and chat, not by task. */
+const postsTo = (action: Action): string | null =>
+  action.type === 'hand_back_records' || action.type === 'sign_record' ? action.chat : null;
+
+const pauseKey = (task: Task): string => {
+  const chat = postsTo(task.do);
+  return chat === null ? `task:${task.id}` : `${task.do.type}:${chat}`;
+};
+
+/** A time of the server's as this app writes it, or null for what is none. */
+function timeOf(text: string | undefined): string | null {
+  const at = text === undefined ? NaN : Date.parse(text);
+  return Number.isNaN(at) ? null : new Date(at).toISOString();
+}
+
+/** The parts of a stored state the engine picks things by. */
+interface StoredShape {
+  people: AcceptedPeople;
+}
 
 type Followed =
-  | { type: 'snapshot'; snapshot: E2eeSnapshot }
+  /** `from`: which tab does the work, so that a new one is noticed. */
+  | { type: 'snapshot'; snapshot: E2eeSnapshot; from?: string }
   | { type: 'hello' }
   /** A following tab hands a tap to the one that does the work; `request` matches the answer to it. */
   | { type: 'tap'; request: string; tap: Tap; until: number }
@@ -193,11 +263,12 @@ const WAITS_FOR: Readonly<Record<Action['type'], readonly Action['type'][]>> = {
   fetch_records: [],
   seal_history: [],
   remove_entry: [],
-  hand_back_entries: [],
-  hand_back_list: [],
-  hand_back_records: [],
-  sign_record: [],
-  delete_own_seal: [],
+  hand_back_entries: ['new_keys'],
+  hand_back_list: ['new_keys'],
+  // The server has to know the signer's list before it takes a record of theirs
+  hand_back_records: ['new_keys', 'register', 'hand_back_list', 'hand_back_entries'],
+  sign_record: ['new_keys', 'register'],
+  delete_own_seal: ['new_keys', 'register'],
   tell: [],
 };
 
@@ -216,13 +287,6 @@ function cuttable(api: DeviceApi, cut: () => Promise<void>): DeviceApi {
     wrapped[name] = (...args: unknown[]) => Promise.race([send(...args), cut().then(() => NO_ANSWER)]);
   }
   return wrapped as unknown as DeviceApi;
-}
-
-/** A refusal goes to the rules; anything else is tried again. */
-function refusal(reply: Reply<unknown> & { ok: false }): Outcome {
-  const { status, code } = reply;
-  if (status === null || status === 401 || status === 429 || status >= 500) return 'retry';
-  return { failed: code ?? String(status) };
 }
 
 export class DeviceEngine {
@@ -263,6 +327,41 @@ export class DeviceEngine {
   /** The one look at the clock of this turn. */
   private now = 0;
 
+  // The chat half
+  private readonly host: ChatHost;
+  private readonly book = new ListBook();
+  /** The stored state's text, and the list bytes beside it. */
+  private text: string | null = null;
+  /** The people of a stored state, and the part of its text they were read from. */
+  private parsed: { part: string; people: AcceptedPeople } | null = null;
+  private listBytes: ListBytes = {};
+  /** Who the other person of a chat is, as a tab said, where the state can't. */
+  private withOf = new Map<string, string>();
+  /** Chats whose records are to be read; the mark is new with every wish. */
+  private wanted = new Map<string, object>();
+  private checkedChats = new Set<string>();
+  /** Counts the connections of the tab that does the work. */
+  private connection = 0;
+  /**
+   * Open chats and their other person: this tab's own, and in the tab that does the work also
+   * those other tabs named.
+   */
+  private opened = new Map<string, string>();
+  /** When the server stored each held record, by chat and the record's bytes. */
+  private times = new Map<string, Map<string, string>>();
+  /** The most records of each chat that ever passed the check. */
+  private longest = new Map<string, number>();
+  /** The newest generation the server showed of each person. */
+  private served = new Map<string, number>();
+  private headerQueue: TabHeader[] = [];
+  private readonly tab = crypto.randomUUID();
+  /** The tab whose snapshots this one follows. */
+  private leader: string | undefined;
+  /** Notes no tab that does the work has heard yet. */
+  private unheard = new Map<string, { note: ChatNote }>();
+  private sending = new Set<string>();
+  private unanswered = false;
+
   private snapshot: E2eeSnapshot = { ...OFF_SNAPSHOT, phase: 'starting' };
   private listeners = new Set<() => void>();
   private channel: BroadcastChannel | null = null;
@@ -282,7 +381,70 @@ export class DeviceEngine {
     this.user = uuidBytes(deps.userId) as e2ee.UserId;
     this.pauses = deps.pauses ?? RETRY_PAUSES_MS;
     this.renewCut();
-    this.api = cuttable(deps.api, () => this.cut);
+    this.api = boundedApi(cuttable(deps.api, () => this.cut), deps.callTimeout ?? CHAT_CALL_MS);
+    this.host = this.chatHost();
+  }
+
+  private chatHost(): ChatHost {
+    return {
+      userId: this.deps.userId,
+      api: this.api,
+      book: this.book,
+      state: () => this.state,
+      keys: () => this.keys,
+      people: () => (this.text === null ? {} : this.peopleOf(this.text)),
+      change: (event) => this.change(event),
+      readPerson: (userId) => (userId === this.deps.userId ? this.sync() : this.readOther(userId)),
+      withUser: (chat) => this.withUser(chat),
+      stamp: (chat) => {
+        const connection = this.connection;
+        const wish = this.wanted.get(chat);
+        return () => this.connection === connection && this.wanted.get(chat) === wish;
+      },
+      took: (chat, log, accepted, current) => {
+        if (current) this.checkedChats.add(chat);
+        // Only a log longer than any before ends the pauses: any other answer can be had at will
+        if (accepted > (this.longest.get(chat) ?? 0)) {
+          this.longest.set(chat, accepted);
+          this.retries.delete(`hand_back_records:${chat}`);
+          this.retries.delete(`sign_record:${chat}`);
+        }
+        this.keepTimes(chat, log.records, log.times);
+      },
+      registerAgain: () => {
+        this.registered = null;
+        this.refusedSession = null;
+      },
+    };
+  }
+
+  /** Times are kept for the records held, and only those that are times. */
+  private keepTimes(chat: string, records: readonly string[], times: readonly string[] | undefined): void {
+    const sent = new Map(records.map((bytes, at) => [bytes, timeOf(times?.[at])]));
+    const before = this.times.get(chat);
+    const kept = new Map<string, string>();
+    for (const record of (this.state && chatOf(this.state, chat)?.records) ?? []) {
+      const time = sent.get(record.bytes) ?? before?.get(record.bytes);
+      if (time) kept.set(record.bytes, time);
+    }
+    this.times.set(chat, kept);
+  }
+
+  /** Reading the whole state is slow with long lists: not while the text of its people stays. */
+  private peopleOf(text: string): AcceptedPeople {
+    // All of `people` is between these two; without them the whole text is compared
+    const from = text.indexOf('"people":');
+    const to = text.indexOf('"chats":', from);
+    const part = from >= 0 && to > from ? text.slice(from, to) : text;
+    if (this.parsed?.part !== part) {
+      this.parsed = { part, people: (JSON.parse(text) as StoredShape).people };
+    }
+    return this.parsed.people;
+  }
+
+  private withUser(chat: string): string | null {
+    const held = this.state === null ? '' : (chatOf(this.state, chat)?.with ?? '');
+    return held || (this.withOf.get(chat) ?? null);
   }
 
   private renewCut(): void {
@@ -364,6 +526,137 @@ export class DeviceEngine {
     return this.tap({ what: 'dismiss', id });
   }
 
+  /** Turn encryption on or off in a chat. */
+  setEncryption(chat: string, withUser: string, on: boolean): Promise<TapAnswer | null> {
+    return this.tap({ what: 'turn', chat, with: withUser, on });
+  }
+
+  cancelTurn(chat: string, withUser: string): Promise<TapAnswer | null> {
+    return this.tap({ what: 'cancel_turn', chat, with: withUser });
+  }
+
+  /** See `e2eeWriteReadable`. */
+  writeReadable(chat: string, withUser: string, record: Point | null): Promise<TapAnswer | null> {
+    return this.tap({ what: 'write_readable', chat, with: withUser, record });
+  }
+
+  openChat(chat: string, withUser: string): void {
+    this.remember(chat, withUser);
+    this.note({ what: 'open_chat', chat, with: withUser });
+  }
+
+  private remember(chat: string, withUser: string): void {
+    this.opened.delete(chat);
+    this.opened.set(chat, withUser);
+    if (this.opened.size > MAX_OPEN_CHATS) this.opened.delete(this.opened.keys().next().value!);
+  }
+
+  /** The tab that does the work gets the server's event itself; only it reads. */
+  recordsChanged(chat: string): void {
+    if (!this.leading) return;
+    this.checkedChats.delete(chat);
+    this.wanted.set(chat, {});
+    this.retries.delete(`records:${chat}`);
+    this.wake();
+  }
+
+  headers(chat: string, withUser: string, headers: readonly string[]): void {
+    if (headers.length > 0) this.note({ what: 'headers', chat, with: withUser, headers });
+  }
+
+  /**
+   * A new connection. In the tab that does the work, what was read of chats is read again; another
+   * tab only says which chats it has open.
+   */
+  reconnected(): void {
+    if (!this.leading) {
+      this.sayOpen();
+      return;
+    }
+    this.connection += 1;
+    this.checkedChats.clear();
+    for (const chat of this.opened.keys()) {
+      this.wanted.set(chat, {});
+      this.retries.delete(`records:${chat}`);
+    }
+    this.nudge();
+  }
+
+  private sayOpen(): void {
+    for (const [chat, withUser] of [...this.opened]) {
+      this.note({ what: 'open_chat', chat, with: withUser });
+    }
+  }
+
+  /** The tab is looked at again: tell the leading tab what it has not heard. */
+  resume(): void {
+    if (this.snapshot.phase !== 'follower') return;
+    for (const key of this.unheard.keys()) void this.tell(key);
+  }
+
+  private note(note: ChatNote): void {
+    if (this.halted || this.stopping.signal.aborted) return;
+    if (this.leading) {
+      this.takeNote(note);
+      return;
+    }
+    // Kept until it was heard, also while it is not yet known who does the work
+    const key = JSON.stringify(note);
+    this.unheard.set(key, { note });
+    if (this.unheard.size > MAX_UNANSWERED) this.unheard.delete(this.unheard.keys().next().value!);
+    if (this.snapshot.phase === 'follower') void this.tell(key);
+  }
+
+  private async tell(key: string): Promise<void> {
+    const told = this.unheard.get(key);
+    if (told === undefined || this.sending.has(key)) return;
+    this.sending.add(key);
+    const answer = await this.tap(told.note);
+    this.sending.delete(key);
+    if (this.stopping.signal.aborted || this.leading) return;
+    // Heard only when the other tab says it did what was asked
+    if (answer?.type !== 'none') {
+      this.setUnanswered(true);
+      return;
+    }
+    if (this.unheard.get(key) !== told) {
+      // Said again while it was being told
+      void this.tell(key);
+      return;
+    }
+    this.unheard.delete(key);
+    if (this.unheard.size === 0) this.setUnanswered(false);
+  }
+
+  private setUnanswered(unanswered: boolean): void {
+    this.unanswered = unanswered;
+    if (this.snapshot.phase === 'follower') this.publishAs({ ...this.snapshot, unanswered });
+  }
+
+  private takeNote(note: ChatNote): void {
+    if (note.what === 'headers') {
+      const { chat, with: withUser } = note;
+      this.headerQueue.push(...note.headers.map((header) => ({ chat, with: withUser, header })));
+      for (const dropped of this.headerQueue.splice(0, this.headerQueue.length - MAX_HEADERS)) {
+        this.retries.delete(`header:${dropped.header}`);
+      }
+    } else {
+      const held = this.state === null ? '' : (chatOf(this.state, note.chat)?.with ?? '');
+      // The screen sees who the chat is held with, and a send answers `other_person`
+      if (held !== '' && held !== note.with) {
+        logger.warn('[e2ee] a chat was opened with another person than it is held with');
+        return;
+      }
+      this.withOf.set(note.chat, note.with);
+      this.remember(note.chat, note.with);
+      this.retries.delete(`records:${note.chat}`);
+      if (!this.checkedChats.has(note.chat) && !this.wanted.has(note.chat)) {
+        this.wanted.set(note.chat, {});
+      }
+    }
+    this.wake();
+  }
+
   /** See `e2eeSignOut`. */
   signOut(choice: SignOutChoice): Promise<TapAnswer | null> {
     return this.tap({ what: 'sign_out', choice });
@@ -402,6 +695,11 @@ export class DeviceEngine {
 
   /** Carry out a tap here. */
   private take(tap: Tap, until: number): Promise<TapAnswer | null> {
+    if (isNote(tap)) {
+      if (!this.leading) return Promise.resolve(null);
+      this.takeNote(tap);
+      return Promise.resolve({ type: 'none' });
+    }
     const change = (event: Event) => this.change(event, {}, true, until);
     const leaving = tap.what === 'sign_out';
     if (leaving) this.interrupt();
@@ -411,6 +709,15 @@ export class DeviceEngine {
       if (tap.what === 'history') return this.historyOnTap(tap.device, change);
       if (tap.what === 'start_over') return this.startOverOnTap(tap.proof, change);
       if (tap.what === 'no') return this.noOnTap(tap.device, change);
+      if (tap.what === 'turn' || tap.what === 'cancel_turn' || tap.what === 'write_readable') {
+        this.withOf.set(tap.chat, tap.with);
+        const to = { chat: tap.chat, with: tap.with };
+        // The person asks: not held back by what was tried before
+        if (tap.what === 'turn') this.retries.delete(`sign_record:${tap.chat}`);
+        if (tap.what === 'turn') return change({ type: 'tap_turn', ...to, on: tap.on });
+        if (tap.what === 'cancel_turn') return change({ type: 'tap_cancel_turn', ...to });
+        return change({ type: 'tap_write_readable', ...to, record: tap.record });
+      }
       if (tap.what === 'dismiss') {
         const task = this.state && todo(this.state).find((item) => item.id === tap.id);
         if (!task || task.do.type !== 'tell') return { type: 'none' };
@@ -445,7 +752,7 @@ export class DeviceEngine {
   }
 
   private async answerTap(request: string, tap: Tap, until: number): Promise<void> {
-    if (this.taken.has(request)) return;
+    if (!Object.prototype.hasOwnProperty.call(KNOWN_TAPS, tap.what) || this.taken.has(request)) return;
     this.taken.add(request);
     const answer = await this.take(tap, until);
     try {
@@ -610,15 +917,16 @@ export class DeviceEngine {
   }
 
   /**
-   * A yes may have been given here already. With its entry under way or on the list, the server's
-   * list says whether the device has to be taken off it again.
+   * The No is stored first, so that the device is taken off the list whenever a list names it.
+   * The list is read after that, and says what there is to tell: taken off it now, still on it,
+   * or (`unlisted`) never named on it.
    */
   private async noOnTap(
     device: string,
     change: (event: Event) => Promise<Answer | null>,
   ): Promise<TapAnswer | null> {
-    const underWay = device in own(this.state!).adding;
-    if (!underWay && !this.onList(device)) return change({ type: 'tap_no', device });
+    const answer = await change({ type: 'tap_no', device });
+    if (answer === null) return null;
     const read = await this.sync();
     if (this.state === null) return null;
     if (this.onList(device)) {
@@ -626,9 +934,8 @@ export class DeviceEngine {
       // The answer of a no that was taken
       return removed?.type === 'done' ? { type: 'none' } : removed;
     }
-    const answer = await change({ type: 'tap_no', device });
-    // Without the list, the entry may have got through
-    return read || answer === null ? answer : refusedAnswer(NO_ANSWER);
+    const named = this.newestOwn()?.entries.some((entry) => entry.device === device) ?? false;
+    return read && !named ? { type: 'unlisted' } : answer;
   }
 
   private onList(device: string): boolean {
@@ -737,7 +1044,12 @@ export class DeviceEngine {
     this.openChannel();
     const lead = async () => {
       this.leading = true;
+      this.unanswered = false;
       this.publishAs({ ...OFF_SNAPSHOT, phase: 'starting' });
+      for (const { note } of this.unheard.values()) this.takeNote(note);
+      this.unheard.clear();
+      // A copy: each one is remembered anew, at the end
+      for (const [chat, withUser] of [...this.opened]) this.takeNote({ what: 'open_chat', chat, with: withUser });
       await this.loop();
     };
     try {
@@ -749,6 +1061,7 @@ export class DeviceEngine {
       if (got || this.stopping.signal.aborted) return;
       this.publishAs({ ...OFF_SNAPSHOT, phase: 'follower' });
       this.channel?.postMessage({ type: 'hello' } satisfies Followed);
+      for (const key of this.unheard.keys()) void this.tell(key);
       await locks.request(name, { signal: this.stopping.signal }, lead);
     } catch (error) {
       if (!this.stopping.signal.aborted) {
@@ -770,9 +1083,25 @@ export class DeviceEngine {
     this.channel.onmessage = (event: MessageEvent<Followed>) => {
       const following = this.snapshot.phase === 'follower';
       if (event.data.type === 'snapshot' && following) {
-        this.publishAs({ ...OFF_SNAPSHOT, phase: 'follower', leader: event.data.snapshot });
+        this.publishAs({
+          ...OFF_SNAPSHOT,
+          phase: 'follower',
+          // Filled in for a tab of older code, which may not send every part
+          leader: { ...OFF_SNAPSHOT, ...event.data.snapshot },
+          unanswered: this.unanswered,
+        });
+        if (event.data.from !== this.leader) {
+          this.leader = event.data.from;
+          this.sayOpen();
+        }
+        // It speaks: tell it what it has not heard
+        if (this.unanswered) this.resume();
       } else if (event.data.type === 'hello' && !following) {
-        this.channel?.postMessage({ type: 'snapshot', snapshot: this.snapshot } satisfies Followed);
+        this.channel?.postMessage({
+          type: 'snapshot',
+          snapshot: this.snapshot,
+          from: this.tab,
+        } satisfies Followed);
       } else if (event.data.type === 'tap' && this.leading) {
         const { request, tap, until } = event.data;
         void this.answerTap(request, tap, until).catch(() => {});
@@ -788,7 +1117,7 @@ export class DeviceEngine {
     if (JSON.stringify(snapshot) === JSON.stringify(this.snapshot)) return;
     this.snapshot = snapshot;
     if (snapshot.phase !== 'follower') {
-      this.channel?.postMessage({ type: 'snapshot', snapshot } satisfies Followed);
+      this.channel?.postMessage({ type: 'snapshot', snapshot, from: this.tab } satisfies Followed);
     }
     for (const listener of this.listeners) listener();
   }
@@ -821,6 +1150,17 @@ export class DeviceEngine {
   /** One piece of work. True when a task or an idle turn has passed. */
   private async turn(): Promise<boolean> {
     this.now = Date.now();
+    // After a stumble the store is read again before anything else, a tap too
+    if (this.state === null && !this.halted) {
+      if (this.due('open')) {
+        await this.open();
+        return false;
+      }
+      if (this.retries.get('open')!.due !== Infinity) {
+        await this.idle();
+        return false;
+      }
+    }
     const command = this.commands.shift();
     if (command) {
       await command();
@@ -849,10 +1189,51 @@ export class DeviceEngine {
       return false;
     }
     if (await this.registerAfterSignIn()) return false;
+    for (const chat of this.wanted.keys()) {
+      if (!this.due(`records:${chat}`)) continue;
+      await this.readChat(chat);
+      return false;
+    }
+    const header = this.headerQueue.find((item) => this.due(`header:${item.header}`));
+    if (header !== undefined) {
+      await this.readHeaderBytes(header);
+      return false;
+    }
     const task = this.nextTask();
     if (task) await this.runTask(task);
     else await this.idle();
     return true;
+  }
+
+  private async readChat(chat: string): Promise<void> {
+    const wish = this.wanted.get(chat);
+    const key = `records:${chat}`;
+    let outcome: Outcome;
+    try {
+      outcome = this.withUser(chat) === null ? 'wait' : await fetchRecords(this.host, chat);
+    } catch (error) {
+      this.fail(key);
+      throw error;
+    }
+    if (outcome === 'retry') {
+      this.fail(key);
+    } else if (this.wanted.get(chat) === wish) {
+      // Unless it changed again while it was read
+      this.wanted.delete(chat);
+      this.retries.delete(key);
+    }
+  }
+
+  /** One without an answer waits by itself; the others go on. */
+  private async readHeaderBytes(header: TabHeader): Promise<void> {
+    const key = `header:${header.header}`;
+    if ((await takeHeader(this.host, header)) === 'retry') {
+      this.fail(key);
+      return;
+    }
+    const at = this.headerQueue.indexOf(header);
+    if (at >= 0) this.headerQueue.splice(at, 1);
+    this.retries.delete(key);
   }
 
   private due(key: string): boolean {
@@ -888,7 +1269,10 @@ export class DeviceEngine {
 
   // The store
 
-  private adopt(loaded: Extract<Loaded, { kind: 'ok' }>): void {
+  private async adopt(loaded: Extract<Loaded, { kind: 'ok' }>): Promise<void> {
+    await this.book.addStored(loaded.record.lists ?? {});
+    this.text = loaded.record.state;
+    this.listBytes = loaded.record.lists ?? {};
     this.state = loaded.state;
     this.saves = loaded.record.saves;
     this.keys = loaded.keys;
@@ -902,7 +1286,7 @@ export class DeviceEngine {
   private async reload(): Promise<boolean> {
     const loaded = await this.deps.store.load(this.deps.userId);
     if (loaded.kind !== 'ok') return false;
-    this.adopt(loaded);
+    await this.adopt(loaded);
     return true;
   }
 
@@ -920,7 +1304,7 @@ export class DeviceEngine {
       else this.retries.set('open', { attempts: 1, due: Infinity });
       return;
     }
-    this.adopt(loaded);
+    await this.adopt(loaded);
     this.needSync = true;
     this.keepStorage();
   }
@@ -985,8 +1369,19 @@ export class DeviceEngine {
       this.state = null;
       for (let attempt = 0; ; attempt++) {
         const result = await unsaved.save(async (text, number, stored) => {
-          await this.deps.store.put(this.deps.userId, text, number, stored, patch);
+          // The accepted lists' bytes go with the state that accepted them
+          const lists = this.book.bytes(this.peopleOf(text));
+          const moved = !sameLists(lists, this.listBytes);
+          await this.deps.store.put(
+            this.deps.userId,
+            text,
+            number,
+            stored,
+            moved ? { ...patch, lists } : patch,
+          );
           this.saves = number;
+          this.text = text;
+          this.listBytes = lists;
         });
         if (result.ok) {
           this.state = result.state;
@@ -1011,6 +1406,7 @@ export class DeviceEngine {
   ): Promise<{ lists: e2ee.DeviceList[] } | { tooNew: boolean }> {
     const user = uuidBytes(userId) as e2ee.UserId;
     const newest = Math.max(0, ...dtos.map((dto) => dto.generation));
+    this.served.set(userId, newest);
     const lists: e2ee.DeviceList[] = [];
     for (const dto of dtos) {
       let read: Awaited<ReturnType<typeof e2ee.readList>> | null = null;
@@ -1028,6 +1424,7 @@ export class DeviceEngine {
       // A bad newest list says nothing about the older ones: keep what is here
       if (dto.generation === newest) return { tooNew: read?.outcome === 'tooNew' };
     }
+    this.book.add(userId, lists);
     return { lists };
   }
 
@@ -1146,7 +1543,7 @@ export class DeviceEngine {
 
   /**
    * What carries a task out, or null for one that stays in the list: notices,
-   * which the person dismisses, and the tasks of later parts.
+   * which the person dismisses, and what needs a proof.
    */
   private runner(task: Task): (() => Promise<Outcome>) | null {
     const action: Action = task.do;
@@ -1189,13 +1586,23 @@ export class DeviceEngine {
           this.removeEntries(
             todo(this.state!).flatMap((item) => (item.do.type === 'remove_entry' ? [item.do.device] : [])),
           );
-      case 'tell':
       case 'fetch_records':
+        return () => fetchRecords(this.host, action.chat);
       case 'hand_back_entries':
+        // The server takes entries for a person's newest generation only
+        return action.head.generation < (this.served.get(action.user) ?? 0)
+          ? null
+          : () => handBackEntries(this.host, action);
       case 'hand_back_list':
+        // With a proof: it needs a tap, which a later part has
+        return action.proof ? null : () => handBackList(this.host, action);
       case 'hand_back_records':
+        return () => handBackRecords(this.host, action);
       case 'sign_record':
+        return () => signRecord(this.host, action);
       case 'delete_own_seal':
+        return () => deleteOwnSeal(this.host, action);
+      case 'tell':
         return null;
       default: {
         const never: never = action;
@@ -1209,10 +1616,10 @@ export class DeviceEngine {
     const tasks = todo(this.state!).filter((task) => this.runner(task) !== null);
     const found = tasks.find(
       (task) =>
-        this.due(`task:${task.id}`) &&
+        this.due(pauseKey(task)) &&
         !tasks.some(
           (other) =>
-            WAITS_FOR[task.do.type].includes(other.do.type) ||
+            (WAITS_FOR[task.do.type].includes(other.do.type) && this.holdsUp(other, task)) ||
             // A removed device is off the list before its session ends
             (task.do.type === 'end_session' &&
               other.do.type === 'remove_entry' &&
@@ -1222,8 +1629,25 @@ export class DeviceEngine {
     return found ?? null;
   }
 
+  /**
+   * A chat's records wait only for what is about its two people, and not for what rests: the
+   * server's refusal of an unknown signer is then the rules' to answer.
+   */
+  private holdsUp(other: Task, task: Task): boolean {
+    if (task.do.type !== 'hand_back_records') return true;
+    if (other.do.type !== 'hand_back_entries' && other.do.type !== 'hand_back_list') return true;
+    if (this.retries.get(pauseKey(other))?.due === Infinity) return false;
+    return (
+      other.do.type === 'hand_back_list' ||
+      other.do.user === this.deps.userId ||
+      other.do.user === this.withUser(task.do.chat)
+    );
+  }
+
   private async runTask(task: Task): Promise<Outcome> {
-    const key = `task:${task.id}`;
+    const key = pauseKey(task);
+    const chat = postsTo(task.do);
+    const longest = chat === null ? undefined : this.longest.get(chat);
     let outcome: Outcome;
     try {
       outcome = await this.runner(task)!();
@@ -1233,7 +1657,16 @@ export class DeviceEngine {
       throw error;
     }
     if (this.state === null) return outcome;
-    if (outcome === 'done') {
+    if (chat !== null && outcome !== 'wait') {
+      // Every post counts towards a pause, unless the log got longer
+      if (this.longest.get(chat) === longest) this.fail(key);
+      else this.retries.delete(key);
+      if (outcome === 'done') await this.change({ type: 'did', id: task.id });
+      if (typeof outcome === 'object') {
+        logger.warn('[e2ee] a task was refused', task.do.type, outcome.failed);
+        await this.change({ type: 'failed', id: task.id, why: outcome.failed });
+      }
+    } else if (outcome === 'done') {
       await this.change({ type: 'did', id: task.id });
       this.retries.delete(key);
     } else if (outcome === 'more') {
@@ -1680,6 +2113,17 @@ export class DeviceEngine {
     this.lasting = null;
     this.history = {};
     this.askedToKeep = false;
+    this.text = null;
+    this.parsed = null;
+    this.listBytes = {};
+    this.book.clear();
+    this.checkedChats.clear();
+    this.wanted.clear();
+    this.times.clear();
+    this.longest.clear();
+    this.served.clear();
+    this.opened.clear();
+    this.headerQueue = [];
     this.lists = [];
     this.waiting = [];
     this.sessionOf.clear();
@@ -1693,6 +2137,48 @@ export class DeviceEngine {
   }
 
   // What the screens read
+
+  private chatViews(state: State): Record<string, ChatView> {
+    const views: Record<string, ChatView> = {};
+    const me = this.deps.userId;
+    for (const id of chatIds(state)) {
+      const chat = chatOf(state, id);
+      if (chat === null) continue;
+      const other = this.withUser(id) ?? '';
+      const is = mode(state, id);
+      const last = chat.records[chat.records.length - 1];
+      const at = this.times.get(id);
+      const theirs = other === '' ? null : person(state, other);
+      views[id] = {
+        with: other,
+        mode: is.type,
+        asked:
+          is.type === 'asked' && last
+            ? { user: is.user, device: is.device, record: { number: last.number, hash: last.hash } }
+            : null,
+        turning: chat.turning === null ? null : chat.turning.on ? 'on' : 'off',
+        finishing: finishing(state, id),
+        seen: seen(state, id, other || me),
+        lines: chat.records
+          .filter((record) => record.kind !== 'other')
+          .map((record) => ({
+            number: record.number,
+            kind: record.kind === 'on' ? 'on' : counts(state, record) ? 'off' : 'off_ignored',
+            user: record.user,
+            device: record.device,
+            at: at?.get(record.bytes) ?? null,
+          })),
+        restarts: [me, other].flatMap((user) => {
+          const count = user === '' ? 0 : (person(state, user)?.restarts ?? 0);
+          return count > 0 ? [{ user, count }] : [];
+        }),
+        nobodyCanRead:
+          theirs !== null && theirs.lists.length > 0 && nobodyCanRead(state, other),
+        checked: this.checkedChats.has(id),
+      };
+    }
+    return views;
+  }
 
   private publish(): void {
     const state = this.state;
@@ -1749,6 +2235,9 @@ export class DeviceEngine {
       startingOver: mine.starting !== null,
       lastingStorage: this.lasting,
       leader: null,
+      chats: this.chatViews(state),
+      saves: this.saves,
+      unanswered: false,
     });
   }
 }
