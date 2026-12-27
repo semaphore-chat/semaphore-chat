@@ -114,11 +114,10 @@ impl Core {
         self.e2ee_tap(tap, E2eeAnswer::Failed).await
     }
 
-    /// "No": that session is ended, and a device that is on the list is taken off it; the list
-    /// is read first where the server can be reached. Works without the server, which is told
-    /// later. [`E2eeAnswer::Failed`] if an entry for it was sent and the server can't say
-    /// whether it got there. [`E2eeAnswer::SessionOnly`] if it is listed and only its session
-    /// can be ended.
+    /// "No": it is stored first, so that session is ended and the device is taken off the list
+    /// whenever a list of mine names it, also if one does later. The list is read after that,
+    /// where the server can be reached. Works without the server, which is told later.
+    /// [`E2eeAnswer::SessionOnly`] if it is listed and only its session can be ended now.
     pub async fn e2ee_no(&self, device: String) -> E2eeAnswer {
         self.e2ee_tap(Tap::No { device }, E2eeAnswer::Failed).await
     }

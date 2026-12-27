@@ -36,8 +36,6 @@ struct World {
     starting: bool,
     offline: bool,
     adding: Vec<String>,
-    named: Vec<String>,
-    reads: u64,
     now: Instant,
     now_ms: u64,
 }
@@ -55,8 +53,6 @@ impl World {
             starting: false,
             offline: false,
             adding: Vec::new(),
-            named: Vec::new(),
-            reads: 0,
             now: Instant::now(),
             now_ms: NOW_MS,
         }
@@ -73,8 +69,6 @@ impl World {
                 .map(|live| live.iter().map(String::as_str).collect()),
             offline: self.offline,
             adding: self.adding.iter().map(String::as_str).collect(),
-            named: self.named.iter().map(String::as_str).collect(),
-            reads: self.reads,
             now: self.now,
             now_ms: self.now_ms,
         })
@@ -95,7 +89,7 @@ fn answer(questions: &mut Questions, id: &str, what: E2eeBusy, result: E2eeAnswe
 }
 
 fn said(questions: &mut Questions, id: &str, what: E2eeBusy, result: E2eeAnswer, now: Instant) {
-    questions.answered(id, what, result, Some(format!("s-{id}")), 0, now);
+    questions.answered(id, what, result, Some(format!("s-{id}")), now);
 }
 
 fn close(questions: &mut Questions) {
@@ -314,32 +308,27 @@ fn it_goes_away_when_answered_elsewhere_but_not_while_starting() {
 
 #[test]
 fn a_no_is_signed_out_once_the_session_is_gone() {
-    let mut world = World::new(vec![waiting("a", Some("Laptop"))]);
-    let mut questions = Questions::default();
-    world.question(&mut questions);
-    answer(
-        &mut questions,
-        "a",
-        E2eeBusy::No,
-        E2eeAnswer::Taken,
-        world.now,
-    );
-    world.waiting.clear();
-    assert_eq!(world.question(&mut questions).busy, Some(E2eeBusy::No));
-    world.live = Some(Vec::new());
-    let done = world.question(&mut questions);
-    assert_eq!(done.step, E2eeStep::SignedOut);
-    assert_eq!(done.title, words::DENIED_TITLE);
-    // Nothing is claimed before the list has been read again.
-    assert_eq!(done.note, None);
-    world.reads = 1;
-    let done = world.question(&mut questions);
-    assert_eq!(done.note.as_deref(), Some(words::DENIED_BODY));
-    world.named = vec!["a".into()];
-    assert_eq!(world.question(&mut questions).note, None);
-    world.named.clear();
-    assert_eq!(done.done.as_deref(), Some(words::DONE));
-    assert_eq!((done.yes, done.no, done.busy), (None, None, None));
+    for said in [
+        words::DENIED_BODY,
+        words::DENIED_PLAIN,
+        words::DENIED_LISTED,
+    ] {
+        let mut world = World::new(vec![waiting("a", Some("Laptop"))]);
+        let mut questions = Questions::default();
+        world.question(&mut questions);
+        questions.answering("a", E2eeBusy::No);
+        questions.denied("a", E2eeAnswer::Taken, None, said, world.now);
+        world.waiting.clear();
+        let busy = world.question(&mut questions);
+        assert_eq!((busy.busy, busy.note), (Some(E2eeBusy::No), None));
+        world.live = Some(Vec::new());
+        let done = world.question(&mut questions);
+        assert_eq!(done.step, E2eeStep::SignedOut);
+        assert_eq!(done.title, words::DENIED_TITLE);
+        assert_eq!(done.note.as_deref(), Some(said));
+        assert_eq!(done.done.as_deref(), Some(words::DONE));
+        assert_eq!((done.yes, done.no, done.busy), (None, None, None));
+    }
 }
 
 #[test]

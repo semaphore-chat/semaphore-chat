@@ -14,8 +14,8 @@ use zeroize::Zeroizing;
 use super::devices::{removal, row_of, sessions_of};
 use super::{Run, device_todo, finished, newest_own, read_lists, user_id};
 use crate::backend::E2eeCallError;
-use crate::e2ee::account;
 use crate::e2ee::tap::{Claim, Tap, Tapped};
+use crate::e2ee::{account, words};
 use crate::lifecycle::ConnectionState;
 use crate::model::{E2eeAnswer, E2eeBusy, E2eeSignOut};
 
@@ -99,8 +99,8 @@ impl Run<'_> {
             Tap::No { device } => {
                 self.answering(&device, E2eeBusy::No);
                 let session = self.session_of(&device);
-                let result = self.no(device.clone(), &claim).await;
-                self.answered(&device, E2eeBusy::No, result, session);
+                let (result, denial) = self.no(device.clone(), &claim).await;
+                self.denied(&device, result, session, denial);
                 result
             }
             Tap::Ask { device } => self.ask(&device),
@@ -138,10 +138,25 @@ impl Run<'_> {
     }
 
     fn answered(&self, device: &str, what: E2eeBusy, answer: E2eeAnswer, session: Option<String>) {
-        let (reads, now) = (self.reads, Instant::now());
+        let now = Instant::now();
         self.core.read(|state| {
             let mut questions = state.e2ee.questions();
-            questions.answered(device, what, answer, session, reads, now);
+            questions.answered(device, what, answer, session, now);
+        });
+    }
+
+    /// What a no did, and what is said once the session is ended.
+    fn denied(
+        &self,
+        device: &str,
+        answer: E2eeAnswer,
+        session: Option<String>,
+        denial: &'static str,
+    ) {
+        let now = Instant::now();
+        self.core.read(|state| {
+            let mut questions = state.e2ee.questions();
+            questions.denied(device, answer, session, denial, now);
         });
     }
 
@@ -281,44 +296,55 @@ impl Run<'_> {
             Some(Answer::None) => E2eeAnswer::Taken,
             Some(Answer::PickDeviceToRemove) => E2eeAnswer::Full,
             Some(Answer::Doubt) => E2eeAnswer::Doubt,
+            // The screen is to stop: what it shows is not what is held.
+            Some(Answer::Stale | Answer::OtherPerson) => E2eeAnswer::Stale,
             _ => E2eeAnswer::Failed,
         }
     }
 
-    async fn no(&mut self, device: String, claim: &Claim) -> E2eeAnswer {
+    /// The no is stored first: from then on the rules take the device off the list whenever a
+    /// list of mine names it. The list is read after that, and says what there is to tell: taken
+    /// off it now, still on it, or never named on it. Gives the answer and the sentence for the
+    /// question.
+    async fn no(&mut self, device: String, claim: &Claim) -> (E2eeAnswer, &'static str) {
+        let plain = words::DENIED_PLAIN;
         let Some(own) = self.device.as_ref().map(|d| d.state.own().device.clone()) else {
-            return E2eeAnswer::Failed;
+            return (E2eeAnswer::Failed, plain);
         };
         if device == own {
-            return E2eeAnswer::Stale;
+            return (E2eeAnswer::Stale, plain);
         }
-        // Read first, so that a device listed by now, here or by another of my devices, is
-        // taken off again.
+        let event = Event::TapNo {
+            device: device.clone(),
+        };
+        if !claim.claim() || !self.change(event).await {
+            return (E2eeAnswer::Failed, plain);
+        }
         let read = self.read_me(TAP_CALL).await.is_ok();
-        if !claim.claim() {
-            return E2eeAnswer::Failed;
+        if !self.on_list(&device) {
+            let unlisted = read && !self.named(&device);
+            let said = if unlisted { words::DENIED_BODY } else { plain };
+            return (E2eeAnswer::Taken, said);
         }
-        // What the next reading shows is what the question may say.
-        self.need_sync = true;
-        if self.on_list(&device) {
-            let answer = self.answer_to(Event::TapRemove {
-                device: device.clone(),
-            });
-            return match answer.await {
-                Some(Answer::SessionOnly) => E2eeAnswer::SessionOnly,
-                // No room for another removal: nothing was done.
-                Some(Answer::None) if self.is_removing(&device) => E2eeAnswer::Taken,
-                _ => E2eeAnswer::Failed,
-            };
+        let listed = (E2eeAnswer::SessionOnly, words::DENIED_LISTED);
+        let remove = Event::TapRemove {
+            device: device.clone(),
+        };
+        match self.answer_to(remove).await {
+            Some(Answer::SessionOnly) => listed,
+            Some(Answer::None) if self.is_removing(&device) => (E2eeAnswer::Taken, plain),
+            // No room for another removal: the rules try again after each event.
+            Some(Answer::None) => listed,
+            _ => (E2eeAnswer::Failed, plain),
         }
-        // Without the list, an entry that was sent may have got there: the session is ended,
-        // and the person is told to try again.
-        let sent = self.sent.contains(&device);
-        if self.change(Event::TapNo { device }).await && (read || !sent) {
-            E2eeAnswer::Taken
-        } else {
-            E2eeAnswer::Failed
-        }
+    }
+
+    /// Whether my newest list has an entry for the device.
+    fn named(&self, device: &str) -> bool {
+        self.device
+            .as_ref()
+            .and_then(|held| newest_own(&held.state))
+            .is_some_and(|list| list.entries.iter().any(|entry| entry.device == device))
     }
 
     fn is_removing(&self, device: &str) -> bool {

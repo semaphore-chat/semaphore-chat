@@ -189,6 +189,8 @@ enum Refusal {
     Retry,
     /// The server says it has no encrypted chats.
     Off,
+    /// The session does not stand on the device the server knows it by: register again.
+    NotOnDevice,
     Failed(String),
 }
 
@@ -197,6 +199,9 @@ fn refusal(error: &E2eeCallError) -> Refusal {
         E2eeCallError::SessionChanged | E2eeCallError::NotSent => Refusal::Retry,
         E2eeCallError::Failed { status, code } => match (*status, code.as_deref()) {
             (_, Some("E2EE_OFF")) => Refusal::Off,
+            (_, Some("E2EE_SESSION_NOT_ON_DEVICE")) => Refusal::NotOnDevice,
+            // The limit of a day, unlike the limit of a second, is not waited out.
+            (_, Some("E2EE_CHANGE_LIMIT")) => Refusal::Failed("too_many_changes".to_owned()),
             (None | Some(401 | 429 | 500..), _) => Refusal::Retry,
             (Some(status), code) => {
                 Refusal::Failed(code.map_or_else(|| status.to_string(), str::to_owned))
@@ -471,10 +476,6 @@ struct Run<'a> {
     removal_unanswered: bool,
     /// The consent each yes was given for.
     shown: HashMap<String, String>,
-    /// Devices whose entry was sent and may have been taken.
-    sent: HashSet<String>,
-    /// How often my list has been read.
-    reads: u64,
     /// Since when each removal has been under way here, and whether its time being up has
     /// been acted on.
     removing_since: HashMap<String, (Instant, bool)>,
@@ -1251,7 +1252,9 @@ impl Run<'_> {
                         }
                     }
                     None => match refusal(&error) {
-                        Refusal::Retry => self.retries.fail(RetryKey::SignIn),
+                        Refusal::Retry | Refusal::NotOnDevice => {
+                            self.retries.fail(RetryKey::SignIn);
+                        }
                         Refusal::Off => self.off = true,
                         Refusal::Failed(_) => self.sign_in_refused = true,
                     },
@@ -1315,7 +1318,19 @@ impl Run<'_> {
                     self.retries.done(RetryKey::Task(task));
                 }
             }
+            Refusal::NotOnDevice => {
+                self.forget_registration().await;
+                self.retries.fail(RetryKey::Task(task));
+            }
             _ => self.retries.fail(RetryKey::Task(task)),
+        }
+    }
+
+    /// The session is registered again, as after a sign-in.
+    async fn forget_registration(&mut self) {
+        if let Some(mut next) = self.device.clone() {
+            next.registered = None;
+            self.commit(account::save(next)).await;
         }
     }
 
@@ -1400,7 +1415,6 @@ impl Run<'_> {
             }
         };
         if stored {
-            self.reads += u64::from(!self.bad_list);
             self.retries.done(RetryKey::Sync);
             self.read_waiting(&me.devices);
             self.end_stale_start().await;
@@ -1480,14 +1494,6 @@ impl Run<'_> {
                     .flat_map(|device| device.state.own().adding.keys())
                     .map(String::as_str)
                     .collect(),
-                named: self
-                    .device
-                    .iter()
-                    .flat_map(|device| newest_own(&device.state))
-                    .flat_map(|list| &list.entries)
-                    .map(|entry| entry.device.as_str())
-                    .collect(),
-                reads: self.reads,
                 now: Instant::now(),
                 now_ms,
             };
@@ -1917,8 +1923,6 @@ impl Core {
             named: HashSet::new(),
             removal_sent: false,
             removal_unanswered: false,
-            sent: HashSet::new(),
-            reads: 0,
             removing_since: HashMap::new(),
             told_since: HashMap::new(),
             gone: HashSet::new(),

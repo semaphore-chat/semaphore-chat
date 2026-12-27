@@ -35,10 +35,6 @@ pub(crate) struct Seen<'a> {
     pub offline: bool,
     /// Devices a yes of this one still stands for.
     pub adding: HashSet<&'a str>,
-    /// Devices my newest list names, taken off it or not.
-    pub named: HashSet<&'a str>,
-    /// How often my list has been read in this run.
-    pub reads: u64,
     pub now: Instant,
     pub now_ms: u64,
 }
@@ -63,8 +59,8 @@ struct Open {
     step: E2eeStep,
     error: Option<&'static str>,
     stamp: Option<Stamp>,
-    /// How often the list had been read when its no was carried out.
-    no_after: Option<u64>,
+    /// What its no did: said once the session is ended.
+    denial: Option<&'static str>,
 }
 
 /// A device and the session it was in. A new sign-in is another.
@@ -151,15 +147,28 @@ impl Questions {
         }
     }
 
-    /// `session`: the one the device was in, for a tap without an open question. `reads`: how
-    /// often the list has been read by now.
+    /// [`Self::answered`] for a no, with the sentence for what it did.
+    pub fn denied(
+        &mut self,
+        device: &str,
+        answer: E2eeAnswer,
+        session: Option<String>,
+        denial: &'static str,
+        now: Instant,
+    ) {
+        if let Some(open) = self.open_for(device) {
+            open.denial = Some(denial);
+        }
+        self.answered(device, E2eeBusy::No, answer, session, now);
+    }
+
+    /// `session`: the one the device was in, for a tap without an open question.
     pub fn answered(
         &mut self,
         device: &str,
         what: E2eeBusy,
         answer: E2eeAnswer,
         session: Option<String>,
-        reads: u64,
         now: Instant,
     ) {
         let taken = matches!(
@@ -183,9 +192,6 @@ impl Questions {
             return;
         }
         if taken {
-            if what == E2eeBusy::No {
-                open.no_after = Some(reads);
-            }
             open.busy = Some((what, Some(now)));
         } else {
             open.busy = None;
@@ -346,7 +352,7 @@ impl Questions {
             step: E2eeStep::Ask,
             error: None,
             stamp: None,
-            no_after: None,
+            denial: None,
         });
         None
     }
@@ -372,15 +378,12 @@ impl Questions {
             let apps = seen.devices.iter().filter(|d| d.role == E2eeRole::App);
             apps.count() >= MAX_DEVICES
         };
-        // "Got nothing" is said only if a list read after the no does not name the device.
-        let got_nothing = open.no_after.is_some_and(|reads| seen.reads > reads)
-            && !seen.named.contains(open.entry.id.as_str());
         let still_trying = matches!(
             open.busy,
             Some((E2eeBusy::Yes, Some(taken))) if seen.now >= taken + SETTLE
         );
         let note = match open.step {
-            E2eeStep::SignedOut => got_nothing.then_some(words::DENIED_BODY),
+            E2eeStep::SignedOut => open.denial,
             E2eeStep::SignedOutLater if seen.offline => Some(words::SIGNED_OUT_LATER),
             E2eeStep::SignedOutLater => Some(words::SIGNING_OUT),
             E2eeStep::Ask if still_trying => Some(words::STILL_TRYING),

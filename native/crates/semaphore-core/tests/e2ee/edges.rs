@@ -303,15 +303,11 @@ async fn a_no_while_the_entry_is_on_its_way_ends_the_session() {
             server.lose("add_entries", 1);
             server.release("add_entries");
             sleep(Duration::from_millis(10)).await;
-            assert_eq!(a.rig.core.e2ee_no(id.clone()).await, E2eeAnswer::Failed);
+            assert_eq!(a.rig.core.e2ee_no(id).await, E2eeAnswer::Taken);
             server.allow("me");
             a.nudge();
             hours().await;
             assert!(!alive(&server, SID2));
-            assert_eq!(actives(&server), 2);
-            // Tried again with the list at hand, it comes off.
-            assert_eq!(a.rig.core.e2ee_no(id).await, E2eeAnswer::Taken);
-            hours().await;
             assert_eq!(actives(&server), 1);
         } else {
             assert_eq!(a.rig.core.e2ee_no(id).await, E2eeAnswer::Taken);

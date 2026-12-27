@@ -10,6 +10,7 @@ use tokio::time::Instant;
 
 const DENIED: &str =
     "That device is signed out and got nothing. If it wasn't you, change your password.";
+const PLAIN: &str = "That device is signed out. If it wasn't you, change your password.";
 
 fn texts(phone: &Phone) -> Vec<String> {
     let notices = phone.rig.core.e2ee().notices;
@@ -92,11 +93,11 @@ async fn a_no_reads_the_list_first_and_takes_off_what_another_device_let_in() {
     hours().await;
     assert_eq!(actives(&server), 2);
     assert!(!alive(&server, SID3));
-    assert_eq!(note(&a), None, "it was listed");
+    assert_eq!(note(&a).as_deref(), Some(PLAIN), "it was listed");
 }
 
 #[tokio::test(start_paused = true)]
-async fn got_nothing_is_said_after_a_later_reading_that_does_not_name_the_device() {
+async fn got_nothing_is_said_when_the_list_read_after_the_no_does_not_name_the_device() {
     let server = server();
     let (a, _b) = two(&server).await;
     let asked = waiting(&a).await;
@@ -109,7 +110,36 @@ async fn got_nothing_is_said_after_a_later_reading_that_does_not_name_the_device
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_second_no_fails_while_a_sent_entry_cannot_be_looked_up() {
+async fn a_no_is_stored_before_the_list_is_read_and_stands_when_the_read_fails() {
+    let server = server();
+    let (a, b) = two(&server).await;
+    let asked = waiting(&a).await;
+    asks(&a).await;
+    server.refuse("me", 503, "BUSY");
+    let before = journal(&server).len();
+    assert_eq!(
+        a.rig.core.e2ee_no(asked.id.clone()).await,
+        E2eeAnswer::Taken
+    );
+    let did = journal(&server).split_off(before);
+    let stored = did.iter().position(|line| line.starts_with("file.write"));
+    let read = did.iter().position(|line| line == "call me");
+    assert!(stored.unwrap() < read.unwrap(), "{did:?}");
+    assert_eq!(state_of(&a.store)["own"]["refused"], json!([asked.id]));
+    server.allow("me");
+    a.nudge();
+    hours().await;
+    assert!(!alive(&server, SID2));
+    assert_eq!(
+        note(&a).as_deref(),
+        Some(PLAIN),
+        "not got nothing: nothing was read"
+    );
+    drop(b);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_entry_on_its_way_at_the_no_is_taken_off_when_a_list_names_it() {
     let server = server();
     let (a, _b) = two(&server).await;
     let asked = waiting(&a).await;
@@ -121,15 +151,115 @@ async fn a_second_no_fails_while_a_sent_entry_cannot_be_looked_up() {
     server.lose("add_entries", 1);
     server.release("add_entries");
     sleep(Duration::from_millis(10)).await;
-    for press in 1..=2 {
-        let answer = a.rig.core.e2ee_no(asked.id.clone()).await;
-        assert_eq!(answer, E2eeAnswer::Failed, "press {press}");
-    }
+    assert_eq!(
+        a.rig.core.e2ee_no(asked.id.clone()).await,
+        E2eeAnswer::Taken
+    );
     server.allow("me");
     a.nudge();
     hours().await;
+    assert_eq!(actives(&server), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_no_that_cannot_be_stored_is_not_taken() {
+    let server = server();
+    let (a, _b) = two(&server).await;
+    let asked = waiting(&a).await;
+    a.store.disk().fail_files = 1;
+    assert_eq!(a.rig.core.e2ee_no(asked.id).await, E2eeAnswer::Failed);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_removal_the_rules_make_for_a_refused_device_ends_its_new_session_in_thirty_seconds() {
+    let server = server();
+    let (a, b) = pair(&server).await;
+    let c = Phone::start(&server, &Store::new(&server), SID3).await;
+    c.phase(E2eePhase::Waiting).await;
+    let on_a = waiting(&a).await;
+    let on_b = waiting(&b).await;
+    assert_eq!(a.rig.core.e2ee_no(on_a.id.clone()).await, E2eeAnswer::Taken);
+    hours().await;
+    assert!(!alive(&server, SID3));
+    // It signs in again, and the other device, which has not heard, lets it in.
+    let store = c.store.clone();
+    c.stop().await;
+    let c = Phone::start(&server, &store, SID4).await;
+    c.phase(E2eePhase::Waiting).await;
+    b.nudge();
+    hours().await;
+    let again = waiting(&b).await;
+    assert_eq!(again.id, on_b.id);
+    assert_eq!(yes(&b, &again, false).await, E2eeAnswer::Taken);
+    until("listed", || actives(&server) == 3).await;
+    server.refuse("add_entries", 503, "BUSY");
+    let heard = Instant::now();
+    a.nudge();
+    while heard.elapsed() < Duration::from_secs(29) {
+        sleep(Duration::from_secs(1)).await;
+        a.nudge();
+    }
+    assert!(alive(&server, SID4));
+    while heard.elapsed() < Duration::from_secs(33) {
+        sleep(Duration::from_secs(1)).await;
+        a.nudge();
+    }
+    assert!(!alive(&server, SID4));
+    server.allow("add_entries");
+    a.nudge();
+    hours().await;
     assert_eq!(actives(&server), 2);
-    assert_ne!(note(&a).as_deref(), Some(DENIED));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_yes_on_a_new_sign_in_ends_the_refusal() {
+    let server = server();
+    let (a, b) = two(&server).await;
+    let asked = waiting(&a).await;
+    assert_eq!(
+        a.rig.core.e2ee_no(asked.id.clone()).await,
+        E2eeAnswer::Taken
+    );
+    hours().await;
+    assert_eq!(close_question(&a).await, E2eeAnswer::Taken);
+    let store = b.store.clone();
+    b.stop().await;
+    let b = Phone::start(&server, &store, SID3).await;
+    b.phase(E2eePhase::Waiting).await;
+    a.nudge();
+    hours().await;
+    let again = waiting(&a).await;
+    assert_eq!(yes(&a, &again, false).await, E2eeAnswer::Taken);
+    hours().await;
+    assert_eq!(actives(&server), 2);
+    assert_eq!(state_of(&a.store)["own"]["refused"], json!([]));
+    assert!(alive(&server, SID3));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_limit_of_a_day_is_not_tried_again() {
+    let server = server();
+    let (a, _b) = two(&server).await;
+    let asked = waiting(&a).await;
+    server.refuse("put_note", 429, "E2EE_CHANGE_LIMIT");
+    assert_eq!(yes(&a, &asked, false).await, E2eeAnswer::Taken);
+    hours().await;
+    assert_eq!(server.count("put_note"), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_session_not_on_its_device_is_registered_again() {
+    let server = server();
+    let (a, _b) = two(&server).await;
+    let asked = waiting(&a).await;
+    server.refuse("put_note", 400, "E2EE_SESSION_NOT_ON_DEVICE");
+    let registered = server.count("register");
+    assert_eq!(yes(&a, &asked, false).await, E2eeAnswer::Taken);
+    until("refused", || server.count("put_note") == 1).await;
+    server.allow("put_note");
+    hours().await;
+    assert!(server.count("register") > registered);
+    assert_eq!(notes(&server), 1);
 }
 
 #[tokio::test(start_paused = true)]
@@ -179,7 +309,12 @@ async fn a_no_with_no_room_for_another_removal_fails() {
     let a = Phone::start(&server, &store, SID).await;
     a.phase(E2eePhase::Listed).await;
     hours().await;
-    assert_eq!(a.rig.core.e2ee_no(other).await, E2eeAnswer::Failed);
+    // Nothing more can be removed now: only the session ends, and the no stays.
+    assert_eq!(
+        a.rig.core.e2ee_no(other.clone()).await,
+        E2eeAnswer::SessionOnly
+    );
+    assert_eq!(state_of(&a.store)["own"]["refused"], json!([other]));
 }
 
 #[tokio::test(start_paused = true)]

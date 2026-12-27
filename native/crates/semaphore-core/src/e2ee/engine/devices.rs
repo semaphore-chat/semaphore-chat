@@ -370,7 +370,6 @@ impl Run<'_> {
         if self.suspended() {
             return;
         }
-        self.sent.insert(device.to_owned());
         let (backend, session) = (self.backend.clone(), self.key.session.clone());
         let user = self.who.user().to_owned();
         self.server = Some(Box::pin(async move {
@@ -381,19 +380,6 @@ impl Run<'_> {
     }
 
     pub(super) async fn added(&mut self, task: u64, result: Result<(), E2eeCallError>) {
-        // Refused outright, so not taken. A conflict may be an earlier try of this entry.
-        if let Err(E2eeCallError::Failed {
-            status: Some(400..=499),
-            code,
-        }) = &result
-            && code.as_deref() != Some("CONFLICT")
-            && let Some(Action::AddEntry { device }) = device_todo(&self.device)
-                .iter()
-                .find(|found| found.id == task)
-                .map(|found| &found.action)
-        {
-            self.sent.remove(device);
-        }
         match result {
             Err(E2eeCallError::Failed { code, .. }) if code.as_deref() == Some("CONFLICT") => {}
             Err(error) => return self.refused(task, &error).await,
@@ -664,7 +650,7 @@ impl Run<'_> {
     /// tried again after the first pauses, anything else not at all.
     pub(super) async fn not_removed(&mut self, task: u64, error: &E2eeCallError) {
         let passing = match refusal(error) {
-            Refusal::Retry => true,
+            Refusal::Retry | Refusal::NotOnDevice => true,
             Refusal::Failed(code) => code == "CONFLICT",
             Refusal::Off => false,
         };

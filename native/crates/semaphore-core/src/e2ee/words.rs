@@ -20,6 +20,9 @@ pub const STILL_TRYING: &str = "Still trying. You can close this.";
 pub const DENIED_TITLE: &str = "Signed out";
 pub const DENIED_BODY: &str =
     "That device is signed out and got nothing. If it wasn't you, change your password.";
+pub const DENIED_PLAIN: &str = "That device is signed out. If it wasn't you, change your password.";
+/// The web says "this browser".
+pub const DENIED_LISTED: &str = "That device is signed out. It's still on your device list and will be removed as soon as this device can. If it wasn't you, change your password.";
 pub const DONE: &str = "Done";
 
 // Settings > Sessions
@@ -143,6 +146,7 @@ mod tests {
             SIGNED_OUT_LATER,
             DENIED_TITLE,
             DENIED_BODY,
+            DENIED_PLAIN,
             DONE,
             ROW_ASK,
             ANSWER,
@@ -169,6 +173,8 @@ mod tests {
             let quoted = [format!("'{words}'"), format!("\"{words}\"")];
             assert!(quoted.iter().any(|words| web.contains(words)), "{words}");
         }
+        let listed = DENIED_LISTED.replace("this device can", "this browser can");
+        assert!(web.contains(&format!("\"{listed}\"")), "{listed}");
         for made in [
             signed_in_ago("${ago}"),
             is_ready("${device}"),

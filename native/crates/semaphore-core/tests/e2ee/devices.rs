@@ -5,6 +5,7 @@ use semaphore_core::model::{E2eeAnswer, E2eeAsk, E2eeSignOut, E2eeWaiting};
 use zeroize::Zeroizing;
 
 pub(super) const SID3: &str = "5e551011-0000-4000-8000-000000000003";
+pub(super) const SID4: &str = "5e551011-0000-4000-8000-000000000004";
 
 /// Opens the question about `waiting` and presses yes on it.
 pub(super) async fn yes(phone: &Phone, waiting: &E2eeWaiting, older: bool) -> E2eeAnswer {
