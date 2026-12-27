@@ -185,6 +185,21 @@ impl NoteFact {
     }
 }
 
+#[cfg(test)]
+impl NoteFact {
+    /// A note as the app would make it, when it knows the other person of some chats only.
+    pub(super) fn from_parts(
+        chats: Vec<(Id, Option<Id>, Point)>,
+        people: Vec<(Id, Head, Vec<Head>)>,
+    ) -> Self {
+        let chats = chats
+            .into_iter()
+            .filter_map(|(chat, with, point)| Some((chat, with?, point)))
+            .collect();
+        Self(Note { chats, people })
+    }
+}
+
 impl ConsentFact {
     /// The consent of the device with these keys to join the list of `user` whose entry 1 has
     /// the hash `identity`. `None` if the signature does not fit.

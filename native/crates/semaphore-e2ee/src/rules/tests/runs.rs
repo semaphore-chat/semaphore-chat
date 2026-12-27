@@ -75,16 +75,19 @@ struct Server {
 #[derive(Clone)]
 struct Written {
     encrypted: bool,
+    /// When it was written, or the screen of its last "Send" was drawn.
+    at: u64,
     heads: Vec<(usize, Head)>,
     lines: [u64; 3],
 }
 
 #[derive(Default)]
 struct Witness {
-    /// This device was shown that the chat is encrypted, and no tap here answered it.
-    encrypted: [bool; 2],
+    /// This device was shown that the chat is encrypted, and no tap here answered it: how.
+    encrypted: [Option<&'static str>; 2],
     /// "Turn off" was tapped, with this record the last one here.
     off_tapped: [Option<Option<Point>>; 2],
+    /// "Turn it on" was tapped, and neither the record, a refusal nor "Cancel" came since.
     pressed_on: [bool; 2],
     /// Lines that a person was started over, and news that says so.
     lines: [u64; 3],
@@ -93,8 +96,22 @@ struct Witness {
     written: BTreeMap<String, Written>,
     /// Devices the person removed here (and what those let in), with the generation.
     removed: BTreeMap<String, u64>,
-    /// A newer head an honest device really named.
-    named: [Option<Head>; 3],
+    /// Devices the person said no to, or removed, here.
+    refused: BTreeSet<String>,
+    /// Heads an honest device named that the list here does not reach.
+    open: Vec<(usize, Head)>,
+    /// Named heads that the list here contradicts.
+    contradicted: HashSet<(usize, u64, u64, String)>,
+    /// When a contradiction of this person's list was first shown.
+    hold: [u64; 3],
+    /// Devices an honest device said were removed, with the time and the person.
+    gone: BTreeMap<String, (u64, usize)>,
+    /// When the button was taken for this person.
+    button: [u64; 3],
+    /// The head gone by at the last line about this person, while it is on the list gone by.
+    lined: [Option<Head>; 3],
+    /// Heads of my own list that my own devices (as far as this one can tell) named.
+    own_heads: Vec<Head>,
     /// The server showed an older list than the one gone by, and no tap answered it.
     older: [bool; 3],
     /// The generation a tap on "Start over" began.
@@ -106,7 +123,17 @@ struct Witness {
 enum Screen {
     Send(String, Seen, Written),
     Readable(usize, Point),
-    UseServer(usize, Option<Head>, Option<Head>, String),
+    UseServer(UseScreen),
+}
+
+/// What the dialog of "Use the devices the server has now" was drawn with.
+#[derive(Clone)]
+struct UseScreen {
+    user: usize,
+    gone_by: Option<Head>,
+    claimed: Option<Head>,
+    offered: Option<Head>,
+    message: String,
 }
 
 struct Device {
@@ -147,8 +174,27 @@ struct World {
     late: Vec<(usize, Event)>,
     failed: Option<String>,
     sent: u64,
+    /// Counts events: what came before what.
+    seq: u64,
+    /// Per entry, the devices that honest taps removed on the way to it.
+    removals: HashMap<String, BTreeSet<String>>,
+    /// Who let in a made-up device.
+    let_by: HashMap<String, String>,
+    /// Branches of lists that taken devices made.
+    branches: Vec<(usize, List)>,
+    asked: HashSet<(usize, String, String)>,
+    lined: u64,
+    held: HashSet<(String, String)>,
+    /// `E2EE_MEASURE`: go on past a broken promise, to count what a person is asked.
+    measure: bool,
+    /// With `measure`, every promise broken in this run.
+    broken: BTreeSet<String>,
     log: Option<Vec<String>>,
     recording: Option<Recording>,
+}
+
+fn take_vec<T>(all: &mut Vec<T>) -> Vec<T> {
+    std::mem::take(all)
 }
 
 fn head_of(list: &List) -> Head {
@@ -225,7 +271,11 @@ impl World {
     fn bad(&mut self, why: impl Into<String>) {
         let why = why.into();
         self.note_log(|| format!("BAD: {why}"));
-        self.failed.get_or_insert(why);
+        if self.measure {
+            self.broken.insert(why);
+        } else {
+            self.failed.get_or_insert(why);
+        }
     }
 
     fn fresh(&mut self, prefix: &str) -> String {
@@ -283,6 +333,145 @@ impl World {
         take(&mut self.devices[i].state)
     }
 
+    /// Remember what the entry added after `before` says of removals and of who let whom in.
+    fn link(&mut self, before: Option<&Entry>, entry: &Entry, honest: bool) {
+        let mut removed = before
+            .and_then(|before| self.removals.get(&before.hash))
+            .cloned()
+            .unwrap_or_default();
+        if honest && entry.kind == Kind::Remove {
+            removed.insert(entry.device.clone());
+        }
+        self.removals.insert(entry.hash.clone(), removed);
+        if entry.kind == Kind::Add && made_up(&entry.device) {
+            self.let_by.insert(entry.device.clone(), entry.by.clone());
+        }
+    }
+
+    /// A list shown to this device, or named to it, contradicts what was named.
+    fn contradiction(&mut self, i: usize, user: usize, head: &Head) {
+        let seq = self.seq;
+        let witness = &mut self.devices[i].witness;
+        if witness.contradicted.insert((
+            user,
+            head.generation,
+            head.number,
+            head.hash.clone(),
+        )) {
+            witness.hold[user] = seq;
+        }
+    }
+
+    /// An honest device named this head to device `i`.
+    fn named(&mut self, i: usize, user: usize, head: &Head) {
+        let newest = self.gone_by(i, user).cloned();
+        if newest.as_ref().is_some_and(|list| {
+            list.contains(head) || list.generation > head.generation
+        }) {
+            return;
+        }
+        let removed = self.removals.get(&head.hash).cloned().unwrap_or_default();
+        for device in removed {
+            let at = (self.seq, user);
+            self.devices[i].witness.gone.entry(device).or_insert(at);
+        }
+        if newest.is_none_or(|list| head.after(&list.head())) {
+            let open = &mut self.devices[i].witness.open;
+            if !open.contains(&(user, head.clone())) {
+                open.push((user, head.clone()));
+            }
+        } else {
+            self.contradiction(i, user, head);
+        }
+    }
+
+    /// Named heads that the list gone by now has reached.
+    fn reached(&mut self, i: usize) {
+        let open = take_vec(&mut self.devices[i].witness.open);
+        for (user, head) in open {
+            match self.gone_by(i, user) {
+                Some(list) if list.contains(&head) => {}
+                Some(list) if !head.after(&list.head()) => self.contradiction(i, user, &head),
+                _ => self.devices[i].witness.open.push((user, head)),
+            }
+        }
+    }
+
+    /// Whether a device, or the one that let in this made-up one, was said to be removed.
+    fn removed_by_word(&self, i: usize, device: &str) -> Option<(u64, usize)> {
+        let mut at = device;
+        for _ in 0..16 {
+            if let Some(found) = self.devices[i].witness.gone.get(at) {
+                return Some(*found);
+            }
+            at = self.let_by.get(at)?;
+        }
+        None
+    }
+
+    fn honest(&self, device: &str) -> bool {
+        !self
+            .stolen
+            .iter()
+            .chain(&self.made_up)
+            .any(|w| w.1 == device)
+    }
+
+    /// What a header shows the person of device `i`: the chat and the heads.
+    fn see_header(&mut self, i: usize, header: &facts::HeaderData) {
+        let me = self.user_of(i);
+        let writer = USERS.iter().position(|u| *u == header.user).unwrap();
+        let chat = chat_index(&header.chat);
+        let Some(own) = header.heads.get(&header.user).cloned() else {
+            return;
+        };
+        let state = &self.devices[i].state;
+        let Some(person) = state.people.get(&header.user) else {
+            return;
+        };
+        // Its signature can be checked with a key named on a list here.
+        if !person.lists.iter().any(|l| l.names(&header.device)) || header.record.number == 0 {
+            return;
+        }
+        let list = person.lists.iter().find(|l| l.contains(&own));
+        let active = list.map(|l| {
+            l.active_at(own.number)
+                .contains_key(header.device.as_str())
+        });
+        if active == Some(false) {
+            return;
+        }
+        let top = person.newest().map(|l| l.generation);
+        let held = state
+            .chats
+            .get(&header.chat)
+            .is_some_and(|c| c.holds(&header.record));
+        let honest = self.honest(&header.device);
+        if !held {
+            let how = if active.is_some() {
+                "a header"
+            } else {
+                "a header with a head not here"
+            };
+            self.devices[i].witness.encrypted[chat].get_or_insert(how);
+        }
+        if writer == me {
+            let mine = &mut self.devices[i].witness.own_heads;
+            mine.extend(header.heads.get(USERS[me]).cloned());
+        }
+        if !honest {
+            return;
+        }
+        if active == Some(true) {
+            for (user, head) in &header.heads {
+                let u = USERS.iter().position(|name| name == user).unwrap();
+                self.named(i, u, head);
+            }
+        } else if top.is_none_or(|top| own.generation >= top) {
+            self.named(i, writer, &own);
+        }
+    }
+
     /// What the records an answer carries show this device that is new to it.
     fn see_records(&mut self, i: usize, chat: usize, good: &[RecordFact], rest: bool) {
         let device = &mut self.devices[i];
@@ -298,7 +487,15 @@ impl World {
             .skip(held.len())
             .any(|r| r.0.kind == RecordKind::On);
         if fork || new_on || rest {
-            witness.encrypted[chat] = true;
+            witness.encrypted[chat].get_or_insert("records");
+        }
+        let last_on = good
+            .iter()
+            .rev()
+            .find(|r| r.0.kind != RecordKind::Other)
+            .is_some_and(|r| r.0.kind == RecordKind::On);
+        if new_on || (fork && last_on) {
+            witness.pressed_on[chat] = false;
         }
         // The record a tap asks for follows the one that was the last here. It is signed the
         // same each time, so one that was shown before answers too.
@@ -314,7 +511,7 @@ impl World {
                 && good[at].0.device == me.device
                 && !good[at..].iter().any(|r| r.0.kind == RecordKind::On);
             if answers {
-                witness.encrypted[chat] = false;
+                witness.encrypted[chat] = None;
                 witness.off_tapped[chat] = None;
             }
         }
@@ -322,15 +519,12 @@ impl World {
 
     /// Give an event to a device, and let the witness see what a person would.
     fn ev(&mut self, i: usize, event: Event) -> Answer {
+        self.seq += 1;
         let me = self.user_of(i);
         let status = self.state(i).own.status;
-        let restarts: Vec<(Id, u64)> = self
-            .state(i)
-            .people
-            .iter()
-            .map(|(user, person)| (user.clone(), person.restarts))
-            .collect();
+        let my_device = self.state(i).own.device.clone();
         let next_task = self.state(i).next_task;
+        let mine_before = self.gone_by(i, me).cloned();
         let lists_of = match &event {
             Event::Lists { user, lists, .. } => Some((
                 USERS.iter().position(|u| u == user).unwrap(),
@@ -339,37 +533,50 @@ impl World {
             _ => None,
         };
         let before = lists_of.and_then(|(user, _)| self.gone_by(i, user).cloned());
-        if let Event::Note(note) = &event
-            && self.state(i).own.awaits_note
-        {
-            for (user, head, _) in &note.0.people {
-                let u = USERS.iter().position(|name| name == user).unwrap();
-                let newest = self.gone_by(i, u).cloned();
-                if u != me
-                    && newest
-                        .is_some_and(|list| !list.contains(head) && !head.after(&head_of(&list)))
-                {
-                    let witness = &mut self.devices[i].witness;
-                    witness.lines[u] += 1;
-                    witness.named[u] = None;
+        match &event {
+            Event::Note(note) if self.state(i).own.awaits_note => {
+                for (user, head, _) in &note.0.people {
+                    let u = USERS.iter().position(|name| name == user).unwrap();
+                    if u != me {
+                        self.named(i, u, head);
+                    } else {
+                        self.devices[i].witness.own_heads.push(head.clone());
+                    }
                 }
             }
-        }
-        if let Event::Records {
-            chat, chain, rest, ..
-        } = &event
-        {
-            self.see_records(i, chat_index(chat), chain, rest.is_some());
-        }
-        // Whether the first this device sees of a person has a made-up device in it.
-        if let Event::Lists { user, lists, .. } = &event {
-            let u = USERS.iter().position(|name| name == user).unwrap();
-            let held = self.gone_by(i, u).is_some();
-            if !held && !lists.is_empty() {
-                self.devices[i].witness.first[u] = lists
-                    .iter()
-                    .any(|list| list.0.entries.iter().any(|e| made_up(&e.device)));
+            Event::Header(header) => self.see_header(i, &header.0),
+            Event::Records {
+                chat, chain, rest, ..
+            } => self.see_records(i, chat_index(chat), chain, rest.is_some()),
+            Event::Refused {
+                message,
+                why: Refusal::Encrypted,
+            } => {
+                if let Some(draft) = self.state(i).outbox.get(message) {
+                    let chat = chat_index(&draft.chat);
+                    self.devices[i].witness.encrypted[chat]
+                        .get_or_insert("the server said encrypted");
+                }
             }
+            Event::Failed { id, .. } => {
+                let chat = self.state(i).todo.iter().find_map(|t| match &t.action {
+                    Action::SignRecord { chat, .. } if t.id == *id => Some(chat_index(chat)),
+                    _ => None,
+                });
+                if let Some(chat) = chat {
+                    self.devices[i].witness.pressed_on[chat] = false;
+                }
+            }
+            // Whether the first this device sees of a person has a made-up device in it.
+            Event::Lists { user, lists, .. } => {
+                let u = USERS.iter().position(|name| name == user).unwrap();
+                if self.gone_by(i, u).is_none() && !lists.is_empty() {
+                    self.devices[i].witness.first[u] = lists
+                        .iter()
+                        .any(|list| list.0.entries.iter().any(|e| made_up(&e.device)));
+                }
+            }
+            _ => {}
         }
         let logged = self.log.is_some().then(|| format!("{event:?}"));
         let step = self
@@ -378,8 +585,26 @@ impl World {
             .is_some_and(|r| r.device == i && r.steps.len() < r.cap)
             .then(|| serde_json::to_value(&event).unwrap());
         let tap_start_over = matches!(event, Event::TapStartOver { .. });
+        let signing_out = matches!(
+            event,
+            Event::TapSignOut | Event::TapSignOutDelete | Event::TapSignOutKeep
+        );
+        let from_note = matches!(event, Event::Note(_));
+        let from_own_header =
+            matches!(&event, Event::Header(h) if h.0.user == USERS[me]);
+        let said_no = match &event {
+            Event::TapNo { device } | Event::TapRemove { device } => Some(device.clone()),
+            _ => None,
+        };
+        let said_yes = match &event {
+            Event::TapYes { device, .. } => Some(device.clone()),
+            _ => None,
+        };
         let used_server = match &event {
-            Event::TapUseServerDevices { user, .. } => USERS.iter().position(|u| u == user),
+            Event::TapUseServerDevices { user, claimed, .. } => Some((
+                USERS.iter().position(|u| u == user).unwrap(),
+                claimed.is_none(),
+            )),
             _ => None,
         };
         let state = self.take_state(i);
@@ -403,43 +628,158 @@ impl World {
             self.note_log(|| line);
         }
 
-        let device = &mut self.devices[i];
-        let state = &device.state;
-        let witness = &mut device.witness;
-        for (user, before) in restarts {
-            if state.people[&user].restarts != before {
-                let u = USERS.iter().position(|name| *name == user).unwrap();
-                witness.named[u] = None;
-            }
+        if let Some(device) = said_no {
+            self.devices[i].witness.refused.insert(device);
         }
-        let new: Vec<&Action> = state
+        if let Some(device) = said_yes
+            && self.state(i).own.adding.contains_key(&device)
+        {
+            self.devices[i].witness.refused.remove(&device);
+        }
+        let mut broken: Vec<&'static str> = Vec::new();
+        if let Some((u, only_offered)) = used_server
+            && answer != Answer::Stale
+        {
+            if u == me && only_offered {
+                broken.push("the button for my own list with nothing claimed");
+            }
+            let seq = self.seq;
+            let witness = &mut self.devices[i].witness;
+            witness.older[u] = false;
+            witness.open.retain(|(of, _)| *of != u);
+            witness.button[u] = seq;
+            witness.lined[u] = None;
+        }
+        if tap_start_over && let Some(generation) = self.state(i).own.starting {
+            let seq = self.seq;
+            let witness = &mut self.devices[i].witness;
+            witness.starting = Some(generation);
+            witness.open.retain(|(of, _)| *of != me);
+            witness.button[me] = seq;
+        }
+        self.reached(i);
+
+        let new: Vec<Action> = self
+            .state(i)
             .todo
             .iter()
             .filter(|task| task.id >= next_task)
-            .map(|task| &task.action)
+            .map(|task| task.action.clone())
             .collect();
         for action in &new {
-            if let Action::Tell {
-                what: Tell::StartedOver { user, .. },
-            } = action
-            {
+            let Action::Tell { what } = action else {
+                continue;
+            };
+            if matches!(what, Tell::DeviceAdded { .. }) {
+                continue;
+            }
+            self.lined += 1;
+            if let Tell::StartedOver { user, .. } = what {
                 let u = USERS.iter().position(|name| name == user).unwrap();
+                let list = self.gone_by(i, u).cloned();
+                let witness = &mut self.devices[i].witness;
                 witness.lines[u] += 1;
-                witness.named[u] = None;
+                if let Some(list) = list
+                    && used_server.is_none()
+                    && !from_note
+                {
+                    if witness.lined[u].as_ref().is_some_and(|h| list.contains(h)) {
+                        broken.push("a second line for one list");
+                    }
+                    witness.lined[u] = Some(list.head());
+                }
             }
         }
-        if status == Status::Listed && state.own.status == Status::Stopped {
-            witness.lines[me] += 1;
+        for u in 0..USERS.len() {
+            let gone = self.devices[i].witness.lined[u]
+                .as_ref()
+                .is_some_and(|h| !self.gone_by(i, u).is_some_and(|l| l.contains(h)));
+            if gone {
+                self.devices[i].witness.lined[u] = None;
+            }
         }
-        if let Some(u) = used_server
-            && answer != Answer::Stale
+        let mine = self.gone_by(i, me).cloned();
+        let state = &self.devices[i].state;
+        let stopped = status == Status::Listed && state.own.status == Status::Stopped;
+        if stopped {
+            self.devices[i].witness.lines[me] += 1;
+        }
+        // Stopped by what only a friend said.
+        if stopped && !from_own_header && !from_note {
+            let extends = mine_before.as_ref().zip(mine.as_ref()).is_some_and(|(a, b)| {
+                a.generation == b.generation && b.contains(&a.head())
+            });
+            let listed = mine
+                .as_ref()
+                .is_some_and(|l| l.active().contains_key(my_device.as_str()));
+            let own_word = mine.as_ref().is_some_and(|list| {
+                self.devices[i].witness.own_heads.iter().any(|h| {
+                    h.generation == list.generation
+                        && !list.contains(h)
+                        && !h.after(&list.head())
+                })
+            });
+            if lists_of.is_none_or(|_| extends && listed && !own_word) {
+                broken.push("stopped on a friend's word");
+            }
+        }
+        let state = &self.devices[i].state;
+        let witness = &self.devices[i].witness;
+        if new.contains(&Action::DeleteKeys)
+            && !signing_out
+            && mine.as_ref().is_some_and(|list| {
+                list.entries.iter().rev().any(|e| {
+                    e.device == my_device
+                        && e.kind == Kind::Remove
+                        && witness.removed.contains_key(&e.by)
+                })
+            })
         {
-            witness.older[u] = false;
-            witness.named[u] = None;
+            broken.push("keys deleted on the word of a device being removed");
         }
-        if tap_start_over && let Some(generation) = state.own.starting {
-            witness.starting = Some(generation);
+        let fresh = state
+            .todo
+            .iter()
+            .filter(|t| matches!(t.action, Action::StartList { proof: false, .. }))
+            .count();
+        if fresh > 1 {
+            broken.push("two lists to start");
         }
+        if fresh > 0 && lists_of.is_some_and(|(u, top)| u == me && top.is_some()) {
+            broken.push("a list to start beside the one seen");
+        }
+        if state.own.status != Status::Removed
+            && state.todo.iter().any(|t| {
+                matches!(&t.action, Action::EndSession { device } if *device == state.own.device)
+            })
+        {
+            broken.push("a sign-out left to end a later session");
+        }
+        for action in &new {
+            if let Action::HandBackList { head, .. } = action {
+                let back = state.people[USERS[me]]
+                    .lists
+                    .iter()
+                    .find(|list| list.head() == *head);
+                if !back.is_some_and(|list| list.names(&state.own.device)) {
+                    broken.push("a list handed back that does not name this device");
+                }
+            }
+        }
+        for (id, chat) in &state.chats {
+            if matches!(state.mode_of(chat), Mode::Asked { .. })
+                && let Some(last) = chat.records.last()
+            {
+                self.asked.insert((i, id.clone(), last.hash.clone()));
+            }
+        }
+        for why in broken {
+            self.bad(why);
+        }
+
+        let device = &mut self.devices[i];
+        let state = &device.state;
+        let witness = &mut device.witness;
         let mine = state
             .people
             .get(USERS[me])
@@ -492,19 +832,6 @@ impl World {
         witness
             .removed
             .retain(|device, generation| list.names(device) && list.generation <= *generation);
-        for action in new {
-            if let Action::HandBackList { head, .. } = action {
-                let back = state.people[USERS[me]]
-                    .lists
-                    .iter()
-                    .find(|list| list.head() == *head);
-                let on = |list: &List| list.active().contains_key(state.own.device.as_str());
-                if !back.is_some_and(on) && !on(list) {
-                    self.failed
-                        .get_or_insert_with(|| "a list handed back by a device not on it".into());
-                }
-            }
-        }
         answer
     }
 
@@ -525,6 +852,19 @@ impl World {
             witness: Witness::default(),
             screens: Vec::new(),
         });
+        if self.lie && self.rng.chance(8) {
+            for now in [self.now, self.now + 1000] {
+                let _ = self.ev(
+                    i,
+                    Event::Lists {
+                        user: USERS[user].into(),
+                        lists: Vec::new(),
+                        now,
+                        clock: now,
+                    },
+                );
+            }
+        }
         self.lists(i, user, false);
     }
 
@@ -595,6 +935,7 @@ impl World {
             3 => {
                 let top = lists.iter().map(|l| l.generation).max().unwrap();
                 let generation = top + 1 + self.rng.below(3) as u64;
+                self.link(None, &first, false);
                 self.made_up.push((user, device, generation));
                 lists.push(List {
                     generation,
@@ -632,6 +973,7 @@ impl World {
                         let add = self.entry(Kind::Add, &device, &by);
                         let mut fork = lists.remove(l);
                         fork.entries.truncate(n);
+                        self.link(fork.entries.last(), &add, false);
                         fork.entries.push(add);
                         self.made_up.push((user, device.clone(), fork.generation));
                         self.let_in.insert(device);
@@ -661,11 +1003,227 @@ impl World {
         let add = self.entry(Kind::Add, &device, &by);
         self.let_in.insert(device.clone());
         self.made_up.push((user, device, generation));
+        let last = self.server.lists[user][&generation].entries.last().cloned();
+        self.link(last.as_ref(), &add, false);
         self.server.lists[user]
             .get_mut(&generation)
             .unwrap()
             .entries
             .push(add);
+    }
+
+    /// The server takes a remove of an honest device, signed with the keys of a taken one.
+    fn taken_removes(&mut self) {
+        let Some((user, by, generation)) = self.rng.pick(&self.stolen) else {
+            return;
+        };
+        let Some(list) = self.server.lists[user].get(&generation).cloned() else {
+            return;
+        };
+        let active = list.active();
+        if !active.contains_key(by.as_str()) {
+            return;
+        }
+        let others: Vec<String> = active
+            .keys()
+            .filter(|d| **d != by && !made_up(d))
+            .map(|d| (*d).to_owned())
+            .collect();
+        let Some(device) = self.rng.pick(&others) else {
+            return;
+        };
+        let remove = self.entry(Kind::Remove, &device, &by);
+        self.link(list.entries.last(), &remove, false);
+        self.server.lists[user]
+            .get_mut(&generation)
+            .unwrap()
+            .entries
+            .push(remove);
+    }
+
+    /// A taken device goes on with a list from a place where it was active, and the header that
+    /// names that branch and the branch itself reach device `i`, in either order or not at all.
+    fn branch(&mut self, i: usize) {
+        let user = self.user_of(i);
+        let chat = self.rng.pick(&chats_of(user)).unwrap();
+        let who: Vec<_> = self
+            .stolen
+            .iter()
+            .filter(|s| members(chat).contains(&s.0))
+            .cloned()
+            .collect();
+        let Some((of, by, generation)) = self.rng.pick(&who) else {
+            return;
+        };
+        let base = if self.rng.chance(50) {
+            self.gone_by(i, of).cloned()
+        } else {
+            self.server.lists[of].get(&generation).cloned()
+        };
+        let Some(mut list) = base else {
+            return;
+        };
+        if list.generation != generation {
+            return;
+        }
+        let places: Vec<usize> = (1..=list.entries.len())
+            .filter(|&n| list.active_at(n as u64).contains_key(by.as_str()))
+            .collect();
+        let Some(&last) = places.last() else {
+            return;
+        };
+        let at = if self.rng.chance(60) {
+            last
+        } else {
+            self.rng.pick(&places).unwrap()
+        };
+        list.entries.truncate(at);
+        for _ in 0..1 + self.rng.below(3) {
+            let device = self.fresh("evil");
+            let add = self.entry(Kind::Add, &device, &by);
+            self.link(list.entries.last(), &add, false);
+            self.made_up.push((of, device.clone(), generation));
+            self.let_in.insert(device);
+            list.entries.push(add);
+        }
+        self.branches.push((of, list.clone()));
+        let news = self.rng.chance(60);
+        if news {
+            self.news(i, chat, of);
+        }
+        if of == user && self.rng.chance(50) {
+            self.friend_names(i, chat, &list);
+        }
+        let header = self.rng.chance(70);
+        let shown = self.rng.chance(60);
+        let header_first = self.rng.chance(50);
+        if header && header_first {
+            self.branch_header(i, chat, of, &by, &list);
+        }
+        if shown {
+            let _ = self.ev(
+                i,
+                Event::Lists {
+                    user: USERS[of].into(),
+                    lists: vec![ListFact(list.clone())],
+                    now: self.now,
+                    clock: self.now,
+                },
+            );
+        }
+        if header && !header_first {
+            self.branch_header(i, chat, of, &by, &list);
+        }
+    }
+
+    /// An honest device that knows a longer list of `of` names it in a header to device `i`.
+    fn news(&mut self, i: usize, chat: usize, of: usize) {
+        let held = self.gone_by(i, of).map(head_of);
+        let knowing: Vec<usize> = (0..self.devices.len())
+            .filter(|&j| {
+                j != i
+                    && self.devices[j].alive
+                    && members(chat).contains(&self.user_of(j))
+                    && self.state(j).own.status == Status::Listed
+                    && self
+                        .gone_by(j, of)
+                        .is_some_and(|l| held.as_ref().is_none_or(|h| head_of(l).after(h)))
+            })
+            .collect();
+        let Some(j) = self.rng.pick(&knowing) else {
+            return;
+        };
+        let writer = self.user_of(j);
+        let [a, b] = members(chat);
+        let (Some(first), Some(second)) = (self.gone_by(j, a), self.gone_by(j, b)) else {
+            return;
+        };
+        let heads = BTreeMap::from([
+            (USERS[a].to_owned(), head_of(first)),
+            (USERS[b].to_owned(), head_of(second)),
+        ]);
+        let record = self
+            .state(j)
+            .chats
+            .get(CHATS[chat].0)
+            .and_then(|c| c.records.last())
+            .map_or_else(|| point(1, "x"), Record::point);
+        let fact = HeaderFact(facts::HeaderData {
+            chat: CHATS[chat].0.into(),
+            with: USERS[other(self.user_of(i), chat)].into(),
+            user: USERS[writer].into(),
+            device: self.state(j).own.device.clone(),
+            heads,
+            record,
+            newest: false,
+            at: self.now,
+        });
+        let _ = self.ev(i, Event::Header(fact));
+    }
+
+    /// A friend who was shown that branch of my list names it, truthfully.
+    fn friend_names(&mut self, i: usize, chat: usize, list: &List) {
+        let user = self.user_of(i);
+        let friend = other(user, chat);
+        let Some(theirs) = self.gone_by(i, friend).cloned() else {
+            return;
+        };
+        let Some(device) = theirs
+            .active()
+            .into_keys()
+            .find(|d| self.honest(d))
+            .map(str::to_owned)
+        else {
+            return;
+        };
+        let record = self
+            .state(i)
+            .chats
+            .get(CHATS[chat].0)
+            .and_then(|c| c.records.last())
+            .map_or_else(|| point(1, "x"), Record::point);
+        let fact = HeaderFact(facts::HeaderData {
+            chat: CHATS[chat].0.into(),
+            with: USERS[friend].into(),
+            user: USERS[friend].into(),
+            device,
+            heads: BTreeMap::from([
+                (USERS[user].to_owned(), head_of(list)),
+                (USERS[friend].to_owned(), head_of(&theirs)),
+            ]),
+            record,
+            newest: false,
+            at: self.now,
+        });
+        let _ = self.ev(i, Event::Header(fact));
+    }
+
+    fn branch_header(&mut self, i: usize, chat: usize, of: usize, by: &str, list: &List) {
+        let [a, b] = members(chat);
+        let other_of = if a == of { b } else { a };
+        let Some(theirs) = self.gone_by(i, other_of).map(head_of) else {
+            return;
+        };
+        let record = self
+            .state(i)
+            .chats
+            .get(CHATS[chat].0)
+            .and_then(|c| c.records.last())
+            .map_or_else(|| point(1, "x"), Record::point);
+        let fact = HeaderFact(facts::HeaderData {
+            chat: CHATS[chat].0.into(),
+            with: USERS[other(self.user_of(i), chat)].into(),
+            user: USERS[of].into(),
+            device: by.to_owned(),
+            heads: BTreeMap::from([
+                (USERS[of].to_owned(), head_of(list)),
+                (USERS[other_of].to_owned(), theirs),
+            ]),
+            record,
+            newest: false,
+            at: self.now,
+        });
+        let _ = self.ev(i, Event::Header(fact));
     }
 
     /// The signed records that lead to this one.
@@ -842,53 +1400,21 @@ impl World {
                 }];
             }
         }
-        let Some(key) = self.rng.pick(&keys) else {
+        let Some(mut key) = self.rng.pick(&keys) else {
             return;
         };
-        let writer = USERS[key.user];
-        let own = key.heads[writer].clone();
-        let honest = !self
-            .stolen
-            .iter()
-            .chain(&self.made_up)
-            .any(|w| w.1 == key.device);
-        let device = &mut self.devices[i];
-        let state = &device.state;
-        let witness = &mut device.witness;
-        if let Some(person) = state.people.get(writer) {
-            let list = person.lists.iter().find(|l| l.contains(&own));
-            let active =
-                list.is_some_and(|l| l.active_at(own.number).contains_key(key.device.as_str()));
-            if active
-                && !state
-                    .chats
-                    .get(CHATS[chat].0)
-                    .is_some_and(|c| c.holds(&key.record))
-            {
-                witness.encrypted[chat] = true;
-            }
-            if honest && let Some(newest) = person.newest() {
-                if list.is_none()
-                    && person.lists.iter().any(|l| l.names(&key.device))
-                    && own.after(&newest.head())
-                {
-                    witness.named[key.user] = Some(own.clone());
-                }
-                if active {
-                    for (user, head) in &key.heads {
-                        let u = USERS.iter().position(|name| name == user).unwrap();
-                        if let Some(q) = state.people.get(user)
-                            && let Some(newest) = q.newest()
-                            && head.after(&newest.head())
-                            && !q.knows(head)
-                            && witness.named[u].as_ref().is_none_or(|n| head.after(n))
-                        {
-                            witness.named[u] = Some(head.clone());
-                        }
-                    }
-                }
+        if self.lie && !self.honest(&key.device) && self.rng.chance(40) {
+            let made: Vec<(usize, Head)> = self
+                .branches
+                .iter()
+                .filter(|b| members(chat).contains(&b.0))
+                .map(|(u, list)| (*u, head_of(list)))
+                .collect();
+            if let Some((of, head)) = self.rng.pick(&made) {
+                key.heads.insert(USERS[of].to_owned(), head);
             }
         }
+        let writer = USERS[key.user];
         let fact = HeaderFact(facts::HeaderData {
             chat: CHATS[chat].0.into(),
             with: USERS[other(self.devices[i].user, chat)].into(),
@@ -927,6 +1453,7 @@ impl World {
             return false;
         }
         let entry = self.entry(kind, device, &me);
+        self.link(list.entries.last(), &entry, true);
         self.server.lists[user]
             .get_mut(&list.generation)
             .unwrap()
@@ -1004,6 +1531,7 @@ impl World {
                 if lists.is_empty() || proof && lists.keys().all(|g| generation > *g) {
                     let mut entry = self.entry(Kind::First, &me, &me);
                     entry.seal = self.state(i).own.seal.clone();
+                    self.link(None, &entry, true);
                     self.server.lists[user].insert(
                         generation,
                         List {
@@ -1031,7 +1559,10 @@ impl World {
                 did(self);
             }
             Action::EndSession { device } => {
-                self.server.waiting[user].remove(&device);
+                // A server that lies may leave the session as it was.
+                if !(self.lie && faulty && self.rng.chance(40)) {
+                    self.server.waiting[user].remove(&device);
+                }
                 did(self);
             }
             Action::FetchNote => {
@@ -1039,21 +1570,35 @@ impl World {
                     did(self);
                     return;
                 };
+                let left_out = self.lie && faulty && self.rng.chance(30);
+                let mut chats = Vec::new();
+                for (chat, with, record) in &note.chats {
+                    let unknown = left_out && self.rng.chance(60);
+                    let device = &mut self.devices[i];
+                    if !device.state.chats.get(chat).is_some_and(|c| c.holds(record)) {
+                        let how = if unknown {
+                            "the note, of a chat not in the list"
+                        } else {
+                            "the note"
+                        };
+                        device.witness.encrypted[chat_index(chat)].get_or_insert(how);
+                    }
+                    chats.push((chat.clone(), (!unknown).then(|| with.clone()), record.clone()));
+                }
                 let device = &mut self.devices[i];
                 let (state, witness) = (&device.state, &mut device.witness);
-                for (chat, _, record) in &note.chats {
-                    if !state.chats.get(chat).is_some_and(|c| c.holds(record)) {
-                        witness.encrypted[chat_index(chat)] = true;
-                    }
-                }
                 for (of, head, _) in &note.people {
                     let u = USERS.iter().position(|name| name == of).unwrap();
                     let held = state.people.get(of).and_then(|p| p.newest());
                     witness.first[u] &= held.is_some_and(|l| l.contains(head));
                 }
-                let _ = self.ev(i, Event::Note(NoteFact(note)));
+                let fact = NoteFact::from_parts(chats, note.people);
+                let _ = self.ev(i, Event::Note(fact));
             }
             Action::AddEntry { device } => {
+                if self.devices[i].witness.refused.contains(&device) {
+                    self.bad("let in after a No");
+                }
                 // The server refuses a device too many; another of mine added first.
                 let full = self.top(user).is_some_and(|list| {
                     let active = list.active();
@@ -1082,7 +1627,10 @@ impl World {
                 }
             }
             Action::RemoveEntry { device } => {
-                self.append(i, Kind::Remove, &device);
+                // A server that lies may hold the removal back.
+                if !(self.lie && faulty && self.rng.chance(40)) {
+                    self.append(i, Kind::Remove, &device);
+                }
                 if !lost {
                     self.lists(i, user, false);
                 }
@@ -1254,6 +1802,7 @@ impl World {
     fn written_now(&self, i: usize, chat: usize, encrypted: bool) -> Written {
         Written {
             encrypted,
+            at: self.seq,
             heads: members(chat)
                 .into_iter()
                 .filter_map(|u| Some((u, self.gone_by(i, u)?.head())))
@@ -1266,13 +1815,8 @@ impl World {
         let message = self.fresh("m");
         let user = self.user_of(i);
         let with = other(user, chat);
-        let turning_on = self
-            .state(i)
-            .chats
-            .get(CHATS[chat].0)
-            .and_then(|c| c.turning.as_ref())
-            .is_some_and(|t| t.on);
-        let encrypted = self.devices[i].witness.encrypted[chat] || turning_on;
+        let witness = &self.devices[i].witness;
+        let encrypted = witness.encrypted[chat].is_some() || witness.pressed_on[chat];
         let written = self.written_now(i, chat, encrypted);
         self.devices[i]
             .witness
@@ -1295,17 +1839,12 @@ impl World {
     fn check_readable(&mut self, i: usize, message: &str, chat: usize) {
         let witness = &self.devices[i].witness;
         let written = &witness.written[message];
-        if witness.encrypted[chat] {
-            self.bad("sent readable in a chat shown encrypted");
+        if let Some(how) = witness.encrypted[chat] {
+            self.bad(format!("sent readable in a chat shown encrypted [{how}]"));
         } else if written.encrypted {
             self.bad("sent readable, written as encrypted");
-        } else if witness.pressed_on[chat]
-            && self.state(i).chats[CHATS[chat].0]
-                .turning
-                .as_ref()
-                .is_some_and(|t| t.on)
-        {
-            self.bad("sent readable while turning on");
+        } else if witness.pressed_on[chat] {
+            self.bad("sent readable after Turn it on");
         }
     }
 
@@ -1332,15 +1871,31 @@ impl World {
             let Some(list) = self.gone_by(i, u) else {
                 continue;
             };
-            if witness.named[u]
-                .as_ref()
-                .is_some_and(|h| h.after(&list.head()))
+            if witness.hold[u] > written.at && witness.button[u] < witness.hold[u] {
+                why = Some("sealed past a head that contradicts the list, without Send".into());
+            }
+            if witness
+                .open
+                .iter()
+                .any(|(of, h)| *of == u && h.after(&list.head()))
             {
-                why = Some("sealed though a newer list was named".into());
+                why = Some(if witness.open.iter().any(|(of, h)| {
+                    *of == u && h.generation > list.generation
+                }) {
+                    "sealed though a newer generation was named".into()
+                } else {
+                    "sealed though a newer list was named".into()
+                });
             }
             for device in list.active().into_keys() {
                 if witness.removed.contains_key(device) {
                     why = Some("sealed to a device the person removed".into());
+                }
+                if let Some((at, of)) = self.removed_by_word(i, device)
+                    && (at > written.at || witness.lined[of].is_none())
+                    && witness.button[of] < at
+                {
+                    why = Some("sealed to a device an honest one said was removed".into());
                 }
                 if made_up(device)
                     && !self.let_in.contains(device)
@@ -1375,7 +1930,18 @@ impl World {
         }
         self.note_log(|| format!("d{i} gate {message} {gate:?}"));
         let plan = match gate {
-            Gate::Blocked(blocked) => return Some(blocked),
+            Gate::Blocked(blocked) => {
+                if matches!(
+                    blocked,
+                    Blocked::StartedOver { .. }
+                        | Blocked::Checking { .. }
+                        | Blocked::ServerLost { .. }
+                ) {
+                    self.held
+                        .insert((message.to_owned(), format!("{blocked:?}")));
+                }
+                return Some(blocked);
+            }
             Gate::Send(plan) => plan,
         };
         let user = self.user_of(i);
@@ -1414,7 +1980,7 @@ impl World {
                 .rev()
                 .find(|s| s.record.kind != RecordKind::Other)
                 .is_some_and(|s| s.record.kind == RecordKind::On);
-            if !lying && on {
+            if !lying && on || lying && faulty && self.rng.chance(10) {
                 let _ = self.ev(
                     i,
                     Event::Refused {
@@ -1483,6 +2049,7 @@ impl World {
             return;
         }
         if let Some(held) = self.devices[i].witness.written.get_mut(message) {
+            held.at = written.at;
             held.heads = written.heads;
             held.lines = written.lines;
         }
@@ -1495,33 +2062,50 @@ impl World {
         );
     }
 
-    fn use_server(
-        &mut self,
-        i: usize,
-        user: usize,
-        claimed: Option<Head>,
-        offered: Option<Head>,
-        message: &str,
-    ) {
+    fn use_server(&mut self, i: usize, screen: UseScreen) {
+        let user = screen.user;
+        let person = self.state(i).people.get(USERS[user]);
+        let now = (
+            self.gone_by(i, user).map(head_of),
+            person.and_then(|p| p.offered.as_ref().map(head_of)),
+        );
+        let old = now != (screen.gone_by.clone(), screen.offered.clone());
+        let message = screen.message;
         let answer = self.ev(
             i,
             Event::TapUseServerDevices {
                 user: USERS[user].into(),
-                claimed,
-                offered,
-                message: Some(message.into()),
+                claimed: screen.claimed,
+                offered: screen.offered,
+                message: Some(message.clone()),
             },
         );
         if answer == Answer::Stale {
             return;
         }
+        if old {
+            self.bad("the button taken from an old screen");
+        }
         let head = self.gone_by(i, user).map(head_of);
+        let seq = self.seq;
         let witness = &mut self.devices[i].witness;
         let line = witness.lines[user];
-        if let Some(written) = witness.written.get_mut(message) {
+        if let Some(written) = witness.written.get_mut(&message) {
+            written.at = seq;
             written.lines[user] = line;
             written.heads.retain(|(u, _)| *u != user);
             written.heads.extend(head.map(|h| (user, h)));
+        }
+    }
+
+    fn use_screen(&self, i: usize, user: usize, message: &str) -> UseScreen {
+        let person = self.state(i).people.get(USERS[user]);
+        UseScreen {
+            user,
+            gone_by: self.gone_by(i, user).map(head_of),
+            claimed: person.and_then(|p| p.claimed.clone()),
+            offered: person.and_then(|p| p.offered.as_ref().map(head_of)),
+            message: message.to_owned(),
         }
     }
 
@@ -1546,7 +2130,8 @@ impl World {
                 && c.rest.is_none()
         });
         if answers {
-            self.devices[i].witness.encrypted[chat] = false;
+            self.devices[i].witness.encrypted[chat] = None;
+            self.devices[i].witness.pressed_on[chat] = false;
         }
         let _ = self.ev(
             i,
@@ -1573,10 +2158,8 @@ impl World {
             }
             Some(Blocked::Checking { user } | Blocked::ServerLost { user }) => {
                 let u = USERS.iter().position(|name| name == user).unwrap();
-                let person = self.state(i).people.get(user);
-                let claimed = person.and_then(|p| p.claimed.clone());
-                let offered = person.and_then(|p| p.offered.as_ref().map(head_of));
-                self.use_server(i, u, claimed, offered, message);
+                let screen = self.use_screen(i, u, message);
+                self.use_server(i, screen);
             }
             Some(Blocked::NoRecord) => {
                 self.turn(i, chat, true);
@@ -1624,6 +2207,12 @@ impl World {
                     history,
                 },
             );
+            if percent < 100 && self.rng.chance(12) {
+                let device = self.state(i).own.adding.keys().next().cloned();
+                if let Some(device) = device {
+                    let _ = self.ev(i, Event::TapNo { device });
+                }
+            }
             match answer {
                 // The button beside the question.
                 Answer::Doubt if percent == 100 => {
@@ -1658,6 +2247,17 @@ impl World {
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// The tap "No" on a device that waits, or was said yes to.
+    fn say_no(&mut self, i: usize) {
+        let user = self.user_of(i);
+        let mut all: Vec<String> = self.server.waiting[user].iter().cloned().collect();
+        all.extend(self.state(i).own.adding.keys().cloned());
+        all.retain(|device| *device != self.state(i).own.device);
+        if let Some(device) = self.rng.pick(&all) {
+            let _ = self.ev(i, Event::TapNo { device });
         }
     }
 
@@ -1700,12 +2300,7 @@ impl World {
                 if members(chat).contains(&u)
                     && (person.claimed.is_some() || person.offered.is_some())
                 {
-                    screens.push(Screen::UseServer(
-                        u,
-                        person.claimed.clone(),
-                        person.offered.as_ref().map(head_of),
-                        message.clone(),
-                    ));
+                    screens.push(Screen::UseServer(self.use_screen(i, u, message)));
                 }
             }
         }
@@ -1715,6 +2310,14 @@ impl World {
             {
                 screens.push(Screen::Readable(chat_index(id), last.point()));
             }
+        }
+        let dialogs: Vec<Screen> = screens
+            .iter()
+            .filter(|s| matches!(s, Screen::UseServer(_)))
+            .cloned()
+            .collect();
+        if !dialogs.is_empty() && self.rng.chance(60) {
+            screens = dialogs;
         }
         if let Some(screen) = self.rng.pick(&screens) {
             let held = &mut self.devices[i].screens;
@@ -1733,9 +2336,7 @@ impl World {
         match self.devices[i].screens[at].clone() {
             Screen::Send(message, seen, written) => self.tap_send(i, &message, seen, written),
             Screen::Readable(chat, record) => self.tap_readable(i, chat, record),
-            Screen::UseServer(user, claimed, offered, message) => {
-                self.use_server(i, user, claimed, offered, &message);
-            }
+            Screen::UseServer(screen) => self.use_server(i, screen),
         }
     }
 
@@ -1786,7 +2387,7 @@ impl World {
         let user = self.user_of(i);
         let chat = self.rng.pick(&chats_of(user)).unwrap();
         let drafts: Vec<String> = self.state(i).outbox.keys().cloned().collect();
-        match self.rng.below(112) {
+        match self.rng.below(130) {
             0..10 => {
                 self.write(i, chat);
             }
@@ -1804,13 +2405,13 @@ impl World {
                 }
             }
             21..24 => {
-                self.turn(i, chat, true);
                 let listed = self.state(i).own.status == Status::Listed;
                 let witness = &mut self.devices[i].witness;
                 if listed {
                     witness.off_tapped[chat] = None;
                 }
                 witness.pressed_on[chat] = true;
+                self.turn(i, chat, true);
             }
             24..26 => {
                 let state = self.state(i);
@@ -1836,13 +2437,19 @@ impl World {
                     },
                 );
                 self.devices[i].witness.off_tapped[chat] = None;
+                self.devices[i].witness.pressed_on[chat] = false;
             }
             27..30 => self.question(i, chat),
             30..32 => self.tap_remove_one(i),
             32 => {
                 let answer = self.ev(i, Event::TapSignOut);
-                if answer == Answer::LastDevice && self.rng.chance(30) {
-                    let _ = self.ev(i, Event::TapSignOutDelete);
+                if answer == Answer::LastDevice && self.rng.chance(60) {
+                    let tap = if self.rng.chance(50) {
+                        Event::TapSignOutDelete
+                    } else {
+                        Event::TapSignOutKeep
+                    };
+                    let _ = self.ev(i, tap);
                 }
             }
             33 => {
@@ -1940,6 +2547,22 @@ impl World {
                     self.taken_lets_in();
                 }
             }
+            111..115 => {
+                if self.lie {
+                    self.branch(i);
+                }
+            }
+            115 => {
+                if self.lie {
+                    self.taken_removes();
+                }
+            }
+            116..118 => self.say_no(i),
+            118..120 => {
+                let readable = self.rng.chance(65);
+                let _ = self.ev(i, Event::KeysReadable { readable });
+            }
+            120..123 => self.tap_screen(i),
             _ => {
                 if self.lie && self.state(i).own.awaits_note {
                     self.early_lie(i);
@@ -2009,11 +2632,8 @@ impl World {
 
     fn tap_remove_one(&mut self, i: usize) {
         let user = self.user_of(i);
-        if self.state(i).own.status != Status::Listed {
-            return;
-        }
         let me = self.state(i).own.device.clone();
-        let others: Vec<String> = self
+        let mut others: Vec<String> = self
             .gone_by(i, user)
             .map(|l| {
                 l.active()
@@ -2023,6 +2643,11 @@ impl World {
                     .collect()
             })
             .unwrap_or_default();
+        if self.rng.chance(15) {
+            others = self.state(i).own.adding.keys().cloned().collect();
+            others.extend(self.server.waiting[user].iter().cloned());
+            others.retain(|device| *device != me);
+        }
         if let Some(device) = self.rng.pick(&others) {
             let generation = self.gone_by(i, user).map_or(0, |l| l.generation);
             // Some of the removed devices were taken, their keys with them.
@@ -2038,6 +2663,9 @@ impl World {
             for i in 0..self.devices.len() {
                 if !self.devices[i].alive {
                     continue;
+                }
+                if self.state(i).own.unreadable {
+                    let _ = self.ev(i, Event::KeysReadable { readable: true });
                 }
                 for u in 0..USERS.len() {
                     self.lists(i, u, false);
@@ -2154,6 +2782,9 @@ impl World {
 struct Outcome {
     failed: Option<String>,
     sent: u64,
+    /// Questions, lines and holds.
+    asked: [u64; 3],
+    broken: BTreeSet<String>,
     log: Vec<String>,
 }
 
@@ -2181,6 +2812,15 @@ fn run(
         late: Vec::new(),
         failed: None,
         sent: 0,
+        seq: 1,
+        removals: HashMap::new(),
+        let_by: HashMap::new(),
+        branches: Vec::new(),
+        asked: HashSet::new(),
+        lined: 0,
+        held: HashSet::new(),
+        measure: std::env::var_os("E2EE_MEASURE").is_some(),
+        broken: BTreeSet::new(),
         log: log.then(Vec::new),
         recording: write.map(|(_, cap)| Recording {
             device: usize::try_from(seed % 5).unwrap(),
@@ -2239,6 +2879,12 @@ fn run(
     Outcome {
         failed: world.failed,
         sent: world.sent,
+        broken: world.broken,
+        asked: [
+            world.asked.len() as u64,
+            world.lined,
+            world.held.len() as u64,
+        ],
         log: world.log.unwrap_or_default(),
     }
 }
@@ -2253,6 +2899,8 @@ fn number(name: &str, or: u64) -> u64 {
 struct Total {
     runs: u64,
     sent: u64,
+    asked: [u64; 3],
+    broken: BTreeMap<String, u64>,
     ends: BTreeMap<String, u64>,
     failed: Vec<(u64, String)>,
 }
@@ -2277,6 +2925,8 @@ fn many(lie: bool) -> Total {
             scope.spawn(|| {
                 let mut ends = BTreeMap::new();
                 let (mut runs, mut sent, mut failed) = (0, 0, Vec::new());
+                let mut asked = [0; 3];
+                let mut broken = BTreeMap::new();
                 while !stop.load(Ordering::Relaxed) && started.elapsed() < limit {
                     let at = next.fetch_add(1, Ordering::Relaxed);
                     if at >= count {
@@ -2291,6 +2941,12 @@ fn many(lie: bool) -> Total {
                     let why = match outcome {
                         Ok(outcome) => {
                             sent += outcome.sent;
+                            for why in outcome.broken {
+                                *broken.entry(why).or_insert(0u64) += 1;
+                            }
+                            for (sum, n) in asked.iter_mut().zip(outcome.asked) {
+                                *sum += n;
+                            }
                             outcome.failed
                         }
                         Err(_) => Some("panic".to_owned()),
@@ -2305,6 +2961,12 @@ fn many(lie: bool) -> Total {
                 let mut total = total.lock().unwrap();
                 total.runs += runs;
                 total.sent += sent;
+                for (why, n) in broken {
+                    *total.broken.entry(why).or_default() += n;
+                }
+                for (sum, n) in total.asked.iter_mut().zip(asked) {
+                    *sum += n;
+                }
                 total.failed.append(&mut failed);
                 for (end, n) in ends {
                     *total.ends.entry(end).or_default() += n;
@@ -2326,6 +2988,15 @@ fn many(lie: bool) -> Total {
     for (end, n) in &total.ends {
         println!("  {n:>10}  {end}");
     }
+    for (why, n) in &total.broken {
+        println!("  {n:>10}  BROKEN {why}");
+    }
+    let [questions, lines, holds] = total
+        .asked
+        .map(|n| n as f64 * 1000.0 / total.sent.max(1) as f64);
+    println!(
+        "  per 1,000 messages: {questions:.1} questions, {lines:.1} lines, {holds:.1} holds"
+    );
     total
 }
 
