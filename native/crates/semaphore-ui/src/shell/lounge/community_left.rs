@@ -43,6 +43,7 @@ pub struct CommunityHeader {
     on_menu: Option<Act>,
     on_menu_close: Option<Act>,
     on_settings: Option<Act>,
+    on_entrance_sound: Option<Act>,
     on_create_channel: Option<Act>,
     on_leave: Option<Act>,
     on_mark_read: Option<Act>,
@@ -67,6 +68,7 @@ impl CommunityHeader {
             on_menu: None,
             on_menu_close: None,
             on_settings: None,
+            on_entrance_sound: None,
             on_create_channel: None,
             on_leave: None,
             on_mark_read: None,
@@ -124,6 +126,12 @@ impl CommunityHeader {
 
     pub fn on_settings(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_settings = Some(Rc::new(handler));
+        self
+    }
+
+    /// "Entrance sound" in the menu, above Community settings, for every member who has one.
+    pub fn on_entrance_sound(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_entrance_sound = Some(Rc::new(handler));
         self
     }
 
@@ -219,7 +227,8 @@ impl RenderOnce for CommunityHeader {
             || self.on_leave.is_some()
             || self.on_mark_read.is_some()
             || self.pin.is_some()
-            || self.on_notifications.is_some())
+            || self.on_notifications.is_some()
+            || self.on_entrance_sound.is_some())
         .then(|| {
             let toggle = self.on_menu.clone();
             let button = IconButton::new(
@@ -272,6 +281,16 @@ impl RenderOnce for CommunityHeader {
                             move |window, cx| notifications(window, cx),
                         )
                         .icon(LoungeIcon::Bell),
+                    );
+                }
+                if let Some(entrance) = self.on_entrance_sound.clone() {
+                    items.push(
+                        MenuItem::new(
+                            "community-entrance-sound",
+                            semaphore_core::entrance::TITLE,
+                            move |window, cx| entrance(window, cx),
+                        )
+                        .icon(LoungeIcon::Music),
                     );
                 }
                 if self.can_settings {

@@ -430,6 +430,7 @@ impl AppRoot {
                     core.set_soundboard_volume(u32::from(
                         self.settings.get().voice.soundboard_volume,
                     ));
+                    core.set_entrance_sounds_on(self.settings.get().voice.entrance_sounds);
                 }
                 self.sync_openh264(cx);
                 if let Some(voice) = &self.voice {
@@ -1127,6 +1128,7 @@ pub fn voice_state(voice: &crate::settings::VoiceSettings) -> VoiceVideoState {
         openh264: voice.openh264,
         video_encoder: voice.video_encoder.clone(),
         soundboard_volume: voice.soundboard_volume,
+        entrance_sounds: voice.entrance_sounds,
         replay_minutes: voice.replay_minutes,
         record_voices: voice.record_voices,
     }
@@ -1158,6 +1160,7 @@ pub fn apply_voice_state(voice: &mut crate::settings::VoiceSettings, state: &Voi
     voice.openh264 = state.openh264;
     voice.video_encoder = state.video_encoder.clone();
     voice.soundboard_volume = state.soundboard_volume.min(100);
+    voice.entrance_sounds = state.entrance_sounds;
     voice.replay_minutes = local_replay_minutes(u64::from(state.replay_minutes));
     voice.record_voices = state.record_voices;
 }

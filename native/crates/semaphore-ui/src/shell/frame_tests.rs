@@ -98,6 +98,9 @@ impl ShellSource for Couch {
     fn voice(&self) -> VoiceView {
         VoiceView::default()
     }
+    fn has_own_entrance(&self, _: &str) -> bool {
+        true
+    }
     fn can_create_community(&self) -> bool {
         true
     }
@@ -2578,4 +2581,28 @@ impl Render for Reply {
                 self.field.clone(),
             ))
     }
+}
+
+#[gpui_kit::test]
+fn the_community_menu_offers_the_entrance_sound(cx: &mut TestAppContext) {
+    let (_, cx, events, _) = shell(cx, 1280., general());
+    click(cx, "community-menu");
+    click(cx, "community-entrance-sound");
+    assert!(!has(cx, "community-menu-list"), "the menu closes");
+    assert_eq!(
+        count(&events, |event| matches!(
+            event,
+            ShellEvent::OpenEntranceSound { community_id } if community_id == "c1"
+        )),
+        1
+    );
+}
+
+/// An instance owner looking into a community they aren't in has no entrance sound to pick.
+#[gpui_kit::test]
+fn the_community_menu_hides_the_entrance_sound_without_one(cx: &mut TestAppContext) {
+    let (_, cx, _, _) = shell_on(cx, 1280., general(), Rc::new(AdminCouch));
+    click(cx, "community-menu");
+    assert!(has(cx, "community-menu-list"));
+    assert!(!has(cx, "community-entrance-sound"));
 }

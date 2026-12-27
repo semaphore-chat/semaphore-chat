@@ -29,6 +29,9 @@ pub struct SoundboardActions {
     pub on_retry: Action,
     /// A press outside or Escape.
     pub on_close: Action,
+    /// The "Entrance sound" button at the foot, whatever the board's state; none where the person
+    /// has no entrance sound to pick (`Core::has_own_entrance`).
+    pub on_entrance_sound: Option<Action>,
 }
 
 /// Why the board is off, as the web words it. `None` for no reason worth a line.
@@ -238,6 +241,13 @@ pub fn soundboard_popover(
                 .full_width()
                 .on_click(move |_, window, cx| stop(window, cx))
         }))
+        .children(actions.on_entrance_sound.map(|open| {
+            Button::new("soundboard-entrance", semaphore_core::entrance::TITLE)
+                .text()
+                .size(ButtonSize::Sm)
+                .full_width()
+                .on_click(move |_, window, cx| open(window, cx))
+        }))
 }
 
 /// The soundboard as the bar shows it. `view` is `Some` in a channel call (the button shows) and
@@ -246,4 +256,6 @@ pub fn soundboard_popover(
 pub struct SoundboardBar {
     pub view: Option<SoundboardView>,
     pub open: bool,
+    /// Offer "Entrance sound" at the popover's foot.
+    pub entrance: bool,
 }

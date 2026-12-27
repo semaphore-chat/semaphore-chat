@@ -10,6 +10,7 @@ use super::AppRoot;
 use super::admin::AdminArea;
 use super::community::CommunityAdmin;
 use super::downloads::Download;
+use super::entrance::EntranceOpen;
 use super::inbox::{mention_tag, popup_tag};
 use super::media::MediaArea;
 use super::moderation::Moderation;
@@ -54,6 +55,9 @@ pub(super) enum ServerEvent {
     },
     /// A soundboard preview is decoded: the app plays it on this device's output.
     SoundPreviewReady { rate: u32, samples: Vec<i16> },
+    /// An entrance sound's preview is decoded and cut: the app plays it on this device's output,
+    /// at the soundboard's volume.
+    EntrancePreviewReady { rate: u32, samples: Vec<i16> },
     /// The soundboard preview stops, if one plays.
     SoundPreviewStopped,
     /// Home's invite card was dismissed: the app saves that on this device.
@@ -114,6 +118,7 @@ pub struct ServerRoot {
     pub(super) community: CommunityAdmin,
     pub(super) roles: Roles,
     pub(super) moderation: Moderation,
+    pub(super) entrance: Option<EntranceOpen>,
     pub(super) admin: AdminArea,
     pub(super) account: ServerAccount,
     pub(super) calls: ServerCalls,
@@ -199,6 +204,7 @@ impl ServerRoot {
             community: CommunityAdmin::default(),
             roles: Roles::default(),
             moderation: Moderation::default(),
+            entrance: None,
             admin: AdminArea::default(),
             account: ServerAccount::default(),
             calls: ServerCalls::default(),
@@ -284,6 +290,7 @@ impl ServerRoot {
         self.community_on_core(event, cx);
         self.roles_on_core(event, cx);
         self.moderation_on_core(event, cx);
+        self.entrance_on_core(event, cx);
         self.admin_on_core(event, cx);
     }
 

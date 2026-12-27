@@ -218,6 +218,10 @@ pub enum ShellEvent {
     OpenCommunitySettings {
         community_id: String,
     },
+    /// The community menu's "Entrance sound": the owner opens the dialog.
+    OpenEntranceSound {
+        community_id: String,
+    },
     /// W5: the channel list's "+" (shown with `CommunityCaps::create_channel`): the owner opens
     /// the settings' Channels tab with its create dialog (`ChannelsTab::open_create`).
     CreateChannel {
@@ -1039,6 +1043,7 @@ pub fn stories() -> Vec<crate::stories::Story> {
     let mut all = stories_impl::stories();
     all.extend(lounge::stories::stories());
     all.extend(lounge::inbox::stories());
+    all.extend(lounge::entrance_stories());
     all.extend(lounge::call::stories::stories());
     all
 }

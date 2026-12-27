@@ -218,6 +218,10 @@ pub trait ShellSource {
     fn community_caps(&self, _community_id: &str) -> CommunityCaps {
         CommunityCaps::default()
     }
+    /// The community menu offers "Entrance sound" (`Core::has_own_entrance`).
+    fn has_own_entrance(&self, _community_id: &str) -> bool {
+        false
+    }
     /// The instance lets this user create a community (`CREATE_COMMUNITY`): the sheet offers it.
     fn can_create_community(&self) -> bool {
         false
@@ -378,6 +382,10 @@ impl ShellSource for CoreSource {
 
     fn community_caps(&self, community_id: &str) -> CommunityCaps {
         self.0.community_permissions(community_id.to_owned()).caps
+    }
+
+    fn has_own_entrance(&self, community_id: &str) -> bool {
+        self.0.has_own_entrance(community_id.to_owned())
     }
 
     fn can_create_community(&self) -> bool {
