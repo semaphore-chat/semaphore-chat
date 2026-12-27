@@ -69,6 +69,7 @@ pub use composer::*;
 mod design;
 mod device_link;
 mod dms;
+mod e2ee;
 mod emoji;
 mod gifs_w7;
 mod inbox;
@@ -696,6 +697,7 @@ pub enum ViewKey {
     BrowserSignIn,
     ShowCode,
     CodeSignIn,
+    E2ee,
     InstancePermissions,
     IncomingCall,
     Soundboard {

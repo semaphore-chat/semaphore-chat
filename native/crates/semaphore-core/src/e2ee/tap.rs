@@ -67,8 +67,15 @@ impl Drop for GiveUp {
 pub(crate) enum Tap {
     Yes {
         device: String,
-        shown: String,
+        revision: u64,
         older: bool,
+    },
+    Ask {
+        device: String,
+    },
+    CloseQuestion,
+    Dismiss {
+        key: String,
     },
     No {
         device: String,
@@ -89,24 +96,42 @@ pub(crate) struct Tapped {
 pub(crate) type Taps = mpsc::UnboundedSender<Tapped>;
 
 impl Core {
-    /// "Yes, that is me" for a waiting device. `shown` is [`E2eeWaiting::shown`] of the entry the
-    /// person was looking at: anything else under that id by now answers [`E2eeAnswer::Stale`].
-    /// `older` is "show older messages".
+    /// "Yes, that is me", on the open question. `revision` is
+    /// [`E2eeQuestion::revision`] of what the person pressed: anything else by now answers
+    /// [`E2eeAnswer::Stale`]. `older` is "show older messages", which no screen offers until
+    /// they can be sent.
     ///
-    /// [`E2eeWaiting::shown`]: crate::model::E2eeWaiting::shown
-    pub async fn e2ee_yes(&self, device: String, shown: String, older: bool) -> E2eeAnswer {
+    /// [`E2eeQuestion::revision`]: crate::model::E2eeQuestion::revision
+    pub async fn e2ee_yes(&self, device: String, revision: u64, older: bool) -> E2eeAnswer {
         let tap = Tap::Yes {
             device,
-            shown,
+            revision,
             older,
         };
         self.e2ee_tap(tap, E2eeAnswer::Failed).await
     }
 
-    /// "No": that session is ended. Works without the server, which is told later.
-    /// [`E2eeAnswer::Stale`] if that device is on the list or its entry may be on the way.
+    /// "No": that session is ended, and a device that is on the list is taken off it. Works
+    /// without the server, which is told later. [`E2eeAnswer::Failed`] if an entry for it was on
+    /// the way and the server can't say whether it got there.
     pub async fn e2ee_no(&self, device: String) -> E2eeAnswer {
         self.e2ee_tap(Tap::No { device }, E2eeAnswer::Failed).await
+    }
+
+    /// "Answer" in Settings: opens the question about a waiting device.
+    pub async fn e2ee_ask(&self, device: String) -> E2eeAnswer {
+        self.e2ee_tap(Tap::Ask { device }, E2eeAnswer::Failed).await
+    }
+
+    /// The question was closed without an answer; it does not come back by itself.
+    pub async fn e2ee_close_question(&self) -> E2eeAnswer {
+        self.e2ee_tap(Tap::CloseQuestion, E2eeAnswer::Failed).await
+    }
+
+    /// A notice was shown. Call it only once it was really on a visible screen.
+    pub async fn e2ee_dismiss(&self, key: String) -> E2eeAnswer {
+        self.e2ee_tap(Tap::Dismiss { key }, E2eeAnswer::Failed)
+            .await
     }
 
     /// What signing out does to this device's keys, before the session is ended. The session may

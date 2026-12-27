@@ -11,6 +11,58 @@ pub struct E2eeView {
     pub devices: Vec<E2eeDevice>,
     /// Devices of mine that wait for a yes or a no from this one.
     pub waiting: Vec<E2eeWaiting>,
+    /// What to ask about one of them now.
+    pub question: Option<E2eeQuestion>,
+    /// What to tell. Each stays until [`Core::e2ee_dismiss`](crate::Core::e2ee_dismiss).
+    pub notices: Vec<E2eeNotice>,
+    /// The sentence for this phase.
+    pub line: Option<String>,
+    /// Whether "Try again" ([`Core::e2ee_retry`](crate::Core::e2ee_retry)) can help.
+    pub can_retry: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct E2eeNotice {
+    pub key: String,
+    pub text: String,
+}
+
+/// "New sign-in. Is this you?". A button is drawn when its words are there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct E2eeQuestion {
+    pub device: String,
+    /// Goes up whenever what is asked or the buttons change. A yes hands it back.
+    pub revision: u64,
+    pub title: String,
+    pub name: String,
+    /// "Signed in just now".
+    pub signed_in: Option<String>,
+    /// Whether to draw a phone.
+    pub phone: bool,
+    pub warning: Option<String>,
+    pub yes: Option<String>,
+    pub no: Option<String>,
+    /// The button that closes it, after a no.
+    pub done: Option<String>,
+    pub note: Option<String>,
+    pub error: Option<String>,
+    /// The button that was pressed, while its answer is under way.
+    pub busy: Option<E2eeBusy>,
+    pub step: E2eeStep,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum E2eeBusy {
+    Yes,
+    No,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum E2eeStep {
+    Ask,
+    /// A no that the other session has not felt yet.
+    SignedOutLater,
+    SignedOut,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,6 +159,10 @@ pub struct E2eeDevice {
     pub id: String,
     /// The session it was last seen in.
     pub session_id: Option<String>,
+    /// The session's device name.
+    pub name: String,
+    /// When the server last saw it.
+    pub last_used_at_ms: Option<u64>,
     pub role: E2eeRole,
     pub this_device: bool,
     /// The device that let it in.

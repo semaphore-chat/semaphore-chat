@@ -209,12 +209,7 @@ async fn a_second_device_is_let_in_takes_its_note_and_signs_out() {
     .await
     .waiting[0]
         .clone();
-    let answer = first
-        .stack
-        .core()
-        .e2ee_yes(waiting.id.clone(), waiting.shown, false)
-        .await;
-    assert_eq!(answer, E2eeAnswer::Taken);
+    assert_eq!(yes(&first, waiting.id).await, E2eeAnswer::Taken);
 
     let listed = second.phase(E2eePhase::Listed).await;
     assert_eq!(listed.devices.len(), 2);
@@ -243,6 +238,14 @@ async fn a_second_device_is_let_in_takes_its_note_and_signs_out() {
     first.end();
 }
 
+/// Opens the question about `device` and presses yes on it.
+async fn yes(app: &App, device: String) -> E2eeAnswer {
+    let core = app.stack.core();
+    assert_eq!(core.e2ee_ask(device.clone()).await, E2eeAnswer::Taken);
+    let question = core.e2ee().question.expect("a question");
+    core.e2ee_yes(device, question.revision, false).await
+}
+
 /// A first and a second device, both listed.
 async fn two_listed(server: &FakeServer) -> (App, App) {
     let first = App::start(server).await;
@@ -255,12 +258,7 @@ async fn two_listed(server: &FakeServer) -> (App, App) {
     .await
     .waiting[0]
         .clone();
-    let answer = first
-        .stack
-        .core()
-        .e2ee_yes(waiting.id, waiting.shown, false)
-        .await;
-    assert_eq!(answer, E2eeAnswer::Taken);
+    assert_eq!(yes(&first, waiting.id).await, E2eeAnswer::Taken);
     second.phase(E2eePhase::Listed).await;
     view(&first, "both listed", |view| view.devices.len() == 2).await;
     (first, second)

@@ -360,7 +360,9 @@ impl State {
         self.w6 = Default::default();
         self.w7 = Default::default();
         self.session_epoch += 1;
-        self.e2ee.clear_view();
+        if self.e2ee.clear_view() {
+            self.view_changed(crate::model::ViewKey::E2ee);
+        }
         self.e2ee.wake();
         // The sleep inhibitor isn't the session's: a change to it queued just now still runs.
         self.effects

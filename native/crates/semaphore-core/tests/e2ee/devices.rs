@@ -6,9 +6,16 @@ use zeroize::Zeroizing;
 
 pub(super) const SID3: &str = "5e551011-0000-4000-8000-000000000003";
 
+/// Opens the question about `waiting` and presses yes on it.
 pub(super) async fn yes(phone: &Phone, waiting: &E2eeWaiting, older: bool) -> E2eeAnswer {
-    let (id, shown) = (waiting.id.clone(), waiting.shown.clone());
-    phone.rig.core.e2ee_yes(id, shown, older).await
+    let core = &phone.rig.core;
+    let id = waiting.id.clone();
+    if core.e2ee_ask(id.clone()).await != E2eeAnswer::Taken {
+        return E2eeAnswer::Stale;
+    }
+    let question = core.e2ee().question.expect("a question");
+    assert_eq!(question.device, id);
+    core.e2ee_yes(id, question.revision, older).await
 }
 
 pub(super) async fn sign_out(phone: &Phone, choice: E2eeSignOut) -> E2eeAnswer {
@@ -126,15 +133,15 @@ async fn a_yes_goes_only_to_the_keys_that_were_shown() {
     let server = server();
     let (a, _b) = two(&server).await;
     let asked = waiting(&a).await;
-    let other = a
-        .rig
-        .core
-        .e2ee_yes(asked.id.clone(), "other".into(), false)
-        .await;
+    let core = &a.rig.core;
+    assert_eq!(core.e2ee_ask(asked.id.clone()).await, E2eeAnswer::Taken);
+    let revision = core.e2ee().question.unwrap().revision;
+    let other = core.e2ee_yes(asked.id.clone(), revision + 1, false).await;
     assert_eq!(other, E2eeAnswer::Stale);
     // Signed out since it was shown.
     server.rows.lock().unwrap().sessions.retain(|s| s != SID2);
-    assert_eq!(yes(&a, &asked, false).await, E2eeAnswer::Stale);
+    let gone = core.e2ee_yes(asked.id.clone(), revision, false).await;
+    assert_eq!(gone, E2eeAnswer::Stale);
     hours().await;
     assert_eq!(server.count("add_entries"), 0);
     assert_eq!(entries(&server), 1);
@@ -153,7 +160,9 @@ async fn taps_on_one_or_two_devices_at_once_add_once() {
         yes(&a, &on_a, false),
         yes(&b, &on_b, false)
     );
-    assert_eq!(answers.0, E2eeAnswer::Taken);
+    // Whichever press came second found the question busy.
+    let on_a = [answers.0, answers.1];
+    assert!(on_a.contains(&E2eeAnswer::Taken), "{on_a:?}");
     assert_eq!(answers.2, E2eeAnswer::Taken);
     until("both send", || server.count("add_entries") >= 3).await;
     server.release("add_entries");
@@ -675,6 +684,7 @@ async fn lists_of_others_that_are_held_are_read_again_when_they_change() {
         .unwrap();
     let head = theirs.head();
     let handover = semaphore_e2ee::Handover {
+        left_out: 0,
         chats: Vec::new(),
         people: vec![semaphore_e2ee::NotePerson {
             user: user_bytes(OTHER_USER),
@@ -780,4 +790,133 @@ async fn an_older_list_from_the_server_makes_nothing_happen_twice() {
     b.nudge();
     b.phase(E2eePhase::Listed).await;
     assert_eq!((entries(&server), notes(&server)), (2, 1));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_question_asks_closes_and_comes_back() {
+    let server = server();
+    let (a, _b) = two(&server).await;
+    a.nudge();
+    until("asked", || a.rig.core.e2ee().question.is_some()).await;
+    let asked = a.rig.core.e2ee().question.unwrap();
+    assert_eq!(asked.name, format!("Device {SID2}"));
+    assert!(asked.yes.is_some() && asked.signed_in.is_some());
+    assert_eq!(a.rig.core.e2ee_close_question().await, E2eeAnswer::Taken);
+    assert_eq!(a.rig.core.e2ee().question, None);
+    a.nudge();
+    hours().await;
+    assert_eq!(a.rig.core.e2ee().question, None);
+    assert_eq!(
+        a.rig.core.e2ee_ask("nobody".into()).await,
+        E2eeAnswer::Stale
+    );
+    assert_eq!(
+        a.rig.core.e2ee_ask(asked.device.clone()).await,
+        E2eeAnswer::Taken
+    );
+    let again = a.rig.core.e2ee().question.unwrap();
+    assert!(again.revision > asked.revision);
+    let old = a
+        .rig
+        .core
+        .e2ee_yes(asked.device.clone(), asked.revision, false);
+    assert_eq!(old.await, E2eeAnswer::Stale);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_question_follows_a_no_to_the_end() {
+    use semaphore_core::model::E2eeStep;
+    for reachable in [true, false] {
+        let server = server();
+        let (a, _b) = two(&server).await;
+        let asked = waiting(&a).await;
+        if !reachable {
+            server.refuse("end_session", 503, "BUSY");
+        }
+        assert_eq!(a.rig.core.e2ee_no(asked.id).await, E2eeAnswer::Taken);
+        let step = || a.rig.core.e2ee().question.map(|q| q.step);
+        let end = if reachable {
+            E2eeStep::SignedOut
+        } else {
+            E2eeStep::SignedOutLater
+        };
+        until("shown", || step() == Some(end)).await;
+        server.allow("end_session");
+        until("signed out", || step() == Some(E2eeStep::SignedOut)).await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn each_device_hears_who_can_read_now_until_it_says_it_showed_it() {
+    let server = server();
+    let (a, b) = pair(&server).await;
+    let c = Phone::start(&server, &Store::new(&server), SID3).await;
+    c.phase(E2eePhase::Waiting).await;
+    let asked = waiting(&a).await;
+    assert_eq!(yes(&a, &asked, false).await, E2eeAnswer::Taken);
+    hours().await;
+    b.nudge();
+    hours().await;
+    let texts = |phone: &Phone| {
+        let notices = phone.rig.core.e2ee().notices;
+        notices.into_iter().map(|n| n.text).collect::<Vec<_>>()
+    };
+    let ready = format!("Device {SID3} is ready");
+    assert!(texts(&a).contains(&ready), "{:?}", texts(&a));
+    let told = format!("Device {SID3} can read your encrypted chats now");
+    assert_eq!(texts(&b), std::slice::from_ref(&told));
+    let key = b.rig.core.e2ee().notices[0].key.clone();
+    // Another device's key.
+    assert_eq!(
+        a.rig.core.e2ee_dismiss(key.clone()).await,
+        E2eeAnswer::Stale
+    );
+    assert_eq!(
+        b.rig.core.e2ee_dismiss(key.clone()).await,
+        E2eeAnswer::Taken
+    );
+    assert!(texts(&b).is_empty());
+    assert_eq!(b.rig.core.e2ee_dismiss(key).await, E2eeAnswer::Stale);
+    for notice in a.rig.core.e2ee().notices {
+        assert_eq!(a.rig.core.e2ee_dismiss(notice.key).await, E2eeAnswer::Taken);
+    }
+    assert!(texts(&a).is_empty());
+    let store = b.store.clone();
+    b.stop().await;
+    let b = Phone::start(&server, &store, SID2).await;
+    b.phase(E2eePhase::Listed).await;
+    hours().await;
+    assert!(texts(&b).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_view_names_devices_and_says_where_it_stands() {
+    use semaphore_core::CoreEvent;
+    use semaphore_core::model::ViewKey;
+    let server = server();
+    let (a, b) = two(&server).await;
+    let view = b.rig.core.e2ee();
+    assert_eq!(
+        view.line.as_deref(),
+        Some("Waiting for your yes on another device")
+    );
+    assert!(!view.can_retry);
+    let changed = CoreEvent::ViewChanged {
+        view: ViewKey::E2ee,
+    };
+    assert!(b.rig.events.0.lock().unwrap().contains(&changed));
+    let asked = waiting(&a).await;
+    assert_eq!(yes(&a, &asked, false).await, E2eeAnswer::Taken);
+    hours().await;
+    for row in &mut server.rows.lock().unwrap().devices {
+        row["lastUsedAt"] = json!("2026-01-01T00:00:00Z");
+    }
+    server.rows.lock().unwrap().sessions.retain(|s| s != SID2);
+    a.nudge();
+    hours().await;
+    let devices = a.rig.core.e2ee().devices;
+    let names: Vec<&str> = devices.iter().map(|d| d.name.as_str()).collect();
+    let mine = format!("Device {SID}");
+    assert_eq!(names[0], mine);
+    assert_eq!(devices[1].last_used_at_ms, Some(1_767_225_600_000));
 }

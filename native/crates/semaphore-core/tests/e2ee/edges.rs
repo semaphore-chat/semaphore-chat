@@ -227,7 +227,66 @@ async fn a_note_still_owed_is_written_before_leaving() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_no_for_a_device_that_is_or_may_be_listed_is_stale() {
+async fn a_no_for_a_listed_device_takes_it_off_and_ends_its_session() {
+    let server = server();
+    let (a, b) = pair(&server).await;
+    let own = a.rig.core.e2ee().device_id.unwrap();
+    assert_eq!(a.rig.core.e2ee_no(own).await, E2eeAnswer::Stale);
+    let id = b.rig.core.e2ee().device_id.unwrap();
+    let before = journal(&server).len();
+    assert_eq!(a.rig.core.e2ee_no(id).await, E2eeAnswer::Taken);
+    hours().await;
+    assert_eq!(actives(&server), 1);
+    assert_eq!(entries(&server), 3);
+    assert!(!alive(&server, SID2) && alive(&server, SID));
+    assert_eq!(a.rig.core.e2ee().devices.len(), 1);
+    // Off the list before the session ends.
+    let lines = journal(&server).split_off(before);
+    let at = |line: &str| lines.iter().position(|l| l == line);
+    assert!(
+        at("call add_entries") < at("call end_session") || at("call end_session").is_none(),
+        "{lines:?}"
+    );
+    assert_eq!(state_of(&a.store)["todo"], json!([]));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_removal_of_another_device_waits_for_the_server() {
+    let server = server();
+    let (a, b) = pair(&server).await;
+    let id = b.rig.core.e2ee().device_id.unwrap();
+    server.refuse("add_entries", 503, "BUSY");
+    assert_eq!(a.rig.core.e2ee_no(id).await, E2eeAnswer::Taken);
+    sleep(Duration::from_secs(5)).await;
+    // The session is not ended while the removal is still tried.
+    assert!(alive(&server, SID2));
+    assert!(a.rig.core.e2ee().devices.iter().any(|d| d.removing));
+    server.allow("add_entries");
+    hours().await;
+    assert_eq!(actives(&server), 1);
+    assert!(!alive(&server, SID2));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_removal_the_server_refuses_still_ends_the_session() {
+    let server = server();
+    let (a, b) = pair(&server).await;
+    let id = b.rig.core.e2ee().device_id.unwrap();
+    server.refuse("add_entries", 400, "BAD_REQUEST");
+    let sent = server.count("add_entries");
+    assert_eq!(a.rig.core.e2ee_no(id).await, E2eeAnswer::Taken);
+    hours().await;
+    assert_eq!(server.count("add_entries"), sent + 1);
+    assert!(!alive(&server, SID2));
+    assert_eq!(actives(&server), 2);
+    server.allow("add_entries");
+    a.nudge();
+    hours().await;
+    assert_eq!(actives(&server), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_no_while_the_entry_is_on_its_way_ends_the_session() {
     for lost in [false, true] {
         let server = server();
         let (a, _b) = two(&server).await;
@@ -236,22 +295,104 @@ async fn a_no_for_a_device_that_is_or_may_be_listed_is_stale() {
         assert_eq!(yes(&a, &asked, false).await, E2eeAnswer::Taken);
         until("sent", || server.count("add_entries") == 1).await;
         let id = asked.id.clone();
-        assert_eq!(a.rig.core.e2ee_no(id.clone()).await, E2eeAnswer::Stale);
         if lost {
-            server.lose("add_entries", 1);
+            // It gets there, and neither its answer nor the list can be read.
             server.refuse("me", 503, "BUSY");
+            server.lose("add_entries", 1);
+            server.release("add_entries");
+            sleep(Duration::from_millis(10)).await;
+            assert_eq!(a.rig.core.e2ee_no(id.clone()).await, E2eeAnswer::Failed);
+            server.allow("me");
+            a.nudge();
+            hours().await;
+            assert!(!alive(&server, SID2));
+            assert_eq!(actives(&server), 2);
+            // Tried again with the list at hand, it comes off.
+            assert_eq!(a.rig.core.e2ee_no(id).await, E2eeAnswer::Taken);
+            hours().await;
+            assert_eq!(actives(&server), 1);
+        } else {
+            assert_eq!(a.rig.core.e2ee_no(id).await, E2eeAnswer::Taken);
+            server.release("add_entries");
+            hours().await;
+            assert_eq!(actives(&server), 1);
+            assert!(!alive(&server, SID2));
         }
-        server.release("add_entries");
-        sleep(Duration::from_millis(10)).await;
-        assert_eq!(a.rig.core.e2ee_no(id.clone()).await, E2eeAnswer::Stale);
-        server.allow("me");
-        a.nudge();
-        hours().await;
-        assert_eq!(a.rig.core.e2ee_no(id).await, E2eeAnswer::Stale);
-        assert_eq!(actives(&server), 2);
-        assert!(alive(&server, SID2));
-        assert_eq!(server.count("end_session"), 0);
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_device_that_owes_a_note_it_cannot_write_yet_keeps_its_keys() {
+    let server = server();
+    let (a, b) = two(&server).await;
+    server.refuse("get_note", 503, "BUSY");
+    let asked = waiting(&a).await;
+    assert_eq!(yes(&a, &asked, false).await, E2eeAnswer::Taken);
+    b.nudge();
+    b.phase(E2eePhase::Listed).await;
+    let c = Phone::start(&server, &Store::new(&server), SID3).await;
+    c.phase(E2eePhase::Waiting).await;
+    let asked = waiting(&b).await;
+    assert_eq!(yes(&b, &asked, false).await, E2eeAnswer::Taken);
+    c.nudge();
+    c.phase(E2eePhase::Listed).await;
+    let sent = server.count("add_entries");
+    assert_eq!(sign_out(&b, E2eeSignOut::Ask).await, E2eeAnswer::KeptKeys);
+    assert_eq!(server.count("add_entries"), sent);
+    assert!(b.store.secret().is_some());
+
+    // Its own note comes, and the one it owed is written after it.
+    server.allow("get_note");
+    b.nudge();
+    until("c's note", || notes(&server) == 2).await;
+    assert_eq!(sign_out(&b, E2eeSignOut::Ask).await, E2eeAnswer::Taken);
+    assert!(gone(&b.store));
+}
+
+/// A delete the tap could not finish, so the engine sends the removal: the server ends the
+/// session with it.
+#[tokio::test(start_paused = true)]
+async fn the_engines_removal_is_finished_when_the_session_ends_with_it() {
+    let server = server();
+    let (a, _b) = pair(&server).await;
+    server.hold("add_entries");
+    a.store.disk().fail_deletes = 1;
+    let sent = server.count("add_entries");
+    let core = a.rig.core.clone();
+    // The tap's own try to tell the server is refused.
+    server.release("add_entries");
+    assert_eq!(
+        core.e2ee_sign_out(E2eeSignOut::Delete).await,
+        E2eeAnswer::Underway
+    );
+    server.hold("add_entries");
+    until("the engine sends it", || {
+        server.count("add_entries") == sent + 1
+    })
+    .await;
+    *a.rig.backend.e2ee.session.lock().unwrap() = None;
+    session_ended(&a);
+    sleep(Duration::from_millis(10)).await;
+    server.release("add_entries");
+    until("the keys are gone", || a.store.secret().is_none()).await;
+    until("and the state", || a.store.file().is_none()).await;
+    assert_eq!(actives(&server), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_lost_answer_to_the_engines_removal_counts_once_the_session_is_gone() {
+    let server = server();
+    let (a, _b) = cut_short(&server).await;
+    let sent = server.count("add_entries");
+    server.lose("add_entries", 1);
+    until("sent", || server.count("add_entries") == sent + 1).await;
+    sleep(Duration::from_millis(10)).await;
+    assert!(a.store.secret().is_some());
+    // The server ends the session of the device it took off.
+    *a.rig.backend.e2ee.session.lock().unwrap() = None;
+    session_ended(&a);
+    until("the keys are gone", || a.store.secret().is_none()).await;
+    assert_eq!(actives(&server), 1);
 }
 
 #[tokio::test(start_paused = true)]
@@ -358,6 +499,7 @@ async fn a_change_of_another_list_is_read_after_a_tap_that_came_in_between() {
     // A note names them, so their list is held.
     let head = theirs.head();
     let handover = semaphore_e2ee::Handover {
+        left_out: 0,
         chats: Vec::new(),
         people: vec![semaphore_e2ee::NotePerson {
             user: user_bytes(OTHER_USER),

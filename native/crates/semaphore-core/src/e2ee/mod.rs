@@ -9,8 +9,10 @@
 
 pub mod account;
 mod engine;
+pub mod question;
 pub mod store;
 mod tap;
+pub mod words;
 
 use std::collections::BTreeSet;
 use std::sync::Mutex;
@@ -27,6 +29,8 @@ pub(crate) struct Signals {
     taps: Mutex<Option<tap::Taps>>,
     /// A sign-out is telling the server: it is finished also if its session ends.
     leaving: watch::Sender<bool>,
+    /// The question about a new device; what was closed or answered outlives the runs.
+    questions: Mutex<question::Questions>,
     /// Users whose lists the server said changed, not yet looked at.
     changed: Mutex<BTreeSet<String>>,
 }
@@ -49,6 +53,7 @@ impl Default for Signals {
             view: watch::Sender::new(E2eeView::default()),
             taps: Mutex::default(),
             leaving: watch::Sender::new(false),
+            questions: Mutex::default(),
             changed: Mutex::default(),
         }
     }
@@ -71,6 +76,10 @@ impl Signals {
 
     fn take_changed(&self) -> BTreeSet<String> {
         std::mem::take(&mut lock(&self.changed))
+    }
+
+    fn questions(&self) -> std::sync::MutexGuard<'_, question::Questions> {
+        lock(&self.questions)
     }
 
     fn taps(&self) -> Option<tap::Taps> {
@@ -104,18 +113,23 @@ impl Signals {
         });
     }
 
-    pub(crate) fn clear_view(&self) {
-        self.publish(E2eeView::default());
+    /// True if the view was not already empty.
+    pub(crate) fn clear_view(&self) -> bool {
+        self.publish(E2eeView::default())
     }
 
-    fn publish(&self, view: E2eeView) {
+    fn shows(&self, view: &E2eeView) -> bool {
+        *self.view.borrow() == *view
+    }
+
+    fn publish(&self, view: E2eeView) -> bool {
         self.view.send_if_modified(|current| {
             let changed = *current != view;
             if changed {
                 *current = view;
             }
             changed
-        });
+        })
     }
 }
 

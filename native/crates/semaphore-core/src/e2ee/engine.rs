@@ -22,7 +22,9 @@ use std::sync::Arc;
 use std::task::Poll;
 use std::time::Duration;
 
-use semaphore_e2ee::rules::{Action, Answer, Event, ListFact, State, Status, StoppedBy, Task};
+use semaphore_e2ee::rules::{
+    Action, Answer, Event, ListFact, State, Status, StoppedBy, Task, Tell,
+};
 use semaphore_e2ee::{List, Outcome, Role, SessionId, UserId, base64url, from_base64url};
 use semaphore_wire::types as wire;
 use serde_json::{Value, json};
@@ -33,10 +35,14 @@ use super::Counts;
 use super::account::{self, Device, Opening, Pair, Plan, Registered, Stop};
 use super::store::{Account, E2eeAccountStore, E2eeStore, ExecuteError, StoreError, execute};
 use super::tap::{Tapped, Taps};
+use super::{question, words};
 use crate::Core;
 use crate::backend::{Backend, E2eeCallError, E2eeSession};
 use crate::lifecycle::ConnectionState;
-use crate::model::{E2eeDevice, E2eePhase, E2eeStopped, E2eeUnavailable, E2eeView, SessionState};
+use crate::model::{
+    E2eeDevice, E2eeNotice, E2eePhase, E2eeStopped, E2eeUnavailable, E2eeView, SessionState,
+    ViewKey,
+};
 
 /// The pauses before trying again. After the last one, only something new tries again.
 const PAUSES: [u64; 6] = [1, 2, 5, 15, 60, 300];
@@ -49,6 +55,7 @@ mod devices;
 mod taps;
 
 use devices::{Session, Waiting};
+use taps::{maybe_taken, session_over};
 
 type Pending<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 
@@ -89,6 +96,11 @@ impl Retries {
             .map(|secs| Instant::now() + Duration::from_secs(*secs));
     }
 
+    /// Given up until something new happens.
+    fn held(&self, key: RetryKey) -> bool {
+        self.0.get(&key).is_some_and(|(_, due)| due.is_none())
+    }
+
     fn hold(&mut self, key: RetryKey) {
         self.0.insert(key, (0, None));
     }
@@ -118,7 +130,11 @@ fn waits_for(task: &Action, other: &Action) -> bool {
     match task {
         // On the way out, in this order.
         A::DeleteKeys => matches!(other, A::RemoveSelf),
-        A::EndSession { .. } => matches!(other, A::RemoveSelf | A::DeleteKeys),
+        // A removed device is off the list before its session ends.
+        A::EndSession { device } => {
+            matches!(other, A::RemoveSelf | A::DeleteKeys)
+                || matches!(other, A::RemoveEntry { device: removed } if removed == device)
+        }
         A::DeleteState => matches!(other, A::RemoveSelf | A::DeleteKeys | A::EndSession { .. }),
         // Nothing is sent or read for keys that are about to be replaced.
         A::StartList { .. } | A::FetchNote | A::AddEntry { .. } | A::WriteNote { .. } => {
@@ -137,6 +153,7 @@ fn has_runner(action: &Action) -> bool {
         | Action::NewKeys { .. }
         | Action::FetchNote
         | Action::AddEntry { .. }
+        | Action::RemoveEntry { .. }
         | Action::WriteNote { .. }
         | Action::RemoveSelf
         | Action::EndSession { .. }
@@ -156,6 +173,7 @@ fn kind(action: &Action) -> &'static str {
         Action::StartList { .. } => "start_list",
         Action::EndSession { .. } => "end_session",
         Action::AddEntry { .. } => "add_entry",
+        Action::RemoveEntry { .. } => "remove_entry",
         Action::WriteNote { .. } => "write_note",
         Action::FetchNote => "fetch_note",
         _ => "other",
@@ -197,6 +215,15 @@ enum Answered {
         task: u64,
         device: String,
         result: Result<(wire::EeMeResponseDto, Vec<wire::SessionInfoDto>), E2eeCallError>,
+    },
+    UnlistLook {
+        task: u64,
+        result: Result<wire::EeMeResponseDto, E2eeCallError>,
+    },
+    /// Removals of other devices were sent.
+    Unlisted {
+        task: u64,
+        result: Result<(), E2eeCallError>,
     },
     /// An entry was sent.
     Added {
@@ -258,13 +285,14 @@ impl Answered {
             Self::Sessions(result) => result.as_ref().err(),
             Self::Other { result, .. } => result.as_ref().err(),
             Self::AddLook { result, .. } => result.as_ref().err(),
-            Self::NoteLook { result, .. } | Self::RemoveLook { result, .. } => {
-                result.as_ref().err()
-            }
+            Self::NoteLook { result, .. }
+            | Self::RemoveLook { result, .. }
+            | Self::UnlistLook { result, .. } => result.as_ref().err(),
             Self::Note { result, .. } => result.as_ref().err(),
             Self::Added { result, .. }
             | Self::Noted { result, .. }
             | Self::Removed { result, .. }
+            | Self::Unlisted { result, .. }
             | Self::OtherEnded { result, .. } => result.as_ref().err(),
             Self::Lists { result, .. } => result.as_ref().err(),
             Self::Registered { result, .. }
@@ -370,7 +398,10 @@ struct TapWay<'a>(&'a Core);
 
 impl<'a> TapWay<'a> {
     fn open(core: &'a Core, taps: Taps) -> Self {
-        core.read(|state| state.e2ee.set_taps(Some(taps)));
+        core.read(|state| {
+            state.e2ee.set_taps(Some(taps));
+            state.e2ee.questions().new_run();
+        });
         Self(core)
     }
 }
@@ -422,6 +453,14 @@ struct Run<'a> {
     /// The signed-in sessions, once asked.
     live: Option<HashMap<String, Session>>,
     need_sessions: bool,
+    /// When the server last saw each of my devices.
+    last_used: HashMap<String, u64>,
+    /// Sessions of my devices that were asked about for their names.
+    named: HashSet<String>,
+    /// This run sent the removal of this device by itself: an ended session does not stop the
+    /// keys going. `removal_unanswered`: the server may have taken it.
+    removal_sent: bool,
+    removal_unanswered: bool,
     /// The consent each yes was given for.
     shown: HashMap<String, String>,
     /// Devices whose entry was sent and may have been taken.
@@ -472,11 +511,15 @@ impl Run<'_> {
             if !suspended && self.ended.as_ref() != Some(&self.key.session.session) {
                 while !self.off && self.step().await {}
             }
-            self.publish();
+            self.hold_for_removal();
+            let question_due = self.publish();
             if self.off {
                 break;
             }
-            let next = self.retries.next(began);
+            let next = [self.retries.next(began), question_due]
+                .into_iter()
+                .flatten()
+                .min();
             tokio::select! {
                 brought = finished(&mut self.server) => self.apply_answer(brought).await,
                 brought = finished(&mut self.secret) => self.apply_kept(brought).await,
@@ -500,6 +543,7 @@ impl Run<'_> {
         self.sessions.clear();
         self.waiting.clear();
         self.live = None;
+        self.named.clear();
         self.need_sessions = false;
         self.drop_call();
         self.secret = None;
@@ -700,6 +744,19 @@ impl Run<'_> {
         }
     }
 
+    /// Keeps the run alive past its session while a removal it sent leaves keys to delete.
+    fn hold_for_removal(&mut self) {
+        if !self.removal_sent {
+            return;
+        }
+        self.removal_sent = self.device.is_none() && self.problem.is_some()
+            || self
+                .task_where(|a| matches!(a, Action::RemoveSelf | Action::DeleteKeys))
+                .is_some();
+        let owed = self.removal_sent;
+        self.core.read(|state| state.e2ee.set_leaving(owed));
+    }
+
     // Starting work
 
     fn task_where(&self, wanted: impl Fn(&Action) -> bool) -> Option<Task> {
@@ -746,6 +803,11 @@ impl Run<'_> {
         let todo: Vec<Task> = device_todo(&self.device)
             .iter()
             .filter(|task| has_runner(&task.action))
+            // A removal that can't be made now does not keep the session alive.
+            .filter(|task| {
+                !matches!(task.action, Action::RemoveEntry { .. })
+                    || self.keys_usable() && !self.retries.held(RetryKey::Task(task.id))
+            })
             .cloned()
             .collect();
         for task in &todo {
@@ -806,6 +868,9 @@ impl Run<'_> {
                 }
                 Action::AddEntry { device } if self.server.is_none() && self.keys_usable() => {
                     self.look_to_add(task.id, device.clone());
+                }
+                Action::RemoveEntry { .. } if self.server.is_none() => {
+                    self.look_to_unlist(task.id);
                 }
                 Action::WriteNote { device } if self.server.is_none() && self.keys_usable() => {
                     self.look_to_note(task.id, device.clone());
@@ -1049,16 +1114,32 @@ impl Run<'_> {
             Answered::Note { task, result } => self.take_note(task, result).await,
             Answered::RemoveLook { task, result } => match result {
                 Ok(me) => self.remove_self(task, me).await,
+                // The server ends the session of a device it has taken off.
+                Err(error) if self.removal_unanswered && session_over(&error) => {
+                    self.finish_leaving().await;
+                }
                 Err(error) => self.not_removed(task, &error).await,
             },
             Answered::Removed { task, result } => match result {
                 Ok(()) => self.done(task).await,
-                Err(error) => self.not_removed(task, &error).await,
+                Err(error) if session_over(&error) => {
+                    self.finish_leaving().await;
+                }
+                Err(error) => {
+                    self.removal_unanswered |= maybe_taken(&error);
+                    self.not_removed(task, &error).await;
+                }
             },
+            Answered::UnlistLook { task, result } => match result {
+                Ok(me) => self.unlist(task, me).await,
+                Err(error) => self.refused(task, &error).await,
+            },
+            Answered::Unlisted { task, result } => self.unlisted(task, result),
             Answered::OtherEnded { task, result } => match result {
                 Ok(()) => {
-                    // It is not waiting anymore.
+                    // It is not waiting anymore, and the question wants to see it gone.
                     self.need_sync = true;
+                    self.need_sessions = true;
                     self.done(task).await;
                 }
                 Err(error) => self.refused(task, &error).await,
@@ -1210,6 +1291,24 @@ impl Run<'_> {
                     .iter()
                     .map(|device| (device.id.clone(), device.session_id.clone()))
                     .collect();
+                self.last_used = me
+                    .devices
+                    .iter()
+                    .filter_map(|device| {
+                        let at = device.last_used_at?.as_millisecond();
+                        Some((device.id.clone(), u64::try_from(at).ok()?))
+                    })
+                    .collect();
+                // Each session is asked about once for its name.
+                for session in self.sessions.values().flatten() {
+                    let known = self
+                        .live
+                        .as_ref()
+                        .is_some_and(|live| live.contains_key(session));
+                    if !known && self.named.insert(session.clone()) {
+                        self.need_sessions = true;
+                    }
+                }
                 let clock = self.core.now_ms() / 1000;
                 let now = self.server_now;
                 self.change(Event::Lists {
@@ -1276,9 +1375,78 @@ impl Run<'_> {
 
     // What the screens read
 
-    fn publish(&self) {
-        let view = self.view();
+    /// Publishes the view; gives when the question is to be looked at again.
+    fn publish(&self) -> Option<Instant> {
+        let mut view = self.view();
+        let now_ms = self.core.now_ms();
+        let (question, notices, due) = self.core.read(|state| {
+            let mut questions = state.e2ee.questions();
+            let seen = question::Seen {
+                starting: view.phase == E2eePhase::Starting,
+                waiting: &view.waiting,
+                devices: &view.devices,
+                live: self
+                    .live
+                    .as_ref()
+                    .map(|live| live.keys().map(String::as_str).collect()),
+                offline: matches!(
+                    state.connection,
+                    ConnectionState::Offline | ConnectionState::Disconnected
+                ),
+                now: Instant::now(),
+                now_ms,
+            };
+            let (question, due) = questions.update(&seen);
+            (
+                question,
+                self.notices(&view.devices, questions.ready()),
+                due,
+            )
+        });
+        view.question = question;
+        view.notices = notices;
+        view.line = words::line(view.phase, self.secret_off).map(str::to_owned);
+        view.can_retry = words::can_retry(view.phase);
         self.core.publish_e2ee(self.key.epoch, view);
+        due
+    }
+
+    /// The devices that can read now, and those this run let in.
+    fn notices(&self, devices: &[E2eeDevice], ready: &[(String, String)]) -> Vec<E2eeNotice> {
+        let Some(own) = self.device.as_ref().map(|d| &d.state.own().device) else {
+            return Vec::new();
+        };
+        // Until the sessions are known, no device has its name.
+        let told = device_todo(&self.device)
+            .iter()
+            .filter(|_| self.live.is_some())
+            .filter_map(|task| {
+                let Action::Tell {
+                    what: Tell::DeviceAdded { device, by },
+                } = &task.action
+                else {
+                    return None;
+                };
+                let added = devices.iter().find(|d| d.id == *device)?;
+                (by != own).then(|| E2eeNotice {
+                    key: format!("{own}:{}", task.id),
+                    text: words::can_read_now(&added.name),
+                })
+            });
+        let ready = ready.iter().map(|(device, name)| E2eeNotice {
+            key: format!("{own}:ready:{device}"),
+            text: words::is_ready(name),
+        });
+        told.chain(ready).collect()
+    }
+
+    /// The name of the session a listed device is in.
+    fn device_name(&self, session: Option<&str>) -> String {
+        match (&self.live, session) {
+            (Some(live), Some(id)) if live.contains_key(id) => live[id].name.clone(),
+            (None, Some(_)) => words::NEW_DEVICE.to_owned(),
+            _ => words::SIGNED_OUT_DEVICE.to_owned(),
+        }
     }
 
     fn view(&self) -> E2eeView {
@@ -1318,9 +1486,12 @@ impl Run<'_> {
             if entry.kind == semaphore_e2ee::Kind::Remove {
                 continue;
             }
+            let session_id = self.sessions.get(&entry.device).cloned().flatten();
             devices.push(E2eeDevice {
                 id: entry.device.clone(),
-                session_id: self.sessions.get(&entry.device).cloned().flatten(),
+                name: self.device_name(session_id.as_deref()),
+                last_used_at_ms: self.last_used.get(&entry.device).copied(),
+                session_id,
                 role: entry.role,
                 this_device: entry.device == own.device,
                 added_by: added_by.unwrap_or_else(|| entry.by.clone()),
@@ -1332,6 +1503,7 @@ impl Run<'_> {
             device_id: Some(own.device.clone()),
             devices,
             waiting: self.waiting_view(),
+            ..E2eeView::default()
         }
     }
 }
@@ -1403,10 +1575,14 @@ impl Core {
     }
 
     fn publish_e2ee(&self, epoch: u64, view: E2eeView) {
-        self.read(|state| {
+        // Asked first: a write does more than publishing.
+        if self.read(|state| state.e2ee.shows(&view)) {
+            return;
+        }
+        self.write(|state, _| {
             // A run of an earlier session says nothing anymore.
-            if state.session_epoch == epoch {
-                state.e2ee.publish(view);
+            if state.session_epoch == epoch && state.e2ee.publish(view) {
+                state.view_changed(ViewKey::E2ee);
             }
         });
     }
@@ -1601,6 +1777,10 @@ impl Core {
             live: None,
             need_sessions: false,
             shown: HashMap::new(),
+            last_used: HashMap::new(),
+            named: HashSet::new(),
+            removal_sent: false,
+            removal_unanswered: false,
             sent: HashSet::new(),
             others: BTreeSet::new(),
             unread: BTreeSet::new(),

@@ -33,7 +33,7 @@ pub(super) struct Waiting {
 }
 
 pub(super) struct Session {
-    name: String,
+    pub(super) name: String,
     signed_in_at_ms: Option<u64>,
 }
 
@@ -76,25 +76,43 @@ fn consented(row: &wire::EeDeviceDto, list: &List) -> Option<(Subject, [u8; 64],
     (id_text(&sign) == row.id).then_some((subject, consent, fact))
 }
 
-/// The request that adds `list`'s newest entry to the server's list.
-fn newest_entry(list: &List) -> Option<wire::AddEeListEntriesDto> {
-    let number = list.number();
-    let entry = base64url(list.entry(number)?);
+/// The request that adds `list`'s entries from `from` on to the server's list.
+fn entries_from(list: &List, from: u32) -> Option<wire::AddEeListEntriesDto> {
+    let entries = (from..=list.number())
+        .map(|number| list.entry(number).map(base64url))
+        .collect::<Option<Vec<_>>>()?;
     serde_json::from_value(
-        json!({ "generation": list.generation(), "from": number, "entries": [entry] }),
+        json!({ "generation": list.generation(), "from": from, "entries": entries }),
     )
     .ok()
 }
 
+/// `list` with these devices taken off it, as a request. `None` if none of them is on it.
+fn removals(
+    list: &List,
+    key: &SigningKey,
+    devices: &[String],
+) -> Option<wire::AddEeListEntriesDto> {
+    let mut next = list.clone();
+    for device in devices {
+        let subject = next
+            .active()
+            .iter()
+            .find(|subject| id_text(&subject.sign) == *device)
+            .copied();
+        if let Some(subject) = subject {
+            next.append_remove(key, subject, &[]).ok()?;
+        }
+    }
+    let from = list.number() + 1;
+    (next.number() >= from)
+        .then(|| entries_from(&next, from))
+        .flatten()
+}
+
 /// `list` with this device taken off it, as a request.
 pub(super) fn removal(list: &List, key: &SigningKey) -> Option<wire::AddEeListEntriesDto> {
-    let subject = *list
-        .active()
-        .iter()
-        .find(|subject| subject.sign == key.public())?;
-    let mut list = list.clone();
-    list.append_remove(key, subject, &[]).ok()?;
-    newest_entry(&list)
+    removals(list, key, &[id_text(&key.public())])
 }
 
 /// The rules' note as the writer takes it.
@@ -107,6 +125,7 @@ fn handover(note: Note) -> Handover {
         })
     };
     Handover {
+        left_out: u32::try_from(note.left_out).unwrap_or(u32::MAX),
         chats: note
             .chats
             .iter()
@@ -337,7 +356,7 @@ impl Run<'_> {
         let added = next
             .append_add(&keys.signing_key(), subject, consent, &[])
             .ok()
-            .and_then(|()| newest_entry(&next));
+            .and_then(|()| entries_from(&next, next.number()));
         let Some(body) = added else {
             self.change(gone("list")).await;
             return;
@@ -377,6 +396,67 @@ impl Run<'_> {
         // Read what the list is now; paced, so a server that stays behind is not asked in a row.
         self.need_sync = true;
         self.retries.fail(RetryKey::Task(task));
+    }
+
+    // Taking other devices off the list
+
+    pub(super) fn look_to_unlist(&mut self, task: u64) {
+        let (backend, session) = (self.backend.clone(), self.key.session.clone());
+        self.server = Some(Box::pin(async move {
+            let result = answered(backend.e2ee_controller_get_me(&session)).await;
+            Answered::UnlistLook { task, result }
+        }));
+    }
+
+    /// The look is in: all removals that are still wanted go in one request.
+    pub(super) async fn unlist(&mut self, task: u64, me: wire::EeMeResponseDto) {
+        // The rules drop the task for a device that is off the list by now.
+        if !self.synced(me).await || !self.has_task(task) {
+            return;
+        }
+        let devices: Vec<String> = device_todo(&self.device)
+            .iter()
+            .filter_map(|task| match &task.action {
+                Action::RemoveEntry { device } => Some(device.clone()),
+                _ => None,
+            })
+            .collect();
+        let body = self
+            .own_list()
+            .zip(self.device.as_ref().and_then(|device| device.keys()))
+            .and_then(|(list, keys)| removals(list, &keys.signing_key(), &devices));
+        let Some(body) = body else {
+            self.need_sync = true;
+            self.retries.fail(RetryKey::Task(task));
+            return;
+        };
+        if self.suspended() {
+            return;
+        }
+        let (backend, session) = (self.backend.clone(), self.key.session.clone());
+        let user = self.who.user().to_owned();
+        self.server = Some(Box::pin(async move {
+            let call = backend.e2ee_controller_add_entries(&session, user, body);
+            let result = answered(call).await.map(drop);
+            Answered::Unlisted { task, result }
+        }));
+    }
+
+    /// The task stays until the list shows the device gone: the rules would make it again if it
+    /// were called failed, so one the server refuses waits for something new.
+    pub(super) fn unlisted(&mut self, task: u64, result: Result<(), E2eeCallError>) {
+        let refused = result.as_ref().err().map(refusal);
+        match refused {
+            Some(Refusal::Off) => self.off = true,
+            Some(Refusal::Failed(code)) if code != "CONFLICT" => {
+                log::warn!("e2ee: a removal was refused ({code})");
+                self.retries.hold(RetryKey::Task(task));
+            }
+            _ => {
+                self.need_sync = true;
+                self.retries.fail(RetryKey::Task(task));
+            }
+        }
     }
 
     // Notes
@@ -559,6 +639,9 @@ impl Run<'_> {
         match body {
             Some(_) if self.suspended() => {}
             Some(body) => {
+                // As the tap does: the server ends the session of a device it takes off.
+                self.removal_sent = true;
+                self.core.read(|state| state.e2ee.set_leaving(true));
                 let (backend, session) = (self.backend.clone(), self.key.session.clone());
                 let user = self.who.user().to_owned();
                 self.server = Some(Box::pin(async move {
@@ -592,4 +675,19 @@ impl Run<'_> {
 /// The waiting device with this id.
 pub(super) fn row_of<'a>(waiting: &'a [Waiting], device: &str) -> Option<&'a Waiting> {
     waiting.iter().find(|waiting| waiting.row.id == device)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_note_carries_how_much_was_left_out() {
+        let note = Note {
+            chats: Vec::new(),
+            people: Vec::new(),
+            left_out: 3,
+        };
+        assert_eq!(handover(note).left_out, 3);
+    }
 }

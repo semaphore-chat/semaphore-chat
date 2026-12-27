@@ -133,6 +133,8 @@ pub enum ViewKey {
     ShowCode,
     /// `Core::code_sign_in`.
     CodeSignIn,
+    /// `Core::e2ee`.
+    E2ee,
     /// `Core::instance_permissions`.
     InstancePermissions,
     /// W4: `Core::incoming_call`.
