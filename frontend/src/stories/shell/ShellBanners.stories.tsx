@@ -72,6 +72,19 @@ export const ConnectionLight = () => <Row mode="light" model={{ connection: 'unr
 /** The account was signed in to on another device: stays until dismissed. */
 export const SignIn = () => <Row mode="dark" model={{ signIn }} />;
 
+/** A sign-in provider was connected to the account. */
+export const ProviderLinked = () => (
+  <Row
+    mode="dark"
+    model={{
+      signIn: {
+        message: "A sign-in provider was connected to your account. If this wasn't you, disconnect it in Settings > Sessions.",
+        onDismiss: noop,
+      },
+    }}
+  />
+);
+
 /** Two at once: the call above the connection notice. */
 export const TwoAtOnce = () => <Row mode="dark" model={{ incomingCall, connection: 'unreachable' }} />;
 

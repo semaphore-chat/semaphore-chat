@@ -140,4 +140,16 @@ describe('useDesktopSignInBanner', () => {
     act(() => result.current!.dismiss());
     expect(result.current).toBeNull();
   });
+
+  it('warns about a connected provider, also after a later sign-in', () => {
+    const { result } = renderHook(() => useDesktopSignInBanner());
+    act(() => showDesktopSignInNotice('link'));
+    act(() => showDesktopSignInNotice('signIn'));
+    expect(result.current?.message).toBe(
+      "A sign-in provider was connected to your account. If this wasn't you, disconnect it in Settings > Sessions.",
+    );
+    act(() => result.current!.dismiss());
+    act(() => showDesktopSignInNotice());
+    expect(result.current?.message).toContain('signed in to on another device');
+  });
 });

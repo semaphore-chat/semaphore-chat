@@ -158,8 +158,8 @@ describe('Password sign-in notice and limit (e2e)', () => {
     const refreshed = await request(server())
       .post('/api/auth/refresh')
       .set('Cookie', extractCookie(getSetCookies(res), 'refresh_token')!)
-      .expect(201);
-    await signOut(refreshed as unknown as SignIn);
+      .expect(200);
+    await signOut(refreshed);
 
     expect(await noticesFor(browser)).toBe(0);
   });

@@ -45,6 +45,7 @@ jest.mock('bcrypt', () => ({
 
 describe('AuthService', () => {
   let service: AuthService;
+  let signInNotices: Mocked<SignInNoticeService>;
   let userService: Mocked<UserService>;
   let jwtService: Mocked<JwtService>;
   let sessionRevocationService: Mocked<SessionRevocationService>;
@@ -71,6 +72,7 @@ describe('AuthService', () => {
       .compile();
 
     service = unit;
+    signInNotices = unitRef.get(SignInNoticeService);
     userService = unitRef.get(UserService);
     sessionRevocationService = unitRef.get(SessionRevocationService);
     refreshTokenGraceService = unitRef.get(RefreshTokenGraceService);
@@ -1240,6 +1242,7 @@ describe('AuthService', () => {
       mockDatabase.refreshToken.findFirst.mockResolvedValue({
         id: 'token-1',
         familyId: 'family-1',
+        deviceId: 'device-1',
       });
       mockDatabase.refreshToken.deleteMany.mockResolvedValue({ count: 3 });
 
@@ -1252,8 +1255,12 @@ describe('AuthService', () => {
           userId: 'user-1',
           OR: [{ familyId: 'family-1' }, { id: 'family-1' }],
         },
-        select: { id: true, familyId: true },
+        select: { id: true, familyId: true, deviceId: true },
       });
+      expect(signInNotices.forgetDevice).toHaveBeenCalledWith(
+        'user-1',
+        'device-1',
+      );
       expect(mockDatabase.refreshToken.deleteMany).toHaveBeenCalledWith({
         where: { familyId: 'family-1', userId: 'user-1' },
       });
@@ -1329,6 +1336,7 @@ describe('AuthService', () => {
       );
 
       expect(count).toBe(4);
+      expect(signInNotices.forgetDevices).toHaveBeenCalledWith('user-1');
       expect(mockDatabase.refreshToken.deleteMany).toHaveBeenCalledWith({
         where: {
           userId: 'user-1',

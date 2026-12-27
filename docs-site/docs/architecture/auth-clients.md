@@ -178,16 +178,26 @@ rather than the `token` query parameter, which ends up in access logs.
 
 ## Sign-in notices
 
-The account's other connected sessions get the `desktopSignIn` socket event,
-and show "Your account was signed in to on another device", when:
+The account's other sessions get the `desktopSignIn` socket event, and show
+"Your account was signed in to on another device", when:
 
 - a password or provider sign-in comes from a device that is new to the
-  account: its `X-Device-Id` has no session of the account and did not sign out
-  from it in the last 180 days. A sign-in without `X-Device-Id` counts as new;
-- an app is signed in through **Sign in with browser** or a code;
-- a sign-in provider is linked to the account.
+  account. A device is known while the account has a session of its
+  `X-Device-Id`, or for 180 days after it signed out of a session at least 24
+  hours old (the newest 50 such devices). A sign-in without `X-Device-Id`
+  counts as new;
+- an app is signed in through **Sign in with browser** or a code.
 
-The new device itself is not told.
+When a sign-in provider is connected to the account, the event carries
+`kind: "link"` and the apps say so instead; disconnecting it is in
+**Settings → Sessions** on the web.
+
+The new device itself is not told. The notice reaches apps that are connected
+at that moment.
+
+The account forgets signed-out devices when its other sessions are all ended,
+when its password is reset or set by an administrator or the server command,
+and when it is deleted. Ending one session forgets that session's device.
 
 ## Older servers and clients
 

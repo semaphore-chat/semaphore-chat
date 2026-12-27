@@ -148,10 +148,11 @@ pub fn replay_notice_line(notices: Vec<semaphore_core::model::ReplayNotice>) -> 
     semaphore_core::model::replay_notice_line(&notices)
 }
 
-/// The warning that this account was signed in to on another device.
+/// The warning that this account was signed in to on another device, or that a sign-in provider
+/// was connected to it.
 #[uniffi::export]
-pub fn new_sign_in_warning(ip_address: Option<String>) -> String {
-    wording::new_sign_in(ip_address.as_deref())
+pub fn new_sign_in_warning(ip_address: Option<String>, provider_linked: bool) -> String {
+    wording::new_sign_in(ip_address.as_deref(), provider_linked)
 }
 
 /// Who removed a message and why; null when neither is known.

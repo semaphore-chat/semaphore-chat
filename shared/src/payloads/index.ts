@@ -1,6 +1,7 @@
 export {
   type UserPresenceInfo,
   type VoicePresenceUser,
+  type DesktopSignInPayload,
   type SessionTerminatedReason,
   type SessionTerminatedPayload,
   type TokenExpiringPayload,

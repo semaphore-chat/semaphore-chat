@@ -44,7 +44,11 @@ class AccountNoticeStore(
         // Undispatched: listening before this returns.
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             notices.collect { notice ->
-                if (notice is CoreNotice.DesktopSignedIn) signIns.update { it + (notice.userId to notice) }
+                if (notice is CoreNotice.DesktopSignedIn) signIns.update { shown ->
+                    // A later sign-in doesn't replace the warning about a connected provider.
+                    val linked = notice.providerLinked || shown[notice.userId]?.providerLinked == true
+                    shown + (notice.userId to notice.copy(providerLinked = linked))
+                }
             }
         }
         scope.launch(start = CoroutineStart.UNDISPATCHED) {

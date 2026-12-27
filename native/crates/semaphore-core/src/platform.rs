@@ -194,13 +194,16 @@ pub enum CoreEvent {
         tag: String,
         read: Option<ReadMark>,
     },
-    /// Another device signed in to this account (`desktopSignIn`): warn, as the web does
-    /// (`wording::new_sign_in`). `ip_address` is the new session's, when the server knew it.
+    /// Another device signed in to this account, or a sign-in provider was connected to it
+    /// (`desktopSignIn`): warn, as the web does (`wording::new_sign_in`). `ip_address` is where
+    /// that came from, when the server knew it.
     DesktopSignedIn {
         /// Whose session was told: a notice is for this account only.
         user_id: String,
         ip_address: Option<String>,
         at_ms: i64,
+        /// A provider was connected, rather than a device signed in.
+        provider_linked: bool,
     },
     /// W4: play this sound. `IncomingRingStart` loops until `IncomingRingStop`.
     Sound {

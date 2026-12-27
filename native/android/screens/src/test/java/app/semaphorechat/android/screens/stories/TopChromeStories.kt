@@ -27,7 +27,9 @@ import app.semaphorechat.android.screens.UpdateState
 private val none: () -> Unit = {}
 private val PICTURE = MediaItem("f-moodboard", "moodboard.png", "image/png", video = false, thumbnail = false)
 private val RELEASE = UpdateInfo("0.17.0", "https://example.test/app.apk", "0".repeat(64), 48_000_000, null)
-private const val SIGN_IN = "Your account was signed in to on another device, from 203.0.113.7. If this wasn't you, change your password."
+// Core's words (wording::new_sign_in); stories have no core to ask.
+private const val SIGN_IN = "Your account was signed in to on another device from 203.0.113.7. If this wasn't you, sign it out in Settings > Sessions. Then change your password if you can."
+private const val PROVIDER_LINKED = "A sign-in provider was connected to your account. If this wasn't you, disconnect it in Settings > Sessions on the web."
 
 @Composable
 private fun Bar() =
@@ -74,6 +76,7 @@ val TOP_CHROME_STORIES: List<Story> = listOf(
             NewSignInNotice(SIGN_IN, none, none)
         }
     },
+    Story("screen-top-provider-linked", TOP_SIZES) { OverChat { NewSignInNotice(PROVIDER_LINKED, none, none) } },
     Story("screen-top-sign-in-not-saved") { OverChat { SignInNotSavedNotice(onClose = none) } },
     Story("update-banner-closable") { UpdateBanner(UpdateState.Available(RELEASE), {}, {}, {}, onClose = {}) },
 )

@@ -112,8 +112,12 @@ pub fn speed_label(speed: f32) -> String {
 }
 
 /// The warning that this account was signed in to on another device, from `ip_address` if the
-/// server knows it.
-pub fn new_sign_in(ip_address: Option<&str>) -> String {
+/// server knows it; with `provider_linked`, that a sign-in provider was connected to it.
+/// Disconnecting one is on the web page only.
+pub fn new_sign_in(ip_address: Option<&str>, provider_linked: bool) -> String {
+    if provider_linked {
+        return "A sign-in provider was connected to your account. If this wasn't you, disconnect it in Settings > Sessions on the web.".to_owned();
+    }
     let from = ip_address
         .map(|ip| format!(" from {ip}"))
         .unwrap_or_default();
@@ -303,12 +307,16 @@ mod tests {
     #[test]
     fn a_new_sign_in_names_the_address_only_when_known() {
         assert_eq!(
-            new_sign_in(Some("203.0.113.7")),
+            new_sign_in(Some("203.0.113.7"), false),
             "Your account was signed in to on another device from 203.0.113.7. If this wasn't you, sign it out in Settings > Sessions. Then change your password if you can."
         );
         assert_eq!(
-            new_sign_in(None),
+            new_sign_in(None, false),
             "Your account was signed in to on another device. If this wasn't you, sign it out in Settings > Sessions. Then change your password if you can."
+        );
+        assert_eq!(
+            new_sign_in(Some("203.0.113.7"), true),
+            "A sign-in provider was connected to your account. If this wasn't you, disconnect it in Settings > Sessions on the web."
         );
     }
 

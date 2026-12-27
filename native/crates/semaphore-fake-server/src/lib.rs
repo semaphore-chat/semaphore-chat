@@ -1195,7 +1195,7 @@ impl FakeServer {
         lock(&self.inner.accounts).approve(code_challenge, &me, now, approver_revoked)
     }
 
-    /// Tell every socket of the signed-in fake user that a desktop app signed in, with this
+    /// Tell every socket of the signed-in fake user that another device signed in, with this
     /// address (`desktopSignIn`).
     pub fn emit_desktop_sign_in(&self, ip: Option<&str>) {
         let me = self.inner.scenario.me.id.clone();
