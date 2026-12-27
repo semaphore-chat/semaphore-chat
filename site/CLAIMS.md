@@ -23,7 +23,7 @@ confirmed or made true before the site goes public.
 | "Semaphore has nowhere to upload an ID" | why-leave | The account has username, password, email (optional) and invite code (`backend/src/user/dto/create-user.dto.ts`, `RegisterForm.tsx`); the profile has display name, avatar, banner, bio and status (`update-profile.dto.ts`); `User` in `schema.prisma` has no age, birth date or document field; uploads are only the kinds in `ResourceType` (pictures, attachments, emoji, clips, sounds). Sign-up and profile screens looked at in Ladle | ok |
 | "Semaphore started because sharing your screen in good quality on Discord takes a subscription" | why-leave | The owner's line; to confirm before launch | open |
 | "A company that has to grow every quarter ..." (marked as opinion) | why-leave | Opinion | open |
-| Every dated line about Discord, and its limits and prices | why-leave, welcome | Sources linked on the page (`src/data/timeline.ts`); open each one and check the wording the week of launch | open |
+| Every dated line about Discord, and its limits and prices | why-leave, welcome | Sources linked on the page (`src/data/timeline.ts`); all opened and compared on 2026-12-26 except the three help center pages, which refuse automated reading: open those by hand before launch, and the prices again | open |
 | Sign-up never asks for an age | why-leave (implied) | Same proof as the row above: no such field in the form, the request or the table. A sign-in provider the server's owner sets up asks what it likes on its own pages; Semaphore asks it for the name and email (`openid email profile` by default) | ok |
 
 ## Screen sharing and voice
@@ -35,7 +35,7 @@ confirmed or made true before the site goes public.
 | Rooms you click to join; stay connected while you read; several shared screens at once; grid, sidebar or one big picture | overview, voice and screens | `native/crates/semaphore-ui/src/voice/stage.rs` | ok |
 | Cameras, push to talk or voice activity, noise suppression, echo cancellation, a volume per person and per stream | voice and screens | `native/crates/semaphore-ui/src/voice/`, `frontend/src/features/voice/voiceActions.ts` | ok |
 | Voice at 48, 96 or 128 kbps | voice and screens | `frontend/src/utils/voiceQuality.ts` | ok |
-| A voice channel can set its own bitrate, up to 384 kbps (about 256 kbps of voice is the most that is sent) | voice and screens | `backend/src/channels/dto/update-channel.dto.ts`, `native/crates/semaphore-core/src/voice_bitrate.rs` (#1815, #1833) | main |
+| A voice channel can set its own bitrate; about 256 kbps of voice is the most that is sent, whatever is set | voice and screens | `backend/src/channels/dto/update-channel.dto.ts`, `native/crates/semaphore-core/src/voice_bitrate.rs` (#1815, #1833) | main |
 | Soundboard: everyone in the room hears it; no slot limit | voice and screens, welcome | `native/crates/semaphore-ui/src/voice/soundboard.rs`, `backend/src/soundboard/` | ok |
 | Post a clip to a channel or a direct message, keep it in your library, choose which show on your profile, download | welcome, replay clips | `backend/src/livekit/clip-upload.service.ts`, #1764 | ok (from the desktop's own recording: main) |
 
