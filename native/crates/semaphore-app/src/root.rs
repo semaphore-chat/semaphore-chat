@@ -2968,6 +2968,8 @@ mod custom_link_tests;
 #[cfg(test)]
 mod downloads_tests;
 #[cfg(test)]
+mod entrance_tests;
+#[cfg(test)]
 mod quit_tests;
 #[cfg(test)]
 mod reopen_tests;

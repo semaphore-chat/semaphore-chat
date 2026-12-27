@@ -1832,3 +1832,11 @@ fn the_replay_lines_follow_the_length_the_quality_and_the_limit(cx: &mut TestApp
     let (_, limit) = change(cx, 10, 30, 100_000_000);
     assert!(limit.contains("about 2 minutes"), "{limit}");
 }
+
+#[gpui_kit::test]
+fn the_entrance_sounds_switch_sends_the_new_state(cx: &mut TestAppContext) {
+    let rig = voice(cx, VoiceVideoState::default());
+    assert!(VoiceVideoState::default().entrance_sounds);
+    rig.click(cx, "voice-entrance-sounds");
+    assert!(!last_state(&rig).entrance_sounds);
+}

@@ -595,6 +595,9 @@ mod mic_tests {
     }
 
     impl VoiceController for Recorder {
+        fn open_entrance_sound(&self) {
+            self.0.lock().unwrap().push("entrance".into());
+        }
         fn set_muted(&self, muted: bool) {
             self.0.lock().unwrap().push(format!("muted {muted}"));
         }
@@ -722,6 +725,13 @@ mod mic_tests {
             }))
         });
         (rig, recorder)
+    }
+
+    #[gpui_kit::test]
+    fn the_boards_foot_opens_the_entrance_sound_even_when_off(cx: &mut TestAppContext) {
+        let (rig, recorder) = board_rig(cx, Some(SoundboardBlocked::Deafened), None);
+        rig.click(cx, "soundboard-entrance");
+        assert!(recorder.calls().contains(&"entrance".to_owned()));
     }
 
     #[gpui_kit::test]

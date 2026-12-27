@@ -274,7 +274,9 @@ impl Render for EntranceSoundDialog {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dms::rig::{Rig, rig};
     use core::prelude::v1::test;
+    use gpui_kit::TestAppContext;
 
     fn sound(id: &str, emoji: Option<&str>) -> SoundboardSound {
         SoundboardSound {
@@ -323,5 +325,73 @@ mod tests {
     #[test]
     fn a_deleted_pick_leaves_nothing_chosen() {
         assert_eq!(labels(&view(EntranceState::Deleted, None)).1, None);
+    }
+
+    fn open(
+        cx: &mut TestAppContext,
+        view: EntranceSoundView,
+    ) -> Rig<EntranceSoundDialog, EntranceDialogEvent> {
+        rig(cx, 900., move |window, cx| {
+            EntranceSoundDialog::new(view, window, cx)
+        })
+    }
+
+    /// Picks `down` rows below the one chosen.
+    fn pick(
+        cx: &mut TestAppContext,
+        rig: &Rig<EntranceSoundDialog, EntranceDialogEvent>,
+        down: usize,
+    ) {
+        rig.click(cx, "entrance-select");
+        for _ in 0..down {
+            cx.simulate_keystrokes(rig.window, "down");
+        }
+        cx.simulate_keystrokes(rig.window, "enter");
+        cx.run_until_parked();
+    }
+
+    #[gpui_kit::test]
+    fn picking_a_row_asks_for_that_sound(cx: &mut TestAppContext) {
+        let dialog = open(cx, view(EntranceState::Ready, None));
+        pick(cx, &dialog, 1);
+        assert_eq!(
+            dialog.events(),
+            [EntranceDialogEvent::Pick(Some("a".into()))]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn without_the_right_the_choice_can_still_be_set_to_none(cx: &mut TestAppContext) {
+        let dialog = open(cx, view(EntranceState::NoRight, Some("b")));
+        assert!(!dialog.has(cx, "entrance-preview"));
+        dialog.click(cx, "entrance-select");
+        cx.simulate_keystrokes(dialog.window, "up enter");
+        cx.run_until_parked();
+        assert_eq!(dialog.events(), [EntranceDialogEvent::Pick(None)]);
+    }
+
+    #[gpui_kit::test]
+    fn play_asks_for_the_chosen_file_and_stop_while_it_plays(cx: &mut TestAppContext) {
+        let dialog = open(cx, view(EntranceState::Ready, Some("b")));
+        dialog.click(cx, "entrance-preview");
+        dialog.with(cx, |view, _, cx| {
+            view.update(cx, |view, cx| view.set_playing(true, cx))
+        });
+        dialog.click(cx, "entrance-preview");
+        assert_eq!(
+            dialog.events(),
+            [
+                EntranceDialogEvent::Play("file-b".into()),
+                EntranceDialogEvent::Stop
+            ]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_failed_load_offers_try_again_and_close_closes(cx: &mut TestAppContext) {
+        let dialog = open(cx, view(EntranceState::Failed, None));
+        assert!(!dialog.has(cx, "entrance-select"));
+        dialog.click(cx, "entrance-close");
+        assert_eq!(dialog.events(), [EntranceDialogEvent::Close]);
     }
 }

@@ -1465,6 +1465,18 @@ mod tests {
     }
 
     #[test]
+    fn the_entrance_sounds_switch_is_on_by_default_and_survives_a_restart() {
+        let dir = TempDir::new();
+        let mut store = SettingsStore::load(&dir.0);
+        assert!(store.get().voice.entrance_sounds);
+        store.update(|s| s.voice.entrance_sounds = false).unwrap();
+        assert!(!SettingsStore::load(&dir.0).get().voice.entrance_sounds);
+        // A file from before the switch reads as on.
+        std::fs::write(dir.file(), r#"{"version":4,"voice":{}}"#).unwrap();
+        assert!(SettingsStore::load(&dir.0).get().voice.entrance_sounds);
+    }
+
+    #[test]
     fn corrupt_file_is_renamed_and_defaults_used() {
         let dir = TempDir::new();
         std::fs::write(dir.file(), "{ not json").unwrap();

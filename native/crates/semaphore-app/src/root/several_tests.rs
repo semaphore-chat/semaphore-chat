@@ -31,6 +31,7 @@ use semaphore_ui::kit::RowAction;
 use semaphore_ui::kit::emit_core_event;
 use semaphore_ui::nav::Route;
 use semaphore_ui::replay::CaptureEvent;
+use semaphore_ui::settings::SettingsTab;
 use semaphore_ui::voice::{StreamKind, Watch};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -1475,4 +1476,53 @@ fn a_dialog_names_and_loses_voices_by_its_own_servers_call(cx: &mut TestAppConte
     look_until(cx, "the line", &|dialog| {
         dialog.voices_removed() == Some(line.as_str())
     });
+}
+
+/// The listener's switch is this computer's: every signed-in server's core hears it. An entrance
+/// sound dialog is its server's, and goes when another server is shown.
+#[gpui_kit::test]
+fn entrance_sounds_reach_every_server_and_the_dialog_stays_with_its_own(cx: &mut TestAppContext) {
+    let two = two();
+    let rig = both_ready(cx, &two);
+    let (a, b) = two.ids.clone();
+    let (core_a, core_b) = cores(cx, &rig, &two);
+    assert!(core_a.entrance_sounds_on() && core_b.entrance_sounds_on());
+    let (community, _) = voice_channel(cx, &rig, &core_a);
+    let first = rig.root.read_with(cx, |root, _| root.server_root.clone());
+    cx.update_window(rig.window, |_, window, cx| {
+        first.update(cx, |server, cx| {
+            server.open_entrance_sound(community.clone(), window, cx)
+        })
+    })
+    .expect("window");
+    assert!(first.read_with(cx, |server, _| server.entrance_dialog().is_some()));
+
+    show(cx, &rig, &b);
+    until(cx, &rig, "the second's screens", |root, cx| {
+        root.server_id(cx) == b && root.shell.is_some()
+    });
+    assert!(first.read_with(cx, |server, _| server.entrance_dialog().is_none()));
+
+    rig.root.update(cx, |root, cx| {
+        root.open_settings(SettingsTab::VoiceVideo, cx)
+    });
+    until(cx, &rig, "the settings", |root, _| {
+        root.account.settings.is_some()
+    });
+    let voice = rig.root.read_with(cx, |root, cx| {
+        root.account
+            .settings
+            .as_ref()
+            .expect("settings")
+            .read(cx)
+            .voice()
+    });
+    let mut state = voice.read_with(cx, |voice, _| voice.state().clone());
+    state.entrance_sounds = false;
+    voice.update(cx, |_, cx| {
+        cx.emit(semaphore_ui::settings::VoiceSettingsEvent::Changed(state))
+    });
+    cx.run_until_parked();
+    assert!(!core_a.entrance_sounds_on() && !core_b.entrance_sounds_on());
+    assert_ne!(a, b);
 }
