@@ -43,7 +43,8 @@ const ADD_CONSENT_LEN: usize = 64;
 const SIGNATURE_LEN: usize = 64;
 
 /// The kind of a list entry.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 #[repr(u8)]
 pub enum Kind {
     First = 1,
@@ -65,7 +66,8 @@ impl Kind {
 }
 
 /// The role of the subject of an entry.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 #[repr(u8)]
 pub enum Role {
     App = 1,
@@ -745,6 +747,13 @@ impl List {
         }
     }
 
+    /// The device that signed entry `number`.
+    pub fn signer(&self, number: u32) -> Option<DeviceId> {
+        let raw = self.entry(number)?;
+        let signer = SignKey::from_validated(raw[110..142].try_into().expect("32 bytes"));
+        Some(device_id(&signer))
+    }
+
     pub fn hash_at(&self, number: u32) -> Option<Hash> {
         let index = (number as usize).checked_sub(1)?;
         self.entries.get(index).map(|entry| entry.hash)
@@ -777,6 +786,12 @@ impl List {
             };
             Some((Kind::from_byte(raw[3]).expect("checked kind"), subject))
         })
+    }
+
+    /// Kind and subject of entry `number`.
+    pub(crate) fn subject(&self, number: u32) -> Option<(Kind, Subject)> {
+        let at = (number as usize).checked_sub(1)?;
+        self.subjects(number).nth(at)
     }
 
     /// The sign key of the device with this id, if any entry ever made it an app device.
@@ -822,17 +837,45 @@ impl List {
     }
 }
 
+/// Whether `consent` is the subject's consent to join the list with this identity.
+pub(crate) fn verify_consent(
+    user: UserId,
+    identity: Hash,
+    role: Role,
+    sign: &SignKey,
+    seal: &SealKey,
+    consent: &[u8; 64],
+) -> bool {
+    verify(
+        sign.as_bytes(),
+        label::JOIN,
+        &consent_body(user, identity, role, sign, seal),
+        consent,
+    )
+    .is_ok()
+}
+
+fn consent_body(
+    user: UserId,
+    identity: Hash,
+    role: Role,
+    sign: &SignKey,
+    seal: &SealKey,
+) -> Vec<u8> {
+    [
+        user.0.as_slice(),
+        identity.0.as_slice(),
+        &[role as u8, SUITE_DEVICE],
+        sign.as_bytes().as_slice(),
+        seal.as_bytes().as_slice(),
+    ]
+    .concat()
+}
+
 impl SigningKey {
     /// The subject's consent to join a list with this identity, role and public keys.
     pub fn consent(&self, user: UserId, identity: Hash, role: Role, seal: &SealKey) -> [u8; 64] {
-        let body = [
-            user.0.as_slice(),
-            identity.0.as_slice(),
-            &[role as u8, SUITE_DEVICE],
-            self.public().as_bytes().as_slice(),
-            seal.as_bytes().as_slice(),
-        ]
-        .concat();
+        let body = consent_body(user, identity, role, &self.public(), seal);
         self.sign_labeled(label::JOIN, &body)
     }
 }

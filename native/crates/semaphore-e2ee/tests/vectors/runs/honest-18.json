@@ -1,0 +1,8 @@
+{"start":{"device":"d10","seal":"s-d10","user":"anna"},"steps":[
+{"answer":{"type":"none"},"clock":1004883,"lists":[{"entries":[{"by":"d1","device":"d1","hash":"h2","kind":"first","role":"app","seal":"s-d1"}],"generation":1000000}],"now":1004883,"sha":"cf9af869c72a59fcfd5a32688141b50c3f31c88a511fd732d1017edd8d2e4501","type":"lists","user":"anna"},
+{"answer":{"type":"none"},"id":1,"sha":"35b826b76fc2fb732f7e3c171ea5310070c9c5ea16255ff6709a0e797b61728e","type":"did"},
+{"answer":{"type":"session_only"},"device":"d1","sha":"040abaebdeb2730dcd7162e240cb0c666cca0fd437a9ccf3413dd5aecf96e330","type":"tap_remove"},
+{"answer":{"type":"none"},"clock":1269566,"lists":[{"entries":[{"by":"d1","device":"d1","hash":"h2","kind":"first","role":"app","seal":"s-d1"}],"generation":1000000}],"now":1010366,"sha":"07cb7a638ac60b3743adaabd7adf98d5a028fb9ee268bd0558bb6a7ff3d66391","type":"lists","user":"anna"},
+{"answer":{"type":"none"},"sha":"3b2949953bbdb2b3ff1209b17717e32033caee95785e1fd77593249a2b74d05b","type":"tap_sign_out"},
+{"answer":{"type":"none"},"id":5,"sha":"0b3b05f192c2da4c73c59947a3fd4ace2bdc157ab9e937ab35996fc15f2a7e6c","type":"did"}
+],"end":{"chats":{},"keys":{},"next_task":7,"outbox":{},"own":{"adding":{},"awaits_note":false,"bad_seals":{},"device":"d10","removing":[],"seal":"s-d10","starting":null,"status":"removed","unreadable":false,"user":"anna"},"people":{"anna":{"claims":[],"claims_over":false,"contradicted":[],"lists":[{"entries":[{"by":"d1","device":"d1","hash":"h2","kind":"first","role":"app","seal":"s-d1"}],"generation":1000000}],"offered":null,"restarts":0,"too_new":false,"wanted":[]}},"saves":6,"todo":[{"do":{"type":"delete_keys"},"id":4},{"do":{"type":"delete_state"},"id":6}],"v":2}}
