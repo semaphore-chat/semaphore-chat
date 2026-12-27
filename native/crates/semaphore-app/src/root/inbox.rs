@@ -1019,6 +1019,13 @@ pub(super) mod tests {
         notifier: Arc<RecordingNotifier>,
     }
 
+    impl AppRig {
+        /// The tags of the OS notifications raised.
+        pub(in crate::root) fn notified(&self) -> Vec<String> {
+            self.notifier.shown_tags()
+        }
+    }
+
     pub(in crate::root) fn app_rig(cx: &mut TestAppContext, with_shell: bool) -> AppRig {
         app_rig_sized(cx, size(px(900.), px(800.)), with_shell)
     }

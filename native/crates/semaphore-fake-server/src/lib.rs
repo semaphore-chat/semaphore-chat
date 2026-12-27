@@ -1101,6 +1101,12 @@ impl FakeServer {
         lock(&self.inner.faults).rotate_refresh = on;
     }
 
+    /// Sessions made from now on get refresh tokens that start with `tag`, so that a test with
+    /// several servers can tell whose each is.
+    pub fn tag_refresh_tokens(&self, tag: &str) {
+        lock(&self.inner.accounts).refresh_tag = Some(tag.to_owned());
+    }
+
     /// How many refresh tokens `rotate_refresh_tokens` has rotated so far.
     pub fn refresh_rotations(&self) -> u64 {
         lock(&self.inner.faults).rotations

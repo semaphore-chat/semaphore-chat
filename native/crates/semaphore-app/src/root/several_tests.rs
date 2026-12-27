@@ -3,6 +3,8 @@
 // The one inbox, the friends page, "New message" and the settings groups.
 mod combined;
 mod manage;
+// Giving up an add, removals that don't go through, and what reaches which server.
+mod giving_up;
 
 use super::AppRoot;
 use super::downloads::{Download, Target};
@@ -41,7 +43,11 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 #[derive(Default)]
-struct Secrets(Mutex<HashMap<String, String>>);
+struct Secrets(
+    Mutex<HashMap<String, String>>,
+    /// Deletes of keys containing this are refused.
+    Mutex<Option<String>>,
+);
 
 impl SecretStore for Secrets {
     fn load(&self, key: String) -> Result<Option<String>, CoreError> {
@@ -52,6 +58,12 @@ impl SecretStore for Secrets {
         Ok(())
     }
     fn delete(&self, key: String) -> Result<(), CoreError> {
+        let refused = self.1.lock().unwrap().clone();
+        if refused.is_some_and(|part| key.contains(&part)) {
+            return Err(CoreError::Unavailable {
+                what: "the store".into(),
+            });
+        }
         self.0.lock().unwrap().remove(&key);
         Ok(())
     }
@@ -97,6 +109,8 @@ fn two_of(first: ScenarioSource, second_source: ScenarioSource) -> Two {
     };
     let a = fake(first);
     let b = fake(second_source);
+    a.tag_refresh_tokens("refresh-of-alpha");
+    b.tag_refresh_tokens("refresh-of-beta");
     let secrets = Arc::new(Secrets::default());
     let dir = folder();
     let session = |server: &FakeServer| {
@@ -150,6 +164,10 @@ fn launch(cx: &mut TestAppContext, two: &Two) -> AppRig {
 fn launch_with(cx: &mut TestAppContext, two: &Two, set_up: impl FnOnce(&mut Services)) -> AppRig {
     let rig = app_rig(cx, false);
     cx.executor().allow_parking();
+    // As `AppRoot::new`: the id is read before the start thread finishes a removal.
+    let id = rig.root.update(cx, |root, _| {
+        super::server_id_of(&two.dir, root.settings.get())
+    });
     let activity = Arc::new(crate::runtime::Activity::default());
     let started = start(
         StartOptions {
@@ -172,7 +190,6 @@ fn launch_with(cx: &mut TestAppContext, two: &Two, set_up: impl FnOnce(&mut Serv
     cx.update_window(rig.window, |_, window, cx| {
         rig.root.update(cx, |root, cx| {
             root.update_settings(cx, |settings| settings.voice.openh264 = false);
-            let id = super::server_id_of(&services.data_dir, root.settings.get());
             root.server_root
                 .update(cx, |server, _| server.id = id.clone());
             // `AppRoot::new` subscribes and pumps under the id it starts with.

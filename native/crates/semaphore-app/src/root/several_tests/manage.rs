@@ -7,7 +7,7 @@ use semaphore_ui::auth::AuthEvent;
 use semaphore_ui::settings::{ChooseServerEvent, RemoveServerEvent};
 use semaphore_ui::shell::ServerAction;
 
-fn list(two: &Two) -> ServerList {
+pub(super) fn list(two: &Two) -> ServerList {
     ServerList::load(
         &two.dir,
         std::fs::read_to_string(two.dir.join("last-server"))
@@ -17,7 +17,7 @@ fn list(two: &Two) -> ServerList {
     )
 }
 
-fn stored(two: &Two, url: &str) -> Vec<String> {
+pub(super) fn stored(two: &Two, url: &str) -> Vec<String> {
     let secrets = two.secrets.0.lock().unwrap();
     secrets
         .iter()
@@ -26,13 +26,13 @@ fn stored(two: &Two, url: &str) -> Vec<String> {
         .collect()
 }
 
-fn keys(two: &Two) -> Vec<String> {
+pub(super) fn keys(two: &Two) -> Vec<String> {
     let mut keys: Vec<String> = two.secrets.0.lock().unwrap().keys().cloned().collect();
     keys.sort();
     keys
 }
 
-fn act(cx: &mut TestAppContext, rig: &AppRig, id: &ServerId, action: ServerAction) {
+pub(super) fn act(cx: &mut TestAppContext, rig: &AppRig, id: &ServerId, action: ServerAction) {
     cx.update_window(rig.window, |_, window, cx| {
         rig.root
             .update(cx, |root, cx| root.server_action(id, action, window, cx))
@@ -42,7 +42,7 @@ fn act(cx: &mut TestAppContext, rig: &AppRig, id: &ServerId, action: ServerActio
 }
 
 /// Asks to remove `id` and says yes.
-fn remove(cx: &mut TestAppContext, rig: &AppRig, id: &ServerId) {
+pub(super) fn remove(cx: &mut TestAppContext, rig: &AppRig, id: &ServerId) {
     act(cx, rig, id, ServerAction::Remove);
     rig.root.update(cx, |root, cx| {
         let Some(ServerDialog::Remove { dialog, .. }) = &root.several.dialog else {
@@ -56,7 +56,7 @@ fn remove(cx: &mut TestAppContext, rig: &AppRig, id: &ServerId) {
 }
 
 /// "Add a server", then this address typed into the connect step.
-fn type_address(cx: &mut TestAppContext, rig: &AppRig, url: &str) {
+pub(super) fn type_address(cx: &mut TestAppContext, rig: &AppRig, url: &str) {
     cx.update_window(rig.window, |_, window, cx| {
         rig.root
             .update(cx, |root, cx| root.open_add_server(None, None, window, cx))
@@ -72,7 +72,7 @@ fn type_address(cx: &mut TestAppContext, rig: &AppRig, url: &str) {
     cx.run_until_parked();
 }
 
-fn third(two: &Two) -> FakeServer {
+pub(super) fn third(two: &Two) -> FakeServer {
     let source = ScenarioSource::Second(Box::new(ScenarioSource::Named("showcase")));
     two.net
         .block_on(FakeServer::start(source))
@@ -80,7 +80,7 @@ fn third(two: &Two) -> FakeServer {
 }
 
 /// The server waiting for its sign-in, and its core.
-fn pending(cx: &mut TestAppContext, rig: &AppRig) -> (ServerId, Arc<Core>) {
+pub(super) fn pending(cx: &mut TestAppContext, rig: &AppRig) -> (ServerId, Arc<Core>) {
     until(cx, rig, "the new server's sign-in", |root, _| {
         root.pending_add().is_some() && root.auth.is_some()
     });
