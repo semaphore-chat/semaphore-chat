@@ -91,3 +91,42 @@
 .sec .lead2{margin-top:-8px}
 .join{gap:12px}
 .join .mar{width:72px;height:68px}}
+/* one server, several communities: the app's left column for one of three people */
+.groups{display:grid;gap:14px;width:100%;max-width:320px}
+.whose{display:grid;gap:6px}
+.whose .lbl{margin:0}
+.whose .seg{background:var(--fill)}
+.gapp{display:none;flex-direction:column;gap:10px;padding:10px;border-radius:30px;background:linear-gradient(var(--frame),var(--frameEnd));box-shadow:0 0 0 1px var(--hairline);line-height:1.25}
+.groups:has(.w0:checked) .g0,.groups:has(.w1:checked) .g1,.groups:has(.w2:checked) .g2{display:flex}
+.gdock{display:flex;align-items:center;justify-content:center;gap:4px;padding:7px 4px;border-radius:99px}
+.gb{width:40px;height:40px;flex:none;display:grid;place-items:center;border-radius:50%;background:var(--fill)}
+.gi{background:var(--accent);color:var(--onAccent)}
+.gb svg{display:block}
+.gc{background:var(--c);color:#fff;border:2px solid var(--surface)}
+.gc:has(:checked){box-shadow:0 0 0 2px var(--accent)}
+.gdv{width:1px;height:24px;flex:none;margin:0 2px;background:var(--hairline)}
+.gside{display:flex;flex:1;flex-direction:column;padding:10px;min-height:440px}
+.gcom{display:none}
+.gapp:has(.c0:checked) .m0,.gapp:has(.c1:checked) .m1,.gapp:has(.c2:checked) .m2{display:block}
+.gcom ul{list-style:none;margin:0;padding:0}
+.ghead,.gside .ucard{display:flex;gap:10px;align-items:center}
+.ghead{background:var(--fill);border-radius:18px;padding:12px}
+.ghead p{flex:1}
+.ghead b{display:block;font-size:20px;font-weight:600}
+.ghead small{font-size:14px;color:var(--textSecondary)}
+.gpic{width:52px;height:52px;flex:none;display:grid;place-items:center;border-radius:14px;background:var(--c);color:#fff}
+.gmore{flex:none;width:32px;height:32px;display:grid;place-items:center;border-radius:50%;color:var(--textSecondary)}
+.ghead .gmore{background:var(--surface);color:var(--text)}
+.gsec{font-size:16px;font-weight:700;color:var(--textSecondary);padding:14px 8px 4px}
+.gcom .ch:hover{background:none}
+.gcom .ch.on{background:var(--accent)}
+.gin{display:flex;gap:8px;align-items:center;min-height:32px;padding-left:28px;font-size:15px}
+.gside .ucard{margin-top:auto}
+.gside .ucard .gmore{margin-left:auto}
+@media(max-width:760px){.gapp{flex-direction:column-reverse}
+.gh,.gside .ucard{display:none}
+.gside{min-height:340px}}
+.gwrap{container-type:inline-size;width:100%}
+@container(min-width:900px){.groups{display:flex;gap:16px;max-width:none}
+.groups .whose{display:none}
+.groups .gapp{display:flex;flex:1 1 0;min-width:0;max-width:320px}}

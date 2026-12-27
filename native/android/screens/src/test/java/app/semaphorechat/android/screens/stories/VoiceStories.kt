@@ -45,6 +45,7 @@ import app.semaphorechat.android.screens.CallDetailsSheet
 import app.semaphorechat.android.screens.CallMediaDetails
 import app.semaphorechat.android.screens.CallMenuSheet
 import app.semaphorechat.android.screens.TEST_DEVICE_WORDS
+import app.semaphorechat.android.screens.TEST_ENTRANCE_WORDS
 import app.semaphorechat.android.screens.FailedJoinDetails
 import app.semaphorechat.android.screens.CallSound
 import app.semaphorechat.android.screens.CallSoundboardModel
@@ -86,7 +87,7 @@ private fun Soundboard(model: CallSoundboardModel, width: Int? = null, height: I
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopStart) {
         Box(frame.then(if (width == null && height == null) Modifier.fillMaxSize() else Modifier)) {
             Call(call(people = CLEAN(4)), soundboard = none)
-            CallSoundboardSheet(open = true, model = model, onPlay = {}, onStop = none, onRetry = none, onClose = none)
+            CallSoundboardSheet(open = true, model = model.copy(entrance = TEST_ENTRANCE_WORDS.title), onPlay = {}, onStop = none, onRetry = none, onClose = none)
         }
     }
 }

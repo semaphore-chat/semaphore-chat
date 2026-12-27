@@ -628,6 +628,39 @@ object VoiceSettingsTags {
     const val ECHO_WARNING = "voice-echo-warning"
 }
 
+/** The Volume group: input, output and soundboard volume, then "Play entrance sounds". */
+@Composable
+internal fun VolumeSettings(model: VoiceSettingsModel, actions: VoiceSettingsActions) {
+    SettingsGroup(VoiceSettingsText.VOLUME) {
+        Slider(
+            label = VoiceSettingsText.INPUT_VOLUME,
+            value = model.inputVolume.toFloat(),
+            onValueChange = { actions.onInputVolume(Math.round(it)) },
+            max = 200f,
+            formatValue = { VoiceSettingsText.percent(Math.round(it)) },
+        )
+        Slider(
+            label = VoiceSettingsText.OUTPUT_VOLUME,
+            value = model.outputVolume.toFloat(),
+            onValueChange = { actions.onOutputVolume(Math.round(it)) },
+            max = 200f,
+            formatValue = { VoiceSettingsText.percent(Math.round(it)) },
+        )
+        Slider(
+            label = VoiceSettingsText.SOUNDBOARD_VOLUME,
+            value = model.soundboardVolume.toFloat(),
+            onValueChange = { actions.onSoundboardVolume(Math.round(it)) },
+            max = 100f,
+            formatValue = {
+                if (Math.round(it) == 0) VoiceSettingsText.SOUNDBOARD_OFF else VoiceSettingsText.percent(Math.round(it))
+            },
+        )
+        model.entrance?.let {
+            Switch(checked = it.on, onCheckedChange = actions.onEntranceSounds, label = it.label, description = it.help)
+        }
+    }
+}
+
 /**
  * Settings > Voice & video on a phone, each change applied as you go (Discord's mobile voice
  * settings): processing, input sensitivity with the mic's level, the two volumes, the mic's
@@ -701,31 +734,7 @@ fun VoiceSettingsScreen(model: VoiceSettingsModel, actions: VoiceSettingsActions
                 MicTest(model, actions)
             }
         }
-        SettingsGroup(VoiceSettingsText.VOLUME) {
-            Slider(
-                label = VoiceSettingsText.INPUT_VOLUME,
-                value = model.inputVolume.toFloat(),
-                onValueChange = { actions.onInputVolume(Math.round(it)) },
-                max = 200f,
-                formatValue = { VoiceSettingsText.percent(Math.round(it)) },
-            )
-            Slider(
-                label = VoiceSettingsText.OUTPUT_VOLUME,
-                value = model.outputVolume.toFloat(),
-                onValueChange = { actions.onOutputVolume(Math.round(it)) },
-                max = 200f,
-                formatValue = { VoiceSettingsText.percent(Math.round(it)) },
-            )
-            Slider(
-                label = VoiceSettingsText.SOUNDBOARD_VOLUME,
-                value = model.soundboardVolume.toFloat(),
-                onValueChange = { actions.onSoundboardVolume(Math.round(it)) },
-                max = 100f,
-                formatValue = {
-                    if (Math.round(it) == 0) VoiceSettingsText.SOUNDBOARD_OFF else VoiceSettingsText.percent(Math.round(it))
-                },
-            )
-        }
+        VolumeSettings(model, actions)
         SettingsGroup(VoiceSettingsText.QUALITY) {
             RadioGroup(
                 label = VoiceSettingsText.QUALITY,

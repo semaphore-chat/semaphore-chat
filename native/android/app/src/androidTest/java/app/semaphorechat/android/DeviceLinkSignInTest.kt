@@ -127,7 +127,7 @@ class DeviceLinkSignInTest {
 
     private fun freshApp() {
         runBlocking { SemaphoreHost.shutdownForTest() }
-        listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
+        listOf("core", "secrets", "e2ee-secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
     }
 
     private fun activities(): List<android.app.Activity> {

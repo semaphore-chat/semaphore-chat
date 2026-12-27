@@ -139,6 +139,7 @@ function deviceToDto(row: DeviceRow): EeDeviceDto {
     role: row.role,
     signKey: e2ee.bytesToBase64Url(row.signKey),
     sealKey: e2ee.bytesToBase64Url(row.sealKey),
+    consent: row.consent ? e2ee.bytesToBase64Url(row.consent) : null,
     status: STATUS_VALUES[row.status],
     sessionId: row.sessionId,
     lastUsedAt: row.lastUsedAt ? row.lastUsedAt.toISOString() : null,
@@ -873,6 +874,20 @@ export class E2eeService {
     this.logger.log(
       `Device list of user ${userId} is at generation ${outcome.head.generation}, number ${outcome.head.number}`,
     );
+  }
+
+  /**
+   * Tell the user's devices that a new one's handover note is there: it may
+   * have stopped asking for it. The note is stored either way.
+   */
+  announceHandover(userId: string, deviceId: string): void {
+    try {
+      this.emitDeviceEvent(userId, ServerEvents.E2EE_DEVICE_ADDED, deviceId);
+    } catch (error) {
+      this.logger.warn(
+        `Could not announce a handover note of user ${userId}: ${error instanceof Error ? error.message : 'unknown error'}`,
+      );
+    }
   }
 
   private emitDeviceEvent(

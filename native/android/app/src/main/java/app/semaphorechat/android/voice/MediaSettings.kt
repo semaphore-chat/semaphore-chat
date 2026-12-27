@@ -42,6 +42,8 @@ data class MediaSettings(
      * that person's mic and is not affected.
      */
     val soundboardVolume: Int = 100,
+    /** "Play entrance sounds". Core keeps it (`setEntranceSoundsOn`); the engine doesn't read it. */
+    val entranceSounds: Boolean = true,
     /** Push to talk closes the mic until the call bar's button is held. */
     val inputMode: InputMode = InputMode.VoiceActivity,
 ) {

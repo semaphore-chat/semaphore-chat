@@ -164,6 +164,19 @@ class Navigator(
         return pushed
     }
 
+    /**
+     * [pushIf] for a caller that read [seen] from [stack] itself: pushes only while no change at all
+     * has come since, not even one that led back to an equal stack.
+     */
+    fun pushOver(seen: List<Route>, route: Route): Boolean {
+        var pushed = false
+        change { stack ->
+            pushed = stack === seen && stack.last() != route
+            if (pushed) stack + route else stack
+        }
+        return pushed
+    }
+
     /** Replaces the stack with [place] and [target] (or more) in one step: nothing can settle between them. */
     fun replace(vararg routes: Route) {
         require(routes.isNotEmpty()) { "a stack needs at least one route" }

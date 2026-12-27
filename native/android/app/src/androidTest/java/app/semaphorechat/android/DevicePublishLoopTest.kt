@@ -75,7 +75,7 @@ class DevicePublishLoopTest {
         context.getSharedPreferences(NotificationPermission.PREFS, Context.MODE_PRIVATE)
             .edit().putBoolean(NotificationPermission.ASKED, true).commit()
         runBlocking { SemaphoreHost.shutdownForTest() }
-        listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
+        listOf("core", "secrets", "e2ee-secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
         context.getSharedPreferences(PrefsVoiceSettingsStorage.FILE, Context.MODE_PRIVATE).edit().clear().commit()
     }
 

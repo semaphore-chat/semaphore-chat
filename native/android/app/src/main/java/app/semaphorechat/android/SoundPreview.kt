@@ -55,38 +55,53 @@ val PREVIEW_AUDIO: AudioAttributes =
 /**
  * [SoundPreviewer] over a [MediaPlayer], on the main thread: transient audio focus while it plays
  * (another app or a call taking it, or headphones coming out, stops it), and nothing during a
- * call, where it would play over the people talking.
+ * call, where it would play over the people talking, or while one rings ([PhoneRings]: the
+ * ringtone takes no focus).
  */
 class AndroidSoundPreviewer(
     context: Context,
     private val audio: PlaybackAudio = AndroidPlaybackAudio(context.applicationContext, PREVIEW_AUDIO),
+    /** The player's own volume, 0 to 1, asked at each play. */
+    internal val volume: () -> Float = { 1f },
+    private val newPlayer: () -> MediaPlayer = ::MediaPlayer,
 ) : SoundPreviewer {
     private val main = Handler(Looper.getMainLooper())
     private var player: MediaPlayer? = null
     private var onEnd: ((String?) -> Unit)? = null
+    private var rings: AutoCloseable? = null
     /** Each play's number: a stop or a newer play makes an older one's callbacks do nothing. */
     private val turn = AtomicInteger()
 
-    override fun play(bytes: ByteArray, stillWanted: () -> Boolean, onEnd: (error: String?) -> Unit) {
+    override fun play(bytes: ByteArray, stillWanted: () -> Boolean, onStart: () -> Unit, onEnd: (error: String?) -> Unit) {
         val mine = turn.incrementAndGet()
         main.post {
             // The store's answer, on the thread that starts the player: a Stop that came in
             // between the store's own check and this play leaves nothing playing.
             if (mine != turn.get() || !stillWanted()) return@post
             release()
-            if (audio.inCall()) {
-                onEnd(SoundText.IN_CALL)
+            this.onEnd = onEnd
+            // Watched before asked, so that a ring can't start in between.
+            rings = PhoneRings.watch { main.post { end(mine, null) } }
+            if (audio.inCall() || PhoneRings.ringing()) {
+                end(mine, SoundText.IN_CALL)
                 return@post
             }
-            this.onEnd = onEnd
             if (!audio.acquire { end(mine, null) }) {
                 end(mine, SoundText.PLAY_FAILED)
                 return@post
             }
-            val made = MediaPlayer()
+            val made = newPlayer()
             player = made
             made.setAudioAttributes(PREVIEW_AUDIO)
-            made.setOnPreparedListener { if (mine == turn.get() && stillWanted()) it.start() else end(mine, null) }
+            volume().let { made.setVolume(it, it) }
+            made.setOnPreparedListener {
+                if (mine == turn.get() && stillWanted()) {
+                    it.start()
+                    onStart()
+                } else {
+                    end(mine, null)
+                }
+            }
             made.setOnCompletionListener { end(mine, null) }
             made.setOnErrorListener { _, _, _ ->
                 end(mine, SoundText.PLAY_FAILED)
@@ -119,6 +134,8 @@ class AndroidSoundPreviewer(
     }
 
     private fun release() {
+        rings?.close()
+        rings = null
         player?.let { runCatching { it.release() } }
         player = null
         audio.abandon()

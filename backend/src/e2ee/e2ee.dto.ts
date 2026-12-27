@@ -207,6 +207,14 @@ export class EeDeviceDto {
   sealKey: string;
 
   @ApiProperty({
+    type: String,
+    nullable: true,
+    description:
+      "The device's consent to join the current list, base64url without padding.",
+  })
+  consent: string | null;
+
+  @ApiProperty({
     enum: E2EE_DEVICE_STATUSES,
     enumName: 'EeDeviceStatus',
   })

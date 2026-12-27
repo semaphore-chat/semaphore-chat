@@ -45,7 +45,7 @@ internal class ServerFiles(
 internal class AppHost(
     val app: Context,
     /** By server address, so one store serves every session. */
-    val secrets: SecretStore = KeystoreSecretStore(File(app.noBackupFilesDir, "secrets")),
+    val secrets: SecretStore = appSecrets(app),
     val audioOwnership: CallAudioOwnership = CallAudioOwnership(),
     /** The room behind every call: LiveKit's, or a test's. */
     val gateway: RoomGateway = LiveKitRoomGateway(app, audioOwnership),
@@ -90,6 +90,8 @@ internal class AppHost(
 
     private val soundboards = mutableListOf<(Int) -> Unit>()
 
+    private val entrances = mutableListOf<(Boolean) -> Unit>()
+
     private val previews = mutableListOf<(CallSoundRow) -> Boolean>()
 
     private val networkListeners = java.util.concurrent.CopyOnWriteArrayList<(Boolean) -> Unit>()
@@ -102,6 +104,7 @@ internal class AppHost(
 
     init {
         voiceSettings.bindSoundboard { percent -> synchronized(soundboards) { soundboards.toList() }.forEach { it(percent) } }
+        voiceSettings.bindEntranceSounds { on -> synchronized(entrances) { entrances.toList() }.forEach { it(on) } }
     }
 
     fun add(session: ServerSession) = synchronized(this) { sessions = sessions + session }
@@ -113,6 +116,13 @@ internal class AppHost(
         synchronized(soundboards) { soundboards += apply }
         apply(voiceSettings.settings.value.soundboardVolume)
         return AutoCloseable { synchronized(soundboards) { soundboards -= apply } }
+    }
+
+    /** [apply] gets "Play entrance sounds" now and after every change, until closed. */
+    fun bindEntranceSounds(apply: (Boolean) -> Unit): AutoCloseable {
+        synchronized(entrances) { entrances += apply }
+        apply(voiceSettings.settings.value.entranceSounds)
+        return AutoCloseable { synchronized(entrances) { entrances -= apply } }
     }
 
     /** [preview] plays the Call sounds settings' rows until closed; the newest one does. */
@@ -191,6 +201,16 @@ internal class AppHost(
         }
     }
 }
+
+/** The app's secret stores: `e2ee:` entries under `e2ee-secrets`, every other entry under `secrets`. */
+internal fun appSecrets(
+    context: Context,
+    key: SealingKey = AndroidSealingKey,
+    files: SecretFiles = AndroidSecretFiles,
+): SecretStore = RoutedSecretStore(
+    StrictSecretStore(File(context.noBackupFilesDir, "e2ee-secrets"), key, files),
+    KeystoreSecretStore(File(context.noBackupFilesDir, "secrets"), key, files),
+)
 
 /**
  * The call slot's media hooks for [LiveKitMediaEngine]: the slot is made over the engine, so the

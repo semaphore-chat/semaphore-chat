@@ -616,7 +616,7 @@ export class E2eeKeysService {
     });
   }
 
-  /** Store the handover note for another own device, once. */
+  /** Store the handover note for another own device, once, and announce it. */
   async putHandover(
     callerId: string,
     sessionId: string,
@@ -697,12 +697,14 @@ export class E2eeKeysService {
       return handoverToDto(created);
     };
 
-    return this.withCheckedLists(
+    const stored = await this.withCheckedLists(
       [callerId],
       'No device list',
       work,
       this.staleOwnList(callerId),
     );
+    this.e2eeService.announceHandover(callerId, receiverId);
+    return stored;
   }
 
   /** Read the handover note of the caller's own current session device. */
