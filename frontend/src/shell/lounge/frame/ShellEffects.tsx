@@ -12,6 +12,8 @@ import {
 } from '../../../contexts/noticeChannel';
 import { useThemeColorOverride } from '../../../hooks/useThemeColorMeta';
 import { useReplayClipJobs } from '../../../data/replayClipJobs';
+import { takeCodeSignInName } from '../../../data/codeSignInNotice';
+import { signedInAs } from '../../../data/deviceLinkWords';
 
 /** The kit's toast has three tones: a warning reads as a plain notice, an error as danger. */
 const TONE: Record<NotificationSeverity, ToastTone> = {
@@ -44,10 +46,20 @@ function useNoticePresenter(): void {
   }, [key, toasts]);
 }
 
+/** After signing in with a code: whose account this is. */
+function useCodeSignInToast(): void {
+  const toasts = useToasts();
+  useEffect(() => {
+    const name = takeCodeSignInName();
+    if (name !== null) toasts.show({ id: 'code-sign-in', message: signedInAs(name), tone: 'positive' });
+  }, [toasts]);
+}
+
 export function ShellEffects(): null {
   const { frame } = useKitPalette();
 
   useNoticePresenter();
+  useCodeSignInToast();
   // A clip asked for here is made in the background: its ready or failed notice, wherever you are by then.
   useReplayClipJobs();
 

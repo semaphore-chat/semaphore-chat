@@ -94,12 +94,12 @@ interface Answer {
 }
 
 /** A refusal: the HTTP status (0 with no answer) and the server's error code. */
-interface Refusal {
+export interface Refusal {
   status: number;
   code: string | undefined;
 }
 
-async function ask<T>(request: () => Promise<Answer>): Promise<{ data: T; refusal: null } | { refusal: Refusal }> {
+export async function ask<T>(request: () => Promise<Answer>): Promise<{ data: T; refusal: null } | { refusal: Refusal }> {
   try {
     const { data, error, response } = await request();
     if (response?.ok) return { data: data as T, refusal: null };
@@ -110,7 +110,7 @@ async function ask<T>(request: () => Promise<Answer>): Promise<{ data: T; refusa
 }
 
 /** Nothing says the request was refused: no answer, a server error, a limit, or a 404 that isn't about the code. */
-function transient({ status, code }: Refusal): boolean {
+export function transient({ status, code }: Refusal): boolean {
   if (status === 0 || status === 429 || status >= 500) return true;
   return status === 404 && !code?.startsWith('DEVICE_LINK_');
 }

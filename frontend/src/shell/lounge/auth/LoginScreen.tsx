@@ -14,6 +14,7 @@ import {
   type AuthErrorKind,
   type LoginLocationState,
 } from '../../../data/auth';
+import { USE_A_CODE } from '../../../data/deviceLinkWords';
 import { autoLaunchBlocked, blockAutoLaunch, useStartSignIn } from '../../../data/oidc';
 import { isViaProvider, safeLoginReturnTo } from '../../../utils/desktopLogin';
 import { loadLoungeRoot } from '../../loungeRootChunk';
@@ -138,6 +139,18 @@ export function LoginScreen(): JSX.Element {
           )}
         </Stack>
       </form>
+      )}
+      {settings?.deviceLinkSignIn === true && (
+        <Stack gap="xs">
+          <Button
+            variant="soft"
+            size="lg"
+            fullWidth
+            onClick={() => navigate('/link', { state: returnTo ? { returnTo } : undefined })}
+          >
+            {USE_A_CODE}
+          </Button>
+        </Stack>
       )}
       {provider && (
         <Stack gap="xs">
