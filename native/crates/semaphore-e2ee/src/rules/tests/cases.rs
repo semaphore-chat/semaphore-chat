@@ -232,7 +232,7 @@ const ROWS: [(&str, &str); 7] = [
          removed | stopped | unstarted active | unstarted none | unstarted removed | \
          unstarted starting lower | unstarted starting reached | unstarted waiting | \
          waiting active | waiting active recovery | waiting again | waiting removed | removed by removing | start goes | listed after a contradiction | contradiction \
-         gone",
+         gone | unstarted keys to delete",
     ),
     ("stop", "turn on"),
 ];

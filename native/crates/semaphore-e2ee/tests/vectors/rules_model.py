@@ -522,6 +522,9 @@ class Rules:
         removed = lst is not None and entry is None and names(lst, me)
         status = own["status"]
         if status == "unstarted":
+            # Keys that are to be deleted are not listed again, whatever is shown next.
+            if any(t["do"] == {"type": "new_keys", "keep_old": False} for t in self.s["todo"]):
+                return
             if own["starting"] is not None and lst and lst["generation"] >= own["starting"]:
                 own["starting"] = None
                 if act:

@@ -87,6 +87,7 @@ saves_number case
 all_claims_kept run
 claims_over_holds run
 contradiction_remembered run
+removed_keys_stay_out run
 later_generation_stays_claimed run
 known_head_claimed run
 contradiction_once case

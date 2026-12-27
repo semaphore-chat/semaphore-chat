@@ -103,6 +103,13 @@ impl State {
         let removed = entry.is_none() && list.as_ref().is_some_and(|list| list.names(&me));
         match self.own.status {
             Status::Unstarted => {
+                // Keys that are to be deleted are not listed again, whatever is shown next.
+                let leaving = Action::NewKeys { keep_old: false };
+                if self.todo.iter().any(|task| task.action == leaving)
+                    && !off("removed_keys_stay_out")
+                {
+                    return;
+                }
                 if off("start_over_survives") {
                     self.own.starting = None;
                 }

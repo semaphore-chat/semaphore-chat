@@ -112,6 +112,8 @@ struct Witness {
     gone: BTreeMap<(String, u64), (u64, usize, BTreeSet<String>)>,
     /// When the button was taken for this person.
     button: [u64; 3],
+    /// When this device last stopped: its person was told their own list was started over.
+    stopped: u64,
     /// The head gone by at the last line about this person, while it is on the list gone by.
     lined: [Option<Head>; 3],
     /// Heads of my own list that my own devices (as far as this one can tell) named.
@@ -742,6 +744,9 @@ impl World {
             }
         }
         let mine = self.gone_by(i, me).cloned();
+        if status != Status::Stopped && self.state(i).own.status == Status::Stopped {
+            self.devices[i].witness.stopped = self.seq;
+        }
         let state = &self.devices[i].state;
         let stopped = status == Status::Listed && state.own.status == Status::Stopped;
         if stopped {
@@ -2156,7 +2161,9 @@ impl World {
                     why = Some("sealed to a device the person removed".into());
                 }
                 if let Some((at, of)) = self.removed_by_word(i, device, list.generation)
-                    && (at > written.at || witness.lined[of].is_none())
+                    && (at > written.at
+                        || witness.lined[of].is_none()
+                            && !(of == self.user_of(i) && witness.stopped >= at))
                     && witness.button[of] < at
                 {
                     why = Some("sealed to a device an honest one said was removed".into());
