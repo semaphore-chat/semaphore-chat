@@ -509,9 +509,13 @@ describe('signing out', () => {
     await b.stop();
     const api = server.api(() => sessionB);
     let hang = false;
+    const held: (() => void)[] = [];
     const engine = second.tab(sessionB, {
       signOutServer: 30,
-      api: { ...api, me: () => (hang ? new Promise(() => {}) : api.me()) },
+      api: {
+        ...api,
+        me: () => (hang ? new Promise((resolve) => held.push(() => resolve(OFFLINE))) : api.me()),
+      },
     });
     await until(engine, listed);
     hang = true;
@@ -520,6 +524,9 @@ describe('signing out', () => {
     const record = await second.record();
     if (choice === 'ask') expect(record!.keys).not.toBeNull();
     else expect(record).toBeNull();
+    // The tab goes on where it kept the keys: what it still waits for is let go
+    hang = false;
+    held.forEach((release) => release());
   });
 
   it('cuts off what the loop is stuck in, so that the tap is carried out', async () => {
