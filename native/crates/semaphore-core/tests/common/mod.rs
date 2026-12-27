@@ -1572,6 +1572,8 @@ pub struct FakeMedia {
     pub can_send_track: std::sync::atomic::AtomicBool,
     /// The next event sound waits for this, as one slow to decode.
     pub hold_sound: Mutex<Option<oneshot::Receiver<()>>>,
+    /// How long every event sound is, when not 5 s.
+    pub sound_ms: Mutex<Option<u32>>,
     /// The next event sound fails with this.
     pub sound_event_fails: Mutex<Option<String>>,
     /// W4: what `diagnostics` answers.
@@ -1772,8 +1774,8 @@ impl MediaEngine for FakeMedia {
         }
         match self.sound_event_fails.lock().unwrap().take() {
             Some(message) => Err(CoreError::Failed { message }),
-            // Every fake sound is 5 s long.
-            None => Ok(Some(5_000)),
+            // A fake sound is 5 s long unless a test says.
+            None => Ok(Some(self.sound_ms.lock().unwrap().unwrap_or(5_000))),
         }
     }
     fn stop_sound_event(&self, play_id: String) {

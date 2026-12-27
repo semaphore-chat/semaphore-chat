@@ -47,6 +47,8 @@ pub(crate) struct Admin {
     pub emojis: HashMap<String, Vec<CustomEmojiDto>>,
     pub sounds: HashMap<String, Vec<SoundboardSoundDto>>,
     pub removed_assets: HashSet<String>,
+    /// Each member's entrance sound choice in a community, by (community, user).
+    pub entrance_sounds: HashMap<(String, String), String>,
     /// Webhooks and the token each was made with.
     pub webhooks: Vec<(WebhookDto, String)>,
     pub invites: Vec<InviteResponseDto>,

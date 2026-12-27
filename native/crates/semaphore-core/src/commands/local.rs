@@ -13,7 +13,7 @@ use crate::model::ViewKey;
 
 /// The local choices core's views depend on. Kept across sign-outs: they are this install's, not
 /// the session's.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct LocalState {
     /// "Load images from other sites": false until the host says otherwise.
     pub third_party_media: bool,
@@ -21,6 +21,19 @@ pub(crate) struct LocalState {
     pub soundboard_volume: Option<u32>,
     /// Whose soundboard is muted here, by user id.
     pub soundboard_muted: std::collections::BTreeSet<String>,
+    /// "Play entrance sounds": on until the host says otherwise.
+    pub entrance_sounds_on: bool,
+}
+
+impl Default for LocalState {
+    fn default() -> Self {
+        Self {
+            third_party_media: false,
+            soundboard_volume: None,
+            soundboard_muted: Default::default(),
+            entrance_sounds_on: true,
+        }
+    }
 }
 
 impl Core {
@@ -56,6 +69,22 @@ impl Core {
             state.view_changed(ViewKey::Gifs {
                 query: String::new(),
             });
+        });
+    }
+
+    /// Whether entrance sounds play here. The host stores the switch and hands it to every
+    /// server's core.
+    pub fn entrance_sounds_on(&self) -> bool {
+        self.read(|state| state.local.entrance_sounds_on)
+    }
+
+    /// Sets "Play entrance sounds" on this device. It covers my own entrance sound too.
+    pub fn set_entrance_sounds_on(&self, on: bool) {
+        self.write(|state, _| {
+            state.local.entrance_sounds_on = on;
+            if !on {
+                state.silence_entrances();
+            }
         });
     }
 }

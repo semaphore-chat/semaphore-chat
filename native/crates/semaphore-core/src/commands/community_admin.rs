@@ -695,6 +695,7 @@ impl State {
             keys::MENTIONABLE,
             keys::EMOJIS,
             keys::SOUNDBOARD,
+            keys::ENTRANCE_SOUND,
             k::COMMUNITY,
             k::ALIAS_GROUPS,
             k::EMOJIS,
@@ -704,6 +705,7 @@ impl State {
         for op in [k::INVITES, k::CUSTOM_LINK] {
             self.cache.remove_prefix(&keys::scoped(op, community_id));
         }
+        self.w4.entrance.forget(community_id);
         self.channel_mentions_changed();
         self.view_changed(ViewKey::Communities);
         self.view_changed(ViewKey::Channels {
@@ -765,6 +767,8 @@ impl State {
             // Back in the community: a later removal is announced again.
             ServerEvent::MemberAddedToCommunity(payload) if payload.user_id == self.me_id() => {
                 self.w5a.removed_communities.remove(&payload.community_id);
+                // Asked while not a member (an instance owner), it answered 404.
+                self.invalidate(&keys::scoped(keys::ENTRANCE_SOUND, &payload.community_id));
             }
             // A private channel joined or left this user's list. On leaving, the channel goes at
             // once and is announced, as a deleted one is, and the list reads again either way. A

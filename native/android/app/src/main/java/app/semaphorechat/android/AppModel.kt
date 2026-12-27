@@ -355,6 +355,7 @@ class AppModel(
                 store.keepModerationSettings { navigator.stack.value }
                 // Settings > Custom emoji and Soundboard while their pages are (a preview stops with its page).
                 store.keepAssetPages { navigator.stack.value }
+                store.keepEntranceSound(navigator.stack.value)
             }
         }
         // The call's soundboard lives while the call is in its community.
@@ -366,7 +367,10 @@ class AppModel(
         }
         scope.launch {
             store.notices.collect { notice ->
-                if (notice is CoreNotice.CommunityRemoved) forgetLeave { it != notice.communityId }
+                if (notice is CoreNotice.CommunityRemoved) {
+                    forgetLeave { it != notice.communityId }
+                    store.forgetEntranceSound(notice.communityId)
+                }
                 if (notice is CoreNotice.ChannelRemoved) {
                     lounge.channelRemoved(notice.communityId, notice.channelId)
                     navigator.closeChannel(notice.channelId)

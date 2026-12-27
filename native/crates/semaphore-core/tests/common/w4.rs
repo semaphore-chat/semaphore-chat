@@ -217,6 +217,22 @@ impl SoundboardBackend for FakeBackend {
         self.w4.run("sounds", &[&community_id]).await
     }
 
+    async fn soundboard_controller_get_entrance_sound(
+        &self,
+        community_id: String,
+    ) -> BackendResult<wire::EntranceSoundDto> {
+        self.w4.run("entrance", &[&community_id]).await
+    }
+
+    async fn soundboard_controller_set_entrance_sound(
+        &self,
+        community_id: String,
+        body: wire::SetEntranceSoundDto,
+    ) -> BackendResult<wire::EntranceSoundDto> {
+        let sound = body.sound_id.map(|id| id.to_string()).unwrap_or_default();
+        self.w4.run("set_entrance", &[&community_id, &sound]).await
+    }
+
     async fn soundboard_controller_play_sound(
         &self,
         channel_id: String,

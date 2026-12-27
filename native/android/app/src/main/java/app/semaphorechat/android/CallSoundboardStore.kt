@@ -44,6 +44,9 @@ interface CallSoundboardBackend {
     suspend fun play(soundId: String)
 
     fun stop()
+
+    /** The "Entrance sound" button's words, or null where there is none to pick. */
+    fun entranceLabel(communityId: String): String? = null
 }
 
 class CoreCallSoundboard(private val core: SemaphoreCoreInterface) : CallSoundboardBackend {
@@ -58,6 +61,9 @@ class CoreCallSoundboard(private val core: SemaphoreCoreInterface) : CallSoundbo
     override suspend fun play(soundId: String) = core.playSound(soundId)
 
     override fun stop() = core.stopSound()
+
+    override fun entranceLabel(communityId: String): String? =
+        if (core.hasOwnEntrance(communityId)) ENTRANCE_WORDS.title else null
 }
 
 /** Why core says the board is off (#1309), in words; null when it isn't. */
@@ -96,6 +102,7 @@ class CallSoundboardStore(
     private var sounds: SoundboardView? = null
     private var starting: String? = null
     private var error: String? = null
+    private var entrance: String? = null
 
     @Volatile
     var opened = false
@@ -121,7 +128,7 @@ class CallSoundboardStore(
         val mine = views.any {
             (it is ViewKey.Soundboard && it.communityId == communityId) ||
                 (it is ViewKey.CommunityPermissions && it.communityId == communityId) ||
-                it == ViewKey.Voice
+                it == ViewKey.Voice || it == ViewKey.Communities
         }
         if (requested || mine || ViewKey.Session in views) read()
     }
@@ -130,8 +137,10 @@ class CallSoundboardStore(
         val rights = runCatching { backend.rights(communityId) }.getOrNull()
         // The list is fetched only for someone who may see it, and only while the sheet is open.
         val sounds = if (opened && rights?.read == true) runCatching { backend.sounds(communityId) }.getOrNull() else null
+        val entrance = runCatching { backend.entranceLabel(communityId) }.getOrNull()
         synchronized(lock) {
             this.rights = rights
+            this.entrance = entrance
             if (sounds != null) this.sounds = sounds
             publish()
         }
@@ -184,6 +193,7 @@ class CallSoundboardStore(
                 blocked = soundboardBlockText(view?.blocked),
                 cooling = view?.cooldownUntilMs != null,
                 canAdd = rights?.add == true,
+                entrance = entrance,
             ),
         )
     }

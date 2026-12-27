@@ -200,6 +200,7 @@ fn view_for(key: &QueryKey) -> Option<ViewKey> {
         keys::DICTIONARY => Some(ViewKey::Dictionary),
         keys::INSTANCE_ROLES => Some(ViewKey::InstancePermissions),
         keys::SOUNDBOARD => Some(ViewKey::Soundboard { community_id: id() }),
+        keys::ENTRANCE_SOUND => Some(ViewKey::EntranceSound { community_id: id() }),
         keys::CLIPS => Some(ViewKey::Clips),
         keys::USER_CLIPS => Some(ViewKey::UserClips { user_id: id() }),
         keys::REPLAY_SESSION => Some(ViewKey::ReplaySession),
@@ -237,6 +238,9 @@ fn key_for(view: &ViewKey) -> Option<QueryKey> {
         ViewKey::Dictionary => Some(keys::op(keys::DICTIONARY)),
         ViewKey::InstancePermissions => Some(keys::op(keys::INSTANCE_ROLES)),
         ViewKey::Soundboard { community_id } => Some(keys::scoped(keys::SOUNDBOARD, community_id)),
+        ViewKey::EntranceSound { community_id } => {
+            Some(keys::scoped(keys::ENTRANCE_SOUND, community_id))
+        }
         ViewKey::Clips => Some(keys::op(keys::CLIPS)),
         ViewKey::UserClips { user_id } => Some(keys::scoped(keys::USER_CLIPS, user_id)),
         ViewKey::ReplaySession => Some(keys::op(keys::REPLAY_SESSION)),
@@ -420,6 +424,15 @@ impl State {
                 community_id: key.segments.get(1).cloned().unwrap_or_default(),
             });
         }
+        // The entrance dialog reads the community's sounds and my roles with its own query.
+        if matches!(
+            key.op(),
+            keys::SOUNDBOARD | crate::commands::moderation::keys::MY_ROLES
+        ) {
+            views.push(ViewKey::EntranceSound {
+                community_id: key.segments.get(1).cloned().unwrap_or_default(),
+            });
+        }
         views
     }
 
@@ -557,7 +570,18 @@ impl State {
                 self.view_changed(ViewKey::Voice);
                 self.w4_ring_presence(&id);
             }
-            keys::SOUNDBOARD => self.view_changed(ViewKey::Soundboard { community_id: id }),
+            keys::SOUNDBOARD => {
+                self.view_changed(ViewKey::Soundboard {
+                    community_id: id.clone(),
+                });
+                self.view_changed(ViewKey::EntranceSound { community_id: id });
+            }
+            keys::ENTRANCE_SOUND => {
+                self.view_changed(ViewKey::EntranceSound {
+                    community_id: id.clone(),
+                });
+                self.advance_entrance_queries(&id);
+            }
             keys::CLIPS => self.view_changed(ViewKey::Clips),
             keys::USER_CLIPS => self.view_changed(ViewKey::UserClips { user_id: id }),
             keys::REPLAY_SESSION => self.view_changed(ViewKey::ReplaySession),
@@ -611,10 +635,17 @@ impl State {
             }
             // W5: each lane says what its own queries change.
             _ => {
-                let _ = self.w5a_query_changed(key)
+                let changed = self.w5a_query_changed(key)
                     || self.w5b_query_changed(key)
                     || self.w6_query_changed(key)
                     || self.w7_query_changed(key);
+                if changed
+                    && key.op() == crate::commands::moderation::keys::MY_ROLES
+                    && let Some(community_id) = key.segments.get(1)
+                {
+                    self.retry_refused_sounds(community_id);
+                    self.advance_entrance_queries(community_id);
+                }
             }
         }
     }

@@ -135,7 +135,7 @@ class CommunityAssetsStoresTest {
         var refuse: String? = null
         /** Runs as play is asked, before it starts: another thread's Stop landing in between. */
         var meanwhile: () -> Unit = {}
-        override fun play(bytes: ByteArray, stillWanted: () -> Boolean, onEnd: (error: String?) -> Unit) {
+        override fun play(bytes: ByteArray, stillWanted: () -> Boolean, onStart: () -> Unit, onEnd: (error: String?) -> Unit) {
             asked++
             meanwhile()
             // The real previewer's main-thread start: asks again first.

@@ -8,9 +8,15 @@
 package app.semaphorechat.android
 
 import android.app.Application
+import android.media.MediaDataSource
+import android.media.MediaPlayer
 import android.os.Looper
+import app.semaphorechat.android.screens.SoundText
 import org.junit.Assert.assertEquals
+import org.junit.After
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RuntimeEnvironment
@@ -32,6 +38,88 @@ class SoundPreviewRobolectricTest {
         }
         override fun abandon() = Unit
         override fun inCall() = false
+    }
+
+    /** A player whose preparing ends when the test says so. */
+    private class Player : MediaPlayer() {
+        var prepared: MediaPlayer.OnPreparedListener? = null
+        var started = false
+        var volume: Float? = null
+        override fun setOnPreparedListener(listener: MediaPlayer.OnPreparedListener?) {
+            prepared = listener
+        }
+        override fun setDataSource(dataSource: MediaDataSource?) = Unit
+        override fun prepareAsync() = Unit
+        override fun setVolume(leftVolume: Float, rightVolume: Float) {
+            volume = leftVolume
+        }
+        override fun start() {
+            started = true
+        }
+        fun finishPreparing() = prepared!!.onPrepared(this)
+    }
+
+    private val app = RuntimeEnvironment.getApplication()
+    private val player = Player()
+    private var starts = 0
+    private val ends = mutableListOf<String?>()
+
+    @Before
+    fun quiet() = PhoneRings.clear()
+
+    @After
+    fun over() = PhoneRings.clear()
+
+    private fun idle() = shadowOf(Looper.getMainLooper()).idle()
+
+    private fun playing(volume: Float = 1f): AndroidSoundPreviewer {
+        val previewer = AndroidSoundPreviewer(app, Audio(), volume = { volume }, newPlayer = { player })
+        previewer.play(byteArrayOf(1), { true }, onStart = { starts++ }) { ends += it }
+        idle()
+        return previewer
+    }
+
+    @Test
+    fun theStartIsToldOnceThePlayerHasPreparedAndTheVolumeIsSet() {
+        playing(volume = 0.3f)
+        assertEquals(0, starts)
+        player.finishPreparing()
+        assertTrue(player.started)
+        assertEquals(1, starts)
+        assertEquals(0.3f, player.volume)
+    }
+
+    @Test
+    fun aRingInTheAppStopsARunningPreview() {
+        val previewer = playing()
+        player.finishPreparing()
+        val ringer = Ringer(app)
+        ringer.start(inCall = false)
+        idle()
+        assertFalse(previewer.active)
+        assertEquals(listOf<String?>(null), ends)
+        ringer.stop()
+        assertFalse(PhoneRings.ringing())
+    }
+
+    @Test
+    fun aCallNotificationsRingStopsAPreviewThatIsStillPreparing() {
+        val previewer = playing()
+        ActiveRings.shown("dm-1")
+        idle()
+        assertFalse(previewer.active)
+        assertEquals(listOf<String?>(null), ends)
+        ActiveRings.gone("dm-1")
+        assertFalse(PhoneRings.ringing())
+    }
+
+    @Test
+    fun aPlayDuringARingSaysWhatACallSaysAndMakesNoPlayer() {
+        ActiveRings.shown("dm-1")
+        val previewer = playing()
+        assertFalse(previewer.active)
+        assertEquals(listOf<String?>(SoundText.IN_CALL), ends)
+        ActiveRings.gone("dm-1")
     }
 
     @Test

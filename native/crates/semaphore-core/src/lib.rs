@@ -18,6 +18,7 @@ pub mod composer;
 pub mod custom_links;
 pub mod deep_links;
 pub mod emoji;
+pub mod entrance;
 pub mod events;
 pub mod friends;
 pub mod inbox;

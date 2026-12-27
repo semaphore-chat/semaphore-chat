@@ -701,6 +701,9 @@ pub enum ViewKey {
     Soundboard {
         community_id: String,
     },
+    EntranceSound {
+        community_id: String,
+    },
     Clips,
     UserClips {
         user_id: String,
