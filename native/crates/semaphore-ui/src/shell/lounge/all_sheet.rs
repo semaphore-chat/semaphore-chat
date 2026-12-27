@@ -18,6 +18,7 @@ use crate::kit::{
 use crate::shell::ServerAction;
 use crate::shell::servers::server_menu;
 use crate::theme::SemTheme;
+use gpui_kit::base::POPUP_PRIORITY;
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -329,7 +330,8 @@ fn server_menu_button(
                     .snap_to_window_with_margin(px(LAYOUT_GUTTER))
                     .child(div().occlude().child(menu)),
             )
-            .with_priority(1),
+            // Over the sheet, whose own priority is higher than a menu's usual one.
+            .with_priority(POPUP_PRIORITY),
         )
     });
     div().relative().flex_none().child(button).children(menu)

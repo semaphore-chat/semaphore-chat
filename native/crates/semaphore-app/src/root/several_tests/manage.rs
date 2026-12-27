@@ -2,6 +2,7 @@
 
 use super::super::manage::ServerDialog;
 use super::*;
+use gpui_kit::test::TestWindowExt as _;
 use semaphore_ui::auth::AuthEvent;
 use semaphore_ui::settings::{ChooseServerEvent, RemoveServerEvent};
 use semaphore_ui::shell::ServerAction;
@@ -334,5 +335,31 @@ fn an_invite_from_outside_asks_which_server(cx: &mut TestAppContext) {
     });
     until(cx, &rig, "the chosen server", |root, cx| {
         root.several.dialog.is_none() && root.server_id(cx) == b
+    });
+}
+
+/// The press itself, through what is on screen: a menu drawn under the sheet would not get it.
+#[gpui_kit::test]
+fn the_server_menu_in_all_opens_over_the_sheet_and_takes_the_press(cx: &mut TestAppContext) {
+    let two = two();
+    let rig = both_ready(cx, &two);
+    let (_, b) = two.ids.clone();
+    let click = |cx: &mut TestAppContext, id: String| {
+        cx.update_window(rig.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click(gpui_kit::SharedString::from(id), cx)
+        })
+        .expect("window");
+        settle(cx, &rig);
+    };
+    settle(cx, &rig);
+    click(cx, "dock-all".into());
+    click(cx, format!("server-menu-{b}"));
+    click(cx, "server-remove".into());
+    rig.root.update(cx, |root, _| {
+        assert!(matches!(
+            &root.several.dialog,
+            Some(ServerDialog::Remove { id, .. }) if *id == b
+        ));
     });
 }
