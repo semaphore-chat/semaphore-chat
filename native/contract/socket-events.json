@@ -126,6 +126,21 @@
         "$ref": "./openapi.json#/components/schemas/DmVoiceUserUpdatedPayloadDto"
       }
     },
+    "e2eeDeviceAdded": {
+      "payload": {
+        "$ref": "./openapi.json#/components/schemas/EeDevicePayloadDto"
+      }
+    },
+    "e2eeDeviceWaiting": {
+      "payload": {
+        "$ref": "./openapi.json#/components/schemas/EeDevicePayloadDto"
+      }
+    },
+    "e2eeListChanged": {
+      "payload": {
+        "$ref": "./openapi.json#/components/schemas/EeListChangedPayloadDto"
+      }
+    },
     "egressSegmentsReady": {
       "payload": {
         "$ref": "./openapi.json#/components/schemas/EgressSegmentsReadyPayloadDto"

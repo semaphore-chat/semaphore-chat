@@ -234,6 +234,24 @@
         "dmVoicePresenceControllerGetDmPresence:dmGroupId"
       ]
     },
+    "e2eeDeviceAdded": {
+      "invalidate": [],
+      "remove": [],
+      "reset": [],
+      "set": []
+    },
+    "e2eeDeviceWaiting": {
+      "invalidate": [],
+      "remove": [],
+      "reset": [],
+      "set": []
+    },
+    "e2eeListChanged": {
+      "invalidate": [],
+      "remove": [],
+      "reset": [],
+      "set": []
+    },
     "egressSegmentsReady": {
       "invalidate": [],
       "remove": [],
