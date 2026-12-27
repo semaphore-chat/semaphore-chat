@@ -26,6 +26,7 @@ use semaphore_core::model::{
     ReplaySessionView, ReplaySnapshot, ReplaySnapshotResult, ReplayState, ReplayTrim, VoiceRoom,
     VoiceStatus, clip_not_posted_line,
 };
+use semaphore_replay::ClipSound;
 use semaphore_ui::downloads as words;
 use semaphore_ui::kit::{RowAction, RowControls, ToastRequest, TransferRow};
 use semaphore_ui::replay::{CLIP_UPLOADING, PREVIEW_ERROR};
@@ -43,7 +44,7 @@ const CLIP_FAILED: &str = "Failed to save the clip";
 const PIECE: usize = 1 << 20;
 
 pub(in crate::root) struct LocalCapture {
-    replays: Arc<LocalReplays>,
+    pub(super) replays: Arc<LocalReplays>,
     watch: Watch,
     /// The call the dialog was opened in: leaving it closes the dialog.
     call: Option<String>,
@@ -54,6 +55,7 @@ pub(in crate::root) struct LocalCapture {
     /// The film strip being made of that snapshot; dropping it stops that.
     #[cfg(feature = "player")]
     pub(super) film: Option<super::film::Film>,
+    sounds: sounds::Sounds,
     _updates: Task<()>,
 }
 
@@ -64,8 +66,10 @@ impl LocalCapture {
         &self,
         exec: &Exec,
         (seconds, trim, snapshot_id): (u32, Option<ReplayTrim>, Option<String>),
-    ) -> Option<(Taking, Part)> {
-        match trim {
+    ) -> Option<(Taking, Part, ClipSound)> {
+        // What goes in is settled now too: a save window may stay open for long.
+        let sound = self.replays.clip_sound();
+        let chosen = match trim {
             Some(trim) => self
                 .trim
                 .as_ref()
@@ -84,7 +88,8 @@ impl LocalCapture {
                 let part = Part::Last { seconds };
                 (exec.handle().spawn_blocking(move || source.files()), part)
             }),
-        }
+        };
+        chosen.map(|(taking, part)| (taking, part, sound))
     }
 }
 
@@ -168,6 +173,7 @@ impl ServerRoot {
             trim: None,
             #[cfg(feature = "player")]
             film: None,
+            sounds: sounds::Sounds::new(window, cx),
             _updates: updates,
         }
     }
@@ -265,7 +271,7 @@ impl ServerRoot {
                 })
                 .await
             },
-            move |root, result, _, cx| {
+            move |root, result, window, cx| {
                 let Some(capture) = root
                     .replay
                     .capture
@@ -299,6 +305,7 @@ impl ServerRoot {
                     .update(cx, |dialog, cx| dialog.set_snapshot(generation, result, cx));
                 #[cfg(feature = "player")]
                 root.start_film(cx);
+                root.look_at_sounds(window, cx);
             },
         );
     }
@@ -319,7 +326,7 @@ impl ServerRoot {
         };
         // The part and the files are chosen now: the save window may stay open for long.
         let seconds = dialog.read(cx).last_seconds(cx);
-        let Some((taking, part)) = local.choose(&exec, (seconds, trim, snapshot_id)) else {
+        let Some((taking, part, sound)) = local.choose(&exec, (seconds, trim, snapshot_id)) else {
             dialog.update(cx, |dialog, cx| {
                 dialog.set_failed(Some(SAVE_FAILED.to_owned()), cx)
             });
@@ -346,7 +353,7 @@ impl ServerRoot {
             };
             this.update_in(cx, |root, window, cx| {
                 if session.upgrade().is_some() {
-                    root.write_local(weak, (replays, taking, part), path, window, cx);
+                    root.write_local(weak, (replays, taking, (part, sound)), path, window, cx);
                 }
             })
             .ok();
@@ -357,7 +364,7 @@ impl ServerRoot {
     fn write_local(
         &mut self,
         dialog: WeakEntity<CaptureReplayDialog>,
-        (replays, taking, part): (Arc<LocalReplays>, Taking, Part),
+        (replays, taking, asked): (Arc<LocalReplays>, Taking, (Part, ClipSound)),
         path: PathBuf,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -382,7 +389,7 @@ impl ServerRoot {
         let abort = exec.run_abortable(
             window,
             cx,
-            async move { save_clip(replays, taking, part, path, options).await },
+            async move { save_clip(replays, taking, asked, path, options).await },
             move |root, result, _, cx| {
                 if session.upgrade().is_none() {
                     return;
@@ -439,7 +446,7 @@ impl ServerRoot {
             request.trim,
             request.snapshot_id,
         );
-        let Some((taking, part)) = local.choose(&exec, asked) else {
+        let Some((taking, part, sound)) = local.choose(&exec, asked) else {
             dialog.update(cx, |dialog, cx| {
                 dialog.set_failed(Some(CLIP_FAILED.to_owned()), cx)
             });
@@ -482,7 +489,7 @@ impl ServerRoot {
             window,
             cx,
             async move {
-                let written = make_clip(replays, taking, part).await?;
+                let written = make_clip(replays, taking, (part, sound)).await?;
                 let size = tokio::fs::metadata(written.path())
                     .await
                     .map_err(|error| ClipFailure::Other(error.kind().to_string()))?
@@ -863,7 +870,7 @@ type Taking = tokio::task::JoinHandle<Option<Arc<Files>>>;
 pub(crate) async fn save_clip(
     replays: Arc<LocalReplays>,
     taking: Taking,
-    part: Part,
+    asked: (Part, ClipSound),
     path: PathBuf,
     options: files::SaveOptions,
 ) -> Result<(), ClipFailure> {
@@ -872,7 +879,7 @@ pub(crate) async fn save_clip(
         .filter(|dir| !dir.as_os_str().is_empty())
         .unwrap_or(std::path::Path::new("."))
         .to_owned();
-    let clip = make_clip_at(replays, taking, part, Some(destination)).await?;
+    let clip = make_clip_at(replays, taking, asked, Some(destination)).await?;
     let pending = files::PendingDownload::begin_at(path, options)
         .await
         .map_err(write_failure)?;
@@ -891,16 +898,16 @@ pub(crate) async fn save_clip(
 async fn make_clip(
     replays: Arc<LocalReplays>,
     taking: Taking,
-    part: Part,
+    asked: (Part, ClipSound),
 ) -> Result<ClipFile, ClipFailure> {
-    make_clip_at(replays, taking, part, None).await
+    make_clip_at(replays, taking, asked, None).await
 }
 
 /// As [`make_clip`], checking there is room for it at `destination` too.
 async fn make_clip_at(
     replays: Arc<LocalReplays>,
     taking: Taking,
-    part: Part,
+    (part, sound): (Part, ClipSound),
     destination: Option<PathBuf>,
 ) -> Result<ClipFile, ClipFailure> {
     let cancel = Arc::new(AtomicBool::new(false));
@@ -912,7 +919,7 @@ async fn make_clip_at(
         .ok_or_else(|| ClipFailure::Other("nothing is recorded any more".to_owned()))?;
     tokio::task::spawn_blocking(move || {
         replays.check_room(&taken, part, destination.as_deref())?;
-        replays.write_clip(&taken, part, &cancel)
+        replays.write_clip(&taken, part, sound, &cancel)
     })
     .await
     .map_err(|_| ClipFailure::Other("the writer stopped".to_owned()))?
@@ -977,6 +984,9 @@ async fn copy(from: &std::path::Path, to: &files::PendingDownload) -> Result<(),
         to.write(&piece[..read]).await.map_err(written)?;
     }
 }
+
+mod sounds;
+pub(super) use sounds::choices as sound_choices;
 
 #[cfg(test)]
 mod tests {

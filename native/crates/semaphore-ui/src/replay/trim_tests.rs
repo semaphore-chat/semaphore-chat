@@ -5,6 +5,7 @@ use super::*;
 use crate::dms::rig::{Rig, rig};
 use crate::player::Players;
 use crate::player::fake::{Call, FakeOpener, Script};
+use crate::replay::{CaptureReplayDialog, SoundChoices, SoundNotes};
 use crate::voice::VideoFrames;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
@@ -1046,4 +1047,250 @@ fn the_bar_over_the_timeline_steps_a_tenth_of_the_part_in_view(cx: &mut TestAppC
     assert!((same - width).abs() < 1e-6);
     let head = clip(&rig, cx).head;
     assert!(((head - next) / same - share).abs() < 1e-6, "{head}");
+}
+
+/// A dialog at 1280 x 800 with a snapshot and the sound switches, all on.
+fn with_switches(cx: &mut TestAppContext) -> Rig<CaptureReplayDialog, crate::replay::CaptureEvent> {
+    switches_in(cx, 1280., 800.)
+}
+
+/// [`with_switches`] in a window of this size.
+fn switches_in(
+    cx: &mut TestAppContext,
+    width: f32,
+    height: f32,
+) -> Rig<CaptureReplayDialog, crate::replay::CaptureEvent> {
+    let rig = crate::dms::rig::rig_sized(cx, width, height, CaptureReplayDialog::new);
+    rig.with(cx, |dialog, _, cx| {
+        dialog.update(cx, |dialog, cx| {
+            dialog.set_sound(
+                Some(SoundChoices {
+                    system: true,
+                    microphone: true,
+                    voices: true,
+                }),
+                cx,
+            );
+            dialog.set_state(
+                semaphore_core::model::ReplayState::Recording {
+                    session_id: "s".into(),
+                },
+                session(600),
+                cx,
+            );
+            let generation = dialog
+                .trim()
+                .read(cx)
+                .pending_snapshot()
+                .expect("asked for");
+            let snapshot = ReplaySnapshot {
+                snapshot_id: "s".into(),
+                duration_seconds: 600,
+                start_ms: 0,
+            };
+            dialog.set_snapshot(generation, Ok(ReplaySnapshotResult::Ready { snapshot }), cx);
+        })
+    });
+    rig.clear();
+    rig
+}
+
+fn chosen(
+    rig: &Rig<CaptureReplayDialog, crate::replay::CaptureEvent>,
+    cx: &mut TestAppContext,
+) -> (bool, bool, bool) {
+    rig.with(cx, |dialog, _, cx| {
+        let sound = dialog.read(cx).sound().expect("offered");
+        (sound.system, sound.microphone, sound.voices)
+    })
+}
+
+#[gpui_kit::test]
+fn the_switches_are_tab_stops_before_the_clips_name_and_space_toggles(cx: &mut TestAppContext) {
+    let rig = with_switches(cx);
+    rig.with(cx, |_, window, _| window.activate_window());
+    rig.click(cx, "capture-name");
+    let press = |rig: &Rig<CaptureReplayDialog, crate::replay::CaptureEvent>,
+                 cx: &mut TestAppContext,
+                 key: &'static str| {
+        rig.with(cx, move |_, window, cx| window.press(key, cx));
+    };
+    let back_and_press = |rig: &Rig<CaptureReplayDialog, crate::replay::CaptureEvent>,
+                          cx: &mut TestAppContext| {
+        press(rig, cx, "shift-tab");
+        press(rig, cx, "space");
+    };
+    back_and_press(&rig, cx);
+    assert_eq!(chosen(&rig, cx), (true, true, false));
+    back_and_press(&rig, cx);
+    assert_eq!(chosen(&rig, cx), (true, false, false));
+    back_and_press(&rig, cx);
+    assert_eq!(chosen(&rig, cx), (false, false, false));
+    // Forward again, to the next switch.
+    press(&rig, cx, "tab");
+    press(&rig, cx, "space");
+    assert_eq!(chosen(&rig, cx), (false, true, false));
+    // Before the first one comes a control of the timeline: going there and back is the first
+    // switch again.
+    press(&rig, cx, "shift-tab");
+    press(&rig, cx, "shift-tab");
+    press(&rig, cx, "tab");
+    press(&rig, cx, "space");
+    assert_eq!(chosen(&rig, cx), (true, true, false));
+}
+
+#[gpui_kit::test]
+fn a_switch_with_a_reason_is_off_limits_and_keeps_its_choice(cx: &mut TestAppContext) {
+    let rig = with_switches(cx);
+    rig.with(cx, |dialog, _, cx| {
+        dialog.update(cx, |dialog, cx| {
+            dialog.set_sound_notes(
+                SoundNotes {
+                    voices_off: Some(semaphore_core::wording::NOBODY_ELSE_RECORDED),
+                    ..SoundNotes::default()
+                },
+                cx,
+            )
+        })
+    });
+    let drawn = |rig: &Rig<CaptureReplayDialog, crate::replay::CaptureEvent>,
+                 cx: &mut TestAppContext| {
+        rig.with(cx, |_, window, _| {
+            let switch = window.find("capture-sound-voices");
+            (switch.checked(), switch.description().map(str::to_owned))
+        })
+    };
+    let why = semaphore_core::wording::NOBODY_ELSE_RECORDED.to_owned();
+    assert_eq!(drawn(&rig, cx), (Some(false), Some(why)));
+    rig.click(cx, "capture-sound-voices");
+    assert_eq!(chosen(&rig, cx), (true, true, true));
+    // Back when it can go in again.
+    rig.with(cx, |dialog, _, cx| {
+        dialog.update(cx, |dialog, cx| {
+            dialog.set_sound_notes(SoundNotes::default(), cx)
+        })
+    });
+    assert_eq!(drawn(&rig, cx), (Some(true), None));
+    rig.with(cx, |dialog, _, cx| {
+        dialog.update(cx, |dialog, cx| {
+            dialog.set_sound_notes(
+                SoundNotes {
+                    voices_off: Some(semaphore_core::wording::NOBODY_ELSE_RECORDED),
+                    ..SoundNotes::default()
+                },
+                cx,
+            )
+        })
+    });
+    rig.click(cx, "capture-sound-microphone");
+    assert_eq!(chosen(&rig, cx), (true, false, true));
+    assert!(rig.events().iter().any(|event| matches!(
+        event,
+        crate::replay::CaptureEvent::SoundChanged(sound) if !sound.microphone && sound.voices
+    )));
+}
+
+#[gpui_kit::test]
+fn a_reload_opens_the_picture_where_it_was_playing_or_paused(cx: &mut TestAppContext) {
+    let fake = opened();
+    let rig = playing(cx, &fake);
+    fake.clear();
+    let reload = |rig: &Trimmer, cx: &mut TestAppContext, id: &str| {
+        let id = id.to_owned();
+        rig.with(cx, move |trim, _, cx| {
+            trim.update(cx, |trim, cx| trim.reload_preview(id, cx))
+        });
+    };
+    let seen = |rig: &Trimmer, cx: &mut TestAppContext| {
+        rig.with(cx, |trim, _, cx| {
+            let trim = trim.read(cx);
+            let preview = trim.preview_entity().expect("open").read(cx);
+            (
+                trim.snapshot_id().map(str::to_owned),
+                preview.playing(),
+                preview.position(),
+            )
+        })
+    };
+    reload(&rig, cx, "t");
+    let at = Duration::from_secs(41);
+    assert_eq!(seen(&rig, cx), (Some("t".to_owned()), true, at));
+    assert_eq!(
+        fake.calls(),
+        [
+            Call::Open("replay-snapshot:t".into()),
+            Call::Seek(at),
+            Call::Play
+        ]
+    );
+
+    rig.click(cx, "trim-play");
+    emit(&rig, cx, &fake, PlayerEvent::State(PlaybackState::Paused));
+    fake.clear();
+    reload(&rig, cx, "u");
+    assert_eq!(seen(&rig, cx), (Some("u".to_owned()), false, at));
+    assert_eq!(
+        fake.calls(),
+        [Call::Open("replay-snapshot:u".into()), Call::Seek(at)]
+    );
+}
+
+#[gpui_kit::test]
+fn the_removed_line_stands_over_the_sound_switches(cx: &mut TestAppContext) {
+    let rig = with_switches(cx);
+    rig.with(cx, |dialog, _, cx| {
+        dialog.update(cx, |dialog, cx| {
+            dialog.set_voices_removed(Some("Gone.".into()), cx)
+        })
+    });
+    rig.with(cx, |_, window, _| {
+        let top = |id: &'static str| window.find(id).bounds().top();
+        assert!(top("capture-sound") < top("capture-voices-removed"));
+        assert!(top("capture-voices-removed") < top("capture-sound-system"));
+    });
+}
+
+#[gpui_kit::test]
+fn a_chosen_destinations_picker_comes_into_view(cx: &mut TestAppContext) {
+    use crate::replay::CaptureTarget;
+    use crate::replay::model::PickOption;
+    for (target, field) in [
+        (CaptureTarget::Channel, "capture-channel"),
+        (CaptureTarget::Dm, "capture-dm"),
+    ] {
+        // A window the dialog's body scrolls in.
+        let rig = switches_in(cx, 1280., 560.);
+        rig.with(cx, move |dialog, _, cx| {
+            dialog.update(cx, |dialog, cx| dialog.set_target(target, cx))
+        });
+        // Drawn while its list loads, then the list arrives.
+        rig.with(cx, |_, window, cx| window.render_frame(cx));
+        rig.with(cx, |dialog, window, cx| {
+            let listed = || Some(vec![PickOption::new("c1", "#general")]);
+            dialog.update(cx, |dialog, cx| {
+                dialog.set_channels(listed(), window, cx);
+                dialog.set_dms(listed(), window, cx);
+            })
+        });
+        // A frame to measure it, and one scrolled.
+        rig.with(cx, |_, window, cx| window.render_frame(cx));
+        rig.with(cx, move |_, window, _| {
+            let body = window.find("capture-body").bounds();
+            let picker = window.find(field).bounds();
+            assert!(
+                picker.bottom() <= body.bottom(),
+                "{field}: {picker:?} under {body:?}"
+            );
+        });
+        // Capture with nothing picked: back at the top, where the line that says so is.
+        rig.with(cx, |dialog, _, cx| {
+            dialog.update(cx, |dialog, cx| dialog.capture(cx))
+        });
+        rig.with(cx, |_, window, cx| window.render_frame(cx));
+        rig.with(cx, move |_, window, _| {
+            let body = window.find("capture-body").bounds();
+            let picker = window.find(field).bounds();
+            assert!(picker.bottom() > body.bottom(), "{field}: still scrolled");
+        });
+    }
 }

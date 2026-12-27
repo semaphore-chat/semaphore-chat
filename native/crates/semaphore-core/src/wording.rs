@@ -33,6 +33,55 @@ pub fn replay_includes_voices_short(names: &[&str]) -> String {
     format!("Replay includes voices: {}", names.join(", "))
 }
 
+/// The switch, beside the replay length, for voices in replays recorded on this computer.
+pub const RECORD_VOICES: &str = "Record voices too";
+
+/// Under [`RECORD_VOICES`].
+pub const RECORD_VOICES_NOTE: &str = "Replays include your microphone and the voices of others in the call. They are told, and can keep their voice out. Turning this off deletes the voices already recorded.";
+
+/// The capture dialog's reasons for a sound that can't be put in the clip.
+pub const NO_SYSTEM_SOUND: &str = "No system audio was recorded in this part.";
+pub const NO_MICROPHONE_SOUND: &str = "Your microphone wasn't recorded in this part.";
+/// Voices were off while this share was recorded.
+pub const VOICES_NOT_RECORDED: &str = "Voices weren't recorded for this share.";
+/// The server can't say who keeps voices, so nobody else is recorded.
+pub const VOICES_SERVER_TOO_OLD: &str =
+    "This server is too old to tell people, so their voices aren't recorded.";
+/// The server didn't take the word that voices are kept, or hasn't yet.
+pub const VOICES_SERVER_NOT_TOLD: &str =
+    "The server couldn't tell people, so their voices aren't recorded.";
+pub const NOBODY_ELSE_RECORDED: &str = "Nobody else's voice was recorded in this part.";
+
+/// Voices that went while the capture dialog was open, all of them at once.
+pub const VOICES_REMOVED: &str = "Voices were removed from this replay.";
+
+/// "Ana", "Ana and Ben", "Ana, Ben and Cal", "Ana, Ben and 3 others".
+pub fn name_list(names: &[&str]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [first, second] => format!("{first} and {second}"),
+        [first, second, third] => format!("{first}, {second} and {third}"),
+        [first, second, rest @ ..] => format!("{first}, {second} and {} others", rest.len()),
+    }
+}
+
+/// Under the capture dialog's voices switch: who is left out.
+pub fn voices_not_included(names: &[&str]) -> String {
+    format!("Not included: {}", name_list(names))
+}
+
+/// The voices of `names` went while the capture dialog was open.
+pub fn voices_removed(names: &[&str]) -> String {
+    match names {
+        [one] => format!("{one}'s voice was removed from this replay."),
+        names => format!(
+            "The voices of {} were removed from this replay.",
+            name_list(names)
+        ),
+    }
+}
+
 /// The setting that keeps this account's voice out of other people's replays.
 pub const KEEP_VOICE_OUT: &str = "Keep my voice out of replays";
 
@@ -758,5 +807,34 @@ pub fn custom_link_no_account_text(
         }
         (RegistrationMode::InviteOnly, None) => CUSTOM_LINK_NO_ACCOUNT_INVITE_ONLY.to_owned(),
         (RegistrationMode::Closed, None) => CUSTOM_LINK_NOTE_CLOSED.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod voice_line_tests {
+    use super::*;
+
+    #[test]
+    fn a_long_list_of_names_is_cut() {
+        assert_eq!(name_list(&[]), "");
+        assert_eq!(name_list(&["Ana"]), "Ana");
+        assert_eq!(name_list(&["Ana", "Ben"]), "Ana and Ben");
+        assert_eq!(name_list(&["Ana", "Ben", "Cal"]), "Ana, Ben and Cal");
+        assert_eq!(
+            name_list(&["Ana", "Ben", "Cal", "Dan", "Eve"]),
+            "Ana, Ben and 3 others"
+        );
+    }
+
+    #[test]
+    fn the_removal_says_whose() {
+        assert_eq!(
+            voices_removed(&["Ben"]),
+            "Ben's voice was removed from this replay."
+        );
+        assert_eq!(
+            voices_removed(&["Ana", "Ben"]),
+            "The voices of Ana and Ben were removed from this replay."
+        );
     }
 }

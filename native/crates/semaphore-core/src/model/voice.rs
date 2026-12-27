@@ -195,6 +195,8 @@ pub struct ReplayVoiceRules {
     pub call: u64,
     /// The server took "this app keeps voices" for the call as it is now.
     pub accepted: bool,
+    /// The server has no way to be told, so it never will take it.
+    pub unsupported: bool,
     /// The only other people whose voices may be recorded. Empty unless `accepted` and the list of
     /// the call's people is current.
     pub people: BTreeSet<String>,

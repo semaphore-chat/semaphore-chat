@@ -43,6 +43,8 @@ pub struct ReplayStatus {
     pub recording: u64,
     /// The first and last times of the running recording's picture, on the recording's clock.
     pub video_us: Option<(u64, u64)>,
+    /// A recording that stopped is still being closed: its files may not be deleted yet.
+    pub ending: bool,
 }
 
 /// The recording as it was when asked. Its files stay until this is dropped, also after the share
@@ -412,6 +414,7 @@ impl LiveKitEngine {
                 .map_or(0, |recorder| recorder.stats().dropped),
             recording: replay.recording,
             video_us: session.and_then(Session::video_span),
+            ending: replay.ending.iter().any(|thread| !thread.is_finished()),
         }
     }
 
@@ -1235,6 +1238,40 @@ mod tests {
         // A later "no" from the first call still shows in it.
         engine.delete_refused(&rules(&[], &[("cam", 1), ("eve", 3)]));
         assert_eq!(held.recorded(0, u64::MAX).left_out, ["cam", "eve"]);
+    }
+
+    /// The status says a stopped recording is closing until its files are gone.
+    #[test]
+    fn a_stopped_recording_is_ending_until_its_files_are_deleted() {
+        let folder = Folder::new("ending");
+        let engine = sharing();
+        engine.set_replay_recording(Some(folder.options()));
+        voices(&engine, true);
+        record(&engine);
+        engine.set_replay_recording(None);
+        let deadline = Instant::now() + WAIT;
+        while engine.replay_status().ending {
+            assert!(Instant::now() < deadline, "never closed");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let left: Vec<_> = files_under(&folder.0)
+            .into_iter()
+            .filter(|path| path.extension().is_some_and(|ext| ext == "rec"))
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
+    }
+
+    fn files_under(folder: &std::path::Path) -> Vec<std::path::PathBuf> {
+        let Ok(entries) = std::fs::read_dir(folder) else {
+            return Vec::new();
+        };
+        entries
+            .flatten()
+            .flat_map(|entry| match entry.path() {
+                path if path.is_dir() => files_under(&path),
+                path => vec![path],
+            })
+            .collect()
     }
 
     #[test]

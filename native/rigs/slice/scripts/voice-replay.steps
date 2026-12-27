@@ -42,6 +42,11 @@ click voice-capture
 wait core dialog capture open
 wait core element capture-target-library
 expect core no-element capture-download-only
+# What of the sound goes in: recordings on this computer only.
+wait core element capture-sound
+wait core element capture-sound-system
+wait core element capture-sound-microphone
+wait core element capture-sound-voices
 wait core replay buffered 18 within 60
 # The dialog stays open while the share records: its counting must leave the sound whole.
 remember buffered
@@ -54,6 +59,14 @@ click capture-target-download
 tick 6000
 click trim-last-30
 tick 2000
+wait core preview paused within 30
+wait core preview-frames within 15
+expect core preview-sound yes
+# A switch opens the preview again where it was, with the sound as chosen.
+click capture-sound-system
+wait core preview paused within 30
+wait core preview-frames within 15
+click capture-sound-system
 wait core preview paused within 30
 wait core preview-frames within 15
 expect core preview-sound yes

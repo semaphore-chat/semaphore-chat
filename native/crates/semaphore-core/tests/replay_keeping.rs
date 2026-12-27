@@ -580,7 +580,49 @@ async fn a_server_without_the_request_is_asked_again_only_on_a_change() {
     rig.settle().await;
     assert_eq!(told(&rig), [true]);
     assert!(people(&rig).is_empty());
+    assert!(rig.core.replay_voice_rules().unsupported);
     report(&mut rig, VoiceStatus::Reconnecting).await;
     report(&mut rig, VoiceStatus::Connected).await;
     assert_eq!(told(&rig), [true, true]);
+    assert!(!rig.core.replay_voice_rules().unsupported);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_request_is_not_a_server_without_one() {
+    let mut rig = rig_in_call(vec![user("ana", true, false)]).await;
+    let (answer, hold) = oneshot::channel();
+    rig.backend
+        .replay_voice_errors
+        .lock()
+        .unwrap()
+        .push_back(refusal(500));
+    *rig.backend.hold_replay_voices.lock().unwrap() = Some(hold);
+    rig.core.set_keeps_voices(true);
+    let core = rig.core.clone();
+    let sending = tokio::spawn(async move { core.run_until_idle().await });
+    while told(&rig).is_empty() {
+        tokio::task::yield_now().await;
+    }
+    assert!(!rig.core.replay_voice_rules().unsupported);
+    answer.send(()).unwrap();
+    sending.await.unwrap();
+    rig.settle().await;
+    assert!(!rig.core.replay_voice_rules().unsupported);
+}
+
+#[tokio::test(start_paused = true)]
+async fn voices_from_another_rooms_call_are_not_said_in_this_one() {
+    let mut rig = rig_in_call(vec![user("ana", true, false)]).await;
+    rig.core.set_keeps_voices_of(Some("another".into()));
+    rig.core.set_keeps_voices(true);
+    rig.settle().await;
+    assert!(told(&rig).is_empty() && people(&rig).is_empty());
+    rig.core.set_keeps_voices_of(Some(VOICE.into()));
+    rig.settle().await;
+    assert_eq!(told(&rig), [true]);
+    assert_eq!(people(&rig), ["ana"]);
+    rig.core.set_keeps_voices_of(Some("another".into()));
+    rig.settle().await;
+    assert_eq!(told(&rig), [true, false]);
+    assert!(people(&rig).is_empty());
 }
