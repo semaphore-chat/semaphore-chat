@@ -70,11 +70,16 @@ class EntranceSoundStoreTest {
         val played = mutableListOf<String>()
         var stops = 0
         var end: ((String?) -> Unit)? = null
+        /** False: the player is still preparing, until the test calls [start]. */
+        var startsAtOnce = true
+        var start: () -> Unit = {}
 
-        override fun play(bytes: ByteArray, stillWanted: () -> Boolean, onEnd: (error: String?) -> Unit) {
+        override fun play(bytes: ByteArray, stillWanted: () -> Boolean, onStart: () -> Unit, onEnd: (error: String?) -> Unit) {
             if (!stillWanted()) return
             played += String(bytes)
             end = onEnd
+            start = onStart
+            if (startsAtOnce) onStart()
         }
 
         override fun stop() {
@@ -147,6 +152,33 @@ class EntranceSoundStoreTest {
         advanceTimeBy(2)
         assertFalse(store.model.value.playing)
         assertEquals(stops + 1, player.stops)
+    }
+
+    @Test
+    fun theSixSecondsCountFromWhenTheSoundStarts() = runTest {
+        player.startsAtOnce = false
+        val store = playing()
+        advanceTimeBy(20_000)
+        assertTrue("still preparing", store.model.value.playing)
+        player.start()
+        advanceTimeBy(5_999)
+        assertTrue(store.model.value.playing)
+        advanceTimeBy(2)
+        assertFalse(store.model.value.playing)
+    }
+
+    @Test
+    fun aClipThatNeverStartsCanBeStoppedAndAFailedOneResetsTheButton() = runTest {
+        player.startsAtOnce = false
+        val store = playing()
+        store.togglePreview()
+        assertFalse(store.model.value.playing)
+
+        store.togglePreview()
+        runCurrent()
+        player.end!!(SoundText.PLAY_FAILED)
+        assertFalse(store.model.value.playing)
+        assertEquals(SoundText.PLAY_FAILED, store.model.value.previewError)
     }
 
     @Test

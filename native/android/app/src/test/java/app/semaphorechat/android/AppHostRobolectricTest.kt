@@ -127,6 +127,17 @@ class AppHostRobolectricTest {
     }
 
     @Test(timeout = 60_000)
+    fun theEntrancePreviewPlaysAtTheSoundboardVolume() {
+        val device = device()
+        val session = device.openSession()
+        val previewer = session.model.store.assets.entrancePreviewer() as AndroidSoundPreviewer
+        for (percent in listOf(30, 80)) {
+            device.voiceSettings.setSoundboardVolume(percent)
+            assertEquals(percent / 100f, previewer.volume())
+        }
+    }
+
+    @Test(timeout = 60_000)
     fun aClosedSessionLeavesTheEngineAndASecondSessionWorks() {
         val device = device()
         val first = device.openSession()

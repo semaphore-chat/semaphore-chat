@@ -9,6 +9,7 @@ import app.semaphorechat.android.screens.EntranceWords
 import app.semaphorechat.android.screens.SoundText
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -164,8 +165,10 @@ class EntranceSoundStore(
             }
             val wanted = { mine == turn.get() }
             if (!wanted()) return@launch
-            previewer.play(bytes, wanted) { error -> finished(mine, error) }
-            // As long as an entrance is heard.
+            val started = CompletableDeferred<Unit>()
+            previewer.play(bytes, wanted, onStart = { started.complete(Unit) }) { error -> finished(mine, error) }
+            // As long as an entrance is heard, from when the sound is.
+            started.await()
             delay(maxMs)
             if (wanted()) stopPreview()
         }
@@ -175,6 +178,7 @@ class EntranceSoundStore(
         if (!turn.compareAndSet(mine, mine + 1)) return
         previewing = null
         state.update { it.copy(playing = false, previewError = error) }
+        previewJob?.cancel()
     }
 
     fun stopPreview() {

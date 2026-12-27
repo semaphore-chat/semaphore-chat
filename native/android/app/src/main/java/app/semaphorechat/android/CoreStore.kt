@@ -142,7 +142,7 @@ class CoreStore(
     /** Members' and Webhooks' calls on core; a fake in the tests. */
     private val channelAccess: (SemaphoreCoreInterface) -> ChannelAccessBackend = ::CoreChannelAccess,
     /** Custom emoji's and Soundboard's calls on core and the phone's player and readers; fakes in the tests. */
-    private val assets: AssetPlatform = AssetPlatform(),
+    internal val assets: AssetPlatform = AssetPlatform(),
     /** A channel's Permissions' calls on core; a fake in the tests. */
     private val channelPermissions: (SemaphoreCoreInterface) -> ChannelPermissionsBackend = ::CoreChannelPermissions,
     /** The app is on screen: a friend request raises no notification there (the badge counts it). */

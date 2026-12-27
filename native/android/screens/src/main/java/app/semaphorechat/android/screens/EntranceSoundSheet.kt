@@ -2,10 +2,15 @@
 
 package app.semaphorechat.android.screens
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import app.semaphorechat.android.kit.Kit
 import app.semaphorechat.android.kit.Alert
 import app.semaphorechat.android.kit.AlertAction
@@ -64,6 +69,11 @@ object EntranceSoundTags {
     const val MENU = "community-menu-entrance"
 }
 
+object EntranceSoundText {
+    /** What TalkBack says for the skeleton. */
+    const val LOADING = "Loading your entrance sound"
+}
+
 /** The select's value for "None"; no sound has it. */
 private const val NONE = ""
 
@@ -89,9 +99,11 @@ fun EntranceSoundSheet(
     onClose: () -> Unit,
 ) {
     val words = model.words
+    val announced = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
     Sheet(open = true, onClose = onClose, title = words.title) {
         when (model.state) {
-            EntranceSoundState.Loading -> Skeleton(SkeletonShape.Rect(Kit.density.controlLg))
+            EntranceSoundState.Loading ->
+                Box(Modifier.semantics { contentDescription = EntranceSoundText.LOADING }) { Skeleton(SkeletonShape.Rect(Kit.density.controlLg)) }
             EntranceSoundState.Failed -> Alert(
                 AlertSeverity.Danger,
                 message = words.loadFailed,
@@ -114,7 +126,7 @@ fun EntranceSoundSheet(
                     modifier = Modifier.fillMaxWidth(),
                     enabled = !noRight || model.selected != null,
                 )
-                if (model.saveFailed) Text(words.saveFailed, variant = TextVariant.Meta, tone = TextTone.Danger)
+                if (model.saveFailed) Text(words.saveFailed, variant = TextVariant.Meta, tone = TextTone.Danger, modifier = announced)
                 if (!noRight) {
                     Button(
                         if (model.playing) words.stop else words.preview,
@@ -123,7 +135,7 @@ fun EntranceSoundSheet(
                         size = ButtonSize.Sm,
                         enabled = model.playing || model.sounds.any { it.id == model.selected },
                     )
-                    model.previewError?.let { Text(it, variant = TextVariant.Meta, tone = TextTone.Danger) }
+                    model.previewError?.let { Text(it, variant = TextVariant.Meta, tone = TextTone.Danger, modifier = announced) }
                 }
             }
         }

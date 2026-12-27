@@ -6,6 +6,10 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -46,6 +50,17 @@ class EntranceSoundSheetTest {
                 )
             }
         }
+    }
+
+    @Test
+    fun talkBackHearsTheLoadingAndAFailedSaveOrPreview() {
+        model = model.copy(state = EntranceSoundState.Loading)
+        sheet()
+        rule.onNodeWithContentDescription(EntranceSoundText.LOADING).assertExists()
+        model = model.copy(state = EntranceSoundState.Ready, saveFailed = true, previewError = "No sound.")
+        val polite = SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
+        rule.onNodeWithText(words.saveFailed).assert(polite)
+        rule.onNodeWithText("No sound.").assert(polite)
     }
 
     @Test
