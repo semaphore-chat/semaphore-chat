@@ -4,7 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { RbacActions } from '@prisma/client';
+import { InstanceRole, RbacActions } from '@prisma/client';
 import { DatabaseService } from '@/database/database.service';
 import { RbacResourceType } from '@/auth/rbac-resource.decorator';
 import { PermissionsService } from '@/roles/permissions.service';
@@ -60,13 +60,18 @@ export class EntranceSoundSettingsService {
       return dto;
     }
 
+    const user = await this.databaseService.user.findUnique({
+      where: { id: userId },
+      select: { role: true },
+    });
     const allowed =
-      await this.permissionsService.verifyActionsForUserAndResource(
+      user?.role === InstanceRole.OWNER ||
+      (await this.permissionsService.verifyActionsForUserAndResource(
         userId,
         communityId,
         RbacResourceType.COMMUNITY,
         [RbacActions.READ_SOUNDBOARD_SOUND],
-      );
+      ));
     if (!allowed) {
       throw new ForbiddenException(
         'You cannot use the soundboard in this community',

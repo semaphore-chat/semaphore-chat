@@ -22,6 +22,10 @@ import { WebsocketService } from '@/websocket/websocket.service';
 import type { AuthenticatedSocket } from '@/common/utils/socket.utils';
 import { RoomName } from '@/common/utils/room-name.util';
 import { LivekitService } from '@/livekit/livekit.service';
+import {
+  VOICE_USER_JOINED,
+  type VoiceUserJoinedEvent,
+} from '@/common/events/voice-presence.events';
 import { authzFixture, AuthzFixture, unique } from './helpers/authz-fixture';
 
 process.env.LIVEKIT_API_KEY ??= 'devkey';
@@ -56,7 +60,6 @@ describe('Entrance sounds on voice joins (e2e)', () => {
   let url: string;
   let communityId: string;
   let channel: string;
-  let otherChannel: string;
   let privateChannel: string;
   let sound: { id: string; name: string; fileId: string };
   let fileId: string;
@@ -72,6 +75,14 @@ describe('Entrance sounds on voice joins (e2e)', () => {
   const sockets = new Map<Who, Socket>();
   const handledDisconnects = new Set<string>();
   const extraSpies: (() => void)[] = [];
+  let joinsStarted = 0;
+  let joinsFinished = 0;
+
+  const waitForJoins = (count: number) =>
+    until(
+      () => joinsStarted >= count && joinsFinished >= count,
+      `${count} entrance join handlers to finish`,
+    );
 
   const connectRoom = (room: string, who: Who, sid: string) => {
     const participants = rooms.get(room) ?? new Map<string, Participant>();
@@ -82,9 +93,6 @@ describe('Entrance sounds on voice joins (e2e)', () => {
       joinedAt: BigInt(Math.floor(Date.now() / 1000)),
       attributes: {},
     });
-  };
-  const disconnectRoom = (room: string, who: Who) => {
-    rooms.get(room)?.delete(f.id[who]);
   };
   const fakeLivekit = {
     listParticipants: (room: string) =>
@@ -183,22 +191,6 @@ describe('Entrance sounds on voice joins (e2e)', () => {
     return spy;
   };
 
-  const spyCooldownWrites = () => {
-    const original = redis.set.bind(redis) as (
-      ...args: unknown[]
-    ) => Promise<unknown>;
-    const writes: Promise<unknown>[] = [];
-    const spy = jest.spyOn(redis, 'set').mockImplementation(((
-      ...args: unknown[]
-    ) => {
-      const result = original(...args);
-      if (args[0] === `entrance:cd:${f.id.member}`) writes.push(result);
-      return result;
-    }) as unknown as typeof redis.set);
-    extraSpies.push(() => spy.mockRestore());
-    return writes;
-  };
-
   beforeAll(async () => {
     // eslint-disable-next-line @typescript-eslint/unbound-method -- called with the gateway as `this` below
     const handleDisconnect = PresenceGateway.prototype.handleDisconnect;
@@ -219,6 +211,23 @@ describe('Entrance sounds on voice joins (e2e)', () => {
     redis = f.app.get<Redis>(REDIS_CLIENT);
     livekit = f.app.get(LivekitService);
     voice = f.app.get(VoicePresenceService);
+    const emitter = f.app.get(EventEmitter2);
+    const joinListeners = emitter.listeners(VOICE_USER_JOINED) as ((
+      event: VoiceUserJoinedEvent,
+    ) => unknown)[];
+    for (const listener of joinListeners) {
+      emitter.off(VOICE_USER_JOINED, listener);
+      emitter.on(VOICE_USER_JOINED, (event: VoiceUserJoinedEvent) => {
+        joinsStarted++;
+        void (async () => {
+          try {
+            await Promise.resolve(listener(event));
+          } finally {
+            joinsFinished++;
+          }
+        })();
+      });
+    }
 
     const community = await f.community();
     communityId = community.id;
@@ -233,7 +242,6 @@ describe('Entrance sounds on voice joins (e2e)', () => {
       return (res.body as { id: string }).id;
     };
     channel = await makeChannel('voice', false);
-    otherChannel = await makeChannel('other-voice', false);
     privateChannel = await makeChannel('private-voice', true);
     await f
       .http()
@@ -307,14 +315,16 @@ describe('Entrance sounds on voice joins (e2e)', () => {
     if (keys.size) await redis.del(...keys);
     rooms.clear();
     events.length = 0;
+    joinsStarted = 0;
+    joinsFinished = 0;
     extraSpies.splice(0).forEach((restore) => restore());
   });
 
   it('a signed join plays once, and a leave then join in the same channel stays silent', async () => {
-    const recent = spyRecentlyLeft();
     connectRoom(channel, 'member', 'S1');
 
     await webhook('participant_joined', channel, 'member', 'S1');
+    await waitForJoins(1);
     await until(
       () => played('member', channel).length >= 1,
       'the entrance sound',
@@ -340,48 +350,38 @@ describe('Entrance sounds on voice joins (e2e)', () => {
     expect(await redis.get(leftKey(channel, 'member'))).toBe('1');
     const ttl = await redis.pttl(leftKey(channel, 'member'));
     expect(ttl).toBeGreaterThan(0);
-    expect(ttl).toBeLessThanOrEqual(300_000);
+    expect(ttl).toBeLessThanOrEqual(330_000);
 
     connectRoom(channel, 'member', 'S2');
     await webhook('participant_joined', channel, 'member', 'S2');
-    await until(
-      () => recent.mock.calls.length >= 2,
-      'the second join to settle',
-    );
-    await new Promise<void>((resolve) => setImmediate(resolve));
+    await waitForJoins(2);
     expect(played('member', channel)).toHaveLength(1);
   });
 
-  it('REST leaving and joining in a loop never plays more than once', async () => {
+  it('REST leaving and joining in a loop plays only once', async () => {
     const recent = spyRecentlyLeft();
-    const cooldownWrites = spyCooldownWrites();
     connectRoom(channel, 'member', 'S1');
-    await joinRest(channel, 'member');
-    await until(
-      () => played('member', channel).length >= 1,
-      'the first entrance sound',
-    );
-    expect(played('member', channel)).toHaveLength(1);
 
-    await leaveRest(channel, 'member');
-    expect(await redis.get(leftKey(channel, 'member'))).toBe('1');
-
-    for (let i = 0; i < 3; i++) {
-      connectRoom(channel, 'member', `S${i + 2}`);
+    const rounds = 4;
+    for (let round = 1; round <= rounds; round++) {
       await joinRest(channel, 'member');
-      disconnectRoom(channel, 'member');
-      await leaveRest(channel, 'member');
-    }
-    connectRoom(otherChannel, 'member', 'S9');
-    await joinRest(otherChannel, 'member');
+      await waitForJoins(round);
+      if (round === 1) {
+        await until(
+          () => played('member', channel).length >= 1,
+          'the first entrance sound',
+        );
+      }
+      expect(played('member', channel)).toHaveLength(1);
 
-    await until(() => recent.mock.calls.length >= 5, 'every join to settle');
-    await until(() => cooldownWrites.length >= 2, 'the cooldown checks');
-    await Promise.all(cooldownWrites);
-    await new Promise<void>((resolve) => setImmediate(resolve));
+      await leaveRest(channel, 'member');
+      expect(await redis.get(leftKey(channel, 'member'))).toBe('1');
+      const cooldownKeys = await redis.keys(`entrance:cd:${f.id.member}`);
+      if (cooldownKeys.length) await redis.del(...cooldownKeys);
+    }
 
     expect(played('member', channel)).toHaveLength(1);
-    expect(played('member', otherChannel)).toHaveLength(0);
+    expect(recent.mock.calls.length).toBeGreaterThanOrEqual(rounds);
   });
 
   it('two entrance service instances on one Redis play a join once', async () => {

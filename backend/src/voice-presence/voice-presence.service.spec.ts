@@ -2235,7 +2235,7 @@ describe('VoicePresenceService', () => {
         leftKey(channelId, userId),
         '1',
         'EX',
-        300,
+        330,
       );
     });
 
@@ -2266,6 +2266,53 @@ describe('VoicePresenceService', () => {
       },
     );
 
+    it('a heartbeat with a young LiveKit session announces the join once', async () => {
+      statefulJoin();
+      livekitService.roomSessions.mockResolvedValue(
+        new Map([[userId, { sid: 'LK_young', joinedAt: Date.now() }]]),
+      );
+      mockRedis.expire.mockResolvedValue(0);
+
+      await service.refreshPresence(channelId, userId);
+
+      expect(joined()).toEqual([[VOICE_USER_JOINED, { userId, channelId }]]);
+    });
+
+    it('a heartbeat with a young session then the REST join announces it once in all', async () => {
+      statefulJoin();
+      livekitService.roomSessions.mockResolvedValue(
+        new Map([[userId, { sid: 'LK_young', joinedAt: Date.now() }]]),
+      );
+      mockRedis.expire.mockResolvedValue(0);
+
+      await service.refreshPresence(channelId, userId);
+      await service.joinVoiceChannelDirect(channelId, userId);
+
+      expect(joined()).toHaveLength(1);
+    });
+
+    it('a heartbeat with an old LiveKit session announces nothing', async () => {
+      statefulJoin();
+      livekitService.roomSessions.mockResolvedValue(
+        new Map([[userId, { sid: 'LK_old', joinedAt: 0 }]]),
+      );
+      mockRedis.expire.mockResolvedValue(0);
+
+      await service.refreshPresence(channelId, userId);
+
+      expect(joined()).toHaveLength(0);
+    });
+
+    it('a heartbeat LiveKit cannot answer announces nothing', async () => {
+      statefulJoin();
+      livekitService.roomSessions.mockResolvedValue(null);
+      mockRedis.expire.mockResolvedValue(0);
+
+      await service.refreshPresence(channelId, userId);
+
+      expect(joined()).toHaveLength(0);
+    });
+
     it('a REST join LiveKit could not confirm emits none, and neither does its webhook after', async () => {
       const state = statefulJoin();
       inRoom(userId);
@@ -2279,7 +2326,7 @@ describe('VoicePresenceService', () => {
       expect(joined()).toHaveLength(0);
     });
 
-    it('a REST leave sets the five-minute mark', async () => {
+    it('a REST leave sets the leave mark', async () => {
       const presence = JSON.stringify({ id: userId, joinedAt: new Date() });
       mockRedis.get.mockResolvedValue(presence);
 
@@ -2289,11 +2336,11 @@ describe('VoicePresenceService', () => {
         leftKey(channelId, userId),
         '1',
         'EX',
-        300,
+        330,
       );
     });
 
-    it('a webhook leave sets the five-minute mark', async () => {
+    it('a webhook leave sets the leave mark', async () => {
       const presence = JSON.stringify({ id: userId, joinedAt: new Date() });
       mockDatabaseService.directMessageGroup.findUnique.mockResolvedValue(null);
       mockRedis.get.mockResolvedValue(presence);
@@ -2304,11 +2351,11 @@ describe('VoicePresenceService', () => {
         leftKey(channelId, userId),
         '1',
         'EX',
-        300,
+        330,
       );
     });
 
-    it('an expiry sets the five-minute mark', async () => {
+    it('an expiry sets the leave mark', async () => {
       mockRedis.scan.mockResolvedValue([
         '0',
         ['voice_presence:channel:ch:members'],
@@ -2324,11 +2371,35 @@ describe('VoicePresenceService', () => {
         leftKey('ch', 'user-1'),
         '1',
         'EX',
-        300,
+        330,
       );
     });
 
-    it('recentlyLeft reads the five-minute mark', async () => {
+    it('an expiry sets the mark before the removal script runs', async () => {
+      const order: string[] = [];
+      mockRedis.scan.mockResolvedValue([
+        '0',
+        ['voice_presence:channel:ch:members'],
+      ]);
+      mockRedis.smembers.mockResolvedValue(['user-1']);
+      mockRedis.mget.mockResolvedValue([null]);
+      mockRedis.set.mockImplementation((key: string) => {
+        if (key === leftKey('ch', 'user-1')) order.push('set');
+        return Promise.resolve('OK');
+      });
+      mockRedis.eval.mockImplementation(() => {
+        order.push('eval');
+        return Promise.resolve(1);
+      });
+      inRoom();
+
+      await service.reconcileExpiredPresence();
+
+      expect(order.indexOf('set')).toBeGreaterThanOrEqual(0);
+      expect(order.indexOf('set')).toBeLessThan(order.indexOf('eval'));
+    });
+
+    it('recentlyLeft reads the leave mark', async () => {
       mockRedis.get.mockResolvedValueOnce('1').mockResolvedValueOnce(null);
 
       await expect(service.recentlyLeft('ch', 'user-1')).resolves.toBe(true);

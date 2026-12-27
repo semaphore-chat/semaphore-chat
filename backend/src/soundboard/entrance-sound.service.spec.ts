@@ -28,6 +28,10 @@ describe('EntranceSoundService', () => {
     emoji: '📯',
   };
   const joined = { userId, channelId };
+  type Audience = {
+    senderConnected: boolean;
+    hasLegacyListener: boolean;
+  } | null;
 
   let service: EntranceSoundService;
   let database: ReturnType<typeof createMockDatabase>;
@@ -64,6 +68,23 @@ describe('EntranceSoundService', () => {
   async function joinAndSettle(event = joined): Promise<void> {
     const { done } = await start(event);
     await finish(done);
+  }
+
+  /** Runs a join whose state changes while the LiveKit lookup is pending. */
+  async function changeDuringAudience(change: () => void): Promise<void> {
+    let settle!: (value: Audience) => void;
+    const pending = new Promise<Audience>((resolve) => {
+      settle = resolve;
+    });
+    livekit.soundboardAudience.mockImplementationOnce(() => pending);
+    const { done } = await start();
+    await jest.advanceTimersByTimeAsync(ENTRANCE_SETTLE_MS);
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+    expect(livekit.soundboardAudience).toHaveBeenCalled();
+    change();
+    settle({ senderConnected: true, hasLegacyListener: false });
+    await done;
+    expect(played()).toHaveLength(0);
   }
 
   beforeEach(async () => {
@@ -252,6 +273,71 @@ describe('EntranceSoundService', () => {
     await joinAndSettle();
 
     expect(played()).toHaveLength(0);
+  });
+
+  it('stops when the presence is server-muted even if isServerMuted answers false', async () => {
+    presence.getUserPresence.mockResolvedValue({
+      id: userId,
+      username: 'u',
+      joinedAt: new Date(),
+      isDeafened: false,
+      isServerMuted: true,
+    });
+    presence.isServerMuted.mockResolvedValue(false);
+
+    await joinAndSettle();
+
+    expect(played()).toHaveLength(0);
+  });
+
+  it('stops when the person leaves during the LiveKit lookup', async () => {
+    await changeDuringAudience(() => {
+      presence.recentlyLeft.mockResolvedValue(true);
+    });
+  });
+
+  it('stops when server-muted during the LiveKit lookup', async () => {
+    await changeDuringAudience(() => {
+      presence.isServerMuted.mockResolvedValue(true);
+    });
+  });
+
+  it('stops when deafened during the LiveKit lookup', async () => {
+    await changeDuringAudience(() => {
+      presence.getUserPresence.mockResolvedValue({
+        id: userId,
+        username: 'u',
+        joinedAt: new Date(),
+        isDeafened: true,
+        isServerMuted: false,
+      });
+    });
+  });
+
+  it('stops when timed out during the LiveKit lookup', async () => {
+    await changeDuringAudience(() => {
+      permissions.getActiveTimeout.mockResolvedValue({
+        expiresAt: new Date(Date.now() + 60_000),
+      });
+    });
+  });
+
+  it('stays silent when the module stops during the LiveKit lookup', async () => {
+    let settle!: (value: Audience) => void;
+    const pending = new Promise<Audience>((resolve) => {
+      settle = resolve;
+    });
+    livekit.soundboardAudience.mockImplementationOnce(() => pending);
+    const { done } = await start();
+    await jest.advanceTimersByTimeAsync(ENTRANCE_SETTLE_MS);
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+    expect(livekit.soundboardAudience).toHaveBeenCalled();
+    service.onModuleDestroy();
+    settle({ senderConnected: true, hasLegacyListener: false });
+    await done;
+
+    expect(played()).toHaveLength(0);
+    expect(jest.getTimerCount()).toBe(0);
   });
 
   it('stops without Join, Speak or Use soundboard in the channel', async () => {

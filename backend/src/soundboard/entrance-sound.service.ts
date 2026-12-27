@@ -38,6 +38,7 @@ const cooldownKey = (userId: string) => `entrance:cd:${userId}`;
 export class EntranceSoundService implements OnModuleDestroy {
   private readonly logger = new Logger(EntranceSoundService.name);
   private readonly timers = new Map<NodeJS.Timeout, () => void>();
+  private stopped = false;
 
   constructor(
     private readonly databaseService: DatabaseService,
@@ -50,6 +51,7 @@ export class EntranceSoundService implements OnModuleDestroy {
 
   @OnEvent(VOICE_USER_JOINED)
   async onJoined({ userId, channelId }: VoiceUserJoinedEvent): Promise<void> {
+    if (this.stopped) return;
     try {
       const channel = await this.databaseService.channel.findUnique({
         where: { id: channelId },
@@ -59,6 +61,12 @@ export class EntranceSoundService implements OnModuleDestroy {
       if (!(await this.chosenSound(userId, channel.communityId))) return;
 
       if (!(await this.wait(ENTRANCE_SETTLE_MS))) return;
+
+      const audience = await this.livekitService.soundboardAudience(
+        channelId,
+        userId,
+      );
+      if (this.stopped || !audience?.senderConnected) return;
 
       const sound = await this.chosenSound(userId, channel.communityId);
       if (!sound) return;
@@ -71,7 +79,7 @@ export class EntranceSoundService implements OnModuleDestroy {
         channelId,
         userId,
       );
-      if (!presence || presence.isDeafened) return;
+      if (!presence || presence.isDeafened || presence.isServerMuted) return;
 
       if (await this.voicePresenceService.isServerMuted(channelId, userId)) {
         return;
@@ -97,12 +105,6 @@ export class EntranceSoundService implements OnModuleDestroy {
         return;
       }
 
-      const audience = await this.livekitService.soundboardAudience(
-        channelId,
-        userId,
-      );
-      if (!audience?.senderConnected) return;
-
       const claimed = await this.redis.set(
         cooldownKey(userId),
         '1',
@@ -115,6 +117,7 @@ export class EntranceSoundService implements OnModuleDestroy {
       const place = await takeChannelPlace(this.redis, channelId);
       if (!place.taken) return;
 
+      if (this.stopped) return;
       const payload: SoundboardSoundPlayedPayloadDto = {
         playId: randomUUID(),
         channelId,
@@ -132,6 +135,7 @@ export class EntranceSoundService implements OnModuleDestroy {
         payload satisfies SoundboardSoundPlayedEvent,
       );
 
+      if (this.stopped) return;
       const timer = setTimeout(() => {
         this.timers.delete(timer);
         this.eventEmitter.emit(RoomEvents.SOUNDBOARD_SOUND_STOPPED, {
@@ -149,6 +153,7 @@ export class EntranceSoundService implements OnModuleDestroy {
   }
 
   onModuleDestroy(): void {
+    this.stopped = true;
     for (const [timer, cancel] of this.timers) {
       clearTimeout(timer);
       cancel();
@@ -168,6 +173,7 @@ export class EntranceSoundService implements OnModuleDestroy {
 
   /** Waits the settle time; false when the module stopped meanwhile. */
   private wait(ms: number): Promise<boolean> {
+    if (this.stopped) return Promise.resolve(false);
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         this.timers.delete(timer);

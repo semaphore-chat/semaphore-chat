@@ -2,6 +2,7 @@ import { TestBed } from '@suites/unit';
 import type { Mocked } from '@suites/doubles.jest';
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
+import { InstanceRole } from '@prisma/client';
 import { DatabaseService } from '@/database/database.service';
 import { PermissionsService } from '@/roles/permissions.service';
 import { RoomEvents } from '@/rooms/room-subscription.events';
@@ -31,6 +32,7 @@ describe('EntranceSoundSettingsService', () => {
     events = unitRef.get(EventEmitter2);
 
     database.membership.findUnique.mockResolvedValue({ id: 'membership-1' });
+    database.user.findUnique.mockResolvedValue({ role: InstanceRole.USER });
     database.entranceSound.findUnique.mockResolvedValue(null);
     database.entranceSound.deleteMany.mockResolvedValue({ count: 0 });
     database.entranceSound.upsert.mockResolvedValue({});
@@ -178,12 +180,27 @@ describe('EntranceSoundSettingsService', () => {
       expect(events.emit).not.toHaveBeenCalled();
     });
 
-    it('403s a sound without the soundboard right', async () => {
+    it('403s a member without the soundboard right who is not an owner', async () => {
       permissions.verifyActionsForUserAndResource.mockResolvedValue(false);
       await expect(set(soundId)).rejects.toThrow(ForbiddenException);
       expect(database.soundboardSound.findUnique).not.toHaveBeenCalled();
       expect(database.entranceSound.upsert).not.toHaveBeenCalled();
       expect(events.emit).not.toHaveBeenCalled();
+    });
+
+    it('lets an instance owner who is a member pick a sound without the soundboard right', async () => {
+      database.user.findUnique.mockResolvedValue({ role: InstanceRole.OWNER });
+      permissions.verifyActionsForUserAndResource.mockResolvedValue(false);
+
+      await expect(set(soundId)).resolves.toEqual({
+        communityId,
+        soundId,
+        soundDeleted: false,
+      });
+      expect(database.entranceSound.upsert).toHaveBeenCalled();
+      expect(
+        permissions.verifyActionsForUserAndResource,
+      ).not.toHaveBeenCalled();
     });
 
     it('still lets none be picked without the soundboard right', async () => {

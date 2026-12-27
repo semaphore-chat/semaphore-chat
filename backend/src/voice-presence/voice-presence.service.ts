@@ -210,9 +210,10 @@ export class VoicePresenceService {
   // A moderator's server mute, per channel and user: it outlives the call
   private readonly VOICE_SERVER_MUTE_PREFIX = 'voice_server_mute';
   private readonly VOICE_SERVER_MUTE_TTL = 30 * 24 * 60 * 60; // 30 days
-  // Marks a channel a user left, so an entrance sound stays silent for 5 minutes
+  // Marks a channel a user left, so an entrance sound stays silent while apps
+  // rejoin, up to 5 minutes after leaving
   private readonly VOICE_PRESENCE_LEFT_PREFIX = 'voice_presence:left';
-  private readonly VOICE_PRESENCE_LEFT_TTL = 300;
+  private readonly VOICE_PRESENCE_LEFT_TTL = 330;
 
   constructor(
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
@@ -565,7 +566,7 @@ export class VoicePresenceService {
     return value ? (JSON.parse(value) as VoicePresenceUser) : null;
   }
 
-  /** Whether the user left this channel in the last five minutes. */
+  /** Whether the user left this channel within the leave mark's lifetime. */
   async recentlyLeft(channelId: string, userId: string): Promise<boolean> {
     return (
       (await this.redis.get(
@@ -989,12 +990,18 @@ export class VoicePresenceService {
         this.logger.log(
           `Presence expired for user ${userId} in channel ${channelId}, re-registering`,
         );
+        const session = sessions?.get(userId);
+        const isJoin =
+          !!session &&
+          Date.now() - session.joinedAt < this.NEW_SESSION_MAX_AGE_MS;
         await this.handleWebhookChannelParticipantJoined(
           channelId,
           userId,
           undefined,
-          sessions?.get(userId)?.sid,
-          sessions ? !!sessions.get(userId)?.replayNotice : undefined,
+          session?.sid,
+          sessions ? !!session?.replayNotice : undefined,
+          session?.sid,
+          isJoin,
         );
       }
     } catch (error) {
