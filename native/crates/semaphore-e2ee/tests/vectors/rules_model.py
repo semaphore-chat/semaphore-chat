@@ -758,8 +758,8 @@ class Rules:
 
     def let_in(self):
         me, lst = self.own["device"], self.mine()
-        return sorted(d for d, e in (active(lst) if lst else {}).items()
-                      if e["by"] == me and d != me and e["role"] == "app")
+        return [d for d, e in (active(lst) if lst else {}).items()
+                if e["by"] == me and e["role"] == "app"]
 
     def note_owed(self):
         return bool(self.own["status"] == "listed" and self.own["awaits_note"] and self.let_in())

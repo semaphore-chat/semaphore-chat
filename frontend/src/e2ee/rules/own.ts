@@ -673,7 +673,7 @@ function letIn(state: StateData): Id[] {
   if (list === null) return [];
   const me = state.own.device;
   return [...listActive(list).values()]
-    .filter((e) => e.by === me && e.device !== me && e.role === 'app')
+    .filter((e) => e.by === me && e.role === 'app')
     .map((e) => e.device)
     .sort(compareCodePoints);
 }

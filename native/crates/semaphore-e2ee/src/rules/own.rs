@@ -690,7 +690,7 @@ impl State {
         let active = self.mine().map(List::active).unwrap_or_default();
         active
             .into_values()
-            .filter(|entry| entry.by == *me && entry.device != *me && entry.role == Role::App)
+            .filter(|entry| entry.by == *me && entry.role == Role::App)
             .map(|entry| entry.device.clone())
             .collect()
     }

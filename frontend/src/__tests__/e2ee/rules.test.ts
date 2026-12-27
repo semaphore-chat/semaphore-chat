@@ -829,7 +829,7 @@ describe('e2ee rules shared cases', () => {
       }
     }
     expect(replayed).toBe(rulesFile.cases.length);
-    expect(replayed).toBe(574);
+    expect(replayed).toBe(579);
     expect(failures.join('\n')).toBe('');
   });
 
