@@ -11,6 +11,7 @@ import {
 import { DatabaseService } from '@/database/database.service';
 import { E2eeKeysService } from '@/e2ee/e2ee-keys.service';
 import { ClipMessageListener } from '@/messages/clip-message.listener';
+import { MessageDispatchService } from '@/messages/message-dispatch.service';
 import { MessagePostService } from '@/messages/posting/message-post.service';
 import { NotificationsService } from '@/notifications/notifications.service';
 import { WebsocketService } from '@/websocket/websocket.service';
@@ -429,6 +430,19 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
         409,
         ErrorCode.E2EE_PEOPLE_NOT_READY,
       );
+      // A group of two is a group
+      const pair = await db.directMessageGroup.create({
+        data: {
+          isGroup: true,
+          members: { create: [{ userId: alice.id }, { userId: bob.id }] },
+        },
+      });
+      const inPair = await nextRecord(alice, 1, { dmId: pair.id });
+      refused(
+        await postRecords(alice, [inPair.bytes], pair.id),
+        409,
+        ErrorCode.E2EE_PEOPLE_NOT_READY,
+      );
       expect(await db.dmEncryptionChange.count()).toBe(0);
     });
 
@@ -606,6 +620,15 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
       }
       const more = await nextRecord(alice, 1);
       expect((await postRecords(alice, [more.bytes])).status).toBe(429);
+      // One that doesn't follow is told so, however many there were today
+      const behind = await nextRecord(alice, 1, {
+        after: { number: 22, hash: randomBytes(32) },
+      });
+      refused(
+        await postRecords(alice, [behind.bytes]),
+        409,
+        ErrorCode.E2EE_CHANGE_STALE,
+      );
       await postRecords(alice, [last]).expect(200);
 
       // Yesterday's don't count, and a hand-back is one change
@@ -649,6 +672,21 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
     });
   });
 
+  it('stores a record only after a list change under way', async () => {
+    const list = hold(
+      (tx) =>
+        tx.$queryRaw`SELECT 1 FROM "E2eeDeviceList"
+          WHERE "userId" = ${bob.id} FOR UPDATE`,
+    );
+    await list.locked;
+    const record = await nextRecord(alice, 1);
+    const stored = start(postRecords(alice, [record.bytes]));
+    await waitingFor('%"E2eeDeviceList"%FOR UPDATE%');
+    expect(await db.dmEncryptionChange.count()).toBe(0);
+    await list.release();
+    expect((await stored).status).toBe(200);
+  });
+
   describe('sealed messages', () => {
     let key: TestHeader;
 
@@ -658,6 +696,7 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
     });
 
     it('stores one as it came, with nothing readable, and answers a stand-in', async () => {
+      const dispatch = jest.spyOn(app.get(MessageDispatchService), 'dispatch');
       const toBob = await connect(bob.session);
       await toBob.timeout(5000).emitWithAck(ClientEvents.SUBSCRIBE_ALL);
       const heard = nextEvent<{ message: Record<string, unknown> }>(
@@ -674,6 +713,7 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
         attachments: [],
       });
       expect((await heard).message).toMatchObject({ sealed: message.sealed });
+      expect(dispatch.mock.calls[0][1]).toMatchObject({ linkPreviews: false });
 
       const row = await db.message.findUniqueOrThrow({
         where: { id: message.id },
@@ -819,6 +859,30 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
         refused(res, 409, ErrorCode.E2EE_KEY_STALE);
         return res.body as { recordNumber: number; heads: object[] };
       };
+      // A second device of Alice's, with the first one's key
+      const second = createDevice();
+      alice.list.add(alice.device, second, 2);
+      await as(alice.session)
+        .post(`/api/e2ee/lists/${alice.id}/entries`, {
+          generation,
+          from: 2,
+          entries: [b64(alice.list.build().entries[1])],
+        })
+        .expect(200);
+      key = await sendingKey();
+      await stale(
+        alice,
+        sealedMessage(key, { ...alice, device: second }).sealed,
+      );
+      // A key of another chat, with the same heads and record
+      const other = await db.directMessageGroup.create({
+        data: { isGroup: false },
+      });
+      await db.e2eeSendingKey.updateMany({
+        where: { keyRef: Uint8Array.from(key.keyRef) },
+        data: { directMessageGroupId: other.id },
+      });
+      await stale(alice, sealedMessage(key).sealed);
       // A key nobody uploaded, and one of the other person
       await stale(
         alice,
@@ -995,9 +1059,7 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
       const strangers = await as(other).get(
         `/api/e2ee/lists?userIds=${alice.id}`,
       );
-      expect(strangers.body).not.toEqual(
-        expect.arrayContaining([expect.anything()]),
-      );
+      expect(strangers.body).toEqual([]);
       // The chat can be read, not written
       await getRecords(bob.session).expect(200);
       expect((await sendReadable(bob)).status).toBe(403);
@@ -1381,6 +1443,40 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
         expect(
           await db.message.count({ where: { sealed: { not: null } } }),
         ).toBe(0);
+      });
+
+      it('keeps its key while it is being stored', async () => {
+        await db.e2eeSendingKey.updateMany({
+          data: { createdAt: new Date(Date.now() - 3 * DAY_MS) },
+        });
+        const message = sealedMessage(key);
+        // The post stops at its insert, after it has found the key
+        const taken = hold((tx) =>
+          tx.message.create({
+            data: { id: message.id, directMessageGroupId: dm },
+          }),
+        );
+        await taken.locked;
+        const sent = start(sendSealed(alice, message.sealed));
+        await waitingFor('%INSERT INTO%"Message"%');
+        await app.get(E2eeKeysService).cleanupE2ee();
+        expect(await db.e2eeSendingKey.count()).toBe(1);
+        await taken.release((tx) =>
+          tx.message.delete({ where: { id: message.id } }),
+        );
+        expect((await sent).status).toBe(201);
+      });
+
+      it('a sealed message waits for both accounts’ rows', async () => {
+        const account = hold(
+          (tx) =>
+            tx.$queryRaw`SELECT 1 FROM "User" WHERE "id" = ${bob.id} FOR UPDATE`,
+        );
+        await account.locked;
+        const sent = sealedSend();
+        await waitingFor('%FROM "User"%FOR KEY SHARE%');
+        await account.release();
+        expect((await sent).status).toBe(201);
       });
 
       it('a list change waits for a sealed message under way', async () => {
