@@ -487,6 +487,13 @@ class FakeRoomGateway : RoomGateway {
 
     override fun cameraUnavailable(): String? = cameraUnavailable
 
+    /** Each rate the channel set, in order. */
+    val channelBitrates = mutableListOf<UInt?>()
+
+    override fun setChannelBitrate(kbps: UInt?) {
+        channelBitrates += kbps
+    }
+
     override suspend fun setMicrophoneEnabled(on: Boolean) = micLock.withLock {
         if (failMic > 0) {
             failMic--

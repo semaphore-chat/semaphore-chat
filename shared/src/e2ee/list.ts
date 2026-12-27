@@ -61,7 +61,7 @@ export interface Head {
   readonly hash: Hash;
 }
 
-/** A checked device list; it exists only after every entry passed 2.2. */
+/** A checked device list; it exists only after every entry passed the reader. */
 export interface DeviceList {
   readonly user: UserId;
   readonly bytes: Uint8Array;
@@ -74,7 +74,7 @@ export interface DeviceList {
   entry(number: number): Uint8Array | undefined;
 }
 
-/** Why a list was refused, with the reader step of 2.2 that refused it. */
+/** Why a list was refused, with the reader step that refused it. */
 export interface ListRefusal {
   readonly outcome: 'tooNew' | 'damaged';
   readonly step: number;
@@ -83,7 +83,7 @@ export interface ListRefusal {
 
 export type ListReadResult = DeviceList | ListRefusal;
 
-/** How a server's newest list compares with one the app accepted (3.1). */
+/** How a server's newest list compares with one the app accepted. */
 export type ListComparison =
   | { result: 'Same' }
   | { result: 'Longer' }
@@ -254,7 +254,7 @@ async function pushOne(
     return refusal('damaged', 4, 'first entry does not match number 1');
   }
 
-  // Step 5: subject's and signer's keys pass 2.1.
+  // Step 5: subject's and signer's keys pass their rules.
   const subjectSign = checkSignKey(subjectSignBytes);
   if (!subjectSign.ok) {
     return refusal('damaged', 5, `subject sign key: ${subjectSign.reason}`);

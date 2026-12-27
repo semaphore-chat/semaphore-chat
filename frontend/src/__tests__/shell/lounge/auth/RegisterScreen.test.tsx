@@ -45,6 +45,7 @@ const DEFAULT_SETTINGS: PublicSettingsResponseDto = {
   apiLevel: 1,
   passwordSignIn: true,
   deviceLinkSignIn: true,
+  encryptedDms: false,
   oidc: null,
 };
 

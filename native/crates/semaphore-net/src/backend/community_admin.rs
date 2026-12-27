@@ -41,6 +41,11 @@ impl CommunityAdminBackend for HttpBackend {
         rpc!(self, c => c.channels_controller_create(body))
     }
 
+    async fn channels_controller_find_one(&self, id: String) -> BackendResult<wire::ChannelDto> {
+        let id = id.as_str();
+        rpc!(self, c => c.channels_controller_find_one(id))
+    }
+
     async fn channels_controller_update(
         &self,
         id: String,

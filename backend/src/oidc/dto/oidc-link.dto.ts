@@ -37,7 +37,7 @@ export class OidcStartLinkedRequestDto {
     enum: OIDC_PROOF_PURPOSES,
     enumName: 'OidcProofPurpose',
     description:
-      '`confirm`: the one thing this sign-in can then prove. `approveApp` (the default) is `POST /auth/desktop/authorize`, `makeCode` is `POST /auth/device-link`.',
+      '`confirm`: the one thing this sign-in can then prove. `approveApp` (the default) is `POST /auth/desktop/authorize`, `makeCode` is `POST /auth/device-link`, `e2eeList` is `POST /e2ee/lists` with a higher generation.',
   })
   @IsOptional()
   @IsIn(OIDC_PROOF_PURPOSES)

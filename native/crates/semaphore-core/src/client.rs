@@ -52,6 +52,10 @@ pub struct Services {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Effect {
     FetchQuery(QueryKey),
+    /// Tell the engine the call's channel changed its bitrate.
+    ChannelBitrate,
+    /// A join went ahead without its channel's bitrate: read it for the running call.
+    ReadChannelBitrate,
     /// W2: read the channel levels held again, after a gap.
     ReadChannelLevels,
     /// Ask again for online member lists, once their turn comes (`commands::role_styles`).
@@ -1092,6 +1096,8 @@ impl Core {
             }
             Effect::Send(nonce) => self.run_send(nonce).await,
             Effect::LeavePresence(channel_id) => self.leave_presence(channel_id).await,
+            Effect::ChannelBitrate => self.send_channel_bitrate(),
+            Effect::ReadChannelBitrate => self.read_channel_bitrate().await,
             Effect::SendDeafen => self.send_deafen().await,
             Effect::SendReplayVoices => self.send_replay_voices().await,
             Effect::ReplayRules => self.hand_replay_rules(),

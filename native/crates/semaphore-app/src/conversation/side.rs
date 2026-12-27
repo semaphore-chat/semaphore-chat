@@ -1468,6 +1468,7 @@ pub(crate) mod tests {
             voice_server_muted: Vec::new(),
             voice_replays: Vec::new(),
             slowmode_seconds: 0,
+            voice_bitrate_kbps: None,
             permissions,
             preset: semaphore_core::model::ChannelPreset::Normal,
         }

@@ -490,11 +490,23 @@ class LiveKitMediaEngine(
     private fun begin(call: ULong) {
         val start = nextStart?.takeIf { it.first == call }?.second ?: return
         nextStart = null
+        gateway.setChannelBitrate(start.channelKbps)
         muted = start.muted
         deafened = start.deafened
         roomMuted = false
         // The user's own mute is the stronger one: the room's must not be what lifts it.
         if (start.roomMuted) muteForRoom()
+    }
+
+    override fun setChannelBitrate(kbps: UInt?) {
+        launchEngine("the channel's bitrate could not be set") {
+            val next = nextStart
+            if (next != null) {
+                nextStart = next.first to next.second.copy(channelKbps = kbps)
+            } else {
+                gateway.setChannelBitrate(kbps)
+            }
+        }
     }
 
     override fun connectivityChanged(available: Boolean) {

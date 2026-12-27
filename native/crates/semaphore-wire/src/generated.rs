@@ -251,6 +251,16 @@ pub mod enums {
     }
 
     tolerant_string_enum! {
+        /// `EeDeviceStatus`
+        EeDeviceStatus {
+            Waiting = "waiting",
+            Listed = "listed",
+            Removed = "removed",
+            Replaced = "replaced",
+        }
+    }
+
+    tolerant_string_enum! {
         /// `ErrorCode`
         ErrorCode {
             BadRequest = "BAD_REQUEST",
@@ -302,6 +312,7 @@ pub mod enums {
             DeviceLinkOff = "DEVICE_LINK_OFF",
             DeviceLinkUsed = "DEVICE_LINK_USED",
             DeviceLinkExpired = "DEVICE_LINK_EXPIRED",
+            E2EeOff = "E2EE_OFF",
             CustomLinkTaken = "CUSTOM_LINK_TAKEN",
             CustomLinkNoSignUp = "CUSTOM_LINK_NO_SIGN_UP",
         }
@@ -440,10 +451,11 @@ pub mod enums {
     }
 
     tolerant_string_enum! {
-        /// `OidcProofPurpose`: `confirm`: the one thing this sign-in can then prove. `approveApp` (the default) is `POST /auth/desktop/authorize`, `makeCode` is `POST /auth/device-link`.
+        /// `OidcProofPurpose`: `confirm`: the one thing this sign-in can then prove. `approveApp` (the default) is `POST /auth/desktop/authorize`, `makeCode` is `POST /auth/device-link`, `e2eeList` is `POST /e2ee/lists` with a higher generation.
         OidcProofPurpose {
             ApproveApp = "approveApp",
             MakeCode = "makeCode",
+            E2eeList = "e2eeList",
         }
     }
 
@@ -694,6 +706,66 @@ pub mod types {
             default
         )]
         pub file_id: ::std::option::Option<::uuid::Uuid>,
+    }
+    ///`AddEeListEntriesDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct AddEeListEntriesDto {
+        ///Entries to add, each base64url without padding. At most 200. They must continue the stored list.
+        pub entries: ::std::vec::Vec<AddEeListEntriesDtoEntriesItem>,
+        ///The number of the first entry in `entries` (1-based).
+        pub from: ::std::num::NonZeroU64,
+        ///The generation of the stored list these entries continue.
+        pub generation: ::std::num::NonZeroU64,
+    }
+    ///`AddEeListEntriesDtoEntriesItem`
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct AddEeListEntriesDtoEntriesItem(::std::string::String);
+    impl ::std::ops::Deref for AddEeListEntriesDtoEntriesItem {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<AddEeListEntriesDtoEntriesItem> for ::std::string::String {
+        fn from(value: AddEeListEntriesDtoEntriesItem) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for AddEeListEntriesDtoEntriesItem {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 3094usize {
+                return Err("longer than 3094 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for AddEeListEntriesDtoEntriesItem {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for AddEeListEntriesDtoEntriesItem {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for AddEeListEntriesDtoEntriesItem {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
     }
     ///`AddMemberDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
@@ -3034,6 +3106,129 @@ pub mod types {
                 })
         }
     }
+    ///`CreateEeListDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct CreateEeListDto {
+        ///The whole list: all entries one after another, base64url without padding.
+        pub entries: CreateEeListDtoEntries,
+        ///Instead of the password: the `flow` of a `confirm` sign-in at the provider made with `confirmFor: e2eeList` for `proofNonce`, in this session, in the last 5 minutes.
+        #[serde(
+            rename = "oidcFlow",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub oidc_flow: ::std::option::Option<::std::string::String>,
+        ///The account's password. Needed when a list already exists and this one has a higher generation. Either this or oidcFlow.
+        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
+        pub password: ::std::option::Option<CreateEeListDtoPassword>,
+        ///With `oidcFlow`: the 43 random base64url characters the sign-in was started with, as its `codeChallenge`.
+        #[serde(
+            rename = "proofNonce",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub proof_nonce: ::std::option::Option<::std::string::String>,
+    }
+    ///The whole list: all entries one after another, base64url without padding.
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct CreateEeListDtoEntries(::std::string::String);
+    impl ::std::ops::Deref for CreateEeListDtoEntries {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<CreateEeListDtoEntries> for ::std::string::String {
+        fn from(value: CreateEeListDtoEntries) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for CreateEeListDtoEntries {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 524288usize {
+                return Err("longer than 524288 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for CreateEeListDtoEntries {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for CreateEeListDtoEntries {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for CreateEeListDtoEntries {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+    ///The account's password. Needed when a list already exists and this one has a higher generation. Either this or oidcFlow.
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct CreateEeListDtoPassword(::std::string::String);
+    impl ::std::ops::Deref for CreateEeListDtoPassword {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<CreateEeListDtoPassword> for ::std::string::String {
+        fn from(value: CreateEeListDtoPassword) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for CreateEeListDtoPassword {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 128usize {
+                return Err("longer than 128 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for CreateEeListDtoPassword {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for CreateEeListDtoPassword {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for CreateEeListDtoPassword {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
     ///`CreateInviteDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct CreateInviteDto {
@@ -4472,6 +4667,123 @@ pub mod types {
         #[serde(rename = "userId")]
         pub user_id: ::std::string::String,
     }
+    ///`EeDeviceDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct EeDeviceDto {
+        ///The device id (UUID text).
+        pub id: ::std::string::String,
+        ///When this device was last seen.
+        #[serde(
+            rename = "lastUsedAt",
+            deserialize_with = "::std::option::Option::deserialize",
+            default
+        )]
+        pub last_used_at: ::std::option::Option<::jiff::Timestamp>,
+        pub role: EeDeviceDtoRole,
+        ///The device's seal key, base64url without padding.
+        #[serde(rename = "sealKey")]
+        pub seal_key: ::std::string::String,
+        ///The session that registered or last used this device.
+        #[serde(
+            rename = "sessionId",
+            deserialize_with = "::std::option::Option::deserialize",
+            default
+        )]
+        pub session_id: ::std::option::Option<::std::string::String>,
+        ///The device's sign key, base64url without padding.
+        #[serde(rename = "signKey")]
+        pub sign_key: ::std::string::String,
+        pub status: semaphore_wire::enums::EeDeviceStatus,
+        #[serde(rename = "userId")]
+        pub user_id: ::std::string::String,
+    }
+    ///`EeDeviceDtoRole`
+    #[derive(::serde::Serialize, Clone, Debug)]
+    #[serde(transparent)]
+    pub struct EeDeviceDtoRole(f64);
+    impl ::std::ops::Deref for EeDeviceDtoRole {
+        type Target = f64;
+        fn deref(&self) -> &f64 {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<EeDeviceDtoRole> for f64 {
+        fn from(value: EeDeviceDtoRole) -> Self {
+            value.0
+        }
+    }
+    impl ::std::convert::TryFrom<f64> for EeDeviceDtoRole {
+        type Error = self::error::ConversionError;
+        fn try_from(value: f64) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if ![1.0_f64, 2.0_f64].contains(&value) {
+                Err("invalid value".into())
+            } else {
+                Ok(Self(value))
+            }
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for EeDeviceDtoRole {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            Self::try_from(<f64>::deserialize(deserializer)?)
+                .map_err(|e| <D::Error as ::serde::de::Error>::custom(e.to_string()))
+        }
+    }
+    ///`EeDeviceListDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct EeDeviceListDto {
+        ///All entries, base64url without padding.
+        pub entries: ::std::string::String,
+        pub generation: ::std::num::NonZeroU64,
+        ///The 40-byte head, base64url without padding.
+        pub head: ::std::string::String,
+        ///The 32-byte identity, base64url without padding.
+        pub identity: ::std::string::String,
+        pub number: ::std::num::NonZeroU64,
+        #[serde(rename = "userId")]
+        pub user_id: ::std::string::String,
+    }
+    ///`EeDevicePayloadDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct EeDevicePayloadDto {
+        #[serde(rename = "deviceId")]
+        pub device_id: ::std::string::String,
+    }
+    ///`EeListChangedPayloadDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct EeListChangedPayloadDto {
+        #[serde(rename = "userId")]
+        pub user_id: ::std::string::String,
+    }
+    ///`EeListHeadDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct EeListHeadDto {
+        pub generation: ::std::num::NonZeroU64,
+        ///The 40-byte head, base64url without padding.
+        pub head: ::std::string::String,
+        pub number: ::std::num::NonZeroU64,
+        ///Only in the answer to the list’s owner: ids of app devices these entries removed for which no session was known, so none was ended.
+        #[serde(
+            rename = "sessionUnknown",
+            default,
+            skip_serializing_if = "::std::vec::Vec::is_empty"
+        )]
+        pub session_unknown: ::std::vec::Vec<::std::string::String>,
+        #[serde(rename = "userId")]
+        pub user_id: ::std::string::String,
+    }
+    ///`EeMeResponseDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct EeMeResponseDto {
+        pub devices: ::std::vec::Vec<EeDeviceDto>,
+        pub lists: ::std::vec::Vec<EeDeviceListDto>,
+        ///The server time in seconds since 1970.
+        pub now: i64,
+        ///Whether anything was sealed yet (always false until sealed keys exist).
+        pub sealed: bool,
+    }
     ///`EgressSegmentsReadyPayloadDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct EgressSegmentsReadyPayloadDto {
@@ -5110,6 +5422,13 @@ pub mod types {
             default
         )]
         pub device_link_sign_in: ::std::option::Option<bool>,
+        ///Encrypted direct messages are available. Missing on a server older than this field (below the contract's floor): None.
+        #[serde(
+            rename = "encryptedDms",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub encrypted_dms: ::std::option::Option<bool>,
         pub id: ::std::string::String,
         #[serde(rename = "maxFileSizeBytes")]
         pub max_file_size_bytes: i64,
@@ -6409,7 +6728,7 @@ pub mod types {
             default
         )]
         pub code_challenge: ::std::option::Option<OidcStartLinkedRequestDtoCodeChallenge>,
-        ///`confirm`: the one thing this sign-in can then prove. `approveApp` (the default) is `POST /auth/desktop/authorize`, `makeCode` is `POST /auth/device-link`.
+        ///`confirm`: the one thing this sign-in can then prove. `approveApp` (the default) is `POST /auth/desktop/authorize`, `makeCode` is `POST /auth/device-link`, `e2eeList` is `POST /e2ee/lists` with a higher generation.
         #[serde(
             rename = "confirmFor",
             skip_serializing_if = "::std::option::Option::is_none",
@@ -7054,6 +7373,14 @@ pub mod types {
             default
         )]
         pub device_link_sign_in: ::std::option::Option<bool>,
+        /**Encrypted direct messages are available (/e2ee). False by default; older
+        servers don't send it: apps treat that as false. Missing on a server older than this field (below the contract's floor): None.*/
+        #[serde(
+            rename = "encryptedDms",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub encrypted_dms: ::std::option::Option<bool>,
         ///Whether the Giphy GIF picker is available (GIPHY_API_KEY configured).
         #[serde(rename = "gifSearchEnabled")]
         pub gif_search_enabled: bool,
@@ -7508,6 +7835,21 @@ pub mod types {
         pub not_posted: ::std::option::Option<::std::string::String>,
         #[serde(rename = "sizeBytes")]
         pub size_bytes: i64,
+    }
+    ///`RegisterEeDeviceDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct RegisterEeDeviceDto {
+        ///Its consent for the current list, base64url without padding (64 bytes, 86 characters). Required unless the list already lists this device with these keys.
+        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
+        pub consent: ::std::option::Option<::std::string::String>,
+        ///The device's own signature for this session, base64url without padding (64 bytes, 86 characters): its sign key signs, under the label `session`, user id || session id || role (1) || suite || sign key || seal key.
+        pub proof: ::std::string::String,
+        ///The device's X25519 seal key, base64url without padding.
+        #[serde(rename = "sealKey")]
+        pub seal_key: ::std::string::String,
+        ///The device's Ed25519 sign key, base64url without padding.
+        #[serde(rename = "signKey")]
+        pub sign_key: ::std::string::String,
     }
     ///`RemoveParticipantDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
@@ -10127,6 +10469,13 @@ pub mod types {
             default
         )]
         pub device_link_sign_in: ::std::option::Option<bool>,
+        ///Encrypted direct messages are available.
+        #[serde(
+            rename = "encryptedDms",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub encrypted_dms: ::std::option::Option<bool>,
         /**Maximum file size allowed for uploads in bytes.
         Example: 1073741824 = 1GB*/
         #[serde(

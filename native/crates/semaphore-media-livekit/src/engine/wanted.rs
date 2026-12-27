@@ -24,6 +24,8 @@ pub(super) struct Wanted {
     /// The streams the user watches: only those are received, besides mics and the soundboard.
     pub(super) watched: Vec<WatchedStream>,
     pub(super) preset: MicPreset,
+    /// The call's channel's own bitrate; it wins over the preset's.
+    pub(super) channel_kbps: Option<u32>,
     /// A camera's unique id from `cameras()`, or `None` for the first one.
     pub(super) camera_device: Option<String>,
     /// Voice activity's threshold, 0..=100; 0 is no gate. Not applied in push-to-talk mode.
@@ -43,6 +45,7 @@ impl Wanted {
 
     /// The mute and deafen a call begins with, in place of what the last one left.
     pub(super) fn begin(&mut self, start: MicStart) {
+        self.channel_kbps = start.channel_kbps;
         self.deafened = start.deafened;
         self.muted_before_deafen = start.muted;
         self.muted = start.muted || start.deafened;
@@ -67,6 +70,11 @@ impl Wanted {
         self.muted = true;
         // Undeafening mustn't bring back a mic the server shut.
         self.muted_before_deafen = true;
+    }
+
+    /// What the mic is sent at, in bits a second.
+    pub(super) fn mic_bitrate(&self) -> u64 {
+        voice_bitrate_bps(self.channel_kbps, self.preset.encoding().0)
     }
 
     /// Whether a tile on screen asked for `track_sid`.
@@ -153,6 +161,7 @@ mod tests {
             muted: false,
             deafened: true,
             room_muted: true,
+            channel_kbps: None,
         };
         engine.start_with(1, start);
         engine.inner.begin_call(1);
@@ -172,6 +181,33 @@ mod tests {
         engine.set_deafened(false);
         engine.set_ptt_pressed(true);
         assert!(!mic_shut(&engine), "the key works");
+    }
+
+    #[test]
+    fn a_channels_bitrate_is_the_calls_and_wins_over_the_preset() {
+        let (engine, _reports) = engine();
+        let at = |kbps| MicStart {
+            channel_kbps: kbps,
+            ..MicStart::default()
+        };
+        let sent = || lock(&engine.inner.wanted).mic_bitrate();
+        engine.set_mic_preset(MicPreset::Standard);
+        engine.start_with(1, at(Some(256)));
+        engine.inner.begin_call(1);
+        assert_eq!(sent(), 256_000);
+        engine.set_channel_bitrate(Some(8));
+        assert_eq!(sent(), 8_000);
+        engine.set_channel_bitrate(None);
+        assert_eq!(sent(), 48_000);
+        // A change for the call about to connect goes with it, not with the one up now.
+        engine.start_with(2, at(None));
+        engine.set_channel_bitrate(Some(64));
+        assert_eq!(sent(), 48_000);
+        engine.inner.begin_call(2);
+        assert_eq!(sent(), 64_000);
+        engine.start_with(3, at(None));
+        engine.inner.begin_call(3);
+        assert_eq!(sent(), 48_000, "a DM's call has none");
     }
 
     /// Changed to push to talk after a moderator's mute was lifted: the bar's button can't unmute

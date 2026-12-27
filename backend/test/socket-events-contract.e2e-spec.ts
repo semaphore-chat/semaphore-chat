@@ -1165,6 +1165,10 @@ describe('Socket event contract (e2e)', () => {
         ServerEvents.THREAD_REPLY_COUNT_UPDATED,
         ServerEvents.MESSAGE_PINNED,
         ServerEvents.MESSAGE_UNPINNED,
+        // e2ee.service.spec.ts: emitted by the /e2ee device and list routes
+        ServerEvents.E2EE_DEVICE_WAITING,
+        ServerEvents.E2EE_DEVICE_ADDED,
+        ServerEvents.E2EE_LIST_CHANGED,
       ]);
       const notDriven = new Set<string>([
         // Need a running replay recorder: the compiler checks these against the

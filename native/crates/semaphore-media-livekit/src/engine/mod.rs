@@ -65,6 +65,7 @@ use semaphore_core::model::{
 };
 use semaphore_core::platform::{CoreEvent, EventSink, MediaEngine, MicStart, ScreenShareStarted};
 use semaphore_core::reception::{Reception, RemoteSource, RemoteTrackInfo, reception};
+use semaphore_core::voice_bitrate::voice_bitrate_bps;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::future::Future;
@@ -250,6 +251,8 @@ struct Inner {
     device_poll: Duration,
     mixer: Arc<Mixer>,
     wanted: Mutex<Wanted>,
+    /// Changes to the mic's sender run one at a time, so the newest rate lands last.
+    bitrate_order: Mutex<()>,
     room: RwLock<Option<Arc<Room>>>,
     /// Bumped at every change of `room`.
     room_changes: watch::Sender<u64>,

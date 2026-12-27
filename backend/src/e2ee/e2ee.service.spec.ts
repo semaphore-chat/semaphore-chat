@@ -1,0 +1,366 @@
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { e2ee, ErrorCode, ServerEvents } from '@semaphore-chat/shared';
+import { DatabaseService } from '@/database/database.service';
+import { InstanceService } from '@/instance/instance.service';
+import { AuthService } from '@/auth/auth.service';
+import { SessionRevocationService } from '@/auth/session-revocation.service';
+import { OidcApprovalService } from '@/oidc/oidc-approval.service';
+import { WebsocketService } from '@/websocket/websocket.service';
+import { RoomName } from '@/common/utils/room-name.util';
+import { createMockDatabase, type MockDatabaseService } from '@/test-utils';
+import {
+  b64,
+  createDevice,
+  TestListBuilder,
+} from '../../test/helpers/e2ee-list';
+import { E2eeService } from './e2ee.service';
+
+const USER_ID = '11111111-1111-4111-8111-111111111111';
+const SESSION_ID = '22222222-2222-4222-8222-222222222222';
+
+describe('E2eeService', () => {
+  let db: MockDatabaseService;
+  let tx: {
+    $queryRaw: jest.Mock;
+    e2eeDeviceList: MockDatabaseService['e2eeDeviceList'];
+    e2eeDevice: MockDatabaseService['e2eeDevice'];
+  };
+  let instanceService: { getSettings: jest.Mock };
+  let authService: {
+    revokeSessionInTransaction: jest.Mock;
+    revokeAllOtherSessionsInTransaction: jest.Mock;
+  };
+  let sessionRevocationService: { revokeSessions: jest.Mock };
+  let oidcApprovalService: object;
+  let websocketService: { sendToRoom: jest.Mock; sendToRooms: jest.Mock };
+  let service: E2eeService;
+
+  const listRow = (list: {
+    generation: number;
+    bytes: Uint8Array;
+    number: number;
+    head: Uint8Array;
+    identity: Uint8Array;
+  }) => ({
+    id: 'list-1',
+    userId: USER_ID,
+    generation: BigInt(list.generation),
+    entries: Uint8Array.from(list.bytes),
+    number: BigInt(list.number),
+    head: Uint8Array.from(list.head),
+    identity: Uint8Array.from(list.identity),
+  });
+
+  beforeEach(() => {
+    db = createMockDatabase();
+    tx = {
+      $queryRaw: jest.fn(),
+      e2eeDeviceList: db.e2eeDeviceList,
+      e2eeDevice: db.e2eeDevice,
+    };
+    db.$transaction.mockImplementation(
+      (callback: (client: typeof tx) => unknown) => callback(tx),
+    );
+    instanceService = {
+      getSettings: jest.fn().mockResolvedValue({ encryptedDms: true }),
+    };
+    authService = {
+      revokeSessionInTransaction: jest.fn(),
+      revokeAllOtherSessionsInTransaction: jest.fn(),
+    };
+    sessionRevocationService = { revokeSessions: jest.fn() };
+    oidcApprovalService = {};
+    websocketService = { sendToRoom: jest.fn(), sendToRooms: jest.fn() };
+    service = new E2eeService(
+      db as unknown as DatabaseService,
+      instanceService as unknown as InstanceService,
+      authService as unknown as AuthService,
+      oidcApprovalService as OidcApprovalService,
+      websocketService as unknown as WebsocketService,
+      sessionRevocationService as unknown as SessionRevocationService,
+    );
+  });
+
+  describe('assertAvailable', () => {
+    const refusalCode = async () => {
+      try {
+        await service.assertAvailable(USER_ID);
+      } catch (error) {
+        expect(error).toBeInstanceOf(ForbiddenException);
+        const response = (error as ForbiddenException).getResponse() as {
+          errorCode?: string;
+        };
+        return response.errorCode;
+      }
+      return null;
+    };
+
+    it('passes when it is on', async () => {
+      await expect(refusalCode()).resolves.toBeNull();
+    });
+
+    it('refuses with E2EE_OFF while off, to someone with no list', async () => {
+      instanceService.getSettings.mockResolvedValue({ encryptedDms: false });
+      db.e2eeDeviceList.findFirst.mockResolvedValue(null);
+      await expect(refusalCode()).resolves.toBe(ErrorCode.E2EE_OFF);
+    });
+
+    it('passes while off for someone with a list', async () => {
+      instanceService.getSettings.mockResolvedValue({ encryptedDms: false });
+      db.e2eeDeviceList.findFirst.mockResolvedValue({ id: 'list-1' });
+      await expect(refusalCode()).resolves.toBeNull();
+    });
+  });
+
+  describe('getMe', () => {
+    it('maps own lists and devices, updates the session’s last use, and keeps exact numbers', async () => {
+      const generation = 2 ** 31;
+      const entries = new Uint8Array([1, 2, 3]);
+      const head = new Uint8Array(40).fill(4);
+      const identity = new Uint8Array(32).fill(5);
+      db.e2eeDeviceList.findMany.mockResolvedValue([
+        {
+          id: 'list-1',
+          userId: USER_ID,
+          generation: BigInt(generation),
+          number: BigInt(2),
+          entries,
+          head,
+          identity,
+        },
+      ]);
+      const createdAt = new Date('2026-01-01T00:00:00.000Z');
+      db.e2eeDevice.findMany.mockResolvedValue([
+        {
+          id: 'device-1',
+          userId: USER_ID,
+          role: 1,
+          signKey: new Uint8Array(32).fill(1),
+          sealKey: new Uint8Array(32).fill(2),
+          consent: new Uint8Array(64).fill(3),
+          status: 'LISTED',
+          sessionId: 'session-1',
+          lastUsedAt: createdAt,
+          createdAt,
+        },
+      ]);
+      db.e2eeDevice.updateMany.mockResolvedValue({ count: 1 });
+
+      const me = await service.getMe(USER_ID, 'session-1');
+
+      expect(me.lists).toEqual([
+        {
+          userId: USER_ID,
+          generation,
+          number: 2,
+          entries: e2ee.bytesToBase64Url(entries),
+          head: e2ee.bytesToBase64Url(head),
+          identity: e2ee.bytesToBase64Url(identity),
+        },
+      ]);
+      expect(me.devices).toHaveLength(1);
+      expect(me.devices[0]).toMatchObject({
+        id: 'device-1',
+        status: 'listed',
+        sessionId: 'session-1',
+      });
+      expect(me.devices[0]).not.toHaveProperty('consent');
+      expect(me.sealed).toBe(false);
+      expect(me.now).toBeLessThanOrEqual(Math.floor(Date.now() / 1000));
+      expect(db.e2eeDevice.updateMany).toHaveBeenCalledWith({
+        where: { userId: USER_ID, sessionId: 'session-1' },
+        data: { lastUsedAt: expect.any(Date) },
+      });
+    });
+  });
+
+  describe('getLists', () => {
+    it('returns only the caller’s and DM-sharing people’s lists', async () => {
+      db.directMessageGroupMember.findMany
+        .mockResolvedValueOnce([{ groupId: 'dm-1' }])
+        .mockResolvedValueOnce([{ userId: 'friend' }]);
+      db.e2eeDeviceList.findMany.mockResolvedValue([]);
+
+      await service.getLists('caller', ['friend', 'stranger', 'caller']);
+
+      expect(db.e2eeDeviceList.findMany).toHaveBeenCalledWith({
+        where: { userId: { in: expect.arrayContaining(['friend', 'caller']) } },
+        orderBy: [{ userId: 'asc' }, { generation: 'asc' }],
+      });
+      const where = db.e2eeDeviceList.findMany.mock.calls[0][0] as {
+        where: { userId: { in: string[] } };
+      };
+      expect(where.where.userId.in.sort()).toEqual(['caller', 'friend']);
+    });
+  });
+
+  describe('registerDevice', () => {
+    it('refuses a malformed key without a transaction', async () => {
+      await expect(
+        service.registerDevice(USER_ID, SESSION_ID, {
+          signKey: 'short',
+          sealKey: b64(new Uint8Array(32).fill(1)),
+          proof: b64(new Uint8Array(64)),
+        }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(db.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('checks consent against the current list and stores a waiting device', async () => {
+      const deviceA = createDevice();
+      const deviceB = createDevice();
+      const list = new TestListBuilder(USER_ID, 100).first(deviceA).build();
+      tx.$queryRaw
+        .mockResolvedValueOnce([{ id: USER_ID }])
+        .mockResolvedValueOnce([listRow(list)]);
+      tx.e2eeDevice.findUnique.mockResolvedValue(null);
+      const now = new Date();
+      tx.e2eeDevice.create.mockImplementation(({ data }: { data: object }) =>
+        Promise.resolve({ ...data, createdAt: now }),
+      );
+      const consent = deviceB.consentFor(USER_ID, list.identity, 1);
+
+      db.e2eeDeviceList.findFirst.mockResolvedValue(listRow(list));
+
+      const result = await service.registerDevice(USER_ID, SESSION_ID, {
+        signKey: deviceB.signKeyB64,
+        sealKey: deviceB.sealKeyB64,
+        proof: b64(deviceB.proofFor(USER_ID, SESSION_ID)),
+        consent: b64(consent),
+      });
+
+      expect(result).toMatchObject({
+        id: deviceB.id,
+        status: 'waiting',
+        sessionId: SESSION_ID,
+      });
+      expect(result).not.toHaveProperty('consent');
+      const created = tx.e2eeDevice.create.mock.calls[0][0] as {
+        data: { consent: Uint8Array; status: string };
+      };
+      expect(created.data.status).toBe('WAITING');
+      expect(Array.from(created.data.consent)).toEqual(Array.from(consent));
+      expect(websocketService.sendToRoom).toHaveBeenCalledWith(
+        RoomName.user(USER_ID),
+        ServerEvents.E2EE_DEVICE_WAITING,
+        { deviceId: deviceB.id },
+      );
+    });
+
+    it('refuses consent made for another list before storing it', async () => {
+      const deviceA = createDevice();
+      const deviceB = createDevice();
+      const list = new TestListBuilder(USER_ID, 100).first(deviceA).build();
+      tx.$queryRaw
+        .mockResolvedValueOnce([{ id: USER_ID }])
+        .mockResolvedValueOnce([listRow(list)]);
+      tx.e2eeDevice.findUnique.mockResolvedValue(null);
+      const wrong = deviceB.consentFor(USER_ID, new Uint8Array(32).fill(9), 1);
+
+      await expect(
+        service.registerDevice(USER_ID, SESSION_ID, {
+          signKey: deviceB.signKeyB64,
+          sealKey: deviceB.sealKeyB64,
+          proof: b64(deviceB.proofFor(USER_ID, SESSION_ID)),
+          consent: b64(wrong),
+        }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(tx.e2eeDevice.create).not.toHaveBeenCalled();
+      expect(websocketService.sendToRoom).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('createList', () => {
+    it('stores a first list and tells the person’s DM friends (ids only)', async () => {
+      const device = createDevice();
+      const list = new TestListBuilder(USER_ID, 100).first(device).build();
+      db.e2eeDeviceList.findFirst.mockResolvedValue(null);
+      tx.$queryRaw
+        .mockResolvedValueOnce([{ id: USER_ID }])
+        .mockResolvedValueOnce([]);
+      tx.e2eeDeviceList.create.mockResolvedValue({ id: 'list-1' });
+      tx.e2eeDevice.findMany.mockResolvedValue([]);
+      db.directMessageGroupMember.findMany
+        .mockResolvedValueOnce([{ groupId: 'dm-1' }])
+        .mockResolvedValueOnce([{ userId: 'friend' }]);
+
+      const head = await service.createList(USER_ID, 'session-1', {
+        entries: b64(list.bytes),
+      });
+
+      expect(head).toEqual({
+        userId: USER_ID,
+        generation: 100,
+        number: 1,
+        head: b64(list.head),
+        sessionUnknown: [],
+      });
+      expect(tx.e2eeDevice.createMany).toHaveBeenCalledWith({
+        data: [expect.objectContaining({ id: device.id, status: 'LISTED' })],
+      });
+      expect(websocketService.sendToRoom).toHaveBeenCalledWith(
+        RoomName.user(USER_ID),
+        ServerEvents.E2EE_DEVICE_ADDED,
+        { deviceId: device.id },
+      );
+      expect(websocketService.sendToRooms).toHaveBeenCalledWith(
+        [RoomName.user(USER_ID), RoomName.user('friend')],
+        ServerEvents.E2EE_LIST_CHANGED,
+        { userId: USER_ID },
+      );
+      const payload = JSON.stringify(
+        websocketService.sendToRoom.mock.calls.map((call) => call[2]),
+      );
+      expect(payload).not.toContain(device.signKeyB64);
+    });
+
+    it('refuses a higher generation without proof before touching the database', async () => {
+      const device = createDevice();
+      const list = new TestListBuilder(USER_ID, 101).first(device).build();
+      const stored = new TestListBuilder(USER_ID, 100).first(device).build();
+      db.e2eeDeviceList.findFirst.mockResolvedValue(listRow(stored));
+
+      await expect(
+        service.createList(USER_ID, 'session-1', { entries: b64(list.bytes) }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(db.$transaction).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('cleanWaitingDevices', () => {
+    it('drops old waiting devices with no live session', async () => {
+      db.e2eeDevice.findMany.mockResolvedValue([
+        { id: 'live', userId: 'u1', sessionId: 's1' },
+        { id: 'gone', userId: 'u1', sessionId: 's2' },
+        { id: 'no-session', userId: 'u1', sessionId: null },
+      ]);
+      db.refreshToken.findMany.mockResolvedValue([
+        { userId: 'u1', familyId: 's1' },
+      ]);
+      db.e2eeDevice.deleteMany.mockResolvedValue({ count: 2 });
+
+      await expect(service.cleanWaitingDevices()).resolves.toBe(2);
+
+      // With the age condition again, for a device registered meanwhile
+      expect(db.e2eeDevice.deleteMany).toHaveBeenCalledWith({
+        where: {
+          AND: [
+            {
+              status: 'WAITING',
+              OR: [
+                { lastUsedAt: null },
+                { lastUsedAt: { lt: expect.any(Date) } },
+              ],
+            },
+            {
+              OR: [
+                { userId: 'u1', id: 'gone' },
+                { userId: 'u1', id: 'no-session' },
+              ],
+            },
+          ],
+        },
+      });
+    });
+  });
+});

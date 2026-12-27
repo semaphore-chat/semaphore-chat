@@ -149,6 +149,7 @@ fn channel(
         voice_server_muted: Vec::new(),
         voice_replays: Vec::new(),
         slowmode_seconds: 0,
+        voice_bitrate_kbps: None,
         permissions: None,
         preset,
     }
@@ -174,6 +175,18 @@ fn slowmode_channels(seconds: u32) -> Vec<ChannelRow> {
         .map(|mut row| {
             if row.id == "c-general" {
                 row.slowmode_seconds = seconds;
+            }
+            row
+        })
+        .collect()
+}
+
+fn bitrate_channels(kbps: Option<u32>) -> Vec<ChannelRow> {
+    channels()
+        .into_iter()
+        .map(|mut row| {
+            if row.id == "c-lounge" {
+                row.voice_bitrate_kbps = kbps;
             }
             row
         })
@@ -1551,6 +1564,57 @@ pub(crate) fn stories() -> Vec<Story> {
                 |tab, window, cx| tab.open_edit("c-lounge", false, window, cx),
             )
         }),
+        (
+            "community-settings-channels-edit-bitrate-default",
+            |_, w, cx| {
+                channels_tab(
+                    LoadState::Ready,
+                    bitrate_channels(None),
+                    caps_owner(),
+                    AdminOp::default(),
+                    w,
+                    cx,
+                    |tab, window, cx| {
+                        tab.set_bitrate_supported(true, cx);
+                        tab.open_edit("c-lounge", false, window, cx);
+                    },
+                )
+            },
+        ),
+        (
+            "community-settings-channels-edit-bitrate-set",
+            |_, w, cx| {
+                channels_tab(
+                    LoadState::Ready,
+                    bitrate_channels(Some(64)),
+                    caps_owner(),
+                    AdminOp::default(),
+                    w,
+                    cx,
+                    |tab, window, cx| {
+                        tab.set_bitrate_supported(true, cx);
+                        tab.open_edit("c-lounge", false, window, cx);
+                    },
+                )
+            },
+        ),
+        (
+            "community-settings-channels-edit-bitrate-above-browsers",
+            |_, w, cx| {
+                channels_tab(
+                    LoadState::Ready,
+                    bitrate_channels(Some(384)),
+                    caps_owner(),
+                    AdminOp::default(),
+                    w,
+                    cx,
+                    |tab, window, cx| {
+                        tab.set_bitrate_supported(true, cx);
+                        tab.open_edit("c-lounge", false, window, cx);
+                    },
+                )
+            },
+        ),
         (
             "community-settings-channels-edit-slowmode-off",
             |_, w, cx| {

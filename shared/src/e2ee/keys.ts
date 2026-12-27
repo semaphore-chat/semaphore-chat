@@ -2,8 +2,8 @@
  * Keys, labels, hashes and signatures for the encrypted DM formats.
  * SHA-256 and Ed25519 use WebCrypto, so these are async.
  */
-import { concat, copyBytes, equal, hexToBytes } from './bytes';
-import type { DeviceId, Hash, SealKey, SignKey } from './types';
+import { concat, copyBytes, equal, hexToBytes, uuidToBytes } from './bytes';
+import type { DeviceId, Hash, SealKey, SignKey, UserId } from './types';
 
 /** Every label; each is used in one place only. */
 export type Label =
@@ -25,11 +25,12 @@ export type Label =
   | 'message body'
   | 'file'
   | 'recovery sign'
-  | 'recovery seal';
+  | 'recovery seal'
+  | 'session';
 
 const LABEL_PREFIX = 'semaphore e2ee v1 ';
 
-/** `L(x)` of 2.0: the ASCII prefix, the label and one zero byte. */
+/** `L(x)`: the ASCII prefix, the label and one zero byte. */
 export function labelBytes(label: Label): Uint8Array {
   const out = new Uint8Array(LABEL_PREFIX.length + label.length + 1);
   let at = 0;
@@ -73,7 +74,7 @@ function subtle(): SubtleLike {
   return subtleValue;
 }
 
-/** `H(x; a, b, ...)` of 2.0: SHA-256 of L(x) followed by the parts. */
+/** `H(x; a, b, ...)`: SHA-256 of L(x) followed by the parts. */
 export async function hash(label: Label, ...parts: readonly Uint8Array[]): Promise<Hash> {
   const prefix = labelBytes(label);
   const input = concat(prefix, ...parts);
@@ -134,7 +135,7 @@ export type SealKeyCheck =
   | { ok: true; key: SealKey }
   | { ok: false; reason: KeyFailure };
 
-/** The sign key rule of 2.1. */
+/** The rule every sign key must pass. */
 export function checkSignKey(key: Uint8Array): SignKeyCheck {
   if (key.length !== 32) return { ok: false, reason: 'length' };
   if (!belowFieldPrime(key)) return { ok: false, reason: 'range' };
@@ -144,7 +145,7 @@ export function checkSignKey(key: Uint8Array): SignKeyCheck {
   return { ok: true, key: key as SignKey };
 }
 
-/** The seal key rule of 2.1. */
+/** The rule every seal key must pass. */
 export function checkSealKey(key: Uint8Array): SealKeyCheck {
   if (key.length !== 32) return { ok: false, reason: 'length' };
   if (!belowFieldPrime(key)) return { ok: false, reason: 'range' };
@@ -177,7 +178,7 @@ export type SignatureResult =
   | { ok: false; check: 1 | 2 | 3 | 4; reason: KeyFailure | 'order' | 'verify' };
 
 /**
- * Check a signature in the order of 2.1: the key, the signature's first half
+ * Check a signature in this order: the key, the signature's first half
  * as a sign key, its last half below the group order, then WebCrypto Ed25519
  * over L(label) || message. Throws when WebCrypto is missing or fails by
  * itself: that says nothing about the signature.
@@ -221,4 +222,23 @@ export async function deviceId(key: SignKey): Promise<DeviceId> {
 /** `H("key id"; sending key)` over the 32-byte sending key. */
 export async function keyId(sendingKey: Uint8Array): Promise<Hash> {
   return hash('key id', sendingKey);
+}
+
+/**
+ * What a device signs with its own sign key, under the label `session`, to
+ * register in a session: user id (16) || session id (16) || role (1) ||
+ * suite (1) || sign key (32) || seal key (32). Null if the session id is not
+ * a UUID in lower case.
+ */
+export function sessionProofBody(
+  user: UserId,
+  sessionId: string,
+  role: 1 | 2,
+  signKey: SignKey,
+  sealKey: SealKey,
+): Uint8Array | null {
+  const session = uuidToBytes(sessionId);
+  if (session === null) return null;
+  const suite = 1;
+  return concat(user, session, new Uint8Array([role, suite]), signKey, sealKey);
 }

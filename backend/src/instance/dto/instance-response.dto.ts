@@ -95,6 +95,13 @@ export class PublicSettingsResponseDto {
   @ApiProperty()
   deviceLinkNotes: boolean;
 
+  /**
+   * Encrypted direct messages are available (/e2ee). False by default; older
+   * servers don't send it: apps treat that as false.
+   */
+  @ApiProperty()
+  encryptedDms: boolean;
+
   /** Off: a password can't start a session and nobody can register with one. */
   @ApiProperty()
   passwordSignIn: boolean;

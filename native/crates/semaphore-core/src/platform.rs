@@ -351,6 +351,8 @@ pub struct MicStart {
     pub deafened: bool,
     /// The room had muted the call this one retries, and the user hasn't unmuted since.
     pub room_muted: bool,
+    /// The voice channel's own bitrate. `None`: it sets none, or this is a DM's call.
+    pub channel_kbps: Option<u32>,
 }
 
 /// A voice/video session. Frames and audio devices stay behind the implementation.
@@ -386,6 +388,9 @@ pub trait MediaEngine: Send + Sync {
     /// while the engine may still be in the call before: one that can hold this back until that
     /// call has ended does, so nothing opens there. The setters called meanwhile still count.
     fn start_with(&self, call: u64, start: MicStart);
+    /// The call's channel changed its bitrate ([`MicStart::channel_kbps`]). Applied to the running
+    /// microphone without a republish, and kept for the next one.
+    fn set_channel_bitrate(&self, kbps: Option<u32>);
     /// Replaces what's on screen. An implementation whose SDK chooses layers by itself can use this
     /// for pausing alone.
     fn set_video_demands(&self, demands: Vec<VideoDemand>);

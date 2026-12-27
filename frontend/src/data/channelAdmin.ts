@@ -174,11 +174,11 @@ export function voiceMegabytesPerHour(kbps: number): number {
 /** Pure: the words under a voice channel's Bitrate field. */
 export function voiceBitrateHelp(kbps: number | null): string {
   if (kbps === null) return 'Everyone sends their voice at the quality picked in their own Voice & video settings.';
-  const cap = kbps > 256 ? ' Web browsers send at most about 256 kbps of voice.' : '';
+  const cap = kbps > 256 ? ' At most about 256 kbps of voice is sent.' : '';
   return (
     `Everyone in this channel sends their voice at this rate. Higher sounds better: each listener uses up to about ` +
     `${voiceMegabytesPerHour(kbps)} MB an hour for each person talking.${cap} ` +
-    `Changes apply right away in web browsers. The desktop and Android apps don't use this yet.`
+    `Changes apply right away.`
   );
 }
 

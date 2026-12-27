@@ -45,6 +45,9 @@ export class InstanceService {
         ...(dto.deviceLinkSignIn !== undefined && {
           deviceLinkSignIn: dto.deviceLinkSignIn,
         }),
+        ...(dto.encryptedDms !== undefined && {
+          encryptedDms: dto.encryptedDms,
+        }),
         ...(dto.registrationMode !== undefined && {
           registrationMode: dto.registrationMode,
         }),

@@ -359,6 +359,7 @@ model User {
   passwordResetTokens PasswordResetToken[]
 
   directMessageGroupMemberships DirectMessageGroupMember[]
+  e2eeDevices                   E2eeDevice[]
   friendshipsA                  Friendship[]               @relation("FriendshipA")
   friendshipsB                  Friendship[]               @relation("FriendshipB")
 
@@ -534,6 +535,51 @@ model InstanceSettings {
 
   // A signed-in device may show a code that signs another one in
   deviceLinkSignIn Boolean @default(true)
+
+  // Encrypted direct messages: off unless an admin turns them on
+  encryptedDms Boolean @default(false)
+}
+
+/// One signed device list, kept for every generation. It has no
+/// foreign key to User on purpose: the list outlives a deleted account.
+model E2eeDeviceList {
+  id         String @id @default(uuid())
+  userId     String
+  generation BigInt
+  entries    Bytes
+  number     BigInt
+  head       Bytes
+  identity   Bytes
+
+  @@unique([userId, generation])
+}
+
+enum E2eeDeviceStatus {
+  WAITING
+  LISTED
+  REMOVED
+  REPLACED
+}
+
+/// A device of a person, following their list: waiting, listed, removed or
+/// replaced. Deleted with the account.
+model E2eeDevice {
+  id         String // The device id (UUID text): the first 16 bytes of H(device id; sign key)
+  userId     String
+  user       User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role       Int // 1 app, 2 recovery key
+  signKey    Bytes
+  sealKey    Bytes
+  consent    Bytes?
+  status     E2eeDeviceStatus @default(WAITING)
+  sessionId  String?
+  lastUsedAt DateTime?
+  createdAt  DateTime        @default(now())
+
+  // Per person: somebody else's row can't take a device id away
+  @@id([userId, id])
+  @@index([userId, status])
+  @@index([sessionId])
 }
 
 /// A link between an account and one person at an OpenID Connect provider

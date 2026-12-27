@@ -1,14 +1,17 @@
-//! The capture dialog, after `CaptureReplayModal.tsx`: how much (a preset or a custom trim),
-//! where it goes (library, a channel, a DM, or a download only), and the buffer's state.
+//! The capture dialog: the trimmer ([`TrimTimeline`]), what of the sound goes in (when the
+//! caller gives the choices), the clip's name, where it goes (library, a channel, a DM, or a
+//! download only), and the buffer's state. A window 900 px wide has two columns: the trimmer
+//! left, the rest right.
 //!
 //! A clip is made after the request returns (`capture-async`): the dialog then says so
 //! ([`CaptureReplayDialog::set_processing`]) until the clip's ready or failed event, and Cancel
 //! closes it while the clip is still made (the owner says when it's saved). Saved with the
 //! dialog open, it offers "Visible on profile" ([`CaptureReplayDialog::set_saved`]).
 
-use super::model::{self, BufferStatus, Choices, DEFAULT_PRESET, PRESETS};
+use super::model::{self, BufferStatus, Choices, DEFAULT_PRESET};
 use super::picker::{Picker, confirmed};
-use super::trim::{TrimEvent, TrimTimeline};
+use super::trim::sound::{SoundChoices, SoundRows, SoundSource};
+use super::trim::{ReplayOverview, TrimEvent, TrimTimeline, WIDE};
 use super::{CaptureEvent, CaptureTarget, DestinationKind};
 use crate::downloads as words;
 use crate::format::file_size;
@@ -24,11 +27,15 @@ use gpui_kit::*;
 use semaphore_core::model::{
     CLIP_MAYBE_SAVED, CLIP_NAME_MAX_LENGTH, CLIP_SAVING, CaptureRequest, ClipDestination,
     ClipUploadView, LOCAL_REPLAY_DEFAULT_MINUTES, LOCAL_REPLAY_LOW_DISK, LoadState, ReplayMinutes,
-    ReplaySessionView, ReplayState, clip_may_be_too_large_line, local_replay_presets,
+    ReplaySessionView, ReplayState, ReplayTrim, clip_may_be_too_large_line, local_replay_presets,
 };
+use semaphore_core::trimmer::words as trim_words;
 use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::SPACE_SM;
 use std::time::{Duration, Instant};
+
+/// The server's recorder: bytes a second, as its size estimates have it (45 MB a minute).
+const SERVER_BYTES_PER_SECOND: u64 = 750_000;
 
 /// After a capture found its snapshot expired or of an earlier share, and a fresh one was asked.
 pub const SNAPSHOT_RENEWED: &str =
@@ -64,7 +71,7 @@ pub struct CaptureReplayDialog {
     saved: Option<Saved>,
     state: ReplayState,
     session: ReplaySessionView,
-    /// The preset picked, in minutes.
+    /// The last this many minutes, for a capture with no preview to take a part of.
     minutes: u32,
     /// Local: the length kept, which the presets follow.
     local_length: u32,
@@ -72,7 +79,8 @@ pub struct CaptureReplayDialog {
     local_bits: Option<u64>,
     /// Local: the largest file the server takes, when it has said.
     local_limit: Option<u64>,
-    trim_on: bool,
+    /// What of the sound goes in, when the caller offers the choice.
+    sound: Option<SoundChoices>,
     trim: Entity<TrimTimeline>,
     target: CaptureTarget,
     channels: Picker,
@@ -108,7 +116,12 @@ impl EventEmitter<CaptureEvent> for CaptureReplayDialog {}
 impl CaptureReplayDialog {
     /// A fresh dialog: 5 minutes to the library, as the web opens it. Make one per opening.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let trim = cx.new(TrimTimeline::new);
+        let trim = cx.new(|cx| {
+            let mut trim = TrimTimeline::new(cx);
+            trim.set_rate(Some(SERVER_BYTES_PER_SECOND), cx);
+            trim.set_shown(true, cx);
+            trim
+        });
         let channels = Picker::new(window, cx);
         let dms = Picker::new(window, cx);
         let subscriptions = vec![
@@ -143,7 +156,7 @@ impl CaptureReplayDialog {
             local_length: LOCAL_REPLAY_DEFAULT_MINUTES,
             local_bits: None,
             local_limit: None,
-            trim_on: false,
+            sound: None,
             trim,
             target: CaptureTarget::Library,
             channels,
@@ -205,6 +218,10 @@ impl CaptureReplayDialog {
     /// The replay is recorded on this computer. Say it before the dialog is first drawn.
     pub fn set_local(&mut self, cx: &mut Context<Self>) {
         self.local = true;
+        self.trim.update(cx, |trim, cx| {
+            trim.set_local(cx);
+            trim.set_rate(None, cx);
+        });
         cx.notify();
     }
 
@@ -226,12 +243,27 @@ impl CaptureReplayDialog {
             .into_iter()
             .rfind(|&minutes| minutes <= self.minutes)
             .unwrap_or(length);
+        let rate = bits_per_second.map(|bits| bits / 8);
+        self.trim.update(cx, |trim, cx| trim.set_rate(rate, cx));
         cx.notify();
     }
 
-    /// The preset picked, in minutes: what a recording on this computer is cut to.
+    /// The last this many minutes, as a capture with no preview asks the server.
     pub fn minutes(&self) -> u32 {
         self.minutes
+    }
+
+    /// The "Last" length chosen, in seconds: what a recording on this computer is cut to with no
+    /// preview.
+    pub fn last_seconds(&self, cx: &App) -> u32 {
+        self.trim.read(cx).last_picked()
+    }
+
+    /// The server's recorder, asked for less than a minute of a replay it hasn't shown, sends the
+    /// last minute: it cuts such a capture by whole minutes.
+    fn sends_a_minute(&self, cx: &App) -> bool {
+        let trim = self.trim.read(cx);
+        !self.local && trim.clip().is_none() && trim.last_picked() < 60
     }
 
     /// The preset as the server takes it. A longer local one is only read from [`Self::minutes`].
@@ -240,6 +272,20 @@ impl CaptureReplayDialog {
             1 => ReplayMinutes::One,
             2 => ReplayMinutes::Two,
             5 => ReplayMinutes::Five,
+            _ => ReplayMinutes::Ten,
+        }
+    }
+
+    /// The minutes a capture asks for: the server reads them only with no `trim`, and then they
+    /// are the "Last" length in whole minutes (30 s becomes 1).
+    fn asked_minutes(&self, trim: Option<ReplayTrim>, cx: &App) -> ReplayMinutes {
+        if trim.is_some() {
+            return self.server_minutes();
+        }
+        match self.last_seconds(cx) {
+            0..=60 => ReplayMinutes::One,
+            61..=120 => ReplayMinutes::Two,
+            121..=300 => ReplayMinutes::Five,
             _ => ReplayMinutes::Ten,
         }
     }
@@ -259,19 +305,20 @@ impl CaptureReplayDialog {
         if !self.local || self.download_only {
             return None;
         }
-        let seconds = if self.trim_on {
-            self.trim.read(cx).range()?.duration()
-        } else {
-            // Only what is recorded goes in.
-            match self.status(cx) {
+        let seconds = match self.trim.read(cx).clip() {
+            Some(clip) => clip.length(),
+            // No preview yet: the last that many minutes, of what is recorded.
+            None => match self.status(cx) {
                 BufferStatus::Recording {
                     seconds: Some(held),
                 }
-                | BufferStatus::Stopped { seconds: held } => held.min(self.minutes * 60),
+                | BufferStatus::Stopped { seconds: held } => {
+                    f64::from(held.min(self.last_seconds(cx)))
+                }
                 _ => return None,
-            }
+            },
         };
-        let estimate = u64::from(seconds) * (self.local_bits? / 8);
+        let estimate = (seconds * (self.local_bits? / 8) as f64) as u64;
         clip_may_be_too_large_line(estimate, self.local_limit?)
     }
 
@@ -358,8 +405,8 @@ impl CaptureReplayDialog {
     /// The clip this dialog waited for was saved.
     pub fn set_saved(&mut self, clip_id: String, cx: &mut Context<Self>) {
         self.processing = false;
-        // The trim leaves with the form: its preview stops.
-        self.set_trim_on(false, cx);
+        // The trimmer leaves with the form: its preview stops.
+        self.trim.update(cx, |trim, cx| trim.set_shown(false, cx));
         self.saved = Some(Saved {
             clip_id,
             public: false,
@@ -543,15 +590,40 @@ impl CaptureReplayDialog {
         self.set_preset(minutes.minutes(), cx);
     }
 
-    /// As [`Self::set_minutes`], for any of the presets offered.
+    /// As [`Self::set_minutes`], for any length: chooses the last that many minutes.
     pub fn set_preset(&mut self, minutes: u32, cx: &mut Context<Self>) {
         self.minutes = minutes;
-        self.set_trim_on(false, cx);
+        self.trim
+            .update(cx, |trim, cx| trim.choose_last(minutes * 60, cx));
+        cx.notify();
     }
 
-    pub fn set_trim_on(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.trim_on = on;
-        self.trim.update(cx, |trim, cx| trim.set_shown(on, cx));
+    /// The film strip and loudness of the replay, for the timeline.
+    pub fn set_overview(&mut self, overview: Option<ReplayOverview>, cx: &mut Context<Self>) {
+        self.trim
+            .update(cx, |trim, cx| trim.set_overview(overview, cx));
+    }
+
+    /// Offers the sound switches, as `choices` has them; `None` shows none.
+    pub fn set_sound(&mut self, choices: Option<SoundChoices>, cx: &mut Context<Self>) {
+        self.sound = choices;
+        cx.notify();
+    }
+
+    /// What of the sound goes in, when the choice is offered.
+    pub fn sound(&self) -> Option<SoundChoices> {
+        self.sound
+    }
+
+    fn switch_sound(&mut self, source: SoundSource, on: bool, cx: &mut Context<Self>) {
+        let Some(sound) = &mut self.sound else {
+            return;
+        };
+        match source {
+            SoundSource::System => sound.system = on,
+            SoundSource::Microphone => sound.microphone = on,
+            SoundSource::Voices => sound.voices = on,
+        }
         cx.notify();
     }
 
@@ -605,20 +677,12 @@ impl CaptureReplayDialog {
         }
         let destination = match self.target {
             CaptureTarget::Download => {
-                let trim = if self.trim_on {
-                    // The stream endpoint cuts the same range a capture would.
-                    let trim = self.trim.read(cx).range().map(|range| range.trim());
-                    if trim.is_none() {
-                        return self.refuse("There's nothing to trim yet", cx);
-                    }
-                    trim
-                } else {
-                    None
+                let (trim, snapshot_id) = match self.chosen(cx) {
+                    Ok(chosen) => chosen,
+                    Err(line) => return self.refuse(line, cx),
                 };
-                let snapshot_id =
-                    trim.and_then(|_| self.trim.read(cx).snapshot_id().map(str::to_owned));
                 cx.emit(CaptureEvent::DownloadOnly {
-                    minutes: self.server_minutes(),
+                    minutes: self.asked_minutes(trim, cx),
                     trim,
                     snapshot_id,
                 });
@@ -638,24 +702,12 @@ impl CaptureReplayDialog {
                 None => return self.refuse("Please select a DM conversation", cx),
             },
         };
-        let (trim, snapshot_id) = if self.trim_on {
-            let timeline = self.trim.read(cx);
-            if timeline.snapshot_id().is_none() {
-                return self.refuse("The replay preview is still loading", cx);
-            }
-            match timeline.range() {
-                // A snapshot's range counts from the snapshot's start: its id goes with it.
-                Some(range) => (
-                    Some(range.trim()),
-                    timeline.snapshot_id().map(str::to_owned),
-                ),
-                None => return self.refuse("There's nothing to trim yet", cx),
-            }
-        } else {
-            (None, None)
+        let (trim, snapshot_id) = match self.chosen(cx) {
+            Ok(chosen) => chosen,
+            Err(line) => return self.refuse(line, cx),
         };
         cx.emit(CaptureEvent::Capture(CaptureRequest {
-            minutes: self.server_minutes(),
+            minutes: self.asked_minutes(trim, cx),
             trim,
             destination,
             snapshot_id,
@@ -663,88 +715,27 @@ impl CaptureReplayDialog {
         }));
     }
 
+    /// The part to take: the trimmer's clip and its snapshot, and nothing else while a clip is on
+    /// screen. With no clip, the "Last" length, in whole minutes for the server (30 s becomes 1).
+    fn chosen(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Result<(Option<ReplayTrim>, Option<String>), &'static str> {
+        let trimmer = self.trim.read(cx);
+        if let Some(trim) = trimmer.trim() {
+            if let Some(snapshot_id) = trimmer.snapshot_id() {
+                return Ok((Some(trim), Some(snapshot_id.to_owned())));
+            }
+            // Its snapshot is gone and no other has come: ask again, unless one is on its way.
+            self.trim.update(cx, |trim, cx| trim.refresh(cx));
+            return Err("The replay preview is still loading");
+        }
+        Ok((None, None))
+    }
+
     fn refuse(&mut self, message: &str, cx: &mut Context<Self>) {
         self.failed = Some(message.to_owned());
         cx.notify();
-    }
-
-    fn presets(&self, phone: bool, cx: &mut Context<Self>) -> Div {
-        let sem = cx.sem();
-        let presets: Vec<u32> = if self.local {
-            local_replay_presets(self.local_length)
-        } else {
-            PRESETS.iter().map(|minutes| minutes.minutes()).collect()
-        };
-        let columns = match (phone, presets.len()) {
-            (false, count) => count,
-            (true, 3 | 5) => 3,
-            (true, _) => 2,
-        };
-        let local = self.local;
-        let bits = self.local_bits;
-        let tile = |minutes: u32| {
-            // A recording here has its own figure; the server's is the web's.
-            let size = match (local, bits) {
-                (true, bits) => bits.map(|bits| model::local_preset_size(minutes, bits)),
-                (false, _) => PRESETS
-                    .iter()
-                    .find(|preset| preset.minutes() == minutes)
-                    .map(|preset| model::preset_size(*preset)),
-            };
-            let selected = !self.trim_on && self.minutes == minutes;
-            let (bg, border, fg) = if selected {
-                (sem.role.accent, sem.role.accent, sem.role.on_accent)
-            } else {
-                (transparent_black(), sem.role.hairline, sem.role.accent)
-            };
-            div()
-                .id(SharedString::from(format!("capture-preset-{minutes}")))
-                .test_support()
-                .role(Role::RadioButton)
-                .aria_label(SharedString::from(model::minutes_label(minutes)))
-                .aria_selected(selected)
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .items_center()
-                .py(px(if phone { 10. } else { SPACE_SM }))
-                .rounded(px(4.))
-                .border_1()
-                .border_color(border)
-                .bg(bg)
-                .text_color(fg)
-                .when(!self.waiting(), |tile| {
-                    tile.cursor_pointer()
-                        .hover(|style| {
-                            style.bg(if selected {
-                                bg
-                            } else {
-                                sem.role.text.opacity(semaphore_design::lounge::STATE_HOVER)
-                            })
-                        })
-                        .on_click(
-                            cx.listener(move |dialog, _, _, cx| dialog.set_preset(minutes, cx)),
-                        )
-                })
-                .child(text(
-                    if phone { Variant::Body1 } else { Variant::H6 },
-                    model::minutes_label(minutes),
-                ))
-                .children(size.map(|size| text(Variant::Caption, size).mt(px(2.))))
-        };
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .children(presets.chunks(columns).map(|row| {
-                div()
-                    .flex()
-                    .gap(px(8.))
-                    .children(row.iter().map(|minutes| tile(*minutes)))
-                    // A short last row keeps the tiles' width.
-                    .children((row.len()..columns).map(|_| div().flex_1().min_w_0()))
-            }))
     }
 
     fn target_row(
@@ -846,10 +837,6 @@ impl CaptureReplayDialog {
 
     fn status_line(&self, cx: &App) -> Option<AnyElement> {
         let status = self.status(cx);
-        // With the trim open, the timeline says it's warming up or not recording itself.
-        if self.trim_on && matches!(status, BufferStatus::WarmingUp | BufferStatus::NotRecording) {
-            return None;
-        }
         let line = status.line();
         Some(match status {
             BufferStatus::Recording { .. } | BufferStatus::Stopped { .. } => {
@@ -865,7 +852,12 @@ impl CaptureReplayDialog {
                     .items_center()
                     .gap(px(8.))
                     .child(div().size(px(8.)).rounded_full().bg(dot))
-                    .child(text(Variant::Body2, line).text_color(sem.role.text_secondary))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(text(Variant::Body2, line).text_color(sem.role.text_secondary)),
+                    )
                     .into_any_element()
             }
             BufferStatus::Failed { .. } | BufferStatus::CantRecord { .. } => {
@@ -935,7 +927,7 @@ impl CaptureReplayDialog {
                     .clone()
                     .map(|message| Alert::new("replay-capture-public", Severity::Danger, message)),
             );
-        Dialog::new("capture-replay-dialog", "Capture Replay")
+        Dialog::new("capture-replay-dialog", "Capture replay")
             .width(600.)
             .on_close(move |_, cx| close(cx))
             .body(body)
@@ -954,12 +946,11 @@ impl Render for CaptureReplayDialog {
         }
         let phone = is_phone(window);
         let viewport = window.viewport_size();
+        let columns = f32::from(viewport.width) >= WIDE;
         let width = if phone {
             f32::from(viewport.width)
-        } else if self.trim_on {
-            (f32::from(viewport.width) * 0.9).min(1000.)
         } else {
-            600.
+            (f32::from(viewport.width) * 0.9).min(if columns { 1000. } else { 640. })
         };
         // A phone's footer stacks its buttons, so it needs more of the height, and more again
         // with the clip's own Cancel or Discard.
@@ -967,7 +958,7 @@ impl Render for CaptureReplayDialog {
         let chrome = match (phone, third) {
             (true, true) => 248.,
             (true, false) => 200.,
-            (false, _) => 180.,
+            (false, _) => 168.,
         };
         let body_max = (f32::from(viewport.height) - chrome).max(240.);
         let sem = cx.sem().clone();
@@ -979,32 +970,7 @@ impl Render for CaptureReplayDialog {
                 view.update(cx, |_, cx| cx.emit(CaptureEvent::Close)).ok();
             }
         };
-        let heading = |line: &'static str| {
-            text(Variant::Body2, line)
-                .text_color(sem.role.text_secondary)
-                .mb(px(8.))
-        };
-        let trim_button = Button::new(
-            "capture-trim",
-            if self.trim_on {
-                "Custom Trim (Active)"
-            } else {
-                "Custom Trim"
-            },
-        )
-        .text()
-        .start_icon(LoungeIcon::Scissors)
-        .full_width()
-        .disabled(self.waiting())
-        .on_click(cx.listener(|dialog, _, _, cx| {
-            let on = !dialog.trim_on;
-            dialog.set_trim_on(on, cx);
-        }));
-        let trim_button = if self.trim_on {
-            trim_button.primary()
-        } else {
-            trim_button.soft()
-        };
+        let heading = |line: &'static str| text(Variant::Subtitle2, line).text_color(sem.role.text);
         let picker = match self.target {
             CaptureTarget::Channel => Some(self.channels.field(
                 "capture-channel",
@@ -1032,7 +998,6 @@ impl Render for CaptureReplayDialog {
                 div()
                     .id("capture-low-disk")
                     .test_support()
-                    .mb(px(SPACE_SM))
                     .child(Alert::new(
                         "replay-capture-low-disk",
                         Severity::Warning,
@@ -1041,51 +1006,37 @@ impl Render for CaptureReplayDialog {
             });
         let other =
             |line: &Option<String>| line.clone().filter(|line| line != LOCAL_REPLAY_LOW_DISK);
-        let note = (!self.trim_on).then(|| {
-            div()
-                .mt(px(16.))
-                .p(px(16.))
-                .rounded(px(4.))
-                .bg(sem.role.text.opacity(semaphore_design::lounge::STATE_HOVER))
-                .child(
-                    text(
-                        Variant::Body2,
-                        if self.ended {
-                            "Note: The replay will be captured from what was recorded before \
-                             you stopped sharing."
-                                .to_owned()
-                        } else {
-                            format!(
-                                "Note: The replay will be captured from your current screen \
-                                 share buffer. Make sure you've been sharing your screen for at \
-                                 least {} to capture the full duration.",
-                                model::minutes_label(self.minutes)
-                            )
-                        },
-                    )
-                    .text_color(sem.role.text_secondary),
-                )
+        let name = (self.local || self.target != CaptureTarget::Download).then(|| {
+            let mut field =
+                TextField::new("capture-name", &self.name, "Clip name").disabled(self.waiting());
+            if !self.default_name.is_empty() {
+                field = field.placeholder(self.default_name.clone());
+            }
+            if self.name.read(cx).value().trim().chars().count() > CLIP_NAME_MAX_LENGTH {
+                field = field.helper(NAME_TOO_LONG).error(true);
+            }
+            field
         });
-        let body = div()
-            .id("capture-body")
-            .test_support()
+        let sound = self.sound.map(|choices| {
+            let view = view.clone();
+            SoundRows::new(choices, self.waiting(), move |source, on, _, cx| {
+                view.update(cx, |dialog, cx| dialog.switch_sound(source, on, cx))
+                    .ok();
+            })
+        });
+        // What is said about the capture, over both columns.
+        let above = div()
             .flex()
             .flex_col()
-            .pt(px(8.))
-            .max_h(px(body_max))
-            .overflow_y_scroll()
-            .children(
-                self.status_line(cx)
-                    .map(|line| div().mb(px(SPACE_SM)).child(line)),
-            )
+            .gap(px(SPACE_SM))
+            .children(self.status_line(cx))
             .children(low_disk)
             .children(self.upload_tile(cx))
-            .when(self.processing, |body| {
-                body.child(
+            .when(self.processing, |above| {
+                above.child(
                     div()
                         .id("capture-processing")
                         .test_support()
-                        .mb(px(16.))
                         .flex()
                         .items_center()
                         .gap(px(12.))
@@ -1095,145 +1046,133 @@ impl Render for CaptureReplayDialog {
                         )),
                 )
             })
-            .child(heading("How much time would you like to capture?"))
-            .child(self.presets(phone, cx))
-            .child(
-                div()
-                    .flex()
-                    // A phone is too narrow for both labels side by side.
-                    .when(phone, |row| row.flex_col())
-                    .gap(px(SPACE_SM))
-                    .mt(px(SPACE_SM))
-                    .when(!self.trim_on, |row| {
-                        let seconds = self.minutes * 60;
-                        row.child(
-                            div().when(!phone, |cell| cell.flex_1().min_w_0()).child(
-                                Button::new(
-                                    "capture-preview",
-                                    format!("Preview last {}", model::minutes_label(self.minutes)),
-                                )
-                                .text()
-                                .start_icon(LoungeIcon::Play)
-                                .full_width()
-                                .disabled(self.waiting())
-                                .on_click(cx.listener(
-                                    move |dialog, _, _, cx| {
-                                        dialog
-                                            .trim
-                                            .update(cx, |trim, cx| trim.start_with(seconds, cx));
-                                        dialog.set_trim_on(true, cx);
-                                    },
-                                )),
-                            ),
-                        )
-                    })
-                    .child(
-                        div()
-                            .when(!phone, |cell| cell.flex_1().min_w_0())
-                            .child(trim_button),
-                    ),
-            )
-            .when(self.trim_on, |body| {
-                body.child(div().mt(px(16.)).child(self.trim.clone()))
-            })
-            .children(self.too_large_note(cx).map(|line| {
-                div()
-                    .id("capture-may-be-too-large")
-                    .test_support()
-                    .mt(px(SPACE_SM))
-                    .child(Alert::new(
-                        "replay-capture-may-be-too-large",
-                        Severity::Warning,
-                        line,
-                    ))
-            }))
-            .when(
-                self.local || self.target != CaptureTarget::Download,
-                |body| {
-                    let mut field = TextField::new("capture-name", &self.name, "Clip name")
-                        .disabled(self.waiting());
-                    if !self.default_name.is_empty() {
-                        field = field.placeholder(self.default_name.clone());
-                    }
-                    if self.name.read(cx).value().trim().chars().count() > CLIP_NAME_MAX_LENGTH {
-                        field = field.helper(NAME_TOO_LONG).error(true);
-                    }
-                    body.child(div().mt(px(SPACE_SM)).child(field))
-                },
-            )
-            .child(
-                div()
-                    .mt(px(SPACE_SM))
-                    .child(heading("What would you like to do with the clip?")),
-            )
-            .children(self.download_only.then(|| {
-                div()
-                    .id("capture-download-only")
-                    .test_support()
-                    .mb(px(SPACE_SM))
-                    .child(
-                        text(Variant::Body2, semaphore_core::model::CLIP_SERVER_TOO_OLD)
-                            .text_color(sem.role.text_secondary),
-                    )
-            }))
-            .child(self.target_row(
-                CaptureTarget::Library,
-                "Save to my library",
-                "Access later from your profile",
-                cx,
-            ))
-            .child(self.target_row(
-                CaptureTarget::Channel,
-                "Share to channel",
-                "Post in a channel and save to your library",
-                cx,
-            ))
-            .child(self.target_row(
-                CaptureTarget::Dm,
-                "Share to DM",
-                "Send to a conversation and save to your library",
-                cx,
-            ))
-            .child(self.target_row(
-                CaptureTarget::Download,
-                "Download only",
-                "Download to your device without saving to server",
-                cx,
-            ))
-            .children(picker.map(|picker| div().mt(px(12.)).child(picker)))
-            .children(note)
             .children(self.notice.clone().map(|message| {
-                div()
-                    .id("capture-notice")
-                    .test_support()
-                    .mt(px(16.))
-                    .child(Alert::new(
-                        "replay-capture-alert-5",
-                        Severity::Info,
-                        message,
-                    ))
+                div().id("capture-notice").test_support().child(Alert::new(
+                    "replay-capture-alert-5",
+                    Severity::Info,
+                    message,
+                ))
             }))
             .children(other(&self.screen_note).map(|message| {
                 div()
                     .id("capture-screen-note")
                     .test_support()
-                    .mt(px(16.))
                     .child(Alert::new("replay-capture-vp8", Severity::Info, message))
             }))
             .children(self.busy_note.clone().map(|message| {
                 div()
                     .id("capture-busy-note")
                     .test_support()
-                    .mt(px(16.))
                     .child(Alert::new("replay-capture-busy", Severity::Info, message))
             }))
-            .children(other(&self.failed).map(|message| {
-                div().mt(px(16.)).child(Alert::new(
-                    "replay-capture-alert-4",
-                    Severity::Danger,
-                    message,
-                ))
-            }));
+            .children(self.too_large_note(cx).map(|line| {
+                div()
+                    .id("capture-may-be-too-large")
+                    .test_support()
+                    .child(Alert::new(
+                        "replay-capture-may-be-too-large",
+                        Severity::Warning,
+                        line,
+                    ))
+            }))
+            .children(
+                other(&self.failed)
+                    .map(|message| Alert::new("replay-capture-alert-4", Severity::Danger, message)),
+            );
+        let side = div()
+            .id("capture-side")
+            .test_support()
+            .flex()
+            .flex_col()
+            .gap(px(20.))
+            .map(|side| match columns {
+                true => side.w(px(300.)).flex_none(),
+                false => side.w_full(),
+            })
+            .children(sound)
+            .children(name)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(heading("Where it goes"))
+                    .children(self.download_only.then(|| {
+                        div()
+                            .id("capture-download-only")
+                            .test_support()
+                            .mt(px(SPACE_SM))
+                            .child(
+                                text(Variant::Body2, semaphore_core::model::CLIP_SERVER_TOO_OLD)
+                                    .text_color(sem.role.text_secondary),
+                            )
+                    }))
+                    .child(self.target_row(
+                        CaptureTarget::Library,
+                        "Save to my library",
+                        "Find it later on your profile",
+                        cx,
+                    ))
+                    .child(self.target_row(
+                        CaptureTarget::Channel,
+                        "Share to a channel",
+                        "Also saved to your library",
+                        cx,
+                    ))
+                    .child(self.target_row(
+                        CaptureTarget::Dm,
+                        "Share to a DM",
+                        "Also saved to your library",
+                        cx,
+                    ))
+                    .child(self.target_row(
+                        CaptureTarget::Download,
+                        "Download only",
+                        "Nothing goes to the server",
+                        cx,
+                    ))
+                    .children(picker.map(|picker| div().mt(px(12.)).child(picker))),
+            );
+        let body = div()
+            .id("capture-body")
+            .test_support()
+            .flex()
+            .flex_col()
+            .gap(px(SPACE_SM))
+            .max_h(px(body_max))
+            .overflow_y_scroll()
+            // I and O anywhere in the dialog but the name field; Space and the sliders' keys while
+            // a slider has the focus, which a click on a trimmer button leaves it with.
+            .on_key_down(cx.listener(|dialog, event: &KeyDownEvent, window, cx| {
+                let typing = dialog.name.read(cx).focus_handle(cx).is_focused(window);
+                if !typing
+                    && dialog
+                        .trim
+                        .update(cx, |trim, cx| trim.key(&event.keystroke, window, cx))
+                {
+                    cx.stop_propagation();
+                }
+            }))
+            .child(above)
+            .child(
+                div()
+                    .flex()
+                    .gap(px(24.))
+                    .map(|row| match columns {
+                        true => row.flex_row().items_start(),
+                        false => row.flex_col(),
+                    })
+                    .child(
+                        div()
+                            .map(|trimmer| match columns {
+                                true => trimmer.flex_1().min_w_0(),
+                                false => trimmer.w_full(),
+                            })
+                            // The timeline reaches past its column.
+                            .px(px(if columns { 0. } else { 4. }))
+                            .child(self.trim.clone()),
+                    )
+                    .child(side),
+            );
         let uploading = self.upload.as_ref().map(|upload| upload.id);
         // A stopped upload waits: nothing is on its way, and another clip may be captured.
         let sending = self.sending();
@@ -1257,7 +1196,16 @@ impl Render for CaptureReplayDialog {
             (true, _) => "Capturing...",
             _ => "Capture",
         };
-        Dialog::new("capture-replay-dialog", "Capture Replay")
+        let label = match self.trim.read(cx).clip() {
+            Some(clip) if label == "Capture" => {
+                format!("Capture {}", trim_words::span(clip.length()))
+            }
+            None if label == "Capture" && can_capture && self.sends_a_minute(cx) => {
+                format!("Capture {}", trim_words::span(60.))
+            }
+            _ => label.to_owned(),
+        };
+        Dialog::new("capture-replay-dialog", "Capture replay")
             .width(width)
             .on_close({
                 let close = close.clone();

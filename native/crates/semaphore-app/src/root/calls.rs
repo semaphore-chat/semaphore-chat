@@ -2318,6 +2318,7 @@ mod tests {
             voice_server_muted: Vec::new(),
             voice_replays: Vec::new(),
             slowmode_seconds: 0,
+            voice_bitrate_kbps: None,
             permissions: None,
             preset: Default::default(),
         }
