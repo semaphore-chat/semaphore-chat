@@ -461,6 +461,9 @@ fn what_was_started_on_a_server_that_signed_out_does_nothing_elsewhere(cx: &mut 
     let rig = inbox_ready(cx, &two);
     let (a, b) = two.ids.clone();
     let (dm, mention) = a_row(cx, &rig, &b);
+    until(cx, &rig, "the friends", |root, cx| {
+        core_of(root, &a, cx).friends().friends.len() >= 2
+    });
     // The dialog is open on the server that then goes.
     emit_inbox(cx, &rig, InboxLeftEvent::NewMessage);
     let (_, dialog) = new_message(cx, &rig);
@@ -478,11 +481,21 @@ fn what_was_started_on_a_server_that_signed_out_does_nothing_elsewhere(cx: &mut 
     ];
     let before: Vec<_> = operations.iter().map(|o| counts(&two, o)).collect();
     two.net.block_on(other.sign_out()).expect("signed out");
+    // Two people: always a new group, never a conversation already held.
+    let user_ids: Vec<String> = rig.root.update(cx, |root, cx| {
+        let friends = core_of(root, &a, cx).friends().friends;
+        friends
+            .iter()
+            .take(2)
+            .map(|row| row.user.id.clone())
+            .collect()
+    });
+    assert_eq!(user_ids.len(), 2);
     // Pressed before the dialog has heard of it.
     cx.update_window(rig.window, |_, window, cx| {
         rig.root.update(cx, |root, cx| {
             let create = CreateDmEvent::Create {
-                user_ids: vec!["u-priya".into()],
+                user_ids,
                 name: None,
             };
             root.on_new_message(&dialog, &create, window, cx)
@@ -634,7 +647,7 @@ fn new_messages_faces_come_from_the_chosen_server(cx: &mut TestAppContext) {
     cx.update_window(rig.window, |_, window, cx| {
         dialog.update(cx, |dialog, cx| dialog.focus_field(window, cx));
         window.render_frame(cx);
-        window.input("priya", cx);
+        window.input("pri", cx);
     })
     .expect("window");
     cx.executor().advance_clock(Duration::from_secs(1));
