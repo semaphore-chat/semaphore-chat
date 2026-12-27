@@ -71,6 +71,8 @@ pub enum ServerEvent {
     E2eeListChanged(types::EeListChangedPayloadDto),
     /// `egressSegmentsReady`
     EgressSegmentsReady(types::EgressSegmentsReadyPayloadDto),
+    /// `entranceSoundUpdated`
+    EntranceSoundUpdated(types::EntranceSoundDto),
     /// `friendRemoved`
     FriendRemoved(types::FriendshipPayloadDto),
     /// `friendRequestAccepted`
@@ -237,6 +239,9 @@ impl ServerEvent {
             "e2eeListChanged" => decode_payload(name, payload, ServerEvent::E2eeListChanged),
             "egressSegmentsReady" => {
                 decode_payload(name, payload, ServerEvent::EgressSegmentsReady)
+            }
+            "entranceSoundUpdated" => {
+                decode_payload(name, payload, ServerEvent::EntranceSoundUpdated)
             }
             "friendRemoved" => decode_payload(name, payload, ServerEvent::FriendRemoved),
             "friendRequestAccepted" => {

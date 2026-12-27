@@ -12035,6 +12035,96 @@
         ]
       }
     },
+    "/api/soundboard/community/{communityId}/entrance": {
+      "get": {
+        "operationId": "SoundboardController_getEntranceSound",
+        "parameters": [
+          {
+            "name": "communityId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntranceSoundDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The caller's own entrance sound in a community.",
+        "tags": [
+          "Soundboard"
+        ]
+      },
+      "put": {
+        "operationId": "SoundboardController_setEntranceSound",
+        "parameters": [
+          {
+            "name": "communityId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetEntranceSoundDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntranceSoundDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Pick the caller's entrance sound, or null for none. Picking a sound needs\nthe soundboard right; clearing one does not.",
+        "tags": [
+          "Soundboard"
+        ]
+      }
+    },
     "/api/soundboard/community/{communityId}/{soundId}": {
       "delete": {
         "operationId": "SoundboardController_deleteSound",
@@ -20562,6 +20652,10 @@
             ],
             "type": "string"
           },
+          "entrance": {
+            "type": "boolean",
+            "description": "Set when the server plays it on a join, not a press."
+          },
           "playId": {
             "type": "string"
           },
@@ -20644,6 +20738,41 @@
           "fileId",
           "createdBy",
           "createdAt"
+        ]
+      },
+      "EntranceSoundDto": {
+        "type": "object",
+        "properties": {
+          "soundId": {
+            "type": "string",
+            "nullable": true
+          },
+          "communityId": {
+            "type": "string"
+          },
+          "soundDeleted": {
+            "type": "boolean",
+            "description": "The row is still here, but the sound it picked was deleted."
+          }
+        },
+        "required": [
+          "soundId",
+          "communityId",
+          "soundDeleted"
+        ]
+      },
+      "SetEntranceSoundDto": {
+        "type": "object",
+        "properties": {
+          "soundId": {
+            "type": "string",
+            "nullable": true,
+            "description": "The sound to play on joining, or null for none.",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "soundId"
         ]
       },
       "CreateSoundboardSoundDto": {

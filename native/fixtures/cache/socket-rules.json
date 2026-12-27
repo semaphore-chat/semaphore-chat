@@ -258,6 +258,12 @@
       "reset": [],
       "set": []
     },
+    "entranceSoundUpdated": {
+      "invalidate": [],
+      "remove": [],
+      "reset": [],
+      "set": []
+    },
     "friendRemoved": {
       "invalidate": [
         "friendsControllerGetFriends",
