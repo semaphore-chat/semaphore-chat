@@ -14,7 +14,7 @@ import type { Span } from '../../types/message.type';
 import { logger } from '../../utils/logger';
 import { emitSend, SocketNotConnectedError, waitForConnection, type SendResult } from '../../utils/sendAck';
 import { getAccessTokenUserId } from '../../utils/tokenService';
-import { getE2eeSnapshot } from '../device';
+import type { ChatView } from '../device/snapshot';
 import type { Release } from '../rules';
 import { ReadableLeave } from './withoutEngine';
 
@@ -143,20 +143,13 @@ export function emitDm(leave: ReadableLeave, socket: Socket, payload: object): P
   return overSocket(socket, payload);
 }
 
-/** A group's message. A chat this device knows as a DM of two is not a group, whatever anyone says. */
-export function postGroup(socket: Socket, payload: { readonly directMessageGroupId?: string | null }): Promise<SendResult> {
-  const snapshot = getE2eeSnapshot();
-  const chat = payload.directMessageGroupId ?? '';
-  if (chat in (snapshot.leader ?? snapshot).chats) {
-    return Promise.resolve({ success: false, error: new ChatEncryptedError("Couldn't send.") });
-  }
+/** A group's message. The caller knows it for a group: a chat of two the device holds is never one. */
+export function postGroup(socket: Socket, payload: object): Promise<SendResult> {
   return overSocket(socket, payload);
 }
 
 /** Throws unless the chat is, as far as this device knows, plainly readable. */
-export function assertReadableDm(chat: string, message?: string): void {
-  const own = getE2eeSnapshot();
-  const view = (own.leader ?? own).chats[chat];
+export function assertReadableDm(view: ChatView | undefined, message?: string): void {
   if (!view) return;
   if (view.mode !== 'readable' || view.turning === 'on' || view.finishing) throw new ChatEncryptedError(message);
 }

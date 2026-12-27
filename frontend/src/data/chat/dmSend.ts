@@ -376,7 +376,7 @@ async function guard(chat: string, message?: string): Promise<void> {
   }
   if (kind?.other) await checked(chat, kind.other);
   if (!viewOf().chats[chat] && viewOf().finishingUnknown) throw new ChatEncryptedError(message);
-  assertReadableDm(chat, message);
+  assertReadableDm(viewOf().chats[chat], message);
 }
 
 /** The chat's records, read once on this connection; given up on after a while. */

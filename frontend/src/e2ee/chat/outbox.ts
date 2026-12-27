@@ -179,6 +179,8 @@ export class Outbox {
 
     let waited = false;
     let limited = false;
+    // Once sealed, or refused as encrypted, whatever a later round says of it
+    let bound = false;
     for (let round = 0; round < MAX_ROUNDS; round++) {
       const asked = await host.step(until, async () => {
         const gate = await host.commit((state) => outgoing(state, id, Math.floor(Date.now() / 1000)));
@@ -189,10 +191,11 @@ export class Outbox {
       if (asked === null) return null;
       const { gate } = asked;
       let { encrypted } = asked;
-      if (gate.kind === 'blocked') return { type: 'blocked', blocked: gate.blocked, encrypted };
+      if (gate.kind === 'blocked') return { type: 'blocked', blocked: gate.blocked, encrypted: encrypted || bound };
       const { plan } = gate;
       const sealed = plan.sealed();
-      encrypted ||= sealed;
+      bound ||= sealed;
+      encrypted ||= bound;
 
       const refuse = async (why: 'files' | 'too_long' | 'no_edit'): Promise<SendAnswer> => {
         await this.change(until, { type: 'done', message: id });
@@ -260,6 +263,7 @@ export class Outbox {
       }
       if (code === 'E2EE_KEY_STALE' || code === 'CHAT_NOT_ENCRYPTED' || code === 'CHAT_ENCRYPTED') {
         const why = code === 'CHAT_ENCRYPTED' ? 'encrypted' : 'stale';
+        bound ||= code === 'CHAT_ENCRYPTED';
         await this.change(until, { type: 'refused', message: id, why });
         if (!(await this.refreshed(request, until))) return null;
         continue;
