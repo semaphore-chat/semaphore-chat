@@ -4,7 +4,7 @@ import Img from './Img.astro';
 import { picture, videos } from '../lib/pics';
 interface Props { game: string; alt: string }
 const { game, alt } = Astro.props;
-const still = ['shooter', 'kart'].includes(game) ? `video/${game}` : game;
+const still = ['shooter', 'kart', 'cave'].includes(game) ? `video/${game}` : game;
 const sources = videos(game);
 ---
 <Img name={still} alt={alt} now />{sources.length > 0 && <video class="scv" muted loop playsinline preload="none" data-poster={picture(still).src} aria-hidden="true" tabindex="-1">{sources.map((s) => <source data-src={s.src} type={s.type} />)}</video>}
