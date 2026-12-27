@@ -1,4 +1,8 @@
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+} from '@nestjs/common';
 import { e2ee, ErrorCode, ServerEvents } from '@semaphore-chat/shared';
 import { DatabaseService } from '@/database/database.service';
 import { InstanceService } from '@/instance/instance.service';
@@ -324,6 +328,267 @@ describe('E2eeService', () => {
         service.createList(USER_ID, 'session-1', { entries: b64(list.bytes) }),
       ).rejects.toBeInstanceOf(BadRequestException);
       expect(db.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('stores an older generation while changing no device, session, note or event', async () => {
+      const newest = new TestListBuilder(USER_ID, 100)
+        .first(createDevice())
+        .build();
+      const oldDevice = createDevice();
+      const older = new TestListBuilder(USER_ID, 99)
+        .first(oldDevice)
+        .add(oldDevice, createDevice())
+        .build();
+      db.e2eeDeviceList.findFirst.mockResolvedValue(listRow(newest));
+      tx.e2eeDevice.findFirst.mockResolvedValue({ id: 'device-1' });
+      tx.$queryRaw
+        .mockResolvedValueOnce([{ id: USER_ID }])
+        .mockResolvedValueOnce([listRow(newest)])
+        .mockResolvedValueOnce([{ total: 100n }]);
+      tx.e2eeDeviceList.findUnique.mockResolvedValue(null);
+      tx.e2eeDeviceList.count.mockResolvedValue(1);
+      tx.e2eeDeviceList.create.mockResolvedValue({ id: 'list-old' });
+
+      const head = await service.createList(USER_ID, 'session-1', {
+        entries: b64(older.bytes),
+      });
+
+      expect(head).toEqual({
+        userId: USER_ID,
+        generation: 100,
+        number: 1,
+        head: b64(newest.head),
+        sessionUnknown: [],
+      });
+      expect(tx.e2eeDeviceList.findUnique).toHaveBeenCalledWith({
+        where: {
+          userId_generation: { userId: USER_ID, generation: 99n },
+        },
+      });
+      expect(tx.e2eeDeviceList.create).toHaveBeenCalledWith({
+        data: {
+          userId: USER_ID,
+          generation: 99n,
+          entries: Uint8Array.from(older.bytes),
+          number: 2n,
+          head: Uint8Array.from(older.head),
+          identity: Uint8Array.from(older.identity),
+        },
+      });
+      expect(tx.e2eeDevice.findMany).not.toHaveBeenCalled();
+      expect(tx.e2eeDevice.createMany).not.toHaveBeenCalled();
+      expect(tx.e2eeDevice.update).not.toHaveBeenCalled();
+      expect(authService.revokeSessionInTransaction).not.toHaveBeenCalled();
+      expect(
+        authService.revokeAllOtherSessionsInTransaction,
+      ).not.toHaveBeenCalled();
+      expect(websocketService.sendToRoom).not.toHaveBeenCalled();
+      expect(websocketService.sendToRooms).not.toHaveBeenCalled();
+    });
+
+    it('answers an older repeat or beginning with the newest head and writes nothing', async () => {
+      const newest = new TestListBuilder(USER_ID, 100)
+        .first(createDevice())
+        .build();
+      const oldDevice = createDevice();
+      const stored = new TestListBuilder(USER_ID, 99)
+        .first(oldDevice)
+        .add(oldDevice, createDevice())
+        .build();
+      const beginning = new TestListBuilder(USER_ID, 99)
+        .first(oldDevice)
+        .build();
+      db.e2eeDeviceList.findFirst.mockResolvedValue(listRow(newest));
+      tx.e2eeDevice.findFirst.mockResolvedValue({ id: 'device-1' });
+      tx.$queryRaw
+        .mockResolvedValueOnce([{ id: USER_ID }])
+        .mockResolvedValueOnce([listRow(newest)])
+        .mockResolvedValueOnce([{ id: USER_ID }])
+        .mockResolvedValueOnce([listRow(newest)]);
+      tx.e2eeDeviceList.findUnique.mockResolvedValue({
+        ...listRow(stored),
+        id: 'list-old',
+      });
+      const expected = {
+        userId: USER_ID,
+        generation: 100,
+        number: 1,
+        head: b64(newest.head),
+        sessionUnknown: [],
+      };
+
+      await expect(
+        service.createList(USER_ID, 'session-1', {
+          entries: b64(stored.bytes),
+        }),
+      ).resolves.toEqual(expected);
+      await expect(
+        service.createList(USER_ID, 'session-1', {
+          entries: b64(beginning.bytes),
+        }),
+      ).resolves.toEqual(expected);
+      expect(tx.e2eeDeviceList.update).not.toHaveBeenCalled();
+      expect(tx.e2eeDeviceList.create).not.toHaveBeenCalled();
+      expect(tx.e2eeDevice.findMany).not.toHaveBeenCalled();
+      expect(websocketService.sendToRoom).not.toHaveBeenCalled();
+      expect(websocketService.sendToRooms).not.toHaveBeenCalled();
+    });
+
+    it('extends an older row that starts with the stored one and still answers the newest head', async () => {
+      const newest = new TestListBuilder(USER_ID, 100)
+        .first(createDevice())
+        .build();
+      const oldDevice = createDevice();
+      const stored = new TestListBuilder(USER_ID, 99).first(oldDevice).build();
+      const longer = new TestListBuilder(USER_ID, 99)
+        .first(oldDevice)
+        .add(oldDevice, createDevice())
+        .build();
+      db.e2eeDeviceList.findFirst.mockResolvedValue(listRow(newest));
+      tx.e2eeDevice.findFirst.mockResolvedValue({ id: 'device-1' });
+      tx.$queryRaw
+        .mockResolvedValueOnce([{ id: USER_ID }])
+        .mockResolvedValueOnce([listRow(newest)])
+        .mockResolvedValueOnce([{ total: 100n }]);
+      tx.e2eeDeviceList.findUnique.mockResolvedValue({
+        ...listRow(stored),
+        id: 'list-old',
+      });
+
+      const head = await service.createList(USER_ID, 'session-1', {
+        entries: b64(longer.bytes),
+      });
+
+      expect(head).toEqual({
+        userId: USER_ID,
+        generation: 100,
+        number: 1,
+        head: b64(newest.head),
+        sessionUnknown: [],
+      });
+      expect(tx.e2eeDeviceList.update).toHaveBeenCalledWith({
+        where: { id: 'list-old' },
+        data: {
+          entries: Uint8Array.from(longer.bytes),
+          number: 2n,
+          head: Uint8Array.from(longer.head),
+        },
+      });
+      expect(tx.e2eeDeviceList.create).not.toHaveBeenCalled();
+      expect(tx.e2eeDevice.findMany).not.toHaveBeenCalled();
+      expect(websocketService.sendToRooms).not.toHaveBeenCalled();
+    });
+
+    it('refuses a fork of an older row with that row’s head', async () => {
+      const newest = new TestListBuilder(USER_ID, 100)
+        .first(createDevice())
+        .build();
+      const oldDevice = createDevice();
+      const stored = new TestListBuilder(USER_ID, 99)
+        .first(oldDevice)
+        .add(oldDevice, createDevice())
+        .build();
+      const forked = new TestListBuilder(USER_ID, 99)
+        .first(oldDevice)
+        .add(oldDevice, createDevice())
+        .build();
+      db.e2eeDeviceList.findFirst.mockResolvedValue(listRow(newest));
+      tx.e2eeDevice.findFirst.mockResolvedValue({ id: 'device-1' });
+      tx.$queryRaw
+        .mockResolvedValueOnce([{ id: USER_ID }])
+        .mockResolvedValueOnce([listRow(newest)]);
+      tx.e2eeDeviceList.findUnique.mockResolvedValue({
+        ...listRow(stored),
+        id: 'list-old',
+      });
+
+      let error: unknown;
+      try {
+        await service.createList(USER_ID, 'session-1', {
+          entries: b64(forked.bytes),
+        });
+      } catch (caught) {
+        error = caught;
+      }
+
+      expect(error).toBeInstanceOf(ConflictException);
+      expect((error as ConflictException).getResponse()).toMatchObject({
+        statusCode: 409,
+        errorCode: ErrorCode.CONFLICT,
+        generation: 99,
+        number: 2,
+        head: b64(stored.head),
+      });
+      expect(tx.e2eeDeviceList.update).not.toHaveBeenCalled();
+      expect(tx.e2eeDeviceList.create).not.toHaveBeenCalled();
+    });
+
+    it('refuses an older list from a session without a listed app device, with the newest head', async () => {
+      const newest = new TestListBuilder(USER_ID, 100)
+        .first(createDevice())
+        .build();
+      const older = new TestListBuilder(USER_ID, 99)
+        .first(createDevice())
+        .build();
+      db.e2eeDeviceList.findFirst.mockResolvedValue(listRow(newest));
+      tx.e2eeDevice.findFirst.mockResolvedValue(null);
+      tx.$queryRaw
+        .mockResolvedValueOnce([{ id: USER_ID }])
+        .mockResolvedValueOnce([listRow(newest)]);
+
+      await expect(
+        service.createList(USER_ID, 'session-1', {
+          entries: b64(older.bytes),
+        }),
+      ).rejects.toMatchObject({
+        response: {
+          errorCode: ErrorCode.CONFLICT,
+          generation: 100,
+          head: b64(newest.head),
+        },
+      });
+      expect(tx.e2eeDevice.findFirst).toHaveBeenCalledWith({
+        where: {
+          userId: USER_ID,
+          sessionId: 'session-1',
+          role: 1,
+          status: 'LISTED',
+        },
+        select: { id: true },
+      });
+      expect(tx.e2eeDeviceList.create).not.toHaveBeenCalled();
+    });
+
+    it('refuses a new older list when the person already has fifty', async () => {
+      const newest = new TestListBuilder(USER_ID, 100)
+        .first(createDevice())
+        .build();
+      const older = new TestListBuilder(USER_ID, 99)
+        .first(createDevice())
+        .build();
+      db.e2eeDeviceList.findFirst.mockResolvedValue(listRow(newest));
+      tx.e2eeDevice.findFirst.mockResolvedValue({ id: 'device-1' });
+      tx.$queryRaw
+        .mockResolvedValueOnce([{ id: USER_ID }])
+        .mockResolvedValueOnce([listRow(newest)]);
+      tx.e2eeDeviceList.findUnique.mockResolvedValue(null);
+      tx.e2eeDeviceList.count.mockResolvedValue(50);
+
+      let error: unknown;
+      try {
+        await service.createList(USER_ID, 'session-1', {
+          entries: b64(older.bytes),
+        });
+      } catch (caught) {
+        error = caught;
+      }
+
+      expect(error).toBeInstanceOf(ConflictException);
+      expect((error as ConflictException).getResponse()).toMatchObject({
+        statusCode: 409,
+        errorCode: ErrorCode.E2EE_LISTS_FULL,
+      });
+      expect(tx.e2eeDeviceList.create).not.toHaveBeenCalled();
     });
   });
 

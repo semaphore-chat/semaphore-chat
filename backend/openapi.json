@@ -9443,6 +9443,7 @@
     },
     "/api/e2ee/lists": {
       "post": {
+        "description": "A list with an older generation than the newest is stored, or makes the stored one longer, only for a session with an app device on the newest list; any other session gets 409 CONFLICT with the newest head. It needs no password and changes no device or session. 409 E2EE_LISTS_FULL when the person has too many lists or list bytes.",
         "operationId": "E2eeController_createList",
         "parameters": [],
         "requestBody": {
@@ -9477,6 +9478,7 @@
             }
           }
         },
+        "summary": "Store a whole signed device list",
         "tags": [
           "E2ee"
         ]
@@ -18762,7 +18764,7 @@
           "entries": {
             "type": "string",
             "maxLength": 524288,
-            "description": "The whole list: all entries one after another, base64url without padding."
+            "description": "The whole list: all entries one after another, base64url without padding. One with an older generation than the newest is taken only from a session with an app device on the newest list."
           },
           "password": {
             "type": "string",
@@ -22475,7 +22477,8 @@
           "E2EE_OFF",
           "CUSTOM_LINK_TAKEN",
           "CUSTOM_LINK_NO_SIGN_UP",
-          "E2EE_KEY_STALE"
+          "E2EE_KEY_STALE",
+          "E2EE_LISTS_FULL"
         ]
       },
       "SendAckErrorDto": {

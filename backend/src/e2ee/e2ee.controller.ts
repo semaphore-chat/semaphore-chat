@@ -13,7 +13,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import { ApiOkResponse } from '@nestjs/swagger';
+import { ApiOkResponse, ApiOperation } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { ErrorCode } from '@semaphore-chat/shared';
 import { AuthenticatedRequest } from '@/types';
@@ -85,6 +85,11 @@ export class E2eeController {
   @Post('lists')
   @HttpCode(HttpStatus.OK)
   @Throttle(NEW_LIST_LIMIT)
+  @ApiOperation({
+    summary: 'Store a whole signed device list',
+    description:
+      'A list with an older generation than the newest is stored, or makes the stored one longer, only for a session with an app device on the newest list; any other session gets 409 CONFLICT with the newest head. It needs no password and changes no device or session. 409 E2EE_LISTS_FULL when the person has too many lists or list bytes.',
+  })
   @ApiOkResponse({ type: EeListHeadDto })
   @CheckedElsewhere(
     'own list only; a higher generation proves the caller’s identity',

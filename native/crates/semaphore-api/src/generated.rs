@@ -8343,7 +8343,11 @@ impl Client {
             _ => Err(Error::UnexpectedResponse(response)),
         }
     }
-    /**Sends a `POST` request to `/api/e2ee/lists`
+    /**Store a whole signed device list
+
+    A list with an older generation than the newest is stored, or makes the stored one longer, only for a session with an app device on the newest list; any other session gets 409 CONFLICT with the newest head. It needs no password and changes no device or session. 409 E2EE_LISTS_FULL when the person has too many lists or list bytes.
+
+    Sends a `POST` request to `/api/e2ee/lists`
 
     */
     pub async fn e2ee_controller_create_list<'a>(
