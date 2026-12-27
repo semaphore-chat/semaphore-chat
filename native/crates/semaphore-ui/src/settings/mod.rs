@@ -21,14 +21,12 @@
 
 pub(crate) mod appearance;
 mod camera_test;
-mod change_server;
-#[cfg(test)]
-mod change_server_tests;
 mod desktop;
 pub mod key_capture;
 mod language;
 mod notice;
 mod privacy;
+mod server_dialogs;
 mod sessions;
 mod shell;
 mod show_code;
@@ -40,11 +38,14 @@ mod voice;
 
 pub use appearance::{accent_name, base_presets, input_of, picked_themes, theme_input};
 pub use camera_test::{CameraTestEvent, CameraTestState};
-pub use change_server::{ChangeServerDialog, ChangeServerEvent, ChangeServerPhase};
 pub use key_capture::{Capture, ptt_key_from, ptt_key_label};
 pub use language::{LanguageEvent, LanguageSettings, LanguageState};
 pub use notice::{SettingsNotice, settings_notice};
 pub use privacy::REMOTE_CONTENT_DESCRIPTION;
+pub use server_dialogs::{
+    ChooseServerDialog, ChooseServerEvent, REMOVE_NOT_HEARD, REMOVE_UNREACHABLE,
+    RemoveServerDialog, RemoveServerEvent, ServerNameDialog, ServerNameEvent, remove_server_text,
+};
 pub use sessions::{session_details, session_device_name};
 pub use shell::SettingsNav;
 pub use show_code::ShowCodeEvent;
@@ -137,6 +138,10 @@ pub enum ServerPage {
     Tab(SettingsTab),
     /// Its sign-in screen, when it is signed out.
     SignIn,
+    /// "Name and address".
+    Name,
+    /// "Remove this server".
+    Remove,
 }
 
 /// One server's group in the settings list.
@@ -163,6 +168,8 @@ pub enum SettingsShellEvent {
     /// A server's page was picked that this screen doesn't hold: another server's, your
     /// profile or a sign-in. The owner shows that server and opens it there.
     OpenServer { server: ServerId, page: ServerPage },
+    /// "Add a server", at the foot of the grouped list.
+    AddServer,
     /// The user picked a tab: the owner keeps it in the route.
     TabChanged(SettingsTab),
     /// The close button: the owner leaves the route.
@@ -813,8 +820,12 @@ pub enum DesktopAppEvent {
     SetCloseToTray(bool),
     /// "Open semaphore:// links with this app": register on start, or take the registration away.
     SetOpenLinks(bool),
-    /// "Change server": the owner shows its server picker.
-    ChangeServer,
+    /// "Add a server": the owner shows the connect step over the app.
+    AddServer,
+    /// "Name and address" of the server on screen.
+    RenameServer,
+    /// "Remove this server": the owner asks first.
+    RemoveServer,
     /// W13: "Check for updates".
     CheckForUpdates,
     /// "Check for updates automatically".

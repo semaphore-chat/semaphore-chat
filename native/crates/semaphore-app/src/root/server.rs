@@ -1,13 +1,5 @@
-//! Changing server, from Settings and from the sign-in screen.
-//!
-//! **Settings.** The "Change server" dialog (`semaphore_ui::settings::ChangeServerDialog`) tests
-//! the address first, with `Core::test_server`, which touches nothing of the session. Only a
-//! server that answered, and a person who has not cancelled since, goes on: the attempt number is
-//! checked again right before signing out, which is the same `Core::sign_out` the account menu's
-//! Log Out runs (it leaves a call and tells the old server), with no "you were signed out"
-//! notice. Once that has finished, `Core::adopt_server` moves core to the new server, which it
-//! refuses while a session is live. From the first sign-out step on, the dialog can't be
-//! cancelled and shows as busy. The same address as the one in use saves the name and closes.
+//! Changing the address of the only server, from the sign-in screen, and renaming it. With
+//! several, or from Settings, servers are added and removed instead (`manage`).
 //!
 //! **The sign-in screen.** "Change server" opens the connect step with the address filled in and
 //! "Cancel" (when there is a server to go back to). It tests with `Core::test_server` and only
@@ -21,22 +13,14 @@ use crate::settings::SavedServerName;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::CoreError;
-use semaphore_core::links::{ServerScheme, canonical_server_url, split_server_input};
 use semaphore_core::model::{ProbeOutcome, ServerInfo};
-use semaphore_ui::auth::{
-    AuthScreen, AuthStep, SETUP_NEEDED_NOTICE, clean_server_name, probe_problem_text,
-};
-use semaphore_ui::settings::{ChangeServerDialog, ChangeServerEvent, ChangeServerPhase};
-
-/// What the dialog says when the sign-out itself failed.
-pub(super) const SIGN_OUT_FAILED: &str = "Couldn't sign out of the current server. Try again.";
+use semaphore_ui::auth::{AuthScreen, AuthStep, clean_server_name, probe_problem_text};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum Phase {
     #[default]
     Idle,
     Testing,
-    SigningOut,
 }
 
 /// One change of server in flight, and which attempt is the wanted one. Every answer that comes
@@ -58,18 +42,13 @@ impl Switch {
         Some(self.attempt)
     }
 
-    /// The person gave up. `false` once the sign-out has started: there is no way back from it.
-    pub(super) fn cancel(&mut self) -> bool {
-        if self.phase == Phase::SigningOut {
-            return false;
-        }
+    /// The person gave up.
+    pub(super) fn cancel(&mut self) {
         self.phase = Phase::Idle;
         self.attempt += 1;
-        true
     }
 
-    /// The test came back without a server to go to (or, for the connect step, with the one to
-    /// adopt right now). `false`: it was cancelled meanwhile.
+    /// The test came back. `false`: it was cancelled meanwhile.
     pub(super) fn end(&mut self, attempt: u64) -> bool {
         if attempt != self.attempt || self.phase != Phase::Testing {
             return false;
@@ -77,125 +56,15 @@ impl Switch {
         self.phase = Phase::Idle;
         true
     }
-
-    /// The test found a server: checked once more, right before the first thing that changes the
-    /// session, which is then under way and can't be cancelled.
-    pub(super) fn commit(&mut self, attempt: u64) -> bool {
-        if attempt != self.attempt || self.phase != Phase::Testing {
-            return false;
-        }
-        self.phase = Phase::SigningOut;
-        true
-    }
-
-    /// The change is over, one way or the other.
-    pub(super) fn done(&mut self) {
-        self.phase = Phase::Idle;
-        self.attempt += 1;
-    }
-
-    #[cfg(test)]
-    pub(super) fn signing_out(&self) -> bool {
-        self.phase == Phase::SigningOut
-    }
-}
-
-/// What typing an address in the dialog does.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Plan {
-    /// It is the server in use: only the name can change.
-    SameServer,
-    Test,
-}
-
-/// The origin core would use for `url`, whatever way it is spelled.
-fn canonical(url: &str) -> Option<String> {
-    canonical_server_url(&split_server_input(url, ServerScheme::Https)).ok()
-}
-
-pub(super) fn plan(current: Option<&str>, typed: &str) -> Plan {
-    match (current.and_then(canonical), canonical(typed)) {
-        (Some(current), Some(typed)) if current == typed => Plan::SameServer,
-        _ => Plan::Test,
-    }
-}
-
-/// What the test's answer means for the change.
-#[derive(Debug, PartialEq)]
-pub(super) enum Tested {
-    /// Cancelled meanwhile: nothing of it applies.
-    Dropped,
-    /// Stay where we are and say why.
-    Show(String),
-    /// Sign out of the old server, then move to this one.
-    SignOut(Box<ServerInfo>),
-}
-
-pub(super) fn after_test(
-    switch: &mut Switch,
-    attempt: u64,
-    answer: Result<ProbeOutcome, CoreError>,
-) -> Tested {
-    let (message, info) = match answer {
-        Ok(ProbeOutcome::Ok { info }) if info.needs_setup => {
-            (Some(SETUP_NEEDED_NOTICE.to_owned()), Some(info))
-        }
-        Ok(ProbeOutcome::Ok { info }) => (None, Some(info)),
-        Ok(other) => (probe_problem_text(&other), None),
-        Err(error) => (Some(format!("Couldn't reach that server: {error}")), None),
-    };
-    match (message, info) {
-        (None, Some(info)) => {
-            if switch.commit(attempt) {
-                Tested::SignOut(Box::new(info))
-            } else {
-                Tested::Dropped
-            }
-        }
-        (message, _) => {
-            if switch.end(attempt) {
-                Tested::Show(message.unwrap_or_default())
-            } else {
-                Tested::Dropped
-            }
-        }
-    }
-}
-
-/// What the end of the sign-out means for the change.
-#[derive(Debug, PartialEq)]
-pub(super) enum SignedOut {
-    /// Signed out: move core to the new server.
-    Adopt,
-    /// Still signed in to the old server: say so, and adopt nothing.
-    Show(&'static str),
-}
-
-pub(super) fn after_sign_out(switch: &mut Switch, result: &Result<(), CoreError>) -> SignedOut {
-    switch.done();
-    match result {
-        Ok(()) => SignedOut::Adopt,
-        Err(_) => SignedOut::Show(SIGN_OUT_FAILED),
-    }
 }
 
 /// What the app keeps about changing server.
 #[derive(Default)]
 pub(super) struct ServerChange {
-    /// The dialog's change.
-    switch: Switch,
     /// The connect step's test.
     connect: Switch,
-    dialog: Option<Entity<ChangeServerDialog>>,
-    _subscription: Option<Subscription>,
     /// The name typed for the server being signed in to, until `remember_server` saves it.
     named: Option<String>,
-}
-
-impl ServerChange {
-    pub(super) fn dialog(&self) -> Option<Entity<ChangeServerDialog>> {
-        self.dialog.clone()
-    }
 }
 
 impl AppRoot {
@@ -235,97 +104,24 @@ impl AppRoot {
         self.update_settings(cx, |settings| settings.server_name = Some(saved));
     }
 
-    // ---- The dialog in Settings. ----
-
-    /// Each server is pinned to its address: with several, "Change server" says so and does
-    /// nothing, wherever it is pressed. Adding and removing them is its own screen.
-    pub(super) fn refuse_change_server(&mut self, cx: &mut Context<Self>) -> bool {
-        if !self.has_several() {
-            return false;
-        }
-        let message = "Changing a server's address isn't possible with several servers";
-        self.toasts()
-            .show(semaphore_ui::kit::ToastRequest::new(message), cx);
-        true
+    /// Whether the server on screen's address can still be changed: the only one there is, on the
+    /// stack core can move. Otherwise it is removed and another added.
+    pub(super) fn can_change_server(&self, cx: &App) -> bool {
+        !self.has_several() && self.services(cx).is_some_and(|services| services.movable)
     }
 
-    /// "Change server" in Settings › Desktop app.
-    pub(super) fn open_change_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.server_change.dialog.is_some() {
-            return;
-        }
-        if self.refuse_change_server(cx) {
-            return;
-        }
-        let Some(url) = self
-            .services(cx)
-            .and_then(|services| services.backend.server_url())
-        else {
-            return;
-        };
-        let label = self.saved_server_label(&url);
-        let name = self.settings.get().name_for(&url).map(str::to_owned);
-        let dialog = cx.new(|cx| ChangeServerDialog::new(label, &url, name.as_deref(), window, cx));
-        self.server_change._subscription = Some(cx.subscribe_in(
-            &dialog,
-            window,
-            |root, _, event: &ChangeServerEvent, window, cx| match event.clone() {
-                ChangeServerEvent::Cancel => root.close_change_server(cx),
-                ChangeServerEvent::Submit { url, name } => {
-                    root.submit_change_server(url, name, window, cx)
-                }
-            },
-        ));
-        self.server_change.dialog = Some(dialog);
-        cx.notify();
-    }
-
-    /// Closes the dialog, unless the sign-out is already under way. A test still running is
-    /// dropped: its answer finds another attempt number.
-    pub(super) fn close_change_server(&mut self, cx: &mut Context<Self>) {
-        if self.server_change.dialog.is_some() && self.server_change.switch.cancel() {
-            self.server_change.dialog = None;
-            self.server_change._subscription = None;
-            cx.notify();
-        }
-    }
-
-    fn submit_change_server(
+    /// "Change server" where the address can't change: asks about removing this one instead.
+    pub(super) fn refuse_change_server(
         &mut self,
-        url: String,
-        name: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
-        let Some(services) = self.services(cx) else {
-            return;
-        };
-        let current = services.backend.server_url();
-        if plan(current.as_deref(), &url) == Plan::SameServer {
-            if let Some(current) = current {
-                self.rename_server(current, name, cx);
-            }
-            self.close_change_server(cx);
-            return;
+    ) -> bool {
+        if self.can_change_server(cx) {
+            return false;
         }
-        let Some(attempt) = self.server_change.switch.begin() else {
-            return;
-        };
-        if let Some(dialog) = &self.server_change.dialog {
-            dialog.update(cx, |dialog, cx| {
-                dialog.set_phase(ChangeServerPhase::Testing, cx)
-            });
-        }
-        let (core, exec) = (services.core.clone(), services.exec.clone());
-        self.run_for_server(
-            &exec,
-            window,
-            cx,
-            async move { core.test_server(url).await },
-            move |this, answer, window, cx| {
-                this.change_server_tested(attempt, name, answer, window, cx)
-            },
-        );
+        let id = self.server_id(cx);
+        self.open_remove_server(&id, window, cx);
+        true
     }
 
     /// The server in use keeps its address and gets this name, or none.
@@ -361,92 +157,6 @@ impl AppRoot {
         self.refresh_desktop_tab(cx);
     }
 
-    fn change_server_tested(
-        &mut self,
-        attempt: u64,
-        name: Option<String>,
-        answer: Result<ProbeOutcome, CoreError>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let dialog = self.server_change.dialog.clone();
-        let info = match after_test(&mut self.server_change.switch, attempt, answer) {
-            Tested::Dropped => return,
-            Tested::Show(message) => {
-                if let Some(dialog) = dialog {
-                    dialog.update(cx, |dialog, cx| dialog.show_error(message, cx));
-                }
-                return;
-            }
-            Tested::SignOut(info) => *info,
-        };
-        let Some(services) = self.services(cx) else {
-            return;
-        };
-        let (core, exec) = (services.core.clone(), services.exec.clone());
-        // The sign-in screen that follows the sign-out is for the new server, whichever of the
-        // two (the session ending, this) the screens notice first.
-        let before = (self.server.clone(), self.server_info.clone());
-        let label = self.chosen_label(&info, name.as_deref());
-        self.server = Some((info.url.clone(), label));
-        self.server_info = Some(info.clone());
-        if let Some(dialog) = dialog {
-            dialog.update(cx, |dialog, cx| {
-                dialog.set_phase(ChangeServerPhase::SigningOut, cx)
-            });
-        }
-        self.run_for_server(
-            &exec,
-            window,
-            cx,
-            async move { core.sign_out().await },
-            move |this, result, _, cx| {
-                this.change_server_signed_out(info, name, before, result, cx)
-            },
-        );
-        cx.notify();
-    }
-
-    fn change_server_signed_out(
-        &mut self,
-        info: ServerInfo,
-        name: Option<String>,
-        before: (Option<(String, String)>, Option<ServerInfo>),
-        result: Result<(), CoreError>,
-        cx: &mut Context<Self>,
-    ) {
-        match after_sign_out(&mut self.server_change.switch, &result) {
-            SignedOut::Adopt => {
-                // Before the server changes, so the list's entry for the one left says so.
-                if let (Some(services), Some((old, _))) = (self.services(cx), &before.0) {
-                    let (data_dir, old) = (services.data_dir.clone(), old.clone());
-                    self.list_job(
-                        move || {
-                            semaphore_core::servers::record_sign_out(&data_dir, &old);
-                        },
-                        cx,
-                    );
-                }
-                if let Some(core) = self.core(cx) {
-                    core.adopt_server(info);
-                }
-                // Not before: until the sign-out is over, what is saved belongs to the old server.
-                self.server_change.named = name;
-                self.server_change.dialog = None;
-                self.server_change._subscription = None;
-                self.shown = None;
-            }
-            SignedOut::Show(message) => {
-                log::warn!("changing server, signing out: {}", result.err().unwrap());
-                (self.server, self.server_info) = before;
-                if let Some(dialog) = self.server_change.dialog.clone() {
-                    dialog.update(cx, |dialog, cx| dialog.show_error(message.to_owned(), cx));
-                }
-            }
-        }
-        cx.notify();
-    }
-
     // ---- The connect step of the sign-in screen. ----
 
     /// The sign-in screen's "Change server": the connect step, with the address of the server in
@@ -457,7 +167,7 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.refuse_change_server(cx) {
+        if self.refuse_change_server(window, cx) {
             return;
         }
         // A sign-in still on its way would end on the server being left.
@@ -517,13 +227,6 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // An address another server already has opens that one.
-        if self.has_several()
-            && let Some(other) = self.open_server_at(&url, cx)
-        {
-            self.show_server(&other, window, cx);
-            return;
-        }
         let Some(services) = self.services(cx) else {
             return;
         };

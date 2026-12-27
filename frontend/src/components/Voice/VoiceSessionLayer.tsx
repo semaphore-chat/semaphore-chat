@@ -5,6 +5,7 @@ import { VoiceTestHooks } from "../../features/voice/VoiceTestHooks";
 // Direct imports, not the `./index` barrel: it re-exports components with
 // runtime livekit-client imports (livekit-client stays out of the first load).
 import { AudioRenderer } from "./AudioRenderer";
+import { useEntranceWhileJoining } from "../../hooks/useEntranceWhileJoining";
 import { useVoiceConnection } from "../../hooks/useVoiceConnection";
 import { logger } from "../../utils/logger";
 import { voiceSessionEffectsChunk } from "./voiceSessionEffectsChunk";
@@ -94,6 +95,11 @@ const VoiceSessionEffectsGate: React.FC = () => {
   );
 };
 
+const EntranceWhileJoining: React.FC = () => {
+  useEntranceWhileJoining();
+  return null;
+};
+
 /**
  * Everything a call needs that is not on screen, mounted once above the
  * screens (shell/AppShell), so that changing screen or width never touches the call:
@@ -117,6 +123,7 @@ export const VoiceSessionLayer: React.FC<{ children: React.ReactNode }> = ({ chi
       {children}
       <AudioRenderer />
       <VoiceSessionEffectsGate />
+      <EntranceWhileJoining />
     </VoiceEventLogProvider>
   </TrackSubscriptionProvider>
 );

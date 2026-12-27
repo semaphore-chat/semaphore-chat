@@ -237,7 +237,7 @@ fn a_signed_in_data_folder_stays_signed_in_and_the_list_follows_the_session(
     assert_eq!(list.servers.len(), 1);
     assert_eq!(list.servers[0].url, other_url);
     assert!(list.servers[0].legacy);
-    assert_ne!(list.servers[0].id, id);
+    assert_eq!(list.servers[0].id, id, "the app goes on under the same id");
     app.until(cx, "last-server", |_| {
         read_last_server(&app.dir).as_deref() == Some(other_url.as_str())
     });

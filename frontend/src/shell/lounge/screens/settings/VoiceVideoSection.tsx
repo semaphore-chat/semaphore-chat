@@ -89,6 +89,8 @@ export interface VoiceVideoSectionViewProps {
   onSetMicQuality(quality: MicQuality): void;
   soundboardVolume: number;
   onSetSoundboardVolume(volume: number): void;
+  entranceSoundsOn: boolean;
+  onSetEntranceSoundsOn(enabled: boolean): void;
   previewCamera: boolean;
   onToggleCameraPreview(): void;
   /** The preview's capture, once the camera answers. */
@@ -141,6 +143,8 @@ export function VoiceVideoSectionView({
   onSetMicQuality,
   soundboardVolume,
   onSetSoundboardVolume,
+  entranceSoundsOn,
+  onSetEntranceSoundsOn,
   previewCamera,
   onToggleCameraPreview,
   cameraStream,
@@ -322,6 +326,12 @@ export function VoiceVideoSectionView({
           onChange={onSetSoundboardVolume}
           formatValue={(value) => (value === 0 ? 'Off' : `${value}%`)}
         />
+        <Switch
+          checked={entranceSoundsOn}
+          onChange={onSetEntranceSoundsOn}
+          label="Play entrance sounds"
+          description={'Sounds people picked for when they join. To silence one person, use "Mute soundboard" in their menu.'}
+        />
       </SettingsGroup>
 
       <SettingsGroup title="Video">
@@ -434,6 +444,8 @@ export function VoiceVideoSection(): JSX.Element {
       onSetMicQuality={prefs.setMicQuality}
       soundboardVolume={prefs.soundboardVolume}
       onSetSoundboardVolume={prefs.setSoundboardVolume}
+      entranceSoundsOn={prefs.entranceSoundsOn}
+      onSetEntranceSoundsOn={prefs.setEntranceSoundsOn}
       previewCamera={previewCamera}
       onToggleCameraPreview={() => setPreviewCamera((previewing) => !previewing)}
       cameraStream={preview.stream}

@@ -1,7 +1,7 @@
 /**
  * The stage's soundboard (`shell/lounge/screens/room/RoomSoundboard`): the kit's labelled PickerGrid — the sound's
  * emoji (or a speaker when it has none) over its name — and the LoadState faces it shares with the Lounge's other
- * screens: loading, empty, error with Try again, many sounds, long names, light.
+ * screens: loading, empty, error with Try again, many sounds, long names, light. "Entrance sound" sits at the foot.
  */
 import type { JSX } from 'react';
 import { RoomSoundboardView } from '../../shell/lounge/screens/room/RoomSoundboard';
@@ -59,6 +59,7 @@ function Board({
           blockedReason={blockedReason}
           coolingDown={coolingDown}
           playingSoundId={playingSoundId}
+          onEntranceSound={noop}
         />
       </ChatColumn>
     </KitStage>

@@ -16,6 +16,12 @@ export const BADGE_MIN_MS = 2_000;
 export const MAX_SOUNDS = 8;
 /** The upload limit of a sound's length: how long your own stays stoppable when its length is not known here. */
 export const MAX_SOUND_MS = 30_000;
+/** An entrance is heard for this long: the server stops it then. */
+export const ENTRANCE_MAX_MS = 6_000;
+/** An entrance that arrived while you were still joining is played up to this long after it arrived. */
+export const ENTRANCE_WAIT_MS = 8_000;
+/** How many play ids are remembered, so an event delivered twice plays once. */
+export const SEEN_PLAYS = 64;
 
 export interface SoundOutput<Clip> {
   load(fileId: string): Promise<Clip>;
@@ -35,6 +41,8 @@ export interface SoundPrefs {
   muted(userId: string): boolean;
   /** Your voice volume for this person, 0 to 200. */
   userPercent(userId: string): number;
+  /** "Play entrance sounds". */
+  entrances(): boolean;
 }
 
 export interface SoundBadge {
@@ -56,6 +64,11 @@ export interface PlayOptions {
   own?: boolean;
   /** `carrier: 'track'`: your own track play elsewhere; the entry lasts until it ends, and removing it stops it. */
   track?: { ended: Promise<unknown>; stop: () => void };
+  /**
+   * An entrance held during the join, played from the start: the server's stop is timed for those who heard it at
+   * once, so it is cut here instead, after `ENTRANCE_MAX_MS`.
+   */
+  held?: boolean;
 }
 
 /** `failed`: the file could not be fetched or decoded. `badge`: shown but deliberately not played here. */
@@ -76,6 +89,9 @@ interface Entry {
   keepMs: number;
   timer: ReturnType<typeof setTimeout> | undefined;
   stopTrack?: () => void;
+  /** See `PlayOptions.held`. */
+  held: boolean;
+  cutTimer?: ReturnType<typeof setTimeout>;
 }
 
 export class SoundEvents<Clip> {
@@ -83,6 +99,11 @@ export class SoundEvents<Clip> {
   private communityId: string | null = null;
   private selfId: string | null = null;
   private blocked: ReadonlySet<string> = new Set();
+  private peopleBlocked: ReadonlySet<string> = new Set();
+  private readonly seen: string[] = [];
+  /** The channel a join is under way for, and the entrances that arrived for it, by play id. */
+  private joiningId: string | null = null;
+  private readonly held = new Map<string, { payload: SoundboardSoundPlayedPayload; arrived: number }>();
   /** One entry per person: a newer play replaces their last one. Insertion order is age. */
   private readonly entries = new Map<string, Entry>();
   private readonly listeners = new Set<() => void>();
@@ -101,6 +122,27 @@ export class SoundEvents<Clip> {
     this.channelId = channelId;
     this.communityId = communityId;
     this.selfId = selfId;
+    // A microtask later: React may set, clear and set the call again within one commit (StrictMode).
+    if (this.held.size > 0) queueMicrotask(() => this.playHeld());
+  }
+
+  /**
+   * A join of this channel is under way (`null`: none, because you left or it failed). Entrances held for another
+   * channel are dropped.
+   */
+  joining(channelId: string | null): void {
+    if (channelId === null || channelId !== this.joiningId) this.held.clear();
+    this.joiningId = channelId;
+  }
+
+  /**
+   * `soundboardSoundPlayed` while a join is under way: the server plays your entrance a second after LiveKit's join,
+   * which can be before the microphone is open and the call is set. Kept for `setCall`.
+   */
+  hold(payload: SoundboardSoundPlayedPayload): void {
+    const { channelId, playId, entrance } = payload;
+    if (entrance !== true || channelId !== this.joiningId || channelId === this.channelId) return;
+    if (!this.held.has(playId)) this.held.set(playId, { payload, arrived: Date.now() });
   }
 
   /** People you know to be server-muted: their sounds stop, and new ones don't start. */
@@ -109,12 +151,32 @@ export class SoundEvents<Clip> {
     for (const userId of userIds) this.stopUser(userId);
   }
 
-  /** `soundboardSoundPlayed`: your own is ignored (the POST's answer played it). */
-  received(payload: SoundboardSoundPlayedPayload): Promise<PlayResult> {
-    if (this.channelId === null || payload.channelId !== this.channelId || payload.userId === this.selfId) {
+  /** People on your block list: their entrance sounds don't play or show. Their presses are not affected. */
+  setPeopleBlocked(userIds: ReadonlySet<string>): void {
+    this.peopleBlocked = userIds;
+    let changed = false;
+    for (const [userId, entry] of [...this.entries]) {
+      if (entry.payload.entrance && userIds.has(userId)) changed = this.remove(userId) || changed;
+    }
+    if (changed) this.publish();
+  }
+
+  /**
+   * `soundboardSoundPlayed`: your own press is ignored (the POST's answer played it). Your own entrance has no
+   * POST: the event is what plays it.
+   */
+  received(payload: SoundboardSoundPlayedPayload, options: Pick<PlayOptions, 'held'> = {}): Promise<PlayResult> {
+    const { userId, playId } = payload;
+    const own = userId === this.selfId;
+    const entrance = payload.entrance === true;
+    if (this.channelId === null || payload.channelId !== this.channelId || (own && !entrance)) {
       return Promise.resolve('ignored');
     }
-    return this.played(payload);
+    if (this.seen.includes(playId)) return Promise.resolve('ignored');
+    this.seen.push(playId);
+    if (this.seen.length > SEEN_PLAYS) this.seen.shift();
+    if (entrance && !own && this.peopleBlocked.has(userId)) return Promise.resolve('ignored');
+    return this.played(payload, { ...options, own });
   }
 
   async played(payload: SoundboardSoundPlayedPayload, options: PlayOptions = {}): Promise<PlayResult> {
@@ -134,8 +196,9 @@ export class SoundEvents<Clip> {
       minElapsed: false,
       arrived,
       // Everyone else hears your press even when you don't, so Stop must outlast the badge's minimum.
-      keepMs: own && payload.carrier === 'event' ? MAX_SOUND_MS : BADGE_MIN_MS,
+      keepMs: own && payload.carrier === 'event' ? (payload.entrance ? ENTRANCE_MAX_MS : MAX_SOUND_MS) : BADGE_MIN_MS,
       timer: undefined,
+      held: options.held === true,
     };
     this.entries.set(userId, entry);
     this.arm(entry, BADGE_MIN_MS);
@@ -151,8 +214,8 @@ export class SoundEvents<Clip> {
     }
     this.publish();
 
-    // Volume 0, or this person muted: the badge only, and no fetch.
-    if (this.prefs.volume() === 0 || (!own && this.prefs.muted(userId))) return 'badge';
+    // Volume 0, this person muted, or entrance sounds off: the badge only, and no fetch.
+    if (this.prefs.volume() === 0 || (!own && this.prefs.muted(userId)) || this.entranceOff(payload)) return 'badge';
 
     let clip: Clip;
     let audioRuns: boolean;
@@ -179,13 +242,15 @@ export class SoundEvents<Clip> {
     entry.audible = true;
     entry.inOutput = true;
     this.output.start(playId, clip, this.gainFor(entry), () => this.ended(entry));
+    if (entry.held) entry.cutTimer = setTimeout(() => this.drop(entry), ENTRANCE_MAX_MS);
     this.publish();
     return 'played';
   }
 
-  /** Stops only the play named by both `playId` and `userId`. */
+  /** Stops only the play named by both `playId` and `userId`. A held entrance has its own end (`PlayOptions.held`). */
   stopped({ playId, userId }: Pick<SoundboardSoundStoppedPayload, 'playId' | 'userId'>): void {
-    if (this.entries.get(userId)?.payload.playId === playId) this.stopUser(userId);
+    const entry = this.entries.get(userId);
+    if (entry?.payload.playId === playId && !entry.held) this.stopUser(userId);
   }
 
   stopUser(userId: string): void {
@@ -227,6 +292,15 @@ export class SoundEvents<Clip> {
 
   getSnapshot = (): SoundEventsSnapshot => this.snapshot;
 
+  private playHeld(): void {
+    for (const [playId, { payload, arrived }] of [...this.held]) {
+      if (payload.channelId !== this.channelId) continue;
+      this.held.delete(playId);
+      if (Date.now() - arrived <= ENTRANCE_WAIT_MS) void this.received(payload, { held: true });
+    }
+    if (this.joiningId === this.channelId) this.joiningId = null;
+  }
+
   /** Looks at the entry again `at` ms after it arrived: drop it, unless it sounds or is still to be kept. */
   private arm(entry: Entry, at: number): void {
     clearTimeout(entry.timer);
@@ -241,8 +315,13 @@ export class SoundEvents<Clip> {
 
   private gainFor(entry: Entry): number {
     const { userId } = entry.payload;
+    if (this.entranceOff(entry.payload)) return 0;
     if (entry.own) return 1;
     return this.prefs.muted(userId) ? 0 : this.prefs.userPercent(userId) / 100;
+  }
+
+  private entranceOff(payload: SoundboardSoundPlayedPayload): boolean {
+    return payload.entrance === true && !this.prefs.entrances();
   }
 
   private isCurrent(entry: Entry): boolean {
@@ -267,6 +346,7 @@ export class SoundEvents<Clip> {
     if (!entry) return false;
     this.entries.delete(userId);
     clearTimeout(entry.timer);
+    clearTimeout(entry.cutTimer);
     if (entry.inOutput) this.output.stop(entry.payload.playId);
     if (entry.audible) entry.stopTrack?.();
     return true;

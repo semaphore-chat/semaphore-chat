@@ -6,7 +6,7 @@ import { fetchWithSession } from '../../utils/authenticatedFetch';
 import { getApiUrl } from '../../config/env';
 import { logger } from '../../utils/logger';
 import { SoundEvents, type SoundOutput } from './soundEvents';
-import { getSoundboardVolume } from './soundboardVolume';
+import { getEntranceSoundsOn, getSoundboardVolume } from './soundboardVolume';
 import { getStoredVolumePercent, isSoundboardMuted } from './volumeStorage';
 import { TRACK_SOURCE } from './livekitEvents';
 
@@ -75,6 +75,7 @@ export class SoundEventPlayer implements SoundOutput<AudioBuffer> {
   private readonly decoded = new ByteCache<AudioBuffer>(DECODED_LIMIT_BYTES);
   private readonly fetching = new Map<string, Promise<ArrayBuffer>>();
   private masterLevel = 1;
+  private startCount = 0;
   private sinkId = '';
   /** The chosen speaker where AudioContext has no `setSinkId` (Firefox): the master gain plays through this. */
   private speaker: HTMLAudioElement | null = null;
@@ -185,6 +186,7 @@ export class SoundEventPlayer implements SoundOutput<AudioBuffer> {
       onEnded();
     };
     this.playing.set(key, { source, gain });
+    this.startCount += 1;
     source.start();
   }
 
@@ -247,6 +249,11 @@ export class SoundEventPlayer implements SoundOutput<AudioBuffer> {
     this.speaker.play().catch(warn);
   }
 
+  /** How many sounds have started here (the E2E test hook). */
+  starts(): number {
+    return this.startCount;
+  }
+
   /** What is being played right now, 0 to 1 (the E2E test hook). */
   level(): number {
     if (!this.analyser) return 0;
@@ -285,6 +292,7 @@ export const soundEvents = new SoundEvents<AudioBuffer>(
     volume: getSoundboardVolume,
     muted: isSoundboardMuted,
     userPercent: (userId) => getStoredVolumePercent(userId, TRACK_SOURCE.Microphone) ?? 100,
+    entrances: getEntranceSoundsOn,
   },
   (message, error) => logger.warn(`[Soundboard] ${message}`, error),
 );

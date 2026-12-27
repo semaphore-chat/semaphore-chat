@@ -73,6 +73,7 @@ pub struct Header {
     key_id: Hash,
     record: (u32, Hash),
     members: [Member; 2],
+    head_unknown: bool,
 }
 
 fn array<const N: usize>(bytes: &[u8], at: usize) -> [u8; N] {
@@ -124,6 +125,24 @@ impl Header {
 
     /// Read a header in the steps of 2.3.
     pub fn read(bytes: &[u8], context: &HeaderContext<'_>) -> Result<Self, ReadError> {
+        Self::read_steps(bytes, context, false)
+    }
+
+    /// As [`Header::read`], but a header whose writer's own head is on no accepted list is
+    /// returned too if its signature fits a device that an accepted list of the writer names:
+    /// [`Header::head_unknown`] then says so. Such a header opens nothing.
+    pub fn read_with_unknown_head(
+        bytes: &[u8],
+        context: &HeaderContext<'_>,
+    ) -> Result<Self, ReadError> {
+        Self::read_steps(bytes, context, true)
+    }
+
+    fn read_steps(
+        bytes: &[u8],
+        context: &HeaderContext<'_>,
+        unknown_head: bool,
+    ) -> Result<Self, ReadError> {
         let refuse = |step, reason| Err(ReadError::new(step, reason));
 
         // Step 1: version, size, place, extension, members sorted without repeats.
@@ -196,27 +215,41 @@ impl Header {
 
         // Step 5: the writer's own head is an entry of an accepted list.
         let head = own.head;
-        let Some(list) = context.lists.iter().find(|list| {
+        let list = context.lists.iter().find(|list| {
             list.user() == user
                 && list.generation() == head.generation
                 && list.hash_at(head.number) == Some(head.hash)
-        }) else {
-            return refuse(5, Reason::ListUnknown(user));
-        };
+        });
 
         // Step 6: at that entry the device is active, with the app role.
         let device = DeviceId(array(bytes, 34));
-        let Some(subject) = list
-            .active_at(head.number, device)
-            .filter(|subject| subject.role == Role::App)
-        else {
-            return refuse(6, Reason::Device);
+        let key = match list {
+            Some(list) => {
+                let Some(subject) = list
+                    .active_at(head.number, device)
+                    .filter(|subject| subject.role == Role::App)
+                else {
+                    return refuse(6, Reason::Device);
+                };
+                subject.sign
+            }
+            None => {
+                let named = context
+                    .lists
+                    .iter()
+                    .filter(|list| unknown_head && list.user() == user)
+                    .find_map(|list| list.app_key(device));
+                let Some(sign) = named else {
+                    return refuse(5, Reason::ListUnknown(user));
+                };
+                sign
+            }
         };
 
         // Step 7: the signature.
         let (signed, signature) = bytes.split_at(bytes.len() - SIGNATURE);
         verify(
-            subject.sign.as_bytes(),
+            key.as_bytes(),
             label::SENDING_KEY,
             signed,
             signature.try_into().expect("64 bytes"),
@@ -228,11 +261,18 @@ impl Header {
             chat,
             user,
             device,
-            writer: subject.sign,
+            writer: key,
             key_id: Hash(array(bytes, 50)),
             record,
             members,
+            head_unknown: list.is_none(),
         })
+    }
+
+    /// The writer's own head is on no accepted list: only [`Header::read_with_unknown_head`]
+    /// returns such a header.
+    pub fn head_unknown(&self) -> bool {
+        self.head_unknown
     }
 
     pub fn key_ref(&self) -> Hash {

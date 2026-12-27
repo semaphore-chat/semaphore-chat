@@ -47,6 +47,8 @@ pub struct CommunityHeader {
     on_leave: Option<Act>,
     on_mark_read: Option<Act>,
     on_notifications: Option<Act>,
+    /// Whether the community is pinned to the dock, and what flips it.
+    pin: Option<(bool, Act)>,
     banner: Option<String>,
     banner_preview: Option<ImageSource>,
 }
@@ -69,6 +71,7 @@ impl CommunityHeader {
             on_leave: None,
             on_mark_read: None,
             on_notifications: None,
+            pin: None,
             banner: None,
             banner_preview: None,
         }
@@ -155,6 +158,12 @@ impl CommunityHeader {
         self
     }
 
+    /// "Pin to dock" or "Unpin from dock" in the menu, with several servers.
+    pub fn pin(mut self, pinned: bool, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.pin = Some((pinned, Rc::new(handler)));
+        self
+    }
+
     /// The menu's first entry: every unread channel read.
     pub fn on_mark_read(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_mark_read = Some(Rc::new(handler));
@@ -209,6 +218,7 @@ impl RenderOnce for CommunityHeader {
             || self.can_create_channel
             || self.on_leave.is_some()
             || self.on_mark_read.is_some()
+            || self.pin.is_some()
             || self.on_notifications.is_some())
         .then(|| {
             let toggle = self.on_menu.clone();
@@ -241,6 +251,17 @@ impl RenderOnce for CommunityHeader {
                             move |window, cx| mark_read(window, cx),
                         )
                         .icon(LoungeIcon::Check),
+                    );
+                }
+                if let Some((pinned, pin)) = self.pin.clone() {
+                    let label = if pinned {
+                        "Unpin from dock"
+                    } else {
+                        "Pin to dock"
+                    };
+                    items.push(
+                        MenuItem::new("community-pin", label, move |window, cx| pin(window, cx))
+                            .icon(LoungeIcon::Pin),
                     );
                 }
                 if let Some(notifications) = self.on_notifications.clone() {

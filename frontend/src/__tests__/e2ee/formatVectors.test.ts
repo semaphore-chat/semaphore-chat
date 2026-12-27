@@ -63,14 +63,15 @@ describe('e2ee format vectors', () => {
 
   it('has a runner for every file in the vector folder', () => {
     const folder = '../../../../native/crates/semaphore-e2ee/tests/vectors/';
-    // formats.py makes the files; it is not one of them.
+    // Not formats: the script that makes them, and the cases of the chat rules with their model.
+    const others = ['formats.py', 'rules.json', 'rules_model.py'];
     const found = Object.keys(
       import.meta.glob('../../../../native/crates/semaphore-e2ee/tests/vectors/*', {
         query: '?raw',
       }),
     )
       .map((path) => path.slice(folder.length))
-      .filter((name) => name !== 'formats.py')
+      .filter((name) => !others.includes(name))
       .sort();
     expect(found).toEqual(VECTOR_FILES.map((name) => `${name}.json`).sort());
   });

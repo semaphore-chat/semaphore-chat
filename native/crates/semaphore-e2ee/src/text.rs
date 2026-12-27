@@ -1,7 +1,7 @@
 //! How ids and bytes are written in JSON (2.0): UUIDs as lowercase text with dashes, bytes as
 //! base64url without padding.
 
-use crate::{ChatId, FileId, Hash, MessageId, SessionId, UserId};
+use crate::{ChatId, DeviceId, FileId, Hash, MessageId, SessionId, UserId};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 use zeroize::Zeroizing;
 
@@ -77,7 +77,7 @@ macro_rules! uuid_serde {
     )*};
 }
 
-uuid_serde!(ChatId, FileId, MessageId, SessionId, UserId);
+uuid_serde!(ChatId, DeviceId, FileId, MessageId, SessionId, UserId);
 
 impl Serialize for Hash {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {

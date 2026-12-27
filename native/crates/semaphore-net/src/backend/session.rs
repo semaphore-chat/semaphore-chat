@@ -77,6 +77,7 @@ impl SessionBackend for HttpBackend {
             .pin
             .as_ref()
             .is_some_and(|pin| *pin != server_address(&url))
+            || self.inner.lock().retired
         {
             return self.session_storage();
         }
@@ -376,6 +377,9 @@ impl HttpBackend {
     /// A client for a login or browser redeem, with the number this attempt takes at its start.
     fn login_client(&self) -> BackendResult<(Arc<Client>, Option<String>, u64, u64)> {
         let mut state = self.inner.lock();
+        if state.retired {
+            return Err(session_changed());
+        }
         let client = state
             .anon
             .clone()
@@ -408,7 +412,7 @@ impl HttpBackend {
             let mut state = self.inner.lock();
             // Signed out, moved to another server, or abandoned while this ran: it answers for
             // nothing now, and the login it brought is logged out on the server.
-            if state.generation != generation || state.sign_in != sign_in {
+            if state.retired || state.generation != generation || state.sign_in != sign_in {
                 drop(state);
                 self.inner.log_out_dropped(url.clone(), access, refresh);
                 return Err(session_changed());
