@@ -45,7 +45,10 @@ internal class ServerFiles(
 internal class AppHost(
     val app: Context,
     /** By server address, so one store serves every session. */
-    val secrets: SecretStore = KeystoreSecretStore(File(app.noBackupFilesDir, "secrets")),
+    val secrets: SecretStore = RoutedSecretStore(
+        StrictSecretStore(File(app.noBackupFilesDir, "e2ee-secrets")),
+        KeystoreSecretStore(File(app.noBackupFilesDir, "secrets")),
+    ),
     val audioOwnership: CallAudioOwnership = CallAudioOwnership(),
     /** The room behind every call: LiveKit's, or a test's. */
     val gateway: RoomGateway = LiveKitRoomGateway(app, audioOwnership),
