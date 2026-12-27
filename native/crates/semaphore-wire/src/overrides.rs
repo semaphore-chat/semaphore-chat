@@ -41,6 +41,9 @@ pub struct UpdateMessageDto {
     pub reply_to_id: ::std::option::Option<::uuid::Uuid>,
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub spans: ::std::vec::Vec<CreateMessageSpanDto>,
+    /// A sealed edit, base64url without padding.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub sealed: ::std::option::Option<::std::string::String>,
 }
 
 #[cfg(test)]
@@ -96,6 +99,7 @@ mod tests {
             pending_attachments: Some(1),
             reply_to_id: Some(::uuid::Uuid::nil()),
             spans: vec![span],
+            sealed: Some("sealed".to_owned()),
         };
         let role = UpdateRoleDto {
             actions: vec![crate::enums::RbacAction::CreateMessage],

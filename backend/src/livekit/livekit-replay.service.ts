@@ -55,6 +55,7 @@ import { SlotWaitTimeoutError } from '@/common/utils/process-slots.util';
 import { ReplayBusyException } from './exceptions/replay-busy.exception';
 import { assertH264Codec } from './replay-recorder.util';
 import { ReplayClipFinalizeJobData } from '@/jobs/jobs.types';
+import { replayClipsPath } from '@/common/utils/replay-clips-path.util';
 import { promises as fsPromises } from 'fs';
 
 /** How long a synchronous capture (old clients) waits for a clip. */
@@ -112,13 +113,12 @@ export class LivekitReplayService implements OnModuleDestroy {
     // segmentsPath is now loaded from StorageService which handles prefix resolution
     this.segmentsPath = this.storageService.getSegmentsPrefix();
 
-    // Convert clips path to absolute path for FFmpeg compatibility
-    // Default must be absolute — relative paths resolve against process.cwd()
-    // (/app/backend), but the uploads volume is mounted at /app/uploads.
-    const rawClipsPath =
-      this.configService.get<string>('REPLAY_CLIPS_PATH') ||
-      '/app/uploads/replays';
-    this.clipsPath = path.resolve(rawClipsPath);
+    // Absolute for FFmpeg. Defaults to "replays" inside FILE_UPLOAD_DEST
+    // (which itself defaults to ./uploads), so clips stay in the uploads volume.
+    this.clipsPath = replayClipsPath({
+      REPLAY_CLIPS_PATH: this.configService.get<string>('REPLAY_CLIPS_PATH'),
+      FILE_UPLOAD_DEST: this.configService.get<string>('FILE_UPLOAD_DEST'),
+    });
 
     this.logger.log('LivekitReplayService initialized');
     this.logger.log(

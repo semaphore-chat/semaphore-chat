@@ -121,6 +121,32 @@ describe('DirectMessagesController', () => {
     });
   });
 
+  describe('findSealedMessages', () => {
+    it('clamps the page size and passes the cursor through', async () => {
+      directMessagesService.findSealedMessages.mockResolvedValue({
+        messages: [],
+      });
+
+      await expect(
+        controller.findSealedMessages('dm-1', mockRequest, 1000, 'token-1'),
+      ).resolves.toEqual({ messages: [] });
+      expect(directMessagesService.findSealedMessages).toHaveBeenCalledWith(
+        'dm-1',
+        mockUser.id,
+        'token-1',
+        500,
+      );
+
+      await controller.findSealedMessages('dm-1', mockRequest, 25, '');
+      expect(directMessagesService.findSealedMessages).toHaveBeenLastCalledWith(
+        'dm-1',
+        mockUser.id,
+        undefined,
+        25,
+      );
+    });
+  });
+
   describe('addMembers', () => {
     it('should add members to a DM group', async () => {
       const dmGroupId = 'dm-group-123';

@@ -18,7 +18,7 @@ kubectl exec deploy/<release>-backend -- node dist/src/scripts/orphaned-files.js
 
 In a development checkout, run `pnpm run build` first.
 
-It reads `FILE_UPLOAD_DEST`, `REPLAY_CLIPS_PATH` and, when `S3_BUCKET` is set, the S3 settings. Each line shows the storage type, size in bytes, last change and path or object key, followed by a total. The replay chunk directory (`REPLAY_SEGMENTS_PATH`) is not examined.
+It reads `FILE_UPLOAD_DEST`, `REPLAY_CLIPS_PATH` and, when `S3_BUCKET` is set, the S3 settings. When `REPLAY_CLIPS_PATH` is not set, local clips are looked for in `replays` inside `FILE_UPLOAD_DEST` and in the old default `/app/uploads/replays`. Each line shows the storage type, size in bytes, last change and path or object key, followed by a total. The replay chunk directory (`REPLAY_SEGMENTS_PATH`) is not examined.
 
 ## Unused avatars and banners
 

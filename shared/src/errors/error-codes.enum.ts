@@ -137,6 +137,8 @@ export enum ErrorCode {
   CHAT_ENCRYPTED = 'CHAT_ENCRYPTED',
   /** The chat was never encrypted: it takes no sealed content. */
   CHAT_NOT_ENCRYPTED = 'CHAT_NOT_ENCRYPTED',
+  /** A sealed edit has an older revision than the stored message; the body has it. */
+  E2EE_REVISION_STALE = 'E2EE_REVISION_STALE',
 }
 
 /**

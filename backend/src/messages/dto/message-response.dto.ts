@@ -106,6 +106,12 @@ export class MessageDto {
    */
   @ApiPropertyOptional({ type: String })
   sealed?: string;
+  /**
+   * Of an encrypted message, its revision: 0 when new, one more with each
+   * edit.
+   */
+  @ApiPropertyOptional({ type: 'integer' })
+  revision?: number;
   attachments: AttachmentDto[];
   @ApiProperty({ type: 'integer', nullable: true })
   pendingAttachments: number | null;

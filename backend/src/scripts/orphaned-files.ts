@@ -22,6 +22,10 @@ import {
   releaseUnusedProfilePictures,
   UNUSED_PROFILE_PICTURE,
 } from '@/common/utils/file-release.utils';
+import {
+  LEGACY_REPLAY_CLIPS_PATH,
+  replayClipsPath,
+} from '@/common/utils/replay-clips-path.util';
 
 export interface StoredObject {
   storage: StorageType;
@@ -102,6 +106,41 @@ export async function listLocalFiles(
   };
   await walk(path.resolve(root));
   return found;
+}
+
+/**
+ * Directories the script lists local files from: uploads, saved clips and,
+ * when REPLAY_CLIPS_PATH is not set, the folder older versions saved clips in.
+ */
+export function localStorageRoots(
+  env: Record<string, string | undefined>,
+): string[] {
+  const uploads = env.FILE_UPLOAD_DEST || './uploads';
+  const roots = [path.resolve(uploads), replayClipsPath(env)];
+  if (!env.REPLAY_CLIPS_PATH) roots.push(LEGACY_REPLAY_CLIPS_PATH);
+  return [...new Set(roots)];
+}
+
+/**
+ * Regular files under each of `roots`, each file listed once. A file under
+ * more than one root (the same folder twice, or one folder inside the other)
+ * takes its relativePath from the deepest root, so it is still recognized.
+ */
+export async function listLocalRoots(
+  roots: string[],
+  skip: string[] = [],
+): Promise<StoredObject[]> {
+  // Deepest first: a file under a nested root keeps that root's relativePath
+  const deepestFirst = [
+    ...new Set(roots.map((root) => path.resolve(root))),
+  ].sort((a, b) => b.length - a.length);
+  const byKey = new Map<string, StoredObject>();
+  for (const root of deepestFirst) {
+    for (const object of await listLocalFiles(root, skip)) {
+      if (!byKey.has(object.key)) byKey.set(object.key, object);
+    }
+  }
+  return [...byKey.values()];
 }
 
 export async function listS3Objects(
@@ -295,15 +334,8 @@ async function main(): Promise<void> {
   const options = parseOptions(process.argv.slice(2));
   const env = process.env;
 
-  const uploads = env.FILE_UPLOAD_DEST || './uploads';
-  const clips = env.REPLAY_CLIPS_PATH || '/app/uploads/replays';
   const segments = env.REPLAY_SEGMENTS_PATH ? [env.REPLAY_SEGMENTS_PATH] : [];
-  const local = new Map<string, StoredObject>();
-  for (const root of [uploads, clips]) {
-    for (const object of await listLocalFiles(root, segments)) {
-      local.set(object.key, object);
-    }
-  }
+  const local = await listLocalRoots(localStorageRoots(env), segments);
 
   const bucket = env.S3_BUCKET;
   const s3 = bucket
@@ -327,10 +359,7 @@ async function main(): Promise<void> {
           : {}),
       })
     : null;
-  const objects = [
-    ...local.values(),
-    ...(s3 ? await listS3Objects(s3, bucket!) : []),
-  ];
+  const objects = [...local, ...(s3 ? await listS3Objects(s3, bucket!) : [])];
 
   // Read the rows after listing, so a file stored meanwhile has its row
   const db = new PrismaClient({

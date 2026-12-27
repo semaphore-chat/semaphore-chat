@@ -331,6 +331,7 @@ pub mod enums {
             E2EeChangesFull = "E2EE_CHANGES_FULL",
             ChatEncrypted = "CHAT_ENCRYPTED",
             ChatNotEncrypted = "CHAT_NOT_ENCRYPTED",
+            E2EeRevisionStale = "E2EE_REVISION_STALE",
         }
     }
 
@@ -2683,6 +2684,10 @@ pub mod types {
             default
         )]
         pub reply_to_id: ::std::option::Option<::std::string::String>,
+        /**Of an encrypted message, its revision: 0 when new, one more with each
+        edit.*/
+        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
+        pub revision: ::std::option::Option<i64>,
         /**The encrypted message, base64url. Only an encrypted message that wasn't
         removed has it.*/
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
@@ -4652,6 +4657,12 @@ pub mod types {
         )]
         pub author_id: ::std::option::Option<::std::string::String>,
         pub id: ::std::string::String,
+        ///Of an encrypted message, its revision.
+        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
+        pub revision: ::std::option::Option<i64>,
+        ///The encrypted message, base64url, when the last message is sealed.
+        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
+        pub sealed: ::std::option::Option<::std::string::String>,
         #[serde(rename = "sentAt")]
         pub sent_at: ::jiff::Timestamp,
         pub spans: ::std::vec::Vec<SpanDto>,
@@ -6135,6 +6146,10 @@ pub mod types {
             default
         )]
         pub reply_to_id: ::std::option::Option<::std::string::String>,
+        /**Of an encrypted message, its revision: 0 when new, one more with each
+        edit.*/
+        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
+        pub revision: ::std::option::Option<i64>,
         /**The encrypted message, base64url. Only an encrypted message that wasn't
         removed has it.*/
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
@@ -7464,6 +7479,10 @@ pub mod types {
             default
         )]
         pub reply_to_id: ::std::option::Option<::std::string::String>,
+        /**Of an encrypted message, its revision: 0 when new, one more with each
+        edit.*/
+        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
+        pub revision: ::std::option::Option<i64>,
         /**The encrypted message, base64url. Only an encrypted message that wasn't
         removed has it.*/
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
@@ -8954,6 +8973,46 @@ pub mod types {
         #[serde(rename = "userId")]
         pub user_id: ::std::string::String,
         pub username: ::std::string::String,
+    }
+    ///`SealedMessageDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct SealedMessageDto {
+        #[serde(
+            rename = "authorId",
+            deserialize_with = "::std::option::Option::deserialize",
+            default
+        )]
+        pub author_id: ::std::option::Option<::std::string::String>,
+        #[serde(
+            rename = "editedAt",
+            deserialize_with = "::std::option::Option::deserialize",
+            default
+        )]
+        pub edited_at: ::std::option::Option<::jiff::Timestamp>,
+        pub id: ::std::string::String,
+        #[serde(
+            rename = "replyToId",
+            deserialize_with = "::std::option::Option::deserialize",
+            default
+        )]
+        pub reply_to_id: ::std::option::Option<::std::string::String>,
+        pub revision: i64,
+        ///The sealed message bytes, base64url without padding.
+        pub sealed: ::std::string::String,
+        #[serde(rename = "sentAt")]
+        pub sent_at: ::jiff::Timestamp,
+    }
+    ///`SealedMessagesPageDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct SealedMessagesPageDto {
+        ///Cursor for the next (older) page; pass it as `before`.
+        #[serde(
+            rename = "continuationToken",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub continuation_token: ::std::option::Option<::std::string::String>,
+        pub messages: ::std::vec::Vec<SealedMessageDto>,
     }
     ///`SendAckDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]

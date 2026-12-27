@@ -8,8 +8,13 @@ import {
   HttpCode,
   UseGuards,
   Req,
+  Query,
+  DefaultValuePipe,
+  ParseIntPipe,
   ParseUUIDPipe,
 } from '@nestjs/common';
+import { ApiOkResponse, ApiQuery } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import { JwtAuthGuard } from '@/auth/jwt-auth.guard';
 import { RbacGuard } from '@/auth/rbac.guard';
 import { RequiredActions } from '@/auth/rbac-action.decorator';
@@ -23,7 +28,12 @@ import { DirectMessagesService } from './direct-messages.service';
 import { CreateDmGroupDto } from './dto/create-dm-group.dto';
 import { AddMembersDto } from './dto/add-members.dto';
 import { DmGroupResponseDto } from './dto/dm-group-response.dto';
+import { SealedMessagesPageDto } from './dto/sealed-messages.dto';
 import { CheckedElsewhere } from '@/auth/checked-elsewhere.decorator';
+import { clampLimit } from '@/common/utils/clamp-limit.util';
+import { MAX_SEALED_PAGE } from './direct-messages.constants';
+
+const READ_LIMIT = { long: { limit: 120, ttl: 60000 } };
 
 @Controller('direct-messages')
 @UseGuards(JwtAuthGuard, RbacGuard)
@@ -64,6 +74,32 @@ export class DirectMessagesController {
     @Req() req: { user: { id: string } },
   ): Promise<DmGroupResponseDto> {
     return this.directMessagesService.findDmGroup(id, req.user.id);
+  }
+
+  @Get(':id/sealed')
+  @Throttle(READ_LIMIT)
+  @ApiOkResponse({ type: SealedMessagesPageDto })
+  @ApiQuery({ name: 'limit', required: false, type: 'integer' })
+  @ApiQuery({ name: 'before', required: false, type: 'string' })
+  @RequiredActions(RbacActions.READ_MESSAGE)
+  @RbacResource({
+    type: RbacResourceType.DM_GROUP,
+    idKey: 'id',
+    source: ResourceIdSource.PARAM,
+  })
+  async findSealedMessages(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() req: { user: { id: string } },
+    @Query('limit', new DefaultValuePipe(MAX_SEALED_PAGE), ParseIntPipe)
+    limit: number,
+    @Query('before') before?: string,
+  ): Promise<SealedMessagesPageDto> {
+    return this.directMessagesService.findSealedMessages(
+      id,
+      req.user.id,
+      before || undefined,
+      clampLimit(limit, MAX_SEALED_PAGE),
+    );
   }
 
   @Post(':id/members')

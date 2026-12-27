@@ -14,6 +14,7 @@ import {
 import {
   assertSealedKeyCurrent,
   isSealedSignatureGood,
+  readSealedEdit,
   readSealedId,
   readSealedMessage,
   sealedIdTaken,
@@ -199,6 +200,74 @@ describe('sealed content checks', () => {
         DM,
         ALICE,
       ),
+    ).toThrow('This encrypted message is damaged');
+  });
+
+  it('reads a sealed edit for its row and revision, and refuses other bytes', () => {
+    const made = makeMessageBytes(aliceDevice, { revision: 2 });
+    const read = readSealedEdit(made.bytes, {
+      dmId: DM,
+      messageId: made.id,
+      authorId: ALICE,
+      revision: 2,
+    });
+    expect(read).toMatchObject({
+      kind: 'ok',
+      message: { revision: 2, chat: e2ee.uuidToBytes(DM) },
+    });
+
+    const expected = {
+      dmId: DM,
+      messageId: made.id,
+      authorId: ALICE,
+      revision: 2,
+    };
+    for (const revision of [0, 1, 3]) {
+      const other = makeMessageBytes(aliceDevice, {
+        revision,
+        messageId: made.id,
+      });
+      expect(readSealedEdit(other.bytes, expected)).toEqual({ kind: 'stale' });
+    }
+    const elsewhere = [
+      makeMessageBytes(aliceDevice, { revision: 2, messageId: randomUUID() }),
+      makeMessageBytes(aliceDevice, {
+        revision: 2,
+        messageId: made.id,
+        chat: '55555555-5555-4555-8555-555555555555',
+      }),
+      makeMessageBytes(aliceDevice, {
+        revision: 2,
+        messageId: made.id,
+        author: BOB,
+      }),
+    ];
+    for (const other of elsewhere) {
+      expect(() => readSealedEdit(other.bytes, expected)).toThrow(
+        'This encrypted message is damaged',
+      );
+    }
+    expect(() => readSealedEdit(new Uint8Array([1, 1]), expected)).toThrow(
+      'This encrypted message is damaged',
+    );
+
+    const tooNew = Uint8Array.from(made.bytes);
+    tooNew[0] = 2;
+    expect(() =>
+      readSealedEdit(tooNew, {
+        dmId: DM,
+        messageId: made.id,
+        authorId: ALICE,
+        revision: 2,
+      }),
+    ).toThrow('This message uses a newer version of the format');
+    expect(() =>
+      readSealedEdit(made.bytes.subarray(1), {
+        dmId: DM,
+        messageId: made.id,
+        authorId: ALICE,
+        revision: 2,
+      }),
     ).toThrow('This encrypted message is damaged');
   });
 

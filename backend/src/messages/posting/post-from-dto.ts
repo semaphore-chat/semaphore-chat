@@ -11,11 +11,19 @@ export const targetInvalid = (
     errorCode: ErrorCode.MESSAGE_TARGET_INVALID,
   });
 
-/** An encrypted message comes with no readable text and no files. */
-function sealedContent(
+/** Decodes an encrypted message's bytes; it comes with no readable content. */
+export function sealedMessageBytes(
   sealed: string,
-  { spans, attachments, pendingAttachments, replyToId }: CreateMessageDto,
-): SealedContent {
+  {
+    spans,
+    attachments,
+    pendingAttachments,
+  }: {
+    spans?: CreateMessageDto['spans'] | null;
+    attachments?: CreateMessageDto['attachments'] | null;
+    pendingAttachments?: CreateMessageDto['pendingAttachments'];
+  },
+): Uint8Array {
   const bytes = e2ee.base64UrlToBytes(sealed);
   const readable = [spans, attachments].some(
     (value: unknown) =>
@@ -27,6 +35,19 @@ function sealedContent(
       { description: 'Bad Request', errorCode: ErrorCode.VALIDATION_FAILED },
     );
   }
+  return bytes;
+}
+
+/** An encrypted message comes with no readable text and no files. */
+function sealedContent(
+  sealed: string,
+  { spans, attachments, pendingAttachments, replyToId }: CreateMessageDto,
+): SealedContent {
+  const bytes = sealedMessageBytes(sealed, {
+    spans,
+    attachments,
+    pendingAttachments,
+  });
   return { kind: 'sealed', bytes, attachments: [], replyToId };
 }
 
