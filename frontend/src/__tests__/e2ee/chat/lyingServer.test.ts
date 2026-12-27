@@ -153,11 +153,11 @@ describe('a chat this device knows as encrypted', () => {
     expect(await file()).toBe('held');
   });
 
-  it('said to have another member: sealed to the one the device holds', async () => {
+  it('said to have another member: nothing goes', async () => {
     await encryptedChat();
     kind({ isGroup: false, other: STRANGER });
-    expect((await sendDm(socket, payload())).success).toBe(true);
-    expect(sentSealed()).toBe(true);
+    expect((await sendDm(socket, payload())).success).toBe(false);
+    expect(h.post).not.toHaveBeenCalled();
   });
 
   it('said to have lost its records: nothing readable', async () => {

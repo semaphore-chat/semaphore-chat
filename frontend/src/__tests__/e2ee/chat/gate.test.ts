@@ -355,9 +355,12 @@ describe('a lookup that never answers', () => {
     expect(left()).toEqual([[], [], []]);
   });
 
-  it('is not asked for a chat the device knows', async () => {
+  it('holds up a chat the device knows for a second only', async () => {
+    vi.useFakeTimers();
     h.snapshot = snap({ chats: { [CHAT]: view('readable') } });
-    expect((await sendDm(socket, payload())).success).toBe(true);
+    const sent = sendDm(socket, payload());
+    await vi.advanceTimersByTimeAsync(1_001);
+    expect((await sent).success).toBe(true);
     expect(h.send.mock.calls[0][0]).toMatchObject({ with: 'them' });
   });
 });

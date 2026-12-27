@@ -175,11 +175,14 @@ function settle(): Promise<Way | null> {
   });
 }
 
+/** How long the DM list is waited for where the device already says who the chat is with. */
+const COMPARE_MS = 1_000;
+
 /** Null: the conversation could not be read in time. */
-async function lookUp(chat: string): Promise<DmKind | null> {
+async function lookUp(chat: string, limit = SETTLE_MS): Promise<DmKind | null> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<null>((resolve) => {
-    timer = setTimeout(() => resolve(null), SETTLE_MS);
+    timer = setTimeout(() => resolve(null), limit);
   });
   try {
     return await Promise.race([kindOf(chat), late]);
@@ -194,17 +197,16 @@ async function lookUp(chat: string): Promise<DmKind | null> {
 type To = { readonly group: true } | { readonly group: false; readonly other: string };
 
 /**
- * Who a write to this DM reaches. For a chat this device knows, the device says. Else the server
- * does, and its "group" is taken where this device could know the chat, or where two or more
- * others are in it, whom the screen shows. Null: nobody said.
+ * Who a write to this DM reaches. For a chat this device knows, the device says, and the DM list,
+ * which the screen shows, has to name the same person if it can be read. Else the server says, and
+ * its "group" is taken where this device could know the chat, or where two or more others are in
+ * it, whom the screen shows. Null: nobody said, or the two differ.
  */
 async function reaches(chat: string, way: Way): Promise<To | null> {
   const held = () => viewOf().chats[chat]?.with;
-  const before = held();
-  if (before) return { group: false, other: before };
-  const kind = await lookUp(chat);
+  const kind = await lookUp(chat, held() ? COMPARE_MS : SETTLE_MS);
   const now = held();
-  if (now) return { group: false, other: now };
+  if (now) return kind && !kind.isGroup && kind.other !== now ? null : { group: false, other: now };
   if (!kind) return null;
   if (kind.isGroup && !viewOf().chats[chat]) {
     const doubt = way.kind === 'none' || viewOf().finishingUnknown;

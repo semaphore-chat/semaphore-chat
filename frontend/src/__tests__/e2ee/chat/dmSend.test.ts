@@ -121,11 +121,11 @@ describe('through the engine', () => {
     expect(engine.e2eeSend).toHaveBeenCalledTimes(1);
   });
 
-  it('holds to the member the device holds, whoever the DM list names', async () => {
+  it('stops when the DM list names somebody else than the device holds', async () => {
     engine.snapshot = snapshot({ chats: { [CHAT]: chatView('encrypted') } });
     dm({ isGroup: false, other: 'somebody' });
-    await sendDm(socket, payload());
-    expect(engine.e2eeSend.mock.calls[0][0]).toMatchObject({ with: 'them' });
+    expect((await sendDm(socket, payload())).success).toBe(false);
+    expect(engine.e2eeSend).not.toHaveBeenCalled();
     expect(emit).not.toHaveBeenCalled();
     expectNoWords(emit.mock.calls);
   });
