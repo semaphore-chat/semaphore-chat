@@ -8,6 +8,8 @@ import { formatDistanceToNow } from 'date-fns';
 import { Alert, Button, IconButton, ListRow, Pill, Stack, Text, useConfirmDestructive, useToasts } from '../../../../kit';
 import { useSessions, type SessionInfo } from '../../../../data/sessions';
 import { useShowCode } from '../../../../data/deviceLink';
+import { useE2eeSource, useE2eeView, type E2eeSnapshot } from '../../../../data/e2eeDevices';
+import * as words from '../../../../data/e2eeDeviceWords';
 import { logger } from '../../../../utils/logger';
 import { SectionHeading, SectionSkeleton, SettingsGroup } from './parts';
 import { ShowCodeDialog, ShowCodeRow } from './ShowCode';
@@ -18,7 +20,43 @@ function lastActive(session: SessionInfo): string {
   return session.ipAddress ? `${when} · ${session.ipAddress}` : when;
 }
 
+/** What this browser says about its own encrypted chats, under "This device". Nothing while they are off. */
+function ThisBrowser({ view }: { view: E2eeSnapshot }): JSX.Element | null {
+  if (view.phase === 'waiting')
+    return (
+      <Alert severity="info" announce={false}>
+        {words.THIS_WAITS}
+      </Alert>
+    );
+  if (view.phase !== 'stopped' && view.phase !== 'unreadable') return null;
+  if (view.why === 'too_new')
+    return (
+      <Alert
+        severity="warning"
+        announce={false}
+        action={{ label: words.RELOAD, onClick: () => window.location.reload() }}
+      >
+        {words.UPDATE_APP}
+      </Alert>
+    );
+  const sentence = {
+    started_over: words.STARTED_OVER,
+    removed: words.REMOVED,
+    no_web_locks: words.TOO_OLD_BROWSER,
+    damaged: words.CANT_OPEN,
+    unreadable: words.CANT_OPEN,
+    forked: words.DISAGREE,
+  }[view.why ?? 'unreadable'];
+  return (
+    <Alert severity="warning" announce={false}>
+      {sentence}
+    </Alert>
+  );
+}
+
 export function SessionsSection(): JSX.Element {
+  const view = useE2eeView();
+  const { memory } = useE2eeSource();
   const { sessions, otherCount, loading, error, retrying, refetch, revoke, revokeOthers } = useSessions();
   const toasts = useToasts();
   const code = useShowCode();
@@ -87,35 +125,55 @@ export function SessionsSection(): JSX.Element {
             key={session.id}
             wrap
             primary={session.deviceName}
-            secondary={lastActive(session)}
+            secondary={
+              view.phase === 'listed' ? `${lastActive(session)} · ${words.CAN_READ}` : lastActive(session)
+            }
             trailing={<Pill tone="accent">This device</Pill>}
             trailingLabel="this device"
           />
         ))}
+        <ThisBrowser view={view} />
       </SettingsGroup>
       <SettingsGroup title="Other devices">
         {rest.length === 0 ? (
           <Text tone="secondary">You are not signed in anywhere else.</Text>
         ) : (
           <Stack gap="xs">
-            {rest.map((session) => (
-              <ListRow
-                key={session.id}
-                wrap
-                primary={session.deviceName}
-                secondary={lastActive(session)}
-                trailing={
-                  <IconButton
-                    icon="LogOut"
-                    label={`Sign out of ${session.deviceName}`}
-                    variant="ghost"
-                    loading={revoking === session.id}
-                    disabled={revoking !== null && revoking !== session.id}
-                    onClick={() => void signOut(session)}
-                  />
-                }
-              />
-            ))}
+            {rest.map((session) => {
+              const waiting = view.waiting.find((item) => item.sessionId === session.id);
+              const reads = view.devices.some((device) => device.role === 'app' && device.sessionId === session.id);
+              return (
+                <ListRow
+                  key={session.id}
+                  wrap
+                  primary={session.deviceName}
+                  secondary={[waiting && words.ROW_ASK, lastActive(session), reads && words.CAN_READ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                  trailing={
+                    <Stack direction="row" gap="xs">
+                      {waiting && (
+                        <Button
+                          size="sm"
+                          aria-label={words.answerFor(session.deviceName)}
+                          onClick={() => memory.ask(waiting.id)}
+                        >
+                          {words.ANSWER}
+                        </Button>
+                      )}
+                      <IconButton
+                        icon="LogOut"
+                        label={`Sign out of ${session.deviceName}`}
+                        variant="ghost"
+                        loading={revoking === session.id}
+                        disabled={revoking !== null && revoking !== session.id}
+                        onClick={() => void signOut(session)}
+                      />
+                    </Stack>
+                  }
+                />
+              );
+            })}
           </Stack>
         )}
       </SettingsGroup>

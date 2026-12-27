@@ -1,0 +1,82 @@
+/**
+ * A browser's encryption device as the screens see it, without an engine: a
+ * snapshot to draw and canned answers to the taps. For stories and tests.
+ */
+import { QuestionMemory, type E2eeSource } from '../../data/e2eeDevices';
+import type { E2eeSnapshot, E2eeWaiting } from '../../e2ee/device';
+import type { Answer } from '../../e2ee/rules';
+
+export const THIS_DEVICE = 'device-this';
+
+export function e2eeWaiting(id: string, sessionId: string, more: Partial<E2eeWaiting> = {}): E2eeWaiting {
+  return { id, sessionId, ask: 'ask', lastUsedAt: null, consent: `consent-${id}`, ...more };
+}
+
+export function e2eeDevice(id: string, sessionId: string | null, thisDevice = false) {
+  return {
+    id,
+    sessionId,
+    thisDevice,
+    role: 'app' as const,
+    addedBy: THIS_DEVICE,
+    removing: false,
+  };
+}
+
+export function e2eeSnapshot(more: Partial<E2eeSnapshot> = {}): E2eeSnapshot {
+  return {
+    phase: 'listed',
+    why: null,
+    deviceId: THIS_DEVICE,
+    devices: [e2eeDevice(THIS_DEVICE, 's-this', true)],
+    waiting: [],
+    tells: [],
+    lastingStorage: true,
+    leader: null,
+    ...more,
+  };
+}
+
+export interface FakeE2ee extends E2eeSource {
+  set(more: Partial<E2eeSnapshot>): void;
+  /** Every tap, in order. */
+  readonly taps: unknown[][];
+}
+
+export interface FakeAnswers {
+  /** What a tap answers; `'never'` leaves it unanswered. By default every tap is taken. */
+  answer?: Answer | null | 'never';
+  /** Whether a taken yes or no leaves the waiting ones at once, as the engine does. */
+  settles?: boolean;
+}
+
+export function createFakeE2ee(snapshot: E2eeSnapshot, { answer = { type: 'none' }, settles = true }: FakeAnswers = {}): FakeE2ee {
+  let current = snapshot;
+  const listeners = new Set<() => void>();
+  const set = (more: Partial<E2eeSnapshot>) => {
+    current = { ...current, ...more };
+    for (const listener of listeners) listener();
+  };
+  const taps: unknown[][] = [];
+  const tap = (entry: unknown[], device?: string): Promise<Answer | null> => {
+    taps.push(entry);
+    if (answer === 'never') return new Promise(() => {});
+    if (settles && device !== undefined && answer?.type === 'none') {
+      set({ waiting: current.waiting.filter((item) => item.id !== device) });
+    }
+    return Promise.resolve(answer);
+  };
+  return {
+    memory: new QuestionMemory(),
+    taps,
+    set,
+    getSnapshot: () => current,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    yes: (device, consent, history) => tap(['yes', device, consent, history], device),
+    no: (device) => tap(['no', device], device),
+    dismiss: (id) => tap(['dismiss', id]),
+  };
+}

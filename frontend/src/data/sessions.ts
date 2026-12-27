@@ -46,9 +46,13 @@ export interface Sessions {
   revokingOthers: boolean;
 }
 
-export function useSessions(): Sessions {
+/** `enabled: false` asks for nothing: for a caller that has no use for the list yet. */
+export function useSessions({ enabled = true }: { enabled?: boolean } = {}): Sessions {
   const queryClient = useQueryClient();
-  const { data, isLoading, isError, isFetching, refetch } = useQuery(authControllerGetSessionsOptions());
+  const { data, isLoading, isError, isFetching, refetch } = useQuery({
+    ...authControllerGetSessionsOptions(),
+    enabled,
+  });
   const invalidate = useCallback(
     () => queryClient.invalidateQueries({ queryKey: byOperation('authControllerGetSessions') }),
     [queryClient],

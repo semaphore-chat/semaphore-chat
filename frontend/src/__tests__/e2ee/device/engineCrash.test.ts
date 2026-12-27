@@ -21,6 +21,7 @@ import {
   until,
   USER,
   waiting,
+  yes,
 } from './fakes';
 
 let server: FakeServer;
@@ -117,7 +118,7 @@ describe('a tab that dies at each await', () => {
       const done = () => {
         if (!tapped && engine.getSnapshot().waiting.length === 1) {
           tapped = true;
-          void engine.yes(device, false);
+          void yes(engine, device, false);
         }
         return server.notes.has(device);
       };
@@ -127,7 +128,7 @@ describe('a tab that dies at each await', () => {
       const seen = await until(again, (s) => s.devices.length === 2 || s.waiting.length === 1);
       // Asked again only when the yes was never stored
       if (seen.devices.length === 1 && !(device in own((await stored(first)).state).adding)) {
-        await again.yes(device, false);
+        await yes(again, device, false);
       }
       await until(again, (s) => s.devices.length === 2);
       await eventually(() => server.notes.has(device));
@@ -145,7 +146,7 @@ describe('a tab that dies at each await', () => {
     const places = await atEveryAwait(async (at) => {
       const { a, second, b, sessionB, device } = await pairOf(browser, server);
       await b.stop();
-      await a.yes(device, false);
+      await yes(a, device, false);
       await eventually(() => server.notes.has(device));
       const { engine, died } = dyingTab(second, sessionB, at);
       const taken = async () => {
@@ -193,7 +194,7 @@ describe('a tab that dies at each await', () => {
   it('while it leaves a list it was removed from', { timeout: 60_000 }, async () => {
     const places = await atEveryAwait(async (at) => {
       const { first, a, second, b, sessionB, device } = await pairOf(browser, server);
-      await a.yes(device, false);
+      await yes(a, device, false);
       await eventually(() => server.notes.has(device));
       b.nudge();
       await until(b, listed);

@@ -30,6 +30,8 @@ export interface E2eeDevice {
   readonly thisDevice: boolean;
   readonly addedBy: string;
   readonly removing: boolean;
+  /** The session this device is signed in with, for its name; null if none. */
+  readonly sessionId: string | null;
 }
 
 export interface E2eeWaiting {
@@ -37,6 +39,9 @@ export interface E2eeWaiting {
   /** `full`: another device has to go first; `doubt`: my own devices don't agree. */
   readonly ask: 'ask' | 'doubt' | 'full';
   readonly lastUsedAt: string | null;
+  readonly sessionId: string | null;
+  /** The consent the question is about: a yes is for this one only. A public signature. */
+  readonly consent: string;
 }
 
 export interface E2eeTell {

@@ -357,3 +357,11 @@ export async function removal(server: FakeServer, first: Browser, device: string
     server.lists.get(USER)!.splice(-1, 1, next);
   };
 }
+
+/** Yes to the waiting device, as a screen that shows the engine's question would. */
+export const yes = (engine: DeviceEngine, device: string, history: boolean) =>
+  engine.yes(
+    device,
+    engine.getSnapshot().waiting.find((item) => item.id === device)?.consent ?? '',
+    history,
+  );
