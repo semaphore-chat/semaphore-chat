@@ -229,13 +229,7 @@ export class MessagesService {
     id: string,
     updateMessageDto: UpdateMessageDto,
     originalAttachments?: string[],
-    sessionId?: string,
-    editorId?: string,
   ) {
-    if (updateMessageDto.sealed != null) {
-      return this.updateSealed(id, updateMessageDto, sessionId, editorId);
-    }
-
     // The same clean-up and length limit as a new message, for the message's
     // place. An edit must also fit the limit, even if the message was longer
     // when the limit was introduced.
@@ -378,9 +372,10 @@ export class MessagesService {
   /**
    * Replaces a sealed message's bytes with the next revision. The DM row is
    * held first, then both people's User rows and the message row, as a post
-   * holds them; the sending key is checked under those locks.
+   * holds them; the sending key is checked under those locks. `changed` is
+   * false for a repeat of the stored bytes: nobody is to be told again.
    */
-  private async updateSealed(
+  async updateSealed(
     id: string,
     updateMessageDto: UpdateMessageDto,
     sessionId?: string,
@@ -463,12 +458,11 @@ export class MessagesService {
         const storedRevision = current.sealedRevision;
         // A repeated identical edit is a success and changes nothing
         if (e2ee.equal(stored, bytes)) {
-          return toMessageDto(
-            await tx.message.findUniqueOrThrow({
-              where: { id },
-              include: MESSAGE_INCLUDE_WITH_REPLY,
-            }),
-          );
+          const unchanged = await tx.message.findUniqueOrThrow({
+            where: { id },
+            include: MESSAGE_INCLUDE_WITH_REPLY,
+          });
+          return { message: toMessageDto(unchanged), changed: false };
         }
         const read = readSealedEdit(bytes, {
           dmId,
@@ -506,7 +500,7 @@ export class MessagesService {
           },
           include: MESSAGE_INCLUDE_WITH_REPLY,
         });
-        return toMessageDto(updated);
+        return { message: toMessageDto(updated), changed: true };
       },
       POST_TRANSACTION,
     );

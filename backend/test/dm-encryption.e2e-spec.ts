@@ -12,6 +12,7 @@ import {
   ServerEvents,
 } from '@semaphore-chat/shared';
 import { DatabaseService } from '@/database/database.service';
+import { sealedPageQuery } from '@/direct-messages/sealed-page.query';
 import { E2eeKeysService } from '@/e2ee/e2ee-keys.service';
 import { LINK_PREVIEWS_QUEUE } from '@/jobs/jobs.constants';
 import { ClipMessageListener } from '@/messages/clip-message.listener';
@@ -1849,15 +1850,26 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
       expect(added).not.toHaveBeenCalled();
     });
 
-    it('answers a stale revision, wrong id, chat or author with the stored one', async () => {
+    it('answers another revision with the stored one, and another message, chat or author as damaged', async () => {
       await openChat();
       const { message } = await postSealed();
-      const cases = [
+      const otherRevisions = [
         sealedMessage(key, alice, { id: message.id, revision: 2 }),
-        sealedMessage(key, alice, {
-          id: randomUUID(),
-          revision: 1,
-        }),
+        sealedMessage(key, alice, { id: message.id, revision: 0 }),
+      ];
+      // The last one has other bytes at the stored revision: not identical
+      const storedBytes = Uint8Array.from(message.bytes);
+      expect(e2ee.equal(storedBytes, otherRevisions[1].bytes)).toBe(false);
+      for (const candidate of otherRevisions) {
+        const res = await editSealed(alice, message.id, candidate.sealed);
+        refused(res, 409, ErrorCode.E2EE_REVISION_STALE);
+        expect(res.body).toMatchObject({
+          sealed: message.sealed,
+          revision: 0,
+        });
+      }
+      for (const candidate of [
+        sealedMessage(key, alice, { id: randomUUID(), revision: 1 }),
         sealedMessage(key, alice, {
           id: message.id,
           revision: 1,
@@ -1868,18 +1880,9 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
           revision: 1,
           author: bob.id,
         }),
-        sealedMessage(key, alice, { id: message.id, revision: 0 }),
-      ];
-      // The last one has other bytes at the stored revision: not identical
-      const storedBytes = Uint8Array.from(message.bytes);
-      expect(e2ee.equal(storedBytes, cases[4].bytes)).toBe(false);
-      for (const candidate of cases) {
+      ]) {
         const res = await editSealed(alice, message.id, candidate.sealed);
-        refused(res, 409, ErrorCode.E2EE_REVISION_STALE);
-        expect(res.body).toMatchObject({
-          sealed: message.sealed,
-          revision: 0,
-        });
+        refused(res, 400, ErrorCode.BAD_REQUEST);
       }
       const row = await db.message.findUniqueOrThrow({
         where: { id: message.id },
@@ -1916,6 +1919,38 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
       });
       expect(b64(row.sealed!)).toBe(edited.sealed);
       expect(row.sealedRevision).toBe(1);
+    });
+
+    it('announces an edit once, however often it is repeated', async () => {
+      await openChat();
+      const { message } = await postSealed();
+      const toBob = await connect(bob.session);
+      await toBob.timeout(5000).emitWithAck(ClientEvents.SUBSCRIBE_ALL);
+      const revisions: number[] = [];
+      const last = new Promise<void>((resolve) => {
+        toBob.on(
+          ServerEvents.UPDATE_MESSAGE,
+          (event: { message: { revision: number } }) => {
+            revisions.push(event.message.revision);
+            if (event.message.revision === 2) resolve();
+          },
+        );
+      });
+      const first = sealedMessage(key, alice, {
+        id: message.id,
+        revision: 1,
+      });
+      for (let i = 0; i < 3; i++) {
+        await editSealed(alice, message.id, first.sealed).expect(200);
+      }
+      // A second edit marks the end: events arrive in the order sent
+      const second = sealedMessage(key, alice, {
+        id: message.id,
+        revision: 2,
+      });
+      await editSealed(alice, message.id, second.sealed).expect(200);
+      await last;
+      expect(revisions).toEqual([1, 2]);
     });
 
     it('refuses a sealed edit whose key, signature, session or bytes do not pass', async () => {
@@ -2232,6 +2267,79 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
       expect(+row.editedAt!).toBeLessThanOrEqual(+newest.createdAt);
     });
 
+    it('a record under way refuses a sealed edit that waited for the DM row', async () => {
+      await openChat();
+      const { message } = await postSealed();
+      const record = await nextRecord(alice, 2);
+      const held = hold(
+        (tx) =>
+          tx.$queryRaw`SELECT 1 FROM "DirectMessageGroup"
+            WHERE "id" = ${dm} FOR NO KEY UPDATE`,
+      );
+      await held.locked;
+      const edited = start(
+        editSealed(
+          alice,
+          message.id,
+          sealedMessage(key, alice, { id: message.id, revision: 1 }).sealed,
+        ),
+      );
+      try {
+        await waitingFor('%"DirectMessageGroup"%FOR %SHARE%');
+      } finally {
+        await held.release((tx) =>
+          tx.dmEncryptionChange.create({
+            data: {
+              directMessageGroupId: dm,
+              number: BigInt(record.number),
+              kind: 2,
+              userId: alice.id,
+              encrypted: false,
+              bytes: Uint8Array.from(record.bytes),
+              hash: Uint8Array.from(record.hash),
+            },
+          }),
+        );
+      }
+      // The key was made before this record
+      refused(await edited, 409, ErrorCode.E2EE_KEY_STALE);
+      const row = await db.message.findUniqueOrThrow({
+        where: { id: message.id },
+      });
+      expect(row.sealedRevision).toBe(0);
+    });
+
+    it('a sealed edit under way holds the DM row until it commits, before the record', async () => {
+      await openChat();
+      const { message } = await postSealed();
+      const row = hold(
+        (tx) =>
+          tx.$queryRaw`SELECT 1 FROM "Message"
+            WHERE "id" = ${message.id} FOR NO KEY UPDATE`,
+      );
+      await row.locked;
+      const edit = sealedMessage(key, alice, { id: message.id, revision: 1 });
+      const edited = start(editSealed(alice, message.id, edit.sealed));
+      let stored: Promise<{ status: number }>;
+      try {
+        await waitingFor('%"Message"%FOR %UPDATE%');
+        const record = await nextRecord(alice, 2);
+        stored = start(postRecords(alice, [record.bytes]));
+        await waitingFor('%"DirectMessageGroup"%FOR NO KEY UPDATE%');
+      } finally {
+        await row.release();
+      }
+      expect((await edited).status).toBe(200);
+      expect((await stored).status).toBe(200);
+      const after = await db.message.findUniqueOrThrow({
+        where: { id: message.id },
+      });
+      expect(after.sealedRevision).toBe(1);
+      expect(+after.editedAt!).toBeLessThanOrEqual(
+        +(await newestRow()).createdAt,
+      );
+    });
+
     it('answers 404 when an edit meets a delete of the same message', async () => {
       const readable = await sendReadable().expect(201);
       const id = idOf(readable.body);
@@ -2499,8 +2607,15 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
           sealedRevision: 0,
         })),
       });
+      const read = jest.spyOn(db.message, 'findMany');
       const first = await sealedPage(alice.session);
       expect(first.messages).toHaveLength(21);
+      // Only the bytes of what fits the page are read
+      expect(read.mock.calls.at(-1)![0]).toMatchObject({
+        where: {
+          id: { in: first.messages.map((m) => m.id) },
+        },
+      });
       const bytes = first.messages.reduce(
         (sum, m) => sum + Buffer.from(m.sealed, 'base64url').length,
         0,
@@ -2545,35 +2660,38 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
         'Rows Removed by Filter'?: number;
         Plans?: Node[];
       };
-      const [{ 'QUERY PLAN': plan }] = await db.$queryRaw<
-        { 'QUERY PLAN': { Plan: Node }[] }[]
-      >(
-        Prisma.sql`EXPLAIN (ANALYZE, FORMAT JSON)
-          SELECT "id" FROM "Message"
-          WHERE "directMessageGroupId" = ${dm}
-            AND "sealed" IS NOT NULL
-            AND "deletedAt" IS NULL
-          ORDER BY "sentAt" DESC, "id" DESC
-          LIMIT 500`,
-      );
       const walk = (node: Node): Node[] => [
         node,
         ...(node.Plans ?? []).flatMap(walk),
       ];
-      const scans = walk(plan[0].Plan).filter(
-        (node) => node['Relation Name'] === 'Message',
-      );
-      expect(scans.map((s) => s['Index Name'])).toEqual([
-        'Message_sealed_dm_sentAt_idx',
-      ]);
-      const read = scans.reduce(
-        (sum, s) =>
-          sum +
-          (s['Actual Rows'] + (s['Rows Removed by Filter'] ?? 0)) *
-            s['Actual Loops'],
-        0,
-      );
-      expect(Math.round(read)).toBeLessThanOrEqual(5);
+      const newest = await db.message.findFirstOrThrow({
+        where: { directMessageGroupId: dm, sealed: { not: null } },
+        orderBy: { sentAt: 'desc' },
+        select: { sentAt: true, id: true },
+      });
+      // The service's own query, for a first page and after a cursor
+      for (const key of [undefined, newest]) {
+        const [{ 'QUERY PLAN': plan }] = await db.$queryRaw<
+          { 'QUERY PLAN': { Plan: Node }[] }[]
+        >(
+          Prisma.sql`EXPLAIN (ANALYZE, FORMAT JSON)
+            ${sealedPageQuery(dm, key, 500)}`,
+        );
+        const scans = walk(plan[0].Plan).filter(
+          (node) => node['Relation Name'] === 'Message',
+        );
+        expect(scans.map((s) => s['Index Name'])).toEqual([
+          'Message_sealed_dm_sentAt_idx',
+        ]);
+        const read = scans.reduce(
+          (sum, s) =>
+            sum +
+            (s['Actual Rows'] + (s['Rows Removed by Filter'] ?? 0)) *
+              s['Actual Loops'],
+          0,
+        );
+        expect(Math.round(read)).toBeLessThanOrEqual(5);
+      }
     }, 60_000);
   });
 

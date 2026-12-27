@@ -219,13 +219,14 @@ describe('MessagesService sealed edits', () => {
     sealed: Uint8Array | string,
     over: { editor?: string; session?: string } = {},
   ) =>
-    service.update(
-      MESSAGE,
-      { sealed: typeof sealed === 'string' ? sealed : b64(sealed) },
-      undefined,
-      'session' in over ? over.session : SESSION,
-      over.editor ?? ALICE,
-    );
+    service
+      .updateSealed(
+        MESSAGE,
+        { sealed: typeof sealed === 'string' ? sealed : b64(sealed) },
+        'session' in over ? over.session : SESSION,
+        over.editor ?? ALICE,
+      )
+      .then((result) => result.message);
 
   it('takes the DM row first, writes only the sealed fields, and answers the new revision', async () => {
     const stored = messageRow();
@@ -274,14 +275,37 @@ describe('MessagesService sealed edits', () => {
     expect(db.message.update).not.toHaveBeenCalled();
   });
 
-  it('answers E2EE_REVISION_STALE with the stored message for other row or revision', async () => {
+  it('says whether an edit changed anything', async () => {
+    const bytes = makeSealed({ revision: 1 });
+    const run = () =>
+      service.updateSealed(MESSAGE, { sealed: b64(bytes) }, SESSION, ALICE);
+    await expect(run()).resolves.toMatchObject({ changed: true });
+
+    const stored = messageRow({ sealed: bytes, sealedRevision: 1 });
+    db.message.findUnique.mockResolvedValue(stored);
+    db.message.findUniqueOrThrow.mockResolvedValue(stored);
+    await expect(run()).resolves.toMatchObject({ changed: false });
+  });
+
+  it('refuses bytes of another message, chat or author as damaged', async () => {
+    db.message.findUnique.mockResolvedValue(messageRow());
+    const candidates = [
+      makeSealed({ revision: 1, id: randomUUID() }),
+      makeSealed({ revision: 1, chat: randomUUID() }),
+      makeSealed({ revision: 1, author: BOB }),
+      makeSealed({ revision: 2, id: randomUUID() }),
+    ];
+    for (const bytes of candidates) {
+      await expect(edit(bytes)).rejects.toBeInstanceOf(BadRequestException);
+    }
+    expect(db.message.update).not.toHaveBeenCalled();
+  });
+
+  it('answers E2EE_REVISION_STALE with the stored message for another revision', async () => {
     const stored = messageRow();
     db.message.findUnique.mockResolvedValue(stored);
     const candidates = [
       makeSealed({ revision: 2 }),
-      makeSealed({ revision: 1, id: randomUUID() }),
-      makeSealed({ revision: 1, chat: randomUUID() }),
-      makeSealed({ revision: 1, author: BOB }),
       makeSealed({ revision: 0 }),
     ];
     for (const bytes of candidates) {
@@ -439,13 +463,12 @@ describe('MessagesService sealed edits', () => {
     });
 
     await expect(
-      service.update(
+      service.updateSealed(
         MESSAGE,
         {
           sealed: b64(makeSealed({ revision: 1 })),
           spans: [{ type: 'PLAINTEXT', text: 'x' }],
         },
-        undefined,
         SESSION,
         ALICE,
       ),
@@ -453,10 +476,9 @@ describe('MessagesService sealed edits', () => {
       response: { errorCode: ErrorCode.VALIDATION_FAILED },
     });
     await expect(
-      service.update(
+      service.updateSealed(
         MESSAGE,
         { sealed: b64(makeSealed({ revision: 1 })), pendingAttachments: 1 },
-        undefined,
         SESSION,
         ALICE,
       ),
@@ -555,7 +577,7 @@ describe('MessagesService sealed edits', () => {
 
     it('locks the DM row before the message row and writes the edit', async () => {
       await expect(
-        service.update(MESSAGE, { attachments: [] }, undefined, SESSION, ALICE),
+        service.update(MESSAGE, { attachments: [] }),
       ).resolves.toBeDefined();
       const calls = db.$queryRaw.mock.calls.map((args) =>
         (args[0] as TemplateStringsArray).join('?'),

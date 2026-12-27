@@ -24,8 +24,8 @@ import {
   MAX_SEALED_PAGE_BYTES,
 } from './direct-messages.constants';
 import { lastDmMessageIdsQuery } from './last-message.query';
+import { sealedPageQuery, SealedPageRow } from './sealed-page.query';
 import {
-  afterPageKey,
   encodePageToken,
   readPageToken,
 } from '@/common/utils/page-token.utils';
@@ -199,15 +199,28 @@ export class DirectMessagesService {
       : undefined;
     if (key === null) return { messages: [] };
 
+    // Ids and sizes first: the bytes are read only of what fits the page
+    const found = await this.databaseService.$queryRaw<SealedPageRow[]>(
+      sealedPageQuery(dmId, key, pageSize),
+    );
+    let totalBytes = 0;
+    let fits = 0;
+    for (const { size } of found) {
+      if (fits > 0 && totalBytes + size > MAX_SEALED_PAGE_BYTES) break;
+      totalBytes += size;
+      fits++;
+    }
+    const picked = found.slice(0, fits);
+    const last = picked.at(-1);
+    if (!last) return { messages: [] };
+
     const rows = await this.databaseService.message.findMany({
       where: {
-        directMessageGroupId: dmId,
+        id: { in: picked.map((row) => row.id) },
         sealed: { not: null },
         deletedAt: null,
-        ...(key ? afterPageKey(key, 'desc') : {}),
       },
       orderBy: [{ sentAt: 'desc' }, { id: 'desc' }],
-      take: pageSize,
       select: {
         id: true,
         authorId: true,
@@ -220,16 +233,8 @@ export class DirectMessagesService {
     });
 
     const messages: SealedMessagesPageDto['messages'] = [];
-    let totalBytes = 0;
-    let last: { sentAt: Date; id: string } | undefined;
     for (const row of rows) {
       if (!row.sealed || row.sealedRevision === null) continue;
-      const size = row.sealed.length;
-      if (messages.length > 0 && totalBytes + size > MAX_SEALED_PAGE_BYTES) {
-        break;
-      }
-      totalBytes += size;
-      last = { sentAt: row.sentAt, id: row.id };
       messages.push({
         id: row.id,
         authorId: row.authorId,
@@ -241,12 +246,17 @@ export class DirectMessagesService {
       });
     }
 
-    const hasMore =
-      rows.length === pageSize ||
-      (last !== undefined && messages.length < rows.length);
+    const hasMore = found.length === pageSize || picked.length < found.length;
     return {
       messages,
-      ...(hasMore && last ? { continuationToken: encodePageToken(last) } : {}),
+      ...(hasMore
+        ? {
+            continuationToken: encodePageToken({
+              sentAt: last.sentAt,
+              id: last.id,
+            }),
+          }
+        : {}),
     };
   }
 

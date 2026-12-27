@@ -216,28 +216,40 @@ describe('sealed content checks', () => {
       message: { revision: 2, chat: e2ee.uuidToBytes(DM) },
     });
 
-    const staleCases = [
-      makeMessageBytes(aliceDevice, { revision: 1 }),
+    const expected = {
+      dmId: DM,
+      messageId: made.id,
+      authorId: ALICE,
+      revision: 2,
+    };
+    for (const revision of [0, 1, 3]) {
+      const other = makeMessageBytes(aliceDevice, {
+        revision,
+        messageId: made.id,
+      });
+      expect(readSealedEdit(other.bytes, expected)).toEqual({ kind: 'stale' });
+    }
+    const elsewhere = [
+      makeMessageBytes(aliceDevice, { revision: 2, messageId: randomUUID() }),
       makeMessageBytes(aliceDevice, {
         revision: 2,
-        messageId: randomUUID(),
-      }),
-      makeMessageBytes(aliceDevice, {
-        revision: 2,
+        messageId: made.id,
         chat: '55555555-5555-4555-8555-555555555555',
       }),
-      makeMessageBytes(aliceDevice, { revision: 2, author: BOB }),
+      makeMessageBytes(aliceDevice, {
+        revision: 2,
+        messageId: made.id,
+        author: BOB,
+      }),
     ];
-    for (const stale of staleCases) {
-      expect(
-        readSealedEdit(stale.bytes, {
-          dmId: DM,
-          messageId: made.id,
-          authorId: ALICE,
-          revision: 2,
-        }),
-      ).toEqual({ kind: 'stale' });
+    for (const other of elsewhere) {
+      expect(() => readSealedEdit(other.bytes, expected)).toThrow(
+        'This encrypted message is damaged',
+      );
     }
+    expect(() => readSealedEdit(new Uint8Array([1, 1]), expected)).toThrow(
+      'This encrypted message is damaged',
+    );
 
     const tooNew = Uint8Array.from(made.bytes);
     tooNew[0] = 2;

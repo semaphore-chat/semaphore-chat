@@ -10,6 +10,7 @@ import { assertNotBlockedInDm } from '@/common/utils/user-block.utils';
 import { lockDirectMessageGroupShared } from '@/channels/channel-lock.util';
 import { chatEncryptedException } from '@/e2ee/e2ee-chat.errors';
 import { isDmEncrypted } from '@/e2ee/e2ee-dm.util';
+import { POST_TRANSACTION } from '@/common/utils/file-release.utils';
 import { Message, MessageReaction, Prisma } from '@prisma/client';
 
 type MessageWithReactions = Message & { reactions: MessageReaction[] };
@@ -32,8 +33,8 @@ const MAX_DISTINCT_REACTIONS = 50;
 /**
  * Service for managing message reactions
  *
- * Uses upsert/delete on the MessageReaction junction table.
- * The unique constraint (messageId, emoji, userId) ensures idempotency.
+ * Adds and deletes rows of the MessageReaction junction table. The unique
+ * constraint (messageId, emoji, userId) ensures idempotency.
  */
 @Injectable()
 export class ReactionsService {
@@ -44,8 +45,8 @@ export class ReactionsService {
   /**
    * Add a reaction to a message.
    *
-   * Uses upsert with the compound unique key to be idempotent —
-   * if the user already reacted with this emoji, it's a no-op.
+   * An insert that skips duplicates, so it is idempotent, also when the same
+   * reaction is sent several times at once.
    *
    * @param messageId - ID of the message to react to
    * @param emoji - Emoji character/string
@@ -58,7 +59,7 @@ export class ReactionsService {
     userId: string,
   ): Promise<MessageWithReactions> {
     try {
-      return await this.databaseService.$transaction(async (tx) => {
+      await this.databaseService.$transaction(async (tx) => {
         const found = await this.findMessageOrThrow(messageId, tx);
         const dmId = found.directMessageGroupId;
         // The DM row first, as a post takes it: a record being stored waits
@@ -98,16 +99,15 @@ export class ReactionsService {
           );
         }
 
-        await tx.messageReaction.upsert({
-          where: {
-            messageId_emoji_userId: { messageId, emoji, userId },
-          },
-          create: { messageId, emoji, userId },
-          update: {},
+        await tx.messageReaction.createMany({
+          data: [{ messageId, emoji, userId }],
+          skipDuplicates: true,
         });
+      }, POST_TRANSACTION);
 
-        return this.findMessageWithReactionsOrThrow(messageId, tx);
-      });
+      // Read after the commit: of two reactions at once, the later read has
+      // both, and it is what everyone in the chat is told
+      return await this.findMessageWithReactionsOrThrow(messageId);
     } catch (error) {
       if (
         error instanceof NotFoundException ||
@@ -232,9 +232,8 @@ export class ReactionsService {
    */
   private async findMessageWithReactionsOrThrow(
     messageId: string,
-    db: Pick<ReactionDb, 'message'> = this.databaseService,
   ): Promise<MessageWithReactions> {
-    const message = await db.message.findUnique({
+    const message = await this.databaseService.message.findUnique({
       where: { id: messageId },
       include: { reactions: true },
     });

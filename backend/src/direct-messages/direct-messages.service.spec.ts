@@ -810,6 +810,26 @@ describe('DirectMessagesService', () => {
       ...over,
     });
 
+    /** What the two reads answer: ids and sizes, then the picked rows. */
+    const stored = (...rows: ReturnType<typeof row>[]) => {
+      mockDatabase.$queryRaw.mockResolvedValue(
+        rows.map(({ id, sentAt, sealed }) => ({
+          id,
+          sentAt,
+          size: sealed.length,
+        })),
+      );
+      mockDatabase.message.findMany.mockImplementation(
+        ({ where }: { where: { id: { in: string[] } } }) =>
+          Promise.resolve(rows.filter((r) => where.id.in.includes(r.id))),
+      );
+    };
+    const pageQuery = () =>
+      mockDatabase.$queryRaw.mock.calls.at(-1)![0] as {
+        sql: string;
+        values: unknown[];
+      };
+
     beforeEach(() => {
       mockDatabase.directMessageGroupMember.findFirst.mockResolvedValue({
         id: 'member',
@@ -821,11 +841,12 @@ describe('DirectMessagesService', () => {
       await expect(service.findSealedMessages(groupId, userId)).rejects.toThrow(
         ForbiddenException,
       );
+      expect(mockDatabase.$queryRaw).not.toHaveBeenCalled();
       expect(mockDatabase.message.findMany).not.toHaveBeenCalled();
     });
 
     it('returns an empty page for an empty chat and a bad cursor', async () => {
-      mockDatabase.message.findMany.mockResolvedValue([]);
+      stored();
       await expect(
         service.findSealedMessages(groupId, userId),
       ).resolves.toEqual({ messages: [] });
@@ -834,16 +855,17 @@ describe('DirectMessagesService', () => {
       await expect(
         service.findSealedMessages(groupId, userId, 'bad'),
       ).resolves.toEqual({ messages: [] });
+      expect(mockDatabase.message.findMany).not.toHaveBeenCalled();
     });
 
     it('pairs a sealed message with its fields, revision and stand-in', async () => {
-      mockDatabase.message.findMany.mockResolvedValue([
+      stored(
         row({
           editedAt: new Date('2026-01-02T00:00:00.000Z'),
           sealedRevision: 2,
           replyToId: 'quoted',
         }),
-      ]);
+      );
       const page = await service.findSealedMessages(groupId, userId);
       expect(page).toEqual({
         messages: [
@@ -860,23 +882,18 @@ describe('DirectMessagesService', () => {
       });
     });
 
-    it('caps a page at 500, trims by 1 MiB, and always keeps one message', async () => {
-      mockDatabase.message.findMany.mockResolvedValue([row()]);
+    it('caps a page at 500, reads at most 1 MiB, and always keeps one message', async () => {
+      stored(row());
       await service.findSealedMessages(groupId, userId, undefined, 1000);
-      expect(mockDatabase.message.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({ take: 500 }),
-      );
+      expect(pageQuery().values.at(-1)).toBe(500);
       await service.findSealedMessages(groupId, userId, undefined, 0);
-      expect(mockDatabase.message.findMany).toHaveBeenLastCalledWith(
-        expect.objectContaining({ take: 1 }),
-      );
+      expect(pageQuery().values.at(-1)).toBe(1);
 
       const big = Buffer.alloc(600 * 1024, 1);
-      mockDatabase.message.findMany.mockResolvedValue([
-        row({ id: 'a', sealed: big, sentAt: new Date(1000) }),
-        row({ id: 'b', sealed: big, sentAt: new Date(2000) }),
-        row({ id: 'c', sealed: null, sentAt: new Date(3000) }),
-      ]);
+      stored(
+        row({ id: 'a', sealed: big, sentAt: new Date(2000) }),
+        row({ id: 'b', sealed: big, sentAt: new Date(1000) }),
+      );
       const trimmed = await service.findSealedMessages(
         groupId,
         userId,
@@ -884,12 +901,17 @@ describe('DirectMessagesService', () => {
         10,
       );
       expect(trimmed.messages.map((m) => m.id)).toEqual(['a']);
-      expect(trimmed.continuationToken).toBeDefined();
+      expect(trimmed.continuationToken).toBe(
+        encodePageToken({ sentAt: new Date(2000), id: 'a' }),
+      );
+      expect(mockDatabase.message.findMany).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ id: { in: ['a'] } }),
+        }),
+      );
 
       const huge = Buffer.alloc(1100 * 1024, 2);
-      mockDatabase.message.findMany.mockResolvedValue([
-        row({ id: 'huge', sealed: huge }),
-      ]);
+      stored(row({ id: 'huge', sealed: huge }));
       const one = await service.findSealedMessages(groupId, userId);
       expect(one.messages.map((m) => m.id)).toEqual(['huge']);
       expect(one.continuationToken).toBeUndefined();
@@ -897,10 +919,7 @@ describe('DirectMessagesService', () => {
 
     it('returns a cursor when the page is full, and follows it', async () => {
       const sentAt = new Date('2026-01-01T00:00:00.000Z');
-      mockDatabase.message.findMany.mockResolvedValue([
-        row({ id: 'm2', sentAt }),
-        row({ id: 'm1', sentAt }),
-      ]);
+      stored(row({ id: 'm2', sentAt }), row({ id: 'm1', sentAt }));
       const page = await service.findSealedMessages(
         groupId,
         userId,
@@ -912,10 +931,7 @@ describe('DirectMessagesService', () => {
         encodePageToken({ sentAt, id: 'm1' }),
       );
 
-      mockDatabase.message.findUnique.mockResolvedValue({ sentAt, id: 'm1' });
-      mockDatabase.message.findMany.mockResolvedValue([
-        row({ id: 'm0', sentAt }),
-      ]);
+      stored(row({ id: 'm0', sentAt }));
       const next = await service.findSealedMessages(
         groupId,
         userId,
@@ -924,13 +940,7 @@ describe('DirectMessagesService', () => {
       );
       expect(next.messages.map((m) => m.id)).toEqual(['m0']);
       expect(next.continuationToken).toBeUndefined();
-      expect(mockDatabase.message.findMany).toHaveBeenLastCalledWith(
-        expect.objectContaining({
-          where: expect.objectContaining({
-            OR: [{ sentAt: { lt: sentAt } }, { sentAt, id: { lt: 'm1' } }],
-          }),
-        }),
-      );
+      expect(pageQuery().values).toEqual([groupId, sentAt, sentAt, 'm1', 2]);
     });
   });
 

@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { ErrorCode } from '@semaphore-chat/shared';
+import { POST_TRANSACTION } from '@/common/utils/file-release.utils';
 
 describe('ReactionsService', () => {
   let service: ReactionsService;
@@ -22,7 +23,7 @@ describe('ReactionsService', () => {
     },
     messageReaction: {
       findMany: jest.fn(),
-      upsert: jest.fn(),
+      createMany: jest.fn(),
       deleteMany: jest.fn(),
     },
     customEmoji: {
@@ -95,7 +96,7 @@ describe('ReactionsService', () => {
         .mockResolvedValueOnce(message)
         .mockResolvedValueOnce(messageWithReactions);
 
-      mockDatabaseService.messageReaction.upsert.mockResolvedValueOnce({
+      mockDatabaseService.messageReaction.createMany.mockResolvedValueOnce({
         id: randomUUID(),
         messageId,
         emoji: '👍',
@@ -116,13 +117,11 @@ describe('ReactionsService', () => {
         },
       );
 
-      // Verify upsert was called with compound unique key
-      expect(mockDatabaseService.messageReaction.upsert).toHaveBeenCalledWith({
-        where: {
-          messageId_emoji_userId: { messageId, emoji: '👍', userId: userId1 },
-        },
-        create: { messageId, emoji: '👍', userId: userId1 },
-        update: {},
+      expect(
+        mockDatabaseService.messageReaction.createMany,
+      ).toHaveBeenCalledWith({
+        data: [{ messageId, emoji: '👍', userId: userId1 }],
+        skipDuplicates: true,
       });
     });
 
@@ -150,8 +149,8 @@ describe('ReactionsService', () => {
         .mockResolvedValueOnce(message)
         .mockResolvedValueOnce(messageWithReactions);
 
-      // Upsert is a no-op when record already exists (update: {})
-      mockDatabaseService.messageReaction.upsert.mockResolvedValueOnce({
+      // The insert skips a row that already exists
+      mockDatabaseService.messageReaction.createMany.mockResolvedValueOnce({
         id: randomUUID(),
         messageId,
         emoji: '👍',
@@ -161,9 +160,9 @@ describe('ReactionsService', () => {
       const result = await service.addReaction(messageId, '👍', userId1);
 
       expect(result.reactions).toHaveLength(1);
-      expect(mockDatabaseService.messageReaction.upsert).toHaveBeenCalledTimes(
-        1,
-      );
+      expect(
+        mockDatabaseService.messageReaction.createMany,
+      ).toHaveBeenCalledTimes(1);
     });
 
     it('should add a second user to an existing emoji reaction', async () => {
@@ -197,7 +196,7 @@ describe('ReactionsService', () => {
         .mockResolvedValueOnce(message)
         .mockResolvedValueOnce(messageWithReactions);
 
-      mockDatabaseService.messageReaction.upsert.mockResolvedValueOnce({
+      mockDatabaseService.messageReaction.createMany.mockResolvedValueOnce({
         id: randomUUID(),
         messageId,
         emoji: '👍',
@@ -217,7 +216,9 @@ describe('ReactionsService', () => {
         service.addReaction(randomUUID(), '👍', userId1),
       ).rejects.toThrow(NotFoundException);
 
-      expect(mockDatabaseService.messageReaction.upsert).not.toHaveBeenCalled();
+      expect(
+        mockDatabaseService.messageReaction.createMany,
+      ).not.toHaveBeenCalled();
     });
 
     it('refuses a new distinct emoji once the message already has 50', async () => {
@@ -235,7 +236,9 @@ describe('ReactionsService', () => {
         service.addReaction(messageId, '🎉', userId1),
       ).rejects.toThrow(BadRequestException);
 
-      expect(mockDatabaseService.messageReaction.upsert).not.toHaveBeenCalled();
+      expect(
+        mockDatabaseService.messageReaction.createMany,
+      ).not.toHaveBeenCalled();
     });
 
     it('still allows adding to an emoji already present at the 50 limit', async () => {
@@ -251,19 +254,49 @@ describe('ReactionsService', () => {
         ...Array.from({ length: 49 }, (_, i) => ({ emoji: `emoji-${i}` })),
         { emoji: '👍' },
       ]);
-      mockDatabaseService.messageReaction.upsert.mockResolvedValue({});
+      mockDatabaseService.messageReaction.createMany.mockResolvedValue({});
 
       await expect(
         service.addReaction(messageId, '👍', userId2),
       ).resolves.toBeDefined();
 
-      expect(mockDatabaseService.messageReaction.upsert).toHaveBeenCalledWith({
-        where: {
-          messageId_emoji_userId: { messageId, emoji: '👍', userId: userId2 },
-        },
-        create: { messageId, emoji: '👍', userId: userId2 },
-        update: {},
+      expect(
+        mockDatabaseService.messageReaction.createMany,
+      ).toHaveBeenCalledWith({
+        data: [{ messageId, emoji: '👍', userId: userId2 }],
+        skipDuplicates: true,
       });
+    });
+  });
+
+  describe('addReaction (transaction)', () => {
+    it('waits as a post does, and reads the answer after the commit', async () => {
+      const order: string[] = [];
+      mockDatabaseService.$transaction.mockImplementation(
+        async (work: (tx: typeof mockDatabaseService) => Promise<unknown>) => {
+          await work(mockDatabaseService);
+          order.push('commit');
+        },
+      );
+      mockDatabaseService.message.findUnique.mockImplementation(
+        (args: { include?: unknown }) => {
+          order.push(args.include ? 'answer' : 'check');
+          return Promise.resolve({
+            id: messageId,
+            channelId: 'channel-1',
+            directMessageGroupId: null,
+            reactions: [],
+          });
+        },
+      );
+
+      await service.addReaction(messageId, '👍', userId1);
+
+      expect(order).toEqual(['check', 'commit', 'answer']);
+      expect(mockDatabaseService.$transaction).toHaveBeenCalledWith(
+        expect.any(Function),
+        POST_TRANSACTION,
+      );
     });
   });
 
@@ -301,7 +334,9 @@ describe('ReactionsService', () => {
         service.addReaction(messageId, '👍', userId1),
       ).rejects.toThrow(ForbiddenException);
 
-      expect(mockDatabaseService.messageReaction.upsert).not.toHaveBeenCalled();
+      expect(
+        mockDatabaseService.messageReaction.createMany,
+      ).not.toHaveBeenCalled();
     });
 
     it('allows a reaction when neither side blocked the other', async () => {
@@ -312,7 +347,7 @@ describe('ReactionsService', () => {
       mockDatabaseService.directMessageGroup.findUnique.mockResolvedValueOnce(
         oneToOneDm,
       );
-      mockDatabaseService.messageReaction.upsert.mockResolvedValueOnce({});
+      mockDatabaseService.messageReaction.createMany.mockResolvedValueOnce({});
 
       const result = await service.addReaction(messageId, '👍', userId1);
 
@@ -329,12 +364,12 @@ describe('ReactionsService', () => {
         isGroup: true,
         members: [{ userId: userId1 }, { userId: authorId }],
       });
-      mockDatabaseService.messageReaction.upsert.mockResolvedValueOnce({});
+      mockDatabaseService.messageReaction.createMany.mockResolvedValueOnce({});
 
       await service.addReaction(messageId, '👍', userId1);
 
       expect(mockDatabaseService.userBlock.findFirst).not.toHaveBeenCalled();
-      expect(mockDatabaseService.messageReaction.upsert).toHaveBeenCalled();
+      expect(mockDatabaseService.messageReaction.createMany).toHaveBeenCalled();
     });
 
     it('leaves a channel message unaffected by a block', async () => {
@@ -346,14 +381,14 @@ describe('ReactionsService', () => {
       mockDatabaseService.message.findUnique
         .mockResolvedValueOnce(channelMessage)
         .mockResolvedValueOnce({ ...channelMessage, reactions: [] });
-      mockDatabaseService.messageReaction.upsert.mockResolvedValueOnce({});
+      mockDatabaseService.messageReaction.createMany.mockResolvedValueOnce({});
 
       await service.addReaction(messageId, '👍', userId1);
 
       expect(
         mockDatabaseService.directMessageGroup.findUnique,
       ).not.toHaveBeenCalled();
-      expect(mockDatabaseService.messageReaction.upsert).toHaveBeenCalled();
+      expect(mockDatabaseService.messageReaction.createMany).toHaveBeenCalled();
     });
 
     it('refuses a readable reaction once the DM is encrypted', async () => {
@@ -369,7 +404,9 @@ describe('ReactionsService', () => {
       ).rejects.toMatchObject({
         response: { errorCode: ErrorCode.CHAT_ENCRYPTED },
       });
-      expect(mockDatabaseService.messageReaction.upsert).not.toHaveBeenCalled();
+      expect(
+        mockDatabaseService.messageReaction.createMany,
+      ).not.toHaveBeenCalled();
     });
 
     it('takes the DM row lock before checking the chat and writing', async () => {
@@ -377,7 +414,7 @@ describe('ReactionsService', () => {
         .mockResolvedValueOnce(dmMessage)
         .mockResolvedValueOnce(dmMessage)
         .mockResolvedValueOnce(dmMessageWithReactions);
-      mockDatabaseService.messageReaction.upsert.mockResolvedValueOnce({});
+      mockDatabaseService.messageReaction.createMany.mockResolvedValueOnce({});
 
       await service.addReaction(messageId, '👍', userId1);
 
@@ -392,7 +429,8 @@ describe('ReactionsService', () => {
         mockDatabaseService.dmEncryptionChange.findFirst.mock
           .invocationCallOrder[0],
       ).toBeLessThan(
-        mockDatabaseService.messageReaction.upsert.mock.invocationCallOrder[0],
+        mockDatabaseService.messageReaction.createMany.mock
+          .invocationCallOrder[0],
       );
     });
 
@@ -436,19 +474,16 @@ describe('ReactionsService', () => {
         userId: userId1,
         communityId,
       });
-      mockDatabaseService.messageReaction.upsert.mockResolvedValueOnce({});
+      mockDatabaseService.messageReaction.createMany.mockResolvedValueOnce({});
 
       await service.addReaction(messageId, `custom:${emojiId}`, userId1);
 
-      expect(mockDatabaseService.messageReaction.upsert).toHaveBeenCalledWith(
-        expect.objectContaining({
-          create: {
-            messageId,
-            emoji: `custom:${emojiId}`,
-            userId: userId1,
-          },
-        }),
-      );
+      expect(
+        mockDatabaseService.messageReaction.createMany,
+      ).toHaveBeenCalledWith({
+        data: [{ messageId, emoji: `custom:${emojiId}`, userId: userId1 }],
+        skipDuplicates: true,
+      });
     });
 
     it('should reject when the custom emoji does not exist', async () => {
@@ -458,7 +493,9 @@ describe('ReactionsService', () => {
       await expect(
         service.addReaction(messageId, `custom:${emojiId}`, userId1),
       ).rejects.toThrow(BadRequestException);
-      expect(mockDatabaseService.messageReaction.upsert).not.toHaveBeenCalled();
+      expect(
+        mockDatabaseService.messageReaction.createMany,
+      ).not.toHaveBeenCalled();
     });
 
     it('should reject a custom reaction on a DM message', async () => {
@@ -478,7 +515,9 @@ describe('ReactionsService', () => {
       await expect(
         service.addReaction(messageId, `custom:${emojiId}`, userId1),
       ).rejects.toThrow(BadRequestException);
-      expect(mockDatabaseService.messageReaction.upsert).not.toHaveBeenCalled();
+      expect(
+        mockDatabaseService.messageReaction.createMany,
+      ).not.toHaveBeenCalled();
     });
 
     it('should reject a custom emoji from another community', async () => {
@@ -494,7 +533,9 @@ describe('ReactionsService', () => {
       await expect(
         service.addReaction(messageId, `custom:${emojiId}`, userId1),
       ).rejects.toThrow(BadRequestException);
-      expect(mockDatabaseService.messageReaction.upsert).not.toHaveBeenCalled();
+      expect(
+        mockDatabaseService.messageReaction.createMany,
+      ).not.toHaveBeenCalled();
     });
 
     it('should reject when reactor is not a community member', async () => {
@@ -511,7 +552,9 @@ describe('ReactionsService', () => {
       await expect(
         service.addReaction(messageId, `custom:${emojiId}`, userId1),
       ).rejects.toThrow(BadRequestException);
-      expect(mockDatabaseService.messageReaction.upsert).not.toHaveBeenCalled();
+      expect(
+        mockDatabaseService.messageReaction.createMany,
+      ).not.toHaveBeenCalled();
     });
   });
 

@@ -807,13 +807,9 @@ describe('MessagesController', () => {
       const result = await controller.update(messageId, updateDto, authorReq);
 
       expect(service.findOne).toHaveBeenCalledWith(messageId);
-      expect(service.update).toHaveBeenCalledWith(
-        messageId,
-        updateDto,
-        ['old-file'],
-        undefined,
-        'author-1',
-      );
+      expect(service.update).toHaveBeenCalledWith(messageId, updateDto, [
+        'old-file',
+      ]);
       expect(permissionsService.assertCanAttachFiles).not.toHaveBeenCalled();
       expect(websocketService.sendToRoom).toHaveBeenCalledWith(
         'channel-123',
@@ -935,7 +931,10 @@ describe('MessagesController', () => {
       } as unknown as MessageDto;
 
       service.findOne.mockResolvedValue(originalMessage);
-      service.update.mockResolvedValue(updatedMessage);
+      service.updateSealed.mockResolvedValue({
+        message: updatedMessage,
+        changed: true,
+      });
 
       const result = await controller.update(
         messageId,
@@ -946,15 +945,37 @@ describe('MessagesController', () => {
 
       expect(service.assertFilesAttachable).not.toHaveBeenCalled();
       expect(permissionsService.assertCanAttachFiles).not.toHaveBeenCalled();
-      expect(service.update).toHaveBeenCalledWith(
+      expect(service.updateSealed).toHaveBeenCalledWith(
         messageId,
         updateDto,
-        [],
         'session-1',
         'author-1',
       );
+      expect(service.update).not.toHaveBeenCalled();
+      expect(websocketService.sendToRoom).toHaveBeenCalledTimes(1);
       expect(linkPreviewsQueue.add).not.toHaveBeenCalled();
       expect(result).toEqual(updatedMessage);
+    });
+
+    it('announces nothing for a sealed edit that changed nothing', async () => {
+      const stored = {
+        id: 'msg-same',
+        directMessageGroupId: 'dm-group-123',
+        attachments: [],
+        sealed: 'AQID',
+        revision: 1,
+      } as unknown as MessageDto;
+      service.findOne.mockResolvedValue(stored);
+      service.updateSealed.mockResolvedValue({
+        message: stored,
+        changed: false,
+      });
+
+      await expect(
+        controller.update(stored.id, { sealed: 'AQID' }, authorReq),
+      ).resolves.toEqual(stored);
+
+      expect(websocketService.sendToRoom).not.toHaveBeenCalled();
     });
 
     it('queues no link preview for a sealed message even with spans in the DTO', async () => {

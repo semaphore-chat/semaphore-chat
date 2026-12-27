@@ -511,13 +511,24 @@ export class MessagesController {
         );
       }
     }
-    const updatedMessage = await this.messagesService.update(
-      id,
-      updateMessageDto,
-      originalFileIds,
-      sessionId,
-      req.user.id,
-    );
+    let updatedMessage: MessageDto;
+    if (updateMessageDto.sealed != null) {
+      const edit = await this.messagesService.updateSealed(
+        id,
+        updateMessageDto,
+        sessionId,
+        req.user.id,
+      );
+      // A repeat changed nothing: it was announced the first time
+      if (!edit.changed) return edit.message;
+      updatedMessage = edit.message;
+    } else {
+      updatedMessage = await this.messagesService.update(
+        id,
+        updateMessageDto,
+        originalFileIds,
+      );
+    }
 
     // Emit WebSocket event to the channel room
     const roomId = originalMessage.directMessageGroupId
