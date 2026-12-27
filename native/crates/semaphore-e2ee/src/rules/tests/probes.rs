@@ -92,6 +92,7 @@ fn p02_note_differs_from_the_list_taken() {
         }
         lists(&mut s, "me", vec![mine()]);
         let note = Note {
+            left_out: 0,
             chats: vec![("c".into(), "pat".into(), point(1, "r1"))],
             people: vec![("pat".into(), pats().head(), vec![])],
         };

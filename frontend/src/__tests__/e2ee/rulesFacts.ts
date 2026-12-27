@@ -41,6 +41,7 @@ export interface HeaderFactRaw {
 export interface NoteFactRaw {
   chats: [string, string, Point][];
   people: [string, Head, Head[]][];
+  left_out?: number;
 }
 
 export interface ConsentFactRaw {
@@ -115,7 +116,7 @@ export function noteFactForTest(value: NoteFactRaw): NoteFact {
       })),
     ],
   );
-  return factForTest('note', { chats, people });
+  return factForTest('note', { chats, people, left_out: value.left_out ?? 0 });
 }
 
 export function consentFactForTest(value: ConsentFactRaw): ConsentFact {

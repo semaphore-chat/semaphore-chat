@@ -11,7 +11,7 @@ import {
   listNames,
   personNewest,
 } from './model';
-import { chatEntry, task } from './state';
+import { chatEntry, meet, task } from './state';
 import { heard } from './person';
 import {
   mapGet,
@@ -29,6 +29,7 @@ export function header(state: StateData, fact: HeaderFact): void {
   const ownHead = mapGet(fact.heads, fact.user);
   if (ownHead === undefined) return;
   if (!named || fact.record.number === 0) return;
+  if (fact.user !== state.own.user) meet(state, fact.user);
   // A device that is not active on the list gone by counts for its record, not for heads.
   // One on an accepted list of a later generation is not left behind.
   const newest = personNewest(person);

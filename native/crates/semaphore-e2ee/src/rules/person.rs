@@ -137,6 +137,18 @@ impl Person {
 }
 
 impl State {
+    /// There is contact with `user` now: they come first in the order of contact.
+    pub(super) fn meet(&mut self, user: &str) {
+        let contacts = self.contacts;
+        let met = self.person_entry(user).met;
+        if met != 0 && met == contacts || off("contact_is_kept") {
+            return;
+        }
+        self.contacts = bump(contacts);
+        let now = self.contacts;
+        self.person_entry(user).met = now;
+    }
+
     pub(super) fn person_entry(&mut self, user: &str) -> &mut Person {
         self.people.entry(user.to_owned()).or_default()
     }

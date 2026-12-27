@@ -18,7 +18,7 @@ import {
   type Seals,
   type Seen,
 } from './outgoing';
-import { askAbout as askAboutData, note as noteData, type Ask } from './own';
+import { askAbout as askAboutData, note as noteData, noteOwed as noteOwedData, type Ask } from './own';
 import * as data from './state';
 import type {
   Chat,
@@ -99,6 +99,10 @@ export function askAbout(state: State, device: Id, consent: ConsentFact): Ask {
 
 export function note(state: State): Note {
   return noteData(readState(state));
+}
+
+export function noteOwed(state: State): boolean {
+  return noteOwedData(readState(state));
 }
 
 export function nobodyCanRead(state: State, user: Id): boolean {

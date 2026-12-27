@@ -15,6 +15,14 @@
 //! passed it. Ids and hashes are the strings they are in JSON. `tests/vectors/rules.json` holds
 //! every implementation to the same cases.
 //!
+//! Two limits of the handover note:
+//!
+//! - `left_out` counts chats. People cut from a full note are not counted: the new device learns
+//!   their lists and doubts from the server and from headers, as for anybody it has not met.
+//! - The order of contact, which decides what a full note cuts, can be moved by others (a header
+//!   shown again, many accounts writing). It decides only what is cut; a cut chat is counted and
+//!   stays held.
+//!
 //! What compiles not:
 //!
 //! ```compile_fail
@@ -82,7 +90,7 @@ pub type Id = String;
 pub type Mark = String;
 
 /// The form the state is saved in. Raised when a saved state would be read wrongly.
-pub const STATE_VERSION: u64 = 2;
+pub const STATE_VERSION: u64 = 3;
 /// The largest number in a saved state: what every implementation can hold exactly.
 pub const MAX_NUMBER: u64 = (1 << 53) - 1;
 /// The most often a bad seal of one key is deleted to be made again.
@@ -121,6 +129,26 @@ pub enum LoadError {
     Damaged,
 }
 
+/// Give a state of the version before the fields it has no trace of. What is not shaped as
+/// expected is left for the reader to refuse.
+fn upgrade(value: &mut serde_json::Value) {
+    use serde_json::{Value, json};
+    let Some(root) = value.as_object_mut() else {
+        return;
+    };
+    root.insert("v".into(), json!(STATE_VERSION));
+    root.insert("contacts".into(), json!(0));
+    if let Some(own) = root.get_mut("own").and_then(Value::as_object_mut) {
+        own.insert("left_out".into(), json!(0));
+    }
+    let people = root.get_mut("people").and_then(Value::as_object_mut);
+    for person in people.into_iter().flat_map(|people| people.values_mut()) {
+        if let Some(person) = person.as_object_mut() {
+            person.insert("met".into(), json!(0));
+        }
+    }
+}
+
 /// Everything one account on one device remembers for the rules.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct State {
@@ -128,6 +156,8 @@ pub struct State {
     /// Goes up by one at every save.
     saves: u64,
     next_task: u64,
+    /// The highest `met` given out.
+    contacts: u64,
     own: Own,
     people: BTreeMap<Id, Person>,
     chats: BTreeMap<Id, Chat>,
@@ -161,6 +191,8 @@ pub struct Own {
     pub unreadable: bool,
     /// The handover note is wanted: set when another device added this one, until one is taken.
     pub awaits_note: bool,
+    /// How many chats the note this device took did not fit.
+    pub left_out: u64,
     /// The generation of the list this device is starting.
     #[serde(deserialize_with = "present")]
     pub starting: Option<u64>,
@@ -244,6 +276,8 @@ pub struct Person {
     pub offered: Option<List>,
     /// The server's newest list was too new to read.
     pub too_new: bool,
+    /// When there was last contact: the higher, the later. 0 for never.
+    pub met: u64,
 }
 
 /// What a record says.
@@ -690,6 +724,7 @@ impl State {
             v: STATE_VERSION,
             saves: 0,
             next_task: 1,
+            contacts: 0,
             own: Own {
                 user,
                 device,
@@ -697,6 +732,7 @@ impl State {
                 status: Status::Unstarted,
                 unreadable: false,
                 awaits_note: false,
+                left_out: 0,
                 starting: None,
                 removing: Vec::new(),
                 adding: BTreeMap::new(),
@@ -712,15 +748,19 @@ impl State {
 
     /// Read a saved state.
     pub fn load(json: &str) -> Result<Self, LoadError> {
-        let value: serde_json::Value =
+        let mut value: serde_json::Value =
             serde_json::from_str(json).map_err(|_| LoadError::Damaged)?;
-        match value.get("v").and_then(serde_json::Value::as_u64) {
-            Some(v) if v == STATE_VERSION => {}
+        let version = value.get("v").and_then(serde_json::Value::as_u64);
+        match version {
+            Some(v) if v == STATE_VERSION || v == STATE_VERSION - 1 => {}
             Some(v) if v > STATE_VERSION => return Err(LoadError::TooNew),
             _ => return Err(LoadError::Damaged),
         }
         if !numbers_fit(&value) && !off("limits") {
             return Err(LoadError::Damaged);
+        }
+        if version != Some(STATE_VERSION) {
+            upgrade(&mut value);
         }
         serde_json::from_value(value).map_err(|_| LoadError::Damaged)
     }

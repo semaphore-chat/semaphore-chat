@@ -316,6 +316,7 @@ fn the_note_as_the_rules_see_it() {
         hash: crate::Hash([2; 32]),
     };
     let note = Handover {
+        left_out: 4,
         chats: vec![NoteChat {
             chat,
             number: 3,
@@ -327,6 +328,7 @@ fn the_note_as_the_rules_see_it() {
         }],
     };
     let fact = NoteFact::of(&note, me, |_| Some(pat));
+    assert_eq!(fact.0.left_out, 4);
     assert_eq!(fact.0.chats[0].1, facts::text(&pat));
     assert_eq!(fact.0.chats[0].2.number, 3);
     let (_, newest, older) = &fact.0.people[0];

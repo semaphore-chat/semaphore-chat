@@ -89,6 +89,7 @@ const handover = (): e2ee.Handover => ({
     },
   ],
   people: [],
+  leftOut: 0,
 });
 
 describe('writers refuse what their reader refuses', () => {
@@ -236,7 +237,7 @@ describe('writers copy their inputs before the first await', () => {
     const { writer, list, receiver } = await noteInputs();
     const make = (change: boolean) => {
       const own = e2ee.copyBytes(receiver) as e2ee.DeviceId;
-      const given = handover() as { chats: e2ee.NoteChat[]; people: e2ee.NotePerson[] };
+      const given = handover() as { chats: e2ee.NoteChat[]; people: e2ee.NotePerson[]; leftOut: number };
       const user = e2ee.copyBytes(list.user) as e2ee.UserId;
       const made = crypto.writeNote(writer, { ...list, user }, own, given, counting());
       if (change) {

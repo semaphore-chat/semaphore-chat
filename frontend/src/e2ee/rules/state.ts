@@ -57,6 +57,7 @@ export function newPerson(): Person {
     wanted: [],
     offered: null,
     too_new: false,
+    met: 0,
   };
 }
 
@@ -65,6 +66,7 @@ export function newState(user: Id, device: Id, seal: Mark): StateData {
     v: STATE_VERSION,
     saves: 0,
     next_task: 1,
+    contacts: 0,
     own: {
       user,
       device,
@@ -72,6 +74,7 @@ export function newState(user: Id, device: Id, seal: Mark): StateData {
       status: 'unstarted',
       unreadable: false,
       awaits_note: false,
+      left_out: 0,
       starting: null,
       removing: [],
       adding: newStringMap<boolean>(),
@@ -91,6 +94,14 @@ export function personEntry(state: StateData, user: Id): Person {
   const person = newPerson();
   mapSet(state.people, user, person);
   return person;
+}
+
+/** There is contact with `user` now: they come first in the order of contact. */
+export function meet(state: StateData, user: Id): void {
+  const person = personEntry(state, user);
+  if (person.met !== 0 && person.met === state.contacts) return;
+  state.contacts = bump(state.contacts);
+  person.met = state.contacts;
 }
 
 export function chatEntry(state: StateData, chat: Id, withId: Id): Chat {
@@ -365,6 +376,7 @@ function cloneOwn(value: Own): Own {
     status: value.status,
     unreadable: value.unreadable,
     awaits_note: value.awaits_note,
+    left_out: value.left_out,
     starting: value.starting,
     removing: value.removing.map(cloneRemoving),
     adding: cloneBoolMap(value.adding),
@@ -393,6 +405,7 @@ export function cloneState(state: StateData): StateData {
     v: state.v,
     saves: state.saves,
     next_task: state.next_task,
+    contacts: state.contacts,
     own: cloneOwn(state.own),
     people,
     chats,

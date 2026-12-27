@@ -113,6 +113,7 @@ pub(super) fn step(state: &mut State, step: &Value) -> Value {
             json!(state.ask_about(&text("device"), &from::<ConsentFact>(&step["consent_for"])))
         }
         "note_to_write" => json!(state.note()),
+        "note_owed" => json!(state.note_owed()),
         _ => {
             let unsaved = taken(state).apply(from::<Event>(&step));
             *state = unsaved.state;

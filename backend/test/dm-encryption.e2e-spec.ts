@@ -377,11 +377,15 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
       const emit = jest.spyOn(app.get(WebsocketService), 'sendToRooms');
       expect((await getRecords(alice.session).expect(200)).body).toEqual({
         records: [],
+        times: [],
       });
 
       const record = await nextRecord(alice, 1);
       const first = await postRecords(alice, [record.bytes]).expect(200);
-      expect(first.body).toEqual({ records: [b64(record.bytes)] });
+      expect(first.body).toEqual({
+        records: [b64(record.bytes)],
+        times: [(await newestRow()).createdAt.toISOString()],
+      });
       expect(await heard).toEqual({ directMessageGroupId: dm });
       const again = await postRecords(alice, [record.bytes]).expect(200);
       expect(again.body).toEqual(first.body);
@@ -469,9 +473,10 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
       for (const record of [wrongNumber, wrongHash, fork]) {
         const res = await postRecords(bob, [record.bytes]);
         refused(res, 409, ErrorCode.E2EE_CHANGE_STALE);
-        expect((res.body as { records: string[] }).records).toEqual([
-          b64(on.bytes),
-        ]);
+        expect(res.body).toMatchObject({
+          records: [b64(on.bytes)],
+          times: [(await newestRow()).createdAt.toISOString()],
+        });
       }
     });
 
@@ -509,7 +514,9 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
         await turn(bob, 2),
         await turn(bob, 1),
       ];
-      const stored = (await getRecords(alice.session)).body as object;
+      const stored = (await getRecords(alice.session)).body as {
+        records: string[];
+      };
       await db.dmEncryptionChange.deleteMany({});
 
       const unknown = await nextRecord(alice, 2, {
@@ -527,9 +534,9 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
         unknown.bytes,
       ]);
       refused(res, 409, ErrorCode.E2EE_SIGNER_UNKNOWN);
-      expect({ records: (res.body as { records: string[] }).records }).toEqual(
-        stored,
-      );
+      const carried = res.body as { records: string[]; times: string[] };
+      expect(carried.records).toEqual(stored.records);
+      expect(carried.times).toHaveLength(3);
       expect(await db.dmEncryptionChange.count()).toBe(3);
       expect(await newestRow()).toMatchObject({ encrypted: true });
     });
@@ -664,7 +671,7 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
       });
       const off = await nextRecord(alice, 2);
       refused(await postRecords(alice, [off.bytes]), 403, ErrorCode.DM_BLOCKED);
-      expect((await getRecords(alice.session).expect(200)).body).toEqual({
+      expect((await getRecords(alice.session).expect(200)).body).toMatchObject({
         records: [b64(on.bytes)],
       });
       await postRecords(alice, [on.bytes]).expect(200);

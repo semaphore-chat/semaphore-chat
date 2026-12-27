@@ -18,6 +18,12 @@ impl State {
         if !named || header.record.number == 0 {
             return;
         }
+        if header.user != self.own.user {
+            self.meet(&header.user);
+        }
+        let Some(person) = self.people.get(&header.user) else {
+            return;
+        };
         // A device that is not active on the list gone by counts for its record, not for heads.
         // One on an accepted list of a later generation is not left behind.
         let current = person.newest().is_some_and(|newest| {

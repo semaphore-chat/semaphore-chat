@@ -6,6 +6,7 @@ import {
   HttpStatus,
 } from '@nestjs/common';
 import { ErrorCode } from '@semaphore-chat/shared';
+import { DmEncryptionDto } from './e2ee-records.dto';
 
 /** Refuses readable content in a chat that is encrypted. */
 export function chatEncryptedException(): ForbiddenException {
@@ -34,25 +35,33 @@ export function peopleNotReadyException(userIds: string[]): ConflictException {
   });
 }
 
-/** The DM's records went on differently; carries all of them. */
-export function changeStaleException(records: string[]): ConflictException {
+/** The DM's records went on differently; carries all of them and their times. */
+export function changeStaleException({
+  records,
+  times,
+}: DmEncryptionDto): ConflictException {
   return new ConflictException({
     statusCode: 409,
     message: 'This chat has other records',
     error: 'Conflict',
     errorCode: ErrorCode.E2EE_CHANGE_STALE,
     records,
+    times,
   });
 }
 
 /** A record signed by a device on no list; carries the records stored. */
-export function signerUnknownException(records: string[]): ConflictException {
+export function signerUnknownException({
+  records,
+  times,
+}: DmEncryptionDto): ConflictException {
   return new ConflictException({
     statusCode: 409,
     message: 'A record is signed by a device on no list',
     error: 'Conflict',
     errorCode: ErrorCode.E2EE_SIGNER_UNKNOWN,
     records,
+    times,
   });
 }
 

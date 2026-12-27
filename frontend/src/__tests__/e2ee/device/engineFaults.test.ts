@@ -500,7 +500,7 @@ describe('a note that would be too long', () => {
       user: id(n),
       lists: [{ generation: 1, identity: hash, number: 1, hash }],
     }));
-    const json = e2ee.encodeHandoverJson({ chats: [], people });
+    const json = e2ee.encodeHandoverJson({ chats: [], people, leftOut: 0 });
     expect(json.length).toBeLessThanOrEqual(60_000);
     const read = e2ee.decodeHandoverJson(json);
     if ('outcome' in read) throw new Error(read.reason);

@@ -19477,10 +19477,18 @@
             "items": {
               "type": "string"
             }
+          },
+          "times": {
+            "description": "When this server stored each of `records`, ISO 8601, in the same order: not when it was\nturned on or off, and not promised to rise. Records are ordered by number, never by these.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": [
-          "records"
+          "records",
+          "times"
         ]
       },
       "PostDmEncryptionDto": {

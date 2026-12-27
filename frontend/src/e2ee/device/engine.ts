@@ -33,6 +33,7 @@ import {
   mayHandOver,
   newState,
   note,
+  noteOwed,
   noteFactOf,
   own,
   person,
@@ -521,7 +522,8 @@ export class DeviceEngine {
       if (held !== null) return { type: held };
       if (!read || live === null) return unanswered;
       if (dry) return { type: 'none' };
-      // A device let in here gets its note first: only this one writes it
+      // A device let in here gets its note first: only this one writes it, after its own
+      if (noteOwed(this.state)) return unanswered;
       for (const task of todo(this.state).filter((item) => item.do.type === 'write_note')) {
         if ((await this.runTask(task)) !== 'done') return unanswered;
       }
@@ -1614,6 +1616,7 @@ export class DeviceEngine {
     const state = this.state!;
     const content = note(state);
     return {
+      leftOut: Math.min(content.left_out, 0xffffffff),
       chats: content.chats.map(([chat, , point]) => ({
         chat: uuidBytes(chat) as e2ee.ChatId,
         number: point.number,

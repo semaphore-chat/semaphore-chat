@@ -197,6 +197,14 @@ describe('E2eeRecordsService', () => {
     }
   };
 
+  /** The answer that carries `records`, stored as the first rows. */
+  const log = (records: string[]) => ({
+    records,
+    times: state.rows
+      .slice(0, records.length)
+      .map((row) => row.createdAt.toISOString()),
+  });
+
   beforeEach(() => {
     const dbMock = createMockDatabase();
     db = dbMock;
@@ -383,14 +391,10 @@ describe('E2eeRecordsService', () => {
   });
 
   it('turns a chat on, off and on again, telling both people each time', async () => {
-    await expect(service.getRecords(BOB, DM)).resolves.toEqual({
-      records: [],
-    });
+    expect(await service.getRecords(BOB, DM)).toEqual(log([]));
 
     const on = nextRecord(aliceDevice, ALICE, 1);
-    await expect(post(ALICE, [on])).resolves.toEqual({
-      records: [b64(on.bytes)],
-    });
+    expect(await post(ALICE, [on])).toEqual(log([b64(on.bytes)]));
     expect(db.dmEncryptionChange.create).toHaveBeenCalledWith({
       data: {
         number: 1n,
@@ -401,6 +405,7 @@ describe('E2eeRecordsService', () => {
         directMessageGroupId: DM,
         userId: ALICE,
       },
+      select: { createdAt: true },
     });
     expect(websocket.sendToRooms).toHaveBeenCalledWith(
       [RoomName.user(ALICE), RoomName.user(BOB)],
@@ -409,21 +414,37 @@ describe('E2eeRecordsService', () => {
     );
 
     const off = nextRecord(aliceDevice, ALICE, 2);
-    await expect(post(ALICE, [off])).resolves.toEqual({
-      records: [b64(on.bytes), b64(off.bytes)],
-    });
+    expect(await post(ALICE, [off])).toEqual(
+      log([b64(on.bytes), b64(off.bytes)]),
+    );
     expect(state.rows.at(-1)).toMatchObject({ kind: 2, encrypted: false });
 
     const onAgain = nextRecord(aliceDevice, ALICE, 1);
-    await expect(post(ALICE, [onAgain])).resolves.toEqual({
-      records: [b64(on.bytes), b64(off.bytes), b64(onAgain.bytes)],
-    });
+    expect(await post(ALICE, [onAgain])).toEqual(
+      log([b64(on.bytes), b64(off.bytes), b64(onAgain.bytes)]),
+    );
     expect(state.rows).toHaveLength(3);
     expect(state.rows.at(-1)).toMatchObject({ kind: 1, encrypted: true });
     expect(websocket.sendToRooms).toHaveBeenCalledTimes(3);
-    await expect(service.getRecords(BOB, DM)).resolves.toEqual({
-      records: [b64(on.bytes), b64(off.bytes), b64(onAgain.bytes)],
-    });
+    expect(await service.getRecords(BOB, DM)).toEqual(
+      log([b64(on.bytes), b64(off.bytes), b64(onAgain.bytes)]),
+    );
+  });
+
+  it('gives when each record was stored, in the order of the records', async () => {
+    const stored = [
+      new Date('2026-01-02T03:04:05.006Z'),
+      new Date('2026-02-03T04:05:06.007Z'),
+    ];
+    await post(ALICE, [nextRecord(aliceDevice, ALICE, 1)]);
+    await post(ALICE, [nextRecord(aliceDevice, ALICE, 2)]);
+    state.rows.forEach((row, i) => (row.createdAt = stored[i]));
+    const times = stored.map((time) => time.toISOString());
+
+    await expect(service.getRecords(BOB, DM)).resolves.toMatchObject({ times });
+    const stale = nextRecord(bobDevice, BOB, 1, { number: 1 });
+    const error = await post(BOB, [stale]).catch((caught) => caught);
+    expect(error.getResponse()).toMatchObject({ times });
   });
 
   it('accepts a repeated record without storing it again or telling anyone', async () => {
@@ -432,9 +453,7 @@ describe('E2eeRecordsService', () => {
     websocket.sendToRooms.mockClear();
     db.dmEncryptionChange.create.mockClear();
 
-    await expect(post(ALICE, [on])).resolves.toEqual({
-      records: [b64(on.bytes)],
-    });
+    expect(await post(ALICE, [on])).toEqual(log([b64(on.bytes)]));
     expect(db.dmEncryptionChange.create).not.toHaveBeenCalled();
     expect(websocket.sendToRooms).not.toHaveBeenCalled();
     expect(state.rows).toHaveLength(1);
@@ -459,7 +478,7 @@ describe('E2eeRecordsService', () => {
       expect(error).toBeInstanceOf(HttpException);
       expect(errorCodeOf(error)).toBe(ErrorCode.E2EE_CHANGE_STALE);
       expect(error.getResponse()).toMatchObject({
-        records: [b64(on.bytes)],
+        ...log([b64(on.bytes)]),
       });
     }
     expect(state.rows).toHaveLength(1);
@@ -473,7 +492,7 @@ describe('E2eeRecordsService', () => {
     const error = await post(ALICE, [unknown]).catch((caught) => caught);
     expect(error.getResponse()).toMatchObject({
       errorCode: ErrorCode.E2EE_SIGNER_UNKNOWN,
-      records: [b64(on.bytes)],
+      ...log([b64(on.bytes)]),
     });
     expect(state.rows).toHaveLength(1);
   });
@@ -727,9 +746,9 @@ describe('E2eeRecordsService', () => {
     chain.push(record(bobDevice, BOB, 1, 21, previousHash));
     db.dmEncryptionChange.count.mockClear();
 
-    await expect(post(BOB, chain)).resolves.toEqual({
-      records: chain.map((item) => b64(item.bytes)),
-    });
+    expect(await post(BOB, chain)).toEqual(
+      log(chain.map((item) => b64(item.bytes))),
+    );
     expect(state.rows).toHaveLength(21);
     expect(db.dmEncryptionChange.count).toHaveBeenCalled();
     expect(
@@ -901,8 +920,6 @@ describe('E2eeRecordsService', () => {
     await expect(post(ALICE, [on])).rejects.toThrow(
       'Stored device list is damaged',
     );
-    await expect(service.getRecords(ALICE, DM)).resolves.toEqual({
-      records: [],
-    });
+    expect(await service.getRecords(ALICE, DM)).toEqual(log([]));
   });
 });

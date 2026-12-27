@@ -90,6 +90,71 @@ describe('the tap', () => {
     await eventually(async () => !own((await stored(second)).state).awaits_note);
   });
 
+  it('the note carries on how many chats this device’s own note left out', async () => {
+    const { first, a, sessionA, second, b, device } = await pair();
+    await a.stop();
+    const state = JSON.parse((await first.record())!.state);
+    state.own.left_out = 3;
+    state.saves += 1;
+    await first.store.put(USER, JSON.stringify(state), state.saves, state.saves - 1);
+    const again = first.tab(sessionA);
+    await until(again, (s) => s.waiting.length === 1);
+    await yes(again, device, true);
+    await eventually(() => server.notes.has(device));
+    b.nudge();
+    await eventually(async () => own((await stored(second)).state).left_out === 3);
+  });
+
+  /** The second device, its own note withheld, has said yes to a third. */
+  async function letInWithoutNote() {
+    const all = await pair();
+    const { a, b, second, device } = all;
+    const absent = { ok: false, status: 404, code: null } as const;
+    server.faults.set('getNote', Array.from({ length: 200 }, () => absent));
+    await yes(a, device, false);
+    await eventually(() => server.notes.has(device));
+    b.nudge();
+    await until(b, (s) => listed(s) && s.devices.length === 2);
+    const third = browser();
+    const c = third.tab(server.signIn());
+    await until(c, waiting);
+    await eventually(() => server.devices.size === 3);
+    b.nudge();
+    const asked = await until(b, (s) => s.waiting.length === 1);
+    const newest = asked.waiting[0].id;
+    await yes(b, newest, false);
+    await eventually(() => server.newest()!.entries.length === 3);
+    await until(b, (s) => s.devices.length === 3);
+    c.nudge();
+    await until(c, listed);
+    expect(own((await stored(second)).state).awaits_note).toBe(true);
+    return { ...all, third, c, newest };
+  }
+
+  it('a device without its own note writes one for the next only once it has it', async () => {
+    const { b, second, third, c, newest } = await letInWithoutNote();
+    expect(server.notes.has(newest)).toBe(false);
+    c.nudge();
+    expect(own((await stored(third)).state).awaits_note).toBe(true);
+    server.faults.clear();
+    b.nudge();
+    await eventually(async () => !own((await stored(second)).state).awaits_note);
+    await eventually(() => server.notes.has(newest));
+    c.nudge();
+    await eventually(async () => !own((await stored(third)).state).awaits_note);
+  });
+
+  it('signing out keeps the keys while a note this device owes waits for its own', async () => {
+    const { b, second, newest } = await letInWithoutNote();
+    expect(await b.signOut('ask')).toMatchObject({ type: 'refused' });
+    expect((await second.record())!.keys).not.toBeNull();
+    expect(server.notes.has(newest)).toBe(false);
+    server.faults.clear();
+    b.nudge();
+    await eventually(() => server.notes.has(newest));
+    expect(await b.signOut('ask')).toEqual({ type: 'done' });
+  });
+
   it('takes a note that comes after a 503, while a no to a third device goes through', async () => {
     const { a, b, second, device } = await pair();
     const third = browser();

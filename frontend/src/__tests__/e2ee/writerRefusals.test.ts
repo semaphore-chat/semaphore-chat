@@ -227,7 +227,7 @@ describe('e2ee writer refusals', () => {
     const lists = await loadLists(noteVectors);
     const good = noteVectors.good[0];
     if (good.in === undefined) throw new Error('note case has no input');
-    const handover: e2ee.Handover = { chats: [], people: [] };
+    const handover: e2ee.Handover = { chats: [], people: [], leftOut: 0 };
     const phone = await crypto.signingKeyFromSeed(hexBytes('11'.repeat(32)));
     const laptop = await crypto.signingKeyFromSeed(hexBytes('12'.repeat(32)));
     expect(
