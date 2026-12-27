@@ -30,7 +30,7 @@ click custom-link-set
 wait core element custom-link-name
 click custom-link-name
 type "Couch-Night"
-wait core label "/#/join/couch-night"
+wait core label "http://127.0.0.1:3999/#/join/couch-night"
 wait idle
 shot 02-set-dialog
 click custom-link-save
