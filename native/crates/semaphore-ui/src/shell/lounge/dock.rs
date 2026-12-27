@@ -5,6 +5,7 @@
 
 use super::lines::{ALL_LABEL, DOCK_LABEL};
 use super::{Act, IdAct, ServerIdAct};
+use crate::kit::ReorderAct;
 use crate::kit::{
     AvatarSize, CountMeaning, Dock, DockDivider, DockEntry, DockItem, IconButton,
     IconButtonVariant, ServerMark, Skeleton, count_words,
@@ -80,6 +81,7 @@ pub struct ShellDock {
     pins: Option<(Vec<DockPin>, ServerId)>,
     rest: DockRest,
     on_server_community: Option<ServerIdAct>,
+    on_reorder: Option<ReorderAct>,
     on_home: Option<Act>,
     on_inbox: Option<Act>,
     on_all: Option<Act>,
@@ -96,6 +98,7 @@ impl ShellDock {
             pins: None,
             rest: DockRest::default(),
             on_server_community: None,
+            on_reorder: None,
             on_home: None,
             on_inbox: None,
             on_all: None,
@@ -108,6 +111,15 @@ impl ShellDock {
     pub fn pins(mut self, pins: Vec<DockPin>, rest: DockRest, on_screen: ServerId) -> Self {
         self.pins = Some((pins, on_screen));
         self.rest = rest;
+        self
+    }
+
+    /// A pin dragged onto another, both by their dock keys.
+    pub fn on_reorder(
+        mut self,
+        handler: impl Fn(&str, &str, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_reorder = Some(std::rc::Rc::new(handler));
         self
     }
 
@@ -257,6 +269,9 @@ impl RenderOnce for ShellDock {
                         .meaning(CountMeaning::Mentions)
                         .new_messages(pin.community.new_messages)
                         .reconnecting(pin.reconnecting)
+                        .when_some(self.on_reorder.clone(), |item, reorder| {
+                            item.reorder(reorder)
+                        })
                         .on_click(move |window, cx| {
                             if let Some(open) = &open {
                                 open(&server, &id, window, cx);

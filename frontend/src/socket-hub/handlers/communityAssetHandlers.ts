@@ -41,7 +41,22 @@ export const handleSoundboardSoundDeleted: SocketEventHandler<
   typeof ServerEvents.SOUNDBOARD_SOUND_DELETED
 > = (payload, queryClient: QueryClient) => {
   invalidateSoundboardQueries(queryClient, payload.communityId);
+  // A deleted sound may be the one you picked for joining.
+  invalidateEntranceQuery(queryClient, payload.communityId);
 };
+
+/** You picked (or cleared) your entrance sound on another device. */
+export const handleEntranceSoundUpdated: SocketEventHandler<
+  typeof ServerEvents.ENTRANCE_SOUND_UPDATED
+> = (payload, queryClient: QueryClient) => {
+  invalidateEntranceQuery(queryClient, payload.communityId);
+};
+
+function invalidateEntranceQuery(queryClient: QueryClient, communityId: string) {
+  queryClient.invalidateQueries({
+    queryKey: byOperation('soundboardControllerGetEntranceSound', { path: { communityId } }),
+  });
+}
 
 /** The voice soundboard button and the sound admin list share this query. */
 function invalidateSoundboardQueries(

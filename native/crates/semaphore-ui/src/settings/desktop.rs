@@ -14,11 +14,10 @@ use gpui_kit::*;
 use semaphore_core::wording::{AUTOMATIC_UPDATE_CHECKS, UPDATE_NOT_CHECKED};
 use semaphore_design::LoungeIcon;
 
-/// What the Server section says before its details: one server at a time, and what
-/// "Change server" does (the server's side of the account is untouched).
-pub(crate) const SERVER_ABOUT: &str = "This app is signed in to one server at a time, and the \
-communities you see are all on it. Change server signs you out here so you can sign in to another \
-one. Your account and messages stay on this server.";
+/// What the Server section says before its details.
+pub(crate) const SERVER_ABOUT: &str = "This app can be signed in to several servers at once. Add \
+another and it sits beside this one. Removing a server signs you out of it on this device; your \
+account and messages stay on it.";
 
 /// The line under the links switch: what the owner means for this app, when there is more to say
 /// than who it is.
@@ -137,13 +136,31 @@ impl Render for DesktopAppSettings {
                     .child(info_row("Address:", state.server_url.clone(), cx)),
             )
             .child(
-                div().flex().child(
-                    Button::new("desktop-change-server", "Change server")
-                        .primary()
-                        .on_click(
-                            cx.listener(|_, _, _, cx| cx.emit(DesktopAppEvent::ChangeServer)),
-                        ),
-                ),
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(spacing(1.))
+                    .child(
+                        Button::new("desktop-add-server", "Add a server")
+                            .primary()
+                            .on_click(
+                                cx.listener(|_, _, _, cx| cx.emit(DesktopAppEvent::AddServer)),
+                            ),
+                    )
+                    .child(
+                        Button::new("desktop-rename-server", "Name and address")
+                            .ghost()
+                            .on_click(
+                                cx.listener(|_, _, _, cx| cx.emit(DesktopAppEvent::RenameServer)),
+                            ),
+                    )
+                    .child(
+                        Button::new("desktop-remove-server", "Remove this server")
+                            .ghost()
+                            .on_click(
+                                cx.listener(|_, _, _, cx| cx.emit(DesktopAppEvent::RemoveServer)),
+                            ),
+                    ),
             );
         let (severity, mut summary) = state.update.summary();
         // A build that checks, before its first check (for good while automatic checks are off).

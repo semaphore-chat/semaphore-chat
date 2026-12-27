@@ -6,6 +6,7 @@ import {
   handleCustomEmojiDeleted,
   handleSoundboardSoundCreated,
   handleSoundboardSoundDeleted,
+  handleEntranceSoundUpdated,
   handleWebhookCreated,
   handleWebhookDeleted,
 } from '../../../socket-hub/handlers/communityAssetHandlers';
@@ -33,10 +34,28 @@ describe('communityAssetHandlers', () => {
     });
   });
 
+  describe('entrance sound', () => {
+    const entranceQuery = { queryKey: [{ _id: 'soundboardControllerGetEntranceSound', path: { communityId: 'c1' } }] };
+
+    it('refetches the choice made on another device', () => {
+      const queryClient = new QueryClient();
+      const spy = vi.spyOn(queryClient, 'invalidateQueries');
+      handleEntranceSoundUpdated({ communityId: 'c1', soundId: 's1', soundDeleted: false }, queryClient);
+      expect(spy).toHaveBeenCalledWith(entranceQuery);
+    });
+
+    it('refetches it when a sound is deleted', () => {
+      const queryClient = new QueryClient();
+      const spy = vi.spyOn(queryClient, 'invalidateQueries');
+      handleSoundboardSoundDeleted({ communityId: 'c1', soundId: 's1' }, queryClient);
+      expect(spy).toHaveBeenCalledWith(entranceQuery);
+    });
+  });
+
   describe.each([
-    ['handleSoundboardSoundCreated', handleSoundboardSoundCreated],
-    ['handleSoundboardSoundDeleted', handleSoundboardSoundDeleted],
-  ])('%s', (_name, handler) => {
+    ['handleSoundboardSoundCreated', handleSoundboardSoundCreated, 1],
+    ['handleSoundboardSoundDeleted', handleSoundboardSoundDeleted, 2],
+  ])('%s', (_name, handler, calls) => {
     it('refetches that community\'s soundboard list', () => {
       const queryClient = new QueryClient();
       const spy = vi.spyOn(queryClient, 'invalidateQueries');
@@ -51,7 +70,7 @@ describe('communityAssetHandlers', () => {
           },
         ],
       });
-      expect(spy).toHaveBeenCalledTimes(1);
+      expect(spy).toHaveBeenCalledTimes(calls);
     });
   });
 

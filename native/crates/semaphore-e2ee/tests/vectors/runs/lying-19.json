@@ -1,0 +1,16 @@
+{"start":{"device":"d14","seal":"s-d14","user":"bob"},"steps":[
+{"answer":{"type":"none"},"clock":1003043,"lists":[{"entries":[{"by":"d3","device":"d3","hash":"h4","kind":"first","role":"app","seal":"s-d3"}],"generation":1000000}],"now":1003043,"sha":"8cd7aece4a332f6ffbd2c954573bae7160cbec3b0cfc89f54cc9cfe5980314c1","type":"lists","user":"bob"},
+{"answer":{"type":"none"},"id":1,"sha":"554a4bb5fe45c8dca67b713320726846f3dab37fe73775c3224618e15f90a171","type":"did"},
+{"answer":{"type":"none"},"chat":"ab","message":"m18","seen":{"encrypted":false,"restarts":{"anna":0,"bob":0}},"sha":"8e4bf4b8a000470d1b428d626a91b3052529f8058bfd118962b68681c8f11386","type":"write","with":"anna"},
+{"answer":{"sealed":false,"type":"send"},"message":"m18","now":1009064,"sha":"4f0349c04504dceee4a4d756ce8e41aae71af6b6cf6b1025b3bfda66b3752ff7","type":"outgoing"},
+{"answer":{"type":"none"},"message":"m18","sha":"6281c1a9d46ef9456f86b63d57b1d7229498673bed1ce678244c6e0768bece39","type":"done"},
+{"answer":{"type":"none"},"sha":"b2d6971a4a7f1bb2c0960c29562c9e5ddf1cc9b9a056ae63b956a21449c776b1","type":"tap_that_was_me"},
+{"answer":{"type":"session_only"},"device":"d3","sha":"1f7d0a3a1670104425ea0046c71f37aeef680a85daad67a62bbfd198240db27d","type":"tap_remove"},
+{"answer":{"type":"none"},"clock":1018899,"lists":[{"entries":[{"by":"d3","device":"d3","hash":"h4","kind":"first","role":"app","seal":"s-d3"}],"generation":1000000}],"now":1018899,"sha":"8592f513a61e9786ea5eedc23c90195bf07ffdd56d0d917ac216181b4d70adcf","type":"lists","user":"bob"},
+{"answer":{"type":"none"},"clock":1034559,"lists":[{"entries":[{"by":"d3","device":"d3","hash":"h4","kind":"first","role":"app","seal":"s-d3"}],"generation":1000000}],"now":1034559,"sha":"040470d65a38fda1ddd669efe4a2a5a654ad13e86c5b85e4856a94b3f15c3d80","type":"lists","user":"bob"},
+{"answer":{"type":"none"},"id":2,"sha":"97a783a4913a9d4d705188183a17511a82df2a1d6891ea5154d40ffcf20f9a31","type":"did"},
+{"answer":{"type":"none"},"sha":"483fd66fa31c23f1887e6e36bc2d44592856ca5c9ae7ade827ad9c90ea23678e","type":"tap_that_was_me"},
+{"answer":{"type":"none"},"id":4,"sha":"105b323af7bdf5bda5ed62becc78810b35d09c31fee1abd4c22b9f6e2c600367","type":"did"},
+{"answer":{"type":"none"},"clock":4504224,"lists":[{"entries":[{"by":"d3","device":"d3","hash":"h4","kind":"first","role":"app","seal":"s-d3"}],"generation":1000000}],"now":4504224,"sha":"878ac8629deccadeae41f7cd5315d7219509a2550504e251defb3b634445235c","type":"lists","user":"bob"},
+{"answer":{"type":"none"},"id":5,"sha":"3b2aa2d21df0a39828f4d1eb35993f2ae28da72164e5d1e2c7220c159a3e7633","type":"did"}
+],"end":{"chats":{"ab":{"let_go":false,"named":null,"records":[],"rest":null,"turning":null,"was_on":false,"with":"anna"}},"keys":{},"next_task":6,"outbox":{},"own":{"adding":{},"awaits_note":false,"bad_seals":{},"device":"d14","removing":[],"seal":"s-d14","starting":null,"status":"waiting","unreadable":false,"user":"bob"},"people":{"bob":{"claims":[],"claims_over":false,"contradicted":[],"lists":[{"entries":[{"by":"d3","device":"d3","hash":"h4","kind":"first","role":"app","seal":"s-d3"}],"generation":1000000}],"offered":null,"restarts":0,"too_new":false,"wanted":[]}},"saves":14,"todo":[],"v":2}}

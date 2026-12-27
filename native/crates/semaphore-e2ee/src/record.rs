@@ -86,6 +86,16 @@ fn following(previous: Option<&Record>) -> Option<(u32, Hash)> {
 impl Record {
     /// Read a record in the steps of 2.7.
     pub fn read(bytes: &[u8], context: &RecordContext<'_>) -> Result<Self, ReadError> {
+        Self::read_following(bytes, context, following(context.previous))
+    }
+
+    /// As [`Record::read`], with the number and previous hash this record must have. The
+    /// `previous` of the context is not looked at.
+    pub(crate) fn read_following(
+        bytes: &[u8],
+        context: &RecordContext<'_>,
+        expected: Option<(u32, Hash)>,
+    ) -> Result<Self, ReadError> {
         let refuse = |step, reason| Err(ReadError::new(step, reason));
 
         // Step 1: version, size, place, extension, members sorted without repeats.
@@ -121,7 +131,7 @@ impl Record {
             return refuse(2, Reason::Chat);
         }
         let number = u32::from_be_bytes(array(bytes, 19));
-        if following(context.previous) != Some((number, Hash(array(bytes, 23)))) {
+        if expected != Some((number, Hash(array(bytes, 23)))) {
             return refuse(2, Reason::Chain);
         }
 

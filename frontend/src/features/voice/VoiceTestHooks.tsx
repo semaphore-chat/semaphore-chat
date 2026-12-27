@@ -118,6 +118,7 @@ export const VoiceTestHooks: FC = () => {
       return null;
     };
     w.__lkGetSoundLevel = () => soundEventPlayer.level();
+    w.__lkGetSoundStarts = () => soundEventPlayer.starts();
     // A simple readiness flag tests can poll before driving the room.
     w.__lkTestHooksReady = true;
 

@@ -268,6 +268,10 @@ pub struct AuthScreen {
     server_name: Entity<InputState>,
     /// The connect step shows "Cancel": there is a server to go back to.
     server_cancel: bool,
+    /// The server line's link removes this server instead of changing to another.
+    removes_server: bool,
+    /// What the connect step says above its fields, for an add that came from a link.
+    server_notice: Option<String>,
     username: Entity<InputState>,
     password: Entity<InputState>,
     /// What the host field says is wrong, shown after a blur or Connect.
@@ -359,6 +363,8 @@ impl AuthScreen {
             server_url,
             server_name,
             server_cancel: false,
+            removes_server: false,
+            server_notice: None,
             username,
             password,
             url_error: None,
@@ -535,6 +541,18 @@ impl AuthScreen {
     }
 
     /// The step on screen.
+    pub fn set_removes_server(&mut self, removes: bool, cx: &mut Context<Self>) {
+        if self.removes_server != removes {
+            self.removes_server = removes;
+            cx.notify();
+        }
+    }
+
+    pub fn set_server_notice(&mut self, notice: Option<String>, cx: &mut Context<Self>) {
+        self.server_notice = notice;
+        cx.notify();
+    }
+
     pub fn step(&self) -> &AuthStep {
         &self.step
     }
@@ -700,6 +718,9 @@ impl AuthScreen {
                         .child(brand(&sem))
                         .child(title(&sem, "Connect to a server")),
                 )
+                .children(self.server_notice.clone().map(|notice| {
+                    crate::kit::Alert::new("auth-server-notice", crate::kit::Severity::Info, notice)
+                }))
                 .child(
                     // One label over the scheme and the host; the notice or error spans both.
                     div()
@@ -754,7 +775,7 @@ impl AuthScreen {
                     TextField::new(
                         "auth-server-name",
                         &self.server_name,
-                        "Server Name (Optional)",
+                        "Server name (optional)",
                     )
                     .placeholder("My Semaphore Chat Server")
                     .helper("A friendly name to identify this server"),
@@ -836,7 +857,7 @@ impl AuthScreen {
                 .child(text(Variant::Body2, "·"))
                 .child(link(
                     "auth-change-server",
-                    "Change server",
+                    restore::change_server_label(self.removes_server),
                     cx,
                     move |_, cx| {
                         view.update(cx, |_, cx| cx.emit(AuthEvent::ChangeServer))
@@ -1332,6 +1353,27 @@ pub fn stories() -> Vec<crate::stories::Story> {
         .into()
     }
 
+    fn add_server_screen(
+        notice: Option<&str>,
+        url: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyView {
+        let (notice, url) = (notice.map(str::to_owned), url.to_owned());
+        cx.new(|cx| {
+            let step = AuthStep::ServerUrl {
+                testing: false,
+                error: None,
+            };
+            let mut screen = AuthScreen::new(step, window, cx);
+            screen.set_server_cancel(true, cx);
+            screen.set_server_notice(notice, cx);
+            screen.set_server_url(&url, window, cx);
+            screen
+        })
+        .into()
+    }
+
     vec![
         Story::new("auth-server-url", |_, window, cx| {
             screen(
@@ -1618,6 +1660,18 @@ pub fn stories() -> Vec<crate::stories::Story> {
                 screen
             })
             .into()
+        }),
+        // "Add a server" over the running app, and the same for a typed invite link.
+        Story::new("auth-add-server", |_, window, cx| {
+            add_server_screen(None, "", window, cx)
+        }),
+        Story::new("auth-add-server-invite", |_, window, cx| {
+            add_server_screen(
+                Some("Add moss.social to use this invite"),
+                "https://moss.social",
+                window,
+                cx,
+            )
         }),
         Story::new("auth-connect-needs-setup", |_, window, cx| {
             setup_screen(

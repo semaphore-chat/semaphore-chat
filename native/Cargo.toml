@@ -109,6 +109,11 @@ opt-level = 3
 [profile.dev.package.semaphore-replay]
 opt-level = 2
 
+# The random runs of the encrypted chat rules and the walk over every order of events:
+# unoptimised, they take minutes.
+[profile.dev.package.semaphore-e2ee]
+opt-level = 2
+
 [profile.release]
 strip = "symbols"
 lto = "thin"

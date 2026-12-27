@@ -102,6 +102,7 @@ export const handlerRegistry: {
   [ServerEvents.CUSTOM_EMOJI_DELETED]: [communityAssetHandlers.handleCustomEmojiDeleted],
   [ServerEvents.SOUNDBOARD_SOUND_CREATED]: [communityAssetHandlers.handleSoundboardSoundCreated],
   [ServerEvents.SOUNDBOARD_SOUND_DELETED]: [communityAssetHandlers.handleSoundboardSoundDeleted],
+  [ServerEvents.ENTRANCE_SOUND_UPDATED]: [communityAssetHandlers.handleEntranceSoundUpdated],
   [ServerEvents.ALIAS_GROUP_CREATED]: [communityAssetHandlers.handleAliasGroupChanged],
   [ServerEvents.ALIAS_GROUP_UPDATED]: [communityAssetHandlers.handleAliasGroupChanged],
   [ServerEvents.ALIAS_GROUP_DELETED]: [communityAssetHandlers.handleAliasGroupChanged],

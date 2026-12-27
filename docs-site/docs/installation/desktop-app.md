@@ -75,7 +75,16 @@ If notifications don't arrive, check the server's [`VAPID_SUBJECT`](push-notific
 
 On first launch of a native app, enter your server's address (e.g. `https://semaphore-chat.example.com`).
 
-To sign in with your browser's password manager instead of typing your password, use **Sign in with browser**: see [Sign in with browser](desktop-browser-sign-in.md). To sign in on a phone with a QR code or eight-letter code shown by a device where you are already signed in, see [Sign in with a code](sign-in-with-a-code.md). The app is signed in to one server at a time.
+To sign in with your browser's password manager instead of typing your password, use **Sign in with browser**: see [Sign in with browser](desktop-browser-sign-in.md). To sign in on a phone with a QR code or eight-letter code shown by a device where you are already signed in, see [Sign in with a code](sign-in-with-a-code.md).
+
+## Several servers
+
+The desktop app can be signed in to several servers at once. Each keeps its own account, messages and notifications. The Android app is signed in to one server at a time.
+
+- **Add a server:** open **All communities** in the dock and choose **Add a server**, or use **Settings**. Enter the address and sign in. Nothing is saved until the sign-in succeeds, and **Cancel** leaves nothing behind.
+- **Dock and lists:** with two or more servers, communities are grouped by server, and the inbox and friends show all of them together. Pin up to six communities to the dock from a community's menu, and drag them to reorder.
+- **Server menu:** the button beside a server's name in **All communities** opens its settings, turns its notifications off on this device, copies its address, or removes it.
+- **Remove a server:** this signs you out of it and deletes what the app keeps about it on this computer. Your account and messages stay on the server. If the server can't be reached, it is still removed here, and the session may stay listed on the server until it expires.
 
 ## Uninstall
 

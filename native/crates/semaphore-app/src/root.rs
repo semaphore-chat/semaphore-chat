@@ -44,7 +44,7 @@ use semaphore_ui::voice::{
 };
 use server_root::ServerRoot;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 
 pub mod about;
 pub mod account;
@@ -56,7 +56,8 @@ pub mod downloads;
 pub mod in_use;
 pub mod inbox;
 pub mod last_channel;
-pub mod media;
+pub mod manage;
+mod media;
 pub mod moderation;
 pub mod onboarding;
 pub mod openh264;
@@ -174,7 +175,13 @@ fn server_id_of(data_dir: &std::path::Path, settings: &crate::settings::Settings
     servers::start(data_dir, |url| settings.name_for(url).map(str::to_owned));
     let last = servers::read_last_server(data_dir);
     let list = servers::ServerList::load(data_dir, last.as_deref());
-    last.and_then(|url| list.entry(&url).map(|entry| entry.id.clone()))
+    last.and_then(|url| list.entry(&url))
+        // One being removed isn't started on: the next is, as `services::start` picks it.
+        .and_then(|entry| match entry.removing {
+            true => list.servers.iter().find(|entry| !entry.removing),
+            false => Some(entry),
+        })
+        .map(|entry| entry.id.clone())
         .or_else(ServerId::random)
         .unwrap_or_else(semaphore_ui::kit::story_server)
 }
@@ -660,10 +667,11 @@ impl AppRoot {
     }
 
     /// Ends core and the socket. The stored session stays.
-    pub fn shutdown(&mut self, cx: &App) {
+    pub fn shutdown(&mut self, cx: &mut Context<Self>) {
         // A debounced settings save still waiting would be lost with the process.
         self.flush_pending_settings();
         self.stop_updates();
+        self.abandon_add_for_quit(cx);
         self.shut_servers_down(cx);
     }
 
@@ -741,6 +749,19 @@ impl AppRoot {
         calls::target_debug_panel(cx);
         let others = std::mem::take(&mut services.others);
         let id = self.server_id(cx);
+        self.hear(id.clone(), services.core.clone());
+        // What an earlier run didn't finish removing.
+        for entry in std::mem::take(&mut services.removed) {
+            self.update_settings(cx, |settings| {
+                settings.forget_server(&entry.url, entry.legacy)
+            });
+        }
+        let quiet = servers::ServerList::load(&services.data_dir, services.last_server.as_deref())
+            .servers
+            .iter()
+            .any(|entry| entry.id == id && !entry.notifications);
+        self.server_root
+            .update(cx, |server, _| server.set_quiet(quiet));
         let media = self.set_up_core(&services, id.clone(), cx);
         let medias = self.medias.clone();
         let small = LruImageCache::new(semaphore_ui::messages::SMALL_BUDGET_BYTES, cx);
@@ -823,23 +844,25 @@ impl AppRoot {
         self.sync_openh264(cx);
         self.start_inbox(audio, cx);
         self.forward_os_events(window, cx);
-        let has_others = !others.is_empty();
         for other in others {
             self.add_server(other, window, cx);
         }
-        if has_others && let Some(data_dir) = self.services(cx).map(|s| s.data_dir.clone()) {
+        // With one server too: a link from outside is for a saved server, also while another
+        // is being added.
+        if let Some(data_dir) = self.services(cx).map(|s| s.data_dir.clone()) {
             self.read_server_list(&data_dir, cx);
         }
         if self.config.watch_os {
             let exec = self.services(cx).map(|services| services.exec.clone());
             if let Some(exec) = exec {
-                let cores: Vec<_> = self.cores(cx).into_iter().map(|(_, core)| core).collect();
+                let heard = self.several.heard.clone();
                 let forward = self.startup.os_events();
                 let sink: lifecycle::OsEventSink = Arc::new(move |event| {
                     if let Some(forward) = &forward {
                         forward.try_send(event).ok();
                     }
-                    for core in &cores {
+                    let heard = heard.lock().unwrap_or_else(PoisonError::into_inner);
+                    for (_, core) in heard.iter() {
                         let core = core.clone();
                         exec.fire(async move { apply_os_event(&core, event) });
                     }
@@ -1333,6 +1356,12 @@ impl AppRoot {
         let listed = self.listed_name(cx);
         let (core, backend) = (services.core.clone(), services.backend.clone());
         let data_dir = services.data_dir.clone();
+        let id = self.server_id(cx);
+        // A server still being added is saved by its own sign-in (`commit_added`), and one being
+        // removed is left as it is marked.
+        if self.pending_add() == Some(&id) || self.several.removing.as_ref() == Some(&id) {
+            return;
+        }
         self.list_job(
             move || {
                 // The address is read here, with the session: a job that waited sees both as they are.
@@ -1342,7 +1371,7 @@ impl AppRoot {
                         .filter(|saved| saved.url == url)
                         .map(|saved| saved.name.as_str())
                         .or(listed.as_deref());
-                    servers::record_session(&data_dir, &core, &url, name);
+                    servers::record_session_as(&data_dir, &id, &core, &url, name);
                 }
                 if let Some(last_server) = last_server {
                     services::write_last_server(&data_dir, &last_server);
@@ -1382,11 +1411,15 @@ impl AppRoot {
             } => self.land(cx),
             // Here and not in `ServerRoot`: sounds start in the order core's events arrive.
             CoreEvent::Notify { notification } => {
-                if let Some(sound) = notification.sound {
+                if let Some(sound) = notification.sound
+                    && !self.server_root.read(cx).quiet
+                {
                     self.play(sound);
                 }
             }
-            CoreEvent::NotificationSound { sound } => self.play(*sound),
+            CoreEvent::NotificationSound { sound } if !self.server_root.read(cx).quiet => {
+                self.play(*sound)
+            }
             CoreEvent::ViewChanged {
                 view: ViewKey::Voice,
             } => {
@@ -1472,7 +1505,9 @@ impl AppRoot {
                 self.startup.open_connect = false;
                 self.drop_onboarding_pages();
                 self.drop_connect_test();
+                self.commit_added(cx);
                 self.remember_server(cx);
+                self.note_signed_in(cx);
                 self.move_bare_entries(cx);
                 self.volumes_of = self.people(cx);
                 if self.shell.is_none() {
@@ -1480,6 +1515,7 @@ impl AppRoot {
                     self.build_pane(window, cx);
                     self.shell = Some(self.build_shell(core.clone(), window, cx));
                     self.build_account(window, cx);
+                    self.refresh_server_menu(cx);
                     // A link that came before sign-in is where this session lands.
                     self.landed = self.route_pending_link(cx);
                     self.land(cx);
@@ -1527,8 +1563,6 @@ impl AppRoot {
                 if !self.call_or_ring_elsewhere(cx) {
                     self.drop_calls();
                 }
-                // A change of server still asking in Settings has no session to leave any more.
-                self.close_change_server(cx);
                 // This session's notices go with it: none waits on the sign-in screen.
                 let toasts = self.toasts();
                 for id in [
@@ -1634,7 +1668,16 @@ impl AppRoot {
                     move |_, result, _, cx| startup::sign_in_ended(&auth, number, &result, cx),
                 );
             }
-            AuthEvent::ChangeServer => self.open_connect_step(auth, window, cx),
+            AuthEvent::ChangeServer => {
+                if self.pending_add() == Some(&self.server_id(cx)) {
+                    // Of a server being added: back to its address.
+                    let url = self.server.as_ref().map(|(url, _)| url.clone());
+                    self.cancel_add_server(window, cx);
+                    self.open_add_server(url, None, window, cx);
+                } else {
+                    self.open_connect_step(auth, window, cx);
+                }
+            }
             AuthEvent::CancelChangeServer => self.cancel_connect_step(auth, cx),
             AuthEvent::Register => self.open_register(None, window, cx),
             AuthEvent::ForgotPassword => self.open_forgot_password(window, cx),
@@ -1905,13 +1948,34 @@ impl AppRoot {
                 self.show_server(server, window, cx);
                 return;
             }
+            ShellEvent::AddServer => {
+                self.open_add_server(None, None, window, cx);
+                return;
+            }
+            ShellEvent::Server { server, action } => {
+                self.server_action(server, *action, window, cx);
+                return;
+            }
+            ShellEvent::PinCommunity { community_id, pin } => {
+                self.pin_community(community_id, *pin, cx);
+                return;
+            }
+            ShellEvent::MovePin { from, to } => {
+                self.move_pin(from, to, cx);
+                return;
+            }
             _ => {}
         }
         let Some(core) = self.core(cx) else {
             return;
         };
         match event {
-            ShellEvent::OpenServerCommunity { .. } | ShellEvent::OpenServer { .. } => {}
+            ShellEvent::OpenServerCommunity { .. }
+            | ShellEvent::OpenServer { .. }
+            | ShellEvent::AddServer
+            | ShellEvent::Server { .. }
+            | ShellEvent::PinCommunity { .. }
+            | ShellEvent::MovePin { .. } => {}
             ShellEvent::Retry => core.retry_failed(),
             ShellEvent::MarkCommunityRead { .. }
             | ShellEvent::MarkChannelRead { .. }
@@ -2616,18 +2680,47 @@ impl AppRoot {
     /// is open, and its last child, so that it is over any dialog that was open already.
     fn render_app(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let question = self.quit_dialog(cx);
-        self.render_screen(window, cx).children(question)
+        let server = self
+            .several
+            .dialog
+            .as_ref()
+            .map(manage::ServerDialog::element);
+        self.render_screen(window, cx)
+            .children(server)
+            .children(question)
     }
 
     /// A sign-in, retry or loading screen of one server, over the way back to another.
     fn way_back_element(&self, cx: &mut Context<Self>) -> Option<Div> {
         let (server, name) = self.way_back(cx)?;
+        if self.pending_add().is_some() {
+            return None;
+        }
         let back = semaphore_ui::kit::Button::new("servers-back", format!("Back to {name}"))
             .ghost()
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.show_server(&server, window, cx);
             }));
         Some(div().absolute().top_0().left_0().p(px(12.)).child(back))
+    }
+
+    /// Cancel, over the sign-in screens of a server being added.
+    fn cancel_add_element(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let pending = self.pending_add()?;
+        if *pending != self.server_id(cx) {
+            return None;
+        }
+        let cancel = semaphore_ui::kit::Button::new("servers-add-cancel", "Cancel")
+            .ghost()
+            .on_click(cx.listener(|this, _, window, cx| this.cancel_add_server(window, cx)));
+        Some(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .p(semaphore_ui::kit::spacing(1.5))
+                .child(cancel),
+        )
     }
 
     fn render_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -2645,7 +2738,33 @@ impl AppRoot {
             .size_full()
             .relative()
             .bg(sem.role.ground)
-            .text_color(sem.role.text);
+            .text_color(sem.role.text)
+            // Input anywhere in the window, for idle.
+            .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.input_seen(cx)))
+            .on_mouse_move(cx.listener(|this, _, _, cx| this.input_seen(cx)))
+            .on_scroll(cx.listener(|this, _, _, cx| this.input_seen(cx)))
+            // Push to talk listens window-wide, as the web's `window` listeners do. The root holds
+            // the focus whenever nothing else does (`render`, `on_focus_out`), so every key's
+            // dispatch path starts here. In the capture phase, so our key never reaches the
+            // focused element (no click on release, no list swallowing the release); a text
+            // field's own keys pass on (`ptt_typing_target`). Whether an event is ours is
+            // `voice::ptt::decide`.
+            .track_focus(&self.root_focus)
+            .capture_key_down(cx.listener(Self::ptt_key_down))
+            .capture_key_up(cx.listener(Self::ptt_key_up));
+        // The connect step of a server being added stands over the app, which goes on.
+        if let Some(adding) = self
+            .several
+            .adding
+            .as_ref()
+            .filter(|adding| adding.pending.is_none())
+        {
+            let screen = adding.screen.clone();
+            return root
+                .child(screen)
+                .children(self.ring_overlay(window, cx))
+                .when_some(self.about.clone(), |root, about| root.child(about));
+        }
         let root = root.children(self.way_back_element(cx));
         if let Restore::Unreachable { url, error } = self.restore.clone() {
             return root
@@ -2665,20 +2784,6 @@ impl AppRoot {
                 .child(app_loader("app-restoring"))
                 .when_some(self.about.clone(), |root, about| root.child(about));
         }
-        // Input anywhere in the window, for idle.
-        let root = root
-            .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.input_seen(cx)))
-            .on_mouse_move(cx.listener(|this, _, _, cx| this.input_seen(cx)))
-            .on_scroll(cx.listener(|this, _, _, cx| this.input_seen(cx)))
-            // Push to talk listens window-wide, as the web's `window` listeners do. The root holds
-            // the focus whenever nothing else does (`render`, `on_focus_out`), so every key's
-            // dispatch path starts here. In the capture phase, so our key never reaches the
-            // focused element (no click on release, no list swallowing the release); a text
-            // field's own keys pass on (`ptt_typing_target`). Whether an event is ours is
-            // `voice::ptt::decide`.
-            .track_focus(&self.root_focus)
-            .capture_key_down(cx.listener(Self::ptt_key_down))
-            .capture_key_up(cx.listener(Self::ptt_key_up));
         if let Some(shell) = &self.shell {
             let mut overlays = self.inbox_overlays(cx);
             overlays.extend(
@@ -2703,14 +2808,13 @@ impl AppRoot {
                     .is_some_and(|services| services.local_replays.is_some());
                 share.replay = records_here.then(|| {
                     let minutes = self.settings.get().voice.replay_minutes;
-                    share_replay(&share, minutes, self.clip_limit(cx))
+                    share_replay(&share, minutes, self.call_clip_limit(cx))
                 });
                 self.share_dialog(&share, window, cx).into_any_element()
             });
             return root
                 .child(shell.clone())
                 .children(overlays)
-                .children(self.server_change.dialog())
                 .when(self.more_open, |root| root.child(self.more_dialog(cx)))
                 .when_some(share_overlay, |root, share| root.child(share))
                 .children(self.viewer.clone())
@@ -2720,11 +2824,18 @@ impl AppRoot {
         if let Some(page) = self.onboarding_page() {
             return root
                 .child(page)
+                .children(self.cancel_add_element(cx))
+                .children(self.ring_overlay(window, cx))
                 .when_some(self.about.clone(), |root, about| root.child(about));
         }
         if let Some(auth) = &self.auth {
+            let removes = self.pending_add().is_none() && !self.can_change_server(cx);
+            auth.update(cx, |auth, cx| auth.set_removes_server(removes, cx));
+            let auth = auth.clone();
             return root
-                .child(auth.clone())
+                .child(auth)
+                .children(self.cancel_add_element(cx))
+                .children(self.ring_overlay(window, cx))
                 .when_some(self.about.clone(), |root, about| root.child(about));
         }
         root.flex()

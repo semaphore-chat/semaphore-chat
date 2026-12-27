@@ -31,7 +31,7 @@ export const YOU = 'u-alexk';
 export const HEADER: CommunityHeaderProps = {
   name: 'Couch Co-op',
   aroundCount: 9,
-  actions: ['markRead', 'settings', 'leave'],
+  actions: ['markRead', 'entrance', 'settings', 'leave'],
   unread: true,
   onAction: noop,
 };

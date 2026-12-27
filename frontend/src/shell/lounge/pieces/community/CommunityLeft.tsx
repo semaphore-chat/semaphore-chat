@@ -34,6 +34,8 @@ import { useChannelDialogs } from '../channelAdmin/useChannelDialogs';
 import { useChannelActions } from './useChannelActions';
 import { VoiceRoomCardConnected } from './VoiceRoomCard';
 import { useLeaveCommunityConfirm } from './leaveCommunity';
+import { useEntranceSoundDialog } from './useEntranceSoundDialog';
+import { useHasOwnEntrance } from '../../../../data/entranceSound';
 
 export interface CommunityLeftProps {
   communityId: string;
@@ -139,17 +141,25 @@ export function CommunityLeft({ communityId, channelId }: CommunityLeftProps): J
   const toasts = useToasts();
   const onMarkReadFailure = useCallback((message: string) => toasts.show({ tone: 'danger', message }), [toasts]);
   const { unread: anyUnread, markRead } = useMarkCommunityRead(communityId, onMarkReadFailure);
+  const hasEntrance = useHasOwnEntrance(communityId);
   const actions = useMemo<CommunityAction[]>(
-    () => [...(canLeave ? (['markRead'] as const) : []), ...(canOpenSettings ? (['settings'] as const) : []), ...(canLeave ? (['leave'] as const) : [])],
-    [canOpenSettings, canLeave],
+    () => [
+      ...(canLeave ? (['markRead'] as const) : []),
+      ...(canLeave && hasEntrance ? (['entrance'] as const) : []),
+      ...(canOpenSettings ? (['settings'] as const) : []),
+      ...(canLeave ? (['leave'] as const) : []),
+    ],
+    [canOpenSettings, canLeave, hasEntrance],
   );
+  const { open: openEntrance, element: entranceDialog } = useEntranceSoundDialog(communityId);
   const onAction = useCallback(
     (action: CommunityAction) => {
       if (action === 'settings') startTransition(() => navigate(communitySettingsPath(communityId)));
       else if (action === 'leave') requestLeave();
+      else if (action === 'entrance') openEntrance();
       else markRead();
     },
-    [navigate, communityId, requestLeave, markRead],
+    [navigate, communityId, requestLeave, markRead, openEntrance],
   );
   const links = useLoungeLinks();
   const hrefFor = useCallback((id: string) => links.channel(communityId, id), [links, communityId]);
@@ -246,6 +256,7 @@ export function CommunityLeft({ communityId, channelId }: CommunityLeftProps): J
     />
     {/* Outside the view: the island turns to "not a member" when the server agrees, mid-question. */}
     {leaveConfirm.dialog}
+    {entranceDialog}
     {channelActions}
     </>
   );
