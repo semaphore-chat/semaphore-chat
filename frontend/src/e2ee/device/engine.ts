@@ -172,9 +172,12 @@ type Tap =
 /** What a tab only tells the one that does the work; told again until it was heard. */
 type ChatNote =
   | { what: 'open_chat'; chat: string; with: string }
-  | { what: 'headers'; chat: string; with: string; headers: readonly string[] };
+  | { what: 'headers'; chat: string; with: string; headers: readonly string[] }
+  /** A tab could not open the seal made for this device. */
+  | { what: 'bad_seal'; key: string; seal: string };
 
-const isNote = (tap: Tap): tap is ChatNote => tap.what === 'open_chat' || tap.what === 'headers';
+const isNote = (tap: Tap): tap is ChatNote =>
+  tap.what === 'open_chat' || tap.what === 'headers' || tap.what === 'bad_seal';
 
 /** What this code can carry out; another tab may run newer code, and gets no answer for the rest. */
 const KNOWN_TAPS: Readonly<Record<Tap['what'], true>> = {
@@ -190,6 +193,7 @@ const KNOWN_TAPS: Readonly<Record<Tap['what'], true>> = {
   write_readable: true,
   open_chat: true,
   headers: true,
+  bad_seal: true,
 };
 
 /** The tasks that post to a chat: their pauses are by kind and chat, not by task. */
@@ -354,6 +358,8 @@ export class DeviceEngine {
   /** The newest generation the server showed of each person. */
   private served = new Map<string, number>();
   private headerQueue: TabHeader[] = [];
+  /** Seals already counted: several tabs see the same one. */
+  private badSeals = new Set<string>();
   private readonly tab = crypto.randomUUID();
   /** The tab whose snapshots this one follows. */
   private leader: string | undefined;
@@ -564,6 +570,10 @@ export class DeviceEngine {
     if (headers.length > 0) this.note({ what: 'headers', chat, with: withUser, headers });
   }
 
+  badSeal(key: string, seal: string): void {
+    this.note({ what: 'bad_seal', key, seal });
+  }
+
   /**
    * A new connection. In the tab that does the work, what was read of chats is read again; another
    * tab only says which chats it has open.
@@ -634,7 +644,14 @@ export class DeviceEngine {
   }
 
   private takeNote(note: ChatNote): void {
-    if (note.what === 'headers') {
+    if (note.what === 'bad_seal') {
+      const seen = `${note.key} ${note.seal}`;
+      if (this.badSeals.has(seen)) return;
+      this.badSeals.add(seen);
+      this.commands.push(async () => {
+        await this.change({ type: 'bad_seal', key: note.key });
+      });
+    } else if (note.what === 'headers') {
       const { chat, with: withUser } = note;
       this.headerQueue.push(...note.headers.map((header) => ({ chat, with: withUser, header })));
       for (const dropped of this.headerQueue.splice(0, this.headerQueue.length - MAX_HEADERS)) {

@@ -38,6 +38,23 @@ export interface Message extends Omit<WireMessage, 'spans' | 'replyTo'> {
   /** Why the send failed, for the sender to read. Cache-local, like the others. */
   sendError?: string;
   clientId?: string;
+  /**
+   * Of an encrypted message: whether its text could be opened here. `spans` is the opened text when `open`
+   * and empty otherwise, never what the server put in its place. Cache-local.
+   */
+  sealedState?: SealedState;
+  /** A newer revision of an opened row that could not be opened yet: the row keeps its text until it can. */
+  pendingSealed?: { sealed: string; revision: number };
+}
+
+export interface SealedState {
+  state: 'open' | 'waiting' | 'too_new' | 'damaged';
+  keyRef: string | null;
+  revision: number;
+  /** The device that wrote it. */
+  device: string | null;
+  /** That device has since been removed from its person's list (as of the opening). */
+  removedDevice: boolean;
 }
 
 /** The fields a message has before anything has happened to it. */
