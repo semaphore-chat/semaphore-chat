@@ -1520,6 +1520,7 @@ mod communities;
 mod community_admin;
 mod dms;
 mod download;
+mod e2ee;
 mod files;
 mod gifs;
 mod instance_admin;

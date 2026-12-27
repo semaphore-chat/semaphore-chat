@@ -544,10 +544,11 @@ mod tests {
     use async_trait::async_trait;
     use semaphore_core::backend::{
         AccountBackend, AdminContentBackend, AdminStorageBackend, AdminUsersBackend, BackendResult,
-        CommunitiesBackend, CommunityAdminBackend, DmsBackend, FilesBackend, GifsBackend,
-        InstanceAdminBackend, InstanceRolesBackend, MessagesBackend, ModerationBackend,
-        NotifyBackend, OnboardingBackend, ReplayBackend, RolesBackend, SearchBackend,
-        SessionBackend, SocialBackend, SoundboardBackend, ThreadsBackend, VoiceBackend,
+        CommunitiesBackend, CommunityAdminBackend, DmsBackend, E2eeBackend, FilesBackend,
+        GifsBackend, InstanceAdminBackend, InstanceRolesBackend, MessagesBackend,
+        ModerationBackend, NotifyBackend, OnboardingBackend, ReplayBackend, RolesBackend,
+        SearchBackend, SessionBackend, SocialBackend, SoundboardBackend, ThreadsBackend,
+        VoiceBackend,
     };
     use semaphore_core::lifecycle::NetworkState;
     use semaphore_core::model::{ConnectionQuality, LocalShare};
@@ -1075,6 +1076,7 @@ mod tests {
     impl AdminUsersBackend for FakeBackend {}
     impl CommunityAdminBackend for FakeBackend {}
     impl DmsBackend for FakeBackend {}
+    impl E2eeBackend for FakeBackend {}
     impl GifsBackend for FakeBackend {}
     impl InstanceAdminBackend for FakeBackend {}
     impl InstanceRolesBackend for FakeBackend {}

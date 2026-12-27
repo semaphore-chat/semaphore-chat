@@ -20,8 +20,8 @@ pub use actions::refusal;
 
 use async_trait::async_trait;
 use semaphore_core::backend::{
-    BackendError, BackendResult, CommunitiesBackend, FilesBackend, MessagesBackend, SessionBackend,
-    VoiceBackend,
+    BackendError, BackendResult, CommunitiesBackend, E2eeBackend, FilesBackend, MessagesBackend,
+    SessionBackend, VoiceBackend,
 };
 use semaphore_core::model::{
     Conversation, ListOp, MessageRow, ScreenShareRequest, VideoDemand, VoiceView, WatchedStream,
@@ -682,6 +682,8 @@ impl SessionBackend for FakeBackend {
         decoded(user_json(&id))
     }
 }
+
+impl E2eeBackend for FakeBackend {}
 
 #[async_trait]
 impl CommunitiesBackend for FakeBackend {
