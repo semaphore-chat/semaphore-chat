@@ -363,6 +363,14 @@ pub fn stories() -> Vec<Story> {
             FriendsTab::Online
         ),
         servers_story!(
+            "friends-page-servers-offline-all",
+            &[ON, ServerState::Offline],
+            false,
+            Last::Same,
+            true,
+            FriendsTab::All
+        ),
+        servers_story!(
             "friends-page-servers-signed-out",
             &[ON, ServerState::SignedOut],
             false,
