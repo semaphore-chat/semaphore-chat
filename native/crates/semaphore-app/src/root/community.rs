@@ -32,6 +32,7 @@ use super::server_root::{ServerEvent, ServerRoot};
 use gpui_kit::*;
 use semaphore_core::model::{ChannelKind, DraftFile, LoadState, SessionState, ViewKey};
 use semaphore_core::platform::CoreError;
+use semaphore_core::wording;
 use semaphore_core::{Core, CoreEvent};
 use semaphore_ui::community_settings::rules::first_open_tab;
 use semaphore_ui::community_settings::{
@@ -40,9 +41,13 @@ use semaphore_ui::community_settings::{
     MentionGroupsTab, OverviewEvent, OverviewTab, PrivateChannelsEvent, PrivateChannelsTab,
     SoundboardEvent, SoundboardTab,
 };
+use semaphore_ui::kit::ToastRequest;
 use semaphore_ui::nav::Route;
 use semaphore_ui::panel::PanelClock;
 use std::path::Path;
+
+/// The id of the custom link's notices.
+pub(super) const LINK_TOAST: &str = "custom-link";
 
 /// What the open screen shows, which decides what each `ViewChanged` feeds.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1118,7 +1123,24 @@ impl ServerRoot {
                 cx,
             ),
             InvitesEvent::Retry => core.retry_failed(),
+            InvitesEvent::SetLink { name } => self.admin_fire(
+                "setting a custom link",
+                async move { core.set_custom_link(community_id, name).await },
+                cx,
+            ),
+            InvitesEvent::RemoveLink => self.admin_fire(
+                "turning off a custom link",
+                async move { core.remove_custom_link(community_id).await },
+                cx,
+            ),
+            InvitesEvent::LinkSaved => self.link_toast(wording::CUSTOM_LINK_SAVED, cx),
+            InvitesEvent::LinkTurnedOff => self.link_toast(wording::CUSTOM_LINK_TURNED_OFF, cx),
         }
+    }
+
+    fn link_toast(&mut self, message: &str, cx: &mut Context<Self>) {
+        let request = ToastRequest::new(message).id(LINK_TOAST);
+        self.toasts().show(request, cx);
     }
 
     // ---- Picks and the preview. ----
@@ -1296,7 +1318,11 @@ fn apply_feed(
             let tab = screen.read(cx).invites();
             let permissions = core.community_permissions(id.clone());
             let view = invites_view(&permissions, || core.community_invites(id));
+            let server = core.server_info();
             tab.update(cx, |tab, cx| {
+                if let Some(server) = server {
+                    tab.set_server(server.registration, server.provider.is_some(), cx);
+                }
                 tab.set_clock(clock, cx);
                 tab.set_view(view, cx);
             });

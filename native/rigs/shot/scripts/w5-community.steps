@@ -661,3 +661,82 @@ shot w5-community-overview-delete-desktop-light
 story community-settings-members-open 390 844 dark-blue-balanced
 wait idle
 shot w5-community-members-open-phone-dark
+# The custom link, at the top of Invites.
+story community-settings-custom-link-loading 1280 800 dark-blue-balanced
+wait idle
+shot w5-community-custom-link-loading-desktop
+story community-settings-custom-link-loading 390 844 light-blue-balanced
+wait idle
+shot w5-community-custom-link-loading-phone
+story community-settings-custom-link-failed 1280 800 dark-blue-balanced
+wait idle
+shot w5-community-custom-link-failed-desktop
+story community-settings-custom-link-failed 390 844 light-blue-balanced
+wait idle
+shot w5-community-custom-link-failed-phone
+story community-settings-custom-link 1280 800 dark-blue-balanced
+wait idle
+shot w5-community-custom-link-desktop
+story community-settings-custom-link 390 844 light-blue-balanced
+wait idle
+shot w5-community-custom-link-phone
+story community-settings-custom-link-long 1280 800 dark-blue-balanced
+wait idle
+shot w5-community-custom-link-long-desktop
+story community-settings-custom-link-long 390 844 light-blue-balanced
+wait idle
+shot w5-community-custom-link-long-phone
+story community-settings-custom-link-invite-only 1280 800 dark-blue-balanced
+wait idle
+shot w5-community-custom-link-invite-only-desktop
+story community-settings-custom-link-invite-only 390 844 light-blue-balanced
+wait idle
+shot w5-community-custom-link-invite-only-phone
+story community-settings-custom-link-set 1280 800 dark-blue-balanced
+wait idle
+shot w5-community-custom-link-set-desktop
+story community-settings-custom-link-set 390 844 light-blue-balanced
+wait idle
+shot w5-community-custom-link-set-phone
+story community-settings-custom-link-change 1280 800 dark-blue-balanced
+wait idle
+shot w5-community-custom-link-change-desktop
+story community-settings-custom-link-change 390 844 light-blue-balanced
+wait idle
+shot w5-community-custom-link-change-phone
+story community-settings-custom-link-invalid 1280 800 dark-blue-balanced
+wait idle
+shot w5-community-custom-link-invalid-desktop
+story community-settings-custom-link-invalid 390 844 light-blue-balanced
+wait idle
+shot w5-community-custom-link-invalid-phone
+story community-settings-custom-link-saving 1280 800 dark-blue-balanced
+wait idle
+shot w5-community-custom-link-saving-desktop
+story community-settings-custom-link-saving 390 844 light-blue-balanced
+wait idle
+shot w5-community-custom-link-saving-phone
+story community-settings-custom-link-taken 1280 800 dark-blue-balanced
+wait idle
+shot w5-community-custom-link-taken-desktop
+story community-settings-custom-link-taken 390 844 light-blue-balanced
+wait idle
+shot w5-community-custom-link-taken-phone
+story community-settings-custom-link-save-error 1280 800 dark-blue-balanced
+wait idle
+shot w5-community-custom-link-save-error-desktop
+story community-settings-custom-link-save-error 390 844 light-blue-balanced
+wait idle
+shot w5-community-custom-link-save-error-phone
+story community-settings-custom-link-off 1280 800 dark-blue-balanced
+wait idle
+shot w5-community-custom-link-off-desktop
+story community-settings-custom-link-off 390 844 light-blue-balanced
+wait idle
+shot w5-community-custom-link-off-phone
+story community-settings-custom-link-off-error 1280 800 dark-blue-balanced
+wait idle
+shot w5-community-custom-link-off-error-desktop
+story community-settings-custom-link-off-error 390 844 light-blue-balanced
+wait idle
+shot w5-community-custom-link-off-error-phone

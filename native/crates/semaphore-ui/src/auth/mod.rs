@@ -24,7 +24,7 @@ pub use forgot::{
     ForgotEvent, ForgotPasswordScreen, Origin, PastedReset, reset_from_input, server_host,
     wrong_server_message,
 };
-pub use invite::{InviteEvent, InviteJoinState, InviteScreen};
+pub use invite::{InviteEvent, InviteJoinState, InviteScreen, InviteServer};
 pub use register::{
     PASSWORD_MAX, PASSWORD_MIN, RegisterEvent, RegisterField, RegisterScreen, USERNAME_MAX,
     USERNAME_MIN, validate_register,

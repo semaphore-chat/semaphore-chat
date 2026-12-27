@@ -6,16 +6,18 @@ use super::*;
 use crate::dms::rig::{Rig, rig};
 use crate::panel::PanelClock;
 use core::prelude::v1::test;
-use gpui_kit::TestAppContext;
 use gpui_kit::component::IndexPath;
 use gpui_kit::component::select::SelectEvent;
 use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{ElementId, TestAppContext};
 use semaphore_core::model::{AdminActionKind, AdminActionOutcome, AdminActionState};
 use semaphore_core::model::{
     AdminOp, ChannelDraft, ChannelKind, ChannelMove, ChannelPreset, ChannelRow, CommunityCaps,
-    CommunityPatch, CommunitySettingsView, DraftFile, ErrorView, InviteDraft, InviteRow,
-    InvitesView, LoadState, MemberList, MemberView, PrivateMemberRow, PrivateMembersView, UserView,
+    CommunityPatch, CommunitySettingsView, CustomLinkView, DraftFile, ErrorView, InviteDraft,
+    InviteRow, InvitesView, LoadState, MemberList, MemberView, PrivateMemberRow,
+    PrivateMembersView, UserView,
 };
+use std::sync::Arc;
 use std::time::Duration;
 
 fn file(mime: &str, bytes: usize) -> DraftFile {
@@ -1788,6 +1790,373 @@ fn grouped_counts_get_thousands_separators() {
     ] {
         assert_eq!(grouped(n), want);
     }
+}
+
+// ---- The custom link. ----
+
+fn custom_link(name: Option<&str>) -> CustomLinkView {
+    CustomLinkView {
+        state: LoadState::Ready,
+        supported: true,
+        name: name.map(str::to_owned),
+        link: None,
+        uses: 0,
+        allows_sign_up: false,
+    }
+}
+
+fn link_view(custom: CustomLinkView, op: AdminOp) -> InvitesView {
+    InvitesView {
+        state: LoadState::Ready,
+        community_id: "c1".into(),
+        custom,
+        op,
+        ..InvitesView::default()
+    }
+}
+
+fn link_rig(
+    cx: &mut TestAppContext,
+    caps: CommunityCaps,
+    custom: CustomLinkView,
+) -> Rig<InvitesTab, InvitesEvent> {
+    rig(cx, 1200., move |window, cx| {
+        let mut tab = InvitesTab::new(window, cx);
+        tab.set_caps(caps, cx);
+        tab.set_link_base("https://chat.example.com", cx);
+        tab.set_view(link_view(custom, AdminOp::default()), cx);
+        tab
+    })
+}
+
+fn push(rig: &Rig<InvitesTab, InvitesEvent>, cx: &mut TestAppContext, view: InvitesView) {
+    rig.with(cx, move |tab, _, cx| {
+        tab.update(cx, |tab, cx| tab.set_view(view, cx))
+    });
+}
+
+/// The change ended: `code` is the server's refusal.
+fn link_ended(kind: AdminActionKind, seq: u64, code: Option<&str>) -> AdminOp {
+    let error = code.map(|code| ErrorView {
+        code: code.into(),
+        ..error("refused")
+    });
+    let actions = match &error {
+        Some(error) => vec![AdminActionState {
+            action: act(kind, None),
+            busy: false,
+            upload: None,
+            error: Some(error.clone()),
+        }],
+        None => Vec::new(),
+    };
+    AdminOp {
+        actions,
+        finished: vec![AdminActionOutcome {
+            action: act(kind, None),
+            seq,
+            error,
+            merged: false,
+        }],
+        ..AdminOp::default()
+    }
+}
+
+fn type_keys(rig: &Rig<InvitesTab, InvitesEvent>, cx: &mut TestAppContext, keys: &str) {
+    let keys = keys.to_owned();
+    rig.with(cx, move |_, window, cx| window.input(&keys, cx));
+}
+
+fn typed(rig: &Rig<InvitesTab, InvitesEvent>, cx: &mut TestAppContext) -> (String, usize) {
+    rig.with(cx, |tab, _, cx| tab.read(cx).link_name(cx))
+}
+
+#[gpui_kit::test]
+fn the_custom_link_card_shows_what_this_user_may_have(cx: &mut TestAppContext) {
+    let may_edit = caps();
+    let inviter = CommunityCaps {
+        update_community: false,
+        ..caps()
+    };
+    let outsider = CommunityCaps {
+        create_invite: false,
+        ..caps()
+    };
+    let old_server = CustomLinkView {
+        supported: false,
+        ..custom_link(None)
+    };
+    let failed = CustomLinkView {
+        state: LoadState::Failed {
+            error: error("boom"),
+        },
+        ..CustomLinkView::default()
+    };
+    let loading = CustomLinkView::default();
+    // (caps, view, set, copy, change and off, loading, failed)
+    for (caps, view, set, copy, edit, waiting, broke) in [
+        (
+            may_edit,
+            custom_link(None),
+            true,
+            false,
+            false,
+            false,
+            false,
+        ),
+        (
+            may_edit,
+            custom_link(Some("ours")),
+            false,
+            true,
+            true,
+            false,
+            false,
+        ),
+        (
+            inviter,
+            custom_link(None),
+            false,
+            false,
+            false,
+            false,
+            false,
+        ),
+        (
+            inviter,
+            custom_link(Some("ours")),
+            false,
+            true,
+            false,
+            false,
+            false,
+        ),
+        (
+            outsider,
+            custom_link(Some("ours")),
+            false,
+            false,
+            false,
+            false,
+            false,
+        ),
+        (may_edit, old_server, false, false, false, false, false),
+        (may_edit, loading, false, false, false, true, false),
+        (inviter, failed, false, false, false, false, true),
+    ] {
+        let rig = link_rig(cx, caps, view.clone());
+        let shows = |cx: &mut TestAppContext, id: &str| rig.has(cx, id);
+        assert_eq!(shows(cx, "custom-link-set"), set, "{view:?}");
+        assert_eq!(shows(cx, "custom-link-copy"), copy, "{view:?}");
+        assert_eq!(shows(cx, "custom-link-change"), edit, "{view:?}");
+        assert_eq!(shows(cx, "custom-link-off"), edit, "{view:?}");
+        assert_eq!(shows(cx, "custom-link-loading"), waiting, "{view:?}");
+        assert_eq!(shows(cx, "custom-link-failed"), broke, "{view:?}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_new_name_is_lower_case_checked_sent_once_and_kept_when_taken(cx: &mut TestAppContext) {
+    let rig = link_rig(cx, caps(), custom_link(None));
+    rig.click(cx, "custom-link-set");
+    // Focus is in the field; an unchanged (empty) name sends nothing.
+    rig.click(cx, "custom-link-save");
+    assert!(rig.events().is_empty());
+    rig.click(cx, "custom-link-name");
+    type_keys(&rig, cx, "AB");
+    assert_eq!(typed(&rig, cx), ("ab".to_owned(), 2));
+    rig.click(cx, "custom-link-save");
+    assert!(rig.events().is_empty(), "too short");
+    rig.click(cx, "custom-link-name");
+    type_keys(&rig, cx, "c");
+    rig.click(cx, "custom-link-save");
+    rig.click(cx, "custom-link-save");
+    rig.with(cx, |tab, _, cx| tab.update(cx, |tab, cx| tab.save_link(cx)));
+    assert_eq!(rig.events(), [InvitesEvent::SetLink { name: "abc".into() }]);
+    // Saving: neither Cancel nor Escape drops the dialog.
+    rig.click(cx, "custom-link-cancel");
+    cx.simulate_keystrokes(rig.window, "escape");
+    assert!(rig.has(cx, "custom-link-save"));
+    let taken = link_ended(AdminActionKind::SetCustomLink, 1, Some("CUSTOM_LINK_TAKEN"));
+    push(&rig, cx, link_view(custom_link(None), taken));
+    assert!(rig.has(cx, "custom-link-save"), "stays open");
+    assert_eq!(typed(&rig, cx).0, "abc", "with what was typed");
+    assert_eq!(
+        field_message(&rig, cx).as_deref(),
+        Some(semaphore_core::wording::CUSTOM_LINK_TAKEN)
+    );
+    assert!(!rig.has(cx, "custom-link-save-failed"), "said on the field");
+    // Another try that fails otherwise, then one that saves.
+    rig.clear();
+    rig.click(cx, "custom-link-save");
+    let broke = link_ended(AdminActionKind::SetCustomLink, 2, Some("INTERNAL"));
+    push(&rig, cx, link_view(custom_link(None), broke));
+    assert!(rig.has(cx, "custom-link-save-failed"));
+    rig.click(cx, "custom-link-save");
+    let saved = link_ended(AdminActionKind::SetCustomLink, 3, None);
+    push(&rig, cx, link_view(custom_link(Some("abc")), saved));
+    assert!(!rig.has(cx, "custom-link-save"));
+    assert_eq!(rig.events().last(), Some(&InvitesEvent::LinkSaved));
+}
+
+#[gpui_kit::test]
+fn a_capital_typed_in_the_middle_leaves_the_cursor_there(cx: &mut TestAppContext) {
+    let rig = link_rig(cx, caps(), custom_link(Some("abcd")));
+    rig.click(cx, "custom-link-change");
+    rig.click(cx, "custom-link-name");
+    cx.simulate_keystrokes(rig.window, "home right right");
+    type_keys(&rig, cx, "X");
+    assert_eq!(typed(&rig, cx), ("abxcd".to_owned(), 3));
+    type_keys(&rig, cx, "Y");
+    assert_eq!(typed(&rig, cx), ("abxycd".to_owned(), 4));
+}
+
+#[gpui_kit::test]
+fn an_open_dialog_keeps_its_words_and_closes_when_the_right_goes(cx: &mut TestAppContext) {
+    let rig = link_rig(cx, caps(), custom_link(Some("ours")));
+    rig.click(cx, "custom-link-change");
+    rig.click(cx, "custom-link-name");
+    type_keys(&rig, cx, "2");
+    // Somebody else changed the link meanwhile: the card moves, the typed text doesn't.
+    push(
+        &rig,
+        cx,
+        link_view(custom_link(Some("theirs")), AdminOp::default()),
+    );
+    assert_eq!(typed(&rig, cx).0, "ours2");
+    assert!(rig.has(cx, "custom-link-save"));
+    rig.with(cx, |tab, _, cx| {
+        tab.update(cx, |tab, cx| {
+            tab.set_caps(
+                CommunityCaps {
+                    update_community: false,
+                    ..caps()
+                },
+                cx,
+            )
+        })
+    });
+    assert!(!rig.has(cx, "custom-link-save"));
+    assert!(!rig.has(cx, "custom-link-change"));
+    assert!(rig.events().is_empty());
+}
+
+/// What the name field says under itself.
+fn field_message(rig: &Rig<InvitesTab, InvitesEvent>, cx: &mut TestAppContext) -> Option<String> {
+    rig.with(cx, |_, window, _| {
+        let id = ElementId::NamedChild(Arc::new("custom-link-name".into()), "message".into());
+        window.find(id).label().map(str::to_owned)
+    })
+}
+
+#[gpui_kit::test]
+fn save_says_it_is_saving_while_an_earlier_save_runs(cx: &mut TestAppContext) {
+    let rig = link_rig(cx, caps(), custom_link(Some("ours")));
+    // As on reopening the settings before the answer is in.
+    let running = op_of(vec![entry(
+        AdminActionKind::SetCustomLink,
+        None,
+        true,
+        None,
+    )]);
+    push(&rig, cx, link_view(custom_link(Some("ours")), running));
+    rig.click(cx, "custom-link-change");
+    rig.click(cx, "custom-link-name");
+    type_keys(&rig, cx, "2");
+    let said = rig.with(cx, |_, window, _| {
+        window
+            .find("custom-link-save")
+            .description()
+            .map(str::to_owned)
+    });
+    assert_eq!(said.as_deref(), Some("busy"));
+}
+
+#[gpui_kit::test]
+fn a_failed_read_of_the_roles_leaves_the_link_dialog_and_card(cx: &mut TestAppContext) {
+    let rig: Rig<CommunitySettingsScreen, CommunityShellEvent> = rig(cx, 1200., |window, cx| {
+        CommunitySettingsScreen::new("c1", window, cx)
+    });
+    let permissions =
+        |state: LoadState, caps: CommunityCaps| semaphore_core::model::CommunityPermissionsView {
+            state,
+            caps,
+            ..Default::default()
+        };
+    let set = |cx: &mut TestAppContext, view: semaphore_core::model::CommunityPermissionsView| {
+        rig.with(cx, move |screen, _, cx| {
+            screen.update(cx, |screen, cx| screen.set_permissions(view, cx))
+        });
+    };
+    set(cx, permissions(LoadState::Ready, caps()));
+    rig.with(cx, |screen, _, cx| {
+        screen.update(cx, |screen, cx| {
+            screen.invites.update(cx, |tab, cx| {
+                tab.set_view(link_view(custom_link(Some("ours")), AdminOp::default()), cx)
+            })
+        })
+    });
+    rig.click(cx, "community-tab-invites");
+    rig.click(cx, "custom-link-change");
+    rig.click(cx, "custom-link-name");
+    rig.with(cx, |_, window, cx| window.input("2", cx));
+    let failed = LoadState::Failed {
+        error: error("boom"),
+    };
+    set(cx, permissions(failed, CommunityCaps::default()));
+    assert!(rig.has(cx, "custom-link-save"), "the dialog");
+    assert!(rig.has(cx, "custom-link-change"), "the card");
+    let typed = rig.with(cx, |screen, _, cx| {
+        screen.read(cx).invites.read(cx).link_name(cx).0
+    });
+    assert_eq!(typed, "ours2");
+    let lacking = CommunityCaps {
+        update_community: false,
+        ..caps()
+    };
+    set(cx, permissions(LoadState::Ready, lacking));
+    assert!(!rig.has(cx, "custom-link-save"));
+}
+
+#[gpui_kit::test]
+fn turning_off_asks_first_and_stays_open_when_it_fails(cx: &mut TestAppContext) {
+    let rig = link_rig(cx, caps(), custom_link(Some("ours")));
+    rig.click(cx, "custom-link-off");
+    assert!(rig.events().is_empty(), "asks first");
+    rig.click(cx, "custom-link-off-cancel");
+    assert!(!rig.has(cx, "custom-link-off-confirm"));
+    rig.click(cx, "custom-link-off");
+    rig.click(cx, "custom-link-off-confirm");
+    rig.click(cx, "custom-link-off-confirm");
+    assert_eq!(rig.events(), [InvitesEvent::RemoveLink]);
+    let broke = link_ended(AdminActionKind::RemoveCustomLink, 1, Some("INTERNAL"));
+    push(&rig, cx, link_view(custom_link(Some("ours")), broke));
+    assert!(rig.has(cx, "custom-link-off-confirm"));
+    rig.click(cx, "custom-link-off-confirm");
+    let gone = link_ended(AdminActionKind::RemoveCustomLink, 2, None);
+    push(&rig, cx, link_view(custom_link(None), gone));
+    assert!(!rig.has(cx, "custom-link-off-confirm"));
+    assert_eq!(rig.events().last(), Some(&InvitesEvent::LinkTurnedOff));
+}
+
+#[gpui_kit::test]
+fn the_custom_link_is_copied_and_a_failed_read_is_asked_again(cx: &mut TestAppContext) {
+    let rig = link_rig(cx, caps(), custom_link(Some("ours")));
+    rig.click(cx, "custom-link-copy");
+    assert_eq!(
+        cx.read_from_clipboard().and_then(|item| item.text()),
+        Some("https://chat.example.com/#/join/ours".into())
+    );
+    assert!(rig.events().is_empty());
+    let failed = CustomLinkView {
+        state: LoadState::Failed {
+            error: error("boom"),
+        },
+        ..CustomLinkView::default()
+    };
+    push(&rig, cx, link_view(failed, AdminOp::default()));
+    rig.click(cx, "custom-link-failed-alert-action");
+    assert_eq!(rig.events(), [InvitesEvent::Retry]);
 }
 
 fn voice_rows(kbps: Option<u32>) -> Vec<ChannelRow> {

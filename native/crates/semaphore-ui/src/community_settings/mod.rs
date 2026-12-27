@@ -29,6 +29,7 @@ mod channels;
 /// Shared with the admin pages (UI freeze): page frame, cards, rows, lists, locked buttons,
 /// loading rows, empty lines, server errors.
 pub(crate) mod common;
+mod custom_link;
 mod emoji;
 mod groups;
 mod invites;
@@ -71,6 +72,9 @@ pub struct CommunitySettingsScreen {
     community_id: String,
     community_name: String,
     permissions: CommunityPermissionsView,
+    /// The permissions were read at least once: a later failed read leaves the Invites tab as it
+    /// was, since a link's name may be half typed there.
+    had_permissions: bool,
     tab: CommunityTab,
     /// The route named a tab, or the user picked one: don't move to the first open one.
     tab_chosen: bool,
@@ -100,6 +104,7 @@ impl CommunitySettingsScreen {
     ) -> Self {
         let community_id = community_id.into();
         Self {
+            had_permissions: false,
             permissions: CommunityPermissionsView {
                 community_id: community_id.clone(),
                 ..CommunityPermissionsView::default()
@@ -154,8 +159,11 @@ impl CommunitySettingsScreen {
             .update(cx, |tab, cx| tab.set_caps(caps, cx));
         self.emoji.update(cx, |tab, cx| tab.set_caps(caps, cx));
         self.soundboard.update(cx, |tab, cx| tab.set_caps(caps, cx));
-        self.invites.update(cx, |tab, cx| tab.set_caps(caps, cx));
         let ready = matches!(view.state, LoadState::Ready);
+        if ready {
+            self.had_permissions = true;
+            self.invites.update(cx, |tab, cx| tab.set_caps(caps, cx));
+        }
         self.permissions = view;
         if ready && !self.tab_chosen {
             self.tab = rules::first_open_tab(&caps);

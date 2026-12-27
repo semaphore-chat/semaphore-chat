@@ -514,8 +514,12 @@ impl AppRoot {
         self.navigate(link.route(), cx);
     }
 
-    /// The shell was just built: a link that came before it goes now. True if one did.
+    /// The shell was just built: a link that came before it goes now. True if one did. With no
+    /// shell (a server still signed out) the link stays kept.
     pub(super) fn route_pending_link(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.shell.is_none() {
+            return false;
+        }
         match self
             .server_root
             .update(cx, |server, _| server.inbox.pending_link.take())
