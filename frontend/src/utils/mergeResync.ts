@@ -6,6 +6,7 @@ import { isOptimisticMessageId, type MessagesInfiniteData, type MessagesPage } f
 import { MESSAGE_MAX_PAGES } from './messageQueryKeys';
 import type { ThreadRepliesResponseDto } from '../api-client/types.gen';
 import type { Message } from '../types/message.type';
+import { mergeRow } from '../e2ee/chat/rows';
 
 /**
  * The server rows loaded when the connection came back. Rows that arrive later are on the far side of the gap, so
@@ -51,7 +52,8 @@ export function mergeResync(
   // Cached rows keep their `clientId` (their React key); a sent row the answer already has replaces its optimistic one.
   const unsent = rows.filter((m) => isOptimisticMessageId(m.id));
   const replaced = new Set<string>();
-  const keepClientId = (message: Message): Message => {
+  const keepClientId = (read: Message): Message => {
+    const message = mergeRow(cachedById.get(read.id), read);
     const optimistic = message.clientNonce
       ? unsent.find((m) => m.clientNonce === message.clientNonce && m.authorId === message.authorId)
       : undefined;

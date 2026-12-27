@@ -35,6 +35,7 @@ import { anchorsOf, mergeResync, mergeThreadResync, serverIdsOf, type Anchors } 
 import { getHttpStatus } from '../utils/httpError';
 import { logger } from '../utils/logger';
 import { byOperation } from '../utils/operationKey';
+import { mergeRow } from '../e2ee/chat/rows';
 
 // Writes go to differently shaped caches (lists and thread replies).
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -333,8 +334,10 @@ export async function applyToMessage(
 /** A message as the server has it now, keeping the row's client id (its React key). */
 export const replacedBy =
   (next: Message) =>
-  (old: Message): Message =>
-    old.clientId && !next.clientId ? { ...next, clientId: old.clientId } : next;
+  (old: Message): Message => {
+    const merged = mergeRow(old, next);
+    return old.clientId && !merged.clientId ? { ...merged, clientId: old.clientId } : merged;
+  };
 
 /**
  * Records that a loaded list may have a gap. An earlier record is kept: after a second disconnect, the rows from

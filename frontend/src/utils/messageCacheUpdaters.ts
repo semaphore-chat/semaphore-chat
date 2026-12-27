@@ -1,6 +1,7 @@
 import type { InfiniteData } from '@tanstack/react-query';
 import type { PaginatedMessagesResponseDto } from '../api-client/types.gen';
 import type { Message } from '../types/message.type';
+import { mergeRow } from '../e2ee/chat/rows';
 
 /**
  * A page of the message cache. The rows are `Message`: what the server sent, or
@@ -177,7 +178,7 @@ export function prependOrReconcileOptimistic(
   // Any page: an event replayed after a resync can name a row further down.
   const existing = findMessageInInfinite(old, message.id);
   if (existing) {
-    const merged = { ...existing, ...message, clientId: existing.clientId };
+    const merged = { ...existing, ...mergeRow(existing, message), clientId: existing.clientId };
     return {
       ...old,
       pages: old.pages.map(page =>
@@ -199,9 +200,9 @@ export function prependOrReconcileOptimistic(
   const messages = optimisticIndex >= 0
     ? firstPage.messages.map((m, i) => {
         if (i !== optimisticIndex) return m;
-        return { ...message, clientId: m.clientId };
+        return { ...mergeRow(m, message), clientId: m.clientId };
       })
-    : [message, ...firstPage.messages];
+    : [mergeRow(undefined, message), ...firstPage.messages];
 
   return {
     ...old,

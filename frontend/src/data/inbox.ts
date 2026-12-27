@@ -137,7 +137,8 @@ export function toDmConversation(group: DmGroupResponseDto, context: DmConversat
   let preview: string | null = null;
   const last = group.lastMessage;
   if (last) {
-    const words = plainText(last.spans) || 'Message';
+    // Of an encrypted message the server's spans are only its stand-in
+    const words = (last.revision === undefined && plainText(last.spans)) || 'Message';
     const author = group.isGroup && last.authorId ? group.members.find((member) => member.user.id === last.authorId)?.user : undefined;
     const prefix = author === undefined ? '' : author.id === me ? 'You: ' : `${personName(author)}: `;
     preview = `${prefix}${words}`;

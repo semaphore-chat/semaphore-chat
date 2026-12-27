@@ -8,6 +8,7 @@ import {
 import type { ThreadRepliesResponseDto } from '../api-client/types.gen';
 import type { MessagesPage } from './messageCacheUpdaters';
 import type { OperationName } from './operationKey';
+import { openMessages } from '../e2ee/chat/opener';
 
 export interface MessageList {
   type: 'channel' | 'dm';
@@ -21,11 +22,13 @@ export async function fetchMessagesPage({
   signal,
 }: MessageList & { pageParam: string; signal: AbortSignal }): Promise<MessagesPage> {
   const query = { limit: 25, continuationToken: pageParam };
-  const { data } =
-    type === 'channel'
-      ? await messagesControllerFindAllForChannel({ path: { channelId: id }, query, throwOnError: true, signal })
-      : await messagesControllerFindAllForGroup({ path: { groupId: id }, query, throwOnError: true, signal });
-  return data;
+  if (type === 'channel') {
+    const { data } = await messagesControllerFindAllForChannel({ path: { channelId: id }, query, throwOnError: true, signal });
+    return data;
+  }
+  const { data } = await messagesControllerFindAllForGroup({ path: { groupId: id }, query, throwOnError: true, signal });
+  // Encrypted messages are opened before the page reaches the cache
+  return { ...data, messages: await openMessages(id, data.messages, signal) };
 }
 
 /** The list a query key reads, if it is a channel's or DM's message list. */
