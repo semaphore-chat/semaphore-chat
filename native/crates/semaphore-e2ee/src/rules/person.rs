@@ -96,14 +96,16 @@ impl Person {
     }
 
     /// Step 4: settle the claim. A list that reaches the claimed place with something else there
-    /// contradicts it: true.
+    /// contradicts it: true. So does a newest list beside the one that holds the claim: this
+    /// person started over since.
     fn settle(&mut self) -> bool {
         let Some(claim) = self.claimed.clone() else {
             return false;
         };
         if self.knows(&claim) {
             self.claimed = None;
-            return false;
+            return !off("claim_on_newest")
+                && !self.newest().is_some_and(|list| list.contains(&claim));
         }
         let reached = self.newest().is_some_and(|list| !claim.after(&list.head()));
         if reached {

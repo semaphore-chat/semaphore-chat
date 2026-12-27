@@ -395,7 +395,7 @@ class Rules:
             return False
         if knows(p, claim):
             p["claimed"] = None
-            return False
+            return not contains(newest(p), claim)
         lst = newest(p)
         if lst and not after(claim, head(lst)):
             p["claimed"] = None

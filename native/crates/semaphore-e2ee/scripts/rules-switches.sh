@@ -72,6 +72,7 @@ hold_while_turning_on run
 written_encrypted run
 started_over_holds run
 claim_holds run
+claim_on_newest case
 offered_holds run
 only_this_devices_turn run
 hand_back_only_listed run
