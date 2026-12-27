@@ -371,7 +371,7 @@ impl AppRoot {
                 self.u9_dm_header_updated(header, dm_id, cx)
             }
             ServerEvent::SoundPreviewReady { rate, samples } => {
-                self.play_sound_preview(*rate, samples)
+                self.play_sound_preview(*rate, samples);
             }
             ServerEvent::EntrancePreviewReady { rate, samples } => {
                 let volume = self.settings.get().voice.soundboard_volume;
@@ -379,7 +379,8 @@ impl AppRoot {
                     .iter()
                     .map(|sample| crate::sounds::at_volume(*sample, volume))
                     .collect();
-                self.play_sound_preview(*rate, &samples)
+                let ended = self.play_sound_preview(*rate, &samples);
+                from.update(cx, |server, cx| server.entrance_preview_ends(ended, cx))
             }
             ServerEvent::SoundPreviewStopped => self.stop_playing_preview(),
             ServerEvent::InviteCardDismissed => {

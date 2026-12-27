@@ -28,6 +28,7 @@ use semaphore_media_livekit::audio::{AudioIo, AudioStream, SAMPLE_RATE};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
+use tokio::sync::oneshot;
 
 const CHANNEL_MESSAGE: &[u8] = include_bytes!("../assets/sounds/pluck.wav");
 const DIRECT_MESSAGE: &[u8] = include_bytes!("../assets/sounds/asc-minor-third.wav");
@@ -228,9 +229,11 @@ enum Command {
         id: u64,
         samples: Arc<[i16]>,
         device: Option<String>,
+        /// Held for as long as this preview can be heard: dropping it is how its end is told.
+        ended: oneshot::Sender<()>,
     },
     StopPreview,
-    /// The preview `id` has given all its samples.
+    /// The preview `id` has been heard, or its stream died.
     PreviewDone(u64),
     Quit,
 }
@@ -303,10 +306,19 @@ impl Sounds {
     /// A decoded sound, `samples` of mono at `rate` Hz, on `device` (`None`: the default output):
     /// the soundboard's preview. It replaces the preview playing, and plays beside the other
     /// sounds. Nothing (empty, or no rate) stops the one playing.
-    pub fn play_pcm(&self, rate: u32, samples: &[i16], device: Option<String>) {
+    ///
+    /// The receiver resolves (to an error: nothing is ever sent) when this sound can no longer be
+    /// heard: it has played out, was stopped or replaced, or the output didn't open or died.
+    pub fn play_pcm(
+        &self,
+        rate: u32,
+        samples: &[i16],
+        device: Option<String>,
+    ) -> oneshot::Receiver<()> {
+        let (ended, over) = oneshot::channel();
         if rate == 0 || samples.is_empty() {
             self.stop_preview();
-            return;
+            return over;
         }
         let id = self.next_preview.fetch_add(1, Ordering::Relaxed);
         self.previews.fetch_add(1, Ordering::Relaxed);
@@ -316,7 +328,9 @@ impl Sounds {
             id,
             samples,
             device,
+            ended,
         });
+        over
     }
 
     /// Stops the preview, if one plays: leaving the soundboard tab, signing out.
@@ -444,15 +458,15 @@ fn run(
     // so both are heard, in order. Any other sound plays over it as usual.
     let mut queued: Option<(Sound, Option<String>)> = None;
     let mut ring: Option<AudioStream> = None;
-    let mut preview: Option<(u64, AudioStream)> = None;
+    let mut preview: Option<(u64, AudioStream, oneshot::Sender<()>)> = None;
     let mut plays = 0u64;
     let mut warned = false;
     let on_error: semaphore_media_livekit::audio::ErrorCallback =
         Arc::new(|error| log::debug!("sounds: the output stopped: {error}"));
-    let mut open =
-        |device: Option<&str>, feed: semaphore_media_livekit::audio::OutputCallback| match io
-            .open_output(device, feed, on_error.clone())
-        {
+    let mut open = |device: Option<&str>,
+                    feed: semaphore_media_livekit::audio::OutputCallback,
+                    on_error: semaphore_media_livekit::audio::ErrorCallback| {
+        match io.open_output(device, feed, on_error) {
             Ok(stream) => Some(stream),
             Err(error) => {
                 if !warned {
@@ -461,7 +475,8 @@ fn run(
                 }
                 None
             }
-        };
+        }
+    };
     for command in receiver {
         match command {
             Command::Quit => break,
@@ -479,33 +494,47 @@ fn run(
             Command::StopRing => drop(ring.take()),
             Command::StopPreview => drop(preview.take()),
             Command::PreviewDone(id) => {
-                if preview.as_ref().is_some_and(|(current, _)| *current == id) {
+                // Unless another has started since. First, so that whoever hears of the end
+                // finds nothing playing.
+                let _ = previewing.compare_exchange(id, 0, Ordering::Relaxed, Ordering::Relaxed);
+                if preview
+                    .as_ref()
+                    .is_some_and(|(current, _, _)| *current == id)
+                {
                     preview = None;
                 }
-                // Unless another has started since.
-                let _ = previewing.compare_exchange(id, 0, Ordering::Relaxed, Ordering::Relaxed);
             }
             Command::Preview {
                 id,
                 samples,
                 device,
+                ended,
             } => {
                 drop(preview.take());
                 let done = commands.clone();
                 let mut position = 0usize;
                 let mut told = false;
-                let feed = Box::new(move |out: &mut [i16], _ahead: u32| {
+                let feed = Box::new(move |out: &mut [i16], ahead: u32| {
+                    // `out` starts `ahead` before the device gets to it: what is heard now is
+                    // that far behind `position`. Ending sooner would cut the tail.
+                    let behind = ahead as usize * (SAMPLE_RATE as usize / 1_000);
+                    if position >= samples.len() + behind && !told {
+                        told = true;
+                        let _ = done.send(Command::PreviewDone(id));
+                    }
                     for sample in out.iter_mut() {
                         *sample = samples.get(position).copied().unwrap_or(0);
                         position += 1;
                     }
-                    if position >= samples.len() && !told {
-                        told = true;
-                        let _ = done.send(Command::PreviewDone(id));
-                    }
                 });
-                match open(device.as_deref(), feed) {
-                    Some(stream) => preview = Some((id, stream)),
+                let died = commands.clone();
+                let on_error: semaphore_media_livekit::audio::ErrorCallback =
+                    Arc::new(move |error| {
+                        log::debug!("sounds: the preview's output stopped: {error}");
+                        let _ = died.send(Command::PreviewDone(id));
+                    });
+                match open(device.as_deref(), feed, on_error) {
+                    Some(stream) => preview = Some((id, stream, ended)),
                     None => {
                         let _ = previewing.compare_exchange(
                             id,
@@ -532,7 +561,7 @@ fn run(
                         position = (position + 1) % period;
                     }
                 });
-                if let Some(stream) = open(device.as_deref(), feed) {
+                if let Some(stream) = open(device.as_deref(), feed, on_error.clone()) {
                     drop(ring.replace(stream));
                 }
             }
@@ -568,7 +597,7 @@ fn run(
                         let _ = done.send(Command::Done(play));
                     }
                 });
-                if let Some(stream) = open(device.as_deref(), feed) {
+                if let Some(stream) = open(device.as_deref(), feed, on_error.clone()) {
                     playing = Some((play, sound, stream));
                 }
             }

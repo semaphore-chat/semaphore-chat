@@ -2,6 +2,8 @@
 //! server the community belongs to: what it shows comes from `Core::entrance_sound`, a pick goes
 //! to `Core::set_entrance_sound`, and Play previews the file on this device only, cut after
 //! [`entrance::ENTRANCE_MAX_MS`]. The preview needs no call and leaves a running one alone.
+//! It ends when the player says it has been heard (no clock here: the output opens when it
+//! opens), or as soon as the dialog no longer offers what is playing.
 //!
 //! The dialog and its preview go on Close, when the user moves to another community or another
 //! server, when the community is lost, and at sign-out.
@@ -13,23 +15,24 @@ use gpui_kit::*;
 use semaphore_core::model::{ViewKey, VoiceRoom};
 use semaphore_core::{CoreEvent, entrance};
 use semaphore_ui::shell::lounge::{EntranceDialogEvent, EntranceSoundDialog};
-use std::time::Duration;
+use tokio::sync::oneshot;
 
 /// The open dialog.
 pub(crate) struct EntranceOpen {
     community_id: String,
     view: Entity<EntranceSoundDialog>,
     _events: Subscription,
+    /// The file being previewed, or on its way.
+    previewing: Option<String>,
     /// Ends the preview's Stop when the sound does.
     ending: Option<Task<()>>,
 }
 
-/// The start of `samples` that an entrance lasts, and how long that plays.
-fn cut(rate: u32, mut samples: Vec<i16>) -> (Vec<i16>, Duration) {
+/// The start of `samples` that an entrance lasts.
+fn cut(rate: u32, mut samples: Vec<i16>) -> Vec<i16> {
     let most = u64::from(rate) * entrance::ENTRANCE_MAX_MS / 1_000;
     samples.truncate(usize::try_from(most).unwrap_or(usize::MAX));
-    let millis = samples.len() as u64 * 1_000 / u64::from(rate.max(1));
-    (samples, Duration::from_millis(millis))
+    samples
 }
 
 impl ServerRoot {
@@ -61,6 +64,7 @@ impl ServerRoot {
             community_id,
             view,
             _events: events,
+            previewing: None,
             ending: None,
         });
         cx.notify();
@@ -116,9 +120,16 @@ impl ServerRoot {
                             return;
                         };
                         let now = core.entrance_sound(open.community_id.clone());
-                        open.view
-                            .clone()
-                            .update(cx, |view, cx| view.set_view(now, window, cx));
+                        let view = open.view.clone();
+                        view.update(cx, |view, cx| view.set_view(now, window, cx));
+                        // What plays is no longer what the dialog offers: however that came.
+                        let offered = view.read(cx).playable_file();
+                        let stale = root.entrance.as_ref().is_some_and(|open| {
+                            open.previewing.is_some() && open.previewing != offered
+                        });
+                        if stale {
+                            root.stop_sound_preview(cx);
+                        }
                     })
                     .ok();
                 })
@@ -135,7 +146,7 @@ impl ServerRoot {
     ) {
         match event.clone() {
             EntranceDialogEvent::Pick(sound_id) => {
-                self.stop_entrance_preview(cx);
+                self.stop_sound_preview(cx);
                 let (Some(core), Some(services), Some(open)) =
                     (self.core(), self.services.clone(), &self.entrance)
                 else {
@@ -150,7 +161,7 @@ impl ServerRoot {
                 });
             }
             EntranceDialogEvent::Play(file_id) => self.preview_entrance(file_id, window, cx),
-            EntranceDialogEvent::Stop => self.stop_entrance_preview(cx),
+            EntranceDialogEvent::Stop => self.stop_sound_preview(cx),
             EntranceDialogEvent::Retry => {
                 if let Some(core) = self.core() {
                     core.retry_failed();
@@ -160,22 +171,44 @@ impl ServerRoot {
         }
     }
 
-    fn stop_entrance_preview(&mut self, cx: &mut Context<Self>) {
-        self.stop_sound_preview(cx);
+    /// The dialog's side of a preview's end: its button reads Play again. It stops no sound
+    /// (`stop_sound_preview` does, and calls this).
+    pub(super) fn entrance_preview_over(&mut self, cx: &mut Context<Self>) {
         if let Some(open) = &mut self.entrance {
+            open.previewing = None;
             open.ending = None;
             open.view.update(cx, |view, cx| view.set_playing(false, cx));
         }
     }
 
+    /// The app has started the preview: `ended` resolves when it can't be heard any more.
+    pub(super) fn entrance_preview_ends(
+        &mut self,
+        ended: Option<oneshot::Receiver<()>>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(open) = &mut self.entrance else {
+            return;
+        };
+        open.ending = Some(cx.spawn(async move |root, cx| {
+            if let Some(ended) = ended {
+                // Only ever an error: the player drops its end.
+                ended.await.ok();
+            }
+            root.update(cx, |root, cx| root.entrance_preview_over(cx))
+                .ok();
+        }));
+    }
+
     /// Fetches and decodes the file, then has the app play it.
     fn preview_entrance(&mut self, file_id: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.stop_entrance_preview(cx);
+        self.stop_sound_preview(cx);
         let (Some(core), Some(services), Some(open)) =
-            (self.core(), self.services.clone(), &self.entrance)
+            (self.core(), self.services.clone(), &mut self.entrance)
         else {
             return;
         };
+        open.previewing = Some(file_id.clone());
         let dialog = open.view.clone();
         dialog.update(cx, |view, cx| view.set_playing(true, cx));
         let number = self.community.preview;
@@ -201,20 +234,12 @@ impl ServerRoot {
                     Ok(decoded) => decoded,
                     Err(error) => {
                         log::info!("previewing an entrance sound: {error}");
-                        root.stop_entrance_preview(cx);
+                        root.stop_sound_preview(cx);
                         return;
                     }
                 };
-                let (samples, length) = cut(rate, samples);
+                let samples = cut(rate, samples);
                 cx.emit(ServerEvent::EntrancePreviewReady { rate, samples });
-                let ending = cx.spawn(async move |root, cx| {
-                    cx.background_executor().timer(length).await;
-                    root.update(cx, |root, cx| root.stop_entrance_preview(cx))
-                        .ok();
-                });
-                if let Some(open) = &mut root.entrance {
-                    open.ending = Some(ending);
-                }
             },
         );
     }
@@ -245,15 +270,7 @@ mod tests {
 
     #[test]
     fn a_preview_is_cut_where_an_entrance_ends() {
-        let (samples, length) = cut(48_000, vec![0; 48_000 * 10]);
-        assert_eq!(
-            (samples.len(), length),
-            (48_000 * 6, Duration::from_secs(6))
-        );
-        let (samples, length) = cut(48_000, vec![0; 24_000]);
-        assert_eq!(
-            (samples.len(), length),
-            (24_000, Duration::from_millis(500))
-        );
+        assert_eq!(cut(48_000, vec![0; 48_000 * 10]).len(), 48_000 * 6);
+        assert_eq!(cut(48_000, vec![0; 24_000]).len(), 24_000);
     }
 }

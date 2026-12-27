@@ -157,6 +157,16 @@ impl EntranceSoundDialog {
         Some(sound.file_id.clone())
     }
 
+    /// The file Play would preview: none while there is no button or no listed pick.
+    pub fn playable_file(&self) -> Option<String> {
+        matches!(
+            self.view.state,
+            EntranceState::Ready | EntranceState::Deleted
+        )
+        .then(|| self.chosen_file())
+        .flatten()
+    }
+
     /// The Play or Stop press.
     pub fn toggle_preview(&mut self, cx: &mut Context<Self>) {
         if self.playing {

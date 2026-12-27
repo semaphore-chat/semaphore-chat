@@ -16,7 +16,7 @@ use crate::services::{Services, StartOptions, start};
 use crate::settings::SavedCall;
 use crate::voice::VoiceRequest;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{App, AppContext as _, Task, TestAppContext};
+use gpui_kit::{App, AppContext as _, Entity, Task, TestAppContext};
 use semaphore_core::model::{
     ChannelKind, ClipDestination, ClipUpload, Conversation, JoinFailureClass, LoadState,
     LocalReplayStatus, MessageLink, NotificationKind, OsNotification, ReplayMinutes, SessionState,
@@ -27,7 +27,7 @@ use semaphore_core::servers::{
     ServerEntry, ServerId, ServerList, account_key, record_session, scoped_tag,
 };
 use semaphore_core::{Core, CoreEvent};
-use semaphore_fake_server::{FakeServer, ScenarioSource};
+use semaphore_fake_server::{FakeServer, Record, ScenarioSource};
 use semaphore_net::{ClientInfo, HttpBackend};
 use semaphore_ui::auth::AuthStep;
 use semaphore_ui::friends::FriendsEvent;
@@ -36,6 +36,7 @@ use semaphore_ui::kit::emit_core_event;
 use semaphore_ui::nav::Route;
 use semaphore_ui::replay::CaptureEvent;
 use semaphore_ui::settings::SettingsTab;
+use semaphore_ui::shell::lounge::{EntranceDialogEvent, EntranceSoundDialog};
 use semaphore_ui::voice::{StreamKind, Watch};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -1548,4 +1549,138 @@ fn entrance_sounds_reach_every_server_and_the_dialog_stays_with_its_own(cx: &mut
     cx.run_until_parked();
     assert!(!core_a.entrance_sounds_on() && !core_b.entrance_sounds_on());
     assert_ne!(a, b);
+}
+
+/// The dialog is its community's server's: what it saves and previews goes there alone.
+#[gpui_kit::test]
+fn an_entrance_sound_is_saved_and_previewed_on_the_communitys_server(cx: &mut TestAppContext) {
+    let two = two();
+    let rig = both_ready(cx, &two);
+    let (a, b) = two.ids.clone();
+    let (core_a, core_b) = cores(cx, &rig, &two);
+    for (id, core, own, other) in [(&a, &core_a, &two.a, &two.b), (&b, &core_b, &two.b, &two.a)] {
+        show(cx, &rig, id);
+        until(cx, &rig, "its screens", |root, cx| {
+            root.server_id(cx) == *id && root.shell.is_some()
+        });
+        let (community, _) = voice_channel(cx, &rig, core);
+        let before = (saves(other), downloads(other));
+        let (dialog, sound, file) = open_entrance(cx, &rig, core, &community);
+        let (saved, fetched) = (saves(own), downloads(own));
+        pick(cx, &rig, &dialog, &sound);
+        let previews = rig.root.read_with(cx, |root, _| root.sound_preview().1);
+        cx.update(|cx| dialog.update(cx, |_, cx| cx.emit(EntranceDialogEvent::Play(file.clone()))));
+        until(cx, &rig, "the save and the preview", |root, _| {
+            saves(own) == saved + 1 && root.sound_preview().1 > previews
+        });
+        assert!(downloads(own).len() > fetched.len());
+        assert!(downloads(own).iter().any(|path| path.contains(&file)));
+        settle(cx, &rig);
+        assert_eq!((saves(other), downloads(other)), before, "the other server");
+    }
+}
+
+/// "Remove this server" with its dialog open and a preview playing.
+#[gpui_kit::test]
+fn removing_the_server_closes_its_entrance_dialog_and_preview(cx: &mut TestAppContext) {
+    let two = two();
+    let rig = both_ready(cx, &two);
+    let (_, b) = two.ids.clone();
+    let (_, core_b) = cores(cx, &rig, &two);
+    show(cx, &rig, &b);
+    until(cx, &rig, "its screens", |root, cx| {
+        root.server_id(cx) == b && root.shell.is_some()
+    });
+    // It plays until something stops it: nothing pulls its samples.
+    let speaker = Arc::new(super::entrance_tests::Speaker::default());
+    rig.root.update(cx, |root, _| {
+        root.inbox.sounds = Some(crate::sounds::Sounds::start(speaker.clone()))
+    });
+    let (community, _) = voice_channel(cx, &rig, &core_b);
+    let server = rig.root.read_with(cx, |root, _| root.server_root.clone());
+    let (dialog, sound, file) = open_entrance(cx, &rig, &core_b, &community);
+    pick(cx, &rig, &dialog, &sound);
+    until(cx, &rig, "saved", |_, _| saves(&two.b) == 1);
+    cx.update(|cx| dialog.update(cx, |_, cx| cx.emit(EntranceDialogEvent::Play(file))));
+    until(cx, &rig, "the preview", |root, _| root.sound_preview().0);
+
+    manage::remove(cx, &rig, &b);
+    until(cx, &rig, "one server", |root, cx| {
+        root.several.dialog.is_none() && root.servers_view(cx).is_none()
+    });
+    assert!(server.read_with(cx, |server, _| server.entrance_dialog().is_none()));
+    assert!(!rig.root.read_with(cx, |root, _| root.sound_preview().0));
+    // A dialog that is gone saves nothing, whatever it still says.
+    cx.update(|cx| dialog.update(cx, |_, cx| cx.emit(EntranceDialogEvent::Pick(Some(sound)))));
+    settle(cx, &rig);
+    assert_eq!(saves(&two.b), 1, "only the pick made while it was there");
+}
+
+fn http(fake: &FakeServer) -> Vec<(String, String)> {
+    fake.requests()
+        .into_iter()
+        .filter_map(|record| match record {
+            Record::Http { method, path, .. } => Some((method, path)),
+            Record::Socket { .. } => None,
+        })
+        .collect()
+}
+
+fn saves(fake: &FakeServer) -> usize {
+    http(fake)
+        .iter()
+        .filter(|(method, path)| method == "PUT" && path.ends_with("/entrance"))
+        .count()
+}
+
+fn downloads(fake: &FakeServer) -> Vec<String> {
+    http(fake)
+        .into_iter()
+        .filter(|(method, path)| method == "GET" && path.starts_with("/api/file/"))
+        .map(|(_, path)| path)
+        .collect()
+}
+
+/// Picks `sound` and waits for the dialog to show it, as the Play button needs.
+fn pick(cx: &mut TestAppContext, rig: &AppRig, dialog: &Entity<EntranceSoundDialog>, sound: &str) {
+    let chosen = Some(sound.to_owned());
+    cx.update(|cx| {
+        dialog.update(cx, |_, cx| {
+            cx.emit(EntranceDialogEvent::Pick(Some(sound.to_owned())))
+        })
+    });
+    until(cx, rig, "the pick", |_, cx| {
+        dialog.read(cx).view().selected == chosen
+    });
+}
+
+/// Opens the community's dialog on the server on screen: it, and the WAV sound it lists (the
+/// others need the players).
+fn open_entrance(
+    cx: &mut TestAppContext,
+    rig: &AppRig,
+    core: &Arc<Core>,
+    community: &str,
+) -> (Entity<EntranceSoundDialog>, String, String) {
+    let server = rig.root.read_with(cx, |root, _| root.server_root.clone());
+    cx.update_window(rig.window, |_, window, cx| {
+        server.update(cx, |server, cx| {
+            server.open_entrance_sound(community.to_owned(), window, cx)
+        })
+    })
+    .expect("window");
+    until(cx, rig, "its sounds", |_, _| {
+        !core.entrance_sound(community.to_owned()).sounds.is_empty()
+    });
+    settle(cx, rig);
+    let dialog = server
+        .read_with(cx, |server, _| server.entrance_dialog().cloned())
+        .expect("the dialog");
+    let sound = core
+        .entrance_sound(community.to_owned())
+        .sounds
+        .into_iter()
+        .find(|sound| sound.name == "Silence")
+        .expect("the WAV sound");
+    (dialog, sound.id, sound.file_id)
 }
