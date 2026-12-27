@@ -345,6 +345,8 @@ struct Voiced {
     recording: u64,
     /// The server whose call it was.
     core: Weak<Core>,
+    /// That call's room.
+    room: String,
     /// That server took the word that voices are kept, so others could be recorded.
     accepted: bool,
 }
@@ -428,8 +430,34 @@ struct Bound {
     ended: bool,
 }
 
-/// The preview's id and files, the minutes it covers and the people's volumes.
-type PreviewMade = (String, Weak<Snapshot>, u32, HashMap<String, f32>);
+/// The preview's id and files, and the minutes it covers.
+type PreviewMade = (String, Weak<Files>, u32);
+
+/// A preview as the player reads it: its files are held until it lets go of them.
+pub struct HeldPreview {
+    preview: Preview,
+    _files: Arc<Files>,
+}
+
+impl std::ops::Deref for HeldPreview {
+    type Target = Preview;
+
+    fn deref(&self) -> &Preview {
+        &self.preview
+    }
+}
+
+impl std::io::Read for HeldPreview {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        self.preview.read(buffer)
+    }
+}
+
+impl std::io::Seek for HeldPreview {
+    fn seek(&mut self, to: std::io::SeekFrom) -> std::io::Result<u64> {
+        self.preview.seek(to)
+    }
+}
 
 pub struct LocalReplays {
     engine: Arc<dyn Recordings>,
@@ -443,7 +471,7 @@ pub struct LocalReplays {
     activity: Arc<Activity>,
     watching: Mutex<Option<Watching>>,
     /// The preview last made: the player opens it by id while its dialog holds the files. With
-    /// the minutes it covers and the people's volumes.
+    /// the minutes it covers.
     preview: Mutex<Option<PreviewMade>>,
     voices: Mutex<Voices>,
     /// One change of the engine's voice switches at a time.
@@ -870,7 +898,8 @@ impl LocalReplays {
     fn tell_voices(&self, cores: &[Arc<Core>], call: Option<&Arc<Core>>, now: &ReplayStatus) {
         let running = match now.state {
             ReplayState::Recording => Some(now.recording),
-            ReplayState::DiskFull => now.video_us.map(|_| now.recording),
+            // Stopped by the disk or an error, its files stay until the share ends.
+            ReplayState::DiskFull | ReplayState::Failed(_) => now.video_us.map(|_| now.recording),
             _ => None,
         };
         // Held across the cores' calls, so that an older word can't arrive after a newer one.
@@ -879,11 +908,13 @@ impl LocalReplays {
         if voices.on
             && let Some(recording) = running
             && !voices.recordings.iter().any(|v| v.recording == recording)
-            && let Some(call) = call.filter(|core| core.voice().room.is_some())
+            && let Some(call) = call
+            && let Some(room) = call.voice().room
         {
             voices.recordings.push(Voiced {
                 recording,
                 core: Arc::downgrade(call),
+                room: room.id().to_owned(),
                 accepted: false,
             });
         }
@@ -911,13 +942,26 @@ impl LocalReplays {
         voices.told.clear();
         let closed = self.closed.load(Ordering::Relaxed);
         for core in cores {
-            let keeps = !closed
-                && voices.on
-                && voices
-                    .recordings
-                    .iter()
-                    .any(|v| std::ptr::eq(v.core.as_ptr(), Arc::as_ptr(core)));
-            core.set_keeps_voices(keeps);
+            let rooms: Vec<&str> = voices
+                .recordings
+                .iter()
+                .filter(|v| std::ptr::eq(v.core.as_ptr(), Arc::as_ptr(core)))
+                .map(|v| v.room.as_str())
+                .collect();
+            let keeps = !closed && voices.on && !rooms.is_empty();
+            // Only a call they are from is told: this one, if any of them is.
+            if keeps {
+                let here = core.voice().room;
+                let here = here.as_ref().map(|room| room.id());
+                let from = rooms.iter().find(|room| Some(**room) == here);
+                let from = from.or(rooms.last()).map(|room| (*room).to_owned());
+                // In this order, so that no other call is told in between.
+                core.set_keeps_voices_of(from);
+                core.set_keeps_voices(true);
+            } else {
+                core.set_keeps_voices(false);
+                core.set_keeps_voices_of(None);
+            }
             #[cfg(test)]
             voices.told.push((Arc::downgrade(core), keeps));
         }
@@ -1022,7 +1066,9 @@ impl LocalReplays {
         }
         self.look(&now);
         self.tell_voices(cores, call, &now);
-        !in_call && !now.ending && lock(&self.watching).is_none()
+        // A recording outlasts its call by a moment: looked at until it is over.
+        let over = now.video_us.is_none() && now.state != ReplayState::Recording && !now.ending;
+        !in_call && over && lock(&self.watching).is_none()
     }
 
     /// Brings the watched recording's length up to date. Holds no files.
@@ -1136,12 +1182,7 @@ impl LocalReplays {
             "{PREVIEW_PREFIX}{}",
             self.next.fetch_add(1, Ordering::Relaxed)
         );
-        *lock(&self.preview) = Some((
-            id.clone(),
-            Arc::downgrade(&snapshot),
-            minutes,
-            files.volumes.clone(),
-        ));
+        *lock(&self.preview) = Some((id.clone(), Arc::downgrade(&files), minutes));
         Ok(TrimSnapshot {
             id,
             files,
@@ -1169,25 +1210,24 @@ impl LocalReplays {
 
     /// Opens the preview the player was given. `None` once its dialog let go of it. Reads the
     /// disk: the player's own thread calls it.
-    pub fn open_preview(&self, id: &str) -> Option<Result<Preview, ClipError>> {
-        let (snapshot, minutes, volumes) = lock(&self.preview)
+    pub fn open_preview(&self, id: &str) -> Option<Result<HeldPreview, ClipError>> {
+        let (files, minutes) = lock(&self.preview)
             .as_ref()
             .filter(|(known, ..)| known == id)
-            .and_then(|(_, snapshot, minutes, volumes)| {
-                Some((snapshot.upgrade()?, *minutes, volumes.clone()))
-            })?;
-        let newest = span(&snapshot, &Track::Video)?.1;
-        let options = ClipOptions {
-            volumes,
-            sound: self.clip_sound(),
-            ..clip_options(
-                Part::Last {
-                    seconds: minutes * 60,
-                },
-                newest,
-            )
-        };
-        Some(Preview::open(snapshot, &options))
+            .and_then(|(_, files, minutes)| Some((files.upgrade()?, *minutes)))?;
+        let newest = files.video()?.1;
+        let options = files.clip_options(
+            Part::Last {
+                seconds: minutes * 60,
+            },
+            newest,
+            self.clip_sound(),
+        );
+        let opened = Preview::open(files.snapshot().clone(), &options);
+        Some(opened.map(|preview| HeldPreview {
+            preview,
+            _files: files,
+        }))
     }
 
     /// Whether there is room for `part` of `files`: in the clips folder, and where the user

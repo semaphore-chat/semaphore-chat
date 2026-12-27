@@ -614,3 +614,83 @@ fn the_written_clip_says_whether_voices_are_in_it() {
         assert_eq!(clip.has_voices(), heard, "volume {volume}");
     }
 }
+
+// ---- The notice's steps, one at a time. ----
+
+/// Whether anything holds a recording's files.
+fn held(replays: &LocalReplays) -> usize {
+    let voices = lock(&replays.voices);
+    voices.held.iter().filter(|h| h.strong_count() > 0).count()
+}
+
+#[test]
+fn a_recordings_files_are_gone_before_nothing_is_said_to_hold_them() {
+    let rig = Rig::new();
+    rig.fake.share(3);
+    let (watch, _changed) = rig.replays.watch();
+    rig.step();
+    let files = watch.source().unwrap().files().expect("the files");
+    drop(watch);
+    until("the dialog's own hold to go", || held(&rig.replays) == 1);
+    let replays = rig.replays.clone();
+    let (said, seen) = std::sync::mpsc::channel();
+    *rig.fake.as_held_drops.lock().unwrap() = Some(Box::new(move || {
+        let _ = said.send(held(&replays));
+    }));
+    drop(files);
+    let seen = seen.recv_timeout(Duration::from_secs(10)).expect("let go");
+    assert_eq!(seen, 1, "still held while the files are being deleted");
+    until("nothing held", || held(&rig.replays) == 0);
+}
+
+#[test]
+fn nothing_switches_voices_once_the_app_is_quitting() {
+    let rig = Rig::new();
+    rig.replays.close();
+    lock(&rig.replays.voices).wanted = true;
+    rig.replays.switch_voices();
+    assert!(rig.fake.voices_asked().is_empty());
+}
+
+#[test]
+fn a_switch_pressed_while_another_is_under_way_waits_for_it() {
+    let rig = Rig::new();
+    lock(&rig.replays.voices).wanted = true;
+    rig.replays.switch_voices();
+    let replays = rig.replays.clone();
+    let second = Arc::new(Mutex::new(None));
+    let started = second.clone();
+    *rig.fake.as_voices_are_set.lock().unwrap() = Some(Box::new(move || {
+        lock(&replays.voices).wanted = true;
+        let thread = std::thread::spawn(move || replays.switch_voices());
+        // It gets its turn if nothing holds it back.
+        let deadline = std::time::Instant::now() + Duration::from_millis(300);
+        while !thread.is_finished() && std::time::Instant::now() < deadline {
+            std::thread::yield_now();
+        }
+        *lock(&started) = Some(thread);
+    }));
+    lock(&rig.replays.voices).wanted = false;
+    rig.replays.switch_voices();
+    let thread = lock(&second).take().expect("pressed");
+    thread.join().expect("switched");
+    assert_eq!(rig.fake.voices_asked(), [true, false, true]);
+}
+
+#[test]
+fn names_start_at_the_first_picture() {
+    let rig = Rig::new();
+    rig.fake.share_from(10, 13);
+    rig.fake.push_sound_from(Track::Person("ana".into()), 0, 5);
+    rig.fake.push_sound_from(Track::Person("ben".into()), 11, 1);
+    let (watch, _changed) = rig.replays.watch();
+    rig.step();
+    let files = watch.source().unwrap().files().expect("the files");
+    let people = |recorded: ReplayRecorded| recorded.sounds.people.into_iter().collect::<Vec<_>>();
+    assert_eq!(
+        people(files.recorded_at_all()),
+        ["ana", "ben"],
+        "both stored"
+    );
+    assert_eq!(people(files.recorded(Part::Last { seconds: 60 })), ["ben"]);
+}

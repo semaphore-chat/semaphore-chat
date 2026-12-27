@@ -7,7 +7,7 @@
 //! again and the dialog says whose went.
 
 use super::ServerRoot;
-use crate::local_replays::Part;
+use crate::local_replays::{Files, Part};
 use gpui_kit::*;
 use semaphore_core::Core;
 use semaphore_core::model::ReplayVoiceRules;
@@ -16,6 +16,7 @@ use semaphore_media_livekit::ReplayRecorded;
 use semaphore_replay::ClipSound;
 use semaphore_ui::replay::{SoundChoices, SoundNotes};
 use std::collections::BTreeSet;
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 const EVERY: Duration = Duration::from_millis(500);
@@ -24,8 +25,9 @@ pub(in crate::root) struct Sounds {
     looking: bool,
     /// Asked again while a look was under way.
     again: bool,
-    /// The voices the whole of the files held at the last look: the people, and our own mic.
-    heard: Option<(BTreeSet<String>, bool)>,
+    /// The files of the last look, and the voices the whole of them held: the people, and our
+    /// own mic.
+    heard: Option<(Weak<Files>, BTreeSet<String>, bool)>,
     /// Whose voices went while the dialog was open.
     removed: BTreeSet<String>,
     all_removed: bool,
@@ -126,6 +128,7 @@ impl ServerRoot {
         };
         local.sounds.looking = true;
         let files = trim.files.clone();
+        let seen = Arc::downgrade(&files);
         let of = capture.dialog.entity_id();
         exec.run(
             window,
@@ -147,7 +150,7 @@ impl ServerRoot {
                 local.sounds.looking = false;
                 let again = std::mem::take(&mut local.sounds.again);
                 if let Ok((range, whole)) = looked {
-                    root.take_sounds(range, whole, cx);
+                    root.take_sounds(seen, range, whole, cx);
                 }
                 if again {
                     root.look_at_sounds(window, cx);
@@ -156,9 +159,11 @@ impl ServerRoot {
         );
     }
 
-    /// `range`: what the chosen part holds; `whole`: everything the files hold.
+    /// `of`: the files looked at. `range`: what the chosen part holds; `whole`: everything they
+    /// hold.
     fn take_sounds(
         &mut self,
+        of: Weak<Files>,
         range: ReplayRecorded,
         whole: ReplayRecorded,
         cx: &mut Context<Self>,
@@ -198,8 +203,10 @@ impl ServerRoot {
             }),
             voices_off: people.is_empty().then_some(if !made {
                 wording::VOICES_NOT_RECORDED
-            } else if !accepted {
+            } else if !accepted && rules.unsupported {
                 wording::VOICES_SERVER_TOO_OLD
+            } else if !accepted {
+                wording::VOICES_SERVER_NOT_TOLD
             } else {
                 wording::NOBODY_ELSE_RECORDED
             }),
@@ -209,25 +216,28 @@ impl ServerRoot {
         let now: BTreeSet<String> = whole.sounds.people.iter().cloned().collect();
         let sounds = &mut local.sounds;
         let mut went = false;
-        if let Some((before, mic)) = sounds.heard.take() {
-            if !wanted {
-                // Switched off: every voice goes.
-                if (mic && !whole.sounds.mic) || before.difference(&now).next().is_some() {
+        if let Some((files, before, mic)) = sounds.heard.take() {
+            let mic_went = mic && !whole.sounds.mic;
+            // The same files lose nothing on their own: what is missing was deleted. A newer
+            // copy of the recording also no longer holds what has rolled off its start.
+            let same = files.ptr_eq(&of);
+            if !wanted || (same && mic_went) {
+                // Switched off, also if on again since: every voice goes.
+                if mic_went || before.difference(&now).next().is_some() {
                     sounds.all_removed = true;
                     went = true;
                 }
             } else {
-                // Only who said no: a newer copy of the recording no longer holds what has
-                // simply rolled off its start.
                 for person in before.difference(&now) {
-                    if whole.left_out.contains(person) || rules.refused.contains_key(person) {
+                    if same || whole.left_out.contains(person) || rules.refused.contains_key(person)
+                    {
                         sounds.removed.insert(person.clone());
                         went = true;
                     }
                 }
             }
         }
-        sounds.heard = Some((now, whole.sounds.mic));
+        sounds.heard = Some((of, now, whole.sounds.mic));
         let removed = if sounds.all_removed {
             Some(wording::VOICES_REMOVED.to_owned())
         } else {

@@ -47,7 +47,10 @@ pub const VOICES_NOT_RECORDED: &str = "Voices weren't recorded for this share.";
 /// The server can't say who keeps voices, so nobody else is recorded.
 pub const VOICES_SERVER_TOO_OLD: &str =
     "This server is too old to tell people, so their voices aren't recorded.";
-pub const NOBODY_ELSE_RECORDED: &str = "Nobody else spoke or allowed it.";
+/// The server didn't take the word that voices are kept, or hasn't yet.
+pub const VOICES_SERVER_NOT_TOLD: &str =
+    "The server couldn't tell people, so their voices aren't recorded.";
+pub const NOBODY_ELSE_RECORDED: &str = "Nobody else's voice was recorded in this part.";
 
 /// Voices that went while the capture dialog was open, all of them at once.
 pub const VOICES_REMOVED: &str = "Voices were removed from this replay.";

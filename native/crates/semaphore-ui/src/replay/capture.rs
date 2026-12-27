@@ -87,6 +87,8 @@ pub struct CaptureReplayDialog {
     removed: Option<String>,
     /// Where the dialog's body is scrolled to.
     scroll: ScrollHandle,
+    /// The picker just chosen is still to be scrolled into view.
+    reveal_picker: bool,
     trim: Entity<TrimTimeline>,
     target: CaptureTarget,
     channels: Picker,
@@ -172,6 +174,7 @@ impl CaptureReplayDialog {
             sound_notes: SoundNotes::default(),
             removed: None,
             scroll: ScrollHandle::new(),
+            reveal_picker: false,
             trim,
             target: CaptureTarget::Library,
             channels,
@@ -693,6 +696,7 @@ impl CaptureReplayDialog {
         }
         self.target = target;
         self.failed = None;
+        self.reveal_picker = matches!(target, CaptureTarget::Channel | CaptureTarget::Dm);
         match target {
             CaptureTarget::Channel if self.channels.choices.is_none() => {
                 cx.emit(CaptureEvent::NeedDestinations(DestinationKind::Channel))
@@ -926,6 +930,25 @@ impl CaptureReplayDialog {
     }
 }
 
+/// Over an element of the scrolled body: scrolls until its bottom is in sight, once.
+fn reveal_in(scroll: ScrollHandle) -> impl IntoElement {
+    canvas(
+        move |bounds, window, _| {
+            let under = bounds.bottom() - scroll.bounds().bottom();
+            if under > px(0.) {
+                let offset = scroll.offset();
+                scroll.set_offset(point(offset.x, offset.y - under));
+                window.refresh();
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
 impl CaptureTarget {
     fn key(self) -> &'static str {
         match self {
@@ -1078,6 +1101,7 @@ impl Render for CaptureReplayDialog {
                     .ok();
             })
             .notes(notes)
+            .removed(self.removed.clone())
         });
         // What is said about the capture, over both columns.
         let above = div()
@@ -1107,16 +1131,6 @@ impl Render for CaptureReplayDialog {
                     Severity::Info,
                     message,
                 ))
-            }))
-            .children(self.removed.clone().map(|message| {
-                div()
-                    .id("capture-voices-removed")
-                    .test_support()
-                    .child(Alert::new(
-                        "replay-capture-voices-removed",
-                        Severity::Info,
-                        message,
-                    ))
             }))
             .children(other(&self.screen_note).map(|message| {
                 div()
@@ -1195,7 +1209,15 @@ impl Render for CaptureReplayDialog {
                         "Nothing goes to the server",
                         cx,
                     ))
-                    .children(picker.map(|picker| div().mt(px(12.)).child(picker))),
+                    .children(picker.map(|picker| {
+                        let reveal = std::mem::take(&mut self.reveal_picker);
+                        let scroll = self.scroll.clone();
+                        div()
+                            .mt(px(12.))
+                            .relative()
+                            .child(picker)
+                            .when(reveal, |field| field.child(reveal_in(scroll)))
+                    })),
             );
         let body = div()
             .id("capture-body")

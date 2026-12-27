@@ -137,6 +137,7 @@ impl ServerRoot {
             u64::from(trim.seconds) * 1_000,
         );
         let (said, updates) = mpsc::channel();
+        let files = trim.files.clone();
         let build = replay_overview::build(
             &self.replay.film_lane,
             trim.files.snapshot().clone(),
@@ -145,6 +146,8 @@ impl ServerRoot {
             DEFAULT_STILLS,
             (local.replays.clip_sound(), trim.files.volumes().clone()),
             move |update| {
+                // The worker holds the files until it ends.
+                let _ = &files;
                 let _ = said.send(update);
             },
         );
@@ -178,6 +181,7 @@ impl ServerRoot {
         film.sound += 1;
         let (said, updates) = mpsc::channel();
         // It waits for whoever holds the lane: one worker at a time, the stills' one first.
+        let files = trim.files.clone();
         let build = replay_overview::build(
             &self.replay.film_lane,
             trim.files.snapshot().clone(),
@@ -186,6 +190,8 @@ impl ServerRoot {
             0,
             (local.replays.clip_sound(), trim.files.volumes().clone()),
             move |update| {
+                // The worker holds the files until it ends.
+                let _ = &files;
                 let _ = said.send(update);
             },
         );
@@ -193,7 +199,7 @@ impl ServerRoot {
     }
 
     /// `sound`: which sound the worker that said these heard.
-    fn take_film(
+    pub(super) fn take_film(
         &mut self,
         updates: Vec<ReplayOverviewUpdate>,
         sound: u64,

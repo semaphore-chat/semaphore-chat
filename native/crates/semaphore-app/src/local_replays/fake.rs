@@ -48,14 +48,18 @@ pub fn until(what: &str, mut condition: impl FnMut() -> bool) {
 
 /// A recorder with `seconds + 1` pictures, a second apart.
 pub fn recorder(folder: &Path, seconds: u64) -> Arc<Recorder> {
+    let recorder = empty(folder);
+    push(&recorder, 0..=seconds);
+    recorder
+}
+
+fn empty(folder: &Path) -> Arc<Recorder> {
     let limits = Limits {
         min_free_to_start: 0,
         min_free_after: 0,
         ..Limits::default()
     };
-    let recorder = Arc::new(Recorder::open(folder, limits).expect("a recorder"));
-    push(&recorder, 0..=seconds);
-    recorder
+    Arc::new(Recorder::open(folder, limits).expect("a recorder"))
 }
 
 /// A picture for each of `seconds` on the recording's own clock: nothing waits for them to pass.
@@ -72,7 +76,18 @@ fn push(recorder: &Recorder, seconds: std::ops::RangeInclusive<u64>) {
 }
 
 /// What the fake engine holds with a recording's files.
+/// Something a test has run at a point of its choosing.
+type Hook = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
+
+fn run(hook: &Hook) {
+    let first = lock(hook).take();
+    if let Some(run) = first {
+        run();
+    }
+}
+
 struct FakeHeld {
+    looked: Hook,
     _note: DropNote,
     _recorder: Arc<Recorder>,
     snapshot: Arc<Snapshot>,
@@ -81,6 +96,7 @@ struct FakeHeld {
 
 impl Holds for FakeHeld {
     fn recorded(&self, start_us: u64, end_us: u64) -> ReplayRecorded {
+        run(&self.looked);
         let sounds = self.snapshot.sounds_in(start_us, end_us);
         let left_out = lock(&self.left_out)
             .iter()
@@ -92,10 +108,11 @@ impl Holds for FakeHeld {
 }
 
 /// Says on which thread the engine's hold went.
-struct DropNote(Arc<Mutex<Vec<ThreadId>>>);
+struct DropNote(Arc<Mutex<Vec<ThreadId>>>, Hook);
 
 impl Drop for DropNote {
     fn drop(&mut self) {
+        run(&self.1);
         lock(&self.0).push(std::thread::current().id());
     }
 }
@@ -117,6 +134,7 @@ struct State {
     running: Option<Running>,
     last_id: u64,
     full: bool,
+    failed: bool,
     /// Every recording's recorder, through which a voice is deleted.
     recorders: Vec<Weak<Recorder>>,
 }
@@ -161,6 +179,10 @@ pub struct Fake {
     pub as_voices_are_set: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// The threads that switched voices.
     pub switched_on_threads: Mutex<Vec<ThreadId>>,
+    /// Run once, inside the next look at what a recording's files hold.
+    pub as_looked: Hook,
+    /// Run once, as the next hold on a recording's files is let go of.
+    pub as_held_drops: Hook,
 }
 
 impl Fake {
@@ -187,6 +209,8 @@ impl Fake {
             as_voices_are_set: Mutex::default(),
             switched_on_threads: Mutex::default(),
             as_recording_is_set: Mutex::default(),
+            as_looked: Hook::default(),
+            as_held_drops: Hook::default(),
         })
     }
 
@@ -251,13 +275,16 @@ impl Fake {
 
     /// A share starts and records `seconds`. Its recording's id.
     pub fn share(&self, seconds: u64) -> u64 {
-        self.share_of(seconds, push)
+        self.share_of(seconds, |recorder, seconds| {
+            push(recorder, 0..=*seconds.end())
+        })
     }
 
     /// [`Self::share`] with pictures a decoder can open.
     #[cfg(feature = "player")]
     pub fn share_decodable(&self, seconds: u64) -> u64 {
         self.share_of(seconds, |recorder, seconds| {
+            push(recorder, 0..=0);
             let frames = crate::replay_overview::tests::h264();
             for (second, (key, data)) in seconds.zip(frames.iter().cycle()) {
                 recorder.push_video(second * 1_000_000, 160, 90, *key, data);
@@ -272,7 +299,7 @@ impl Fake {
         pictures: fn(&Recorder, std::ops::RangeInclusive<u64>),
     ) -> u64 {
         self.end_share();
-        let recorder = recorder(&self.folder.0.join("engine"), 0);
+        let recorder = empty(&self.folder.0.join("engine"));
         if let Some(limits) = lock(&self.state).limits.clone() {
             recorder.set_keep(limits.keep, limits.max_total_bytes);
         }
@@ -282,12 +309,23 @@ impl Fake {
         state.last_id += 1;
         let id = state.last_id;
         state.full = false;
+        state.failed = false;
         state.running = Some(Running {
             id,
             recorder,
             keeps: Vec::new(),
         });
         id
+    }
+
+    /// A share whose picture starts `first` seconds into its recording and lasts to `last`.
+    pub fn share_from(&self, first: u64, last: u64) -> u64 {
+        self.share_of(last - first, |recorder, _| {
+            // Its own pictures are pushed by `record_until`.
+            let _ = recorder;
+        });
+        self.record_until(first, last);
+        lock(&self.state).last_id
     }
 
     /// The running share records on, to `seconds` from its start.
@@ -315,6 +353,29 @@ impl Fake {
         lock(&self.state).full = true;
     }
 
+    /// The running recording stops on an error; its share goes on.
+    pub fn fail(&self) {
+        lock(&self.state).failed = true;
+    }
+
+    /// The voice files on the disk.
+    pub fn voice_files(&self) -> usize {
+        fn under(folder: &Path) -> usize {
+            std::fs::read_dir(folder).map_or(0, |entries| {
+                let of_one = |entry: std::fs::DirEntry| {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    if entry.path().is_dir() {
+                        under(&entry.path())
+                    } else {
+                        usize::from(name.starts_with("m-") || name.starts_with("p-"))
+                    }
+                };
+                entries.flatten().map(of_one).sum()
+            })
+        }
+        under(&self.folder.0)
+    }
+
     /// The share ends: who keeps the recording gets its files.
     pub fn end_share(&self) {
         let Some(running) = lock(&self.state).running.take() else {
@@ -336,7 +397,8 @@ impl Fake {
             recording: running.id,
             snapshot: Arc::new(running.recorder.snapshot()?),
             held: Box::new(FakeHeld {
-                _note: DropNote(self.dropped.clone()),
+                looked: self.as_looked.clone(),
+                _note: DropNote(self.dropped.clone(), self.as_held_drops.clone()),
                 _recorder: running.recorder.clone(),
                 snapshot: Arc::new(running.recorder.snapshot()?),
                 left_out: self.left_out.clone(),
@@ -405,6 +467,7 @@ impl Recordings for Fake {
         let running = state.running.as_ref();
         ReplayStatus {
             state: match running {
+                Some(_) if state.failed => ReplayState::Failed("a write failed".into()),
                 Some(_) if state.full => ReplayState::DiskFull,
                 Some(_) => ReplayState::Recording,
                 None => ReplayState::Stopped,

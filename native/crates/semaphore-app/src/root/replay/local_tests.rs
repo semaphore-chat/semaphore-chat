@@ -46,20 +46,23 @@ fn sharing_with(cx: &mut TestAppContext, actions: &[&'static str], switched_on: 
     sharing_as(cx, actions, switched_on, |_| {}, |_| {})
 }
 
-/// [`sharing`] on a server that answers the first word about voices with `status`.
+/// [`sharing`] on a server that answers the words about voices with `status`.
 fn sharing_refused(cx: &mut TestAppContext, status: u16) -> Local {
     let refuse = |rig: &Rig| {
+        let error = BackendError {
+            status,
+            code: ErrorCode::Unknown("NO".into()),
+            message: "no such route".into(),
+            retryable: false,
+            retry_after_ms: None,
+        };
+        // More than the tries of a test's time.
+        let errors = std::iter::repeat_n(error, 20);
         rig.backend
             .replay_voice_errors
             .lock()
             .unwrap()
-            .push_back(BackendError {
-                status,
-                code: ErrorCode::Unknown("NO".into()),
-                message: "no such route".into(),
-                retryable: false,
-                retry_after_ms: None,
-            });
+            .extend(errors);
     };
     sharing_as(cx, &["CAPTURE_REPLAY"], true, refuse, |_| {})
 }
@@ -98,6 +101,15 @@ fn sharing_as(
             "id": VOICE_CHANNEL, "name": "general", "communityId": "comm", "type": "VOICE",
             "position": 2, "slowmodeSeconds": 0, "preset": "PUBLIC", "isPrivate": false,
             "createdAt": "2026-09-22T18:00:00.000Z",
+        }));
+    rig.backend
+        .channels
+        .lock()
+        .unwrap()
+        .push(serde_json::json!({
+            "id": "00000000-0000-4000-8000-0000000000c2", "name": "other",
+            "communityId": "comm", "type": "VOICE", "position": 3, "slowmodeSeconds": 0,
+            "preset": "PUBLIC", "isPrivate": false, "createdAt": "2026-09-22T18:00:00.000Z",
         }));
     *rig.backend.actions.role_actions.lock().unwrap() = actions.to_vec();
     rig.backend.w5b.answer(
@@ -1067,7 +1079,7 @@ fn the_share_dialogs_sound_switch_reaches_the_estimate(cx: &mut TestAppContext) 
 #[cfg(feature = "player")]
 mod film {
     use super::*;
-    use crate::replay_overview::{NEXT_PROBE, Probe};
+    use crate::replay_overview::{NEXT_PROBE, Probe, ReplayOverviewUpdate};
     use semaphore_replay::Snapshot;
     use std::sync::Weak;
     use std::sync::atomic::AtomicUsize;
@@ -1194,6 +1206,81 @@ mod film {
         settle_until(&mut local, cx, "the files to go", |_, _| {
             files.upgrade().is_none()
         });
+    }
+
+    fn lane(local: &Local, cx: &mut TestAppContext) -> crate::replay_overview::Lane {
+        local.app.app.root.read_with(cx, |root, cx| {
+            root.server_root.read(cx).replay.film_lane.clone()
+        })
+    }
+
+    /// The share ends and the dialog closes while a worker still waits for its turn.
+    fn a_worker_holds_on(local: &mut Local, cx: &mut TestAppContext) {
+        local.share_ends(cx);
+        local.close_dialog(cx);
+        local.pass_for(cx, 1_200);
+        assert!(local.fake.voice_files() > 0 && local.keeps());
+        // A "no" still reaches what it holds.
+        local.fake.refuse("u-ana");
+        assert_eq!(local.fake.voice_files(), 0);
+    }
+
+    #[gpui_kit::test]
+    fn the_strips_worker_keeps_the_notice_until_it_ends(cx: &mut TestAppContext) {
+        let mut local = everyone(cx);
+        local.fake.push_sound(person("u-ana"), 3);
+        let lane = lane(&local, cx);
+        let turn = lane.lock().expect("the lane");
+        local.open(cx);
+        settle_until(&mut local, cx, "the snapshot", |local, cx| {
+            snapshot(local, cx).is_some()
+        });
+        a_worker_holds_on(&mut local, cx);
+        drop(turn);
+        local.pass_until(cx, "nothing held", |local| !local.keeps());
+    }
+
+    #[gpui_kit::test]
+    fn the_loudness_worker_keeps_the_notice_until_it_ends(cx: &mut TestAppContext) {
+        let mut local = everyone(cx);
+        local.fake.push_sound(Track::Mic, 3);
+        local.fake.push_sound(person("u-ana"), 3);
+        local.open(cx);
+        settle_until(&mut local, cx, "the first loudness", |local, cx| {
+            counts(local, cx).1 > 0
+        });
+        let lane = lane(&local, cx);
+        let turn = lane.lock().expect("the lane");
+        local.switch(cx, "microphone");
+        a_worker_holds_on(&mut local, cx);
+        drop(turn);
+        local.pass_until(cx, "nothing held", |local| !local.keeps());
+    }
+
+    #[gpui_kit::test]
+    fn a_loudness_line_of_the_sound_before_is_not_drawn(cx: &mut TestAppContext) {
+        let mut local = everyone(cx);
+        local.fake.push_sound(Track::Mic, 3);
+        local.open(cx);
+        settle_until(&mut local, cx, "the first loudness", |local, cx| {
+            counts(local, cx).1 > 0
+        });
+        // The next line waits, so only what the test hands over arrives.
+        let lane = lane(&local, cx);
+        let _turn = lane.lock().expect("the lane");
+        local.switch(cx, "microphone");
+        let hand = |local: &Local, cx: &mut TestAppContext, sound: u64| {
+            local.app.app.root.update(cx, |root, cx| {
+                root.server_root.update(cx, |server, cx| {
+                    let line = ReplayOverviewUpdate::Loudness(vec![0.5; 7]);
+                    server.take_film(vec![line], sound, cx);
+                })
+            })
+        };
+        hand(&local, cx, 0);
+        assert_ne!(counts(&local, cx).1, 7);
+        hand(&local, cx, 1);
+        assert_eq!(counts(&local, cx).1, 7);
     }
 
     #[gpui_kit::test]
@@ -1761,4 +1848,255 @@ fn the_notice_stays_until_an_ended_recording_is_closed(cx: &mut TestAppContext) 
     local.fake.ending.store(false, Ordering::SeqCst);
     local.eventually_told(cx, &[true, false]);
     assert!(!local.keeps());
+}
+
+// ---- The notice's steps: nobody wakes the recording's task for them. ----
+
+impl Local {
+    /// Lets time pass for the recording's task, without waking it as [`Self::settle`] does.
+    fn pass(&mut self, cx: &mut TestAppContext) {
+        let a_while = std::time::Duration::from_millis(20);
+        self.app
+            .runtime
+            .block_on(async { tokio::time::sleep(a_while).await });
+        self.app.pump(cx);
+    }
+
+    fn pass_for(&mut self, cx: &mut TestAppContext, millis: u64) {
+        let until = std::time::Instant::now() + std::time::Duration::from_millis(millis);
+        while std::time::Instant::now() < until {
+            self.pass(cx);
+        }
+    }
+
+    fn pass_until(&mut self, cx: &mut TestAppContext, what: &str, done: impl Fn(&Local) -> bool) {
+        until(what, || {
+            self.pass(cx);
+            done(self)
+        });
+    }
+
+    fn leave(&mut self) {
+        self.app
+            .runtime
+            .block_on(self.app.core.core.leave_voice())
+            .expect("left");
+    }
+
+    /// A preview's player on the open dialog's replay.
+    fn player(&self, cx: &mut TestAppContext) -> crate::local_replays::HeldPreview {
+        let dialog = self.dialog(cx).expect("the dialog");
+        let id = cx.read(|cx| {
+            let trim = dialog.read(cx).trim().read(cx);
+            trim.snapshot_id().expect("a snapshot").to_owned()
+        });
+        self.replays
+            .open_preview(&id)
+            .expect("held")
+            .expect("opens")
+    }
+}
+
+/// [`everyone`], told of, with a voice recorded.
+fn recording_ana(cx: &mut TestAppContext) -> Local {
+    let mut local = everyone(cx);
+    local.eventually_told(cx, &[true]);
+    local.fake.push_sound(person("u-ana"), 3);
+    local
+}
+
+#[gpui_kit::test]
+fn a_recording_that_stopped_on_an_error_keeps_the_notice_while_its_share_lasts(
+    cx: &mut TestAppContext,
+) {
+    let mut local = recording_ana(cx);
+    local.fake.fail();
+    local.pass_for(cx, 1_200);
+    assert!(local.fake.voice_files() > 0);
+    assert!(local.keeps());
+    assert_eq!(local.told(), [true]);
+    local.fake.end_share();
+    local.pass_until(cx, "nothing held", |local| !local.keeps());
+}
+
+#[gpui_kit::test]
+fn a_recording_stopped_by_a_full_disk_keeps_the_notice_while_its_share_lasts(
+    cx: &mut TestAppContext,
+) {
+    let mut local = recording_ana(cx);
+    local.fake.fill_disk();
+    local.pass_for(cx, 1_200);
+    assert!(local.keeps());
+    assert_eq!(local.told(), [true]);
+    local.fake.end_share();
+    local.pass_until(cx, "nothing held", |local| !local.keeps());
+}
+
+#[gpui_kit::test]
+fn a_recording_that_ends_after_its_call_is_seen_to_end(cx: &mut TestAppContext) {
+    let mut local = recording_ana(cx);
+    local.leave();
+    local.pass_for(cx, 700);
+    local.fake.end_share();
+    local.pass_until(cx, "nothing held", |local| !local.keeps());
+}
+
+#[gpui_kit::test]
+fn a_recording_still_being_closed_after_its_call_is_followed_to_the_end(cx: &mut TestAppContext) {
+    let mut local = recording_ana(cx);
+    local.fake.ending.store(true, Ordering::SeqCst);
+    local.leave();
+    local.fake.end_share();
+    local.pass_for(cx, 1_200);
+    assert!(local.keeps(), "its files may still be there");
+    local.fake.ending.store(false, Ordering::SeqCst);
+    local.pass_until(cx, "nothing held", |local| !local.keeps());
+}
+
+#[gpui_kit::test]
+fn a_player_keeps_the_notice_and_its_end_takes_it_back(cx: &mut TestAppContext) {
+    let mut local = recording_ana(cx);
+    local.open(cx);
+    let player = local.player(cx);
+    local.share_ends(cx);
+    local.leave();
+    local.pass_for(cx, 1_500);
+    assert!(local.dialog(cx).is_none());
+    assert!(local.fake.voice_files() > 0 && local.keeps());
+    // A "no" still reaches what it holds.
+    local.fake.refuse("u-ana");
+    assert_eq!(local.fake.voice_files(), 0);
+    drop(player);
+    local.pass_until(cx, "nothing held", |local| !local.keeps());
+}
+
+#[gpui_kit::test]
+fn a_call_in_another_room_is_not_told_of_the_voices_held_from_the_last(cx: &mut TestAppContext) {
+    const OTHER: &str = "00000000-0000-4000-8000-0000000000c2";
+    let mut local = recording_ana(cx);
+    local.open(cx);
+    let player = local.player(cx);
+    local.share_ends(cx);
+    local.leave();
+    local.pass_for(cx, 700);
+    local
+        .app
+        .runtime
+        .block_on(local.app.core.core.join_voice(OTHER.into()))
+        .expect("joined");
+    local.call = *local.app.core.media.last_call.lock().unwrap();
+    local.media(cx, LocalShare::Off);
+    local.pass_for(cx, 1_200);
+    assert!(local.keeps(), "the player still has them");
+    // `told` also fails for any other room.
+    assert_eq!(local.told(), [true, false]);
+    drop(player);
+    local.pass_until(cx, "nothing held", |local| !local.keeps());
+}
+
+#[gpui_kit::test]
+fn a_range_moved_while_the_files_are_looked_at_is_looked_at_again(cx: &mut TestAppContext) {
+    let mut local = everyone(cx);
+    local.share_a_minute(cx);
+    local.fake.push_sound_from(person("u-ana"), 1, 5);
+    local.fake.push_sound_from(person("u-ben"), 45, 5);
+    local.open(cx);
+    local.look_for_names(cx, "Ben\nNot included: Cam");
+    let (reached, held) = std::sync::mpsc::channel();
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    *local.fake.as_looked.lock().unwrap() = Some(Box::new(move || {
+        let _ = reached.send(());
+        let _ = released.recv_timeout(std::time::Duration::from_secs(10));
+    }));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    until("a look under way", || {
+        local.settle(cx);
+        held.try_recv().is_ok()
+    });
+    local.start_at(cx, 0.);
+    drop(release);
+    // No time passes here: only the look asked for again can bring the names.
+    until("the names of the new range", || {
+        local.settle(cx);
+        local.notes(cx).voices.as_deref() == Some("Ana and Ben\nNot included: Cam")
+    });
+}
+
+#[gpui_kit::test]
+fn a_server_that_took_the_word_is_not_blamed_once_the_call_reconnects(cx: &mut TestAppContext) {
+    let mut local = everyone(cx);
+    local.fake.push_sound(Track::Mic, 3);
+    local.open(cx);
+    let nobody = |local: &Local, cx: &mut TestAppContext| {
+        local.notes(cx).voices_off == Some(wording::NOBODY_ELSE_RECORDED)
+    };
+    local.look_until(cx, "nobody", nobody);
+    let view = VoiceView {
+        status: VoiceStatus::Reconnecting,
+        ..Default::default()
+    };
+    local.app.core.core.ingest_media(local.call, view);
+    local.app.pump(cx);
+    assert!(!local.app.core.core.replay_voice_rules().accepted);
+    for _ in 0..4 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(500));
+        local.settle(cx);
+    }
+    assert!(nobody(&local, cx), "{:?}", local.notes(cx));
+}
+
+#[gpui_kit::test]
+fn a_request_that_fails_is_not_called_an_old_server(cx: &mut TestAppContext) {
+    let mut local = sharing_refused(cx, 500);
+    local.fake.push_sound(Track::Mic, 3);
+    local.open(cx);
+    local.look_until(cx, "a reason", |local, cx| {
+        local.notes(cx).voices_off.is_some()
+    });
+    assert_eq!(
+        local.notes(cx).voices_off,
+        Some(wording::VOICES_SERVER_NOT_TOLD)
+    );
+}
+
+#[gpui_kit::test]
+fn voices_off_and_on_between_two_looks_are_said_and_the_preview_reopens(cx: &mut TestAppContext) {
+    let mut local = everyone(cx);
+    local.fake.push_sound(Track::Mic, 3);
+    local.fake.push_sound(person("u-ana"), 3);
+    local.open(cx);
+    local.look_for_names(cx, "Ana");
+    let (before, _) = local.preview(cx);
+    local.set_voices(cx, false);
+    local.wait(cx, "off", |fake| fake.voices_asked() == [true, false]);
+    local.set_voices(cx, true);
+    local.wait(cx, "on", |fake| fake.voices_asked() == [true, false, true]);
+    local.look_until(cx, "the line", |local, cx| {
+        local.removed(cx).as_deref() == Some(wording::VOICES_REMOVED)
+    });
+    let (after, voices) = local.preview(cx);
+    assert!(before != after && !voices);
+}
+
+#[gpui_kit::test]
+fn a_clip_that_keeps_losing_voices_fails_and_leaves_nothing(cx: &mut TestAppContext) {
+    let mut local = everyone(cx);
+    local.fake.real_writer.store(true, Ordering::SeqCst);
+    local.fake.push_sound(person("u-ana"), 3);
+    local.open(cx);
+    local.look_for_names(cx, "Ana");
+    local.fake.forgotten_writes.store(10, Ordering::SeqCst);
+    local.send(cx, ClipDestination::Library);
+    local.wait(cx, "the tries", |fake| {
+        fake.writes.load(Ordering::SeqCst) >= 4
+    });
+    for _ in 0..50 {
+        local.settle(cx);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(local.fake.writes.load(Ordering::SeqCst), 4);
+    assert_eq!((local.registers(), local.uploads()), (0, 0));
+    assert_eq!(local.clip_files(), 0);
 }

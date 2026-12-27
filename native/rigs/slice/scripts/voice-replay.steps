@@ -106,9 +106,6 @@ click capture-name
 type "rig to channel"
 click capture-target-channel
 wait core element capture-channel
-# The sound switches put the picker under the fold.
-scroll capture-target-channel 0 -600
-wait idle
 click capture-channel
 press down
 press enter
@@ -126,8 +123,6 @@ click capture-name
 type "rig to dm"
 click capture-target-dm
 wait core element capture-dm within 15
-scroll capture-target-dm 0 -600
-wait idle
 click capture-dm
 press down
 press enter

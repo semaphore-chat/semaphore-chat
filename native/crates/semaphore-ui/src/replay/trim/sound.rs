@@ -1,7 +1,7 @@
 //! "Sound in the clip": what of the recorded sound goes into it. Shown only when the capture
 //! dialog is given the choices ([`SoundChoices`]).
 
-use crate::kit::{Switch, Variant, text};
+use crate::kit::{Alert, Severity, Switch, Variant, beside_label, text};
 use crate::theme::SemTheme as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -42,6 +42,8 @@ pub(crate) struct SoundRows {
     choices: SoundChoices,
     disabled: bool,
     notes: SoundNotes,
+    /// Voices that went while the dialog was open, said.
+    removed: Option<String>,
     on_change: Change,
 }
 
@@ -55,12 +57,18 @@ impl SoundRows {
             choices,
             disabled,
             notes: SoundNotes::default(),
+            removed: None,
             on_change: Rc::new(on_change),
         }
     }
 
     pub(crate) fn notes(mut self, notes: SoundNotes) -> Self {
         self.notes = notes;
+        self
+    }
+
+    pub(crate) fn removed(mut self, line: Option<String>) -> Self {
+        self.removed = line;
         self
     }
 }
@@ -76,25 +84,29 @@ impl RenderOnce for SoundRows {
                    off: Option<&'static str>,
                    said: Option<String>| {
             let change = self.on_change.clone();
-            let mut switch = Switch::new(id, label, on)
+            // With nothing of its kind to put in, it is drawn off; the choice stays.
+            let mut switch = Switch::new(id, label, on && off.is_none())
                 .disabled(self.disabled || off.is_some())
                 .on_change(move |on, window, cx| change(source, on, window, cx));
             if let Some(line) = off.map(str::to_owned).or(said) {
                 switch = switch.description(line);
             }
-            div()
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .min_h(px(44.))
-                .child(
-                    svg()
-                        .path(crate::kit::icon_path(icon))
-                        .size(px(20.))
-                        .flex_none()
-                        .text_color(sem.role.text_secondary),
-                )
-                .child(div().flex_1().min_w_0().child(switch))
+            div().flex().items_center().min_h(px(44.)).child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(px(12.))
+                    .w_full()
+                    .child(
+                        svg()
+                            .path(crate::kit::icon_path(icon))
+                            .size(px(20.))
+                            .mt(px(beside_label(20.)))
+                            .flex_none()
+                            .text_color(sem.role.text_secondary),
+                    )
+                    .child(div().flex_1().min_w_0().child(switch)),
+            )
         };
         div()
             .id("capture-sound")
@@ -102,6 +114,16 @@ impl RenderOnce for SoundRows {
             .flex()
             .flex_col()
             .child(text(Variant::Subtitle2, SOUND_HEADING).text_color(sem.role.text))
+            .children(self.removed.clone().map(|message| {
+                div()
+                    .id("capture-voices-removed")
+                    .test_support()
+                    .child(Alert::new(
+                        "replay-capture-voices-removed",
+                        Severity::Info,
+                        message,
+                    ))
+            }))
             .child(row(
                 SoundSource::System,
                 "capture-sound-system",

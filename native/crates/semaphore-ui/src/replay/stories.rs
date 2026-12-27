@@ -999,6 +999,13 @@ pub fn stories() -> Vec<Story> {
             };
             sounds(window, notes, None).story(window, cx)
         }),
+        Story::new("replay-sound-not-told", |_, window, cx| {
+            let notes = SoundNotes {
+                voices_off: Some(wording::VOICES_SERVER_NOT_TOLD),
+                ..SoundNotes::default()
+            };
+            sounds(window, notes, None).story(window, cx)
+        }),
         Story::new("replay-sound-removed", |_, window, cx| {
             sounds(
                 window,
