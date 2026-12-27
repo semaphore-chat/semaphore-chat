@@ -109,7 +109,7 @@ Configuration for the replay buffer / screen recording feature. Requires the rep
 | Variable | Description | Default |
 |----------|------------|---------|
 | `REPLAY_SEGMENTS_PATH` | Backend storage path for replay chunks | `/app/storage/replay-segments` |
-| `REPLAY_CLIPS_PATH` | Where saved clips are written. Must be on persistent storage. The Compose images keep uploads in `/app/backend/uploads`, so the examples set this inside it | `/app/uploads/replays` |
+| `REPLAY_CLIPS_PATH` | Where saved clips are written. Must be on persistent storage. The default is `replays` inside `FILE_UPLOAD_DEST` (`./uploads/replays` by default). The Compose images keep uploads in `/app/backend/uploads`, so the examples set this inside it | `replays` in `FILE_UPLOAD_DEST` |
 | `REPLAY_ORPHAN_SWEEP_ENABLED` | Hourly reconciliation sweep that deletes segment directories no session references anymore (crashed recordings, missed recorder events, failed cleanups). Set `false` to disable | `true` |
 | `REPLAY_ORPHAN_SWEEP_GRACE_HOURS` | Minimum directory age before the orphan sweep may delete it | `24` |
 | `REPLAY_CHUNK_SECONDS` | The recorder's chunk length (10-300). Each chunk starts on a keyframe | `30` |

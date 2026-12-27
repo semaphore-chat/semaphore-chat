@@ -47,34 +47,40 @@ describe('LivekitReplayService', () => {
     ],
   };
 
-  beforeEach(async () => {
-    jest.clearAllMocks();
-    roomService.getParticipant.mockResolvedValue(participant);
+  async function compileService(config: Record<string, string> = {}) {
     const compiled = await TestBed.solitary(LivekitReplayService)
       .mock(ROOM_SERVICE_CLIENT)
       .final(roomService)
       .mock(ConfigService)
-      .final({ get: jest.fn() })
+      .final({ get: jest.fn((key: string) => config[key]) })
       .compile();
-    service = compiled.unit;
-    unitRef = compiled.unitRef;
-    db = unitRef.get(DatabaseService);
-    passthrough = unitRef.get(ReplayPassthroughService);
-    passthrough.withStartLock.mockImplementation(
+    const instance = compiled.unit;
+    const ref = compiled.unitRef;
+    const p = ref.get(ReplayPassthroughService);
+    p.withStartLock.mockImplementation(
       (_user: string, make: () => Promise<unknown>) => make(),
     );
-    unitRef
-      .get(PermissionsService)
-      .userHasChannelActions.mockResolvedValue(true);
-    unitRef.get(StorageQuotaService).fitsQuota.mockResolvedValue(true);
-    unitRef
+    ref.get(PermissionsService).userHasChannelActions.mockResolvedValue(true);
+    ref.get(StorageQuotaService).fitsQuota.mockResolvedValue(true);
+    ref
       .get(StorageService)
       .resolveSegmentPath.mockImplementation((p: string) => `/segments/${p}`);
-    passthrough.bufferedSeconds.mockResolvedValue({
+    p.bufferedSeconds.mockResolvedValue({
       seconds: 95.6,
       chunks: 4,
       startedAt: new Date(0),
     });
+    return { instance, ref, db: ref.get(DatabaseService), p };
+  }
+
+  beforeEach(async () => {
+    jest.clearAllMocks();
+    roomService.getParticipant.mockResolvedValue(participant);
+    const compiled = await compileService();
+    service = compiled.instance;
+    unitRef = compiled.ref;
+    db = compiled.db;
+    passthrough = compiled.p;
   });
 
   describe('startReplayBuffer', () => {
@@ -457,6 +463,51 @@ describe('LivekitReplayService', () => {
     ).resolves.toMatchObject({ clip: { clipId: 'clip-1' } });
     await fs.rm(dir, { recursive: true, force: true });
     await fs.rm(clipsRoot, { recursive: true, force: true });
+  });
+
+  it('writes clips into replays inside FILE_UPLOAD_DEST when only that is set', async () => {
+    const uploads = await fs.mkdtemp(path.join(os.tmpdir(), 'uploads-'));
+    const { instance, ref } = await compileService({
+      FILE_UPLOAD_DEST: uploads,
+    });
+    ref
+      .get(StorageService)
+      .ensureDirectory.mockImplementation(async (dir: string) => {
+        await fs.mkdir(dir, { recursive: true });
+      });
+    interface FinalizeClipSpy {
+      finalizeClip(params: {
+        clipPath: string;
+      }): Promise<{ clip: { clipId: string } }>;
+    }
+    const finalize = jest.spyOn(
+      instance as unknown as FinalizeClipSpy,
+      'finalizeClip',
+    );
+    finalize.mockResolvedValue({ clip: { clipId: 'clip-1' } });
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'replay-source-'));
+    const source = path.join(dir, 'out.mp4');
+    await fs.writeFile(source, 'mp4');
+    const data = {
+      userId: 'user-1',
+      sessionId: 'session-1',
+      channelId: 'channel-1',
+      destination: 'library',
+      requestedDurationSeconds: 60,
+      estimatedDurationSeconds: 60,
+    } as ReplayClipFinalizeJobData;
+    try {
+      await expect(
+        instance.finalizePassthroughClip(data, source),
+      ).resolves.toMatchObject({ clip: { clipId: 'clip-1' } });
+      const expectedDir = path.join(uploads, 'replays', 'user-1');
+      const [finalizeParams] = finalize.mock.calls[0];
+      expect(path.dirname(finalizeParams.clipPath)).toBe(expectedDir);
+      expect(await fs.readdir(expectedDir)).toHaveLength(1);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+      await fs.rm(uploads, { recursive: true, force: true });
+    }
   });
 
   it('does not save a download as a clip', async () => {

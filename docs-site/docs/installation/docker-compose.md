@@ -848,7 +848,7 @@ Earlier versions of these examples had no `REPLAY_CLIPS_PATH` line, so saved cli
 4. `docker compose cp ./clips-backup/. backend:/app/uploads/replays`
 5. `docker compose exec -u root backend chown -R nestjs:nodejs /app/uploads`
 
-Don't add `REPLAY_CLIPS_PATH` to such an install: existing clips are looked up where they were written.
+Adding `REPLAY_CLIPS_PATH` to such an install only affects new clips: clips already saved are looked up where they were written.
 
 ## Troubleshooting
 
