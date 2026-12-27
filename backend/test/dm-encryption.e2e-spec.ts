@@ -142,18 +142,14 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
     } = {},
   ) {
     const dmId = over.dmId ?? dm;
-    const newest =
-      over.after ??
-      (await db.dmEncryptionChange
-        .findFirst({
-          where: { directMessageGroupId: dmId },
-          orderBy: { number: 'desc' },
-        })
-        .then((row) =>
-          row
-            ? { number: Number(row.number), hash: Uint8Array.from(row.hash) }
-            : { number: 0, hash: new Uint8Array(32) },
-        ));
+    const row = await db.dmEncryptionChange.findFirst({
+      where: { directMessageGroupId: dmId },
+      orderBy: { number: 'desc' },
+    });
+    const newest: { number: number; hash: Uint8Array } = over.after ?? {
+      number: row ? Number(row.number) : 0,
+      hash: row ? Uint8Array.from(row.hash) : new Uint8Array(32),
+    };
     const number = newest.number + 1;
     const record = createRecord(over.device ?? who.device, {
       dm: dmId,
@@ -755,12 +751,11 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
         toBob,
         ServerEvents.NEW_NOTIFICATION,
       );
-      const push = jest.spyOn(
-        app.get(NotificationsService) as unknown as {
-          sendPushNotification: (...args: unknown[]) => Promise<void>;
-        },
-        'sendPushNotification',
-      );
+      const service = app.get<unknown>(NotificationsService) as {
+        sendPushNotification: (...args: unknown[]) => Promise<void>;
+        formatPushBody: (notification: unknown) => string;
+      };
+      const push = jest.spyOn(service, 'sendPushNotification');
       const message = sealedMessage(key);
       await sendSealed(alice, message.sealed).expect(201);
       const event = await heard;
@@ -774,9 +769,6 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
         { message: object },
       ];
       expect(notification.message).not.toHaveProperty('sealed');
-      const service = app.get(NotificationsService) as unknown as {
-        formatPushBody: (notification: unknown) => string;
-      };
       expect(service.formatPushBody(notification)).toBe(
         'New encrypted message',
       );

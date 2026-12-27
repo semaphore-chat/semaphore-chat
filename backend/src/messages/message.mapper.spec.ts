@@ -194,6 +194,26 @@ describe('toMessageDto', () => {
     expect(dto.reactions).toEqual([{ emoji: '👍', userIds: ['u1', 'u2'] }]);
   });
 
+  describe('an encrypted message', () => {
+    const sealed = Uint8Array.from([1, 2, 3]);
+    const standIn = [
+      expect.objectContaining({ text: 'Update Semaphore Chat to read this' }),
+    ];
+
+    it('has its bytes and a stand-in', () => {
+      const dto = toMessageDto(row({ sealed, spans: [] }));
+      expect(dto.sealed).toBe('AQID');
+      expect(dto.spans).toEqual(standIn);
+    });
+
+    it('has no bytes once removed', () => {
+      const dto = toMessageDto(
+        row({ sealed, spans: [], deletedAt: new Date() }),
+      );
+      expect(dto).not.toHaveProperty('sealed');
+    });
+  });
+
   describe('a quote preview', () => {
     const quoted = {
       id: 'q1',

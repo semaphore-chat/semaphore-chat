@@ -22,18 +22,25 @@ export interface SendTarget {
  */
 export function isNonceCollision(error: unknown): boolean {
   if (!isPrismaError(error, 'P2002')) return false;
-  // The shape of `meta` depends on the driver, so look for the column in it.
-  const where = JSON.stringify(error.meta ?? {}) + error.message;
-  return where.includes('clientNonce') || isMessageIdCollision(error);
+  const target = error.meta?.target;
+  // The shape of `target` depends on the driver, so look for the column in it.
+  return (
+    JSON.stringify(target ?? error.message).includes('clientNonce') ||
+    isMessageIdCollision(error)
+  );
 }
 
 /** True when a message row with this id is there already. */
 export function isMessageIdCollision(error: unknown): boolean {
   if (!isPrismaError(error, 'P2002')) return false;
-  const where = JSON.stringify(error.meta ?? {}) + error.message;
-  return /Message_pkey|fields: \(`id`\)|"(target|fields)":\["\\?"?id\\?"?"\]/.test(
-    where,
-  );
+  const meta = error.meta as {
+    modelName?: string;
+    target?: unknown;
+    driverAdapterError?: { cause?: { constraint?: { fields?: unknown } } };
+  };
+  const fields =
+    meta?.driverAdapterError?.cause?.constraint?.fields ?? meta?.target;
+  return meta?.modelName === 'Message' && JSON.stringify(fields) === '["id"]';
 }
 
 /**

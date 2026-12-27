@@ -17230,11 +17230,6 @@
               "$ref": "#/components/schemas/CreateMessageSpanDto"
             }
           },
-          "sealed": {
-            "type": "string",
-            "description": "An encrypted message, base64url. Its id is the message's id and its\nclientNonce.",
-            "maxLength": 65455
-          },
           "pendingAttachments": {
             "type": "integer",
             "nullable": true,
