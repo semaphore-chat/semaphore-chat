@@ -27,7 +27,7 @@ import {
 } from './e2ee-lock.util';
 import {
   E2EE_APP_ROLE,
-  E2EE_LAST_ON_NUMBER,
+  E2EE_LAST_OFF_NUMBER,
   E2EE_MAX_CHANGES_PER_DAY,
   E2EE_MAX_RECORDS,
   E2EE_READY_WITHIN_DAYS,
@@ -324,7 +324,7 @@ export class E2eeRecordsService {
       }
       if (
         read.number > E2EE_MAX_RECORDS ||
-        (read.rawKind === E2EE_RECORD_ON && read.number > E2EE_LAST_ON_NUMBER)
+        (read.rawKind === E2EE_RECORD_OFF && read.number > E2EE_LAST_OFF_NUMBER)
       ) {
         return refuse(changesFullException());
       }

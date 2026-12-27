@@ -693,7 +693,7 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
       await turn(alice, 1);
     });
 
-    it('takes only "off" past 900 records, and nothing past 1,000', async () => {
+    it('takes no "off" past 900 records, and nothing past 1,000', async () => {
       const filler = async (from: number, to: number) => {
         await db.dmEncryptionChange.createMany({
           data: Array.from({ length: to - from + 1 }, (_, i) => ({
@@ -717,15 +717,15 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
         );
       };
       await filler(1, 899);
-      await turn(alice, 1); // 900
-      await full(alice, 1); // 901
-      await full(bob, 1);
-      await turn(bob, 2); // 901
-      await filler(902, 998);
-      await turn(alice, 2); // 999
-      await turn(bob, 2); // 1000
-      await full(alice, 2);
+      await turn(alice, 2); // 900
+      await full(alice, 2); // 901
       await full(bob, 2);
+      await turn(bob, 1); // 901
+      await filler(902, 998);
+      await turn(alice, 1); // 999
+      await turn(bob, 1); // 1000
+      await full(alice, 1);
+      await full(bob, 1);
       expect(await db.dmEncryptionChange.count()).toBe(1000);
     });
   });
