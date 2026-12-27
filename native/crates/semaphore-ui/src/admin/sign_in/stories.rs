@@ -55,6 +55,17 @@ fn ready() -> SignInSettingsView {
     ])
 }
 
+/// The page with the "Sign in with a code" switch.
+fn switch(on: bool, busy: bool) -> SignInSettingsView {
+    let mut view = view(&[
+        ("Sign in with your provider", "On"),
+        ("Issuer URL", "https://auth.example.com"),
+    ]);
+    view.code_sign_in = Some(on);
+    view.op.busy = busy;
+    view
+}
+
 fn long() -> SignInSettingsView {
     let mut view = ready();
     let path = "a-very-long-path-segment".repeat(6);
@@ -93,7 +104,7 @@ fn on_ground(view: SignInSettingsView, window: &mut Window, cx: &mut App) -> Any
 type Build = fn(&StoryEnv, &mut Window, &mut App) -> AnyView;
 
 pub(super) fn stories() -> Vec<Story> {
-    let all: [(&'static str, Build); 5] = [
+    let all: [(&'static str, Build); 9] = [
         ("admin-sign-in-loading", |_, window, cx| {
             on_ground(SignInSettingsView::default(), window, cx)
         }),
@@ -119,6 +130,19 @@ pub(super) fn stories() -> Vec<Story> {
         ("admin-sign-in-light", |_, window, cx| {
             crate::stories::light_theme(cx);
             on_ground(ready(), window, cx)
+        }),
+        ("admin-sign-in-code-on", |_, window, cx| {
+            on_ground(switch(true, false), window, cx)
+        }),
+        ("admin-sign-in-code-off", |_, window, cx| {
+            on_ground(switch(false, false), window, cx)
+        }),
+        ("admin-sign-in-code-saving", |_, window, cx| {
+            on_ground(switch(false, true), window, cx)
+        }),
+        ("admin-sign-in-code-light", |_, window, cx| {
+            crate::stories::light_theme(cx);
+            on_ground(switch(true, false), window, cx)
         }),
         ("admin-sign-in-in-shell", |env, window, cx| {
             let page = page(ready(), window, cx);

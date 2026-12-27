@@ -578,16 +578,24 @@ impl Core {
     }
 
     /// `PATCH /instance/settings`; op `UpdateInstanceSettings` on `ViewKey::InstanceSettings`.
+    /// The sign-in page's code switch, saved alone, has the target `code_sign_in`, so its failure
+    /// doesn't show on the settings form, which saves with no target.
     /// Success also re-probes the server, so `ServerInfo` (name, registration, max file size)
     /// follows.
     pub async fn update_instance_settings(
         &self,
         patch: InstanceSettingsPatch,
     ) -> Result<(), CoreError> {
+        let code_switch_alone = patch.code_sign_in.is_some()
+            && patch
+                == InstanceSettingsPatch {
+                    code_sign_in: patch.code_sign_in,
+                    ..InstanceSettingsPatch::default()
+                };
         let view = OpKey::new(
             ViewKey::InstanceSettings,
             AdminActionKind::UpdateInstanceSettings,
-            None,
+            code_switch_alone.then(|| "code_sign_in".into()),
         );
         let body = match update_body(&patch) {
             Ok(Some(body)) => body,

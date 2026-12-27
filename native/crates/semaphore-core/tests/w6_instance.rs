@@ -520,6 +520,24 @@ async fn the_code_sign_in_switch_follows_the_instance_settings() {
         .await
         .unwrap();
     assert_eq!(rig.core.sign_in_settings().code_sign_in, Some(false));
+
+    // A refused switch has its own action, so the settings form (no target) doesn't show it.
+    rig.backend
+        .w4
+        .fail_next("w6a_update_settings", refusal(403, "FORBIDDEN"));
+    rig.core
+        .update_instance_settings(InstanceSettingsPatch {
+            code_sign_in: Some(true),
+            ..Default::default()
+        })
+        .await
+        .unwrap_err();
+    let actions = rig.core.instance_settings().op.actions;
+    let targets: Vec<_> = actions
+        .iter()
+        .map(|state| state.action.target_id.as_deref())
+        .collect();
+    assert_eq!(targets, [Some("code_sign_in")]);
 }
 
 /// The message a refusal before the send shows on `UpdateInstanceSettings`.

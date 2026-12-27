@@ -236,13 +236,14 @@ fn done(kind: DeviceKind, device_name: &str) -> ShowCodeView {
     )
 }
 
-fn confirm_body(kind: DeviceKind, device_name: &str) -> String {
-    format!(
-        "{} {}\n{}",
-        wording::device_wants_in(device_name),
-        kind.same_digits(),
-        kind.warning()
-    )
+/// What the device asks and, on a line of its own, the warning. With no digits there is no number
+/// to compare.
+fn confirm_body(kind: DeviceKind, device_name: &str, digits: &Private) -> String {
+    let mut asks = wording::device_wants_in(device_name);
+    if !digits.text().is_empty() {
+        asks = format!("{asks} {}", kind.same_digits());
+    }
+    format!("{asks}\n{}", kind.warning())
 }
 
 fn device_kind(client_type: &ClientType) -> DeviceKind {
@@ -1551,7 +1552,7 @@ impl State {
                         self.device_link.show.approval_sent = true;
                         self.set_show(ShowCodeView {
                             title: kind.confirm_title(),
-                            body: confirm_body(kind, &name),
+                            body: confirm_body(kind, &name, &digits),
                             alert: None,
                             step: ShowCodeStep::Approving {
                                 approve: kind.approve(),
@@ -1565,7 +1566,7 @@ impl State {
                     {
                         self.set_show(ShowCodeView {
                             title: kind.confirm_title(),
-                            body: confirm_body(kind, &name),
+                            body: confirm_body(kind, &name, &digits),
                             alert: None,
                             step: ShowCodeStep::Scanned {
                                 approve: kind.approve(),

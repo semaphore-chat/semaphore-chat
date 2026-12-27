@@ -722,6 +722,33 @@ async fn run_control(inner: Arc<Inner>, name: String, body: Bytes) -> Response {
             );
             return json_response(StatusCode::OK, json!({ "id": id }));
         }
+        // Signing in with a code, the new device's half (`http::device_link`): a phone reads the
+        // newest code, `{ "name"?, "clientType"? }`; then redeems it once it was approved.
+        "phone_scans" => {
+            let field = |name: &str, or: &str| {
+                request
+                    .get(name)
+                    .and_then(Value::as_str)
+                    .unwrap_or(or)
+                    .to_owned()
+            };
+            let (name, kind) = (
+                field("name", "Pixel 8"),
+                field("clientType", "mobile-native"),
+            );
+            let now = inner.now();
+            if !lock(&inner.accounts)
+                .device_links
+                .phone_scans(now, &name, &kind)
+            {
+                return invalid("no code is waiting");
+            }
+        }
+        "phone_signs_in" => {
+            if !lock(&inner.accounts).device_links.phone_signs_in() {
+                return invalid("no code was approved");
+            }
+        }
         "public_url" => {
             lock(&inner.accounts).public_url = request
                 .get("url")
