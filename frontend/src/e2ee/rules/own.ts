@@ -165,8 +165,6 @@ export function stand(
       const started =
         list.entries.length > 0 && list.entries[0].device === me;
       if (active && started) {
-        // On the list this device started, nothing from before is left.
-        personEntry(state, state.own.user).claims_over = false;
         state.own.status = 'listed';
       } else {
         stop(state);
@@ -200,7 +198,8 @@ export function stand(
           ? undefined
           : list.entries.find((item) => item.device === entry.by);
       const byApp = adder === undefined || adder.role === 'app';
-      if (byApp) {
+      // A list this device started itself has no handover note.
+    if (byApp && entry.by !== me) {
         state.own.awaits_note = true;
         task(state, { type: 'fetch_note' });
       }
@@ -486,14 +485,29 @@ export function tapStartOver(
   const next = generation(highest, now, clock);
   if (next === null) return { type: 'no_next_generation' };
   state.own.starting = next;
-  const ownPerson = personEntry(state, user);
-  ownPerson.claims = [];
-  ownPerson.claims_over = false;
-  state.own.removing = [];
   state.own.status = 'unstarted';
   state.own.adding = newStringMap<boolean>();
   task(state, { type: 'new_keys', keep_old: true });
   return { type: 'none' };
+}
+
+/**
+ * `cancel_start_over`: nothing unless a start is under way. New keys not made yet are not made
+ * while the ones here are on the list, which has to be fetched either way.
+ */
+export function cancelStartOver(state: StateData): void {
+  if (state.own.starting === null) return;
+  state.own.starting = null;
+  const list = mine(state);
+  const entry =
+    list === null ? undefined : listActive(list).get(state.own.device);
+  if (entry !== undefined && entry.seal === state.own.seal) {
+    dropTasks(
+      state,
+      (action) => action.type === 'new_keys' && action.keep_old,
+    );
+  }
+  task(state, { type: 'fetch_lists', user: state.own.user });
 }
 
 export function tapMakeRecovery(

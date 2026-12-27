@@ -579,6 +579,8 @@ pub enum Event {
     /// "Sign out and delete them".
     TapSignOutDelete,
     TapThatWasMe,
+    /// Give up a start-over whose list the server has not shown.
+    CancelStartOver,
     /// "Start over". `proven` once the person showed who they are, `sealed` if anything was ever
     /// sealed.
     TapStartOver {
@@ -821,6 +823,7 @@ impl State {
                     self.task(Action::NewKeys { keep_old: true });
                 }
             }
+            Event::CancelStartOver => self.cancel_start_over(),
             Event::TapStartOver {
                 proven,
                 sealed,
