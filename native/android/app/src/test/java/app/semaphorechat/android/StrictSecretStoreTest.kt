@@ -7,11 +7,15 @@
 
 package app.semaphorechat.android
 
+import android.content.Context
 import android.security.keystore.KeyPermanentlyInvalidatedException
+import androidx.test.core.app.ApplicationProvider
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.InvalidKeyException
+import java.security.KeyStoreException
 import java.security.MessageDigest
 import java.security.ProviderException
 import java.security.UnrecoverableKeyException
@@ -38,16 +42,22 @@ import uniffi.semaphore_mobile.SecretStoreException
 class StrictSecretStoreTest {
     private class JvmFiles : SecretFiles {
         val synced = mutableListOf<File>()
+        val events = mutableListOf<String>()
+        var failSync = false
 
         override fun rename(from: File, to: File) {
+            events += "rename:${from.name}->${to.name}"
             Files.move(from.toPath(), to.toPath(), StandardCopyOption.REPLACE_EXISTING)
         }
 
         override fun remove(file: File) {
+            events += "remove:${file.name}"
             Files.delete(file.toPath())
         }
 
         override fun syncDir(dir: File) {
+            if (failSync) throw IOException("EIO")
+            events += "sync:${dir.path}"
             synced += dir
         }
     }
@@ -409,6 +419,143 @@ class StrictSecretStoreTest {
         keys.deleteErrors.remove(alias)
         store.delete(key)
         assertFalse(keys.keys.containsKey(alias))
+    }
+
+    @Test
+    fun saveRenamesTheTempFileThenSyncsTheFolder() {
+        val dir = tempDir("save-order")
+        dir.mkdirs()
+        val keys = FakeSealingKey()
+        val store = StrictSecretStore(dir, keys, files) { }
+        store.save("e2ee:entry", "value")
+        val digest = sha256("e2ee:entry")
+        assertEquals(
+            listOf("rename:$digest.sealed.tmp->$digest.sealed", "sync:${dir.path}"),
+            files.events,
+        )
+    }
+
+    @Test
+    fun savingIntoANewFolderSyncsItsParentButTheKeystoreStoreDoesNot() {
+        val base = Files.createTempDirectory("parent-sync").toFile()
+
+        val strictParent = File(base, "strict")
+        val strictDir = File(strictParent, "e2ee-secrets")
+        val strictFiles = JvmFiles()
+        val keys = FakeSealingKey()
+        StrictSecretStore(strictDir, keys, strictFiles) { }.save("e2ee:entry", "value")
+        val digest = sha256("e2ee:entry")
+        assertEquals(
+            listOf(
+                "sync:${strictParent.path}",
+                "rename:$digest.sealed.tmp->$digest.sealed",
+                "sync:${strictDir.path}",
+            ),
+            strictFiles.events,
+        )
+
+        val keystoreDir = File(File(base, "keystore"), "secrets")
+        val keystoreFiles = JvmFiles()
+        KeystoreSecretStore(keystoreDir, keys, keystoreFiles).save("session:entry", "value")
+        val otherDigest = sha256("session:entry")
+        assertEquals(
+            listOf(
+                "rename:$otherDigest.sealed.tmp->$otherDigest.sealed",
+                "sync:${keystoreDir.path}",
+            ),
+            keystoreFiles.events,
+        )
+    }
+
+    @Test
+    fun deleteRemovesTheFileAndTempThenSyncsTheFolderThenDeletesTheKey() {
+        val dir = tempDir("delete-order")
+        val keys = FakeSealingKey()
+        val store = StrictSecretStore(dir, keys, files) { }
+        val key = "e2ee:entry"
+        val alias = keys.alias(key)
+        store.save(key, "value")
+        val digest = sha256(key)
+        val temp = File(dir, "$digest.sealed.tmp")
+        temp.writeText("leftover")
+        files.events.clear()
+        keys.onDelete = { files.events += "key:$it" }
+
+        store.delete(key)
+
+        assertEquals(
+            listOf(
+                "remove:$digest.sealed",
+                "remove:$digest.sealed.tmp",
+                "sync:${dir.path}",
+                "key:$alias",
+            ),
+            files.events,
+        )
+        assertFalse(temp.exists())
+    }
+
+    @Test
+    fun deleteSyncsTheFolderAgainEvenWhenTheFileIsAlreadyGone() {
+        val dir = tempDir("repeated-delete")
+        val keys = FakeSealingKey()
+        val store = StrictSecretStore(dir, keys, files) { }
+        val key = "e2ee:entry"
+        val alias = keys.alias(key)
+        store.save(key, "one")
+        files.failSync = true
+        failed("IOException") { store.delete(key) }
+        assertTrue(keys.keys.containsKey(alias))
+        files.events.clear()
+        files.failSync = false
+        keys.onDelete = { files.events += "key:$it" }
+
+        store.delete(key)
+
+        assertEquals(listOf("sync:${dir.path}", "key:$alias"), files.events)
+        assertFalse(keys.keys.containsKey(alias))
+    }
+
+    @Test
+    fun deleteRetriesAKeyStoreExceptionWithTheSameWaitsThenThrows() {
+        val dir = tempDir("delete-keystore-error")
+        val keys = FakeSealingKey()
+        val pauses = mutableListOf<Long>()
+        val store = StrictSecretStore(dir, keys, files) { pauses += it }
+        val key = "e2ee:entry"
+        val alias = keys.alias(key)
+        store.save(key, "value")
+        keys.deleteErrors[alias] = { KeyStoreException("failed") }
+        failed("KeyStoreException") { store.delete(key) }
+        assertEquals(listOf(100L, 400L), pauses)
+        assertTrue(keys.keys.containsKey(alias))
+        keys.deleteErrors.remove(alias)
+        store.delete(key)
+        assertFalse(keys.keys.containsKey(alias))
+    }
+
+    @Test
+    fun appSecretsSendsE2eeEntriesToTheStrictFolderAndOthersToTheKeystoreFolder() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val base = context.noBackupFilesDir
+        val secretsDir = File(base, "secrets")
+        val strictDir = File(base, "e2ee-secrets")
+        secretsDir.deleteRecursively()
+        strictDir.deleteRecursively()
+        val keys = FakeSealingKey()
+        val store = appSecrets(context, keys, files)
+
+        store.save("session:x", "one")
+        store.save("e2ee:x", "two")
+
+        val sessionFile = File(secretsDir, sha256("session:x") + ".sealed")
+        val e2eeFile = File(strictDir, sha256("e2ee:x") + ".sealed")
+        assertTrue(sessionFile.isFile)
+        assertTrue(e2eeFile.isFile)
+        assertFalse(File(strictDir, sessionFile.name).exists())
+        assertFalse(File(secretsDir, e2eeFile.name).exists())
+        assertEquals("one", store.load("session:x"))
+        assertEquals("two", store.load("e2ee:x"))
     }
 
     @Test

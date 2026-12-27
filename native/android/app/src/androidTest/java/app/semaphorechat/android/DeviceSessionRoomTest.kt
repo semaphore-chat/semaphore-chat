@@ -56,7 +56,7 @@ class DeviceSessionRoomTest {
         context.getSharedPreferences(NotificationPermission.PREFS, Context.MODE_PRIVATE)
             .edit().putBoolean(NotificationPermission.ASKED, true).commit()
         runBlocking { SemaphoreHost.shutdownForTest() }
-        listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
+        listOf("core", "secrets", "e2ee-secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
     }
 
     @Test
@@ -74,7 +74,7 @@ class DeviceSessionRoomTest {
             // closed; the next sign-in builds a session, gateway and LiveKit room of its own.
             closeAndAwaitDetach(first)
             runBlocking { SemaphoreHost.shutdownForTest() }
-            listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
+            listOf("core", "secrets", "e2ee-secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
 
             second = ActivityScenario.launch(MainActivity::class.java)
             DeviceSignIn.signIn(compose, server)

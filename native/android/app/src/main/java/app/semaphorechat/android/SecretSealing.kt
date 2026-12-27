@@ -61,6 +61,7 @@ internal fun sealSecret(
     secretKey: SecretKey,
     value: String,
     files: SecretFiles = AndroidSecretFiles,
+    syncParentWhenMade: Boolean = false,
 ) {
     val cipher = Cipher.getInstance(GCM_TRANSFORMATION)
     // The Keystore picks a fresh random IV for every encryption.
@@ -69,7 +70,8 @@ internal fun sealSecret(
     val sealed = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
     val iv = cipher.iv
     check(iv.size == GCM_IV_BYTES) { "unexpected IV length ${iv.size}" }
-    dir.mkdirs()
+    val made = dir.mkdirs()
+    if (made && syncParentWhenMade) dir.parentFile?.let { files.syncDir(it) }
     val file = secretFile(dir, key)
     val temp = File(dir, "${file.name}.tmp")
     FileOutputStream(temp).use { out ->

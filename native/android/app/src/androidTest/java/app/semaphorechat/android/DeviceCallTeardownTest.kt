@@ -65,7 +65,7 @@ class DeviceCallTeardownTest {
         context.getSharedPreferences(NotificationPermission.PREFS, Context.MODE_PRIVATE)
             .edit().putBoolean(NotificationPermission.ASKED, true).commit()
         runBlocking { SemaphoreHost.shutdownForTest() }
-        listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
+        listOf("core", "secrets", "e2ee-secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
     }
 
     /** Closes the room at the first ICE candidate after a description, once [arm]ed. */

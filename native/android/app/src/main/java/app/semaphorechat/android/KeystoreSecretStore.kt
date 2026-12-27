@@ -155,7 +155,6 @@ internal object AndroidSealingKey : SealingKey {
     }
 
     override fun delete(alias: String) {
-        val store = store()
-        if (store.containsAlias(alias)) store.deleteEntry(alias)
+        store().deleteEntry(alias)
     }
 }

@@ -166,7 +166,7 @@ class DeviceVoiceTest {
         // A core of this class's own, with no session left by another test: the sign-in goes
         // through the screens, and the Lounge opens on the first community (Squad Up's).
         runBlocking { SemaphoreHost.shutdownForTest() }
-        listOf("core", "secrets", "last-community").forEach {
+        listOf("core", "secrets", "e2ee-secrets", "last-community").forEach {
             File(context.noBackupFilesDir, it).deleteRecursively()
         }
         // Settings > Voice & video is a device preference that outlives sessions: every test
@@ -368,7 +368,7 @@ class DeviceVoiceTest {
 
         // A new core, as after a restart: the kept volume comes from the phone, before the join.
         runBlocking { SemaphoreHost.shutdownForTest() }
-        listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
+        listOf("core", "secrets", "e2ee-secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
         val again = joinSquadUp(server)
         try {
             val core = checkNotNull(SemaphoreHost.current()).host.core()
