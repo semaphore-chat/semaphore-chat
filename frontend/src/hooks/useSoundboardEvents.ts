@@ -15,6 +15,7 @@ import { useBlockedUsers } from '../data/friends';
 import { useServerEvent } from '../socket-hub/useServerEvent';
 import { soundEvents, soundEventPlayer } from '../features/voice/soundEventPlayer';
 import {
+  chosenOutputId,
   getSoundboardVolume,
   subscribeSoundboardVolume,
 } from '../features/voice/soundboardVolume';
@@ -23,12 +24,10 @@ import { remoteAudioPercent } from '../features/voice/remoteVolume';
 import { audioBoostManager, boostKey } from '../features/voice/audioBoostManager';
 import { isBoostableAudioTrack } from '../features/voice/isBoostableAudioTrack';
 import { SOUNDBOARD_TRACK_NAME } from '../features/voice/soundboardPlayer';
-import { getCachedItem } from '../utils/storage';
 import { logger } from '../utils/logger';
 
 /** How long after joining the sounds are preloaded, so the join itself comes first. */
 export const PRELOAD_DELAY_MS = 3_000;
-const DEVICE_PREFERENCES_KEY = 'semaphore_device_preferences';
 
 export function useSoundboardEvents(): void {
   const { contextType, currentChannelId, communityId, isDeafened, selectedAudioOutputId } = useVoice();
@@ -85,10 +84,7 @@ export function useSoundboardEvents(): void {
 
   // The chosen speaker; the state follows device changes during the call.
   useEffect(() => {
-    soundEventPlayer.setSink(
-      selectedAudioOutputId ??
-        getCachedItem<{ audioOutputDeviceId?: string }>(DEVICE_PREFERENCES_KEY)?.audioOutputDeviceId,
-    );
+    soundEventPlayer.setSink(chosenOutputId(selectedAudioOutputId));
   }, [selectedAudioOutputId]);
 
   useEffect(() => {

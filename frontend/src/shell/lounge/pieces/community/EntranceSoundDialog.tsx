@@ -5,7 +5,7 @@
  * `EntranceSoundDialogView` is the arrangement (stories and tests feed it a state); `EntranceSoundDialog` reads
  * `useEntranceSound`.
  */
-import { useRef, useState, type JSX, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type JSX, type ReactNode } from 'react';
 import { Button, Dialog, LoadState, SelectField, Skeleton, Stack, Text, type LoadController, type SelectOption } from '../../../../kit';
 import {
   ENTRANCE_DELETED,
@@ -22,7 +22,10 @@ import {
   useEntranceSound,
   type EntranceState,
 } from '../../../../data/entranceSound';
-import { useAuthenticatedFile } from '../../../../hooks/useAuthenticatedFile';
+import { useVoice } from '../../../../contexts/VoiceContext';
+import { ENTRANCE_MAX_MS } from '../../../../features/voice/soundEvents';
+import { chosenOutputId } from '../../../../features/voice/soundboardVolume';
+import { previewSound, type SoundPreview } from '../../../../features/voice/soundPreview';
 
 export interface EntranceSoundOption {
   id: string;
@@ -129,32 +132,25 @@ export function EntranceSoundDialogView({
   );
 }
 
-/** Plays the picked clip here only; it stops when the dialog closes or another sound is picked. */
+/** Plays the picked clip here only, as long as an entrance lasts; it stops when the dialog closes or on another pick. */
 function PreviewButton({ fileId }: { fileId: string }): JSX.Element {
-  const { blobUrl, error } = useAuthenticatedFile(fileId, { fetchBlob: true });
-  const audio = useRef<HTMLAudioElement>(null);
+  const { selectedAudioOutputId } = useVoice();
+  const preview = useRef<SoundPreview | null>(null);
   const [playing, setPlaying] = useState(false);
+  useEffect(() => () => preview.current?.stop(), []);
   const toggle = () => {
-    const element = audio.current;
-    if (!element) return;
     if (playing) {
-      element.pause();
-      element.currentTime = 0;
+      preview.current?.stop();
       setPlaying(false);
       return;
     }
     setPlaying(true);
-    // jsdom's play() returns nothing; a browser's returns a promise.
-    void Promise.resolve(element.play()).catch(() => setPlaying(false));
+    preview.current = previewSound(fileId, chosenOutputId(selectedAudioOutputId), ENTRANCE_MAX_MS, () => setPlaying(false));
   };
   return (
-    <>
-      {/* eslint-disable-next-line jsx-a11y/media-has-caption -- hidden preview of a short sound effect; no speech to caption */}
-      <audio ref={audio} src={blobUrl ?? undefined} hidden onEnded={() => setPlaying(false)} />
-      <Button variant="soft" size="sm" disabled={blobUrl === null || error !== null} onClick={toggle}>
-        {playing ? ENTRANCE_STOP : ENTRANCE_PLAY}
-      </Button>
-    </>
+    <Button variant="soft" size="sm" onClick={toggle}>
+      {playing ? ENTRANCE_STOP : ENTRANCE_PLAY}
+    </Button>
   );
 }
 
