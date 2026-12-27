@@ -37,7 +37,7 @@ confirmed or made true before the site goes public.
 | Voice at 48, 96 or 128 kbps | voice and screens | `frontend/src/utils/voiceQuality.ts` | ok |
 | A voice channel can set its own bitrate; about 256 kbps of voice is the most that is sent, whatever is set | voice and screens | `backend/src/channels/dto/update-channel.dto.ts`, `native/crates/semaphore-core/src/voice_bitrate.rs` (#1815, #1833) | main |
 | Soundboard: everyone in the room hears it; no slot limit | voice and screens, welcome | `native/crates/semaphore-ui/src/voice/soundboard.rs`, `backend/src/soundboard/` | ok |
-| In the browser and the desktop app you can pick a sound that plays when you join a voice room | voice and screens | `backend/src/soundboard/entrance-sound.service.ts`, `frontend/src/shell/lounge/pieces/community/EntranceSoundDialog.tsx`, `native/crates/semaphore-ui/src/shell/lounge/entrance_sound.rs` | main |
+| You can pick a sound that plays when you join a voice room | voice and screens | `backend/src/soundboard/entrance-sound.service.ts`, `frontend/src/shell/lounge/pieces/community/EntranceSoundDialog.tsx`, `native/crates/semaphore-ui/src/shell/lounge/entrance_sound.rs` | main |
 | Post a clip to a channel or a direct message, keep it in your library, choose which show on your profile, download | welcome, replay clips | `backend/src/livekit/clip-upload.service.ts`, #1764 | ok (from the desktop's own recording: main) |
 
 ## Chat, messages and rules
