@@ -523,6 +523,7 @@ fn invites(state: LoadState, rows: Vec<InviteRow>, op: AdminOp) -> InvitesView {
         state,
         community_id: COMMUNITY.into(),
         invites: rows,
+        custom: Default::default(),
         op,
     }
 }

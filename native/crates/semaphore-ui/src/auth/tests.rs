@@ -286,6 +286,7 @@ fn preview() -> InvitePreviewView {
             uses: 0,
             max_uses: None,
             valid_until_ms: None,
+            allows_sign_up: true,
         }),
         reason: None,
     }

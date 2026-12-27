@@ -299,4 +299,25 @@ impl CommunityAdminBackend for FakeBackend {
     async fn invite_controller_delete_invite(&self, code: String) -> BackendResult<()> {
         self.unit("delete_invite", &[&code]).await
     }
+    async fn invite_controller_get_custom_link(
+        &self,
+        community_id: String,
+    ) -> BackendResult<wire::CustomLinkDto> {
+        self.w4.run("custom_link", &[&community_id]).await
+    }
+    async fn invite_controller_set_custom_link(
+        &self,
+        community_id: String,
+        create: wire::SetCustomLinkDto,
+    ) -> BackendResult<wire::CustomLinkDto> {
+        self.w4
+            .run("set_custom_link", &[&community_id, &body(&create)])
+            .await
+    }
+    async fn invite_controller_remove_custom_link(
+        &self,
+        community_id: String,
+    ) -> BackendResult<()> {
+        self.unit("remove_custom_link", &[&community_id]).await
+    }
 }

@@ -109,7 +109,7 @@ class CommunityAddStoreTest {
     }
 
     private fun ready(code: String, maxUses: UInt? = 10u) {
-        backend.previews[code] = InvitePreviewView(LoadState.Ready, InvitePreview(code, "alex", 3u, maxUses, 5L), null)
+        backend.previews[code] = InvitePreviewView(LoadState.Ready, InvitePreview(code, "alex", 3u, maxUses, 5L, true), null)
     }
 
     @Test

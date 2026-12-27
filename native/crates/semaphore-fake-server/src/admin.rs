@@ -50,6 +50,69 @@ pub(crate) struct Admin {
     /// Webhooks and the token each was made with.
     pub webhooks: Vec<(WebhookDto, String)>,
     pub invites: Vec<InviteResponseDto>,
+    /// Custom links, by community.
+    pub custom_links: HashMap<String, CustomLink>,
+}
+
+/// A community's readable invite link.
+#[derive(Debug, Clone)]
+pub(crate) struct CustomLink {
+    pub name: String,
+    pub uses: i64,
+}
+
+const RESERVED_CUSTOM_LINK_NAMES: &[&str] = &[
+    "admin",
+    "administrator",
+    "announcement",
+    "announcements",
+    "api",
+    "custom",
+    "help",
+    "invite",
+    "join",
+    "login",
+    "mod",
+    "moderator",
+    "new",
+    "null",
+    "official",
+    "owner",
+    "public",
+    "register",
+    "security",
+    "semaphore",
+    "semaphore-chat",
+    "server",
+    "staff",
+    "support",
+    "system",
+    "undefined",
+];
+
+/// The lower-cased name when it follows the shared rule (`shared/src/customLink.ts`).
+pub(crate) fn custom_link_name(text: &str) -> Option<String> {
+    let name = text.trim().to_lowercase();
+    let length = name.chars().count();
+    let allowed = name
+        .bytes()
+        .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
+    let hyphens = name.starts_with('-') || name.ends_with('-') || name.contains("--");
+    ((3..=32).contains(&length) && allowed && !hyphens).then_some(name)
+}
+
+pub(crate) fn custom_link_reserved(name: &str) -> bool {
+    RESERVED_CUSTOM_LINK_NAMES.contains(&name)
+}
+
+/// The custom link a code opens, by its lower-cased name.
+pub(crate) fn find_custom_link(inner: &Inner, text: &str) -> Option<(String, CustomLink)> {
+    let name = custom_link_name(text)?;
+    lock(&inner.admin)
+        .custom_links
+        .iter()
+        .find(|(_, link)| link.name == name)
+        .map(|(community_id, link)| (community_id.clone(), link.clone()))
 }
 
 impl Admin {

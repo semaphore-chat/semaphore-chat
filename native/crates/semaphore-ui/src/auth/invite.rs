@@ -472,6 +472,7 @@ pub(super) fn stories() -> Vec<crate::stories::Story> {
                 uses: 3,
                 max_uses: Some(10),
                 valid_until_ms: Some(1_798_675_200_000),
+                allows_sign_up: true,
             }),
             reason: None,
         }

@@ -89,6 +89,7 @@ fn preview(invite: wire::PublicInviteDto) -> InvitePreview {
             .filter(|max| *max > 0)
             .map(|max| u32::try_from(max).unwrap_or(u32::MAX)),
         valid_until_ms: invite.valid_until.map(|at| at.as_millisecond()),
+        allows_sign_up: invite.allows_sign_up.unwrap_or(true),
     }
 }
 
