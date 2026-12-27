@@ -279,6 +279,12 @@ impl ServerList {
             return false;
         };
         let entry = &mut self.servers[index];
+        // A server in use is not being removed. What was kept of the removed one isn't its own.
+        if std::mem::take(&mut entry.removing) {
+            entry.account = None;
+            entry.communities.clear();
+            entry.name = None;
+        }
         let extra = entry
             .account
             .take()
@@ -309,6 +315,7 @@ impl ServerList {
     pub fn entry_signed_in(&mut self, id: &ServerId, user_id: &str, username: &str) -> bool {
         let index = self.servers.iter().position(|entry| entry.id == *id);
         self.change(index, |entry| {
+            entry.removing = false;
             let same = entry.account.take().filter(|old| old.user_id == user_id);
             if same.is_none() {
                 entry.communities.clear();
@@ -337,7 +344,8 @@ impl ServerList {
     }
 
     /// A server added beside the others: it takes no other's place and owns none of the files
-    /// that name no server. `false` when the list has its id or its address already.
+    /// that name no server. `false` when the list has its id or its address already; an entry
+    /// still being removed gives way.
     pub fn add(&mut self, id: ServerId, url: &str, name: Option<&str>) -> bool {
         let Some(url) = canonical(url) else {
             return false;
@@ -345,9 +353,12 @@ impl ServerList {
         if self
             .servers
             .iter()
-            .any(|entry| entry.id == id || entry.url == url)
+            .any(|entry| entry.id == id || (entry.url == url && !entry.removing))
         {
             return false;
+        }
+        for old in self.removing_at(&url) {
+            self.remove(&old);
         }
         self.servers.push(ServerEntry {
             id,
@@ -361,6 +372,15 @@ impl ServerList {
             extra: Map::new(),
         });
         true
+    }
+
+    /// The entries at `url` (canonical) still being removed.
+    fn removing_at(&self, url: &str) -> Vec<ServerId> {
+        self.servers
+            .iter()
+            .filter(|entry| entry.removing && entry.url == url)
+            .map(|entry| entry.id.clone())
+            .collect()
     }
 
     /// Takes the entry `id` out, with its pins. `last` comes to name another, if there is one.
@@ -488,11 +508,8 @@ fn write_session(
                 .server_info()
                 .filter(|info| canonical(&info.url) == canonical(url))
                 .and_then(|info| info.name);
-            let new = list.entry(url).is_none();
-            // An entry that had the id and is about to be replaced keeps it to itself: what is
-            // kept under an id belongs to one address.
-            let preferred =
-                preferred.filter(|id| !list.servers.iter().any(|entry| entry.id == **id));
+            // One still being removed is a new server again, under the id the app has for it.
+            let new = list.entry(url).is_none_or(|entry| entry.removing);
             let changed = list.signed_in(url, &me.id, &me.username, name.or(own.as_deref()));
             if let Some(id) = preferred.filter(|_| new)
                 && !list.servers.iter().any(|entry| entry.id == *id)
@@ -518,9 +535,15 @@ pub fn record_entry_session(data_dir: &Path, core: &crate::Core, id: &ServerId) 
     });
 }
 
-/// Adds a server that just signed in beside the others ([`ServerList::add`]).
-pub fn add_server(data_dir: &Path, id: &ServerId, url: &str, name: Option<&str>) {
-    update(data_dir, |list, _| list.add(id.clone(), url, name));
+/// Adds a server that just signed in beside the others ([`ServerList::add`]). Returns the ids of
+/// entries still being removed that gave way to it, for the caller to delete their files.
+pub fn add_server(data_dir: &Path, id: &ServerId, url: &str, name: Option<&str>) -> Vec<ServerId> {
+    let mut replaced = Vec::new();
+    update(data_dir, |list, _| {
+        replaced = canonical(url).map_or_else(Vec::new, |url| list.removing_at(&url));
+        list.add(id.clone(), url, name)
+    });
+    replaced
 }
 
 /// Marks the entry `id` as being removed, so that a start that finds it finishes the removal.

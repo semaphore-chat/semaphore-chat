@@ -677,3 +677,24 @@ fn one_address_is_the_same_however_it_is_spelled() {
     assert!(!same_address("http://chat.example.com", A));
     assert!(!same_address("", ""));
 }
+
+#[test]
+fn an_entry_still_being_removed_gives_way_to_an_add_or_a_sign_in() {
+    let entry = |list: &ServerList| list.entry("https://chat.example.com").cloned().unwrap();
+    let dir = Dir::new();
+    let old = ServerId::random().unwrap();
+    add_server(&dir.0, &old, "https://chat.example.com", Some("Old"));
+    record_removing(&dir.0, &old);
+    let new = ServerId::random().unwrap();
+    let replaced = add_server(&dir.0, &new, "https://chat.example.com", None);
+    assert_eq!(replaced, [old.clone()]);
+    let list = ServerList::load(&dir.0, None);
+    assert_eq!(list.servers.len(), 1);
+    assert_eq!(entry(&list).id, new);
+    assert!(!entry(&list).removing);
+
+    record_removing(&dir.0, &new);
+    let mut list = ServerList::load(&dir.0, None);
+    assert!(list.signed_in("https://chat.example.com", "u", "me", None));
+    assert!(!entry(&list).removing, "a server in use is not removed");
+}
