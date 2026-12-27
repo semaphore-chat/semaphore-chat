@@ -1,12 +1,13 @@
-//! What the rules know of a list and a record: only what their readers passed. Made from the
-//! checked types, or read from the shared cases.
+//! What the rules know of a list, a record, a header, the note and a consent: only what their
+//! readers passed. The fields are private and there is no other way to make one of these than the
+//! constructors here.
 
-use super::{Id, Mark};
-use crate::{Kind, List, Record, RecordKind, Role, Switch};
-use serde::{Deserialize, Serialize};
+use super::{Head, Id, List, Mark, Point, Record, RecordKind, Rest, State};
+use crate::{ChatId, Kind, ReadError, RecordContext, Role, SealKey, SignKey, Subject, UserId};
 use std::collections::BTreeMap;
 
-fn text<T: Serialize>(value: &T) -> String {
+/// An id or hash as it is written in JSON.
+pub(crate) fn text<T: serde::Serialize>(value: &T) -> String {
     match serde_json::to_value(value) {
         Ok(serde_json::Value::String(text)) => text,
         _ => unreachable!("ids and hashes are written as strings"),
@@ -14,8 +15,8 @@ fn text<T: Serialize>(value: &T) -> String {
 }
 
 /// One entry of a list.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct EntryFact {
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Entry {
     pub hash: Mark,
     pub kind: Kind,
     pub role: Role,
@@ -23,154 +24,271 @@ pub struct EntryFact {
     pub device: Id,
     /// The subject's seal key.
     pub seal: Mark,
+    /// The device that signed the entry.
+    pub by: Id,
 }
 
-/// A list that passed its reader.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ListFact {
-    pub generation: u32,
-    pub entries: Vec<EntryFact>,
+macro_rules! fact {
+    ($(#[$doc:meta])* $name:ident($inner:ty)) => {
+        $(#[$doc])*
+        #[derive(Clone, Debug, PartialEq, Eq)]
+        #[cfg_attr(test, derive(serde::Deserialize))]
+        pub struct $name(pub(crate) $inner);
+    };
 }
 
-/// The newest entry of a list.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Head {
-    pub generation: u32,
-    pub number: u32,
-    pub hash: Mark,
+fact!(
+    /// A list that passed its reader.
+    ListFact(List)
+);
+fact!(
+    /// A record that passed its reader, or one the state already holds.
+    RecordFact(Record)
+);
+fact!(
+    /// A header whose signature was checked with a key named on an accepted list.
+    HeaderFact(HeaderData)
+);
+fact!(
+    /// The handover note, read and checked.
+    NoteFact(Note)
+);
+fact!(
+    /// A consent to join a list, verified.
+    ConsentFact(Consent)
+);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+pub(crate) struct HeaderData {
+    pub chat: Id,
+    pub with: Id,
+    pub user: Id,
+    pub device: Id,
+    /// Per member, the head of their list as the writer knows it.
+    pub heads: BTreeMap<Id, Head>,
+    pub record: Point,
+    /// Its message is the newest in the chat.
+    pub newest: bool,
+    /// The time of the message, the server's.
+    pub at: u64,
 }
 
-impl Head {
-    /// Of a later generation, or longer in the same one.
-    pub(super) fn after(&self, other: &Head) -> bool {
-        (self.generation, self.number) > (other.generation, other.number)
-    }
+/// What the handover note says, and what is written into one.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Note {
+    /// Chat, the other person, the newest record.
+    pub chats: Vec<(Id, Id, Point)>,
+    /// Person, the head gone by, the heads of the other lists.
+    pub people: Vec<(Id, Head, Vec<Head>)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+pub(crate) struct Consent {
+    pub device: Id,
+    /// The hash of entry 1 of the list consented to.
+    pub identity: Mark,
 }
 
 impl From<crate::Head> for Head {
     fn from(head: crate::Head) -> Self {
         Self {
-            generation: head.generation,
-            number: head.number,
+            generation: head.generation.into(),
+            number: head.number.into(),
             hash: text(&head.hash),
         }
     }
 }
 
 impl ListFact {
-    pub fn of(list: &List) -> Self {
+    pub fn of(list: &crate::List) -> Self {
         let entries = (1..=list.number())
             .filter_map(|number| {
                 let (kind, subject) = list.subject(number)?;
-                Some(EntryFact {
+                Some(Entry {
                     hash: text(&list.hash_at(number)?),
                     kind,
                     role: subject.role,
                     device: text(&crate::device_id(&subject.sign)),
                     seal: text(&crate::Hash(*subject.seal.as_bytes())),
+                    by: text(&list.signer(number)?),
                 })
             })
             .collect();
-        Self {
-            generation: list.generation(),
+        Self(List {
+            generation: list.generation().into(),
             entries,
-        }
-    }
-
-    pub fn number(&self) -> u32 {
-        self.entries.len() as u32
+        })
     }
 
     pub fn head(&self) -> Head {
-        Head {
-            generation: self.generation,
-            number: self.number(),
-            hash: self
-                .entries
-                .last()
-                .map(|entry| entry.hash.clone())
-                .unwrap_or_default(),
-        }
-    }
-
-    /// Whether this list has that entry at that place.
-    pub fn contains(&self, head: &Head) -> bool {
-        self.generation == head.generation
-            && (head.number as usize)
-                .checked_sub(1)
-                .and_then(|at| self.entries.get(at))
-                .is_some_and(|entry| entry.hash == head.hash)
-    }
-
-    /// The devices active once entry `number` had been added: each with the entry that says how.
-    pub fn active_at(&self, number: u32) -> Vec<&EntryFact> {
-        let mut active = BTreeMap::new();
-        for entry in self.entries.iter().take(number as usize) {
-            if entry.kind == Kind::Remove {
-                active.remove(&entry.device);
-            } else {
-                active.insert(&entry.device, entry);
-            }
-        }
-        active.into_values().collect()
-    }
-
-    pub fn active(&self) -> Vec<&EntryFact> {
-        self.active_at(self.number())
-    }
-
-    pub fn find_active(&self, device: &str) -> Option<&EntryFact> {
-        self.active()
-            .into_iter()
-            .find(|entry| entry.device == device)
-    }
-
-    /// Whether any entry ever named this device.
-    pub fn names(&self, device: &str) -> bool {
-        self.entries.iter().any(|entry| entry.device == device)
+        self.0.head()
     }
 }
 
-/// What a record says.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Switching {
-    On,
-    Off,
-    /// A kind this build does not know.
-    Other,
-}
-
-/// A well formed record.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RecordFact {
-    pub number: u32,
-    pub hash: Mark,
-    pub kind: Switching,
-    /// Signed by a device of my own.
-    pub mine: bool,
-    /// An "on" always counts; an "off" only if its device is active now.
-    pub counts: bool,
-    /// As stored, to hand back. The rules only carry it.
-    #[serde(default)]
-    pub bytes: String,
-}
-
-impl RecordFact {
-    /// `signer` is the newest list accepted for the record's signer, `bytes` how the app
-    /// stores it.
-    pub fn of(record: &Record, me: crate::UserId, signer: &List, bytes: String) -> Self {
-        Self {
-            number: record.number(),
-            hash: text(&record.hash()),
-            kind: match record.kind() {
-                RecordKind::On => Switching::On,
-                RecordKind::Off => Switching::Off,
-                RecordKind::Other(_) => Switching::Other,
+impl HeaderFact {
+    /// `with` is the other person of the chat, `newest` whether the header's message is the
+    /// newest there, `at` its time.
+    pub fn of(header: &crate::Header, with: UserId, newest: bool, at: u64) -> Self {
+        let (number, hash) = header.record();
+        Self(HeaderData {
+            chat: text(&header.chat()),
+            with: text(&with),
+            user: text(&header.user()),
+            device: text(&header.device()),
+            heads: header
+                .members()
+                .iter()
+                .map(|member| (text(&member.user), member.head.into()))
+                .collect(),
+            record: Point {
+                number: number.into(),
+                hash: text(&hash),
             },
-            mine: record.user() == me,
-            counts: matches!(record.switch(signer), Some(Switch::On | Switch::Off)),
-            bytes,
-        }
+            newest,
+            at,
+        })
+    }
+}
+
+impl NoteFact {
+    /// `with` names the other person of a chat of the note, which the note itself does not say; a
+    /// chat it does not know is left out. The lists of a person are written newest last.
+    pub fn of(note: &crate::Handover, me: UserId, with: impl Fn(ChatId) -> Option<UserId>) -> Self {
+        let chats = note.chats.iter().filter_map(|chat| {
+            let point = Point {
+                number: chat.number.into(),
+                hash: text(&chat.hash),
+            };
+            Some((text(&chat.chat), text(&with(chat.chat)?), point))
+        });
+        let head = |list: &crate::NoteList| Head {
+            generation: list.generation.into(),
+            number: list.number.into(),
+            hash: text(&list.hash),
+        };
+        let people = note.people.iter().filter(|person| person.user != me);
+        Self(Note {
+            chats: chats.collect(),
+            people: people
+                .filter_map(|person| {
+                    let (newest, older) = person.lists.split_last()?;
+                    Some((
+                        text(&person.user),
+                        head(newest),
+                        older.iter().map(head).collect(),
+                    ))
+                })
+                .collect(),
+        })
+    }
+}
+
+impl ConsentFact {
+    /// The consent of the device with these keys to join the list of `user` whose entry 1 has
+    /// the hash `identity`. `None` if the signature does not fit.
+    pub fn of(
+        user: UserId,
+        identity: crate::Hash,
+        role: Role,
+        sign: &SignKey,
+        seal: &SealKey,
+        consent: &[u8; 64],
+    ) -> Option<Self> {
+        crate::verify_consent(user, identity, role, sign, seal, consent).then(|| {
+            Self(Consent {
+                device: text(&crate::device_id(sign)),
+                identity: text(&identity),
+            })
+        })
+    }
+}
+
+/// Read the server's records of a chat, from number 1, as far as they can be checked. The second
+/// value is `None` only if that was all of them.
+///
+/// A record whose hash is at that place in the state is taken over as stored. Otherwise its
+/// signer must be on one of the `served` lists: the accepted ones are asked first, then any other
+/// the server gives now, also of an older generation. Such a list serves this check only.
+pub fn read_records(
+    state: &State,
+    chat: ChatId,
+    me: UserId,
+    with: UserId,
+    records: &[&[u8]],
+    served: &[crate::List],
+) -> (Vec<RecordFact>, Option<Rest>) {
+    let accepted = |list: &crate::List| {
+        let head = Head::from(list.head());
+        state
+            .people
+            .get(&text(&list.user()))
+            .is_some_and(|person| person.lists.iter().any(|ours| ours.contains(&head)))
+    };
+    let mut lists: Vec<&crate::List> = served.iter().collect();
+    lists.sort_by_key(|list| !accepted(list));
+    let context = RecordContext {
+        chat,
+        people: [me, with],
+        previous: None,
+        lists: &lists,
+    };
+    let stored = state.chats.get(&text(&chat));
+    let mut chain = Vec::new();
+    let mut expected = Some((1, crate::Hash([0; 32])));
+    for bytes in records {
+        let hash = crate::hash(crate::label::RECORD_HASH, bytes);
+        let known = stored
+            .and_then(|chat| chat.records.get(chain.len()))
+            .filter(|record| record.hash == text(&hash));
+        let fact = match known {
+            Some(record) => record.clone(),
+            None => match crate::Record::read_following(bytes, &context, expected) {
+                Ok(record) => fact_of(&record, served),
+                Err(error) => return (chain, Some(rest_of(&error))),
+            },
+        };
+        expected = u32::try_from(fact.number)
+            .ok()
+            .and_then(|number| number.checked_add(1))
+            .map(|number| (number, hash));
+        chain.push(RecordFact(fact));
+    }
+    (chain, None)
+}
+
+fn rest_of(error: &ReadError) -> Rest {
+    match error.outcome() {
+        crate::Outcome::TooNew => Rest::TooNew,
+        _ => Rest::Unchecked,
+    }
+}
+
+fn fact_of(record: &crate::Record, served: &[crate::List]) -> Record {
+    let device = record.device();
+    let named = |list: &&crate::List| {
+        list.user() == record.user()
+            && (1..=list.number())
+                .filter_map(|number| list.subject(number))
+                .any(|(_, subject): (Kind, Subject)| crate::device_id(&subject.sign) == device)
+    };
+    Record {
+        number: record.number().into(),
+        hash: text(&record.hash()),
+        kind: match record.kind() {
+            crate::RecordKind::On => RecordKind::On,
+            crate::RecordKind::Off => RecordKind::Off,
+            crate::RecordKind::Other(_) => RecordKind::Other,
+        },
+        user: text(&record.user()),
+        device: text(&device),
+        generation: served
+            .iter()
+            .filter(named)
+            .map(|list| u64::from(list.generation()))
+            .max()
+            .unwrap_or(0),
+        bytes: crate::text::base64url(record.bytes()),
     }
 }

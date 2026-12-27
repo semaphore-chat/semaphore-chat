@@ -1,319 +1,300 @@
-//! On and off: what a chat is, from its records and what this device remembers.
+//! 2.2 and 2.6: what a chat is, and what its records change.
 //!
-//! An app never goes from encrypted to readable without a tap by its own person: theirs on this
-//! device, or an "off" one of their own devices signed. Every doubt ends at encrypted.
+//! What a chat is, is computed from facts. Only a tap on this device makes a chat readable that
+//! was ever shown to be encrypted, and every doubt ends at encrypted.
 
-use super::{Action, Mark, RecordFact, Switching};
-use serde::{Deserialize, Serialize};
+use super::{
+    Action, Answer, Chat, Id, MAX_RECORDS, Point, Record, RecordFact, RecordKind, Rest, State,
+    Status, Tell, Turning,
+};
+use serde::Serialize;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+/// What a chat is.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
 pub enum Mode {
-    /// Never on, or this person let it go back.
-    #[default]
     Readable,
     Encrypted,
-    /// The other person turned it off and this one has not answered. Counts as encrypted for
-    /// everything that is sent.
-    Asked,
-}
-
-/// A record by number and hash.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-pub struct Point {
-    pub number: u32,
-    pub hash: Mark,
-}
-
-/// Something about one chat.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum ChatEvent {
-    /// The server's records, from number 1, as far as they are well formed. `sound` is false if
-    /// the server has more that are not.
-    Records {
-        chain: Vec<RecordFact>,
-        sound: bool,
+    /// Turned off by this device of this person, and this person has not answered here. Counts
+    /// as encrypted for everything that is sent.
+    Asked {
+        user: Id,
+        device: Id,
     },
-    /// A header that passed its reader names this record.
-    Header {
-        record: Point,
-    },
-    /// A send was refused with `CHAT_ENCRYPTED`.
-    RefusedEncrypted,
-    /// The server says "off" or "never on" and shows no record.
-    ServerSaysOff,
-    /// From the handover note: the newest record the other device knew.
-    Floor {
-        record: Point,
-    },
-    /// "Write without encryption".
-    TapWriteReadable,
-    /// "Turn it on", or "Turn it back on".
-    TapTurnOn,
-    TapTurnOff,
 }
 
-/// What this device remembers of one chat.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Chat {
-    /// The other person.
-    pub with: String,
-    #[serde(default)]
-    pub mode: Mode,
-    /// Every record accepted, from number 1.
-    #[serde(default)]
-    pub records: Vec<RecordFact>,
-    /// From the handover note, until the records reach it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub floor: Option<Point>,
-    /// The highest record a header named and the records do not reach yet. Until they do, no
-    /// "off" makes the chat readable.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub behind: Option<Point>,
-    /// The number of the last "on" ever taken, on any branch. An "off" numbered no higher is
-    /// an old one shown again and changes nothing.
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub on_number: u32,
-    /// Records a header named that were not in the chain: acted on once, so an old message that
-    /// names one does nothing again.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub noted: Vec<Point>,
-    /// Records of chains left behind at a fork. One shown again does nothing: an old "off" that
-    /// comes back does not switch the chat off a second time.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub left: Vec<Point>,
-}
-
-fn is_zero(number: &u32) -> bool {
-    *number == 0
-}
-
-fn point(record: &RecordFact) -> Point {
-    Point {
-        number: record.number,
-        hash: record.hash.clone(),
+impl Record {
+    pub(super) fn point(&self) -> Point {
+        Point {
+            number: self.number,
+            hash: self.hash.clone(),
+        }
     }
 }
 
 impl Chat {
-    pub(super) fn new(with: String) -> Self {
+    pub(super) fn new(with: Id) -> Self {
         Self {
             with,
-            mode: Mode::Readable,
             records: Vec::new(),
-            floor: None,
-            behind: None,
-            on_number: 0,
-            noted: Vec::new(),
-            left: Vec::new(),
+            named: None,
+            was_on: false,
+            let_go: false,
+            rest: None,
+            turning: None,
         }
     }
 
-    /// Nothing may be sent either way: the handover note knows of records the server does not
-    /// show, and as far as this device knows the chat is readable.
-    pub fn unchecked(&self) -> bool {
-        self.floor.is_some() && self.mode == Mode::Readable
-    }
-
-    fn has(&self, record: &Point) -> bool {
-        (record.number as usize)
-            .checked_sub(1)
+    /// Whether the chain has that record at that place.
+    pub(super) fn holds(&self, record: &Point) -> bool {
+        usize::try_from(record.number)
+            .ok()
+            .and_then(|number| number.checked_sub(1))
             .and_then(|at| self.records.get(at))
-            .is_some_and(|own| own.hash == record.hash)
+            .is_some_and(|held| held.hash == record.hash)
     }
 
-    fn encrypt(&mut self, chat: &str, out: &mut Vec<Action>) {
-        match self.mode {
-            Mode::Readable => out.push(Action::Line { chat: chat.into() }),
-            Mode::Asked => out.push(Action::DropQuestion { chat: chat.into() }),
-            Mode::Encrypted => {}
-        }
-        self.mode = Mode::Encrypted;
+    fn encrypt(&mut self) {
+        self.was_on = true;
+        self.let_go = false;
+    }
+}
+
+impl State {
+    pub(super) fn chat_entry(&mut self, chat: &str, with: &str) -> &mut Chat {
+        self.chats
+            .entry(chat.to_owned())
+            .or_insert_with(|| Chat::new(with.to_owned()))
     }
 
-    /// Take the next record of the chain.
-    fn take(&mut self, chat: &str, record: RecordFact, out: &mut Vec<Action>) {
-        let number = record.number;
-        let (kind, mine, counts) = (record.kind, record.mine, record.counts);
-        let again = self.left.contains(&point(&record));
-        let hash = record.hash.clone();
-        self.records.push(record);
-        if let Some(behind) = &self.behind
-            && number >= behind.number
-        {
-            let other = number == behind.number && hash != behind.hash;
-            self.behind = None;
-            if other {
-                self.encrypt(chat, out);
-                return;
+    /// Whether a record counts: an "on" always; an "off" only if its device is an active app
+    /// device on the list gone by for its signer, of the record's generation, with nothing
+    /// claimed for that person, and, for my own, while this device is listed.
+    pub fn counts(&self, record: &Record) -> bool {
+        match record.kind {
+            RecordKind::On => true,
+            RecordKind::Off => {
+                let listed = record.user != self.own.user || self.own.status == Status::Listed;
+                self.people.get(&record.user).is_some_and(|person| {
+                    person.claimed.is_none()
+                        && person.newest().is_some_and(|list| {
+                            list.generation == record.generation && list.app_active(&record.device)
+                        })
+                }) && listed
             }
+            RecordKind::Other => false,
         }
-        if !counts {
+    }
+
+    /// 2.2, `mode`.
+    pub(super) fn mode_of(&self, chat: &Chat) -> Mode {
+        if chat.let_go || !chat.was_on {
+            return Mode::Readable;
+        }
+        if chat.named.is_some() || chat.rest.is_some() {
+            return Mode::Encrypted;
+        }
+        match chat.records.iter().rev().find(|record| self.counts(record)) {
+            Some(record) if record.kind == RecordKind::Off => Mode::Asked {
+                user: record.user.clone(),
+                device: record.device.clone(),
+            },
+            _ => Mode::Encrypted,
+        }
+    }
+
+    pub fn mode(&self, chat: &str) -> Mode {
+        self.chats
+            .get(chat)
+            .map_or(Mode::Readable, |chat| self.mode_of(chat))
+    }
+
+    /// 2.6, `Records`.
+    pub(super) fn records(
+        &mut self,
+        id: Id,
+        with: Id,
+        chain: Vec<RecordFact>,
+        mut rest: Option<Rest>,
+    ) {
+        let mut chain: Vec<Record> = chain.into_iter().map(|fact| fact.0).collect();
+        self.chat_entry(&id, &with);
+        let length = chain.len() as u64;
+        self.drop_tasks(|action| match action {
+            Action::FetchRecords { chat } => *chat == id,
+            Action::HandBackRecords { chat, from } => *chat == id && *from != length,
+            _ => false,
+        });
+        // Step 1.
+        if chain.iter().zip(1u64..).any(|(r, n)| r.number != n) || chain.len() > MAX_RECORDS {
+            chain.clear();
+            rest = Some(Rest::Unchecked);
+        }
+        let Some(entry) = self.chats.get_mut(&id) else {
             return;
-        }
-        match kind {
-            Switching::On => {
-                self.on_number = self.on_number.max(number);
-                self.encrypt(chat, out);
-            }
-            Switching::Off if again || number <= self.on_number => {}
-            Switching::Off if mine => {
-                if self.behind.is_none() {
-                    if self.mode == Mode::Asked {
-                        out.push(Action::DropQuestion { chat: chat.into() });
-                    }
-                    self.mode = Mode::Readable;
-                }
-            }
-            Switching::Off => {
-                if self.mode == Mode::Encrypted {
-                    self.mode = Mode::Asked;
-                    out.push(Action::AskTurnedOff { chat: chat.into() });
-                }
-            }
-            Switching::Other => {}
-        }
-    }
-
-    fn records(&mut self, chat: &str, chain: Vec<RecordFact>, sound: bool, out: &mut Vec<Action>) {
-        // A chain is numbered from 1 without a gap; anything else is not one.
-        if chain
-            .iter()
-            .zip(1u32..)
-            .any(|(record, number)| record.number != number)
-        {
-            out.push(Action::Log {
-                reason: "records out of order".into(),
-            });
-            return;
-        }
-        let shared = self.records.len().min(chain.len());
-        let fork = self
+        };
+        // Step 2.
+        let held = entry.records.len();
+        let fork = entry
             .records
             .iter()
             .zip(&chain)
-            .any(|(own, server)| own.hash != server.hash);
-        if !fork {
-            if chain.len() < self.records.len() {
-                out.push(Action::HandBackRecords {
-                    chat: chat.into(),
-                    records: self.records[shared..]
-                        .iter()
-                        .map(|record| record.bytes.clone())
-                        .collect(),
-                });
+            .any(|(ours, theirs)| ours.hash != theirs.hash);
+        let short = chain.len() < held;
+        let mut told = false;
+        let mut hand_back = None;
+        if fork || (short && rest.is_some()) {
+            if rest.is_none() {
+                entry.records = chain.clone();
+                told = true;
             }
-            for record in chain.into_iter().skip(shared) {
-                self.take(chat, record, out);
-            }
-        } else if sound {
-            let abandoned: Vec<Point> = self.records.iter().map(point).collect();
-            self.left.extend(abandoned);
-            let on = chain
-                .iter()
-                .filter(|record| record.kind == Switching::On && record.counts)
-                .map(|record| record.number)
-                .max();
-            self.on_number = self.on_number.max(on.unwrap_or(0));
-            self.records = chain;
-            if let Some(behind) = &self.behind
-                && self.records.len() >= behind.number as usize
-            {
-                self.behind = None;
-            }
-            self.encrypt(chat, out);
+            entry.rest = rest;
+            entry.encrypt();
         } else {
-            out.push(Action::Log {
-                reason: "a forked chain that is not well formed".into(),
-            });
-            self.encrypt(chat, out);
+            for record in chain.iter().skip(held) {
+                entry.records.push(record.clone());
+                if record.kind == RecordKind::On {
+                    entry.encrypt();
+                }
+            }
+            entry.rest = rest;
+            if rest.is_some() {
+                entry.encrypt();
+            }
+            hand_back = Some(short && !entry.turning.as_ref().is_some_and(|t| t.instead));
         }
-        self.check_floor(chat, out);
+        // Step 3.
+        if entry
+            .named
+            .as_ref()
+            .is_some_and(|named| named.number <= entry.records.len() as u64)
+        {
+            entry.named = None;
+        }
+        if told {
+            self.tell(Tell::SettingsChanged { chat: id.clone() });
+        }
+        match hand_back {
+            Some(true) => self.task(Action::HandBackRecords {
+                chat: id.clone(),
+                from: length,
+            }),
+            Some(false) => self.drop_tasks(
+                |action| matches!(action, Action::HandBackRecords { chat, .. } if *chat == id),
+            ),
+            None => {}
+        }
+        // Step 4.
+        self.pending_turn(&id, &chain, rest);
     }
 
-    /// Met, the floor is forgotten. A chain with another record at that number forked from what
-    /// the other device saw: encrypted, as after any fork.
-    fn check_floor(&mut self, chat: &str, out: &mut Vec<Action>) {
-        let Some(floor) = self.floor.clone() else {
+    /// The table of the pending turn, judged on the server's chain, not on the one kept.
+    fn pending_turn(&mut self, id: &str, chain: &[Record], rest: Option<Rest>) {
+        let Some(turning) = self.chats.get(id).and_then(|chat| chat.turning.clone()) else {
             return;
         };
-        if self.records.len() < floor.number as usize {
-            return;
+        let at = turning.after.as_ref().map_or(0, |after| {
+            usize::try_from(after.number).unwrap_or(usize::MAX)
+        });
+        let last_is_on = chain
+            .iter()
+            .rev()
+            .find(|record| record.kind != RecordKind::Other)
+            .is_some_and(|record| record.kind == RecordKind::On);
+        let again = Turning {
+            after: chain.last().map(Record::point),
+            ..turning.clone()
+        };
+        let mut failed = false;
+        let next = if chain.len() < at {
+            if turning.instead && rest.is_none() {
+                Some(Turning {
+                    on: true,
+                    instead: true,
+                    ..again
+                })
+            } else {
+                Some(turning)
+            }
+        } else if at > 0
+            && turning
+                .after
+                .as_ref()
+                .is_some_and(|after| chain[at - 1].hash != after.hash)
+        {
+            if turning.on {
+                (!last_is_on || rest.is_some()).then_some(again)
+            } else {
+                failed = true;
+                None
+            }
+        } else if chain.len() == at {
+            Some(turning)
+        } else if turning.on {
+            if last_is_on {
+                None
+            } else if rest.is_none() {
+                Some(again)
+            } else {
+                Some(turning)
+            }
+        } else {
+            let record = &chain[at];
+            let by_this_device = record.user == self.own.user
+                && record.device == self.own.device
+                && record.kind == RecordKind::Off;
+            let on_after = chain[at..].iter().any(|r| r.kind == RecordKind::On);
+            if let Some(chat) = self.chats.get_mut(id) {
+                if by_this_device && rest.is_none() && !on_after {
+                    chat.let_go = true;
+                    chat.named = None;
+                } else {
+                    failed = self
+                        .chats
+                        .get(id)
+                        .is_some_and(|chat| self.mode_of(chat) == Mode::Encrypted);
+                }
+            }
+            None
+        };
+        if let Some(chat) = self.chats.get_mut(id) {
+            chat.turning = next;
         }
-        self.floor = None;
-        if !self.has(&floor) {
-            self.encrypt(chat, out);
+        if failed {
+            self.tell(Tell::CouldNotTurnOff {
+                chat: id.to_owned(),
+            });
         }
     }
 
-    pub(super) fn apply(&mut self, chat: &str, event: ChatEvent, out: &mut Vec<Action>) {
-        match event {
-            ChatEvent::Records { chain, sound } => self.records(chat, chain, sound, out),
-            ChatEvent::Header { record } => {
-                if self.has(&record) || self.left.contains(&record) {
-                    return;
-                }
-                let higher = record.number as usize > self.records.len();
-                if !self.noted.contains(&record) {
-                    self.noted.push(record.clone());
-                    if higher
-                        && self
-                            .behind
-                            .as_ref()
-                            .is_none_or(|b| b.number < record.number)
-                    {
-                        self.behind = Some(record);
-                    }
-                    if self.mode == Mode::Readable {
-                        self.encrypt(chat, out);
-                    }
-                    out.push(Action::FetchRecords { chat: chat.into() });
-                } else if higher {
-                    out.push(Action::FetchRecords { chat: chat.into() });
-                }
-            }
-            ChatEvent::RefusedEncrypted => {
-                out.push(Action::FetchRecords { chat: chat.into() });
-            }
-            ChatEvent::ServerSaysOff => {
-                if !self.records.is_empty() {
-                    out.push(Action::Log {
-                        reason: "the server says off and shows no record".into(),
-                    });
-                }
-            }
-            ChatEvent::Floor { record } => {
-                self.floor = Some(record);
-                self.check_floor(chat, out);
-                if self.floor.is_some() {
-                    out.push(Action::FetchRecords { chat: chat.into() });
-                }
-            }
-            ChatEvent::TapWriteReadable => {
-                if self.mode == Mode::Asked {
-                    self.mode = Mode::Readable;
-                }
-            }
-            ChatEvent::TapTurnOn => {
-                out.push(Action::SignRecord {
-                    chat: chat.into(),
-                    on: true,
-                    after: self.records.last().map(point),
-                });
-                if self.mode == Mode::Asked {
-                    self.mode = Mode::Encrypted;
-                }
-            }
-            ChatEvent::TapTurnOff => {
-                if self.mode == Mode::Encrypted {
-                    out.push(Action::SignRecord {
-                        chat: chat.into(),
-                        on: false,
-                        after: self.records.last().map(point),
-                    });
-                }
-            }
+    /// 2.6, `TapTurn`.
+    pub(super) fn tap_turn(&mut self, chat: Id, with: Id, on: bool) {
+        self.chat_entry(&chat, &with);
+        if !self.readable_keys() || (!on && self.mode(&chat) != Mode::Encrypted) {
+            return;
         }
+        if let Some(entry) = self.chats.get_mut(&chat) {
+            entry.turning = Some(Turning {
+                on,
+                after: entry.records.last().map(Record::point),
+                instead: false,
+            });
+        }
+    }
+
+    /// 2.6, `TapWriteReadable`: only for the question that was on the screen.
+    pub(super) fn tap_write_readable(&mut self, chat: Id, with: Id, record: Point) -> Answer {
+        self.chat_entry(&chat, &with);
+        let asked = matches!(self.mode(&chat), Mode::Asked { .. });
+        if let Some(entry) = self.chats.get_mut(&chat)
+            && asked
+            && entry.records.last().map(Record::point) == Some(record)
+        {
+            entry.let_go = true;
+            entry.turning = None;
+            return Answer::None;
+        }
+        self.task(Action::FetchRecords { chat });
+        Answer::Stale
     }
 }

@@ -1,106 +1,138 @@
-//! The one gate every send goes through, the keys it uses, who a key may be sealed to, and what
-//! is shown for a sealed row.
+//! 2.8 and 3.3: the one gate every send goes through, the plan it gives, the keys it uses, who a
+//! key may be sealed to, and what is shown for a sealed row.
 
-use super::{Action, BAD_SEAL_TRIES, Head, Id, Mark, Mode, Point, State, Status};
+use super::{
+    Action, Answer, BAD_SEAL_TRIES, Draft, Head, Id, KeyUse, MAX_NUMBER, Mark, Mode, Point,
+    Refusal, Rest, State, Status, Tell, Unsaved, bump,
+};
 use crate::Role;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// The most messages, edits and reactions one key encrypts.
-pub const KEY_USES: u32 = 5000;
+pub const KEY_USES: u64 = 5000;
 /// How long a key is used: 30 days, in seconds.
 pub const KEY_SECONDS: u64 = 30 * 24 * 60 * 60;
-/// How often a send refused as stale is tried before the person is told.
-pub const STALE_ROUNDS: u8 = 3;
+/// How often a refused send is tried before the person is told.
+pub const STALE_ROUNDS: u64 = 3;
 
-/// A message, edit or reaction that waits. Its content is kept by the app, as written; a sealed
-/// form is made only after the gate said so.
+/// What a screen was drawn with.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Draft {
-    pub chat: Id,
-    /// The chat counted as encrypted when the person pressed Send.
-    pub encrypted_when_written: bool,
-    /// How often each member had started over then.
-    pub seen_restarts: Vec<(Id, u32)>,
-    #[serde(default)]
-    pub rounds: u8,
-}
-
-/// The sending key this device made last for a chat.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct KeyUse {
-    pub key: Mark,
-    pub record: Point,
-    pub heads: Vec<(Id, Head)>,
-    pub uses: u32,
-    pub made_at: u64,
-    #[serde(default)]
-    pub stale: bool,
-}
-
-impl KeyUse {
-    pub(super) fn new(key: Mark, record: Point, heads: Vec<(Id, Head)>, made_at: u64) -> Self {
-        Self {
-            key,
-            record,
-            heads,
-            // The message it was made for.
-            uses: 1,
-            made_at,
-            stale: false,
-        }
-    }
+pub struct Seen {
+    pub encrypted: bool,
+    /// Per member, how often they had started over.
+    pub restarts: BTreeMap<Id, u64>,
 }
 
 /// Why nothing is sent now. The draft stays.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "why", rename_all = "snake_case")]
 pub enum Blocked {
-    /// There is no such draft.
     NoDraft,
-    /// "Couldn't check this chat's encryption."
-    Unchecked,
+    /// "Waiting until encryption is on."
+    TurningOn,
     /// The secret store can't be read.
     NoKeys,
     Waiting,
     Stopped,
     Removed,
+    /// A device is still being removed.
+    Removing,
+    TooNew {
+        user: Id,
+    },
     /// "Not sent. Anna started over on new devices.", with "Send".
     StartedOver {
         user: Id,
     },
-    /// "Couldn't send. Anna's devices are being checked."
+    /// A newer list was named and the server does not show it.
     Checking {
         user: Id,
     },
-    /// No record is here to name: fetch them.
+    /// The server's newest list is older than the one here.
+    ServerLost {
+        user: Id,
+    },
+    /// No record is here to name.
     NoRecord,
-    /// No list is here for this person: fetch it.
     NoList {
         user: Id,
     },
+    CouldNotSend,
 }
 
-/// What to seal with.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "key", rename_all = "snake_case")]
-pub enum KeyPlan {
-    /// The key made before.
-    Use { reference: Mark },
-    /// A new one, with this record and these heads in its header and a seal for each of these
-    /// devices. Then [`super::Event::KeyMade`].
-    Make {
-        record: Point,
-        heads: Vec<(Id, Head)>,
-        seal_to: Vec<(Id, Id)>,
-    },
+/// What a plan seals with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Sealing {
+    /// The key made before; `None` to make one.
+    key: Option<Mark>,
+    record: Point,
+    heads: BTreeMap<Id, Head>,
+    /// (user, device) for every seal of a new key.
+    seal_to: Vec<(Id, Id)>,
+}
+
+/// What may be sent, as the gate said at one moment. Ask [`State::release`] just before posting.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Plan {
+    message: Id,
+    draft: Draft,
+    sealing: Option<Sealing>,
+    now: u64,
+}
+
+impl Plan {
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+
+    /// Whether it goes sealed; else readable.
+    pub fn sealed(&self) -> bool {
+        self.sealing.is_some()
+    }
+
+    /// The key made before, to use again. `None` if a sealed plan needs a new one.
+    pub fn key(&self) -> Option<&str> {
+        self.sealing.as_ref()?.key.as_deref()
+    }
+
+    /// The record and heads a new key's header names.
+    pub fn record(&self) -> Option<&Point> {
+        self.sealing.as_ref().map(|sealing| &sealing.record)
+    }
+
+    pub fn heads(&self) -> Option<&BTreeMap<Id, Head>> {
+        self.sealing.as_ref().map(|sealing| &sealing.heads)
+    }
+
+    /// (user, device) a new key is sealed to.
+    pub fn seal_to(&self) -> &[(Id, Id)] {
+        self.sealing.as_ref().map_or(&[], |s| &s.seal_to)
+    }
+}
+
+/// The leave to post one message, made only from a plan the gate still agrees with.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Release {
+    message: Id,
+    key: Option<Mark>,
+}
+
+impl Release {
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+
+    /// The key to seal with; `None` for a readable message.
+    pub fn key(&self) -> Option<&str> {
+        self.key.as_deref()
+    }
 }
 
 /// The gate's answer.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "gate", rename_all = "snake_case")]
+#[derive(Debug, PartialEq, Eq)]
 pub enum Gate {
-    Readable,
-    Sealed(KeyPlan),
+    Send(Plan),
     Blocked(Blocked),
 }
 
@@ -131,7 +163,7 @@ pub struct Seals {
 }
 
 impl State {
-    fn restarts(&self, user: &str) -> u32 {
+    fn restarts(&self, user: &str) -> u64 {
         self.people.get(user).map_or(0, |person| person.restarts)
     }
 
@@ -141,159 +173,301 @@ impl State {
         members
     }
 
-    pub(super) fn write(&mut self, message: Id, chat: Id, with: Id) {
-        let mode = self.chat_entry(&chat, &with).mode;
-        let seen_restarts = self
-            .members(&with)
-            .into_iter()
-            .map(|user| {
-                let restarts = self.restarts(&user);
-                (user, restarts)
-            })
-            .collect();
-        self.outbox.entry(message).or_insert(Draft {
-            chat,
-            encrypted_when_written: mode != Mode::Readable,
-            seen_restarts,
-            rounds: 0,
-        });
-    }
-
-    pub(super) fn tap_send(&mut self, message: &str) {
-        let Some(draft) = self.outbox.get(message) else {
-            return;
-        };
-        let seen = draft
-            .seen_restarts
-            .iter()
-            .map(|(user, _)| (user.clone(), self.restarts(user)))
-            .collect();
-        if let Some(draft) = self.outbox.get_mut(message) {
-            draft.seen_restarts = seen;
-            draft.rounds = 0;
+    /// What the screen of a chat is drawn with: keep it with the screen and give it back with
+    /// Send.
+    pub fn seen(&self, chat: &str, with: &str) -> Seen {
+        let turning_on = self.turning_on(chat);
+        Seen {
+            encrypted: self.mode(chat) != Mode::Readable || turning_on,
+            restarts: self
+                .members(with)
+                .into_iter()
+                .map(|user| {
+                    let restarts = self.restarts(&user);
+                    (user, restarts)
+                })
+                .collect(),
         }
     }
 
-    pub(super) fn key_stale(&mut self, message: &str, out: &mut Vec<Action>) {
+    fn turning_on(&self, chat: &str) -> bool {
+        self.chats
+            .get(chat)
+            .and_then(|chat| chat.turning.as_ref())
+            .is_some_and(|turning| turning.on)
+    }
+
+    /// 2.8, `Write`.
+    pub(super) fn write(&mut self, message: Id, chat: Id, with: Id, seen: Seen) {
+        if self.outbox.contains_key(&message) {
+            return;
+        }
+        self.chat_entry(&chat, &with);
+        let encrypted =
+            seen.encrypted || self.mode(&chat) != Mode::Readable || self.turning_on(&chat);
+        self.outbox.insert(
+            message,
+            Draft {
+                chat,
+                encrypted,
+                seen: seen.restarts,
+                rounds: 0,
+            },
+        );
+    }
+
+    /// 2.8, `TapRetry`.
+    pub(super) fn retry(&mut self, message: &str) {
         let Some(draft) = self.outbox.get_mut(message) else {
             return;
         };
-        draft.rounds = draft.rounds.saturating_add(1);
-        let (chat, rounds) = (draft.chat.clone(), draft.rounds);
-        if let Some(key) = self.keys.get_mut(&chat) {
+        draft.rounds = 0;
+        let chat = draft.chat.clone();
+        let mut users = vec![self.own.user.clone()];
+        users.extend(self.chats.get(&chat).map(|entry| entry.with.clone()));
+        for user in users {
+            self.task(Action::FetchLists { user });
+        }
+        self.task(Action::FetchRecords { chat });
+    }
+
+    /// 2.8, `TapSend`: `seen` is what was on the screen.
+    pub(super) fn tap_send(&mut self, message: &str, seen: Seen) {
+        if let Some(draft) = self.outbox.get_mut(message) {
+            draft.seen = seen.restarts;
+            self.retry(message);
+        }
+    }
+
+    /// 2.8, `TapUseServerDevices`.
+    pub(super) fn tap_use_server_devices(
+        &mut self,
+        user: Id,
+        claimed: Option<Head>,
+        offered: Option<Head>,
+        message: Option<Id>,
+    ) -> Answer {
+        let mine = user == self.own.user;
+        let person = self.person_entry(&user);
+        let theirs = person.offered.as_ref().map(|list| list.head());
+        let usable = claimed.is_some() || offered.as_ref().is_some_and(|head| head.number > 0);
+        if person.claimed != claimed || theirs != offered || !usable {
+            return Answer::Stale;
+        }
+        person.claimed = None;
+        if !mine {
+            match person.offered.take() {
+                Some(list) if !list.entries.is_empty() => person.replace(list),
+                _ => person.restarts = bump(person.restarts),
+            }
+            let count = person.restarts;
+            self.tell(Tell::StartedOver {
+                user: user.clone(),
+                count,
+            });
+        }
+        let restarts = self.restarts(&user);
+        if let Some(draft) = message.and_then(|message| self.outbox.get_mut(&message)) {
+            draft.seen.insert(user, restarts);
+            draft.rounds = 0;
+        }
+        Answer::None
+    }
+
+    /// 2.8, `Refused`.
+    pub(super) fn refused(&mut self, message: &str, why: Refusal) {
+        let Some(draft) = self.outbox.get(message) else {
+            return;
+        };
+        let (rounds, chat) = (draft.rounds, draft.chat.clone());
+        self.retry(message);
+        if let Some(draft) = self.outbox.get_mut(message) {
+            draft.rounds = bump(rounds);
+        }
+        if why == Refusal::Stale
+            && let Some(key) = self.keys.get_mut(&chat)
+        {
             key.stale = true;
         }
-        if rounds >= STALE_ROUNDS {
-            out.push(Action::SayCouldNotSend {
-                message: message.into(),
-            });
-            return;
-        }
-        if let Some(entry) = self.chats.get(&chat) {
-            for user in self.members(&entry.with) {
-                out.push(Action::FetchLists { user });
+    }
+
+    /// The table "The gate", first match.
+    fn gate(&self, message: &str, now: u64) -> Result<(Draft, Option<Sealing>), Blocked> {
+        let draft = self.outbox.get(message).ok_or(Blocked::NoDraft)?;
+        let chat = self.chats.get(&draft.chat).ok_or(Blocked::NoDraft)?;
+        let members = self.members(&chat.with);
+        let tried = draft.rounds >= STALE_ROUNDS;
+        if self.mode_of(chat) == Mode::Readable {
+            if self.turning_on(&draft.chat) {
+                return Err(Blocked::TurningOn);
+            }
+            if !draft.encrypted {
+                return if tried {
+                    Err(Blocked::CouldNotSend)
+                } else {
+                    Ok((draft.clone(), None))
+                };
             }
         }
-        out.push(Action::FetchRecords { chat });
+        if self.own.unreadable {
+            return Err(Blocked::NoKeys);
+        }
+        match self.own.status {
+            Status::Listed => {}
+            Status::Unstarted | Status::Waiting => return Err(Blocked::Waiting),
+            Status::Stopped => return Err(Blocked::Stopped),
+            Status::Removed => return Err(Blocked::Removed),
+        }
+        if !self.own.removing.is_empty() {
+            return Err(Blocked::Removing);
+        }
+        let person = |user: &str| self.people.get(user);
+        let first = |test: &dyn Fn(&str) -> bool| members.iter().find(|u| test(u)).cloned();
+        if let Some(user) =
+            first(&|u| person(u).is_some_and(|p| p.too_new) || chat.rest == Some(Rest::TooNew))
+        {
+            return Err(Blocked::TooNew { user });
+        }
+        if let Some(user) = first(&|u| self.restarts(u) != draft.seen.get(u).copied().unwrap_or(0))
+        {
+            return Err(Blocked::StartedOver { user });
+        }
+        if let Some(user) = first(&|u| person(u).is_some_and(|p| p.claimed.is_some())) {
+            return Err(Blocked::Checking { user });
+        }
+        if let Some(user) = first(&|u| person(u).is_some_and(|p| p.offered.is_some())) {
+            return Err(Blocked::ServerLost { user });
+        }
+        let record = chat.records.last().ok_or(Blocked::NoRecord)?.point();
+        let mut heads = BTreeMap::new();
+        let mut seal_to = Vec::new();
+        for user in &members {
+            let list = person(user)
+                .and_then(|person| person.newest())
+                .ok_or_else(|| Blocked::NoList { user: user.clone() })?;
+            heads.insert(user.clone(), list.head());
+            seal_to.extend(
+                list.active()
+                    .into_keys()
+                    .map(|device| (user.clone(), device.to_owned())),
+            );
+        }
+        if tried {
+            return Err(Blocked::CouldNotSend);
+        }
+        let key = self
+            .keys
+            .get(&draft.chat)
+            .filter(|key| {
+                !key.stale
+                    && key.record == record
+                    && key.heads == heads
+                    && key.uses < KEY_USES
+                    && now >= key.made_at
+                    && now - key.made_at < KEY_SECONDS
+            })
+            .map(|key| key.key.clone());
+        Ok((
+            draft.clone(),
+            Some(Sealing {
+                key,
+                record,
+                heads,
+                seal_to,
+            }),
+        ))
     }
 
     /// The one gate. Asked at the moment of sending, every time: new messages, replies, edits,
     /// reactions, files, sharing, and every retry. A key it names is counted as used.
-    pub fn outgoing(&mut self, message: &str, now: u64) -> Gate {
-        let gate = self.gate(message, now);
-        if let Gate::Sealed(KeyPlan::Use { .. }) = &gate
-            && let Some(draft) = self.outbox.get(message)
-            && let Some(key) = self.keys.get_mut(&draft.chat)
-        {
-            key.uses += 1;
-        }
-        gate
+    pub fn outgoing(mut self, message: &str, now: u64) -> Unsaved<Gate> {
+        let gate = match self.gate(message, now) {
+            Ok((draft, sealing)) => {
+                if sealing.as_ref().is_some_and(|s| s.key.is_some())
+                    && let Some(key) = self.keys.get_mut(&draft.chat)
+                {
+                    key.uses = bump(key.uses);
+                }
+                Gate::Send(Plan {
+                    message: message.to_owned(),
+                    draft,
+                    sealing,
+                    now,
+                })
+            }
+            Err(blocked) => Gate::Blocked(blocked),
+        };
+        Unsaved::new(self, gate)
     }
 
-    fn gate(&self, message: &str, now: u64) -> Gate {
-        use Gate::Blocked as No;
-        let Some(draft) = self.outbox.get(message) else {
-            return No(Blocked::NoDraft);
-        };
-        let Some(chat) = self.chats.get(&draft.chat) else {
-            return No(Blocked::NoDraft);
-        };
-        if chat.unchecked() {
-            return No(Blocked::Unchecked);
-        }
-        if chat.mode == Mode::Readable && !draft.encrypted_when_written {
-            return Gate::Readable;
-        }
-        if self.own.unreadable {
-            return No(Blocked::NoKeys);
-        }
-        match self.own.status {
-            Status::Listed => {}
-            Status::Unstarted | Status::Waiting => return No(Blocked::Waiting),
-            Status::Stopped => return No(Blocked::Stopped),
-            Status::Removed => return No(Blocked::Removed),
-        }
-        let members = self.members(&chat.with);
-        for user in &members {
-            let seen = draft
-                .seen_restarts
-                .iter()
-                .find(|(seen, _)| seen == user)
-                .map_or(0, |(_, restarts)| *restarts);
-            if self.restarts(user) > seen {
-                return No(Blocked::StartedOver { user: user.clone() });
-            }
-        }
-        for user in &members {
-            if self
-                .people
-                .get(user)
-                .is_some_and(|person| person.claimed.is_some())
-            {
-                return No(Blocked::Checking { user: user.clone() });
-            }
-        }
-        let Some(newest) = chat.records.last() else {
-            return No(Blocked::NoRecord);
-        };
-        let record = Point {
-            number: newest.number,
-            hash: newest.hash.clone(),
-        };
-        let mut heads = Vec::new();
-        let mut seal_to = Vec::new();
-        for user in &members {
-            let Some(list) = self.people.get(user).and_then(|person| person.newest()) else {
-                return No(Blocked::NoList { user: user.clone() });
-            };
-            heads.push((user.clone(), list.head()));
-            seal_to.extend(
-                list.active()
-                    .into_iter()
-                    .map(|entry| (user.clone(), entry.device.clone())),
+    /// The new key of a plan was uploaded, or is about to be. The message it was made for is its
+    /// first use.
+    pub fn key_made(mut self, plan: &Plan, key: Mark) -> Unsaved<()> {
+        if let Some(sealing) = &plan.sealing {
+            self.keys.insert(
+                plan.draft.chat.clone(),
+                KeyUse {
+                    key,
+                    record: sealing.record.clone(),
+                    heads: sealing.heads.clone(),
+                    uses: 1,
+                    made_at: plan.now.min(MAX_NUMBER),
+                    stale: false,
+                },
             );
         }
-        if let Some(key) = self.keys.get(&draft.chat)
-            && !key.stale
-            && key.record == record
-            && key.heads == heads
-            && key.uses < KEY_USES
-            && now >= key.made_at
-            && now - key.made_at < KEY_SECONDS
-        {
-            return Gate::Sealed(KeyPlan::Use {
-                reference: key.key.clone(),
-            });
+        Unsaved::new(self, ())
+    }
+
+    /// Whether the gate still says what the plan says: the same draft, readable or sealed, the
+    /// record and the heads, and the key it uses again.
+    pub fn still_good(&self, plan: &Plan, now: u64) -> bool {
+        let Ok((draft, sealing)) = self.gate(&plan.message, now) else {
+            return false;
+        };
+        if draft != plan.draft {
+            return false;
         }
-        Gate::Sealed(KeyPlan::Make {
-            record,
-            heads,
-            seal_to,
+        match (&plan.sealing, sealing) {
+            (None, None) => true,
+            (Some(ours), Some(now)) => {
+                let same_key = ours.key.as_ref().is_none_or(|ours| {
+                    self.keys
+                        .get(&draft.chat)
+                        .is_some_and(|key| key.key == *ours && !key.stale)
+                });
+                ours.record == now.record && ours.heads == now.heads && same_key
+            }
+            _ => false,
+        }
+    }
+
+    /// The last question before posting. The plan comes back if the answer is no.
+    // What could not go through is handed back whole, to be tried again.
+    #[allow(clippy::result_large_err)]
+    pub fn release(&self, plan: Plan, now: u64) -> Result<Release, Plan> {
+        if !self.still_good(&plan, now) {
+            return Err(plan);
+        }
+        let key = match &plan.sealing {
+            None => None,
+            Some(sealing) => {
+                let held = self.keys.get(&plan.draft.chat).filter(|key| {
+                    !key.stale && key.record == sealing.record && key.heads == sealing.heads
+                });
+                match held {
+                    Some(key) => Some(key.key.clone()),
+                    None => return Err(plan),
+                }
+            }
+        };
+        Ok(Release {
+            message: plan.message,
+            key,
         })
     }
 
-    /// No device and no recovery key of this person is active: "Anna has no device that can read
-    /// this right now."
+    /// No device and no recovery key of this person is active.
     pub fn nobody_can_read(&self, user: &str) -> bool {
         self.people
             .get(user)
@@ -301,40 +475,30 @@ impl State {
             .is_none_or(|list| list.active().is_empty())
     }
 
-    /// Whether this device may seal a key of its own person's to `target` by itself: the target
-    /// was active at the own head the key's header names, and still is.
-    pub fn may_repair(&self, own_head: &Head, target: &str) -> bool {
-        let Some(person) = self.people.get(&self.own.user) else {
-            return false;
-        };
-        self.may_hand_over(&[(self.own.user.clone(), own_head.clone())], target)
-            && person.lists.iter().any(|list| {
-                list.contains(own_head)
-                    && list
-                        .active_at(own_head.number)
-                        .iter()
-                        .any(|entry| entry.device == target)
-            })
-    }
-
-    /// Whether an older key, with these heads in its header, may be sealed to `target` after the
-    /// tap or the button: the target is an active entry of mine now, and the list that says so is
-    /// at least as new as the head the header names for me. A head on a branch or generation this
-    /// device left behind is older; one past the end of my list is not.
-    pub fn may_hand_over(&self, heads: &[(Id, Head)], target: &str) -> bool {
+    /// Whether an older key, with `own_head` for me in its header, may be sealed to `target`
+    /// after the tap or the button: this device vouches, the target is active on my newest list
+    /// and not being removed, and that head is not after my newest or is known.
+    pub fn may_hand_over(&self, own_head: &Head, target: &str) -> bool {
         let Some(person) = self.people.get(&self.own.user) else {
             return false;
         };
         let Some(list) = person.newest() else {
             return false;
         };
-        self.own.status == Status::Listed
-            && !self.own.unreadable
-            && list.find_active(target).is_some()
-            && heads.iter().any(|(user, head)| {
-                *user == self.own.user
-                    && (!head.after(&list.head())
-                        || person.lists.iter().any(|list| list.contains(head)))
+        self.vouches()
+            && !self.own.removing.iter().any(|device| device == target)
+            && list.active().contains_key(target)
+            && (!own_head.after(&list.head()) || person.knows(own_head))
+    }
+
+    /// Whether this device may seal such a key to `target` by itself: as above, and the target
+    /// was active at that head.
+    pub fn may_repair(&self, own_head: &Head, target: &str) -> bool {
+        self.may_hand_over(own_head, target)
+            && self.people.get(&self.own.user).is_some_and(|person| {
+                person.lists.iter().any(|list| {
+                    list.contains(own_head) && list.active_at(own_head.number).contains_key(target)
+                })
             })
     }
 
@@ -343,8 +507,19 @@ impl State {
         self.people
             .get(user)
             .and_then(|person| person.newest())
-            .and_then(|list| list.find_active(device))
-            .is_some_and(|entry| entry.role == Role::App)
+            .is_some_and(|list| list.app_active(device))
+    }
+
+    /// Whether it was an active app device at `head`, on an accepted list: for headers.
+    pub fn is_app_device_at(&self, user: &str, head: &Head, device: &str) -> bool {
+        self.people
+            .get(user)
+            .and_then(|person| person.lists.iter().find(|list| list.contains(head)))
+            .is_some_and(|list| {
+                list.active_at(head.number)
+                    .get(device)
+                    .is_some_and(|entry| entry.role == Role::App)
+            })
     }
 
     /// What to show for a sealed row with the key `key`.

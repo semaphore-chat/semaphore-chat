@@ -1,0 +1,526 @@
+//! This device: where its own list leaves it (2.4, "Stand" and "Stop"), its taps and leaving
+//! (2.7), and the handover note (2.5).
+
+use super::{
+    Action, Answer, BAD_SEAL_TRIES, ConsentFact, Id, List, MAX_BAD_KEYS, MAX_LISTS, MAX_NUMBER,
+    MAX_REMOVING, Mark, Note, Removal, State, Status, Tell, bump,
+};
+use crate::{Kind, Role};
+
+const DAY: u64 = 24 * 60 * 60;
+
+/// The generation of a new first entry. A server time more than a day ahead of the device's clock
+/// is not believed. `None` if there is no next generation.
+fn generation(highest: u64, now: u64, clock: u64) -> Option<u64> {
+    let time = if now > clock.saturating_add(DAY) {
+        clock
+    } else {
+        now
+    };
+    let highest = u32::try_from(highest).ok()?;
+    let time = u32::try_from(time).unwrap_or(u32::MAX);
+    crate::next_generation(highest, time).map(u64::from)
+}
+
+/// Whether an app may ask its person about a waiting device.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Ask {
+    Ask,
+    /// My own list is in doubt: new devices have to wait.
+    Doubt,
+    /// There is no room for another device.
+    Full,
+    No,
+}
+
+impl State {
+    fn being_removed(&mut self, device: &str, list: &List) {
+        if list.active().contains_key(device)
+            && device != self.own.device
+            && !self.own.removing.iter().any(|d| d == device)
+            && self.own.removing.len() < MAX_REMOVING
+        {
+            self.own.removing.push(device.to_owned());
+        }
+    }
+
+    /// The table "Stand". `before` is the list gone by before this event, `over` whether it was
+    /// started over or forked, `none` whether the server has no list at all.
+    pub(super) fn stand(
+        &mut self,
+        before: Option<List>,
+        over: bool,
+        none: bool,
+        now: u64,
+        clock: u64,
+    ) {
+        let list = self.mine().cloned();
+        if let Some(list) = &list {
+            for entry in &list.entries {
+                let new = before
+                    .as_ref()
+                    .is_none_or(|old| !old.entries.iter().any(|o| o.hash == entry.hash));
+                if entry.kind == Kind::Add && new && self.own.removing.contains(&entry.by) {
+                    self.being_removed(&entry.device, list);
+                }
+            }
+            // A removal on another branch of the same list is not lost.
+            let gone: Vec<Id> = self
+                .people
+                .get(&self.own.user)
+                .into_iter()
+                .flat_map(|person| {
+                    let older = person.lists.len().saturating_sub(1);
+                    person.lists[..older].iter()
+                })
+                .filter(|other| other.generation == list.generation)
+                .flat_map(|other| &other.entries)
+                .filter(|entry| entry.kind == Kind::Remove)
+                .map(|entry| entry.device.clone())
+                .collect();
+            for device in gone {
+                self.being_removed(&device, list);
+            }
+            let active = list.active();
+            self.own
+                .removing
+                .retain(|device| active.contains_key(device.as_str()));
+        }
+        let me = self.own.device.clone();
+        let entry = list
+            .as_ref()
+            .and_then(|list| list.active().get(me.as_str()).copied());
+        let active = entry.is_some_and(|entry| entry.seal == self.own.seal);
+        let removed = entry.is_none() && list.as_ref().is_some_and(|list| list.names(&me));
+        match self.own.status {
+            Status::Unstarted => {
+                if let Some(starting) = self.own.starting
+                    && list
+                        .as_ref()
+                        .is_some_and(|list| list.generation >= starting)
+                {
+                    self.own.starting = None;
+                    if active {
+                        self.own.status = Status::Listed;
+                    }
+                }
+                if self.own.status != Status::Unstarted || self.own.starting.is_some() {
+                    return;
+                }
+                if removed {
+                    self.task(Action::NewKeys { keep_old: false });
+                } else if none && list.is_none() {
+                    self.task(Action::Register { identity: None });
+                    if let Some(generation) = generation(0, now, clock) {
+                        self.task(Action::StartList {
+                            generation,
+                            proof: false,
+                        });
+                    }
+                } else if active {
+                    self.own.status = Status::Listed;
+                } else if let Some(list) = &list {
+                    self.own.status = Status::Waiting;
+                    self.register(list);
+                }
+            }
+            Status::Waiting => {
+                if let Some(entry) = entry.filter(|_| active) {
+                    self.own.status = Status::Listed;
+                    let by_app = list
+                        .as_ref()
+                        .and_then(|list| list.entries.iter().find(|e| e.device == entry.by))
+                        .is_none_or(|adder| adder.role == Role::App);
+                    if by_app {
+                        self.own.awaits_note = true;
+                        self.task(Action::FetchNote);
+                    }
+                    self.drop_tasks(|action| matches!(action, Action::Register { .. }));
+                } else if removed {
+                    self.own.status = Status::Unstarted;
+                    self.task(Action::NewKeys { keep_old: false });
+                } else if let Some(list) = &list {
+                    // Again at every fetch: the server may have lost the request.
+                    self.drop_tasks(|action| matches!(action, Action::Register { .. }));
+                    self.register(list);
+                }
+            }
+            Status::Listed => {
+                if over {
+                    self.stop();
+                } else if removed {
+                    self.leave(false);
+                } else if let Some(list) = list {
+                    self.still_listed(before, &list, now);
+                }
+            }
+            Status::Stopped | Status::Removed => {}
+        }
+    }
+
+    fn register(&mut self, list: &List) {
+        self.task(Action::Register {
+            identity: list.entries.first().map(|first| first.hash.clone()),
+        });
+    }
+
+    /// The last row of "Stand": what the new entries of my list ask of a listed device.
+    fn still_listed(&mut self, before: Option<List>, list: &List, now: u64) {
+        if self.own.awaits_note {
+            self.task(Action::FetchNote);
+        }
+        let active = list.active();
+        if let Some(before) = before.filter(|before| before.generation == list.generation) {
+            for (entry, number) in list.entries.iter().zip(1u64..).skip(before.entries.len()) {
+                let device = entry.device.clone();
+                let here = active.contains_key(device.as_str());
+                if entry.kind == Kind::Remove {
+                    self.own.removal = Some(Removal {
+                        generation: list.generation,
+                        number,
+                        at: now.min(MAX_NUMBER),
+                        hinted: Vec::new(),
+                    });
+                }
+                if entry.kind == Kind::Add && entry.by == self.own.device && here {
+                    if entry.role == Role::App {
+                        let history = self.own.adding.get(&device) == Some(&true);
+                        self.task(Action::WriteNote {
+                            device: device.clone(),
+                        });
+                        if history {
+                            self.task(Action::SealHistory { device });
+                        }
+                    } else {
+                        self.task(Action::SealHistory { device });
+                    }
+                } else if entry.kind == Kind::Add && device != self.own.device && here {
+                    self.tell(Tell::DeviceAdded {
+                        device,
+                        by: entry.by.clone(),
+                    });
+                }
+            }
+        }
+        self.own.adding.retain(|device, _| !list.names(device));
+        self.drop_tasks(|action| {
+            matches!(
+                action,
+                Action::SealHistory { device } | Action::WriteNote { device }
+                    if !active.contains_key(device.as_str())
+            )
+        });
+    }
+
+    /// "Stop": the list was started over elsewhere.
+    pub(super) fn stop(&mut self) {
+        self.own.status = Status::Stopped;
+        self.own.adding.clear();
+        self.drop_tasks(|action| {
+            matches!(
+                action,
+                Action::SealHistory { .. } | Action::WriteNote { .. }
+            )
+        });
+        self.drop_pending_off();
+    }
+
+    /// A pending turn-on stays: it holds what the person thinks is going to be encrypted.
+    fn drop_pending_off(&mut self) {
+        for chat in self.chats.values_mut() {
+            if chat.turning.as_ref().is_some_and(|turning| !turning.on) {
+                chat.turning = None;
+            }
+        }
+    }
+
+    pub(super) fn leave(&mut self, tell_server: bool) {
+        self.own.status = Status::Removed;
+        self.todo.clear();
+        if tell_server {
+            self.task(Action::RemoveSelf);
+        }
+        self.task(Action::DeleteKeys);
+        self.task(Action::EndSession {
+            device: self.own.device.clone(),
+        });
+        self.task(Action::DeleteState);
+    }
+
+    /// 2.7, `Keys`.
+    pub(super) fn keys_made(&mut self, device: Id, seal: Mark) {
+        self.own.device = device;
+        self.own.seal = seal;
+        self.own.status = Status::Unstarted;
+        self.own.awaits_note = false;
+        self.own.adding.clear();
+        self.keys.clear();
+        self.drop_tasks(|action| {
+            matches!(
+                action,
+                Action::NewKeys { .. }
+                    | Action::Register { .. }
+                    | Action::FetchNote
+                    | Action::StartList { .. }
+            )
+        });
+        self.task(Action::FetchLists {
+            user: self.own.user.clone(),
+        });
+        self.drop_pending_off();
+    }
+
+    /// Whether the app may ask its person about a waiting device.
+    pub fn ask_about(&self, device: &str, consent_for: &ConsentFact) -> Ask {
+        if self.own.status == Status::Listed && self.claimed_me() {
+            return Ask::Doubt;
+        }
+        let Some(list) = self.mine() else {
+            return Ask::No;
+        };
+        let consent = &consent_for.0;
+        let fits = consent.device == device
+            && list
+                .entries
+                .first()
+                .is_some_and(|first| first.hash == consent.identity);
+        if !self.vouches() || list.names(device) || !fits {
+            Ask::No
+        } else if self.room(list).is_some() {
+            Ask::Full
+        } else {
+            Ask::Ask
+        }
+    }
+
+    /// 2.7, `TapYes`.
+    pub(super) fn tap_yes(
+        &mut self,
+        device: Id,
+        consent_for: &ConsentFact,
+        history: bool,
+    ) -> Answer {
+        match self.ask_about(&device, consent_for) {
+            Ask::Doubt => return Answer::Doubt,
+            Ask::No => return Answer::None,
+            Ask::Full if !self.own.adding.contains_key(&device) => {
+                return self
+                    .mine()
+                    .and_then(|list| self.room(list))
+                    .unwrap_or_default();
+            }
+            Ask::Full | Ask::Ask => {}
+        }
+        self.own.adding.insert(device, history);
+        Answer::None
+    }
+
+    /// 2.7, `TapRemove`: also while my own list is in doubt.
+    pub(super) fn tap_remove(&mut self, device: Id) {
+        let active = self
+            .mine()
+            .is_some_and(|list| list.active().contains_key(device.as_str()));
+        if self.readable_keys()
+            && active
+            && device != self.own.device
+            && !self.own.removing.contains(&device)
+            && self.own.removing.len() < MAX_REMOVING
+        {
+            self.own.removing.push(device.clone());
+            self.own.adding.remove(&device);
+            self.task(Action::EndSession { device });
+        }
+    }
+
+    pub(super) fn tap_send_history(&mut self, device: Id) {
+        if self.vouches()
+            && self
+                .mine()
+                .is_some_and(|list| list.active().contains_key(device.as_str()))
+        {
+            self.task(Action::SealHistory { device });
+        }
+    }
+
+    /// 2.7, `TapSignOut`.
+    pub(super) fn tap_sign_out(&mut self) -> Answer {
+        let listed = self.own.status == Status::Listed;
+        let last = self.mine().is_some_and(|list| {
+            let apps: Vec<_> = list
+                .active()
+                .into_values()
+                .filter(|entry| entry.role == Role::App)
+                .collect();
+            apps.len() == 1 && apps[0].device == self.own.device
+        });
+        if listed && last {
+            return Answer::LastDevice;
+        }
+        self.leave(listed);
+        Answer::None
+    }
+
+    /// 2.7, `TapStartOver`.
+    pub(super) fn tap_start_over(
+        &mut self,
+        proven: bool,
+        sealed: bool,
+        now: u64,
+        clock: u64,
+    ) -> Answer {
+        if !proven {
+            return Answer::NeedsProof { warn: sealed };
+        }
+        let user = self.own.user.clone();
+        // A generation more than a day ahead of the clock does not count.
+        let highest = self
+            .person_entry(&user)
+            .lists
+            .iter()
+            .map(|list| list.generation)
+            .filter(|generation| *generation <= clock.saturating_add(DAY))
+            .max()
+            .unwrap_or(0);
+        let Some(next) = generation(highest, now, clock) else {
+            return Answer::NoNextGeneration;
+        };
+        self.own.starting = Some(next);
+        self.person_entry(&user).claimed = None;
+        self.own.status = Status::Unstarted;
+        self.own.adding.clear();
+        self.task(Action::NewKeys { keep_old: true });
+        Answer::None
+    }
+
+    pub(super) fn tap_make_recovery(&mut self, device: Id, native: bool) -> Answer {
+        if !native {
+            return Answer::RecoveryNeedsApp;
+        }
+        match self.mine() {
+            Some(list) if self.vouches() && !list.names(&device) => Answer::AddRecovery {
+                old: list
+                    .active()
+                    .into_values()
+                    .find(|entry| entry.role == Role::Recovery)
+                    .map(|entry| entry.device.clone()),
+                new: device,
+            },
+            _ => Answer::None,
+        }
+    }
+
+    pub(super) fn recovery(&mut self, device: &str, consent_for: &ConsentFact) -> Answer {
+        let usable = matches!(self.own.status, Status::Waiting | Status::Listed)
+            && !self.own.unreadable
+            && self.mine().is_some_and(|list| {
+                list.active()
+                    .get(device)
+                    .is_some_and(|entry| entry.role == Role::Recovery)
+                    && consent_for.0.device == device
+                    && list
+                        .entries
+                        .first()
+                        .is_some_and(|first| first.hash == consent_for.0.identity)
+            });
+        if usable {
+            Answer::UseRecovery {
+                add: self.own.status == Status::Waiting,
+            }
+        } else {
+            Answer::RecoveryReplaced
+        }
+    }
+
+    /// 2.7, `BadSeal`.
+    pub(super) fn bad_seal(&mut self, key: Mark) {
+        if !self.own.bad_seals.contains_key(&key) && self.own.bad_seals.len() >= MAX_BAD_KEYS {
+            return;
+        }
+        let tries = self.own.bad_seals.entry(key.clone()).or_insert(0);
+        *tries = bump(*tries);
+        if *tries <= BAD_SEAL_TRIES {
+            self.task(Action::DeleteOwnSeal { key });
+        }
+    }
+
+    /// What is written into the handover note.
+    pub fn note(&self) -> Note {
+        let chats = self
+            .chats
+            .iter()
+            .filter_map(|(id, chat)| {
+                let newest = chat.records.last().map(super::Record::point);
+                let point = match (newest, &chat.named) {
+                    (Some(a), Some(b)) if b.number > a.number => Some(b.clone()),
+                    (a, b) => a.or_else(|| b.clone()),
+                };
+                Some((id.clone(), chat.with.clone(), point?))
+            })
+            .collect();
+        let people = self
+            .people
+            .iter()
+            .filter_map(|(user, person)| {
+                let newest = person.newest()?.head();
+                let others = if person.claimed.is_some() {
+                    person.lists.len()
+                } else {
+                    person.lists.len() - 1
+                };
+                Some((
+                    user.clone(),
+                    person.claimed.clone().unwrap_or(newest),
+                    person.lists[..others].iter().map(List::head).collect(),
+                ))
+            })
+            .collect();
+        Note { chats, people }
+    }
+
+    /// 2.5, `Note`: a doubt travels in it.
+    pub(super) fn take_note(&mut self, note: Note) {
+        if !self.own.awaits_note {
+            return;
+        }
+        self.own.awaits_note = false;
+        self.drop_tasks(|action| *action == Action::FetchNote);
+        for (chat, with, record) in note.chats {
+            if record.number != 0 {
+                self.chat_entry(&chat, &with);
+                self.named_record(&chat, &record);
+            }
+        }
+        for (user, head, older) in note.people {
+            if user == self.own.user {
+                continue;
+            }
+            let person = self.person_entry(&user);
+            person.wanted.extend(older);
+            keep_newest(&mut person.wanted);
+            // Compared with the list gone by, not with any accepted one.
+            let newest = person.newest().cloned();
+            if newest.as_ref().is_some_and(|list| list.contains(&head)) {
+                continue;
+            }
+            if newest.is_some_and(|list| !head.after(&list.head())) {
+                person.restarts = bump(person.restarts);
+                let count = person.restarts;
+                person.wanted.push(head);
+                keep_newest(&mut person.wanted);
+                self.tell(Tell::StartedOver {
+                    user: user.clone(),
+                    count,
+                });
+            } else {
+                person.claim(&head);
+            }
+            self.task(Action::FetchLists { user });
+        }
+    }
+}
+
+fn keep_newest<T>(all: &mut Vec<T>) {
+    let over = all.len().saturating_sub(MAX_LISTS);
+    all.drain(..over);
+}
