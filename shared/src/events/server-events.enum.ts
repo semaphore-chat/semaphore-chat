@@ -150,8 +150,17 @@ export enum ServerEvents {
   // User Profile
   USER_PROFILE_UPDATED = 'userProfileUpdated',
 
+  // Encrypted DMs: device lists and own devices
+  /** A device of yours waits for a listed device to approve it (ids only). */
+  E2EE_DEVICE_WAITING = 'e2eeDeviceWaiting',
+  /** One of your devices was added to your list (ids only). */
+  E2EE_DEVICE_ADDED = 'e2eeDeviceAdded',
+  /** Someone you share a DM with changed their device list (ids only). */
+  E2EE_LIST_CHANGED = 'e2eeListChanged',
+
   // Egress
   EGRESS_SEGMENTS_READY = 'egressSegmentsReady',
   // A passthrough replay clip finished encoding (or failed); see replay/capture-async
   REPLAY_CLIP_READY = 'replayClipReady',
-  REPLAY_CLIP_FAILED = 'replayClipFailed',}
+  REPLAY_CLIP_FAILED = 'replayClipFailed',
+}

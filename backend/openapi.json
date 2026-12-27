@@ -643,16 +643,6 @@
             }
           }
         ],
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ApproveDeviceLinkRequestDto"
-              }
-            }
-          }
-        },
         "responses": {
           "204": {
             "description": ""
@@ -9369,6 +9359,215 @@
         ]
       }
     },
+    "/api/e2ee/me": {
+      "get": {
+        "operationId": "E2eeController_getMe",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EeMeResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "E2ee"
+        ]
+      }
+    },
+    "/api/e2ee/devices": {
+      "post": {
+        "operationId": "E2eeController_registerDevice",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterEeDeviceDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EeDeviceDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "E2ee"
+        ]
+      }
+    },
+    "/api/e2ee/lists": {
+      "post": {
+        "operationId": "E2eeController_createList",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateEeListDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EeListHeadDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "E2ee"
+        ]
+      },
+      "get": {
+        "operationId": "E2eeController_getLists",
+        "parameters": [
+          {
+            "name": "userIds",
+            "required": false,
+            "in": "query",
+            "description": "Comma-separated (or repeated) user ids whose lists to read. Only yourself and people whose DM you share are returned.",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EeDeviceListDto"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "E2ee"
+        ]
+      }
+    },
+    "/api/e2ee/lists/{userId}/entries": {
+      "post": {
+        "operationId": "E2eeController_addEntries",
+        "parameters": [
+          {
+            "name": "userId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddEeListEntriesDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EeListHeadDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "E2ee"
+        ]
+      }
+    },
     "/api/channels/community/{communityId}/permissions/me": {
       "get": {
         "operationId": "ChannelPermissionsController_getMyCommunityChannelPermissions",
@@ -12236,10 +12435,6 @@
           },
           "expiresInSeconds": {
             "type": "integer"
-          },
-          "deviceNote": {
-            "type": "string",
-            "description": "What the new device sent with its claim, if anything."
           }
         },
         "required": [
@@ -12248,17 +12443,6 @@
           "digits",
           "expiresInSeconds"
         ]
-      },
-      "ApproveDeviceLinkRequestDto": {
-        "type": "object",
-        "properties": {
-          "approvalNote": {
-            "type": "string",
-            "maxLength": 4096,
-            "description": "Opaque text for the new device: its poll returns it once approved.",
-            "pattern": "^[A-Za-z0-9_-]+$"
-          }
-        }
       },
       "ClaimDeviceLinkRequestDto": {
         "type": "object",
@@ -12283,12 +12467,6 @@
                 "$ref": "#/components/schemas/CodeChallengeMethod"
               }
             ]
-          },
-          "deviceNote": {
-            "type": "string",
-            "maxLength": 4096,
-            "description": "Opaque text for the signed-in device: the status it polls returns it.",
-            "pattern": "^[A-Za-z0-9_-]+$"
           }
         },
         "required": [
@@ -12349,10 +12527,6 @@
                 "$ref": "#/components/schemas/DeviceLinkPollStatus"
               }
             ]
-          },
-          "approvalNote": {
-            "type": "string",
-            "description": "With `approved`: what the signed-in device sent, if anything."
           }
         },
         "required": [
@@ -13393,9 +13567,9 @@
             "type": "boolean",
             "description": "A signed-in device can show a code that signs another one in\n(/auth/device-link). False when an admin switched it off; older servers\ndon't send it: apps treat that as false."
           },
-          "deviceLinkNotes": {
+          "encryptedDms": {
             "type": "boolean",
-            "description": "Signing in with a code passes on the two optional opaque texts:\n`deviceNote` (claim to status) and `approvalNote` (approve to poll).\nOlder servers don't send it and drop both."
+            "description": "Encrypted direct messages are available (/e2ee). False by default; older\nservers don't send it: apps treat that as false."
           },
           "passwordSignIn": {
             "type": "boolean",
@@ -13424,7 +13598,7 @@
           "desktopBrowserLogin",
           "appBrowserLogin",
           "deviceLinkSignIn",
-          "deviceLinkNotes",
+          "encryptedDms",
           "passwordSignIn",
           "oidc"
         ]
@@ -13480,6 +13654,10 @@
           "deviceLinkSignIn": {
             "type": "boolean",
             "description": "A signed-in device may show a code that signs another one in."
+          },
+          "encryptedDms": {
+            "type": "boolean",
+            "description": "Encrypted direct messages are available."
           }
         },
         "required": [
@@ -13494,7 +13672,8 @@
           "vapidPublicKey",
           "vapidSubject",
           "passwordSignIn",
-          "deviceLinkSignIn"
+          "deviceLinkSignIn",
+          "encryptedDms"
         ]
       },
       "UpdateInstanceSettingsDto": {
@@ -13531,6 +13710,10 @@
           "deviceLinkSignIn": {
             "type": "boolean",
             "description": "A signed-in device may show a code that signs another one in."
+          },
+          "encryptedDms": {
+            "type": "boolean",
+            "description": "Encrypted direct messages are available."
           }
         }
       },
@@ -13828,11 +14011,6 @@
           "slowmodeSeconds": {
             "type": "integer"
           },
-          "voiceBitrateKbps": {
-            "type": "integer",
-            "nullable": true,
-            "description": "Voice channels: microphone bitrate in kbps; null = the client's default."
-          },
           "preset": {
             "description": "Display label for the permission preset (enforcement uses overwrites).",
             "allOf": [
@@ -13862,7 +14040,6 @@
           "type",
           "position",
           "slowmodeSeconds",
-          "voiceBitrateKbps",
           "preset",
           "id",
           "name",
@@ -13882,13 +14059,6 @@
           "position": {
             "type": "integer",
             "minimum": 0
-          },
-          "voiceBitrateKbps": {
-            "type": "integer",
-            "nullable": true,
-            "description": "Voice channels: the bitrate, in kbps, everyone's microphone is sent at.\n`null` goes back to each client's own default.",
-            "minimum": 8,
-            "maximum": 384
           },
           "name": {
             "type": "string",
@@ -13942,9 +14112,10 @@
         "type": "string",
         "enum": [
           "approveApp",
-          "makeCode"
+          "makeCode",
+          "e2eeList"
         ],
-        "description": "`confirm`: the one thing this sign-in can then prove. `approveApp` (the default) is `POST /auth/desktop/authorize`, `makeCode` is `POST /auth/device-link`."
+        "description": "`confirm`: the one thing this sign-in can then prove. `approveApp` (the default) is `POST /auth/desktop/authorize`, `makeCode` is `POST /auth/device-link`, `e2eeList` is `POST /e2ee/lists` with a higher generation."
       },
       "OidcStartLinkedRequestDto": {
         "type": "object",
@@ -13967,7 +14138,7 @@
             "description": "`confirm`: PKCE S256 challenge of the app to approve, or, for a sign-in code, the random `proofNonce`."
           },
           "confirmFor": {
-            "description": "`confirm`: the one thing this sign-in can then prove. `approveApp` (the default) is `POST /auth/desktop/authorize`, `makeCode` is `POST /auth/device-link`.",
+            "description": "`confirm`: the one thing this sign-in can then prove. `approveApp` (the default) is `POST /auth/desktop/authorize`, `makeCode` is `POST /auth/device-link`, `e2eeList` is `POST /e2ee/lists` with a higher generation.",
             "allOf": [
               {
                 "$ref": "#/components/schemas/OidcProofPurpose"
@@ -18048,6 +18219,255 @@
           "readAt"
         ]
       },
+      "EeDeviceListDto": {
+        "type": "object",
+        "properties": {
+          "userId": {
+            "type": "string"
+          },
+          "generation": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4294967295
+          },
+          "number": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4294967295
+          },
+          "entries": {
+            "type": "string",
+            "description": "All entries, base64url without padding."
+          },
+          "head": {
+            "type": "string",
+            "description": "The 40-byte head, base64url without padding."
+          },
+          "identity": {
+            "type": "string",
+            "description": "The 32-byte identity, base64url without padding."
+          }
+        },
+        "required": [
+          "userId",
+          "generation",
+          "number",
+          "entries",
+          "head",
+          "identity"
+        ]
+      },
+      "EeDeviceStatus": {
+        "type": "string",
+        "enum": [
+          "waiting",
+          "listed",
+          "removed",
+          "replaced"
+        ]
+      },
+      "EeDeviceDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The device id (UUID text)."
+          },
+          "userId": {
+            "type": "string"
+          },
+          "role": {
+            "type": "number",
+            "enum": [
+              1,
+              2
+            ]
+          },
+          "signKey": {
+            "type": "string",
+            "description": "The device's sign key, base64url without padding."
+          },
+          "sealKey": {
+            "type": "string",
+            "description": "The device's seal key, base64url without padding."
+          },
+          "status": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EeDeviceStatus"
+              }
+            ]
+          },
+          "sessionId": {
+            "type": "string",
+            "nullable": true,
+            "description": "The session that registered or last used this device."
+          },
+          "lastUsedAt": {
+            "type": "string",
+            "nullable": true,
+            "format": "date-time",
+            "description": "When this device was last seen."
+          }
+        },
+        "required": [
+          "id",
+          "userId",
+          "role",
+          "signKey",
+          "sealKey",
+          "status",
+          "sessionId",
+          "lastUsedAt"
+        ]
+      },
+      "EeMeResponseDto": {
+        "type": "object",
+        "properties": {
+          "lists": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EeDeviceListDto"
+            }
+          },
+          "devices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EeDeviceDto"
+            }
+          },
+          "now": {
+            "type": "integer",
+            "description": "The server time in seconds since 1970."
+          },
+          "sealed": {
+            "type": "boolean",
+            "description": "Whether anything was sealed yet (always false until sealed keys exist)."
+          }
+        },
+        "required": [
+          "lists",
+          "devices",
+          "now",
+          "sealed"
+        ]
+      },
+      "RegisterEeDeviceDto": {
+        "type": "object",
+        "properties": {
+          "role": {
+            "enum": [
+              1,
+              2
+            ],
+            "type": "number",
+            "default": 1,
+            "description": "1 = app device, 2 = recovery key."
+          },
+          "signKey": {
+            "type": "string",
+            "description": "The device's Ed25519 sign key, base64url without padding."
+          },
+          "sealKey": {
+            "type": "string",
+            "description": "The device's X25519 seal key, base64url without padding."
+          },
+          "consent": {
+            "type": "string",
+            "description": "Its consent for the current list, base64url without padding (64 bytes, 86 characters). Required unless the list already lists this device with these keys."
+          }
+        },
+        "required": [
+          "signKey",
+          "sealKey"
+        ]
+      },
+      "CreateEeListDto": {
+        "type": "object",
+        "properties": {
+          "entries": {
+            "type": "string",
+            "maxLength": 3167574,
+            "description": "The whole list: all entries one after another, base64url without padding."
+          },
+          "password": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "The account's password. Needed when a list already exists and this one has a higher generation. Either this or oidcFlow."
+          },
+          "oidcFlow": {
+            "type": "string",
+            "description": "Instead of the password: the `flow` of a `confirm` sign-in at the provider made with `confirmFor: e2eeList` for `proofNonce`, in this session, in the last 5 minutes."
+          },
+          "proofNonce": {
+            "type": "string",
+            "description": "With `oidcFlow`: the 43 random base64url characters the sign-in was started with, as its `codeChallenge`."
+          }
+        },
+        "required": [
+          "entries"
+        ]
+      },
+      "EeListHeadDto": {
+        "type": "object",
+        "properties": {
+          "userId": {
+            "type": "string"
+          },
+          "generation": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4294967295
+          },
+          "number": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4294967295
+          },
+          "head": {
+            "type": "string",
+            "description": "The 40-byte head, base64url without padding."
+          }
+        },
+        "required": [
+          "userId",
+          "generation",
+          "number",
+          "head"
+        ]
+      },
+      "AddEeListEntriesDto": {
+        "type": "object",
+        "properties": {
+          "generation": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4294967295,
+            "description": "The generation of the stored list these entries continue."
+          },
+          "from": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4294967295,
+            "description": "The number of the first entry in `entries` (1-based)."
+          },
+          "entries": {
+            "minItems": 1,
+            "maxItems": 200,
+            "description": "Entries to add, each base64url without padding. At most 200. They must continue the stored list.",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 3094
+            }
+          }
+        },
+        "required": [
+          "generation",
+          "from",
+          "entries"
+        ]
+      },
       "ChannelCapabilitiesDto": {
         "type": "object",
         "properties": {
@@ -21253,6 +21673,28 @@
           "bio"
         ]
       },
+      "EeDevicePayloadDto": {
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "deviceId"
+        ]
+      },
+      "EeListChangedPayloadDto": {
+        "type": "object",
+        "properties": {
+          "userId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "userId"
+        ]
+      },
       "SendThreadReplyDto": {
         "type": "object",
         "properties": {
@@ -21415,6 +21857,7 @@
           "DEVICE_LINK_OFF",
           "DEVICE_LINK_USED",
           "DEVICE_LINK_EXPIRED",
+          "E2EE_OFF",
           "CUSTOM_LINK_TAKEN",
           "CUSTOM_LINK_NO_SIGN_UP"
         ]

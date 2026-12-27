@@ -55,6 +55,7 @@ import { MetricsModule } from './metrics/metrics.module';
 import { HttpThrottlerGuard } from './throttler/http-throttler.guard';
 import { JwtAuthGuard } from './auth/jwt-auth.guard';
 import { JobsModule } from './jobs/jobs.module';
+import { E2eeModule } from './e2ee/e2ee.module';
 
 @Module({
   imports: [
@@ -78,6 +79,7 @@ import { JobsModule } from './jobs/jobs.module';
     ReadReceiptsModule,
     NotificationsModule,
     PushNotificationsModule,
+    E2eeModule,
     ThrottlerModule.forRootAsync({
       imports: [RedisModule],
       inject: [ConfigService, REDIS_CLIENT],

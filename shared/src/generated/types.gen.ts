@@ -807,6 +807,14 @@ export type UserProfileUpdatedPayloadDto = {
     bio: string | null;
 };
 
+export type EeDevicePayloadDto = {
+    deviceId: string;
+};
+
+export type EeListChangedPayloadDto = {
+    userId: string;
+};
+
 export type SubscribeAllResultDto = {
     /**
      * False when joining failed part way: some rooms are missing, so the client

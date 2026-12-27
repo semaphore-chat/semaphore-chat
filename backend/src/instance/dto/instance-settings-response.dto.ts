@@ -38,6 +38,9 @@ export class InstanceSettingsResponseDto implements InstanceSettings {
   /** A signed-in device may show a code that signs another one in. */
   deviceLinkSignIn: boolean;
 
+  /** Encrypted direct messages are available. */
+  encryptedDms: boolean;
+
   constructor(partial: Partial<InstanceSettingsResponseDto>) {
     Object.assign(this, partial);
   }

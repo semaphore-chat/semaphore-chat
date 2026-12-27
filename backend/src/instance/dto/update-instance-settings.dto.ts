@@ -34,6 +34,11 @@ export class UpdateInstanceSettingsDto {
   @IsBoolean()
   deviceLinkSignIn?: boolean;
 
+  /** Encrypted direct messages are available. */
+  @IsOptional()
+  @IsBoolean()
+  encryptedDms?: boolean;
+
   @ApiProperty({
     enum: RegistrationModeValues,
     enumName: 'RegistrationMode',

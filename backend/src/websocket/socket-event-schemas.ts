@@ -69,6 +69,8 @@ import {
   SessionTerminatedPayloadDto,
   SubscribeAllResultDto,
   DesktopSignInPayloadDto,
+  EeDevicePayloadDto,
+  EeListChangedPayloadDto,
   TimeoutRemovedPayloadDto,
   TokenExpiringPayloadDto,
   UserBannedPayloadDto,
@@ -179,6 +181,9 @@ export const SERVER_EVENT_SCHEMAS = {
   [ServerEvents.ROLE_UNASSIGNED]: RoleUnassignedPayloadDto,
   [ServerEvents.INSTANCE_ROLES_UPDATED]: InstanceRolesUpdatedPayloadDto,
   [ServerEvents.USER_PROFILE_UPDATED]: UserProfileUpdatedPayloadDto,
+  [ServerEvents.E2EE_DEVICE_WAITING]: EeDevicePayloadDto,
+  [ServerEvents.E2EE_DEVICE_ADDED]: EeDevicePayloadDto,
+  [ServerEvents.E2EE_LIST_CHANGED]: EeListChangedPayloadDto,
 } satisfies Record<ServerEvents, Type<unknown>>;
 
 export const CLIENT_EVENT_SCHEMAS = {
