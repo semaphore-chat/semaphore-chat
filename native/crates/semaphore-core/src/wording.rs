@@ -657,6 +657,26 @@ pub const CUSTOM_LINK_NOTE_CLOSED: &str = "This server isn't taking new accounts
 pub const CUSTOM_LINK_NO_ACCOUNT_INVITE_ONLY: &str =
     "No account yet? Ask someone on this server for an invite link.";
 
+/// The community settings card for the custom link, and its dialogs.
+pub const CUSTOM_LINK_TITLE: &str = "Custom link";
+pub const CUSTOM_LINK_LOADING: &str = "Loading the custom link";
+pub const CUSTOM_LINK_LOAD_FAILED: &str = "Couldn't load the custom link.";
+pub const CUSTOM_LINK_SET: &str = "Set a custom link";
+pub const CUSTOM_LINK_CHANGE_TITLE: &str = "Change the custom link";
+pub const CUSTOM_LINK_FIELD: &str = "Link name";
+pub const CUSTOM_LINK_EXAMPLE: &str = "our-name";
+pub const CUSTOM_LINK_HELPER: &str = "3 to 32 characters: letters, numbers and hyphens.";
+pub const CUSTOM_LINK_SAVE: &str = "Save link";
+pub const CUSTOM_LINK_TAKEN: &str = "That name is taken. Try another.";
+pub const CUSTOM_LINK_SAVE_FAILED: &str = "Couldn't save the link. Try again.";
+pub const CUSTOM_LINK_SAVED: &str = "Custom link saved";
+pub const CUSTOM_LINK_COPY: &str = "Copy link";
+pub const CUSTOM_LINK_COPY_FAILED: &str = "Couldn't copy the link. Select it and copy it instead.";
+pub const CUSTOM_LINK_TURN_OFF_TITLE: &str = "Turn off the custom link?";
+pub const CUSTOM_LINK_TURN_OFF: &str = "Turn off link";
+pub const CUSTOM_LINK_TURN_OFF_FAILED: &str = "Couldn't turn off the link. Try again.";
+pub const CUSTOM_LINK_TURNED_OFF: &str = "Custom link turned off";
+
 /// The note under a community's custom link, by the server's registration mode. A sign-in provider
 /// may make accounts in every mode, so with one the note doesn't say who has an account.
 pub fn custom_link_note(mode: RegistrationMode, has_provider: bool) -> String {

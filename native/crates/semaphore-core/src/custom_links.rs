@@ -49,6 +49,30 @@ pub fn custom_link_note(mode: RegistrationMode, has_provider: bool) -> String {
     wording::custom_link_note(mode, has_provider)
 }
 
+/// The settings card's note: what the link's own `allows_sign_up` says wins over the mode this
+/// app last read (which may be old, or not read yet).
+pub fn custom_link_card_note(
+    allows_sign_up: bool,
+    mode: RegistrationMode,
+    has_provider: bool,
+) -> String {
+    let mode = if allows_sign_up {
+        RegistrationMode::Open
+    } else {
+        custom_link_mode_without_sign_up(mode)
+    };
+    wording::custom_link_note(mode, has_provider)
+}
+
+/// The mode to word a link that doesn't take new accounts by: "open" there is an old reading of
+/// the server, and reads as invite-only.
+pub fn custom_link_mode_without_sign_up(mode: RegistrationMode) -> RegistrationMode {
+    match mode {
+        RegistrationMode::Open => RegistrationMode::InviteOnly,
+        mode => mode,
+    }
+}
+
 pub fn custom_link_change_warning(old: &str) -> String {
     wording::custom_link_change_warning(old)
 }
