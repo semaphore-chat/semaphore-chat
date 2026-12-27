@@ -89,7 +89,7 @@ class LoungeSettler(
                     ),
                 ) ?: return@collect
                 // The stack as it was read: another change in between settles on its own turn.
-                navigator.pushIf(stack, next)
+                navigator.pushOver(stack, next)
             }
     }
 
