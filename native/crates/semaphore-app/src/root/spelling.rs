@@ -109,13 +109,17 @@ impl AppRoot {
             .map(|screen| screen.read(cx).language())
     }
 
-    /// Signed in: the device's settings into the tab, the words kept on this device for this
-    /// account into core (words an earlier build kept here, sent to the server once), and the dictionary read.
-    pub(super) fn start_dictionary(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn refresh_language_tab(&self, cx: &mut Context<Self>) {
         if let Some(tab) = self.language_tab(cx) {
             let state = language_state(self.settings.get());
             tab.update(cx, |tab, cx| tab.set_state(state, cx));
         }
+    }
+
+    /// Signed in: the device's settings into the tab, the words kept on this device for this
+    /// account into core (words an earlier build kept here, sent to the server once), and the dictionary read.
+    pub(super) fn start_dictionary(&mut self, cx: &mut Context<Self>) {
+        self.refresh_language_tab(cx);
         if let (Some(core), Some(key)) = (self.core(cx), self.media_account_key(cx)) {
             let words = self
                 .settings

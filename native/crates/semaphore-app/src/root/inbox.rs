@@ -35,7 +35,7 @@ use semaphore_ui::nav::{DeepLink, Route};
 use semaphore_ui::notifications::{
     ChannelNotifyMenu, NotificationCenter, NotificationSettingsSection, SettingsEvent,
 };
-use semaphore_ui::shell::lounge::{DmAside, InboxLeft, InboxTab};
+use semaphore_ui::shell::lounge::{DmAside, InboxLeft, InboxLeftEvent, InboxTab};
 use semaphore_ui::shell::{RouteSidebarProps, RouteSidebarSlot};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -244,12 +244,20 @@ impl AppRoot {
         centre.update(cx, |centre, cx| centre.set_clock(time.now, cx));
         let mut subscriptions = self.server_root.update(cx, |_, cx| {
             vec![
-                cx.subscribe_in(&inbox, window, ServerRoot::on_inbox_left),
                 cx.subscribe_in(&aside, window, ServerRoot::on_dm_aside),
                 cx.subscribe_in(&centre, window, ServerRoot::on_centre),
                 cx.subscribe_in(&level, window, ServerRoot::on_level),
             ]
         });
+        // The list may show every server's rows: the app sends each to its own.
+        let from = self.server_id(cx);
+        subscriptions.push(cx.subscribe_in(
+            &inbox,
+            window,
+            move |this, list, event: &InboxLeftEvent, window, cx| {
+                this.on_inbox_event(&from, list, event, window, cx)
+            },
+        ));
         // The header's buttons start calls and dialogs of the app's.
         subscriptions.push(cx.subscribe_in(&header, window, Self::on_dm_header));
         self.server_root
@@ -270,6 +278,7 @@ impl AppRoot {
             .update(cx, |server, cx| server.refresh_dms(cx));
         self.server_root
             .update(cx, |server, cx| server.refresh_level_default(cx));
+        self.push_inbox(cx);
 
         let root = cx.entity().downgrade();
         Rc::new(
@@ -318,6 +327,9 @@ impl AppRoot {
         if let Some(inbox) = self.server_root.read(cx).inbox.inbox.clone() {
             inbox.update(cx, |inbox, cx| inbox.set_tab(InboxTab::All, cx));
         }
+        // Opened afresh: the list goes from the top.
+        self.several.inbox.shown_to = None;
+        self.show_inbox_tab(InboxTab::All, cx);
     }
 
     /// The right island a conversation brings: its 1:1's profile, or its group's members.
@@ -434,6 +446,9 @@ impl AppRoot {
                     inbox.set_selected(None, cx);
                 }
             });
+        }
+        if let Some(tab) = tab {
+            self.show_inbox_tab(tab, cx);
         }
         self.server_root
             .update(cx, |server, cx| server.refresh_aside(cx));
@@ -698,6 +713,9 @@ impl AppRoot {
         let mut overlays: Vec<AnyElement> = Vec::new();
         if let Some(dialog) = &self.server_root.read(cx).inbox.create_dm {
             overlays.push(dialog.clone().into_any_element());
+        }
+        if let Some(new) = &self.several.new_message {
+            overlays.push(new.dialog.clone().into_any_element());
         }
         overlays
     }

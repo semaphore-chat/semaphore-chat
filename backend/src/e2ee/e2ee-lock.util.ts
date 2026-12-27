@@ -1,14 +1,22 @@
 import { Prisma } from '@prisma/client';
 
 /**
- * Row locks for the encrypted-DM device lists and devices.
+ * Row locks for the encrypted-DM device lists, devices, keys and records.
  *
- * Every path that changes a person's list or devices takes, in this order:
- * that person's User row (FOR NO KEY UPDATE), then their newest
+ * Lists and devices: every path that changes a person's list or devices takes,
+ * in this order, that person's User row (FOR NO KEY UPDATE), then their newest
  * E2eeDeviceList row (FOR UPDATE). Taking the User row first serializes two
  * first lists and account deletion, which locks the User row FOR UPDATE; the
  * list row then serializes entries for one generation. The list row is read
  * again through the locked select, never reused from before the lock.
+ *
+ * Keys of a DM: every path that stores or checks sending keys takes, in this
+ * order, the DirectMessageGroup row (FOR SHARE), both people's User rows in
+ * user id order (FOR NO KEY UPDATE), then their newest E2eeDeviceList rows in
+ * user id order (FOR UPDATE). Records take the DM row FOR UPDATE, and list
+ * changes take the User and list rows, so all of them serialize with a key
+ * upload in this order. Paths that touch only the caller's own User row and
+ * list take that same order.
  */
 export async function lockUserForE2ee(
   tx: Prisma.TransactionClient,
@@ -44,4 +52,37 @@ export async function lockNewestE2eeList(
     LIMIT 1
     FOR UPDATE`;
   return rows[0] ?? null;
+}
+
+/**
+ * Lock a DM row (FOR SHARE) before the people's User and list rows. A record
+ * change locks it FOR UPDATE, so a key upload waits for it or the reverse.
+ */
+export async function lockDirectMessageForE2ee(
+  tx: Prisma.TransactionClient,
+  dmId: string,
+): Promise<boolean> {
+  const rows = await tx.$queryRaw<{ id: string }[]>`
+    SELECT "id" FROM "DirectMessageGroup" WHERE "id" = ${dmId} FOR SHARE`;
+  return rows.length > 0;
+}
+
+/**
+ * Lock each person's User row in user id order, then each newest list row in
+ * user id order. Returns the locked list rows by user id, or null when a User
+ * row is gone.
+ */
+export async function lockE2eeUsersAndLists(
+  tx: Prisma.TransactionClient,
+  userIds: readonly string[],
+): Promise<Map<string, LockedE2eeListRow | null> | null> {
+  const ordered = [...new Set(userIds)].sort();
+  for (const userId of ordered) {
+    if (!(await lockUserForE2ee(tx, userId))) return null;
+  }
+  const lists = new Map<string, LockedE2eeListRow | null>();
+  for (const userId of ordered) {
+    lists.set(userId, await lockNewestE2eeList(tx, userId));
+  }
+  return lists;
 }

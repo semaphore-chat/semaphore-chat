@@ -284,6 +284,8 @@ impl ServerRoot {
                 )
             }),
             InboxLeftEvent::Retry => core.retry_failed(),
+            // The app sends a row's doing to its server before it gets here.
+            InboxLeftEvent::On { .. } => {}
         }
     }
 
@@ -394,6 +396,8 @@ impl ServerRoot {
                     },
                 );
             }
+            // One server's dialog has no other to choose.
+            CreateDmEvent::Server(_) => {}
             CreateDmEvent::Cancel => {
                 self.inbox.create_dm = None;
                 cx.notify();

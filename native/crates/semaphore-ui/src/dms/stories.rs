@@ -348,6 +348,23 @@ fn create_story(
     dialog_framed(dialog.into(), cx)
 }
 
+/// "New message" with two servers: which one is asked first.
+fn servers_story(long: bool, window: &mut Window, cx: &mut App) -> AnyView {
+    let choices: Vec<_> = crate::stories::story_servers(
+        &[semaphore_core::servers::merge::ServerState::Online; 2],
+        long,
+    )
+    .into_iter()
+    .map(|(status, _)| (status.id, status.name))
+    .collect();
+    let dialog = cx.new(|cx| {
+        let mut dialog = CreateDmDialog::new(window, cx);
+        dialog.set_servers(&choices, &choices[usize::from(long)].0, window, cx);
+        dialog
+    });
+    dialog_framed(dialog.into(), cx)
+}
+
 fn found_people() -> Found {
     Found::Ready(vec![ava(), ben(), cleo(), dev(), long_user()])
 }
@@ -514,6 +531,12 @@ pub fn stories() -> Vec<Story> {
                 window,
                 cx,
             )
+        }),
+        Story::new("dms-create-servers", |_, window, cx| {
+            servers_story(false, window, cx)
+        }),
+        Story::new("dms-create-servers-long-names", |_, window, cx| {
+            servers_story(true, window, cx)
         }),
         Story::new("dms-in-shell", in_shell),
     ]

@@ -10,6 +10,15 @@ use super::{Pin, ServerId, scoped_tag};
 use crate::friends::{FriendsList, FriendsTab, friends_list, online_count};
 use crate::inbox::{InboxRow, InboxTab, inbox_rows};
 use crate::model::{CommunityRow, DmList, FriendsView, InboxUnread, LoadState, NotificationList};
+use std::borrow::Cow;
+
+/// The settings list's group for what belongs to the app, not to one server.
+pub const THIS_APP: &str = "This app";
+
+/// What the Appearance page says with several servers: one theme, from the first server's account.
+pub fn appearance_source(name: &str) -> String {
+    format!("Colors follow your account on {name}.")
+}
 
 /// The most communities the dock holds.
 pub const DOCK_PINS: usize = 6;
@@ -20,6 +29,8 @@ pub enum ServerState {
     /// Unreachable: what was loaded stays.
     Offline,
     SignedOut,
+    /// Runs a version older than this app works with: not asked again until it is updated.
+    TooOld,
 }
 
 impl ServerState {
@@ -29,6 +40,7 @@ impl ServerState {
             ServerState::Online => None,
             ServerState::Offline => Some("Reconnecting"),
             ServerState::SignedOut => Some("Signed out"),
+            ServerState::TooOld => Some("Needs an update"),
         }
     }
 }
@@ -76,8 +88,15 @@ fn notice(servers: &[&ServerStatus], failed: &[ServerId]) -> Option<String> {
         .filter(|server| failed.contains(&server.id))
         .map(|server| server.name.as_str())
         .collect();
+    let too_old = servers.iter().filter(|s| s.state == ServerState::TooOld);
+    let needs = if too_old.count() == 1 {
+        "needs"
+    } else {
+        "need"
+    };
     let lines: Vec<String> = [
         names(ServerState::Offline).map(|names| format!("Can't reach {names}.")),
+        names(ServerState::TooOld).map(|names| format!("{names} {needs} an update.")),
         names(ServerState::SignedOut).map(|names| format!("Signed out of {names}.")),
         (!failed.is_empty()).then(|| format!("Can't load {}.", name_list(&failed))),
     ]
@@ -263,6 +282,21 @@ pub struct ServerFriends {
     pub view: FriendsView,
 }
 
+impl ServerFriends {
+    /// Its lists as they may be shown: nobody on a server that can't be reached is known to be
+    /// online.
+    pub fn shown(&self) -> Cow<'_, FriendsView> {
+        if self.server.state == ServerState::Online {
+            return Cow::Borrowed(&self.view);
+        }
+        let mut view = self.view.clone();
+        for row in &mut view.friends {
+            (row.online, row.idle) = (false, false);
+        }
+        Cow::Owned(view)
+    }
+}
+
 /// One server's part of the friends page.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FriendsGroup {
@@ -291,7 +325,7 @@ pub fn merge_friends(tab: FriendsTab, query: &str, servers: &[ServerFriends]) ->
     let sum = |count: fn(&FriendsView) -> u32| {
         servers
             .iter()
-            .fold(0u32, |sum, s| sum.saturating_add(count(&s.view)))
+            .fold(0u32, |sum, s| sum.saturating_add(count(&s.shown())))
     };
     MergedFriends {
         groups: servers
@@ -300,7 +334,7 @@ pub fn merge_friends(tab: FriendsTab, query: &str, servers: &[ServerFriends]) ->
                 server: source.server.id.clone(),
                 name: source.server.name.clone(),
                 state: source.view.state.clone(),
-                list: friends_list(&source.view, tab, query),
+                list: friends_list(&source.shown(), tab, query),
             })
             .collect(),
         state: combined_load(servers.iter().map(|s| (s.server.state, &s.view.state))),

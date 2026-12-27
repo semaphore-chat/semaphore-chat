@@ -261,6 +261,14 @@ pub mod enums {
     }
 
     tolerant_string_enum! {
+        /// `EeKeySealStatus`: Whether the seal was stored now, was already there, or the key is unknown.
+        EeKeySealStatus {
+            Stored = "stored",
+            Present = "present",
+        }
+    }
+
+    tolerant_string_enum! {
         /// `ErrorCode`
         ErrorCode {
             BadRequest = "BAD_REQUEST",
@@ -315,6 +323,7 @@ pub mod enums {
             E2EeOff = "E2EE_OFF",
             CustomLinkTaken = "CUSTOM_LINK_TAKEN",
             CustomLinkNoSignUp = "CUSTOM_LINK_NO_SIGN_UP",
+            E2EeKeyStale = "E2EE_KEY_STALE",
         }
     }
 
@@ -4751,6 +4760,73 @@ pub mod types {
         #[serde(rename = "deviceId")]
         pub device_id: ::std::string::String,
     }
+    ///`EeHandoverDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct EeHandoverDto {
+        #[serde(rename = "createdAt")]
+        pub created_at: ::jiff::Timestamp,
+        #[serde(rename = "deviceId")]
+        pub device_id: ::std::string::String,
+        ///The handover note, base64url without padding.
+        pub note: ::std::string::String,
+    }
+    ///`EeKeyDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct EeKeyDto {
+        ///The header, base64url without padding.
+        pub header: ::std::string::String,
+        ///The key ref, base64url without padding.
+        #[serde(rename = "ref")]
+        pub ref_: ::std::string::String,
+        ///The seals for the caller’s own devices.
+        pub seals: ::std::vec::Vec<EeSealedKeyDto>,
+    }
+    ///`EeKeyHeaderDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct EeKeyHeaderDto {
+        ///The header, base64url without padding.
+        pub header: ::std::string::String,
+        ///The key ref, base64url without padding.
+        #[serde(rename = "ref")]
+        pub ref_: ::std::string::String,
+    }
+    ///`EeKeyRefSealDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct EeKeyRefSealDto {
+        ///The key ref, base64url without padding.
+        #[serde(rename = "keyRef")]
+        pub key_ref: ::std::string::String,
+        ///The sealed sending key, base64url without padding (81 bytes, 108 characters).
+        pub sealed: ::std::string::String,
+    }
+    ///`EeKeySealDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct EeKeySealDto {
+        ///The device id this seal is for.
+        pub device: ::std::string::String,
+        ///The sealed sending key, base64url without padding (81 bytes, 108 characters).
+        pub sealed: ::std::string::String,
+        ///The user whose active device this seal is for.
+        pub user: ::uuid::Uuid,
+    }
+    ///`EeKeySealResultDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct EeKeySealResultDto {
+        ///The key ref, base64url without padding.
+        #[serde(rename = "ref")]
+        pub ref_: ::std::string::String,
+        ///Whether the seal was stored now, was already there, or the key is unknown.
+        pub status: semaphore_wire::enums::EeKeySealStatus,
+    }
+    ///`EeKeyStoredDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct EeKeyStoredDto {
+        ///The header, base64url without padding.
+        pub header: ::std::string::String,
+        ///The key ref, base64url without padding.
+        #[serde(rename = "ref")]
+        pub ref_: ::std::string::String,
+    }
     ///`EeListChangedPayloadDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct EeListChangedPayloadDto {
@@ -4783,6 +4859,13 @@ pub mod types {
         pub now: i64,
         ///Whether anything was sealed yet (always false until sealed keys exist).
         pub sealed: bool,
+    }
+    ///`EeSealedKeyDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct EeSealedKeyDto {
+        pub device: ::std::string::String,
+        ///The sealed sending key, base64url without padding.
+        pub sealed: ::std::string::String,
     }
     ///`EgressSegmentsReadyPayloadDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
@@ -7264,6 +7347,76 @@ pub mod types {
         pub approval_note: ::std::option::Option<::std::string::String>,
         pub status: semaphore_wire::enums::DeviceLinkPollStatus,
     }
+    ///`PostEeKeyDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct PostEeKeyDto {
+        ///The calling device id.
+        pub device: ::std::string::String,
+        ///The direct message group id.
+        pub dm: ::uuid::Uuid,
+        ///The sending key header, base64url without padding.
+        pub header: PostEeKeyDtoHeader,
+        ///One seal for every active entry of both device lists, base64url without padding.
+        pub seals: ::std::vec::Vec<EeKeySealDto>,
+    }
+    ///The sending key header, base64url without padding.
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct PostEeKeyDtoHeader(::std::string::String);
+    impl ::std::ops::Deref for PostEeKeyDtoHeader {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<PostEeKeyDtoHeader> for ::std::string::String {
+        fn from(value: PostEeKeyDtoHeader) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for PostEeKeyDtoHeader {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 3128usize {
+                return Err("longer than 3128 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for PostEeKeyDtoHeader {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for PostEeKeyDtoHeader {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for PostEeKeyDtoHeader {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+    ///`PostEeKeySealsDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct PostEeKeySealsDto {
+        ///The own device the seals are for.
+        pub device: ::std::string::String,
+        ///One to 300 seals for the target device.
+        pub seals: ::std::vec::Vec<EeKeyRefSealDto>,
+    }
     ///`PresenceOnlineDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Default)]
     pub struct PresenceOnlineDto {
@@ -7479,6 +7632,62 @@ pub mod types {
     pub struct PushSubscriptionKeys {
         pub auth: ::std::string::String,
         pub p256dh: ::std::string::String,
+    }
+    ///`PutEeHandoverDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct PutEeHandoverDto {
+        ///The handover note, base64url without padding.
+        pub note: PutEeHandoverDtoNote,
+    }
+    ///The handover note, base64url without padding.
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct PutEeHandoverDtoNote(::std::string::String);
+    impl ::std::ops::Deref for PutEeHandoverDtoNote {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<PutEeHandoverDtoNote> for ::std::string::String {
+        fn from(value: PutEeHandoverDtoNote) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for PutEeHandoverDtoNote {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 80259usize {
+                return Err("longer than 80259 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for PutEeHandoverDtoNote {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for PutEeHandoverDtoNote {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for PutEeHandoverDtoNote {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
     }
     ///`ReactionAddedPayloadDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
