@@ -29,9 +29,9 @@ pub use community_left::{
     ChannelItem, ChannelSection, CommunityHeader, CommunityLeft, CommunityLeftAccess,
 };
 pub use dock::{DockCommunity, DockCurrent, DockPin, DockRest, DockStatus, ShellDock};
-pub use entrance_sound::{EntranceDialogEvent, EntranceSoundDialog};
 #[cfg(feature = "stories")]
 pub(crate) use entrance_sound::stories as entrance_stories;
+pub use entrance_sound::{EntranceDialogEvent, EntranceSoundDialog};
 pub use inbox::{
     DmAside, DmAsideEvent, DmAsideState, InboxCounts, InboxHome, InboxLeft, InboxLeftEvent,
     InboxLoad, InboxRow, InboxServer, InboxServers, InboxTab, MentionItem, badge_sum, dm_in_call,

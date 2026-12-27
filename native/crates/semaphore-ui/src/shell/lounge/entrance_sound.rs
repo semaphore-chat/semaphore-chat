@@ -344,10 +344,7 @@ mod stories {
         window: &mut Window,
         cx: &mut App,
     ) -> AnyView {
-        theme::apply(
-            ThemeInput::new(DEFAULT_BASE, mode, Intensity::Minimal),
-            cx,
-        );
+        theme::apply(ThemeInput::new(DEFAULT_BASE, mode, Intensity::Minimal), cx);
         let dialog = cx.new(|cx| {
             let mut dialog = EntranceSoundDialog::new(view, window, cx);
             dialog.set_playing(playing, cx);
@@ -392,10 +389,7 @@ mod stories {
                 long.note = entrance::note("The Extraordinarily Long Named Couch Co-op Society");
                 long
             }),
-            story!(
-                "entrance-sound-loading",
-                view(EntranceState::Loading, None)
-            ),
+            story!("entrance-sound-loading", view(EntranceState::Loading, None)),
             story!("entrance-sound-load-failed", {
                 let mut failed = view(EntranceState::Failed, None);
                 failed.error = error("The server didn't answer.");
@@ -413,10 +407,7 @@ mod stories {
                 "entrance-sound-no-right-stored",
                 view(EntranceState::NoRight, Some("s1"))
             ),
-            story!(
-                "entrance-sound-deleted",
-                view(EntranceState::Deleted, None)
-            ),
+            story!("entrance-sound-deleted", view(EntranceState::Deleted, None)),
             story!("entrance-sound-save-failed", {
                 let mut refused = view(EntranceState::Ready, Some("s1"));
                 refused.error = error("Forbidden");
