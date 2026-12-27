@@ -54,6 +54,17 @@ function ThisBrowser({ view }: { view: E2eeSnapshot }): JSX.Element | null {
   );
 }
 
+/** A row's end: the sign-out button, after "Answer" when there is a question. */
+function withAnswer(answer: JSX.Element | undefined, signOut: JSX.Element): JSX.Element {
+  if (!answer) return signOut;
+  return (
+    <Stack direction="row" gap="xs">
+      {answer}
+      {signOut}
+    </Stack>
+  );
+}
+
 export function SessionsSection(): JSX.Element {
   const view = useE2eeView();
   const { memory } = useE2eeSource();
@@ -150,27 +161,25 @@ export function SessionsSection(): JSX.Element {
                   secondary={[waiting && words.ROW_ASK, lastActive(session), reads && words.CAN_READ]
                     .filter(Boolean)
                     .join(' · ')}
-                  trailing={
-                    <Stack direction="row" gap="xs">
-                      {waiting && (
-                        <Button
-                          size="sm"
-                          aria-label={words.answerFor(session.deviceName)}
-                          onClick={() => memory.ask(waiting.id)}
-                        >
-                          {words.ANSWER}
-                        </Button>
-                      )}
-                      <IconButton
-                        icon="LogOut"
-                        label={`Sign out of ${session.deviceName}`}
-                        variant="ghost"
-                        loading={revoking === session.id}
-                        disabled={revoking !== null && revoking !== session.id}
-                        onClick={() => void signOut(session)}
-                      />
-                    </Stack>
-                  }
+                  trailing={withAnswer(
+                    waiting && (
+                      <Button
+                        size="sm"
+                        aria-label={words.answerFor(session.deviceName)}
+                        onClick={() => memory.ask(waiting.id)}
+                      >
+                        {words.ANSWER}
+                      </Button>
+                    ),
+                    <IconButton
+                      icon="LogOut"
+                      label={`Sign out of ${session.deviceName}`}
+                      variant="ghost"
+                      loading={revoking === session.id}
+                      disabled={revoking !== null && revoking !== session.id}
+                      onClick={() => void signOut(session)}
+                    />,
+                  )}
                 />
               );
             })}

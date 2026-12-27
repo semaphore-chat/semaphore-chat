@@ -14,10 +14,12 @@ import {
   subscribeE2ee,
   type E2eeSnapshot,
 } from '../e2ee/device';
+import { MAX_ACTIVE_APPS } from '../e2ee/rules';
+import { getAccessTokenUserId } from '../utils/tokenService';
 
 export type { E2eeSnapshot, E2eeWaiting } from '../e2ee/device';
 
-/** What this tab remembers until it is reloaded. */
+/** What this tab remembers about one user until it is reloaded. */
 export class QuestionMemory {
   /** Questions closed without an answer: they don't open by themselves again. */
   private closed = new Set<string>();
@@ -26,8 +28,10 @@ export class QuestionMemory {
   private version = 0;
   /** Devices said yes to that are not on the list yet, with their names. */
   readonly yes = new Map<string, string>();
-  /** Notices already shown. */
-  readonly shown = new Set<number>();
+  /** Devices said no to that may still be waiting: no yes is offered for them. */
+  readonly no = new Set<string>();
+  /** Notices already shown, by device of this browser and number: the numbers start over. */
+  readonly shown = new Set<string>();
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -73,13 +77,23 @@ export interface E2eeSource {
   memory: QuestionMemory;
 }
 
+let remembered = new QuestionMemory();
+let rememberedFor: string | null = null;
+
 const ENGINE: E2eeSource = {
   subscribe: subscribeE2ee,
   getSnapshot: getE2eeSnapshot,
   yes: e2eeYes,
   no: e2eeNo,
   dismiss: e2eeDismiss,
-  memory: new QuestionMemory(),
+  get memory() {
+    const user = getAccessTokenUserId();
+    if (user !== null && user !== rememberedFor) {
+      if (rememberedFor !== null) remembered = new QuestionMemory();
+      rememberedFor = user;
+    }
+    return remembered;
+  },
 };
 
 export const E2eeSourceContext = createContext<E2eeSource>(ENGINE);
@@ -94,4 +108,9 @@ export function useE2eeView(): E2eeSnapshot {
   const source = useE2eeSource();
   const snapshot = useSyncExternalStore(source.subscribe, source.getSnapshot);
   return snapshot.phase === 'follower' && snapshot.leader ? snapshot.leader : snapshot;
+}
+
+/** Whether my devices are as many as can be: then one has to go before another is added. */
+export function atDeviceLimit(view: E2eeSnapshot): boolean {
+  return view.devices.filter((device) => device.role === 'app').length >= MAX_ACTIVE_APPS;
 }

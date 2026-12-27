@@ -12,6 +12,7 @@ export const YES_BUTTON = "Yes, that's me";
 export const DOUBT = "Your devices don't agree. Check your devices in Settings, Sessions.";
 export const FULL = 'You already have 10 devices. Sign one out first, in Settings, Sessions.';
 export const FAILED = "Couldn't do that. Try again.";
+export const SIGNED_OUT_LATER = "That device will be signed out as soon as you're online again.";
 export const DENIED_TITLE = 'Signed out';
 export const DENIED_BODY = "That device is signed out and got nothing. If it wasn't you, change your password.";
 export const DONE = 'Done';

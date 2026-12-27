@@ -3,34 +3,64 @@
  * notices about devices that can read the encrypted chats. Nothing at all
  * while the server has encrypted chats off.
  */
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type JSX } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type JSX,
+  type KeyboardEvent,
+} from 'react';
 import { formatDistanceToNow } from 'date-fns';
 import { Alert, Button, Dialog, Icon, ListRow, Stack, Switch, Text, useToasts } from '../../../../kit';
-import { useE2eeSource, useE2eeView, type E2eeWaiting } from '../../../../data/e2eeDevices';
+import {
+  atDeviceLimit,
+  useE2eeSource,
+  useE2eeView,
+  type E2eeSnapshot,
+  type E2eeWaiting,
+} from '../../../../data/e2eeDevices';
 import * as words from '../../../../data/e2eeDeviceWords';
 import { useSessions, type SessionInfo } from '../../../../data/sessions';
+import { isModalOpen } from '../../../../utils/shortcuts';
 
 /** A new question takes no press this long: it must not open under a finger that is already pressing. */
 export const PRESS_GUARD_MS = 500;
 /** How long an accepted answer may take to show before it counts as failed. */
 const SETTLE_MS = 10_000;
+/** How long the question waits for the device's name before it opens without one. */
+export const NAME_WAIT_MS = 2_000;
 
-/** Whether a dialog or a sheet is on the page: the question waits for it to go. Looks only while `asked`. */
+/** Whether a dialog, a sheet or a menu is on the page: the question waits for it to go. Looks only while `asked`. */
 function useModalOnPage(asked: boolean): boolean {
   const subscribe = useCallback(
     (changed: () => void) => {
       if (!asked) return () => {};
       const observer = new MutationObserver(changed);
-      observer.observe(document.body, { childList: true, subtree: true });
+      observer.observe(document.body, {
+        childList: true,
+        subtree: true,
+        attributeFilter: ['class', 'aria-modal'],
+      });
       return () => observer.disconnect();
     },
     [asked],
   );
   return useSyncExternalStore(
     subscribe,
-    () => asked && document.querySelector('[role="dialog"], [role="alertdialog"], [aria-modal="true"]') !== null,
+    () =>
+      asked &&
+      (document.querySelector('[role="dialog"], [role="alertdialog"], [aria-modal="true"]') !== null || isModalOpen()),
   );
 }
+
+function subscribeVisibility(changed: () => void): () => void {
+  document.addEventListener('visibilitychange', changed);
+  return () => document.removeEventListener('visibilitychange', changed);
+}
+
+const useVisible = (): boolean => useSyncExternalStore(subscribeVisibility, () => document.visibilityState === 'visible');
 
 function signedIn(session: SessionInfo | undefined): string | undefined {
   if (!session) return undefined;
@@ -48,60 +78,107 @@ interface Answering {
 
 function Question({
   entry,
+  view,
   session,
+  declined,
   onClose,
   onGone,
   onTaken,
+  onDeclined,
   onDenied,
-  gone,
+  sessionEnded,
 }: {
-  /** As last seen, when `gone`. */
+  /** As last seen, once it no longer waits. */
   entry: E2eeWaiting;
+  view: E2eeSnapshot;
   session: SessionInfo | undefined;
-  gone: boolean;
+  /** A no was taken for it before. */
+  declined: boolean;
   /** Closed without an answer. */
   onClose: () => void;
   /** The device was signed out or answered elsewhere. */
   onGone: () => void;
   /** A yes went through. */
   onTaken: (name: string) => void;
-  /** A no went through. */
+  /** A no was taken; the session has still to end. */
+  onDeclined: () => void;
+  /** A no went through: that session is gone. */
   onDenied: () => void;
+  /** Asks the server whether the device's session is gone. */
+  sessionEnded: () => Promise<boolean>;
 }): JSX.Element {
   const source = useE2eeSource();
   const [older, setOlder] = useState(true);
-  const [ready, setReady] = useState(false);
-  const [answering, setAnswering] = useState<Answering | null>(null);
+  const [answering, setAnswering] = useState<Answering | null>(declined ? { what: 'no', taken: true } : null);
+  /** A no that is taken but not sent yet. */
+  const [later, setLater] = useState(declined);
   const [error, setError] = useState<string | null>(null);
-  const olderSwitch = useRef<HTMLButtonElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const name = session?.deviceName ?? words.NEW_DEVICE;
   const phone = /Android|iPhone|iPad|Phone|Mobile/i.test(name);
 
+  // What is asked, and with which buttons. A press counts for the one it began on, once that has stood a moment.
+  const asks = `${entry.consent}|${entry.ask}|${later}`;
+  const [readyFor, setReadyFor] = useState<string | null>(null);
+  const ready = readyFor === asks;
   useEffect(() => {
-    const timer = setTimeout(() => setReady(true), PRESS_GUARD_MS);
+    const timer = setTimeout(() => setReadyFor(asks), PRESS_GUARD_MS);
     return () => clearTimeout(timer);
-  }, []);
+  }, [asks]);
+  /** What the press now held began on; null if too early, undefined without one (assistive technology). */
+  const began = useRef<string | null | undefined>(undefined);
+  const pressBegins = () => {
+    began.current = ready ? asks : null;
+  };
+  const keyDown = (event: KeyboardEvent) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    // A held key presses nothing again
+    if (event.repeat) event.preventDefault();
+    else pressBegins();
+  };
+  const accepts = () => {
+    const on = began.current;
+    began.current = undefined;
+    return ready && (on === undefined || on === asks);
+  };
+
+  const current = view.waiting.some((item) => item.id === entry.id);
+  // While a tab takes over, nothing is known about who waits.
+  const gone = !current && view.phase !== 'starting' && view.phase !== 'follower';
+  const added = view.devices.some((device) => device.id === entry.id);
 
   useEffect(() => {
     if (!gone) return;
-    if (answering === null) onGone();
-    else if (!answering.taken) return;
-    else if (answering.what === 'no') onDenied();
-    else onTaken(name);
-  }, [gone, answering, name, onGone, onDenied, onTaken]);
+    if (answering?.what === 'yes' && (added || answering.taken)) onTaken(name);
+    else if (added || answering === null) onGone();
+    else if (answering.what === 'no' && answering.taken) {
+      // Gone from the waiting ones is not yet signed out.
+      let live = true;
+      void sessionEnded().then((ended) => {
+        if (live && ended) onDenied();
+      });
+      return () => {
+        live = false;
+      };
+    }
+    // Again with each new snapshot, not with each render: the callbacks are new every time.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gone, added, answering, view]);
 
   useEffect(() => {
-    if (gone || !answering?.taken) return;
+    if (!answering?.taken) return;
+    const wait = answering.what === 'no' && !navigator.onLine ? 0 : SETTLE_MS;
     const timer = setTimeout(() => {
+      // A no that was taken will be carried out: that is no failure.
+      if (answering.what === 'no') return setLater(true);
       setAnswering(null);
       setError(words.FAILED);
-    }, SETTLE_MS);
+    }, wait);
     return () => clearTimeout(timer);
-  }, [gone, answering]);
+  }, [answering]);
 
   const answer = async (what: 'yes' | 'no') => {
-    if (!ready || answering !== null) return;
+    if (!accepts() || answering !== null) return;
     setAnswering({ what, taken: false });
     setError(null);
     const result = await (what === 'yes'
@@ -109,83 +186,94 @@ function Question({
       : source.no(entry.id)
     ).catch(() => null);
     if (result?.type === 'none') {
+      if (what === 'no') onDeclined();
       setAnswering({ what, taken: true });
       return;
     }
     setAnswering(null);
     setError(
-      result?.type === 'doubt'
-        ? words.DOUBT
-        : result?.type === 'list_full' || result?.type === 'pick_device_to_remove'
-          ? words.FULL
-          : words.FAILED,
+      result?.type === 'doubt' ? words.DOUBT : result?.type === 'pick_device_to_remove' ? words.FULL : words.FAILED,
     );
   };
 
-  const offersYes = entry.ask === 'ask';
+  const offersYes = entry.ask === 'ask' && !later;
+  const cannot = entry.ask !== 'full' ? words.DOUBT : atDeviceLimit(view) ? words.FULL : words.FAILED;
   return (
-    <Dialog
-      open
-      onClose={onClose}
-      title={words.QUESTION_TITLE}
-      // Not on a button: an Enter meant for what was being typed must answer nothing.
-      initialFocus={offersYes ? olderSwitch : body}
-      actions={
-        <>
-          <Button
-            variant="soft"
-            loading={answering?.what === 'no'}
-            aria-disabled={!ready || answering !== null}
-            onClick={() => void answer('no')}
-          >
-            {words.NO_BUTTON}
-          </Button>
-          {offersYes && (
-            <Button
-              variant="primary"
-              loading={answering?.what === 'yes'}
-              aria-disabled={!ready || answering !== null}
-              onClick={() => void answer('yes')}
-            >
-              {words.YES_BUTTON}
+    // The dialog is drawn elsewhere on the page, but its presses pass through here.
+    <div style={{ display: 'contents' }} onPointerDownCapture={pressBegins} onKeyDownCapture={keyDown}>
+      <Dialog
+        open
+        onClose={onClose}
+        title={words.QUESTION_TITLE}
+        // Never on a control: what was being typed must answer and change nothing.
+        initialFocus={body}
+        actions={
+          later ? (
+            <Button variant="primary" aria-disabled={!ready} onClick={() => accepts() && onClose()}>
+              {words.DONE}
             </Button>
-          )}
-        </>
-      }
-    >
-      {/* Takes the focus so that no button has it; not a control, so it draws no ring. */}
-      <div ref={body} tabIndex={-1} style={{ outline: 'none' }}>
-        <Stack gap="md">
-          <ListRow
-            wrap
-            size="lg"
-            leading={<Icon name={phone ? 'Smartphone' : 'Laptop'} size="lg" />}
-            primary={name}
-            secondary={signedIn(session)}
-          />
-          {offersYes ? (
-            <>
-              <Switch
-                ref={olderSwitch}
-                checked={older}
-                onChange={setOlder}
-                label={words.OLDER_LABEL}
-                description={words.OLDER_HINT}
-                disabled={answering !== null}
-              />
-              <Alert severity="warning" announce={false}>
-                {words.YES_WARNING}
-              </Alert>
-            </>
           ) : (
-            <Alert severity="warning" announce={false}>
-              {entry.ask === 'full' ? words.FULL : words.DOUBT}
-            </Alert>
-          )}
-          {error !== null && <Alert severity="danger">{error}</Alert>}
-        </Stack>
-      </div>
-    </Dialog>
+            <>
+              <Button
+                variant="soft"
+                loading={answering?.what === 'no'}
+                aria-disabled={!ready || answering !== null}
+                onClick={() => void answer('no')}
+              >
+                {words.NO_BUTTON}
+              </Button>
+              {offersYes && (
+                <Button
+                  variant="primary"
+                  loading={answering?.what === 'yes'}
+                  aria-disabled={!ready || answering !== null}
+                  onClick={() => void answer('yes')}
+                >
+                  {words.YES_BUTTON}
+                </Button>
+              )}
+            </>
+          )
+        }
+      >
+        {/* Takes the focus so that no button has it; not a control, so it draws no ring. */}
+        <div ref={body} tabIndex={-1} style={{ outline: 'none' }}>
+          <Stack gap="md">
+            <ListRow
+              wrap
+              size="lg"
+              leading={<Icon name={phone ? 'Smartphone' : 'Laptop'} size="lg" />}
+              primary={name}
+              secondary={signedIn(session)}
+            />
+            {offersYes && (
+              <>
+                <Switch
+                  checked={older}
+                  onChange={(next) => accepts() && setOlder(next)}
+                  label={words.OLDER_LABEL}
+                  description={words.OLDER_HINT}
+                  disabled={answering !== null}
+                />
+                <Alert severity="warning" announce={false}>
+                  {words.YES_WARNING}
+                </Alert>
+              </>
+            )}
+            {later ? (
+              <Alert severity="info">{words.SIGNED_OUT_LATER}</Alert>
+            ) : (
+              !offersYes && (
+                <Alert severity="warning" announce={false}>
+                  {cannot}
+                </Alert>
+              )
+            )}
+            {error !== null && <Alert severity="danger">{error}</Alert>}
+          </Stack>
+        </div>
+      </Dialog>
+    </div>
   );
 }
 
@@ -207,7 +295,7 @@ function Questions(): JSX.Element {
     ...view.waiting.map((entry) => entry.sessionId),
     ...tells.map((tell) => view.devices.find((device) => device.id === tell.device)?.sessionId ?? null),
   ].filter((id): id is string => id !== null);
-  const { sessions, loading, refetch } = useSessions({ enabled: needed.length > 0 });
+  const { sessions, loading, refetch, fetchNow } = useSessions({ enabled: needed.length > 0 });
   const sessionOf = (id: string | null | undefined) => sessions.find((session) => session.id === id);
 
   // A sign-in newer than the list of sessions: ask once more for each.
@@ -220,11 +308,20 @@ function Questions(): JSX.Element {
     refetch();
   }, [missing, refetch]);
 
+  const visible = useVisible();
   const wanted = memory.wanted();
   const next =
     view.waiting.find((entry) => entry.id === wanted) ?? view.waiting.find((entry) => !memory.isClosed(entry.id));
-  // The name has to be there first, or the question would open as "A new device" and then change.
-  const named = next !== undefined && !(loading && next.sessionId !== null);
+  // The name should be there first, or the question would open as "A new device" and then change.
+  const nameKnown = next !== undefined && (next.sessionId === null || sessionOf(next.sessionId) !== undefined);
+  const [nameless, setNameless] = useState<string | null>(null);
+  const unnamed = next !== undefined && !nameKnown ? next.id : null;
+  useEffect(() => {
+    if (unnamed === null) return;
+    const timer = setTimeout(() => setNameless(unnamed), NAME_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [unnamed]);
+  const named = next !== undefined && (nameKnown || nameless === next.id);
   const asked = open === null && !denied && named;
   const modal = useModalOnPage(asked);
   useEffect(() => {
@@ -246,16 +343,18 @@ function Questions(): JSX.Element {
     }
   });
 
+  // Only a tab that can be seen shows a notice, and only that one dismisses it.
   useEffect(() => {
-    if (loading) return;
+    if (loading || !visible) return;
     for (const tell of tells) {
-      if (memory.shown.has(tell.id)) continue;
+      const key = `${view.deviceId}:${tell.id}`;
+      if (memory.shown.has(key)) continue;
       const device = view.devices.find((item) => item.id === tell.device);
       if (device) {
         const name = sessionOf(device.sessionId)?.deviceName ?? words.NEW_DEVICE;
         toasts.show({ id: `e2ee-added-${tell.id}`, message: words.canReadNow(name) });
       }
-      memory.shown.add(tell.id);
+      memory.shown.add(key);
       void source.dismiss(tell.id);
     }
   });
@@ -266,17 +365,25 @@ function Questions(): JSX.Element {
         <Question
           key={open.id}
           entry={current ?? open}
-          gone={!current}
+          view={view}
           session={sessionOf((current ?? open).sessionId)}
+          declined={memory.no.has(open.id)}
           onClose={close}
           onGone={() => setOpen(null)}
           onTaken={(name) => {
             memory.yes.set(open.id, name);
             setOpen(null);
           }}
+          onDeclined={() => memory.no.add(open.id)}
           onDenied={() => {
             setOpen(null);
             setDenied(true);
+          }}
+          sessionEnded={async () => {
+            const id = (current ?? open).sessionId;
+            if (id === null) return true;
+            const list = await fetchNow();
+            return list !== null && list.every((session) => session.id !== id);
           }}
         />
       )}

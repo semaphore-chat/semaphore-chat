@@ -128,12 +128,15 @@ interface FakeE2eeStory extends FakeAnswers {
   snapshot: E2eeSnapshot;
   /** Devices whose question was closed before: it does not open by itself. */
   closed?: string[];
+  /** Devices said no to that could not be signed out yet; the question is open for the first. */
+  declined?: string[];
 }
 
 function WithE2ee({ e2ee, children }: { e2ee: FakeE2eeStory; children: ReactNode }): JSX.Element {
   const [source] = useState(() => {
     const fake = createFakeE2ee(e2ee.snapshot, e2ee);
     for (const id of e2ee.closed ?? []) fake.memory.close(id);
+    for (const id of e2ee.declined ?? []) fake.memory.no.add(id);
     return fake;
   });
   return <E2eeSourceContext.Provider value={source}>{children}</E2eeSourceContext.Provider>;
@@ -521,10 +524,26 @@ export const DeviceQuestionFailed = settingsStory('sessions', {
   e2ee: { snapshot: asking(), answer: null },
   extra: <PressLater text="Yes, that's me" />,
 });
-/** After No. */
-export const DeviceQuestionDenied = settingsStory('sessions', {
+/** After No, offline: the sign-out has still to be sent. */
+export const DeviceQuestionOffline = settingsStory('sessions', {
   handlers: [freshPhone()],
-  e2ee: { snapshot: asking() },
+  e2ee: { snapshot: asking(), declined: [PHONE] },
+});
+/** After No: the phone's session ends. */
+let phoneSignedOut = false;
+export const DeviceQuestionDenied = settingsStory('sessions', {
+  handlers: [
+    http.get('/api/auth/sessions', () =>
+      HttpResponse.json(SESSIONS.filter((item) => !(phoneSignedOut && item.id === 's-phone'))),
+    ),
+  ],
+  e2ee: {
+    snapshot: asking(),
+    onNo: (_device, set) => {
+      phoneSignedOut = true;
+      set({ waiting: [] });
+    },
+  },
   extra: <PressLater text="No, sign it out" />,
 });
 

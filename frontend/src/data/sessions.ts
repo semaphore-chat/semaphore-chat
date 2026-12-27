@@ -39,6 +39,8 @@ export interface Sessions {
   /** Asking again after an error: the section shows its loading state, not the error. */
   retrying: boolean;
   refetch(): void;
+  /** Asks again; resolves with the new list, or null when that failed. */
+  fetchNow(): Promise<SessionInfoDto[] | null>;
   /** Signs one session out. Rejects when the server refuses. */
   revoke(sessionId: string): Promise<void>;
   /** Signs out every session but this one; resolves with the server's message. Rejects when the server refuses. */
@@ -107,6 +109,7 @@ export function useSessions({ enabled = true }: { enabled?: boolean } = {}): Ses
     error: isError,
     retrying: isError && isFetching,
     refetch: () => void refetch(),
+    fetchNow: () => refetch().then((result) => (result.isError ? null : (result.data ?? null))),
     revoke,
     revokeOthers,
     revokingOthers,

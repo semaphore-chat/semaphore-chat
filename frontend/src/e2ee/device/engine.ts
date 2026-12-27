@@ -105,7 +105,7 @@ type Followed =
   | { type: 'snapshot'; snapshot: E2eeSnapshot }
   | { type: 'hello' }
   /** A following tab hands a tap to the one that does the work; `request` matches the answer to it. */
-  | { type: 'tap'; request: string; tap: Tap }
+  | { type: 'tap'; request: string; tap: Tap; until: number }
   | { type: 'answer'; request: string; answer: Answer | null };
 
 const b64 = e2ee.bytesToBase64Url;
@@ -272,23 +272,32 @@ export class DeviceEngine {
     return this.tap({ what: 'dismiss', id });
   }
 
+  /**
+   * A tap may be done until a little before the asking side gives up, in this
+   * tab or another: what was answered with "couldn't" is never done later.
+   */
   private tap(tap: Tap): Promise<Answer | null> {
-    return this.snapshot.phase === 'follower' ? this.forward(tap) : this.take(tap);
+    const limit = this.deps.tapTimeout ?? TAP_TIMEOUT_MS;
+    const until = Date.now() + limit - Math.min(limit / 10, 1000);
+    return this.snapshot.phase === 'follower'
+      ? this.forward(tap, until, limit)
+      : this.take(tap, until);
   }
 
   /** Carry out a tap here. */
-  private take(tap: Tap): Promise<Answer | null> {
-    return this.command(async () => {
-      if (tap.what === 'no') return this.change({ type: 'tap_no', device: tap.device });
+  private take(tap: Tap, until: number): Promise<Answer | null> {
+    const change = (event: Event) => this.change(event, {}, true, until);
+    return this.command(until, async () => {
+      if (tap.what === 'no') return change({ type: 'tap_no', device: tap.device });
       if (tap.what === 'dismiss') {
         const task = this.state && todo(this.state).find((item) => item.id === tap.id);
         if (!task || task.do.type !== 'tell') return { type: 'none' };
-        return this.change({ type: 'did', id: tap.id });
+        return change({ type: 'did', id: tap.id });
       }
       const found = this.waiting.find((item) => item.row.id === tap.device);
       // Only what was shown is said yes to
       if (found === undefined || found.row.consent !== tap.consent) return { type: 'stale' };
-      return this.change({
+      return change({
         type: 'tap_yes',
         device: tap.device,
         consent_for: found.consent,
@@ -297,7 +306,7 @@ export class DeviceEngine {
     });
   }
 
-  private forward(tap: Tap): Promise<Answer | null> {
+  private forward(tap: Tap, until: number, limit: number): Promise<Answer | null> {
     const channel = this.channel;
     if (channel === null || this.stopping.signal.aborted) return Promise.resolve(null);
     const request = crypto.randomUUID();
@@ -307,16 +316,16 @@ export class DeviceEngine {
         this.sent.delete(request);
         resolve(value);
       };
-      const timer = setTimeout(() => answer(null), this.deps.tapTimeout ?? TAP_TIMEOUT_MS);
+      const timer = setTimeout(() => answer(null), limit);
       this.sent.set(request, answer);
-      channel.postMessage({ type: 'tap', request, tap } satisfies Followed);
+      channel.postMessage({ type: 'tap', request, tap, until } satisfies Followed);
     });
   }
 
-  private async answerTap(request: string, tap: Tap): Promise<void> {
+  private async answerTap(request: string, tap: Tap, until: number): Promise<void> {
     if (this.taken.has(request)) return;
     this.taken.add(request);
-    const answer = await this.take(tap);
+    const answer = await this.take(tap, until);
     try {
       this.channel?.postMessage({ type: 'answer', request, answer } satisfies Followed);
     } catch {
@@ -324,16 +333,20 @@ export class DeviceEngine {
     }
   }
 
-  private command(work: () => Promise<Answer | null>): Promise<Answer | null> {
+  /** Run `work` in the loop. Null, with nothing done, if it can't start before `until`. */
+  private command(until: number, work: () => Promise<Answer | null>): Promise<Answer | null> {
     const { phase, why } = this.snapshot;
     // No loop here to take it
     if (this.stopping.signal.aborted || phase === 'follower' || why === 'no_web_locks') {
       return Promise.resolve(null);
     }
     return new Promise((resolve) => {
+      // The loop may be held up: the answer does not wait for it
+      const timer = setTimeout(() => resolve(null), until - Date.now());
       this.commands.push(async () => {
+        clearTimeout(timer);
         try {
-          resolve(this.state === null ? null : await work());
+          resolve(this.state === null || Date.now() >= until ? null : await work());
         } catch (error) {
           // The app is not handed the engine's errors
           resolve(null);
@@ -399,7 +412,8 @@ export class DeviceEngine {
       } else if (event.data.type === 'hello' && !following) {
         this.channel?.postMessage({ type: 'snapshot', snapshot: this.snapshot } satisfies Followed);
       } else if (event.data.type === 'tap' && this.leading) {
-        void this.answerTap(event.data.request, event.data.tap).catch(() => {});
+        const { request, tap, until } = event.data;
+        void this.answerTap(request, tap, until).catch(() => {});
       } else if (event.data.type === 'answer') {
         this.sent.get(event.data.request)?.(event.data.answer);
       }
@@ -590,10 +604,16 @@ export class DeviceEngine {
   /**
    * Apply an event and store the result, with what else belongs to it. When
    * something else wrote meanwhile, load again and apply the event again.
+   * Nothing is written from `until` on.
    */
-  private async change(event: Event, patch: RecordPatch = {}, again = true): Promise<Answer | null> {
+  private async change(
+    event: Event,
+    patch: RecordPatch = {},
+    again = true,
+    until = Infinity,
+  ): Promise<Answer | null> {
     for (let round = 0; round < 3; round++) {
-      if (this.state === null) return null;
+      if (this.state === null || Date.now() >= until) return null;
       let unsaved = apply(this.state, event);
       this.state = null;
       for (let attempt = 0; ; attempt++) {
@@ -608,6 +628,7 @@ export class DeviceEngine {
         if (result.error instanceof StaleStateError) break;
         if (attempt >= 2) throw result.error;
         await new Promise((resolve) => setTimeout(resolve, this.pauses[attempt] ?? 0));
+        if (Date.now() >= until) return null;
         unsaved = result.unsaved;
       }
       if (!again || !(await this.reload())) return null;

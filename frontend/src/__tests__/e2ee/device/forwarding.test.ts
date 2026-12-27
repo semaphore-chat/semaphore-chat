@@ -27,7 +27,7 @@ const browser = () => {
 };
 
 /** A leading and a following tab of a listed browser, and a second browser that waits. */
-async function setUp(tapTimeout?: number) {
+async function setUp(tapTimeout?: number, leaderTimeout?: number) {
   const one = browser();
   const session = server.signIn();
   const name = `forward-${session}-${Math.random()}`;
@@ -35,7 +35,7 @@ async function setUp(tapTimeout?: number) {
   listener.onmessage = (event) => said.push(event.data);
   channels.push(listener);
   const channel = () => new BroadcastChannel(name);
-  const leader = one.tab(session, { channel });
+  const leader = one.tab(session, { channel, tapTimeout: leaderTimeout });
   await until(leader, listed);
   const follower = one.tab(session, { channel, tapTimeout });
   await until(follower, (s) => s.phase === 'follower' && s.leader?.phase === 'listed');
@@ -101,6 +101,57 @@ describe('taps from a following tab', () => {
     (leader as unknown as { channel: BroadcastChannel }).channel.onmessage = null;
     expect(await follower.yes(shown.id, shown.consent, true)).toBeNull();
     expect(server.count('addEntries')).toBe(0);
+  });
+
+  /** Holds the leading tab up in a request until the returned function is called. */
+  async function holdUp(leader: { nudge(): void }) {
+    let free!: () => void;
+    const hung = new Promise<void>((resolve) => (free = resolve));
+    server.after.set('me', () => hung);
+    const before = server.count('me');
+    leader.nudge();
+    await eventually(() => server.count('me') > before);
+    return () => {
+      server.after.clear();
+      free();
+    };
+  }
+
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 200));
+
+  it('a yes the asking tab gave up on is not carried out later', async () => {
+    const { leader, follower, shown } = await setUp(50);
+    const free = await holdUp(leader);
+    expect(await follower.yes(shown.id, shown.consent, true)).toBeNull();
+    free();
+    await pause();
+    expect(server.count('addEntries')).toBe(0);
+  });
+
+  it("the leading tab's own tap has the same limit", async () => {
+    const { leader, shown } = await setUp(undefined, 50);
+    const free = await holdUp(leader);
+    expect(await leader.yes(shown.id, shown.consent, true)).toBeNull();
+    free();
+    await pause();
+    expect(server.count('addEntries')).toBe(0);
+  });
+
+  it('a tab that takes over in the middle of a forwarded yes does not carry it out', async () => {
+    const { leader, follower, shown } = await setUp(300);
+    const free = await holdUp(leader);
+    const tapped = follower.yes(shown.id, shown.consent, true);
+    await eventually(() => said.some((message) => message.type === 'tap'));
+    const stopped = leader.stop();
+    free();
+    await stopped;
+    expect(await tapped).toBeNull();
+    const now = await until(follower, (s) => s.phase === 'listed' && s.waiting.length === 1);
+    expect(server.count('addEntries')).toBe(0);
+    // Asked again, it is done once
+    expect(await follower.yes(shown.id, now.waiting[0].consent, true)).toEqual({ type: 'none' });
+    await until(follower, (s) => s.devices.length === 2);
+    expect(server.count('addEntries')).toBe(1);
   });
 
   it('a follower that stops answers its taps', async () => {

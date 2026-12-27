@@ -46,11 +46,13 @@ export interface FakeE2ee extends E2eeSource {
 export interface FakeAnswers {
   /** What a tap answers; `'never'` leaves it unanswered. By default every tap is taken. */
   answer?: Answer | null | 'never';
-  /** Whether a taken yes or no leaves the waiting ones at once, as the engine does. */
+  /** Whether a taken yes leaves the waiting ones at once. A no never does: the engine first ends that session. */
   settles?: boolean;
+  /** Called on a taken no, to end the session in a story. */
+  onNo?: (device: string, set: FakeE2ee['set']) => void;
 }
 
-export function createFakeE2ee(snapshot: E2eeSnapshot, { answer = { type: 'none' }, settles = true }: FakeAnswers = {}): FakeE2ee {
+export function createFakeE2ee(snapshot: E2eeSnapshot, { answer = { type: 'none' }, settles = true, onNo }: FakeAnswers = {}): FakeE2ee {
   let current = snapshot;
   const listeners = new Set<() => void>();
   const set = (more: Partial<E2eeSnapshot>) => {
@@ -61,8 +63,9 @@ export function createFakeE2ee(snapshot: E2eeSnapshot, { answer = { type: 'none'
   const tap = (entry: unknown[], device?: string): Promise<Answer | null> => {
     taps.push(entry);
     if (answer === 'never') return new Promise(() => {});
-    if (settles && device !== undefined && answer?.type === 'none') {
-      set({ waiting: current.waiting.filter((item) => item.id !== device) });
+    if (device !== undefined && answer?.type === 'none') {
+      if (entry[0] === 'no') onNo?.(device, set);
+      else if (settles) set({ waiting: current.waiting.filter((item) => item.id !== device) });
     }
     return Promise.resolve(answer);
   };
