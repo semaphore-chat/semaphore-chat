@@ -377,8 +377,16 @@ pub fn rule(name: &str) -> Option<EventRule> {
         "customEmojiCreated" | "customEmojiDeleted" => {
             invalidates(&["customEmojiControllerListCommunityEmojis:communityId"])
         }
-        "soundboardSoundCreated" | "soundboardSoundDeleted" => {
+        "soundboardSoundCreated" => {
             invalidates(&["soundboardControllerListCommunitySounds:communityId"])
+        }
+        // A deleted sound may be somebody's entrance choice.
+        "soundboardSoundDeleted" => invalidates(&[
+            "soundboardControllerGetEntranceSound:communityId",
+            "soundboardControllerListCommunitySounds:communityId",
+        ]),
+        "entranceSoundUpdated" => {
+            invalidates(&["soundboardControllerGetEntranceSound:communityId"])
         }
         // A private channel joined or left this user's list: the channel appears or goes, and the
         // mentionable channels and effective permissions change with it.
@@ -1304,10 +1312,13 @@ impl State {
             | ServerEvent::CustomEmojiCreated(_)
             | ServerEvent::CustomEmojiDeleted(_)
             | ServerEvent::SoundboardSoundCreated(_)
-            | ServerEvent::SoundboardSoundDeleted(_)
             | ServerEvent::UserUnbanned(_)
             | ServerEvent::WebhookCreated(_)
             | ServerEvent::WebhookDeleted(_) => {}
+            // A deleted sound may be this member's entrance choice, which now reads as deleted.
+            ServerEvent::SoundboardSoundDeleted(event) => {
+                self.invalidate(&keys::scoped(keys::ENTRANCE_SOUND, &event.community_id));
+            }
             // Encrypted DMs: nothing here reads device lists yet.
             ServerEvent::E2eeDeviceAdded(_)
             | ServerEvent::E2eeDeviceWaiting(_)
@@ -1315,8 +1326,10 @@ impl State {
             | ServerEvent::DmEncryptionChanged(_) => {}
             // A sealed reaction changed; clients read the message's rows.
             ServerEvent::SealedReactionChanged(_) => {}
-            // The entrance sound choice has no core query yet: nothing to refresh.
-            ServerEvent::EntranceSoundUpdated(_) => {}
+            // My entrance sound choice changed on another device: read it again.
+            ServerEvent::EntranceSoundUpdated(event) => {
+                self.invalidate(&keys::scoped(keys::ENTRANCE_SOUND, &event.community_id));
+            }
             // `w4_sound_event` above.
             ServerEvent::SoundboardSoundPlayed(_) | ServerEvent::SoundboardSoundStopped(_) => {}
             // W4: a DM call the other person declined, or one that ended.

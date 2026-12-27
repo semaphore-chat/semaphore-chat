@@ -68,7 +68,7 @@ internal class ChangedViews(views: Set<ViewKey>) {
             ViewKey.ProfileEdit, ViewKey.InstancePermissions, is ViewKey.InvitePreview,
             is ViewKey.Pins, is ViewKey.ChannelModeration, is ViewKey.ChannelNotifyLevel,
             is ViewKey.ChannelOverwrites, is ViewKey.DmPeerReads, is ViewKey.SeenBy, is ViewKey.Search,
-            is ViewKey.Soundboard, is ViewKey.CommunitySettings, is ViewKey.CommunityPermissions,
+            is ViewKey.Soundboard, is ViewKey.EntranceSound, is ViewKey.CommunitySettings, is ViewKey.CommunityPermissions,
             is ViewKey.AliasGroups, is ViewKey.AliasGroup, is ViewKey.CustomEmoji, is ViewKey.Webhooks,
             is ViewKey.Invites, is ViewKey.Roles, is ViewKey.RoleMembers, is ViewKey.MemberRoles,
             is ViewKey.ModerationTarget, is ViewKey.Bans, is ViewKey.Timeouts, is ViewKey.ModerationLog,

@@ -59,6 +59,58 @@ pub fn sign_in_words() -> SignInWords {
     }
 }
 
+/// The entrance sound dialog's and switch's words, as the native apps show them.
+#[derive(uniffi::Record)]
+pub struct EntranceSoundWords {
+    pub title: String,
+    pub none: String,
+    pub preview: String,
+    pub stop: String,
+    pub your_sound: String,
+    pub empty: String,
+    pub deleted: String,
+    pub no_right: String,
+    pub load_failed: String,
+    pub try_again: String,
+    pub save_failed: String,
+    pub old_server: String,
+    pub switch: String,
+    pub switch_help: String,
+}
+
+#[uniffi::export]
+pub fn entrance_sound_words() -> EntranceSoundWords {
+    use semaphore_core::entrance as words;
+    EntranceSoundWords {
+        title: words::TITLE.to_owned(),
+        none: words::NONE.to_owned(),
+        preview: words::PREVIEW.to_owned(),
+        stop: words::STOP.to_owned(),
+        your_sound: words::YOUR_SOUND.to_owned(),
+        empty: words::EMPTY.to_owned(),
+        deleted: words::DELETED.to_owned(),
+        no_right: words::NO_RIGHT.to_owned(),
+        load_failed: words::LOAD_FAILED.to_owned(),
+        try_again: words::TRY_AGAIN.to_owned(),
+        save_failed: words::SAVE_FAILED.to_owned(),
+        old_server: words::OLD_SERVER.to_owned(),
+        switch: words::SWITCH.to_owned(),
+        switch_help: words::SWITCH_HELP.to_owned(),
+    }
+}
+
+/// The entrance sound dialog's note, with the community's name.
+#[uniffi::export]
+pub fn entrance_sound_note(community: String) -> String {
+    semaphore_core::entrance::note(&community)
+}
+
+/// How long an entrance sound is heard, and a preview of one plays.
+#[uniffi::export]
+pub fn entrance_max_ms() -> u64 {
+    semaphore_core::entrance::ENTRANCE_MAX_MS
+}
+
 /// The community settings card for the custom link, and its dialogs.
 #[derive(uniffi::Record)]
 pub struct CustomLinkWords {
@@ -213,6 +265,22 @@ pub fn removed_line(by: Option<String>, reason: Option<String>) -> Option<String
 mod tests {
     use super::*;
     use semaphore_core::model::RegistrationMode;
+
+    #[test]
+    fn the_entrance_words_and_preview_length_are_core_s() {
+        use semaphore_core::entrance as words;
+        let entrance = entrance_sound_words();
+        assert_eq!(entrance.title, "Entrance sound");
+        assert_eq!(entrance.stop, "Stop");
+        assert_eq!(entrance.your_sound, "Your sound");
+        assert_eq!(entrance.try_again, "Try again");
+        assert_eq!(
+            entrance_sound_note("Squad".into()),
+            "Plays for everyone when you join a voice channel in Squad. Up to 6 seconds."
+        );
+        assert_eq!(entrance_max_ms(), 6_000);
+        assert_eq!(entrance_max_ms(), words::ENTRANCE_MAX_MS);
+    }
 
     #[test]
     fn the_custom_link_words_and_card_note_are_core_s() {

@@ -579,6 +579,10 @@ impl Core {
             state.w4_platform.join_room_muted = options.is_some_and(|options| options.room_muted);
             state.view_changed(ViewKey::Voice);
             state.ensure_query(State::room_presence_key(&room));
+            // Whose entrance sounds are silent: one may arrive before the join is done.
+            if matches!(room, VoiceRoom::Channel { .. }) {
+                state.ensure_query(keys::op(keys::FRIENDS));
+            }
             state.w4_log(now, format!("joining {}", room_kind(&room)));
             (state.voice.muted, state.voice.deafened, state.call, room)
         });

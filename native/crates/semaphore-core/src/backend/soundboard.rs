@@ -15,6 +15,23 @@ pub trait SoundboardBackend: Send + Sync {
         Err(unsupported("the soundboard"))
     }
 
+    /// My entrance sound choice in a community (`GET .../entrance`).
+    async fn soundboard_controller_get_entrance_sound(
+        &self,
+        _community_id: String,
+    ) -> BackendResult<wire::EntranceSoundDto> {
+        Err(unsupported("entrance sounds"))
+    }
+
+    /// Picks my entrance sound in a community, or clears it (`PUT .../entrance`).
+    async fn soundboard_controller_set_entrance_sound(
+        &self,
+        _community_id: String,
+        _body: wire::SetEntranceSoundDto,
+    ) -> BackendResult<wire::EntranceSoundDto> {
+        Err(unsupported("entrance sounds"))
+    }
+
     /// Plays a sound in the channel's call: the server tells the call.
     async fn soundboard_controller_play_sound(
         &self,
