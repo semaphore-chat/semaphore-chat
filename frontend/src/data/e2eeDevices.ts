@@ -11,18 +11,23 @@ import {
   e2eeDismiss,
   e2eeNo,
   e2eeOpenChat,
+  e2eeReconnected,
   e2eeRemove,
   e2eeSendHistory,
   e2eeSignOut,
   e2eeStartOver,
+  e2eeThatWasMe,
   e2eeTurn,
   e2eeWriteReadable,
   e2eeYes,
+  getE2eeNeed,
   getE2eeSnapshot,
   subscribeE2ee,
+  type E2eeNeed,
   type E2eeSnapshot,
   type E2eeWaiting,
 } from '../e2ee/device';
+import { allowWithoutEngine, leaveWithoutEngine } from '../e2ee/chat/withoutEngine';
 import { MAX_ACTIVE_APPS } from '../e2ee/rules';
 import { getAccessTokenUserId } from '../utils/tokenService';
 
@@ -99,10 +104,18 @@ export interface E2eeSource {
   remove: typeof e2eeRemove;
   sendHistory: typeof e2eeSendHistory;
   startOver: typeof e2eeStartOver;
+  thatWasMe: typeof e2eeThatWasMe;
+  /** Whether an engine is needed here at all (`e2ee/device/need.ts`). */
+  need(): E2eeNeed;
+  /** For a browser where no engine can run (`e2ee/chat/withoutEngine.ts`). */
+  withoutEngine: typeof leaveWithoutEngine;
+  allowWithoutEngine: typeof allowWithoutEngine;
   turn: typeof e2eeTurn;
   cancelTurn: typeof e2eeCancelTurn;
   writeReadable: typeof e2eeWriteReadable;
   openChat: typeof e2eeOpenChat;
+  /** "Try again": the device and the chats' records are looked at anew. */
+  again(): void;
   memory: QuestionMemory;
 }
 
@@ -119,10 +132,15 @@ const ENGINE: E2eeSource = {
   remove: e2eeRemove,
   sendHistory: e2eeSendHistory,
   startOver: e2eeStartOver,
+  thatWasMe: e2eeThatWasMe,
+  need: getE2eeNeed,
+  withoutEngine: (...args) => leaveWithoutEngine(...args),
+  allowWithoutEngine: (...args) => allowWithoutEngine(...args),
   turn: e2eeTurn,
   cancelTurn: e2eeCancelTurn,
   writeReadable: e2eeWriteReadable,
   openChat: e2eeOpenChat,
+  again: e2eeReconnected,
   get memory() {
     const user = getAccessTokenUserId();
     if (user !== null && user !== rememberedFor) {

@@ -168,6 +168,7 @@ type Tap =
   | { what: 'remove'; devices: readonly string[] }
   | { what: 'history'; device: string }
   | { what: 'start_over'; proof: ListProof | null }
+  | { what: 'that_was_me' }
   | { what: 'turn'; chat: string; with: string; on: boolean }
   | { what: 'cancel_turn'; chat: string; with: string }
   | { what: 'write_readable'; chat: string; with: string; record: Point | null }
@@ -196,6 +197,7 @@ const KNOWN_TAPS: Readonly<Record<Tap['what'], true>> = {
   remove: true,
   history: true,
   start_over: true,
+  that_was_me: true,
   turn: true,
   cancel_turn: true,
   write_readable: true,
@@ -627,6 +629,11 @@ export class DeviceEngine {
     return this.tap({ what: 'write_readable', chat, with: withUser, record });
   }
 
+  /** "That was me": this browser was stopped by my own start over elsewhere; it starts afresh. */
+  thatWasMe(): Promise<TapAnswer | null> {
+    return this.tap({ what: 'that_was_me' });
+  }
+
   openChat(chat: string, withUser: string): void {
     this.remember(chat, withUser);
     this.note({ what: 'open_chat', chat, with: withUser });
@@ -822,6 +829,7 @@ export class DeviceEngine {
       if (tap.what === 'history') return this.historyOnTap(tap.device, change);
       if (tap.what === 'start_over') return this.startOverOnTap(tap.proof, change);
       if (tap.what === 'no') return this.noOnTap(tap.device, change);
+      if (tap.what === 'that_was_me') return change({ type: 'tap_that_was_me' });
       if (tap.what === 'turn' || tap.what === 'cancel_turn' || tap.what === 'write_readable') {
         this.withOf.set(tap.chat, tap.with);
         const to = { chat: tap.chat, with: tap.with };
@@ -2330,6 +2338,7 @@ export class DeviceEngine {
         nobodyCanRead:
           theirs !== null && theirs.lists.length > 0 && nobodyCanRead(state, other),
         checked: this.checkedChats.has(id),
+        tooNew: chat.rest === 'too_new' || !!theirs?.too_new || !!person(state, me)?.too_new,
       };
     }
     return views;

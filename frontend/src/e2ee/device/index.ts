@@ -151,6 +151,10 @@ export function e2eeStartOver(proof: ListProof | null): Promise<TapAnswer | null
   return engine?.startOver(proof) ?? Promise.resolve(null);
 }
 
+export function e2eeThatWasMe(): Promise<TapAnswer | null> {
+  return engine?.thatWasMe() ?? Promise.resolve(null);
+}
+
 /** Turn encryption on or off in a chat. Null if no tab could take it. */
 export function e2eeTurn(chat: string, withUser: string, on: boolean): Promise<TapAnswer | null> {
   return engine?.setEncryption(chat, withUser, on) ?? Promise.resolve(null);

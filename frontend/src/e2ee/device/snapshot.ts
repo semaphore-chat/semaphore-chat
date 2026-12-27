@@ -81,6 +81,8 @@ export interface ChatView {
   readonly nobodyCanRead: boolean;
   /** The records were read since this connection began. */
   readonly checked: boolean;
+  /** A list or a record of this chat is from a newer version: nothing is written here. */
+  readonly tooNew?: boolean;
 }
 
 /** The answer to a tap: the rules', or how carrying it out went. */
