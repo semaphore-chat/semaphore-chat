@@ -147,7 +147,7 @@ class TopChromeLayoutRobolectricTest {
                 TopChromeLayout(
                     chrome = {
                         CallBar("Lounge", "Connected", muted = false, deafened = false, onMute = {}, onDeafen = {}, onLeave = {}, onResume = {})
-                        NewSignInNotice("Your account was signed in to on another device, from 203.0.113.7. If this wasn't you, change your password.", {}, {})
+                        NewSignInNotice("Your account was signed in to on another device, from 203.0.113.7. If this wasn't you, sign it out in Settings > Sessions. Then change your password if you can.", {}, {})
                     },
                 ) {
                     Column(Modifier.fillMaxSize().safeDrawingPadding()) {

@@ -566,8 +566,7 @@ export class OidcSignInService {
       await this.adminClaims.apply(user, adminClaim);
     }
     const newDevice =
-      !told &&
-      (await this.signInNotices.isNewDevice(user.id, device.deviceId));
+      !told && (await this.signInNotices.isNewDevice(user.id, device.deviceId));
     const tokens = await this.authService.issueLoginTokens(
       new UserEntity(user),
       device,
