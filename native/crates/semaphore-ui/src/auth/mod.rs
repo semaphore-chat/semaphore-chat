@@ -775,7 +775,7 @@ impl AuthScreen {
                     TextField::new(
                         "auth-server-name",
                         &self.server_name,
-                        "Server Name (Optional)",
+                        "Server name (optional)",
                     )
                     .placeholder("My Semaphore Chat Server")
                     .helper("A friendly name to identify this server"),
