@@ -436,19 +436,17 @@ class Rules:
             self.trim(p)
         new = newest(p)
         # A start-over of this device that the server shows ends the doubt about the lists before
-        # it, and the removals from them: not the tap, which may be canceled.
+        # it, and the removals from them: not the tap, which may be canceled. After a cancel a
+        # list that begins with this device can be an old one, shown again: nothing ends.
         started_anew = bool(
             mine and new and new["entries"][0]["device"] == own["device"]
-            and (new["generation"] == own_starting
-                 or before and new["generation"] > before["generation"]))
+            and new["generation"] == own_starting)
         if started_anew:
             p["claims"] = [c for c in p["claims"]
                            if c["head"]["generation"] > new["generation"]]
             p["claims_over"] = False
             own["removing"] = []
-        # A list started over without a refused device ends the No.
-        if mine and new and (started_anew
-                             or before and new["generation"] > before["generation"]):
+            # A No ends with this device's own start-over too. One from elsewhere leaves it.
             own["refused"] = [d for d in own["refused"] if names(new, d)]
         # Two branches of one generation are doubt, whoever's list it is.
         if over and not own_start and any(

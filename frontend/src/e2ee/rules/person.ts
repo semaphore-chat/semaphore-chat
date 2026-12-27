@@ -239,20 +239,22 @@ export function lists(
         !listContains(old, listHead(newest)),
     );
   // A start-over of this device that the server shows: what was in doubt about the lists
-  // before it, and what was being removed from them, ends here and not at the tap. That is
-  // also so when it takes the list after the start was canceled.
+  // before it, and what was being removed from them, ends here and not at the tap. After a
+  // cancel it doesn't end: a list that begins with this device can be an old one then, which
+  // the server left for another list and shows again.
   if (
     mine &&
     newest !== null &&
     newest.entries[0]?.device === device &&
-    (starting === newest.generation ||
-      (beforeValue !== null && newest.generation > beforeValue.generation))
+    starting === newest.generation
   ) {
     person.claims = person.claims.filter(
       (claim) => claim.head.generation > newest.generation,
     );
     person.claims_over = false;
     state.own.removing = [];
+    // A No ends with this device's own start-over too. One from elsewhere leaves it.
+    state.own.refused = state.own.refused.filter((other) => listNames(newest, other));
   }
   if (branched) person.claims_over = true;
   const startedOver =
@@ -266,14 +268,6 @@ export function lists(
       ? !sameValue(beforeValue, newest)
       : beforeValue !== newest;
   const changed = changedBefore || person.lists.length !== accepted;
-  // A list started over without a refused device ends the No.
-  const startedAnew =
-    newest !== null &&
-    ((newest.entries[0]?.device === device && starting === newest.generation) ||
-      (beforeValue !== null && newest.generation > beforeValue.generation));
-  if (mine && startedAnew) {
-    state.own.refused = state.own.refused.filter((other) => listNames(newest, other));
-  }
   if (mine && server.length > 0) {
     dropTasks(state, (action) => action.type === 'start_list' && !action.proof);
   }
