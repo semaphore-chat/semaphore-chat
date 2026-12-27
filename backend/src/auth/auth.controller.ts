@@ -585,6 +585,7 @@ export class AuthController {
         if (!token) {
           throw new UnauthorizedException('Invalid refresh token');
         }
+        let startedAt: Date;
         session = await this.databaseService.$transaction(async (tx) => {
           // Serialized with refreshes: one racing this logout either
           // completes first (its new token is deleted below) or finds its
@@ -593,10 +594,15 @@ export class AuthController {
           // Reads the token again under the lock: a refresh may have
           // rotated it (its successor goes with the family), or a
           // revocation deleted it, since it was checked
+          startedAt = await this.authService.sessionStartedAt(token, tx);
           const sessionId = await this.authService.deleteRefreshToken(jti, tx);
           return { userId: user.id, sessionId };
         });
-        await this.signInNotices.rememberDevice(user.id, token.deviceId);
+        await this.signInNotices.rememberDevice(
+          user.id,
+          token.deviceId,
+          startedAt!,
+        );
       } catch {
         // Token may be expired or invalid — still clear the cookie
         this.logger.debug(

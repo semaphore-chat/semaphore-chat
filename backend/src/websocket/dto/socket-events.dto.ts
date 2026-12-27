@@ -56,6 +56,13 @@ export class DesktopSignInPayloadDto {
   /** When the other device signed in. */
   @ApiProperty({ type: String, format: 'date-time' })
   signedInAt: string;
+
+  /**
+   * What happened: `link`, a sign-in provider was connected to the account;
+   * `signIn` or absent, another device signed in.
+   */
+  @ApiPropertyOptional({ enum: ['signIn', 'link'] })
+  kind?: 'signIn' | 'link';
 }
 
 /** The acknowledgement of SUBSCRIBE_ALL, sent once the socket is in its rooms. */

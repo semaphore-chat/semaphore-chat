@@ -872,7 +872,11 @@ describe('OIDC linking and app approval (e2e)', () => {
       );
 
       expect(sent()).toMatchObject([
-        { userId: aliceId, exceptSessionId: expect.any(String) as string },
+        {
+          userId: aliceId,
+          exceptSessionId: expect.any(String) as string,
+          kind: 'link',
+        },
       ]);
     });
 

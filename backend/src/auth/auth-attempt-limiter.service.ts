@@ -69,17 +69,6 @@ export class AuthAttemptLimiter {
     this.enabled = configService.get<string>('NODE_ENV') !== 'test';
   }
 
-  /** Whether `key` has reached `limit` attempts in its current window. */
-  async isLimited(key: string, limit: number): Promise<boolean> {
-    if (!this.enabled) return false;
-    try {
-      return Number((await this.redis.get(key)) ?? 0) >= limit;
-    } catch (error) {
-      this.logger.warn(`Attempt limit check failed open: ${String(error)}`);
-      return false;
-    }
-  }
-
   /**
    * Count an attempt; the window starts at the first. Returns the count.
    * @param group - A set that remembers `key`, so clearGroup can clear every

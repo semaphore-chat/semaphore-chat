@@ -14,6 +14,7 @@ import {
   seedInstanceInvite,
 } from './helpers/e2e-app';
 import { AuthAttemptLimiter } from '@/auth/auth-attempt-limiter.service';
+import { DatabaseService } from '@/database/database.service';
 import { REDIS_CLIENT } from '@/redis/redis.constants';
 import { WebsocketService } from '@/websocket/websocket.service';
 
@@ -37,6 +38,33 @@ describe('Password sign-in notice and limit (e2e)', () => {
   };
   const signedIn = async (username: string, deviceId?: string) =>
     signIn(username, deviceId).expect(200);
+  type SignIn = Awaited<ReturnType<typeof signedIn>>;
+  const bearer = (res: SignIn) =>
+    `Bearer ${(res.body as { accessToken: string }).accessToken}`;
+  const signOut = (res: SignIn) =>
+    request(server())
+      .post('/api/auth/logout')
+      .set('Authorization', bearer(res))
+      .set('Cookie', extractCookie(getSetCookies(res), 'refresh_token')!)
+      .expect(201);
+  /** As if the device's session had begun `hours` ago. */
+  const backdate = (deviceId: string, hours = 25) =>
+    app.get(DatabaseService).refreshToken.updateMany({
+      where: { deviceId },
+      data: { createdAt: new Date(Date.now() - hours * 60 * 60 * 1000) },
+    });
+  /** Sign in, stay for a day, sign out: the account knows the device. */
+  const leaveBehind = async (deviceId: string) => {
+    const res = await signedIn('alice', deviceId);
+    await backdate(deviceId);
+    await signOut(res);
+  };
+  /** How many notices a sign-in from the device raises. */
+  const noticesFor = async (deviceId: string) => {
+    told.mockClear();
+    await signedIn('alice', deviceId);
+    return notices().length;
+  };
 
   const notices = () =>
     (told.mock.calls as unknown[][]).filter(
@@ -104,24 +132,88 @@ describe('Password sign-in notice and limit (e2e)', () => {
     expect(notices()).toHaveLength(0);
   });
 
-  it('says nothing about a browser that signed out and back in', async () => {
+  it('says nothing about a day-old session that signed out and back in', async () => {
+    const browser = randomUUID();
+    await signedIn('alice', randomUUID());
+    await leaveBehind(browser);
+
+    expect(await noticesFor(browser)).toBe(0);
+  });
+
+  it('tells again about a device that signed out within a day', async () => {
     const browser = randomUUID();
     await signedIn('alice', randomUUID());
     const res = await signedIn('alice', browser);
-    const cookie = extractCookie(getSetCookies(res), 'refresh_token')!;
-    await request(server())
-      .post('/api/auth/logout')
-      .set(
-        'Authorization',
-        `Bearer ${(res.body as { accessToken: string }).accessToken}`,
-      )
-      .set('Cookie', cookie)
+    await backdate(browser, 23);
+    await signOut(res);
+
+    expect(await noticesFor(browser)).toBe(1);
+  });
+
+  it('counts a session’s age from before its refreshes', async () => {
+    const browser = randomUUID();
+    await signedIn('alice', randomUUID());
+    const res = await signedIn('alice', browser);
+    await backdate(browser);
+    const refreshed = await request(server())
+      .post('/api/auth/refresh')
+      .set('Cookie', extractCookie(getSetCookies(res), 'refresh_token')!)
       .expect(201);
-    told.mockClear();
+    await signOut(refreshed as unknown as SignIn);
 
+    expect(await noticesFor(browser)).toBe(0);
+  });
+
+  it('tells again after the other sessions were all ended', async () => {
+    const browser = randomUUID();
+    const owner = await signedIn('alice', randomUUID());
+    await leaveBehind(browser);
+
+    await request(server())
+      .delete('/api/auth/sessions')
+      .set('Authorization', bearer(owner))
+      .set('Cookie', extractCookie(getSetCookies(owner), 'refresh_token')!)
+      .expect(200);
+
+    expect(await noticesFor(browser)).toBe(1);
+  });
+
+  it('tells again after that device’s session was ended', async () => {
+    const browser = randomUUID();
+    const kept = randomUUID();
+    const owner = await signedIn('alice', randomUUID());
+    await leaveBehind(browser);
+    await leaveBehind(kept);
     await signedIn('alice', browser);
+    const row = await app
+      .get(DatabaseService)
+      .refreshToken.findFirstOrThrow({ where: { deviceId: browser } });
 
-    expect(notices()).toHaveLength(0);
+    await request(server())
+      .delete(`/api/auth/sessions/${row.familyId}`)
+      .set('Authorization', bearer(owner))
+      .expect(200);
+
+    expect(await noticesFor(browser)).toBe(1);
+    expect(await noticesFor(kept)).toBe(0);
+  });
+
+  it('knows a device of its own account only', async () => {
+    const browser = randomUUID();
+    await registerUser(app, { username: 'bob', password });
+    await signedIn('bob', browser);
+    await signedIn('alice', randomUUID());
+
+    expect(await noticesFor(browser)).toBe(1);
+  });
+
+  it('says nothing when the account’s only session has expired', async () => {
+    await signedIn('alice', randomUUID());
+    await app.get(DatabaseService).refreshToken.updateMany({
+      data: { expiresAt: new Date(Date.now() - 1000) },
+    });
+
+    expect(await noticesFor(randomUUID())).toBe(0);
   });
 
   it('signs in when the notice cannot be raised', async () => {

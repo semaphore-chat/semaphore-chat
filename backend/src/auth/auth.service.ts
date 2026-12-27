@@ -39,6 +39,7 @@ import {
   loginFailureKey,
   passwordCheckFailureKey,
 } from './auth-attempt-limiter.service';
+import { SignInNoticeService } from './sign-in-notice.service';
 
 /**
  * How many rotations findGraceSuccessor follows. Each is a refresh within the
@@ -127,6 +128,7 @@ export class AuthService {
     private readonly sessionRevocationService: SessionRevocationService,
     private readonly refreshTokenGraceService: RefreshTokenGraceService,
     private readonly attemptLimiter: AuthAttemptLimiter,
+    private readonly signInNotices: SignInNoticeService,
   ) {
     this.jwtRefreshSecret = configService.get<string>('JWT_REFRESH_SECRET');
     if (!this.jwtRefreshSecret) {
@@ -156,7 +158,14 @@ export class AuthService {
       'Too many failed sign-in attempts. Try again later.',
     );
 
-    const user = await this.userService.findByUsername(normalized);
+    let user: Awaited<ReturnType<UserService['findByUsername']>>;
+    try {
+      user = await this.userService.findByUsername(normalized);
+    } catch (error) {
+      // No password was checked, so this was not a try
+      await this.attemptLimiter.undoAttempt(failures);
+      throw error;
+    }
     if (user?.hashedPassword) {
       if (await bcrypt.compare(pass, user.hashedPassword)) {
         await this.attemptLimiter.clear(failures);
@@ -693,6 +702,24 @@ export class AuthService {
   }
 
   /**
+   * When the session of a refresh token began: its oldest token's creation.
+   * That survives rotation well enough to tell a session older than a day:
+   * consumed tokens are kept for a week (cleanExpiredTokens). Ask before the
+   * session is deleted.
+   */
+  async sessionStartedAt(
+    token: Pick<RefreshToken, 'familyId' | 'createdAt'>,
+    tx: Prisma.TransactionClient,
+  ): Promise<Date> {
+    if (!token.familyId) return token.createdAt;
+    const { _min } = await tx.refreshToken.aggregate({
+      where: { familyId: token.familyId },
+      _min: { createdAt: true },
+    });
+    return _min.createdAt ?? token.createdAt;
+  }
+
+  /**
    * Check a refresh token against its stored hash, expired or not.
    *
    * Runs bcrypt, so call it before taking locks: a token row's hash never
@@ -1003,9 +1030,12 @@ export class AuthService {
     const token = await tx.refreshToken.findFirst({
       // userId: a user can only revoke their own sessions
       where: { userId, OR: [{ familyId: sessionId }, { id: sessionId }] },
-      select: { id: true, familyId: true },
+      select: { id: true, familyId: true, deviceId: true },
     });
     if (!token) return undefined;
+
+    // Before the commit: forgetting a device only ever adds a notice
+    await this.signInNotices.forgetDevice(userId, token.deviceId);
 
     await tx.refreshToken.deleteMany({
       where: token.familyId
@@ -1053,6 +1083,8 @@ export class AuthService {
   ): Promise<{ count: number; otherFamilyIds: string[] }> {
     // Serialized with refreshes (see session-lock.util)
     await lockUserForSessionRevocation(tx, userId);
+    // Before the commit: forgetting devices only ever adds a notice
+    await this.signInNotices.forgetDevices(userId);
     const current = currentTokenId
       ? await tx.refreshToken.findFirst({
           where: { id: currentTokenId, userId },

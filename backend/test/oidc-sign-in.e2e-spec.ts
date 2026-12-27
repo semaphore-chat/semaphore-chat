@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto';
 import { createHash } from 'crypto';
 import * as request from 'supertest';
 import type Redis from 'ioredis';
@@ -231,6 +232,26 @@ describe('OIDC sign-in (e2e)', () => {
       expect(notices()).toHaveLength(1);
     });
 
+    it('says nothing when the same device signs in at the provider again', async () => {
+      await loginUser(app, 'alice', password);
+      await linkTo(aliceId, 'newcomer');
+      const device = randomUUID();
+      const notices = watch();
+
+      for (let round = 0; round < 2; round++) {
+        const attempt = await signInAtProvider();
+        const res = await post(
+          'auth/oidc/resolve',
+          { flow: attempt.flow },
+          attempt.cookie,
+          { 'X-Device-Id': device },
+        );
+        expect(res.body.status).toBe('signedIn');
+      }
+
+      expect(notices()).toHaveLength(1);
+    });
+
     it('says nothing about an account’s first session', async () => {
       const notices = watch();
 
@@ -244,10 +265,14 @@ describe('OIDC sign-in (e2e)', () => {
       await loginUser(app, 'alice', password);
       const attempt = await atAccountPage();
       const notices = watch();
+      const sent = jest.spyOn(app.get(WebsocketService), 'sendToRoom');
 
       expect((await linkExisting(attempt, 'alice')).status).toBe(200);
 
       expect(notices()).toHaveLength(1);
+      expect(sent.mock.calls.map((call) => call[2])).toContainEqual(
+        expect.objectContaining({ kind: 'link' }),
+      );
     });
   });
 
