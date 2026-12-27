@@ -192,9 +192,39 @@ fn push_tone(recorder: &Recorder, from: u64, packets: &[Vec<u8>]) {
     }
 }
 
+/// Longer than any replay here, for tests that don't look at the loudness's times.
+const LENGTH: Duration = Duration::from_secs(2);
+
+/// [`build`] with a lane of its own.
+fn start(
+    snapshot: Arc<Snapshot>,
+    from_us: u64,
+    length: Duration,
+    stills: usize,
+    on_update: impl FnMut(ReplayOverviewUpdate) + Send + 'static,
+) -> ReplayOverviewHandle {
+    build(
+        &Lane::default(),
+        snapshot,
+        from_us,
+        length,
+        stills,
+        on_update,
+    )
+}
+
 fn collect(snapshot: Arc<Snapshot>, stills: usize) -> Vec<ReplayOverviewUpdate> {
+    collect_over(snapshot, T0, LENGTH, stills)
+}
+
+fn collect_over(
+    snapshot: Arc<Snapshot>,
+    from_us: u64,
+    length: Duration,
+    stills: usize,
+) -> Vec<ReplayOverviewUpdate> {
     let (updates, received) = mpsc::channel();
-    let handle = build(snapshot, 0, stills, move |update| {
+    let handle = start(snapshot, from_us, length, stills, move |update| {
         let _ = updates.send(update);
     });
     let mut seen = Vec::new();
@@ -248,9 +278,10 @@ fn stills_arrive_in_the_promised_order_and_cover_the_replay() {
 
     let span_us = 1_900_000u64;
     for (index, still) in &stills {
-        let want =
+        let asked =
             (u128::from(span_us) * *index as u128 / (DEFAULT_STILLS - 1) as u128) as u64 / 1_000;
-        assert_eq!(still.at_ms, want, "index {index}");
+        // The keyframe at or before the moment asked for, at its own time.
+        assert_eq!(still.at_ms, asked / 500 * 500, "index {index}");
         assert_eq!((still.width, still.height), (160, 90));
         assert_eq!(still.bgra.len(), 160 * 90 * 4);
         assert!(
@@ -267,7 +298,7 @@ fn stills_arrive_in_the_promised_order_and_cover_the_replay() {
         .iter()
         .find(|(index, _)| *index == DEFAULT_STILLS - 1)
         .unwrap();
-    assert_eq!((first.1.at_ms, last.1.at_ms), (0, 1_900));
+    assert_eq!((first.1.at_ms, last.1.at_ms), (0, 1_500));
     assert_ne!(first.1.bgra, last.1.bgra, "the fixtures differ by time");
 }
 
@@ -302,7 +333,7 @@ fn dropping_the_handle_stops_and_lets_the_files_go() {
     let seen = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&seen);
     let count = 100_000usize;
-    let handle = build(Arc::clone(&snapshot), 0, count, move |update| {
+    let handle = start(Arc::clone(&snapshot), 0, LENGTH, count, move |update| {
         if matches!(update, ReplayOverviewUpdate::Still { .. }) {
             counted.fetch_add(1, Ordering::Relaxed);
         }
@@ -339,7 +370,7 @@ fn stills_count_from_the_trims_start() {
     let snapshot = Arc::new(recorder.snapshot().unwrap());
     // The second half: a keyframe is at 1 s, the last picture at 1.9 s.
     let (updates, received) = mpsc::channel();
-    let _handle = build(snapshot, T0 + SECOND, 2, move |update| {
+    let _handle = start(snapshot, T0 + SECOND, LENGTH, 2, move |update| {
         let _ = updates.send(update);
     });
     let mut at = Vec::new();
@@ -350,7 +381,8 @@ fn stills_count_from_the_trims_start() {
             Err(error) => panic!("no overview: {error}"),
         }
     }
-    assert_eq!(at, [0, 900]);
+    // 900 ms was asked for: its picture is the keyframe at 500.
+    assert_eq!(at, [0, 500]);
 }
 
 #[cfg(target_os = "linux")]
@@ -368,7 +400,7 @@ fn the_worker_runs_below_normal_priority() {
     };
     let mine = nice();
     let (said, heard) = mpsc::channel();
-    let _handle = build(snapshot, 0, 1, move |_| {
+    let _handle = start(snapshot, 0, LENGTH, 1, move |_| {
         let _ = said.send(nice());
     });
     assert_eq!(heard.recv_timeout(LIMIT).unwrap(), (mine + 10).min(19));
@@ -429,6 +461,19 @@ fn a_damaged_file_never_panics() {
     assert_eq!(stills.len(), 4);
     assert!(loudness.is_empty());
 
+    // The loudness reads none of the pictures: it comes when their file is destroyed.
+    let dir = TempDir::new();
+    let third = recorder(&dir);
+    push_video(&third, &even());
+    push_tone(&third, 0, &tone(440.0, 0.5, 10));
+    let snapshot = Arc::new(third.snapshot().unwrap());
+    let video = snapshot.files(&Track::Video)[0].file.clone();
+    third.stop();
+    std::fs::write(&video, b"not a recording").unwrap();
+    let (stills, loudness) = split(collect_over(snapshot, T0, LENGTH, 4));
+    assert!(stills.is_empty());
+    assert_eq!(loudness.len(), LOUDNESS_SLICES);
+
     // Destroying the picture file gives no stills and no panic.
     let dir = TempDir::new();
     let second = recorder(&dir);
@@ -440,4 +485,101 @@ fn a_damaged_file_never_panics() {
     let (stills, loudness) = split(collect(snapshot, 4));
     assert!(stills.is_empty());
     assert!(loudness.is_empty());
+}
+
+#[test]
+fn a_burst_lands_where_the_timeline_says() {
+    // 11.93 s of recording under a timeline of 11 whole seconds, a burst at 10 s.
+    let dir = TempDir::new();
+    let recorder = recorder(&dir);
+    push_video(&recorder, &[0, 5 * SECOND, 11_900_000]);
+    push_tone(&recorder, 0, &tone(440.0, 0.0, 500));
+    push_tone(&recorder, 10 * SECOND, &tone(440.0, 0.8, 10));
+    push_tone(&recorder, 10_200_000, &tone(440.0, 0.0, 86));
+    let snapshot = Arc::new(recorder.snapshot().unwrap());
+    let (_, loudness) = split(collect_over(snapshot, T0, Duration::from_secs(11), 1));
+    assert_eq!(loudness.len(), LOUDNESS_SLICES);
+    let first = loudness.iter().position(|level| *level > 0.5).unwrap();
+    // 10 s of 11 s is slice 363.6 (a slice is 27.5 ms; the codec's onset takes a few). Over the
+    // recording's 11.9 s it would be about 336.
+    assert!((362..=367).contains(&first), "{first}");
+}
+
+#[test]
+fn a_decoder_that_does_not_open_ends_the_stills_once() {
+    let dir = TempDir::new();
+    let recorder = recorder(&dir);
+    push_video(&recorder, &even());
+    push_tone(&recorder, 0, &tone(440.0, 0.5, 50));
+    let snapshot = Arc::new(recorder.snapshot().unwrap());
+    let tries = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&tries);
+    NEXT_PROBE.set(Some(Probe {
+        before_still: Some(Box::new(move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+        })),
+        no_decoder: true,
+    }));
+    let (stills, loudness) = split(collect_over(snapshot, T0, LENGTH, DEFAULT_STILLS));
+    assert!(stills.is_empty());
+    assert_eq!(loudness.len(), LOUDNESS_SLICES);
+    assert_eq!(tries.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn a_cancelled_still_reads_nothing_more() {
+    let dir = TempDir::new();
+    let recorder = recorder(&dir);
+    push_video(&recorder, &even());
+    let snapshot = Arc::new(recorder.snapshot().unwrap());
+    let preview = Preview::open(
+        snapshot,
+        &ClipOptions {
+            end_us: u64::MAX,
+            ..ClipOptions::default()
+        },
+    )
+    .unwrap();
+    let mut media = Media::open(preview).unwrap();
+    let video = media
+        .streams()
+        .iter()
+        .position(|stream| stream.kind == Kind::Video)
+        .unwrap();
+    media.enable_with_threads(video, 1).unwrap();
+    let cancel = AtomicBool::new(true);
+    assert!(decode_still(&mut media, 0, &cancel).is_none());
+    cancel.store(false, Ordering::Relaxed);
+    assert!(decode_still(&mut media, 0, &cancel).is_some());
+}
+
+#[test]
+fn a_new_worker_waits_for_the_last_to_end() {
+    let dir = TempDir::new();
+    let recorder = recorder(&dir);
+    push_video(&recorder, &even());
+    let snapshot = Arc::new(recorder.snapshot().unwrap());
+    let lane = Lane::default();
+    let (held, holding) = mpsc::channel();
+    let (release, released) = mpsc::channel::<()>();
+    NEXT_PROBE.set(Some(Probe {
+        before_still: Some(Box::new(move || {
+            let _ = held.send(());
+            let _ = released.recv_timeout(LIMIT);
+        })),
+        no_decoder: false,
+    }));
+    let first = build(&lane, Arc::clone(&snapshot), T0, LENGTH, 1, |_| {});
+    holding.recv_timeout(LIMIT).expect("the first is at work");
+    let (said, heard) = mpsc::channel();
+    let _second = build(&lane, snapshot, T0, LENGTH, 1, move |_| {
+        let _ = said.send(());
+    });
+    assert_eq!(
+        heard.recv_timeout(Duration::from_millis(500)),
+        Err(RecvTimeoutError::Timeout)
+    );
+    drop(first);
+    drop(release);
+    heard.recv_timeout(LIMIT).expect("the second, after it");
 }

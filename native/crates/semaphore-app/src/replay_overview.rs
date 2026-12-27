@@ -1,24 +1,28 @@
 //! A strip of stills and the loudness line over a replay's whole length, for the trimmer's film.
 //!
-//! [`build`] takes a snapshot, where on the recording's clock to start, and a callback. Its own
-//! thread opens one [`Preview`] of that part of the snapshot, decodes the stills at even intervals across the pictures and reports them as they
-//! are ready: first every 4th still, then the ones between. It then reads the share's sound and
-//! reports 400 root-mean-square levels from 0 to 1, scaled so the loudest slice is 1 (all zeros
-//! for silence, empty when the recording has no share sound).
+//! [`build`] takes a snapshot, where on the recording's clock to start, the timeline's length
+//! and a callback. Its own thread opens one [`Preview`] of that part of the snapshot, decodes the
+//! stills at even intervals across the pictures and reports them as they are ready: first every
+//! 4th still, then the ones between. It then mixes the replay's sound ([`SoundReader`], which
+//! reads no pictures) and reports 400 root-mean-square levels from 0 to 1 over exactly the
+//! timeline's length, scaled so the loudest slice is 1 (all zeros for silence, empty when there
+//! is no sound).
 //!
 //! Each still is the keyframe at or before its moment (they are at most a few seconds apart),
-//! decoded by the player's FFmpeg decoder on one decode thread; the frames between are skipped.
-//! The thread runs below normal priority, so a share's encoder and a call come first.
+//! and says that picture's own time. It is decoded by the player's FFmpeg decoder on one decode
+//! thread; the frames between are skipped. The thread runs below normal priority, so a share's
+//! encoder and a call come first.
 //!
-//! The snapshot is held only by the worker: dropping the returned handle cancels at the next
-//! still, without waiting, and the worker then lets the recording's files go.
+//! The snapshot is held only by the worker: dropping the returned handle cancels without
+//! waiting, and the worker then lets the recording's files go. Workers given the same [`Lane`]
+//! run one after the other.
 
 use image::imageops::FilterType;
 use semaphore_player::{Frame, Kind, Media};
-use semaphore_replay::{ClipOptions, Preview, Snapshot, Track};
+use semaphore_replay::{ClipOptions, Preview, Snapshot, SoundReader, Track};
 use semaphore_ui::replay::FilmStill;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 /// The default number of stills across the replay.
@@ -27,6 +31,52 @@ pub const DEFAULT_STILLS: usize = 24;
 pub const LOUDNESS_SLICES: usize = 400;
 /// A still is never wider than this; smaller pictures keep their width.
 pub const MAX_STILL_WIDTH: u32 = 160;
+/// The sound mixed between two looks at whether to stop: 100 ms.
+const SOUND_PIECE: usize = 4_800;
+
+/// Held by a worker while it works, so the next one waits for it to end.
+pub type Lane = Arc<Mutex<()>>;
+
+/// What tests change about one worker; empty in the app.
+#[derive(Default)]
+pub(crate) struct Probe {
+    /// Run before each still is decoded.
+    #[cfg(test)]
+    pub(crate) before_still: Option<Box<dyn FnMut() + Send>>,
+    /// The video decoder does not open.
+    #[cfg(test)]
+    pub(crate) no_decoder: bool,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// For the next [`build`] on this thread.
+    pub(crate) static NEXT_PROBE: std::cell::RefCell<Option<Probe>> = Default::default();
+}
+
+impl Probe {
+    fn next() -> Self {
+        #[cfg(test)]
+        if let Some(probe) = NEXT_PROBE.take() {
+            return probe;
+        }
+        Self::default()
+    }
+
+    fn before_still(&mut self) {
+        #[cfg(test)]
+        if let Some(run) = &mut self.before_still {
+            run();
+        }
+    }
+
+    fn no_decoder(&self) -> bool {
+        #[cfg(test)]
+        return self.no_decoder;
+        #[cfg(not(test))]
+        false
+    }
+}
 
 /// What [`build`] reports as it works.
 pub enum ReplayOverviewUpdate {
@@ -48,19 +98,29 @@ impl Drop for ReplayOverviewHandle {
 }
 
 /// Starts building an overview of `snapshot` from `from_us` on the recording's clock (the trim
-/// preview's second 0, which every `at_ms` counts from) with `stills` pictures. The callback runs
-/// on the worker thread, one update at a time; the last update is the loudness.
+/// preview's second 0, which every `at_ms` counts from) over `length`, the timeline's, with
+/// `stills` pictures. It waits for whoever holds `lane`. The callback runs on the worker thread,
+/// one update at a time; the last update is the loudness.
 pub fn build(
+    lane: &Lane,
     snapshot: Arc<Snapshot>,
     from_us: u64,
+    length: Duration,
     stills: usize,
     on_update: impl FnMut(ReplayOverviewUpdate) + Send + 'static,
 ) -> ReplayOverviewHandle {
     let cancel = Arc::new(AtomicBool::new(false));
     let worker = Arc::clone(&cancel);
+    let lane = Arc::clone(lane);
+    let probe = Probe::next();
     let started = std::thread::Builder::new()
         .name("replay-overview".into())
-        .spawn(move || run(snapshot, from_us, stills, worker, on_update));
+        .spawn(move || {
+            let _turn = lane.lock().unwrap_or_else(PoisonError::into_inner);
+            if !worker.load(Ordering::Relaxed) {
+                run(snapshot, from_us, length, stills, worker, probe, on_update);
+            }
+        });
     if let Err(error) = started {
         log::debug!("replay overview: cannot start its thread: {error}");
     }
@@ -70,25 +130,51 @@ pub fn build(
 fn run(
     snapshot: Arc<Snapshot>,
     from_us: u64,
+    length: Duration,
     stills: usize,
     cancel: Arc<AtomicBool>,
+    mut probe: Probe,
     mut on_update: impl FnMut(ReplayOverviewUpdate),
 ) {
     lower_priority();
-    let Some(last) = last_picture(&snapshot) else {
-        finish_loudness(&cancel, &mut on_update, Vec::new());
+    send_stills(
+        &snapshot,
+        from_us,
+        length,
+        stills,
+        &cancel,
+        &mut probe,
+        &mut on_update,
+    );
+    // The snapshot goes with the reader, before the last update.
+    let loudness = read_loudness(snapshot, from_us, length, &cancel);
+    finish_loudness(&cancel, &mut on_update, loudness);
+}
+
+fn send_stills(
+    snapshot: &Arc<Snapshot>,
+    from_us: u64,
+    length: Duration,
+    stills: usize,
+    cancel: &AtomicBool,
+    probe: &mut Probe,
+    on_update: &mut impl FnMut(ReplayOverviewUpdate),
+) {
+    let Some(last) = last_picture(snapshot) else {
         return;
     };
+    if cancel.load(Ordering::Relaxed) {
+        return;
+    }
     let options = ClipOptions {
         start_us: from_us,
         end_us: u64::MAX,
         ..ClipOptions::default()
     };
-    let preview = match Preview::open(snapshot, &options) {
+    let preview = match Preview::open(Arc::clone(snapshot), &options) {
         Ok(preview) => preview,
         Err(error) => {
             log::debug!("replay overview: cannot open the preview: {error}");
-            finish_loudness(&cancel, &mut on_update, Vec::new());
             return;
         }
     };
@@ -97,20 +183,29 @@ fn run(
         Ok(media) => media,
         Err(error) => {
             log::debug!("replay overview: cannot read the preview: {error}");
-            finish_loudness(&cancel, &mut on_update, Vec::new());
             return;
         }
     };
-    let streams = media.streams();
-    let video = streams.iter().position(|stream| stream.kind == Kind::Video);
-    let audio = streams.iter().position(|stream| stream.kind == Kind::Audio);
-    if let Some(stream) = video
-        && let Err(error) = media.enable_with_threads(stream, 1)
-    {
+    let Some(video) = media
+        .streams()
+        .iter()
+        .position(|stream| stream.kind == Kind::Video)
+    else {
+        return;
+    };
+    let opened = if probe.no_decoder() {
+        Err(semaphore_player::Error::BadStream)
+    } else {
+        media.enable_with_threads(video, 1)
+    };
+    if let Err(error) = opened {
         log::debug!("replay overview: cannot open the video decoder: {error}");
+        return;
     }
 
-    let span_us = last.saturating_sub(info.start_us);
+    let span_us = last
+        .saturating_sub(info.start_us)
+        .min(length.as_micros() as u64);
     let times: Vec<u64> = (0..stills)
         .map(|index| {
             if stills <= 1 {
@@ -127,8 +222,8 @@ fn run(
         if cancel.load(Ordering::Relaxed) {
             return;
         }
-        let at_ms = times[index];
-        let Some(still) = decode_still(&mut media, at_ms) else {
+        probe.before_still();
+        let Some(still) = decode_still(&mut media, times[index], cancel) else {
             continue;
         };
         if cancel.load(Ordering::Relaxed) {
@@ -136,30 +231,6 @@ fn run(
         }
         on_update(ReplayOverviewUpdate::Still { index, still });
     }
-
-    let loudness = match (video, audio) {
-        (Some(video), Some(audio)) => {
-            media.disable(video);
-            if let Err(error) = media.enable(audio) {
-                log::debug!("replay overview: cannot open the audio decoder: {error}");
-                Vec::new()
-            } else if let Err(error) = media.seek(Duration::ZERO) {
-                log::debug!("replay overview: cannot seek to the sound: {error}");
-                Vec::new()
-            } else {
-                read_loudness(&mut media, info.duration.as_micros() as u64, &cancel)
-            }
-        }
-        (None, Some(audio)) => {
-            if media.enable(audio).is_err() || media.seek(Duration::ZERO).is_err() {
-                Vec::new()
-            } else {
-                read_loudness(&mut media, info.duration.as_micros() as u64, &cancel)
-            }
-        }
-        _ => Vec::new(),
-    };
-    finish_loudness(&cancel, &mut on_update, loudness);
 }
 
 fn finish_loudness(
@@ -202,12 +273,20 @@ fn last_picture(snapshot: &Snapshot) -> Option<u64> {
     files.iter().map(|file| file.last).max()
 }
 
-/// The keyframe at or before `at_ms`: the first picture after seeking there.
-fn decode_still(media: &mut Media, at_ms: u64) -> Option<FilmStill> {
+/// The keyframe at or before `at_ms`, which is the first picture after seeking there, at its own
+/// time. `None` once cancelled.
+fn decode_still(media: &mut Media, at_ms: u64, cancel: &AtomicBool) -> Option<FilmStill> {
     media.seek(Duration::from_millis(at_ms)).ok()?;
-    while let Ok(Some(frame)) = media.next_frame() {
+    while !cancel.load(Ordering::Relaxed) {
+        let Ok(Some(frame)) = media.next_frame() else {
+            break;
+        };
         if let Frame::Video(frame) = frame {
-            return make_still(&frame, at_ms);
+            // One from before second 0 is drawn from second 0.
+            let at = frame
+                .pts_us
+                .map_or(at_ms, |us| (us.max(0) as u64 + 500) / 1_000);
+            return make_still(&frame, at);
         }
     }
     None
@@ -277,70 +356,50 @@ fn i420_to_rgb(frame: &semaphore_player::VideoFrame<'_>) -> Option<image::RgbIma
     image::RgbImage::from_raw(frame.width, frame.height, rgb)
 }
 
-/// 400 RMS values over `duration_us` of the preview's sound, scaled so the loudest is 1.
-fn read_loudness(media: &mut Media, duration_us: u64, cancel: &AtomicBool) -> Vec<f32> {
+/// 400 RMS values over `length` of the replay's sound from `from_us`, scaled so the loudest is 1.
+/// Empty when there is none, or once cancelled.
+fn read_loudness(
+    snapshot: Arc<Snapshot>,
+    from_us: u64,
+    length: Duration,
+    cancel: &AtomicBool,
+) -> Vec<f32> {
+    if cancel.load(Ordering::Relaxed) {
+        return Vec::new();
+    }
+    let options = ClipOptions::default();
+    let mut reader = SoundReader::new(snapshot, from_us, length, options.sound, &options.volumes);
+    if !reader.has_sound() {
+        return Vec::new();
+    }
+    let total = reader.frames();
     let mut sums = [0.0f64; LOUDNESS_SLICES];
     let mut counts = [0u64; LOUDNESS_SLICES];
-    let mut position = 0u64;
-    let mut total_frames = 0u64;
-    let mut channels = 0usize;
-    loop {
+    let mut pcm = [0i16; SOUND_PIECE * 2];
+    let mut first = 0u64;
+    while first < total {
         if cancel.load(Ordering::Relaxed) {
             return Vec::new();
         }
-        let Ok(Some(frame)) = media.next_frame() else {
-            break;
-        };
-        let Frame::Audio(frame) = frame else {
-            continue;
-        };
-        if frame.channels == 0 || frame.sample_rate == 0 {
-            continue;
+        let frames = (total - first).min(SOUND_PIECE as u64);
+        let piece = &mut pcm[..frames as usize * 2];
+        if let Err(error) = reader.read(first, piece) {
+            log::debug!("replay overview: cannot read the sound: {error}");
+            return Vec::new();
         }
-        let frame_channels = frame.channels as usize;
-        let frame_frames = (frame.samples.len() / frame_channels) as u64;
-        if frame_frames == 0 {
-            continue;
-        }
-        if channels != frame_channels {
-            channels = frame_channels;
-            total_frames = duration_us * u64::from(frame.sample_rate) / 1_000_000;
-            total_frames = total_frames.max(1);
-        }
-        let mut used = 0usize;
-        while used < frame_frames as usize {
-            let index = position + used as u64;
-            let bucket = ((u128::from(index) * LOUDNESS_SLICES as u128 / u128::from(total_frames))
-                as usize)
-                .min(LOUDNESS_SLICES - 1);
-            let end = ((bucket + 1) as u128 * u128::from(total_frames)).div_ceil(400) as u64;
-            let end = end.max(index + 1);
-            let take = (end - index).min(frame_frames - used as u64) as usize;
-            let samples = &frame.samples[used * frame_channels..(used + take) * frame_channels];
-            let mut sum = 0.0f64;
+        for (frame, samples) in (first..).zip(piece.as_chunks::<2>().0) {
+            let slice = (u128::from(frame) * LOUDNESS_SLICES as u128 / u128::from(total)) as usize;
             for &sample in samples {
-                let sample = f64::from(sample);
-                sum += sample * sample;
+                sums[slice] += f64::from(sample) * f64::from(sample);
+                counts[slice] += 1;
             }
-            sums[bucket] += sum;
-            counts[bucket] += samples.len() as u64;
-            used += take;
         }
-        position += frame_frames;
-    }
-    if position == 0 {
-        return Vec::new();
+        first += frames;
     }
     let mut values: Vec<f32> = sums
         .iter()
         .zip(&counts)
-        .map(|(sum, count)| {
-            if *count == 0 {
-                0.0
-            } else {
-                (*sum / *count as f64).sqrt() as f32
-            }
-        })
+        .map(|(sum, count)| (sum / (*count).max(1) as f64).sqrt() as f32)
         .collect();
     let peak = values.iter().copied().fold(0.0f32, f32::max);
     if peak > 0.0 {

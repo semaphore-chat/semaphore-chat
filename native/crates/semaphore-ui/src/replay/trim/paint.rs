@@ -291,42 +291,64 @@ fn film(scene: &Scene, sem: &Sem, origin: Point<Pixels>, width: f32, window: &mu
         f64::from(width),
         (96., 1.),
         &mut |at, step, x0, x1| {
-            let middle = at + step / 2.;
-            let Some(DrawnStill {
-                width: w,
-                height: h,
-                image,
-                ..
-            }) = drawn
-                .stills
-                .iter()
-                .min_by(|a, b| (a.at - middle).abs().total_cmp(&(b.at - middle).abs()))
-            else {
-                return;
-            };
-            let cell = rect(origin, x0, TOP, x1 - x0 + 0.6, FILM);
-            // Cover the piece, cropped about the middle.
-            let scale = ((x1 - x0) / w).max(FILM / h);
-            let (wide, tall) = (w * scale, h * scale);
-            let picture = rect(
-                origin,
-                x0 + (x1 - x0 - wide) / 2.,
-                TOP + (FILM - tall) / 2.,
-                wide,
-                tall,
-            );
-            window.with_content_mask(Some(ContentMask { bounds: cell }), |window| {
-                let _ = window.paint_image(
-                    picture,
-                    picture,
-                    Corners::default(),
-                    image.clone(),
-                    0,
-                    false,
+            let stills = &drawn.stills;
+            let x = |at: f64| scene.window.x_of(at, f64::from(width)) as f32;
+            for (index, from, to) in shown(stills.len(), |i| stills[i].at, at, at + step) {
+                let DrawnStill {
+                    width: w,
+                    height: h,
+                    image,
+                    ..
+                } = &stills[index];
+                let right = if to < at + step { x(to) } else { x1 + 0.6 };
+                let left = if from > at { x(from) } else { x0 };
+                let cell = rect(origin, left, TOP, right - left, FILM);
+                // Cover the piece, cropped about the middle.
+                let scale = ((x1 - x0) / w).max(FILM / h);
+                let (wide, tall) = (w * scale, h * scale);
+                let picture = rect(
+                    origin,
+                    x0 + (x1 - x0 - wide) / 2.,
+                    TOP + (FILM - tall) / 2.,
+                    wide,
+                    tall,
                 );
-            });
+                window.with_content_mask(Some(ContentMask { bounds: cell }), |window| {
+                    let _ = window.paint_image(
+                        picture,
+                        picture,
+                        Corners::default(),
+                        image.clone(),
+                        0,
+                        false,
+                    );
+                });
+            }
         },
     );
+}
+
+/// Which of `count` stills (in the order of their times) the time `from..to` shows, and over
+/// which part of it: each from its own moment to the next one's, the first from before its own.
+fn shown(
+    count: usize,
+    at: impl Fn(usize) -> f64,
+    from: f64,
+    to: f64,
+) -> impl Iterator<Item = (usize, f64, f64)> {
+    (0..count).filter_map(move |index| {
+        let a = if index == 0 {
+            from
+        } else {
+            at(index).max(from)
+        };
+        let b = if index + 1 < count {
+            at(index + 1).min(to)
+        } else {
+            to
+        };
+        (a < b).then_some((index, a, b))
+    })
 }
 
 fn loudness(scene: &Scene, sem: &Sem, origin: Point<Pixels>, width: f32, window: &mut Window) {
@@ -488,5 +510,18 @@ mod tests {
         assert_eq!(gone.len(), 1);
         assert!(Arc::ptr_eq(&gone[0], &first.stills[1].image));
         assert_eq!(second.gone(&Drawn::default()).len(), 1);
+    }
+
+    #[test]
+    fn a_still_is_drawn_from_its_moment_to_the_next() {
+        let times = [1.0, 4.0, 4.0, 8.0];
+        let at = |from, to| shown(times.len(), |i| times[i], from, to).collect::<Vec<_>>();
+        // The first also from before its own moment.
+        assert_eq!(at(0., 2.), [(0, 0., 2.)]);
+        // Not the nearer one at 4 until its moment, and the later of two at the same one.
+        assert_eq!(at(3., 3.5), [(0, 3., 3.5)]);
+        assert_eq!(at(2., 6.), [(0, 2., 4.), (2, 4., 6.)]);
+        assert_eq!(at(7., 12.), [(2, 7., 8.), (3, 8., 12.)]);
+        assert_eq!(shown(0, |_| 0., 0., 1.).count(), 0);
     }
 }

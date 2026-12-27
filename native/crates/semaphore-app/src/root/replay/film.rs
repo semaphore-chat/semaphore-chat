@@ -1,7 +1,7 @@
 //! The film strip and loudness of the open capture dialog's snapshot, for a replay recorded on
 //! this computer (`crate::replay_overview` makes them on a thread of its own).
 //!
-//! One is made at a time, held by the dialog's `LocalCapture`: a newer snapshot, a closed dialog
+//! One is made at a time (the next waits for the last to end), held by the dialog's `LocalCapture`: a newer snapshot, a closed dialog
 //! and a sign-out drop it, which stops the thread and everything it would still have said. What
 //! is ready goes to the dialog at most every [`BATCH`].
 //!
@@ -134,8 +134,10 @@ impl ServerRoot {
         );
         let (said, updates) = mpsc::channel();
         let build = replay_overview::build(
+            &self.replay.film_lane,
             trim.files.snapshot().clone(),
             trim.start_us,
+            Duration::from_secs(u64::from(trim.seconds)),
             DEFAULT_STILLS,
             move |update| {
                 let _ = said.send(update);

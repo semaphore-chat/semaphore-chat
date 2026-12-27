@@ -988,8 +988,11 @@ fn the_share_dialogs_sound_switch_reaches_the_estimate(cx: &mut TestAppContext) 
 #[cfg(feature = "player")]
 mod film {
     use super::*;
+    use crate::replay_overview::{NEXT_PROBE, Probe};
     use semaphore_replay::Snapshot;
     use std::sync::Weak;
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::mpsc::{self, RecvTimeoutError};
     use std::time::Duration;
 
     /// The dialog's (stills, loudness values) drawn.
@@ -1073,27 +1076,65 @@ mod film {
         });
     }
 
-    #[gpui_kit::test]
-    fn closing_the_dialog_lets_the_files_go(cx: &mut TestAppContext) {
-        let mut local = with_a_strip(cx);
+    /// Opens the dialog with its strip's worker held after the first still, runs `end`, lets
+    /// the worker go on, and expects it to make nothing more and the files to be let go.
+    fn ends_while_held(cx: &mut TestAppContext, end: fn(&mut Local, &mut TestAppContext)) {
+        let (reached, held) = mpsc::channel();
+        let (release, released) = mpsc::channel::<()>();
+        let tries = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&tries);
+        let mut local = sharing(cx, &["CAPTURE_REPLAY"]);
+        local.fake.share_decodable(30);
+        local.settle(cx);
+        NEXT_PROBE.set(Some(Probe {
+            before_still: Some(Box::new(move || {
+                if counted.fetch_add(1, Ordering::SeqCst) == 1 {
+                    let _ = reached.send(());
+                    let _ = released.recv_timeout(Duration::from_secs(10));
+                }
+            })),
+            no_decoder: false,
+        }));
+        local.open(cx);
+        settle_until(&mut local, cx, "the second still", |_, _| {
+            held.try_recv().is_ok()
+        });
         let (_, files) = snapshot(&local, cx).expect("a snapshot");
-        local
-            .app
-            .runtime
-            .block_on(local.app.core.core.leave_voice())
-            .expect("left");
-        settle_until(&mut local, cx, "the files to go", |local, cx| {
-            local.dialog(cx).is_none() && files.upgrade().is_none()
+        end(&mut local, cx);
+        settle_until(&mut local, cx, "the dialog to go", |local, cx| {
+            local.dialog(cx).is_none()
+        });
+        assert!(files.upgrade().is_some(), "the held worker has them");
+        drop(release);
+        // The worker drops its probe when it ends.
+        assert_eq!(
+            held.recv_timeout(Duration::from_secs(10)),
+            Err(RecvTimeoutError::Disconnected)
+        );
+        assert_eq!(tries.load(Ordering::SeqCst), 2, "a still after the end");
+        settle_until(&mut local, cx, "the files to go", |_, _| {
+            files.upgrade().is_none()
         });
     }
 
     #[gpui_kit::test]
-    fn a_sign_out_lets_the_files_go(cx: &mut TestAppContext) {
-        let mut local = with_a_strip(cx);
-        let (_, files) = snapshot(&local, cx).expect("a snapshot");
-        local.sign_out(cx);
-        settle_until(&mut local, cx, "the files to go", |_, _| {
-            files.upgrade().is_none()
+    fn closing_the_dialog_ends_the_strip_and_lets_the_files_go(cx: &mut TestAppContext) {
+        ends_while_held(cx, |local, cx| local.close_dialog(cx));
+    }
+
+    #[gpui_kit::test]
+    fn leaving_the_call_ends_the_strip_and_lets_the_files_go(cx: &mut TestAppContext) {
+        ends_while_held(cx, |local, _| {
+            local
+                .app
+                .runtime
+                .block_on(local.app.core.core.leave_voice())
+                .expect("left");
         });
+    }
+
+    #[gpui_kit::test]
+    fn a_sign_out_ends_the_strip_and_lets_the_files_go(cx: &mut TestAppContext) {
+        ends_while_held(cx, |local, cx| local.sign_out(cx));
     }
 }

@@ -327,14 +327,6 @@ impl Media {
         }
     }
 
-    /// Closes the stream's decoder. Its packets are skipped until it is enabled again.
-    pub fn disable(&mut self, stream: usize) {
-        match &mut self.0 {
-            Inner::Ffmpeg(m) => m.disable(stream),
-            Inner::Segments(m) => m.disable(stream),
-        }
-    }
-
     /// The first audio stream whose AAC decoder turned out to be more than AAC-LC (HE-AAC's SBR,
     /// HE-AACv2's PS, or a rate other than its header's). Its sound stopped at that frame and the
     /// other streams go on; [`Self::enable`] refuses such a stream up front where it can.
@@ -563,13 +555,6 @@ impl FfmpegMedia {
             }
         }
         Ok(())
-    }
-
-    fn disable(&mut self, stream: usize) {
-        if let Ok(index) = c_int::try_from(stream) {
-            // SAFETY: an open media; the shim checks the index.
-            unsafe { ffi::sp_disable(self.raw.as_ptr(), index) };
-        }
     }
 
     fn seek(&mut self, to: Duration) -> Result<(), Error> {

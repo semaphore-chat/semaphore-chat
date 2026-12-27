@@ -91,6 +91,9 @@ pub(super) struct Replay {
     unsupported: bool,
     /// Local replays: the recording whose failure has been said.
     said_local_failure: Option<u64>,
+    /// One film strip is made at a time: a new worker waits here for the last to end.
+    #[cfg(feature = "player")]
+    film_lane: crate::replay_overview::Lane,
     /// Local replays: the clips on their way.
     sending: Vec<local::Sending>,
     /// Their rows in the transfer stack, and the last one there when it was hidden.
@@ -415,7 +418,14 @@ impl ServerRoot {
             self.toasts().dismiss(&local::notice_id(sent.id), cx);
         }
         let had_rows = !self.replay.rows.is_empty();
-        self.replay = Replay::default();
+        // A film strip still ending keeps its turn across sessions.
+        #[cfg(feature = "player")]
+        let film_lane = std::mem::take(&mut self.replay.film_lane);
+        self.replay = Replay {
+            #[cfg(feature = "player")]
+            film_lane,
+            ..Replay::default()
+        };
         // The stack also holds other servers' rows, so nothing else may redraw it.
         if had_rows {
             cx.emit(ServerEvent::ClipRows);
