@@ -77,7 +77,12 @@ export function changesFullException(): ConflictException {
 
 export function tooManyChangesException(): HttpException {
   return new HttpException(
-    'Too many encryption changes in this chat today',
+    {
+      statusCode: HttpStatus.TOO_MANY_REQUESTS,
+      message: 'Too many encryption changes in this chat today',
+      error: 'Too Many Requests',
+      errorCode: ErrorCode.E2EE_CHANGE_LIMIT,
+    },
     HttpStatus.TOO_MANY_REQUESTS,
   );
 }
@@ -86,6 +91,10 @@ export function tooManyChangesException(): HttpException {
 export function sessionNotOnDeviceException(): BadRequestException {
   return new BadRequestException(
     'The session does not stand on a device of the caller list',
+    {
+      description: 'Bad Request',
+      errorCode: ErrorCode.E2EE_SESSION_NOT_ON_DEVICE,
+    },
   );
 }
 
@@ -113,6 +122,21 @@ export function revisionStaleException(
   return new ConflictException({
     statusCode: 409,
     message: 'This encrypted message has another revision',
+    error: 'Conflict',
+    errorCode: ErrorCode.E2EE_REVISION_STALE,
+    sealed,
+    revision,
+  });
+}
+
+/** A sealed reaction names another revision than the stored set; carries it. */
+export function sealedReactionRevisionStaleException(
+  sealed: string | null,
+  revision: number,
+): ConflictException {
+  return new ConflictException({
+    statusCode: 409,
+    message: 'This encrypted reaction has another revision',
     error: 'Conflict',
     errorCode: ErrorCode.E2EE_REVISION_STALE,
     sealed,

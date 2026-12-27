@@ -377,8 +377,16 @@ pub fn rule(name: &str) -> Option<EventRule> {
         "customEmojiCreated" | "customEmojiDeleted" => {
             invalidates(&["customEmojiControllerListCommunityEmojis:communityId"])
         }
-        "soundboardSoundCreated" | "soundboardSoundDeleted" => {
+        "soundboardSoundCreated" => {
             invalidates(&["soundboardControllerListCommunitySounds:communityId"])
+        }
+        // A deleted sound may be somebody's entrance choice.
+        "soundboardSoundDeleted" => invalidates(&[
+            "soundboardControllerGetEntranceSound:communityId",
+            "soundboardControllerListCommunitySounds:communityId",
+        ]),
+        "entranceSoundUpdated" => {
+            invalidates(&["soundboardControllerGetEntranceSound:communityId"])
         }
         // A private channel joined or left this user's list: the channel appears or goes, and the
         // mentionable channels and effective permissions change with it.
@@ -1316,6 +1324,8 @@ impl State {
             | ServerEvent::E2eeDeviceWaiting(_) => self.e2ee.nudge(),
             ServerEvent::E2eeListChanged(event) => self.e2ee.list_changed(&event.user_id),
             ServerEvent::DmEncryptionChanged(_) => {}
+            // A sealed reaction changed; clients read the message's rows.
+            ServerEvent::SealedReactionChanged(_) => {}
             // My entrance sound choice changed on another device: read it again.
             ServerEvent::EntranceSoundUpdated(event) => {
                 self.invalidate(&keys::scoped(keys::ENTRANCE_SOUND, &event.community_id));

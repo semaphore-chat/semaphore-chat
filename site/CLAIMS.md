@@ -37,7 +37,7 @@ confirmed or made true before the site goes public.
 | Voice at 48, 96 or 128 kbps | voice and screens | `frontend/src/utils/voiceQuality.ts` | ok |
 | A voice channel can set its own bitrate; about 256 kbps of voice is the most that is sent, whatever is set | voice and screens | `backend/src/channels/dto/update-channel.dto.ts`, `native/crates/semaphore-core/src/voice_bitrate.rs` (#1815, #1833) | main |
 | Soundboard: everyone in the room hears it; no slot limit | voice and screens, welcome | `native/crates/semaphore-ui/src/voice/soundboard.rs`, `backend/src/soundboard/` | ok |
-| In the browser you can pick a sound that plays when you join a voice room | voice and screens | `backend/src/soundboard/entrance-sound.service.ts`, `frontend/src/shell/lounge/pieces/community/EntranceSoundDialog.tsx` | main |
+| You can pick a sound that plays when you join a voice room | voice and screens | `backend/src/soundboard/entrance-sound.service.ts`, `frontend/src/shell/lounge/pieces/community/EntranceSoundDialog.tsx`, `native/crates/semaphore-ui/src/shell/lounge/entrance_sound.rs` | main |
 | Post a clip to a channel or a direct message, keep it in your library, choose which show on your profile, download | welcome, replay clips | `backend/src/livekit/clip-upload.service.ts`, #1764 | ok (from the desktop's own recording: main) |
 
 ## Chat, messages and rules
@@ -52,6 +52,15 @@ confirmed or made true before the site goes public.
 | Slow mode | chat | `backend/src/channels/` | ok |
 | Webhooks | chat | `backend/src/webhooks/` | ok |
 | A community can have its own invite link with a readable name | your rules | `backend/src/invite/custom-link.service.ts` (#1818, #1830, #1814) | main |
+| One server holds several communities; "What Discord calls a server is a community here" | welcome, your rules, overview | `model Community` in `backend/prisma/schema.prisma`, `POST /community` in `backend/src/community/community.controller.ts`; `docs-site/docs/installation/first-run.md` | ok |
+| Your list only has the communities you are in (also the made-up raid night, book club and flat, and what each person's dock holds) | welcome, your rules | `GET /community/mine` (`community.controller.ts`), `findAll(userId)` reads memberships (`community.service.ts`); the dock is built from that list (`frontend/src/shell/lounge/pieces/ShellDock.tsx`) | ok |
+| "can the book club see #loot-drama" / "no. they don’t even know it’s there" (chat lines) | welcome | A non-member gets no list entry and no read access (`@RequiredActions(READ_COMMUNITY)` on `GET /community/:id`, `rbac.guard.ts`). Not true of the server's owner. A joke between members, not a promise: creating a community with a taken name fails ("Duplicate community name") | ok |
+| Each community has its own roles | your rules | `Role.communityId`, `UserRoles.communityId` in `schema.prisma` | ok |
+| A moderator in one community is one only there; bans, timeouts and the log belong to one community | your rules, welcome | `UserRoles.communityId`, `CommunityBan`, `CommunityTimeout`, `ModerationLog.communityId` in `schema.prisma`; `banUser` in `backend/src/moderation/moderation.service.ts` removes only that membership. Roles for the whole server exist too (`Instance Admin`) | ok |
+| An invite says which communities it lets you into | your rules | `communityIds` in `backend/src/invite/dto/create-invite.dto.ts`; joined at sign-up in `backend/src/user/user.service.ts` (`defaultCommunityIds`) | ok |
+| Friends and direct messages work across communities | your rules | No community check in `backend/src/friends/friends.service.ts` or `createDmGroup` in `backend/src/direct-messages/direct-messages.service.ts` | ok |
+| Search finds people you share a community with, or anyone by exact username | your rules | `searchUsers` in `backend/src/user/user.service.ts`; the owner and holders of the instance `READ_USER` right find everyone | ok |
+| Whoever owns the server can see every community | your rules | `InstanceRole.OWNER` skips RBAC (`backend/src/auth/rbac.guard.ts`); no default role has `READ_ALL_COMMUNITIES`, so admins are not claimed to | ok |
 | Sign-in through your own identity provider (OpenID Connect) | your rules | `docs-site/docs/installation/sign-in-provider.md`, `CHANGELOG.md` 0.18.0 (#1721) | ok |
 | Sign in on your phone by scanning the QR code a signed-in computer shows (Settings, Sessions); the server's owner can turn it off | on your phone, get the app | `native/crates/semaphore-ui/src/settings/show_code.rs`, `native/android/screens/src/main/java/app/semaphorechat/android/screens/CodeSignInScreen.kt`, `backend/src/auth/device-link.controller.ts` (#1801 to #1832) | main |
 | Direct messages and groups of up to 20, group calls, one inbox | direct messages | `backend/src/direct-messages/direct-messages.constants.ts` | ok |

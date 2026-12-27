@@ -187,7 +187,7 @@ class DevicePushTest {
         // A previous test's service, if any, goes before this test's state does.
         ConnectionService.stop(context)
         until("the previous service stopped") { !ConnectionService.running }
-        listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
+        listOf("core", "secrets", "e2ee-secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
         context.getSharedPreferences("unifiedpush.connector", Context.MODE_PRIVATE).edit().clear().commit()
         PrefsPushStore(context).clear()
         // The fake server counts its ids afresh for each test; the app remembers the ones it alerted.

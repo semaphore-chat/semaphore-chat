@@ -1,4 +1,5 @@
 import { DEFAULT_MAX_FILE_SIZE_BYTES } from '@/common/constants/storage-limits.constant';
+import { encryptedAttachmentMaxBytes } from '@/common/utils/encrypted-upload.utils';
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import * as os from 'os';
@@ -66,6 +67,7 @@ export class StorageQuotaService {
   async canUploadFile(
     userId: string,
     fileSizeBytes: number,
+    allowEncryptedAttachmentOverhead = false,
   ): Promise<QuotaCheckResultDto> {
     const [user, instanceSettings] = await Promise.all([
       this.db.user.findUnique({
@@ -91,7 +93,9 @@ export class StorageQuotaService {
 
     const currentUsedBytes = Number(user.storageUsedBytes);
     const quotaBytes = Number(user.storageQuotaBytes);
-    const maxFileSizeBytes = Number(instanceSettings.maxFileSizeBytes);
+    const maxFileSizeBytes = allowEncryptedAttachmentOverhead
+      ? encryptedAttachmentMaxBytes(Number(instanceSettings.maxFileSizeBytes))
+      : Number(instanceSettings.maxFileSizeBytes);
     const remainingBytes = quotaBytes - currentUsedBytes;
 
     // Check max file size limit

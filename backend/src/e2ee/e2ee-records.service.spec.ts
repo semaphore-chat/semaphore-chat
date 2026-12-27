@@ -563,6 +563,7 @@ describe('E2eeRecordsService', () => {
     state.devices = state.devices.filter((row) => row.userId !== ALICE);
     await expect(post(ALICE, [on])).rejects.toMatchObject({
       message: 'The session does not stand on a device of the caller list',
+      response: { errorCode: ErrorCode.E2EE_SESSION_NOT_ON_DEVICE },
     });
     expect(db.dmEncryptionChange.create).not.toHaveBeenCalled();
   });
@@ -718,7 +719,10 @@ describe('E2eeRecordsService', () => {
     expect(db.dmEncryptionChange.count).toHaveBeenCalledTimes(1);
 
     const next = nextRecord(aliceDevice, ALICE, 1);
-    await expect(post(ALICE, [next])).rejects.toMatchObject({ status: 429 });
+    await expect(post(ALICE, [next])).rejects.toMatchObject({
+      status: 429,
+      response: { errorCode: ErrorCode.E2EE_CHANGE_LIMIT },
+    });
     expect(state.rows).toHaveLength(20);
 
     // Yesterday's do not count

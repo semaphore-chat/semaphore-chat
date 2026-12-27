@@ -38,13 +38,20 @@ export interface AccountRecord {
   readonly lasting: boolean | null;
   /** How far the older keys are sealed to each device that gets them. */
   readonly history?: HistoryMarks;
+  /** The bytes of the accepted device lists, mine and other people's. Public data. */
+  readonly lists?: ListBytes;
 }
+
+/** By user id: each accepted list as its own bytes, base64url. */
+export type ListBytes = Readonly<
+  Record<string, readonly { readonly generation: number; readonly entries: string }[]>
+>;
 
 /** By device: the task it is for, and the last key ref done. */
 export type HistoryMarks = Readonly<Record<string, { readonly task: number; readonly before: string }>>;
 
 export type RecordPatch = Partial<
-  Pick<AccountRecord, 'keys' | 'oldKeys' | 'registered' | 'lasting' | 'history'>
+  Pick<AccountRecord, 'keys' | 'oldKeys' | 'registered' | 'lasting' | 'history' | 'lists'>
 >;
 
 /** Four different answers, plus the good one. */
@@ -185,6 +192,35 @@ export class DeviceStore {
       const request = store.get(userId);
       return () => request.result as unknown;
     });
+  }
+
+  /**
+   * Whether this browser keeps something of this user that has to hold also
+   * while the server says encryption is off: a record other than a device that
+   * has neither a list nor a chat. Creates no database where there is none.
+   */
+  async keepsChats(userId: string): Promise<boolean> {
+    const factory = this.factory();
+    if (typeof factory.databases === 'function') {
+      try {
+        const found = await factory.databases();
+        if (!found.some((db) => db.name === DB_NAME)) return false;
+      } catch {
+        // The open below says
+      }
+    }
+    const loaded = await this.load(userId);
+    if (loaded.kind === 'none') return false;
+    if (loaded.kind !== 'ok') return true;
+    const state = JSON.parse(loaded.record.state) as {
+      people: Record<string, { lists: unknown[] }>;
+      chats: object;
+    };
+    return (
+      own(loaded.state).status !== 'unstarted' ||
+      (state.people[userId]?.lists.length ?? 0) > 0 ||
+      Object.keys(state.chats).length > 0
+    );
   }
 
   async load(userId: string): Promise<Loaded> {

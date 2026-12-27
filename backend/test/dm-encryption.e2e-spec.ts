@@ -697,7 +697,11 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
       expect((await postRecords(alice, bytes)).status).toBe(429);
       expect(await db.dmEncryptionChange.count()).toBe(20);
       const more = await nextRecord(alice, 1);
-      expect((await postRecords(alice, [more.bytes])).status).toBe(429);
+      const limited = await postRecords(alice, [more.bytes]);
+      expect(limited.status).toBe(429);
+      expect(limited.body).toMatchObject({
+        errorCode: ErrorCode.E2EE_CHANGE_LIMIT,
+      });
       // One that doesn't follow is told so, however many there were today
       const behind = await nextRecord(alice, 1, {
         after: { number: 22, hash: randomBytes(32) },
@@ -960,7 +964,11 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
       };
       const good = sealedMessage(key);
       await badRequest({ sealed: good.sealed, spans });
-      await badRequest({ sealed: good.sealed, attachments: [randomUUID()] });
+      refused(
+        await sendSealed(alice, good.sealed, { attachments: [randomUUID()] }),
+        403,
+        ErrorCode.FILE_NOT_OWNED,
+      );
       await badRequest({ sealed: good.sealed, pendingAttachments: 1 });
       await badRequest({ sealed: good.sealed, clientNonce: randomUUID() });
       await badRequest({ sealed: 'AAAA' });
@@ -2038,7 +2046,7 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
       const wrongSession = await as(bare).patch(`/api/messages/${message.id}`, {
         sealed: good.sealed,
       });
-      refused(wrongSession, 400, ErrorCode.BAD_REQUEST);
+      refused(wrongSession, 400, ErrorCode.E2EE_SESSION_NOT_ON_DEVICE);
       expect(wrongSession.body).toMatchObject({
         message: 'The session does not stand on a device of the caller list',
       });
@@ -2145,14 +2153,17 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
         id: message.id,
         revision: 1,
       });
-      for (const over of [
-        { spans },
-        { attachments: [randomUUID()] },
-        { pendingAttachments: 1 },
-      ]) {
+      for (const over of [{ spans }, { pendingAttachments: 1 }]) {
         const res = await editSealed(alice, message.id, good.sealed, over);
         expect(res.status).toBe(400);
       }
+      refused(
+        await editSealed(alice, message.id, good.sealed, {
+          attachments: [randomUUID()],
+        }),
+        403,
+        ErrorCode.FILE_NOT_OWNED,
+      );
 
       await turn(alice, 2);
       const afterOff = await as(alice.session).patch(

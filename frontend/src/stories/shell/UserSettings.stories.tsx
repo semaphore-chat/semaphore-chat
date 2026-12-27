@@ -137,8 +137,9 @@ interface FakeE2eeStory extends FakeAnswers {
 function WithE2ee({ e2ee, children }: { e2ee: FakeE2eeStory; children: ReactNode }): JSX.Element {
   const [source] = useState(() => {
     const fake = createFakeE2ee(e2ee.snapshot, e2ee);
-    for (const id of e2ee.closed ?? []) fake.memory.close(id);
-    for (const id of e2ee.declined ?? []) fake.memory.no.add(id);
+    const waiting = (id: string) => e2ee.snapshot.waiting.find((entry) => entry.id === id) ?? { id, sessionId: null };
+    for (const id of e2ee.closed ?? []) fake.memory.close(waiting(id));
+    for (const id of e2ee.declined ?? []) fake.memory.decline(waiting(id));
     return fake;
   });
   return <E2eeSourceContext.Provider value={source}>{children}</E2eeSourceContext.Provider>;
@@ -535,6 +536,12 @@ export const DeviceQuestionOffline = settingsStory('sessions', {
   handlers: [freshPhone()],
   e2ee: { snapshot: asking(), declined: [PHONE] },
 });
+/** After No, for a device that stays on the list until this browser can remove it. */
+export const DeviceQuestionDeniedListed = settingsStory('sessions', {
+  handlers: [freshPhone()],
+  e2ee: { snapshot: asking(), answer: { type: 'session_only' } },
+  extra: <PressLater text="No, sign it out" />,
+});
 /** After No: the phone's session ends. */
 let phoneSignedOut = false;
 export const DeviceQuestionDenied = settingsStory('sessions', {
@@ -545,6 +552,7 @@ export const DeviceQuestionDenied = settingsStory('sessions', {
   ],
   e2ee: {
     snapshot: asking(),
+    answer: { type: 'unlisted' },
     onNo: (_device, set) => {
       phoneSignedOut = true;
       set({ waiting: [] });

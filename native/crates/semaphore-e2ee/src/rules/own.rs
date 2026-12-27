@@ -4,8 +4,8 @@
 use super::cap;
 use super::off;
 use super::{
-    Action, Answer, BAD_SEAL_TRIES, ConsentFact, Id, List, MAX_BAD_KEYS, MAX_LISTS, MAX_REMOVING,
-    Mark, Mode, Note, Removing, State, Status, Tell, bump,
+    Action, Answer, BAD_SEAL_TRIES, ConsentFact, Id, List, MAX_BAD_KEYS, MAX_LISTS, MAX_REFUSED,
+    MAX_REMOVING, Mark, Mode, Note, Removing, State, Status, Tell, bump,
 };
 use crate::{Kind, Role};
 use std::cmp::Reverse;
@@ -428,19 +428,75 @@ impl State {
             }
             Ask::Full | Ask::Ask => {}
         }
+        if !off("yes_ends_refusal") {
+            self.own.refused.retain(|refused| *refused != device);
+        }
         self.own.adding.insert(device, history);
         Answer::None
     }
 
-    /// 2.7, `TapNo`: also takes back a yes given here.
+    /// 2.7, `TapNo`: also takes back a yes given here, and is remembered.
     pub(super) fn tap_no(&mut self, device: Id) {
-        if device == self.own.device {
+        if device == self.own.device && !off("no_never_for_itself") {
             return;
         }
         if !off("no_takes_back") {
             self.own.adding.remove(&device);
         }
+        if !off("no_is_remembered") {
+            self.own.refused.retain(|refused| *refused != device);
+            self.own.refused.push(device.clone());
+            let most = if off("refused_oldest_goes") {
+                usize::MAX
+            } else {
+                cap(MAX_REFUSED)
+            };
+            let over = self.own.refused.len().saturating_sub(most);
+            self.own.refused.drain(..over);
+        }
         self.task(Action::EndSession { device });
+    }
+
+    /// The devices this person said no to, against my list: after every event.
+    pub(super) fn refusals(&mut self) {
+        let Some(list) = self.mine() else {
+            return;
+        };
+        let active = list.active();
+        let apps: Vec<Id> = self
+            .own
+            .refused
+            .iter()
+            .filter(|device| {
+                active.get(device.as_str()).is_some_and(|entry| {
+                    entry.role == Role::App || off("refusal_removes_apps_only")
+                })
+            })
+            .cloned()
+            .collect();
+        // Off the list: there is nothing left to do.
+        let done: Vec<Id> = self
+            .own
+            .refused
+            .iter()
+            .filter(|device| list.names(device) && !active.contains_key(device.as_str()))
+            .cloned()
+            .collect();
+        if !off("removal_ends_refusal") {
+            self.own.refused.retain(|device| !done.contains(device));
+        }
+        if !self.readable_keys() {
+            if off("refused_kept_until_signed") {
+                self.own.refused.retain(|device| !apps.contains(device));
+            }
+            return;
+        }
+        for device in apps {
+            // Once: one that is being removed already changes nothing.
+            if !off("refused_is_removed") {
+                let _ = self.tap_remove(device);
+            }
+        }
     }
 
     /// 2.7, `TapRemove`: also while my own list is in doubt. A device that is not active yet is

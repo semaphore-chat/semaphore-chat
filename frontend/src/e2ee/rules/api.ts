@@ -3,7 +3,7 @@
  * what comes out is a copy.
  */
 import { checkHead, checkNumber, checkSeals, checkText } from './checks';
-import { mode as modeOfData, type Mode } from './chat';
+import { finishing as finishingData, mode as modeOfData, type Mode } from './chat';
 import { realFact, type ConsentFact, type Note } from './facts';
 import { makeHandle, readState, type State } from './handle';
 import {
@@ -47,6 +47,19 @@ export function own(state: State): Own {
 export function chat(state: State, chatId: Id): Chat | null {
   checkText(chatId, 'chat');
   return data.chatOf(readState(state), chatId);
+}
+
+/** The chats this device knows of. */
+export function chatIds(state: State): Id[] {
+  return Object.keys(readState(state).chats);
+}
+
+/** Whether this device can't tell yet if a chat it knows of is encrypted. */
+export function finishing(state: State, chatId: Id): boolean {
+  checkText(chatId, 'chat');
+  const found = readState(state);
+  const entry = data.chatOf(found, chatId);
+  return entry !== null && finishingData(found, entry);
 }
 
 export function person(state: State, user: Id): Person | null {

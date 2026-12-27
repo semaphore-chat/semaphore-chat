@@ -34,7 +34,7 @@ describe('UploadSizeInterceptor', () => {
 
   it('checks the length less the multipart allowance', async () => {
     await run(request(MULTIPART_ALLOWANCE_BYTES + 1000));
-    expect(canUploadFile).toHaveBeenCalledWith('u1', 1000);
+    expect(canUploadFile).toHaveBeenCalledWith('u1', 1000, true);
     expect(handle).toHaveBeenCalled();
   });
 

@@ -7973,6 +7973,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rig-zbus-patch"
+version = "0.0.0"
+dependencies = [
+ "futures-util",
+ "tokio",
+ "zbus 4.4.0",
+ "zbus 5.19.0",
+]
+
+[[package]]
 name = "ring"
 version = "0.17.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -11864,8 +11874,6 @@ dependencies = [
 [[package]]
 name = "zbus"
 version = "4.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bb97012beadd29e654708a0fdb4c84bc046f537aecfde2c3ee0a9e4b4d48c725"
 dependencies = [
  "async-broadcast",
  "async-executor",
@@ -11903,8 +11911,6 @@ dependencies = [
 [[package]]
 name = "zbus"
 version = "5.19.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5db4be7c075cb421e4b7ee645541604239bd243ba7c357511f4ff3a74b555907"
 dependencies = [
  "async-broadcast",
  "async-executor",

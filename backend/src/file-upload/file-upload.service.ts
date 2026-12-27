@@ -44,6 +44,8 @@ import {
   mediaProcessSlots,
   SlotWaitTimeoutError,
 } from '@/common/utils/process-slots.util';
+import { InstanceService } from '@/instance/instance.service';
+import { e2eeOffException } from '@/e2ee/e2ee.errors';
 
 /** Uploads of these types get a generated thumbnail, best-effort. */
 const THUMBNAIL_FILE_TYPES: Partial<Record<FileType, true>> = {
@@ -71,6 +73,7 @@ export class FileUploadService {
     private readonly mediaDimensionsService: MediaDimensionsService,
     private readonly permissionsService: PermissionsService,
     private readonly ffmpegProvider: FfmpegProvider,
+    private readonly instanceService: InstanceService,
   ) {}
 
   /**
@@ -100,6 +103,10 @@ export class FileUploadService {
         allowed = !!message && message.authorId === user.id;
         break;
       }
+      case ResourceType.ENCRYPTED_ATTACHMENT:
+        // Encrypted uploads are unattached until a sealed post takes them
+        allowed = false;
+        break;
       default:
         allowed =
           user.role === InstanceRole.OWNER ||
@@ -137,8 +144,14 @@ export class FileUploadService {
     // key is the bare multer-generated filename and the bytes get streamed
     // up below before the DB record is created.
     let objectKey = file.path;
+    const encrypted =
+      createFileUploadDto.resourceType === ResourceType.ENCRYPTED_ATTACHMENT;
 
     try {
+      if (encrypted) {
+        const settings = await this.instanceService.getSettings();
+        if (!settings.encryptedDms) throw e2eeOffException();
+      }
       await this.assertCanUploadFor(createFileUploadDto, user);
     } catch (error) {
       await this.cleanupFile(file.path);
@@ -150,6 +163,7 @@ export class FileUploadService {
       const quotaCheck = await this.storageQuotaService.canUploadFile(
         user.id,
         file.size,
+        encrypted,
       );
 
       if (!quotaCheck.canUpload) {
@@ -158,18 +172,21 @@ export class FileUploadService {
         throw uploadRefused(quotaCheck.message || 'Storage quota exceeded');
       }
 
-      // Validate file using strategy pattern
-      const validator = new ResourceTypeFileValidator({
-        resourceType: createFileUploadDto.resourceType,
-      });
+      // Encrypted uploads are opaque bytes: no type check, sniffing,
+      // thumbnails, dimensions or duration.
+      if (!encrypted) {
+        const validator = new ResourceTypeFileValidator({
+          resourceType: createFileUploadDto.resourceType,
+        });
 
-      const isValid = await validator.isValid(file);
-      if (!isValid) {
-        // Delete file from disk before throwing error
-        await this.cleanupFile(file.path);
-        throw new UnprocessableEntityException(
-          validator.buildErrorMessage(file),
-        );
+        const isValid = await validator.isValid(file);
+        if (!isValid) {
+          // Delete file from disk before throwing error
+          await this.cleanupFile(file.path);
+          throw new UnprocessableEntityException(
+            validator.buildErrorMessage(file),
+          );
+        }
       }
 
       // A small file can still hold minutes of decoded audio: cap the length
@@ -209,14 +226,19 @@ export class FileUploadService {
       // Images too large for a thumbnail are stored as plain files, which
       // clients offer to download and do not draw.
       const plainImage =
+        !encrypted &&
         file.mimetype.startsWith('image/') &&
         file.size > IMAGE_DECODE_MAX_BYTES;
-      const mimeType = plainImage
+      const mimeType = encrypted
         ? FALLBACK_MIME_TYPE
-        : normaliseMimeType(file.mimetype);
-      const fileType = plainImage
+        : plainImage
+          ? FALLBACK_MIME_TYPE
+          : normaliseMimeType(file.mimetype);
+      const fileType = encrypted
         ? FileType.OTHER
-        : this.getFileTypeFromMimeType(file.mimetype);
+        : plainImage
+          ? FileType.OTHER
+          : this.getFileTypeFromMimeType(file.mimetype);
 
       // For S3, stream the staged tmp file up to the bucket now, before
       // creating the DB record — a failed upload must never produce an
@@ -245,9 +267,10 @@ export class FileUploadService {
         // clients can reserve an attachment's box before it loads.
         // Best-effort: a failed probe leaves both columns null and never
         // fails the upload.
-        const dimensions = plainImage
-          ? null
-          : await this.mediaDimensionsService.read(file.path, file.mimetype);
+        const dimensions =
+          encrypted || plainImage
+            ? null
+            : await this.mediaDimensionsService.read(file.path, file.mimetype);
 
         const { resourceId, ...dtoRest } = createFileUploadDto;
         const fileRecord = await this.databaseService.file.create({
@@ -257,7 +280,9 @@ export class FileUploadService {
               dtoRest.resourceType,
               resourceId,
             ),
-            filename: this.sanitizeFilename(file.originalname),
+            filename: encrypted
+              ? 'file'
+              : this.sanitizeFilename(file.originalname),
             mimeType,
             fileType,
             size: file.size,
@@ -544,6 +569,9 @@ export class FileUploadService {
         return { fileCommunityId: resourceId };
       case ResourceType.MESSAGE_ATTACHMENT:
         return { fileMessageId: resourceId };
+      case ResourceType.ENCRYPTED_ATTACHMENT:
+        // Attached when a sealed post takes it, not at upload
+        return {};
     }
   }
 

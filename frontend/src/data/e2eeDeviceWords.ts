@@ -15,6 +15,9 @@ export const FAILED = "Couldn't do that. Try again.";
 export const SIGNED_OUT_LATER = "That device will be signed out as soon as you're online again.";
 export const DENIED_TITLE = 'Signed out';
 export const DENIED_BODY = "That device is signed out and got nothing. If it wasn't you, change your password.";
+export const DENIED_PLAIN = "That device is signed out. If it wasn't you, change your password.";
+export const DENIED_LISTED =
+  "That device is signed out. It's still on your device list and will be removed as soon as this browser can. If it wasn't you, change your password.";
 export const DONE = 'Done';
 export const isReady = (device: string) => `${device} is ready`;
 export const canReadNow = (device: string) => `${device} can read your encrypted chats now`;

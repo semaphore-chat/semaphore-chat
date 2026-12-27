@@ -55,6 +55,7 @@ exceptions = [
     { crate = "rig-sysaudio", allow = ["AGPL-3.0-only"] },
     { crate = "rig-fake-camera", allow = ["AGPL-3.0-only"] },
     { crate = "rig-window-hide", allow = ["AGPL-3.0-only"] },
+    { crate = "rig-zbus-patch", allow = ["AGPL-3.0-only"] },
 ]
 
 [licenses.private]

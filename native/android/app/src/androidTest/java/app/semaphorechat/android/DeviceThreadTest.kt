@@ -92,7 +92,7 @@ class DeviceThreadTest {
     fun aThreadOpensFromItsRepliesSendsAndFollowsThenGoesBack() {
         val server = argument("server")
         runBlocking { SemaphoreHost.shutdownForTest() }
-        listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
+        listOf("core", "secrets", "e2ee-secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
 
         val scenario = ActivityScenario.launch(MainActivity::class.java)
         DeviceSignIn.signIn(compose, server)

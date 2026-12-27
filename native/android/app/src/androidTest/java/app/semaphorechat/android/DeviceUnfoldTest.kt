@@ -130,7 +130,7 @@ class DeviceUnfoldTest {
     /** A signed-in app on a clean slate: [block] drives it; the activity, service and core are torn down after. */
     private fun runApp(server: String, block: (ActivityScenario<MainActivity>, AppModel) -> Unit) {
         runBlocking { SemaphoreHost.shutdownForTest() }
-        listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
+        listOf("core", "secrets", "e2ee-secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
         manager.cancelAll()
         // The permission prompt would cover the screens this drives.
         context.getSharedPreferences(NotificationPermission.PREFS, android.content.Context.MODE_PRIVATE)

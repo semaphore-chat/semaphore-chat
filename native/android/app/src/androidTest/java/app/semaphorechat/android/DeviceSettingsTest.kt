@@ -91,7 +91,7 @@ class DeviceSettingsTest {
     /** A signed-in app on a clean slate: [block] drives it; the activity, service and core are torn down after. */
     private fun runApp(server: String, block: (ActivityScenario<MainActivity>, AppModel) -> Unit) {
         runBlocking { SemaphoreHost.shutdownForTest() }
-        listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
+        listOf("core", "secrets", "e2ee-secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
         manager.cancelAll()
         if (Build.VERSION.SDK_INT >= 33) {
             instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)

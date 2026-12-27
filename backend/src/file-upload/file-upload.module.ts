@@ -13,6 +13,8 @@ import { ThumbnailService } from '@/file/thumbnail.service';
 import { ThumbnailBackfillService } from '@/file/thumbnail-backfill.service';
 import { MediaDimensionsService } from '@/file/media-dimensions.service';
 import { MAX_FILE_SIZE_BYTES } from '@/common/constants/storage-limits.constant';
+import { encryptedAttachmentMaxBytes } from '@/common/utils/encrypted-upload.utils';
+import { InstanceModule } from '@/instance/instance.module';
 
 @Module({
   controllers: [FileUploadController],
@@ -34,9 +36,9 @@ import { MAX_FILE_SIZE_BYTES } from '@/common/constants/storage-limits.constant'
         // `filename` parameter; the default decodes it as Latin-1.
         defParamCharset: 'utf8',
         limits: {
-          // The highest the instance's own limit can be set; the service
-          // checks that one.
-          fileSize: MAX_FILE_SIZE_BYTES,
+          // The highest the instance's own limit can be set, plus room for an
+          // encrypted attachment; the service checks the exact one.
+          fileSize: encryptedAttachmentMaxBytes(MAX_FILE_SIZE_BYTES),
         },
       }),
       inject: [ConfigService],
@@ -47,6 +49,7 @@ import { MAX_FILE_SIZE_BYTES } from '@/common/constants/storage-limits.constant'
     StorageModule,
     StorageQuotaModule,
     LivekitModule,
+    InstanceModule,
   ],
 })
 export class FileUploadModule {}

@@ -112,7 +112,7 @@ fn soundboard_button(
                 toggle.toggle_soundboard(true);
             }
         });
-    let popover = open.then(|| soundboard_anchor(view, controller, cx));
+    let popover = open.then(|| soundboard_anchor(view, soundboard.entrance, controller, cx));
     Some(
         div()
             .relative()
@@ -127,12 +127,14 @@ fn soundboard_button(
 /// (a relative parent): the call view's soundboard button, or the call bar's More.
 pub(crate) fn soundboard_anchor(
     view: &semaphore_core::model::SoundboardView,
+    entrance: bool,
     controller: Arc<dyn VoiceController>,
     cx: &App,
 ) -> impl IntoElement + use<> {
     let play = controller.clone();
     let retry = controller.clone();
     let stop = controller.clone();
+    let pick = controller.clone();
     let close = controller;
     div().absolute().top_0().right_0().child(
         deferred(
@@ -146,6 +148,10 @@ pub(crate) fn soundboard_anchor(
                         on_stop: Rc::new(move |_, _| stop.stop_sound()),
                         on_retry: Rc::new(move |_, _| retry.retry_soundboard()),
                         on_close: Rc::new(move |_, _| close.toggle_soundboard(false)),
+                        on_entrance_sound: entrance.then(|| {
+                            Rc::new(move |_: &mut Window, _: &mut App| pick.open_entrance_sound())
+                                as Rc<dyn Fn(&mut Window, &mut App)>
+                        }),
                     },
                     cx,
                 ))),
@@ -589,6 +595,9 @@ mod mic_tests {
     }
 
     impl VoiceController for Recorder {
+        fn open_entrance_sound(&self) {
+            self.0.lock().unwrap().push("entrance".into());
+        }
         fn set_muted(&self, muted: bool) {
             self.0.lock().unwrap().push(format!("muted {muted}"));
         }
@@ -695,6 +704,7 @@ mod mic_tests {
                 cooldown_until_ms,
                 error: None,
             }),
+            entrance: true,
             open: true,
         };
         let model = stage(VoiceStatus::Connected, true);
@@ -715,6 +725,13 @@ mod mic_tests {
             }))
         });
         (rig, recorder)
+    }
+
+    #[gpui_kit::test]
+    fn the_boards_foot_opens_the_entrance_sound_even_when_off(cx: &mut TestAppContext) {
+        let (rig, recorder) = board_rig(cx, Some(SoundboardBlocked::Deafened), None);
+        rig.click(cx, "soundboard-entrance");
+        assert!(recorder.calls().contains(&"entrance".to_owned()));
     }
 
     #[gpui_kit::test]

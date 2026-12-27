@@ -60,5 +60,6 @@ export {
   type EeDevicePayload,
   type EeListChangedPayload,
   type DmEncryptionChangedPayload,
+  type SealedReactionChangedPayload,
 } from './websocket-payloads';
 export * from './push-payloads';

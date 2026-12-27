@@ -65,7 +65,7 @@ describe('taps from a following tab', () => {
 
   it('a no ends that session, and a dismiss is answered', async () => {
     const { follower, shown } = await setUp();
-    expect(await follower.no(shown.id)).toEqual({ type: 'none' });
+    expect(await follower.no(shown.id)).toEqual({ type: 'unlisted' });
     await until(follower, (s) => s.leader?.waiting.length === 0);
     expect(await follower.dismiss(12345)).toEqual({ type: 'none' });
   });

@@ -165,9 +165,9 @@ class DeviceCoreTest {
         var key: SecretKey? = null
         var error: Exception? = null
         var deleted = 0
-        override fun get(): SecretKey? = error?.let { throw it } ?: key
-        override fun make(): SecretKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey().also { key = it }
-        override fun delete() {
+        override fun get(alias: String): SecretKey? = error?.let { throw it } ?: key
+        override fun make(alias: String): SecretKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey().also { key = it }
+        override fun delete(alias: String) {
             deleted++
             key = null
             error = null

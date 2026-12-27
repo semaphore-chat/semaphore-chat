@@ -622,7 +622,9 @@ impl RenderOnce for CallBar {
                 .view
                 .as_ref()
                 .filter(|_| self.soundboard.open)
-                .map(|view| soundboard_anchor(view, self.controller.clone(), cx));
+                .map(|view| {
+                    soundboard_anchor(view, self.soundboard.entrance, self.controller.clone(), cx)
+                });
             // Folded, Share is in More: so is its dot.
             let more = cell(more_button)
                 .when(folded && model.replay_recording, |cell| {

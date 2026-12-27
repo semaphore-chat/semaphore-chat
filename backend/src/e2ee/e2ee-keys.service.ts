@@ -9,7 +9,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { e2ee } from '@semaphore-chat/shared';
+import { e2ee, ErrorCode } from '@semaphore-chat/shared';
 import { E2eeDeviceStatus, Prisma } from '@prisma/client';
 import { assertNotBlockedInDm } from '@/common/utils/user-block.utils';
 import { DatabaseService } from '@/database/database.service';
@@ -761,6 +761,8 @@ export class E2eeKeysService {
               - make_interval(days => ${E2EE_UNUSED_KEY_DAYS}::int)
             AND NOT EXISTS (
               SELECT 1 FROM "Message" m WHERE m."sealedKeyRef" = k."keyRef")
+            AND NOT EXISTS (
+              SELECT 1 FROM "MessageSealedReaction" r WHERE r."keyRef" = k."keyRef")
           LIMIT ${CLEANUP_BATCH}
           FOR UPDATE OF k SKIP LOCKED`;
         if (rows.length === 0) return 0;
@@ -769,7 +771,9 @@ export class E2eeKeysService {
           DELETE FROM "E2eeSendingKey" k
           WHERE k."keyRef" IN (${refs})
             AND NOT EXISTS (
-              SELECT 1 FROM "Message" m WHERE m."sealedKeyRef" = k."keyRef")`;
+              SELECT 1 FROM "Message" m WHERE m."sealedKeyRef" = k."keyRef")
+            AND NOT EXISTS (
+              SELECT 1 FROM "MessageSealedReaction" r WHERE r."keyRef" = k."keyRef")`;
       });
       deleted += count;
       if (count === 0) return deleted;
@@ -877,6 +881,10 @@ export class E2eeKeysService {
     if (!row || row.sessionId !== sessionId) {
       throw new BadRequestException(
         'The session does not stand on this device',
+        {
+          description: 'Bad Request',
+          errorCode: ErrorCode.E2EE_SESSION_NOT_ON_DEVICE,
+        },
       );
     }
     if (row.role !== ROLE_APP || row.status !== E2eeDeviceStatus.LISTED) {

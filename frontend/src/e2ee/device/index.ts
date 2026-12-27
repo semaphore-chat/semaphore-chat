@@ -6,6 +6,7 @@ import { useSyncExternalStore } from 'react';
 import { logger } from '../../utils/logger';
 import { deviceApi, tokenSession, type ListProof } from './api';
 import { DeviceEngine, type SignOutChoice } from './engine';
+import type { Point } from '../rules';
 import { OFF_SNAPSHOT, type E2eeSnapshot, type TapAnswer } from './snapshot';
 import { DeviceStore } from './store';
 
@@ -145,6 +146,72 @@ export function e2eeSendHistory(device: string): Promise<TapAnswer | null> {
 /** Without a proof: what the question has to say (`needs_proof`). */
 export function e2eeStartOver(proof: ListProof | null): Promise<TapAnswer | null> {
   return engine?.startOver(proof) ?? Promise.resolve(null);
+}
+
+/** Turn encryption on or off in a chat. Null if no tab could take it. */
+export function e2eeTurn(chat: string, withUser: string, on: boolean): Promise<TapAnswer | null> {
+  return engine?.setEncryption(chat, withUser, on) ?? Promise.resolve(null);
+}
+
+export function e2eeCancelTurn(chat: string, withUser: string): Promise<TapAnswer | null> {
+  return engine?.cancelTurn(chat, withUser) ?? Promise.resolve(null);
+}
+
+/**
+ * "Write without encryption". `record` is the last one the screen showed, or
+ * null while this device is finishing setup. `stale`: decide again.
+ */
+export function e2eeWriteReadable(
+  chat: string,
+  withUser: string,
+  record: Point | null,
+): Promise<TapAnswer | null> {
+  return engine?.writeReadable(chat, withUser, record) ?? Promise.resolve(null);
+}
+
+/** A chat is shown: its records are read, once per connection. */
+export function e2eeOpenChat(chat: string, withUser: string): void {
+  engine?.openChat(chat, withUser);
+}
+
+/** DM_ENCRYPTION_CHANGED. */
+export function e2eeRecordsChanged(chat: string): void {
+  engine?.recordsChanged(chat);
+}
+
+/**
+ * Bytes of headers a tab read in this chat with `withUser`; the leading tab checks them itself and
+ * drops those of another chat or other people.
+ */
+export function e2eeHeaders(chat: string, withUser: string, headers: readonly string[]): void {
+  engine?.headers(chat, withUser, headers);
+}
+
+export function e2eeReconnected(): void {
+  engine?.reconnected();
+}
+
+export function e2eeResume(): void {
+  engine?.resume();
+}
+
+/** `unknown`: the look itself failed, which says nothing about what is stored. */
+export type KeptChats = 'keeps' | 'nothing' | 'unknown';
+
+/**
+ * Whether this browser keeps chats of this user, whatever the server's setting says. Only
+ * `nothing` lets a chat count as never encrypted here.
+ */
+export async function e2eeKeepsChats(userId: string): Promise<KeptChats> {
+  const store = new DeviceStore();
+  try {
+    return (await store.keepsChats(userId)) ? 'keeps' : 'nothing';
+  } catch (error) {
+    logger.warn('[e2ee] could not look for stored chats', (error as Error)?.name);
+    return 'unknown';
+  } finally {
+    store.close();
+  }
 }
 
 export function getE2eeSnapshot(): E2eeSnapshot {
