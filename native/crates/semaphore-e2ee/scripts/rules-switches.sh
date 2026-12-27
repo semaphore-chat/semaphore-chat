@@ -120,7 +120,7 @@ own_branch_is_doubt run
 own_contradiction_is_doubt run
 removal_kept_by_generation run
 removed_by_removing_is_doubt case
-removing_of_its_generation run
+removing_of_its_generation case
 start_over_once case
 starting_ends_on_own_list run
 stopped_stays_stopped run
