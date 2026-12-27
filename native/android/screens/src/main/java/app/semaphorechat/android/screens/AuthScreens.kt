@@ -22,10 +22,13 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.ImeAction
 import app.semaphorechat.android.design.Tokens
+import app.semaphorechat.android.kit.Divider
 import app.semaphorechat.android.kit.Alert
 import app.semaphorechat.android.kit.AlertAction
 import app.semaphorechat.android.kit.AlertSeverity
@@ -105,11 +108,14 @@ object StartText {
     const val CHANGE_SERVER = "Change server"
 
     fun signingIn(server: String) = "Signing in to $server"
+
+    /** A sign-in link opened while this screen waits for a server: [button] is how to leave it. */
+    fun linkWaiting(button: String) = "To use the sign-in link you opened, choose \"$button\"."
 }
 
 /** The signed-out screens' frame: the wordmark, then one island, centred and scrolling. */
 @Composable
-private fun AuthFrame(content: @Composable ColumnScope.() -> Unit) {
+internal fun AuthFrame(content: @Composable ColumnScope.() -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -135,11 +141,8 @@ private fun AuthFrame(content: @Composable ColumnScope.() -> Unit) {
 internal fun connectFailureText(failure: ConnectFailure): Pair<String, String>? = when (failure) {
     ConnectFailure.Unreachable ->
         "Can't reach that server" to "Check the address and your connection, then try again."
-    ConnectFailure.TlsRefused ->
-        "The connection isn't secure" to
-            "This device doesn't trust the server's certificate, or the server doesn't use HTTPS at that address."
-    ConnectFailure.NotSemaphore ->
-        "That isn't a Semaphore Chat server" to "Something answered at that address, but not Semaphore Chat. Check the address."
+    is ConnectFailure.TlsRefused -> failure.title to failure.message
+    is ConnectFailure.NotSemaphore -> failure.title to failure.message
     is ConnectFailure.ServerTooOld -> failure.title to failure.message
     is ConnectFailure.NeedsSetup ->
         "This server isn't set up yet" to "Finish setting it up in a web browser, then come back here to sign in."
@@ -152,7 +155,7 @@ internal fun connectFailureText(failure: ConnectFailure): Pair<String, String>? 
  * connection. The session is kept in every case.
  */
 internal fun startUnreachableText(state: StartState.Unreachable): Pair<String, String> = when (state.code) {
-    "CLIENT_TLS" -> connectFailureText(ConnectFailure.TlsRefused)!!
+    "CLIENT_TLS" -> state.title.orEmpty() to state.message
     "CLIENT_UNREACHABLE" ->
         "Can't reach ${hostOf(state.server)}" to
             "Check your connection. You're still signed in: try again when you're back online."
@@ -161,6 +164,9 @@ internal fun startUnreachableText(state: StartState.Unreachable): Pair<String, S
             "This phone's secure storage didn't answer. This doesn't sign you out: try again in a moment."
     else -> "${hostOf(state.server)} had a problem" to state.message
 }
+
+/** The way to the scanner: core's words for it. */
+data class ScanEntry(val label: String, val hint: String, val onScan: () -> Unit)
 
 /**
  * Connect: the server's address and a probe of it. The scheme is chosen beside the host field;
@@ -176,11 +182,24 @@ fun ConnectScreen(
     onConnect: () -> Unit,
     onContinue: () -> Unit,
     onOpenWeb: (String) -> Unit,
+    /** "Scan a code", or null on a phone with no camera. */
+    scan: ScanEntry? = null,
 ) {
     AuthFrame {
+        scan?.let {
+            Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+                Button(it.label, onClick = it.onScan, variant = ButtonVariant.Primary, size = ButtonSize.Lg, fullWidth = true)
+                Text(it.hint, variant = TextVariant.Meta, tone = TextTone.Secondary)
+            }
+            Divider()
+        }
         Text(ConnectText.TITLE, variant = TextVariant.Title, heading = true)
         Text(ConnectText.INTRO, tone = TextTone.Secondary)
         state.notice?.let { Alert(AlertSeverity.Info, it, announce = false) }
+        // A pane title: TalkBack says it as it appears, which a live region new to the screen may not.
+        state.typeFirst?.let { words ->
+            Alert(AlertSeverity.Info, words, Modifier.semantics { paneTitle = words }, announce = false)
+        }
         Text(ConnectText.FIELD, variant = TextVariant.Meta, tone = TextTone.Secondary)
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -237,7 +256,7 @@ fun ConnectScreen(
         Button(
             label = if (state.insecure != null) ConnectText.CONTINUE else ConnectText.CONNECT,
             onClick = if (state.insecure != null) onContinue else onConnect,
-            variant = ButtonVariant.Primary,
+            variant = if (scan == null) ButtonVariant.Primary else ButtonVariant.Soft,
             size = ButtonSize.Lg,
             fullWidth = true,
             loading = state.probing,
@@ -265,6 +284,9 @@ fun SignInScreen(
     browser: BrowserSignIn = BrowserSignIn.Idle,
     onBrowser: () -> Unit = {},
     onCancelBrowser: () -> Unit = {},
+    onTypeCode: () -> Unit = {},
+    /** "Scan a code", or null on a phone with no camera; shown only where codes are offered. */
+    scan: ScanEntry? = null,
     /** An opened invite link waits for this sign-in. */
     inviteWaiting: Boolean = false,
 ) {
@@ -325,6 +347,13 @@ fun SignInScreen(
                 onBrowser,
                 onCancelBrowser,
             )
+        }
+        // Signing in with a code from another device.
+        state.server.codeLabel?.let {
+            scan?.let { entry ->
+                Button(entry.label, onClick = entry.onScan, size = ButtonSize.Lg, fullWidth = true, enabled = !busy)
+            }
+            Button(it, onClick = onTypeCode, size = ButtonSize.Lg, fullWidth = true, enabled = !busy)
         }
         Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
             if (state.server.canRegister) {
@@ -686,7 +715,7 @@ fun hostOf(url: String): String = url.substringAfter("://").trimEnd('/')
  * (and starts the core again to get there). An unreachable server keeps the stored session.
  */
 @Composable
-fun StartScreen(state: StartState, onRetry: () -> Unit, onOtherServer: () -> Unit) {
+fun StartScreen(state: StartState, onRetry: () -> Unit, onOtherServer: () -> Unit, linkWaiting: Boolean = false) {
     Box(
         modifier = Modifier.fillMaxSize().background(Kit.palette.ground).safeDrawingPadding().padding(Tokens.Layout.Gutter),
         contentAlignment = Alignment.Center,
@@ -722,6 +751,7 @@ fun StartScreen(state: StartState, onRetry: () -> Unit, onOtherServer: () -> Uni
                         modifier = Modifier.fillMaxWidth(),
                     )
                     val leave = if (state.code == StartState.STORE_UNREADABLE) StartText.SIGN_IN_AGAIN else StartText.OTHER_SERVER
+                    if (linkWaiting) Text(StartText.linkWaiting(leave), centred = true)
                     Row { Button(leave, onClick = onOtherServer, variant = ButtonVariant.Text) }
                 }
                 is StartState.TooOld -> {
@@ -732,6 +762,7 @@ fun StartScreen(state: StartState, onRetry: () -> Unit, onOtherServer: () -> Uni
                         action = AlertAction(StartText.TRY_AGAIN, onRetry),
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    if (linkWaiting) Text(StartText.linkWaiting(StartText.CHANGE_SERVER), centred = true)
                     Row { Button(StartText.CHANGE_SERVER, onClick = onOtherServer, variant = ButtonVariant.Text) }
                 }
             }

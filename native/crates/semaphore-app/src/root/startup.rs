@@ -187,7 +187,8 @@ impl AppRoot {
         let core = services.core.clone();
         let asked = url.clone();
         let ticket = core.restore_ticket();
-        services.exec.run(
+        self.run_for_server(
+            &services.exec,
             window,
             cx,
             async move { core.restore_session_with(asked, ticket).await },
@@ -356,6 +357,9 @@ impl AppRoot {
             move |_, cx| {
                 change_server
                     .update(cx, |this, cx| {
+                        if this.refuse_change_server(cx) {
+                            return;
+                        }
                         this.cancel_restore(cx);
                         this.startup.open_connect = true;
                     })

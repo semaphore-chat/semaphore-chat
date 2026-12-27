@@ -580,6 +580,15 @@ pub const SCAN_A_CODE: &str = "Scan a code";
 pub const SCAN_A_CODE_HINT: &str = "Signed in on a computer? Open Settings, then Sessions there.";
 pub const TYPE_THE_CODE: &str = "Type the code";
 pub const SCAN_PROMPT: &str = "Point your phone at the code on your computer.";
+/// The camera was refused.
+pub const SCAN_CAMERA_NEEDED: &str =
+    "Semaphore Chat needs the camera to scan. You can type the code instead.";
+/// A call has the camera.
+pub const SCAN_CAMERA_IN_CALL: &str =
+    "You can't scan during a call. You can type the code instead.";
+pub const SCAN_CAMERA_FAILED: &str = "The camera didn't start. You can type the code instead.";
+/// "Type the code" from the scanner with no server chosen yet.
+pub const SCAN_TYPE_NEEDS_SERVER: &str = "To type the code, first enter your server's address.";
 pub const TYPE_PROMPT: &str = "Enter the code from your computer.";
 pub const NOT_A_SIGN_IN_CODE: &str = "That isn't a Semaphore Chat code.";
 pub const ALREADY_SIGNED_IN: &str = "You're already signed in";
@@ -597,6 +606,10 @@ pub const CODE_OFF: &str = "This server doesn't allow signing in with a code.";
 pub const CODE_DID_NOT_FINISH: &str =
     "The sign-in didn't finish. Show a new code on your computer.";
 pub const SCAN_AGAIN: &str = "Scan again";
+/// The admin's switch for signing in with a code, and what is under it.
+pub const CODE_SWITCH: &str = "Sign in with a code";
+pub const CODE_SWITCH_HINT: &str =
+    "People can sign in on a phone by scanning a code on a device where they're already signed in.";
 pub const USE_A_PASSWORD: &str = "Use a password";
 
 /// "Sign in to chat.example.com?"

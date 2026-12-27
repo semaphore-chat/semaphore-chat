@@ -65,6 +65,26 @@ impl VoiceBackend for HttpBackend {
         rpc!(self, c => c.voice_presence_controller_update_deafen_state(channel_id, body))
     }
 
+    async fn voice_presence_controller_update_replay_voices(
+        &self,
+        channel_id: String,
+        body: wire::UpdateReplayVoicesDto,
+    ) -> BackendResult<wire::RefreshPresenceResponseDto> {
+        let channel_id = channel_id.as_str();
+        let body = &body;
+        rpc!(self, c => c.voice_presence_controller_update_replay_voices(channel_id, body))
+    }
+
+    async fn dm_voice_presence_controller_update_dm_replay_voices(
+        &self,
+        dm_group_id: String,
+        body: wire::UpdateReplayVoicesDto,
+    ) -> BackendResult<wire::RefreshDmPresenceResponseDto> {
+        let dm_group_id = dm_group_id.as_str();
+        let body = &body;
+        rpc!(self, c => c.dm_voice_presence_controller_update_dm_replay_voices(dm_group_id, body))
+    }
+
     async fn livekit_controller_generate_dm_token(
         &self,
         body: wire::CreateTokenDto,

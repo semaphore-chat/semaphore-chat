@@ -1,0 +1,24 @@
+.tw{border-radius:20px;background:var(--fill);padding:4px 18px}
+table{width:100%;border-collapse:collapse;text-align:left}
+th,td{padding:13px 14px 13px 0;vertical-align:top;border-top:1px solid var(--hairline);line-height:1.35}
+thead th{border:0;font-size:16px;color:var(--textSecondary);font-weight:600}
+tbody th{font-weight:700}
+.need tr:first-child>*,.vs thead td{border:0}
+td small,th small{display:block;font-size:15px;color:var(--textSecondary);font-weight:500}
+.doc{padding:8px 24px 30px;display:grid;gap:30px}
+.doc>section,.doc>div{display:grid;gap:14px;scroll-margin-top:80px}
+.lead{max-width:40em}
+.note{background:var(--fill);border-radius:20px;padding:18px 20px;display:grid;gap:10px;align-content:start}
+.note h3{display:flex;gap:10px;align-items:center}
+.ch2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px}
+.ch2 ul{padding-left:20px;margin:0;display:grid;gap:8px}
+.ch2 li::marker{color:var(--accentText)}
+.warn h3 svg{color:var(--warning)}
+.doc p{max-width:44em}
+.doc .spot,.doc .ends{max-width:none}
+@media(max-width:760px){.doc{padding:6px 12px 24px;gap:26px}
+.tw{padding:4px 14px}}
+.cr{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:0 28px}
+.cr li{padding:12px 0;border-top:1px solid var(--hairline);line-height:1.45;overflow-wrap:anywhere}
+.cr b{display:block}
+.cr span{color:var(--textSecondary);font-size:16px}

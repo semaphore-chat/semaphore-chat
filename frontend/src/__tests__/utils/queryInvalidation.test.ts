@@ -95,9 +95,10 @@ describe('queryInvalidation', () => {
   });
 
   describe('invalidateInviteQueries', () => {
-    it('calls invalidateQueries 2 times with correct keys', () => {
+    it('calls invalidateQueries 3 times with correct keys', () => {
       invalidateInviteQueries(mockQueryClient);
-      expect(mockQueryClient.invalidateQueries).toHaveBeenCalledTimes(2);
+      expect(mockQueryClient.invalidateQueries).toHaveBeenCalledTimes(3);
+      expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({ queryKey: [{ _id: 'inviteControllerGetCustomLink' }] });
       expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({ queryKey: [{ _id: 'inviteControllerGetInvites' }] });
       expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({ queryKey: [{ _id: 'inviteControllerGetInvite' }] });
     });

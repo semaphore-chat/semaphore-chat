@@ -24,6 +24,8 @@ import {
   useChannelPresetData,
   usePrivateChannelMembers,
   useSaveChannel,
+  voiceBitrateHelp,
+  voiceBitrateOptions,
   type ChannelBase,
   type PresetBase,
 } from '../../../../data/channelAdmin';
@@ -72,9 +74,12 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
     name: channel.name,
     isPrivate: channel.isPrivate,
     slowmodeSeconds: channel.slowmodeSeconds,
+    // An older server leaves the field out.
+    voiceBitrateKbps: channel.voiceBitrateKbps ?? null,
   }));
   const [name, setName] = useState(channel.name);
   const [slowmode, setSlowmode] = useState(channel.slowmodeSeconds);
+  const [bitrate, setBitrate] = useState(channel.voiceBitrateKbps ?? null);
   // Null while the switch is untouched: it shows the stored privacy
   const [privacy, setPrivacy] = useState<boolean | null>(null);
   const [presetBase, setPresetBase] = useState<PresetBase | null>(null);
@@ -123,7 +128,14 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
   const isPrivate = privacy ?? basePrivate;
   const privacyChanged = managePermissions && isPrivate !== basePrivate;
   // The privacy is saved with the permissions
-  const body = channelUpdateBody(name, base.name, channel.type === 'TEXT' ? slowmode : base.slowmodeSeconds, base.slowmodeSeconds);
+  const body = channelUpdateBody(
+    name,
+    base.name,
+    channel.type === 'TEXT' ? slowmode : base.slowmodeSeconds,
+    base.slowmodeSeconds,
+    bitrate,
+    base.voiceBitrateKbps,
+  );
   const presetDirty =
     managePermissions && preset !== null && presetBase !== null && accessChanged(preset, presetBase.stored, storedRows, roles, actor);
   const permissionsDirty = presetDirty || privacyChanged;
@@ -194,6 +206,7 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
           name: name.trim(),
           isPrivate: basePrivate,
           slowmodeSeconds: channel.type === 'TEXT' ? slowmode : base.slowmodeSeconds,
+          voiceBitrateKbps: bitrate,
         }),
       );
       onClose();
@@ -293,6 +306,19 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
             value={String(slowmode)}
             onChange={(next) => setSlowmode(Number(next))}
             options={slowmodeOptions(base.slowmodeSeconds, slowmode).map(({ seconds, label }) => ({ value: String(seconds), label }))}
+            disabled={saving}
+          />
+        )}
+        {channel.type === 'VOICE' && (
+          <SelectField
+            label="Bitrate"
+            helper={voiceBitrateHelp(bitrate)}
+            value={bitrate === null ? 'default' : String(bitrate)}
+            onChange={(next) => setBitrate(next === 'default' ? null : Number(next))}
+            options={[
+              { value: 'default', label: 'Default' },
+              ...voiceBitrateOptions(base.voiceBitrateKbps, bitrate).map((kbps) => ({ value: String(kbps), label: `${kbps} kbps` })),
+            ]}
             disabled={saving}
           />
         )}

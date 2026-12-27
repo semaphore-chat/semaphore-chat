@@ -10,6 +10,8 @@ interface OidcSettings {
   autoLaunch?: boolean;
   registrationMode?: PublicSettingsResponseDto['registrationMode'];
   buttonText?: string;
+  /** False: no provider configured. */
+  provider?: boolean;
 }
 
 export const oidcSettings = ({
@@ -17,6 +19,7 @@ export const oidcSettings = ({
   autoLaunch = false,
   registrationMode = 'INVITE_ONLY',
   buttonText = PROVIDER_BUTTON,
+  provider = true,
 }: OidcSettings = {}): HttpHandler =>
   http.get('/api/instance/settings/public', () =>
     HttpResponse.json({
@@ -34,10 +37,11 @@ export const oidcSettings = ({
       passwordResetEnabled: true,
       desktopBrowserLogin: true,
       appBrowserLogin: true,
+      deviceLinkNotes: true,
       apiLevel: 1,
       passwordSignIn,
       deviceLinkSignIn: true,
       // The page's own address: another one would send the browser away.
-      oidc: { buttonText, autoLaunch, startUrl: `${window.location.origin}/#/login` },
+      oidc: provider ? { buttonText, autoLaunch, startUrl: `${window.location.origin}/#/login` } : null,
     } satisfies PublicSettingsResponseDto),
   );

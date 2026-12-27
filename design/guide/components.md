@@ -15,9 +15,9 @@ hyphens. The export `States` in `KitButton.stories.tsx` is `kit-button--states`.
 The stories show each component in dark, light and tinted colour, and in its
 states. Copy from them, not from a picture.
 
-Sixty-five components exist so far: Text, Button, Icon, IconButton, PillButton (native kit only so far), KeyCap,
+Sixty-six components exist so far: Text, Button, Icon, IconButton, PillButton (native kit only so far), KeyCap,
 Tabs, Switch, Checkbox, RadioGroup, Slider, TrimTimeline (web kit only so far), TextField, SelectField, Avatar,
-AvatarStack, MediaTile, SplitHandle (native kit only), VideoPreview, Badge, Pill, Spinner, LinearProgress, SignalBars,
+AvatarStack, MediaTile, SplitHandle (native kit only), VideoPreview, Viewfinder (Android kit only), Badge, Pill, Spinner, LinearProgress, SignalBars,
 MediaLoading, LevelMeter, QrCode, Skeleton, Alert, LoadState,
 Toast, TransferStack (native only), ListRow, ActionArea (web kit only so far), PickerGrid, Table, Menu, Popover, Tooltip, Dialog, ConfirmDialog, MediaViewer, Island,
 Card, Sheet, Dock, DockDivider, DockItem, Stack, CallStack, CallFooter, PanelPane, and the chat pieces
@@ -104,7 +104,7 @@ with the `text` variant.
 
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
-|`variant`|`title`, `section`, `name`, `body`, `bodyStrong`, `meta`, `small`, `tag`|`body`|The type style. The sizes are in the Tokens and colour chapter.|
+|`variant`|`title`, `section`, `name`, `body`, `bodyStrong`, `meta`, `small`, `tag`, `digits` (Android today)|`body`|The type style. The sizes are in the Tokens and colour chapter.|
 |`tone`|`default`, `secondary`, `dim`, `accent`, `positive` (web), `danger`|`default`|The colour role of the words.|
 |`as`|`span`, `p`, `div`, `label`, `h1` to `h6`|none|The page element, for structure. It does not change the look.|
 |`truncate`|true, false|false|Cuts long text to one line with an ellipsis.|
@@ -552,7 +552,7 @@ RadioGroup.
 |`disabled`|true, false|false|The field is not available.|
 |`labelHidden`|true, false|false|Hides the label from the eye. It still names the field.|
 |`shape`|`field`, `round`|`field`|`field` is the standard shape. `round` is the fully rounded shape.|
-|`type`|`text`, `password`, `email`, `search`, `url`, `time`|`text`|The kind of text. `time` is the browser's own time entry (`HH:MM`), as for Do Not Disturb's hours. Numbers have no type here: number entry will be its own component.|
+|`type`|`text`, `password`, `email`, `search`, `url`, `time`|`text`|The kind of text. `time` is the browser's own time entry (`HH:MM`), as for Do Not Disturb's hours. Numbers have no type here: number entry will be its own component. Android also has `code`: the letters of a sign-in code, typed in capitals in the `title` style, with no suggestions, keyboard learning or autofill, and shown in two groups of four with a dash the field draws itself. A letter it drops leaves the cursor where it was. The web and desktop kits do not have it yet.|
 |`multiline`, `rows`|true, false; a number|false|Makes the field several lines tall.|
 |`startIcon`|a name from the icon set|none|An icon at the start of the field.|
 
@@ -1154,6 +1154,20 @@ height". The pointer drag is the screen's (it measures the panes), begun by
 On the web the separator is part of ChatPane (`onCallRatio`); in the native
 client it is this component. Stories: `kit-split-handle`,
 `kit-split-handle-light`.
+
+## Viewfinder
+
+What the camera sees while the app looks for something in it: the full width of what holds it, 3:4
+where that is at most half the screen high and shorter where not, cropped and never mirrored, with a
+camera mark until the first frame. It has no controls and says nothing to a screen reader: the
+screen's words say what to point at.
+
+**Use it when** the screen reads something off the camera, such as a sign-in code.
+
+**Do not use it when** you show a call participant (MediaTile).
+
+**In the native kit** it is Android's `Viewfinder` (`kit/voice/VideoTile.kt`): only the phone scans,
+so the web and desktop kits have none yet. Stories: `kit-viewfinder`, `kit-viewfinder-waiting`.
 
 ## VideoPreview
 
@@ -3161,6 +3175,25 @@ selected card is announced as current.
 
 Stories: `kit-card--voice-rooms`, `kit-card--clickable`, `kit-card--paddings`, `kit-card--nested`, `kit-card--nested-light`,
 `kit-card--voice-rooms-light`, `kit-card--voice-rooms-tinted`.
+
+## Server mark and server heading
+
+Native only: the web shows one server per page. The server mark (`ServerDot`) is a
+small circle with the server's initial in one of three palette colors, so it never
+says which server by color alone. The server heading (`ServerHeading`) is the mark,
+the server's name, "as <username>" and its state ("Reconnecting", "Signed out")
+over that server's group of communities.
+
+**Use it when** the app has two or more servers and something on screen could belong
+to any of them: a Dock item (bottom left, with the server in its name and tooltip),
+and a group in "All communities".
+
+**Do not use it when** there is one server (nothing about servers is drawn), or as
+the only way to say a server's name: whatever carries the mark says the name too.
+
+Stories: `shell-dock-servers-two`, `shell-dock-servers-five-offline`,
+`all-communities-sheet-servers-two`,
+`all-communities-sheet-servers-offline-signed-out`.
 
 ## Dock
 

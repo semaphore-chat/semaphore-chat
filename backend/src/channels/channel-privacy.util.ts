@@ -215,6 +215,7 @@ export function toSharedChannel(channel: Channel): SharedChannel {
     createdAt: channel.createdAt.toISOString(),
     position: channel.position,
     slowmodeSeconds: channel.slowmodeSeconds,
+    voiceBitrateKbps: channel.voiceBitrateKbps,
     preset: channel.preset,
   };
 }

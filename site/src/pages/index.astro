@@ -1,0 +1,70 @@
+---
+import Layout from '../layouts/Layout.astro';
+import '../styles/pages/home.css';
+import Btn from '../components/Btn.astro';
+import CallStage from '../components/CallStage.astro';
+import Chan from '../components/Chan.astro';
+import Chips from '../components/Chips.astro';
+import ClipCard from '../components/ClipCard.astro';
+import Cmd from '../components/Cmd.astro';
+import Composer from '../components/Composer.astro';
+import GetOne from '../components/GetOne.astro';
+import Gets from '../components/Gets.astro';
+import Icon from '../components/Icon.astro';
+import Marshal from '../components/Marshal.astro';
+import Msg from '../components/Msg.astro';
+import Pay from '../components/Pay.astro';
+import Phone from '../components/Phone.astro';
+import Picker from '../components/Picker.astro';
+import Rea from '../components/Rea.astro';
+import Replay from '../components/Replay.astro';
+import Thread from '../components/Thread.astro';
+import Wands from '../components/Wands.astro';
+import { DOWNLOAD, INSTALL, NITRO } from '../data/links';
+---
+<Layout page="home" hasPicker>
+<section class="ban"><Wands /><label class="stop"><input type="checkbox" id="still" aria-label="Pause the lights" /><span class="o0"><Icon name="pause" size={18} /></span><span class="o1"><Icon name="play" size={18} /></span></label><h1>Chat, voice and screen sharing, with nothing to unlock</h1><p>A free, open‑source alternative to Discord that runs on your own server.</p><GetOne /><p class="alt"><span>Windows, Linux, Android or any browser. <a href={DOWNLOAD}>See all downloads</a></span></p></section>
+<CallStage home />
+<div class="log" style="padding-top: 24px">
+<Msg who="aiko" time="8:02 PM"><p>wait so who runs this</p></Msg>
+<Msg who="Samira" time="8:02 PM"><p>me. it’s on the little box next to my router</p><p>you all just install the app and sign in</p><Rea list={[['🫡', 5]]} /></Msg>
+<section class="sec" id="replay" style="padding-top: 0"><h2 style="border: 0; padding: 0">Something happened? Press capture afterward</h2><p class="lead2">While you share your screen in a voice room, the app keeps the last ten minutes on your computer. Set the exact start and end, pick the sound, post it, and choose which clips show on your profile.</p>
+<Msg who="pri" time="8:06 PM"><p>THAT SHOT</p></Msg>
+<Msg who="dropbear" time="8:06 PM"><p>save it. save it now</p></Msg>
+<Replay />
+<Msg who="you" time="8:07 PM"><ClipCard game="shooter-clip" name="Replay, Dec 26, 8.06 PM.mp4" size="2.03 MB" seconds={8} /></Msg>
+<Msg who="gracie" time="8:07 PM"><p>you end it on 29 health and you want it on your profile</p></Msg>
+<Msg who="dropbear" time="8:07 PM"><p>it was a good rocket though</p><Rea list={[['💀', 6], ['🚀', 2]]} /></Msg>
+<p class="more1">How it works, and who gets recorded: <Chan page="replay" /></p></section>
+<Msg who="kwam3" time="8:08 PM"><p>can I still stream or is it potato quality</p></Msg>
+<section class="sec" id="free"><h2>What costs money there is just on here</h2>
+<Msg who="dropbear" time="8:09 PM"><p><span class="at">@kwam3</span> 4K at 60 with the game’s sound, from the desktop app. nobody pays for it</p></Msg>
+<Pay />
+<Msg who="Samira" time="8:09 PM"><p>I pay for it. it’s my machine and my upload</p><p>but yes, no subscriptions</p><Rea list={[['🫡', 4]]} /></Msg>
+<p class="soft sm"><a href={NITRO}>Discord’s limits as of December 2026</a>, US prices.</p></section>
+<div class="new">NEW MESSAGES</div>
+<section class="sec" style="padding-top: 0"><h2 style="border: 0; padding: 0">The chat has what you’d expect</h2>
+<Msg who="alexk" time="8:10 PM"><p class="quote"><b>Samira</b> dinner friday, yes or no</p><p>yes. <span class="at">@dropbear</span> bring the big pot</p><Rea list={[['👍', 3]]} /><Thread parent={['alexk', '8:10 PM', 'yes. <span class="at">@dropbear</span> bring the big pot']} room="welcome" replies={[['dropbear', '8:10 PM', 'which pot'], ['alexk', '8:11 PM', 'the one you’ve had since march'], ['dropbear', '8:11 PM', 'oh that’s yours'], ['alexk', '8:12 PM', 'yes']]} /></Msg>
+<Msg who="tomatillo" time="8:10 PM"><div class="file"><Icon name="paperclip" size={22} /><span>friday-FINAL-2.pdf<small>1.2 MB</small></span></div><Rea list={[['🌮', 5], ['🥕', 1]]} /></Msg>
+<Chips list={['Voice rooms you drop in and out of', 'Several shared screens at once', 'Replies, threads and reactions', 'Mentions, pins and search', 'Pictures, files, GIFs and your own emoji', 'Direct messages and groups, with calls']} /><p class="more1">See it all in <Chan page="voice" /> <Chan page="chat" /> <Chan page="dms" /></p></section>
+<section class="sec" id="colours"><h2>Make it your color</h2>
+<Msg who="gracie" time="8:11 PM"><p>mine’s Fire Truck, in light mode. I know</p><p>pick one, it does the whole place</p><Picker short /><Rea list={[['🍅', 3]]} /></Msg></section>
+<section class="sec"><h2>Whoever runs it makes the rules</h2>
+<Msg who="Samira" time="8:12 PM"><p>here I decide who gets in, who can do what, and how much everyone can store</p><Rea list={[['👑', 5]]} /></Msg>
+<p class="more1">Private channels, timeouts, bans and the log: <Chan page="rules" /></p></section>
+<section class="sec"><h2>It fits on your phone</h2>
+<Msg who="chlo" time="8:14 PM"><p>I’m on the bus and I can see dropbear’s whole screen. unfortunately</p><div class="phs"><Phone name="phone" alt="A channel on a phone" /><Phone name="sharephone" alt="Watching a shared screen on a phone" /><Phone name="voicephone" alt="A voice room on a phone" /></div></Msg>
+<p>The Android app is a real app, with calls, push to talk and notifications. On an iPhone, add the web app to your home screen.</p></section>
+<section class="sec"><h2>Setting it up</h2>
+<Msg who="Samira" time="8:16 PM"><p>you need a machine that runs Docker, and a domain name. then:</p><ol class="steps"><li>Point the domain at your machine.</li><li>Copy the Compose file and make the passwords.</li><li>Start it, and send people the link.</li></ol><Cmd text="docker compose up -d" /></Msg>
+<p class="more1">Every step, with the ports: <Chan page="install" /></p></section>
+<section class="sec"><h2>Got an invite?</h2><div class="join"><Marshal /><p class="got1">Get the app, enter the address your friend sent you and sign in. Wondering why people move? <Chan page="why" /></p></div><Gets /></section>
+<Msg who="chlo" time="8:20 PM"><p>ok I’m in</p><Rea list={[['🎉', 7]]} /></Msg>
+</div>
+<div class="log live" aria-live="polite"></div>
+<div class="comp"><Composer placeholder="Message #welcome">
+  <Fragment slot="field"><form class="say" id="sayf"><input type="text" maxlength="200" aria-label="Write a message. It stays on this page" placeholder="Message #welcome" autocomplete="off" /></form><span class="cph nojs" aria-hidden="true">Message #welcome</span></Fragment>
+  <Fragment slot="send"><button type="submit" form="sayf" class="send" aria-label="Send"><Icon name="send" /></button><span class="cg snd nojs" aria-hidden="true"><Icon name="send" /></span></Fragment>
+</Composer></div>
+<p class="row cta"><Btn href={DOWNLOAD} quiet>Get the app</Btn><Btn href={INSTALL}>Set up a server</Btn></p>
+</Layout>

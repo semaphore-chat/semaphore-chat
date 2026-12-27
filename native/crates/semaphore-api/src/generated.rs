@@ -617,6 +617,7 @@ impl Client {
     pub async fn device_link_controller_approve<'a>(
         &'a self,
         id: &'a str,
+        body: &'a types::ApproveDeviceLinkRequestDto,
     ) -> Result<ResponseValue<()>, Error<()>> {
         let url = format!(
             "{}/api/auth/device-link/{}/approve",
@@ -629,7 +630,12 @@ impl Client {
             ::reqwest::header::HeaderValue::from_static(Self::api_version()),
         );
         #[allow(unused_mut)]
-        let mut request = self.client.post(url).headers(header_map).build()?;
+        let mut request = self
+            .client
+            .post(url)
+            .json(&body)
+            .headers(header_map)
+            .build()?;
         let info = OperationInfo {
             operation_id: "device_link_controller_approve",
         };

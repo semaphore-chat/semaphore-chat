@@ -82,4 +82,22 @@ describe('UpdateChannelDto', () => {
     const positionError = errors.find((e) => e.property === 'position');
     expect(positionError).toBeDefined();
   });
+
+  it.each([8, 64, 384, null])(
+    'should accept voiceBitrateKbps %s',
+    async (voiceBitrateKbps) => {
+      const errors = await validate(createDto({ voiceBitrateKbps }));
+      expect(errors).toHaveLength(0);
+    },
+  );
+
+  it.each([0, 7, 385, 64.5, '64'])(
+    'should reject voiceBitrateKbps %s',
+    async (value) => {
+      const errors = await validate(
+        createDto({ voiceBitrateKbps: value as number }),
+      );
+      expect(errors.map((e) => e.property)).toContain('voiceBitrateKbps');
+    },
+  );
 });

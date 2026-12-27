@@ -54,6 +54,7 @@ export function invalidateInstanceRoleQueries(queryClient: QueryClient) {
 export function invalidateInviteQueries(queryClient: QueryClient) {
   queryClient.invalidateQueries({ queryKey: byOperation('inviteControllerGetInvites') });
   queryClient.invalidateQueries({ queryKey: byOperation('inviteControllerGetInvite') });
+  queryClient.invalidateQueries({ queryKey: byOperation('inviteControllerGetCustomLink') });
 }
 
 export function invalidateViewerQueries(queryClient: QueryClient) {

@@ -1,0 +1,11 @@
+---
+// The phone's bar, in place of the sidebar.
+import Icon from './Icon.astro';
+import Rail from './Rail.astro';
+import { PAGES, type PageKey } from '../data/pages';
+import { DOCS, GH } from '../data/links';
+interface Props { current: PageKey }
+const { current } = Astro.props;
+const TABS = [['home', 'hash', 'Welcome'], ['overview', 'layout-grid', 'Overview'], ['download', 'download', 'Get it'], ['install', 'hard-drive', 'Set up']] as const;
+---
+<nav class="tabs isl" aria-label="Pages">{TABS.map(([p, i, name]) => <a href={PAGES[p].href} aria-current={p === current ? 'page' : undefined}><Icon name={i} size={22} /><span>{name}</span></a>)}<details class="more"><summary><Icon name="panel-right" size={22} /><span>Channels</span></summary><div class="isl sheet"><Rail current={current} /><h2>Elsewhere</h2><a class="ch" href={DOCS}><Icon name="book" /><span>docs</span></a><a class="ch" href={GH}><Icon name="code" /><span>github</span></a></div></details></nav>

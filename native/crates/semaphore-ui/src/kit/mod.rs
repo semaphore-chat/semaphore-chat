@@ -118,8 +118,9 @@ pub(crate) use look::{
     button_look, c as token, focus_handle, focus_ring, outer_focus_ring, shows_focus,
 };
 pub use lounge::{
-    Card, DOCK_FADE, Dock, DockDivider, DockEntry, DockItem, Island, Landmark, Padding, card_name,
-    dock_fades, dock_item_name, reveal_scroll,
+    Card, DOCK_FADE, Dock, DockDivider, DockEntry, DockItem, Island, Landmark, Padding, ServerDot,
+    ServerHeading, ServerMark, card_name, dock_fades, dock_item_name, reveal_scroll,
+    server_heading_name,
 };
 pub use media::{
     MediaKind, MediaStatus, MediaStep, MediaTile, VideoFit, VideoSlot, WatchStep, media_step,

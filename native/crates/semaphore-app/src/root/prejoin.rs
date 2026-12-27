@@ -335,6 +335,8 @@ impl AppRoot {
             return;
         };
         let (core, exec) = (services.core.clone(), services.exec.clone());
+        let options = self.keeping_mute(options, &core, cx);
+        let held = self.held_mute(&core, cx);
         let failed = room_of(&channel_id, Some(community_id.clone()));
         if let Some(channel) = core
             .channels(community_id)
@@ -347,10 +349,16 @@ impl AppRoot {
         let join = self.next_join(cx);
         let joining = core.clone();
         let mark = join_failure_mark(&core);
-        exec.run(
+        self.run_for_server(
+            &exec,
             window,
             cx,
-            async move { joining.join_voice_with(channel_id, options).await },
+            async move {
+                if let Some((muted, deafened)) = held {
+                    crate::voice::take_over_mute(&joining, muted, deafened).await;
+                }
+                joining.join_voice_with(channel_id, options).await
+            },
             move |this, result, _, cx| {
                 let Err(error) = result else {
                     return;
@@ -379,7 +387,9 @@ impl AppRoot {
     ) {
         let options = self
             .core(cx)
-            .map_or_else(VoiceJoinOptions::default, |core| self.join_options(&core));
+            .map_or_else(VoiceJoinOptions::default, |core| {
+                self.join_options(&core, cx)
+            });
         self.join_from_card_with(channel_id, options, window, cx);
     }
 
@@ -395,6 +405,8 @@ impl AppRoot {
             return;
         };
         let (core, exec) = (services.core.clone(), services.exec.clone());
+        let options = self.keeping_mute(options, &core, cx);
+        let held = self.held_mute(&core, cx);
         let community = self.shell.as_ref().and_then(|shell| {
             shell
                 .read(cx)
@@ -415,10 +427,16 @@ impl AppRoot {
         let joining = core.clone();
         let mark = join_failure_mark(&core);
         let failed = room_of(&channel_id, None);
-        exec.run(
+        self.run_for_server(
+            &exec,
             window,
             cx,
-            async move { joining.join_voice_with(channel_id, options).await },
+            async move {
+                if let Some((muted, deafened)) = held {
+                    crate::voice::take_over_mute(&joining, muted, deafened).await;
+                }
+                joining.join_voice_with(channel_id, options).await
+            },
             move |this, result, _, cx| {
                 let Err(error) = result else {
                     return;

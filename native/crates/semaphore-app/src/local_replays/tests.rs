@@ -53,7 +53,8 @@ impl Rig {
     /// One look at the recording. Whether there is nothing to poll.
     fn step(&self) -> bool {
         let mut recording = true;
-        self.replays.step(&self.core, &mut recording)
+        self.replays
+            .step(std::slice::from_ref(&self.core), &mut recording)
     }
 
     fn save(&self, watch: &Watch, to: &Path) -> Result<(), ClipFailure> {
@@ -85,21 +86,24 @@ fn a_preset_takes_the_last_minutes_and_no_voices() {
 
 #[test]
 fn a_trim_counts_from_the_previews_start() {
-    let trim = |start_seconds, end_seconds| {
+    let trim = |start_ms, end_ms| {
         let options = clip_options(
             Part::Trim {
                 start_us: 100 * SECOND,
-                start_seconds,
-                end_seconds,
+                start_ms,
+                end_ms,
                 length_seconds: 60,
             },
             170 * SECOND,
         );
         (options.start_us, options.end_us)
     };
-    assert_eq!(trim(10, 25), (110 * SECOND, 125 * SECOND));
+    assert_eq!(trim(10_000, 25_000), (110 * SECOND, 125 * SECOND));
+    assert_eq!(trim(10_300, 25_700), (110_300_000, 125_700_000));
+    // Never under a second.
+    assert_eq!(trim(10_300, 10_400), (110_300_000, 111_300_000));
     // To the end: the last part of a second is in it.
-    assert_eq!(trim(50, 60), (150 * SECOND, u64::MAX));
+    assert_eq!(trim(50_000, 60_000), (150 * SECOND, u64::MAX));
 }
 
 #[test]
@@ -508,7 +512,8 @@ fn a_length_changed_as_recording_is_switched_on_is_the_one_kept() {
         let _ = started.send(was_applied.recv_timeout(Duration::from_millis(300)).is_ok());
     }));
     let mut recording = false;
-    rig.replays.step(&rig.core, &mut recording);
+    rig.replays
+        .step(std::slice::from_ref(&rig.core), &mut recording);
     finished.recv().expect("switched on");
     until("the new length", || rig.replays.minutes() == 20);
     until("the engine to have it", || {

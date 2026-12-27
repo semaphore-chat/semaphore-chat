@@ -52,6 +52,7 @@ import uniffi.semaphore.RegistrationMode
 import uniffi.semaphore.RestoreOutcome
 import uniffi.semaphore.SemaphoreCoreInterface
 import uniffi.semaphore.ServerInfo
+import uniffi.semaphore.serverTroubleWords
 import uniffi.semaphore.ServerInput
 import uniffi.semaphore.ServerInputException
 import uniffi.semaphore.ServerScheme as CoreServerScheme
@@ -179,6 +180,32 @@ class AppModel(
         onCreatedNotSignedIn = ::createdNotSignedIn,
     )
 
+    private val welcomeState = MutableStateFlow<String?>(null)
+
+    /** "Signed in as Ana", after signing in with a code: shown once, then [welcomeShown]. */
+    val welcome: StateFlow<String?> = welcomeState
+
+    fun welcomeShown() {
+        welcomeState.value = null
+    }
+
+    private val linkWaitingState = MutableStateFlow(false)
+
+    /** A sign-in link is held until the start screen is left. */
+    val signInLinkWaiting: StateFlow<Boolean> = linkWaitingState
+
+    /** Signing in with a code, over the signed-out screens. */
+    val codeSignIn by lazy {
+        CodeSignInStore(
+            CoreCodeSignIn(core),
+            scope,
+            store.codeSignIn,
+            onPassword = ::passwordSignInOn,
+            onSignedIn = { welcomeState.value = it },
+            onRefused = { linkNoticeState.value = it },
+        )
+    }
+
     private val startState = MutableStateFlow<StartState>(StartState.Starting)
     private val connectState = MutableStateFlow(savedConnectState(lastServer.orEmpty()))
     private val signInState = MutableStateFlow<SignInState?>(null)
@@ -249,6 +276,12 @@ class AppModel(
      * finished: it opens once signed in. The newest replaces an older one; a sign-out drops it.
      */
     private var pendingAppLink: AppLink? = null
+
+    /**
+     * A sign-in code's link opened while a session was still being restored: core asks about it
+     * once that is decided. In memory only (it holds the code's secret), used once.
+     */
+    private var pendingSignInLink: String? = null
 
     /**
      * A link signed in to whose community the list hasn't confirmed yet (it hadn't loaded): decided
@@ -415,10 +448,13 @@ class AppModel(
                 restoreRunning = false
                 // In the same step as the check: [useAnotherServer] comes wholly before or after.
                 if (outcome is RestoreOutcome.Unreachable) {
+                    // A refused certificate reads as on the connect screen, in core's words.
+                    val tls = if (outcome.error.code == "CLIENT_TLS") serverTroubleWords() else null
                     startState.value = StartState.Unreachable(
                         server,
                         outcome.error.code,
-                        viewErrorText(outcome.error),
+                        tls?.tlsBody ?: viewErrorText(outcome.error),
+                        tls?.tlsTitle,
                     )
                     scheduleRetry(outcome.error.retryAfterMs)
                 } else if (outcome is RestoreOutcome.TooOld) {
@@ -532,6 +568,7 @@ class AppModel(
     /** The app came on screen: a restore that waits tries again, as a returning network does. */
     fun appForegrounded() {
         if (!inForeground()) return
+        codeSignIn.setShown(true)
         if (!waitingToRestore()) return
         synchronized(networkLock) {
             networkRetry?.cancel()
@@ -544,6 +581,7 @@ class AppModel(
 
     /** The app left the screen: no restore retry runs while it is away, unless an action waits for one. */
     fun appBackgrounded() {
+        codeSignIn.setShown(false)
         if (actionRunning()) return
         cancelRetryTimer()
         synchronized(networkLock) {
@@ -603,6 +641,52 @@ class AppModel(
         auth.clear()
         startState.value = StartState.Starting
         navigator.reset(Route.Connect)
+        deliverSignInLink()
+    }
+
+    // ----- signing in with a code --------------------------------------------------------------
+
+    /**
+     * A sign-in link another app opened this one with (LinkSignInActivity). Core asks before it
+     * does anything with it, and says so when there is a session already. Never logged.
+     */
+    fun openSignInLink(url: String) {
+        synchronized(linkLock) {
+            pendingSignInLink = url
+            linkWaitingState.value = true
+        }
+        if (wasSignedIn || navigator.top != Route.Start) deliverSignInLink()
+    }
+
+    private fun deliverSignInLink() {
+        synchronized(linkLock) {
+            linkWaitingState.value = false
+            pendingSignInLink.also { pendingSignInLink = null }
+        }?.let(codeSignIn::openLink)
+    }
+
+    /**
+     * "Type the code" from the scanner. The letters are for one server: on its sign-in screen the
+     * field opens, and before a server is chosen the connect screen says to enter its address.
+     */
+    fun typeInsteadOfScanning() {
+        if (navigator.top == Route.SignIn && signInState.value?.server?.codeLabel != null) {
+            codeSignIn.openTyping()
+            return
+        }
+        codeSignIn.cancel()
+        if (navigator.top == Route.Connect) {
+            connectState.update { it.copy(typeFirst = uniffi.semaphore.codeSignInWords().typeNeedsServer) }
+        }
+    }
+
+    /** "Use a password" for a code from outside: [server]'s sign-in screen, unless it is showing. */
+    private fun passwordSignInOn(server: String) {
+        // The server's sign-in stays behind the connect screen after Back and "Use another server".
+        if (navigator.top == Route.SignIn && signInState.value?.server?.url?.removePrefix("https://") == server) return
+        toConnect("", notice = null)
+        onUrlChange(server)
+        connect()
     }
 
     // ----- connect -------------------------------------------------------------------------
@@ -640,7 +724,7 @@ class AppModel(
             return
         }
         val asked = state.scheme to state.url
-        connectState.update { it.copy(probing = true, urlError = null, failure = null, insecure = null) }
+        connectState.update { it.copy(probing = true, urlError = null, failure = null, insecure = null, typeFirst = null) }
         scope.launch {
             val outcome = try {
                 core.probeServer(url)
@@ -671,8 +755,12 @@ class AppModel(
                     }
                 }
                 is ProbeOutcome.Unreachable -> fail(ConnectFailure.Unreachable)
-                is ProbeOutcome.TlsRefused -> fail(ConnectFailure.TlsRefused)
-                ProbeOutcome.NotSemaphore -> fail(ConnectFailure.NotSemaphore)
+                is ProbeOutcome.TlsRefused -> fail(
+                    serverTroubleWords().let { ConnectFailure.TlsRefused(it.tlsTitle, it.tlsBody) },
+                )
+                ProbeOutcome.NotSemaphore -> fail(
+                    serverTroubleWords().let { ConnectFailure.NotSemaphore(it.notSemaphoreTitle, it.notSemaphoreBody) },
+                )
                 is ProbeOutcome.TooOld -> fail(tooOld(outcome))
                 is ProbeOutcome.Failed -> fail(ConnectFailure.Failed(viewErrorText(outcome.error)))
             }
@@ -703,6 +791,7 @@ class AppModel(
         navigator.push(Route.SignIn)
         // A reset link that came before any server was known: Forgot password, with it, now.
         synchronized(linkLock) { pendingReset.also { pendingReset = null } }?.let { auth.openResetFromLink(server, it) }
+        deliverSignInLink()
     }
 
     // ----- sign in -------------------------------------------------------------------------
@@ -772,7 +861,8 @@ class AppModel(
         when (session) {
             is SessionState.SignedIn -> if (!wasSignedIn) {
                 stopAutomaticRetry(resetFailures = true)
-                server = signInState.value?.server?.url ?: lastServer ?: connectState.value.url
+                // A code can sign in to another server than the screen under it is for.
+                server = codeSignIn.takeServer() ?: signInState.value?.server?.url ?: lastServer ?: connectState.value.url
                 remoteContent?.serverChanged(server)
                 store.communityAdd.server = server
                 voice?.server = server
@@ -781,6 +871,7 @@ class AppModel(
                 signInState.value = null
                 auth.clear()
                 auth.clearBrowserNote()
+                codeSignIn.clear()
                 startState.value = StartState.Starting
                 // The held invite link is decided before the Lounge shows, so its sheet is there with it.
                 synchronized(linkLock) { pendingInvite.also { pendingInvite = null } }
@@ -822,6 +913,8 @@ class AppModel(
                 tapped?.let { go(it.link, it.parentMessageId) }
                 friendsTap?.let(::goFriendRequests)
                 appLink?.let(::goApp)
+                // A code opened while the session was being restored: there is one now.
+                deliverSignInLink()
                 call?.let(::goCall)
                 invite?.takeIf { it != registeredWith }?.let(store.communityAdd::openInvite)
                 // A ring a push posted with no session to hand it to: core rings it now, if it is
@@ -1833,6 +1926,7 @@ class AppModel(
             // Registering makes a username and password account.
             canRegister = info.passwordSignIn && info.registration != RegistrationMode.CLOSED,
             passwordReset = info.passwordReset,
+            codeLabel = if (info.deviceLinkSignIn) uniffi.semaphore.codeSignInWords().typeTheCode else null,
             browserSignIn = info.appBrowserSignIn,
             passwordSignIn = info.passwordSignIn,
             browserLabel = info.provider?.let { uniffi.semaphore.browserSignInLabel(it.buttonText) }

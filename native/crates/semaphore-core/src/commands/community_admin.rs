@@ -1332,6 +1332,8 @@ impl Core {
             )
             .then_some(slowmode),
             position: None,
+            // Left out: the native editor has no bitrate field yet
+            voice_bitrate_kbps: None,
         };
         let (services, epoch, change) = self.w5a_begin(&view, "updating a channel")?;
         let written = (

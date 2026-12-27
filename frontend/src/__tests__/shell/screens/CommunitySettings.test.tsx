@@ -386,6 +386,23 @@ describe('Community settings: Overview', () => {
 });
 
 describe('Community settings: Invites', () => {
+  it.each([
+    { actions: ['CREATE_INVITE'], edits: false },
+    { actions: ['CREATE_INVITE', 'DELETE_INVITE', 'DELETE_COMMUNITY'], edits: false },
+    { actions: ['CREATE_INVITE', 'UPDATE_COMMUNITY'], edits: true },
+  ])('the custom link can be changed with $actions: $edits', async ({ actions, edits }) => {
+    communityActions = actions;
+    server.use(
+      http.get(`${API}/invite/custom/:communityId`, () =>
+        HttpResponse.json({ communityId: 'c-1', name: 'couch', uses: 3, allowsSignUp: false }),
+      ),
+    );
+    renderAt('/community/c-1/settings/invites');
+    expect(await screen.findByRole('button', { name: 'Copy link' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Change' }) !== null).toBe(edits);
+    expect(screen.queryByRole('button', { name: 'Turn off' }) !== null).toBe(edits);
+  });
+
   it('lists the invites with who made them; Copy copies the join link', async () => {
     const { user } = renderAt('/community/c-1/settings/invites');
     const table = await screen.findByRole('table', { name: 'Invites' });

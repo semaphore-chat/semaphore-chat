@@ -271,6 +271,7 @@ mod tests {
             name: None,
             account: None,
             legacy: false,
+            communities: Vec::new(),
             extra: serde_json::Map::new(),
         }
     }

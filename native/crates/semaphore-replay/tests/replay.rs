@@ -801,3 +801,40 @@ fn person_ids_that_differ_only_in_case_get_their_own_files() {
         assert_eq!(decode_person_file(&encoded).as_deref(), Some(id));
     }
 }
+
+#[test]
+fn a_range_says_whose_sound_it_holds_and_a_forgotten_mic_stays_gone_until_allowed() {
+    let temp = TempDir::new("sounds");
+    let (recorder, clock, _disk) = start(&temp.path, Limits::default());
+    recorder.push_video(0, 320, 180, true, b"v0");
+    let push = |seconds: u64, track: Track| {
+        clock.set(seconds * SECOND);
+        recorder.push_audio(clock.now_micros(), track, 48_000, 1, b"a");
+    };
+    let ana = Track::Person("ana".into());
+    let ben = Track::Person("ben".into());
+    push(1, Track::Mic);
+    push(5, ana.clone());
+    push(5, ben);
+    push(9, Track::ShareSound);
+
+    let held = recorder.snapshot().unwrap();
+    let all = held.sounds_in(0, 10 * SECOND);
+    assert!(all.share && all.mic);
+    assert_eq!(all.people, ["ana", "ben"]);
+    let middle = held.sounds_in(2 * SECOND, 9 * SECOND);
+    assert!(!middle.share && !middle.mic, "{middle:?}");
+    assert_eq!(middle.people, ["ana", "ben"]);
+
+    recorder.forget_mic();
+    push(10, Track::Mic);
+    assert!(!held.sounds_in(0, 20 * SECOND).mic, "also from a snapshot");
+    assert!(!recorder.snapshot().unwrap().sounds_in(0, 20 * SECOND).mic);
+    assert_eq!(held.sounds_in(0, 20 * SECOND).people, ["ana", "ben"]);
+
+    recorder.allow_mic();
+    push(11, Track::Mic);
+    let now = recorder.snapshot().unwrap();
+    assert!(now.sounds_in(0, 20 * SECOND).mic);
+    assert!(!now.sounds_in(0, 10 * SECOND).mic);
+}

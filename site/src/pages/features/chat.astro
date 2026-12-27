@@ -1,0 +1,17 @@
+---
+import Area from '../../components/Area.astro';
+import Chips from '../../components/Chips.astro';
+import Msg from '../../components/Msg.astro';
+import Pic from '../../components/Pic.astro';
+import Rea from '../../components/Rea.astro';
+import Shot from '../../components/Shot.astro';
+import Thread from '../../components/Thread.astro';
+---
+<Area page="chat" title="Chat" lead="Text channels that work the way you already know, so nobody needs a tour. Messages can be 4,000 characters long, for the person who writes like that.">
+<section><h2>A normal Friday</h2>
+<Msg who="tomatillo" time="8:22 PM"><p><b>friday</b></p><p>chips, <s>carrots</s>, chips, <i>something green</i> (chips)</p><Rea list={[['🌮', 4], ['🥕', 1]]} /><Thread parent={['tomatillo', '8:22 PM', 'friday: chips, <s>carrots</s>, chips, <i>something green</i> (chips)']} room="chat" replies={[['gracie', '8:23 PM', 'who crossed out the carrots'], ['tomatillo', '8:23 PM', 'the people'], ['gracie', '8:24 PM', 'I’m the people']]} /></Msg></section>
+<section><h2>Finding things</h2>
+<Shot title="A thread" caption="A thread opens next to the channel and stays out of its way."><Pic name="thread" alt="#general with the dinner thread open beside it" at={[1.1, 0]} /></Shot>
+<Shot title="Search" caption="Search one channel or all of them, and jump to where it was said."><Pic name="search" alt="Search results for friday across all channels, in a panel on the right" at={[1.1, 0]} /></Shot></section>
+<section><h2>Also</h2><Chips list={['Replies, threads, reactions and pins', 'Mentions for a person, a group or everyone', 'Bold, code blocks and link previews', 'GIF search, once the server has a Giphy key', 'Your own custom emoji, with no slots to fill', 'Files up to 1&nbsp;GB by default; whoever runs the server can change it', 'Slow mode for channels that need it', 'Webhooks, so other tools can post']} /></section>
+</Area>

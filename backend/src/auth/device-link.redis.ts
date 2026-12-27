@@ -36,6 +36,7 @@ local function close(key, id, link)
       local grant = cjson.decode(value)
       if grant.status == 'claimed' or grant.status == 'approved' then
         grant.status = 'refused'
+        grant.approvalNote = nil
         redis.call('SET', link.grantKey, cjson.encode(grant), 'KEEPTTL')
       end
     end
@@ -76,7 +77,7 @@ return 1
 /**
  * KEYS: the presented secret's or letters' key, the new grant. ARGV:
  * DEVICE_LINK_PREFIX, DEVICE_LINK_OF_PREFIX, the device, the digits, the
- * grant, TTL. Returns `ok`, `used` or `expired`.
+ * grant, TTL, the device's note ('' for none). Returns `ok`, `used` or `expired`.
  */
 export const CLAIM_DEVICE_LINK_SCRIPT = `
 local id = redis.call('GET', KEYS[1])
@@ -91,6 +92,7 @@ link.status = 'scanned'
 link.device = cjson.decode(ARGV[3])
 link.digits = ARGV[4]
 link.grantKey = KEYS[2]
+if ARGV[7] ~= '' then link.deviceNote = ARGV[7] end
 redis.call('SET', key, cjson.encode(link), 'EX', ARGV[6])
 redis.call('SET', link.secretKey, 'used', 'XX', 'KEEPTTL')
 redis.call('SET', link.codeKey, 'used', 'XX', 'KEEPTTL')
@@ -104,7 +106,8 @@ return 'ok'
 
 /**
  * KEYS: the link. ARGV: the approving session and user, its token's claims,
- * the time, TTL, DEVICE_LINK_OF_PREFIX, the link's id.
+ * the time, TTL, DEVICE_LINK_OF_PREFIX, the link's id, the approver's note
+ * ('' for none).
  * Returns `ok`, `missing` or `conflict` (not waiting for an approval).
  */
 export const APPROVE_DEVICE_LINK_SCRIPT = `
@@ -122,6 +125,7 @@ grant.userId = ARGV[2]
 grant.approverFamilyId = ARGV[1]
 grant.approver = cjson.decode(ARGV[3])
 grant.approvedAt = tonumber(ARGV[4])
+if ARGV[8] ~= '' then grant.approvalNote = ARGV[8] end
 redis.call('SET', link.grantKey, cjson.encode(grant), 'EX', ARGV[5])
 link.status = 'approved'
 redis.call('SET', KEYS[1], cjson.encode(link), 'EX', ARGV[5])
@@ -157,6 +161,7 @@ if not value then return 0 end
 local link = cjson.decode(value)
 if link.status ~= 'approved' then return 0 end
 link.status = 'done'
+link.deviceNote = nil
 redis.call('SET', KEYS[1], cjson.encode(link), 'EX', ARGV[1])
 return 1
 `;

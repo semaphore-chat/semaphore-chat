@@ -64,6 +64,7 @@ export class InstanceController {
       passwordResetEnabled: this.mailerService.isEnabled,
       desktopBrowserLogin: true,
       appBrowserLogin: true,
+      deviceLinkNotes: true,
       passwordSignIn: settings.passwordSignIn,
       deviceLinkSignIn: settings.deviceLinkSignIn,
       oidc: provider && {

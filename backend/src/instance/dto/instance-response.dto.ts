@@ -87,6 +87,14 @@ export class PublicSettingsResponseDto {
   @ApiProperty()
   deviceLinkSignIn: boolean;
 
+  /**
+   * Signing in with a code passes on the two optional opaque texts:
+   * `deviceNote` (claim to status) and `approvalNote` (approve to poll).
+   * Older servers don't send it and drop both.
+   */
+  @ApiProperty()
+  deviceLinkNotes: boolean;
+
   /** Off: a password can't start a session and nobody can register with one. */
   @ApiProperty()
   passwordSignIn: boolean;

@@ -122,6 +122,58 @@ describe('Channel authorization and list limits (e2e)', () => {
     });
   });
 
+  describe('voice bitrate', () => {
+    async function voiceChannel(communityId: string) {
+      return f.db.channel.create({
+        data: { name: unique('voice'), communityId, type: 'VOICE' },
+      });
+    }
+
+    const patch = (who: Who, id: string, body: object) =>
+      f
+        .http()
+        .patch(`/api/channels/${id}`)
+        .set('Authorization', f.bearer(who))
+        .send(body);
+
+    it('is null by default, stored by whoever can edit the channel, and cleared with null', async () => {
+      const c = await scene();
+      const channel = await voiceChannel(c.id);
+      const bitrateOf = (res: { body: unknown }) =>
+        (res.body as { voiceBitrateKbps: number | null }).voiceBitrateKbps;
+      const read = async () =>
+        bitrateOf(
+          await f
+            .http()
+            .get(`/api/channels/${channel.id}`)
+            .set('Authorization', f.bearer('member'))
+            .expect(200),
+        );
+      expect(await read()).toBeNull();
+
+      const updated = await patch('mod', channel.id, {
+        voiceBitrateKbps: 384,
+      }).expect(200);
+      expect(bitrateOf(updated)).toBe(384);
+      expect(await read()).toBe(384);
+
+      await patch('mod', channel.id, { voiceBitrateKbps: null }).expect(200);
+      expect(await read()).toBeNull();
+    });
+
+    it('refuses values outside 8 to 384 and members without the right', async () => {
+      const c = await scene();
+      const channel = await voiceChannel(c.id);
+      await patch('mod', channel.id, { voiceBitrateKbps: 7 }).expect(400);
+      await patch('mod', channel.id, { voiceBitrateKbps: 385 }).expect(400);
+      await patch('member', channel.id, { voiceBitrateKbps: 64 }).expect(403);
+      const row = await f.db.channel.findUniqueOrThrow({
+        where: { id: channel.id },
+      });
+      expect(row.voiceBitrateKbps).toBeNull();
+    });
+  });
+
   describe('making a private channel public', () => {
     async function privateChannel(communityId: string, ...members: Who[]) {
       const channel = await f.db.channel.create({

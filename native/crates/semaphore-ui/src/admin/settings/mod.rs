@@ -298,6 +298,7 @@ impl InstanceSettingsPage {
             max_file_bytes: checks
                 .max_bytes
                 .filter(|bytes| *bytes != base.max_file_bytes),
+            code_sign_in: None,
         }
     }
 

@@ -70,8 +70,8 @@ impl LocalCapture {
                 .map(|held| {
                     let part = Part::Trim {
                         start_us: held.start_us,
-                        start_seconds: trim.start_seconds,
-                        end_seconds: trim.end_seconds,
+                        start_ms: trim.start_ms,
+                        end_ms: trim.end_ms,
                         length_seconds: held.seconds,
                     };
                     let files = held.files.clone();
@@ -536,7 +536,7 @@ impl ServerRoot {
         }
     }
 
-    fn follow_clip(
+    pub(in crate::root) fn follow_clip(
         &mut self,
         id: u64,
         dialog: WeakEntity<CaptureReplayDialog>,

@@ -47,6 +47,8 @@ data class ServerSummary(
     val browserLabel: String = BrowserSignInText.BUTTON,
     /** Core's words when passwords are off and the server offers this app no other way in. */
     val noWayText: String? = null,
+    /** "Type the code" (core's words) where the server offers signing in with a code, else null. */
+    val codeLabel: String? = null,
 ) {
     /** Plain `http://`: passwords and messages cross the network readable. */
     val insecure: Boolean get() = url.startsWith("http://", ignoreCase = true)
@@ -59,10 +61,10 @@ enum class ServerScheme { Https, Http }
 sealed interface ConnectFailure {
     /** Nothing answered at that address. */
     data object Unreachable : ConnectFailure
-    /** The TLS handshake failed: an untrusted certificate, or not TLS at all. */
-    data object TlsRefused : ConnectFailure
-    /** Something answered, but not a Semaphore server. */
-    data object NotSemaphore : ConnectFailure
+    /** The TLS handshake failed: an untrusted certificate, or not TLS at all. Both lines are core's. */
+    data class TlsRefused(val title: String, val message: String) : ConnectFailure
+    /** Something answered, but not a Semaphore server. Both lines are core's. */
+    data class NotSemaphore(val title: String, val message: String) : ConnectFailure
     /** The server is older than this app works with; both lines are core's. */
     data class ServerTooOld(val title: String, val message: String) : ConnectFailure
     /** The server has no users yet: it is set up in a browser first. */
@@ -86,6 +88,8 @@ data class ConnectState(
     val insecure: ServerSummary? = null,
     /** Said above the form: why the session ended (core's `sign_out_notice`). */
     val notice: String? = null,
+    /** "Type the code" came before a server was chosen: said, and read out, until one is entered. */
+    val typeFirst: String? = null,
 )
 
 /** The sign-in screen. */
@@ -111,7 +115,13 @@ sealed interface StartState {
      * refused), [STORE_UNREADABLE] (this phone's own storage didn't answer), or anything else for a
      * server error, whose [message] is safe to show.
      */
-    data class Unreachable(val server: String, val code: String, val message: String) : StartState
+    data class Unreachable(
+        val server: String,
+        val code: String,
+        val message: String,
+        /** Core's title for a refused certificate (`CLIENT_TLS`), else null. */
+        val title: String? = null,
+    ) : StartState
 
     /**
      * The server is older than this app works with; [title] and [message] are core's. The stored

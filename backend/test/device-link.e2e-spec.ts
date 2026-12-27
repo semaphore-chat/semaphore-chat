@@ -537,6 +537,194 @@ describe('Sign-in with a code (e2e)', () => {
     await api.redeem(code, phone.verifier).expect(200);
   });
 
+  describe('the optional notes of the two devices', () => {
+    const deviceNote = 'device-note_0123456789';
+    const approvalNote = 'approval-note_9876543210';
+
+    const grantValue = async () => {
+      const [key] = await redis.keys('auth:device-login-grant:*');
+      return redis.get(key);
+    };
+    const statusOf = async (id: string, who: LoginResult = alice) =>
+      (await api.status(who, id).expect(200)).body as Record<string, unknown>;
+    const pollBody = async (code: string, verifier: string) =>
+      (await api.poll(code, verifier).expect(200)).body as object;
+    /** A link claimed with the device's note. */
+    const noted = async () => {
+      const link = await newLink();
+      const phone = pkce();
+      const res = await api
+        .claim({ secret: link.secret, deviceNote }, phone.challenge)
+        .expect(200);
+      expect(res.text).not.toContain(deviceNote);
+      return { link, phone, claim: res.body as Claim };
+    };
+    const approveNoted = (id: string) =>
+      api.approve(alice, id).send({ approvalNote }).expect(204);
+
+    it('is what the public settings say it passes on', async () => {
+      const res = await request(app.getHttpServer())
+        .get('/api/instance/settings/public')
+        .expect(200);
+      expect(res.body).toMatchObject({ deviceLinkNotes: true });
+    });
+
+    it('passes each to the other side only, and only from its step', async () => {
+      const sendExcept = jest.spyOn(
+        app.get(WebsocketService),
+        'sendToRoomExcept',
+      );
+      const { link, phone, claim } = await noted();
+
+      expect(await statusOf(link.id)).toMatchObject({ deviceNote });
+      const stranger = await loginUser(app, 'alice', password);
+      expect(
+        (await api.status(stranger, link.id).expect(404)).text,
+      ).not.toContain(deviceNote);
+      // Not approved yet, and never the device's own note
+      expect(await pollBody(claim.code, phone.verifier)).toEqual({
+        status: 'waiting',
+      });
+
+      await approveNoted(link.id);
+      expect(await pollBody(claim.code, phone.verifier)).toEqual({
+        status: 'approved',
+        approvalNote,
+      });
+      expect(await pollBody(claim.code, pkce().verifier)).toEqual({
+        status: 'expired',
+      });
+      expect(await statusOf(link.id)).not.toHaveProperty('approvalNote');
+
+      const tokens = await api.redeem(claim.code, phone.verifier).expect(200);
+      expect(tokens.text).not.toContain(approvalNote);
+      // Used: both are gone
+      expect(await pollBody(claim.code, phone.verifier)).toEqual({
+        status: 'expired',
+      });
+      expect(await statusOf(link.id)).not.toHaveProperty('deviceNote');
+      for (const key of await linkKeys()) {
+        const value = (await redis.get(key))!;
+        expect(value).not.toContain(deviceNote);
+        expect(value).not.toContain(approvalNote);
+      }
+      const sessions = await request(app.getHttpServer())
+        .get('/api/auth/sessions')
+        .set('Authorization', `Bearer ${alice.accessToken}`)
+        .expect(200);
+      expect(sendExcept).toHaveBeenCalled();
+      for (const text of [
+        sessions.text,
+        JSON.stringify(sendExcept.mock.calls),
+      ]) {
+        expect(text).not.toContain(deviceNote);
+        expect(text).not.toContain(approvalNote);
+      }
+    });
+
+    it('keeps the first note of each when a second one comes', async () => {
+      const { link, phone, claim } = await noted();
+      await api
+        .claim(
+          { secret: link.secret, deviceNote: 'another-device' },
+          pkce().challenge,
+        )
+        .expect(409);
+      expect(await statusOf(link.id)).toMatchObject({ deviceNote });
+
+      await approveNoted(link.id);
+      await api
+        .approve(alice, link.id)
+        .send({ approvalNote: 'another-approval' });
+      expect(await pollBody(claim.code, phone.verifier)).toEqual({
+        status: 'approved',
+        approvalNote,
+      });
+    });
+
+    it('leaves both out when the devices send none', async () => {
+      const { link, phone, claim } = await claimed();
+      expect(await statusOf(link.id)).not.toHaveProperty('deviceNote');
+      await api
+        .approve(alice, link.id)
+        .send({ approvalNote: null })
+        .expect(204);
+      expect(await pollBody(claim.code, phone.verifier)).toEqual({
+        status: 'approved',
+      });
+      expect(await grantValue()).not.toContain('approvalNote');
+    });
+
+    it('drops both when the approval is taken back', async () => {
+      const { link, phone, claim } = await noted();
+      await approveNoted(link.id);
+      await api.refuse(alice, link.id).expect(204);
+      expect(await pollBody(claim.code, phone.verifier)).toEqual({
+        status: 'refused',
+      });
+      expect(await grantValue()).not.toContain(approvalNote);
+      await expect(redis.keys('auth:device-link:*')).resolves.toEqual([]);
+    });
+
+    it('drops both when the code expires', async () => {
+      const { link, phone, claim } = await noted();
+      await approveNoted(link.id);
+      for (const key of await linkKeys()) await redis.pexpire(key, 0);
+      await api.status(alice, link.id).expect(404);
+      expect(await pollBody(claim.code, phone.verifier)).toEqual({
+        status: 'expired',
+      });
+      await expect(linkKeys()).resolves.toEqual([]);
+    });
+
+    it('takes 4096 base64url characters', async () => {
+      const long = 'A-_9'.repeat(1024);
+      const link = await newLink();
+      const phone = pkce();
+      const claim = (
+        await api
+          .claim({ secret: link.secret, deviceNote: long }, phone.challenge)
+          .expect(200)
+      ).body as Claim;
+      expect(await statusOf(link.id)).toMatchObject({ deviceNote: long });
+      await api
+        .approve(alice, link.id)
+        .send({ approvalNote: long })
+        .expect(204);
+      expect(await pollBody(claim.code, phone.verifier)).toEqual({
+        status: 'approved',
+        approvalNote: long,
+      });
+    });
+
+    it.each([
+      ['one too long', 'a'.repeat(4097)],
+      ['empty', ''],
+      ['padded base64', 'abc='],
+      ['plain base64', 'a+b/c'],
+      ['a space', 'a b'],
+      ['a line end', 'abc\n'],
+      ['not ASCII', 'ab\u00e9'],
+      ['a number', 7],
+      ['an array', ['abc']],
+    ])('refuses a note that is %s', async (_name, note) => {
+      const link = await newLink();
+      const { challenge } = pkce();
+      await api
+        .claim({ secret: link.secret, deviceNote: note }, challenge)
+        .expect(400);
+      expect(await statusOf(link.id)).toMatchObject({ status: 'waiting' });
+
+      await api.claim({ secret: link.secret }, challenge).expect(200);
+      await api
+        .approve(alice, link.id)
+        .send({ approvalNote: note })
+        .expect(400);
+      expect(await statusOf(link.id)).toMatchObject({ status: 'scanned' });
+      expect(await grantValue()).not.toContain('approvalNote');
+    });
+  });
+
   describe('refuses, issuing nothing', () => {
     it('a wrong password', async () => {
       await api.start(alice, { password: 'not-it' }).expect(403);
@@ -892,10 +1080,19 @@ describe('Sign-in with a code (e2e)', () => {
 
   it('logs no secret, code, letters or digits', async () => {
     logger.clear();
-    const { link, phone, claim } = await claimed();
+    const link = await newLink();
+    const phone = pkce();
+    const deviceNote = 'logged-device-note';
+    const approvalNote = 'logged-approval-note';
+    const claim = (
+      await api
+        .claim({ secret: link.secret, deviceNote }, phone.challenge)
+        .expect(200)
+    ).body as Claim;
     await api.claim({ secret: link.secret }, pkce().challenge).expect(409);
     await api.claim({ userCode: 'BBBBBBBB' }, pkce().challenge).expect(404);
-    await api.approve(alice, link.id).expect(204);
+    await api.approve(alice, link.id).send({ approvalNote }).expect(204);
+    await api.poll(claim.code, phone.verifier).expect(200);
     await api.redeem(claim.code, pkce().verifier).expect(401);
 
     const logged = logger.dump();
@@ -907,6 +1104,8 @@ describe('Sign-in with a code (e2e)', () => {
       claim.code,
       claim.digits,
       phone.verifier,
+      deviceNote,
+      approvalNote,
     ]) {
       expect(logged).not.toContain(secret);
     }

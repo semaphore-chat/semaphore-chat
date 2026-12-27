@@ -35,6 +35,7 @@ use semaphore_core::model::{
     ChannelKind, ChannelNotifyLevelView, ChannelPreset, ChannelRow, CommunityRow, LoadState,
     MemberSource, NotifyLevel, ParticipantView, SessionState, UserView, VoiceRoom, VoiceStatus,
 };
+use semaphore_core::servers::ServerId;
 use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{LAYOUT_GUTTER, SPACE_SM};
 use std::borrow::Cow;
@@ -128,39 +129,63 @@ impl Shell {
             cx.entity().downgrade(),
             cx.entity().downgrade(),
         );
-        ShellDock::new(items, dock_current(self.nav.current()), status)
-            .inbox_count(unread_total(
-                counts.dm_unread,
-                self.source.inbox_mentions(&communities),
-            ))
-            .on_home(move |_, cx| {
-                home.update(cx, |shell, cx| shell.navigate(Route::Home, cx))
-                    .ok();
-            })
-            .on_inbox(move |_, cx| {
-                inbox
-                    .update(cx, |shell, cx| {
-                        shell.navigate(Route::DirectMessages, cx);
-                        cx.emit(ShellEvent::OpenInbox);
-                    })
-                    .ok();
-            })
-            .on_all(move |_, cx| {
-                all.update(cx, |shell, cx| {
-                    shell.sheet_open = true;
-                    cx.notify();
+        let inbox_count = unread_total(counts.dm_unread, self.source.inbox_mentions(&communities));
+        let mut dock = ShellDock::new(items, dock_current(self.nav.current()), status)
+            .inbox_count(inbox_count);
+        if let Some(servers) = &self.servers {
+            let other = cx.entity().downgrade();
+            dock = dock
+                .inbox_count(servers.inbox_count)
+                .pins(servers.pins.clone(), servers.rest, self.server.clone())
+                .on_server_community(move |server, id, _, cx| {
+                    other
+                        .update(cx, |shell, cx| shell.open_on_server(server, id, cx))
+                        .ok();
+                });
+        }
+        dock.on_home(move |_, cx| {
+            home.update(cx, |shell, cx| shell.navigate(Route::Home, cx))
+                .ok();
+        })
+        .on_inbox(move |_, cx| {
+            inbox
+                .update(cx, |shell, cx| {
+                    shell.navigate(Route::DirectMessages, cx);
+                    cx.emit(ShellEvent::OpenInbox);
                 })
                 .ok();
+        })
+        .on_all(move |_, cx| {
+            all.update(cx, |shell, cx| {
+                shell.sheet_open = true;
+                cx.notify();
             })
-            .on_community(move |id, _, cx| {
-                let community_id = id.to_owned();
-                open.update(cx, |shell, cx| {
-                    // A phone opens the community's home: its channels and rooms (`navigate`
-                    // takes the pane from the route asked for).
-                    shell.navigate(Route::Community { community_id }, cx);
-                })
-                .ok();
+            .ok();
+        })
+        .on_community(move |id, _, cx| {
+            let community_id = id.to_owned();
+            open.update(cx, |shell, cx| {
+                // A phone opens the community's home: its channels and rooms (`navigate`
+                // takes the pane from the route asked for).
+                shell.navigate(Route::Community { community_id }, cx);
             })
+            .ok();
+        })
+    }
+
+    /// A community of any server: this one's opens here, another's is the owner's to show.
+    fn open_on_server(&mut self, server: &ServerId, community_id: &str, cx: &mut Context<Self>) {
+        let community_id = community_id.to_owned();
+        if *server == self.server {
+            self.navigate(Route::Community { community_id }, cx);
+        } else {
+            self.sheet_open = false;
+            cx.emit(ShellEvent::OpenServerCommunity {
+                server: server.clone(),
+                community_id,
+            });
+            cx.notify();
+        }
     }
 
     fn sheet(&self, window: &mut Window, cx: &mut Context<Self>) -> AllCommunitiesSheet {
@@ -197,7 +222,28 @@ impl Shell {
             cx.entity().downgrade(),
             cx.entity().downgrade(),
         );
-        AllCommunitiesSheet::new(self.instance_label.clone(), rows, face)
+        let mut sheet = AllCommunitiesSheet::new(self.instance_label.clone(), rows, face);
+        if let Some(servers) = &self.servers {
+            let (other, whole) = (cx.entity().downgrade(), cx.entity().downgrade());
+            sheet = sheet
+                .groups(servers.groups.clone(), self.server.clone())
+                .on_server_community(move |server, id, _, cx| {
+                    other
+                        .update(cx, |shell, cx| shell.open_on_server(server, id, cx))
+                        .ok();
+                })
+                .on_server(move |server, _, cx| {
+                    let server = server.clone();
+                    whole
+                        .update(cx, |shell, cx| {
+                            shell.sheet_open = false;
+                            cx.emit(ShellEvent::OpenServer { server });
+                            cx.notify();
+                        })
+                        .ok();
+                });
+        }
+        sheet
             .username(username)
             .current(self.nav.current().community_id().map(str::to_owned))
             .can_create(self.source.can_create_community())

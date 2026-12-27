@@ -129,6 +129,9 @@ object SemaphoreHost {
     /** A `semaphore://` link opened before the core had started: handed on once it has. */
     private var pendingAppLink: String? = null
 
+    /** A sign-in code's link opened before the core had started: handed on once it has. */
+    private var pendingSignInLink: String? = null
+
     /** A sign-in code came back before a session was up: its attempt is gone (#1170). */
     private var pendingBrowserSignInExpired = false
 
@@ -173,6 +176,27 @@ object SemaphoreHost {
         running?.model?.auth?.finishBrowserSignIn(link)
     }
 
+    /**
+     * A sign-in code's link another app opened (LinkSignInActivity): core asks before it signs in
+     * anywhere. Before the start it is held in memory, never written and never logged: it holds
+     * the code's secret. The newest replaces an older one.
+     */
+    fun openSignInLink(link: String) {
+        if (!isSignInLink(link)) return
+        val running = synchronized(lifecycle) {
+            val server = current()
+            if (server == null) pendingSignInLink = link
+            server
+        }
+        running?.model?.openSignInLink(link)
+    }
+
+    internal fun isSignInLink(link: String): Boolean = link.startsWith("$SIGN_IN_LINK?", ignoreCase = true)
+
+    internal fun pendingSignInLinkForTest(): String? = synchronized(lifecycle) { pendingSignInLink }
+
+    internal fun clearPendingSignInLinkForTest() = synchronized(lifecycle) { pendingSignInLink = null }
+
     /** The sign-in receiver's scheme and host (core checks the rest). */
     internal fun isBrowserSignInLink(link: String): Boolean =
         link.startsWith("$BROWSER_SIGN_IN_LINK?", ignoreCase = true)
@@ -183,6 +207,10 @@ object SemaphoreHost {
      */
     @Volatile
     var browserOpenerForTest: ((String) -> Unit)? = null
+
+    /** The scanner's camera in a device test, whose frames hold the test's own code. */
+    @Volatile
+    var cameraForTest: (() -> CameraSource)? = null
 
     /** A `semaphore://` address, the only kind another app may hand us. */
     internal fun isDeepLink(link: String): Boolean = link.startsWith("semaphore://", ignoreCase = true)
@@ -437,10 +465,13 @@ object SemaphoreHost {
         var appLink: String? = null
         var place: String? = null
         var browserSignInExpired = false
+        var signInLink: String? = null
         var idle = false
         val suspend = synchronized(lifecycle) {
             device.add(startedSession)
             browserSignInExpired = pendingBrowserSignInExpired
+            signInLink = pendingSignInLink
+            pendingSignInLink = null
             pendingBrowserSignInExpired = false
             tapped = pendingTap
             pendingTap = null
@@ -469,6 +500,7 @@ object SemaphoreHost {
         call?.takeIf { server(it.ring.server) === startedSession }?.let(model::callTapped)
         appLink?.let(model::openAppLink)
         if (browserSignInExpired) model.auth.browserSignInExpired()
+        signInLink?.let(model::openSignInLink)
         // The foreground as it is now: the activity may have come and gone during the start.
         startedSession.incoming.setForeground(readable)
         return startedSession

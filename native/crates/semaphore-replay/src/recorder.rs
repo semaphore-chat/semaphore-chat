@@ -47,6 +47,8 @@ struct QueueState {
     forbidden: HashSet<String>,
     /// Set by [`Recorder::forget_everyone`]: nothing more of other people is taken.
     no_people: bool,
+    /// Set while the mic is switched off ([`Recorder::forget_mic`]).
+    no_mic: bool,
     closed: bool,
 }
 
@@ -55,6 +57,7 @@ enum Event {
     Flush(SyncSender<()>),
     Forget(String, SyncSender<()>),
     ForgetEveryone(SyncSender<()>),
+    ForgetMic(SyncSender<()>),
     Stop(SyncSender<()>),
 }
 
@@ -92,6 +95,10 @@ impl Shared {
         }
     }
 }
+
+/// How often a voice's failed delete is tried again, and the first wait before it.
+const DELETE_RETRIES: u32 = 4;
+const DELETE_PAUSE: std::time::Duration = std::time::Duration::from_millis(50);
 
 /// Keeps the last [`Limits::keep`] of a recording on disk as small rolling files.
 pub struct Recorder {
@@ -137,6 +144,7 @@ impl Recorder {
                 video_dropping: false,
                 forbidden: HashSet::new(),
                 no_people: false,
+                no_mic: false,
                 closed: false,
             }),
             cv: Condvar::new(),
@@ -280,6 +288,28 @@ impl Recorder {
         if let Ok(mut store) = self.shared.store.lock() {
             store.forget_person(person);
         }
+        self.retry_deletes();
+    }
+
+    /// Tries a voice's failed delete again a few times, a little later each time, without the
+    /// store's lock while waiting.
+    fn retry_deletes(&self) {
+        for attempt in 0..DELETE_RETRIES {
+            let done = self
+                .shared
+                .store
+                .lock()
+                .map_or(true, |mut store| store.retry_deletes());
+            if done {
+                return;
+            }
+            std::thread::sleep(DELETE_PAUSE * (1 << attempt));
+        }
+        if let Ok(mut store) = self.shared.store.lock()
+            && !store.retry_deletes()
+        {
+            log::error!("replay: a voice's file stays on disk until the recording's folder goes");
+        }
     }
 
     /// [`Recorder::forget`] for every other person, for good: nothing more of theirs is taken,
@@ -302,6 +332,37 @@ impl Recorder {
         }
         if let Ok(mut store) = self.shared.store.lock() {
             store.forget_people();
+        }
+        self.retry_deletes();
+    }
+
+    /// [`Recorder::forget`] for the user's own microphone, until [`Recorder::allow_mic`].
+    pub fn forget_mic(&self) {
+        let mut queue = match self.shared.queue.lock() {
+            Ok(queue) => queue,
+            Err(_) => return,
+        };
+        queue.no_mic = true;
+        drain(&mut queue, |track| *track == Track::Mic);
+        if queue.closed {
+            drop(queue);
+        } else {
+            let (sender, receiver) = mpsc::sync_channel(1);
+            queue.events.push_front(Event::ForgetMic(sender));
+            self.shared.cv.notify_one();
+            drop(queue);
+            let _ = receiver.recv();
+        }
+        if let Ok(mut store) = self.shared.store.lock() {
+            store.forget_mic();
+        }
+        self.retry_deletes();
+    }
+
+    /// Start recording the microphone again after [`Recorder::forget_mic`].
+    pub fn allow_mic(&self) {
+        if let Ok(mut queue) = self.shared.queue.lock() {
+            queue.no_mic = false;
         }
     }
 
@@ -442,6 +503,9 @@ fn offer(
     if queue.closed {
         return;
     }
+    if track == Track::Mic && queue.no_mic {
+        return;
+    }
     if let Track::Person(id) = &track
         && (queue.no_people || queue.forbidden.contains(id))
     {
@@ -541,6 +605,10 @@ fn run_writer(shared: Arc<Shared>) {
             }
             Event::ForgetEveryone(reply) => {
                 writer.forget_everyone();
+                let _ = reply.send(());
+            }
+            Event::ForgetMic(reply) => {
+                writer.forget_mic();
                 let _ = reply.send(());
             }
             Event::Stop(reply) => {
@@ -764,6 +832,18 @@ impl Writer {
         }
     }
 
+    fn forget_mic(&mut self) {
+        if let Some(open) = self.open.remove(&Track::Mic) {
+            if let Ok(mut store) = self.shared.store.lock() {
+                store.close(open.id);
+                store.forget_mic();
+            }
+            drop(open);
+        } else if let Ok(mut store) = self.shared.store.lock() {
+            store.forget_mic();
+        }
+    }
+
     fn forget_everyone(&mut self) {
         let people: Vec<String> = self
             .open
@@ -969,6 +1049,7 @@ mod tests {
                 video_dropping: false,
                 forbidden: HashSet::new(),
                 no_people: false,
+                no_mic: false,
                 closed: false,
             }),
             cv: Condvar::new(),

@@ -68,6 +68,10 @@ pub struct CodeSignInWords {
     pub scan_a_code_hint: String,
     pub type_the_code: String,
     pub scan_prompt: String,
+    pub camera_needed: String,
+    pub camera_in_call: String,
+    pub camera_failed: String,
+    pub type_needs_server: String,
     pub type_prompt: String,
     pub scan_again: String,
     pub use_a_password: String,
@@ -80,10 +84,20 @@ pub fn code_sign_in_words() -> CodeSignInWords {
         scan_a_code_hint: wording::SCAN_A_CODE_HINT.to_owned(),
         type_the_code: wording::TYPE_THE_CODE.to_owned(),
         scan_prompt: wording::SCAN_PROMPT.to_owned(),
+        camera_needed: wording::SCAN_CAMERA_NEEDED.to_owned(),
+        camera_in_call: wording::SCAN_CAMERA_IN_CALL.to_owned(),
+        camera_failed: wording::SCAN_CAMERA_FAILED.to_owned(),
+        type_needs_server: wording::SCAN_TYPE_NEEDS_SERVER.to_owned(),
         type_prompt: wording::TYPE_PROMPT.to_owned(),
         scan_again: wording::SCAN_AGAIN.to_owned(),
         use_a_password: wording::USE_A_PASSWORD.to_owned(),
     }
+}
+
+/// What is said of a text that holds no sign-in code.
+#[uniffi::export]
+pub fn not_a_sign_in_code() -> String {
+    wording::NOT_A_SIGN_IN_CODE.to_owned()
 }
 
 /// What the typing field shows: `semaphore_core::link_code::format_typed_code`.

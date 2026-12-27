@@ -257,10 +257,11 @@ impl AppRoot {
         &mut self,
         _: &Entity<CallCard>,
         event: &CallCardEvent,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(voice) = self.core(cx).map(|core| core.voice()) else {
+        // The card is the call's, whichever server is on screen.
+        let Some(voice) = self.call_core(cx).map(|core| core.voice()) else {
             return;
         };
         let view = self
@@ -281,6 +282,7 @@ impl AppRoot {
             CallCardEvent::Open => {
                 if let Some(sid) = watch.as_ref().and_then(|watch| watch.track_sid(&voice)) {
                     let sid = sid.to_owned();
+                    self.show_call_server(window, cx);
                     self.open_stream_by_track(&sid, cx);
                 }
             }

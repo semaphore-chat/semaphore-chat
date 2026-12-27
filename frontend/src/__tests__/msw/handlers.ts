@@ -134,6 +134,11 @@ const userHandlers = [
     });
   }),
 
+  // No custom invite link (community settings > Invites).
+  http.get(`${BASE_URL}/api/invite/custom/:communityId`, ({ params }) =>
+    HttpResponse.json({ communityId: String(params.communityId), name: null, uses: 0, allowsSignUp: false }),
+  ),
+
   http.get(`${BASE_URL}/api/users/profile`, () => {
     return HttpResponse.json<UserEntity>({
       id: 'current-user-1',
@@ -227,6 +232,7 @@ const channelHandlers = [
         createdAt: '2025-01-01T00:00:00Z',
         position: 0,
         slowmodeSeconds: 0,
+        voiceBitrateKbps: null,
         preset: 'NORMAL',
       },
       {
@@ -238,6 +244,7 @@ const channelHandlers = [
         createdAt: '2025-01-01T00:00:00Z',
         position: 1,
         slowmodeSeconds: 0,
+        voiceBitrateKbps: null,
         preset: 'NORMAL',
       },
     ]);
@@ -298,6 +305,7 @@ const instanceHandlers = [
       passwordResetEnabled: false,
       desktopBrowserLogin: true,
       appBrowserLogin: true,
+      deviceLinkNotes: true,
       apiLevel: 1,
       passwordSignIn: true,
       deviceLinkSignIn: true,

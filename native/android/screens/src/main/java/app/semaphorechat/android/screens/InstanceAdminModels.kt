@@ -493,6 +493,18 @@ data class InstanceSignInModel(
     /** The alert's title when the read failed. */
     val failed: String,
     val rows: Load<List<InfoLine>> = Load.Loading,
+    /** "Sign in with a code"; null on a server without the feature. */
+    val codeSwitch: CodeSwitchModel? = null,
+)
+
+/** The one switch on the page, in core's words. */
+data class CodeSwitchModel(
+    val label: String,
+    val hint: String,
+    val on: Boolean,
+    val busy: Boolean = false,
+    /** Why the last change failed. */
+    val error: String? = null,
 )
 
 data class InstanceUsersPage(
