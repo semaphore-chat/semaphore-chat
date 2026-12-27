@@ -73,10 +73,11 @@ export function StartOverDialog({ startOver }: { startOver: StartOver }): JSX.El
   return (
     <Dialog
       open
-      onClose={startOver.close}
+      // Once sent it can't be taken back
+      onClose={() => !busy && startOver.close()}
       title={words.START_OVER_TITLE}
       actions={[
-        <Button key="cancel" variant="ghost" onClick={startOver.close}>
+        <Button key="cancel" variant="ghost" disabled={busy} onClick={startOver.close}>
           Cancel
         </Button>,
         view.step === 'prove' && view.password && (

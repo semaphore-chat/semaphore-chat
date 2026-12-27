@@ -75,6 +75,48 @@ describe('the push subscription when a session ends', () => {
     );
   });
 
+  it('runs what has to happen first while the session works, and owes the sign-out only after', async () => {
+    const owed: boolean[] = [];
+    const navigate = vi.fn();
+    await signOutSession({
+      queryClient: createTestQueryClient(),
+      voiceConnected: false,
+      leaveVoice: vi.fn(),
+      navigate,
+      beforeServerLogout: async () => {
+        calls.push('before');
+        owed.push(isServerSignOutOwed());
+      },
+    });
+    expect(calls).toEqual(['backend', 'browser', 'before', 'logout']);
+    expect(owed).toEqual([false]);
+    expect(navigate).toHaveBeenCalledWith('/login');
+  });
+
+  it('owes the sign-out while the server has not confirmed it, after that too', async () => {
+    api.logout.mockRejectedValue(new TypeError('Failed to fetch'));
+    await signOutSession({
+      queryClient: createTestQueryClient(),
+      voiceConnected: false,
+      leaveVoice: vi.fn(),
+      navigate: vi.fn(),
+      beforeServerLogout: async () => {},
+    });
+    expect(isServerSignOutOwed()).toBe(true);
+  });
+
+  it('says on the login page what had to happen first came to', async () => {
+    const navigate = vi.fn();
+    await signOutSession({
+      queryClient: createTestQueryClient(),
+      voiceConnected: false,
+      leaveVoice: vi.fn(),
+      navigate,
+      beforeServerLogout: async () => ({ notice: 'Kept.' }),
+    });
+    expect(navigate).toHaveBeenCalledWith('/login', { state: { notice: 'Kept.' } });
+  });
+
   it('offline, sign-out still removes it in the browser and completes', async () => {
     api.unsubscribe.mockRejectedValue(new TypeError('Failed to fetch'));
     api.logout.mockRejectedValue(new TypeError('Failed to fetch'));

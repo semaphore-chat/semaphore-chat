@@ -18,4 +18,10 @@ describe('useSignOut', () => {
     expect(logout.handleLogout).toHaveBeenCalledWith();
   });
 
+  it('passes on what has to happen before the server signs out', async () => {
+    const { result } = renderHook(() => useSignOut());
+    const before = async () => {};
+    await result.current.signOut(before);
+    expect(logout.handleLogout).toHaveBeenLastCalledWith(undefined, before);
+  });
 });

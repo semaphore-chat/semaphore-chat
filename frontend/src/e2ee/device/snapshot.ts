@@ -55,6 +55,10 @@ export interface E2eeTell {
 export type TapAnswer =
   | Answer
   | { readonly type: 'done' }
+  /** Signing out: older messages are not all sent yet, so the person is asked first. */
+  | { readonly type: 'sending_history' }
+  /** The keys the person chose to delete could not be deleted. */
+  | { readonly type: 'keys_kept' }
   /** The server said no, or did not answer (`status` null). */
   | { readonly type: 'refused'; readonly status: number | null; readonly code: string | null };
 

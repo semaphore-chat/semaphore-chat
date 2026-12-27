@@ -5,12 +5,16 @@
 import { useSyncExternalStore } from 'react';
 import { logger } from '../../utils/logger';
 import { deviceApi, tokenSession, type ListProof } from './api';
-import { DeviceEngine } from './engine';
+import { DeviceEngine, type SignOutChoice } from './engine';
 import { OFF_SNAPSHOT, type E2eeSnapshot, type TapAnswer } from './snapshot';
 import { DeviceStore } from './store';
 
 export type * from './snapshot';
 export type { ListProof } from './api';
+export type { SignOutChoice } from './engine';
+
+/** How long deleting the record may take when no engine did it. */
+export const PURGE_MS = 2_000;
 
 let engine: DeviceEngine | null = null;
 let unsubscribe: (() => void) | null = null;
@@ -95,29 +99,38 @@ export function e2eeDismiss(id: number): Promise<TapAnswer | null> {
 }
 
 /**
- * Sign-out, before the session ends: `ask` answers `last_device` there and
- * changes nothing; `delete` removes this browser and its keys anyway. If no
- * tab could take the tap, keys that are to go are still deleted: those the
- * person chose to delete, and those of a browser with other devices left.
+ * Sign-out, before the session ends. `check` says what has to be asked and
+ * changes nothing; `ask` leaves unless that is so (`last_device`,
+ * `sending_history`). Keys are deleted here, without the engine's answer, only
+ * when the person chose `delete`; `keys_kept` if even that failed.
  */
-export async function e2eeSignOut(choice: 'ask' | 'keep' | 'delete'): Promise<TapAnswer | null> {
+export async function e2eeSignOut(choice: SignOutChoice): Promise<TapAnswer | null> {
   const current = engine;
   if (current === null) return null;
   const answer = await current.signOut(choice);
-  if (answer !== null || choice === 'keep') return answer;
-  // Without knowing that other devices are left, the keys stay
-  const userId = tokenSession()?.user;
-  if (userId && (choice === 'delete' || othersLeft(current.getSnapshot()))) {
-    await new DeviceStore().purge(userId).catch((error: unknown) => {
-      logger.error('[e2ee] could not delete the keys', (error as Error)?.name);
-    });
-  }
-  return answer;
+  if (choice !== 'delete' || answer?.type === 'done') return answer;
+  current.halt();
+  return (await purged(current.userId)) ? { type: 'done' } : { type: 'keys_kept' };
 }
 
-function othersLeft(snapshot: E2eeSnapshot): boolean {
-  const { devices } = snapshot.leader ?? snapshot;
-  return devices.some((device) => device.thisDevice) && devices.some((device) => !device.thisDevice && device.role === 'app');
+/** Delete the user's record; false if that failed or took too long. */
+async function purged(userId: string): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => resolve(false), PURGE_MS);
+  });
+  const done = new DeviceStore().purge(userId).then(
+    () => true,
+    (error: unknown) => {
+      logger.error('[e2ee] could not delete the keys', (error as Error)?.name);
+      return false;
+    },
+  );
+  try {
+    return await Promise.race([done, late]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** Take devices off the list, then end their sessions. */

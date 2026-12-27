@@ -106,11 +106,13 @@ export function SessionsSection(): JSX.Element {
     description: `This signs you out of ${otherCount} other ${otherCount === 1 ? 'device' : 'devices'}. You stay signed in here.`,
     confirmLabel: 'Sign out others',
     run: async () => {
-      // Off the list first, then the server ends their sessions.
-      const devices = view.phase === 'listed' ? otherAppDevices(view).map((device) => device.id) : [];
-      if (devices.length > 0 && (await source.remove(devices))?.type === 'refused') throw new Error('not removed');
+      // Off the list first, then the server ends their sessions, whether or not the list could be changed.
+      const devices = view.phase === 'off' ? [] : otherAppDevices(view).map((device) => device.id);
+      const answer = devices.length > 0 ? await source.remove(devices).catch(() => null) : null;
       const message = await revokeOthers();
-      toasts.show({ id: 'sessions', tone: 'positive', message });
+      if (devices.length > 0 && answer?.type !== 'done')
+        toasts.show({ id: 'sessions', tone: 'danger', message: words.SIGNED_OUT_SOME_LISTED });
+      else toasts.show({ id: 'sessions', tone: 'positive', message });
     },
     errorMessage: () => "Couldn't sign out the other devices. Try again.",
   });
@@ -129,12 +131,14 @@ export function SessionsSection(): JSX.Element {
     setRevoking(session.id);
     try {
       const device = devicesElsewhere.find((item) => item.sessionId === session.id);
-      // Off the list first, then the server ends its session. Without an engine to do it, only the session ends.
-      const answer = device ? await source.remove([device.id]) : null;
-      if (answer?.type === 'refused') throw new Error('not removed');
-      if (answer === null) await revoke(session.id);
-      else refetch();
-      toasts.show({ id: 'sessions', tone: 'positive', message: `Signed out of ${session.deviceName}` });
+      // Off the list first, then the server ends its session. Where the list can't be changed, the session
+      // ends all the same, and the person hears that the device is still on it.
+      const answer = device ? await source.remove([device.id]).catch(() => null) : null;
+      if (answer?.type === 'done' || answer?.type === 'session_only') refetch();
+      else await revoke(session.id);
+      if (device && answer?.type !== 'done')
+        toasts.show({ id: 'sessions', tone: 'danger', message: words.signedOutStillListed(session.deviceName) });
+      else toasts.show({ id: 'sessions', tone: 'positive', message: `Signed out of ${session.deviceName}` });
     } catch (err) {
       logger.error('Failed to revoke session:', err);
       toasts.show({ id: 'sessions', tone: 'danger', message: `Couldn't sign out of ${session.deviceName}. Try again.` });
@@ -172,11 +176,11 @@ export function SessionsSection(): JSX.Element {
         <Button
           size="sm"
           variant="soft"
-          loading={sending}
-          aria-label={words.sendOlderTo(name)}
-          onClick={() => void source.sendHistory(id)}
+          aria-disabled={sending}
+          aria-label={sending ? words.sendingOlderTo(name) : words.sendOlderTo(name)}
+          onClick={() => !sending && void source.sendHistory(id)}
         >
-          {words.SEND_OLDER}
+          {sending ? words.SENDING_OLDER : words.SEND_OLDER}
         </Button>
       </Stack>
     );

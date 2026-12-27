@@ -5,10 +5,13 @@
  * of its own.
  */
 import { useLogout } from '../hooks/useLogout';
+import type { BeforeServerLogout } from '../utils/signOutSession';
+
+export type { BeforeServerLogout };
 
 export interface SignOut {
   /** Runs the sign-out. While one runs, a second call returns the running one. Resolves after navigating. */
-  signOut(beforeServerLogout?: () => Promise<unknown>): Promise<void>;
+  signOut(beforeServerLogout?: BeforeServerLogout): Promise<void>;
 }
 
 export function useSignOut(): SignOut {

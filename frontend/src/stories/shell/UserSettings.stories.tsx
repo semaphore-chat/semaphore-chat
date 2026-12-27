@@ -674,15 +674,58 @@ function LeaveAsked({ press }: { press?: string }): JSX.Element {
   );
 }
 
-const lastDevice = (options: { mode?: ModeName; press?: string } = {}) =>
+type LeaveOptions = Omit<FakeE2eeStory, 'snapshot'> & { mode?: ModeName; press?: string; snapshot?: E2eeSnapshot };
+const leaveStory = ({ mode, press, snapshot = e2eeSnapshot(), ...e2ee }: LeaveOptions = {}) =>
   settingsStory('sessions', {
-    mode: options.mode,
-    e2ee: { snapshot: e2eeSnapshot() },
-    extra: <LeaveAsked press={options.press} />,
+    mode,
+    e2ee: { snapshot, ...e2ee },
+    extra: <LeaveAsked press={press} />,
   });
+const lastDevice = leaveStory;
 export const SignOutLastDevice = lastDevice();
 export const SignOutLastDeviceLight = lastDevice({ mode: 'light' });
 export const SignOutLastDeviceLeaving = lastDevice({ press: 'Sign out and delete them' });
+
+const twoReaders = e2eeSnapshot({ devices: readers });
+/** Looking at the server's list after "Sign out" was confirmed. */
+export const SignOutChecking = leaveStory({ snapshot: twoReaders, check: 'never', press: 'Sign out' });
+/** The server's list says this is the last device, which this tab had not heard. */
+export const SignOutLastDeviceFromServer = leaveStory({
+  snapshot: twoReaders,
+  check: { type: 'last_device' },
+  press: 'Sign out',
+});
+export const SignOutSendingOlder = leaveStory({
+  snapshot: e2eeSnapshot({ devices: [readers[0], { ...readers[1], sendingHistory: true }] }),
+});
+export const SignOutSendingOlderLight = leaveStory({
+  mode: 'light',
+  snapshot: e2eeSnapshot({ devices: [readers[0], { ...readers[1], sendingHistory: true }] }),
+});
+export const SignOutStoppedBrowser = leaveStory({
+  snapshot: e2eeSnapshot({ phase: 'stopped', why: 'started_over', devices: [] }),
+});
+
+/** Signs the other device out, with a removal the server did not take. */
+function SignOutOther(): null {
+  useDriver([
+    wait(600),
+    () => {
+      const button = document.querySelector<HTMLButtonElement>('button[aria-label="Sign out of Semaphore Desktop on Windows"]');
+      button?.click();
+      return button !== null;
+    },
+    wait(400),
+  ]);
+  return null;
+}
+export const SessionsSignedOutStillListed = settingsStory('sessions', {
+  e2ee: {
+    snapshot: twoReaders,
+    answer: { type: 'refused', status: 400, code: null },
+  },
+  extra: <SignOutOther />,
+});
 
 // ── Sessions on a server with its own sign-in provider ───────────────────────
 

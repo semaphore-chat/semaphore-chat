@@ -40,12 +40,19 @@ export const START_OVER = 'Start over';
 export const CLOCK_WRONG = "This device's clock is wrong.";
 export const RECOVERY_IN_APPS = 'Make a recovery key in the desktop or Android app.';
 export const SEND_OLDER = 'Send older messages to this device';
+export const SENDING_OLDER = 'Sending older messages';
 export const sendOlderTo = (device: string) => `${SEND_OLDER}: ${device}`;
+export const sendingOlderTo = (device: string) => `${SENDING_OLDER}: ${device}`;
+export const signedOutStillListed = (device: string) =>
+  `Signed out of ${device}. It's still on your device list.`;
+export const SIGNED_OUT_SOME_LISTED = 'Signed out the other devices. They are still on your device list.';
 export const SIGNED_OUT_DEVICE = 'Signed-out device';
 export const REMOVE = 'Remove';
 export const removedDevice = 'Removed that device';
 
-// Sign out on the last device
+// Sign out: what is asked about first
+export const OLDER_STILL_SENDING = 'Older messages are still being sent to your other device.';
+export const KEYS_NOT_DELETED = "Couldn't delete this device's keys.";
 export const LAST_DEVICE_WARNING =
   "This is your last device. If you sign out, your encrypted messages can't be opened again without your recovery key.";
 export const SIGN_OUT_KEEP = "Sign out and keep this device's keys";

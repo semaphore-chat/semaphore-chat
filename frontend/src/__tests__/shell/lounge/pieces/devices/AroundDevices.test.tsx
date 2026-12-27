@@ -108,7 +108,67 @@ describe('signing out', () => {
     const { user, run } = signOutOn(source);
     await confirm(user);
     await waitFor(() => expect(run).toHaveBeenCalled());
-    await waitFor(() => expect(source.taps).toEqual([['signOut', 'ask']]));
+    await waitFor(() => expect(source.taps).toEqual([['signOut', 'check'], ['signOut', 'ask']]));
+  });
+
+  it.each([
+    ['last_device', words.LAST_DEVICE_WARNING],
+    ['sending_history', words.OLDER_STILL_SENDING],
+  ] as const)('asks what the server’s list says has to be asked: %s', async (type, warning) => {
+    const source = createFakeE2ee(two(), { check: { type } });
+    const { user, run } = signOutOn(source);
+    await confirm(user);
+    const dialog = await screen.findByRole('dialog', { name: 'Sign out?' });
+    await within(dialog).findByText(warning);
+    expect(run).not.toHaveBeenCalled();
+    expect(source.taps).toEqual([['signOut', 'check']]);
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('asks while older messages are being sent, without asking the server first', async () => {
+    const source = createFakeE2ee(
+      e2eeSnapshot({
+        devices: [e2eeDevice(THIS_DEVICE, 's-this', true), { ...e2eeDevice('d-desktop', 's-desktop'), sendingHistory: true }],
+      }),
+    );
+    const { user, run } = signOutOn(source);
+    await user.click(screen.getByRole('button', { name: 'Sign out…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Sign out?' });
+    within(dialog).getByText(words.OLDER_STILL_SENDING);
+    within(dialog).getByRole('button', { name: 'Cancel' });
+    await user.click(within(dialog).getByRole('button', { name: words.SIGN_OUT_KEEP }));
+    await waitFor(() => expect(run).toHaveBeenCalledWith(undefined));
+    expect(source.taps).toEqual([]);
+  });
+
+  it('asks on a browser that was stopped by a start over elsewhere', async () => {
+    const source = createFakeE2ee(e2eeSnapshot({ phase: 'stopped', why: 'started_over', devices: [] }));
+    const { user, run } = signOutOn(source);
+    await user.click(screen.getByRole('button', { name: 'Sign out…' }));
+    within(await screen.findByRole('dialog', { name: 'Sign out?' })).getByText(words.LAST_DEVICE_WARNING);
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ type: 'keys_kept' }, { notice: words.KEYS_NOT_DELETED }],
+    [{ type: 'done' }, undefined],
+  ] as const)('hands on to the login page what deleting came to: %j', async (answer, left) => {
+    const source = createFakeE2ee(e2eeSnapshot(), { answer });
+    const said: unknown[] = [];
+    const run = vi.fn(async (leave?: () => Promise<unknown>) => {
+      said.push(await leave?.());
+    });
+    const { user } = show(
+      source,
+      <SignOutQuestionHost run={run}>
+        <Ask />
+      </SignOutQuestionHost>,
+    );
+    await user.click(screen.getByRole('button', { name: 'Sign out…' }));
+    await user.click(await screen.findByRole('button', { name: words.SIGN_OUT_DELETE }));
+    await waitFor(() => expect(said).toEqual([left]));
   });
 
   it.each([
@@ -157,13 +217,50 @@ describe('Settings, Sessions', () => {
     expect(source.taps).toEqual([['remove', ['d-desktop']]]);
   });
 
-  it('signs out nothing when the removal is refused', async () => {
-    const source = createFakeE2ee(two(), { answer: { type: 'refused', status: null, code: null } });
+  it.each([
+    [{ type: 'refused', status: 400, code: null }],
+    [null],
+  ] as const)('ends the other sessions and says they are still listed, on %j', async (answer) => {
+    const source = createFakeE2ee(two(), { answer });
     const { user } = show(source, <SessionsSection />);
     await user.click(await screen.findByRole('button', { name: 'Sign out of all other devices' }));
     await user.click(await screen.findByRole('button', { name: 'Sign out others' }));
-    await screen.findByText("Couldn't sign out the other devices. Try again.");
-    expect(revoked).toEqual([]);
+    await screen.findByText(words.SIGNED_OUT_SOME_LISTED);
+    expect(revoked).toEqual(['others']);
+  });
+
+  it.each([
+    [{ type: 'refused', status: 400, code: null }, ['s-desktop']],
+    [null, ['s-desktop']],
+    // The engine ended the session itself
+    [{ type: 'session_only' }, []],
+  ] as const)('signs one device out and says it is still listed, on %j', async (answer, ended) => {
+    const source = createFakeE2ee(two(), { answer });
+    const { user } = show(source, <SessionsSection />);
+    await user.click(await screen.findByRole('button', { name: 'Sign out of Desktop' }));
+    await screen.findByText(words.signedOutStillListed('Desktop'));
+    expect(revoked).toEqual(ended);
+    expect(screen.queryByText('Signed out of Desktop')).toBeNull();
+  });
+
+  it('takes the others off the list also from a browser that is not listed', async () => {
+    const source = createFakeE2ee({ ...two(), phase: 'stopped', why: 'forked' }, { answer: { type: 'session_only' } });
+    const { user } = show(source, <SessionsSection />);
+    await user.click(await screen.findByRole('button', { name: 'Sign out of all other devices' }));
+    await user.click(await screen.findByRole('button', { name: 'Sign out others' }));
+    await screen.findByText(words.SIGNED_OUT_SOME_LISTED);
+    expect(source.taps).toEqual([['remove', ['d-desktop']]]);
+  });
+
+  it('says it could not remove a signed-out device when only a session could end', async () => {
+    const source = createFakeE2ee(
+      e2eeSnapshot({ devices: [e2eeDevice(THIS_DEVICE, 's-this', true), e2eeDevice('d-old', null)] }),
+      { answer: { type: 'session_only' } },
+    );
+    const { user } = show(source, <SessionsSection />);
+    await user.click(await screen.findByRole('button', { name: `Remove ${words.SIGNED_OUT_DEVICE}` }));
+    await screen.findByText(words.FAILED);
+    expect(screen.queryByText(words.removedDevice)).toBeNull();
   });
 
   it('shows a listed device without a session, with a way to remove it', async () => {
@@ -173,6 +270,41 @@ describe('Settings, Sessions', () => {
     const { user } = show(source, <SessionsSection />);
     await user.click(await screen.findByRole('button', { name: `Remove ${words.SIGNED_OUT_DEVICE}` }));
     await waitFor(() => expect(source.taps).toEqual([['remove', ['d-old']]]));
+  });
+
+  it('says that older messages are being sent, and takes no press then', async () => {
+    const source = createFakeE2ee(
+      e2eeSnapshot({
+        devices: [e2eeDevice(THIS_DEVICE, 's-this', true), { ...e2eeDevice('d-desktop', 's-desktop'), sendingHistory: true }],
+      }),
+    );
+    const { user } = show(source, <SessionsSection />);
+    const button = await screen.findByRole('button', { name: words.sendingOlderTo('Desktop') });
+    expect(button.textContent).toBe(words.SENDING_OLDER);
+    await user.click(button);
+    expect(source.taps).toEqual([]);
+  });
+
+  it('cannot cancel a start over that was sent', async () => {
+    const source = createFakeE2ee(e2eeSnapshot({ phase: 'waiting', devices: [] }), { startOver: 'never' });
+    const { user } = show(source, <SessionsSection />);
+    await user.click(await screen.findByRole('button', { name: words.NO_DEVICES }));
+    const dialog = await screen.findByRole('dialog', { name: 'Start over?' });
+    await user.type(await within(dialog).findByLabelText('Password'), 'right');
+    await user.click(within(dialog).getByRole('button', { name: 'Start over' }));
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled());
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('dialog', { name: 'Start over?' })).toBeTruthy();
+  });
+
+  it('closes the question when there turns out to be nothing to start over', async () => {
+    const source = createFakeE2ee(e2eeSnapshot({ phase: 'waiting', devices: [] }), { startOver: { type: 'stale' } });
+    const { user } = show(source, <SessionsSection />);
+    await user.click(await screen.findByRole('button', { name: words.NO_DEVICES }));
+    const dialog = await screen.findByRole('dialog', { name: 'Start over?' });
+    await user.type(await within(dialog).findByLabelText('Password'), 'right');
+    await user.click(within(dialog).getByRole('button', { name: 'Start over' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
   it('sends older messages to another listed device, and names the recovery key', async () => {
