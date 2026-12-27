@@ -1,6 +1,6 @@
 /**
- * Byte encoding and unsigned big-endian integers for the encrypted DM formats
- * (design 2.0). The base64url reader is strict: no padding, no other characters
+ * Byte encoding and unsigned big-endian integers for the encrypted DM formats.
+ * The base64url reader is strict: no padding, no other characters
  * and no leftover bits that are not zero.
  */
 

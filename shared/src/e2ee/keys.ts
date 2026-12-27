@@ -1,11 +1,11 @@
 /**
- * Keys, labels, hashes and signatures for the encrypted DM formats (design 2.0
- * and 2.1). SHA-256 and Ed25519 use WebCrypto, so these are async.
+ * Keys, labels, hashes and signatures for the encrypted DM formats.
+ * SHA-256 and Ed25519 use WebCrypto, so these are async.
  */
 import { concat, copyBytes, equal, hexToBytes } from './bytes';
 import type { DeviceId, Hash, SealKey, SignKey } from './types';
 
-/** Every label of design 2.0; each is used in one place only. */
+/** Every label; each is used in one place only. */
 export type Label =
   | 'device id'
   | 'key id'

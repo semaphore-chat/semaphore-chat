@@ -1,5 +1,5 @@
 /**
- * Distinct raw-byte types for the encrypted DM formats (design 2.0, 2.1), so a
+ * Distinct raw-byte types for the encrypted DM formats, so a
  * user id, device id, hash, sign key and seal key cannot be passed for each
  * other.
  */

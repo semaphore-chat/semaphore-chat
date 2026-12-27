@@ -1,6 +1,6 @@
 /**
- * Device lists: signed entries one after another (design 2.2), and how a
- * server's newest list compares with one an app accepted (3.1). Every check
+ * Device lists: signed entries one after another, and how a
+ * server's newest list compares with one an app accepted. Every check
  * that needs no signature runs before the signature of its entry.
  */
 import {
