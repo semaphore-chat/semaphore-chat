@@ -36,6 +36,19 @@ describe('SessionRevocationHandler', () => {
     jest.clearAllMocks();
   });
 
+  describe('onDesktopSignIn', () => {
+    const sent = () =>
+      websocketService.sendToRoom.mock.calls.map((call) => call[2]);
+
+    it('says a provider was linked, and leaves a sign-in unmarked', () => {
+      handler.onDesktopSignIn({ userId: 'u', ipAddress: null, kind: 'link' });
+      handler.onDesktopSignIn({ userId: 'u', ipAddress: null });
+
+      expect(sent()[0]).toMatchObject({ kind: 'link' });
+      expect(sent()[1]).not.toHaveProperty('kind');
+    });
+  });
+
   describe('onSessionsRevoked', () => {
     it("ends the sockets of each session and token, not the user's others", async () => {
       await handler.onSessionsRevoked({

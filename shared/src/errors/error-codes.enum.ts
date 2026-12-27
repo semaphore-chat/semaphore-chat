@@ -125,6 +125,18 @@ export enum ErrorCode {
   E2EE_KEY_STALE = 'E2EE_KEY_STALE',
   /** This person already has the most device lists the server keeps. */
   E2EE_LISTS_FULL = 'E2EE_LISTS_FULL',
+  /** Someone in the DM can't take part in an encrypted chat yet. */
+  E2EE_PEOPLE_NOT_READY = 'E2EE_PEOPLE_NOT_READY',
+  /** The DM's on/off records went on differently; the body has them all. */
+  E2EE_CHANGE_STALE = 'E2EE_CHANGE_STALE',
+  /** A record's signing device is on no list of its person. */
+  E2EE_SIGNER_UNKNOWN = 'E2EE_SIGNER_UNKNOWN',
+  /** The DM has the most on/off records the server keeps. */
+  E2EE_CHANGES_FULL = 'E2EE_CHANGES_FULL',
+  /** The chat is encrypted: it takes no readable content. */
+  CHAT_ENCRYPTED = 'CHAT_ENCRYPTED',
+  /** The chat was never encrypted: it takes no sealed content. */
+  CHAT_NOT_ENCRYPTED = 'CHAT_NOT_ENCRYPTED',
 }
 
 /**

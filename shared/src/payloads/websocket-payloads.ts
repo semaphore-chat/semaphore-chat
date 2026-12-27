@@ -21,6 +21,7 @@ import type {
   DesktopSignInPayloadDto,
   EeDevicePayloadDto,
   EeListChangedPayloadDto,
+  DmEncryptionChangedPayloadDto,
   DmGroupCreatedPayloadDto,
   DmGroupMemberAddedPayloadDto,
   DmGroupMemberLeftPayloadDto,
@@ -339,6 +340,9 @@ export type EeDevicePayload = EeDevicePayloadDto;
 /** E2EE_LIST_CHANGED: your list, or that of someone you share a DM with, changed. */
 export type EeListChangedPayload = EeListChangedPayloadDto;
 
+/** DM_ENCRYPTION_CHANGED: fetch the DM's on/off records again. */
+export type DmEncryptionChangedPayload = DmEncryptionChangedPayloadDto;
+
 // =============================================================================
 // Egress Payloads
 // =============================================================================
@@ -480,6 +484,7 @@ export type ServerEventPayloads = {
   [ServerEvents.E2EE_DEVICE_WAITING]: EeDevicePayload;
   [ServerEvents.E2EE_DEVICE_ADDED]: EeDevicePayload;
   [ServerEvents.E2EE_LIST_CHANGED]: EeListChangedPayload;
+  [ServerEvents.DM_ENCRYPTION_CHANGED]: DmEncryptionChangedPayload;
 
   // Egress
   [ServerEvents.EGRESS_SEGMENTS_READY]: EgressSegmentsReadyPayload;

@@ -21,7 +21,7 @@ import { WebsocketService } from '@/websocket/websocket.service';
 import { MessageDispatchService } from '../message-dispatch.service';
 import { MessagePostService } from './message-post.service';
 import { channelPost, directMessagePost } from './post-from-dto';
-import type { MessagePost } from './post.types';
+import type { MessagePost, ReadableContent } from './post.types';
 
 /** A row as `message.create` returns it, from the data it was given. */
 const row = (data: Record<string, any> = {}) => ({
@@ -47,7 +47,7 @@ const prismaError = (code: string, target?: string[]) =>
     meta: target ? { target } : undefined,
   });
 
-const content = (over: Partial<MessagePost['content']> = {}) => ({
+const content = (over: Partial<ReadableContent> = {}) => ({
   kind: 'readable' as const,
   spans: [{ type: 'PLAINTEXT' as const, text: 'hello' }],
   attachments: [] as string[],
@@ -595,6 +595,26 @@ describe('MessagePostService', () => {
   });
 
   describe('a thread reply', () => {
+    it('takes no encrypted message', async () => {
+      db.message.findUnique.mockImplementation(({ where }: any) =>
+        Promise.resolve(
+          where.id
+            ? parent({ channelId: null, directMessageGroupId: 'group-1' })
+            : null,
+        ),
+      );
+      const bytes = new Uint8Array(451);
+      bytes[57] = 0x40;
+      bytes[59] = 0x80;
+
+      await expect(
+        service.post(
+          toThread({ content: { kind: 'sealed', bytes, attachments: [] } }),
+        ),
+      ).rejects.toThrow('Encrypted chats have no thread replies');
+      expect(db.message.create).not.toHaveBeenCalled();
+    });
+
     it.each([
       ['gone', null, NotFoundException],
       ['removed', parent({ deletedAt: new Date() }), NotFoundException],

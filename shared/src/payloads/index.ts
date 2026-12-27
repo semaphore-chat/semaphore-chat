@@ -1,6 +1,7 @@
 export {
   type UserPresenceInfo,
   type VoicePresenceUser,
+  type DesktopSignInPayload,
   type SessionTerminatedReason,
   type SessionTerminatedPayload,
   type TokenExpiringPayload,
@@ -58,5 +59,6 @@ export {
   type UserProfileUpdatedPayload,
   type EeDevicePayload,
   type EeListChangedPayload,
+  type DmEncryptionChangedPayload,
 } from './websocket-payloads';
 export * from './push-payloads';

@@ -45,6 +45,8 @@ pub enum ServerEvent {
     DeleteMessage(types::DeleteMessagePayloadDto),
     /// `desktopSignIn`
     DesktopSignIn(types::DesktopSignInPayloadDto),
+    /// `dmEncryptionChanged`
+    DmEncryptionChanged(types::DmEncryptionChangedPayloadDto),
     /// `dmGroupCreated`
     DmGroupCreated(types::DmGroupCreatedPayloadDto),
     /// `dmGroupMemberAdded`
@@ -223,6 +225,9 @@ impl ServerEvent {
             "customEmojiDeleted" => decode_payload(name, payload, ServerEvent::CustomEmojiDeleted),
             "deleteMessage" => decode_payload(name, payload, ServerEvent::DeleteMessage),
             "desktopSignIn" => decode_payload(name, payload, ServerEvent::DesktopSignIn),
+            "dmEncryptionChanged" => {
+                decode_payload(name, payload, ServerEvent::DmEncryptionChanged)
+            }
             "dmGroupCreated" => decode_payload(name, payload, ServerEvent::DmGroupCreated),
             "dmGroupMemberAdded" => decode_payload(name, payload, ServerEvent::DmGroupMemberAdded),
             "dmGroupMemberLeft" => decode_payload(name, payload, ServerEvent::DmGroupMemberLeft),

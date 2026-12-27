@@ -278,7 +278,7 @@ class DeviceLinkSignInTest {
             instrumentation.uiAutomation.executeShellCommand(
                 "am start -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -p ${context.packageName} -d $link",
             ).close()
-            waitFor(hasText("You opened a sign-in code from another app."))
+            waitFor(hasText("You opened a sign-in code from another app.", substring = true))
             appIsInRecentsWithoutTheSecret(computer.secret)
             assertEquals("nothing was sent yet", "waiting", field(computer.status(), "status"))
             press(SignInText.SIGN_IN)

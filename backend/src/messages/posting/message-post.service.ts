@@ -7,7 +7,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma, RbacActions } from '@prisma/client';
-import { ErrorCode, ServerEvents } from '@semaphore-chat/shared';
+import { e2ee, ErrorCode, ServerEvents } from '@semaphore-chat/shared';
 import {
   lockChannel,
   lockDirectMessageGroupShared,
@@ -25,6 +25,12 @@ import { isPrismaError } from '@/common/utils/prisma.utils';
 import { RoomName } from '@/common/utils/room-name.util';
 import { assertNotBlockedInDm } from '@/common/utils/user-block.utils';
 import { DatabaseService } from '@/database/database.service';
+import {
+  chatEncryptedException,
+  chatNotEncryptedException,
+  peopleNotReadyException,
+} from '@/e2ee/e2ee-chat.errors';
+import { isDmEncrypted } from '@/e2ee/e2ee-dm.util';
 import { ModerationService } from '@/moderation/moderation.service';
 import { NotificationsService } from '@/notifications/notifications.service';
 import { ReadReceiptsService } from '@/read-receipts/read-receipts.service';
@@ -33,13 +39,26 @@ import { PermissionsService } from '@/roles/permissions.service';
 import { WebsocketService } from '@/websocket/websocket.service';
 import type { MessageDto } from '../dto/message-response.dto';
 import { MessageDispatchService } from '../message-dispatch.service';
-import { findSentMessage, isNonceCollision } from '../message-nonce';
+import {
+  findSentMessage,
+  isMessageIdCollision,
+  isNonceCollision,
+} from '../message-nonce';
 import { toMessageDto } from '../message.mapper';
 import { prepareContent } from './message-content';
 import { addToThread, insertMessage } from './message-insert';
 import { targetInvalid } from './post-from-dto';
+import {
+  assertSealedKeyCurrent,
+  isSealedSignatureGood,
+  readSealedId,
+  readSealedMessage,
+  sealedIdTaken,
+  type SealedMessage,
+} from './sealed-content';
 import type {
   MessagePost,
+  NewMessageRow,
   Place,
   PostTarget,
   PreparedContent,
@@ -101,7 +120,8 @@ export class MessagePostService {
    * Writes and announces a message. A retry with the same clientNonce gets the
    * message the first send created, and nothing is announced twice.
    */
-  async post(post: MessagePost): Promise<MessageDto> {
+  async post(request: MessagePost): Promise<MessageDto> {
+    const { post, sealed } = withSealedNonce(request);
     const place = await this.resolvePlace(post);
 
     const sent = await this.findSent(post, place);
@@ -110,7 +130,9 @@ export class MessagePostService {
     let message: MessageDto;
     try {
       await this.assertMayPost(post, place);
-      const written = await this.write(post, place);
+      const written = sealed
+        ? await this.writeSealed(post, place, sealed)
+        : await this.write(post, place);
       // A concurrent send with this nonce stored it, and announces it
       if (written.alreadySent) return written.message;
       message = written.message;
@@ -120,7 +142,11 @@ export class MessagePostService {
       const raced = await this.findSent(post, place).catch((lookup) => {
         throw lookup instanceof HttpException ? lookup : error;
       });
-      if (!raced) throw error;
+      if (!raced) {
+        // The id is taken by a message this send's nonce doesn't find
+        if (sealed && isMessageIdCollision(error)) throw sealedIdTaken();
+        throw error;
+      }
       // Not a twin's doing as far as we can tell: the stored message may be
       // this send's own, which nobody has announced
       if (!(error instanceof HttpException) && !isNonceCollision(error)) {
@@ -365,8 +391,44 @@ export class MessagePostService {
     }
   }
 
+  /** Stores an encrypted message. Nothing of its content is read. */
+  private async writeSealed(
+    post: MessagePost,
+    place: Place,
+    sealed: SealedMessage,
+  ): Promise<Written> {
+    const dmId = place.directMessageGroupId;
+    // Only a DM's own timeline takes one: no channel, no thread
+    if (!('userId' in post.by) || !dmId) throw chatNotEncryptedException();
+    if (place.parent) {
+      throw new BadRequestException('Encrypted chats have no thread replies');
+    }
+    const authorId = post.by.userId;
+    const message = readSealedMessage(sealed, dmId, authorId);
+    const signatureGood = await isSealedSignatureGood(
+      this.databaseService,
+      authorId,
+      message,
+    );
+    try {
+      return await this.databaseService.$transaction(
+        (tx) =>
+          this.insert(tx, post, place, { message, signatureGood, sealed }),
+        POST_TRANSACTION,
+      );
+    } catch (error) {
+      // What the message refers to was deleted meanwhile
+      if (isPrismaError(error, 'P2003')) {
+        await this.assertTargetsExist(post, place);
+      }
+      throw error;
+    }
+  }
+
   /** Prepares the content and writes it, with everything that goes with it. */
   private async write(post: MessagePost, place: Place): Promise<Written> {
+    const { content: readable } = post;
+    if (readable.kind !== 'readable') throw new Error('Not readable content');
     const prepare = () =>
       prepareContent(
         {
@@ -374,7 +436,7 @@ export class MessagePostService {
           canViewChannel: (userId, channelId) =>
             this.channelAccessService.canViewChannel(userId, channelId),
         },
-        post.content,
+        readable,
         place,
         post.by,
       );
@@ -401,7 +463,7 @@ export class MessagePostService {
     tx: Prisma.TransactionClient,
     post: MessagePost,
     place: Place,
-    prepared: PreparedContent,
+    prepared: PreparedContent | SealedInsert,
   ): Promise<Written> {
     const sent = await this.recheckSlowmode(tx, post, place);
     if (sent) return { message: sent, alreadySent: true };
@@ -422,16 +484,41 @@ export class MessagePostService {
       );
     }
 
+    const sealed = 'sealed' in prepared ? prepared : null;
+    const spans = 'sealed' in prepared ? [] : prepared.spans;
+    // Read after the DM lock, which storing a record waits for
+    if (
+      !sealed &&
+      directMessageGroupId &&
+      (await isDmEncrypted(tx, directMessageGroupId))
+    ) {
+      throw chatEncryptedException();
+    }
+    const memberIds = sealed
+      ? (
+          await tx.directMessageGroupMember.findMany({
+            where: { groupId: directMessageGroupId! },
+            select: { userId: true },
+          })
+        ).map((member) => member.userId)
+      : [];
+
     // In id order, as a role change locks the owners' rows
     // Those the spans mention too: the insert would lock them after the parent
     const userIds = new Set([
       authorId,
       parent?.authorId ?? null,
-      ...prepared.spans.map((span) => span.userId),
+      ...spans.map((span) => span.userId),
+      // A sealed message depends on both people's lists
+      ...memberIds,
     ]);
     let parentAuthorId: string | null = null;
     for (const userId of [...userIds].filter((id) => id !== null).sort()) {
       if (!(await lockUserShared(tx, userId))) {
+        // An encrypted chat with an account that is gone can't be written
+        if (userId !== authorId && memberIds.includes(userId)) {
+          throw peopleNotReadyException([]);
+        }
         // The answer a sender gets whose account went a step earlier. A
         // mentioned user who is gone fails the insert, and is retried as text.
         if (userId === authorId) {
@@ -446,8 +533,39 @@ export class MessagePostService {
       throw new NotFoundException('Parent message not found');
     }
 
+    let row: Pick<
+      NewMessageRow,
+      | 'spans'
+      | 'attachments'
+      | 'searchText'
+      | 'id'
+      | 'sealed'
+      | 'sealedKeyRef'
+      | 'sealedRevision'
+    >;
+    if (sealed) {
+      await assertSealedKeyCurrent(tx, {
+        dmId: directMessageGroupId!,
+        memberIds,
+        authorId: authorId!,
+        sessionId: 'userId' in by ? by.sessionId : undefined,
+        message: sealed.message,
+        signatureGood: sealed.signatureGood,
+      });
+      row = {
+        id: sealed.sealed.id,
+        sealed: Uint8Array.from(sealed.message.bytes),
+        sealedKeyRef: Uint8Array.from(sealed.message.keyRef),
+        sealedRevision: sealed.message.revision,
+        spans: [],
+        attachments: [],
+      };
+    } else {
+      row = prepared as PreparedContent;
+    }
+
     const message = await insertMessage(tx, {
-      ...prepared,
+      ...row,
       authorId,
       webhookId: 'webhookId' in by ? by.webhookId : undefined,
       channelId,
@@ -468,8 +586,8 @@ export class MessagePostService {
     }
 
     // Last: files are locked after messages (channel-lock.util)
-    if (prepared.attachments.length > 0) {
-      await assertFilesStillLive(tx, prepared.attachments);
+    if (row.attachments.length > 0) {
+      await assertFilesStillLive(tx, row.attachments);
     }
 
     return { message, alreadySent: false };
@@ -530,7 +648,8 @@ export class MessagePostService {
         : { room: place.channelId!, event: ServerEvents.NEW_MESSAGE }),
       // A notification needs an author
       notifications: 'userId' in by,
-      linkPreviews,
+      // The server can't read an encrypted message's addresses
+      linkPreviews: linkPreviews && !message.sealed,
     });
   }
 
@@ -623,6 +742,29 @@ export class MessagePostService {
         this.logger.error('Failed to auto-mark message as read', error),
       );
   }
+}
+
+/** A sealed message as `write` hands it to `insert`. */
+interface SealedInsert {
+  sealed: SealedMessage;
+  message: e2ee.Unopened;
+  signatureGood: boolean;
+}
+
+/** An encrypted message's id is also the clientNonce of its send. */
+function withSealedNonce(post: MessagePost): {
+  post: MessagePost;
+  sealed: SealedMessage | null;
+} {
+  if (post.content.kind !== 'sealed') return { post, sealed: null };
+  const sealed = readSealedId(post.content.bytes);
+  if (post.clientNonce && post.clientNonce.toLowerCase() !== sealed.id) {
+    throw new BadRequestException(
+      'The clientNonce of an encrypted message is its id',
+      { description: 'Bad Request', errorCode: ErrorCode.VALIDATION_FAILED },
+    );
+  }
+  return { post: { ...post, clientNonce: sealed.id }, sealed };
 }
 
 const quoteNotFound = () =>

@@ -978,6 +978,7 @@ pub enum CoreEvent {
         user_id: String,
         ip_address: Option<String>,
         at_ms: i64,
+        provider_linked: bool,
     },
     Sound {
         cue: SoundCue,

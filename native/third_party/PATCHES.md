@@ -65,6 +65,14 @@ Marked `Semaphore patch`. Drop it when `livekit` has upstream's
 |---|---|---|
 | `src/rtc_engine/rtc_session.rs` | `publisher_negotiation_needed` marks a retry only while `task_running`, decided under the state lock, and the negotiation task clears `task_running` under that lock as it sets `Idle`. With the test hooks, `negotiation_gap::set` (exported in `rtc_engine/mod.rs`) holds the finished task back | Upstream [livekit/rust-sdks#1748](https://github.com/livekit/rust-sdks/issues/1748): the state went to `Idle` before `task_running` was cleared, so a request in between was parked in `PendingRetry` and never run. That session then published nothing more: a share or camera looked live to its owner and nobody else saw it ([#1601](https://github.com/semaphore-chat/semaphore-chat/issues/1601)). `tests/negotiation_race.rs` (run by `proof/test-voice.sh`, also in PR CI) widens the gap and fails without the fix |
 
+### Mutes reach the server in order
+
+Marked `Semaphore patch`.
+
+| File | Change | Why |
+|---|---|---|
+| `src/room/participant/mod.rs` | A local mute or unmute still starts its own task (`send_mute_state`), but the tasks take turns on a lock per participant, and each sends the publication's state read once it has its turn, not the value of the change that started it. With the test hooks, `participant::mute_gap::hold_next` holds one mute back between the read and the send | Upstream spawns unordered tasks with fixed values, so a mute could arrive after the unmute that followed it: the app showed the mic open while the server had it muted and nobody heard it ([#1847](https://github.com/semaphore-chat/semaphore-chat/issues/1847)). Likeliest over a reconnect, where the requests wait and are released together. `tests/voice.rs` (`an_unmute_right_after_a_slow_mute_is_what_the_server_keeps`) fails without the lock. Worth offering upstream |
+
 ### Ours: a published track's audio bitrate
 
 Marked `Semaphore patch`.

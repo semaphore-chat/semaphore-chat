@@ -9905,6 +9905,94 @@
         ]
       }
     },
+    "/api/direct-messages/{id}/encryption": {
+      "get": {
+        "operationId": "E2eeRecordsController_getRecords",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DmEncryptionDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "E2eeRecords"
+        ]
+      },
+      "post": {
+        "operationId": "E2eeRecordsController_postRecords",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PostDmEncryptionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DmEncryptionDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "E2eeRecords"
+        ]
+      }
+    },
     "/api/channels/community/{communityId}/permissions/me": {
       "get": {
         "operationId": "ChannelPermissionsController_getMyCommunityChannelPermissions",
@@ -16516,10 +16604,16 @@
             "format": "uuid"
           },
           "spans": {
+            "description": "Empty, with `attachments`, when `sealed` is set.",
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/CreateMessageSpanDto"
             }
+          },
+          "sealed": {
+            "type": "string",
+            "description": "An encrypted message, base64url. Its id is the message's id and its\nclientNonce.",
+            "maxLength": 65455
           },
           "pendingAttachments": {
             "type": "integer",
@@ -16773,6 +16867,10 @@
       "MessageDto": {
         "type": "object",
         "properties": {
+          "sealed": {
+            "type": "string",
+            "description": "The encrypted message, base64url. Only an encrypted message that wasn't\nremoved has it."
+          },
           "pendingAttachments": {
             "type": "integer",
             "nullable": true
@@ -16861,6 +16959,7 @@
             "description": "Null for a deleted user's messages and for webhook messages."
           },
           "spans": {
+            "description": "Of an encrypted message, a stand-in for apps that can't open it.",
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/SpanDto"
@@ -16965,6 +17064,10 @@
       "CommunitySearchResultDto": {
         "type": "object",
         "properties": {
+          "sealed": {
+            "type": "string",
+            "description": "The encrypted message, base64url. Only an encrypted message that wasn't\nremoved has it."
+          },
           "pendingAttachments": {
             "type": "integer",
             "nullable": true
@@ -17053,6 +17156,7 @@
             "description": "Null for a deleted user's messages and for webhook messages."
           },
           "spans": {
+            "description": "Of an encrypted message, a stand-in for apps that can't open it.",
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/SpanDto"
@@ -17210,6 +17314,7 @@
             "format": "uuid"
           },
           "spans": {
+            "description": "Empty, with `attachments`, when `sealed` is set.",
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/CreateMessageSpanDto"
@@ -18260,6 +18365,10 @@
       "PinnedMessageDto": {
         "type": "object",
         "properties": {
+          "sealed": {
+            "type": "string",
+            "description": "The encrypted message, base64url. Only an encrypted message that wasn't\nremoved has it."
+          },
           "pendingAttachments": {
             "type": "integer",
             "nullable": true
@@ -18348,6 +18457,7 @@
             "description": "Null for a deleted user's messages and for webhook messages."
           },
           "spans": {
+            "description": "Of an encrypted message, a stand-in for apps that can't open it.",
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/SpanDto"
@@ -19173,6 +19283,38 @@
           "deviceId",
           "note",
           "createdAt"
+        ]
+      },
+      "DmEncryptionDto": {
+        "type": "object",
+        "properties": {
+          "records": {
+            "description": "Every on/off record of the DM, base64url, oldest first.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "records"
+        ]
+      },
+      "PostDmEncryptionDto": {
+        "type": "object",
+        "properties": {
+          "records": {
+            "description": "One new record, or several that the server has lost. Oldest first.",
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 4096
+            }
+          }
+        },
+        "required": [
+          "records"
         ]
       },
       "ChannelCapabilitiesDto": {
@@ -21294,12 +21436,20 @@
           "ipAddress": {
             "type": "string",
             "nullable": true,
-            "description": "Where the desktop app signed in from, as the server saw it."
+            "description": "Where the other device signed in from, as the server saw it."
           },
           "signedInAt": {
             "type": "string",
-            "description": "When the desktop app signed in.",
+            "description": "When the other device signed in.",
             "format": "date-time"
+          },
+          "kind": {
+            "description": "What happened: `link`, a sign-in provider was connected to the account;\n`signIn` or absent, another device signed in.",
+            "enum": [
+              "signIn",
+              "link"
+            ],
+            "type": "string"
           }
         },
         "required": [
@@ -22441,6 +22591,17 @@
           "userId"
         ]
       },
+      "DmEncryptionChangedPayloadDto": {
+        "type": "object",
+        "properties": {
+          "directMessageGroupId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "directMessageGroupId"
+        ]
+      },
       "SendThreadReplyDto": {
         "type": "object",
         "properties": {
@@ -22607,7 +22768,13 @@
           "CUSTOM_LINK_TAKEN",
           "CUSTOM_LINK_NO_SIGN_UP",
           "E2EE_KEY_STALE",
-          "E2EE_LISTS_FULL"
+          "E2EE_LISTS_FULL",
+          "E2EE_PEOPLE_NOT_READY",
+          "E2EE_CHANGE_STALE",
+          "E2EE_SIGNER_UNKNOWN",
+          "E2EE_CHANGES_FULL",
+          "CHAT_ENCRYPTED",
+          "CHAT_NOT_ENCRYPTED"
         ]
       },
       "SendAckErrorDto": {

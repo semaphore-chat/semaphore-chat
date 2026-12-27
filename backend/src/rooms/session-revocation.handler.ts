@@ -80,16 +80,21 @@ export class SessionRevocationHandler {
     }
   }
 
-  /** Tell the user's connected sessions that a desktop app just signed in. */
+  /**
+   * Tell the user's connected sessions that another device just signed in, or
+   * that a sign-in provider was connected.
+   */
   @OnEvent(RoomEvents.AUTH_DESKTOP_SIGN_IN)
   onDesktopSignIn({
     userId,
     ipAddress,
     exceptSessionId,
+    kind,
   }: AuthDesktopSignInEvent): void {
     const payload = {
       ipAddress: ipAddress ?? null,
       signedInAt: new Date().toISOString(),
+      ...(kind ? { kind } : {}),
     };
     if (exceptSessionId) {
       this.websocketService.sendToRoomExcept(

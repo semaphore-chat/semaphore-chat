@@ -1,5 +1,6 @@
 import { stripBidiControls } from '@/common/utils/bidi.utils';
-import { Prisma } from '@prisma/client';
+import { $Enums, Prisma } from '@prisma/client';
+import { SEALED_STAND_IN } from './sealed.constants';
 import { groupReactions } from '@/common/utils/reactions.utils';
 import {
   AttachmentDto,
@@ -44,6 +45,8 @@ export const MESSAGE_INCLUDE = {
 export const MESSAGE_INCLUDE_WITH_REPLY = {
   ...MESSAGE_INCLUDE,
   replyToMessage: {
+    // A quote shows a stand-in for an encrypted message: not its bytes
+    omit: { sealed: true },
     include: {
       spans: { orderBy: { position: 'asc' as const } },
       webhook: { select: WEBHOOK_METADATA_SELECT },
@@ -55,6 +58,7 @@ type MessageRow = Prisma.MessageGetPayload<{
   include: typeof MESSAGE_INCLUDE;
 }> & {
   replyToMessage?: Prisma.MessageGetPayload<{
+    omit: { sealed: true };
     include: {
       spans: true;
       webhook: { select: typeof WEBHOOK_METADATA_SELECT };
@@ -106,13 +110,41 @@ export function toAttachmentDto(file: FileRow): AttachmentDto {
   };
 }
 
+/**
+ * The span shown in place of an encrypted message's text, made while
+ * answering and never stored.
+ */
+export function standInSpan(text = SEALED_STAND_IN): SpanDto {
+  return {
+    type: $Enums.SpanType.PLAINTEXT,
+    text,
+    userId: null,
+    specialKind: null,
+    communityId: null,
+    aliasId: null,
+    emojiId: null,
+    bold: null,
+    italic: null,
+    strikethrough: null,
+    code: null,
+  };
+}
+
+/** The spans a client gets for a row, encrypted or not. */
+export function toRowSpans(
+  row: { sealedRevision?: number | null; spans: SpanColumns[] },
+  map: (span: SpanColumns) => SpanDto = toSpanDto,
+): SpanDto[] {
+  return row.sealedRevision != null ? [standInSpan()] : row.spans.map(map);
+}
+
 function toReplyToPreview(
   quoted: NonNullable<MessageRow['replyToMessage']>,
 ): ReplyToPreviewDto {
   return {
     id: quoted.id,
     authorId: quoted.authorId,
-    spans: quoted.deletedAt ? [] : quoted.spans.map(toPreviewSpan),
+    spans: quoted.deletedAt ? [] : toRowSpans(quoted, toPreviewSpan),
     sentAt: quoted.sentAt.toISOString(),
     deletedAt: toIso(quoted.deletedAt),
     webhook: quoted.webhook,
@@ -131,7 +163,10 @@ export function toMessageDto(row: MessageRow): MessageDto {
     channelId: row.channelId,
     directMessageGroupId: row.directMessageGroupId,
     authorId: row.authorId,
-    spans: row.spans.map(toSpanDto),
+    spans: toRowSpans(row),
+    ...(row.sealed && !row.deletedAt
+      ? { sealed: Buffer.from(row.sealed).toString('base64url') }
+      : {}),
     attachments: row.attachments.map((a) => toAttachmentDto(a.file)),
     pendingAttachments: row.pendingAttachments,
     reactions: groupReactions(row.reactions),

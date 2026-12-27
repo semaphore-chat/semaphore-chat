@@ -386,10 +386,12 @@ describe('PasswordResetService', () => {
 
       await service.resetPassword('valid-token', 'new-password-123');
 
+      const next = (key: string) =>
+        limiter.recordAttempt(key, LOGIN_FAILURE_WINDOW_SECONDS);
       for (const key of keys) {
-        expect(await limiter.isLimited(key, 1)).toBe(false);
+        expect(await next(key)).toBe(1);
       }
-      expect(await limiter.isLimited(other, 1)).toBe(true);
+      expect(await next(other)).toBe(2);
     });
 
     it('hashes the new password (bcrypt) before the transaction claims the token', async () => {
