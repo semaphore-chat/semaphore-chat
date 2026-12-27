@@ -6,6 +6,7 @@ import { setE2eeNeed } from '../../../e2ee/device/need';
 import { findLastEditableMessage } from '../../../data/chat/lastEditable';
 import { getMessageActionModel, type MessageActionConfig } from '../../../data/chat/messageActionModel';
 import { createMessage } from '../../test-utils';
+import { expectNoWords, WORD } from './noWords';
 
 const CHAT = 'chat-1';
 const engine = vi.hoisted(() => ({
@@ -53,7 +54,7 @@ const socket = { connected: true, emit, timeout: () => ({ emit: (e: string, p: u
 
 const payload = (more: object = {}) => ({
   directMessageGroupId: CHAT,
-  spans: [{ type: 'PLAINTEXT' as never, text: 'pineapple' }],
+  spans: [{ type: 'PLAINTEXT' as never, text: WORD }],
   clientNonce: 'nonce-1',
   attachments: [],
   ...more,
@@ -87,6 +88,7 @@ describe('through the engine', () => {
     expect(await sendDm(socket, payload())).toMatchObject({ success: true, messageId: 'sent-2' });
     expect(engine.e2eeSend).toHaveBeenCalledWith(expect.objectContaining({ chat: CHAT, with: 'them', id: 'nonce-1' }));
     expect(emit).not.toHaveBeenCalled();
+    expectNoWords(emit.mock.calls);
   });
 
   it('says a message typed into an encrypted chat was to go encrypted', async () => {
@@ -101,6 +103,7 @@ describe('through the engine', () => {
     setE2eeNeed('none');
     expect((await sendDm(socket, payload())).success).toBe(false);
     expect(emit).not.toHaveBeenCalled();
+    expectNoWords(emit.mock.calls);
   });
 
   it('a group goes over the socket', async () => {
@@ -124,12 +127,14 @@ describe('through the engine', () => {
     await sendDm(socket, payload());
     expect(engine.e2eeSend.mock.calls[0][0]).toMatchObject({ with: 'them' });
     expect(emit).not.toHaveBeenCalled();
+    expectNoWords(emit.mock.calls);
   });
 
   it('with an unreadable store: nothing until writing without encryption was chosen', async () => {
     engine.snapshot = snapshot({ phase: 'unreadable' });
     expect(await sendDm(socket, payload())).toMatchObject({ success: false, error: { blocked: { why: 'no_keys' } } });
     expect(emit).not.toHaveBeenCalled();
+    expectNoWords(emit.mock.calls);
   });
 
   it('an unsent message deleted is dropped from the engine too', async () => {

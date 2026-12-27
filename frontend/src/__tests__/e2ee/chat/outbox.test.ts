@@ -5,9 +5,9 @@ import type { DeviceEngine } from '../../../e2ee/device/engine';
 import type { SendRequest } from '../../../e2ee/chat/outbox';
 import { SpanType } from '../../../types/message.type';
 import { Browser, FakeServer, listed, OTHER_USER, until, USER } from '../device/fakes';
+import { expectNoWords, WORD } from './noWords';
 
 const CHAT = '33333333-3333-4333-8333-333333333333';
-const WORD = 'pineapple';
 
 const sdk = vi.hoisted(() => ({
   messagesControllerCreateDirectMessage: vi.fn(),
@@ -112,6 +112,7 @@ describe('a readable chat', () => {
     const answer = await a.send(request({ seen: { encrypted: true, restarts: {} } }));
     expect(answer).toMatchObject({ type: 'blocked', encrypted: true });
     expect(bodies).toEqual([]);
+    expectNoWords(bodies);
   });
 
   it('is not written to for somebody else than the chat’s other member', async () => {
@@ -128,7 +129,7 @@ describe('an encrypted chat', () => {
     expect(posts()).toEqual([expect.objectContaining({ sealed: expect.any(String) })]);
     expect(posts()[0]).not.toHaveProperty('spans');
     expect(posts()[0]).not.toHaveProperty('attachments');
-    expect(JSON.stringify(bodies)).not.toContain(WORD);
+    expectNoWords(bodies);
     expect(bodies).toHaveLength(2); // the key, then the message
   });
 
@@ -138,7 +139,7 @@ describe('an encrypted chat', () => {
     await until(follower, (s) => s.phase === 'follower' && !!s.leader);
     expect(await follower.send(request())).toMatchObject({ type: 'sent' });
     expect(posts()).toHaveLength(1);
-    expect(JSON.stringify(bodies)).not.toContain(WORD);
+    expectNoWords(bodies);
   });
 
   it('takes no files', async () => {
@@ -160,7 +161,7 @@ describe('an encrypted chat', () => {
     expect(sdk.messagesControllerUpdate.mock.calls[0][0].body).toEqual({ sealed: expect.any(String) });
     expect(await a.send(request({ edit: edit(false) }))).toMatchObject({ type: 'blocked', blocked: { why: 'no_edit' } });
     expect(sdk.messagesControllerUpdate).toHaveBeenCalledTimes(1);
-    expect(JSON.stringify(bodies)).not.toContain(WORD);
+    expectNoWords(bodies);
   });
 
   it('hands back what is stored when another device edited first', async () => {
@@ -191,7 +192,7 @@ describe('what the server answers', () => {
     sdk.messagesControllerCreateDirectMessage.mockImplementationOnce(async () => refused(409, 'E2EE_KEY_STALE'));
     expect(await a.send(request())).toMatchObject({ type: 'sent' });
     expect(posts()).toHaveLength(2);
-    expect(JSON.stringify(bodies)).not.toContain(WORD);
+    expectNoWords(bodies);
   });
 
   it('nothing at all: once more on a new connection, under the same id', async () => {
@@ -238,7 +239,7 @@ describe('while encryption is being turned on', () => {
     if (call === 'records') await a.setEncryption(CHAT, OTHER_USER, true);
     await until(a, (s) => s.chats[CHAT]?.mode === 'encrypted' && s.chats[CHAT].turning === null);
     expect(await sent).toBeDefined();
-    expect(JSON.stringify(bodies)).not.toContain(WORD);
+    expectNoWords(bodies);
   });
 });
 

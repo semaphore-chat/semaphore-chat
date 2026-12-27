@@ -321,6 +321,8 @@ export class Outbox {
           await this.change(until, { type: 'done', message: id });
           return { type: 'saved', sealed: own.bytes, revision: stored.revision };
         }
+        // Somebody else's: what I posted before is of no more use
+        this.edits.delete(request.edit?.message ?? '');
         await this.change(until, { type: 'done', message: id });
         return typeof stored?.sealed === 'string' && typeof stored.revision === 'number'
           ? { type: 'conflict', sealed: stored.sealed, revision: stored.revision }
