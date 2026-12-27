@@ -1066,19 +1066,13 @@ export class DeviceEngine {
         hash: bytesOf(point.hash) as e2ee.Hash,
       })),
       people: content.people.map(([user, newest, older]) => {
-        const lists = person(state, user)?.lists ?? [];
         return {
           user: uuidBytes(user) as e2ee.UserId,
-          lists: [...older, newest].map((head) => {
-            // The list's identity here is the hash of its entry 1; zeros for a list only named
-            const first = lists.find((list) => list.generation === head.generation)?.entries[0];
-            return {
-              generation: head.generation,
-              identity: (first ? bytesOf(first.hash) : new Uint8Array(32)) as e2ee.Hash,
-              number: head.number,
-              hash: bytesOf(head.hash) as e2ee.Hash,
-            };
-          }),
+          lists: [...older, newest].map((head) => ({
+            generation: head.generation,
+            number: head.number,
+            hash: bytesOf(head.hash) as e2ee.Hash,
+          })),
         };
       }),
     };

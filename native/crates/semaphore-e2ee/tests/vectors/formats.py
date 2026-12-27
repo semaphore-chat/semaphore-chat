@@ -479,7 +479,7 @@ def note_content(body):
     return {
         "chats": [known(c, ("chat", "place", "number", "hash")) for c in body["chats"]],
         "people": [
-            {"user": p["user"], "lists": [known(x, ("generation", "identity", "number", "hash")) for x in p["lists"]]}
+            {"user": p["user"], "lists": [known(x, ("generation", "number", "hash")) for x in p["lists"]]}
             for p in body["people"]
         ],
     }
@@ -1542,7 +1542,7 @@ def read_note(data, context, lists, off):
         lists_ = objects(person.get("lists"))
         r.need(
             "note.person_shape",
-            is_id(person.get("user")) and all(is_u32(x.get("generation")) and is_u32(x.get("number")) and is_hash(x.get("identity")) and is_hash(x.get("hash")) for x in lists_),
+            is_id(person.get("user")) and all(is_u32(x.get("generation")) and is_u32(x.get("number")) and is_hash(x.get("hash")) for x in lists_),
             10,
         )
     return body
@@ -1564,7 +1564,7 @@ def note_chat(i, **more):
 
 def note_person(world):
     lists = [
-        {"generation": builder.generation, "identity": b64(builder.identity), "number": builder.number(), "hash": b64(builder.head_hash())}
+        {"generation": builder.generation, "number": builder.number(), "hash": b64(builder.head_hash())}
         for builder in (world.anna, world.anna_old)
     ]
     return {"user": id_text(ANNA), "lists": lists}
@@ -1617,6 +1617,14 @@ def make_note(world):
     text = compact({"v": 1, "chats": [note_chat(1)], "people": []}).replace('"place":1', '"place":1.0')
     reads("a place written as 1.0", text.encode(), {"chats": [note_chat(1)], "people": []})
     reads("a field given twice, the last one counts", b'{"v":1,"chats":7,"chats":[],"people":[]}', nothing)
+    old = {
+        "user": id_text(ANNA),
+        "lists": [
+            {"generation": builder.generation, "identity": b64(builder.identity), "number": builder.number(), "hash": b64(builder.head_hash())}
+            for builder in (world.anna, world.anna_old)
+        ],
+    }
+    reads("a list with its identity", compact({"v": 1, "chats": [], "people": [old]}).encode(), note_content({"chats": [], "people": [old]}))
 
     empty = note_json([], [])[0].encode()
 

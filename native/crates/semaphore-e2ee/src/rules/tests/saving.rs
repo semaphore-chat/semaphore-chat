@@ -174,15 +174,16 @@ fn a_list_and_records_as_the_rules_see_them() {
     // A consent only with the signature that fits.
     let fact = |consent: &[u8; 64]| {
         ConsentFact::of(
-            me,
-            checked.identity(),
+            &checked,
             Role::App,
             &second.public(),
             &second_seal.public(),
             consent,
         )
     };
-    assert_eq!(fact(&consent).unwrap().0.device, facts::text(&second.id()));
+    let made = fact(&consent).unwrap();
+    assert_eq!(made.0.device, facts::text(&second.id()));
+    assert_eq!(made.0.identity, facts::text(&checked.hash_at(1).unwrap()));
     assert!(fact(&[0; 64]).is_none());
 
     let chat = ChatId([9; 16]);
@@ -226,11 +227,91 @@ fn a_list_and_records_as_the_rules_see_them() {
 }
 
 #[test]
+fn a_consent_is_made_from_the_list() {
+    let user = UserId([5; 16]);
+    let (first, first_seal) = key(7);
+    let (second, second_seal) = key(8);
+    let list = crate::List::start(user, 2, &first, &first_seal.public(), &[]).unwrap();
+    let other = crate::List::start(user, 3, &first, &first_seal.public(), &[]).unwrap();
+    let second_device = facts::text(&second.id());
+    let consent = second.consent(user, list.identity(), Role::App, &second_seal.public());
+    let fact = ConsentFact::of(
+        &list,
+        Role::App,
+        &second.public(),
+        &second_seal.public(),
+        &consent,
+    )
+    .unwrap();
+    let mut state = State::new(
+        facts::text(&user),
+        facts::text(&first.id()),
+        facts::text(&crate::Hash(*first_seal.public().as_bytes())),
+    );
+    lists(&mut state, &facts::text(&user), vec![ListFact::of(&list)]);
+    assert_eq!(state.own().status, Status::Listed);
+    let _ = step(
+        &mut state,
+        Event::TapYes {
+            device: second_device.clone(),
+            consent_for: fact,
+            history: false,
+        },
+    );
+    assert!(state.todo().iter().any(|task| {
+        task.action
+            == Action::AddEntry {
+                device: second_device.clone(),
+            }
+    }));
+
+    // A consent for another list is refused for this one and does not add the device.
+    let elsewhere = second.consent(user, other.identity(), Role::App, &second_seal.public());
+    assert!(
+        ConsentFact::of(
+            &list,
+            Role::App,
+            &second.public(),
+            &second_seal.public(),
+            &elsewhere,
+        )
+        .is_none()
+    );
+    let other_fact = ConsentFact::of(
+        &other,
+        Role::App,
+        &second.public(),
+        &second_seal.public(),
+        &elsewhere,
+    )
+    .unwrap();
+    let mut state = State::new(
+        facts::text(&user),
+        facts::text(&first.id()),
+        facts::text(&crate::Hash(*first_seal.public().as_bytes())),
+    );
+    lists(&mut state, &facts::text(&user), vec![ListFact::of(&list)]);
+    let _ = step(
+        &mut state,
+        Event::TapYes {
+            device: second_device,
+            consent_for: other_fact,
+            history: false,
+        },
+    );
+    assert!(
+        !state
+            .todo()
+            .iter()
+            .any(|task| matches!(task.action, Action::AddEntry { .. }))
+    );
+}
+
+#[test]
 fn the_note_as_the_rules_see_it() {
     let (me, pat, chat) = (UserId([1; 16]), UserId([2; 16]), ChatId([9; 16]));
     let list = |generation| NoteList {
         generation,
-        identity: crate::Hash([1; 32]),
         number: 2,
         hash: crate::Hash([2; 32]),
     };
