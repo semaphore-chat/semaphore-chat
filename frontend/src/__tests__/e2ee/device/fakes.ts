@@ -1,0 +1,304 @@
+/**
+ * A server that checks what it gets with the shared readers, Web Locks, and
+ * browsers made of a fake IndexedDB, for the device engine's tests.
+ */
+import { IDBFactory } from 'fake-indexeddb';
+import { e2ee } from '@semaphore-chat/shared';
+import type {
+  AddEeListEntriesDto,
+  EeDeviceDto,
+  RegisterEeDeviceDto,
+} from '../../../api-client/types.gen';
+import type { DeviceApi, Reply } from '../../../e2ee/device/api';
+import { DeviceEngine, type EngineDeps } from '../../../e2ee/device/engine';
+import type { E2eeSnapshot } from '../../../e2ee/device/snapshot';
+import { DeviceStore } from '../../../e2ee/device/store';
+
+export const USER = '11111111-1111-4111-8111-111111111111';
+export const OTHER_USER = '22222222-2222-4222-8222-222222222222';
+
+const b64 = e2ee.bytesToBase64Url;
+const bytes = (text: string) => e2ee.base64UrlToBytes(text)!;
+const userBytes = (id: string) => e2ee.uuidToBytes(id) as e2ee.UserId;
+
+const ok = <T>(value: T): Reply<T> => ({ ok: true, value });
+const no = <T>(status: number | null, code: string | null = null): Reply<T> => ({
+  ok: false,
+  status,
+  code,
+});
+
+export class FakeServer {
+  sessions = new Map<string, string>();
+  devices = new Map<string, EeDeviceDto>();
+  lists = new Map<string, e2ee.DeviceList[]>();
+  notes = new Map<string, string>();
+  calls: string[] = [];
+  /** Answers given instead of the server's own, one per call of that name. */
+  faults = new Map<string, Reply<never>[]>();
+  /** Run after the server did the work of a call and before it answers. */
+  after = new Map<string, () => Promise<void>>();
+  private nextSession = 0;
+
+  signIn(user = USER): string {
+    const id = `5e551000-0000-4000-8000-${String(++this.nextSession).padStart(12, '0')}`;
+    this.sessions.set(id, user);
+    return id;
+  }
+
+  count(name: string): number {
+    return this.calls.filter((call) => call === name).length;
+  }
+
+  newest(user = USER): e2ee.DeviceList | undefined {
+    const lists = this.lists.get(user);
+    return lists?.[lists.length - 1];
+  }
+
+  private async answer<T>(
+    name: string,
+    session: string,
+    work: (user: string) => Promise<Reply<T>>,
+  ): Promise<Reply<T>> {
+    this.calls.push(name);
+    const fault = this.faults.get(name)?.shift();
+    if (fault) return fault;
+    const user = this.sessions.get(session);
+    if (user === undefined) return no(401);
+    const reply = await work(user);
+    await this.after.get(name)?.();
+    return reply;
+  }
+
+  api(session: () => string): DeviceApi {
+    const call = <T>(name: string, work: (user: string) => Promise<Reply<T>>) =>
+      this.answer(name, session(), work);
+    return {
+      me: () =>
+        call('me', async (user) =>
+          ok({
+            lists: (this.lists.get(user) ?? []).map((list) => this.listDto(user, list)),
+            devices: [...this.devices.values()].filter((row) => row.userId === user),
+            now: Math.floor(Date.now() / 1000),
+            sealed: false,
+          }),
+        ),
+      lists: (id) =>
+        call('lists', async () =>
+          ok((this.lists.get(id) ?? []).map((list) => this.listDto(id, list))),
+        ),
+      register: (body) => call('register', (user) => this.register(user, session(), body)),
+      createList: (entries) =>
+        call('createList', async (user) => {
+          const list = await e2ee.readList(userBytes(user), bytes(entries));
+          if ('outcome' in list) return no(400);
+          const stored = this.newest(user);
+          if (stored) {
+            return b64(stored.bytes) === entries ? ok({}) : no(409, 'CONFLICT');
+          }
+          this.lists.set(user, [list]);
+          this.apply(user, list);
+          return ok({});
+        }),
+      addEntries: (user, body) => call('addEntries', () => this.addEntries(user, body)),
+      getNote: (device) =>
+        call('getNote', async () => {
+          const note = this.notes.get(device);
+          return note === undefined ? no(404) : ok({ note });
+        }),
+      putNote: (device, note) =>
+        call('putNote', async () => {
+          this.notes.set(device, note);
+          return ok({});
+        }),
+      sessions: () =>
+        call('sessions', async (user) =>
+          ok(
+            [...this.sessions]
+              .filter(([, owner]) => owner === user)
+              .map(([id]) => ({ id }) as never),
+          ),
+        ),
+      endSession: (id) =>
+        call('endSession', async () => (this.sessions.delete(id) ? ok({}) : no(404))),
+    };
+  }
+
+  private listDto(user: string, list: e2ee.DeviceList) {
+    return {
+      userId: user,
+      generation: list.generation,
+      number: list.head.number,
+      entries: b64(list.bytes),
+      head: b64(e2ee.headBytes(list.head)),
+      identity: b64(list.identity),
+    };
+  }
+
+  private async register(
+    user: string,
+    session: string,
+    body: RegisterEeDeviceDto,
+  ): Promise<Reply<EeDeviceDto>> {
+    const sign = bytes(body.signKey) as e2ee.SignKey;
+    const seal = bytes(body.sealKey) as e2ee.SealKey;
+    const proof = e2ee.sessionProofBody(userBytes(user), session, 1, sign, seal)!;
+    if (!(await e2ee.verifySignature(sign, 'session', proof, bytes(body.proof))).ok) {
+      return no(400);
+    }
+    const id = e2ee.bytesToUuid(await e2ee.deviceId(sign))!;
+    const list = this.newest(user);
+    const active = list?.active.some((one) => e2ee.equal(one.sign, sign)) ?? false;
+    const was = list?.entries.some((entry) => e2ee.equal(entry.subject, sign)) ?? false;
+    const status = active ? 'listed' : was ? 'removed' : 'waiting';
+    if (list && status === 'waiting') {
+      if (body.consent === undefined) return no(400);
+      const signed = e2ee.concat(userBytes(user), list.identity, new Uint8Array([1, 1]), sign, seal);
+      if (!(await e2ee.verifySignature(sign, 'join', signed, bytes(body.consent))).ok) {
+        return no(400);
+      }
+    }
+    for (const row of this.devices.values()) {
+      if (row.sessionId === session) row.sessionId = null;
+    }
+    const row: EeDeviceDto = {
+      id,
+      userId: user,
+      role: 1,
+      signKey: body.signKey,
+      sealKey: body.sealKey,
+      consent: body.consent ?? this.devices.get(id)?.consent ?? null,
+      status,
+      sessionId: session,
+      lastUsedAt: null,
+    };
+    this.devices.set(id, row);
+    return ok(row);
+  }
+
+  private async addEntries(user: string, body: AddEeListEntriesDto): Promise<Reply<unknown>> {
+    const stored = this.newest(user)!;
+    if (body.generation !== stored.generation || body.from !== stored.head.number + 1) {
+      return no(409, 'CONFLICT');
+    }
+    const next = await e2ee.continueList(stored, e2ee.concat(...body.entries.map(bytes)));
+    if ('outcome' in next) return no(400);
+    this.lists.get(user)!.splice(-1, 1, next);
+    this.apply(user, next);
+    return ok({});
+  }
+
+  /** Row statuses follow the list; a removed device's session ends with it. */
+  private apply(user: string, list: e2ee.DeviceList): void {
+    for (const row of this.devices.values()) {
+      if (row.userId !== user) continue;
+      const sign = bytes(row.signKey);
+      if (list.active.some((one) => e2ee.equal(one.sign, sign))) {
+        row.status = 'listed';
+      } else if (list.entries.some((entry) => e2ee.equal(entry.subject, sign))) {
+        row.status = 'removed';
+        if (row.sessionId) this.sessions.delete(row.sessionId);
+      }
+    }
+  }
+}
+
+/** Exclusive Web Locks, shared by the tabs of one fake browser. */
+export function fakeLocks(): LockManager {
+  const tails = new Map<string, Promise<unknown>>();
+  const request = (name: string, options: LockOptions, work: (lock: Lock | null) => unknown) => {
+    const before = tails.get(name);
+    if (options.ifAvailable && before) return Promise.resolve(work(null));
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    // Free once everyone before and this holder are done
+    const chain: Promise<unknown> = Promise.all([before, held]).then(() => {
+      if (tails.get(name) === chain) tails.delete(name);
+    });
+    tails.set(name, chain);
+    const run = (async () => {
+      if (before) {
+        await Promise.race([
+          before,
+          new Promise((_, reject) =>
+            options.signal?.addEventListener('abort', () => reject(new Error('aborted'))),
+          ),
+        ]);
+      }
+      try {
+        return await work({ name, mode: 'exclusive' });
+      } finally {
+        release();
+      }
+    })();
+    run.catch(() => release());
+    return run;
+  };
+  return { request } as unknown as LockManager;
+}
+
+export class Browser {
+  readonly factory = new IDBFactory();
+  readonly locks = fakeLocks();
+  readonly store = new DeviceStore(() => this.factory);
+  private readonly engines: DeviceEngine[] = [];
+  readonly server: FakeServer;
+  persisted = 0;
+
+  constructor(server: FakeServer) {
+    this.server = server;
+  }
+
+  /** A tab signed in with `session`. */
+  tab(session: string, deps: Partial<EngineDeps> = {}): DeviceEngine {
+    const engine = new DeviceEngine({
+      userId: USER,
+      store: this.store,
+      api: this.server.api(() => session),
+      session: () => session,
+      locks: this.locks,
+      persist: async () => {
+        this.persisted++;
+        return false;
+      },
+      pauses: [1, 1, 1],
+      ...deps,
+    });
+    this.engines.push(engine);
+    engine.start();
+    return engine;
+  }
+
+  async close(): Promise<void> {
+    await Promise.all(this.engines.splice(0).map((engine) => engine.stop()));
+  }
+
+  async record(user = USER) {
+    const loaded = await this.store.load(user);
+    return loaded.kind === 'ok' ? loaded.record : null;
+  }
+}
+
+/** Resolves once the snapshot passes; fails with the last one seen. */
+export async function until(
+  engine: DeviceEngine,
+  pass: (snapshot: E2eeSnapshot) => boolean,
+): Promise<E2eeSnapshot> {
+  const end = Date.now() + 3000;
+  while (!pass(engine.getSnapshot())) {
+    if (Date.now() > end) {
+      throw new Error(`not reached: ${JSON.stringify(engine.getSnapshot())}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 2));
+  }
+  return engine.getSnapshot();
+}
+
+/** Resolves once `pass` holds. */
+export async function eventually(pass: () => boolean | Promise<boolean>): Promise<void> {
+  const end = Date.now() + 3000;
+  while (!(await pass())) {
+    if (Date.now() > end) throw new Error('did not happen');
+    await new Promise((resolve) => setTimeout(resolve, 2));
+  }
+}
