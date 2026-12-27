@@ -214,17 +214,17 @@ describe('consent facts', () => {
       ) => {
         const given = { user, identity, role, sign, seal, consent, ...change } as const;
         return rules.consentFactOf(
-          given.user,
-          given.identity,
+          { ...list, user: given.user, identity: given.identity },
           given.role,
           given.sign,
           given.seal,
           given.consent,
         );
       };
+      // Verified over the identity; held to the hash of entry 1, as the rules know a list.
       expect(await of()).toEqual({
         device: await deviceText(sign),
-        identity: b64(identity),
+        identity: b64(list.entries[0].hash),
       });
       const flipped = consent.slice();
       flipped[10] ^= 1;

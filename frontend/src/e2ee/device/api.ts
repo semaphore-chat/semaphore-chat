@@ -1,0 +1,94 @@
+/**
+ * The server routes the device engine calls, each answered with a value or
+ * with the status and code of the refusal. Status null: no answer at all.
+ */
+import {
+  authControllerGetSessions,
+  authControllerRevokeSession,
+  e2EeControllerAddEntries,
+  e2EeControllerCreateList,
+  e2EeControllerGetLists,
+  e2EeControllerGetMe,
+  e2EeControllerRegisterDevice,
+  e2EeKeysControllerGetHandover,
+  e2EeKeysControllerPutHandover,
+} from '../../api-client/sdk.gen';
+import type {
+  AddEeListEntriesDto,
+  EeDeviceListDto,
+  EeMeResponseDto,
+  RegisterEeDeviceDto,
+  SessionInfoDto,
+} from '../../api-client/types.gen';
+import { getAccessToken } from '../../utils/tokenService';
+
+export type Reply<T> =
+  | { readonly ok: true; readonly value: T }
+  | { readonly ok: false; readonly status: number | null; readonly code: string | null };
+
+export interface DeviceApi {
+  me(): Promise<Reply<EeMeResponseDto>>;
+  lists(userId: string): Promise<Reply<EeDeviceListDto[]>>;
+  register(body: RegisterEeDeviceDto): Promise<Reply<unknown>>;
+  createList(entries: string): Promise<Reply<unknown>>;
+  addEntries(userId: string, body: AddEeListEntriesDto): Promise<Reply<unknown>>;
+  getNote(device: string): Promise<Reply<{ note: string }>>;
+  putNote(device: string, note: string): Promise<Reply<unknown>>;
+  /** The sessions that are still signed in. */
+  sessions(): Promise<Reply<SessionInfoDto[]>>;
+  endSession(sessionId: string): Promise<Reply<unknown>>;
+}
+
+/** The user and session of the access token this tab holds. */
+export function tokenSession(): { user: string; session: string } | null {
+  const token = getAccessToken();
+  if (!token) return null;
+  try {
+    const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))) as {
+      sub?: unknown;
+      sid?: unknown;
+    };
+    return typeof payload.sub === 'string' && typeof payload.sid === 'string'
+      ? { user: payload.sub, session: payload.sid }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+type SdkResult = { data?: unknown; error?: unknown; response?: Response };
+
+/**
+ * `userId` is whose keys the engine holds: nothing is sent with the token of
+ * another account.
+ */
+export function deviceApi(userId: string): DeviceApi {
+  async function call<T>(send: () => Promise<SdkResult>): Promise<Reply<T>> {
+    if (tokenSession()?.user !== userId) return { ok: false, status: null, code: null };
+    try {
+      const { data, error, response } = await send();
+      if (response?.ok) return { ok: true, value: data as T };
+      const code = (error as { errorCode?: unknown } | undefined)?.errorCode;
+      return {
+        ok: false,
+        status: response?.status ?? null,
+        code: typeof code === 'string' ? code : null,
+      };
+    } catch {
+      return { ok: false, status: null, code: null };
+    }
+  }
+  return {
+    me: () => call(() => e2EeControllerGetMe()),
+    lists: (id) => call(() => e2EeControllerGetLists({ query: { userIds: [id] } })),
+    register: (body) => call(() => e2EeControllerRegisterDevice({ body })),
+    createList: (entries) => call(() => e2EeControllerCreateList({ body: { entries } })),
+    addEntries: (id, body) =>
+      call(() => e2EeControllerAddEntries({ path: { userId: id }, body })),
+    getNote: (deviceId) => call(() => e2EeKeysControllerGetHandover({ path: { deviceId } })),
+    putNote: (deviceId, note) =>
+      call(() => e2EeKeysControllerPutHandover({ path: { deviceId }, body: { note } })),
+    sessions: () => call(() => authControllerGetSessions()),
+    endSession: (sessionId) => call(() => authControllerRevokeSession({ path: { sessionId } })),
+  };
+}

@@ -139,6 +139,7 @@ function deviceToDto(row: DeviceRow): EeDeviceDto {
     role: row.role,
     signKey: e2ee.bytesToBase64Url(row.signKey),
     sealKey: e2ee.bytesToBase64Url(row.sealKey),
+    consent: row.consent ? e2ee.bytesToBase64Url(row.consent) : null,
     status: STATUS_VALUES[row.status],
     sessionId: row.sessionId,
     lastUsedAt: row.lastUsedAt ? row.lastUsedAt.toISOString() : null,

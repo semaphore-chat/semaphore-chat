@@ -236,10 +236,13 @@ export function noteFactOf(
   return madeFact('note', data);
 }
 
-/** Make a consent fact only when its signature fits. */
+/**
+ * Make a consent fact only when its signature fits. The signature is over the
+ * list's identity; what the rules hold a fact to is the hash of entry 1, which
+ * is how they know a list.
+ */
 export async function consentFactOf(
-  user: e2ee.UserId,
-  identity: e2ee.Hash,
+  list: e2ee.DeviceList,
   role: Role,
   sign: e2ee.SignKey,
   seal: e2ee.SealKey,
@@ -248,10 +251,10 @@ export async function consentFactOf(
   const roleByte = role === 'app' ? 1 : 2;
   // Copied before the first wait: the caller may reuse its buffers.
   const signKey = e2ee.copyBytes(sign) as e2ee.SignKey;
-  const identityText = hashText(identity);
+  const first = hashText(list.entries[0].hash);
   const body = e2ee.concat(
-    user,
-    identity,
+    list.user,
+    list.identity,
     new Uint8Array([roleByte, 1]),
     signKey,
     seal,
@@ -261,7 +264,7 @@ export async function consentFactOf(
   if (!checked.ok) return null;
   const data: Consent = {
     device: uuidText(await e2ee.deviceId(signKey)),
-    identity: identityText,
+    identity: first,
   };
   return madeFact('consent', data);
 }

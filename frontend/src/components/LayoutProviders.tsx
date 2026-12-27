@@ -7,6 +7,7 @@ import { useNotificationSideEffects } from "../hooks/useNotificationSideEffects"
 import { useFriendRequestAlerts } from "../hooks/useFriendRequestAlerts";
 import { useVoicePresenceSounds } from "../hooks/useVoicePresenceSounds";
 import { useDmCallRingFeed } from "../data/dmCallRing";
+import { useE2eeEngine } from "../hooks/useE2eeEngine";
 
 /** Inner component that uses hooks requiring SocketHubProvider context */
 const LayoutHooksBridge: React.FC = () => {
@@ -24,6 +25,9 @@ const LayoutHooksBridge: React.FC = () => {
 
   // A new DM call rings its members for 30 s: the Lounge stage's absent tiles read "Calling…" meanwhile.
   useDmCallRingFeed();
+
+  // This browser's keys and device list for encrypted DMs, while the server has them on.
+  useE2eeEngine();
 
   return null;
 };
