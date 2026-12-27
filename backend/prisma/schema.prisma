@@ -599,7 +599,7 @@ model E2eeSendingKey {
 
   seals E2eeSealedKey[]
 
-  @@index([directMessageGroupId, userId, deviceId, createdAt])
+  @@index([directMessageGroupId, userId, deviceId, createdAt], map: "E2eeSendingKey_dm_user_device_createdAt_idx")
 }
 
 /// A sending key sealed to one device. Deleted with the key and with its
@@ -614,7 +614,7 @@ model E2eeSealedKey {
   sealed   Bytes
 
   @@id([keyRef, userId, deviceId])
-  @@index([userId, deviceId])
+  @@index([userId, deviceId, keyRef])
 }
 
 /// The handover note for one of a person's devices. Deleted with the account.

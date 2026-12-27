@@ -2,12 +2,16 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  HttpException,
+  HttpStatus,
   Injectable,
   Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { e2ee } from '@semaphore-chat/shared';
+import { E2eeDeviceStatus, Prisma } from '@prisma/client';
+import { assertNotBlockedInDm } from '@/common/utils/user-block.utils';
 import { DatabaseService } from '@/database/database.service';
 import {
   lockDirectMessageForE2ee,
@@ -15,7 +19,11 @@ import {
   type LockedE2eeListRow,
 } from './e2ee-lock.util';
 import { newestRecord } from './e2ee-dm.util';
-import { E2EE_MAX_MISSING_KEYS, E2EE_SEALED_KEY_BYTES } from './e2ee.constants';
+import {
+  E2EE_MAX_MISSING_KEYS,
+  E2EE_MAX_NEW_KEYS_PER_DAY,
+  E2EE_SEALED_KEY_BYTES,
+} from './e2ee.constants';
 import {
   EeHandoverDto,
   EeKeyDto,
@@ -27,10 +35,13 @@ import {
   PostEeKeySealsDto,
   PutEeHandoverDto,
 } from './e2ee-keys.dto';
-import { keyStaleException } from './e2ee.errors';
+import { keyStaleException, listConflictException } from './e2ee.errors';
 import { E2eeService } from './e2ee.service';
 
 const CLEANUP_BATCH = 100;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const ENTRY_KIND_REMOVE = 3;
+const ROLE_APP = 1;
 
 interface DecodedSeal {
   user: string;
@@ -43,11 +54,6 @@ interface ActiveEntry {
   deviceId: string;
   role: 'app' | 'recovery';
   sign: e2ee.SignKey;
-}
-
-interface HeadNow {
-  userId: string;
-  head: e2ee.Head;
 }
 
 function decodeBase64Url(value: string, field: string): Uint8Array {
@@ -117,7 +123,9 @@ export class E2eeKeysService {
 
   /**
    * Store a sending key's header and one seal for every active entry of both
-   * people's newest lists, under the DM, User and list locks.
+   * people's newest lists, under the DM, User and list locks. Refused between
+   * blocked people, and after E2EE_MAX_NEW_KEYS_PER_DAY new keys. A repeat of
+   * a stored key answers as before and stores nothing.
    */
   async postKeys(
     callerId: string,
@@ -131,64 +139,51 @@ export class E2eeKeysService {
     const callerBytes = userIdBytes(callerId);
     const seals = this.decodeSeals(dto.seals, 'seals');
 
-    return this.databaseService.$transaction(async (tx) => {
+    // Everything cheap comes before any list is read
+    const memberIds = await this.twoPersonDm(
+      this.databaseService,
+      dmId,
+      callerId,
+    );
+    await assertNotBlockedInDm(this.databaseService, callerId, dmId);
+    await this.requireDevice(
+      this.databaseService,
+      callerId,
+      sessionId,
+      deviceId,
+    );
+    const otherId = memberIds.find((id) => id !== callerId)!;
+
+    const lockDm = async (tx: Prisma.TransactionClient) => {
       if (!(await lockDirectMessageForE2ee(tx, dmId))) {
         throw new NotFoundException('Direct message not found');
       }
-      const group = await tx.directMessageGroup.findUnique({
-        where: { id: dmId },
-        select: { isGroup: true },
-      });
-      const members = await tx.directMessageGroupMember.findMany({
-        where: { groupId: dmId },
-        select: { userId: true },
-      });
-      if (!group) throw new NotFoundException('Direct message not found');
-      const memberIds = [
-        ...new Set(members.map((member) => member.userId)),
-      ].sort();
-      if (!memberIds.includes(callerId)) {
-        throw new NotFoundException('Direct message not found');
-      }
-      if (group.isGroup || memberIds.length !== 2) {
-        throw new BadRequestException(
-          'Encrypted keys need a two-person direct message',
-        );
-      }
-      const lists = await lockE2eeUsersAndLists(tx, memberIds);
-      if (lists === null) {
-        throw new BadRequestException('Both people need an account');
-      }
-      const otherId = memberIds.find((id) => id !== callerId);
-      if (otherId === undefined) {
-        throw new BadRequestException(
-          'Encrypted keys need a two-person direct message',
-        );
-      }
-      const callerRow = lists.get(callerId);
-      const otherRow = lists.get(otherId);
-      if (!callerRow || !otherRow) {
-        throw new BadRequestException('Both people need a device list');
-      }
-      const callerList = await this.readLockedList(callerRow);
-      const otherList = await this.readLockedList(otherRow);
-      const listsByUser = new Map<string, e2ee.DeviceList>([
-        [callerId, callerList],
-        [otherId, otherList],
-      ]);
-      const headsNow: HeadNow[] = memberIds.map((userId) => ({
+      await this.twoPersonDm(tx, dmId, callerId);
+    };
+    const stale = async (
+      tx: Prisma.TransactionClient,
+      rows: Map<string, LockedE2eeListRow>,
+    ) =>
+      keyStaleException(
+        memberIds.map((userId) => ({
+          userId,
+          head: e2ee.readHead(rows.get(userId)!.head)!,
+        })),
+        (await newestRecord(tx, dmId))?.number ?? 0,
+      );
+
+    const work = async (
+      tx: Prisma.TransactionClient,
+      listsByUser: Map<string, e2ee.DeviceList>,
+    ) => {
+      const callerList = listsByUser.get(callerId)!;
+      const otherList = listsByUser.get(otherId)!;
+      const headsNow = memberIds.map((userId) => ({
         userId,
         head: listsByUser.get(userId)!.head,
       }));
 
-      const deviceRow = await tx.e2eeDevice.findUnique({
-        where: { userId_id: { userId: callerId, id: deviceId } },
-      });
-      if (!deviceRow || deviceRow.sessionId !== sessionId) {
-        throw new BadRequestException(
-          'The session does not stand on this device',
-        );
-      }
+      await this.requireDevice(tx, callerId, sessionId, deviceId);
       const callerEntry = (await this.activeEntries(callerList)).find(
         (entry) => entry.deviceId === deviceId,
       );
@@ -208,7 +203,7 @@ export class E2eeKeysService {
           existing.userId === callerId &&
           existing.deviceId === deviceId &&
           e2ee.equal(existing.header, headerBytes) &&
-          this.sameSeals(existing.seals, seals)
+          this.sealsAgree(existing.seals, seals)
         ) {
           return this.storedDto(keyRef, headerBytes);
         }
@@ -291,6 +286,21 @@ export class E2eeKeysService {
         throw new BadRequestException('A seal is missing for an active device');
       }
 
+      const recent = await tx.e2eeSendingKey.count({
+        where: {
+          directMessageGroupId: dmId,
+          userId: callerId,
+          deviceId,
+          createdAt: { gt: new Date(Date.now() - DAY_MS) },
+        },
+      });
+      if (recent >= E2EE_MAX_NEW_KEYS_PER_DAY) {
+        throw new HttpException(
+          'Too many new sending keys in this direct message today',
+          HttpStatus.TOO_MANY_REQUESTS,
+        );
+      }
+
       await tx.e2eeSendingKey.create({
         data: {
           keyRef: Uint8Array.from(keyRef),
@@ -310,7 +320,15 @@ export class E2eeKeysService {
         })),
       });
       return this.storedDto(keyRef, headerBytes);
-    });
+    };
+
+    return this.withCheckedLists(
+      [callerId, otherId],
+      'Both people need a device list',
+      work,
+      stale,
+      lockDm,
+    );
   }
 
   /**
@@ -407,57 +425,39 @@ export class E2eeKeysService {
       });
     if (memberships.length === 0) return [];
 
-    const baseWhere = {
-      directMessageGroupId: {
-        in: [...new Set(memberships.map((row) => row.groupId))],
-      },
-      AND: [
-        {
-          seals: {
-            some: { userId: callerId, deviceId: { in: activeIds } },
-          },
-        },
-        { seals: { none: { userId: callerId, deviceId: targetId } } },
-      ],
-    };
-    const limit = query.limit ?? E2EE_MAX_MISSING_KEYS;
-    const select = { keyRef: true, header: true } as const;
-    let rows: Array<{ keyRef: Uint8Array; header: Uint8Array }>;
-    if (query.before === undefined) {
-      rows = await this.databaseService.e2eeSendingKey.findMany({
-        where: baseWhere,
-        orderBy: [{ createdAt: 'desc' }, { keyRef: 'asc' }],
-        take: limit,
-        select,
-      });
-    } else {
-      const cursorRef = decodeKeyRef(query.before);
+    let after = Prisma.empty;
+    if (query.before !== undefined) {
+      const cursorRef = Uint8Array.from(decodeKeyRef(query.before));
       const cursor = await this.databaseService.e2eeSendingKey.findUnique({
-        where: { keyRef: Uint8Array.from(cursorRef) },
-        select: { createdAt: true, keyRef: true },
+        where: { keyRef: cursorRef },
+        select: { keyRef: true },
       });
       if (!cursor) {
         throw new BadRequestException('Unknown key ref for before');
       }
-      const equal = await this.databaseService.e2eeSendingKey.findMany({
-        where: { ...baseWhere, createdAt: cursor.createdAt },
-        orderBy: { keyRef: 'asc' },
-        select,
-      });
-      const afterEqual = equal
-        .filter((row) => e2ee.compareBytes(row.keyRef, cursor.keyRef) > 0)
-        .slice(0, limit);
-      const older =
-        afterEqual.length >= limit
-          ? []
-          : await this.databaseService.e2eeSendingKey.findMany({
-              where: { ...baseWhere, createdAt: { lt: cursor.createdAt } },
-              orderBy: [{ createdAt: 'desc' }, { keyRef: 'asc' }],
-              take: limit - afterEqual.length,
-              select,
-            });
-      rows = [...afterEqual, ...older];
+      // The cursor's time stays in the database, so no time zone is involved
+      const cursorTime = Prisma.sql`(SELECT c."createdAt" FROM "E2eeSendingKey" c WHERE c."keyRef" = ${cursorRef})`;
+      after = Prisma.sql`AND (k."createdAt" < ${cursorTime}
+        OR (k."createdAt" = ${cursorTime} AND k."keyRef" > ${cursorRef}))`;
     }
+    const dmIds = [...new Set(memberships.map((row) => row.groupId))];
+    // One seal looked up per key, through the primary key or the
+    // (userId, deviceId, keyRef) index. As a NOT EXISTS, Postgres can turn it
+    // into a walk over all of the device's seals for every key.
+    const rows = await this.databaseService.$queryRaw<
+      Array<{ keyRef: Uint8Array; header: Uint8Array }>
+    >`
+      SELECT k."keyRef", k."header" FROM "E2eeSendingKey" k
+      WHERE k."directMessageGroupId" IN (${Prisma.join(dmIds)})
+        AND (SELECT true FROM "E2eeSealedKey" s
+             WHERE s."keyRef" = k."keyRef" AND s."userId" = ${callerId}
+               AND s."deviceId" = ${targetId}) IS NULL
+        AND EXISTS (SELECT 1 FROM "E2eeSealedKey" a
+             WHERE a."keyRef" = k."keyRef" AND a."userId" = ${callerId}
+               AND a."deviceId" IN (${Prisma.join(activeIds)}))
+        ${after}
+      ORDER BY k."createdAt" DESC, k."keyRef" ASC
+      LIMIT ${query.limit ?? E2EE_MAX_MISSING_KEYS}`;
     return rows.map((row) => ({
       ref: e2ee.bytesToBase64Url(row.keyRef),
       header: e2ee.bytesToBase64Url(row.header),
@@ -483,36 +483,19 @@ export class E2eeKeysService {
       throw new BadRequestException('A key ref is listed twice');
     }
 
-    return this.databaseService.$transaction(async (tx) => {
-      const lists = await lockE2eeUsersAndLists(tx, [callerId]);
-      if (lists === null) throw new NotFoundException('User not found');
-      const listRow = lists.get(callerId);
-      if (!listRow) throw new BadRequestException('No device list');
-      const list = await this.readLockedList(listRow);
-      const active = await this.activeEntries(list);
+    await this.requireSessionDevice(this.databaseService, callerId, sessionId);
+
+    const work = async (
+      tx: Prisma.TransactionClient,
+      lists: Map<string, e2ee.DeviceList>,
+    ) => {
+      const active = await this.activeEntries(lists.get(callerId)!);
       if (!active.some((entry) => entry.deviceId === targetId)) {
         throw new BadRequestException(
           'The target device is not active on the caller list',
         );
       }
-      const sessionRow = await tx.e2eeDevice.findFirst({
-        where: { userId: callerId, sessionId },
-        orderBy: { createdAt: 'desc' },
-      });
-      const sessionDevice =
-        sessionRow === null
-          ? undefined
-          : active.find(
-              (entry) =>
-                entry.role === 'app' &&
-                entry.deviceId === sessionRow.id &&
-                e2ee.equal(entry.sign, sessionRow.signKey),
-            );
-      if (!sessionRow || !sessionDevice) {
-        throw new BadRequestException(
-          'The session device is not an active app on the caller list',
-        );
-      }
+      await this.activeSessionDevice(tx, callerId, sessionId, active);
 
       const keys = await tx.e2eeSendingKey.findMany({
         where: {
@@ -574,7 +557,25 @@ export class E2eeKeysService {
         }
         return { ref: item.ref, status: 'stored' as const };
       });
-    });
+    };
+
+    try {
+      return await this.withCheckedLists(
+        [callerId],
+        'No device list',
+        work,
+        this.staleOwnList(callerId),
+      );
+    } catch (error) {
+      // A key's DM was deleted between reading the key and storing its seal
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2003'
+      ) {
+        throw new NotFoundException('Direct message not found');
+      }
+      throw error;
+    }
   }
 
   /** Delete the seal of the caller's own current session device. */
@@ -626,29 +627,23 @@ export class E2eeKeysService {
     const noteBytes = decodeBase64Url(dto.note, 'note');
     const callerBytes = userIdBytes(callerId);
 
-    return this.databaseService.$transaction(async (tx) => {
-      const lists = await lockE2eeUsersAndLists(tx, [callerId]);
-      if (lists === null) throw new NotFoundException('User not found');
-      const listRow = lists.get(callerId);
-      if (!listRow) throw new BadRequestException('No device list');
-      const list = await this.readLockedList(listRow);
+    await this.requireSessionDevice(this.databaseService, callerId, sessionId);
+
+    const work = async (
+      tx: Prisma.TransactionClient,
+      lists: Map<string, e2ee.DeviceList>,
+    ) => {
+      const list = lists.get(callerId)!;
       const active = await this.activeEntries(list);
-      const sessionRow = await tx.e2eeDevice.findFirst({
-        where: { userId: callerId, sessionId },
-        orderBy: { createdAt: 'desc' },
-      });
-      const sessionDevice =
-        sessionRow === null
-          ? undefined
-          : active.find(
-              (entry) =>
-                entry.role === 'app' &&
-                entry.deviceId === sessionRow.id &&
-                e2ee.equal(entry.sign, sessionRow.signKey),
-            );
-      if (!sessionRow || !sessionDevice) {
+      const sessionRow = await this.activeSessionDevice(
+        tx,
+        callerId,
+        sessionId,
+        active,
+      );
+      if (!active.some((entry) => entry.deviceId === receiverId)) {
         throw new BadRequestException(
-          'The session device is not an active app on the caller list',
+          'The device is not active on the caller list',
         );
       }
       const added = await e2ee.findNoteAddEntry(list, receiverBytes);
@@ -699,7 +694,14 @@ export class E2eeKeysService {
         },
       });
       return handoverToDto(created);
-    });
+    };
+
+    return this.withCheckedLists(
+      [callerId],
+      'No device list',
+      work,
+      this.staleOwnList(callerId),
+    );
   }
 
   /** Read the handover note of the caller's own current session device. */
@@ -726,25 +728,22 @@ export class E2eeKeysService {
   }
 
   /**
-   * Daily clean-up: drops waiting devices whose session is gone, seals of
-   * entries removed on the newest list (never of a list started over), and
-   * handover notes of removed devices. Unused keys are kept.
+   * Daily clean-up: drops waiting devices whose session is gone, and seals of
+   * devices removed on any of a person's lists unless active on the newest
+   * one. Devices active when a list was started over keep their seals. Notes
+   * go with the list change itself. Unused keys are kept.
    */
   @Cron(CronExpression.EVERY_DAY_AT_5AM)
   async cleanupE2ee(): Promise<void> {
     const waiting = await this.e2eeService.cleanWaitingDevices();
-    const removed = await this.cleanRemovedDevices();
+    const seals = await this.cleanRemovedSeals();
     this.logger.log(
-      `Cleaned up ${waiting} waiting device(s), ${removed.seals} removed seal(s) and ${removed.notes} handover note(s)`,
+      `Cleaned up ${waiting} waiting device(s) and ${seals} removed seal(s)`,
     );
   }
 
-  private async cleanRemovedDevices(): Promise<{
-    seals: number;
-    notes: number;
-  }> {
+  private async cleanRemovedSeals(): Promise<number> {
     let seals = 0;
-    let notes = 0;
     let damaged = 0;
     let cursor: string | undefined;
     for (;;) {
@@ -762,28 +761,37 @@ export class E2eeKeysService {
         orderBy: [{ userId: 'asc' }, { generation: 'desc' }],
         select: { userId: true, generation: true, entries: true },
       });
-      const newest = new Map<string, Uint8Array>();
+      const listsByUser = new Map<string, Uint8Array[]>();
       for (const row of rows) {
-        if (!newest.has(row.userId)) newest.set(row.userId, row.entries);
+        const lists = listsByUser.get(row.userId) ?? [];
+        lists.push(row.entries);
+        listsByUser.set(row.userId, lists);
       }
-      for (const [userId, entries] of newest) {
-        const read = await e2ee.readList(userIdBytes(userId), entries);
-        if ('outcome' in read) {
+      for (const [userId, [newestBytes, ...olderBytes]] of listsByUser) {
+        const user = userIdBytes(userId);
+        const newest = await e2ee.readList(user, newestBytes);
+        // Without the newest list it is unknown which devices are active
+        if ('outcome' in newest) {
           damaged++;
           continue;
         }
-        const removed = await this.removedDeviceIds(read);
-        if (removed.length === 0) continue;
-        const [sealResult, noteResult] = await Promise.all([
-          this.databaseService.e2eeSealedKey.deleteMany({
-            where: { userId, deviceId: { in: removed } },
-          }),
-          this.databaseService.e2eeHandover.deleteMany({
-            where: { userId, deviceId: { in: removed } },
-          }),
-        ]);
-        seals += sealResult.count;
-        notes += noteResult.count;
+        const removed = new Set(await this.removedDeviceIds(newest));
+        for (const bytes of olderBytes) {
+          const older = await e2ee.readList(user, bytes);
+          if ('outcome' in older) {
+            damaged++;
+            continue;
+          }
+          for (const id of await this.removedDeviceIds(older)) removed.add(id);
+        }
+        for (const entry of await this.activeEntries(newest)) {
+          removed.delete(entry.deviceId);
+        }
+        if (removed.size === 0) continue;
+        const result = await this.databaseService.e2eeSealedKey.deleteMany({
+          where: { userId, deviceId: { in: [...removed] } },
+        });
+        seals += result.count;
       }
       cursor = userIds[userIds.length - 1];
       if (users.length < CLEANUP_BATCH) break;
@@ -791,7 +799,168 @@ export class E2eeKeysService {
     if (damaged > 0) {
       this.logger.warn(`Skipped ${damaged} damaged device list(s)`);
     }
-    return { seals, notes };
+    return seals;
+  }
+
+  /** The members of a two-person DM the caller is in. */
+  private async twoPersonDm(
+    client: Prisma.TransactionClient,
+    dmId: string,
+    callerId: string,
+  ): Promise<string[]> {
+    const group = await client.directMessageGroup.findUnique({
+      where: { id: dmId },
+      select: { isGroup: true },
+    });
+    const members = await client.directMessageGroupMember.findMany({
+      where: { groupId: dmId },
+      select: { userId: true },
+    });
+    const memberIds = [...new Set(members.map((member) => member.userId))].sort();
+    if (!group || !memberIds.includes(callerId)) {
+      throw new NotFoundException('Direct message not found');
+    }
+    if (group.isGroup || memberIds.length !== 2) {
+      throw new BadRequestException(
+        'Encrypted keys need a two-person direct message',
+      );
+    }
+    return memberIds;
+  }
+
+  /** The named device is a listed app device and the session stands on it. */
+  private async requireDevice(
+    client: Prisma.TransactionClient,
+    userId: string,
+    sessionId: string,
+    deviceId: string,
+  ): Promise<void> {
+    const row = await client.e2eeDevice.findUnique({
+      where: { userId_id: { userId, id: deviceId } },
+    });
+    if (!row || row.sessionId !== sessionId) {
+      throw new BadRequestException('The session does not stand on this device');
+    }
+    if (row.role !== ROLE_APP || row.status !== E2eeDeviceStatus.LISTED) {
+      throw new BadRequestException(
+        'The device is not an active app on the caller list',
+      );
+    }
+  }
+
+  /** The session's device row, if it is a listed app device. */
+  private async requireSessionDevice(
+    client: Prisma.TransactionClient,
+    userId: string,
+    sessionId: string,
+  ): Promise<{ id: string; signKey: Uint8Array }> {
+    const row = await client.e2eeDevice.findFirst({
+      where: { userId, sessionId },
+      orderBy: { createdAt: 'desc' },
+    });
+    if (
+      !row ||
+      row.role !== ROLE_APP ||
+      row.status !== E2eeDeviceStatus.LISTED
+    ) {
+      throw this.notAnActiveSessionDevice();
+    }
+    return row;
+  }
+
+  /** The same, and the signed list has that device with that sign key. */
+  private async activeSessionDevice(
+    client: Prisma.TransactionClient,
+    userId: string,
+    sessionId: string,
+    active: ActiveEntry[],
+  ): Promise<{ id: string; signKey: Uint8Array }> {
+    const row = await this.requireSessionDevice(client, userId, sessionId);
+    const listed = active.some(
+      (entry) =>
+        entry.role === 'app' &&
+        entry.deviceId === row.id &&
+        e2ee.equal(entry.sign, row.signKey),
+    );
+    if (!listed) throw this.notAnActiveSessionDevice();
+    return row;
+  }
+
+  private notAnActiveSessionDevice(): BadRequestException {
+    return new BadRequestException(
+      'The session device is not an active app on the caller list',
+    );
+  }
+
+  private staleOwnList(userId: string) {
+    return (
+      _tx: Prisma.TransactionClient,
+      rows: Map<string, LockedE2eeListRow>,
+    ) => {
+      const row = rows.get(userId)!;
+      return Promise.resolve(
+        listConflictException(
+          userId,
+          Number(row.generation),
+          e2ee.readHead(row.head)!,
+        ),
+      );
+    };
+  }
+
+  /**
+   * Run `work` in a transaction that holds the people's User and list rows.
+   * Their lists are read and every signature checked before it, so no lock is
+   * held for that. A list that changed in between is read once more; if it
+   * changed again, `stale` is the answer.
+   */
+  private async withCheckedLists<T>(
+    userIds: string[],
+    noList: string,
+    work: (
+      tx: Prisma.TransactionClient,
+      lists: Map<string, e2ee.DeviceList>,
+    ) => Promise<T>,
+    stale: (
+      tx: Prisma.TransactionClient,
+      rows: Map<string, LockedE2eeListRow>,
+    ) => Promise<Error>,
+    lockFirst?: (tx: Prisma.TransactionClient) => Promise<void>,
+  ): Promise<T> {
+    for (let attempt = 1; ; attempt++) {
+      const checked = new Map<string, e2ee.DeviceList>();
+      for (const userId of userIds) {
+        const row = await this.databaseService.e2eeDeviceList.findFirst({
+          where: { userId },
+          orderBy: { generation: 'desc' },
+        });
+        if (!row) throw new BadRequestException(noList);
+        checked.set(userId, await this.readStoredList(userId, row.entries));
+      }
+      const outcome = await this.databaseService.$transaction(async (tx) => {
+        await lockFirst?.(tx);
+        const locked = await lockE2eeUsersAndLists(tx, userIds);
+        if (locked === null) throw new NotFoundException('User not found');
+        const rows = new Map<string, LockedE2eeListRow>();
+        for (const [userId, row] of locked) {
+          if (!row) throw new BadRequestException(noList);
+          rows.set(userId, row);
+        }
+        const changed = userIds.some(
+          (userId) =>
+            !e2ee.equal(
+              e2ee.headBytes(checked.get(userId)!.head),
+              rows.get(userId)!.head,
+            ),
+        );
+        if (changed) {
+          if (attempt > 1) throw await stale(tx, rows);
+          return null;
+        }
+        return { value: await work(tx, checked) };
+      });
+      if (outcome) return outcome.value;
+    }
   }
 
   private decodeSeals(
@@ -806,17 +975,18 @@ export class E2eeKeysService {
     });
   }
 
-  private sameSeals(
+  /** Whether every seal that is both stored and sent is the same. */
+  private sealsAgree(
     stored: Array<{ userId: string; deviceId: string; sealed: Uint8Array }>,
     incoming: DecodedSeal[],
   ): boolean {
-    if (stored.length !== incoming.length) return false;
-    const byKey = new Map(incoming.map((seal) => [seal.key, seal.sealed]));
-    for (const row of stored) {
-      const bytes = byKey.get(`${row.userId}:${row.deviceId}`);
-      if (bytes === undefined || !e2ee.equal(row.sealed, bytes)) return false;
-    }
-    return true;
+    const byKey = new Map(
+      stored.map((row) => [`${row.userId}:${row.deviceId}`, row.sealed]),
+    );
+    return incoming.every((seal) => {
+      const kept = byKey.get(seal.key);
+      return kept === undefined || e2ee.equal(kept, seal.sealed);
+    });
   }
 
   private storedDto(keyRef: e2ee.Hash, header: Uint8Array): EeKeyStoredDto {
@@ -840,12 +1010,6 @@ export class E2eeKeysService {
     return read;
   }
 
-  private async readLockedList(
-    row: LockedE2eeListRow,
-  ): Promise<e2ee.DeviceList> {
-    return this.readStoredList(row.userId, row.entries);
-  }
-
   private async activeEntries(list: e2ee.DeviceList): Promise<ActiveEntry[]> {
     const out: ActiveEntry[] = [];
     for (const active of list.active) {
@@ -859,12 +1023,9 @@ export class E2eeKeysService {
   private async removedDeviceIds(list: e2ee.DeviceList): Promise<string[]> {
     const out: string[] = [];
     for (const entry of list.entries) {
-      const raw = entry.bytes;
-      if (raw[3] !== 3) continue;
-      const sign = e2ee.checkSignKey(raw.subarray(46, 78));
-      if (!sign.ok) continue;
-      const id = e2ee.bytesToUuid(await e2ee.deviceId(sign.key));
-      if (id !== null && !out.includes(id)) out.push(id);
+      if (entry.kind !== ENTRY_KIND_REMOVE) continue;
+      const id = e2ee.bytesToUuid(await e2ee.deviceId(entry.subject));
+      if (id !== null) out.push(id);
     }
     return out;
   }

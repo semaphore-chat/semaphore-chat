@@ -44,10 +44,10 @@ CREATE TABLE "DmEncryptionChange" (
 );
 
 -- CreateIndex
-CREATE INDEX "E2eeSendingKey_directMessageGroupId_userId_deviceId_createdAt_idx" ON "E2eeSendingKey"("directMessageGroupId", "userId", "deviceId", "createdAt");
+CREATE INDEX "E2eeSendingKey_dm_user_device_createdAt_idx" ON "E2eeSendingKey"("directMessageGroupId", "userId", "deviceId", "createdAt");
 
 -- CreateIndex
-CREATE INDEX "E2eeSealedKey_userId_deviceId_idx" ON "E2eeSealedKey"("userId", "deviceId");
+CREATE INDEX "E2eeSealedKey_userId_deviceId_keyRef_idx" ON "E2eeSealedKey"("userId", "deviceId", "keyRef");
 
 -- AddForeignKey
 ALTER TABLE "E2eeSendingKey" ADD CONSTRAINT "E2eeSendingKey_directMessageGroupId_fkey" FOREIGN KEY ("directMessageGroupId") REFERENCES "DirectMessageGroup"("id") ON DELETE CASCADE ON UPDATE CASCADE;

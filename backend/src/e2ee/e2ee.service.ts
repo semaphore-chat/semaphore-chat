@@ -1125,6 +1125,19 @@ export class E2eeService {
       await tx.e2eeDevice.createMany({ data: created });
     }
 
+    // A note names the add entry it was made for. A removed device, or a new
+    // list, leaves it naming nothing, so it must not hold the place
+    const removedIds = [...after]
+      .filter(([, state]) => state.status === E2eeDeviceStatus.REMOVED)
+      .map(([id]) => id);
+    if (options.replacing || removedIds.length > 0) {
+      await tx.e2eeHandover.deleteMany({
+        where: options.replacing
+          ? { userId }
+          : { userId, deviceId: { in: removedIds } },
+      });
+    }
+
     // Rows the entries don't speak of
     const untouched = { userId, id: { notIn: [...after.keys()] } };
     if (options.replacing) {

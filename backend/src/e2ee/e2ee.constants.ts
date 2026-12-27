@@ -30,6 +30,8 @@ export const E2EE_MAX_NOTE_B64_LENGTH = Math.ceil(
 export const E2EE_MAX_KEY_REFS = 100;
 export const E2EE_MAX_KEY_SEALS = 300;
 export const E2EE_MAX_MISSING_KEYS = 300;
+/** New sending keys of one device in one DM, in 24 hours. */
+export const E2EE_MAX_NEW_KEYS_PER_DAY = 100;
 /** At most 10 app devices and 1 recovery key per person. */
 export const E2EE_MAX_SEALS_PER_KEY = 22;
 
