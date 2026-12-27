@@ -160,7 +160,7 @@ export class DeviceEngine {
   };
 
   start(): void {
-    if (this.running === null) this.running = this.lead();
+    if (this.running === null) this.running = this.lead().finally(() => this.dropCommands());
   }
 
   /** Resolves once nothing runs anymore and the lock is free. */
@@ -210,7 +210,9 @@ export class DeviceEngine {
   }
 
   private command(work: () => Promise<Answer | null>): Promise<Answer | null> {
-    if (this.stopping.signal.aborted || this.snapshot.phase === 'follower') {
+    const { phase, why } = this.snapshot;
+    // No loop here to take it
+    if (this.stopping.signal.aborted || phase === 'follower' || why === 'no_web_locks') {
       return Promise.resolve(null);
     }
     return new Promise((resolve, reject) => {
@@ -300,10 +302,12 @@ export class DeviceEngine {
         this.fail('open');
       }
     }
-    for (const command of this.commands.splice(0)) {
-      this.state = null;
-      await command().catch(() => {});
-    }
+  }
+
+  /** Taps nothing will take anymore are answered with null. */
+  private async dropCommands(): Promise<void> {
+    this.state = null;
+    for (const command of this.commands.splice(0)) await command().catch(() => {});
   }
 
   private async turn(): Promise<void> {
@@ -389,7 +393,6 @@ export class DeviceEngine {
       return;
     }
     await this.reload();
-    this.retries.delete('open');
     this.needSync = true;
   }
 
@@ -492,6 +495,7 @@ export class DeviceEngine {
       await this.readWaiting(me.devices);
     }
     this.retries.delete('sync');
+    this.retries.delete('open');
     return true;
   }
 
