@@ -233,6 +233,11 @@ export class SoundboardSoundPlayedPayloadDto {
   emoji: string | null;
   @ApiProperty({ enum: ['event', 'track'] })
   carrier: 'event' | 'track';
+  /** True for a member's entrance sound; sent only when true. */
+  @ApiPropertyOptional({
+    description: 'Set when the server plays it on a join, not a press.',
+  })
+  entrance?: boolean;
 }
 
 /**

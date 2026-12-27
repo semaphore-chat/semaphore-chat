@@ -300,6 +300,10 @@ export type UserNotificationSettingsDto = {
 export type SoundboardSoundPlayedPayloadDto = {
     emoji: string | null;
     carrier: 'event' | 'track';
+    /**
+     * Set when the server plays it on a join, not a press.
+     */
+    entrance?: boolean;
     playId: string;
     channelId: string;
     communityId: string;
@@ -307,6 +311,15 @@ export type SoundboardSoundPlayedPayloadDto = {
     soundId: string;
     fileId: string;
     name: string;
+};
+
+export type EntranceSoundDto = {
+    soundId: string | null;
+    communityId: string;
+    /**
+     * The row is still here, but the sound it picked was deleted.
+     */
+    soundDeleted: boolean;
 };
 
 export type NewMessagePayloadDto = {

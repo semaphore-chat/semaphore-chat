@@ -17,3 +17,11 @@ export interface VoiceUserLeftEvent {
   userId: string;
   channelId: string;
 }
+
+export const VOICE_USER_JOINED = 'voice.user.joined';
+
+/** Emitted when a person really joins a voice channel. */
+export interface VoiceUserJoinedEvent {
+  userId: string;
+  channelId: string;
+}

@@ -168,7 +168,7 @@ fn every_contract_server_event_has_a_variant() {
     let contract: Value =
         serde_json::from_str(SOCKET_EVENTS).expect("socket-events.json is valid JSON");
     let server = contract["server"].as_object().expect("a server object");
-    assert_eq!(server.len(), 86, "the contract pins 86 server events");
+    assert_eq!(server.len(), 87, "the contract pins 87 server events");
 
     for name in server.keys() {
         let decoded = ServerEvent::decode(name, Value::Null);

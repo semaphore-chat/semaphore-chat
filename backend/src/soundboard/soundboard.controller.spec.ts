@@ -3,11 +3,13 @@ import type { Mocked } from '@suites/doubles.jest';
 import { SoundboardController } from './soundboard.controller';
 import { SoundboardService } from './soundboard.service';
 import { SoundboardPlayService } from './soundboard-play.service';
+import { EntranceSoundSettingsService } from './entrance-sound-settings.service';
 import type { AuthenticatedRequest } from '@/types';
 
 describe('SoundboardController', () => {
   let controller: SoundboardController;
   let service: Mocked<SoundboardService>;
+  let entranceService: Mocked<EntranceSoundSettingsService>;
 
   const communityId = 'comm-1';
   const mockSound = {
@@ -26,6 +28,7 @@ describe('SoundboardController', () => {
 
     controller = unit;
     service = unitRef.get(SoundboardService);
+    entranceService = unitRef.get(EntranceSoundSettingsService);
   });
 
   afterEach(() => {
@@ -66,6 +69,30 @@ describe('SoundboardController', () => {
     await controller.deleteSound(communityId, 'sound-1');
 
     expect(service.deleteSound).toHaveBeenCalledWith(communityId, 'sound-1');
+  });
+
+  it('getEntranceSound and setEntranceSound act as the caller', async () => {
+    const dto = { communityId, soundId: 'sound-1', soundDeleted: false };
+    entranceService.getEntranceSound = jest.fn().mockResolvedValue(dto);
+    entranceService.setEntranceSound = jest.fn().mockResolvedValue(dto);
+    const req = { user: { id: 'user-1' } } as AuthenticatedRequest;
+
+    await expect(
+      controller.getEntranceSound(communityId, req),
+    ).resolves.toEqual(dto);
+    await expect(
+      controller.setEntranceSound(communityId, { soundId: 'sound-1' }, req),
+    ).resolves.toEqual(dto);
+
+    expect(entranceService.getEntranceSound).toHaveBeenCalledWith(
+      'user-1',
+      communityId,
+    );
+    expect(entranceService.setEntranceSound).toHaveBeenCalledWith(
+      'user-1',
+      communityId,
+      'sound-1',
+    );
   });
 
   it('playSound and stopSound act as the caller', async () => {

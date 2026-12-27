@@ -2,6 +2,7 @@ import {
   Controller,
   Get,
   Post,
+  Put,
   Delete,
   Body,
   Param,
@@ -11,6 +12,7 @@ import {
   ParseUUIDPipe,
 } from '@nestjs/common';
 import { ApiOkResponse, ApiCreatedResponse } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import { JwtAuthGuard } from '@/auth/jwt-auth.guard';
 import { RbacGuard } from '@/auth/rbac.guard';
 import { RequiredActions } from '@/auth/rbac-action.decorator';
@@ -23,6 +25,11 @@ import { RbacActions } from '@prisma/client';
 import { AuthenticatedRequest } from '@/types';
 import { SoundboardService } from './soundboard.service';
 import { SoundboardPlayService } from './soundboard-play.service';
+import { EntranceSoundSettingsService } from './entrance-sound-settings.service';
+import {
+  EntranceSoundDto,
+  SetEntranceSoundDto,
+} from './dto/entrance-sound.dto';
 import {
   PlaySoundboardSoundDto,
   StopSoundboardSoundDto,
@@ -37,6 +44,7 @@ export class SoundboardController {
   constructor(
     private readonly soundboardService: SoundboardService,
     private readonly soundboardPlayService: SoundboardPlayService,
+    private readonly entranceSoundSettingsService: EntranceSoundSettingsService,
   ) {}
 
   /**
@@ -94,6 +102,50 @@ export class SoundboardController {
     @Param('communityId', ParseUUIDPipe) communityId: string,
   ): Promise<SoundboardSoundDto[]> {
     return this.soundboardService.listCommunitySounds(communityId);
+  }
+
+  /** The caller's own entrance sound in a community. */
+  @Get('community/:communityId/entrance')
+  @ApiOkResponse({ type: EntranceSoundDto })
+  @RequiredActions(RbacActions.READ_COMMUNITY)
+  @RbacResource({
+    type: RbacResourceType.COMMUNITY,
+    idKey: 'communityId',
+    source: ResourceIdSource.PARAM,
+  })
+  async getEntranceSound(
+    @Param('communityId', ParseUUIDPipe) communityId: string,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<EntranceSoundDto> {
+    return this.entranceSoundSettingsService.getEntranceSound(
+      req.user.id,
+      communityId,
+    );
+  }
+
+  /**
+   * Pick the caller's entrance sound, or null for none. Picking a sound needs
+   * the soundboard right; clearing one does not.
+   */
+  @Put('community/:communityId/entrance')
+  @Throttle({ long: { limit: 10, ttl: 60000 } })
+  @ApiOkResponse({ type: EntranceSoundDto })
+  @RequiredActions(RbacActions.READ_COMMUNITY)
+  @RbacResource({
+    type: RbacResourceType.COMMUNITY,
+    idKey: 'communityId',
+    source: ResourceIdSource.PARAM,
+  })
+  async setEntranceSound(
+    @Param('communityId', ParseUUIDPipe) communityId: string,
+    @Body() dto: SetEntranceSoundDto,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<EntranceSoundDto> {
+    return this.entranceSoundSettingsService.setEntranceSound(
+      req.user.id,
+      communityId,
+      dto.soundId,
+    );
   }
 
   /**

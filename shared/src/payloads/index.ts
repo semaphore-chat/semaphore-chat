@@ -21,6 +21,7 @@ export {
   type VoiceChannelUserUpdatedPayload,
   type SoundboardSoundPlayedPayload,
   type SoundboardSoundStoppedPayload,
+  type EntranceSoundPayload,
   type DmVoiceCallStartedPayload,
   type DmVoiceUserJoinedPayload,
   type DmVoiceUserLeftPayload,
