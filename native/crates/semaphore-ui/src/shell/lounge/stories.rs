@@ -441,6 +441,8 @@ struct Members {
 
 #[derive(Clone)]
 struct Scene {
+    /// The server, by its place in the list, whose menu is open in "All".
+    server_menu: Option<usize>,
     mode: Mode,
     communities: Vec<Community>,
     current: DockCurrent,
@@ -494,6 +496,8 @@ fn several(count: usize, states: &[Option<&str>], long: bool) -> ServersView {
                     index,
                 },
                 username: (state != Some("Signed out")).then(|| "alexk".into()),
+                notifications: index != 1,
+                signed_out: state == Some("Signed out"),
                 state: state.map(str::to_owned),
                 communities: if state == Some("Signed out") {
                     Vec::new()
@@ -544,6 +548,7 @@ fn several(count: usize, states: &[Option<&str>], long: bool) -> ServersView {
 
 fn base() -> Scene {
     Scene {
+        server_menu: None,
         servers: None,
         mode: Mode::Dark,
         communities: mockup(5),
@@ -855,6 +860,12 @@ impl Render for Demo {
             .phone_foot(range.is_phone())
             .notification_count(s.notifications)
             .on_close(close);
+            let id =
+                |index: usize| ServerId::try_from(format!("{:016x}", index + 1)).expect("an id");
+            sheet = sheet.server_menus(s.server_menu.map(id), |_, _, _| {}, |_, _, _, _| {});
+            if servers.is_none() {
+                sheet = sheet.sole_server(Some((id(0), true)));
+            }
             if let Some(servers) = servers {
                 let on_screen = servers.groups[0].server.clone();
                 sheet = sheet.groups(servers.groups, on_screen);
@@ -1001,6 +1012,24 @@ pub fn stories() -> Vec<Story> {
                 ..sheet()
             }
         ),
+        story!("all-communities-sheet-servers-five", || Scene {
+            servers: Some(several(5, &[], false)),
+            ..sheet()
+        }),
+        story!("all-communities-sheet-server-menu", || Scene {
+            servers: Some(several(2, &[], false)),
+            server_menu: Some(1),
+            ..sheet()
+        }),
+        story!("all-communities-sheet-server-menu-signed-out", || Scene {
+            servers: Some(several(2, &[Some("Signed out")], false)),
+            server_menu: Some(0),
+            ..sheet()
+        }),
+        story!("all-communities-sheet-one-server-menu", || Scene {
+            server_menu: Some(0),
+            ..sheet()
+        }),
         // The "All communities" sheet (`AllCommunitiesSheet.stories.tsx`).
         story!("all-communities-sheet-twelve", sheet),
         story!("all-communities-sheet-twelve-light", || Scene {

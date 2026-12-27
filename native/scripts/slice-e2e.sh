@@ -140,7 +140,13 @@ built_ms="$(date +%s%3N)"
 target="${CARGO_TARGET_DIR:-target}/debug"
 
 server_pid=""
+second_pid=""
 stop_server() {
+  if [ -n "$second_pid" ]; then
+    kill "$second_pid" 2>/dev/null || true
+    wait "$second_pid" 2>/dev/null || true
+    second_pid=""
+  fi
   if [ -n "$server_pid" ]; then
     kill "$server_pid" 2>/dev/null || true
     wait "$server_pid" 2>/dev/null || true
@@ -148,6 +154,20 @@ stop_server() {
   fi
 }
 trap stop_server EXIT INT TERM
+
+# The other server of w31-servers.steps: the same ids, on port 4000 as the steps say.
+start_second_server() {
+  local log="$1"
+  "$target/fake-server" --scenario "$scenario" --second --port 4000 >"$log" 2>&1 &
+  second_pid=$!
+  for _ in $(seq 1 200); do
+    if grep -q 'listening on' "$log"; then return 0; fi
+    if ! kill -0 "$second_pid" 2>/dev/null; then cat "$log" >&2; return 1; fi
+    sleep 0.05
+  done
+  echo "slice-e2e: the second fake server never said it was listening" >&2
+  return 1
+}
 
 start_server() {
   local log="$1"
@@ -182,6 +202,10 @@ for suite in "${suites[@]}"; do
     rm -rf "$dir"
     mkdir -p "$dir"
     start_server "$dir/fake-server.log"
+    if [ "$(basename "$steps" .steps)" = w31-servers ]; then
+      # Its address is written in the steps file.
+      start_second_server "$dir/fake-server-second.log"
+    fi
     echo "== run $run" >&2
     run_started="$(date +%s%3N)"
     # The rig's own log (the app's, at SEMAPHORE_LOG) lands in the run directory too: it is where

@@ -61,12 +61,18 @@ pub(super) struct Seat {
     _subscription: Subscription,
 }
 
+type Heard = Arc<Mutex<Vec<(ServerId, Arc<Core>)>>>;
+
 /// What the app keeps about its servers together.
 #[derive(Default)]
 pub(super) struct Several {
     parked: Vec<Seat>,
     /// Every server, in the list's order.
     pub(super) order: Vec<ServerId>,
+    /// The server a removal is under way for.
+    pub(super) removing: Option<ServerId>,
+    /// A link from outside that waits for that removal.
+    pub(super) held_link: Option<(String, DeepLink)>,
     /// The list's names and saved communities, for a server that hasn't listed its own.
     listed: Vec<servers::ServerEntry>,
     pins: Vec<Pin>,
@@ -81,6 +87,10 @@ pub(super) struct Several {
     pub(super) new_message: Option<super::several_friends::NewMessage>,
     /// The combined screens' parts to rebuild on the next frame.
     stale: Stale,
+    pub(super) adding: Option<super::manage::Adding>,
+    pub(super) dialog: Option<super::manage::ServerDialog>,
+    /// Every server's core, for the thread that watches the OS.
+    pub(super) heard: Heard,
     #[cfg(test)]
     pub(super) built: Built,
 }
@@ -178,7 +188,7 @@ impl AppRoot {
         !self.several.parked.is_empty()
     }
 
-    fn seat(&self, id: &ServerId, cx: &App) -> Option<usize> {
+    pub(super) fn seat(&self, id: &ServerId, cx: &App) -> Option<usize> {
         self.several
             .parked
             .iter()
@@ -409,6 +419,10 @@ impl AppRoot {
         let subscription = server_root::subscribe(&server_root, cx);
         let core = services.core.clone();
         core.set_focused(false);
+        self.hear(id.clone(), core.clone());
+        server_root.update(cx, |server, _| server.set_quiet(!entry.notifications));
+        // A stack with no address yet is the empty connect screen.
+        let address = (!entry.url.is_empty()).then(|| entry.url.clone());
         let media = self.set_up_core(&services, id.clone(), cx);
         let players = self.players_for(&services, id.clone(), &media);
         let services = Rc::new(services);
@@ -418,7 +432,10 @@ impl AppRoot {
         });
         self.several.parked.push(Seat {
             server_root,
-            server: Some((entry.url.clone(), self.saved_server_label(&entry.url))),
+            server: address.map(|url| {
+                let label = self.saved_server_label(&url);
+                (url, label)
+            }),
             volumes_of: None,
             auth: None,
             shell: None,
@@ -426,7 +443,8 @@ impl AppRoot {
             landed: false,
             restore: Restore::Idle,
             retry: Default::default(),
-            remembered: Some(entry.url.clone()),
+            // One not signed in yet has nothing remembered: its first sign-in writes.
+            remembered: entry.account.is_some().then(|| entry.url.clone()),
             server_info: None,
             players,
             account: Default::default(),
@@ -440,6 +458,148 @@ impl AppRoot {
         if entry.account.is_some() {
             self.restore_parked(&id, window, cx);
         }
+    }
+
+    pub(super) fn hear(&mut self, id: ServerId, core: Arc<Core>) {
+        self.several
+            .heard
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((id, core));
+    }
+
+    /// Where a server about to be added waits, before it is shown.
+    pub(super) fn waiting_for_sign_in(
+        &mut self,
+        id: &ServerId,
+        server: (String, String),
+        info: semaphore_core::model::ServerInfo,
+    ) {
+        if let Some(seat) = self.several.parked.last_mut() {
+            debug_assert!(seat.server.is_some(), "{id}");
+            seat.server = Some(server);
+            seat.server_info = Some(info);
+        }
+    }
+
+    /// The entry of a server that was just saved.
+    pub(super) fn note_added(&mut self, entry: servers::ServerEntry) {
+        if !self.several.order.contains(&entry.id) {
+            self.several.order.push(entry.id.clone());
+        }
+        match self
+            .several
+            .listed
+            .iter_mut()
+            .find(|known| known.id == entry.id)
+        {
+            Some(known) => known.name = entry.name,
+            None => self.several.listed.push(entry),
+        }
+    }
+
+    pub(super) fn set_listed_name(&mut self, id: &ServerId, name: Option<String>) {
+        if let Some(entry) = self.several.listed.iter_mut().find(|entry| entry.id == *id) {
+            entry.name = name;
+        }
+    }
+
+    /// Takes a waiting server out of the app, with everything the app holds for it in memory.
+    /// Its services, still open, and its address.
+    pub(super) fn take_server(
+        &mut self,
+        id: &ServerId,
+        cx: &mut Context<Self>,
+    ) -> Option<(Option<Rc<Services>>, Option<String>)> {
+        let index = self.seat(id, cx)?;
+        let seat = self.several.parked.remove(index);
+        let services = seat.server_root.read(cx).services.clone();
+        let url = seat.server.map(|(url, _)| url);
+        // Its notifications come down and its files leave memory.
+        seat.server_root.update(cx, |server, cx| {
+            server.clear_files();
+            server.end_session(cx);
+        });
+        self.medias.borrow_mut().retain(|media| media.server != *id);
+        self.several
+            .heard
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|(known, _)| known != id);
+        self.several.rooms.remove(id);
+        if self.several.call_of.as_ref() == Some(id) {
+            self.several.call_of = None;
+        }
+        self.several.order.retain(|known| known != id);
+        self.several.listed.retain(|entry| entry.id != *id);
+        self.several.pins.retain(|pin| pin.server != *id);
+        self.several.inbox.forget(id);
+        self.stop_ring_unless_one_rings(cx);
+        Some((services, url))
+    }
+
+    /// The ring sounds while a server with notifications on has a call ringing.
+    pub(super) fn stop_ring_unless_one_rings(&self, cx: &App) {
+        let rings = self
+            .cores(cx)
+            .iter()
+            .any(|(id, core)| !self.is_quiet(id, cx) && core.incoming_call().is_some());
+        if !rings && let Some(sounds) = self.inbox.sounds() {
+            sounds.stop_ring();
+        }
+    }
+
+    /// The server on screen signed in: its entry, as it is being saved, is one a link from
+    /// outside can be for.
+    pub(super) fn note_signed_in(&mut self, cx: &App) {
+        let id = self.server_id(cx);
+        let Some(url) = self.services(cx).and_then(|s| s.backend.server_url()) else {
+            return;
+        };
+        if self.pending_add() == Some(&id) || self.several.removing.as_ref() == Some(&id) {
+            return;
+        }
+        match self.several.listed.iter_mut().find(|entry| entry.id == id) {
+            Some(known) => known.url = url,
+            None => self.note_added(super::manage::entry_of(id, url, None)),
+        }
+    }
+
+    /// Back to one server: what showed them all together shows the one there is.
+    pub(super) fn leave_several(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.several.pins.clear();
+        self.several.new_message = None;
+        self.opens_servers.set(false);
+        if let Some(core) = self.core(cx) {
+            core.set_call_elsewhere(None);
+        }
+        if let Some(shell) = self.shell.clone() {
+            shell.update(cx, |shell, cx| shell.set_servers(None, cx));
+        }
+        if let Some(list) = self.server_root.read(cx).inbox.inbox.clone() {
+            list.update(cx, |list, cx| list.set_servers(None, cx));
+        }
+        if let Some(panel) = self.u9.friends_panel() {
+            panel.update(cx, |panel, cx| panel.set_one_server(cx));
+            self.u9_feed_friends(cx);
+        }
+        if let Some(screen) = self.account_settings() {
+            screen.update(cx, |screen, cx| {
+                screen
+                    .appearance()
+                    .update(cx, |page, cx| page.set_note(None, cx));
+                screen.set_servers(None, cx)
+            });
+        }
+        self.server_root.update(cx, |server, cx| {
+            server.refresh_inbox(cx);
+            server.refresh_badge(cx);
+        });
+        self.refresh_appearance(cx);
+        self.refresh_dictionary(cx);
+        self.refresh_stage(cx);
+        self.refresh_server_menu(cx);
+        window.refresh();
     }
 
     /// Restores a waiting server's session, again after each try that can't reach it.
@@ -542,11 +702,16 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) -> bool {
         if *id == self.server_id(cx) {
+            // Something of this server was asked for: an add in front of it is given up.
+            if self.several.adding.is_some() {
+                self.leaving_add(id, cx);
+                cx.notify();
+            }
             return true;
         }
-        let Some(index) = self.seat(id, cx) else {
+        if self.seat(id, cx).is_none() {
             return false;
-        };
+        }
         // Leaving: nothing of this one plays, is read or is typed at from off screen.
         if let Some(pane) = self.pane(cx) {
             pane.update(cx, |pane, cx| {
@@ -574,6 +739,10 @@ impl AppRoot {
             }
         }
         let left = self.server_id(cx);
+        // Found now: an add given up on the way may have moved it.
+        let Some(index) = self.seat(id, cx) else {
+            return false;
+        };
         self.swap_seat(index);
         // The arriving server's tries: the screen for waiting takes them over, below. Dropped
         // before the slot gets the leaving server's.
@@ -601,8 +770,12 @@ impl AppRoot {
                 self.restore = Restore::Idle;
                 self.restore_session(url.clone(), window, cx);
             }
-            self.record_server(Some(url), cx);
+            // Nothing of a server being added is written until it is signed in.
+            if self.pending_add() != Some(id) {
+                self.record_server(Some(url), cx);
+            }
         }
+        self.leaving_add(id, cx);
         self.reconcile(window, cx);
         self.refresh_appearance(cx);
         self.refresh_dictionary(cx);
@@ -691,21 +864,6 @@ impl AppRoot {
         }
     }
 
-    /// The server already open at this address, other than the one on screen.
-    pub(super) fn open_server_at(&self, url: &str, cx: &App) -> Option<ServerId> {
-        let trimmed = |url: &str| {
-            let url = url.trim().trim_end_matches('/').to_ascii_lowercase();
-            url.split_once("://")
-                .map_or(url.clone(), |(_, rest)| rest.to_owned())
-        };
-        let wanted = trimmed(url);
-        self.several
-            .listed
-            .iter()
-            .find(|entry| trimmed(&entry.url) == wanted && self.seat(&entry.id, cx).is_some())
-            .map(|entry| entry.id.clone())
-    }
-
     /// Core's event from any server.
     pub(super) fn on_server_core(
         &mut self,
@@ -738,11 +896,13 @@ impl AppRoot {
                 view: ViewKey::Appearance,
             } if *id == self.look_server(cx) => self.refresh_appearance(cx),
             CoreEvent::Notify { notification } => {
-                if let Some(sound) = notification.sound {
+                if let Some(sound) = notification.sound
+                    && !self.is_quiet(id, cx)
+                {
                     self.play(sound);
                 }
             }
-            CoreEvent::NotificationSound { sound } => self.play(*sound),
+            CoreEvent::NotificationSound { sound } if !self.is_quiet(id, cx) => self.play(*sound),
             CoreEvent::ViewChanged {
                 view: ViewKey::Voice,
             } => {
@@ -777,6 +937,10 @@ impl AppRoot {
             services.data_dir.clone(),
             self.server_id(cx),
         );
+        // One being removed keeps its mark until the removal is done.
+        if self.several.removing.as_ref() == Some(&id) {
+            return;
+        }
         if core.session() == SessionState::SignedOut && core.last_sign_out().is_some() {
             self.cancel_downloads(Some(&id), cx);
             self.forget_call(cx);
@@ -832,7 +996,7 @@ impl AppRoot {
 
     /// Tells every other core that the call is on a server, so that joining says it leaves that
     /// one and a ring says so too.
-    fn say_call_elsewhere(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn say_call_elsewhere(&mut self, cx: &mut Context<Self>) {
         let cores = self.cores(cx);
         let holder = cores
             .iter()
@@ -892,7 +1056,9 @@ impl AppRoot {
             .filter(|id| open.contains(id))
             .collect();
         self.several.pins = list.pins.clone();
+        // One still being removed is kept in the file, and isn't a server of the app's.
         self.several.listed = list.servers;
+        self.several.listed.retain(|entry| !entry.removing);
     }
 
     /// The server whose appearance themes the app: the first in the list's order that is
@@ -951,6 +1117,95 @@ impl AppRoot {
         Some(&self.several.parked[index].restore)
     }
 
+    /// This device's notification switch for a server is off.
+    pub(super) fn is_quiet(&self, id: &ServerId, cx: &App) -> bool {
+        self.server_root_of(id, cx)
+            .is_some_and(|server| server.read(cx).quiet)
+    }
+
+    /// The pins the dock shows: the saved ones, or before any was changed each server's first.
+    fn pins(&self, cx: &App) -> Vec<Pin> {
+        if !self.several.pins.is_empty() {
+            return self.several.pins.clone();
+        }
+        let mut pins: Vec<Pin> = self
+            .server_communities(cx)
+            .into_iter()
+            .flat_map(|(server, _, _)| default_pins(&server.server.id, &server.communities))
+            .collect();
+        pins.truncate(merge::DOCK_PINS);
+        pins
+    }
+
+    fn save_pins(&mut self, pins: Vec<Pin>, cx: &mut Context<Self>) {
+        self.several.pins = pins.clone();
+        if let Some(services) = self.services(cx) {
+            let data_dir = services.data_dir.clone();
+            self.list_job(move || servers::record_pins(&data_dir, pins), cx);
+        }
+        self.push_servers_view(cx);
+    }
+
+    /// The community menu's "Pin to dock" and "Unpin from dock", for the server on screen.
+    pub(super) fn pin_community(&mut self, community_id: &str, pin: bool, cx: &mut Context<Self>) {
+        let server = self.server_id(cx);
+        let mut pins = self.pins(cx);
+        let held = pins
+            .iter()
+            .position(|held| held.server == server && held.community_id == community_id);
+        match (held, pin) {
+            (Some(index), false) => {
+                pins.remove(index);
+            }
+            (None, true) => {
+                if pins.len() >= merge::DOCK_PINS {
+                    let message = format!(
+                        "The dock holds {} communities. Unpin one first.",
+                        merge::DOCK_PINS
+                    );
+                    self.toasts()
+                        .show(semaphore_ui::kit::ToastRequest::new(message), cx);
+                    return;
+                }
+                pins.push(Pin {
+                    server,
+                    community_id: community_id.to_owned(),
+                    extra: Default::default(),
+                });
+            }
+            _ => return,
+        }
+        self.save_pins(pins, cx);
+    }
+
+    /// A pin dragged onto another takes its place. Both are named as the dock keys them.
+    pub(super) fn move_pin(&mut self, from: &str, to: &str, cx: &mut Context<Self>) {
+        let mut pins = self.pins(cx);
+        let at = |pins: &[Pin], key: &str| {
+            pins.iter()
+                .position(|pin| servers::scoped_tag(&pin.server, &pin.community_id) == key)
+        };
+        let (Some(from), Some(to)) = (at(&pins, from), at(&pins, to)) else {
+            return;
+        };
+        if from == to {
+            return;
+        }
+        let pin = pins.remove(from);
+        pins.insert(to, pin);
+        self.save_pins(pins, cx);
+    }
+
+    /// With one server, what its menu in "All" says.
+    pub(super) fn refresh_server_menu(&mut self, cx: &mut Context<Self>) {
+        let Some(shell) = self.shell.clone() else {
+            return;
+        };
+        let server = self.server_root.read(cx);
+        let menu = (server.id.clone(), !server.quiet);
+        shell.update(cx, |shell, cx| shell.set_server_menu(menu, cx));
+    }
+
     /// Every server as the dock and "All" need it, in the list's order.
     pub(super) fn server_communities(
         &self,
@@ -991,7 +1246,7 @@ impl AppRoot {
                         id: id.clone(),
                         name: self.server_name(id, cx),
                         state,
-                        notifications: true,
+                        notifications: !self.is_quiet(id, cx),
                     },
                     username,
                     communities,
@@ -1035,14 +1290,7 @@ impl AppRoot {
         };
         let servers: Vec<ServerCommunities> =
             gathered.into_iter().map(|(server, _, _)| server).collect();
-        let pins = if self.several.pins.is_empty() {
-            servers
-                .iter()
-                .flat_map(|server| default_pins(&server.server.id, &server.communities))
-                .collect()
-        } else {
-            self.several.pins.clone()
-        };
+        let pins = self.pins(cx);
         let dock = dock_model(&pins, &servers, merge::DOCK_PINS);
         let pins = dock
             .pins
@@ -1074,6 +1322,7 @@ impl AppRoot {
             .filter_map(|group| {
                 Some(SheetGroup {
                     mark: mark(&group.server)?,
+                    notifications: !self.is_quiet(&group.server, cx),
                     communities: group
                         .communities
                         .into_iter()
@@ -1088,6 +1337,8 @@ impl AppRoot {
                             new_messages: row.unread_count > 0,
                         })
                         .collect(),
+                    signed_out: self.signed_in_core(&group.server, cx).is_none()
+                        && group.state_label.as_deref() == ServerState::SignedOut.label(),
                     server: group.server,
                     username: group.username,
                     state: group.state_label,
@@ -1401,7 +1652,14 @@ impl AppRoot {
                 });
                 return true;
             }
-            AppLink::Invite { .. } | AppLink::ResetPassword { .. } => return false,
+            AppLink::Invite { invite_code } => {
+                if !self.show_server(&server, window, cx) {
+                    return false;
+                }
+                self.open_link(DeepLink::Invite { invite_code }, cx);
+                return true;
+            }
+            AppLink::ResetPassword { .. } => return false,
         };
         if !self.show_server(&server, window, cx) {
             return false;
@@ -1419,12 +1677,29 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.has_several()
-            && let servers::LinkRoute::Open { server, .. } =
-                self.server_for_link(servers::LinkSource::Outside, raw, cx)
-        {
-            self.show_server(&server, window, cx);
+        // A link can bring a question of its own: it waits for the removal under way.
+        if self.several.removing.is_some() {
+            self.several.held_link = Some((raw.to_owned(), link));
+            return;
         }
+        if self.has_several() {
+            match self.server_for_link(servers::LinkSource::Outside, raw, cx) {
+                servers::LinkRoute::Open { server, .. } => {
+                    self.show_server(&server, window, cx);
+                }
+                servers::LinkRoute::Ask { servers, .. } => {
+                    self.open_choose_server(link, servers, window, cx);
+                    return;
+                }
+                _ => {}
+            }
+        }
+        // For the server on screen. A server still being added takes no link from outside.
+        let on_screen = self.server_id(cx);
+        if self.pending_add() == Some(&on_screen) {
+            return;
+        }
+        self.leaving_add(&on_screen, cx);
         self.open_link(link, cx);
     }
 }

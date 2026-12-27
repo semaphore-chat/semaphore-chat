@@ -577,6 +577,7 @@ pub struct ServerHeading {
     mark: ServerMark,
     username: Option<SharedString>,
     state: Option<SharedString>,
+    end: Option<AnyElement>,
 }
 
 impl ServerHeading {
@@ -585,11 +586,18 @@ impl ServerHeading {
             mark,
             username: None,
             state: None,
+            end: None,
         }
     }
 
     pub fn username(mut self, username: Option<impl Into<SharedString>>) -> Self {
         self.username = username.map(Into::into);
+        self
+    }
+
+    /// What ends the line: the server's menu button.
+    pub fn end(mut self, end: impl IntoElement) -> Self {
+        self.end = Some(end.into_any_element());
         self
     }
 
@@ -659,8 +667,29 @@ impl RenderOnce for ServerHeading {
                         .child(state),
                 )
             })
+            .children(self.end)
     }
 }
+
+/// A dock item on its way to another's place.
+#[derive(Clone)]
+struct DraggedDockItem {
+    key: SharedString,
+    name: SharedString,
+}
+
+impl Render for DraggedDockItem {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        Avatar::new(self.name.clone())
+            .size(AvatarSize::Md)
+            .shape(AvatarShape::Circle)
+            .decorative(true)
+            .into_any_element()
+    }
+}
+
+/// Called with the dragged item's key and the key of the one it was dropped on.
+pub type ReorderAct = std::rc::Rc<dyn Fn(&str, &str, &mut Window, &mut App)>;
 
 // ---------------------------------------------------------------------------------------------
 // Dock
@@ -718,6 +747,7 @@ pub struct DockItem {
     element_id: Option<ElementId>,
     server: Option<ServerMark>,
     files_of: Option<ServerId>,
+    reorder: Option<ReorderAct>,
 }
 
 impl DockItem {
@@ -740,7 +770,14 @@ impl DockItem {
             element_id: None,
             server: None,
             files_of: None,
+            reorder: None,
         }
+    }
+
+    /// The item can be dragged onto another such item, which `dropped` hears.
+    pub fn reorder(mut self, dropped: ReorderAct) -> Self {
+        self.reorder = Some(dropped);
+        self
     }
 
     /// The server it is on, with two or more: its mark, and its name in the label and tooltip.
@@ -878,6 +915,13 @@ impl RenderOnce for DockItem {
             .file(self.file.as_deref())
             .of_server(self.files_of)
             .decorative(true);
+        let drag = self.reorder.map(|dropped| {
+            let item = DraggedDockItem {
+                key: self.key.clone(),
+                name: self.name.clone(),
+            };
+            (item, dropped)
+        });
         let mut button = base::Button::new(id)
             .track_focus(&focus)
             .accessibility_label(name)
@@ -974,7 +1018,18 @@ impl RenderOnce for DockItem {
         if let Some(handler) = self.on_click {
             button = button.on_click(move |_, window, cx| handler(window, cx));
         }
-        with_tip(button, tip)
+        let Some((item, dropped)) = drag else {
+            return with_tip(button, tip).into_any_element();
+        };
+        let onto = item.key.clone();
+        div()
+            .id(SharedString::from(format!("dock-drag-{onto}")))
+            .on_drag(item, |item, _, _, cx| cx.new(|_| item.clone()))
+            .on_drop::<DraggedDockItem>(move |from, window, cx| {
+                dropped(&from.key, &onto, window, cx)
+            })
+            .child(with_tip(button, tip))
+            .into_any_element()
     }
 }
 

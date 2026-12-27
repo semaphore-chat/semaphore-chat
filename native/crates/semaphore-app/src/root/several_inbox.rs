@@ -13,6 +13,7 @@ use semaphore_core::servers::merge::{self, ServerFriends, ServerInbox, ServerSta
 use semaphore_ui::kit::{ServerMark, ToastRequest};
 use semaphore_ui::nav::Route;
 use semaphore_ui::settings::{ServerPage, SettingsServer, SettingsServers};
+use semaphore_ui::shell::ServerAction;
 use semaphore_ui::shell::lounge::{InboxLeft, InboxLeftEvent, InboxServer, InboxServers, InboxTab};
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -30,6 +31,14 @@ pub(super) struct CombinedInbox {
     failed_pages: HashSet<ServerId>,
     /// Shared by every server's list, so that switching server leaves the list where it was.
     scroll: ScrollHandle,
+}
+
+impl CombinedInbox {
+    /// A removed server has no page coming and none that failed.
+    pub(super) fn forget(&mut self, server: &ServerId) {
+        self.loading.remove(server);
+        self.failed_pages.remove(server);
+    }
 }
 
 /// One server as the combined screens read it, in the list's order.
@@ -90,7 +99,7 @@ impl AppRoot {
                         id: id.clone(),
                         name: String::new(),
                         state: ServerState::Online,
-                        notifications: true,
+                        notifications: !self.is_quiet(id, cx),
                     },
                 })
             })
@@ -407,6 +416,11 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        match page {
+            ServerPage::Name => return self.server_action(id, ServerAction::Rename, window, cx),
+            ServerPage::Remove => return self.server_action(id, ServerAction::Remove, window, cx),
+            _ => {}
+        }
         if page == ServerPage::SignIn {
             if self.can_show(id, cx) {
                 self.show_server(id, window, cx);
@@ -434,7 +448,7 @@ impl AppRoot {
                     self.navigate(Route::Profile { user_id: me.id }, cx);
                 }
             }
-            ServerPage::SignIn => {}
+            ServerPage::SignIn | ServerPage::Name | ServerPage::Remove => {}
         }
     }
 }
