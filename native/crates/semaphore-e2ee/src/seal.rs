@@ -4,7 +4,7 @@
 //! AES-256-GCM.
 
 use crate::{
-    DeviceId, Header, Random, ReadError, Reason, SealKey, SendingKey, Subject, WriteError,
+    DeviceId, Header, List, Random, ReadError, Reason, SealKey, SendingKey, WriteError,
     check_seal_key, device_id, label, labeled,
 };
 use hpke::{
@@ -135,21 +135,31 @@ fn aad(header: &Header, device: DeviceId) -> Vec<u8> {
     [header.key_ref().0.as_slice(), &device.0].concat()
 }
 
-/// Seal the sending key of `header` to `to`. Draws a new one-time key every time.
+/// Seal the sending key of `header` to a device that is active on `list`, the list of one of the
+/// header's members. The seal key is the one the list names. Draws a new one-time key every time.
 pub fn seal_key(
     random: &mut dyn Random,
     header: &Header,
     key: &SendingKey,
-    to: &Subject,
+    list: &List,
+    device: DeviceId,
 ) -> Result<[u8; SEALED_LEN], WriteError> {
     if key.key_id() != header.key_id() {
         return Err(WriteError::WrongKey);
     }
+    if !header.members().iter().any(|m| m.user == list.user()) {
+        return Err(WriteError::NotAMember);
+    }
+    let to = list
+        .active()
+        .iter()
+        .find(|subject| device_id(&subject.sign) == device)
+        .ok_or(WriteError::NotActive)?;
     let sealed = hpke_seal(
         random,
         &to.seal,
         label::SEALED_KEY,
-        &aad(header, device_id(&to.sign)),
+        &aad(header, device),
         &key.bytes,
     );
     let mut out = [SUITE; SEALED_LEN];

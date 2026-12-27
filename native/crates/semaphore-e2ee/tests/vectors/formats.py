@@ -363,6 +363,167 @@ def raw(value):
     return bytes.fromhex(value["head"]) + bytes(value["zeros"])
 
 
+########## JSON bodies of messages and notes ##########
+
+MAX_DEPTH = 32
+MAX_WHOLE = 2**53 - 1
+
+
+def depth(text):
+    """How many arrays and objects stand one inside another, the outermost included."""
+    level = most = 0
+    inside = escaped = False
+    for c in text:
+        if inside:
+            if escaped:
+                escaped = False
+            elif c == "\\":
+                escaped = True
+            elif c == '"':
+                inside = False
+        elif c == '"':
+            inside = True
+        elif c in "[{":
+            level += 1
+            most = max(most, level)
+        elif c in "]}":
+            level -= 1
+    return most
+
+
+def parse_body(r, name, data, step):
+    """The body as an object. The rules hold for every value in the text, also one that a later
+    field of the same name replaces."""
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        text = None
+    r.need(name + ".json", text is not None, step)
+    marked = text.startswith("\ufeff")
+    r.need("json.bom", not marked, step)
+    text = text[1:] if marked else text
+    r.need("json.depth", depth(text) <= MAX_DEPTH, step)
+    seen = {"surrogate": False, "infinite": False}
+
+    def see(value):
+        if isinstance(value, str):
+            seen["surrogate"] |= any("\ud800" <= c <= "\udfff" for c in value)
+        elif isinstance(value, list):
+            for one in value:
+                see(one)
+
+    def pairs(found):
+        for key, value in found:
+            see(key)
+            see(value)
+        return dict(found)
+
+    def real(written):
+        value = float(written)
+        seen["infinite"] |= value in (float("inf"), float("-inf"))
+        Reader.seen.add("json.by_value")
+        if "json.by_value" not in r.off and value.is_integer() and abs(value) <= MAX_WHOLE:
+            return int(value)
+        return value
+
+    def whole(written):
+        seen["infinite"] |= float(written) in (float("inf"), float("-inf"))
+        return int(written)
+
+    def constant(written):
+        seen["infinite"] = True
+        return float(written)
+
+    broken = object()
+    try:
+        body = json.loads(text, object_pairs_hook=pairs, parse_float=real, parse_int=whole, parse_constant=constant)
+    except ValueError:
+        body = broken
+    r.need(name + ".json", body is not broken, step)
+    see(body)
+    r.need("json.surrogate", not seen["surrogate"], step)
+    r.need("json.finite", not seen["infinite"], step)
+    r.need("json.object", isinstance(body, dict), step)
+    return body
+
+
+def clean_name(name):
+    last = name.replace("\\", "/").rsplit("/", 1)[-1]
+    clean = "".join(c for c in last if not (c < " " or "\x7f" <= c <= "\x9f"))
+    return "" if clean in (".", "..") else clean
+
+
+def known(value, fields):
+    """Only the fields a reader knows; `null` counts as absent."""
+    return {k: value[k] for k in fields if value.get(k) is not None}
+
+
+def message_content(kind, body):
+    """What a reader gets out of a good body."""
+    if kind == 2:
+        return {"emoji": body["emoji"]}
+    out = {"spans": [known(s, SPAN_FIELDS) for s in body["spans"]], **known(body, ("replyTo",))}
+    files = []
+    for one in body.get("files") or []:
+        file = known(one, ("id", "key", "hash", "name", "mime", "size", "width", "height", "thumb"))
+        file["name"] = clean_name(file["name"])
+        if "thumb" in file:
+            file["thumb"] = known(file["thumb"], ("id", "key", "hash", "size"))
+        files.append(file)
+    if files:
+        out["files"] = files
+    return out
+
+
+def note_content(body):
+    return {
+        "chats": [known(c, ("chat", "place", "number", "hash")) for c in body["chats"]],
+        "people": [
+            {"user": p["user"], "lists": [known(x, ("generation", "identity", "number", "hash")) for x in p["lists"]]}
+            for p in body["people"]
+        ],
+    }
+
+
+def nested(levels):
+    """An unknown field that makes the body this deep."""
+    return ',"later":' + "[" * (levels - 1) + "]" * (levels - 1)
+
+
+# Each row: name, what is put in front of the body's own fields, what is put behind them, and
+# the outcome ("good", "damaged" or "too new"). `v` comes from `front` when it names one.
+JSON_RULES = [
+    ("v written as 1.0", '"v":1.0', "", "good"),
+    ("v written as 1e0", '"v":1e0', "", "good"),
+    ("v with more digits than a number holds", '"v":0.99999999999999999', "", "good"),
+    ("v written as 2.0", '"v":2.0', "", "too new"),
+    ("v of one and a half", '"v":1.5', "", "too new"),
+    ("v given twice, the last one good", '"v":2', ',"v":1', "good"),
+    ("v given twice, the last one too new", '"v":1', ',"v":2', "too new"),
+    ("a lone surrogate in an unknown field", '"v":1', ',"later":"\\ud800"', "damaged"),
+    ("a lone low surrogate", '"v":1', ',"later":["\\udc00"]', "damaged"),
+    ("a lone surrogate in a field name", '"v":1', ',"\\ud800":1', "damaged"),
+    ("a lone surrogate in a field given again", '"v":1', ',"later":"\\ud800","later":1', "damaged"),
+    ("a pair of surrogates", '"v":1', ',"later":"\\ud83d\\udc4d"', "good"),
+    ("a number that is not finite", '"v":1', ',"later":1e999', "damaged"),
+    ("a number of 400 digits", '"v":1', ',"later":1' + "0" * 400, "damaged"),
+    ("NaN", '"v":1', ',"later":NaN', "damaged"),
+    ("a large finite number", '"v":1', ',"later":[1e300,9007199254740993,-1.5]', "good"),
+    ("32 deep", '"v":1', nested(32), "good"),
+    ("33 deep", '"v":1', nested(33), "damaged"),
+    ("200 deep", '"v":1', nested(200), "damaged"),
+    ("brackets in a string", '"v":1', ',"later":"\\"' + "[{" * 40 + '"', "good"),
+]
+# Whole bodies that are not an object or start wrong.
+JSON_BODIES = [
+    ("null as the body", b"null"),
+    ("a list as the body", b"[1]"),
+    ("a string as the body", b'"v"'),
+    ("a number as the body", b"1"),
+]
+BOM = b"\xef\xbb\xbf"
+
+
 ########## The people ##########
 
 ANNA = fill(0xA1, 16)
@@ -651,7 +812,7 @@ def make_seal(world):
         good.append(
             {
                 "name": name,
-                "in": {"header": "plain", "sending_key": SENDING.hex(), "sign": device.public.hex(), "secret": secret.hex(), "ikm": ikm.hex()},
+                "in": {"header": "plain", "sending_key": SENDING.hex(), "list": "bob" if device is world.bob else "anna", "device": device.id.hex(), "sign": device.public.hex(), "secret": secret.hex(), "ikm": ikm.hex()},
                 "bytes": data.hex(),
                 "context": {"header": "plain", "device": device.id.hex(), "secret": secret.hex()},
                 "out": {},
@@ -764,11 +925,12 @@ def file_shape(file):
     if not isinstance(file, dict):
         return False
     thumb = file.get("thumb")
-    if thumb is not None and not (isinstance(thumb, dict) and is_id(thumb.get("id")) and is_key(thumb.get("key")) and is_number(thumb.get("size"), 2**64 - 1)):
+    if thumb is not None and not (isinstance(thumb, dict) and is_id(thumb.get("id")) and is_key(thumb.get("key")) and is_hash(thumb.get("hash")) and is_number(thumb.get("size"), 2**64 - 1)):
         return False
     return (
         is_id(file.get("id"))
         and is_key(file.get("key"))
+        and is_hash(file.get("hash"))
         and isinstance(file.get("name"), str)
         and isinstance(file.get("mime"), str)
         and is_number(file.get("size"), 2**64 - 1)
@@ -842,12 +1004,8 @@ def read_message(data, expected, header, key, off):
     length = number(content, 0)
     r.need("message.padding_size", (4 + length + 255) // 256 * 256 == len(content), 6)
     r.need("message.padding_zero", not any(content[4 + length :]), 6)
-    try:
-        body = json.loads(content[4 : 4 + length].decode("utf-8"))
-    except ValueError:
-        body = None
-    r.need("message.json", body is not None, 6)
-    v = body.get("v") if isinstance(body, dict) else None
+    body = parse_body(r, "message", content[4 : 4 + length], 6)
+    v = body.get("v")
     r.need("message.v", type(v) is int and v == 1, 7, "too new")
     (check_body if kind == 1 else check_reactions)(r, body)
     return body
@@ -868,7 +1026,7 @@ def span(text, kind="PLAINTEXT", **more):
 
 
 def file_ref(**more):
-    return {"id": "11111111-2222-4333-8444-555555555555", "key": b64(fill(0x66)), "name": "a.png", "mime": "image/png", "size": 3, **more}
+    return {"id": "11111111-2222-4333-8444-555555555555", "key": b64(fill(0x66)), "hash": b64(fill(0x68)), "name": "a.png", "mime": "image/png", "size": 3, **more}
 
 
 def make_message(world):
@@ -888,6 +1046,8 @@ def make_message(world):
             "context": {"header": "plain", "expected": expected(kind, revision=revision), "key": SENDING.hex()},
             "out": {"json_length": len(text.encode())},
         }
+        if not repeat:
+            case["out"]["content"] = message_content(kind, json.loads(text))
         if repeat:
             case["sha256"] = hashlib.sha256(data).hexdigest()
         else:
@@ -903,7 +1063,7 @@ def make_message(world):
                 "v": 1,
                 "spans": [span("héllo 👍", bold=True, italic=False, strikethrough=True, code=False), {"type": "USER_MENTION", "text": "@bob", "userId": "u1"}, {"type": "SPECIAL_MENTION", "specialKind": "here"}, {"type": "CHANNEL_MENTION", "communityId": "c1", "channelId": "h1"}, {"type": "ALIAS_MENTION", "aliasId": "a1"}, {"type": "EMOJI", "text": ":x:", "emojiId": "e1"}, {"type": "SOMETHING_NEW", "text": "shown as text"}],
                 "replyTo": "0f1e2d3c-4b5a-4978-8796-a5b4c3d2e1f1",
-                "files": [file_ref(width=4, height=5, thumb={"id": "22222222-2222-4333-8444-555555555555", "key": b64(fill(0x67)), "size": 2})],
+                "files": [file_ref(width=4, height=5, thumb={"id": "22222222-2222-4333-8444-555555555555", "key": b64(fill(0x67)), "hash": b64(fill(0x69)), "size": 2})],
             }
         ),
         revision=3,
@@ -915,14 +1075,33 @@ def make_message(world):
     ok("reactions", compact({"v": 1, "emoji": ["👍", "🎉"]}), kind=2)
     ok("no reactions", compact({"v": 1, "emoji": []}), kind=2)
 
-    def reads(name, value, **out):
-        """A body another writer could send: read, and not written this way by this one."""
-        data = build_message(world, plain, content=pad(compact(value).encode()))
-        context = {"header": "plain", "expected": expected(), "key": SENDING.hex()}
-        good.append({"name": name, "bytes": data.hex(), "context": context, "out": out})
+    ok("exactly 4,000 emoji", compact({"v": 1, "spans": [span("\U0001f44d" * 4000)]}))
+    ok("a name of 255 emoji", compact({"v": 1, "spans": [], "files": [file_ref(name="\U0001f44d" * 255)]}))
+    ok("a reaction of 64 emoji", compact({"v": 1, "emoji": ["\U0001f44d" * 64]}), kind=2)
 
-    reads("nulls and fields from the future", {"v": 1, "later": [1], "spans": [{"type": "PLAINTEXT", "text": "x", "userId": None, "bold": None, "later": 2}], "replyTo": None, "files": None})
-    reads("a name with a path and control characters", {"v": 1, "spans": [], "files": [file_ref(name="..\\up/dir\\a\u0007b\n.png"), file_ref(name="a/..")]}, names=["ab.png", ""])
+    def reads(name, value, content):
+        """A body another writer could send: read, and not written this way by this one."""
+        text = value if isinstance(value, bytes) else compact(value).encode()
+        data = build_message(world, plain, content=pad(text))
+        context = {"header": "plain", "expected": expected(), "key": SENDING.hex()}
+        good.append({"name": name, "bytes": data.hex(), "context": context, "out": {"content": content}})
+
+    x = {"spans": [{"type": "PLAINTEXT", "text": "x"}]}
+    reads("nulls and fields from the future", {"v": 1, "later": [1], "spans": [{"type": "PLAINTEXT", "text": "x", "userId": None, "bold": None, "later": 2}], "replyTo": None, "files": None}, x)
+    reads(
+        "a name with a path and control characters",
+        {"v": 1, "spans": [], "files": [file_ref(name="..\\up/dir\\a\u0007b\n.png"), file_ref(name="a/..")]},
+        {"spans": [], "files": [file_ref(name="ab.png"), file_ref(name="")]},
+    )
+    spans = '"spans":[{"type":"PLAINTEXT","text":"x"}]'
+    for name, front, back, result in JSON_RULES:
+        text = ("{" + front + "," + spans + back + "}").encode()
+        if result == "good":
+            reads(name, text, x)
+    for name, size in (("a size written as 5.0", "5.0"), ("a size of -0", "-0"), ("the largest size, written with a fraction", "9007199254740991.0")):
+        written = compact({"v": 1, "spans": [], "files": [file_ref(size=12345)]}).replace("12345", size).encode()
+        reads(name, written, {"spans": [], "files": [file_ref(size=int(float(size)))]})
+    reads("a field given twice, the last one counts", b'{"v":1,"spans":[{"type":"PLAINTEXT","text":"first"}],"spans":[{"type":"PLAINTEXT","text":"x"}]}', x)
 
     def no(name, step, data=None, error="damaged", header="plain", key=SENDING, expect=None, **fields):
         if data is None:
@@ -983,7 +1162,19 @@ def make_message(world):
     body("nothing at all", 8, {"v": 1, "spans": []})
     body("a name of 256 characters", 8, {"v": 1, "spans": [], "files": [file_ref(name="n" * 256)]})
     body("a size no reader holds exactly", 8, {"v": 1, "spans": [], "files": [file_ref(size=2**53)]})
-    body("a thumbnail size no reader holds exactly", 8, {"v": 1, "spans": [], "files": [file_ref(thumb={"id": file_ref()["id"], "key": b64(fill(1)), "size": 2**53})]})
+    body("a thumbnail size no reader holds exactly", 8, {"v": 1, "spans": [], "files": [file_ref(thumb={"id": file_ref()["id"], "key": b64(fill(1)), "hash": b64(fill(2)), "size": 2**53})]})
+    spans = '"spans":[{"type":"PLAINTEXT","text":"x"}]'
+    for name, front, back, result in JSON_RULES:
+        if result != "good":
+            text = ("{" + front + "," + spans + back + "}").encode()
+            body(name, 7 if result == "too new" else 6, text, error=result)
+    for name, text in JSON_BODIES:
+        body(name, 6, text)
+    body("a byte order mark first", 6, BOM + compact({"v": 1, "spans": [span("x")]}).encode())
+    body("a size with a fraction", 8, {"v": 1, "spans": [], "files": [file_ref(size=5.5)]})
+    body("a file without a hash", 8, {"v": 1, "spans": [], "files": [{k: v for k, v in file_ref().items() if k != "hash"}]})
+    body("a thumbnail without a hash", 8, {"v": 1, "spans": [], "files": [file_ref(thumb={"id": file_ref()["id"], "key": b64(fill(1)), "size": 1})]})
+    body("a hash of 31 bytes", 8, {"v": 1, "spans": [], "files": [file_ref(hash=b64(bytes(31)))]})
     body("reactions that are not text", 8, {"v": 1, "emoji": [1]}, kind=2)
     body("21 reactions", 8, {"v": 1, "emoji": [chr(0x4E00 + i) for i in range(21)]}, kind=2)
     body("an empty reaction", 8, {"v": 1, "emoji": [""]}, kind=2)
@@ -1019,7 +1210,7 @@ def seal_file(key, salt, content):
     return out
 
 
-def read_file(key, size, stored, off):
+def read_file(key, size, digest, stored, off):
     r = Reader(off)
     r.need("file.size", len(stored) == 16 + size + 16 * chunk_count(size), 1)
     chunk_key = expand(extract(stored[:16], key), base.label(b"file"), 32)
@@ -1031,6 +1222,7 @@ def read_file(key, size, stored, off):
         plain = gcm_open(chunk_key, nonce, b"", sealed)
         r.need("file.open", plain is not None, 2)
         out += plain or b""
+    r.need("file.hash", hashlib.sha256(stored).digest() == digest, 4)
     return out
 
 
@@ -1061,8 +1253,8 @@ def stored_file(size):
 
 def judge_file(doc, case, off):
     context = case["context"]
-    stored = changed(stored_file(context["of"]), context["ops"])
-    return read_file(bytes.fromhex(context["key"]), context["size"], stored, off)
+    stored = raw(case["bytes"]) if "bytes" in case and "error" in case else changed(stored_file(context["of"]), context["ops"])
+    return read_file(bytes.fromhex(context["key"]), context["size"], bytes.fromhex(context["hash"]), stored, off)
 
 
 def make_file(world):
@@ -1073,16 +1265,20 @@ def make_file(world):
             "name": f"{size} bytes",
             "in": {"key": FILE_KEY.hex(), "salt": SALT.hex(), "size": size},
             "out": {"stored": len(stored), "sha256": hashlib.sha256(stored).hexdigest()},
-            "context": {"of": size, "ops": [], "key": FILE_KEY.hex(), "size": size},
+            "context": {"of": size, "ops": [], "key": FILE_KEY.hex(), "size": size, "hash": hashlib.sha256(stored).hexdigest()},
         }
         if size <= 1:
             case["bytes"] = stored.hex()
         good.append(case)
     good[1]["bytes"] = stored_file(1).hex()
 
-    def no(name, of, step, ops=(), size=None, key=FILE_KEY):
-        context = {"of": of, "ops": [list(op) for op in ops], "key": key.hex(), "size": of if size is None else size}
-        bad.append({"name": name, "context": context, "error": "damaged", "step": step})
+    def no(name, of, step, ops=(), size=None, key=FILE_KEY, digest=None, stored=None):
+        digest = digest or hashlib.sha256(stored_file(of)).digest()
+        context = {"of": of, "ops": [list(op) for op in ops], "key": key.hex(), "size": of if size is None else size, "hash": digest.hex()}
+        case = {"name": name, "context": context, "error": "damaged", "step": step}
+        if stored is not None:
+            case["bytes"] = stored.hex()
+        bad.append(case)
 
     no("shorter than a salt", 1, 1, [["cut", 10]])
     no("a byte missing", 1, 1, [["cut", 32]])
@@ -1095,6 +1291,8 @@ def make_file(world):
     no("chunks swapped", 2 * CHUNK + 1, 2, [["swap"]])
     no("cut after the first chunk, and said to be that long", CHUNK + 1, 2, [["cut", 32 + CHUNK]], size=CHUNK)
     no("a last chunk read as one with more after it", CHUNK, 2, [["zeros", 17]], size=CHUNK + 1)
+    no("right key and size, other content", 1, 4, stored=seal_file(FILE_KEY, SALT, b"\x07"))
+    no("another hash named", 2 * CHUNK + 1, 4, digest=fill(0))
     return {"good": good, "bad": bad}
 
 
@@ -1152,12 +1350,17 @@ def read_record(data, context, lists, previous, off):
     if kind == 2:
         r.need("record.off_members", not members, 3)
     found = None
+    known_device = False
     for one in lists:
         for entry in one.entries:
             if one.user == user and base.device_id(entry[46:78]) == data[71:87]:
-                if entry[4] == 1 or "record.app_role" in off:
+                known_device = True
+                if entry[4] == 1:
                     found = entry[46:78]
-    Reader.seen.add("record.app_role")
+    # A device the lists name in another role: nothing to wait for.
+    r.need("record.app_role", found is not None or not known_device, 4)
+    if found is None and known_device:  # only with that check off
+        found = next(e[46:78] for one in lists for e in one.entries if base.device_id(e[46:78]) == data[71:87])
     r.need("record.device", found is not None, 4, "waiting")
     r.signature("record.signature", found, data, b"chat change", 5)
     return {"kind": kind, "number": number(data, 19), "hash": record_hash(data), "user": user, "device": data[71:87]}
@@ -1252,7 +1455,7 @@ def make_record(world):
     no("off with members", 3, kind=2)
     no("no list for the signer", 4, one, error="waiting", lists=("bob",))
     no("a device on no list", 4, error="waiting", device=world.carol)
-    no("the recovery key signs", 4, error="waiting", device=world.recovery)
+    no("the recovery key signs", 4, device=world.recovery)
     no("signature changed", 5, flip(one, len(one) - 40))
     no("signed by another device", 5, signer=world.tablet)
     return {"lists": world.lists(), "good": good, "bad": bad}
@@ -1323,12 +1526,8 @@ def read_note(data, context, lists, off):
     r.need("note.enc", base.check_seal_key(enc) == "ok", 6)
     content = hpke_open(secret, enc, base.label(b"handover body"), data[:82], data[114:-64])
     r.need("note.open", content is not None, 7)
-    try:
-        body = json.loads(content.decode("utf-8"))
-    except ValueError:
-        body = None
-    r.need("note.json", body is not None, 8)
-    v = body.get("v") if isinstance(body, dict) else None
+    body = parse_body(r, "note", content, 8)
+    v = body.get("v")
     r.need("note.v", type(v) is int and v == 1, 9, "too new")
 
     def objects(value):
@@ -1392,6 +1591,8 @@ def make_note(world):
             case["sha256"] = hashlib.sha256(data).hexdigest()
         else:
             case["bytes"] = data.hex()
+        if kept_people < 10 and kept_chats < 10:
+            case["out"]["note"] = note_content(json.loads(text))
         good.append(case)
         return data
 
@@ -1400,7 +1601,22 @@ def make_note(world):
     ok("more chats than fit", [], [note_person(world)], repeat=600)
     ok("more people than fit", [], [note_person(world)] * 200)
     future = {"v": 1, "later": 1, "chats": [note_chat(1, later=2)], "people": []}
-    good.append({"name": "fields from the future", "bytes": build_note(world, compact(future).encode()).hex(), "context": context(), "out": {"chats": 1, "people": 0}})
+    def reads(name, text, note):
+        out = {"chats": len(note["chats"]), "people": len(note["people"]), "note": note}
+        good.append({"name": name, "bytes": build_note(world, text).hex(), "context": context(), "out": out})
+
+    reads("fields from the future", compact(future).encode(), {"chats": [note_chat(1)], "people": []})
+    nothing = {"chats": [], "people": []}
+    lists = '"chats":[],"people":[]'
+    for name, front, back, result in JSON_RULES:
+        if result == "good":
+            reads(name, ("{" + front + "," + lists + back + "}").encode(), nothing)
+    for name, written in (("a number written as 5.0", "5.0"), ("a number of -0", "-0")):
+        text = compact({"v": 1, "chats": [note_chat(1, number=12345)], "people": []}).replace("12345", written)
+        reads(name, text.encode(), {"chats": [note_chat(1, number=int(float(written)))], "people": []})
+    text = compact({"v": 1, "chats": [note_chat(1)], "people": []}).replace('"place":1', '"place":1.0')
+    reads("a place written as 1.0", text.encode(), {"chats": [note_chat(1)], "people": []})
+    reads("a field given twice, the last one counts", b'{"v":1,"chats":7,"chats":[],"people":[]}', nothing)
 
     empty = note_json([], [])[0].encode()
 
@@ -1433,6 +1649,15 @@ def make_note(world):
     turned = flip(one, 120)[:-64]
     no("ciphertext changed", 7, turned + world.phone.sign(base.label(b"handover") + turned))
     body("not JSON", 8, b"{")
+    body("not UTF-8", 8, b'{"v":1,"chats":[],"people":[],"later":"\xff"}')
+    lists = '"chats":[],"people":[]'
+    for name, front, back, result in JSON_RULES:
+        if result != "good":
+            text = ("{" + front + "," + lists + back + "}").encode()
+            body(name, 9 if result == "too new" else 8, text, error=result)
+    for name, text in JSON_BODIES:
+        body(name, 8, text)
+    body("a byte order mark first", 8, BOM + empty)
     body("v 2", 9, {"v": 2}, error="too new")
     body("no chats", 10, {"v": 1, "people": []})
     body("a chat that is a list", 10, {"v": 1, "chats": [[note_chat(1)["chat"], 1, 1, note_chat(1)["hash"]]], "people": []})
@@ -1552,6 +1777,70 @@ def make_recovery(world):
     return {"good": good, "bad": bad}
 
 
+########## The session a device registers in ##########
+
+SESSION = bytes.fromhex("5e551000000040008000000000000001")
+
+
+def session_body(user, session, role, sign, seal):
+    return user + session + bytes([role, 1]) + sign + seal
+
+
+def read_session(proof, body, sign, off):
+    r = Reader(off)
+    r.need("session.size", len(proof) == 64, 1)
+    ok = base.verify_signature(sign, proof[:64], base.label(b"session") + body, frozenset())
+    r.need("session.signature", ok, 1)
+    return body
+
+
+def judge_session(doc, case, off):
+    context = case["context"]
+    user, session, sign, seal = (bytes.fromhex(context[k]) for k in ("user", "session", "sign", "seal"))
+    body = session_body(user, session, context["role"], sign, seal)
+    return read_session(raw(case["bytes"]), body, sign, off)
+
+
+def make_session(world):
+    good, bad = [], []
+    seal = x25519_public(ANNA_SECRETS[0])
+
+    def context(user=ANNA, session=SESSION, role=1, sign=world.phone.public, seal=seal):
+        return {"user": user.hex(), "session": session.hex(), "role": role, "sign": sign.hex(), "seal": seal.hex()}
+
+    def signed(device, label=b"session", role=1):
+        return device.sign(base.label(label) + session_body(ANNA, SESSION, role, device.public, seal))
+
+    for name, device, role in (("a phone", world.phone, 1), ("a recovery key", world.recovery, 2)):
+        body = session_body(ANNA, SESSION, role, device.public, seal)
+        good.append(
+            {
+                "name": name,
+                "in": {"writer": device.seed.hex(), "user": ANNA.hex(), "session": id_text(SESSION), "role": role, "seal": seal.hex()},
+                "bytes": signed(device, role=role).hex(),
+                "context": context(role=role, sign=device.public),
+                "out": {"body": body.hex()},
+            }
+        )
+    proof = signed(world.phone)
+
+    def no(name, data=proof, **changes):
+        bad.append({"name": name, "bytes": data.hex(), "context": context(**changes), "error": "damaged", "step": 1})
+
+    no("empty", b"")
+    no("cut short", proof[:63])
+    no("a byte too many", proof + b"\0")
+    no("another user", user=BOB)
+    no("another session", session=fill(9, 16))
+    no("another role", role=2)
+    no("another seal key", seal=x25519_public(ANNA_SECRETS[1]))
+    no("another sign key", sign=world.tablet.public)
+    no("signed by another device", world.tablet.sign(base.label(b"session") + session_body(ANNA, SESSION, 1, world.phone.public, seal)))
+    no("signed under another label", signed(world.phone, label=b"join"))
+    no("signature changed", flip(proof, 40))
+    return {"good": good, "bad": bad}
+
+
 ########## Making, checking and mutating ##########
 
 FORMATS = {
@@ -1563,6 +1852,7 @@ FORMATS = {
     "note": (make_note, judge_note),
     "scan": (make_scan, judge_scan),
     "recovery": (make_recovery, judge_recovery),
+    "session": (make_session, judge_session),
 }
 
 
@@ -1588,13 +1878,19 @@ def validate(name, doc, judge):
         if not readable(case):
             continue
         assert outcome(judge, doc, case) == ("good", 0), (name, case["name"], outcome(judge, doc, case))
+        out = case.get("out", {})
+        if "content" in out:
+            got = message_content(case["context"]["expected"]["kind"], judge(doc, case, frozenset()))
+            assert got == out["content"], (name, case["name"])
+        if "note" in out:
+            assert note_content(judge(doc, case, frozenset())) == out["note"], (name, case["name"])
     for case in doc["bad"]:
         got = outcome(judge, doc, case)
         assert got == expected_outcome(case), (name, case["name"], got, expected_outcome(case))
 
 
 def mutate(name, doc, judge, checks):
-    own = ("body.", "reactions.") if name == "message" else ()
+    own = {"message": ("body.", "reactions.", "json."), "note": ("json.",)}.get(name, ())
     checks = [c for c in checks if c.startswith((name + ".",) + own)]
     missed = []
     cases = doc["bad"] + [c for c in doc["good"] if readable(c)]

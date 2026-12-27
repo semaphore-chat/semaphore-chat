@@ -12,6 +12,7 @@
 mod error;
 mod file;
 mod header;
+mod json;
 mod list;
 mod message;
 mod note;
@@ -19,6 +20,7 @@ mod record;
 mod recovery;
 mod scan;
 mod seal;
+mod session;
 mod text;
 
 pub use error::{ReadError, Reason, WriteError};
@@ -38,6 +40,7 @@ pub use record::{Change, Record, RecordContext, RecordKind, Switch, write_record
 pub use recovery::RecoveryKey;
 pub use scan::DeviceNote;
 pub use seal::{SealSecret, open_seal, seal_key};
+pub use session::{check_session, session_body};
 
 use ed25519_dalek::VerifyingKey;
 use sha2::{Digest, Sha256};
@@ -68,6 +71,7 @@ mod label {
     pub const RECOVERY_CHECK: &[u8] = b"recovery check";
     pub const RECOVERY_SIGN: &[u8] = b"recovery sign";
     pub const RECOVERY_SEAL: &[u8] = b"recovery seal";
+    pub const SESSION: &[u8] = b"session";
 }
 
 /// Where random bytes come from: the system generator (`getrandom`), passed in by the caller.
@@ -158,6 +162,10 @@ id16!(
 id16!(
     /// An uploaded file's id.
     FileId
+);
+id16!(
+    /// A signed-in session's id.
+    SessionId
 );
 
 /// A SHA-256 hash.
@@ -461,8 +469,16 @@ pub struct SendingKey {
 }
 
 impl SendingKey {
-    pub fn new(bytes: &[u8; 32]) -> Self {
+    pub(crate) fn new(bytes: &[u8; 32]) -> Self {
         Self { bytes: *bytes }
+    }
+
+    /// A key of chosen bytes, for tests. An app makes one only with [`Header::create`] and gets
+    /// one back only from [`open_seal`].
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    pub fn for_tests(bytes: &[u8; 32]) -> Self {
+        Self::new(bytes)
     }
 
     /// `H(key id; sending key)`.

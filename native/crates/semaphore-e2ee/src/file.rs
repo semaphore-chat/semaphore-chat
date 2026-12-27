@@ -3,10 +3,13 @@
 //! nonce = 7 zero bytes ‖ chunk number `u32` ‖ 1 if last, else 0, written as ciphertext ‖ tag.
 //!
 //! Every encryption run draws its own file key and salt, so no nonce is ever used twice.
+//!
+//! Everybody who can read the message has the file key and could make other content that opens with
+//! it. The message therefore also names the SHA-256 of the stored bytes (salt and all chunks).
 
-use crate::{FileKey, Random, ReadError, Reason, WriteError, drawn, label, labeled};
+use crate::{FileKey, Hash, Random, ReadError, Reason, WriteError, drawn, label, labeled};
 use aes_gcm::{Aes256Gcm, KeyInit, aead::Aead};
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
 use std::fmt;
 use zeroize::Zeroizing;
 
@@ -49,6 +52,8 @@ fn nonce(number: u32, last: bool) -> [u8; 12] {
 pub struct FileEncryptor {
     cipher: Aes256Gcm,
     number: u32,
+    /// Of the stored bytes so far.
+    hash: Sha256,
 }
 
 impl fmt::Debug for FileEncryptor {
@@ -63,7 +68,16 @@ impl FileEncryptor {
         let salt = *drawn::<SALT>(random);
         let key = FileKey::new(&drawn(random));
         let cipher = chunk_cipher(&key, &salt);
-        (key, salt, Self { cipher, number: 0 })
+        let hash = Sha256::new_with_prefix(salt);
+        (
+            key,
+            salt,
+            Self {
+                cipher,
+                number: 0,
+                hash,
+            },
+        )
     }
 
     fn seal(&self, plain: &[u8], last: bool) -> Vec<u8> {
@@ -79,21 +93,25 @@ impl FileEncryptor {
             return Err(WriteError::Chunk);
         }
         let out = self.seal(plain, false);
+        self.hash.update(&out);
         self.number += 1;
         Ok(out)
     }
 
-    /// The last chunk, empty only for an empty file.
-    pub fn last(self, plain: &[u8]) -> Result<Vec<u8>, WriteError> {
+    /// The last chunk, empty only for an empty file, and the hash of all stored bytes for the
+    /// message.
+    pub fn last(mut self, plain: &[u8]) -> Result<(Vec<u8>, Hash), WriteError> {
         if plain.len() > CHUNK_LEN || (plain.is_empty() && self.number > 0) {
             return Err(WriteError::Chunk);
         }
-        Ok(self.seal(plain, true))
+        let out = self.seal(plain, true);
+        self.hash.update(&out);
+        Ok((out, Hash(self.hash.finalize().into())))
     }
 }
 
-/// Encrypt a whole file.
-pub fn encrypt_file(random: &mut dyn Random, content: &[u8]) -> (FileKey, Vec<u8>) {
+/// Encrypt a whole file: its key, the stored bytes and their hash.
+pub fn encrypt_file(random: &mut dyn Random, content: &[u8]) -> (FileKey, Vec<u8>, Hash) {
     let (key, salt, mut encryptor) = FileEncryptor::new(random);
     let mut out = salt.to_vec();
     let mut rest = content;
@@ -102,18 +120,23 @@ pub fn encrypt_file(random: &mut dyn Random, content: &[u8]) -> (FileKey, Vec<u8
         out.extend_from_slice(&encryptor.chunk(chunk).expect("a full chunk"));
         rest = after;
     }
-    out.extend_from_slice(&encryptor.last(rest).expect("the rest of a file"));
-    (key, out)
+    let (last, hash) = encryptor.last(rest).expect("the rest of a file");
+    out.extend_from_slice(&last);
+    (key, out, hash)
 }
 
 /// Reading one file chunk by chunk. Keep what it gives in a temporary file or in memory, and show
-/// or save nothing before [`FileDecryptor::finish`] returned good.
+/// or save nothing before [`FileDecryptor::finish`] returned good. A reader that must show content
+/// before the end, such as a video player, stops and says so when `finish` refuses the file.
 pub struct FileDecryptor {
     cipher: Aes256Gcm,
     number: u32,
     /// Content still to come.
     left: u64,
     done: bool,
+    /// Of the stored bytes so far, and what the message says it must come to.
+    hash: Sha256,
+    expected: Hash,
 }
 
 impl fmt::Debug for FileDecryptor {
@@ -123,9 +146,11 @@ impl fmt::Debug for FileDecryptor {
 }
 
 impl FileDecryptor {
-    /// Step 1: `stored`, the size on the server, fits `size`, the size the message names.
+    /// Step 1: `stored`, the size on the server, fits `size`, the size the message names. `hash`
+    /// is the one the message names.
     pub fn new(
         key: &FileKey,
+        hash: &Hash,
         salt: &[u8; SALT],
         size: u64,
         stored: u64,
@@ -138,6 +163,8 @@ impl FileDecryptor {
             number: 0,
             left: size,
             done: false,
+            hash: Sha256::new_with_prefix(salt),
+            expected: *hash,
         })
     }
 
@@ -156,6 +183,7 @@ impl FileDecryptor {
             .cipher
             .decrypt((&nonce(self.number, last)).into(), chunk)
             .map_err(|_| ReadError::new(2, Reason::Open))?;
+        self.hash.update(chunk);
         self.left -= plain.len() as u64;
         self.done = last;
         if !last {
@@ -164,22 +192,29 @@ impl FileDecryptor {
         Ok(plain)
     }
 
-    /// Step 3: every chunk was there.
+    /// Steps 3 and 4: every chunk was there, and they are the bytes the message names.
     pub fn finish(self) -> Result<(), ReadError> {
-        if self.done {
-            Ok(())
-        } else {
-            Err(ReadError::new(3, Reason::Chunks))
+        if !self.done {
+            return Err(ReadError::new(3, Reason::Chunks));
         }
+        if Hash(self.hash.finalize().into()) != self.expected {
+            return Err(ReadError::new(4, Reason::FileHash));
+        }
+        Ok(())
     }
 }
 
-/// Decrypt a whole file of `size` bytes: all of it, or nothing.
-pub fn decrypt_file(key: &FileKey, size: u64, stored: &[u8]) -> Result<Vec<u8>, ReadError> {
+/// Decrypt a whole file of `size` bytes with this hash: all of it, or nothing.
+pub fn decrypt_file(
+    key: &FileKey,
+    hash: &Hash,
+    size: u64,
+    stored: &[u8],
+) -> Result<Vec<u8>, ReadError> {
     let Some((salt, mut rest)) = stored.split_first_chunk::<SALT>() else {
         return Err(ReadError::new(1, Reason::Size));
     };
-    let mut reader = FileDecryptor::new(key, salt, size, stored.len() as u64)?;
+    let mut reader = FileDecryptor::new(key, hash, salt, size, stored.len() as u64)?;
     let mut out = Vec::with_capacity(rest.len());
     while let Some(length) = reader.next_len() {
         let (chunk, after) = rest.split_at(length);

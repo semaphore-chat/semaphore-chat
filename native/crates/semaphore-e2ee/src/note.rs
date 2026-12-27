@@ -15,6 +15,7 @@
 //! Sealed as in 2.4, with `aad` = bytes 0 to 81. A note has no on or off in it.
 
 use crate::header::{PLACE_DM, check_place};
+use crate::json;
 use crate::seal::{hpke_open, hpke_seal};
 use crate::{
     ChatId, DeviceId, Hash, List, Random, ReadError, Reason, SealSecret, SignKey, SigningKey,
@@ -252,8 +253,7 @@ pub fn read_note(bytes: &[u8], context: &NoteContext<'_>) -> Result<Handover, Re
         &signed[HEAD + 32..],
     )?;
 
-    // Step 8: JSON.
-    let value: Value =
-        serde_json::from_slice(&content).map_err(|_| ReadError::new(8, Reason::Json))?;
+    // Step 8: an object by the JSON rules.
+    let value = json::object(&content).ok_or(ReadError::new(8, Reason::Json))?;
     Handover::from_json(&value)
 }

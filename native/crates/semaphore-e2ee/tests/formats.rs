@@ -6,9 +6,9 @@ use semaphore_e2ee::{
     Body, CHUNK_LEN, Change, ChatId, Content, DeviceId, DeviceNote, Expected, FileDecryptor,
     FileEncryptor, FileKey, Handover, Hash, Head, Header, HeaderContext, List, Member, MessageId,
     NoteContext, Outcome, Random, ReadError, Record, RecordContext, RecordKind, RecoveryKey, Role,
-    SealKey, SealSecret, SealedKind, SendingKey, SignKey, SigningKey, Subject, Switch, UserId,
-    WriteError, decrypt_file, encrypt_file, file_len, key_ref, open_seal, read_message, read_note,
-    seal_key, seal_message, write_note, write_record,
+    SealKey, SealSecret, SealedKind, SendingKey, SessionId, SignKey, SigningKey, Subject, Switch,
+    UserId, WriteError, check_session, decrypt_file, encrypt_file, file_len, key_ref, open_seal,
+    read_message, read_note, seal_key, seal_message, session_body, write_note, write_record,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -180,13 +180,16 @@ fn seal_vectors() {
     for (name, case) in cases(&file, "good") {
         let input = &case["in"];
         let header = header(&file, input["header"].as_str().unwrap());
-        let key = SendingKey::new(&array(&input["sending_key"]));
-        let to = Subject {
-            sign: SignKey::new(array(&input["sign"])).unwrap(),
-            seal: SealSecret::from_bytes(&array(&input["secret"])).public(),
-            role: Role::App,
-        };
-        let sealed = seal_key(&mut once(bytes(&input["ikm"])), &header, &key, &to).unwrap();
+        let key = SendingKey::for_tests(&array(&input["sending_key"]));
+        let to = list(&file, input["list"].as_str().unwrap());
+        let sealed = seal_key(
+            &mut once(bytes(&input["ikm"])),
+            &header,
+            &key,
+            &to,
+            DeviceId(array(&input["device"])),
+        )
+        .unwrap();
         assert_eq!(hex(&sealed), case["bytes"].as_str().unwrap(), "{name}");
         assert_eq!(opened(case).unwrap().key_id(), key.key_id(), "{name}");
     }
@@ -220,7 +223,7 @@ fn open(file: &Value, case: &Value, data: &[u8]) -> Result<Content, ReadError> {
         },
     )?;
     let header = header(file, context["header"].as_str().unwrap());
-    let key = SendingKey::new(&array(&context["key"]));
+    let key = SendingKey::for_tests(&array(&context["key"]));
     Ok(unopened.open(&header, &key)?.content)
 }
 
@@ -238,21 +241,22 @@ fn content(input: &Value) -> Content {
     }
 }
 
+/// What came out, as the vectors write it.
+fn as_json(content: &Content) -> Value {
+    match content {
+        Content::Message(body) => serde_json::to_value(body).unwrap(),
+        Content::Reactions(emoji) => serde_json::json!({ "emoji": emoji }),
+    }
+}
+
 #[test]
 fn message_vectors() {
     let file = message_file();
     for (name, case) in cases(&file, "good") {
         let Some(input) = case.get("in") else {
-            let read = open(&file, case, &bytes(&case["bytes"])).unwrap_or_else(|e| {
-                panic!("{name}: {e}");
-            });
-            let Content::Message(body) = read else {
-                panic!("{name}: not a message");
-            };
-            if let Some(names) = case["out"].get("names") {
-                let read: Vec<&str> = body.files.iter().map(|f| f.name.as_str()).collect();
-                assert_eq!(serde_json::json!(read), *names, "{name}");
-            }
+            let read =
+                open(&file, case, &bytes(&case["bytes"])).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(as_json(&read), case["out"]["content"], "{name}");
             continue;
         };
         let written = content(input);
@@ -260,7 +264,7 @@ fn message_vectors() {
             &mut once(bytes(&input["nonce"])),
             &SigningKey::from_seed(&array(&input["writer"])),
             &header(&file, input["header"].as_str().unwrap()),
-            &SendingKey::new(&array(&input["sending_key"])),
+            &SendingKey::for_tests(&array(&input["sending_key"])),
             MessageId(array(&input["message"])),
             input["revision"].as_u64().unwrap() as u32,
             &written,
@@ -270,7 +274,11 @@ fn message_vectors() {
             Some(sha) => assert_eq!(hex(&Sha256::digest(&data)), sha.as_str().unwrap(), "{name}"),
             None => assert_eq!(hex(&data), case["bytes"].as_str().unwrap(), "{name}"),
         }
-        assert_eq!(open(&file, case, &data), Ok(written), "{name}");
+        let read = open(&file, case, &data).unwrap_or_else(|e| panic!("{name}: {e}"));
+        if let Some(expected) = case["out"].get("content") {
+            assert_eq!(as_json(&read), *expected, "{name}");
+        }
+        assert_eq!(read, written, "{name}");
     }
     for (name, case) in cases(&file, "bad") {
         let error = open(&file, case, &bytes(&case["bytes"])).expect_err(name);
@@ -306,6 +314,10 @@ fn base64url(bytes: &[u8]) -> String {
     out
 }
 
+fn context_hash(case: &Value) -> &str {
+    case["context"]["hash"].as_str().unwrap()
+}
+
 #[test]
 fn file_vectors() {
     let file: Value = serde_json::from_str(include_str!("vectors/file.json")).unwrap();
@@ -317,7 +329,8 @@ fn file_vectors() {
         // An encryption run draws the salt and then the file key.
         let mut given = bytes(&input["salt"]);
         given.extend(bytes(&input["key"]));
-        let (key, made) = encrypt_file(&mut once(given), &content_of(size as usize));
+        let (key, made, hash) = encrypt_file(&mut once(given), &content_of(size as usize));
+        assert_eq!(hex(&hash.0), context_hash(case), "{name}");
         assert_eq!(key, file_key(&input["key"]), "{name}");
         assert_eq!(
             hex(&Sha256::digest(&made)),
@@ -326,7 +339,7 @@ fn file_vectors() {
         );
         assert_eq!(file_len(size), Some(made.len() as u64), "{name}");
         assert_eq!(
-            decrypt_file(&key, size, &made),
+            decrypt_file(&key, &hash, size, &made),
             Ok(content_of(size as usize)),
             "{name}"
         );
@@ -335,7 +348,11 @@ fn file_vectors() {
     assert_eq!(stored.len(), 6);
     for (name, case) in cases(&file, "bad") {
         let context = &case["context"];
-        let mut data = stored[&context["of"].as_u64().unwrap()].clone();
+        // Bytes of its own, or a good file changed.
+        let mut data = match case.get("bytes") {
+            Some(given) => bytes(given),
+            None => stored[&context["of"].as_u64().unwrap()].clone(),
+        };
         for op in context["ops"].as_array().unwrap() {
             let at = || op[1].as_u64().unwrap() as usize;
             match op[0].as_str().unwrap() {
@@ -352,6 +369,7 @@ fn file_vectors() {
         }
         let error = decrypt_file(
             &file_key(&context["key"]),
+            &Hash(array(&context["hash"])),
             context["size"].as_u64().unwrap(),
             &data,
         )
@@ -504,6 +522,12 @@ fn note_vectors() {
         let note = read(case, &data).unwrap_or_else(|e| panic!("{name}: {e}"));
         assert_eq!(note.chats.len() as u64, out["chats"].as_u64().unwrap());
         assert_eq!(note.people.len() as u64, out["people"].as_u64().unwrap());
+        if let Some(expected) = out.get("note") {
+            let mut expected = expected.clone();
+            expected["repeat"] = 0.into();
+            let expected = handover(&expected);
+            assert_eq!(note, expected, "{name}");
+        }
         if let Some(input) = case.get("in") {
             // What was kept is the start of what was given, in order.
             let given = handover(input);
@@ -577,6 +601,47 @@ fn recovery_vectors() {
     for (name, case) in cases(&file, "bad") {
         let error = RecoveryKey::read(case["text"].as_str().unwrap()).expect_err(name);
         assert_eq!(refused(error), expected_refusal(case), "{name}: {error}");
+    }
+}
+
+#[test]
+fn session_vectors() {
+    let file: Value = serde_json::from_str(include_str!("vectors/session.json")).unwrap();
+    let check = |case: &Value| {
+        let context = &case["context"];
+        check_session(
+            UserId(array(&context["user"])),
+            SessionId(array(&context["session"])),
+            role(&context["role"]),
+            &SignKey::new(array(&context["sign"])).unwrap(),
+            &SealKey::new(array(&context["seal"])).unwrap(),
+            &bytes(&case["bytes"]),
+        )
+    };
+    for (name, case) in cases(&file, "good") {
+        let input = &case["in"];
+        let writer = SigningKey::from_seed(&array(&input["writer"]));
+        let user = UserId(array(&input["user"]));
+        let session: SessionId = serde_json::from_value(input["session"].clone()).unwrap();
+        let seal = SealKey::new(array(&input["seal"])).unwrap();
+        let role = role(&input["role"]);
+        let body = session_body(user, session, role, &writer.public(), &seal);
+        assert_eq!(hex(&body), case["out"]["body"].as_str().unwrap(), "{name}");
+        let proof = writer.sign_session(user, session, role, &seal);
+        assert_eq!(hex(&proof), case["bytes"].as_str().unwrap(), "{name}");
+        assert_eq!(check(case), Ok(()), "{name}");
+    }
+    for (name, case) in cases(&file, "bad") {
+        let error = check(case).expect_err(name);
+        assert_eq!(refused(error), expected_refusal(case), "{name}: {error}");
+    }
+}
+
+fn role(value: &Value) -> Role {
+    match value.as_u64().unwrap() {
+        1 => Role::App,
+        2 => Role::Recovery,
+        other => panic!("unknown role {other}"),
     }
 }
 
@@ -686,10 +751,44 @@ mod rules {
         let b = chat.write(&mut random, &header, &first, &content).unwrap();
         assert_ne!(a[103..115], b[103..115]);
 
-        let to = chat.lists[1].active()[0];
-        let a = seal_key(&mut random, &header, &first, &to).unwrap();
-        let b = seal_key(&mut random, &header, &first, &to).unwrap();
+        let (to, device) = (&chat.lists[1], chat.bob.id());
+        let a = seal_key(&mut random, &header, &first, to, device).unwrap();
+        let b = seal_key(&mut random, &header, &first, to, device).unwrap();
         assert_ne!(a[1..33], b[1..33]);
+    }
+
+    #[test]
+    fn a_key_is_sealed_only_to_an_active_device_of_a_member() {
+        let chat = Chat::new();
+        let mut random = counting();
+        let (key, _, header) = chat.key(&mut random, CHAT);
+        let mut seal = |list: &List, device: DeviceId| {
+            seal_key(&mut random, &header, &key, list, device).map(|_| ())
+        };
+        assert_eq!(seal(&chat.lists[1], chat.bob.id()), Ok(()));
+        // A device that is not on the list it is named with.
+        assert_eq!(
+            seal(&chat.lists[0], chat.bob.id()),
+            Err(WriteError::NotActive)
+        );
+
+        let stranger = SigningKey::from_seed(&[14; 32]);
+        let public = SealSecret::from_bytes(&[24; 32]).public();
+        let theirs = List::start(UserId([9; 16]), 1, &stranger, &public, &[]).unwrap();
+        assert_eq!(seal(&theirs, stranger.id()), Err(WriteError::NotAMember));
+
+        let second = SigningKey::from_seed(&[13; 32]);
+        let mut list = chat.lists[0].clone();
+        let consent = second.consent(ANNA, list.identity(), Role::App, &public);
+        let subject = Subject {
+            sign: second.public(),
+            seal: public,
+            role: Role::App,
+        };
+        list.append_add(&chat.anna, subject, consent, &[]).unwrap();
+        assert_eq!(seal(&list, second.id()), Ok(()));
+        list.append_remove(&chat.anna, subject, &[]).unwrap();
+        assert_eq!(seal(&list, second.id()), Err(WriteError::NotActive));
     }
 
     #[test]
@@ -704,7 +803,7 @@ mod rules {
         let mut random = counting();
         let device = chat.bob.id();
         let secret = SealSecret::from_bytes(&[22; 32]);
-        let sealed = seal_key(&mut random, &here, &key, &chat.lists[1].active()[0]).unwrap();
+        let sealed = seal_key(&mut random, &here, &key, &chat.lists[1], device).unwrap();
         assert!(open_seal(&sealed, &here, device, &secret).is_ok());
         assert_eq!(
             refused(open_seal(&sealed, &there, device, &secret).unwrap_err()),
@@ -724,6 +823,7 @@ mod rules {
             files: vec![FileRef {
                 id: FileId([7; 16]),
                 key: serde_json::from_value::<FileKey>(Value::from("A".repeat(43))).unwrap(),
+                hash: Hash([6; 32]),
                 name: "n".to_owned(),
                 mime: "m".repeat(mime),
                 size: 1,
@@ -780,7 +880,7 @@ mod rules {
             Err(WriteError::WrongKey)
         );
         assert_eq!(
-            seal_key(&mut random, &header, &other, &chat.lists[1].active()[0]),
+            seal_key(&mut random, &header, &other, &chat.lists[1], chat.bob.id()),
             Err(WriteError::WrongKey)
         );
         assert_eq!(
@@ -840,13 +940,14 @@ mod rules {
     #[test]
     fn a_file_encrypted_twice_differs() {
         let mut random = counting();
-        let (one_key, one) = encrypt_file(&mut random, b"same");
-        let (two_key, two) = encrypt_file(&mut random, b"same");
+        let (one_key, one, one_hash) = encrypt_file(&mut random, b"same");
+        let (two_key, two, two_hash) = encrypt_file(&mut random, b"same");
+        assert_ne!(one_hash, two_hash);
         assert_ne!(one_key, two_key);
         assert_ne!(one[..16], two[..16]);
         assert_ne!(one[16..], two[16..]);
         // Neither opens as the other.
-        assert!(decrypt_file(&one_key, 4, &two).is_err());
+        assert!(decrypt_file(&one_key, &two_hash, 4, &two).is_err());
     }
 
     #[test]
@@ -856,17 +957,17 @@ mod rules {
         let full = vec![7; CHUNK_LEN];
         assert_eq!(writer.chunk(&full[1..]), Err(WriteError::Chunk));
         let first = writer.chunk(&full).unwrap();
-        let last = writer.last(b"end").unwrap();
+        let (last, hash) = writer.last(b"end").unwrap();
         let size = CHUNK_LEN as u64 + 3;
         let stored = file_len(size).unwrap();
 
-        let mut reader = FileDecryptor::new(&key, &salt, size, stored).unwrap();
+        let mut reader = FileDecryptor::new(&key, &hash, &salt, size, stored).unwrap();
         assert_eq!(reader.next_len(), Some(CHUNK_LEN + 16));
         assert_eq!(reader.open(&last).unwrap_err().step, 3);
         assert_eq!(reader.open(&first), Ok(full.clone()));
         // Stopping here leaves the file unfinished.
         assert_eq!(reader.next_len(), Some(3 + 16));
-        let mut stopped = FileDecryptor::new(&key, &salt, size, stored).unwrap();
+        let mut stopped = FileDecryptor::new(&key, &hash, &salt, size, stored).unwrap();
         stopped.open(&first).unwrap();
         assert_eq!(refused(stopped.finish().unwrap_err()), (3, "damaged"));
         // A refused chunk changes nothing.
@@ -876,6 +977,13 @@ mod rules {
         assert_eq!(reader.open(&last), Ok(b"end".to_vec()));
         assert_eq!(reader.open(&last).unwrap_err().step, 3);
         assert_eq!(reader.finish(), Ok(()));
+
+        // Every chunk opens, but the message names other bytes.
+        let other = Hash([0; 32]);
+        let mut reader = FileDecryptor::new(&key, &other, &salt, size, stored).unwrap();
+        reader.open(&first).unwrap();
+        reader.open(&last).unwrap();
+        assert_eq!(refused(reader.finish().unwrap_err()), (4, "damaged"));
     }
 
     #[test]
@@ -999,7 +1107,10 @@ mod rules {
             format!("{:?}", SigningKey::from_seed(&secret)),
             "SigningKey(..)"
         );
-        assert_eq!(format!("{:?}", SendingKey::new(&secret)), "SendingKey(..)");
+        assert_eq!(
+            format!("{:?}", SendingKey::for_tests(&secret)),
+            "SendingKey(..)"
+        );
         assert_eq!(
             format!("{:?}", SealSecret::from_bytes(&secret)),
             "SealSecret(..)"

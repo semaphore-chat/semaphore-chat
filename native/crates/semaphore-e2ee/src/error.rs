@@ -63,7 +63,7 @@ pub enum Reason {
     ListUnknown(UserId),
     #[error("the signing device is on no accepted list of this user")]
     DeviceUnknown(UserId),
-    #[error("the device was not an active app device")]
+    #[error("the device was not an active app device, or has another role")]
     Device,
     #[error("signature: {0}")]
     Signature(SignatureError),
@@ -89,6 +89,8 @@ pub enum Reason {
     Limits,
     #[error("the file is not the size it should be, or a chunk is missing or extra")]
     Chunks,
+    #[error("the file is not the one the message names")]
+    FileHash,
     #[error("the number or the hash does not follow the record before")]
     Chain,
     #[error("for another user or device")]
@@ -130,4 +132,8 @@ pub enum WriteError {
     Chunk,
     #[error("that device was not added to this list by this key")]
     NotAdded,
+    #[error("that list is not a member's")]
+    NotAMember,
+    #[error("that device is not active on this list")]
+    NotActive,
 }

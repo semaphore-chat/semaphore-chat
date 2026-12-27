@@ -30,7 +30,7 @@ use crate::{
 };
 
 const VERSION: u8 = 1;
-const SUITE_DEVICE: u8 = 1;
+pub(crate) const SUITE_DEVICE: u8 = 1;
 const MIN_ENTRY_BYTES: usize = 208;
 const MAX_ENTRY_BYTES: usize = 2320;
 const MAX_EXTENSION: usize = 2048;
@@ -784,6 +784,12 @@ impl List {
         self.subjects(self.number())
             .find(|(_, subject)| subject.role == Role::App && device_id(&subject.sign) == device)
             .map(|(_, subject)| subject.sign)
+    }
+
+    /// Whether any entry ever named the device with this id, in any role.
+    pub(crate) fn names(&self, device: DeviceId) -> bool {
+        self.subjects(self.number())
+            .any(|(_, subject)| device_id(&subject.sign) == device)
     }
 
     /// The add entry with this hash: who it added, and who signed it.

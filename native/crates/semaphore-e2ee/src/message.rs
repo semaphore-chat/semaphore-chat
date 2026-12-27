@@ -18,6 +18,7 @@
 //! The content is `u32` length ‖ JSON ‖ zeros up to the next multiple of 256.
 
 use crate::header::{PLACE_DM, check_place};
+use crate::json::{self, MAX_WHOLE};
 use crate::text::{base64url, from_base64url};
 use crate::{
     ChatId, DeviceId, FileId, Hash, Header, MessageId, Random, ReadError, Reason, SendingKey,
@@ -29,7 +30,7 @@ use aes_gcm::{
 };
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 use serde_json::Value;
-use std::fmt;
+use std::{fmt, io};
 use zeroize::{Zeroize, Zeroizing};
 
 const VERSION: u8 = 1;
@@ -46,8 +47,6 @@ const MAX_TEXT: usize = 4000;
 const MAX_SPANS: usize = 1000;
 const MAX_FILES: usize = 10;
 const MAX_NAME: usize = 255;
-/// The largest whole number every JSON reader holds exactly.
-const MAX_SIZE: u64 = (1 << 53) - 1;
 const MAX_REACTIONS: usize = 20;
 const MAX_REACTION: usize = 64;
 
@@ -154,6 +153,8 @@ pub struct Span {
 pub struct Thumb {
     pub id: FileId,
     pub key: FileKey,
+    /// SHA-256 of the stored bytes, as the encryption run returned it.
+    pub hash: Hash,
     pub size: u64,
 }
 
@@ -162,7 +163,11 @@ pub struct Thumb {
 pub struct FileRef {
     pub id: FileId,
     pub key: FileKey,
-    /// Read: path parts and control characters are already dropped.
+    /// SHA-256 of the stored bytes, as the encryption run returned it.
+    pub hash: Hash,
+    /// As the sender wrote it; reading drops only path parts and control characters, so it is not
+    /// safe to show or save as it is. To show it, strip direction characters. To save under it,
+    /// use the app's safe file name. It may be empty.
     pub name: String,
     /// The sender's word. It only picks how to show the file.
     pub mime: String,
@@ -249,8 +254,8 @@ impl Content {
                     && !(body.spans.is_empty() && body.files.is_empty())
                     && body.files.iter().all(|file| {
                         file.name.chars().count() <= MAX_NAME
-                            && file.size <= MAX_SIZE
-                            && file.thumb.as_ref().is_none_or(|t| t.size <= MAX_SIZE)
+                            && file.size <= MAX_WHOLE
+                            && file.thumb.as_ref().is_none_or(|t| t.size <= MAX_WHOLE)
                     })
             }
             Self::Reactions(emoji) => {
@@ -264,7 +269,9 @@ impl Content {
         }
     }
 
-    fn to_json(&self) -> Zeroizing<Vec<u8>> {
+    /// The JSON, or `None` if it is longer than a message holds. It carries file keys, so it is
+    /// written into one buffer of the full size, which is wiped: none is left behind by growing.
+    fn to_json(&self) -> Option<Zeroizing<Vec<u8>>> {
         #[derive(Serialize)]
         struct Message<'a> {
             v: u64,
@@ -277,13 +284,14 @@ impl Content {
             emoji: &'a [String],
         }
         let v = BODY_VERSION;
-        Zeroizing::new(
-            match self {
-                Self::Message(body) => serde_json::to_vec(&Message { v, body }),
-                Self::Reactions(emoji) => serde_json::to_vec(&Reactions { v, emoji }),
-            }
-            .expect("strings and numbers serialize"),
-        )
+        let mut out = Bounded(Zeroizing::new(Vec::with_capacity(MAX_JSON)));
+        match self {
+            Self::Message(body) => serde_json::to_writer(&mut out, &Message { v, body }),
+            Self::Reactions(emoji) => serde_json::to_writer(&mut out, &Reactions { v, emoji }),
+        }
+        // Strings and numbers serialize, so only a full buffer fails.
+        .ok()?;
+        Some(out.0)
     }
 
     /// Steps 7 and 8 on the JSON: `v` first, then the shape, then the limits.
@@ -326,6 +334,23 @@ impl Content {
             }
         }
         Ok(content)
+    }
+}
+
+/// Takes [`MAX_JSON`] bytes and never grows.
+struct Bounded(Zeroizing<Vec<u8>>);
+
+impl io::Write for Bounded {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if bytes.len() > MAX_JSON - self.0.len() {
+            return Err(io::ErrorKind::WriteZero.into());
+        }
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
     }
 }
 
@@ -404,10 +429,7 @@ pub fn seal_message(
     if !content.within_limits() {
         return Err(WriteError::Limits);
     }
-    let json = content.to_json();
-    if json.len() > MAX_JSON {
-        return Err(WriteError::TooLong);
-    }
+    let json = content.to_json().ok_or(WriteError::TooLong)?;
     let mut padded = Zeroizing::new(vec![0; (4 + json.len()).next_multiple_of(BLOCK)]);
     padded[..4].copy_from_slice(&(json.len() as u32).to_be_bytes());
     padded[4..4 + json.len()].copy_from_slice(&json);
@@ -556,7 +578,7 @@ impl Unopened<'_> {
             return refuse(5, Reason::KeyId);
         }
 
-        // Step 6: decrypts, the length fits, the rest is zeros, valid UTF-8 and JSON.
+        // Step 6: decrypts, the length fits, the rest is zeros, an object by the JSON rules.
         let nonce: [u8; 12] = array(bytes, 103);
         let padded = cipher(key)
             .decrypt(
@@ -575,13 +597,37 @@ impl Unopened<'_> {
         if padded[4 + length..].iter().any(|byte| *byte != 0) {
             return refuse(6, Reason::Padding);
         }
-        let json: Value = serde_json::from_slice(&padded[4..4 + length])
-            .map_err(|_| ReadError::new(6, Reason::Json))?;
+        let json = json::object(&padded[4..4 + length]).ok_or(ReadError::new(6, Reason::Json))?;
 
         Ok(Opened {
             author,
             device,
             content: Content::from_json(self.kind, json)?,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_json_never_leaves_its_first_buffer() {
+        let short = Content::Reactions(vec!["x".to_owned()]).to_json().unwrap();
+        assert_eq!(short.capacity(), MAX_JSON);
+        let span = |length| Span {
+            kind: "k".repeat(length),
+            ..Span::default()
+        };
+        let body = |length| {
+            Content::Message(Body {
+                spans: vec![span(length)],
+                ..Body::default()
+            })
+        };
+        let empty = body(0).to_json().unwrap().len();
+        let full = body(MAX_JSON - empty).to_json().unwrap();
+        assert_eq!((full.len(), full.capacity()), (MAX_JSON, MAX_JSON));
+        assert!(body(MAX_JSON - empty + 1).to_json().is_none());
     }
 }

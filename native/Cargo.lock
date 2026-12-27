@@ -8536,6 +8536,7 @@ dependencies = [
  "hkdf 0.13.0",
  "hpke",
  "proptest",
+ "semaphore-e2ee",
  "serde",
  "serde_json",
  "sha2 0.11.1",

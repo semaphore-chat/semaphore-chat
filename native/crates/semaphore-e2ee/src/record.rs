@@ -148,15 +148,16 @@ impl Record {
             return refuse(3, Reason::Members);
         }
 
-        // Step 4: an app device on some accepted list of the signer.
+        // Step 4: an app device on some accepted list of the signer. A device no list names may
+        // be on one still to come; one the lists name in another role is refused for good.
         let device = DeviceId(array(bytes, 71));
-        let Some(key) = context
-            .lists
-            .iter()
-            .filter(|list| list.user() == user)
-            .find_map(|list| list.app_key(device))
-        else {
-            return refuse(4, Reason::DeviceUnknown(user));
+        let lists = || context.lists.iter().filter(|list| list.user() == user);
+        let Some(key) = lists().find_map(|list| list.app_key(device)) else {
+            return if lists().any(|list| list.names(device)) {
+                refuse(4, Reason::Device)
+            } else {
+                refuse(4, Reason::DeviceUnknown(user))
+            };
         };
 
         // Step 5: the signature.
