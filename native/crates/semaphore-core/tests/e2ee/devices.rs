@@ -878,7 +878,10 @@ async fn each_device_hears_who_can_read_now_until_it_says_it_showed_it() {
     let told = format!("Device {SID3} can read your encrypted chats now");
     assert_eq!(texts(&b), std::slice::from_ref(&told));
     let key = b.rig.core.e2ee().notices[0].key.clone();
-    // Another device's key.
+    // Another device's key, also with a number this one has a notice under.
+    let number = key.rsplit(':').next().unwrap();
+    let foreign = format!("another:{number}");
+    assert_eq!(b.rig.core.e2ee_dismiss(foreign).await, E2eeAnswer::Stale);
     assert_eq!(
         a.rig.core.e2ee_dismiss(key.clone()).await,
         E2eeAnswer::Stale

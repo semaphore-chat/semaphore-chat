@@ -1425,13 +1425,13 @@ impl Run<'_> {
             .filter(|_| self.live.is_some() && !self.names_coming())
             .filter_map(|task| {
                 let Action::Tell {
-                    what: Tell::DeviceAdded { device, by },
+                    what: Tell::DeviceAdded { device, .. },
                 } = &task.action
                 else {
                     return None;
                 };
                 let added = devices.iter().find(|d| d.id == *device)?;
-                (by != own).then(|| E2eeNotice {
+                Some(E2eeNotice {
                     key: format!("{own}:{}", task.id),
                     text: words::can_read_now(&added.name),
                 })
