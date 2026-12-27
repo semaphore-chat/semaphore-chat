@@ -56,7 +56,11 @@ click auth-server-url
 press ctrl-a
 type "http://127.0.0.1:3999"
 click auth-connect
+# It is where it was left: in Settings.
+wait core element settings-close
+click settings-close
 wait core channel $ID(cc-general)
+wait core element composer/field
 click composer/field
 type "hello from the first"
 press enter
@@ -78,15 +82,17 @@ click auth-server-url
 press ctrl-a
 type "http://127.0.0.1:4000"
 click auth-connect
+wait core element settings-close
+click settings-close
 wait core channel $ID(cc-general)
-expect core text "hello from the second"
+wait core text "hello from the second"
 click user-card-menu
 click account-settings
 click settings-tab-desktop
 click desktop-remove-server
 wait core element remove-server-confirm
 wait idle
-shot 03-remove-live
+shot 03-live-remove
 click remove-server-confirm
 wait core no-element remove-server-confirm
 wait core channel $ID(cc-general)
