@@ -1283,7 +1283,9 @@ fn a_chosen_destinations_picker_comes_into_view(cx: &mut TestAppContext) {
             );
         });
         // Capture with nothing picked: back at the top, where the line that says so is.
-        rig.with(cx, |dialog, _, cx| dialog.update(cx, |dialog, cx| dialog.capture(cx)));
+        rig.with(cx, |dialog, _, cx| {
+            dialog.update(cx, |dialog, cx| dialog.capture(cx))
+        });
         rig.with(cx, |_, window, cx| window.render_frame(cx));
         rig.with(cx, move |_, window, _| {
             let body = window.find("capture-body").bounds();
