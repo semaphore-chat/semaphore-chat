@@ -622,9 +622,14 @@ async fn a_tidy_up_of_the_secret_leaves_what_the_server_said_meanwhile() {
     }
     store.slow_write.send_replace(true);
     let reads = store.disk().secret_reads;
+    let writes = store.disk().secret_writes;
+    let calls = server.count("me");
+    // The server answers only once the keys are in use and the secret is being written.
+    server.hold("me");
     let a = Phone::start(&server, &store, SID2).await;
-    a.phase(E2eePhase::Listed).await;
-    until("the list is read", || server.count("me") >= 2).await;
+    until("tidying", || store.disk().secret_writes > writes).await;
+    until("asked", || server.count("me") > calls).await;
+    server.release("me");
     sleep(Duration::from_millis(10)).await;
     // Nothing is deleted while the secret is being written.
     assert_eq!(sign_out(&a, E2eeSignOut::Delete).await, E2eeAnswer::Failed);
