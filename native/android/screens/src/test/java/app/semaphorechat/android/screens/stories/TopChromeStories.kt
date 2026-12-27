@@ -5,6 +5,8 @@ package app.semaphorechat.android.screens.stories
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import app.semaphorechat.android.kit.LocalSheetWatch
 import app.semaphorechat.android.kit.Overlay
 import app.semaphorechat.android.kit.chat.MediaItem
@@ -45,6 +47,13 @@ private fun OverChat(chrome: @Composable () -> Unit) = TopChromeLayout(chrome) {
 // The phone on its side too: the rows take a share of the little height there is.
 private val TOP_SIZES = STORY_SIZES + StorySize("phone-landscape", 800, 360)
 
+// The largest text size, over the chat.
+private fun largeNotice(message: String): @Composable () -> Unit = {
+    CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+        OverChat { NewSignInNotice(message, none, none) }
+    }
+}
+
 val TOP_CHROME_STORIES: List<Story> = listOf(
     Story("screen-top-call-bar", TOP_SIZES) { OverChat { Bar() } },
     Story("screen-top-call-bar-offline") {
@@ -77,6 +86,8 @@ val TOP_CHROME_STORIES: List<Story> = listOf(
         }
     },
     Story("screen-top-provider-linked", TOP_SIZES) { OverChat { NewSignInNotice(PROVIDER_LINKED, none, none) } },
+    Story("screen-top-new-sign-in-large-text", TOP_SIZES, largeNotice(SIGN_IN)),
+    Story("screen-top-provider-linked-large-text", TOP_SIZES, largeNotice(PROVIDER_LINKED)),
     Story("screen-top-sign-in-not-saved") { OverChat { SignInNotSavedNotice(onClose = none) } },
     Story("update-banner-closable") { UpdateBanner(UpdateState.Available(RELEASE), {}, {}, {}, onClose = {}) },
 )
