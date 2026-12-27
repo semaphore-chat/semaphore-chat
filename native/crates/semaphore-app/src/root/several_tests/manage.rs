@@ -269,6 +269,11 @@ fn notifications_off_is_saved_for_that_server_and_leaves_its_badge_out(cx: &mut 
     let two = two();
     let rig = both_ready(cx, &two);
     let (a, b) = two.ids.clone();
+    until(cx, &rig, "unread on both servers", |root, cx| {
+        [&a, &b]
+            .into_iter()
+            .all(|id| core_of(root, id, cx).inbox_unread().total > 0)
+    });
     let both = rig
         .root
         .update(cx, |root, cx| root.combined_unread(cx).total);
@@ -280,7 +285,7 @@ fn notifications_off_is_saved_for_that_server_and_leaves_its_badge_out(cx: &mut 
     rig.root.update(cx, |root, cx| {
         let alone = core_of(root, &a, cx).inbox_unread().total;
         assert_eq!(root.combined_unread(cx).total, alone);
-        assert!(alone < both || both == 0);
+        assert!(alone < both);
         let view = root.servers_view(cx).expect("still two");
         assert!(view.groups[0].notifications && !view.groups[1].notifications);
     });
