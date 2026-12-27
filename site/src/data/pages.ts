@@ -27,7 +27,7 @@ export const AREAS = [
   ['voice', 'volume-2', 'Voice and screens', 'Rooms you drop into, and screens at up to 4K 60 from the desktop app.'],
   ['chat', 'message-square', 'Chat', 'Channels, threads, search and your own emoji.'],
   ['dms', 'inbox', 'Direct messages', 'One person or a group of up to 20, calls and one inbox.'],
-  ['rules', 'shield', 'Your rules', 'Roles, private channels, timeouts and a log of who did what.'],
+  ['rules', 'shield', 'Your rules', 'Separate communities, roles, private channels, timeouts and a log of who did what.'],
   ['looks', 'swatch-book', 'Make it yours', '33 themes or your own colors, changed only for you.'],
   ['phone', 'smartphone', 'Phone', 'An Android app with calls and notifications. A web app for iPhone.'],
 ] as const;

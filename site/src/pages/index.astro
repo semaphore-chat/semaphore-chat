@@ -10,6 +10,7 @@ import Cmd from '../components/Cmd.astro';
 import Composer from '../components/Composer.astro';
 import GetOne from '../components/GetOne.astro';
 import Gets from '../components/Gets.astro';
+import Groups from '../components/Groups.astro';
 import Icon from '../components/Icon.astro';
 import Marshal from '../components/Marshal.astro';
 import Msg from '../components/Msg.astro';
@@ -47,6 +48,12 @@ import { DOWNLOAD, INSTALL } from '../data/links';
 <Msg who="alexk" time="8:10 PM"><p class="quote"><b>Samira</b> dinner friday, yes or no</p><p>yes. <span class="at">@dropbear</span> bring the big pot</p><Rea list={[['👍', 3]]} /><Thread parent={['alexk', '8:10 PM', 'yes. <span class="at">@dropbear</span> bring the big pot']} room="welcome" replies={[['dropbear', '8:10 PM', 'which pot'], ['alexk', '8:11 PM', 'the one you’ve had since march'], ['dropbear', '8:11 PM', 'oh that’s yours'], ['alexk', '8:12 PM', 'yes']]} /></Msg>
 <Msg who="tomatillo" time="8:10 PM"><div class="file"><Icon name="paperclip" size={22} /><span>friday-FINAL-2.pdf<small>1.2 MB</small></span></div><Rea list={[['🌮', 5], ['🥕', 1]]} /></Msg>
 <Chips list={['Voice rooms you drop in and out of', 'Several shared screens at once', 'Replies, threads and reactions', 'Mentions, pins and search', 'Pictures, files, GIFs and your own emoji', 'Direct messages and groups, with calls']} /><p class="more1">See it all in <Chan page="voice" /> <Chan page="chat" /> <Chan page="dms" /></p></section>
+<section class="sec" id="groups"><h2>One server, a few separate groups</h2><p class="lead2">What Discord calls a server is a community here. Yours can hold a few, and your list only has the ones you’re in.</p>
+<Groups />
+<Msg who="dropbear" time="8:11 PM"><p>can the book club see <span class="at">#loot-drama</span></p></Msg>
+<Msg who="Samira" time="8:11 PM"><p>no. they don’t even know it’s there</p><Rea list={[['🤫', 3]]} /></Msg>
+<Msg who="chlo" time="8:11 PM"><p>see what</p></Msg>
+<p class="more1">Roles, bans and who gets in: <Chan page="rules" /></p></section>
 <section class="sec" id="colours"><h2>Make it your color</h2>
 <Msg who="gracie" time="8:11 PM"><p>mine’s Fire Truck, in light mode. I know</p><p>pick one, it does the whole place</p><Picker short /><Rea list={[['🍅', 3]]} /></Msg></section>
 <section class="sec"><h2>Whoever runs it makes the rules</h2>

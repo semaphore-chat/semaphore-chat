@@ -25,6 +25,10 @@ See [Configuration](configuration.md#first-run-setup).
 
 ## 2. Create a community
 
+The **server** (the docs also say instance) is your machine and everything on it. A **community** is one group on it, with its own channels, members and roles. What Discord calls a server is a community here.
+
+One server can hold several communities. Members see the ones they belong to; the server's owner can see all of them. Friends and direct messages work across communities.
+
 1. Open **All communities** (in the dock at the edge of the window) and choose **Create a community**
 2. Enter a community name and optional description
 3. Click **Create community**
