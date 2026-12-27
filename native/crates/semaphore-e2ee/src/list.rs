@@ -43,7 +43,8 @@ const ADD_CONSENT_LEN: usize = 64;
 const SIGNATURE_LEN: usize = 64;
 
 /// The kind of a list entry.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 #[repr(u8)]
 pub enum Kind {
     First = 1,
@@ -65,7 +66,8 @@ impl Kind {
 }
 
 /// The role of the subject of an entry.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 #[repr(u8)]
 pub enum Role {
     App = 1,
@@ -777,6 +779,12 @@ impl List {
             };
             Some((Kind::from_byte(raw[3]).expect("checked kind"), subject))
         })
+    }
+
+    /// Kind and subject of entry `number`.
+    pub(crate) fn subject(&self, number: u32) -> Option<(Kind, Subject)> {
+        let at = (number as usize).checked_sub(1)?;
+        self.subjects(number).nth(at)
     }
 
     /// The sign key of the device with this id, if any entry ever made it an app device.

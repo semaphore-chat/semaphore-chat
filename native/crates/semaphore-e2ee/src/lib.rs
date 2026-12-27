@@ -1,4 +1,5 @@
-//! Common rules for the encrypted DM formats: keys, hashes and signatures (2.0 and 2.1).
+//! Common rules for the encrypted DM formats: keys, hashes and signatures (2.0 and 2.1). What an
+//! app does with what it reads is in [`rules`].
 //! Pure: no network, clock, storage or randomness. Random bytes and the time are passed in.
 //!
 //! Formats are read whole. A reader has three outcomes: good, too new (`UnknownVersion`: an
@@ -18,6 +19,7 @@ mod message;
 mod note;
 mod record;
 mod recovery;
+pub mod rules;
 mod scan;
 mod seal;
 mod session;
