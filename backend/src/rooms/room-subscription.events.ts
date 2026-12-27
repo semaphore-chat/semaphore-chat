@@ -1,4 +1,5 @@
 import type {
+  EntranceSoundPayload,
   SessionTerminatedReason,
   SoundboardSoundPlayedPayload,
   SoundboardSoundStoppedPayload,
@@ -54,6 +55,8 @@ export enum RoomEvents {
   /** A sound was played in (or stopped for) a voice channel's call. */
   SOUNDBOARD_SOUND_PLAYED = 'soundboard-sound.played',
   SOUNDBOARD_SOUND_STOPPED = 'soundboard-sound.stopped',
+  /** A member's own entrance sound choice changed: refresh it on their other devices. */
+  ENTRANCE_SOUND_UPDATED = 'entrance-sound.updated',
   WEBHOOK_CREATED = 'webhook.created',
   WEBHOOK_DELETED = 'webhook.deleted',
   COMMUNITY_UPDATED = 'community.updated',
@@ -242,6 +245,11 @@ export interface SoundboardSoundChangedEvent {
 export type SoundboardSoundPlayedEvent = SoundboardSoundPlayedPayload;
 
 export type SoundboardSoundStoppedEvent = SoundboardSoundStoppedPayload;
+
+/** Who changed it, and what the choice is now. */
+export interface EntranceSoundUpdatedEvent extends EntranceSoundPayload {
+  userId: string;
+}
 
 export interface WebhookChangedEvent {
   communityId: string;

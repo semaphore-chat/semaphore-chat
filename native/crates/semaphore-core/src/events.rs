@@ -1308,6 +1308,8 @@ impl State {
             ServerEvent::E2eeDeviceAdded(_)
             | ServerEvent::E2eeDeviceWaiting(_)
             | ServerEvent::E2eeListChanged(_) => {}
+            // The entrance sound choice has no core query yet: nothing to refresh.
+            ServerEvent::EntranceSoundUpdated(_) => {}
             // `w4_sound_event` above.
             ServerEvent::SoundboardSoundPlayed(_) | ServerEvent::SoundboardSoundStopped(_) => {}
             // W4: a DM call the other person declined, or one that ended.

@@ -78,6 +78,7 @@ export type MockDatabaseService = {
   moderationLog: MockPrismaModel;
   replayClip: MockPrismaModel;
   soundboardSound: MockPrismaModel;
+  entranceSound: MockPrismaModel;
   // Junction table models (PostgreSQL)
   messageSpan: MockPrismaModel;
   messageReaction: MockPrismaModel;
@@ -166,6 +167,7 @@ export function createMockDatabase(): MockDatabaseService {
     moderationLog: createMockPrismaModel(),
     replayClip: createMockPrismaModel(),
     soundboardSound: createMockPrismaModel(),
+    entranceSound: createMockPrismaModel(),
     // Junction table models (PostgreSQL)
     messageSpan: createMockPrismaModel(),
     messageReaction: createMockPrismaModel(),

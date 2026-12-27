@@ -1672,6 +1672,26 @@ describe('RoomSubscriptionHandler', () => {
         { communityId: 'community-456', soundId: 'sound-1' },
       );
     });
+
+    it('sends an entrance choice only to that user', () => {
+      handler.onEntranceSoundUpdated({
+        userId: 'user-1',
+        communityId: 'community-456',
+        soundId: 'sound-1',
+        soundDeleted: false,
+      });
+
+      expect(websocketService.sendToRoom).toHaveBeenCalledTimes(1);
+      expect(websocketService.sendToRoom).toHaveBeenCalledWith(
+        'user:user-1',
+        ServerEvents.ENTRANCE_SOUND_UPDATED,
+        {
+          communityId: 'community-456',
+          soundId: 'sound-1',
+          soundDeleted: false,
+        },
+      );
+    });
   });
 
   describe('webhooks', () => {
