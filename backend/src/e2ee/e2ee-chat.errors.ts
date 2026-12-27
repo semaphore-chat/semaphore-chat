@@ -1,0 +1,73 @@
+import {
+  ConflictException,
+  ForbiddenException,
+  HttpException,
+  HttpStatus,
+} from '@nestjs/common';
+import { ErrorCode } from '@semaphore-chat/shared';
+
+/** Refuses readable content in a chat that is encrypted. */
+export function chatEncryptedException(): ForbiddenException {
+  return new ForbiddenException(
+    'This chat is encrypted. Update Semaphore Chat to write here.',
+    { description: 'Forbidden', errorCode: ErrorCode.CHAT_ENCRYPTED },
+  );
+}
+
+/** Refuses sealed content in a chat that was never encrypted. */
+export function chatNotEncryptedException(): ForbiddenException {
+  return new ForbiddenException('This chat is not encrypted', {
+    description: 'Forbidden',
+    errorCode: ErrorCode.CHAT_NOT_ENCRYPTED,
+  });
+}
+
+/** Someone in the DM can't take part yet; `userIds` says who. */
+export function peopleNotReadyException(userIds: string[]): ConflictException {
+  return new ConflictException({
+    statusCode: 409,
+    message: 'Not everyone in this chat can use encryption yet',
+    error: 'Conflict',
+    errorCode: ErrorCode.E2EE_PEOPLE_NOT_READY,
+    userIds,
+  });
+}
+
+/** The DM's records went on differently; carries all of them. */
+export function changeStaleException(records: string[]): ConflictException {
+  return new ConflictException({
+    statusCode: 409,
+    message: 'This chat has other records',
+    error: 'Conflict',
+    errorCode: ErrorCode.E2EE_CHANGE_STALE,
+    records,
+  });
+}
+
+/** A record signed by a device on no list; carries the records stored. */
+export function signerUnknownException(records: string[]): ConflictException {
+  return new ConflictException({
+    statusCode: 409,
+    message: 'A record is signed by a device on no list',
+    error: 'Conflict',
+    errorCode: ErrorCode.E2EE_SIGNER_UNKNOWN,
+    records,
+  });
+}
+
+/** The DM has the most records of this kind the server keeps. */
+export function changesFullException(): ConflictException {
+  return new ConflictException({
+    statusCode: 409,
+    message: 'This chat has too many encryption changes',
+    error: 'Conflict',
+    errorCode: ErrorCode.E2EE_CHANGES_FULL,
+  });
+}
+
+export function tooManyChangesException(): HttpException {
+  return new HttpException(
+    'Too many encryption changes in this chat today',
+    HttpStatus.TOO_MANY_REQUESTS,
+  );
+}

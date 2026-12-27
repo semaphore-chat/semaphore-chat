@@ -113,7 +113,15 @@ export type CreateMessageSpanDto = {
 export type CreateMessageDto = {
     channelId?: string | null;
     directMessageGroupId?: string | null;
+    /**
+     * Empty, with `attachments`, when `sealed` is set.
+     */
     spans: Array<CreateMessageSpanDto>;
+    /**
+     * An encrypted message, base64url. Its id is the message's id and its
+     * clientNonce.
+     */
+    sealed?: string;
     pendingAttachments?: number | null;
     /**
      * The sender's id for this send (a UUID). Retrying with the same one returns
@@ -193,6 +201,11 @@ export type ReactionDto = {
 };
 
 export type MessageDto = {
+    /**
+     * The encrypted message, base64url. Only an encrypted message that wasn't
+     * removed has it.
+     */
+    sealed?: string;
     pendingAttachments: number | null;
     linkPreviews: Array<LinkPreviewDto> | null;
     replyCount: number;
@@ -222,6 +235,9 @@ export type MessageDto = {
      * Null for a deleted user's messages and for webhook messages.
      */
     authorId: string | null;
+    /**
+     * Of an encrypted message, a stand-in for apps that can't open it.
+     */
     spans: Array<SpanDto>;
     attachments: Array<AttachmentDto>;
     reactions: Array<ReactionDto>;
@@ -813,6 +829,10 @@ export type EeDevicePayloadDto = {
 
 export type EeListChangedPayloadDto = {
     userId: string;
+};
+
+export type DmEncryptionChangedPayloadDto = {
+    directMessageGroupId: string;
 };
 
 export type SubscribeAllResultDto = {

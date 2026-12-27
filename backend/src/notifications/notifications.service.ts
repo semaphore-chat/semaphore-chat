@@ -1,5 +1,6 @@
 import { stripBidiControls } from '@/common/utils/bidi.utils';
-import { toSpanDto } from '@/messages/message.mapper';
+import { standInSpan, toSpanDto } from '@/messages/message.mapper';
+import { SEALED_NOTIFICATION_TEXT } from '@/messages/sealed.constants';
 import {
   Injectable,
   Logger,
@@ -37,6 +38,19 @@ import { NOTIFICATION_MESSAGE_NOT_REMOVED } from '@/common/utils/removed-message
 import { isDndActive } from './dnd.util';
 import { clampLimit } from '@/common/utils/clamp-limit.util';
 
+/**
+ * A notification's message as it leaves the server: of an encrypted one, the
+ * sentence that says so in place of its text, and none of its bytes.
+ */
+function withoutSealed<T extends { spans: object[] }>({
+  sealed,
+  ...message
+}: T & { sealed?: Uint8Array | null }) {
+  return sealed
+    ? { ...message, spans: [standInSpan(SEALED_NOTIFICATION_TEXT)] }
+    : message;
+}
+
 /** Full includes for a freshly-created Notification, matching createNotification()'s shape. */
 const NOTIFICATION_INCLUDE = {
   author: {
@@ -51,6 +65,7 @@ const NOTIFICATION_INCLUDE = {
     select: {
       id: true,
       spans: true,
+      sealed: true,
       channelId: true,
       directMessageGroupId: true,
     },
@@ -750,6 +765,11 @@ export class NotificationsService {
       },
       include: NOTIFICATION_INCLUDE,
     });
+    if (notification.message) {
+      Object.assign(notification, {
+        message: withoutSealed(notification.message),
+      });
+    }
 
     // After the insert, so that a read that lands in between is caught either
     // here or by its own markContextNotificationsAsRead
@@ -1107,6 +1127,7 @@ export class NotificationsService {
           select: {
             id: true,
             spans: true,
+            sealed: true,
             channelId: true,
             directMessageGroupId: true,
             deletedAt: true,
@@ -1127,7 +1148,10 @@ export class NotificationsService {
       notifications.map(async (notification) => {
         if (!notification.message) return notification;
         const { deletedAt, ...row } = notification.message;
-        const message = { ...row, spans: row.spans.map(toSpanDto) };
+        const message = withoutSealed({
+          ...row,
+          spans: row.spans.map(toSpanDto),
+        });
         if (!deletedAt) return { ...notification, message };
 
         let allowed = false;

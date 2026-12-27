@@ -26,7 +26,19 @@ export type PostTarget =
   | { directMessageGroupId: string }
   | { parentMessageId: string };
 
-export type PostContent = ReadableContent;
+/**
+ * An encrypted message, as it came in. The server stores its bytes and reads
+ * nothing in it: no text, files or mentions.
+ */
+export interface SealedContent {
+  kind: 'sealed';
+  bytes: Uint8Array;
+  attachments: string[];
+  pendingAttachments?: number | null;
+  replyToId?: string | null;
+}
+
+export type PostContent = ReadableContent | SealedContent;
 
 export interface MessagePost {
   to: PostTarget;

@@ -184,6 +184,8 @@ describe('E2eeService', () => {
         .mockResolvedValueOnce([{ groupId: 'dm-1' }])
         .mockResolvedValueOnce([{ userId: 'friend' }]);
       db.e2eeDeviceList.findMany.mockResolvedValue([]);
+      // The stranger's account exists, so nothing of theirs is looked up
+      db.user.findMany.mockResolvedValue([{ id: 'stranger' }]);
 
       await service.getLists('caller', ['friend', 'stranger', 'caller']);
 

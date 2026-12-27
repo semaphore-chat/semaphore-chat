@@ -1,7 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
-import { ErrorCode } from '@semaphore-chat/shared';
+import { e2ee, ErrorCode } from '@semaphore-chat/shared';
 import type { CreateMessageDto } from '../dto/create-message.dto';
-import type { MessagePost, PostTarget } from './post.types';
+import type { MessagePost, PostTarget, SealedContent } from './post.types';
 
 export const targetInvalid = (
   message = 'Must provide exactly one of channelId or directMessageGroupId',
@@ -11,6 +11,25 @@ export const targetInvalid = (
     errorCode: ErrorCode.MESSAGE_TARGET_INVALID,
   });
 
+/** An encrypted message comes with no readable text and no files. */
+function sealedContent(
+  sealed: string,
+  { spans, attachments, pendingAttachments, replyToId }: CreateMessageDto,
+): SealedContent {
+  const bytes = e2ee.base64UrlToBytes(sealed);
+  const readable = [spans, attachments].some(
+    (value: unknown) =>
+      value != null && !(Array.isArray(value) && value.length === 0),
+  );
+  if (bytes === null || readable || pendingAttachments) {
+    throw new BadRequestException(
+      'An encrypted message has no spans or attachments beside it',
+      { description: 'Bad Request', errorCode: ErrorCode.VALIDATION_FAILED },
+    );
+  }
+  return { kind: 'sealed', bytes, attachments: [], replyToId };
+}
+
 function fromDto(
   userId: string,
   dto: CreateMessageDto,
@@ -19,13 +38,16 @@ function fromDto(
   return {
     to,
     by: { userId },
-    content: {
-      kind: 'readable',
-      spans: dto.spans,
-      attachments: dto.attachments ?? [],
-      pendingAttachments: dto.pendingAttachments,
-      replyToId: dto.replyToId,
-    },
+    content:
+      dto.sealed == null
+        ? {
+            kind: 'readable',
+            spans: dto.spans,
+            attachments: dto.attachments ?? [],
+            pendingAttachments: dto.pendingAttachments,
+            replyToId: dto.replyToId,
+          }
+        : sealedContent(dto.sealed, dto),
     clientNonce: dto.clientNonce,
     namesTwoTargets: !!dto.channelId && !!dto.directMessageGroupId,
   };

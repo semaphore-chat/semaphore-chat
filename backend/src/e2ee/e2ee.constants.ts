@@ -50,3 +50,20 @@ export const E2EE_DEVICE_STATUSES = [
   'replaced',
 ] as const;
 export type EeDeviceStatusValue = (typeof E2EE_DEVICE_STATUSES)[number];
+
+/** Requests a day that add records to one DM. */
+export const E2EE_MAX_CHANGES_PER_DAY = 20;
+/** Past this record number a DM takes no more "off". */
+export const E2EE_LAST_OFF_NUMBER = 900;
+/** The most records of one DM; so a chat that runs out ends encrypted. */
+export const E2EE_MAX_RECORDS = 1000;
+/** Records in one request. */
+export const E2EE_MAX_RECORDS_PER_REQUEST = 200;
+/** How recently an app device must have been used for a chat's first "on". */
+export const E2EE_READY_WITHIN_DAYS = 14;
+/** A sending key no message uses is deleted after this many days. */
+export const E2EE_UNUSED_KEY_DAYS = 2;
+
+/** The `kind` byte of the two records the server takes. */
+export const E2EE_RECORD_ON = 1;
+export const E2EE_RECORD_OFF = 2;

@@ -21,7 +21,7 @@ import { WebsocketService } from '@/websocket/websocket.service';
 import { MessageDispatchService } from '../message-dispatch.service';
 import { MessagePostService } from './message-post.service';
 import { channelPost, directMessagePost } from './post-from-dto';
-import type { MessagePost } from './post.types';
+import type { MessagePost, ReadableContent } from './post.types';
 
 /** A row as `message.create` returns it, from the data it was given. */
 const row = (data: Record<string, any> = {}) => ({
@@ -47,7 +47,7 @@ const prismaError = (code: string, target?: string[]) =>
     meta: target ? { target } : undefined,
   });
 
-const content = (over: Partial<MessagePost['content']> = {}) => ({
+const content = (over: Partial<ReadableContent> = {}) => ({
   kind: 'readable' as const,
   spans: [{ type: 'PLAINTEXT' as const, text: 'hello' }],
   attachments: [] as string[],

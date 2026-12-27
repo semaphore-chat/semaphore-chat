@@ -16,12 +16,24 @@ export interface SendTarget {
   parentMessageId?: string | null;
 }
 
-/** True when a write lost the race to another send with the same nonce. */
+/**
+ * True when a write lost the race to another send with the same nonce. An
+ * encrypted message's id is its nonce, so for one the primary key counts too.
+ */
 export function isNonceCollision(error: unknown): boolean {
   if (!isPrismaError(error, 'P2002')) return false;
-  const target = error.meta?.target;
-  // The shape of `target` depends on the driver, so look for the column in it.
-  return JSON.stringify(target ?? error.message).includes('clientNonce');
+  // The shape of `meta` depends on the driver, so look for the column in it.
+  const where = JSON.stringify(error.meta ?? {}) + error.message;
+  return where.includes('clientNonce') || isMessageIdCollision(error);
+}
+
+/** True when a message row with this id is there already. */
+export function isMessageIdCollision(error: unknown): boolean {
+  if (!isPrismaError(error, 'P2002')) return false;
+  const where = JSON.stringify(error.meta ?? {}) + error.message;
+  return /Message_pkey|fields: \(`id`\)|"(target|fields)":\["\\?"?id\\?"?"\]/.test(
+    where,
+  );
 }
 
 /**

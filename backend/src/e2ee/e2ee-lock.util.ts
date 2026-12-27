@@ -13,9 +13,11 @@ import { Prisma } from '@prisma/client';
  * Keys of a DM: every path that stores or checks sending keys takes, in this
  * order, the DirectMessageGroup row (FOR SHARE), both people's User rows in
  * user id order (FOR NO KEY UPDATE), then their newest E2eeDeviceList rows in
- * user id order (FOR UPDATE). Records take the DM row FOR UPDATE, and list
- * changes take the User and list rows, so all of them serialize with a key
- * upload in this order. Paths that touch only the caller's own User row and
+ * user id order (FOR UPDATE). Records take the DM row FOR UPDATE, then the same
+ * User and list rows. A post takes the DM row FOR KEY SHARE, and a sealed one
+ * then both people's User rows FOR KEY SHARE and newest list rows FOR SHARE.
+ * List changes take the User and list rows, so all of
+ * them serialize with a key upload in this order. Paths that touch only the caller's own User row and
  * list take that same order.
  */
 export async function lockUserForE2ee(
@@ -85,4 +87,38 @@ export async function lockE2eeUsersAndLists(
     lists.set(userId, await lockNewestE2eeList(tx, userId));
   }
   return lists;
+}
+
+/**
+ * Keeps each person's newest list as it is while a sealed message is stored:
+ * a share lock on the list row, in user id order. A list change takes that row
+ * FOR UPDATE. A new generation can be stored while this waits, so read the
+ * heads again after it.
+ */
+export async function lockNewestE2eeListsShared(
+  tx: Prisma.TransactionClient,
+  userIds: readonly string[],
+): Promise<void> {
+  for (const userId of [...new Set(userIds)].sort()) {
+    await tx.$queryRaw`
+      SELECT "id" FROM "E2eeDeviceList"
+      WHERE "userId" = ${userId}
+      ORDER BY "generation" DESC
+      LIMIT 1
+      FOR SHARE`;
+  }
+}
+
+/**
+ * The DM row, for storing a record: it conflicts with the key share a post
+ * takes and with the share lock of a key upload, so each of them is either
+ * done or reads the state after the record.
+ */
+export async function lockDirectMessageForRecord(
+  tx: Prisma.TransactionClient,
+  dmId: string,
+): Promise<boolean> {
+  const rows = await tx.$queryRaw<{ id: string }[]>`
+    SELECT "id" FROM "DirectMessageGroup" WHERE "id" = ${dmId} FOR UPDATE`;
+  return rows.length > 0;
 }

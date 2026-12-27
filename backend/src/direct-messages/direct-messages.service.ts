@@ -1,4 +1,4 @@
-import { SpanColumns, toSpanDto } from '@/messages/message.mapper';
+import { SpanColumns, toRowSpans } from '@/messages/message.mapper';
 import {
   BadRequestException,
   Injectable,
@@ -33,12 +33,13 @@ function toDmLastMessage(message: {
   id: string;
   authorId: string | null;
   spans: SpanColumns[];
+  sealed: Uint8Array | null;
   sentAt: Date;
 }): DmGroupLastMessageDto {
   return {
     id: message.id,
     authorId: message.authorId,
-    spans: message.spans.map(toSpanDto),
+    spans: toRowSpans(message),
     sentAt: message.sentAt,
   };
 }
@@ -144,6 +145,7 @@ export class DirectMessagesService {
         id: true,
         authorId: true,
         spans: true,
+        sealed: true,
         sentAt: true,
         directMessageGroupId: true,
       },
@@ -210,6 +212,7 @@ export class DirectMessagesService {
             id: true,
             authorId: true,
             spans: true,
+            sealed: true,
             sentAt: true,
           },
         },
@@ -264,6 +267,7 @@ export class DirectMessagesService {
             id: true,
             authorId: true,
             spans: true,
+            sealed: true,
             sentAt: true,
           },
         },
@@ -425,6 +429,7 @@ export class DirectMessagesService {
             id: true,
             authorId: true,
             spans: true,
+            sealed: true,
             sentAt: true,
           },
         },
@@ -455,6 +460,7 @@ export class DirectMessagesService {
       // SpanDto already models Prisma's nullable-column convention (see
       // DmGroupLastMessageDto, which this feeds directly).
       spans: SpanColumns[];
+      sealed: Uint8Array | null;
       sentAt: Date;
     }[];
   }): DmGroupResponseDto {
