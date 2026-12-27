@@ -360,6 +360,8 @@ model User {
 
   directMessageGroupMemberships DirectMessageGroupMember[]
   e2eeDevices                   E2eeDevice[]
+  e2eeSealedKeys                E2eeSealedKey[]            @relation("E2eeSealedKeys")
+  e2eeHandovers                 E2eeHandover[]             @relation("E2eeHandovers")
   friendshipsA                  Friendship[]               @relation("FriendshipA")
   friendshipsB                  Friendship[]               @relation("FriendshipB")
 
@@ -580,6 +582,63 @@ model E2eeDevice {
   @@id([userId, id])
   @@index([userId, status])
   @@index([sessionId])
+}
+
+/// The header of a sending key. It has no foreign key to its writer's User on
+/// purpose: the other person must still read old messages when that account
+/// is deleted. Deleted with its DM.
+model E2eeSendingKey {
+  keyRef               Bytes              @id
+  directMessageGroupId String
+  directMessageGroup   DirectMessageGroup @relation("E2eeSendingKeys", fields: [directMessageGroupId], references: [id], onDelete: Cascade)
+  userId               String
+  deviceId             String
+  header               Bytes
+  recordNumber         BigInt
+  createdAt            DateTime           @default(now())
+
+  seals E2eeSealedKey[]
+
+  @@index([directMessageGroupId, userId, deviceId, createdAt])
+}
+
+/// A sending key sealed to one device. Deleted with the key and with its
+/// recipient's account; the seals for the other person's devices stay when the
+/// writer's account is deleted, so they can still read old messages.
+model E2eeSealedKey {
+  keyRef   Bytes
+  key      E2eeSendingKey @relation(fields: [keyRef], references: [keyRef], onDelete: Cascade)
+  userId   String
+  user     User           @relation("E2eeSealedKeys", fields: [userId], references: [id], onDelete: Cascade)
+  deviceId String
+  sealed   Bytes
+
+  @@id([keyRef, userId, deviceId])
+  @@index([userId, deviceId])
+}
+
+/// The handover note for one of a person's devices. Deleted with the account.
+model E2eeHandover {
+  userId    String
+  user      User     @relation("E2eeHandovers", fields: [userId], references: [id], onDelete: Cascade)
+  deviceId  String
+  note      Bytes
+  createdAt DateTime @default(now())
+
+  @@id([userId, deviceId])
+}
+
+/// One signed on/off record of a DM. Deleted with its DM.
+model DmEncryptionChange {
+  directMessageGroupId String
+  directMessageGroup   DirectMessageGroup @relation("DmEncryptionChanges", fields: [directMessageGroupId], references: [id], onDelete: Cascade)
+  number               BigInt
+  kind                 Int
+  bytes                Bytes
+  hash                 Bytes
+  createdAt            DateTime           @default(now())
+
+  @@id([directMessageGroupId, number])
 }
 
 /// A link between an account and one person at an OpenID Connect provider
@@ -829,7 +888,9 @@ model DirectMessageGroup {
   ReadReceipts ReadReceipt[]              @relation("DirectMessageGroupReadReceipts")
 
   // FK back-references
-  notifications Notification[] @relation("NotificationDMGroup")
+  notifications       Notification[]       @relation("NotificationDMGroup")
+  e2eeSendingKeys     E2eeSendingKey[]     @relation("E2eeSendingKeys")
+  dmEncryptionChanges DmEncryptionChange[] @relation("DmEncryptionChanges")
 }
 
 model DirectMessageGroupMember {

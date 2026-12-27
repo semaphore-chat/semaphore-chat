@@ -5,7 +5,6 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { Cron, CronExpression } from '@nestjs/schedule';
 import {
   e2ee,
   ServerEvents,
@@ -623,11 +622,10 @@ export class E2eeService {
   }
 
   /**
-   * Daily clean-up: a waiting device whose session is gone is dropped after a
-   * day. A session is gone when it has no live refresh token (or none was
-   * recorded).
+   * A waiting device whose session is gone is dropped after a day. A session
+   * is gone when it has no live refresh token (or none was recorded). Called
+   * by the daily clean-up.
    */
-  @Cron(CronExpression.EVERY_DAY_AT_5AM)
   async cleanWaitingDevices(): Promise<number> {
     const cutoff = new Date(Date.now() - WAITING_DEVICE_AGE_MS);
     const old = {
