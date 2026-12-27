@@ -3,7 +3,7 @@
  * the real Lounge frame (#848 C4, U1a): Notifications, Appearance, Privacy and Sessions on the `settings` template,
  * each with its loading, error and edge states, in and out of a call.
  */
-import { useRef, type JSX, type ReactNode } from 'react';
+import { useRef, useState, type JSX, type ReactNode } from 'react';
 import { delay, http, HttpResponse, type HttpHandler } from 'msw';
 import { IncomingCallProvider } from '../../contexts/IncomingCallContext';
 import { LOUNGE_ROUTES, USER_SETTINGS_PATH, USER_SETTINGS_SECTION_PATH } from '../../shell/loungeRoutes';
@@ -22,6 +22,9 @@ import { useDriver, wait } from '../fixtures/edge/chat';
 import { avatarFileId, bannerFileId } from '../fixtures/avatars';
 import { onDevice, onHomeScreen, withWebInstall } from '../fixtures/device';
 import { oidcSettings } from '../fixtures/oidcSettings';
+import { E2eeSourceContext } from '../../data/e2eeDevices';
+import { createFakeE2ee, e2eeDevice, e2eeSnapshot, e2eeWaiting, THIS_DEVICE, type FakeAnswers } from '../fixtures/e2ee';
+import type { E2eeSnapshot } from '../../e2ee/device';
 
 const listRoute = LOUNGE_ROUTES.find((route) => route.path === USER_SETTINGS_PATH)!;
 const sectionRoute = LOUNGE_ROUTES.find((route) => route.path === USER_SETTINGS_SECTION_PATH)!;
@@ -117,9 +120,29 @@ interface StoryOptions {
   looks?: Looks;
   /** Saves changes, so a failing save shows. */
   sync?: boolean;
+  /** This browser's encryption device; left out, the server has encrypted chats off. */
+  e2ee?: FakeE2eeStory;
 }
 
-const settingsStory = (section: string | null, { mode = 'dark', handlers = [], inCall = false, click, extra, path, looks, sync }: StoryOptions = {}) =>
+interface FakeE2eeStory extends FakeAnswers {
+  snapshot: E2eeSnapshot;
+  /** Devices whose question was closed before: it does not open by itself. */
+  closed?: string[];
+  /** Devices said no to that could not be signed out yet; the question is open for the first. */
+  declined?: string[];
+}
+
+function WithE2ee({ e2ee, children }: { e2ee: FakeE2eeStory; children: ReactNode }): JSX.Element {
+  const [source] = useState(() => {
+    const fake = createFakeE2ee(e2ee.snapshot, e2ee);
+    for (const id of e2ee.closed ?? []) fake.memory.close(id);
+    for (const id of e2ee.declined ?? []) fake.memory.no.add(id);
+    return fake;
+  });
+  return <E2eeSourceContext.Provider value={source}>{children}</E2eeSourceContext.Provider>;
+}
+
+const settingsStory = (section: string | null, { mode = 'dark', handlers = [], inCall = false, click, extra, path, looks, sync, e2ee }: StoryOptions = {}) =>
   defineComponent(
     bigCommunityScenario,
     () => {
@@ -132,6 +155,7 @@ const settingsStory = (section: string | null, { mode = 'dark', handlers = [], i
           {extra}
         </Frame>
       );
+      if (e2ee) return <WithE2ee e2ee={e2ee}>{frame}</WithE2ee>;
       return inCall ? (
         <RoomContext.Provider value={{ room: inCallRoom, setRoom: () => {}, getRoom: () => inCallRoom }}>
           <SpeakingProvider>{frame}</SpeakingProvider>
@@ -384,7 +408,6 @@ export const PrivacyReplayUnavailable = settingsStory('privacy', {
   ],
 });
 
-/** Sessions: this device, three others, and "Sign out of all other devices". */
 /** Settings > Clips: your replay clips. */
 export const Clips = settingsStory('clips', {
   handlers: [
@@ -445,6 +468,108 @@ export const SessionsShowCodeRefused = settingsStory('sessions', {
 
 /** Sign out of all other devices: the question. */
 export const SessionsConfirm = settingsStory('sessions', { click: { selector: 'button', text: 'Sign out of all other devices' } });
+
+// ── Encrypted chats: which devices can read them, and "Is this you?" ─────────
+
+const PHONE = 'd-phone';
+const WORK = 'd-work';
+const asking = (ask: 'ask' | 'doubt' | 'full' = 'ask') => e2eeSnapshot({ waiting: [e2eeWaiting(PHONE, 's-phone', { ask })] });
+
+/** Presses the button with this text once a press counts (a new question takes none for half a second). */
+function PressLater({ text }: { text: string }): null {
+  useDriver([
+    wait(1200),
+    () => {
+      const button = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((node) => node.textContent === text);
+      button?.click();
+      return !!button;
+    },
+    wait(600),
+  ]);
+  return null;
+}
+
+/** Signed in just now, so the question says so. */
+const freshPhone = (deviceName = 'Semaphore on Android', minutes = 0) =>
+  http.get('/api/auth/sessions', () =>
+    HttpResponse.json(
+      SESSIONS.map((item) =>
+        item.id === 's-phone' ? { ...item, deviceName, createdAt: minutesAgo(minutes) } : item,
+      ),
+    ),
+  );
+
+/** The question, over whatever screen is open. */
+export const DeviceQuestion = settingsStory('sessions', { handlers: [freshPhone()], e2ee: { snapshot: asking() } });
+export const DeviceQuestionLight = settingsStory('sessions', { mode: 'light', handlers: [freshPhone()], e2ee: { snapshot: asking() } });
+export const DeviceQuestionLongName = settingsStory('sessions', {
+  handlers: [freshPhone('Mozilla Firefox 147.0 (Nightly) on Arch Linux x86_64 with Wayland and a very long user agent', 42)],
+  e2ee: { snapshot: asking() },
+});
+/** Two devices wait: one question, then the next. */
+export const DeviceQuestionTwo = settingsStory('sessions', {
+  handlers: [freshPhone()],
+  e2ee: { snapshot: e2eeSnapshot({ waiting: [e2eeWaiting(PHONE, 's-phone'), e2eeWaiting(WORK, 's-work')] }) },
+});
+export const DeviceQuestionDoubt = settingsStory('sessions', { handlers: [freshPhone()], e2ee: { snapshot: asking('doubt') } });
+const TEN_DEVICES = Array.from({ length: 10 }, (_, n) => e2eeDevice(n === 0 ? THIS_DEVICE : `d-${n}`, null, n === 0));
+export const DeviceQuestionFull = settingsStory('sessions', {
+  handlers: [freshPhone()],
+  e2ee: { snapshot: { ...asking('full'), devices: TEN_DEVICES } },
+});
+/** Yes pressed, the answer still out. */
+export const DeviceQuestionPressed = settingsStory('sessions', {
+  handlers: [freshPhone()],
+  e2ee: { snapshot: asking(), answer: 'never' },
+  extra: <PressLater text="Yes, that's me" />,
+});
+export const DeviceQuestionFailed = settingsStory('sessions', {
+  handlers: [freshPhone()],
+  e2ee: { snapshot: asking(), answer: null },
+  extra: <PressLater text="Yes, that's me" />,
+});
+/** After No, offline: the sign-out has still to be sent. */
+export const DeviceQuestionOffline = settingsStory('sessions', {
+  handlers: [freshPhone()],
+  e2ee: { snapshot: asking(), declined: [PHONE] },
+});
+/** After No: the phone's session ends. */
+let phoneSignedOut = false;
+export const DeviceQuestionDenied = settingsStory('sessions', {
+  handlers: [
+    http.get('/api/auth/sessions', () =>
+      HttpResponse.json(SESSIONS.filter((item) => !(phoneSignedOut && item.id === 's-phone'))),
+    ),
+  ],
+  e2ee: {
+    snapshot: asking(),
+    onNo: (_device, set) => {
+      phoneSignedOut = true;
+      set({ waiting: [] });
+    },
+  },
+  extra: <PressLater text="No, sign it out" />,
+});
+
+/** Sessions with one device that waits (its question closed) and others that can read. */
+export const SessionsEncrypted = settingsStory('sessions', {
+  e2ee: {
+    snapshot: e2eeSnapshot({
+      devices: [e2eeDevice(THIS_DEVICE, 's-this', true), e2eeDevice('d-desktop', 's-desktop')],
+      waiting: [e2eeWaiting(PHONE, 's-phone')],
+    }),
+    closed: [PHONE],
+  },
+});
+const thisBrowser = (more: Partial<E2eeSnapshot>) =>
+  settingsStory('sessions', { e2ee: { snapshot: e2eeSnapshot({ devices: [], ...more }) } });
+export const SessionsThisWaiting = thisBrowser({ phase: 'waiting' });
+export const SessionsStartedOver = thisBrowser({ phase: 'stopped', why: 'started_over' });
+export const SessionsRemoved = thisBrowser({ phase: 'stopped', why: 'removed' });
+export const SessionsOldBrowser = thisBrowser({ phase: 'stopped', why: 'no_web_locks' });
+export const SessionsNeedsUpdate = thisBrowser({ phase: 'unreadable', why: 'too_new' });
+export const SessionsCantOpen = thisBrowser({ phase: 'unreadable', why: 'damaged' });
+export const SessionsDisagree = thisBrowser({ phase: 'stopped', why: 'forked' });
 
 // ── Sessions on a server with its own sign-in provider ───────────────────────
 

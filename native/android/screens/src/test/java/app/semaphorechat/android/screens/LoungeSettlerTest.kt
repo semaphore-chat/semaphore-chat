@@ -3,6 +3,7 @@
 package app.semaphorechat.android.screens
 
 import app.semaphorechat.android.kit.layout.WidthRange
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalForInheritanceCoroutinesApi
@@ -141,6 +142,45 @@ class LoungeSettlerTest {
         try {
             Thread.sleep(200)
             assertEquals(listOf<Route>(Route.Community("c1")), navigator.stack.value)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    /** [onRead] runs when the settler checks the width: what another thread does right after that check. */
+    @OptIn(ExperimentalForInheritanceCoroutinesApi::class)
+    private class WidthReadOnce(private val onRead: () -> Unit) : StateFlow<WidthRange> {
+        val reads = AtomicInteger()
+
+        override val value: WidthRange
+            get() {
+                if (reads.incrementAndGet() > 1) return WidthRange.Phone
+                onRead()
+                return WidthRange.Wide
+            }
+        override val replayCache = listOf(WidthRange.Wide)
+
+        override suspend fun collect(collector: FlowCollector<WidthRange>): Nothing {
+            collector.emit(WidthRange.Wide)
+            awaitCancellation()
+        }
+    }
+
+    @Test
+    fun aStackThatChangedAndCameBackGetsNoChannelFromBefore() {
+        val home = Route.Community("c1")
+        val navigator = Navigator(home)
+        val width = WidthReadOnce {
+            navigator.push(Route.Channel("c1", "b"))
+            navigator.reset(home)
+        }
+        val settler = LoungeSettler(navigator, width) { MutableStateFlow(Load.Ready(channelsA)) }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        scope.launch { settler.run() }
+        try {
+            // The second look comes after the first one finished.
+            until("the settler to look again") { width.reads.get() >= 2 }
+            assertEquals(listOf<Route>(home), navigator.stack.value)
         } finally {
             scope.cancel()
         }

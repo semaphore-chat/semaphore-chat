@@ -1,0 +1,100 @@
+/**
+ * The rules of an encrypted chat for the web app: state, events, answers,
+ * tasks and facts. Pure functions only; imports nothing outside e2ee.
+ */
+export { MAX_ACTIVE_APPS } from './limits';
+export {
+  BAD_SEAL_TRIES,
+  MAX_NUMBER,
+  STATE_VERSION,
+  type Action,
+  type Answer,
+  type Chat,
+  type Claim,
+  type Draft,
+  type Event,
+  type Head,
+  type Id,
+  type KeyUse,
+  type List,
+  type Mark,
+  type Own,
+  type Person,
+  type Point,
+  type Record,
+  type RecordKind,
+  type Refusal,
+  type Removing,
+  type Rest,
+  type Status,
+  type StoppedBy,
+  type StringMap,
+  type Task,
+  type Tell,
+  type Turning,
+} from './types';
+export { type State } from './handle';
+export {
+  type Entry,
+  type EntryKind,
+  type Role,
+  type Note,
+  type ListFact,
+  type RecordFact,
+  type HeaderFact,
+  type NoteFact,
+  type ConsentFact,
+  listFactOf,
+  listFactHead,
+  headerFactOf,
+  noteFactOf,
+  consentFactOf,
+  readRecords,
+} from './facts';
+export {
+  addedBy,
+  askAbout,
+  chat,
+  counts,
+  draft,
+  isAppDevice,
+  isAppDeviceAt,
+  mayHandOver,
+  mayRepair,
+  mode,
+  newState,
+  nobodyCanRead,
+  note,
+  opening,
+  own,
+  person,
+  seen,
+  stoppedBy,
+  todo,
+} from './api';
+export { type Mode } from './chat';
+export {
+  KEY_SECONDS,
+  KEY_USES,
+  STALE_ROUNDS,
+  type Blocked,
+  type Gate,
+  type Opening,
+  type Plan,
+  type Release,
+  type ReleaseResult,
+  type Seals,
+  type Seen,
+  keyMade,
+  outgoing,
+  release,
+  stillGood,
+} from './outgoing';
+export { type Ask } from './own';
+export { apply } from './apply';
+export { load, type LoadError, type LoadResult } from './load';
+export {
+  type Put,
+  type SaveResult,
+  type Unsaved,
+} from './save';

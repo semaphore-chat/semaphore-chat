@@ -5,6 +5,8 @@ package app.semaphorechat.android.screens.stories
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.CompositionLocalProvider
+import app.semaphorechat.android.screens.MenuEntrance
+import app.semaphorechat.android.screens.TEST_ENTRANCE_WORDS
 import app.semaphorechat.android.kit.layout.SettingsLayout
 import app.semaphorechat.android.screens.LocalFirstLevelBeside
 import app.semaphorechat.android.screens.SettingsPaneText
@@ -155,7 +157,14 @@ private fun Lounge(
     leaveActions = CommunityLeaveActions(none, none, none),
     menuOpenAtStart = menuOpen,
     menu = menu,
-    menuActions = CommunityMenuActions(onInvite = none, onSettings = none, onCreateChannel = none, onMarkRead = none, onNotifications = none),
+    menuActions = CommunityMenuActions(
+        onInvite = none,
+        onSettings = none,
+        onCreateChannel = none,
+        onMarkRead = none,
+        onNotifications = none,
+        entrance = MenuEntrance(TEST_ENTRANCE_WORDS.title, none),
+    ),
 )
 
 private fun mutedHome(vararg ids: String) = CommunityHomeModel(

@@ -22,6 +22,7 @@ import app.semaphorechat.android.kit.Alert
 import app.semaphorechat.android.kit.AlertAction
 import app.semaphorechat.android.kit.AlertSeverity
 import app.semaphorechat.android.kit.Button
+import app.semaphorechat.android.kit.ButtonSize
 import app.semaphorechat.android.kit.ButtonVariant
 import app.semaphorechat.android.kit.Sheet
 import app.semaphorechat.android.kit.Spinner
@@ -52,6 +53,8 @@ data class CallSoundboardModel(
     val cooling: Boolean = false,
     /** CREATE_SOUNDBOARD_SOUND: the empty soundboard says where sounds are added. */
     val canAdd: Boolean = false,
+    /** The foot button's words ("Entrance sound"); null hides it (no membership to keep a choice with). */
+    val entrance: String? = null,
 )
 
 object CallSoundboardText {
@@ -92,9 +95,21 @@ fun CallSoundboardSheet(
     onStop: () -> Unit,
     onRetry: () -> Unit,
     onClose: () -> Unit,
+    onEntranceSound: () -> Unit = {},
 ) {
     Sheet(open = open, onClose = onClose, title = CallSoundboardText.TITLE) {
         CallSoundboardContent(model, onPlay, onStop, onRetry)
+        // Offered whatever the board's state: picking needs no right to play right now.
+        model.entrance?.let {
+            Button(
+                it,
+                onClick = onEntranceSound,
+                modifier = Modifier.testTag(EntranceSoundTags.FOOT),
+                variant = ButtonVariant.Text,
+                size = ButtonSize.Sm,
+                fullWidth = true,
+            )
+        }
     }
 }
 

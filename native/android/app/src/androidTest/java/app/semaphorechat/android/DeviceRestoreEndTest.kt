@@ -38,11 +38,13 @@ class DeviceRestoreEndTest {
 
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val secrets = File(context.noBackupFilesDir, "secrets")
+    private val strictSecrets = File(context.noBackupFilesDir, "e2ee-secrets")
 
     @After
     fun leaveNothingBehind() {
         runBlocking { SemaphoreHost.shutdownForTest() }
         secrets.deleteRecursively()
+        strictSecrets.deleteRecursively()
         PrefsPushStore(context).clear()
         LastPushedRing.clear()
         RingTokens.clear()
@@ -54,6 +56,7 @@ class DeviceRestoreEndTest {
         assumeTrue("native/scripts/android-device-test.sh passes -e server", server != null)
         runBlocking { SemaphoreHost.shutdownForTest() }
         secrets.deleteRecursively()
+        strictSecrets.deleteRecursively()
         // Else a fresh install's permission dialog covers the screens.
         if (Build.VERSION.SDK_INT >= 33) {
             InstrumentationRegistry.getInstrumentation().uiAutomation

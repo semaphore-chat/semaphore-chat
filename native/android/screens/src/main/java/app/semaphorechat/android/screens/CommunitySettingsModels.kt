@@ -137,7 +137,11 @@ class CommunityMenuActions(
     val onCreateChannel: (() -> Unit)? = null,
     val onMarkRead: (() -> Unit)? = null,
     val onNotifications: (() -> Unit)? = null,
+    val entrance: MenuEntrance? = null,
 )
+
+/** The menu's "Entrance sound" row, in core's words. */
+class MenuEntrance(val label: String, val onClick: () -> Unit)
 
 // ----- invites ---------------------------------------------------------------------------------
 

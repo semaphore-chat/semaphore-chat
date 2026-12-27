@@ -174,7 +174,7 @@ class DeviceCommunitySettingsTest {
     /** A fresh app signed in as [user]. */
     private fun signedInAs(server: String, user: String): ActivityScenario<MainActivity> {
         runBlocking { SemaphoreHost.shutdownForTest() }
-        listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
+        listOf("core", "secrets", "e2ee-secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
         val scenario = ActivityScenario.launch(MainActivity::class.java)
         DeviceSignIn.signIn(compose, server, user = user)
         return scenario

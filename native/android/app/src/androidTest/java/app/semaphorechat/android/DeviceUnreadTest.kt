@@ -116,7 +116,7 @@ class DeviceUnreadTest {
         val channel = argument("bulkChannel")
         val author = argument("author")
         runBlocking { SemaphoreHost.shutdownForTest() }
-        listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
+        listOf("core", "secrets", "e2ee-secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
         // 45 new rows, the newest 40 of them unread: more than the newest page holds.
         repeat(45) {
             control(server, "advance_clock", """{"ms":1}""")

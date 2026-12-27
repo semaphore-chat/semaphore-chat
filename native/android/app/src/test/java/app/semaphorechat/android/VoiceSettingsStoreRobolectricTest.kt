@@ -36,6 +36,21 @@ class VoiceSettingsStoreRobolectricTest {
     }
 
     @Test
+    fun theEntranceSoundsSwitchIsOnUntilTurnedOffAndKeptOverARestart() {
+        val handed = mutableListOf<Boolean>()
+        val store = VoiceSettingsStore(PrefsVoiceSettingsStorage(context), apply = {})
+        store.bindEntranceSounds { handed += it }
+        store.setEntranceSounds(false)
+        store.setEntranceSounds(false)
+        assertEquals(listOf(true, false), handed)
+
+        val again = VoiceSettingsStore(PrefsVoiceSettingsStorage(context), apply = {})
+        assertEquals(false, again.settings.value.entranceSounds)
+        again.bindEntranceSounds { handed += it }
+        assertEquals(listOf(true, false, false), handed)
+    }
+
+    @Test
     fun nothingStoredReadsAsTheDefaults() {
         assertEquals(MediaSettings(), PrefsVoiceSettingsStorage(context).load())
         val defaults = MediaSettings()

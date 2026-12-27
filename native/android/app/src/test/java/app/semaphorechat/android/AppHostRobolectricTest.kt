@@ -127,6 +127,17 @@ class AppHostRobolectricTest {
     }
 
     @Test(timeout = 60_000)
+    fun theEntrancePreviewPlaysAtTheSoundboardVolume() {
+        val device = device()
+        val session = device.openSession()
+        val previewer = session.model.store.assets.entrancePreviewer() as AndroidSoundPreviewer
+        for (percent in listOf(30, 80)) {
+            device.voiceSettings.setSoundboardVolume(percent)
+            assertEquals(percent / 100f, previewer.volume())
+        }
+    }
+
+    @Test(timeout = 60_000)
     fun aClosedSessionLeavesTheEngineAndASecondSessionWorks() {
         val device = device()
         val first = device.openSession()
@@ -195,6 +206,26 @@ class AppHostRobolectricTest {
 
         assertTrue(a.host.core().session() is SessionState.SignedIn)
         assertFalse(b.host.core().session() is SessionState.SignedIn)
+    }
+
+    @Test(timeout = 90_000)
+    fun theEntranceSoundsSwitchReachesEveryServersCoreAtStartSignInAndOnChange() {
+        val device = device()
+        device.voiceSettings.setEntranceSounds(false)
+        val a = device.openSession()
+        assertFalse("at start", a.host.core().entranceSoundsOn())
+
+        val b = device.openSession()
+        assertFalse("a second server", b.host.core().entranceSoundsOn())
+        device.voiceSettings.setEntranceSounds(true)
+        assertTrue(a.host.core().entranceSoundsOn() && b.host.core().entranceSoundsOn())
+        device.voiceSettings.setEntranceSounds(false)
+        assertFalse(a.host.core().entranceSoundsOn() || b.host.core().entranceSoundsOn())
+
+        val server = System.getProperty("semaphore.fakeServer")
+        assumeTrue("android.sh passes the fake server", server != null)
+        runBlocking(Dispatchers.Default) { b.host.core().signIn(server!!, "me", "pw") }
+        assertFalse("signed in", b.host.core().entranceSoundsOn())
     }
 
     private fun until(what: String, condition: () -> Boolean) {

@@ -47,11 +47,14 @@ class AssetPlatform(
     val previewer: () -> SoundPreviewer = { SilentPreviewer },
     val decode: (ByteArray) -> ImageBitmap? = { null },
     val durationMs: (ByteArray) -> Long? = { null },
+    /** The entrance sound's preview, at the soundboard volume. */
+    val entrancePreviewer: () -> SoundPreviewer = { SilentPreviewer },
+    val entrance: (SemaphoreCoreInterface) -> EntranceSoundBackend = ::CoreEntranceSound,
 )
 
 /** A previewer that plays nothing and ends at once. */
 object SilentPreviewer : SoundPreviewer {
-    override fun play(bytes: ByteArray, stillWanted: () -> Boolean, onEnd: (error: String?) -> Unit) = onEnd(null)
+    override fun play(bytes: ByteArray, stillWanted: () -> Boolean, onStart: () -> Unit, onEnd: (error: String?) -> Unit) = onEnd(null)
     override fun stop() = Unit
 }
 
@@ -364,10 +367,11 @@ class CustomEmojiStore(
  *
  * [play] may be asked from any thread, and a Stop can land between the store's decision and the
  * player starting: the previewer asks [play]'s `stillWanted` on the thread that plays, right
- * before it starts, and plays nothing once it says no.
+ * before it starts, and plays nothing once it says no. [onStart] is called when the sound has
+ * started, which the fetch and the player's preparing can put well after [play].
  */
 interface SoundPreviewer {
-    fun play(bytes: ByteArray, stillWanted: () -> Boolean, onEnd: (error: String?) -> Unit)
+    fun play(bytes: ByteArray, stillWanted: () -> Boolean, onStart: () -> Unit = {}, onEnd: (error: String?) -> Unit)
     fun stop()
 }
 

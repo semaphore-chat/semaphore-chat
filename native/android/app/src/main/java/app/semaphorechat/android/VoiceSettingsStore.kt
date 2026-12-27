@@ -43,6 +43,7 @@ class PrefsVoiceSettingsStorage(private val prefs: SharedPreferences) : VoiceSet
             dataSaver = bool(DATA_SAVER, defaults.dataSaver),
             // Before the slider there was only a switch: off is volume 0.
             soundboardVolume = int(SOUNDBOARD_VOLUME, if (bool(SOUNDBOARD_SOUNDS, true)) 100 else 0),
+            entranceSounds = bool(ENTRANCE_SOUNDS, defaults.entranceSounds),
             inputMode = string(INPUT_MODE)?.let { name ->
                 InputMode.entries.firstOrNull { it.name.equals(name, ignoreCase = true) }
             } ?: defaults.inputMode,
@@ -62,6 +63,7 @@ class PrefsVoiceSettingsStorage(private val prefs: SharedPreferences) : VoiceSet
             .putString(MIC_QUALITY, settings.micPreset.name.lowercase())
             .putBoolean(DATA_SAVER, settings.dataSaver)
             .putInt(SOUNDBOARD_VOLUME, settings.soundboardVolume)
+            .putBoolean(ENTRANCE_SOUNDS, settings.entranceSounds)
             .putString(INPUT_MODE, settings.inputMode.name.lowercase())
             .apply()
     }
@@ -89,6 +91,7 @@ class PrefsVoiceSettingsStorage(private val prefs: SharedPreferences) : VoiceSet
         const val SOUNDBOARD_SOUNDS = "soundboard_sounds"
         const val SOUNDBOARD_VOLUME = "soundboard_volume"
         const val INPUT_MODE = "input_mode"
+        const val ENTRANCE_SOUNDS = "entrance_sounds"
     }
 }
 
@@ -143,6 +146,16 @@ class VoiceSettingsStore(
         apply(state.value.soundboardVolume)
     }
 
+    fun setEntranceSounds(on: Boolean) = update { it.copy(entranceSounds = on) }
+
+    @Volatile private var entrances: ((Boolean) -> Unit)? = null
+
+    /** As [bindSoundboard], for "Play entrance sounds". */
+    fun bindEntranceSounds(apply: (Boolean) -> Unit) {
+        entrances = apply
+        apply(state.value.entranceSounds)
+    }
+
     fun setInputMode(mode: InputMode) = update { it.copy(inputMode = mode) }
 
     private fun update(change: (MediaSettings) -> MediaSettings) {
@@ -154,6 +167,7 @@ class VoiceSettingsStore(
                 storage.save(after)
                 apply(after)
                 if (after.soundboardVolume != before.soundboardVolume) soundboard?.invoke(after.soundboardVolume)
+                if (after.entranceSounds != before.entranceSounds) entrances?.invoke(after.entranceSounds)
                 return
             }
         }

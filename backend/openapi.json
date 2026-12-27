@@ -18944,6 +18944,11 @@
             "type": "string",
             "description": "The device's seal key, base64url without padding."
           },
+          "consent": {
+            "type": "string",
+            "nullable": true,
+            "description": "The device's consent to join the current list, base64url without padding."
+          },
           "status": {
             "allOf": [
               {
@@ -18969,6 +18974,7 @@
           "role",
           "signKey",
           "sealKey",
+          "consent",
           "status",
           "sessionId",
           "lastUsedAt"

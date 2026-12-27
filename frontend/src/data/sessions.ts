@@ -39,6 +39,8 @@ export interface Sessions {
   /** Asking again after an error: the section shows its loading state, not the error. */
   retrying: boolean;
   refetch(): void;
+  /** Asks again; resolves with the new list, or null when that failed. */
+  fetchNow(): Promise<SessionInfoDto[] | null>;
   /** Signs one session out. Rejects when the server refuses. */
   revoke(sessionId: string): Promise<void>;
   /** Signs out every session but this one; resolves with the server's message. Rejects when the server refuses. */
@@ -46,9 +48,13 @@ export interface Sessions {
   revokingOthers: boolean;
 }
 
-export function useSessions(): Sessions {
+/** `enabled: false` asks for nothing: for a caller that has no use for the list yet. */
+export function useSessions({ enabled = true }: { enabled?: boolean } = {}): Sessions {
   const queryClient = useQueryClient();
-  const { data, isLoading, isError, isFetching, refetch } = useQuery(authControllerGetSessionsOptions());
+  const { data, isLoading, isError, isFetching, refetch } = useQuery({
+    ...authControllerGetSessionsOptions(),
+    enabled,
+  });
   const invalidate = useCallback(
     () => queryClient.invalidateQueries({ queryKey: byOperation('authControllerGetSessions') }),
     [queryClient],
@@ -103,6 +109,7 @@ export function useSessions(): Sessions {
     error: isError,
     retrying: isError && isFetching,
     refetch: () => void refetch(),
+    fetchNow: () => refetch().then((result) => (result.isError ? null : (result.data ?? null))),
     revoke,
     revokeOthers,
     revokingOthers,
