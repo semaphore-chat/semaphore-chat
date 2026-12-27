@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   HttpException,
@@ -70,4 +71,19 @@ export function tooManyChangesException(): HttpException {
     'Too many encryption changes in this chat today',
     HttpStatus.TOO_MANY_REQUESTS,
   );
+}
+
+/** The session isn't the device the caller's record or message is from. */
+export function sessionNotOnDeviceException(): BadRequestException {
+  return new BadRequestException(
+    'The session does not stand on a device of the caller list',
+  );
+}
+
+/** Refuses an edit of an encrypted message. */
+export function sealedEditException(): ForbiddenException {
+  return new ForbiddenException("Encrypted messages can't be edited.", {
+    description: 'Forbidden',
+    errorCode: ErrorCode.CHAT_ENCRYPTED,
+  });
 }

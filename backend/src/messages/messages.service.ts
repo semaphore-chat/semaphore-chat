@@ -1,4 +1,7 @@
-import { chatEncryptedException } from '@/e2ee/e2ee-chat.errors';
+import {
+  chatEncryptedException,
+  sealedEditException,
+} from '@/e2ee/e2ee-chat.errors';
 import { isDmEncrypted } from '@/e2ee/e2ee-dm.util';
 import { lockDirectMessageGroupShared } from '@/channels/channel-lock.util';
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
@@ -40,14 +43,13 @@ async function assertTakesReadableContent(
 ): Promise<void> {
   const message = await tx.message.findUnique({
     where: { id: messageId },
-    select: { directMessageGroupId: true, sealed: true },
+    select: { directMessageGroupId: true, sealedRevision: true },
   });
   const dmId = message?.directMessageGroupId;
   if (!dmId) return;
   await lockDirectMessageGroupShared(tx, dmId);
-  if (message.sealed || (await isDmEncrypted(tx, dmId))) {
-    throw chatEncryptedException();
-  }
+  if (message.sealedRevision !== null) throw sealedEditException();
+  if (await isDmEncrypted(tx, dmId)) throw chatEncryptedException();
 }
 
 @Injectable()

@@ -28,6 +28,7 @@ import { DatabaseService } from '@/database/database.service';
 import {
   chatEncryptedException,
   chatNotEncryptedException,
+  peopleNotReadyException,
 } from '@/e2ee/e2ee-chat.errors';
 import { isDmEncrypted } from '@/e2ee/e2ee-dm.util';
 import { ModerationService } from '@/moderation/moderation.service';
@@ -514,6 +515,10 @@ export class MessagePostService {
     let parentAuthorId: string | null = null;
     for (const userId of [...userIds].filter((id) => id !== null).sort()) {
       if (!(await lockUserShared(tx, userId))) {
+        // An encrypted chat with an account that is gone can't be written
+        if (userId !== authorId && memberIds.includes(userId)) {
+          throw peopleNotReadyException([]);
+        }
         // The answer a sender gets whose account went a step earlier. A
         // mentioned user who is gone fails the insert, and is retried as text.
         if (userId === authorId) {
@@ -543,6 +548,7 @@ export class MessagePostService {
         dmId: directMessageGroupId!,
         memberIds,
         authorId: authorId!,
+        sessionId: 'userId' in by ? by.sessionId : undefined,
         message: sealed.message,
         signatureGood: sealed.signatureGood,
       });

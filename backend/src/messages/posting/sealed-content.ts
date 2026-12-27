@@ -1,10 +1,12 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { E2eeDeviceStatus, Prisma } from '@prisma/client';
 import { e2ee, ErrorCode } from '@semaphore-chat/shared';
 import {
   chatNotEncryptedException,
   peopleNotReadyException,
+  sessionNotOnDeviceException,
 } from '@/e2ee/e2ee-chat.errors';
+import { E2EE_APP_ROLE } from '@/e2ee/e2ee.constants';
 import { newestRecord, wasDmEverEncrypted } from '@/e2ee/e2ee-dm.util';
 import { lockNewestE2eeListsShared } from '@/e2ee/e2ee-lock.util';
 import { keyStaleException } from '@/e2ee/e2ee.errors';
@@ -64,44 +66,44 @@ export function readSealedMessage(
 }
 
 /**
- * Whether the message is signed by the device it names, with that device's key
- * from the author's newest signed list; false too if the list doesn't have the
- * device. Done before the transaction: it takes no lock, and the list being
- * the newest is checked under one.
+ * Whether the message is signed by the device it names, with that device's key;
+ * false too if the author's list doesn't have it as an app device. The row
+ * follows the list: it was written with it, from entries checked then. Done
+ * before the transaction: it takes no lock, and the key the message names
+ * being current is checked under one.
  */
 export async function isSealedSignatureGood(
   db: Db,
   authorId: string,
   message: e2ee.Unopened,
 ): Promise<boolean> {
-  const row = await db.e2eeDeviceList.findFirst({
-    where: { userId: authorId },
-    orderBy: { generation: 'desc' },
-    select: { entries: true },
+  const id = e2ee.bytesToUuid(message.device);
+  if (id === null) return false;
+  const device = await db.e2eeDevice.findFirst({
+    where: {
+      userId: authorId,
+      id,
+      role: E2EE_APP_ROLE,
+      status: E2eeDeviceStatus.LISTED,
+    },
+    select: { signKey: true },
   });
-  if (!row) return false;
-  const list = await e2ee.readList(e2ee.userIdFromUuid(authorId)!, row.entries);
-  if ('outcome' in list) return false;
-  for (const active of list.active) {
-    if (!e2ee.equal(await e2ee.deviceId(active.sign), message.device)) continue;
-    const signed = message.bytes.subarray(0, -e2ee.MESSAGE_SIGNATURE);
-    const signature = message.bytes.subarray(-e2ee.MESSAGE_SIGNATURE);
-    const check = await e2ee.verifySignature(
-      active.sign,
-      'message',
-      signed,
-      signature,
-    );
-    return active.role === 'app' && check.ok;
-  }
-  return false;
+  const key = device && e2ee.checkSignKey(device.signKey);
+  if (!key?.ok) return false;
+  const check = await e2ee.verifySignature(
+    key.key,
+    'message',
+    message.bytes.subarray(0, -e2ee.MESSAGE_SIGNATURE),
+    message.bytes.subarray(-e2ee.MESSAGE_SIGNATURE),
+  );
+  return check.ok;
 }
 
 /**
  * What a sealed message needs of the server, under the post's locks (the DM
  * row is held): both people's lists stay as they are, the chat has been
- * encrypted, and the key it names is this chat's, this device's, and names
- * the newest heads and record.
+ * encrypted, the key it names is this chat's, this device's, and names the
+ * newest heads and record, and the session stands on that device.
  */
 export async function assertSealedKeyCurrent(
   tx: Db,
@@ -109,12 +111,14 @@ export async function assertSealedKeyCurrent(
     dmId,
     memberIds,
     authorId,
+    sessionId,
     message,
     signatureGood,
   }: {
     dmId: string;
     memberIds: string[];
     authorId: string;
+    sessionId: string | undefined;
     message: e2ee.Unopened;
     signatureGood: boolean;
   },
@@ -184,6 +188,17 @@ export async function assertSealedKeyCurrent(
       record.hash,
     );
   if (!headsAsNamed || !recordAsNamed) throw stale();
+  const onDevice =
+    sessionId !== undefined &&
+    (await tx.e2eeDevice.count({
+      where: {
+        userId: authorId,
+        id: key.deviceId,
+        sessionId,
+        status: E2eeDeviceStatus.LISTED,
+      },
+    })) > 0;
+  if (!onDevice) throw sessionNotOnDeviceException();
   if (!signatureGood) throw damaged();
 }
 

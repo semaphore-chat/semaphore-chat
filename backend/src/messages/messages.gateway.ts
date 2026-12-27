@@ -30,7 +30,7 @@ import { sendSuccessAck } from '@/websocket/send-ack';
 import { WebsocketService } from '@/websocket/websocket.service';
 import { WsJwtAuthGuard } from '@/auth/ws-jwt-auth.guard';
 import { WsThrottleGuard } from '@/auth/ws-throttle.guard';
-import { getSocketUserId } from '@/common/utils/socket.utils';
+import { getSocketAuth, getSocketUserId } from '@/common/utils/socket.utils';
 import { groupReactions } from '@/common/utils/reactions.utils';
 import { RoomName } from '@/common/utils/room-name.util';
 import { isUUID } from 'class-validator';
@@ -91,7 +91,7 @@ export class MessagesGateway
   ): Promise<string | SendAck> {
     const userId = getSocketUserId(client);
     const message = await this.messagePostService.post(
-      channelPost(userId, payload),
+      channelPost(userId, payload, getSocketAuth(client)?.sid),
     );
     return sendSuccessAck(client, message.id);
   }
@@ -109,7 +109,7 @@ export class MessagesGateway
   ): Promise<string | SendAck> {
     const userId = getSocketUserId(client);
     const message = await this.messagePostService.post(
-      directMessagePost(userId, payload),
+      directMessagePost(userId, payload, getSocketAuth(client)?.sid),
     );
     return sendSuccessAck(client, message.id);
   }

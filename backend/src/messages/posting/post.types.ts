@@ -2,7 +2,9 @@ import type { $Enums, Prisma } from '@prisma/client';
 import type { CreateMessageSpanDto } from '../dto/create-message.dto';
 
 /** Who is posting. */
-export type PostAuthor = { userId: string } | { webhookId: string };
+export type PostAuthor =
+  /** `sessionId`: of the request; an encrypted message needs it. */
+  { userId: string; sessionId?: string } | { webhookId: string };
 
 /** Where a message goes. */
 export interface Place {

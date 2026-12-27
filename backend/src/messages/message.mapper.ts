@@ -45,6 +45,8 @@ export const MESSAGE_INCLUDE = {
 export const MESSAGE_INCLUDE_WITH_REPLY = {
   ...MESSAGE_INCLUDE,
   replyToMessage: {
+    // A quote shows a stand-in for an encrypted message: not its bytes
+    omit: { sealed: true },
     include: {
       spans: { orderBy: { position: 'asc' as const } },
       webhook: { select: WEBHOOK_METADATA_SELECT },
@@ -56,6 +58,7 @@ type MessageRow = Prisma.MessageGetPayload<{
   include: typeof MESSAGE_INCLUDE;
 }> & {
   replyToMessage?: Prisma.MessageGetPayload<{
+    omit: { sealed: true };
     include: {
       spans: true;
       webhook: { select: typeof WEBHOOK_METADATA_SELECT };
@@ -129,10 +132,10 @@ export function standInSpan(text = SEALED_STAND_IN): SpanDto {
 
 /** The spans a client gets for a row, encrypted or not. */
 export function toRowSpans(
-  row: { sealed?: Uint8Array | null; spans: SpanColumns[] },
+  row: { sealedRevision?: number | null; spans: SpanColumns[] },
   map: (span: SpanColumns) => SpanDto = toSpanDto,
 ): SpanDto[] {
-  return row.sealed ? [standInSpan()] : row.spans.map(map);
+  return row.sealedRevision != null ? [standInSpan()] : row.spans.map(map);
 }
 
 function toReplyToPreview(

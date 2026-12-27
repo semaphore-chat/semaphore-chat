@@ -33,7 +33,7 @@ function toDmLastMessage(message: {
   id: string;
   authorId: string | null;
   spans: SpanColumns[];
-  sealed: Uint8Array | null;
+  sealedRevision: number | null;
   sentAt: Date;
 }): DmGroupLastMessageDto {
   return {
@@ -145,7 +145,7 @@ export class DirectMessagesService {
         id: true,
         authorId: true,
         spans: true,
-        sealed: true,
+        sealedRevision: true,
         sentAt: true,
         directMessageGroupId: true,
       },
@@ -212,7 +212,7 @@ export class DirectMessagesService {
             id: true,
             authorId: true,
             spans: true,
-            sealed: true,
+            sealedRevision: true,
             sentAt: true,
           },
         },
@@ -267,7 +267,7 @@ export class DirectMessagesService {
             id: true,
             authorId: true,
             spans: true,
-            sealed: true,
+            sealedRevision: true,
             sentAt: true,
           },
         },
@@ -429,7 +429,7 @@ export class DirectMessagesService {
             id: true,
             authorId: true,
             spans: true,
-            sealed: true,
+            sealedRevision: true,
             sentAt: true,
           },
         },
@@ -460,7 +460,7 @@ export class DirectMessagesService {
       // SpanDto already models Prisma's nullable-column convention (see
       // DmGroupLastMessageDto, which this feeds directly).
       spans: SpanColumns[];
-      sealed: Uint8Array | null;
+      sealedRevision: number | null;
       sentAt: Date;
     }[];
   }): DmGroupResponseDto {

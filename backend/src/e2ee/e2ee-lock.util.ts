@@ -13,12 +13,14 @@ import { Prisma } from '@prisma/client';
  * Keys of a DM: every path that stores or checks sending keys takes, in this
  * order, the DirectMessageGroup row (FOR SHARE), both people's User rows in
  * user id order (FOR NO KEY UPDATE), then their newest E2eeDeviceList rows in
- * user id order (FOR UPDATE). Records take the DM row FOR UPDATE, then the same
- * User and list rows. A post takes the DM row FOR KEY SHARE, and a sealed one
- * then both people's User rows FOR KEY SHARE and newest list rows FOR SHARE.
- * List changes take the User and list rows, so all of
- * them serialize with a key upload in this order. Paths that touch only the caller's own User row and
- * list take that same order.
+ * user id order (FOR UPDATE). Records take the DM row FOR NO KEY UPDATE, then
+ * the same User and list rows. A post and an edit take the DM row FOR SHARE,
+ * and a sealed post then both people's User rows FOR KEY SHARE and newest list
+ * rows FOR SHARE. So a record and a post, edit or key upload of its DM wait
+ * for each other, while the key share a foreign key takes on the DM row passes
+ * all of them. List changes take the User and list rows, so all of them
+ * serialize with a key upload in this order. Paths that touch only the
+ * caller's own User row and list take that same order.
  */
 export async function lockUserForE2ee(
   tx: Prisma.TransactionClient,
@@ -58,7 +60,7 @@ export async function lockNewestE2eeList(
 
 /**
  * Lock a DM row (FOR SHARE) before the people's User and list rows. A record
- * change locks it FOR UPDATE, so a key upload waits for it or the reverse.
+ * change locks it FOR NO KEY UPDATE, so a key upload waits for it or the reverse.
  */
 export async function lockDirectMessageForE2ee(
   tx: Prisma.TransactionClient,
@@ -110,15 +112,16 @@ export async function lockNewestE2eeListsShared(
 }
 
 /**
- * The DM row, for storing a record: it conflicts with the key share a post
- * takes and with the share lock of a key upload, so each of them is either
- * done or reads the state after the record.
+ * The DM row, for storing a record: it conflicts with the share lock a post,
+ * an edit and a key upload take, so each of them is either done or reads the
+ * state after the record. Rows that only refer to the DM (a notification) are
+ * inserted meanwhile.
  */
 export async function lockDirectMessageForRecord(
   tx: Prisma.TransactionClient,
   dmId: string,
 ): Promise<boolean> {
   const rows = await tx.$queryRaw<{ id: string }[]>`
-    SELECT "id" FROM "DirectMessageGroup" WHERE "id" = ${dmId} FOR UPDATE`;
+    SELECT "id" FROM "DirectMessageGroup" WHERE "id" = ${dmId} FOR NO KEY UPDATE`;
   return rows.length > 0;
 }

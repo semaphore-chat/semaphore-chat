@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { E2eeDeviceStatus, Prisma } from '@prisma/client';
 import { e2ee, ErrorCode, ServerEvents } from '@semaphore-chat/shared';
+import { POST_TRANSACTION } from '@/common/utils/file-release.utils';
 import { RoomName } from '@/common/utils/room-name.util';
 import { assertNotBlockedInDm } from '@/common/utils/user-block.utils';
 import { DatabaseService } from '@/database/database.service';
@@ -16,6 +17,7 @@ import {
   changesFullException,
   changeStaleException,
   peopleNotReadyException,
+  sessionNotOnDeviceException,
   signerUnknownException,
   tooManyChangesException,
 } from './e2ee-chat.errors';
@@ -24,7 +26,8 @@ import {
   lockE2eeUsersAndLists,
 } from './e2ee-lock.util';
 import {
-  E2EE_LAST_OFF_NUMBER,
+  E2EE_APP_ROLE,
+  E2EE_LAST_ON_NUMBER,
   E2EE_MAX_CHANGES_PER_DAY,
   E2EE_MAX_RECORDS,
   E2EE_READY_WITHIN_DAYS,
@@ -32,20 +35,35 @@ import {
   E2EE_RECORD_ON,
 } from './e2ee.constants';
 import { DmEncryptionDto } from './e2ee-records.dto';
-import { e2eeOffException } from './e2ee.errors';
+import { e2eeOffException, listConflictException } from './e2ee.errors';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-/** Where a record's number and signing device start. */
+/** Where a record's number, signer and signing device start. */
 const NUMBER_AT = 19;
+const SIGNER_AT = 55;
 const DEVICE_AT = 71;
 
-/** A person of the DM with every list the server has of them. */
-interface Person {
-  id: string;
-  lists: e2ee.DeviceList[];
-  /** The newest generation, or null without any list. */
-  newest: e2ee.DeviceList | null;
+/** A stored list as it was when checked: its place and head. */
+interface ListHead {
+  userId: string;
+  generation: bigint;
+  head: Uint8Array;
 }
+
+/**
+ * The lists of those who signed a record of the request, checked, with the
+ * entries of the devices those records name.
+ */
+interface CheckedLists {
+  heads: ListHead[];
+  /** By user id, every generation, oldest first. */
+  lists: Map<string, e2ee.DeviceList[]>;
+}
+
+const LIST_ORDER: Prisma.E2eeDeviceListOrderByWithRelationInput[] = [
+  { userId: 'asc' },
+  { generation: 'asc' },
+];
 
 /** What storing one request's records ended with. */
 interface Outcome {
@@ -113,30 +131,65 @@ export class E2eeRecordsService {
     );
     const { encryptedDms } = await this.instanceService.getSettings();
 
-    const outcome = await this.databaseService.$transaction(
-      async (tx) => {
-        if (!(await lockDirectMessageForRecord(tx, dmId))) {
-          throw new NotFoundException('Direct message not found');
-        }
-        // Read again under the lock: an account can be deleted meanwhile
-        const now = await this.members(tx, dmId, callerId);
-        if (isGroup || now.memberIds.length !== 2) {
-          throw peopleNotReadyException([]);
-        }
-        if ((await lockE2eeUsersAndLists(tx, memberIds)) === null) {
-          throw new NotFoundException('User not found');
-        }
-        return this.store(tx, {
-          callerId,
-          sessionId,
-          dmId,
-          memberIds,
-          encryptedDms,
-          inputs,
-        });
-      },
-      { timeout: 30_000 },
+    const signers = [
+      ...new Set(
+        inputs.map((bytes) =>
+          e2ee.bytesToUuid(bytes.subarray(SIGNER_AT, DEVICE_AT)),
+        ),
+      ),
+    ].filter((id) => id !== null && memberIds.includes(id)) as string[];
+
+    const devices = new Set(
+      inputs.map((bytes) =>
+        e2ee.bytesToUuid(bytes.subarray(DEVICE_AT, DEVICE_AT + 16)),
+      ),
     );
+
+    // Lists are read, and every signature on them checked, before the
+    // transaction, so no lock is held for that. Lists that changed in between
+    // are read once more
+    let outcome: Outcome | null = null;
+    for (let attempt = 1; outcome === null; attempt++) {
+      const checked = await this.checkLists(signers, devices);
+      outcome = await this.databaseService.$transaction(
+        async (tx) => {
+          if (!(await lockDirectMessageForRecord(tx, dmId))) {
+            throw new NotFoundException('Direct message not found');
+          }
+          // Read again under the lock: an account can be deleted meanwhile
+          const now = await this.members(tx, dmId, callerId);
+          if (isGroup || now.memberIds.length !== 2) {
+            throw peopleNotReadyException([]);
+          }
+          const newest = await lockE2eeUsersAndLists(tx, memberIds);
+          if (newest === null) {
+            throw new NotFoundException('User not found');
+          }
+          const changed = await this.changedList(tx, signers, checked);
+          if (changed) {
+            if (attempt > 1) {
+              throw listConflictException(
+                changed.userId,
+                Number(changed.generation),
+                e2ee.readHead(changed.head)!,
+              );
+            }
+            return null;
+          }
+          return this.store(tx, {
+            callerId,
+            sessionId,
+            dmId,
+            memberIds,
+            listed: new Set(memberIds.filter((id) => newest.get(id))),
+            lists: checked.lists,
+            encryptedDms,
+            inputs,
+          });
+        },
+        { ...POST_TRANSACTION, timeout: 30_000 },
+      );
+    }
 
     if (outcome.stored > 0) {
       this.websocketService.sendToRooms(
@@ -181,6 +234,8 @@ export class E2eeRecordsService {
       sessionId,
       dmId,
       memberIds,
+      listed,
+      lists,
       encryptedDms,
       inputs,
     }: {
@@ -188,6 +243,9 @@ export class E2eeRecordsService {
       sessionId: string;
       dmId: string;
       memberIds: string[];
+      /** The members who have a list. */
+      listed: Set<string>;
+      lists: CheckedLists['lists'];
       encryptedDms: boolean;
       inputs: Uint8Array[];
     },
@@ -203,11 +261,10 @@ export class E2eeRecordsService {
         encrypted: true,
       },
     });
-    // One time for the request's records: a request is one change of the day
-    const at = new Date();
     let stored = 0;
-    let people: Person[] | null = null;
     let callerDevice: string | null = null;
+    /** The records the caller signed in the last day. */
+    let today: number | null = null;
     const stop = (refusal: (records: string[]) => Error): Outcome => ({
       records: toBase64(rows),
       stored,
@@ -228,26 +285,14 @@ export class E2eeRecordsService {
       if (stored === 0) {
         await assertNotBlockedInDm(tx, callerId, dmId);
         callerDevice = await this.callerDevice(tx, callerId, sessionId);
-        const today = await tx.dmEncryptionChange.findMany({
-          where: {
-            directMessageGroupId: dmId,
-            createdAt: { gt: new Date(at.getTime() - DAY_MS) },
-          },
-          distinct: ['createdAt'],
-          select: { createdAt: true },
-        });
-        if (today.length >= E2EE_MAX_CHANGES_PER_DAY) {
-          throw tooManyChangesException();
-        }
       }
-      people ??= await this.readPeople(tx, memberIds);
 
       const previous = rows.at(-1);
       const read = await e2ee.readRecord(bytes, {
         chat: e2ee.uuidToBytes(dmId) as e2ee.ChatId,
         people: [
-          e2ee.userIdFromUuid(people[0].id)!,
-          e2ee.userIdFromUuid(people[1].id)!,
+          e2ee.userIdFromUuid(memberIds[0])!,
+          e2ee.userIdFromUuid(memberIds[1])!,
         ],
         previous: previous
           ? ({
@@ -255,7 +300,7 @@ export class E2eeRecordsService {
               hash: previous.hash,
             } as e2ee.Record)
           : null,
-        lists: people.flatMap((person) => person.lists),
+        lists: [...lists.values()].flat(),
       });
       if ('outcome' in read) {
         if (read.outcome === 'waiting') return stop(signerUnknownException);
@@ -279,35 +324,51 @@ export class E2eeRecordsService {
       }
       if (
         read.number > E2EE_MAX_RECORDS ||
-        (read.rawKind === E2EE_RECORD_OFF && read.number > E2EE_LAST_OFF_NUMBER)
+        (read.rawKind === E2EE_RECORD_ON && read.number > E2EE_LAST_ON_NUMBER)
       ) {
         return refuse(changesFullException());
       }
 
       const signerId = e2ee.bytesToUuid(read.user)!;
-      const signer = people.find((person) => person.id === signerId)!;
+      // Handing back what the other person signed doesn't count
+      if (signerId === callerId) {
+        today ??= await tx.dmEncryptionChange.count({
+          where: {
+            directMessageGroupId: dmId,
+            userId: callerId,
+            createdAt: { gt: new Date(Date.now() - DAY_MS) },
+          },
+        });
+        if (today >= E2EE_MAX_CHANGES_PER_DAY) {
+          return refuse(tooManyChangesException());
+        }
+        today++;
+      }
       let encrypted = true;
       if (read.rawKind === E2EE_RECORD_ON) {
         const first = !rows.some((row) => row.kind === E2EE_RECORD_ON);
         if (first && !encryptedDms) return refuse(e2eeOffException());
-        // A change the caller makes now, not one handed back for someone else
+        // A record of this device may be a change made now; any other one
+        // may be handed back, and asks only for a device of each person
         const own =
           signerId === callerId &&
           e2ee.bytesToUuid(read.device) === callerDevice;
-        if (own) {
-          const notReady = await this.notReady(tx, people, first, {
-            userId: callerId,
-            deviceId: callerDevice!,
-          });
-          if (notReady.length > 0) {
-            return refuse(peopleNotReadyException(notReady));
-          }
+        const notReady = await this.notReady(
+          tx,
+          memberIds,
+          listed,
+          first && own,
+          callerId,
+        );
+        if (notReady.length > 0) {
+          return refuse(peopleNotReadyException(notReady));
         }
       } else {
         // An "off" by a device that isn't active now changes nothing
+        const newest = lists.get(signerId)?.at(-1);
         const counts =
-          signer.newest !== null &&
-          (await e2ee.recordSwitch(read, signer.newest)) === 'off';
+          newest !== undefined &&
+          (await e2ee.recordSwitch(read, newest)) === 'off';
         encrypted = counts ? false : (previous?.encrypted ?? false);
       }
 
@@ -323,7 +384,6 @@ export class E2eeRecordsService {
           ...row,
           directMessageGroupId: dmId,
           userId: signerId,
-          createdAt: at,
         },
       });
       rows.push(row);
@@ -339,76 +399,107 @@ export class E2eeRecordsService {
     sessionId: string,
   ): Promise<string> {
     const device = await tx.e2eeDevice.findFirst({
-      where: { userId, sessionId, status: E2eeDeviceStatus.LISTED },
+      where: {
+        userId,
+        sessionId,
+        role: E2EE_APP_ROLE,
+        status: E2eeDeviceStatus.LISTED,
+      },
       select: { id: true },
     });
-    if (!device) {
-      throw new BadRequestException(
-        'The session does not stand on a device of the caller list',
-      );
-    }
+    if (!device) throw sessionNotOnDeviceException();
     return device.id;
   }
 
-  private async readPeople(
-    tx: Prisma.TransactionClient,
+  private async checkLists(
     userIds: string[],
-  ): Promise<Person[]> {
-    const people: Person[] = [];
-    for (const id of userIds) {
-      const rows = await tx.e2eeDeviceList.findMany({
-        where: { userId: id },
-        orderBy: { generation: 'asc' },
-        select: { entries: true },
-      });
-      const lists: e2ee.DeviceList[] = [];
-      for (const row of rows) {
-        const list = await e2ee.readList(e2ee.userIdFromUuid(id)!, row.entries);
-        if ('outcome' in list) {
-          this.logger.error(
-            `Stored device list is damaged: step ${list.step}: ${list.reason}`,
-          );
-          throw new Error('Stored device list is damaged');
-        }
-        lists.push(list);
+    devices: Set<string | null>,
+  ): Promise<CheckedLists> {
+    const rows = await this.databaseService.e2eeDeviceList.findMany({
+      where: { userId: { in: userIds } },
+      orderBy: LIST_ORDER,
+      select: { userId: true, generation: true, head: true, entries: true },
+    });
+    const lists: CheckedLists['lists'] = new Map();
+    for (const row of rows) {
+      const list = await e2ee.readList(
+        e2ee.userIdFromUuid(row.userId)!,
+        row.entries,
+      );
+      if ('outcome' in list) {
+        this.logger.error(
+          `Stored device list is damaged: step ${list.step}: ${list.reason}`,
+        );
+        throw new Error('Stored device list is damaged');
       }
-      people.push({ id, lists, newest: lists.at(-1) ?? null });
+      // A record's device is looked up entry by entry, under the lock: leave
+      // only the entries it can match
+      const entries: e2ee.ListEntry[] = [];
+      for (const entry of list.entries) {
+        const sign = e2ee.checkSignKey(entry.bytes.subarray(46, 78));
+        if (!sign.ok) continue;
+        const id = e2ee.bytesToUuid(await e2ee.deviceId(sign.key));
+        if (devices.has(id)) entries.push(entry);
+      }
+      lists.set(row.userId, [
+        ...(lists.get(row.userId) ?? []),
+        { ...list, entries },
+      ]);
     }
-    return people;
+    return { heads: rows, lists };
   }
 
   /**
-   * Who can't take part: without an active app device, or, for a chat's first
-   * "on", without one used lately. The caller's own device is in use now.
+   * A stored list that isn't as it was checked, or undefined. Read under the
+   * User row locks, which every list change takes.
+   */
+  private async changedList(
+    tx: Prisma.TransactionClient,
+    userIds: string[],
+    { heads }: CheckedLists,
+  ): Promise<ListHead | undefined> {
+    const rows = await tx.e2eeDeviceList.findMany({
+      where: { userId: { in: userIds } },
+      orderBy: LIST_ORDER,
+      select: { userId: true, generation: true, head: true },
+    });
+    // Lists are never taken away while their account exists
+    return rows.find(
+      (row, index) =>
+        heads[index]?.userId !== row.userId ||
+        heads[index].generation !== row.generation ||
+        !e2ee.equal(heads[index].head, row.head),
+    );
+  }
+
+  /**
+   * Who can't take part: without an active app device on their newest list,
+   * or, for a chat's first "on" made now, without one used lately. The
+   * caller's own device is in use now. The device rows follow the lists: they
+   * are written with them.
    */
   private async notReady(
     tx: Prisma.TransactionClient,
-    people: Person[],
-    first: boolean,
-    caller: { userId: string; deviceId: string },
+    userIds: string[],
+    listed: Set<string>,
+    lately: boolean,
+    callerId: string,
   ): Promise<string[]> {
     const since = new Date(Date.now() - E2EE_READY_WITHIN_DAYS * DAY_MS);
     const notReady: string[] = [];
-    for (const person of people) {
-      const active: string[] = [];
-      for (const entry of person.newest?.active ?? []) {
-        if (entry.role !== 'app') continue;
-        active.push(e2ee.bytesToUuid(await e2ee.deviceId(entry.sign))!);
-      }
-      const callers =
-        person.id === caller.userId && active.includes(caller.deviceId);
-      const ready = first
-        ? callers ||
+    for (const userId of userIds) {
+      const ready =
+        listed.has(userId) &&
+        ((lately && userId === callerId) ||
           (await tx.e2eeDevice.count({
             where: {
-              userId: person.id,
-              id: { in: active },
+              userId,
+              role: E2EE_APP_ROLE,
               status: E2eeDeviceStatus.LISTED,
-              lastUsedAt: { gt: since },
+              ...(lately ? { lastUsedAt: { gt: since } } : {}),
             },
-          })) > 0
-        : active.length > 0;
-      if (!ready) notReady.push(person.id);
+          })) > 0);
+      if (!ready) notReady.push(userId);
     }
     return notReady;
   }

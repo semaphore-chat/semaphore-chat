@@ -325,18 +325,8 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
     await app.close();
   });
 
-  /** A queued job of the test before can deadlock with the truncate. */
-  async function reset(tries = 5): Promise<void> {
-    try {
-      await resetDatabase(app);
-    } catch (error) {
-      if (tries <= 1 || !String(error).includes('deadlock')) throw error;
-      await reset(tries - 1);
-    }
-  }
-
   beforeEach(async () => {
-    await reset();
+    await resetDatabase(app);
     await seedInstanceInvite(app);
     await registerUser(app, { username: 'owner', password });
     const ids: string[] = [];
@@ -521,6 +511,49 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
       expect(await newestRow()).toMatchObject({ encrypted: true });
     });
 
+    it('takes records back once the lists are back', async () => {
+      const chain = [await turn(alice, 1), await turn(bob, 2)];
+      await db.dmEncryptionChange.deleteMany({});
+      await db.e2eeDeviceList.deleteMany({ where: { userId: bob.id } });
+      const handBack = () =>
+        postRecords(
+          alice,
+          chain.map((record) => record.bytes),
+        );
+
+      const early = await handBack();
+      refused(early, 409, ErrorCode.E2EE_PEOPLE_NOT_READY);
+      expect((early.body as { userIds: string[] }).userIds).toEqual([bob.id]);
+      await as(bob.session)
+        .post('/api/e2ee/lists', { entries: b64(bob.list.build().bytes) })
+        .expect(200);
+      await handBack().expect(200);
+      expect(await newestRow()).toMatchObject({ kind: 2, encrypted: false });
+    });
+
+    it('asks for a device of each person for an "on" from any device', async () => {
+      const second = createDevice();
+      alice.list.add(alice.device, second);
+      await as(alice.session)
+        .post(`/api/e2ee/lists/${alice.id}/entries`, {
+          generation,
+          from: 2,
+          entries: [b64(alice.list.build().entries[1])],
+        })
+        .expect(200);
+      await db.e2eeDeviceList.deleteMany({ where: { userId: bob.id } });
+      await db.e2eeDevice.deleteMany({ where: { userId: bob.id } });
+
+      // Signed by the session's device, then by the caller's other one
+      for (const device of [alice.device, second]) {
+        const record = await nextRecord(alice, 1, { device });
+        const res = await postRecords(alice, [record.bytes]);
+        refused(res, 409, ErrorCode.E2EE_PEOPLE_NOT_READY);
+        expect((res.body as { userIds: string[] }).userIds).toEqual([bob.id]);
+      }
+      expect(await db.dmEncryptionChange.count()).toBe(0);
+    });
+
     it('leaves a chat on for an "off" from a removed device', async () => {
       const on = await turn(alice, 1);
       const second = createDevice();
@@ -614,11 +647,25 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
       await postRecords(alice, [on.bytes]).expect(200);
     });
 
-    it('takes at most 20 changes a day', async () => {
-      let last!: Uint8Array;
-      for (let i = 0; i < 20; i++) {
-        last = (await turn(alice, i % 2 === 0 ? 1 : 2)).bytes;
+    /** `count` records of Alice's, on and off in turn, following `after`. */
+    async function alternating(count: number) {
+      const records: Awaited<ReturnType<typeof nextRecord>>[] = [];
+      for (let i = 0; i < count; i++) {
+        records.push(
+          await nextRecord(alice, i % 2 === 0 ? 1 : 2, {
+            after: records.at(-1),
+          }),
+        );
       }
+      return records;
+    }
+
+    it('takes at most 20 records a day that one person signed', async () => {
+      const chain = await alternating(21);
+      const bytes = chain.map((record) => record.bytes);
+      // Those before the first one too many are stored
+      expect((await postRecords(alice, bytes)).status).toBe(429);
+      expect(await db.dmEncryptionChange.count()).toBe(20);
       const more = await nextRecord(alice, 1);
       expect((await postRecords(alice, [more.bytes])).status).toBe(429);
       // One that doesn't follow is told so, however many there were today
@@ -630,16 +677,23 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
         409,
         ErrorCode.E2EE_CHANGE_STALE,
       );
-      await postRecords(alice, [last]).expect(200);
+      await postRecords(alice, [bytes[19]]).expect(200);
 
-      // Yesterday's don't count, and a hand-back is one change
+      // The other person has a limit of their own, and hands back Alice's
+      // without any counting against it
+      const bobs = await turn(bob, 1);
+      await db.dmEncryptionChange.deleteMany({});
+      await postRecords(bob, [...bytes.slice(0, 20), bobs.bytes]).expect(200);
+      expect(await db.dmEncryptionChange.count()).toBe(21);
+
+      // Yesterday's don't count
       await db.dmEncryptionChange.updateMany({
         data: { createdAt: new Date(Date.now() - DAY_MS - 1000) },
       });
-      await postRecords(alice, [more.bytes]).expect(200);
+      await turn(alice, 1);
     });
 
-    it('takes no "off" past 900 records, and nothing past 1,000', async () => {
+    it('takes only "off" past 900 records, and nothing past 1,000', async () => {
       const filler = async (from: number, to: number) => {
         await db.dmEncryptionChange.createMany({
           data: Array.from({ length: to - from + 1 }, (_, i) => ({
@@ -654,21 +708,24 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
           })),
         });
       };
-      const full = async (kind: 1 | 2) => {
-        const record = await nextRecord(alice, kind);
+      const full = async (who: Person, kind: 1 | 2) => {
+        const record = await nextRecord(who, kind);
         refused(
-          await postRecords(alice, [record.bytes]),
+          await postRecords(who, [record.bytes]),
           409,
           ErrorCode.E2EE_CHANGES_FULL,
         );
       };
       await filler(1, 899);
-      await turn(alice, 2); // 900
-      await full(2); // 901
-      await turn(alice, 1); // 901
-      await filler(902, 999);
-      await turn(alice, 1); // 1000
-      await full(1);
+      await turn(alice, 1); // 900
+      await full(alice, 1); // 901
+      await full(bob, 1);
+      await turn(bob, 2); // 901
+      await filler(902, 998);
+      await turn(alice, 2); // 999
+      await turn(bob, 2); // 1000
+      await full(alice, 2);
+      await full(bob, 2);
       expect(await db.dmEncryptionChange.count()).toBe(1000);
     });
   });
@@ -686,6 +743,54 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
     expect(await db.dmEncryptionChange.count()).toBe(0);
     await list.release();
     expect((await stored).status).toBe(200);
+  });
+
+  describe('the lists a record is checked against', () => {
+    const holdDm = async () => {
+      const held = hold(
+        (tx) =>
+          tx.$queryRaw`SELECT 1 FROM "DirectMessageGroup"
+            WHERE "id" = ${dm} FOR NO KEY UPDATE`,
+      );
+      await held.locked;
+      return held;
+    };
+
+    it('checks no signature of a list while the locks are held', async () => {
+      const record = await nextRecord(alice, 1);
+      const list = alice.list.build();
+      const held = await holdDm();
+      const stored = start(postRecords(alice, [record.bytes]));
+      await waitingFor('%"DirectMessageGroup"%FOR NO KEY UPDATE%');
+      // The same head with a signature that doesn't hold
+      const damaged = Uint8Array.from(list.bytes);
+      damaged[damaged.length - 1] ^= 1;
+      await db.e2eeDeviceList.updateMany({
+        where: { userId: alice.id },
+        data: { entries: damaged },
+      });
+      await held.release();
+      expect((await stored).status).toBe(200);
+    });
+
+    it('reads a list again that changed meanwhile', async () => {
+      const second = createDevice();
+      alice.list.add(alice.device, second);
+      // Signed by a device the list doesn't have yet
+      const record = await nextRecord(alice, 1, { device: second });
+      const held = await holdDm();
+      const stored = start(postRecords(alice, [record.bytes]));
+      await waitingFor('%"DirectMessageGroup"%FOR NO KEY UPDATE%');
+      await as(alice.session)
+        .post(`/api/e2ee/lists/${alice.id}/entries`, {
+          generation,
+          from: 2,
+          entries: [b64(alice.list.build().entries[1])],
+        })
+        .expect(200);
+      await held.release();
+      expect((await stored).status).toBe(200);
+    });
   });
 
   describe('sealed messages', () => {
@@ -847,6 +952,12 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
           id: '11111111-1111-1111-1111-111111111111',
         }).sealed,
       });
+      // An id that isn't a version 4 one
+      await badRequest({
+        sealed: sealedMessage(key, alice, {
+          id: '00000000-0000-1000-8000-000000000000',
+        }).sealed,
+      });
       await badRequest({
         sealed: sealedMessage(key, alice, { signer: createDevice() }).sealed,
       });
@@ -887,6 +998,38 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
       );
       await stale(bob, sealedMessage(key, bob).sealed);
       expect(await db.message.count()).toBe(0);
+    });
+
+    it('takes one only from a session on the device that signed it', async () => {
+      const bare = await loginUser(app, 'alice', password);
+      const from = async (session: LoginResult) => {
+        const { sealed } = sealedMessage(key);
+        return sendSealed({ ...alice, session }, sealed);
+      };
+      const res = await from(bare);
+      expect(res.body).toMatchObject({
+        message: 'The session does not stand on a device of the caller list',
+      });
+      expect(res.status).toBe(400);
+      // A session on another device of the same person
+      const second = createDevice();
+      await register(
+        bare,
+        second,
+        b64(second.consentFor(alice.id, alice.list.build().identity)),
+      ).expect(200);
+      alice.list.add(alice.device, second);
+      await as(alice.session)
+        .post(`/api/e2ee/lists/${alice.id}/entries`, {
+          generation,
+          from: 2,
+          entries: [b64(alice.list.build().entries[1])],
+        })
+        .expect(200);
+      key = await sendingKey();
+      expect((await from(bare)).status).toBe(400);
+      expect(await db.message.count()).toBe(0);
+      expect((await from(alice.session)).status).toBe(201);
     });
 
     it('asks for a new key once a list or the record moved', async () => {
@@ -995,9 +1138,16 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
       await sendSealed(alice, message.sealed).expect(201);
       const edit = () =>
         as(alice.session).patch(`/api/messages/${message.id}`, { spans });
-      refused(await edit(), 403, ErrorCode.CHAT_ENCRYPTED);
+      const refusedEdit = async () => {
+        const res = await edit();
+        refused(res, 403, ErrorCode.CHAT_ENCRYPTED);
+        expect(res.body).toMatchObject({
+          message: "Encrypted messages can't be edited.",
+        });
+      };
+      await refusedEdit();
       await turn(alice, 2);
-      refused(await edit(), 403, ErrorCode.CHAT_ENCRYPTED);
+      await refusedEdit();
 
       await expect(
         db.messageSpan.create({
@@ -1056,6 +1206,51 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
       expect(left.sort()).toEqual(
         [key, recent, heldByPost].map((k) => b64(k.keyRef)).sort(),
       );
+    });
+
+    it('keeps a key whose message was stored while the clean-up looked', async () => {
+      await db.e2eeSendingKey.updateMany({
+        data: { createdAt: new Date(Date.now() - 3 * DAY_MS) },
+      });
+      const transaction = db.$transaction.bind(db) as (
+        work: (tx: Prisma.TransactionClient) => Promise<unknown>,
+      ) => Promise<unknown>;
+      let stored = false;
+      // A message that lands between the clean-up's look and its delete
+      const land = async () => {
+        if (stored) return;
+        stored = true;
+        await db.message.create({
+          data: {
+            directMessageGroupId: dm,
+            sealed: Uint8Array.from(sealedMessage(key).bytes),
+            sealedKeyRef: Uint8Array.from(key.keyRef),
+            sealedRevision: 0,
+          },
+        });
+      };
+      jest
+        .spyOn(db, '$transaction')
+        .mockImplementation(
+          (work: (tx: Prisma.TransactionClient) => Promise<unknown>) =>
+            transaction((tx) =>
+              work(
+                new Proxy(tx, {
+                  get: (target, name) =>
+                    name === '$executeRaw'
+                      ? async (...args: Parameters<typeof tx.$executeRaw>) => {
+                          await land();
+                          return target.$executeRaw(...args);
+                        }
+                      : (Reflect.get(target, name) as unknown),
+                }),
+              ),
+            ),
+        );
+
+      await app.get(E2eeKeysService).cleanupE2ee();
+      expect(stored).toBe(true);
+      expect(await db.e2eeSendingKey.count()).toBe(1);
     });
 
     it('serves a deleted account’s lists to the people it wrote with', async () => {
@@ -1237,7 +1432,7 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
         const record = hold(
           (tx) =>
             tx.$queryRaw`SELECT 1 FROM "DirectMessageGroup"
-              WHERE "id" = ${dm} FOR UPDATE`,
+              WHERE "id" = ${dm} FOR NO KEY UPDATE`,
         );
         await record.locked;
         const before = (await readableRows()).length;
@@ -1281,7 +1476,7 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
         await waitingFor('%FROM "User"%FOR KEY SHARE%');
         const record = await nextRecord(alice, 1);
         const stored = start(postRecords(alice, [record.bytes]));
-        await waitingFor('%"DirectMessageGroup"%FOR UPDATE%');
+        await waitingFor('%"DirectMessageGroup"%FOR NO KEY UPDATE%');
         expect(await db.dmEncryptionChange.count()).toBe(0);
         await author.release();
         await sent;
@@ -1294,6 +1489,27 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
         );
         await db.dmEncryptionChange.deleteMany({});
       }
+    });
+
+    it('rows that refer to the chat are stored while a record is', async () => {
+      // Holds the record after its DM lock
+      const person = hold(
+        (tx) =>
+          tx.$queryRaw`SELECT 1 FROM "User"
+            WHERE "id" = ${alice.id} FOR UPDATE`,
+      );
+      await person.locked;
+      const record = await nextRecord(alice, 1);
+      const stored = start(postRecords(alice, [record.bytes]));
+      await waitingFor('%FROM "User"%FOR NO KEY UPDATE%');
+      // As a notification does: its foreign key takes a key share of the DM
+      const inserted = db.$transaction(async (tx) => {
+        await tx.$executeRaw`SET LOCAL lock_timeout = '2s'`;
+        await tx.message.create({ data: { directMessageGroupId: dm } });
+      });
+      await expect(inserted).resolves.toBeUndefined();
+      await person.release();
+      expect((await stored).status).toBe(200);
     });
 
     it('a record waits for an edit under way', async () => {
@@ -1313,7 +1529,7 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
       await waitingFor('%"Message"%FOR %UPDATE%');
       const record = await nextRecord(alice, 1);
       const stored = start(postRecords(alice, [record.bytes]));
-      await waitingFor('%"DirectMessageGroup"%FOR UPDATE%');
+      await waitingFor('%"DirectMessageGroup"%FOR NO KEY UPDATE%');
       await message.release();
       expect((await edited).status).toBe(200);
       expect((await stored).status).toBe(200);
@@ -1489,6 +1705,23 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
         await waitingFor('%FROM "User"%FOR KEY SHARE%');
         await account.release();
         expect((await sent).status).toBe(201);
+      });
+
+      it('takes no sealed message for an account deleted while it waits', async () => {
+        const account = hold(
+          (tx) =>
+            tx.$queryRaw`SELECT 1 FROM "User" WHERE "id" = ${bob.id} FOR UPDATE`,
+        );
+        await account.locked;
+        const sent = sealedSend();
+        await waitingFor('%FROM "User"%FOR KEY SHARE%');
+        await account.release((tx) =>
+          tx.user.delete({ where: { id: bob.id } }),
+        );
+        refused(await sent, 409, ErrorCode.E2EE_PEOPLE_NOT_READY);
+        expect(
+          await db.message.count({ where: { sealed: { not: null } } }),
+        ).toBe(0);
       });
 
       it('a list change waits for a sealed message under way', async () => {

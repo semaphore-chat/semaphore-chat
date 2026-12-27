@@ -63,11 +63,13 @@ describe('MessagesController', () => {
       const sent = { id: 'msg-1', attachments: [] } as any;
       messagePostService.post.mockResolvedValue(sent);
 
-      await expect(controller[handler](mockRequest, dto)).resolves.toBe(sent);
+      await expect(
+        controller[handler](mockRequest, dto, 'session-1'),
+      ).resolves.toBe(sent);
       expect(messagePostService.post).toHaveBeenCalledWith(
         expect.objectContaining({
           to: { [targetKey]: 'target-1' },
-          by: { userId: mockUser.id },
+          by: { userId: mockUser.id, sessionId: 'session-1' },
         }),
       );
     });

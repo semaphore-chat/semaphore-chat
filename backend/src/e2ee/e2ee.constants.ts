@@ -51,11 +51,14 @@ export const E2EE_DEVICE_STATUSES = [
 ] as const;
 export type EeDeviceStatusValue = (typeof E2EE_DEVICE_STATUSES)[number];
 
-/** Requests a day that add records to one DM. */
+/** The `role` of an app device (2 is a recovery key). */
+export const E2EE_APP_ROLE = 1;
+
+/** Records one person can have signed and stored for a DM, in 24 hours. */
 export const E2EE_MAX_CHANGES_PER_DAY = 20;
-/** Past this record number a DM takes no more "off". */
-export const E2EE_LAST_OFF_NUMBER = 900;
-/** The most records of one DM; so a chat that runs out ends encrypted. */
+/** Past this record number a DM takes only "off" records. */
+export const E2EE_LAST_ON_NUMBER = 900;
+/** The most records of one DM. */
 export const E2EE_MAX_RECORDS = 1000;
 /** Records in one request. */
 export const E2EE_MAX_RECORDS_PER_REQUEST = 200;

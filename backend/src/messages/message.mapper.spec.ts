@@ -201,14 +201,14 @@ describe('toMessageDto', () => {
     ];
 
     it('has its bytes and a stand-in', () => {
-      const dto = toMessageDto(row({ sealed, spans: [] }));
+      const dto = toMessageDto(row({ sealed, sealedRevision: 0, spans: [] }));
       expect(dto.sealed).toBe('AQID');
       expect(dto.spans).toEqual(standIn);
     });
 
     it('has no bytes once removed', () => {
       const dto = toMessageDto(
-        row({ sealed, spans: [], deletedAt: new Date() }),
+        row({ sealed, sealedRevision: 0, spans: [], deletedAt: new Date() }),
       );
       expect(dto).not.toHaveProperty('sealed');
     });

@@ -43,10 +43,10 @@ import { clampLimit } from '@/common/utils/clamp-limit.util';
  * sentence that says so in place of its text, and none of its bytes.
  */
 function withoutSealed<T extends { spans: object[] }>({
-  sealed,
+  sealedRevision,
   ...message
-}: T & { sealed?: Uint8Array | null }) {
-  return sealed
+}: T & { sealedRevision?: number | null }) {
+  return sealedRevision != null
     ? { ...message, spans: [standInSpan(SEALED_NOTIFICATION_TEXT)] }
     : message;
 }
@@ -65,7 +65,7 @@ const NOTIFICATION_INCLUDE = {
     select: {
       id: true,
       spans: true,
-      sealed: true,
+      sealedRevision: true,
       channelId: true,
       directMessageGroupId: true,
     },
@@ -1127,7 +1127,7 @@ export class NotificationsService {
           select: {
             id: true,
             spans: true,
-            sealed: true,
+            sealedRevision: true,
             channelId: true,
             directMessageGroupId: true,
             deletedAt: true,

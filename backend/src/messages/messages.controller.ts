@@ -28,6 +28,7 @@ import { UpdateMessageDto } from './dto/update-message.dto';
 import { AddReactionDto } from './dto/add-reaction.dto';
 import { RemoveReactionDto } from './dto/remove-reaction.dto';
 import { AddAttachmentDto } from './dto/add-attachment.dto';
+import { SessionId } from '@/auth/session-id.decorator';
 import { JwtAuthGuard } from '@/auth/jwt-auth.guard';
 import { PermissionsService } from '@/roles/permissions.service';
 import { RbacGuard } from '@/auth/rbac.guard';
@@ -119,9 +120,10 @@ export class MessagesController {
   create(
     @Req() req: AuthenticatedRequest,
     @Body() createMessageDto: CreateMessageDto,
+    @SessionId() sessionId: string | undefined,
   ): Promise<MessageDto> {
     return this.messagePostService.post(
-      channelPost(req.user.id, createMessageDto),
+      channelPost(req.user.id, createMessageDto, sessionId),
     );
   }
 
@@ -137,9 +139,10 @@ export class MessagesController {
   createDirectMessage(
     @Req() req: AuthenticatedRequest,
     @Body() createMessageDto: CreateMessageDto,
+    @SessionId() sessionId: string | undefined,
   ): Promise<MessageDto> {
     return this.messagePostService.post(
-      directMessagePost(req.user.id, createMessageDto),
+      directMessagePost(req.user.id, createMessageDto, sessionId),
     );
   }
 

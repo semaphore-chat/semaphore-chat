@@ -34,10 +34,11 @@ function fromDto(
   userId: string,
   dto: CreateMessageDto,
   to: PostTarget,
+  sessionId: string | undefined,
 ): MessagePost {
   return {
     to,
-    by: { userId },
+    by: { userId, sessionId },
     content:
       dto.sealed == null
         ? {
@@ -57,22 +58,23 @@ function fromDto(
 export function channelPost(
   userId: string,
   dto: CreateMessageDto,
+  sessionId?: string,
 ): MessagePost {
   if (!dto.channelId) {
     throw targetInvalid('channelId is required for channel messages');
   }
-  return fromDto(userId, dto, { channelId: dto.channelId });
+  return fromDto(userId, dto, { channelId: dto.channelId }, sessionId);
 }
 
 /** A send to a DM group, whose target the caller has authorized. */
 export function directMessagePost(
   userId: string,
   dto: CreateMessageDto,
+  sessionId?: string,
 ): MessagePost {
   if (!dto.directMessageGroupId) {
     throw targetInvalid('directMessageGroupId is required for direct messages');
   }
-  return fromDto(userId, dto, {
-    directMessageGroupId: dto.directMessageGroupId,
-  });
+  const to = { directMessageGroupId: dto.directMessageGroupId };
+  return fromDto(userId, dto, to, sessionId);
 }
