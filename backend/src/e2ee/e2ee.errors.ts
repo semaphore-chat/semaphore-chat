@@ -9,6 +9,24 @@ export function e2eeOffException(): ForbiddenException {
   });
 }
 
+/** A 409 with the current heads and record number of a DM. */
+export function keyStaleException(
+  heads: ReadonlyArray<{ userId: string; head: e2ee.Head }>,
+  recordNumber: number,
+): ConflictException {
+  return new ConflictException({
+    statusCode: 409,
+    message: 'This sending key names older heads or record',
+    error: 'Conflict',
+    errorCode: ErrorCode.E2EE_KEY_STALE,
+    heads: heads.map((item) => ({
+      userId: item.userId,
+      head: e2ee.bytesToBase64Url(e2ee.headBytes(item.head)),
+    })),
+    recordNumber,
+  });
+}
+
 /** A 409 with the head the stored list has now. */
 export function listConflictException(
   userId: string,

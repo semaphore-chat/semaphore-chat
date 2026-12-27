@@ -29,6 +29,18 @@ function hashLabeled(label: e2ee.Label, ...parts: Uint8Array[]): Uint8Array {
   return new Uint8Array(createHash('sha256').update(input).digest());
 }
 
+function mustUserId(userId: string): e2ee.UserId {
+  const user = e2ee.userIdFromUuid(userId);
+  if (user === null) throw new Error('bad user id in test');
+  return user;
+}
+
+function mustUuidBytes(id: string, what: string): Uint8Array {
+  const bytes = e2ee.uuidToBytes(id);
+  if (bytes === null) throw new Error(`bad ${what} in test`);
+  return bytes;
+}
+
 function sealKey(): Uint8Array {
   for (;;) {
     const bytes = randomBytes(32);
@@ -118,10 +130,135 @@ export interface TestList {
   number: number;
 }
 
-interface ActiveEntry {
+export interface ActiveEntry {
   device: TestDevice;
   role: 1 | 2;
   seal: Uint8Array;
+}
+
+/** A valid 81-byte sealed key for tests; the server stores it without opening. */
+export function createSeal(): Uint8Array {
+  return e2ee.concat(
+    new Uint8Array([1]),
+    sealKey(),
+    new Uint8Array(randomBytes(48)),
+  );
+}
+
+export function entryHash(entry: Uint8Array): Uint8Array {
+  return hashLabeled('list entry hash', entry);
+}
+
+export interface TestHeaderInput {
+  readonly dm: string;
+  readonly user: string;
+  readonly record: { readonly number: number; readonly hash: Uint8Array };
+  readonly members: ReadonlyArray<{
+    readonly user: string;
+    readonly head: Uint8Array;
+  }>;
+  readonly extension?: Uint8Array;
+}
+
+export interface TestHeader {
+  readonly bytes: Uint8Array;
+  readonly keyRef: Uint8Array;
+  readonly keyId: Uint8Array;
+  readonly sendingKey: Uint8Array;
+}
+
+/** Build and sign a sending-key header for a DM. */
+export function createHeader(
+  writer: TestDevice,
+  input: TestHeaderInput,
+): TestHeader {
+  const sendingKey = new Uint8Array(randomBytes(32));
+  const keyId = hashLabeled('key id', sendingKey);
+  const members = input.members
+    .map((member) => {
+      const head = e2ee.readHead(member.head);
+      if (head === null) throw new Error('bad head in test');
+      return { user: mustUserId(member.user), head };
+    })
+    .sort((a, b) => e2ee.compareBytes(a.user, b.user));
+  const body = e2ee.encodeHeaderBody({
+    chat: mustUuidBytes(input.dm, 'dm') as e2ee.ChatId,
+    user: mustUserId(input.user),
+    device: mustUuidBytes(writer.id, 'device') as e2ee.DeviceId,
+    keyId: e2ee.hashFromBytes(keyId)!,
+    record: {
+      number: input.record.number,
+      hash: e2ee.hashFromBytes(input.record.hash)!,
+    },
+    members,
+    extension: input.extension ?? new Uint8Array(0),
+  });
+  const bytes = e2ee.concat(body, writer.signLabeled('sending key', body));
+  return {
+    bytes,
+    keyRef: hashLabeled('header hash', bytes),
+    keyId,
+    sendingKey,
+  };
+}
+
+export interface TestRecordInput {
+  readonly dm: string;
+  readonly user: string;
+  readonly number: number;
+  readonly previousHash: Uint8Array;
+  readonly kind: 1 | 2;
+  readonly members?: readonly string[];
+  readonly extension?: Uint8Array;
+}
+
+/** Build and sign an on/off record for a DM. */
+export function createRecord(
+  writer: TestDevice,
+  input: TestRecordInput,
+): { bytes: Uint8Array; hash: Uint8Array } {
+  const members = [...(input.members ?? [])]
+    .map(mustUserId)
+    .sort(e2ee.compareBytes);
+  const body = e2ee.encodeRecordBody({
+    kind: input.kind,
+    chat: mustUuidBytes(input.dm, 'dm') as e2ee.ChatId,
+    number: input.number,
+    previousHash: e2ee.hashFromBytes(input.previousHash)!,
+    user: mustUserId(input.user),
+    device: mustUuidBytes(writer.id, 'device') as e2ee.DeviceId,
+    members,
+    extension: input.extension ?? new Uint8Array(0),
+  });
+  const bytes = e2ee.concat(body, writer.signLabeled('chat change', body));
+  return { bytes, hash: hashLabeled('record hash', bytes) };
+}
+
+export interface TestNoteInput {
+  readonly user: string;
+  readonly receiverDeviceId: string;
+  readonly entry: Uint8Array;
+  readonly ciphertext?: Uint8Array;
+}
+
+/** Build and sign a handover note for `receiverDeviceId`. */
+export function createNote(
+  signer: TestDevice,
+  input: TestNoteInput,
+): Uint8Array {
+  const prefix = e2ee.encodeNotePrefix({
+    user: mustUserId(input.user),
+    receiver: mustUuidBytes(
+      input.receiverDeviceId,
+      'receiver',
+    ) as e2ee.DeviceId,
+    signingDevice: mustUuidBytes(signer.id, 'signing device') as e2ee.DeviceId,
+    entry: e2ee.hashFromBytes(input.entry)!,
+  });
+  const enc = sealKey();
+  const ciphertext = input.ciphertext ?? new Uint8Array(randomBytes(32));
+  const body = e2ee.concat(prefix, enc, ciphertext);
+  return e2ee.concat(body, signer.signLabeled('handover', body));
 }
 
 export class TestListBuilder {

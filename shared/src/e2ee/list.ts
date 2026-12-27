@@ -45,6 +45,10 @@ export interface ListEntry {
   readonly number: number;
   readonly bytes: Uint8Array;
   readonly hash: Hash;
+  /** 1 first, 2 add, 3 remove, 4 new seal key. */
+  readonly kind: number;
+  /** The sign key of the device the entry is about. */
+  readonly subject: SignKey;
 }
 
 /** An active device's keys and role. */
@@ -422,6 +426,8 @@ async function pushOne(
     number,
     bytes: raw.subarray(0, length),
     hash: entryHash,
+    kind,
+    subject: subjectSign.key,
   });
   return { ok: true, used: length };
 }
