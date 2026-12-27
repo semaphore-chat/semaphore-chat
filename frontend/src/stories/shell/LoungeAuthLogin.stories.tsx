@@ -157,6 +157,9 @@ export const RegistrationClosed = story({ settings: { registrationMode: 'CLOSED'
 /** Password reset is off: no "Forgot your password?". */
 export const PasswordResetOff = story({ settings: { passwordResetEnabled: false } });
 
+/** Signing in with a code is switched off: no "Use a code". */
+export const CodeSignInOff = story({ settings: { deviceLinkSignIn: false } });
+
 /** A long instance name: the brand wraps inside the column. */
 export const LongInstanceName = story({
   settings: { name: 'The Very Long Instance Name Of A Community That Will Not Fit On One Line' },
