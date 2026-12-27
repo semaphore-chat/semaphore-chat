@@ -272,7 +272,11 @@ impl Run<'_> {
         self.reading_sessions = false;
         match result {
             Ok(rows) => {
-                self.live = Some(sessions_of(rows));
+                let live = sessions_of(rows);
+                let asked = self.sessions.values().flatten();
+                self.gone
+                    .extend(asked.filter(|id| !live.contains_key(*id)).cloned());
+                self.live = Some(live);
                 self.retries.done(RetryKey::Sessions);
             }
             Err(_) => {

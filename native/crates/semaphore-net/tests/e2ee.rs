@@ -125,7 +125,7 @@ async fn a_generation_moved_before_sending_sends_nothing() {
     backend.auth_controller_login(credentials()).await.unwrap();
 
     let error = backend.e2ee_controller_get_me(&session).await.unwrap_err();
-    assert_eq!(error, E2eeCallError::SessionChanged);
+    assert_eq!(error, E2eeCallError::NotSent);
     assert_eq!(stub.count(ME), 0, "nothing was sent");
 }
 

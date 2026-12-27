@@ -275,9 +275,11 @@ async fn a_removal_the_server_refuses_still_ends_the_session() {
     server.refuse("add_entries", 400, "BAD_REQUEST");
     let sent = server.count("add_entries");
     assert_eq!(a.rig.core.e2ee_no(id).await, E2eeAnswer::Taken);
+    sleep(Duration::from_secs(5)).await;
+    // At once: nothing is left to wait for.
+    assert!(!alive(&server, SID2));
     hours().await;
     assert_eq!(server.count("add_entries"), sent + 1);
-    assert!(!alive(&server, SID2));
     assert_eq!(actives(&server), 2);
     server.allow("add_entries");
     a.nudge();

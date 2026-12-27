@@ -7,6 +7,8 @@ mod common;
 mod devices;
 #[path = "e2ee/edges.rs"]
 mod edges;
+#[path = "e2ee/limits.rs"]
+mod limits;
 
 use async_trait::async_trait;
 use common::e2ee::*;

@@ -27,6 +27,13 @@ pub(super) async fn start_over(phone: &Phone, password: &str) -> E2eeAnswer {
     phone.rig.core.e2ee_start_over(Some(password)).await
 }
 
+pub(super) async fn close_question(phone: &Phone) -> E2eeAnswer {
+    let core = &phone.rig.core;
+    let question = core.e2ee().question.expect("a question");
+    core.e2ee_close_question(question.device, question.revision)
+        .await
+}
+
 /// The one waiting device this one asks about, with its session's name.
 pub(super) async fn waiting(phone: &Phone) -> E2eeWaiting {
     phone.nudge();
@@ -801,7 +808,7 @@ async fn the_question_asks_closes_and_comes_back() {
     let asked = a.rig.core.e2ee().question.unwrap();
     assert_eq!(asked.name, format!("Device {SID2}"));
     assert!(asked.yes.is_some() && asked.signed_in.is_some());
-    assert_eq!(a.rig.core.e2ee_close_question().await, E2eeAnswer::Taken);
+    assert_eq!(close_question(&a).await, E2eeAnswer::Taken);
     assert_eq!(a.rig.core.e2ee().question, None);
     a.nudge();
     hours().await;
@@ -933,5 +940,6 @@ async fn the_view_names_devices_and_says_where_it_stands() {
     let names: Vec<&str> = devices.iter().map(|d| d.name.as_str()).collect();
     let mine = format!("Device {SID}");
     assert_eq!(names[0], mine);
+    assert_eq!(names[1], "Signed-out device");
     assert_eq!(devices[1].last_used_at_ms, Some(1_767_225_600_000));
 }

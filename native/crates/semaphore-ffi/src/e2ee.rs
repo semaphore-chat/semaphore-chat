@@ -79,6 +79,7 @@ pub enum E2eeAnswer {
     Doubt,
     Full,
     Failed,
+    SessionOnly,
     Underway,
     LastDevice,
     SendingHistory,
@@ -104,6 +105,7 @@ pub struct E2eeDevice {
     pub this_device: bool,
     pub added_by: String,
     pub removing: bool,
+    pub note: Option<String>,
 }
 
 #[uniffi::remote(Record)]
@@ -203,6 +205,12 @@ pub fn e2ee_answer_for(device: String) -> String {
     words::answer_for(&device)
 }
 
+/// What to say after [`E2eeAnswer::SessionOnly`].
+#[uniffi::export]
+pub fn e2ee_signed_out_still_listed(device: String) -> String {
+    words::signed_out_still_listed(&device)
+}
+
 #[uniffi::export]
 pub fn e2ee_press_guard_ms() -> u64 {
     question::PRESS_GUARD_MS
@@ -238,8 +246,9 @@ impl SemaphoreCore {
             .await
     }
 
-    pub async fn e2ee_close_question(&self) -> E2eeAnswer {
-        self.run(move |core| async move { core.e2ee_close_question().await })
+    /// Close or Done on the question that is shown, handing back its device and revision.
+    pub async fn e2ee_close_question(&self, device: String, revision: u64) -> E2eeAnswer {
+        self.run(move |core| async move { core.e2ee_close_question(device, revision).await })
             .await
     }
 

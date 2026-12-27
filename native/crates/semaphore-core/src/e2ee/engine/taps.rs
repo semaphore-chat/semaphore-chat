@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use semaphore_e2ee::rules::{Action, Answer, Ask, Event, Status};
+use semaphore_e2ee::rules::{Action, Answer, Ask, Event, Status, Tell};
 use semaphore_e2ee::{List, Role, SignKey, SigningKey, base64url, device_id};
 use semaphore_wire::types as wire;
 use tokio::time::{Instant, timeout};
@@ -51,6 +51,7 @@ pub(super) fn session_over(error: &E2eeCallError) -> bool {
     matches!(
         error,
         E2eeCallError::SessionChanged
+            | E2eeCallError::NotSent
             | E2eeCallError::Failed {
                 status: Some(401),
                 ..
@@ -87,8 +88,9 @@ impl Run<'_> {
                 match shown {
                     Some(shown) => {
                         self.answering(&device, E2eeBusy::Yes);
+                        let session = self.session_of(&device);
                         let result = self.yes(device.clone(), &shown, older, &claim).await;
-                        self.answered(&device, E2eeBusy::Yes, result);
+                        self.answered(&device, E2eeBusy::Yes, result, session);
                         result
                     }
                     None => E2eeAnswer::Stale,
@@ -96,14 +98,21 @@ impl Run<'_> {
             }
             Tap::No { device } => {
                 self.answering(&device, E2eeBusy::No);
+                let session = self.session_of(&device);
                 let result = self.no(device.clone(), &claim).await;
-                self.answered(&device, E2eeBusy::No, result);
+                self.answered(&device, E2eeBusy::No, result, session);
                 result
             }
             Tap::Ask { device } => self.ask(&device),
-            Tap::CloseQuestion => {
-                self.core.read(|state| state.e2ee.questions().close());
-                E2eeAnswer::Taken
+            Tap::CloseQuestion { device, revision } => {
+                let closed = self
+                    .core
+                    .read(|state| state.e2ee.questions().close(&device, revision));
+                if closed {
+                    E2eeAnswer::Taken
+                } else {
+                    E2eeAnswer::Stale
+                }
             }
             Tap::Dismiss { key } => self.dismiss(&key, &claim).await,
             Tap::SignOut(choice) => self.sign_out(choice, &claim).await,
@@ -112,20 +121,28 @@ impl Run<'_> {
         // The screens have what the tap did before it is answered.
         self.publish();
         let _ = answer.send(result);
-        let held = self.removal_sent;
-        self.core.read(|state| state.e2ee.set_leaving(held));
+        self.hold_for_removal();
     }
 
-    fn answering(&self, device: &str, what: E2eeBusy) {
+    /// The session a device is in, as far as known.
+    fn session_of(&self, device: &str) -> Option<String> {
+        row_of(&self.waiting, device)
+            .and_then(|waiting| waiting.row.session_id.clone())
+            .or_else(|| self.sessions.get(device).cloned().flatten())
+    }
+
+    fn answering(&mut self, device: &str, what: E2eeBusy) {
         self.core
             .read(|state| state.e2ee.questions().answering(device, what));
         self.publish();
     }
 
-    fn answered(&self, device: &str, what: E2eeBusy, answer: E2eeAnswer) {
-        let now = Instant::now();
-        self.core
-            .read(|state| state.e2ee.questions().answered(device, what, answer, now));
+    fn answered(&self, device: &str, what: E2eeBusy, answer: E2eeAnswer, session: Option<String>) {
+        let (reads, now) = (self.reads, Instant::now());
+        self.core.read(|state| {
+            let mut questions = state.e2ee.questions();
+            questions.answered(device, what, answer, session, reads, now);
+        });
     }
 
     fn ask(&self, device: &str) -> E2eeAnswer {
@@ -151,11 +168,21 @@ impl Run<'_> {
             let found = self
                 .core
                 .read(|state| state.e2ee.questions().dismiss_ready(device));
-            return if found {
-                E2eeAnswer::Taken
-            } else {
-                E2eeAnswer::Stale
-            };
+            if !found {
+                return E2eeAnswer::Stale;
+            }
+            // Its "can read now" was never shown: "is ready" said it.
+            let covered: Vec<u64> = device_todo(&self.device)
+                .iter()
+                .filter(|task| {
+                    matches!(&task.action, Action::Tell { what: Tell::DeviceAdded { device: of, .. } } if of == device)
+                })
+                .map(|task| task.id)
+                .collect();
+            for id in covered {
+                self.change(Event::Did { id }).await;
+            }
+            return E2eeAnswer::Taken;
         }
         let told = what.parse::<u64>().ok().filter(|id| {
             device_todo(&self.device)
@@ -265,28 +292,40 @@ impl Run<'_> {
         if device == own {
             return E2eeAnswer::Stale;
         }
-        // A yes may have been given: with its entry on the way or on the list, the server's
-        // list says whether the device has to be taken off it again.
-        let mut read = true;
-        if self.entry_under_way(&device) || self.on_list(&device) {
-            read = self.read_me(TAP_CALL).await.is_ok();
-        }
+        // Read first, so that a device listed by now, here or by another of my devices, is
+        // taken off again.
+        let read = self.read_me(TAP_CALL).await.is_ok();
         if !claim.claim() {
             return E2eeAnswer::Failed;
         }
+        // What the next reading shows is what the question may say.
+        self.need_sync = true;
         if self.on_list(&device) {
-            return match self.answer_to(Event::TapRemove { device }).await {
-                Some(Answer::None | Answer::SessionOnly) => E2eeAnswer::Taken,
+            let answer = self.answer_to(Event::TapRemove {
+                device: device.clone(),
+            });
+            return match answer.await {
+                Some(Answer::SessionOnly) => E2eeAnswer::SessionOnly,
+                // No room for another removal: nothing was done.
+                Some(Answer::None) if self.is_removing(&device) => E2eeAnswer::Taken,
                 _ => E2eeAnswer::Failed,
             };
         }
-        // Without the list, the entry may have got there: the session is ended, and the person
-        // is told to try again.
-        if self.change(Event::TapNo { device }).await && read {
+        // Without the list, an entry that was sent may have got there: the session is ended,
+        // and the person is told to try again.
+        let sent = self.sent.contains(&device);
+        if self.change(Event::TapNo { device }).await && (read || !sent) {
             E2eeAnswer::Taken
         } else {
             E2eeAnswer::Failed
         }
+    }
+
+    fn is_removing(&self, device: &str) -> bool {
+        self.device.as_ref().is_some_and(|held| {
+            let removing = &held.state.own().removing;
+            removing.iter().any(|removing| removing.device == device)
+        })
     }
 
     fn on_list(&self, device: &str) -> bool {
@@ -295,14 +334,6 @@ impl Run<'_> {
             .and_then(|held| newest_own(&held.state))
             .and_then(|list| list.entries.iter().rev().find(|e| e.device == device))
             .is_some_and(|entry| entry.kind != semaphore_e2ee::Kind::Remove)
-    }
-
-    fn entry_under_way(&self, device: &str) -> bool {
-        self.sent.contains(device)
-            && self
-                .device
-                .as_ref()
-                .is_some_and(|held| held.state.own().adding.contains_key(device))
     }
 
     // Signing out
@@ -416,7 +447,11 @@ impl Run<'_> {
                 .e2ee_controller_add_entries(&self.key.session, user, body);
             match within(left(), call).await {
                 Ok(_) => return self.leave(claim, true).await,
-                Err(error) if session_over(&error) => return self.leave(claim, true).await,
+                Err(error)
+                    if session_over(&error) && (unanswered || error != E2eeCallError::NotSent) =>
+                {
+                    return self.leave(claim, true).await;
+                }
                 // Read again and decide again. After a lost answer the list shows what was done.
                 Err(error) => {
                     unanswered |= maybe_taken(&error);

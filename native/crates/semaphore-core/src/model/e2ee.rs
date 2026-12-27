@@ -106,6 +106,8 @@ pub enum E2eeAnswer {
     Doubt,
     Full,
     Failed,
+    /// A no to a listed device: its session is ended, and it could not be taken off the list.
+    SessionOnly,
     /// Begun and not ended yet; the view says how it went.
     Underway,
     /// Signing out: nothing was changed, ask which way.
@@ -168,4 +170,6 @@ pub struct E2eeDevice {
     /// The device that let it in.
     pub added_by: String,
     pub removing: bool,
+    /// What to say under the row: a removal that is taking long.
+    pub note: Option<String>,
 }

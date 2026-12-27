@@ -26,7 +26,7 @@ pub(crate) struct Signals {
     wake: watch::Sender<Counts>,
     view: watch::Sender<E2eeView>,
     /// The way to the running engine.
-    taps: Mutex<Option<tap::Taps>>,
+    taps: Mutex<Option<(engine::Key, tap::Taps)>>,
     /// A sign-out is telling the server: it is finished also if its session ends.
     leaving: watch::Sender<bool>,
     /// The question about a new device; what was closed or answered outlives the runs.
@@ -82,11 +82,11 @@ impl Signals {
         lock(&self.questions)
     }
 
-    fn taps(&self) -> Option<tap::Taps> {
+    fn taps(&self) -> Option<(engine::Key, tap::Taps)> {
         lock(&self.taps).clone()
     }
 
-    fn set_taps(&self, taps: Option<tap::Taps>) {
+    fn set_taps(&self, taps: Option<(engine::Key, tap::Taps)>) {
         *lock(&self.taps) = taps;
     }
 

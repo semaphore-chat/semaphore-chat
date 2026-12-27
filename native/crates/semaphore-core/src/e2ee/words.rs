@@ -15,6 +15,8 @@ pub const DOUBT: &str = "Your devices don't agree. Check your devices in Setting
 pub const FULL: &str = "You already have 10 devices. Sign one out first, in Settings, Sessions.";
 pub const FAILED: &str = "Couldn't do that. Try again.";
 pub const SIGNED_OUT_LATER: &str = "That device will be signed out as soon as you're online again.";
+pub const SIGNING_OUT: &str = "Signing it out…";
+pub const STILL_TRYING: &str = "Still trying. You can close this.";
 pub const DENIED_TITLE: &str = "Signed out";
 pub const DENIED_BODY: &str =
     "That device is signed out and got nothing. If it wasn't you, change your password.";
@@ -28,6 +30,7 @@ pub const THIS_WAITS: &str = "Waiting for your yes on another device";
 pub const SIGNED_OUT_DEVICE: &str = "Signed-out device";
 pub const REMOVE: &str = "Remove";
 pub const REMOVED_DEVICE: &str = "Removed that device";
+pub const STILL_REMOVING: &str = "Still being removed";
 
 // Why encrypted chats are not working here
 pub const STARTED_OVER: &str =
@@ -66,6 +69,10 @@ pub fn is_ready(device: &str) -> String {
 
 pub fn can_read_now(device: &str) -> String {
     format!("{device} can read your encrypted chats now")
+}
+
+pub fn signed_out_still_listed(device: &str) -> String {
+    format!("Signed out of {device}. It's still on your device list.")
 }
 
 pub fn answer_for(device: &str) -> String {
@@ -167,6 +174,7 @@ mod tests {
             is_ready("${device}"),
             can_read_now("${device}"),
             answer_for("${device}"),
+            signed_out_still_listed("${device}"),
         ] {
             assert!(web.contains(&format!("`{made}`")), "{made}");
         }

@@ -18,7 +18,7 @@ use crate::model::{
 /// How long a new or changed question takes no press.
 pub const PRESS_GUARD_MS: u64 = 500;
 /// How long a question waits for the device's name before it opens without one.
-const NAME_WAIT: Duration = Duration::from_secs(2);
+pub(super) const NAME_WAIT: Duration = Duration::from_secs(2);
 /// How long an accepted answer may take to show.
 const SETTLE: Duration = Duration::from_secs(10);
 /// The most app devices a list takes.
@@ -33,6 +33,12 @@ pub(crate) struct Seen<'a> {
     /// The signed-in sessions, if known.
     pub live: Option<HashSet<&'a str>>,
     pub offline: bool,
+    /// Devices a yes of this one still stands for.
+    pub adding: HashSet<&'a str>,
+    /// Devices my newest list names, taken off it or not.
+    pub named: HashSet<&'a str>,
+    /// How often my list has been read in this run.
+    pub reads: u64,
     pub now: Instant,
     pub now_ms: u64,
 }
@@ -57,22 +63,29 @@ struct Open {
     step: E2eeStep,
     error: Option<&'static str>,
     stamp: Option<Stamp>,
+    /// How often the list had been read when its no was carried out.
+    no_after: Option<u64>,
 }
+
+/// A device and the session it was in. A new sign-in is another.
+type SignIn = (String, Option<String>);
 
 /// The open question and what was answered or closed. The latter lasts as long as the app runs.
 #[derive(Default)]
 pub(crate) struct Questions {
     revision: u64,
-    /// Closed without an answer: device and session.
-    closed: HashSet<(String, Option<String>)>,
-    /// Devices that got a no: they are never offered a yes again.
-    declined: HashSet<String>,
+    /// Closed without an answer.
+    closed: HashSet<SignIn>,
+    /// Got a no: not offered a yes again.
+    declined: HashSet<SignIn>,
     /// The device asked for in Settings.
     wanted: Option<String>,
     open: Option<Open>,
     /// The next device whose name is waited for.
     unnamed: Option<(String, Instant)>,
-    /// Devices a yes of this run brought onto the list, with their names: still to be said.
+    /// Devices a yes of this run was given for, with their names, not on the list yet.
+    yeses: Vec<(String, String)>,
+    /// Devices such a yes brought onto the list, with their names: still to be said.
     ready: Vec<(String, String)>,
 }
 
@@ -82,6 +95,7 @@ impl Questions {
         self.open = None;
         self.wanted = None;
         self.unnamed = None;
+        self.yeses.clear();
         self.ready.clear();
     }
 
@@ -90,13 +104,19 @@ impl Questions {
         self.wanted = Some(device.to_owned());
     }
 
-    pub fn close(&mut self) {
-        if let Some(open) = self.open.take() {
-            if self.wanted.as_deref() == Some(open.entry.id.as_str()) {
-                self.wanted = None;
-            }
-            self.closed.insert((open.entry.id, open.entry.session_id));
+    /// False unless this is the question that is shown.
+    pub fn close(&mut self, device: &str, revision: u64) -> bool {
+        if revision != self.revision {
+            return false;
         }
+        let Some(open) = self.open.take_if(|open| open.entry.id == device) else {
+            return false;
+        };
+        if self.wanted.as_deref() == Some(device) {
+            self.wanted = None;
+        }
+        self.closed.insert((open.entry.id, open.entry.session_id));
+        true
     }
 
     pub fn ready(&self) -> &[(String, String)] {
@@ -131,10 +151,30 @@ impl Questions {
         }
     }
 
-    pub fn answered(&mut self, device: &str, what: E2eeBusy, answer: E2eeAnswer, now: Instant) {
-        let taken = matches!(answer, E2eeAnswer::Taken | E2eeAnswer::Underway);
+    /// `session`: the one the device was in, for a tap without an open question. `reads`: how
+    /// often the list has been read by now.
+    pub fn answered(
+        &mut self,
+        device: &str,
+        what: E2eeBusy,
+        answer: E2eeAnswer,
+        session: Option<String>,
+        reads: u64,
+        now: Instant,
+    ) {
+        let taken = matches!(
+            answer,
+            E2eeAnswer::Taken | E2eeAnswer::Underway | E2eeAnswer::SessionOnly
+        );
+        let open = self.open.as_ref().filter(|open| open.entry.id == device);
         if taken && what == E2eeBusy::No {
-            self.declined.insert(device.to_owned());
+            let session = open.map_or(session, |open| open.entry.session_id.clone());
+            self.declined.insert((device.to_owned(), session));
+            self.yeses.retain(|(id, _)| id != device);
+        } else if taken && what == E2eeBusy::Yes {
+            let name = open.map_or_else(|| words::NEW_DEVICE.to_owned(), |open| open.name.clone());
+            self.yeses.retain(|(id, _)| id != device);
+            self.yeses.push((device.to_owned(), name));
         }
         let Some(open) = self.open_for(device) else {
             return;
@@ -143,6 +183,9 @@ impl Questions {
             return;
         }
         if taken {
+            if what == E2eeBusy::No {
+                open.no_after = Some(reads);
+            }
             open.busy = Some((what, Some(now)));
         } else {
             open.busy = None;
@@ -156,6 +199,7 @@ impl Questions {
 
     /// The question to draw now, and when to look again if nothing else happens.
     pub fn update(&mut self, seen: &Seen<'_>) -> (Option<E2eeQuestion>, Option<Instant>) {
+        self.follow_yeses(seen);
         self.advance(seen);
         let wanted = self
             .wanted
@@ -169,10 +213,40 @@ impl Questions {
             due = self.open_next(seen);
         }
         let question = self.draw(seen);
-        if let Some((_, Some(taken))) = self.open.as_ref().and_then(|open| open.busy) {
-            due = Some(taken + SETTLE);
-        }
-        (question, due)
+        (question, due.into_iter().chain(self.due(seen)).min())
+    }
+
+    /// When the open question changes by the time alone.
+    fn due(&self, seen: &Seen<'_>) -> Option<Instant> {
+        let open = self.open.as_ref()?;
+        let settled = open
+            .busy
+            .and_then(|(_, taken)| taken)
+            .map(|taken| taken + SETTLE)
+            .filter(|due| *due > seen.now);
+        // "Signed in 5 minutes ago" is another sentence a minute later.
+        let older = open
+            .entry
+            .signed_in_at_ms
+            .filter(|_| open.step == E2eeStep::Ask)
+            .map(|at| {
+                let age = seen.now_ms.saturating_sub(at);
+                seen.now + Duration::from_millis(60_000 - age % 60_000)
+            });
+        settled.into_iter().chain(older).min()
+    }
+
+    /// Says "is ready" for each yes whose device is on the list now, also if its question was
+    /// closed. One that was dropped and waits again is forgotten.
+    fn follow_yeses(&mut self, seen: &Seen<'_>) {
+        let ready = &mut self.ready;
+        self.yeses.retain(|(id, name)| {
+            if seen.devices.iter().any(|d| d.id == *id) {
+                ready.push((id.clone(), name.clone()));
+                return false;
+            }
+            seen.adding.contains(id.as_str()) || !seen.waiting.iter().any(|w| w.id == *id)
+        });
     }
 
     /// What has become of the open question.
@@ -184,7 +258,12 @@ impl Questions {
             .waiting
             .iter()
             .find(|waiting| waiting.id == open.entry.id);
-        if let Some(current) = current {
+        // After a no, a new sign-in of the same device is another question.
+        let answered_no =
+            open.step != E2eeStep::Ask || matches!(open.busy, Some((E2eeBusy::No, _)));
+        if let Some(current) =
+            current.filter(|c| !answered_no || c.session_id == open.entry.session_id)
+        {
             open.entry = current.clone();
             if let Some(name) = &current.name {
                 open.name = name.clone();
@@ -202,9 +281,11 @@ impl Questions {
         match (open.step, open.busy) {
             (E2eeStep::Ask, Some((E2eeBusy::Yes, Some(taken)))) => {
                 if listed {
-                    self.ready.push((open.entry.id.clone(), open.name.clone()));
                     done = true;
-                } else if seen.now >= taken + SETTLE {
+                } else if seen.now >= taken + SETTLE
+                    && !seen.starting
+                    && !seen.adding.contains(open.entry.id.as_str())
+                {
                     open.busy = None;
                     open.error = Some(words::FAILED);
                 }
@@ -235,10 +316,8 @@ impl Questions {
         let asked = |id: &str| seen.waiting.iter().find(|waiting| waiting.id == id);
         let next = self.wanted.as_deref().and_then(asked).or_else(|| {
             seen.waiting.iter().find(|waiting| {
-                !self.declined.contains(&waiting.id)
-                    && !self
-                        .closed
-                        .contains(&(waiting.id.clone(), waiting.session_id.clone()))
+                let sign_in = (waiting.id.clone(), waiting.session_id.clone());
+                !self.declined.contains(&sign_in) && !self.closed.contains(&sign_in)
             })
         });
         let Some(next) = next else {
@@ -267,6 +346,7 @@ impl Questions {
             step: E2eeStep::Ask,
             error: None,
             stamp: None,
+            no_after: None,
         });
         None
     }
@@ -274,8 +354,8 @@ impl Questions {
     fn draw(&mut self, seen: &Seen<'_>) -> Option<E2eeQuestion> {
         let open = self.open.as_mut()?;
         let asking = open.step == E2eeStep::Ask;
-        let yes =
-            asking && open.entry.ask == E2eeAsk::Ask && !self.declined.contains(&open.entry.id);
+        let sign_in = (open.entry.id.clone(), open.entry.session_id.clone());
+        let yes = asking && open.entry.ask == E2eeAsk::Ask && !self.declined.contains(&sign_in);
         let stamp = Stamp {
             shown: open.entry.shown.clone(),
             session: open.entry.session_id.clone(),
@@ -292,9 +372,18 @@ impl Questions {
             let apps = seen.devices.iter().filter(|d| d.role == E2eeRole::App);
             apps.count() >= MAX_DEVICES
         };
+        // "Got nothing" is said only if a list read after the no does not name the device.
+        let got_nothing = open.no_after.is_some_and(|reads| seen.reads > reads)
+            && !seen.named.contains(open.entry.id.as_str());
+        let still_trying = matches!(
+            open.busy,
+            Some((E2eeBusy::Yes, Some(taken))) if seen.now >= taken + SETTLE
+        );
         let note = match open.step {
-            E2eeStep::SignedOut => Some(words::DENIED_BODY),
-            E2eeStep::SignedOutLater => Some(words::SIGNED_OUT_LATER),
+            E2eeStep::SignedOut => got_nothing.then_some(words::DENIED_BODY),
+            E2eeStep::SignedOutLater if seen.offline => Some(words::SIGNED_OUT_LATER),
+            E2eeStep::SignedOutLater => Some(words::SIGNING_OUT),
+            E2eeStep::Ask if still_trying => Some(words::STILL_TRYING),
             E2eeStep::Ask => match open.entry.ask {
                 E2eeAsk::Ask => None,
                 E2eeAsk::Doubt => Some(words::DOUBT),

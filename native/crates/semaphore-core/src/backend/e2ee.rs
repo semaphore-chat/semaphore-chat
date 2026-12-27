@@ -18,9 +18,12 @@ pub struct E2eeSession {
 /// drops any answer.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum E2eeCallError {
-    /// The backend's session generation moved before the call was sent or while it waited.
+    /// The backend's session generation moved while the call waited: it may have been taken.
     #[error("the session changed")]
     SessionChanged,
+    /// The session was not the call's anymore, so it was not sent.
+    #[error("the session changed before the call")]
+    NotSent,
     /// The server's HTTP status and, when it sent one, error code. Both are `None` when there
     /// was no answer.
     #[error("the device call failed (status {status:?}, code {code:?})")]

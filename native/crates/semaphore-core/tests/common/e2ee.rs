@@ -244,6 +244,8 @@ pub fn user_bytes(user: &str) -> UserId {
 /// One device's way to the server.
 #[derive(Default)]
 pub struct E2eeFakes {
+    /// Added entries are refused before they are sent.
+    pub unsent_entries: std::sync::atomic::AtomicBool,
     pub server: Mutex<Option<Arc<Server>>>,
     pub session: Mutex<Option<E2eeSession>>,
 }
@@ -275,7 +277,7 @@ impl E2eeFakes {
     /// The server, if `session` is still this device's.
     fn check(&self, session: &E2eeSession) -> Result<Arc<Server>, E2eeCallError> {
         if self.session.lock().unwrap().as_ref() != Some(session) {
-            return Err(E2eeCallError::SessionChanged);
+            return Err(E2eeCallError::NotSent);
         }
         self.server()
     }
@@ -316,7 +318,9 @@ impl E2eeBackend for FakeBackend {
                 })))
             })
             .await;
-        self.e2ee.check(session)?;
+        self.e2ee
+            .check(session)
+            .map_err(|_| E2eeCallError::SessionChanged)?;
         answer
     }
 
@@ -405,6 +409,10 @@ impl E2eeBackend for FakeBackend {
         body: wire::AddEeListEntriesDto,
     ) -> Result<wire::EeListHeadDto, E2eeCallError> {
         let body = serde_json::to_value(body).unwrap();
+        let unsent = &self.e2ee.unsent_entries;
+        if unsent.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(E2eeCallError::NotSent);
+        }
         let answer = self
             .e2ee
             .check(session)?
@@ -455,7 +463,9 @@ impl E2eeBackend for FakeBackend {
                 Ok(parsed(head_of(&user_id, &list)))
             })
             .await;
-        self.e2ee.check(session)?;
+        self.e2ee
+            .check(session)
+            .map_err(|_| E2eeCallError::SessionChanged)?;
         answer
     }
 

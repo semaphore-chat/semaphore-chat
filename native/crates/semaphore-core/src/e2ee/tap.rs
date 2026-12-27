@@ -73,7 +73,10 @@ pub(crate) enum Tap {
     Ask {
         device: String,
     },
-    CloseQuestion,
+    CloseQuestion {
+        device: String,
+        revision: u64,
+    },
     Dismiss {
         key: String,
     },
@@ -111,9 +114,11 @@ impl Core {
         self.e2ee_tap(tap, E2eeAnswer::Failed).await
     }
 
-    /// "No": that session is ended, and a device that is on the list is taken off it. Works
-    /// without the server, which is told later. [`E2eeAnswer::Failed`] if an entry for it was on
-    /// the way and the server can't say whether it got there.
+    /// "No": that session is ended, and a device that is on the list is taken off it; the list
+    /// is read first where the server can be reached. Works without the server, which is told
+    /// later. [`E2eeAnswer::Failed`] if an entry for it was sent and the server can't say
+    /// whether it got there. [`E2eeAnswer::SessionOnly`] if it is listed and only its session
+    /// can be ended.
     pub async fn e2ee_no(&self, device: String) -> E2eeAnswer {
         self.e2ee_tap(Tap::No { device }, E2eeAnswer::Failed).await
     }
@@ -123,9 +128,11 @@ impl Core {
         self.e2ee_tap(Tap::Ask { device }, E2eeAnswer::Failed).await
     }
 
-    /// The question was closed without an answer; it does not come back by itself.
-    pub async fn e2ee_close_question(&self) -> E2eeAnswer {
-        self.e2ee_tap(Tap::CloseQuestion, E2eeAnswer::Failed).await
+    /// Close or Done on the question. A question closed without an answer does not come back by
+    /// itself. [`E2eeAnswer::Stale`] unless `device` and `revision` are what is shown.
+    pub async fn e2ee_close_question(&self, device: String, revision: u64) -> E2eeAnswer {
+        let tap = Tap::CloseQuestion { device, revision };
+        self.e2ee_tap(tap, E2eeAnswer::Failed).await
     }
 
     /// A notice was shown. Call it only once it was really on a visible screen.
@@ -159,9 +166,16 @@ impl Core {
     }
 
     async fn e2ee_tap(&self, tap: Tap, absent: E2eeAnswer) -> E2eeAnswer {
-        let Some(taps) = self.read(|state| state.e2ee.taps()) else {
+        let Some((key, taps)) = self.read(|state| state.e2ee.taps()) else {
             return absent;
         };
+        // A run that outlives its session takes no tap of the next one.
+        let current = self
+            .services()
+            .and_then(|services| self.e2ee_key(&services.backend));
+        if current != Some(key) {
+            return E2eeAnswer::Failed;
+        }
         let claim = Arc::new(Claim::default());
         let guard = GiveUp(claim.clone());
         let (answer, mut answered) = oneshot::channel();

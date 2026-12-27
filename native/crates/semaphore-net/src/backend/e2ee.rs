@@ -1,8 +1,9 @@
 //! [`HttpBackend`] for [`E2eeBackend`]: the encrypted-chat device calls.
 //!
 //! Each call is bound to the generation of the session it was started for. The generation is
-//! checked right before sending and again when the answer arrives; a moved generation returns
-//! [`E2eeCallError::SessionChanged`] and drops the answer. A 401 refreshes and retries as other
+//! checked right before sending, where a moved generation returns [`E2eeCallError::NotSent`], and
+//! again when the answer arrives, where it returns [`E2eeCallError::SessionChanged`] and drops
+//! the answer. A 401 refreshes and retries as other
 //! calls do, but never continues as another account.
 
 use std::future::Future;
@@ -82,19 +83,16 @@ impl HttpBackend {
     fn e2ee_snapshot(&self, session: &E2eeSession) -> Result<(Arc<Client>, Seen), E2eeCallError> {
         let state = self.inner.lock();
         if state.generation != session.generation {
-            return Err(E2eeCallError::SessionChanged);
+            return Err(E2eeCallError::NotSent);
         }
-        let url = state
-            .server_url
-            .as_deref()
-            .ok_or(E2eeCallError::SessionChanged)?;
+        let url = state.server_url.as_deref().ok_or(E2eeCallError::NotSent)?;
         if server_address(url) != session.address {
-            return Err(E2eeCallError::SessionChanged);
+            return Err(E2eeCallError::NotSent);
         }
-        let token = state.access.as_ref().ok_or(E2eeCallError::SessionChanged)?;
-        let (user, sid) = jwt_identity(&token.0).ok_or(E2eeCallError::SessionChanged)?;
+        let token = state.access.as_ref().ok_or(E2eeCallError::NotSent)?;
+        let (user, sid) = jwt_identity(&token.0).ok_or(E2eeCallError::NotSent)?;
         if user != session.user || sid != session.session {
-            return Err(E2eeCallError::SessionChanged);
+            return Err(E2eeCallError::NotSent);
         }
         let client = self
             .inner
