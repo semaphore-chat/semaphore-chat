@@ -373,6 +373,14 @@ impl AppRoot {
             ServerEvent::SoundPreviewReady { rate, samples } => {
                 self.play_sound_preview(*rate, samples)
             }
+            ServerEvent::EntrancePreviewReady { rate, samples } => {
+                let volume = self.settings.get().voice.soundboard_volume;
+                let samples: Vec<i16> = samples
+                    .iter()
+                    .map(|sample| crate::sounds::at_volume(*sample, volume))
+                    .collect();
+                self.play_sound_preview(*rate, &samples)
+            }
             ServerEvent::SoundPreviewStopped => self.stop_playing_preview(),
             ServerEvent::InviteCardDismissed => {
                 let server = from.read(cx).id.clone();

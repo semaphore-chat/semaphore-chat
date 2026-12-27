@@ -12,6 +12,7 @@ pub mod call;
 mod community_home;
 mod community_left;
 mod dock;
+mod entrance_sound;
 pub mod inbox;
 pub mod lines;
 mod members_island;
@@ -28,6 +29,7 @@ pub use community_left::{
     ChannelItem, ChannelSection, CommunityHeader, CommunityLeft, CommunityLeftAccess,
 };
 pub use dock::{DockCommunity, DockCurrent, DockPin, DockRest, DockStatus, ShellDock};
+pub use entrance_sound::{EntranceDialogEvent, EntranceSoundDialog};
 pub use inbox::{
     DmAside, DmAsideEvent, DmAsideState, InboxCounts, InboxHome, InboxLeft, InboxLeftEvent,
     InboxLoad, InboxRow, InboxServer, InboxServers, InboxTab, MentionItem, badge_sum, dm_in_call,

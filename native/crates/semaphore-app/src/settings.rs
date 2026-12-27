@@ -46,6 +46,8 @@ pub struct VoiceSettings {
     pub video_encoder: Option<String>,
     /// How loud soundboard sounds play here, 0 (off) to 100.
     pub soundboard_volume: u8,
+    /// Whether the sounds people picked for when they join play here. On by default.
+    pub entrance_sounds: bool,
     /// How long a replay recorded on this computer keeps, in minutes
     /// (`semaphore_core::model::LOCAL_REPLAY_LENGTHS`); anything else reads as the default.
     #[serde(deserialize_with = "replay_minutes")]
@@ -209,6 +211,7 @@ impl Default for VoiceSettings {
             clip_microphone: true,
             clip_voices: true,
             soundboard_volume: 100,
+            entrance_sounds: true,
         }
     }
 }

@@ -201,6 +201,10 @@ pub enum ShellEvent {
     OpenCommunitySettings {
         community_id: String,
     },
+    /// The community menu's "Entrance sound": the owner opens the dialog.
+    OpenEntranceSound {
+        community_id: String,
+    },
     /// W5: the channel list's "+" (shown with `CommunityCaps::create_channel`): the owner opens
     /// the settings' Channels tab with its create dialog (`ChannelsTab::open_create`).
     CreateChannel {

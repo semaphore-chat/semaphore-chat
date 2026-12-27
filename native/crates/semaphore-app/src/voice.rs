@@ -164,6 +164,8 @@ pub enum VoiceRequest {
     },
     /// W4: the soundboard's button; `open` is what its popover should be now.
     ToggleSoundboard(bool),
+    /// The soundboard's "Entrance sound" (`root/entrance.rs`).
+    OpenEntranceSound,
     /// W4: Capture, while the replay buffer records: the capture dialog (`root/replay.rs`).
     OpenCapture,
     /// Something the bar shows changed: draw again.
@@ -397,6 +399,10 @@ impl VoiceController for AppVoice {
 
     fn toggle_soundboard(&self, open: bool) {
         let _ = self.requests.try_send(VoiceRequest::ToggleSoundboard(open));
+    }
+
+    fn open_entrance_sound(&self) {
+        let _ = self.requests.try_send(VoiceRequest::OpenEntranceSound);
     }
 
     fn open_capture(&self) {

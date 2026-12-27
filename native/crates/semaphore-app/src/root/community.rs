@@ -305,7 +305,7 @@ pub struct CommunityAdmin {
     /// The channel list's "+" asked for the create dialog once this community's screen is up.
     pending_create: Option<String>,
     /// Bumped by each preview and each stop: a fetch whose number isn't this any more is dropped.
-    preview: u64,
+    pub(super) preview: u64,
     subscriptions: Vec<Subscription>,
 }
 
@@ -384,6 +384,7 @@ impl ServerRoot {
     /// Signed out: no screen of the last session stays, and its preview stops.
     pub(super) fn drop_community(&mut self, cx: &mut Context<Self>) {
         self.stop_sound_preview(cx);
+        self.entrance = None;
         self.community = CommunityAdmin::default();
     }
 
@@ -1217,7 +1218,7 @@ impl ServerRoot {
     }
 
     /// Stops the preview playing, and any on its way.
-    fn stop_sound_preview(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn stop_sound_preview(&mut self, cx: &mut Context<Self>) {
         self.community.preview += 1;
         cx.emit(ServerEvent::SoundPreviewStopped);
     }

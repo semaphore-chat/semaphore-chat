@@ -336,6 +336,8 @@ pub trait VoiceController: Send + Sync {
     fn toggle_screen_share(&self) {}
     /// W4: the soundboard's button. `open` is what it should be now.
     fn toggle_soundboard(&self, _open: bool) {}
+    /// The soundboard's "Entrance sound": the owner opens that dialog for the call's community.
+    fn open_entrance_sound(&self) {}
     /// W4: a sound in the soundboard: `Core::play_sound(sound_id)`.
     fn play_sound(&self, _sound_id: String) {}
     /// W4: Stop under the soundboard: `Core::stop_sound`.
