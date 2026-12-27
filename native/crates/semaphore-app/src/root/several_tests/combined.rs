@@ -422,7 +422,7 @@ fn each_servers_settings_page_acts_on_its_own_server(cx: &mut TestAppContext) {
                 }
     });
     let screen = settings(cx, &rig);
-    screen.update(cx, |screen, cx| {
+    screen.update(cx, |screen, _| {
         assert_eq!(screen.tab(), SettingsTab::Privacy)
     });
     let before = counts(&two, APPEARANCE);

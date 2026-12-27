@@ -98,3 +98,39 @@ impl Render for StoryRoot {
         crate::kit::BehaviourRoot::new(self.view.clone())
     }
 }
+
+/// Servers for the stories of several: named, in the states given, in order. With `long`, the
+/// second has a name no row holds. Every server holds the same ids.
+pub(crate) fn story_servers(
+    states: &[semaphore_core::servers::merge::ServerState],
+    long: bool,
+) -> Vec<(
+    semaphore_core::servers::merge::ServerStatus,
+    crate::kit::ServerMark,
+)> {
+    const NAMES: [&str; 5] = ["moss.social", "Harbor", "Attic", "Studio", "Family"];
+    const LONG: &str = "The server with a name far longer than its row can hold";
+    states
+        .iter()
+        .enumerate()
+        .map(|(index, &state)| {
+            let name = if long && index == 1 {
+                LONG
+            } else {
+                NAMES[index % NAMES.len()]
+            };
+            let status = semaphore_core::servers::merge::ServerStatus {
+                id: semaphore_core::servers::ServerId::try_from(format!("{:016x}", index + 1))
+                    .expect("an id"),
+                name: name.to_owned(),
+                state,
+                notifications: true,
+            };
+            let mark = crate::kit::ServerMark {
+                name: name.to_owned().into(),
+                index,
+            };
+            (status, mark)
+        })
+        .collect()
+}
