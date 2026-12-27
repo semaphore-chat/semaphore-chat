@@ -7,9 +7,18 @@ import {
 } from '@nestjs/common';
 import { DatabaseService } from '@/database/database.service';
 import { assertNotBlockedInDm } from '@/common/utils/user-block.utils';
-import { Message, MessageReaction } from '@prisma/client';
+import { lockDirectMessageGroupShared } from '@/channels/channel-lock.util';
+import { chatEncryptedException } from '@/e2ee/e2ee-chat.errors';
+import { isDmEncrypted } from '@/e2ee/e2ee-dm.util';
+import { POST_TRANSACTION } from '@/common/utils/file-release.utils';
+import { Message, MessageReaction, Prisma } from '@prisma/client';
 
 type MessageWithReactions = Message & { reactions: MessageReaction[] };
+
+type ReactionDb = Pick<
+  Prisma.TransactionClient,
+  'message' | 'messageReaction' | 'customEmoji' | 'channel' | 'membership'
+>;
 
 /**
  * Sentinel prefix for custom (community) emoji reactions. The full value stored
@@ -24,8 +33,8 @@ const MAX_DISTINCT_REACTIONS = 50;
 /**
  * Service for managing message reactions
  *
- * Uses upsert/delete on the MessageReaction junction table.
- * The unique constraint (messageId, emoji, userId) ensures idempotency.
+ * Adds and deletes rows of the MessageReaction junction table. The unique
+ * constraint (messageId, emoji, userId) ensures idempotency.
  */
 @Injectable()
 export class ReactionsService {
@@ -36,8 +45,8 @@ export class ReactionsService {
   /**
    * Add a reaction to a message.
    *
-   * Uses upsert with the compound unique key to be idempotent —
-   * if the user already reacted with this emoji, it's a no-op.
+   * An insert that skips duplicates, so it is idempotent, also when the same
+   * reaction is sent several times at once.
    *
    * @param messageId - ID of the message to react to
    * @param emoji - Emoji character/string
@@ -50,49 +59,54 @@ export class ReactionsService {
     userId: string,
   ): Promise<MessageWithReactions> {
     try {
-      const message = await this.findMessageOrThrow(messageId);
+      await this.databaseService.$transaction(async (tx) => {
+        const found = await this.findMessageOrThrow(messageId, tx);
+        const dmId = found.directMessageGroupId;
+        // The DM row first, as a post takes it: a record being stored waits
+        // for this reaction, and the check below sees one stored first.
+        if (dmId && !(await lockDirectMessageGroupShared(tx, dmId))) {
+          throw new NotFoundException(`Message ${messageId} not found`);
+        }
+        const message = dmId
+          ? await this.findMessageOrThrow(messageId, tx)
+          : found;
 
-      // Same rule as sending and editing: a block stops new activity in a
-      // 1:1 DM (a group DM and channels are unaffected). Removing one's own
-      // reaction stays allowed.
-      if (message.directMessageGroupId) {
-        await assertNotBlockedInDm(
-          this.databaseService,
-          userId,
-          message.directMessageGroupId,
-        );
-      }
+        // Same rule as sending and editing: a block stops new activity in a
+        // 1:1 DM (a group DM and channels are unaffected). Removing one's own
+        // reaction stays allowed.
+        if (dmId) {
+          if (await isDmEncrypted(tx, dmId)) throw chatEncryptedException();
+          await assertNotBlockedInDm(tx, userId, dmId);
+        }
 
-      if (emoji.startsWith(CUSTOM_REACTION_PREFIX)) {
-        await this.validateCustomReaction(message, emoji, userId);
-      }
+        if (emoji.startsWith(CUSTOM_REACTION_PREFIX)) {
+          await this.validateCustomReaction(message, emoji, userId, tx);
+        }
 
-      // Distinct reactions are capped per message; reacting with an emoji
-      // that is already on the message stays allowed.
-      const existingEmoji = await this.databaseService.messageReaction.findMany(
-        {
+        // Distinct reactions are capped per message; reacting with an emoji
+        // that is already on the message stays allowed.
+        const existingEmoji = await tx.messageReaction.findMany({
           where: { messageId },
           select: { emoji: true },
           distinct: ['emoji'],
-        },
-      );
-      if (
-        existingEmoji.length >= MAX_DISTINCT_REACTIONS &&
-        !existingEmoji.some((reaction) => reaction.emoji === emoji)
-      ) {
-        throw new BadRequestException(
-          `A message can have at most ${MAX_DISTINCT_REACTIONS} distinct reactions`,
-        );
-      }
+        });
+        if (
+          existingEmoji.length >= MAX_DISTINCT_REACTIONS &&
+          !existingEmoji.some((reaction) => reaction.emoji === emoji)
+        ) {
+          throw new BadRequestException(
+            `A message can have at most ${MAX_DISTINCT_REACTIONS} distinct reactions`,
+          );
+        }
 
-      await this.databaseService.messageReaction.upsert({
-        where: {
-          messageId_emoji_userId: { messageId, emoji, userId },
-        },
-        create: { messageId, emoji, userId },
-        update: {},
-      });
+        await tx.messageReaction.createMany({
+          data: [{ messageId, emoji, userId }],
+          skipDuplicates: true,
+        });
+      }, POST_TRANSACTION);
 
+      // Read after the commit: of two reactions at once, the later read has
+      // both, and it is what everyone in the chat is told
       return await this.findMessageWithReactionsOrThrow(messageId);
     } catch (error) {
       if (
@@ -152,13 +166,14 @@ export class ReactionsService {
     message: Message,
     emoji: string,
     userId: string,
+    db: ReactionDb = this.databaseService,
   ): Promise<void> {
     const emojiId = emoji.slice(CUSTOM_REACTION_PREFIX.length);
     if (!emojiId) {
       throw new BadRequestException('Invalid custom emoji reaction');
     }
 
-    const customEmoji = await this.databaseService.customEmoji.findUnique({
+    const customEmoji = await db.customEmoji.findUnique({
       where: { id: emojiId },
     });
     if (!customEmoji) {
@@ -171,7 +186,7 @@ export class ReactionsService {
       );
     }
 
-    const channel = await this.databaseService.channel.findUnique({
+    const channel = await db.channel.findUnique({
       where: { id: message.channelId },
       select: { communityId: true },
     });
@@ -181,7 +196,7 @@ export class ReactionsService {
       );
     }
 
-    const membership = await this.databaseService.membership.findUnique({
+    const membership = await db.membership.findUnique({
       where: {
         userId_communityId: {
           userId,
@@ -197,8 +212,11 @@ export class ReactionsService {
   /**
    * Find a message by ID or throw NotFoundException
    */
-  private async findMessageOrThrow(messageId: string): Promise<Message> {
-    const message = await this.databaseService.message.findUnique({
+  private async findMessageOrThrow(
+    messageId: string,
+    db: Pick<ReactionDb, 'message'> = this.databaseService,
+  ): Promise<Message> {
+    const message = await db.message.findUnique({
       where: { id: messageId },
     });
 

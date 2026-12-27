@@ -13,6 +13,7 @@ import { keyStaleException } from '@/e2ee/e2ee.errors';
 
 /** Where the fields start in a sealed message and in a sending key's header. */
 const MESSAGE_ID_AT = 51;
+const REVISION_AT = 67;
 const HEADER_RECORD_AT = 82;
 const HEADER_MEMBERS_AT = 120;
 const HEADER_MEMBER_BYTES = 56;
@@ -66,11 +67,55 @@ export function readSealedMessage(
 }
 
 /**
+ * The outer checks of a sealed edit: size, version, kind, place, and that it
+ * is this message's, this chat's and this author's, as for a post. Only one
+ * that passes all of that and names another revision than `revision` is
+ * stale.
+ */
+export function readSealedEdit(
+  bytes: Uint8Array,
+  {
+    dmId,
+    messageId,
+    authorId,
+    revision,
+  }: {
+    dmId: string;
+    messageId: string;
+    authorId: string;
+    revision: number;
+  },
+): { kind: 'ok'; message: e2ee.Unopened } | { kind: 'stale' } {
+  const read = e2ee.readMessageOuter(bytes, {
+    kind: 'message',
+    chat: e2ee.uuidToBytes(dmId) as e2ee.ChatId,
+    message: e2ee.uuidToBytes(messageId) as e2ee.MessageId,
+    // The revision it names, compared below. Too short to name one is
+    // refused for its size.
+    revision:
+      bytes.length >= REVISION_AT + 4
+        ? e2ee.readU32BE(bytes, REVISION_AT)
+        : revision,
+    rowAuthor: e2ee.userIdFromUuid(authorId),
+    shownAuthor: null,
+  });
+  if ('outcome' in read) {
+    throw damaged(
+      read.outcome === 'tooNew'
+        ? 'This message uses a newer version of the format'
+        : undefined,
+    );
+  }
+  if (read.revision !== revision) return { kind: 'stale' };
+  return { kind: 'ok', message: read };
+}
+
+/**
  * Whether the message is signed by the device it names, with that device's key;
  * false too if the author's list doesn't have it as an app device. The row
- * follows the list: it was written with it, from entries checked then. Done
- * before the transaction: it takes no lock, and the key the message names
- * being current is checked under one.
+ * follows the list: it was written with it, from entries checked then. It
+ * takes no lock: a post checks before its transaction, an edit inside its own.
+ * Whether the key the message names is current is checked under a lock.
  */
 export async function isSealedSignatureGood(
   db: Db,

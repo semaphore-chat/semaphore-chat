@@ -15,10 +15,21 @@ import {
   DmGroupMemberDto,
   DmGroupResponseDto,
 } from './dto/dm-group-response.dto';
+import { SealedMessagesPageDto } from './dto/sealed-messages.dto';
 import { RoomEvents } from '@/rooms/room-subscription.events';
 import { isBlockedWithAny } from '@/common/utils/user-block.utils';
-import { MAX_DM_GROUP_MEMBERS } from './direct-messages.constants';
+import {
+  MAX_DM_GROUP_MEMBERS,
+  MAX_SEALED_PAGE,
+  MAX_SEALED_PAGE_BYTES,
+} from './direct-messages.constants';
 import { lastDmMessageIdsQuery } from './last-message.query';
+import { sealedPageQuery, SealedPageRow } from './sealed-page.query';
+import {
+  encodePageToken,
+  readPageToken,
+} from '@/common/utils/page-token.utils';
+import { clampLimit } from '@/common/utils/clamp-limit.util';
 
 function toDmMember(member: DmGroupMemberDto): DmGroupMemberDto {
   return {
@@ -34,6 +45,8 @@ function toDmLastMessage(message: {
   authorId: string | null;
   spans: SpanColumns[];
   sealedRevision: number | null;
+  sealed?: Uint8Array | null;
+  deletedAt?: Date | null;
   sentAt: Date;
 }): DmGroupLastMessageDto {
   return {
@@ -41,6 +54,12 @@ function toDmLastMessage(message: {
     authorId: message.authorId,
     spans: toRowSpans(message),
     sentAt: message.sentAt,
+    ...(message.sealed && !message.deletedAt
+      ? {
+          sealed: Buffer.from(message.sealed).toString('base64url'),
+          revision: message.sealedRevision ?? 0,
+        }
+      : {}),
   };
 }
 
@@ -145,11 +164,100 @@ export class DirectMessagesService {
         id: true,
         authorId: true,
         spans: true,
+        sealed: true,
         sealedRevision: true,
+        deletedAt: true,
         sentAt: true,
         directMessageGroupId: true,
       },
     });
+  }
+
+  /**
+   * A DM's sealed messages, newest first, for the app's own search. At most
+   * `limit` (500) and 1 MiB of sealed bytes a page; a page always has at
+   * least one message when there is one.
+   */
+  async findSealedMessages(
+    dmId: string,
+    userId: string,
+    before?: string,
+    limit: number = MAX_SEALED_PAGE,
+  ): Promise<SealedMessagesPageDto> {
+    const member =
+      await this.databaseService.directMessageGroupMember.findFirst({
+        where: { groupId: dmId, userId },
+        select: { id: true },
+      });
+    if (!member) {
+      throw new ForbiddenException('You are not a member of this DM group');
+    }
+
+    const pageSize = clampLimit(limit, MAX_SEALED_PAGE);
+    const key = before
+      ? await readPageToken(this.databaseService, before)
+      : undefined;
+    if (key === null) return { messages: [] };
+
+    // Ids and sizes first: the bytes are read only of what fits the page
+    const found = await this.databaseService.$queryRaw<SealedPageRow[]>(
+      sealedPageQuery(dmId, key, pageSize),
+    );
+    let totalBytes = 0;
+    let fits = 0;
+    for (const { size } of found) {
+      if (fits > 0 && totalBytes + size > MAX_SEALED_PAGE_BYTES) break;
+      totalBytes += size;
+      fits++;
+    }
+    const picked = found.slice(0, fits);
+    const last = picked.at(-1);
+    if (!last) return { messages: [] };
+
+    const rows = await this.databaseService.message.findMany({
+      where: {
+        id: { in: picked.map((row) => row.id) },
+        sealed: { not: null },
+        deletedAt: null,
+      },
+      orderBy: [{ sentAt: 'desc' }, { id: 'desc' }],
+      select: {
+        id: true,
+        authorId: true,
+        sentAt: true,
+        editedAt: true,
+        sealed: true,
+        sealedRevision: true,
+        replyToId: true,
+      },
+    });
+
+    const messages: SealedMessagesPageDto['messages'] = [];
+    for (const row of rows) {
+      if (!row.sealed || row.sealedRevision === null) continue;
+      messages.push({
+        id: row.id,
+        authorId: row.authorId,
+        sentAt: row.sentAt.toISOString(),
+        editedAt: row.editedAt ? row.editedAt.toISOString() : null,
+        sealed: Buffer.from(row.sealed).toString('base64url'),
+        revision: row.sealedRevision,
+        replyToId: row.replyToId,
+      });
+    }
+
+    const hasMore = found.length === pageSize || picked.length < found.length;
+    return {
+      messages,
+      ...(hasMore
+        ? {
+            continuationToken: encodePageToken({
+              sentAt: last.sentAt,
+              id: last.id,
+            }),
+          }
+        : {}),
+    };
   }
 
   async createDmGroup(
@@ -212,7 +320,9 @@ export class DirectMessagesService {
             id: true,
             authorId: true,
             spans: true,
+            sealed: true,
             sealedRevision: true,
+            deletedAt: true,
             sentAt: true,
           },
         },
@@ -267,7 +377,9 @@ export class DirectMessagesService {
             id: true,
             authorId: true,
             spans: true,
+            sealed: true,
             sealedRevision: true,
+            deletedAt: true,
             sentAt: true,
           },
         },
@@ -429,7 +541,9 @@ export class DirectMessagesService {
             id: true,
             authorId: true,
             spans: true,
+            sealed: true,
             sealedRevision: true,
+            deletedAt: true,
             sentAt: true,
           },
         },
@@ -461,6 +575,8 @@ export class DirectMessagesService {
       // DmGroupLastMessageDto, which this feeds directly).
       spans: SpanColumns[];
       sealedRevision: number | null;
+      sealed?: Uint8Array | null;
+      deletedAt?: Date | null;
       sentAt: Date;
     }[];
   }): DmGroupResponseDto {

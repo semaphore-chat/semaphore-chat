@@ -1,4 +1,4 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { SpanDto } from '@/messages/dto/message-response.dto';
 
 export class DmGroupMemberUserDto {
@@ -21,6 +21,12 @@ export class DmGroupLastMessageDto {
   @ApiProperty({ type: [SpanDto] })
   spans: SpanDto[];
   sentAt: Date;
+  /** The encrypted message, base64url, when the last message is sealed. */
+  @ApiPropertyOptional({ type: String })
+  sealed?: string;
+  /** Of an encrypted message, its revision. */
+  @ApiPropertyOptional({ type: 'integer' })
+  revision?: number;
 }
 
 export class DmGroupResponseDto {

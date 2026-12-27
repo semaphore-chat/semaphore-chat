@@ -5,6 +5,8 @@ import {
   FileRow,
   isApplicationFile,
   listLocalFiles,
+  listLocalRoots,
+  localStorageRoots,
   parseOptions,
   run,
   StoredObject,
@@ -175,6 +177,104 @@ describe('orphaned files script', () => {
     );
     expect(deleted).toEqual([]);
     expect(remove).not.toHaveBeenCalled();
+  });
+
+  describe('local folders', () => {
+    const CLIP = `${'2'.repeat(36)}/replay-1700000000000.mp4`;
+
+    it('includes the new and old default clips folders when REPLAY_CLIPS_PATH is unset', () => {
+      expect(
+        localStorageRoots({ FILE_UPLOAD_DEST: '/custom/uploads' }),
+      ).toEqual([
+        '/custom/uploads',
+        '/custom/uploads/replays',
+        '/app/uploads/replays',
+      ]);
+      expect(localStorageRoots({})).toEqual([
+        path.resolve('./uploads'),
+        path.resolve('./uploads/replays'),
+        '/app/uploads/replays',
+      ]);
+    });
+
+    it('lists only the configured clips folder when REPLAY_CLIPS_PATH is set', () => {
+      expect(
+        localStorageRoots({
+          FILE_UPLOAD_DEST: '/custom/uploads',
+          REPLAY_CLIPS_PATH: '/custom/clips',
+        }),
+      ).toEqual(['/custom/uploads', '/custom/clips']);
+    });
+
+    it('lists a file in the new and old clips folders once each', async () => {
+      const uploads = await fs.mkdtemp(path.join(os.tmpdir(), 'uploads-'));
+      const oldClips = await fs.mkdtemp(path.join(os.tmpdir(), 'old-clips-'));
+      try {
+        const newClips = path.join(uploads, 'replays');
+        for (const root of [newClips, oldClips]) {
+          const file = path.join(root, CLIP);
+          await fs.mkdir(path.dirname(file), { recursive: true });
+          await fs.writeFile(file, 'x');
+        }
+        const roots = [uploads, newClips, oldClips, oldClips];
+        const found = await listLocalRoots(roots);
+        expect(found.map((o) => o.key).sort()).toEqual(
+          [path.join(newClips, CLIP), path.join(oldClips, CLIP)].sort(),
+        );
+        // Both are still recognized as clips despite the nested uploads root
+        expect(found.filter(isApplicationFile)).toHaveLength(2);
+      } finally {
+        await fs.rm(uploads, { recursive: true, force: true });
+        await fs.rm(oldClips, { recursive: true, force: true });
+      }
+    });
+
+    it('lists a file once when one folder is inside the other', async () => {
+      const outer = await fs.mkdtemp(path.join(os.tmpdir(), 'outer-'));
+      try {
+        const inner = path.join(outer, 'replays');
+        const file = path.join(inner, CLIP);
+        await fs.mkdir(path.dirname(file), { recursive: true });
+        await fs.writeFile(file, 'x');
+        for (const roots of [
+          [outer, inner],
+          [inner, outer],
+        ]) {
+          const found = await listLocalRoots(roots);
+          expect(found.map((o) => o.key)).toEqual([file]);
+          expect(isApplicationFile(found[0])).toBe(true);
+        }
+      } finally {
+        await fs.rm(outer, { recursive: true, force: true });
+      }
+    });
+
+    it('lists a file once when both folders are the same', async () => {
+      const clips = await fs.mkdtemp(path.join(os.tmpdir(), 'clips-'));
+      try {
+        const file = path.join(clips, CLIP);
+        await fs.mkdir(path.dirname(file), { recursive: true });
+        await fs.writeFile(file, 'x');
+        const found = await listLocalRoots([clips, clips]);
+        expect(found.map((o) => o.key)).toEqual([file]);
+        expect(isApplicationFile(found[0])).toBe(true);
+      } finally {
+        await fs.rm(clips, { recursive: true, force: true });
+      }
+    });
+
+    it('does not fail on a clips folder that does not exist', async () => {
+      const uploads = await fs.mkdtemp(path.join(os.tmpdir(), 'uploads-'));
+      try {
+        const missing = path.join(uploads, 'missing');
+        const uploadFile = path.join(uploads, ORPHAN);
+        await fs.writeFile(uploadFile, 'x');
+        const found = await listLocalRoots([uploads, missing]);
+        expect(found.map((o) => o.key)).toEqual([uploadFile]);
+      } finally {
+        await fs.rm(uploads, { recursive: true, force: true });
+      }
+    });
   });
 
   it('refuses a zero age limit and unknown arguments', () => {
