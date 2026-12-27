@@ -855,12 +855,18 @@ async fn each_device_hears_who_can_read_now_until_it_says_it_showed_it() {
     let asked = waiting(&a).await;
     assert_eq!(yes(&a, &asked, false).await, E2eeAnswer::Taken);
     hours().await;
-    b.nudge();
-    hours().await;
     let texts = |phone: &Phone| {
         let notices = phone.rig.core.e2ee().notices;
         notices.into_iter().map(|n| n.text).collect::<Vec<_>>()
     };
+    // No notice before the new device's name is there.
+    server.hold("sessions");
+    b.nudge();
+    sleep(Duration::from_secs(1)).await;
+    assert_eq!(b.rig.core.e2ee().devices[2].name, "A new device");
+    assert!(texts(&b).is_empty(), "{:?}", texts(&b));
+    server.release("sessions");
+    hours().await;
     let ready = format!("Device {SID3} is ready");
     assert!(texts(&a).contains(&ready), "{:?}", texts(&a));
     let told = format!("Device {SID3} can read your encrypted chats now");

@@ -453,6 +453,8 @@ struct Run<'a> {
     /// The signed-in sessions, once asked.
     live: Option<HashMap<String, Session>>,
     need_sessions: bool,
+    /// The sessions are being read: a name that is not there yet may still come.
+    reading_sessions: bool,
     /// When the server last saw each of my devices.
     last_used: HashMap<String, u64>,
     /// Sessions of my devices that were asked about for their names.
@@ -552,6 +554,7 @@ impl Run<'_> {
     /// Drops the call under way. Lists it was reading are still to be read.
     fn drop_call(&mut self) -> bool {
         self.others.extend(self.reading.take());
+        self.need_sessions |= std::mem::take(&mut self.reading_sessions);
         self.server.take().is_some()
     }
 
@@ -1416,10 +1419,10 @@ impl Run<'_> {
         let Some(own) = self.device.as_ref().map(|d| &d.state.own().device) else {
             return Vec::new();
         };
-        // Until the sessions are known, no device has its name.
+        // A notice waits until its device's name is known, or known not to come.
         let told = device_todo(&self.device)
             .iter()
-            .filter(|_| self.live.is_some())
+            .filter(|_| self.live.is_some() && !self.names_coming())
             .filter_map(|task| {
                 let Action::Tell {
                     what: Tell::DeviceAdded { device, by },
@@ -1440,11 +1443,17 @@ impl Run<'_> {
         told.chain(ready).collect()
     }
 
+    /// Whether sessions are still to be read.
+    fn names_coming(&self) -> bool {
+        self.need_sessions || self.reading_sessions
+    }
+
     /// The name of the session a listed device is in.
     fn device_name(&self, session: Option<&str>) -> String {
         match (&self.live, session) {
             (Some(live), Some(id)) if live.contains_key(id) => live[id].name.clone(),
             (None, Some(_)) => words::NEW_DEVICE.to_owned(),
+            (_, Some(_)) if self.names_coming() => words::NEW_DEVICE.to_owned(),
             _ => words::SIGNED_OUT_DEVICE.to_owned(),
         }
     }
@@ -1776,6 +1785,7 @@ impl Core {
             server_now: 0,
             live: None,
             need_sessions: false,
+            reading_sessions: false,
             shown: HashMap::new(),
             last_used: HashMap::new(),
             named: HashSet::new(),

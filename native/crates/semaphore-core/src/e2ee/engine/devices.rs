@@ -235,6 +235,7 @@ impl Run<'_> {
     pub(super) fn read_beside(&mut self) -> bool {
         if self.need_sessions && self.retries.due(RetryKey::Sessions) {
             self.need_sessions = false;
+            self.reading_sessions = true;
             let (backend, session) = (self.backend.clone(), self.key.session.clone());
             self.server = Some(Box::pin(async move {
                 Answered::Sessions(answered(backend.e2ee_sessions(&session)).await)
@@ -268,6 +269,7 @@ impl Run<'_> {
         &mut self,
         result: Result<Vec<wire::SessionInfoDto>, E2eeCallError>,
     ) {
+        self.reading_sessions = false;
         match result {
             Ok(rows) => {
                 self.live = Some(sessions_of(rows));
