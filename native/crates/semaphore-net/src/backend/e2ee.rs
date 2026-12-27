@@ -136,7 +136,11 @@ impl HttpBackend {
         if let Err(error) = refreshed {
             return Err(call_error(error));
         }
-        let (client, _) = self.e2ee_snapshot(session)?;
+        // Something went out already, so a refusal from here on is not "not sent".
+        let (client, _) = self.e2ee_snapshot(session).map_err(|error| match error {
+            E2eeCallError::NotSent => E2eeCallError::SessionChanged,
+            other => other,
+        })?;
         let second = call(client).await;
         self.e2ee_generation(session)?;
         match second {
