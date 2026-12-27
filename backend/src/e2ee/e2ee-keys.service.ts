@@ -816,7 +816,9 @@ export class E2eeKeysService {
       where: { groupId: dmId },
       select: { userId: true },
     });
-    const memberIds = [...new Set(members.map((member) => member.userId))].sort();
+    const memberIds = [
+      ...new Set(members.map((member) => member.userId)),
+    ].sort();
     if (!group || !memberIds.includes(callerId)) {
       throw new NotFoundException('Direct message not found');
     }
@@ -839,7 +841,9 @@ export class E2eeKeysService {
       where: { userId_id: { userId, id: deviceId } },
     });
     if (!row || row.sessionId !== sessionId) {
-      throw new BadRequestException('The session does not stand on this device');
+      throw new BadRequestException(
+        'The session does not stand on this device',
+      );
     }
     if (row.role !== ROLE_APP || row.status !== E2eeDeviceStatus.LISTED) {
       throw new BadRequestException(

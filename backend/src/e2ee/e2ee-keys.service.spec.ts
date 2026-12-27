@@ -102,7 +102,7 @@ describe('E2eeKeysService', () => {
         device: createDevice().id,
       }),
     ).rejects.toBeInstanceOf(BadRequestException);
-    expect(db.e2eeSendingKey.findMany).not.toHaveBeenCalled();
+    expect(db.$queryRaw).not.toHaveBeenCalled();
   });
 
   it('deletes the seal only of the current session device', async () => {
@@ -168,41 +168,40 @@ describe('E2eeKeysService', () => {
     });
   });
 
-  it('daily cleanup drops only seals and notes of devices removed on the newest list', async () => {
+  it('daily cleanup drops seals of devices removed on any list unless active on the newest', async () => {
     const a1 = createDevice();
     const a2 = createDevice();
     const old = createDevice();
+    const back = createDevice();
+    const kept = createDevice();
     const newest = new TestListBuilder(USER_ID, 101)
       .first(a1)
       .add(a1, a2)
       .remove(a1, a2)
-      .build();
+      .add(a1, back);
     const older = new TestListBuilder(USER_ID, 100)
       .first(a1)
       .add(a1, old)
       .remove(a1, old)
+      .add(a1, back)
+      .remove(a1, back)
+      .add(a1, kept)
       .build();
     db.e2eeDeviceList.findMany
       .mockResolvedValueOnce([{ userId: USER_ID }])
       .mockResolvedValueOnce([
-        { userId: USER_ID, generation: 101n, entries: newest.bytes },
+        { userId: USER_ID, generation: 101n, entries: newest.build().bytes },
         { userId: USER_ID, generation: 100n, entries: older.bytes },
       ]);
     db.e2eeSealedKey.deleteMany.mockResolvedValue({ count: 1 });
-    db.e2eeHandover.deleteMany.mockResolvedValue({ count: 1 });
 
     await service.cleanupE2ee();
 
     expect(e2eeService.cleanWaitingDevices).toHaveBeenCalledTimes(1);
-    expect(db.e2eeSealedKey.deleteMany).toHaveBeenCalledWith({
-      where: { userId: USER_ID, deviceId: { in: [a2.id] } },
-    });
-    expect(db.e2eeHandover.deleteMany).toHaveBeenCalledWith({
-      where: { userId: USER_ID, deviceId: { in: [a2.id] } },
-    });
-    expect(db.e2eeSealedKey.deleteMany).not.toHaveBeenCalledWith({
-      where: { userId: USER_ID, deviceId: { in: [old.id] } },
-    });
+    expect(db.e2eeSealedKey.deleteMany.mock.calls).toEqual([
+      [{ where: { userId: USER_ID, deviceId: { in: [a2.id, old.id] } } }],
+    ]);
+    expect(db.e2eeHandover.deleteMany).not.toHaveBeenCalled();
     expect(db.e2eeSendingKey.deleteMany).not.toHaveBeenCalled();
   });
 });

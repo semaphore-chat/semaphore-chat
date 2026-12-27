@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from 'crypto';
 import * as request from 'supertest';
+import { Prisma } from '@prisma/client';
 import { e2ee, ErrorCode } from '@semaphore-chat/shared';
 import { DatabaseService } from '@/database/database.service';
 import { E2eeKeysService } from '@/e2ee/e2ee-keys.service';
@@ -842,7 +843,10 @@ describe('Encrypted DMs: sending keys, seals and handover notes (e2e)', () => {
     expect(rows[1].seals).toHaveLength(1);
     expect(rows[1].seals[0].device).toBe(pair.a1.id);
     const aliceStored = await db.e2eeSealedKey.findMany({
-      where: { userId: aliceId },
+      where: {
+        userId: aliceId,
+        keyRef: Uint8Array.from(alicePayload.header.keyRef),
+      },
       select: { sealed: true },
     });
     expect(rows[1].seals[0].sealed).toBe(
@@ -1310,7 +1314,7 @@ describe('Encrypted DMs: sending keys, seals and handover notes (e2e)', () => {
     });
   }
 
-  it('the daily job deletes seals and notes of removed devices but keeps started-over lists and keys', async () => {
+  it('the daily job deletes seals of removed devices but keeps keys and other seals', async () => {
     const pair = await setupPair();
     const payload = keyPayload(
       pair,
@@ -1374,14 +1378,6 @@ describe('Encrypted DMs: sending keys, seals and handover notes (e2e)', () => {
         sealed: Uint8Array.from(createSeal()),
       },
     });
-    await db.e2eeHandover.create({
-      data: {
-        userId: aliceId,
-        deviceId: oldRemoved.id,
-        note: new Uint8Array([3]),
-      },
-    });
-
     const oldWaiting = await db.e2eeDevice.create({
       data: {
         id: randomUUID(),
@@ -1432,6 +1428,12 @@ describe('Encrypted DMs: sending keys, seals and handover notes (e2e)', () => {
         where: { userId: aliceId, deviceId: a2.id },
       }),
     ).toBe(1);
+    // The note went with the list change; the seal waits for the job
+    expect(
+      await db.e2eeHandover.count({
+        where: { userId: aliceId, deviceId: a2.id },
+      }),
+    ).toBe(0);
 
     await app.get(E2eeKeysService).cleanupE2ee();
 
@@ -1441,30 +1443,20 @@ describe('Encrypted DMs: sending keys, seals and handover notes (e2e)', () => {
       }),
     ).toBe(0);
     expect(
+      await db.e2eeSealedKey.count({
+        where: { userId: aliceId, deviceId: pair.a1.id },
+      }),
+    ).toBe(1);
+    expect(
       await db.e2eeHandover.count({
-        where: { userId: aliceId, deviceId: a2.id },
+        where: { userId: aliceId, deviceId: pair.a1.id },
+      }),
+    ).toBe(1);
+    expect(
+      await db.e2eeSealedKey.count({
+        where: { userId: aliceId, deviceId: oldRemoved.id },
       }),
     ).toBe(0);
-    expect(
-      await db.e2eeSealedKey.count({
-        where: { userId: aliceId, deviceId: pair.a1.id },
-      }),
-    ).toBe(1);
-    expect(
-      await db.e2eeHandover.count({
-        where: { userId: aliceId, deviceId: pair.a1.id },
-      }),
-    ).toBe(1);
-    expect(
-      await db.e2eeSealedKey.count({
-        where: { userId: aliceId, deviceId: oldRemoved.id },
-      }),
-    ).toBe(1);
-    expect(
-      await db.e2eeHandover.count({
-        where: { userId: aliceId, deviceId: oldRemoved.id },
-      }),
-    ).toBe(1);
     expect(await db.e2eeSendingKey.count()).toBe(1);
     expect(
       await db.e2eeSealedKey.count({
@@ -1664,5 +1656,646 @@ describe('Encrypted DMs: sending keys, seals and handover notes (e2e)', () => {
       .get(`/api/e2ee/keys?refs=${ref}`)
       .expect(200);
     expect(strangerKeys.body).toEqual([]);
+  });
+
+  const storeList = (
+    tx: Prisma.TransactionClient,
+    userId: string,
+    list: TestList,
+  ) =>
+    tx.e2eeDeviceList.updateMany({
+      where: { userId },
+      data: {
+        entries: Uint8Array.from(list.bytes),
+        number: BigInt(list.number),
+        head: Uint8Array.from(list.head),
+      },
+    });
+
+  /** The list with a broken last signature under the same head. */
+  const damaged = (list: TestList): TestList => {
+    const bytes = Uint8Array.from(list.bytes);
+    bytes[bytes.length - 1] ^= 1;
+    return { ...list, bytes };
+  };
+
+  const holdUser = (userId: string) =>
+    hold(
+      (tx) =>
+        tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${userId} FOR NO KEY UPDATE`,
+    );
+
+  const startOver = (builder: TestListBuilder) =>
+    as(alice)
+      .post('/api/e2ee/lists', {
+        entries: b64(builder.build().bytes),
+        password,
+      })
+      .expect(200);
+
+  const postSeal = (who: LoginResult, device: string, keyRef: Uint8Array) =>
+    as(who).post('/api/e2ee/keys/seals', {
+      device,
+      seals: [{ keyRef: b64(keyRef), sealed: b64(createSeal()) }],
+    });
+
+  const sealsOf = (userId: string, deviceId: string) =>
+    db.e2eeSealedKey.count({ where: { userId, deviceId } });
+
+  /** Alice's first key, stored. */
+  async function storedKey(pair: Pair) {
+    const payload = keyPayload(
+      pair,
+      pair.a1,
+      aliceId,
+      pair.aliceBuilder,
+      pair.bobBuilder,
+    );
+    await postKey(alice, payload.body).expect(200);
+    return payload;
+  }
+
+  /** A second device for Alice, on her list. */
+  async function secondDevice(pair: Pair) {
+    const a2 = createDevice();
+    const session = await addDevice(
+      alice,
+      'alice',
+      aliceId,
+      pair.generation,
+      pair.aliceBuilder,
+      pair.a1,
+      a2,
+    );
+    return { a2, session: session! };
+  }
+
+  describe('what a header has to say', () => {
+    const refused = async (body: object, status: number) => {
+      const res = await postKey(alice, body);
+      expect(res.status).toBe(status);
+      expect(await db.e2eeSendingKey.count()).toBe(0);
+      return res;
+    };
+
+    it('answers stale when only the other person’s head is old', async () => {
+      const pair = await setupPair();
+      const old = keyPayload(
+        pair,
+        pair.a1,
+        aliceId,
+        pair.aliceBuilder,
+        pair.bobBuilder,
+      );
+      await addDevice(
+        bob,
+        'bob',
+        bobId,
+        pair.generation,
+        pair.bobBuilder,
+        pair.b1,
+        createDevice(),
+      );
+      const res = await refused(
+        { ...old.body, seals: baseSeals(pair.aliceBuilder, pair.bobBuilder) },
+        409,
+      );
+      expect(res.body).toMatchObject({
+        errorCode: ErrorCode.E2EE_KEY_STALE,
+      });
+    });
+
+    it('answers stale for the right record number with another hash', async () => {
+      const pair = await setupPair();
+      const payload = keyPayload(
+        pair,
+        pair.a1,
+        aliceId,
+        pair.aliceBuilder,
+        pair.bobBuilder,
+        { number: pair.record.number, hash: randomBytes(32) },
+      );
+      const res = await refused(payload.body, 409);
+      expect(res.body).toMatchObject({
+        errorCode: ErrorCode.E2EE_KEY_STALE,
+      });
+    });
+
+    it('refuses a header made for another chat', async () => {
+      const pair = await setupPair();
+      const otherDm = await createDm(alice, [strangerId]);
+      const header = builtHeader(
+        { ...pair, dmId: otherDm },
+        pair.a1,
+        aliceId,
+        pair.aliceBuilder.build(),
+        pair.bobBuilder.build(),
+      );
+      const payload = keyPayload(
+        pair,
+        pair.a1,
+        aliceId,
+        pair.aliceBuilder,
+        pair.bobBuilder,
+      );
+      await refused({ ...payload.body, header: b64(header.bytes) }, 400);
+    });
+
+    it('refuses a header of another device or person than the caller', async () => {
+      const pair = await setupPair();
+      const { a2 } = await secondDevice(pair);
+      for (const [writer, user] of [
+        [a2, aliceId],
+        [pair.b1, bobId],
+      ] as const) {
+        const payload = keyPayload(
+          pair,
+          writer,
+          user,
+          pair.aliceBuilder,
+          pair.bobBuilder,
+        );
+        await refused({ ...payload.body, device: pair.a1.id }, 400);
+      }
+    });
+
+    it('refuses a header with a wrong signature', async () => {
+      const pair = await setupPair();
+      const payload = keyPayload(
+        pair,
+        pair.a1,
+        aliceId,
+        pair.aliceBuilder,
+        pair.bobBuilder,
+      );
+      const bytes = Uint8Array.from(payload.header.bytes);
+      bytes[bytes.length - 1] ^= 1;
+      await refused({ ...payload.body, header: b64(bytes) }, 400);
+    });
+  });
+
+  it('pages through keys of one time without dropping any', async () => {
+    const pair = await setupPair();
+    const refs: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      refs.push(b64((await storedKey(pair)).header.keyRef));
+    }
+    await db.e2eeSendingKey.updateMany({
+      data: { createdAt: new Date('2026-01-01T00:00:00.000Z') },
+    });
+    const { a2 } = await secondDevice(pair);
+
+    const seen: string[] = [];
+    let before = '';
+    for (let page = 0; page < 5; page++) {
+      const res = await as(alice)
+        .get(`/api/e2ee/keys/missing?device=${a2.id}&limit=2${before}`)
+        .expect(200);
+      const rows = res.body as Array<{ ref: string }>;
+      if (rows.length === 0) break;
+      seen.push(...rows.map((row) => row.ref));
+      before = `&before=${seen[seen.length - 1]}`;
+    }
+    const byBytes = [...refs].sort((a, b) =>
+      Buffer.from(a, 'base64url').compare(Buffer.from(b, 'base64url')),
+    );
+    expect(seen).toEqual(byBytes);
+  });
+
+  it('gives someone who left the DM nothing and takes nothing', async () => {
+    const pair = await setupPair();
+    const payload = await storedKey(pair);
+    const ref = b64(payload.header.keyRef);
+    const { a2 } = await secondDevice(pair);
+    const missing = () =>
+      as(alice).get(`/api/e2ee/keys/missing?device=${a2.id}`).expect(200);
+    expect((await missing()).body).toHaveLength(1);
+    // Another DM, so that leaving one does not leave her without any
+    await createDm(alice, [strangerId]);
+
+    await as(alice)
+      .delete(`/api/direct-messages/${pair.dmId}/members/me`)
+      .expect(204);
+
+    expect((await missing()).body).toEqual([]);
+    const keys = await as(alice).get(`/api/e2ee/keys?refs=${ref}`).expect(200);
+    expect(keys.body).toEqual([]);
+    const seal = await postSeal(alice, a2.id, payload.header.keyRef);
+    expect(seal.body).toEqual([{ ref, status: 'unknown' }]);
+    const upload = await postKey(alice, payload.body);
+    expect(upload.status).toBe(404);
+    expect(await sealsOf(aliceId, a2.id)).toBe(0);
+  });
+
+  describe('new keys', () => {
+    it('are refused between blocked people, whoever blocked', async () => {
+      const pair = await setupPair();
+      for (const [blockerId, blockedId] of [
+        [aliceId, bobId],
+        [bobId, aliceId],
+      ]) {
+        await db.userBlock.deleteMany({});
+        await db.userBlock.create({ data: { blockerId, blockedId } });
+        const payload = keyPayload(
+          pair,
+          pair.a1,
+          aliceId,
+          pair.aliceBuilder,
+          pair.bobBuilder,
+        );
+        const res = await postKey(alice, payload.body);
+        expect(res.status).toBe(403);
+        expect(res.body).toMatchObject({ errorCode: ErrorCode.DM_BLOCKED });
+      }
+      expect(await db.e2eeSendingKey.count()).toBe(0);
+    });
+
+    /** Rows standing for keys this device stored `ageMs` ago. */
+    const seedKeys = (pair: Pair, count: number, ageMs = 60_000) =>
+      db.e2eeSendingKey.createMany({
+        data: Array.from({ length: count }, () => ({
+          keyRef: randomBytes(32),
+          directMessageGroupId: pair.dmId,
+          userId: aliceId,
+          deviceId: pair.a1.id,
+          header: new Uint8Array([1]),
+          recordNumber: 1n,
+          createdAt: new Date(Date.now() - ageMs),
+        })),
+      });
+
+    const newKey = (pair: Pair) =>
+      keyPayload(pair, pair.a1, aliceId, pair.aliceBuilder, pair.bobBuilder)
+        .body;
+
+    it('stop at 100 per DM and device in 24 hours, repeats aside', async () => {
+      const pair = await setupPair();
+      await seedKeys(pair, 40, 25 * 60 * 60 * 1000);
+      await seedKeys(pair, 99);
+      const last = newKey(pair);
+      await postKey(alice, last).expect(200);
+      expect((await postKey(alice, newKey(pair))).status).toBe(429);
+      await postKey(alice, last).expect(200);
+      expect(await db.e2eeSendingKey.count()).toBe(140);
+
+      // Bob's device has its own count
+      const bobs = keyPayload(
+        pair,
+        pair.b1,
+        bobId,
+        pair.aliceBuilder,
+        pair.bobBuilder,
+      );
+      await postKey(bob, bobs.body).expect(200);
+    });
+
+    it('are counted under the lock: two at once cannot both be the 100th', async () => {
+      const pair = await setupPair();
+      await seedKeys(pair, 99);
+      const locked = holdUser(aliceId);
+      await locked.locked;
+      const uploads = [newKey(pair), newKey(pair)].map((body) =>
+        (async () => postKey(alice, body))(),
+      );
+      try {
+        await waitBlocked(2);
+      } finally {
+        await locked.release();
+      }
+      const statuses = (await Promise.all(uploads)).map((res) => res.status);
+      expect(statuses.sort()).toEqual([200, 429]);
+    });
+  });
+
+  it('accepts a repeat whatever seals were added or deleted since', async () => {
+    const pair = await setupPair();
+    const payload = await storedKey(pair);
+    const ref = b64(payload.header.keyRef);
+    await as(bob).delete(`/api/e2ee/keys/seals/${ref}`).expect(204);
+    await postKey(alice, payload.body).expect(200);
+    // The deleted seal is not put back
+    expect(await sealsOf(bobId, pair.b1.id)).toBe(0);
+
+    const { a2 } = await secondDevice(pair);
+    await postSeal(alice, a2.id, payload.header.keyRef).expect(200);
+    await postKey(alice, payload.body).expect(200);
+    expect(await db.e2eeSealedKey.count()).toBe(2);
+
+    const changed = {
+      ...payload.body,
+      seals: payload.body.seals.map((seal) => ({
+        ...seal,
+        sealed: b64(createSeal()),
+      })),
+    };
+    expect((await postKey(alice, changed)).status).toBe(409);
+  });
+
+  it('checks the session’s device before reading any list', async () => {
+    const pair = await setupPair();
+    const payload = keyPayload(
+      pair,
+      pair.a1,
+      aliceId,
+      pair.aliceBuilder,
+      pair.bobBuilder,
+    );
+    await storeList(db, aliceId, damaged(pair.aliceBuilder.build()));
+    const without = await loginUser(app, 'alice', password);
+    for (const call of [
+      postKey(without, payload.body),
+      postSeal(without, pair.a1.id, payload.header.keyRef),
+      as(without).put(`/api/e2ee/handover/${pair.a1.id}`, { note: 'AAAA' }),
+    ]) {
+      const res = await call;
+      expect(res.status).toBe(400);
+      expect((res.body as { message: string }).message).toMatch(/session/);
+    }
+  });
+
+  describe('lists that change while a write waits', () => {
+    /**
+     * Send `call` while the person's User row is held, then commit `change`.
+     * Without the lock the call never waits and this fails.
+     */
+    async function whileHeld(
+      userId: string,
+      call: () => request.Test,
+      change: (tx: Prisma.TransactionClient) => Promise<unknown>,
+    ) {
+      const locked = holdUser(userId);
+      await locked.locked;
+      const sent = (async () => call())();
+      try {
+        await waitBlocked(1);
+      } catch (error) {
+        await locked.release();
+        throw error;
+      }
+      await locked.release(change);
+      return sent;
+    }
+
+    /** The same, with a second change while the first retry waits. */
+    async function twiceHeld(
+      userId: string,
+      call: () => request.Test,
+      first: (tx: Prisma.TransactionClient) => Promise<unknown>,
+      second: (tx: Prisma.TransactionClient) => Promise<unknown>,
+    ) {
+      const one = holdUser(userId);
+      await one.locked;
+      const sent = (async () => call())();
+      await waitBlocked(1);
+      // Queues behind the call, so it gets the row when that lets go
+      const two = holdUser(userId);
+      await waitBlocked(2);
+      await one.release(first);
+      await two.locked;
+      await waitBlocked(1);
+      await two.release(second);
+      return sent;
+    }
+
+    const extended = (builder: TestListBuilder, signer: TestDevice) =>
+      builder.add(signer, createDevice()).build();
+
+    it('an upload for the old head is stale', async () => {
+      const pair = await setupPair();
+      const payload = keyPayload(
+        pair,
+        pair.a1,
+        aliceId,
+        pair.aliceBuilder,
+        pair.bobBuilder,
+      );
+      const after = extended(pair.bobBuilder, pair.b1);
+      const res = await whileHeld(
+        bobId,
+        () => postKey(alice, payload.body),
+        (tx) => storeList(tx, bobId, after),
+      );
+      expect(res.status).toBe(409);
+      expect(res.body).toMatchObject({ errorCode: ErrorCode.E2EE_KEY_STALE });
+      expect((res.body as { heads: unknown[] }).heads).toContainEqual({
+        userId: bobId,
+        head: b64(after.head),
+      });
+      expect(await db.e2eeSendingKey.count()).toBe(0);
+    });
+
+    it('an upload for the new head goes through on the second read', async () => {
+      const pair = await setupPair();
+      const before = pair.bobBuilder.build();
+      const after = extended(pair.bobBuilder, pair.b1);
+      const payload = keyPayload(
+        pair,
+        pair.a1,
+        aliceId,
+        pair.aliceBuilder,
+        pair.bobBuilder,
+      );
+      await storeList(db, bobId, before);
+      const res = await whileHeld(
+        bobId,
+        () => postKey(alice, payload.body),
+        (tx) => storeList(tx, bobId, after),
+      );
+      expect(res.status).toBe(200);
+      expect(await db.e2eeSealedKey.count()).toBe(3);
+    });
+
+    it('answers stale when a list changed twice', async () => {
+      const pair = await setupPair();
+      const payload = keyPayload(
+        pair,
+        pair.a1,
+        aliceId,
+        pair.aliceBuilder,
+        pair.bobBuilder,
+      );
+      const first = extended(pair.bobBuilder, pair.b1);
+      const second = extended(pair.bobBuilder, pair.b1);
+      const res = await twiceHeld(
+        bobId,
+        () => postKey(alice, payload.body),
+        (tx) => storeList(tx, bobId, first),
+        (tx) => storeList(tx, bobId, second),
+      );
+      expect(res.status).toBe(409);
+      expect(res.body).toMatchObject({
+        errorCode: ErrorCode.E2EE_KEY_STALE,
+        recordNumber: pair.record.number,
+      });
+      expect((res.body as { heads: unknown[] }).heads).toContainEqual({
+        userId: bobId,
+        head: b64(second.head),
+      });
+    });
+
+    /** The two writes that look at the caller's own list only. */
+    async function ownWrites(pair: Pair) {
+      const payload = await storedKey(pair);
+      const { a2 } = await secondDevice(pair);
+      const note = createNote(pair.a1, {
+        user: aliceId,
+        receiverDeviceId: a2.id,
+        entry: entryHash(pair.aliceBuilder.entries[1]),
+      });
+      return {
+        a2,
+        seal: () => postSeal(alice, a2.id, payload.header.keyRef),
+        note: () =>
+          as(alice).put(`/api/e2ee/handover/${a2.id}`, { note: b64(note) }),
+      };
+    }
+
+    for (const write of ['seal', 'note'] as const) {
+      it(`a ${write} for a device removed meanwhile is refused`, async () => {
+        const pair = await setupPair();
+        const writes = await ownWrites(pair);
+        const after = pair.aliceBuilder.remove(pair.a1, writes.a2).build();
+        const res = await whileHeld(aliceId, writes[write], (tx) =>
+          storeList(tx, aliceId, after),
+        );
+        expect(res.status).toBe(400);
+        expect(await sealsOf(aliceId, writes.a2.id)).toBe(0);
+        expect(await db.e2eeHandover.count()).toBe(0);
+      });
+
+      it(`a ${write} gets a list conflict when the list changed twice`, async () => {
+        const pair = await setupPair();
+        const writes = await ownWrites(pair);
+        const first = extended(pair.aliceBuilder, pair.a1);
+        const second = extended(pair.aliceBuilder, pair.a1);
+        const res = await twiceHeld(
+          aliceId,
+          writes[write],
+          (tx) => storeList(tx, aliceId, first),
+          (tx) => storeList(tx, aliceId, second),
+        );
+        expect(res.status).toBe(409);
+        expect(res.body).toMatchObject({
+          errorCode: ErrorCode.CONFLICT,
+          head: b64(second.head),
+        });
+      });
+    }
+
+    for (const write of ['key', 'seal', 'note'] as const) {
+      it(`no signature of a list is checked under the lock: ${write}`, async () => {
+        const pair = await setupPair();
+        const writes = await ownWrites(pair);
+        const payload = keyPayload(
+          pair,
+          pair.a1,
+          aliceId,
+          pair.aliceBuilder,
+          pair.bobBuilder,
+        );
+        const list = pair.aliceBuilder.build();
+        // Same head, so what was checked before the lock stands
+        const res = await whileHeld(
+          aliceId,
+          write === 'key' ? () => postKey(alice, payload.body) : writes[write],
+          (tx) => storeList(tx, aliceId, damaged(list)),
+        );
+        expect(res.status).toBe(200);
+      });
+    }
+  });
+
+  it('refuses a note for a device that is not active now', async () => {
+    const pair = await setupPair();
+    const { a2 } = await secondDevice(pair);
+    const note = createNote(pair.a1, {
+      user: aliceId,
+      receiverDeviceId: a2.id,
+      entry: entryHash(pair.aliceBuilder.entries[1]),
+    });
+    await removeDevice(
+      alice,
+      aliceId,
+      pair.generation,
+      pair.aliceBuilder,
+      pair.a1,
+      a2,
+    );
+    const res = await as(alice).put(`/api/e2ee/handover/${a2.id}`, {
+      note: b64(note),
+    });
+    expect(res.status).toBe(400);
+    expect(await db.e2eeHandover.count()).toBe(0);
+  });
+
+  it('lets a device on a new list get a new note', async () => {
+    const pair = await setupPair();
+    const { a2 } = await secondDevice(pair);
+    const put = (entry: Uint8Array) =>
+      as(alice).put(`/api/e2ee/handover/${a2.id}`, {
+        note: b64(
+          createNote(pair.a1, {
+            user: aliceId,
+            receiverDeviceId: a2.id,
+            entry: entryHash(entry),
+          }),
+        ),
+      });
+    await put(pair.aliceBuilder.entries[1]).expect(200);
+
+    const next = new TestListBuilder(aliceId, pair.generation + 5)
+      .first(pair.a1)
+      .add(pair.a1, a2);
+    await startOver(next);
+    expect(await db.e2eeHandover.count()).toBe(0);
+    await put(next.entries[1]).expect(200);
+  });
+
+  it('cleans up after a removal followed by starting over', async () => {
+    const pair = await setupPair();
+    const { a2 } = await secondDevice(pair);
+    const payload = keyPayload(
+      pair,
+      pair.a1,
+      aliceId,
+      pair.aliceBuilder,
+      pair.bobBuilder,
+    );
+    await postKey(alice, payload.body).expect(200);
+    await removeDevice(
+      alice,
+      aliceId,
+      pair.generation,
+      pair.aliceBuilder,
+      pair.a1,
+      a2,
+    );
+    await startOver(
+      new TestListBuilder(aliceId, pair.generation + 5).first(createDevice()),
+    );
+
+    await app.get(E2eeKeysService).cleanupE2ee();
+
+    expect(await sealsOf(aliceId, a2.id)).toBe(0);
+    // Active when the list was started over
+    expect(await sealsOf(aliceId, pair.a1.id)).toBe(1);
+    expect(await sealsOf(bobId, pair.b1.id)).toBe(1);
+  });
+
+  it('answers 404 when the DM is deleted while seals are stored', async () => {
+    const pair = await setupPair();
+    const payload = await storedKey(pair);
+    const { a2 } = await secondDevice(pair);
+    const deletion = hold((tx) =>
+      tx.directMessageGroup.delete({ where: { id: pair.dmId } }),
+    );
+    await deletion.locked;
+    const sent = (async () => postSeal(alice, a2.id, payload.header.keyRef))();
+    try {
+      await waitBlocked(1);
+    } finally {
+      await deletion.release();
+    }
+    expect((await sent).status).toBe(404);
   });
 });
