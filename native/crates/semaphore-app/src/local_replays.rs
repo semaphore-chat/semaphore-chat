@@ -247,8 +247,8 @@ pub struct TrimSnapshot {
 /// Which part of a snapshot a clip is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Part {
-    /// The last this many minutes.
-    Last { minutes: u32 },
+    /// The last this many seconds.
+    Last { seconds: u32 },
     /// A trim set on a [`TrimSnapshot`]: its `start_us`, the handles and its length.
     Trim {
         start_us: u64,
@@ -447,10 +447,7 @@ pub fn quality_bits(resolution: ShareResolution, fps: u32, audio: bool) -> Optio
 /// Voices stay out: only the share's picture and sound are in a clip.
 pub fn clip_options(part: Part, newest: u64) -> ClipOptions {
     let (start_us, end_us) = match part {
-        Part::Last { minutes } => (
-            newest.saturating_sub(u64::from(minutes) * 60 * MICROS),
-            u64::MAX,
-        ),
+        Part::Last { seconds } => (newest.saturating_sub(u64::from(seconds) * MICROS), u64::MAX),
         Part::Trim {
             start_us,
             start_ms,
@@ -830,7 +827,12 @@ impl LocalReplays {
         let minutes = self.minutes();
         let preview = Preview::open(
             snapshot.clone(),
-            &clip_options(Part::Last { minutes }, newest),
+            &clip_options(
+                Part::Last {
+                    seconds: minutes * 60,
+                },
+                newest,
+            ),
         )?;
         let info = preview.info();
         let id = format!(
@@ -859,7 +861,12 @@ impl LocalReplays {
             .filter(|(known, ..)| known == id)
             .and_then(|(_, snapshot, minutes)| Some((snapshot.upgrade()?, *minutes)))?;
         let newest = span(&snapshot, &Track::Video)?.1;
-        let options = clip_options(Part::Last { minutes }, newest);
+        let options = clip_options(
+            Part::Last {
+                seconds: minutes * 60,
+            },
+            newest,
+        );
         Some(Preview::open(snapshot, &options))
     }
 

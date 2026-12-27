@@ -45,6 +45,7 @@ pub mod servers;
 pub mod socketio;
 pub mod store;
 pub mod text;
+pub mod trimmer;
 pub mod uploads;
 pub mod voice_bitrate;
 pub mod wording;
