@@ -71,6 +71,8 @@ interface DeviceLink {
   device?: LinkedDevice;
   digits?: string;
   grantKey?: string;
+  /** The new device's opaque text for this session. */
+  deviceNote?: string;
 }
 
 export function deviceLinkOffException(): ForbiddenException {
@@ -201,6 +203,7 @@ export class DeviceLinkService {
     presented: { secret?: string; userCode?: string },
     codeChallenge: string,
     device: DeviceInfo & { clientType: ClientType },
+    deviceNote?: string,
   ): Promise<{ code: string; digits: string; expiresInSeconds: number }> {
     // Loose on purpose: a JSON null is not a value either
     if ((presented.secret == null) === (presented.userCode == null)) {
@@ -252,6 +255,7 @@ export class DeviceLinkService {
         digits,
         JSON.stringify(grant),
         DEVICE_LINK_CLAIMED_TTL_SECONDS,
+        deviceNote ?? '',
       ),
     );
     if (outcome === 'used') throw usedException();
@@ -288,6 +292,7 @@ export class DeviceLinkService {
     device: LinkedDevice | null;
     digits: string | null;
     expiresInSeconds: number;
+    deviceNote?: string;
   }> {
     const [value, ttl] = await this.run(() =>
       Promise.all([
@@ -309,10 +314,15 @@ export class DeviceLinkService {
       device: link.device ?? null,
       digits: link.digits ?? null,
       expiresInSeconds: Math.ceil(ttl / 1000),
+      ...(link.deviceNote && { deviceNote: link.deviceNote }),
     };
   }
 
-  async approve(id: string, owner: DeviceLinkOwner): Promise<void> {
+  async approve(
+    id: string,
+    owner: DeviceLinkOwner,
+    approvalNote?: string,
+  ): Promise<void> {
     await this.assertOn();
     const outcome = await this.run(() =>
       this.redis.eval(
@@ -330,6 +340,7 @@ export class DeviceLinkService {
         DEVICE_LINK_AFTER_APPROVAL_TTL_SECONDS,
         DEVICE_LINK_OF_PREFIX,
         id,
+        approvalNote ?? '',
       ),
     );
     this.assertChanged(outcome, 'No device is waiting for this code');
@@ -361,7 +372,7 @@ export class DeviceLinkService {
   async poll(
     code: string,
     codeVerifier: string,
-  ): Promise<DeviceLinkPollStatus> {
+  ): Promise<{ status: DeviceLinkPollStatus; approvalNote?: string }> {
     const value = await this.run(() =>
       this.redis.get(deviceLoginGrantKey(code)),
     );
@@ -370,9 +381,14 @@ export class DeviceLinkService {
       !grant?.linkId ||
       !pkceVerifierMatches(codeVerifier, grant.codeChallenge)
     ) {
-      return 'expired';
+      return { status: 'expired' };
     }
-    return grant.status === 'claimed' ? 'waiting' : grant.status;
+    if (grant.status === 'claimed') return { status: 'waiting' };
+    return {
+      status: grant.status,
+      ...(grant.status === 'approved' &&
+        grant.approvalNote && { approvalNote: grant.approvalNote }),
+    };
   }
 
   private assertChanged(outcome: unknown, conflict: string): void {

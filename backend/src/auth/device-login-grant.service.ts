@@ -93,6 +93,8 @@ export interface DeviceLoginGrant {
   approvedAt: number | null;
   /** The code sign-in it belongs to (DeviceLinkService). */
   linkId?: string;
+  /** The approver's opaque text for the claimant of a code sign-in. */
+  approvalNote?: string;
 }
 
 /** Where the grant with this id (the code a device redeems) is kept. */

@@ -254,7 +254,10 @@ impl SessionBackend for HttpBackend {
 
     async fn device_link_controller_approve(&self, id: String) -> BackendResult<()> {
         let id = id.as_str();
-        rpc!(self, c => c.device_link_controller_approve(id))
+        // No `approvalNote` yet.
+        let body = wire::ApproveDeviceLinkRequestDto::default();
+        let body = &body;
+        rpc!(self, c => c.device_link_controller_approve(id, body))
     }
 
     async fn device_link_controller_refuse(&self, id: String) -> BackendResult<()> {
