@@ -24,6 +24,9 @@ import type { VoiceTestHookWindow } from '../../src/features/voice/voiceTestHook
 
 const CH = 'voice-entrance';
 const OTHER_CH = 'voice-entrance-2';
+const SLOW_MIC_CH = 'voice-entrance-slow-mic';
+/** Longer than the server takes to send an entrance after LiveKit's join (1 s), so it arrives before the call is set. */
+const MIC_DELAY_MS = 3_000;
 
 const starts = (p: Participant) =>
   p.page.evaluate(() => (window as unknown as VoiceTestHookWindow).__lkGetSoundStarts?.() ?? 0);
@@ -114,6 +117,28 @@ test.describe('Entrance sounds', () => {
     await settle(b);
     expect(await starts(b)).toBe(1);
     expect(await starts(a)).toBe(1);
+  });
+
+  test('with a microphone that opens slowly, the joiner still hears their own entrance once', async () => {
+    await b.context.addInitScript((delay) => {
+      const open = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+      navigator.mediaDevices.getUserMedia = async (constraints) => {
+        await new Promise((resolve) => setTimeout(resolve, delay));
+        const win = window as unknown as { slowedMics?: number };
+        win.slowedMics = (win.slowedMics ?? 0) + 1;
+        return open(constraints);
+      };
+    }, MIC_DELAY_MS);
+    // Out of the last call first, so the reload rejoins nothing. The server allows one entrance per person in 10 s,
+    // and the test before waited out 5 of them.
+    await callControls(b.page).getByRole('button', { name: 'Leave call' }).click();
+    await b.page.waitForTimeout(6_000);
+    await b.page.reload();
+    await joinVoiceChannel(b, SLOW_MIC_CH);
+    await expect.poll(() => starts(b), { timeout: 15_000 }).toBe(1);
+    expect(await b.page.evaluate(() => (window as unknown as { slowedMics?: number }).slowedMics)).toBeGreaterThan(0);
+    await settle(b);
+    expect(await starts(b)).toBe(1);
   });
 
   test("the call's soundboard opens the dialog, which stays open and saves", async () => {

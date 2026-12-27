@@ -124,6 +124,7 @@ const TEST_COMMUNITIES = [
       { name: 'voice-soundboard', type: 'VOICE' },
       { name: 'voice-entrance', type: 'VOICE' },
       { name: 'voice-entrance-2', type: 'VOICE' },
+      { name: 'voice-entrance-slow-mic', type: 'VOICE' },
       { name: 'voice-deafen', type: 'VOICE' },
       { name: 'voice-revoke-ban', type: 'VOICE' },
       { name: 'voice-revoke-session', type: 'VOICE' },
