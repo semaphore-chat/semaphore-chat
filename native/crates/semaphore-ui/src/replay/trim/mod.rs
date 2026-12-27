@@ -143,6 +143,13 @@ impl EventEmitter<TrimEvent> for TrimTimeline {}
 
 impl TrimTimeline {
     pub fn new(cx: &mut Context<Self>) -> Self {
+        // The film's pictures go with the timeline.
+        cx.on_release(|trim, cx| {
+            for image in trim.overview.gone(&Drawn::default()) {
+                cx.drop_image(image, None);
+            }
+        })
+        .detach();
         Self {
             session: ReplaySessionView::default(),
             clip: None,
@@ -204,7 +211,19 @@ impl TrimTimeline {
 
     /// The film strip and loudness; `None` draws a plain strip and flat bars.
     pub fn set_overview(&mut self, overview: Option<ReplayOverview>, cx: &mut Context<Self>) {
-        self.overview = Arc::new(overview.map(Drawn::new).unwrap_or_default());
+        let drawn = overview
+            .map(|overview| Drawn::new(overview, &self.overview))
+            .unwrap_or_default();
+        let gone = self.overview.gone(&drawn);
+        self.overview = Arc::new(drawn);
+        if !gone.is_empty() {
+            // Once the window being updated is back in the app's list, so its copy goes too.
+            cx.defer(move |cx| {
+                for image in gone {
+                    cx.drop_image(image, None);
+                }
+            });
+        }
         cx.notify();
     }
 
