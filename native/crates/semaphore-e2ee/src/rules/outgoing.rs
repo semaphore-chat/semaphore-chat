@@ -195,9 +195,13 @@ impl State {
         }
     }
 
-    /// A device that waits for its note knows nothing about this chat: it may not be readable.
+    /// A device that waits for a yes or for its note, or whose note did not fit every chat,
+    /// knows nothing about this chat: it may not be readable.
     pub(super) fn finishing(&self, chat: &Chat) -> bool {
-        self.own.awaits_note && !chat.was_on && !chat.let_go && chat.records.is_empty()
+        let unsure = self.own.awaits_note
+            || self.own.status == Status::Waiting && !off("finishing_while_waiting")
+            || self.own.left_out > 0 && !off("cut_note_holds");
+        unsure && !chat.was_on && !chat.let_go && chat.records.is_empty()
     }
 
     fn turning_on(&self, chat: &str) -> bool {
@@ -213,6 +217,7 @@ impl State {
             return;
         }
         self.chat_entry(&chat, &with);
+        self.meet(&with);
         let encrypted =
             seen.encrypted || self.mode(&chat) != Mode::Readable || self.turning_on(&chat);
         self.outbox.insert(

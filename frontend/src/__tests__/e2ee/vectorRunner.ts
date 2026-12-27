@@ -207,6 +207,7 @@ interface NoteIn {
   chats: Array<{ chat: string; place: number; number: number; hash: string }>;
   people: Array<{ user: string; lists: NoteListVec[] }>;
   repeat: number;
+  left_out: number;
 }
 
 interface NoteContextVec {
@@ -238,6 +239,7 @@ interface NoteFile {
             hash: string;
           }>;
         }>;
+        left_out: number;
       };
     };
   }>;
@@ -1009,7 +1011,7 @@ function handoverFromInput(input: NoteIn): e2ee.Handover {
       hash: asHashText(list.hash),
     })),
   }));
-  return { chats, people };
+  return { chats, people, leftOut: input.left_out };
 }
 
 function handoverAsJson(handover: e2ee.Handover): unknown {
@@ -1027,6 +1029,7 @@ function handoverAsJson(handover: e2ee.Handover): unknown {
         hash: e2ee.bytesToBase64Url(list.hash),
       })),
     })),
+    left_out: handover.leftOut,
   };
 }
 
@@ -1041,6 +1044,7 @@ function expectedNoteJson(note: NonNullable<NoteFile['good'][number]['out']['not
       hash: chat.hash,
     })),
     people: note.people,
+    left_out: note.left_out,
   };
 }
 
@@ -1104,7 +1108,8 @@ async function runNote(file: NoteFile, progress: FileProgress): Promise<void> {
         const given = handoverFromInput(one.in);
         const expectedChats = given.chats.slice(0, opened.handover.chats.length);
         const expectedPeople = given.people.slice(0, opened.handover.people.length);
-        if (!sameJson(handoverAsJson(opened.handover), handoverAsJson({ chats: expectedChats, people: expectedPeople }))) {
+        const leftOut = Math.min(given.leftOut + given.chats.length - expectedChats.length, 0xffffffff);
+        if (!sameJson(handoverAsJson(opened.handover), handoverAsJson({ chats: expectedChats, people: expectedPeople, leftOut }))) {
           fail(`${one.name}: kept notes are not the start given`);
         }
       }

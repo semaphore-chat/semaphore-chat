@@ -124,5 +124,10 @@ removing_of_its_generation case
 start_over_once case
 starting_ends_on_own_list run
 stopped_stays_stopped run
+finishing_while_waiting case
+cut_note_holds case
+note_carries_left_out case
+contact_is_kept case
+note_in_order_of_contact case
 SWITCHES
 exit "$missed"

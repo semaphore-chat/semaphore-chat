@@ -194,6 +194,7 @@ function parsePerson(value: unknown): Person {
     wanted: parseArray(field(object, 'wanted'), parseHead),
     offered: parseNullable(field(object, 'offered'), parseList),
     too_new: parseBool(field(object, 'too_new')),
+    met: parseNumber(field(object, 'met')),
   };
 }
 
@@ -214,6 +215,7 @@ function parseOwn(value: unknown): Own {
     status: parseEnum(field(object, 'status'), STATUSES),
     unreadable: parseBool(field(object, 'unreadable')),
     awaits_note: parseBool(field(object, 'awaits_note')),
+    left_out: parseNumber(field(object, 'left_out')),
     starting: parseNullable(field(object, 'starting'), parseNumber),
     removing: parseArray(field(object, 'removing'), parseRemoving),
     adding: parseMap(field(object, 'adding'), parseBool),
@@ -433,6 +435,7 @@ function parseState(value: UnknownObject): StateData {
     v: parseNumber(field(value, 'v')),
     saves: parseNumber(field(value, 'saves')),
     next_task: parseNumber(field(value, 'next_task')),
+    contacts: parseNumber(field(value, 'contacts')),
     own: parseOwn(field(value, 'own')),
     people: parseMap(field(value, 'people'), parsePerson) as {
       [key: string]: Person;
@@ -458,6 +461,23 @@ function numbersFit(value: unknown): boolean {
   return true;
 }
 
+/** A state of the version before, with the fields it has no trace of. */
+function upgraded(root: UnknownObject): UnknownObject {
+  const own = objectOf(field(root, 'own'));
+  const people = objectOf(field(root, 'people'));
+  const met = newStringMap<unknown>();
+  for (const key of Object.keys(people)) {
+    mapSet(met, key, { ...objectOf(people[key]), met: 0 });
+  }
+  return {
+    ...root,
+    v: STATE_VERSION,
+    contacts: 0,
+    own: { ...own, left_out: 0 },
+    people: met,
+  };
+}
+
 export function load(value: unknown): LoadResult {
   const result = loadData(value);
   return result.ok ? { ok: true, state: makeHandle(result.data) } : result;
@@ -478,13 +498,16 @@ export function loadData(value: unknown): DataResult {
     version < 18446744073709551616
   ) {
     if (version > STATE_VERSION) return { ok: false, error: 'tooNew' };
-    if (version !== STATE_VERSION) return { ok: false, error: 'damaged' };
+    if (version !== STATE_VERSION && version !== STATE_VERSION - 1) {
+      return { ok: false, error: 'damaged' };
+    }
   } else {
     return { ok: false, error: 'damaged' };
   }
   if (!numbersFit(root)) return { ok: false, error: 'damaged' };
   try {
-    return { ok: true, data: parseState(root) };
+    const current = version === STATE_VERSION ? root : upgraded(root);
+    return { ok: true, data: parseState(current) };
   } catch (error) {
     if (error === DAMAGED) return { ok: false, error: 'damaged' };
     throw error;

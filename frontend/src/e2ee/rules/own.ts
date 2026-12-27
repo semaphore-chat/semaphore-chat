@@ -334,6 +334,7 @@ export function keysMade(state: StateData, device: Id, seal: Mark): void {
     state.own.status = 'unstarted';
   }
   state.own.awaits_note = false;
+  state.own.left_out = 0;
   state.own.adding = newStringMap<boolean>();
   state.own.bad_seals = newStringMap<number>();
   state.keys = newStringMap<KeyUse>();
@@ -572,10 +573,19 @@ export function badSeal(state: StateData, key: Mark): void {
   }
 }
 
-/** What is written into the handover note. */
+/**
+ * What is written into the handover note: chats and people in the order of
+ * contact, newest first, so that a note that is full leaves out the oldest.
+ */
 export function note(state: StateData): Note {
   const chats: [Id, Id, Point][] = [];
-  for (const id of Object.keys(state.chats).sort(compareCodePoints)) {
+  const met = (user: Id): number => mapGet(state.people, user)?.met ?? 0;
+  const byContact = (a: number, b: number, x: Id, y: Id): number =>
+    b - a || compareCodePoints(x, y);
+  const chatIds = Object.keys(state.chats).sort((x, y) =>
+    byContact(met(state.chats[x].with), met(state.chats[y].with), x, y),
+  );
+  for (const id of chatIds) {
     const chat = state.chats[id];
     const newest =
       chat.records.length === 0
@@ -597,7 +607,10 @@ export function note(state: StateData): Note {
     chats.push([id, chat.with, point]);
   }
   const people: [Id, Head, Head[]][] = [];
-  for (const user of Object.keys(state.people).sort(compareCodePoints)) {
+  const users = Object.keys(state.people).sort((x, y) =>
+    byContact(met(x), met(y), x, y),
+  );
+  for (const user of users) {
     const person = state.people[user];
     const newest = personNewest(person);
     if (newest === null) continue;
@@ -625,7 +638,7 @@ export function note(state: StateData): Note {
       others,
     ]);
   }
-  return { chats, people };
+  return { chats, people, left_out: state.own.left_out };
 }
 
 function keepNewest(heads: Head[]): void {
@@ -637,6 +650,7 @@ function keepNewest(heads: Head[]): void {
 export function takeNote(state: StateData, noteFact: NoteFact): void {
   if (!state.own.awaits_note) return;
   state.own.awaits_note = false;
+  state.own.left_out = noteFact.left_out;
   dropTasks(state, (action) => action.type === 'fetch_note');
   for (const [chatId, withId, record] of noteFact.chats) {
     if (record.number !== 0) {

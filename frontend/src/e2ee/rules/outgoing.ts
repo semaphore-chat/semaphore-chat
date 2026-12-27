@@ -25,6 +25,7 @@ import {
 import { MAX_BAD_KEYS } from './limits';
 import {
   chatEntry,
+  meet,
   cloneState,
   isRemoving,
   personEntry,
@@ -248,6 +249,7 @@ export function writeEvent(
 ): void {
   if (mapGet(state.outbox, message) !== undefined) return;
   chatEntry(state, chatId, withId);
+  meet(state, withId);
   const encrypted =
     seenValue.encrypted ||
     mode(state, chatId).type !== 'readable' ||

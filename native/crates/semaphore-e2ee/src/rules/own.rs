@@ -8,6 +8,7 @@ use super::{
     Mark, Note, Removing, State, Status, Tell, bump,
 };
 use crate::{Kind, Role};
+use std::cmp::Reverse;
 
 const DAY: u64 = 24 * 60 * 60;
 
@@ -349,6 +350,7 @@ impl State {
             self.own.status = Status::Unstarted;
         }
         self.own.awaits_note = false;
+        self.own.left_out = 0;
         self.own.adding.clear();
         if !off("bad_seals_cleared") {
             self.own.bad_seals.clear();
@@ -599,11 +601,17 @@ impl State {
         }
     }
 
-    /// What is written into the handover note.
+    /// What is written into the handover note: chats and people in the order of contact, newest
+    /// first, so that a note that is full leaves out the oldest.
     pub fn note(&self) -> Note {
-        let chats = self
-            .chats
-            .iter()
+        let met = |user: &str| match self.people.get(user) {
+            Some(person) if !off("note_in_order_of_contact") => person.met,
+            _ => 0,
+        };
+        let mut chats: Vec<_> = self.chats.iter().collect();
+        chats.sort_by_key(|(_, chat)| Reverse(met(&chat.with)));
+        let chats = chats
+            .into_iter()
             .filter_map(|(id, chat)| {
                 let newest = chat.records.last().map(super::Record::point);
                 let point = match (newest, &chat.named) {
@@ -613,9 +621,10 @@ impl State {
                 Some((id.clone(), chat.with.clone(), point?))
             })
             .collect();
-        let people = self
-            .people
-            .iter()
+        let mut people: Vec<_> = self.people.iter().collect();
+        people.sort_by_key(|(user, _)| Reverse(met(user)));
+        let people = people
+            .into_iter()
             .filter_map(|(user, person)| {
                 let newest = person.newest()?.head();
                 // The note has room for one head beyond the lists: the highest claimed.
@@ -636,7 +645,11 @@ impl State {
                 ))
             })
             .collect();
-        Note { chats, people }
+        Note {
+            chats,
+            people,
+            left_out: self.own.left_out,
+        }
     }
 
     /// 2.5, `Note`: a doubt travels in it.
@@ -645,6 +658,9 @@ impl State {
             return;
         }
         self.own.awaits_note = false;
+        if !off("note_carries_left_out") {
+            self.own.left_out = note.left_out;
+        }
         self.drop_tasks(|action| *action == Action::FetchNote);
         for (chat, with, record) in note.chats {
             if record.number != 0 {

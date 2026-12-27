@@ -1,6 +1,7 @@
 // @vitest-environment node
 /** Limits, ties and getters that no shared case reaches. */
 import { describe, expect, it } from 'vitest';
+import { e2ee } from '@semaphore-chat/shared';
 import * as rules from '../../e2ee/rules';
 import { headerFactForTest } from './rulesFacts';
 import { data, entry, listOf, lists, mine, mineEntries, people, step } from './rulesSetup';
@@ -124,5 +125,64 @@ describe('getters', () => {
   it('does not name a device as added by itself', async () => {
     const state = await people();
     expect(rules.addedBy(state, 'd1')).toEqual(['d2']);
+  });
+});
+
+describe('a full note', () => {
+  const uuid = (n: number) => `00000000-0000-4000-8000-${n.toString(16).padStart(12, '0')}`;
+  const bytes = (n: number) => e2ee.uuidToBytes(uuid(n))!;
+  const hash = new Uint8Array(32) as e2ee.Hash;
+
+  /** The rules' note, through the writer of the format and its reader. */
+  const carried = (state: rules.State) => {
+    const note = rules.note(state);
+    const json = e2ee.encodeHandoverJson({
+      chats: note.chats.map(([chat, , point]) => ({
+        chat: e2ee.uuidToBytes(chat) as e2ee.ChatId,
+        number: point.number,
+        hash,
+      })),
+      people: note.people.map(([user]) => ({
+        user: e2ee.uuidToBytes(user) as e2ee.UserId,
+        lists: [{ generation: 20, number: 1, hash }],
+      })),
+      leftOut: note.left_out,
+    });
+    const read = e2ee.decodeHandoverJson(json);
+    if ('outcome' in read) throw new Error(read.reason);
+    return read.handover;
+  };
+
+  it('keeps the people in contact last', async () => {
+    const state = await people();
+    const pat = data(state).people.pat;
+    data(state).people = {};
+    for (let i = 0; i < 1000; i++) data(state).people[uuid(i)] = { ...pat, met: i + 1 };
+    const kept = carried(state).people.map((person) => person.user);
+    expect(kept.length).toBeLessThan(1000);
+    expect(kept).toEqual(kept.map((_, i) => bytes(999 - i)));
+  });
+
+  it('keeps the chats of the people in contact last, and counts the others', async () => {
+    const state = await people();
+    const pat = data(state).people.pat;
+    for (let i = 0; i < 1000; i++) {
+      data(state).people[uuid(i)] = { ...pat, met: i + 1 };
+      data(state).chats[uuid(i)] = {
+        with: uuid(i),
+        records: [],
+        named: { number: 1, hash: e2ee.bytesToBase64Url(hash) },
+        was_on: true,
+        let_go: false,
+        rest: null,
+        turning: null,
+      };
+    }
+    data(state).own.left_out = 2;
+    const read = carried(state);
+    const kept = read.chats.map((chat) => chat.chat);
+    expect(kept.length).toBeGreaterThan(300);
+    expect(kept).toEqual(kept.map((_, i) => bytes(999 - i)));
+    expect(read.leftOut).toBe(2 + 1000 - kept.length);
   });
 });

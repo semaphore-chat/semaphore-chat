@@ -97,6 +97,8 @@ export interface NotePerson {
 export interface Handover {
   readonly chats: readonly NoteChat[];
   readonly people: readonly NotePerson[];
+  /** How many chats did not fit, also in the notes this one is made from. */
+  readonly leftOut: number;
 }
 
 export interface HandoverRead {
@@ -503,7 +505,9 @@ function parseHandoverShape(value: JsonObject): ReadResult<Handover> {
     }
     people.push({ user: user as UserId, lists });
   }
-  return { chats, people };
+  const leftOut = own(value, 'left_out');
+  if (!isU32(leftOut)) return refused('damaged', 10, 'bad left_out');
+  return { chats, people, leftOut };
 }
 
 /** Steps 8 to 10 on the JSON bytes of a handover note. */
@@ -558,17 +562,17 @@ function wirePerson(person: NotePerson): string {
 
 /**
  * Chats first, then people in the order given, until 60,000 bytes are full.
- * What does not fit is left out.
+ * What does not fit is left out, and `left_out` counts the chats among it.
  */
 export function encodeHandoverJson(handover: Handover): Uint8Array {
   const open = '{"v":1,"chats":[';
   const middle = '],"people":[';
-  const end = ']}';
+  const tail = (count: number) => `],"left_out":${count}}`;
   let room =
     MAX_HANDOVER_JSON -
     utf8ByteLength(open) -
     utf8ByteLength(middle) -
-    utf8ByteLength(end);
+    utf8ByteLength(tail(0xffffffff));
   const chatItems: string[] = [];
   let allChats = true;
   for (const chat of handover.chats) {
@@ -596,7 +600,12 @@ export function encodeHandoverJson(handover: Handover): Uint8Array {
       chatItems.join(',') +
       middle +
       personItems.join(',') +
-      end,
+      tail(
+        Math.min(
+          handover.leftOut + handover.chats.length - chatItems.length,
+          0xffffffff,
+        ),
+      ),
   );
 }
 

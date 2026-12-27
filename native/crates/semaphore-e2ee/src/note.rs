@@ -60,6 +60,8 @@ pub struct NotePerson {
 pub struct Handover {
     pub chats: Vec<NoteChat>,
     pub people: Vec<NotePerson>,
+    /// How many chats did not fit, also in the notes this one is made from.
+    pub left_out: u32,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -74,29 +76,32 @@ fn json<T: Serialize>(value: &T) -> String {
     serde_json::to_string(value).expect("strings and numbers serialize")
 }
 
-/// Add items to a JSON array while the whole stays within `room`; false once one did not fit.
-fn fill(out: &mut String, items: impl Iterator<Item = String>, room: &mut usize) -> bool {
+/// Add items to a JSON array while the whole stays within `room`, and give how many fit.
+fn fill(out: &mut String, items: impl Iterator<Item = String>, room: &mut usize) -> usize {
+    let mut fitted = 0;
     for (i, item) in items.enumerate() {
         let needed = item.len() + usize::from(i > 0);
         if needed > *room {
-            return false;
+            break;
         }
         *room -= needed;
         if i > 0 {
             out.push(',');
         }
         out.push_str(&item);
+        fitted += 1;
     }
-    true
+    fitted
 }
 
 impl Handover {
     /// Chats first, then people in the order given (newest contact first), until full.
+    /// `left_out` counts the chats that did not fit.
     fn to_json(&self) -> String {
         const OPEN: &str = r#"{"v":1,"chats":["#;
         const MIDDLE: &str = r#"],"people":["#;
-        const END: &str = "]}";
-        let mut room = MAX_JSON - OPEN.len() - MIDDLE.len() - END.len();
+        let tail = |count: u32| format!(r#"],"left_out":{count}}}"#);
+        let mut room = MAX_JSON - OPEN.len() - MIDDLE.len() - tail(u32::MAX).len();
         let mut out = OPEN.to_owned();
         let chats = self.chats.iter().map(|chat| {
             json(&WireChat {
@@ -106,12 +111,13 @@ impl Handover {
                 hash: chat.hash,
             })
         });
-        let all_chats = fill(&mut out, chats, &mut room);
+        let cut = self.chats.len() - fill(&mut out, chats, &mut room);
         out.push_str(MIDDLE);
-        if all_chats {
+        if cut == 0 {
             fill(&mut out, self.people.iter().map(json), &mut room);
         }
-        out.push_str(END);
+        let cut = u32::try_from(cut).unwrap_or(u32::MAX);
+        out.push_str(&tail(self.left_out.saturating_add(cut)));
         out
     }
 
@@ -129,7 +135,13 @@ impl Handover {
             }
             Ok(array.clone())
         };
-        let mut out = Self::default();
+        let left_out = value.get("left_out").and_then(Value::as_u64);
+        let mut out = Self {
+            left_out: left_out
+                .and_then(|n| u32::try_from(n).ok())
+                .ok_or_else(shape)?,
+            ..Self::default()
+        };
         for chat in objects(value.get("chats"))? {
             let chat: WireChat = serde_json::from_value(chat).map_err(|_| shape())?;
             check_place(10, chat.place)?;

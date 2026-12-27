@@ -21,7 +21,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 FILE = HERE / "rules.json"
 
 MAX = 2**53 - 1
-STATE_VERSION = 2
+STATE_VERSION = 3
 CAP_LISTS = 16
 # Heads kept per person: named and not reached, and contradicted.
 CAP_HEADS = 16
@@ -129,7 +129,7 @@ def generation(highest, now, clock):
 def new_person():
     return {"lists": [], "restarts": 0, "claims": [], "claims_over": False,
             "contradicted": [],
-            "wanted": [], "offered": None, "too_new": False}
+            "wanted": [], "offered": None, "too_new": False, "met": 0}
 
 
 def new_chat(with_):
@@ -139,21 +139,21 @@ def new_chat(with_):
 
 def new_state(user="me", device="d1", seal=None):
     return {
-        "v": STATE_VERSION, "saves": 0, "next_task": 1,
+        "v": STATE_VERSION, "saves": 0, "next_task": 1, "contacts": 0,
         "own": {"user": user, "device": device, "seal": seal or "s-" + device,
-                "status": "unstarted", "unreadable": False, "awaits_note": False,
+                "status": "unstarted", "unreadable": False, "awaits_note": False, "left_out": 0,
                 "starting": None, "removing": [], "adding": {}, "bad_seals": {}},
         "people": {}, "chats": {}, "outbox": {}, "keys": {}, "todo": [],
     }
 
 
 SHAPE = {
-    "state": ["v", "saves", "next_task", "own", "people", "chats", "outbox", "keys", "todo"],
-    "own": ["user", "device", "seal", "status", "unreadable", "awaits_note", "starting",
-            "removing", "adding", "bad_seals"],
+    "state": ["v", "saves", "next_task", "contacts", "own", "people", "chats", "outbox", "keys", "todo"],
+    "own": ["user", "device", "seal", "status", "unreadable", "awaits_note", "left_out",
+            "starting", "removing", "adding", "bad_seals"],
     "person": ["lists", "restarts", "claims", "claims_over", "contradicted", "wanted",
                "offered",
-               "too_new"],
+               "too_new", "met"],
     "claim": ["head", "by"],
     "removing": ["device", "generation"],
     "chat": ["with", "records", "named", "was_on", "let_go", "rest", "turning"],
@@ -172,7 +172,7 @@ def load(value):
     v = value.get("v")
     if type(v) is int and v > STATE_VERSION:
         raise TooNew
-    if v != STATE_VERSION:
+    if v not in (STATE_VERSION, STATE_VERSION - 1):
         raise Damaged
 
     def numbers(x):
@@ -192,6 +192,8 @@ def load(value):
         return {k: x[k] for k in SHAPE[kind]}
 
     numbers(value)
+    if v != STATE_VERSION:
+        value = upgrade(value)
     s = shape(value, "state")
     s["own"] = shape(s["own"], "own")
     s["own"]["removing"] = [shape(r, "removing") for r in s["own"]["removing"]]
@@ -210,6 +212,17 @@ def load(value):
     return s
 
 
+def upgrade(value):
+    """A state of the version before, with the fields it has no trace of."""
+    out = {**value, "v": STATE_VERSION, "contacts": 0}
+    if isinstance(out.get("own"), dict):
+        out["own"] = {**out["own"], "left_out": 0}
+    if isinstance(out.get("people"), dict):
+        out["people"] = {u: {**p, "met": 0} if isinstance(p, dict) else p
+                         for u, p in out["people"].items()}
+    return out
+
+
 class Rules:
     """The rules over one saved state."""
 
@@ -223,6 +236,14 @@ class Rules:
 
     def person(self, user):
         return self.s["people"].setdefault(user, new_person())
+
+    def meet(self, user):
+        """There is contact with `user` now: they come first in the order of contact."""
+        p = self.person(user)
+        if p["met"] and p["met"] == self.s["contacts"]:
+            return
+        self.s["contacts"] = min(self.s["contacts"] + 1, MAX)
+        p["met"] = self.s["contacts"]
 
     def chat(self, chat, with_):
         c = self.s["chats"].setdefault(chat, new_chat(with_))
@@ -272,9 +293,11 @@ class Rules:
                 if self.is_removing(r["device"]) and r["device"] in live]
 
     def finishing(self, c):
-        """A device that waits for its note and knows nothing about this chat."""
-        return bool(self.own["awaits_note"] and not c["was_on"] and not c["let_go"]
-                    and not c["records"])
+        """A device that waits for a yes or for its note, or whose note did not fit every chat,
+        and knows nothing about this chat."""
+        unsure = (self.own["awaits_note"] or self.own["status"] == "waiting"
+                  or self.own["left_out"] > 0)
+        return bool(unsure and not c["was_on"] and not c["let_go"] and not c["records"])
 
     # ---- what is computed
     def counts(self, record):
@@ -670,6 +693,8 @@ class Rules:
         p = self.s["people"].get(user)
         if not p or not any(names(x, device) for x in p["lists"]) or record["number"] == 0:
             return
+        if user != self.own["user"]:
+            self.meet(user)
         own_head = heads[user]
         gone_by = newest(p)
         # A device left behind counts for its record, not for heads.
@@ -702,26 +727,29 @@ class Rules:
         self.task("fetch_records", chat=cid)
 
     def note(self):
+        def order(user):
+            return -self.s["people"].get(user, {}).get("met", 0)
+
         chats = []
-        for cid, c in sorted(self.s["chats"].items()):
+        for cid, c in sorted(self.s["chats"].items(), key=lambda x: (order(x[1]["with"]), x[0])):
             points = ([point(c["records"][-1])] if c["records"] else [])
             points += [c["named"]] if c["named"] else []
             if points:
                 chats.append([cid, c["with"], max(points, key=lambda r: r["number"])])
         people = []
-        for user, p in sorted(self.s["people"].items()):
+        for user, p in sorted(self.s["people"].items(), key=lambda x: (order(x[0]), x[0])):
             if p["lists"]:
                 claimed = max((c["head"] for c in p["claims"]),
                               key=lambda h: (h["generation"], h["number"]), default=None)
                 others = p["lists"] if claimed else p["lists"][:-1]
                 people.append([user, claimed or head_of(p["lists"][-1]),
                                [head_of(x) for x in others]])
-        return {"chats": chats, "people": people}
+        return {"chats": chats, "people": people, "left_out": self.own["left_out"]}
 
-    def ev_note(self, chats, people):
+    def ev_note(self, chats, people, left_out):
         if not self.own["awaits_note"]:
             return
-        self.own["awaits_note"] = False
+        self.own["awaits_note"], self.own["left_out"] = False, left_out
         self.drop(lambda a: a["type"] == "fetch_note")
         for cid, with_, record in chats:
             if record["number"] != 0:
@@ -876,7 +904,7 @@ class Rules:
         if own["status"] != "stopped" or asked:
             own["status"] = "unstarted"
         own["device"], own["seal"] = device, seal
-        own["awaits_note"], own["adding"] = False, {}
+        own["awaits_note"], own["left_out"], own["adding"] = False, 0, {}
         own["bad_seals"] = {}
         self.s["keys"] = {}
         self.drop(lambda a: a["type"] in ("new_keys", "register", "fetch_note", "start_list"))
@@ -1029,6 +1057,7 @@ class Rules:
         if message in self.s["outbox"]:
             return
         c = self.chat(chat, other["with"])
+        self.meet(other["with"])
         self.s["outbox"][message] = {
             "chat": chat,
             "encrypted": seen["encrypted"] or not self.readable(c) or self.turning_on(c),

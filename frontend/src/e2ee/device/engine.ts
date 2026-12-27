@@ -1576,6 +1576,7 @@ export class DeviceEngine {
     const state = this.state!;
     const content = note(state);
     return {
+      leftOut: Math.min(content.left_out, 0xffffffff),
       chats: content.chats.map(([chat, , point]) => ({
         chat: uuidBytes(chat) as e2ee.ChatId,
         number: point.number,

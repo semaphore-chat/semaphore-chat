@@ -62,10 +62,15 @@ export function mode(state: StateData, chatId: Id): Mode {
   return chat === undefined ? { type: 'readable' } : modeOf(state, chat);
 }
 
-/** A device that waits for its note knows nothing about this chat: it may not be readable. */
+/**
+ * A device that waits for a yes or for its note, or whose note did not fit
+ * every chat, knows nothing about this chat: it may not be readable.
+ */
 export function finishing(state: StateData, chat: Chat): boolean {
   return (
-    state.own.awaits_note &&
+    (state.own.awaits_note ||
+      state.own.status === 'waiting' ||
+      state.own.left_out > 0) &&
     !chat.was_on &&
     !chat.let_go &&
     chat.records.length === 0

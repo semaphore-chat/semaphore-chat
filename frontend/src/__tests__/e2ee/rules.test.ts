@@ -330,7 +330,7 @@ function noteFactFromRaw(value: Obj): rules.NoteFact {
       olderRaw.map(headFrom),
     ];
   });
-  return noteFactForTest({ chats, people });
+  return noteFactForTest({ chats, people, left_out: num(value, 'left_out') });
 }
 
 function consentFrom(value: unknown): rules.ConsentFact {
@@ -826,7 +826,7 @@ describe('e2ee rules shared cases', () => {
       }
     }
     expect(replayed).toBe(rulesFile.cases.length);
-    expect(replayed).toBe(542);
+    expect(replayed).toBe(557);
     expect(failures.join('\n')).toBe('');
   });
 
@@ -1170,7 +1170,7 @@ describe('e2ee rules details', () => {
       );
     }
 
-    const newer = { ...base, v: 3 };
+    const newer = { ...base, v: 4 };
     const tooNew = rules.load(newer);
     expect(tooNew).toEqual({ ok: false, error: 'tooNew' });
 

@@ -479,6 +479,7 @@ fn handover(input: &Value) -> Handover {
     Handover {
         chats,
         people: serde_json::from_value(input["people"].clone()).unwrap(),
+        left_out: input["left_out"].as_u64().unwrap_or(0) as u32,
     }
 }
 
@@ -533,6 +534,8 @@ fn note_vectors() {
             let given = handover(input);
             assert_eq!(note.chats, given.chats[..note.chats.len()], "{name}");
             assert_eq!(note.people, given.people[..note.people.len()], "{name}");
+            let cut = (given.chats.len() - note.chats.len()) as u32;
+            assert_eq!(note.left_out, given.left_out.saturating_add(cut), "{name}");
         }
     }
     for (name, case) in cases(&file, "bad") {

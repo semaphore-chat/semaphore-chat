@@ -316,6 +316,7 @@ fn the_note_as_the_rules_see_it() {
         hash: crate::Hash([2; 32]),
     };
     let note = Handover {
+        left_out: 0,
         chats: vec![NoteChat {
             chat,
             number: 3,
