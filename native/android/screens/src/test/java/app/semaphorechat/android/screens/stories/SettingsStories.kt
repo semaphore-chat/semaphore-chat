@@ -85,6 +85,7 @@ import app.semaphorechat.android.screens.UpdateState
 import app.semaphorechat.android.screens.TEST_DEVICE_WORDS
 import app.semaphorechat.android.screens.UpdatesScreen
 import app.semaphorechat.android.screens.VoiceSettingsScreen
+import app.semaphorechat.android.screens.VolumeSettings
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
@@ -151,10 +152,17 @@ private fun Themed(themes: ThemesModel, mode: ModeChoice = ModeChoice.Dark, matc
 
 @Composable
 private fun Voice(model: VoiceSettingsModel) = VoiceSettingsScreen(
-    model.copy(entrance = model.entrance ?: EntranceSwitch(TEST_ENTRANCE_WORDS.switch, TEST_ENTRANCE_WORDS.switchHelp)),
+    model.copy(entrance = model.entrance ?: ENTRANCE_SWITCH),
     VoiceSettingsActions(),
     none,
 )
+
+private val ENTRANCE_SWITCH = EntranceSwitch(TEST_ENTRANCE_WORDS.switch, TEST_ENTRANCE_WORDS.switchHelp)
+
+@Composable
+private fun Volume(model: VoiceSettingsModel) = SettingsFrame(SettingsSection.Voice.title, none) {
+    VolumeSettings(model, VoiceSettingsActions())
+}
 
 @Composable
 private fun MicTestStory(model: VoiceSettingsModel) = SettingsFrame(SettingsSection.Voice.title, none) {
@@ -340,9 +348,9 @@ val SETTINGS_STORIES: List<Story> = listOf(
     },
 
     Story("settings-voice") { Voice(VoiceSettingsModel()) },
-    Story("settings-voice-entrance-off") {
-        Voice(VoiceSettingsModel(entrance = EntranceSwitch(TEST_ENTRANCE_WORDS.switch, TEST_ENTRANCE_WORDS.switchHelp, on = false)))
-    },
+    // The Volume group by itself: below the fold of the whole section.
+    Story("settings-voice-volume") { Volume(VoiceSettingsModel(entrance = ENTRANCE_SWITCH)) },
+    Story("settings-voice-volume-entrance-off") { Volume(VoiceSettingsModel(entrance = ENTRANCE_SWITCH.copy(on = false))) },
     Story("settings-voice-telecom-on") { Voice(VoiceSettingsModel(telecom = true)) },
     Story("settings-voice-telecom-off") { Voice(VoiceSettingsModel(telecom = false)) },
     // Absent (Telecom did not register) is "settings-voice" above.
