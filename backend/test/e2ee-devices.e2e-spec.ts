@@ -118,6 +118,7 @@ describe('Encrypted DMs: devices and lists (e2e)', () => {
       id: string;
       role: number;
       status: string;
+      consent: string | null;
       sessionId: string | null;
       lastUsedAt: string | null;
     }>;
@@ -759,6 +760,25 @@ describe('Encrypted DMs: devices and lists (e2e)', () => {
     });
     expect(stored.status).toBe('WAITING');
     expect(stored.consent).not.toBeNull();
+
+    // Another session of the same person reads it, to add the device
+    const me = await getMe(await newAliceSession());
+    const row = me.devices.find((device) => device.id === deviceB.id)!;
+    const user = e2ee.userIdFromUuid(aliceId)!;
+    const body = e2ee.concat(
+      user,
+      list.identity,
+      new Uint8Array([1, 1]),
+      deviceB.signKey,
+      deviceB.sealKey,
+    );
+    const checked = await e2ee.verifySignature(
+      deviceB.signKey,
+      'join',
+      body,
+      e2ee.base64UrlToBytes(row.consent!)!,
+    );
+    expect(checked.ok).toBe(true);
   });
 
   it('refuses the eleventh app device', async () => {

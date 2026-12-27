@@ -168,13 +168,39 @@ describe('E2eeService', () => {
         status: 'listed',
         sessionId: 'session-1',
       });
-      expect(me.devices[0]).not.toHaveProperty('consent');
+      expect(me.devices[0].consent).toBe(
+        e2ee.bytesToBase64Url(new Uint8Array(64).fill(3)),
+      );
       expect(me.sealed).toBe(false);
       expect(me.now).toBeLessThanOrEqual(Math.floor(Date.now() / 1000));
       expect(db.e2eeDevice.updateMany).toHaveBeenCalledWith({
         where: { userId: USER_ID, sessionId: 'session-1' },
         data: { lastUsedAt: expect.any(Date) },
       });
+    });
+  });
+
+  describe('getMe without a consent', () => {
+    it('gives null for a device that never consented', async () => {
+      db.e2eeDeviceList.findMany.mockResolvedValue([]);
+      db.e2eeDevice.findMany.mockResolvedValue([
+        {
+          id: 'device-1',
+          userId: USER_ID,
+          role: 1,
+          signKey: new Uint8Array(32).fill(1),
+          sealKey: new Uint8Array(32).fill(2),
+          consent: null,
+          status: 'WAITING',
+          sessionId: null,
+          lastUsedAt: null,
+          createdAt: new Date(),
+        },
+      ]);
+
+      const me = await service.getMe(USER_ID);
+
+      expect(me.devices[0].consent).toBeNull();
     });
   });
 
@@ -240,7 +266,8 @@ describe('E2eeService', () => {
         status: 'waiting',
         sessionId: SESSION_ID,
       });
-      expect(result).not.toHaveProperty('consent');
+      // The caller's own consent comes back to it
+      expect(result.consent).toEqual(expect.any(String));
       const created = tx.e2eeDevice.create.mock.calls[0][0] as {
         data: { consent: Uint8Array; status: string };
       };
