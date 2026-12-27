@@ -76,6 +76,7 @@ step lint "shared text: the check's tests" python3 -B -m unittest discover -s "$
 step lint "no sentence typed in both apps" python3 -B "$NATIVE_DIR/scripts/check-shared-text.py"
 step lint "e2ee vectors: reader agrees with every case" python3 -I -B "$NATIVE_DIR/crates/semaphore-e2ee/tests/vectors.py"
 step lint "e2ee vectors: every check is noticed" python3 -I -B "$NATIVE_DIR/crates/semaphore-e2ee/tests/vectors.py" --mutate
+step lint "e2ee rules: the second implementation agrees with every case" python3 -I -B "$NATIVE_DIR/crates/semaphore-e2ee/tests/vectors/rules_model.py" --check
 step lint "generated client matches the contract" "$NATIVE_DIR/scripts/gen-api.sh" --check
 step lint "an edited generated file is refused" "$NATIVE_DIR/scripts/test-gen-api.sh"
 step build "cargo build --workspace" "$IN_IMAGE" cargo build --locked --workspace
