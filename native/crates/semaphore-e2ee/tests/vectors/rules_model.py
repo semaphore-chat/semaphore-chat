@@ -545,10 +545,12 @@ class Rules:
             # A removal on another branch of the same list, if its signer could sign it here.
             gone = [x["device"]
                     for o in self.person(own["user"])["lists"][:-1]
-                    if o["generation"] == generation_
+                    # Judged once: when it is shown, or given up for this one.
+                    if o["generation"] == generation_ and (o == before or o not in held)
                     for x in o["entries"]
                     if x["kind"] == "remove" and x["by"] in live and not self.is_removing(x["by"])]
-            for d in gone:
+            # A device that is still to be let in leaves that to the others.
+            for d in gone if own["status"] not in ("unstarted", "waiting") else []:
                 being_removed(d)
             own["removing"] = [r for r in own["removing"]
                                if r["generation"] != generation_ or not names(lst, r["device"])

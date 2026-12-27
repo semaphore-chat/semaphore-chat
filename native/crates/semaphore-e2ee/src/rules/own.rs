@@ -94,7 +94,9 @@ impl State {
                 }
             }
             // A removal on another branch of the same list is not lost, if a device that could
-            // sign it here made it.
+            // sign it here made it. A device that is still to be let in leaves that to the others.
+            let let_in = !matches!(self.own.status, Status::Unstarted | Status::Waiting)
+                || off("waiting_takes_no_removal");
             let active = list.active();
             let gone: Vec<Id> = self
                 .people
@@ -105,6 +107,13 @@ impl State {
                     person.lists[..older].iter()
                 })
                 .filter(|other| other.generation == list.generation)
+                // Judged once, when it is shown or given up for this one: not again later, by
+                // what was shown before this device was let in.
+                .filter(|other| {
+                    off("removal_judged_once")
+                        || before.as_ref() == Some(*other)
+                        || !held.contains(other)
+                })
                 .flat_map(|other| &other.entries)
                 .filter(|entry| entry.kind == Kind::Remove)
                 .filter(|entry| {
@@ -113,7 +122,10 @@ impl State {
                 })
                 .map(|entry| entry.device.clone())
                 .collect();
-            for device in gone.into_iter().filter(|_| !off("removal_over_fork")) {
+            for device in gone
+                .into_iter()
+                .filter(|_| let_in && !off("removal_over_fork"))
+            {
                 self.being_removed(&device, list);
             }
             // Done only once a list of that generation shows the device removed.

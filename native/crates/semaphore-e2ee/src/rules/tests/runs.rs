@@ -199,8 +199,8 @@ struct World {
     let_by: HashMap<String, String>,
     /// Devices a person asked to remove, per account.
     removal_asked: BTreeSet<(usize, String)>,
-    /// Who let in each device.
-    adders: HashMap<String, String>,
+    /// Who let in each device, on any branch.
+    adders: HashMap<String, BTreeSet<String>>,
     /// Generations an honest device started.
     honest_starts: BTreeSet<(usize, u64)>,
     /// Branches of lists that taken devices made.
@@ -389,7 +389,8 @@ impl World {
         }
         self.taken_in.insert(entry.hash.clone(), added);
         if entry.kind == Kind::Add {
-            self.adders.insert(entry.device.clone(), entry.by.clone());
+            let by = self.adders.entry(entry.device.clone()).or_default();
+            by.insert(entry.by.clone());
         }
         if entry.kind == Kind::Add && made_up(&entry.device) {
             self.let_by.insert(entry.device.clone(), entry.by.clone());
@@ -848,9 +849,16 @@ impl World {
             let listed = mine
                 .as_ref()
                 .is_some_and(|l| l.active().contains_key(my_device.as_str()));
+            // A head further on counts too, once it was shown to be on another branch.
+            let shown = |h: &Head| {
+                let person = self.state(i).people.get(USERS[me]);
+                person.is_some_and(|p| p.lists.iter().any(|list| list.contains(h)))
+            };
             let own_word = mine.as_ref().is_some_and(|list| {
                 self.devices[i].witness.own_heads.iter().any(|h| {
-                    h.generation == list.generation && !list.contains(h) && !h.after(&list.head())
+                    h.generation == list.generation
+                        && !list.contains(h)
+                        && (!h.after(&list.head()) || shown(h))
                 })
             });
             if lists_of.is_none_or(|_| extends && listed && !own_word) {
@@ -1783,15 +1791,15 @@ impl World {
         if !self.honest(device) {
             return;
         }
-        let mut at = device.to_owned();
-        for _ in 0..16 {
+        let mut seen = BTreeSet::new();
+        let mut next = vec![device.to_owned()];
+        while let Some(at) = next.pop() {
             if self.removal_asked.contains(&(user, at.clone())) {
                 return;
             }
-            let Some(by) = self.adders.get(&at) else {
-                break;
-            };
-            at = by.clone();
+            if seen.insert(at.clone()) {
+                next.extend(self.adders.get(&at).into_iter().flatten().cloned());
+            }
         }
         self.bad("an honest device removed another that no person asked to remove");
     }

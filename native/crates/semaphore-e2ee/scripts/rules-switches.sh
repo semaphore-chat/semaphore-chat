@@ -67,6 +67,8 @@ tap_carries_record run
 send_carries_seen run
 removal_remembered run
 removal_over_fork case
+waiting_takes_no_removal case
+removal_judged_once case
 let_in_by_removed run
 hold_while_turning_on run
 written_encrypted run

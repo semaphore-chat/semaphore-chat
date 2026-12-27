@@ -360,6 +360,42 @@ fn a_removed_devices_removal_is_not_taken_over() {
     assert!(!has(&w, |a| matches!(a, Action::RemoveEntry { .. })));
 }
 
+/// A device that is still to be let in takes over no removal from another branch.
+#[test]
+fn a_waiting_device_takes_over_no_removal() {
+    let k = plus(&mine(), entry("a3", Add, "d4", "d1"));
+    let x = plus(&k, entry("x4", Remove, "d4", "d2"));
+    let mut w = State::new("me".into(), "w1".into(), "s-w1".into());
+    lists(&mut w, "me", vec![x]);
+    // d2 is still active on the longer list.
+    let r = plus(&k, entry("r4", Add, "d5", "d1"));
+    let r = plus(&r, entry("r5", Add, "d6", "d1"));
+    lists(&mut w, "me", vec![r.clone()]);
+    assert_eq!(w.own().status, Status::Waiting);
+    assert!(w.own().removing.is_empty());
+    let r = plus(&r, entry("r6", Remove, "d2", "d1"));
+    lists(&mut w, "me", vec![plus(&r, entry("r7", Add, "w1", "d1"))]);
+    assert_eq!(w.own().status, Status::Listed);
+    assert!(!has(&w, |a| matches!(a, Action::RemoveEntry { .. })));
+}
+
+/// What was shown before this device was let in is not judged again after.
+#[test]
+fn a_branch_shown_while_waiting_stays_judged() {
+    let k = plus(&mine(), entry("a3", Add, "d4", "d1"));
+    let x = plus(&k, entry("x4", Remove, "d4", "d2"));
+    let mut w = State::new("me".into(), "w1".into(), "s-w1".into());
+    lists(&mut w, "me", vec![x]);
+    let r = plus(&k, entry("r4", Add, "w1", "d1"));
+    let r = plus(&r, entry("r5", Add, "d5", "d1"));
+    lists(&mut w, "me", vec![r.clone()]);
+    assert_eq!(w.own().status, Status::Listed);
+    // d2 is still active here.
+    lists(&mut w, "me", vec![plus(&r, entry("r6", Add, "d6", "d1"))]);
+    assert!(w.own().removing.is_empty());
+    assert!(!has(&w, |a| matches!(a, Action::RemoveEntry { .. })));
+}
+
 /// Nothing goes readable unasked while the note is awaited.
 #[test]
 fn an_awaited_note_holds_an_unknown_chat() {
