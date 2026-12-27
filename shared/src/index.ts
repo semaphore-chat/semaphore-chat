@@ -12,3 +12,4 @@ export * from './permissions';
 export * from './theme/oklch';
 export * from './theme/accents';
 export * from './theme/generated/themes';
+export * as e2ee from './e2ee';
