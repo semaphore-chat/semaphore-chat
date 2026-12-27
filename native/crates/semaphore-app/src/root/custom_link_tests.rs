@@ -216,3 +216,127 @@ fn signing_in_from_a_custom_links_page_comes_back_to_it(cx: &mut TestAppContext)
         .expect("signed in");
     app.until(cx, "the invite again", |app, cx| app.has(cx, "invite-join"));
 }
+
+const SET: &str = "InviteController_setCustomLink";
+
+/// Presses Save on a new link whose answer the server keeps back for `held`.
+fn save_held(app: &App, cx: &mut TestAppContext, community: &str, name: &str, held: Duration) {
+    app.server.hold_responses(SET, Some(held));
+    app.invites_of(cx, community);
+    app.click(cx, "custom-link-set");
+    app.click(cx, "custom-link-name");
+    app.input(cx, name);
+    app.click(cx, "custom-link-save");
+    app.until(cx, "the save waiting", |app, _| {
+        app.server.held_responses() == 1
+    });
+}
+
+#[gpui_kit::test]
+fn a_save_answered_after_moving_to_another_community_stays_with_its_own(cx: &mut TestAppContext) {
+    let app = app(cx);
+    let (couch, lumen) = (entity_uuid("c-couch"), entity_uuid("c-lumen"));
+    save_held(&app, cx, &couch, "our-name", Duration::from_secs(2));
+
+    app.invites_of(cx, &lumen);
+    app.until(cx, "the other community's card", |app, cx| {
+        app.has(cx, "custom-link-set")
+    });
+    assert!(!app.has(cx, "custom-link-save"), "its dialog is gone");
+    app.until(cx, "the late answer", |app, _| {
+        app.server.held_responses() == 0
+            && app.link_name(&entity_uuid("c-couch")).as_deref() == Some("our-name")
+    });
+    assert!(app.has(cx, "custom-link-set"));
+    assert!(!app.has(cx, "custom-link-url"));
+    assert_eq!(app.link_name(&lumen), None);
+}
+
+#[gpui_kit::test]
+fn closing_the_settings_mid_save_keeps_the_link_and_drops_the_dialog(cx: &mut TestAppContext) {
+    let app = app(cx);
+    let couch = entity_uuid("c-couch");
+    save_held(&app, cx, &couch, "our-name", Duration::from_secs(2));
+
+    let shell = app.rig.root.read_with(cx, |root, _| root.shell.clone());
+    shell
+        .expect("the shell")
+        .update(cx, |shell, cx| shell.navigate(Route::Home, cx));
+    app.pump(cx);
+    assert!(!app.has(cx, "custom-link-save"));
+    app.until(cx, "the late answer", |app, _| {
+        app.server.held_responses() == 0
+            && app.link_name(&entity_uuid("c-couch")).as_deref() == Some("our-name")
+    });
+
+    app.invites_of(cx, &couch);
+    app.until(cx, "the link", |app, cx| app.has(cx, "custom-link-url"));
+    assert!(!app.has(cx, "custom-link-save"));
+}
+
+#[gpui_kit::test]
+fn signing_out_mid_save_leaves_nothing_behind(cx: &mut TestAppContext) {
+    let app = app(cx);
+    let couch = entity_uuid("c-couch");
+    save_held(&app, cx, &couch, "our-name", Duration::from_secs(2));
+
+    app.net.block_on(app.core.sign_out()).expect("signed out");
+    app.until(cx, "signed out", |app, cx| {
+        app.server.held_responses() == 0
+            && app
+                .rig
+                .root
+                .read_with(cx, |root, _| root.shell.is_none() && root.auth.is_some())
+    });
+    assert!(!app.has(cx, "custom-link-save"));
+    assert_eq!(app.link_name(&couch), None, "nothing kept for nobody");
+}
+
+#[gpui_kit::test]
+fn focus_goes_into_a_link_dialog_and_back_to_its_button(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestEventExt as _;
+    let app = app(cx);
+    let couch = entity_uuid("c-couch");
+    app.net
+        .block_on(app.core.set_custom_link(couch.clone(), "our-name".into()))
+        .expect("set");
+    app.invites_of(cx, &couch);
+    app.until(cx, "the link", |app, cx| app.has(cx, "custom-link-change"));
+
+    let focused = |cx: &mut TestAppContext, id: &str| {
+        let id = id.to_owned();
+        cx.update_window(app.rig.window, |_, window, _| window.find(id).focused())
+            .expect("window")
+    };
+    let press = |cx: &mut TestAppContext, key: &str| {
+        cx.update_window(app.rig.window, |_, window, cx| {
+            window.key_down(key, false, cx);
+            window.key_up(key, cx);
+        })
+        .expect("window");
+        app.pump(cx);
+    };
+    for (button, inside) in [
+        ("custom-link-change", "custom-link-name"),
+        ("custom-link-off", "custom-link-off-confirm"),
+    ] {
+        // By keyboard: tab to the button, then press it.
+        let mut tabs = 0;
+        while focused(cx, button) != Some(true) {
+            tabs += 1;
+            assert!(tabs < 200, "{button} is never tabbed to");
+            cx.update_window(app.rig.window, |_, window, cx| window.focus_next(cx))
+                .expect("window");
+            app.pump(cx);
+        }
+        press(cx, "enter");
+        app.until(cx, inside, |app, cx| app.has(cx, inside));
+        assert_ne!(focused(cx, button), Some(true), "focus left the card");
+        if inside == "custom-link-name" {
+            assert_eq!(focused(cx, inside), Some(true), "in the name");
+        }
+        press(cx, "escape");
+        assert!(!app.has(cx, inside), "closed");
+        assert_eq!(focused(cx, button), Some(true), "back on {button}");
+    }
+}
