@@ -14,5 +14,5 @@ export interface SignOut {
 export function useSignOut(): SignOut {
   // The busy state is the sign-out question's (its confirm button), owned by the frame across widths.
   const { handleLogout } = useLogout();
-  return { signOut: (beforeServerLogout) => handleLogout(undefined, beforeServerLogout) };
+  return { signOut: (beforeServerLogout) => (beforeServerLogout ? handleLogout(undefined, beforeServerLogout) : handleLogout()) };
 }

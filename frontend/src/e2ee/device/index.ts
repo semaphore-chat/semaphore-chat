@@ -96,22 +96,28 @@ export function e2eeDismiss(id: number): Promise<TapAnswer | null> {
 
 /**
  * Sign-out, before the session ends: `ask` answers `last_device` there and
- * changes nothing; `delete` removes this browser and its keys anyway. Keys
- * that are to go, go even if no engine could take the tap.
+ * changes nothing; `delete` removes this browser and its keys anyway. If no
+ * tab could take the tap, keys that are to go are still deleted: those the
+ * person chose to delete, and those of a browser with other devices left.
  */
 export async function e2eeSignOut(choice: 'ask' | 'keep' | 'delete'): Promise<TapAnswer | null> {
   const current = engine;
   if (current === null) return null;
   const answer = await current.signOut(choice);
-  if (answer === null && choice !== 'keep') {
-    const userId = tokenSession()?.user;
-    if (userId) {
-      await new DeviceStore().purge(userId).catch((error: unknown) => {
-        logger.error('[e2ee] could not delete the keys', (error as Error)?.name);
-      });
-    }
+  if (answer !== null || choice === 'keep') return answer;
+  // Without knowing that other devices are left, the keys stay
+  const userId = tokenSession()?.user;
+  if (userId && (choice === 'delete' || othersLeft(current.getSnapshot()))) {
+    await new DeviceStore().purge(userId).catch((error: unknown) => {
+      logger.error('[e2ee] could not delete the keys', (error as Error)?.name);
+    });
   }
   return answer;
+}
+
+function othersLeft(snapshot: E2eeSnapshot): boolean {
+  const { devices } = snapshot.leader ?? snapshot;
+  return devices.some((device) => device.thisDevice) && devices.some((device) => !device.thisDevice && device.role === 'app');
 }
 
 /** Take devices off the list, then end their sessions. */
