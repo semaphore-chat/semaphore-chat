@@ -6,7 +6,7 @@ use core::prelude::v1::test;
 use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
 use semaphore_core::backend::SessionBackend;
-use semaphore_core::model::{ErrorView, SessionState};
+use semaphore_core::model::SessionState;
 use semaphore_core::platform::{Clock, CoreError, SecretStore};
 use semaphore_core::realtime::RealtimeEvent;
 use semaphore_net::{ClientInfo, HttpBackend};
@@ -16,14 +16,6 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
-
-fn info(url: &str) -> ServerInfo {
-    ServerInfo {
-        url: url.into(),
-        name: Some("Ladle".into()),
-        ..ServerInfo::default()
-    }
-}
 
 #[test]
 fn the_connect_steps_cancel_leaves_the_old_server_and_drops_a_late_answer() {

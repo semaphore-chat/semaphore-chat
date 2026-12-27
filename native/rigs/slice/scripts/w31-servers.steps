@@ -1,0 +1,113 @@
+# Several servers in the real app: add a second fake server (slice-e2e.sh starts it on port 4000,
+# with the same ids), message on both, see both in the one inbox, remove the second.
+app 1280 1400
+wait idle
+click auth-connect
+wait core session signed-out within 5
+wait idle
+click auth-username
+type "alexk"
+click auth-password
+type "hunter2"
+click auth-login
+wait core session signed-in
+wait core channel $ID(cc-general)
+
+# 1. Add a server, then Cancel: still on the first.
+click user-card-menu
+click account-settings
+click settings-tab-desktop
+wait core route settings/desktop
+click desktop-add-server
+wait core element auth-server-cancel
+wait idle
+shot 01-add
+click auth-server-cancel
+wait core no-element auth-server-cancel
+expect core session signed-in
+
+# 2. The second server: added once signed in.
+click desktop-add-server
+wait core element auth-server-url
+click auth-server-url
+press ctrl-a
+type "http://127.0.0.1:4000"
+click auth-connect
+wait core element auth-username
+click auth-username
+type "alexk"
+click auth-password
+type "hunter2"
+click auth-login
+wait core session signed-in
+wait core channel $ID(cc-general)
+click composer/field
+type "hello from the second"
+press enter
+wait core sent "hello from the second"
+
+# 3. An address the app has opens that server. A message there too.
+click user-card-menu
+click account-settings
+click settings-tab-desktop
+click desktop-add-server
+wait core element auth-server-url
+click auth-server-url
+press ctrl-a
+type "http://127.0.0.1:3999"
+click auth-connect
+wait core channel $ID(cc-general)
+click composer/field
+type "hello from the first"
+press enter
+wait core sent "hello from the first"
+
+# 4. The one inbox holds both servers' rows.
+click dock-inbox
+wait core connection connected
+wait idle
+shot 02-inbox-live-both
+
+# 5. The second again, and removed.
+click user-card-menu
+click account-settings
+click settings-tab-desktop
+click desktop-add-server
+wait core element auth-server-url
+click auth-server-url
+press ctrl-a
+type "http://127.0.0.1:4000"
+click auth-connect
+wait core channel $ID(cc-general)
+expect core text "hello from the second"
+click user-card-menu
+click account-settings
+click settings-tab-desktop
+click desktop-remove-server
+wait core element remove-server-confirm
+wait idle
+shot 03-remove-live
+click remove-server-confirm
+wait core no-element remove-server-confirm
+wait core channel $ID(cc-general)
+expect stored-session yes
+
+# 6. A restart has the first alone, still signed in.
+restart
+wait core session signed-in
+wait core channel $ID(cc-general)
+
+# 7. With one server, the sign-in screen's "Change server" still mends an address, and Cancel
+#    goes back.
+click user-card-menu
+click account-sign-out
+wait core element confirm-run
+click confirm-run
+wait core session signed-out
+wait core element auth-change-server
+click auth-change-server
+wait core element auth-server-cancel
+click auth-server-cancel
+wait core element auth-change-server
+wait idle
+shot 04-cancelled

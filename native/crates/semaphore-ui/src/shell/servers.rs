@@ -21,13 +21,10 @@ pub enum ServerAction {
     Remove,
 }
 
+type MenuAct = Rc<dyn Fn(ServerAction, &mut Window, &mut App)>;
+
 /// The menu of the server `name`: `notifications` is this device's switch for it.
-pub(crate) fn server_menu(
-    name: &str,
-    notifications: bool,
-    signed_out: bool,
-    act: Rc<dyn Fn(ServerAction, &mut Window, &mut App)>,
-) -> Menu {
+pub(crate) fn server_menu(name: &str, notifications: bool, signed_out: bool, act: MenuAct) -> Menu {
     let mut entries = vec![(
         "server-settings",
         "Open settings",

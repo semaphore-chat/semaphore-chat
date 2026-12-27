@@ -61,6 +61,8 @@ pub(super) struct Seat {
     _subscription: Subscription,
 }
 
+type Heard = Arc<Mutex<Vec<(ServerId, Arc<Core>)>>>;
+
 /// What the app keeps about its servers together.
 #[derive(Default)]
 pub(super) struct Several {
@@ -84,7 +86,7 @@ pub(super) struct Several {
     pub(super) adding: Option<super::manage::Adding>,
     pub(super) dialog: Option<super::manage::ServerDialog>,
     /// Every server's core, for the thread that watches the OS.
-    pub(super) heard: Arc<Mutex<Vec<(ServerId, Arc<Core>)>>>,
+    pub(super) heard: Heard,
     #[cfg(test)]
     pub(super) built: Built,
 }
