@@ -268,7 +268,8 @@ fn build(
         client,
         config.app_version,
         servers::legacy_address(&data_dir).as_deref(),
-    );
+    )
+    .with_data_dir(data_dir.clone());
     let remember = Arc::new(Remember {
         stack: Mutex::new(None),
         data_dir,

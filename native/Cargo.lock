@@ -8512,6 +8512,7 @@ dependencies = [
  "proptest",
  "qrcodegen",
  "semaphore-design",
+ "semaphore-e2ee",
  "semaphore-wire",
  "serde",
  "serde_json",
@@ -8521,6 +8522,7 @@ dependencies = [
  "unicode-segmentation",
  "url",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]

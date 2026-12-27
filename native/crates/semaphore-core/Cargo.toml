@@ -35,11 +35,16 @@ log = "0.4"
 # as jiff above.
 qrcodegen = "=1.8.0"
 semaphore-design.workspace = true
+# Encryption keys and the rules their saved state follows. Pure Rust, no C. A path, and copied by
+# scripts/test-policy.sh with this crate.
+semaphore-e2ee = { path = "../semaphore-e2ee" }
 semaphore-wire.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 uuid = { version = "1", features = ["v4"] }
+# Wipes copies of private keys.
+zeroize = "1.9"
 # Sign in with browser: the PKCE verifier and `state` from the OS's random source, and the S256
 # challenge. Both pure Rust. Inline for scripts/test-policy.sh, as jiff above.
 getrandom = "0.4"

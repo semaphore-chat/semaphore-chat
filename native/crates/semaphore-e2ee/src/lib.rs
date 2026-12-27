@@ -44,6 +44,7 @@ pub use recovery::RecoveryKey;
 pub use scan::DeviceNote;
 pub use seal::{SealSecret, open_seal, seal_key};
 pub use session::{check_session, session_body};
+pub use text::{base64url, from_base64url};
 
 use ed25519_dalek::VerifyingKey;
 use sha2::{Digest, Sha256};

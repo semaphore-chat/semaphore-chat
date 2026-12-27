@@ -471,6 +471,13 @@ pub fn split_server_input(text: &str, selected: ServerScheme) -> ServerInput {
     }
 }
 
+/// A server's address in the one form what is stored for it is named by: the canonical URL, or
+/// the text without its trailing slashes when it has none.
+pub fn server_address(url: &str) -> String {
+    canonical_server_url(&split_server_input(url, ServerScheme::Https))
+        .unwrap_or_else(|_| url.trim_end_matches('/').to_owned())
+}
+
 /// Validates and returns the canonical origin, e.g. `https://chat.example.com:8443`: trimmed,
 /// lower-case host, punycode for an internationalised one, no trailing slash and no path.
 pub fn canonical_server_url(input: &ServerInput) -> Result<String, ServerInputError> {

@@ -41,7 +41,6 @@ use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue, USER_AGENT};
 use semaphore_api::error::from_progenitor_without_page;
 use semaphore_api::{ByteStream, Client, Error, ResponseValue};
 use semaphore_core::backend::{BackendError, BackendResult, SessionStorage};
-use semaphore_core::links::{ServerScheme, canonical_server_url, split_server_input};
 use semaphore_core::platform::{CoreError, SecretStore};
 use semaphore_wire::enums::ErrorCode;
 use semaphore_wire::types as wire;
@@ -63,11 +62,7 @@ const SHARED_DEVICE_ID_KEY: &str = "device-id";
 /// when this was first settled, or a new install's first. Written once.
 const DEVICE_ID_OWNER_KEY: &str = "device-id-server";
 
-/// A server's address in core's normal form, which its device id is kept under.
-pub(crate) fn server_address(url: &str) -> String {
-    canonical_server_url(&split_server_input(url, ServerScheme::Https))
-        .unwrap_or_else(|_| url.trim_end_matches('/').to_owned())
-}
+pub(crate) use semaphore_core::links::server_address;
 
 /// Device ids by [`server_address`].
 type DeviceIds = Arc<Mutex<HashMap<String, DeviceId>>>;
@@ -181,7 +176,26 @@ enum StoreOp {
     /// Writes nothing: answers once everything queued before it has been written.
     /// Saves that wait for their next try get it now; `false` when any is still not stored.
     Flush(mpsc::Sender<bool>),
+    /// One read, write or delete for the encryption keys, answered with how it went. A failed
+    /// write is **not** kept and tried again: its caller's writes are in an order, and one that
+    /// landed later would break it.
+    Once {
+        key: String,
+        change: SecretChange,
+        /// Dropped once the store has been asked: the account's lock.
+        keep: Keep,
+        answer: oneshot::Sender<Result<Option<String>, CoreError>>,
+    },
 }
+
+pub(crate) enum SecretChange {
+    Read,
+    Write(String),
+    Delete,
+}
+
+/// Held until a queued job is done.
+pub(crate) type Keep = Option<Arc<dyn std::any::Any + Send + Sync>>;
 
 struct StoreJob {
     op: StoreOp,
@@ -324,6 +338,23 @@ impl StoreThread {
                 let _ = flushed.send(self.unsaved.is_empty());
             }
             StoreOp::DeviceId { address } => self.load_device_id(address),
+            StoreOp::Once {
+                key,
+                change,
+                keep,
+                answer,
+            } => {
+                let done = match change {
+                    SecretChange::Read => self.secrets.load(key),
+                    SecretChange::Write(value) => self.secrets.save(key, value).map(|()| None),
+                    SecretChange::Delete => self.secrets.delete(key).map(|()| None),
+                };
+                if let Err(error) = &done {
+                    log::warn!("a secret store call failed ({})", error_kind(error));
+                }
+                drop(keep);
+                let _ = answer.send(done);
+            }
             StoreOp::Forget {
                 address,
                 key,
@@ -579,6 +610,45 @@ pub(crate) struct Secrets {
 }
 
 impl Secrets {
+    /// Whether no failed save is waiting to be tried again.
+    #[cfg(test)]
+    pub(crate) fn flushed(&self) -> bool {
+        let (flushed, answered) = mpsc::channel();
+        let job = StoreJob {
+            op: StoreOp::Flush(flushed),
+            done: oneshot::channel().0,
+            storage: Arc::default(),
+        };
+        self.jobs.send(job).is_ok() && answered.recv().unwrap_or(false)
+    }
+
+    /// Queues one call behind the writes already queued and waits for its answer, however long
+    /// an unlock prompt takes. The call is made even if the caller stops waiting.
+    pub(crate) async fn once(
+        &self,
+        key: String,
+        change: SecretChange,
+        keep: Keep,
+    ) -> Result<Option<String>, CoreError> {
+        let stopped = || CoreError::Failed {
+            message: "the secret store's thread has stopped".into(),
+        };
+        let (answer, answered) = oneshot::channel();
+        let (done, _) = oneshot::channel();
+        let job = StoreJob {
+            op: StoreOp::Once {
+                key,
+                change,
+                keep,
+                answer,
+            },
+            done,
+            storage: Arc::default(),
+        };
+        self.jobs.send(job).map_err(|_| stopped())?;
+        answered.await.map_err(|_| stopped())?
+    }
+
     /// Deletes what the store holds for the server at `url`, after the writes already queued, and
     /// waits for it for at most `limit`. `false` if it didn't finish in time, or something is
     /// still there.
