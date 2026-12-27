@@ -237,7 +237,7 @@ async fn a_row_says_still_being_removed_once_the_time_is_up_without_anything_new
 }
 
 #[tokio::test(start_paused = true)]
-async fn keys_that_cannot_sign_the_removal_do_not_keep_the_session() {
+async fn a_removal_waiting_for_an_unlock_does_not_keep_the_session() {
     let server = server();
     let (a, b) = pair(&server).await;
     let other = id(&b);
@@ -246,7 +246,7 @@ async fn keys_that_cannot_sign_the_removal_do_not_keep_the_session() {
     let store = a.store.clone();
     a.stop().await;
     assert!(alive(&server, SID2));
-    store.disk().locked = true;
+    store.prompt.send_replace(true);
     let _a = Phone::start(&server, &store, SID).await;
     sleep(Duration::from_secs(5)).await;
     assert!(!alive(&server, SID2));

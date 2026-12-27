@@ -873,10 +873,10 @@ impl Run<'_> {
         let todo: Vec<Task> = device_todo(&self.device)
             .iter()
             .filter(|task| has_runner(&task.action))
-            // A removal that can't be made now does not keep the session alive.
+            // A removal given up for now does not keep the session alive.
             .filter(|task| {
                 !matches!(task.action, Action::RemoveEntry { .. })
-                    || self.keys_usable() && !self.retries.held(RetryKey::Task(task.id))
+                    || !self.retries.held(RetryKey::Task(task.id))
             })
             .cloned()
             .collect();

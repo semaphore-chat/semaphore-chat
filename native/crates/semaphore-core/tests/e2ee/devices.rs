@@ -941,5 +941,10 @@ async fn the_view_names_devices_and_says_where_it_stands() {
     let mine = format!("Device {SID}");
     assert_eq!(names[0], mine);
     assert_eq!(names[1], "Signed-out device");
+    // Also while the sessions are being read again.
+    server.hold("sessions");
+    a.nudge();
+    sleep(Duration::from_secs(1)).await;
+    assert_eq!(a.rig.core.e2ee().devices[1].name, "Signed-out device");
     assert_eq!(devices[1].last_used_at_ms, Some(1_767_225_600_000));
 }
