@@ -503,6 +503,11 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
         after: { number: 3, hash: chain[2].hash },
         device: createDevice(),
       });
+      // Handing back asks nothing of how ready people are now
+      await db.e2eeDevice.updateMany({
+        where: { userId: alice.id },
+        data: { lastUsedAt: new Date(Date.now() - 15 * DAY_MS) },
+      });
       // Bob hands back all of it, Alice's record too
       const res = await postRecords(bob, [
         ...chain.map((record) => record.bytes),
@@ -950,6 +955,21 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
         }),
         403,
         ErrorCode.CHAT_NOT_ENCRYPTED,
+      );
+      // A group is never encrypted
+      const group = await createDm(alice.session, [
+        bob.id,
+        sessionOf(stranger).sub,
+      ]);
+      refused(
+        await as(alice.session).post('/api/messages/dm', {
+          directMessageGroupId: group,
+          spans: [],
+          attachments: [],
+          sealed: sealedMessage(key, alice, { chat: group }).sealed,
+        }),
+        409,
+        ErrorCode.E2EE_PEOPLE_NOT_READY,
       );
       expect(await db.message.count()).toBe(0);
     });
