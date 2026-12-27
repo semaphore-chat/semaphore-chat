@@ -641,9 +641,8 @@ impl Run<'_> {
         match body {
             Some(_) if self.suspended() => {}
             Some(body) => {
-                // As the tap does: the server ends the session of a device it takes off.
+                // Held like the tap's: the server ends the session of a device it takes off.
                 self.removal_sent = true;
-                self.core.read(|state| state.e2ee.set_leaving(true));
                 let (backend, session) = (self.backend.clone(), self.key.session.clone());
                 let user = self.who.user().to_owned();
                 self.server = Some(Box::pin(async move {

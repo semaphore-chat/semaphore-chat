@@ -390,8 +390,11 @@ async fn a_lost_answer_to_the_engines_removal_counts_once_the_session_is_gone() 
     assert!(a.store.secret().is_some());
     // The server ends the session of the device it took off.
     *a.rig.backend.e2ee.session.lock().unwrap() = None;
+    let ended = tokio::time::Instant::now();
     session_ended(&a);
     until("the keys are gone", || a.store.secret().is_none()).await;
+    // The first look after it says so: no further pauses are waited out.
+    assert!(ended.elapsed() < Duration::from_secs(2));
     assert_eq!(actives(&server), 1);
 }
 

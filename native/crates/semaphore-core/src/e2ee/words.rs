@@ -103,6 +103,21 @@ pub(crate) fn can_retry(phase: E2eePhase) -> bool {
 mod tests {
     use super::*;
 
+    #[test]
+    fn try_again_is_offered_only_where_it_can_help() {
+        use E2eeUnavailable as U;
+        for why in [U::KeysUnreadable, U::CannotSave, U::OtherRun] {
+            assert!(can_retry(E2eePhase::Unavailable(why)), "{why:?}");
+        }
+        for why in [U::KeysMissing, U::StateMissing, U::StateDamaged, U::TooNew] {
+            assert!(!can_retry(E2eePhase::Unavailable(why)), "{why:?}");
+        }
+        assert!(!can_retry(E2eePhase::Listed));
+        let locked = E2eePhase::Unavailable(U::KeysUnreadable);
+        assert_eq!(line(locked, true), Some(STORE_LOCKED));
+        assert_eq!(line(locked, false), Some(KEYS_UNREADABLE));
+    }
+
     /// Each sentence the web has too reads the same there.
     #[test]
     fn the_shared_sentences_are_the_webs() {
