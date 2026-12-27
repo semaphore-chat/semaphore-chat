@@ -43,7 +43,8 @@ impl KeyUse {
             key,
             record,
             heads,
-            uses: 0,
+            // The message it was made for.
+            uses: 1,
             made_at,
             stale: false,
         }
