@@ -340,9 +340,11 @@ describe('E2eeService', () => {
         .add(oldDevice, createDevice())
         .build();
       db.e2eeDeviceList.findFirst.mockResolvedValue(listRow(newest));
+      tx.e2eeDevice.findFirst.mockResolvedValue({ id: 'device-1' });
       tx.$queryRaw
         .mockResolvedValueOnce([{ id: USER_ID }])
-        .mockResolvedValueOnce([listRow(newest)]);
+        .mockResolvedValueOnce([listRow(newest)])
+        .mockResolvedValueOnce([{ total: 100n }]);
       tx.e2eeDeviceList.findUnique.mockResolvedValue(null);
       tx.e2eeDeviceList.count.mockResolvedValue(1);
       tx.e2eeDeviceList.create.mockResolvedValue({ id: 'list-old' });
@@ -397,6 +399,7 @@ describe('E2eeService', () => {
         .first(oldDevice)
         .build();
       db.e2eeDeviceList.findFirst.mockResolvedValue(listRow(newest));
+      tx.e2eeDevice.findFirst.mockResolvedValue({ id: 'device-1' });
       tx.$queryRaw
         .mockResolvedValueOnce([{ id: USER_ID }])
         .mockResolvedValueOnce([listRow(newest)])
@@ -442,9 +445,11 @@ describe('E2eeService', () => {
         .add(oldDevice, createDevice())
         .build();
       db.e2eeDeviceList.findFirst.mockResolvedValue(listRow(newest));
+      tx.e2eeDevice.findFirst.mockResolvedValue({ id: 'device-1' });
       tx.$queryRaw
         .mockResolvedValueOnce([{ id: USER_ID }])
-        .mockResolvedValueOnce([listRow(newest)]);
+        .mockResolvedValueOnce([listRow(newest)])
+        .mockResolvedValueOnce([{ total: 100n }]);
       tx.e2eeDeviceList.findUnique.mockResolvedValue({
         ...listRow(stored),
         id: 'list-old',
@@ -488,6 +493,7 @@ describe('E2eeService', () => {
         .add(oldDevice, createDevice())
         .build();
       db.e2eeDeviceList.findFirst.mockResolvedValue(listRow(newest));
+      tx.e2eeDevice.findFirst.mockResolvedValue({ id: 'device-1' });
       tx.$queryRaw
         .mockResolvedValueOnce([{ id: USER_ID }])
         .mockResolvedValueOnce([listRow(newest)]);
@@ -517,6 +523,42 @@ describe('E2eeService', () => {
       expect(tx.e2eeDeviceList.create).not.toHaveBeenCalled();
     });
 
+    it('refuses an older list from a session without a listed app device, with the newest head', async () => {
+      const newest = new TestListBuilder(USER_ID, 100)
+        .first(createDevice())
+        .build();
+      const older = new TestListBuilder(USER_ID, 99)
+        .first(createDevice())
+        .build();
+      db.e2eeDeviceList.findFirst.mockResolvedValue(listRow(newest));
+      tx.e2eeDevice.findFirst.mockResolvedValue(null);
+      tx.$queryRaw
+        .mockResolvedValueOnce([{ id: USER_ID }])
+        .mockResolvedValueOnce([listRow(newest)]);
+
+      await expect(
+        service.createList(USER_ID, 'session-1', {
+          entries: b64(older.bytes),
+        }),
+      ).rejects.toMatchObject({
+        response: {
+          errorCode: ErrorCode.CONFLICT,
+          generation: 100,
+          head: b64(newest.head),
+        },
+      });
+      expect(tx.e2eeDevice.findFirst).toHaveBeenCalledWith({
+        where: {
+          userId: USER_ID,
+          sessionId: 'session-1',
+          role: 1,
+          status: 'LISTED',
+        },
+        select: { id: true },
+      });
+      expect(tx.e2eeDeviceList.create).not.toHaveBeenCalled();
+    });
+
     it('refuses a new older list when the person already has fifty', async () => {
       const newest = new TestListBuilder(USER_ID, 100)
         .first(createDevice())
@@ -525,6 +567,7 @@ describe('E2eeService', () => {
         .first(createDevice())
         .build();
       db.e2eeDeviceList.findFirst.mockResolvedValue(listRow(newest));
+      tx.e2eeDevice.findFirst.mockResolvedValue({ id: 'device-1' });
       tx.$queryRaw
         .mockResolvedValueOnce([{ id: USER_ID }])
         .mockResolvedValueOnce([listRow(newest)]);

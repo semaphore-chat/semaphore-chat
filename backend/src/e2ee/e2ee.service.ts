@@ -26,6 +26,7 @@ import {
 } from './e2ee-lock.util';
 import {
   E2EE_GENERATION_AHEAD_SECONDS,
+  E2EE_MAX_ALL_LISTS_BYTES,
   E2EE_MAX_LISTS,
   E2EE_MAX_WAITING_DEVICES,
   type EeDeviceStatusValue,
@@ -514,7 +515,7 @@ export class E2eeService {
         : null;
 
       if (stored !== null && candidate.generation < stored.generation) {
-        return this.storeOlderList(tx, user, userId, stored, candidate);
+        return this.storeOlderList(tx, userId, sessionId, stored, candidate);
       }
 
       if (stored !== null) {
@@ -691,17 +692,35 @@ export class E2eeService {
   }
 
   /**
-   * Store a list older than the newest, or extend its stored row. It changes
-   * no device rows, sessions, handover notes or events; the answer stays the
-   * newest list's head.
+   * Store a list older than the newest, or extend its stored row. Only a
+   * session with a listed app device may; any other gets the conflict with the
+   * newest head. It changes no device rows, sessions, handover notes or
+   * events; the answer stays the newest list's head.
+   *
+   * The stored bytes are compared, not read again: both sides are whole lists,
+   * read from the start, where each entry begins with its own length. So one
+   * that is a byte prefix of the other ends on one of its entry borders.
    */
   private async storeOlderList(
     tx: Prisma.TransactionClient,
-    user: e2ee.UserId,
     userId: string,
+    sessionId: string,
     newest: e2ee.DeviceList,
     candidate: e2ee.DeviceList,
   ): Promise<ListWriteOutcome> {
+    const device = await tx.e2eeDevice.findFirst({
+      where: {
+        userId,
+        sessionId,
+        role: ROLE_APP,
+        status: E2eeDeviceStatus.LISTED,
+      },
+      select: { id: true },
+    });
+    if (!device) {
+      throw listConflictException(userId, newest.generation, newest.head);
+    }
+
     const row = await tx.e2eeDeviceList.findUnique({
       where: {
         userId_generation: {
@@ -713,25 +732,45 @@ export class E2eeService {
     if (!row) {
       const kept = await tx.e2eeDeviceList.count({ where: { userId } });
       if (kept >= E2EE_MAX_LISTS) throw listsFullException();
+      await this.requireListBytes(tx, userId, candidate.bytes.length);
       await tx.e2eeDeviceList.create({
         data: listCreateData(userId, candidate),
       });
       return unchanged(userId, newest);
     }
-    const stored = await this.readStoredList(user, row.entries);
-    switch (e2ee.compareLists(stored, candidate).result) {
-      case 'Same':
-      case 'Shorter':
-        return unchanged(userId, newest);
-      case 'Longer':
-        await this.updateList(tx, row.id, candidate);
-        return unchanged(userId, newest);
-      case 'DifferentUsers':
-        throw new BadRequestException('Not this user');
-      case 'Fork':
-      case 'Old':
-      case 'StartedOver':
-        throw listConflictException(userId, stored.generation, stored.head);
+    const shared = Math.min(row.entries.length, candidate.bytes.length);
+    if (
+      !e2ee.equal(
+        row.entries.subarray(0, shared),
+        candidate.bytes.subarray(0, shared),
+      )
+    ) {
+      throw listConflictException(
+        userId,
+        Number(row.generation),
+        e2ee.readHead(row.head)!,
+      );
+    }
+    const added = candidate.bytes.length - row.entries.length;
+    if (added > 0) {
+      await this.requireListBytes(tx, userId, added);
+      await this.updateList(tx, row.id, candidate);
+    }
+    return unchanged(userId, newest);
+  }
+
+  /** @throws ConflictException if `added` more list bytes are too many */
+  private async requireListBytes(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    added: number,
+  ): Promise<void> {
+    const [{ total }] = await tx.$queryRaw<{ total: bigint }[]>`
+      SELECT COALESCE(SUM(octet_length("entries")), 0)::bigint AS total
+      FROM "E2eeDeviceList"
+      WHERE "userId" = ${userId}`;
+    if (Number(total) + added > E2EE_MAX_ALL_LISTS_BYTES) {
+      throw listsFullException();
     }
   }
 
