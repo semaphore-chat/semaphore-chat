@@ -1025,3 +1025,25 @@ fn a_last_length_asks_for_all_of_it_once_more_is_recorded(cx: &mut TestAppContex
     let now = clip(&rig, cx);
     assert_eq!((now.start, now.end), (60., 90.));
 }
+
+// What assistive technology's actions on the bar call: the harness can't send the actions.
+#[gpui_kit::test]
+fn the_bar_over_the_timeline_steps_a_tenth_of_the_part_in_view(cx: &mut TestAppContext) {
+    let rig = trimmer(cx, 600, None);
+    rig.click(cx, "trim-zoom");
+    let pan = |cx: &mut TestAppContext| {
+        rig.with(cx, |trim, _, cx| {
+            trim.update(cx, |trim, cx| trim.pan(-1., cx))
+        });
+    };
+    // The fitted view of the newest part reaches past where the bar stops: one step in first.
+    pan(cx);
+    let (from, width, _) = shown(&rig, cx);
+    let share = (clip(&rig, cx).head - from) / width;
+    pan(cx);
+    let (next, same, _) = shown(&rig, cx);
+    assert!((next - (from - width / 10.)).abs() < 1e-6, "{from} {next}");
+    assert!((same - width).abs() < 1e-6);
+    let head = clip(&rig, cx).head;
+    assert!(((head - next) / same - share).abs() < 1e-6, "{head}");
+}

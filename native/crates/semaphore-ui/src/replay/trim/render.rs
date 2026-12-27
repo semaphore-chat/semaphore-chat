@@ -14,7 +14,7 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::LoadState;
-use semaphore_core::trimmer::view::{END_HIT, END_WIDTH};
+use semaphore_core::trimmer::view::{END_HIT, END_WIDTH, Window as Span};
 use semaphore_core::trimmer::{Clip, End, LAST, MIN_CLIP, words};
 use semaphore_design::LoungeIcon;
 
@@ -260,6 +260,7 @@ impl TrimTimeline {
         let held = self.drag.is_some_and(|drag| drag.target == Target::Map);
         let bounds = self.map_bounds.clone();
         let theme = sem.clone();
+        let (part, px_wide, entity) = (self.goal(clip.max), self.px(), cx.entity());
         let bar = div()
             .id(if zoomed { "trim-bar" } else { "trim-bar-space" })
             .test_support()
@@ -278,12 +279,30 @@ impl TrimTimeline {
                 .size_full(),
             )
             .when(zoomed, |el| {
-                el.cursor_pointer().on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|view, event: &MouseDownEvent, _, cx| {
-                        view.press(Target::Map, f64::from(event.position.x), cx)
-                    }),
-                )
+                let start_at = |middle| Span::centered(middle, part.width, clip.max, px_wide).from;
+                let pan = |tenths: f64| {
+                    let trim = entity.clone();
+                    move |_: Option<&gpui_kit::accesskit::ActionData>,
+                          _: &mut Window,
+                          cx: &mut App| {
+                        trim.update(cx, |trim, cx| trim.pan(tenths, cx));
+                    }
+                };
+                el.role(Role::Slider)
+                    .aria_label("Part of the replay in view")
+                    .aria_numeric_value(part.from)
+                    .aria_min_numeric_value(start_at(0.).min(part.from))
+                    .aria_max_numeric_value(start_at(clip.max).max(part.from))
+                    .aria_numeric_value_step(part.width / 10.)
+                    .on_a11y_action(AccessibleAction::Increment, pan(1.))
+                    .on_a11y_action(AccessibleAction::Decrement, pan(-1.))
+                    .cursor_pointer()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|view, event: &MouseDownEvent, _, cx| {
+                            view.press(Target::Map, f64::from(event.position.x), cx)
+                        }),
+                    )
             });
         let (label, mark) = if zoomed {
             ("Zoom out", LoungeIcon::ZoomOut)

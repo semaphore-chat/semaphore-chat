@@ -759,6 +759,20 @@ impl TrimTimeline {
         }
     }
 
+    /// The bar over the timeline moved by assistive technology: a tenth of the part in view,
+    /// the playhead keeping its place on screen as in a drag.
+    pub(crate) fn pan(&mut self, tenths: f64, cx: &mut Context<Self>) {
+        let (Some(clip), Some(window)) = (self.clip, self.zoom) else {
+            return;
+        };
+        let share = (clip.head - window.from) / window.width;
+        let middle = window.from + window.width * (tenths / 10. + 0.5);
+        let next = Span::centered(middle, window.width, clip.max, self.px());
+        self.zoom = Some(next);
+        self.tween = None;
+        self.look(next.from + share * next.width, cx);
+    }
+
     /// An end slider reached by the keyboard: a short clip is brought into view. The focus moves
     /// no time, so the playhead stays.
     pub(super) fn focus_moved(&mut self, end: Option<End>, cx: &mut Context<Self>) {
