@@ -332,7 +332,7 @@ export type UserProfileUpdatedPayload = UserProfileUpdatedPayloadDto;
 /** E2EE_DEVICE_WAITING and E2EE_DEVICE_ADDED: one of your own devices. */
 export type EeDevicePayload = EeDevicePayloadDto;
 
-/** E2EE_LIST_CHANGED: someone you share a DM with changed their list. */
+/** E2EE_LIST_CHANGED: your list, or that of someone you share a DM with, changed. */
 export type EeListChangedPayload = EeListChangedPayloadDto;
 
 // =============================================================================

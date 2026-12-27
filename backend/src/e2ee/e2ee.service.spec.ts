@@ -3,6 +3,7 @@ import { e2ee, ErrorCode, ServerEvents } from '@semaphore-chat/shared';
 import { DatabaseService } from '@/database/database.service';
 import { InstanceService } from '@/instance/instance.service';
 import { AuthService } from '@/auth/auth.service';
+import { SessionRevocationService } from '@/auth/session-revocation.service';
 import { OidcApprovalService } from '@/oidc/oidc-approval.service';
 import { WebsocketService } from '@/websocket/websocket.service';
 import { RoomName } from '@/common/utils/room-name.util';
@@ -15,6 +16,7 @@ import {
 import { E2eeService } from './e2ee.service';
 
 const USER_ID = '11111111-1111-4111-8111-111111111111';
+const SESSION_ID = '22222222-2222-4222-8222-222222222222';
 
 describe('E2eeService', () => {
   let db: MockDatabaseService;
@@ -25,10 +27,10 @@ describe('E2eeService', () => {
   };
   let instanceService: { getSettings: jest.Mock };
   let authService: {
-    revokeSession: jest.Mock;
-    revokeAllOtherSessions: jest.Mock;
-    findLiveTokenIdOfSession: jest.Mock;
+    revokeSessionInTransaction: jest.Mock;
+    revokeAllOtherSessionsInTransaction: jest.Mock;
   };
+  let sessionRevocationService: { revokeSessions: jest.Mock };
   let oidcApprovalService: object;
   let websocketService: { sendToRoom: jest.Mock; sendToRooms: jest.Mock };
   let service: E2eeService;
@@ -63,10 +65,10 @@ describe('E2eeService', () => {
       getSettings: jest.fn().mockResolvedValue({ encryptedDms: true }),
     };
     authService = {
-      revokeSession: jest.fn().mockResolvedValue(true),
-      revokeAllOtherSessions: jest.fn().mockResolvedValue(0),
-      findLiveTokenIdOfSession: jest.fn().mockResolvedValue('token-1'),
+      revokeSessionInTransaction: jest.fn(),
+      revokeAllOtherSessionsInTransaction: jest.fn(),
     };
+    sessionRevocationService = { revokeSessions: jest.fn() };
     oidcApprovalService = {};
     websocketService = { sendToRoom: jest.fn(), sendToRooms: jest.fn() };
     service = new E2eeService(
@@ -75,26 +77,38 @@ describe('E2eeService', () => {
       authService as unknown as AuthService,
       oidcApprovalService as OidcApprovalService,
       websocketService as unknown as WebsocketService,
+      sessionRevocationService as unknown as SessionRevocationService,
     );
   });
 
-  describe('assertOn', () => {
-    it('refuses with E2EE_OFF while the setting is off', async () => {
-      instanceService.getSettings.mockResolvedValue({ encryptedDms: false });
+  describe('assertAvailable', () => {
+    const refusalCode = async () => {
       try {
-        await service.assertOn();
-        throw new Error('expected a refusal');
+        await service.assertAvailable(USER_ID);
       } catch (error) {
         expect(error).toBeInstanceOf(ForbiddenException);
         const response = (error as ForbiddenException).getResponse() as {
           errorCode?: string;
         };
-        expect(response.errorCode).toBe(ErrorCode.E2EE_OFF);
+        return response.errorCode;
       }
-    });
+      return null;
+    };
 
     it('passes when it is on', async () => {
-      await expect(service.assertOn()).resolves.toBeUndefined();
+      await expect(refusalCode()).resolves.toBeNull();
+    });
+
+    it('refuses with E2EE_OFF while off, to someone with no list', async () => {
+      instanceService.getSettings.mockResolvedValue({ encryptedDms: false });
+      db.e2eeDeviceList.findFirst.mockResolvedValue(null);
+      await expect(refusalCode()).resolves.toBe(ErrorCode.E2EE_OFF);
+    });
+
+    it('passes while off for someone with a list', async () => {
+      instanceService.getSettings.mockResolvedValue({ encryptedDms: false });
+      db.e2eeDeviceList.findFirst.mockResolvedValue({ id: 'list-1' });
+      await expect(refusalCode()).resolves.toBeNull();
     });
   });
 
@@ -183,9 +197,10 @@ describe('E2eeService', () => {
   describe('registerDevice', () => {
     it('refuses a malformed key without a transaction', async () => {
       await expect(
-        service.registerDevice(USER_ID, 'session-1', {
+        service.registerDevice(USER_ID, SESSION_ID, {
           signKey: 'short',
           sealKey: b64(new Uint8Array(32).fill(1)),
+          proof: b64(new Uint8Array(64)),
         }),
       ).rejects.toBeInstanceOf(BadRequestException);
       expect(db.$transaction).not.toHaveBeenCalled();
@@ -205,16 +220,19 @@ describe('E2eeService', () => {
       );
       const consent = deviceB.consentFor(USER_ID, list.identity, 1);
 
-      const result = await service.registerDevice(USER_ID, 'session-1', {
+      db.e2eeDeviceList.findFirst.mockResolvedValue(listRow(list));
+
+      const result = await service.registerDevice(USER_ID, SESSION_ID, {
         signKey: deviceB.signKeyB64,
         sealKey: deviceB.sealKeyB64,
+        proof: b64(deviceB.proofFor(USER_ID, SESSION_ID)),
         consent: b64(consent),
       });
 
       expect(result).toMatchObject({
         id: deviceB.id,
         status: 'waiting',
-        sessionId: 'session-1',
+        sessionId: SESSION_ID,
       });
       expect(result).not.toHaveProperty('consent');
       const created = tx.e2eeDevice.create.mock.calls[0][0] as {
@@ -240,9 +258,10 @@ describe('E2eeService', () => {
       const wrong = deviceB.consentFor(USER_ID, new Uint8Array(32).fill(9), 1);
 
       await expect(
-        service.registerDevice(USER_ID, 'session-1', {
+        service.registerDevice(USER_ID, SESSION_ID, {
           signKey: deviceB.signKeyB64,
           sealKey: deviceB.sealKeyB64,
+          proof: b64(deviceB.proofFor(USER_ID, SESSION_ID)),
           consent: b64(wrong),
         }),
       ).rejects.toBeInstanceOf(BadRequestException);
@@ -261,18 +280,6 @@ describe('E2eeService', () => {
         .mockResolvedValueOnce([]);
       tx.e2eeDeviceList.create.mockResolvedValue({ id: 'list-1' });
       tx.e2eeDevice.findMany.mockResolvedValue([]);
-      tx.e2eeDevice.create.mockResolvedValue({
-        id: device.id,
-        userId: USER_ID,
-        role: 1,
-        signKey: device.signKey,
-        sealKey: device.sealKey,
-        consent: null,
-        status: 'LISTED',
-        sessionId: null,
-        lastUsedAt: null,
-        createdAt: new Date(),
-      });
       db.directMessageGroupMember.findMany
         .mockResolvedValueOnce([{ groupId: 'dm-1' }])
         .mockResolvedValueOnce([{ userId: 'friend' }]);
@@ -286,6 +293,10 @@ describe('E2eeService', () => {
         generation: 100,
         number: 1,
         head: b64(list.head),
+        sessionUnknown: [],
+      });
+      expect(tx.e2eeDevice.createMany).toHaveBeenCalledWith({
+        data: [expect.objectContaining({ id: device.id, status: 'LISTED' })],
       });
       expect(websocketService.sendToRoom).toHaveBeenCalledWith(
         RoomName.user(USER_ID),
@@ -293,7 +304,7 @@ describe('E2eeService', () => {
         { deviceId: device.id },
       );
       expect(websocketService.sendToRooms).toHaveBeenCalledWith(
-        [RoomName.user('friend')],
+        [RoomName.user(USER_ID), RoomName.user('friend')],
         ServerEvents.E2EE_LIST_CHANGED,
         { userId: USER_ID },
       );
@@ -306,9 +317,8 @@ describe('E2eeService', () => {
     it('refuses a higher generation without proof before touching the database', async () => {
       const device = createDevice();
       const list = new TestListBuilder(USER_ID, 101).first(device).build();
-      db.e2eeDeviceList.findFirst.mockResolvedValue({
-        generation: BigInt(100),
-      });
+      const stored = new TestListBuilder(USER_ID, 100).first(device).build();
+      db.e2eeDeviceList.findFirst.mockResolvedValue(listRow(stored));
 
       await expect(
         service.createList(USER_ID, 'session-1', { entries: b64(list.bytes) }),
@@ -331,10 +341,24 @@ describe('E2eeService', () => {
 
       await expect(service.cleanWaitingDevices()).resolves.toBe(2);
 
+      // With the age condition again, for a device registered meanwhile
       expect(db.e2eeDevice.deleteMany).toHaveBeenCalledWith({
         where: {
-          id: { in: ['gone', 'no-session'] },
-          status: 'WAITING',
+          AND: [
+            {
+              status: 'WAITING',
+              OR: [
+                { lastUsedAt: null },
+                { lastUsedAt: { lt: expect.any(Date) } },
+              ],
+            },
+            {
+              OR: [
+                { userId: 'u1', id: 'gone' },
+                { userId: 'u1', id: 'no-session' },
+              ],
+            },
+          ],
         },
       });
     });

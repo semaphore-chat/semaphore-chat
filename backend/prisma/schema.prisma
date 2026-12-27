@@ -540,7 +540,7 @@ model InstanceSettings {
   encryptedDms Boolean @default(false)
 }
 
-/// One signed device list (design 2.2), kept for every generation. It has no
+/// One signed device list, kept for every generation. It has no
 /// foreign key to User on purpose: the list outlives a deleted account.
 model E2eeDeviceList {
   id         String @id @default(uuid())
@@ -564,7 +564,7 @@ enum E2eeDeviceStatus {
 /// A device of a person, following their list: waiting, listed, removed or
 /// replaced. Deleted with the account.
 model E2eeDevice {
-  id         String @id // The device id (UUID text): the first 16 bytes of H(device id; sign key)
+  id         String // The device id (UUID text): the first 16 bytes of H(device id; sign key)
   userId     String
   user       User   @relation(fields: [userId], references: [id], onDelete: Cascade)
   role       Int // 1 app, 2 recovery key
@@ -576,6 +576,8 @@ model E2eeDevice {
   lastUsedAt DateTime?
   createdAt  DateTime        @default(now())
 
+  // Per person: somebody else's row can't take a device id away
+  @@id([userId, id])
   @@index([userId, status])
   @@index([sessionId])
 }

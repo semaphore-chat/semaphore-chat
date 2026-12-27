@@ -20,14 +20,14 @@ import {
   E2EE_DEVICE_STATUSES,
   E2EE_MAX_BATCH_ENTRIES,
   E2EE_MAX_ENTRY_B64_LENGTH,
-  E2EE_MAX_LIST_B64_LENGTH,
+  E2EE_MAX_LIST_REQUEST_BYTES,
   E2EE_MAX_USERS,
   type EeDeviceStatusValue,
 } from './e2ee.constants';
 
 const BASE64URL = /^[A-Za-z0-9_-]+$/;
 const KEY_B64 = /^[A-Za-z0-9_-]{43}$/;
-const CONSENT_B64 = /^[A-Za-z0-9_-]{86}$/;
+const SIGNATURE_B64 = /^[A-Za-z0-9_-]{86}$/;
 const PROOF_NONCE_B64 = /^[A-Za-z0-9_-]{43}$/;
 
 export class RegisterEeDeviceDto {
@@ -55,13 +55,21 @@ export class RegisterEeDeviceDto {
   @Matches(KEY_B64)
   sealKey: string;
 
+  @ApiProperty({
+    description:
+      "The device's own signature for this session, base64url without padding (64 bytes, 86 characters): its sign key signs, under the label `session`, user id || session id || role || suite || sign key || seal key.",
+  })
+  @IsString()
+  @Matches(SIGNATURE_B64)
+  proof: string;
+
   @ApiPropertyOptional({
     description:
       'Its consent for the current list, base64url without padding (64 bytes, 86 characters). Required unless the list already lists this device with these keys.',
   })
   @IsOptional()
   @IsString()
-  @Matches(CONSENT_B64)
+  @Matches(SIGNATURE_B64)
   consent?: string;
 }
 
@@ -71,7 +79,7 @@ export class CreateEeListDto {
       'The whole list: all entries one after another, base64url without padding.',
   })
   @IsString()
-  @MaxLength(E2EE_MAX_LIST_B64_LENGTH)
+  @MaxLength(E2EE_MAX_LIST_REQUEST_BYTES)
   @Matches(BASE64URL)
   entries: string;
 
@@ -265,4 +273,11 @@ export class EeListHeadDto {
     description: 'The 40-byte head, base64url without padding.',
   })
   head: string;
+
+  @ApiPropertyOptional({
+    type: [String],
+    description:
+      'Only in the answer to the list’s owner: ids of app devices these entries removed for which no session was known, so none was ended.',
+  })
+  sessionUnknown?: string[];
 }

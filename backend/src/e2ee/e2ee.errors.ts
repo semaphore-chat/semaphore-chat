@@ -1,7 +1,7 @@
 import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { e2ee, ErrorCode } from '@semaphore-chat/shared';
 
-/** The 403 every /e2ee route answers while the setting is off. */
+/** The 403 of a /e2ee route while the setting is off. */
 export function e2eeOffException(): ForbiddenException {
   return new ForbiddenException('Encrypted chats are off on this server', {
     description: 'Forbidden',

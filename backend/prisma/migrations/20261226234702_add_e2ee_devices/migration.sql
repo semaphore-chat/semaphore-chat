@@ -30,7 +30,7 @@ CREATE TABLE "E2eeDevice" (
     "lastUsedAt" TIMESTAMP(3),
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
-    CONSTRAINT "E2eeDevice_pkey" PRIMARY KEY ("id")
+    CONSTRAINT "E2eeDevice_pkey" PRIMARY KEY ("userId","id")
 );
 
 -- CreateIndex

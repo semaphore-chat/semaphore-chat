@@ -155,7 +155,7 @@ export enum ServerEvents {
   E2EE_DEVICE_WAITING = 'e2eeDeviceWaiting',
   /** One of your devices was added to your list (ids only). */
   E2EE_DEVICE_ADDED = 'e2eeDeviceAdded',
-  /** Someone you share a DM with changed their device list (ids only). */
+  /** Your device list, or that of someone you share a DM with, changed (ids only). */
   E2EE_LIST_CHANGED = 'e2eeListChanged',
 
   // Egress

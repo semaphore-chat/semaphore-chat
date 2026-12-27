@@ -1,6 +1,6 @@
 /**
  * Small signing helper for the encrypted-DM e2e tests: real Ed25519 keys and
- * signed device-list entries (design 2.2), built with the shared reader's
+ * signed device-list entries, built with the shared reader's
  * byte helpers. Test-only; production code never signs.
  */
 import {
@@ -44,6 +44,13 @@ export interface TestDevice {
   readonly sealKeyB64: string;
   signLabeled(label: e2ee.Label, message: Uint8Array): Uint8Array;
   consentFor(userId: string, identity: Uint8Array, role?: 1 | 2): Uint8Array;
+  /** What POST /e2ee/devices asks for, for the session it is sent in. */
+  proofFor(
+    userId: string,
+    sessionId: string,
+    role?: 1 | 2,
+    seal?: Uint8Array,
+  ): Uint8Array;
 }
 
 export function createDevice(): TestDevice {
@@ -82,6 +89,20 @@ export function createDevice(): TestDevice {
         sealChecked.key,
       );
       return device.signLabeled('join', body);
+    },
+    proofFor(userId, sessionId, role = 1, seal = sealChecked.key) {
+      const user = e2ee.userIdFromUuid(userId);
+      const session = e2ee.uuidToBytes(sessionId);
+      if (user === null || session === null) throw new Error('bad id');
+      // Built here on its own, as a check on the shared function
+      const body = e2ee.concat(
+        user,
+        session,
+        new Uint8Array([role, SUITE_DEVICE]),
+        signKey,
+        seal,
+      );
+      return device.signLabeled('session', body);
     },
   };
   return device;

@@ -15,13 +15,19 @@ import { E2eeDeviceStatus, Prisma } from '@prisma/client';
 import { DatabaseService } from '@/database/database.service';
 import { InstanceService } from '@/instance/instance.service';
 import { AuthService } from '@/auth/auth.service';
+import { SessionRevocationService } from '@/auth/session-revocation.service';
 import { OidcApprovalService } from '@/oidc/oidc-approval.service';
 import { proveItsYou } from '@/auth/prove-its-you';
 import { WebsocketService } from '@/websocket/websocket.service';
 import { RoomName } from '@/common/utils/room-name.util';
-import { lockNewestE2eeList, lockUserForE2ee } from './e2ee-lock.util';
+import {
+  lockNewestE2eeList,
+  lockUserForE2ee,
+  type LockedE2eeListRow,
+} from './e2ee-lock.util';
 import {
   E2EE_GENERATION_AHEAD_SECONDS,
+  E2EE_MAX_WAITING_DEVICES,
   type EeDeviceStatusValue,
 } from './e2ee.constants';
 import {
@@ -66,17 +72,29 @@ interface ParsedEntry {
   consent: Uint8Array | null;
 }
 
+interface DeviceState {
+  role: number;
+  signKey: Uint8Array<ArrayBuffer>;
+  sealKey: Uint8Array<ArrayBuffer>;
+  consent: Uint8Array | null;
+  status: E2eeDeviceStatus;
+}
+
 interface DeviceTransitions {
   addedDeviceIds: string[];
-  sessionsToRevoke: string[];
+  /** Sessions of removed devices: their tokens are still to be deleted. */
+  removedSessionIds: string[];
+  /** Removed app devices for which no session was known. */
+  sessionUnknown: string[];
 }
 
 interface ListWriteOutcome {
   head: EeListHeadDto;
   changed: boolean;
   addedDeviceIds: string[];
-  sessionsToRevoke: string[];
-  revokeOtherSessions: boolean;
+  /** Sessions whose tokens went with the change. */
+  endedSessionIds: string[];
+  sessionUnknown: string[];
 }
 
 function listToDto(row: {
@@ -108,6 +126,34 @@ function deviceToDto(row: DeviceRow): EeDeviceDto {
     sessionId: row.sessionId,
     lastUsedAt: row.lastUsedAt ? row.lastUsedAt.toISOString() : null,
   };
+}
+
+/** The outcome of a write that found everything stored already. */
+function unchanged(userId: string, list: e2ee.DeviceList): ListWriteOutcome {
+  return {
+    head: listHeadDto(userId, list),
+    changed: false,
+    addedDeviceIds: [],
+    endedSessionIds: [],
+    sessionUnknown: [],
+  };
+}
+
+/**
+ * Role and seal key of the last entry about this sign key; null if the list
+ * never held it.
+ */
+function lastEntryOf(
+  list: e2ee.DeviceList,
+  signKey: Uint8Array,
+): { role: number; seal: Uint8Array } | null {
+  for (let number = list.entries.length; number > 0; number--) {
+    const parsed = parseEntry(list.entries[number - 1].bytes);
+    if (e2ee.equal(parsed.subjectSign, signKey)) {
+      return { role: parsed.role === 2 ? 2 : 1, seal: parsed.subjectSeal };
+    }
+  }
+  return null;
 }
 
 function listHeadDto(userId: string, list: e2ee.DeviceList): EeListHeadDto {
@@ -186,13 +232,21 @@ export class E2eeService {
     private readonly authService: AuthService,
     private readonly oidcApprovalService: OidcApprovalService,
     private readonly websocketService: WebsocketService,
+    private readonly sessionRevocationService: SessionRevocationService,
   ) {}
 
-  /** @throws ForbiddenException (E2EE_OFF) while an admin has it off */
-  async assertOn(): Promise<void> {
-    if (!(await this.instanceService.getSettings()).encryptedDms) {
-      throw e2eeOffException();
-    }
+  /**
+   * While an admin has it off nobody can start, and someone who has a device
+   * list keeps every route: a lost device can still be removed.
+   * @throws ForbiddenException (E2EE_OFF)
+   */
+  async assertAvailable(userId: string): Promise<void> {
+    if ((await this.instanceService.getSettings()).encryptedDms) return;
+    const list = await this.databaseService.e2eeDeviceList.findFirst({
+      where: { userId },
+      select: { id: true },
+    });
+    if (!list) throw e2eeOffException();
   }
 
   async getMe(userId: string, sessionId?: string): Promise<EeMeResponseDto> {
@@ -270,9 +324,20 @@ export class E2eeService {
       dto.consent === undefined
         ? null
         : decodeBase64Url(dto.consent, 'consent');
+    await this.verifySessionProof(
+      userIdBytes(userId),
+      sessionId,
+      role,
+      signKey,
+      sealKey,
+      decodeBase64Url(dto.proof, 'proof'),
+    );
     const deviceIdBytes = await e2ee.deviceId(signKey);
     const deviceId = e2ee.bytesToUuid(deviceIdBytes);
     if (deviceId === null) throw new Error('device id is not 16 bytes');
+
+    const user = userIdBytes(userId);
+    const checked = await this.readNewestList(userId);
 
     const outcome = await this.databaseService.$transaction(async (tx) => {
       if (!(await lockUserForE2ee(tx, userId))) {
@@ -280,148 +345,105 @@ export class E2eeService {
       }
       const listRow = await lockNewestE2eeList(tx, userId);
       const stored = listRow
-        ? await this.readStoredList(userIdBytes(userId), listRow.entries)
+        ? await this.lockedList(user, listRow, checked)
         : null;
       const existing = await tx.e2eeDevice.findUnique({
-        where: { id: deviceId },
+        where: { userId_id: { userId, id: deviceId } },
       });
-      if (existing && existing.userId !== userId) {
-        throw new ConflictException('This device is already registered');
-      }
 
-      const user = userIdBytes(userId);
-      const now = new Date();
-
-      if (stored === null) {
-        const row = await this.upsertDevice(tx, existing, {
-          id: deviceId,
-          userId,
-          role,
-          signKey,
-          sealKey,
-          consent: null,
-          status: E2eeDeviceStatus.WAITING,
-          sessionId,
-          lastUsedAt: now,
-        });
-        return { device: row, waiting: false };
-      }
-
-      const active = stored.active.find((entry) =>
+      const active = stored?.active.find((entry) =>
         e2ee.equal(entry.sign, signKey),
       );
-      if (active) {
-        const activeRole = active.role === 'recovery' ? 2 : 1;
-        if (activeRole !== role || !e2ee.equal(active.seal, sealKey)) {
-          throw new ConflictException(
-            'This device is on the list with other keys',
-          );
-        }
-        if (consentBytes !== null) {
-          await this.verifyConsent(
-            user,
-            stored.identity,
-            role,
-            signKey,
-            sealKey,
-            consentBytes,
-          );
-        }
-        const row = await this.upsertDevice(tx, existing, {
-          id: deviceId,
-          userId,
-          role,
-          signKey,
-          sealKey,
-          consent:
-            consentBytes !== null
-              ? Uint8Array.from(consentBytes)
-              : (existing?.consent ?? null),
-          status: E2eeDeviceStatus.LISTED,
-          sessionId,
-          lastUsedAt: now,
-        });
-        return { device: row, waiting: false };
+      // What the list, or else the row of a listed device, says these are
+      const last = stored ? lastEntryOf(stored, signKey) : null;
+      const known = active
+        ? {
+            role: active.role === 'recovery' ? 2 : 1,
+            seal: active.seal as Uint8Array,
+          }
+        : (last ??
+          (existing && existing.status !== E2eeDeviceStatus.WAITING
+            ? { role: existing.role, seal: existing.sealKey }
+            : null));
+      if (known && (known.role !== role || !e2ee.equal(known.seal, sealKey))) {
+        throw new ConflictException(
+          'This device has other keys or another role',
+        );
       }
 
-      if (existing?.status === E2eeDeviceStatus.REPLACED) {
-        if (consentBytes !== null) {
-          await this.verifyConsent(
-            user,
-            stored.identity,
-            role,
-            signKey,
-            sealKey,
-            consentBytes,
-          );
+      let status: E2eeDeviceStatus = E2eeDeviceStatus.WAITING;
+      if (stored !== null) {
+        if (active) status = E2eeDeviceStatus.LISTED;
+        // On the list once and no longer: removed, whatever the row says
+        else if (last) status = E2eeDeviceStatus.REMOVED;
+        else if (existing) status = existing.status;
+        if (!active && status === E2eeDeviceStatus.LISTED) {
+          status = E2eeDeviceStatus.WAITING;
         }
-        const row = await this.upsertDevice(tx, existing, {
-          id: deviceId,
-          userId,
-          role,
-          signKey,
-          sealKey,
-          consent: existing.consent,
-          status: E2eeDeviceStatus.REPLACED,
-          sessionId,
-          lastUsedAt: now,
-        });
-        return { device: row, waiting: false };
       }
 
-      if (existing?.status === E2eeDeviceStatus.REMOVED) {
-        if (consentBytes === null) {
+      let consent: Uint8Array | null = null;
+      if (stored !== null) {
+        const optional =
+          status === E2eeDeviceStatus.LISTED ||
+          status === E2eeDeviceStatus.REPLACED;
+        if (consentBytes === null && !optional) {
           throw new BadRequestException('Consent is needed for this list');
         }
-        await this.verifyConsent(
-          user,
-          stored.identity,
-          role,
-          signKey,
-          sealKey,
-          consentBytes,
-        );
-        const row = await this.upsertDevice(tx, existing, {
-          id: deviceId,
-          userId,
-          role,
-          signKey,
-          sealKey,
-          consent: Uint8Array.from(consentBytes),
-          status: E2eeDeviceStatus.REMOVED,
-          sessionId,
-          lastUsedAt: now,
-        });
-        return { device: row, waiting: false };
+        if (consentBytes !== null) {
+          await this.verifyConsent(
+            user,
+            stored.identity,
+            role,
+            signKey,
+            sealKey,
+            consentBytes,
+          );
+        }
+        if (status === E2eeDeviceStatus.REPLACED) {
+          consent = existing?.consent ?? null;
+        } else {
+          consent = consentBytes ?? existing?.consent ?? null;
+        }
       }
 
-      if (consentBytes === null) {
-        throw new BadRequestException('Consent is needed for this list');
+      // A session stands on one device row
+      const others = { userId, sessionId, id: { not: deviceId } };
+      await tx.e2eeDevice.deleteMany({
+        where: { ...others, status: E2eeDeviceStatus.WAITING },
+      });
+      await tx.e2eeDevice.updateMany({
+        where: others,
+        data: { sessionId: null },
+      });
+
+      if (
+        status === E2eeDeviceStatus.WAITING &&
+        existing?.status !== E2eeDeviceStatus.WAITING &&
+        (await tx.e2eeDevice.count({
+          where: { userId, status: E2eeDeviceStatus.WAITING },
+        })) >= E2EE_MAX_WAITING_DEVICES
+      ) {
+        throw new ConflictException('Too many devices are waiting');
       }
-      await this.verifyConsent(
-        user,
-        stored.identity,
-        role,
-        signKey,
-        sealKey,
-        consentBytes,
-      );
+
       const row = await this.upsertDevice(tx, existing, {
         id: deviceId,
         userId,
         role,
         signKey,
         sealKey,
-        consent: Uint8Array.from(consentBytes),
-        status: E2eeDeviceStatus.WAITING,
+        consent,
+        status,
         sessionId,
-        lastUsedAt: now,
+        lastUsedAt: new Date(),
       });
       const waiting =
-        !existing ||
-        existing.status !== E2eeDeviceStatus.WAITING ||
-        existing.sessionId !== sessionId ||
-        existing.consent === null;
+        stored !== null &&
+        status === E2eeDeviceStatus.WAITING &&
+        (existing?.status !== E2eeDeviceStatus.WAITING ||
+          existing.sessionId !== sessionId ||
+          existing.consent === null);
       return { device: row, waiting };
     });
 
@@ -451,13 +473,16 @@ export class E2eeService {
       );
     }
 
-    const current = await this.databaseService.e2eeDeviceList.findFirst({
-      where: { userId },
-      orderBy: { generation: 'desc' },
-      select: { generation: true },
-    });
+    const known = await this.readNewestList(userId);
+    if (known) {
+      // A repeat answers without waiting for the lock
+      const { result } = e2ee.compareLists(known, candidate);
+      if (result === 'Same' || result === 'Shorter') {
+        return { ...listHeadDto(userId, known), sessionUnknown: [] };
+      }
+    }
     const needsProof =
-      current !== null && candidate.generation > Number(current.generation);
+      known !== null && candidate.generation > known.generation;
     if (needsProof) {
       await this.proveListIdentity(userId, sessionId, dto);
     }
@@ -468,113 +493,71 @@ export class E2eeService {
       }
       const listRow = await lockNewestE2eeList(tx, userId);
       const stored = listRow
-        ? await this.readStoredList(user, listRow.entries)
+        ? await this.lockedList(user, listRow, known)
         : null;
 
-      if (stored === null) {
-        await tx.e2eeDeviceList.create({
-          data: {
-            userId,
-            generation: BigInt(candidate.generation),
-            entries: Uint8Array.from(candidate.bytes),
-            number: BigInt(candidate.head.number),
-            head: Uint8Array.from(e2ee.headBytes(candidate.head)),
-            identity: Uint8Array.from(candidate.identity),
-          },
-        });
-        const transitions = await this.applyNewList(
-          tx,
-          userId,
-          candidate,
-          false,
-          sessionId,
-        );
-        return {
-          head: listHeadDto(userId, candidate),
-          changed: true,
-          addedDeviceIds: transitions.addedDeviceIds,
-          sessionsToRevoke: transitions.sessionsToRevoke,
-          revokeOtherSessions: false,
-        };
-      }
-
-      const comparison = e2ee.compareLists(stored, candidate);
-      switch (comparison.result) {
-        case 'Same':
-        case 'Shorter':
-          return {
-            head: listHeadDto(userId, stored),
-            changed: false,
-            addedDeviceIds: [],
-            sessionsToRevoke: [],
-            revokeOtherSessions: false,
-          };
-        case 'Longer': {
-          const tail = candidate.entries
-            .slice(stored.entries.length)
-            .map((entry) => entry.bytes);
-          const continued = await this.continueStored(stored, tail);
-          if ('outcome' in continued) {
-            throw this.refusalException(userId, stored, continued);
-          }
-          await tx.e2eeDeviceList.update({
-            where: { id: listRow!.id },
-            data: {
-              entries: Uint8Array.from(continued.bytes),
-              number: BigInt(continued.head.number),
-              head: Uint8Array.from(e2ee.headBytes(continued.head)),
-            },
-          });
-          const transitions = await this.applyNewEntries(tx, userId, tail);
-          return {
-            head: listHeadDto(userId, continued),
-            changed: true,
-            addedDeviceIds: transitions.addedDeviceIds,
-            sessionsToRevoke: transitions.sessionsToRevoke,
-            revokeOtherSessions: false,
-          };
-        }
-        case 'StartedOver': {
-          if (!needsProof) {
-            throw new BadRequestException(
-              'A new device list needs your password or a recent provider sign-in',
+      if (stored !== null) {
+        switch (e2ee.compareLists(stored, candidate).result) {
+          case 'Same':
+          case 'Shorter':
+            return unchanged(userId, stored);
+          case 'Longer': {
+            // The candidate was checked whole and begins with the stored list
+            await this.updateList(tx, listRow!.id, candidate);
+            return this.listChanged(
+              tx,
+              userId,
+              candidate,
+              await this.applyEntries(
+                tx,
+                userId,
+                candidate.entries.slice(stored.entries.length),
+              ),
             );
           }
-          await tx.e2eeDeviceList.create({
-            data: {
-              userId,
-              generation: BigInt(candidate.generation),
-              entries: Uint8Array.from(candidate.bytes),
-              number: BigInt(candidate.head.number),
-              head: Uint8Array.from(e2ee.headBytes(candidate.head)),
-              identity: Uint8Array.from(candidate.identity),
-            },
-          });
-          const transitions = await this.applyNewList(
-            tx,
-            userId,
-            candidate,
-            true,
-            sessionId,
-          );
-          return {
-            head: listHeadDto(userId, candidate),
-            changed: true,
-            addedDeviceIds: transitions.addedDeviceIds,
-            sessionsToRevoke: transitions.sessionsToRevoke,
-            revokeOtherSessions: true,
-          };
+          case 'StartedOver':
+            if (!needsProof) {
+              throw new BadRequestException(
+                'A new device list needs your password or a recent provider sign-in',
+              );
+            }
+            break;
+          case 'Fork':
+          case 'Old':
+            throw listConflictException(userId, stored.generation, stored.head);
+          case 'DifferentUsers':
+            throw new BadRequestException('Not this user');
         }
-        case 'Fork':
-        case 'Old':
-          throw listConflictException(userId, stored.generation, stored.head);
-        case 'DifferentUsers':
-          throw new BadRequestException('Not this user');
       }
+
+      await tx.e2eeDeviceList.create({
+        data: {
+          userId,
+          generation: BigInt(candidate.generation),
+          entries: Uint8Array.from(candidate.bytes),
+          number: BigInt(candidate.head.number),
+          head: Uint8Array.from(e2ee.headBytes(candidate.head)),
+          identity: Uint8Array.from(candidate.identity),
+        },
+      });
+      const startedOver = stored !== null;
+      const transitions = await this.applyEntries(
+        tx,
+        userId,
+        candidate.entries,
+        { replacing: startedOver },
+      );
+      return this.listChanged(
+        tx,
+        userId,
+        candidate,
+        transitions,
+        startedOver ? sessionId : undefined,
+      );
     });
 
-    await this.afterListWrite(userId, sessionId, outcome);
-    return outcome.head;
+    await this.afterListWrite(userId, outcome);
+    return { ...outcome.head, sessionUnknown: outcome.sessionUnknown };
   }
 
   async addEntries(
@@ -597,87 +580,44 @@ export class E2eeService {
     }
 
     const user = userIdBytes(targetUserId);
-    const outcome = await this.databaseService.$transaction(async (tx) => {
-      if (!(await lockUserForE2ee(tx, targetUserId))) {
-        throw new NotFoundException('No device list for this user');
-      }
-      const listRow = await lockNewestE2eeList(tx, targetUserId);
-      if (!listRow) {
-        throw new NotFoundException('No device list for this user');
-      }
-      const stored = await this.readStoredList(user, listRow.entries);
-      if (dto.generation !== stored.generation) {
-        throw listConflictException(
-          targetUserId,
-          stored.generation,
-          stored.head,
-        );
-      }
-
-      const storedCount = stored.head.number;
-      if (dto.from > storedCount + 1) {
-        throw listConflictException(
-          targetUserId,
-          stored.generation,
-          stored.head,
-        );
-      }
-
-      let newEntries: Uint8Array[];
-      if (dto.from <= storedCount) {
-        const overlap = Math.min(decoded.length, storedCount - dto.from + 1);
-        for (let i = 0; i < overlap; i++) {
-          const expected = stored.entry(dto.from + i);
-          if (!expected || !e2ee.equal(expected, decoded[i])) {
-            throw listConflictException(
-              targetUserId,
-              stored.generation,
-              stored.head,
-            );
+    const known = await this.readNewestList(targetUserId);
+    if (!known) throw new NotFoundException('No device list for this user');
+    const checked = await this.planEntries(targetUserId, known, dto, decoded);
+    // A repeat answers without waiting for the lock
+    const outcome = !checked
+      ? unchanged(targetUserId, known)
+      : await this.databaseService.$transaction(async (tx) => {
+          if (!(await lockUserForE2ee(tx, targetUserId))) {
+            throw new NotFoundException('No device list for this user');
           }
-        }
-        if (decoded.length <= overlap) {
-          return {
-            head: listHeadDto(targetUserId, stored),
-            changed: false,
-            addedDeviceIds: [],
-            sessionsToRevoke: [],
-            revokeOtherSessions: false,
-          };
-        }
-        newEntries = decoded.slice(overlap);
-      } else {
-        newEntries = decoded;
-      }
+          const listRow = await lockNewestE2eeList(tx, targetUserId);
+          if (!listRow) {
+            throw new NotFoundException('No device list for this user');
+          }
+          const stored = await this.lockedList(user, listRow, known);
+          const plan =
+            stored === known
+              ? checked
+              : await this.planEntries(targetUserId, stored, dto, decoded);
+          if (!plan) return unchanged(targetUserId, stored);
+          await this.updateList(tx, listRow.id, plan.continued);
+          return this.listChanged(
+            tx,
+            targetUserId,
+            plan.continued,
+            await this.applyEntries(
+              tx,
+              targetUserId,
+              plan.continued.entries.slice(stored.entries.length),
+            ),
+          );
+        });
 
-      const continued = await this.continueStored(stored, newEntries);
-      if ('outcome' in continued) {
-        throw this.refusalException(targetUserId, stored, continued);
-      }
-      await tx.e2eeDeviceList.update({
-        where: { id: listRow.id },
-        data: {
-          entries: Uint8Array.from(continued.bytes),
-          number: BigInt(continued.head.number),
-          head: Uint8Array.from(e2ee.headBytes(continued.head)),
-        },
-      });
-      const transitions = await this.applyNewEntries(
-        tx,
-        targetUserId,
-        newEntries,
-      );
-      return {
-        head: listHeadDto(targetUserId, continued),
-        changed: true,
-        addedDeviceIds: transitions.addedDeviceIds,
-        sessionsToRevoke: transitions.sessionsToRevoke,
-        revokeOtherSessions: false,
-      };
-    });
-
-    await this.afterListWrite(targetUserId, undefined, outcome);
-    return outcome.head;
+    await this.afterListWrite(targetUserId, outcome);
+    // Whose sessions are unknown is for the owner alone
+    return callerId === targetUserId
+      ? { ...outcome.head, sessionUnknown: outcome.sessionUnknown }
+      : outcome.head;
   }
 
   /**
@@ -688,11 +628,12 @@ export class E2eeService {
   @Cron(CronExpression.EVERY_DAY_AT_5AM)
   async cleanWaitingDevices(): Promise<number> {
     const cutoff = new Date(Date.now() - WAITING_DEVICE_AGE_MS);
+    const old = {
+      status: E2eeDeviceStatus.WAITING,
+      OR: [{ lastUsedAt: null }, { lastUsedAt: { lt: cutoff } }],
+    };
     const candidates = await this.databaseService.e2eeDevice.findMany({
-      where: {
-        status: E2eeDeviceStatus.WAITING,
-        OR: [{ lastUsedAt: null }, { lastUsedAt: { lt: cutoff } }],
-      },
+      where: old,
       select: { id: true, userId: true, sessionId: true },
     });
     if (candidates.length === 0) return 0;
@@ -724,10 +665,11 @@ export class E2eeService {
         (row) =>
           row.sessionId === null || !live.has(`${row.userId}:${row.sessionId}`),
       )
-      .map((row) => row.id);
+      .map(({ userId, id }) => ({ userId, id }));
     if (drop.length === 0) return 0;
+    // The age again: a device may have registered since it was read
     await this.databaseService.e2eeDevice.deleteMany({
-      where: { id: { in: drop }, status: E2eeDeviceStatus.WAITING },
+      where: { AND: [old, { OR: drop }] },
     });
     this.logger.log(
       `Dropped ${drop.length} waiting device(s) whose session is gone`,
@@ -735,40 +677,98 @@ export class E2eeService {
     return drop.length;
   }
 
+  private async updateList(
+    tx: Prisma.TransactionClient,
+    listId: string,
+    list: e2ee.DeviceList,
+  ): Promise<void> {
+    await tx.e2eeDeviceList.update({
+      where: { id: listId },
+      data: {
+        entries: Uint8Array.from(list.bytes),
+        number: BigInt(list.head.number),
+        head: Uint8Array.from(e2ee.headBytes(list.head)),
+      },
+    });
+  }
+
+  /**
+   * End the sessions a list change ends, in its transaction: those of removed
+   * devices and, after starting over, all but the caller's.
+   */
+  private async listChanged(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    list: e2ee.DeviceList,
+    transitions: DeviceTransitions,
+    keepOnlySessionId?: string,
+  ): Promise<ListWriteOutcome> {
+    const ended = [...transitions.removedSessionIds];
+    for (const sessionId of transitions.removedSessionIds) {
+      await this.authService.revokeSessionInTransaction(tx, userId, sessionId);
+    }
+    if (keepOnlySessionId !== undefined) {
+      const current = await tx.refreshToken.findFirst({
+        where: {
+          userId,
+          familyId: keepOnlySessionId,
+          consumed: false,
+          expiresAt: { gt: new Date() },
+        },
+        select: { id: true },
+      });
+      const { otherFamilyIds } =
+        await this.authService.revokeAllOtherSessionsInTransaction(
+          tx,
+          userId,
+          current?.id,
+        );
+      ended.push(...otherFamilyIds);
+    }
+    return {
+      head: listHeadDto(userId, list),
+      changed: true,
+      addedDeviceIds: transitions.addedDeviceIds,
+      endedSessionIds: ended,
+      sessionUnknown: transitions.sessionUnknown,
+    };
+  }
+
+  /**
+   * What is left once the change is committed. Each step stands alone: a
+   * failing one is logged and the others still run.
+   */
   private async afterListWrite(
     userId: string,
-    sessionId: string | undefined,
     outcome: ListWriteOutcome,
   ): Promise<void> {
     if (!outcome.changed) return;
-    for (const deviceId of outcome.addedDeviceIds) {
-      this.emitDeviceEvent(userId, ServerEvents.E2EE_DEVICE_ADDED, deviceId);
-    }
-    for (const removedSessionId of outcome.sessionsToRevoke) {
+    const attempt = async (what: string, step: () => unknown) => {
       try {
-        await this.authService.revokeSession(userId, removedSessionId);
+        await step();
       } catch (error) {
         this.logger.warn(
-          `Could not end the session of a removed device of user ${userId}: ${error instanceof Error ? error.message : 'unknown error'}`,
+          `Could not ${what} of user ${userId}: ${error instanceof Error ? error.message : 'unknown error'}`,
         );
       }
-    }
-    await this.notifyListChanged(userId);
-    if (outcome.revokeOtherSessions && sessionId) {
-      try {
-        const currentTokenId = await this.authService.findLiveTokenIdOfSession(
+    };
+    if (outcome.endedSessionIds.length > 0) {
+      await attempt('revoke the access tokens of ended sessions', () =>
+        this.sessionRevocationService.revokeSessions(
           userId,
-          sessionId,
-        );
-        if (currentTokenId) {
-          await this.authService.revokeAllOtherSessions(userId, currentTokenId);
-        }
-      } catch (error) {
-        this.logger.warn(
-          `Could not end the other sessions of user ${userId}: ${error instanceof Error ? error.message : 'unknown error'}`,
-        );
-      }
+          outcome.endedSessionIds,
+          'SESSION_REVOKED',
+        ),
+      );
     }
+    for (const deviceId of outcome.addedDeviceIds) {
+      await attempt('announce an added device', () =>
+        this.emitDeviceEvent(userId, ServerEvents.E2EE_DEVICE_ADDED, deviceId),
+      );
+    }
+    await attempt('announce the changed list', () =>
+      this.notifyListChanged(userId),
+    );
     this.logger.log(
       `Device list of user ${userId} is at generation ${outcome.head.generation}, number ${outcome.head.number}`,
     );
@@ -792,20 +792,19 @@ export class E2eeService {
         select: { groupId: true },
       },
     );
-    if (groups.length === 0) return;
-    const others = await this.databaseService.directMessageGroupMember.findMany(
-      {
-        where: {
-          groupId: { in: groups.map((group) => group.groupId) },
-          userId: { not: userId },
-        },
-        select: { userId: true },
-      },
-    );
+    const others = groups.length
+      ? await this.databaseService.directMessageGroupMember.findMany({
+          where: {
+            groupId: { in: groups.map((group) => group.groupId) },
+            userId: { not: userId },
+          },
+          select: { userId: true },
+        })
+      : [];
+    // The person's own room too: their other devices show the list
     const rooms = [
-      ...new Set(others.map((member) => RoomName.user(member.userId))),
-    ];
-    if (rooms.length === 0) return;
+      ...new Set([userId, ...others.map((member) => member.userId)]),
+    ].map((id) => RoomName.user(id));
     this.websocketService.sendToRooms(rooms, ServerEvents.E2EE_LIST_CHANGED, {
       userId,
     });
@@ -839,12 +838,15 @@ export class E2eeService {
     sessionId: string,
     dto: CreateEeListDto,
   ): Promise<void> {
-    if (dto.password === undefined && dto.oidcFlow === undefined) {
+    // A null is no value: the password check must not get one
+    const password = dto.password ?? undefined;
+    const oidcFlow = dto.oidcFlow ?? undefined;
+    if (password === undefined && oidcFlow === undefined) {
       throw new BadRequestException(
         'A new device list needs your password or a recent provider sign-in',
       );
     }
-    if (dto.oidcFlow !== undefined && dto.proofNonce === undefined) {
+    if (oidcFlow !== undefined && !dto.proofNonce) {
       throw new BadRequestException('proofNonce is required with oidcFlow');
     }
     await proveItsYou(
@@ -855,8 +857,8 @@ export class E2eeService {
       },
       { userId, sessionId },
       {
-        password: dto.password,
-        oidcFlow: dto.oidcFlow,
+        password,
+        oidcFlow,
         nonce: dto.proofNonce ?? '',
         purpose: 'e2eeList',
       },
@@ -891,6 +893,61 @@ export class E2eeService {
     return read;
   }
 
+  /** The person's newest list, read and checked without a lock. */
+  private async readNewestList(
+    userId: string,
+  ): Promise<e2ee.DeviceList | null> {
+    const row = await this.databaseService.e2eeDeviceList.findFirst({
+      where: { userId },
+      orderBy: { generation: 'desc' },
+    });
+    return row ? this.readStoredList(userIdBytes(userId), row.entries) : null;
+  }
+
+  /**
+   * The locked row as a list: the one checked before the lock, unless the
+   * head moved since. Checking every signature is too slow to hold a lock.
+   */
+  private async lockedList(
+    user: e2ee.UserId,
+    row: LockedE2eeListRow,
+    checked: e2ee.DeviceList | null,
+  ): Promise<e2ee.DeviceList> {
+    return checked && e2ee.equal(e2ee.headBytes(checked.head), row.head)
+      ? checked
+      : this.readStoredList(user, row.entries);
+  }
+
+  /**
+   * What adding these entries to the stored list gives; null if it holds them
+   * all already.
+   * @throws ConflictException or BadRequestException if they don't fit it
+   */
+  private async planEntries(
+    userId: string,
+    stored: e2ee.DeviceList,
+    dto: AddEeListEntriesDto,
+    decoded: Uint8Array[],
+  ): Promise<{ continued: e2ee.DeviceList } | null> {
+    const conflict = () =>
+      listConflictException(userId, stored.generation, stored.head);
+    const storedCount = stored.head.number;
+    if (dto.generation !== stored.generation || dto.from > storedCount + 1) {
+      throw conflict();
+    }
+    const overlap = Math.min(decoded.length, storedCount - dto.from + 1);
+    for (let i = 0; i < overlap; i++) {
+      const expected = stored.entry(dto.from + i);
+      if (!expected || !e2ee.equal(expected, decoded[i])) throw conflict();
+    }
+    if (decoded.length <= overlap) return null;
+    const continued = await this.continueStored(stored, decoded.slice(overlap));
+    if ('outcome' in continued) {
+      throw this.refusalException(userId, stored, continued);
+    }
+    return { continued };
+  }
+
   private async continueStored(
     stored: e2ee.DeviceList,
     entries: Uint8Array[],
@@ -911,6 +968,22 @@ export class E2eeService {
       `Device list entries refused for user ${userId}: ${refusal.outcome} at step ${refusal.step}: ${refusal.reason}`,
     );
     return new BadRequestException(listRefusalMessage(refusal));
+  }
+
+  private async verifySessionProof(
+    user: e2ee.UserId,
+    sessionId: string,
+    role: 1 | 2,
+    signKey: e2ee.SignKey,
+    sealKey: e2ee.SealKey,
+    proof: Uint8Array,
+  ): Promise<void> {
+    const body = e2ee.sessionProofBody(user, sessionId, role, signKey, sealKey);
+    const result =
+      body && (await e2ee.verifySignature(signKey, 'session', body, proof));
+    if (!result?.ok) {
+      throw new BadRequestException('The proof does not fit this session');
+    }
   }
 
   private async verifyConsent(
@@ -951,7 +1024,7 @@ export class E2eeService {
   ): Promise<DeviceRow> {
     if (existing) {
       return tx.e2eeDevice.update({
-        where: { id: existing.id },
+        where: { userId_id: { userId: existing.userId, id: existing.id } },
         data: {
           role: data.role,
           signKey: Uint8Array.from(data.signKey),
@@ -978,228 +1051,100 @@ export class E2eeService {
     });
   }
 
-  private async applyNewList(
+  /**
+   * Bring the person's device rows up to what these entries say: added ones,
+   * or a whole list. Never names a session: only registering does.
+   * @param options.replacing - A whole list of a higher generation: rows of
+   *   the list before are replaced
+   */
+  private async applyEntries(
     tx: Prisma.TransactionClient,
     userId: string,
-    list: e2ee.DeviceList,
-    replacing: boolean,
-    sessionId?: string,
+    entries: readonly e2ee.ListEntry[],
+    options: { replacing?: boolean } = {},
   ): Promise<DeviceTransitions> {
     const existing = await tx.e2eeDevice.findMany({ where: { userId } });
-    const byId = new Map(existing.map((row) => [row.id, row]));
-    const consentById = new Map<string, Uint8Array>();
-    for (const entry of list.entries) {
-      const parsed = parseEntry(entry.bytes);
-      if (parsed.kind !== 2 || parsed.consent === null) continue;
-      const checked = e2ee.checkSignKey(parsed.subjectSign);
-      if (!checked.ok) continue;
-      const id = e2ee.bytesToUuid(await e2ee.deviceId(checked.key));
-      if (id) consentById.set(id, parsed.consent);
-    }
-
-    const activeIds = new Set<string>();
-    const addedDeviceIds: string[] = [];
-    const ownDeviceId =
-      sessionId && list.active.length === 1 && list.active[0].role === 'app'
-        ? e2ee.bytesToUuid(
-            await e2ee.deviceId(
-              checkSignKeyBytes(list.active[0].sign, 'sign key'),
-            ),
-          )
-        : null;
-    for (const active of list.active) {
-      const signChecked = e2ee.checkSignKey(active.sign);
-      const sealChecked = e2ee.checkSealKey(active.seal);
-      if (!signChecked.ok || !sealChecked.ok) continue;
-      const id = e2ee.bytesToUuid(await e2ee.deviceId(signChecked.key));
-      if (!id) continue;
-      activeIds.add(id);
-      const role = active.role === 'recovery' ? 2 : 1;
-      const consent = consentById.get(id) ?? null;
-      const old = byId.get(id);
-      const takesSession = id === ownDeviceId;
-      if (old) {
-        await tx.e2eeDevice.update({
-          where: { id },
-          data: {
-            role,
-            signKey: Uint8Array.from(signChecked.key),
-            sealKey: Uint8Array.from(sealChecked.key),
-            consent: consent ? Uint8Array.from(consent) : null,
-            status: E2eeDeviceStatus.LISTED,
-            ...(takesSession && !old.sessionId
-              ? { sessionId, lastUsedAt: new Date() }
-              : {}),
-          },
-        });
-        if (old.status !== E2eeDeviceStatus.LISTED) {
-          addedDeviceIds.push(id);
-        }
-      } else {
-        await tx.e2eeDevice.create({
-          data: {
-            id,
-            userId,
-            role,
-            signKey: Uint8Array.from(signChecked.key),
-            sealKey: Uint8Array.from(sealChecked.key),
-            consent: consent ? Uint8Array.from(consent) : null,
-            status: E2eeDeviceStatus.LISTED,
-            sessionId: takesSession ? sessionId : null,
-            lastUsedAt: takesSession ? new Date() : null,
-          },
-        });
-        addedDeviceIds.push(id);
-      }
-    }
-
-    for (const old of existing) {
-      if (activeIds.has(old.id)) continue;
-      if (replacing) {
-        if (
-          old.status === E2eeDeviceStatus.LISTED ||
-          old.status === E2eeDeviceStatus.REMOVED
-        ) {
-          await tx.e2eeDevice.update({
-            where: { id: old.id },
-            data: {
-              status: E2eeDeviceStatus.REPLACED,
-              consent: null,
-            },
-          });
-        } else if (old.status === E2eeDeviceStatus.WAITING) {
-          await tx.e2eeDevice.update({
-            where: { id: old.id },
-            data: { consent: null },
-          });
-        }
-      } else if (old.status === E2eeDeviceStatus.WAITING) {
-        await tx.e2eeDevice.update({
-          where: { id: old.id },
-          data: { consent: null },
-        });
-      }
-    }
-    return { addedDeviceIds, sessionsToRevoke: [] };
-  }
-
-  private async applyNewEntries(
-    tx: Prisma.TransactionClient,
-    userId: string,
-    entries: Uint8Array[],
-  ): Promise<DeviceTransitions> {
-    const existing = await tx.e2eeDevice.findMany({ where: { userId } });
-    const byId = new Map<string, DeviceRow>(
+    const before = new Map<string, DeviceRow>(
       existing.map((row) => [row.id, row]),
     );
-    const addedDeviceIds: string[] = [];
-    const sessionsToRevoke: string[] = [];
+    const after = new Map<string, DeviceState>();
+    const removedSessionIds: string[] = [];
+    const sessionUnknown: string[] = [];
 
-    for (const raw of entries) {
-      const parsed = parseEntry(raw);
-      const signChecked = e2ee.checkSignKey(parsed.subjectSign);
-      const sealChecked = e2ee.checkSealKey(parsed.subjectSeal);
-      if (!signChecked.ok || !sealChecked.ok) continue;
-      const id = e2ee.bytesToUuid(await e2ee.deviceId(signChecked.key));
-      if (!id) continue;
+    for (const entry of entries) {
+      const parsed = parseEntry(entry.bytes);
+      const sign = checkSignKeyBytes(parsed.subjectSign, 'sign key');
+      const seal = checkSealKeyBytes(parsed.subjectSeal, 'seal key');
+      const id = e2ee.bytesToUuid(await e2ee.deviceId(sign));
+      if (id === null) throw new Error('device id is not 16 bytes');
+      const old = before.get(id);
       const role = parsed.role === 2 ? 2 : 1;
-      const old = byId.get(id);
-      const signKey = Uint8Array.from(signChecked.key);
-      const sealKey = Uint8Array.from(sealChecked.key);
-
-      if (parsed.kind === 2) {
-        const consent = parsed.consent ? Uint8Array.from(parsed.consent) : null;
-        if (old) {
-          const updated = await tx.e2eeDevice.update({
-            where: { id },
-            data: {
-              role,
-              signKey,
-              sealKey,
-              consent,
-              status: E2eeDeviceStatus.LISTED,
-            },
-          });
-          byId.set(id, updated);
-        } else {
-          const created = await tx.e2eeDevice.create({
-            data: {
-              id,
-              userId,
-              role,
-              signKey,
-              sealKey,
-              consent,
-              status: E2eeDeviceStatus.LISTED,
-              sessionId: null,
-              lastUsedAt: null,
-            },
-          });
-          byId.set(id, created);
-        }
-        addedDeviceIds.push(id);
-      } else if (parsed.kind === 3) {
-        if (old) {
-          if (old.sessionId && role === 1) {
-            sessionsToRevoke.push(old.sessionId);
-          }
-          const updated = await tx.e2eeDevice.update({
-            where: { id },
-            data: {
-              role,
-              signKey,
-              sealKey,
-              status: E2eeDeviceStatus.REMOVED,
-            },
-          });
-          byId.set(id, updated);
-        } else {
-          const created = await tx.e2eeDevice.create({
-            data: {
-              id,
-              userId,
-              role,
-              signKey,
-              sealKey,
-              consent: null,
-              status: E2eeDeviceStatus.REMOVED,
-              sessionId: null,
-              lastUsedAt: null,
-            },
-          });
-          byId.set(id, created);
-        }
-      } else if (parsed.kind === 4) {
-        if (old) {
-          const updated = await tx.e2eeDevice.update({
-            where: { id },
-            data: {
-              role,
-              signKey,
-              sealKey,
-              consent: null,
-              status: E2eeDeviceStatus.LISTED,
-            },
-          });
-          byId.set(id, updated);
-        } else {
-          const created = await tx.e2eeDevice.create({
-            data: {
-              id,
-              userId,
-              role,
-              signKey,
-              sealKey,
-              consent: null,
-              status: E2eeDeviceStatus.LISTED,
-              sessionId: null,
-              lastUsedAt: null,
-            },
-          });
-          byId.set(id, created);
+      const removed = parsed.kind === 3;
+      after.set(id, {
+        role,
+        signKey: Uint8Array.from(sign),
+        sealKey: Uint8Array.from(seal),
+        // A removal keeps the row's consent; an add brings its own
+        consent: removed
+          ? (after.get(id)?.consent ?? old?.consent ?? null)
+          : parsed.consent,
+        status: removed ? E2eeDeviceStatus.REMOVED : E2eeDeviceStatus.LISTED,
+      });
+      if (removed && role === 1) {
+        if (old?.sessionId) removedSessionIds.push(old.sessionId);
+        else if (old?.status !== E2eeDeviceStatus.REMOVED) {
+          sessionUnknown.push(id);
         }
       }
     }
-    return { addedDeviceIds, sessionsToRevoke };
+
+    const created: Prisma.E2eeDeviceCreateManyInput[] = [];
+    const addedDeviceIds: string[] = [];
+    for (const [id, state] of after) {
+      const old = before.get(id);
+      const data = {
+        ...state,
+        consent: state.consent ? Uint8Array.from(state.consent) : null,
+      };
+      if (old) {
+        await tx.e2eeDevice.update({
+          where: { userId_id: { userId, id } },
+          data,
+        });
+      } else {
+        created.push({ id, userId, ...data });
+      }
+      if (
+        state.status === E2eeDeviceStatus.LISTED &&
+        old?.status !== E2eeDeviceStatus.LISTED
+      ) {
+        addedDeviceIds.push(id);
+      }
+    }
+    if (created.length > 0) {
+      await tx.e2eeDevice.createMany({ data: created });
+    }
+
+    // Rows the entries don't speak of
+    const untouched = { userId, id: { notIn: [...after.keys()] } };
+    if (options.replacing) {
+      await tx.e2eeDevice.updateMany({
+        where: {
+          ...untouched,
+          status: {
+            in: [E2eeDeviceStatus.LISTED, E2eeDeviceStatus.REMOVED],
+          },
+        },
+        data: { status: E2eeDeviceStatus.REPLACED, consent: null },
+      });
+    }
+    // A consent was made for one list; a new one needs a new consent
+    if (entries[0]?.number === 1) {
+      await tx.e2eeDevice.updateMany({
+        where: { ...untouched, status: E2eeDeviceStatus.WAITING },
+        data: { consent: null },
+      });
+    }
+    return { addedDeviceIds, removedSessionIds, sessionUnknown };
   }
 }

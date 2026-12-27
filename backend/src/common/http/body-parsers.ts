@@ -1,4 +1,6 @@
 import type { NestExpressApplication } from '@nestjs/platform-express';
+import { json, type NextFunction, type Request, type Response } from 'express';
+import { E2EE_MAX_LIST_REQUEST_BYTES } from '@/e2ee/e2ee.constants';
 
 /**
  * The content type LiveKit sends its webhooks with. It isn't
@@ -16,6 +18,20 @@ export const LIVEKIT_WEBHOOK_CONTENT_TYPE = 'application/webhook+json';
  * (LiveKit's protojson output varies its whitespace).
  */
 export function configureBodyParsers(app: NestExpressApplication): void {
+  // A whole device list is larger than the usual JSON limit. This route's
+  // parser comes first; the general one then leaves the parsed body alone.
+  const listParser = json({
+    limit: E2EE_MAX_LIST_REQUEST_BYTES,
+    inflate: false,
+  });
+  app.use(
+    '/api/e2ee/lists',
+    (req: Request, res: Response, next: NextFunction) => {
+      // The route itself, not what lies under it
+      if (req.method === 'POST' && req.path === '/') listParser(req, res, next);
+      else next();
+    },
+  );
   // This replaces Nest's default JSON parser (it skips its own once a JSON
   // parser is registered), so it must cover application/json as well.
   // `inflate: false` rejects any compressed request body (gzip, deflate,

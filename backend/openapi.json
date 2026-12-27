@@ -18372,6 +18372,10 @@
             "type": "string",
             "description": "The device's X25519 seal key, base64url without padding."
           },
+          "proof": {
+            "type": "string",
+            "description": "The device's own signature for this session, base64url without padding (64 bytes, 86 characters): its sign key signs, under the label `session`, user id || session id || role || suite || sign key || seal key."
+          },
           "consent": {
             "type": "string",
             "description": "Its consent for the current list, base64url without padding (64 bytes, 86 characters). Required unless the list already lists this device with these keys."
@@ -18379,7 +18383,8 @@
         },
         "required": [
           "signKey",
-          "sealKey"
+          "sealKey",
+          "proof"
         ]
       },
       "CreateEeListDto": {
@@ -18387,7 +18392,7 @@
         "properties": {
           "entries": {
             "type": "string",
-            "maxLength": 3167574,
+            "maxLength": 524288,
             "description": "The whole list: all entries one after another, base64url without padding."
           },
           "password": {
@@ -18427,6 +18432,13 @@
           "head": {
             "type": "string",
             "description": "The 40-byte head, base64url without padding."
+          },
+          "sessionUnknown": {
+            "description": "Only in the answer to the list’s owner: ids of app devices these entries removed for which no session was known, so none was ended.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": [
