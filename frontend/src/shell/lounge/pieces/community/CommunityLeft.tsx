@@ -35,6 +35,7 @@ import { useChannelActions } from './useChannelActions';
 import { VoiceRoomCardConnected } from './VoiceRoomCard';
 import { useLeaveCommunityConfirm } from './leaveCommunity';
 import { useEntranceSoundDialog } from './useEntranceSoundDialog';
+import { useHasOwnEntrance } from '../../../../data/entranceSound';
 
 export interface CommunityLeftProps {
   communityId: string;
@@ -140,13 +141,15 @@ export function CommunityLeft({ communityId, channelId }: CommunityLeftProps): J
   const toasts = useToasts();
   const onMarkReadFailure = useCallback((message: string) => toasts.show({ tone: 'danger', message }), [toasts]);
   const { unread: anyUnread, markRead } = useMarkCommunityRead(communityId, onMarkReadFailure);
+  const hasEntrance = useHasOwnEntrance(communityId);
   const actions = useMemo<CommunityAction[]>(
     () => [
-      ...(canLeave ? (['markRead', 'entrance'] as const) : []),
+      ...(canLeave ? (['markRead'] as const) : []),
+      ...(canLeave && hasEntrance ? (['entrance'] as const) : []),
       ...(canOpenSettings ? (['settings'] as const) : []),
       ...(canLeave ? (['leave'] as const) : []),
     ],
-    [canOpenSettings, canLeave],
+    [canOpenSettings, canLeave, hasEntrance],
   );
   const { open: openEntrance, element: entranceDialog } = useEntranceSoundDialog(communityId);
   const onAction = useCallback(

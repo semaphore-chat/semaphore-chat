@@ -4,9 +4,10 @@
  *
  * Headless: no UI imports (see the `src/data` lint block in eslint.config.js).
  */
-import { useCallback } from 'react';
+import { useCallback, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  communityControllerFindAllMineOptions,
   soundboardControllerGetEntranceSoundOptions,
   soundboardControllerGetEntranceSoundQueryKey,
   soundboardControllerSetEntranceSoundMutation,
@@ -53,6 +54,17 @@ export function entranceState({ loading, failed, allowed, soundCount, soundDelet
   return soundDeleted ? 'deleted' : 'ready';
 }
 
+/**
+ * Whether you have an entrance sound to pick in this community: the server keeps it with your membership, so an owner
+ * who is not a member has none. Everyone else who can see the community is a member.
+ */
+export function useHasOwnEntrance(communityId: string | null): boolean {
+  const { user } = useCurrentUser();
+  const owner = user?.role === 'OWNER';
+  const mine = useQuery({ ...communityControllerFindAllMineOptions(), enabled: owner && communityId !== null });
+  return !owner || (mine.data?.some((community) => community?.id === communityId) ?? false);
+}
+
 export interface EntranceSound {
   state: EntranceState;
   communityName: string;
@@ -73,26 +85,39 @@ export function useEntranceSound(communityId: string, enabled: boolean): Entranc
   const { user } = useCurrentUser();
   const roles = useMyRolesForCommunity(communityId);
   const choice = useQuery({ ...soundboardControllerGetEntranceSoundOptions({ path: { communityId } }), enabled });
-  const { sounds, query: list } = useCommunitySounds(communityId, { enabled });
-
   const owner = user?.role === 'OWNER';
   const held = new Set<string>(roles.data?.roles.flatMap((role) => role.actions) ?? []);
   const mayList = owner || held.has(RBAC_ACTIONS.READ_SOUNDBOARD_SOUND);
   const allowed = owner || (mayList && held.has(RBAC_ACTIONS.SPEAK));
+  // Not asked for without the right: a refusal would be cached, and read as a failure once the right is back.
+  const { sounds, query: list } = useCommunitySounds(communityId, { enabled: enabled && mayList });
 
   const queryKey = soundboardControllerGetEntranceSoundQueryKey({ path: { communityId } });
+  const mutationKey = ['entrance-sound', communityId];
+  // What the server holds, as far as the picks in flight have told: where the dialog ends after the last of them.
+  const confirmed = useRef<EntranceSoundDto | undefined>(undefined);
+  // The one settling still counts as running.
+  const isLastPick = () => queryClient.isMutating({ mutationKey }) === 1;
   const save = useMutation({
     ...soundboardControllerSetEntranceSoundMutation(),
+    mutationKey,
     // One at a time: a second pick waits for the first, so the server ends at the last one.
     scope: { id: `entrance-sound-${communityId}` },
     onMutate: async ({ body }) => {
+      if (isLastPick()) confirmed.current = queryClient.getQueryData<EntranceSoundDto>(queryKey);
       await queryClient.cancelQueries({ queryKey });
-      const before = queryClient.getQueryData<EntranceSoundDto>(queryKey);
       queryClient.setQueryData<EntranceSoundDto>(queryKey, { communityId, soundId: body.soundId, soundDeleted: false });
-      return { before };
     },
-    onError: (_error, _variables, context) => {
-      queryClient.setQueryData(queryKey, context?.before);
+    onSuccess: async (saved) => {
+      confirmed.current = saved;
+      if (!isLastPick()) return;
+      await queryClient.cancelQueries({ queryKey });
+      queryClient.setQueryData(queryKey, saved);
+    },
+    onError: () => {
+      // A newer pick is waiting: it decides what shows.
+      if (!isLastPick()) return;
+      queryClient.setQueryData(queryKey, confirmed.current);
       void queryClient.invalidateQueries({ queryKey });
     },
   });
