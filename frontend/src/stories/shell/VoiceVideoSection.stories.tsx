@@ -39,6 +39,8 @@ const HIDDEN_LABELS = {
 const BASE: VoiceVideoSectionViewProps = {
   soundboardVolume: 70,
   onSetSoundboardVolume: () => undefined,
+  entranceSoundsOn: true,
+  onSetEntranceSoundsOn: noop,
   inputs: INPUTS,
   outputs: OUTPUTS,
   cameras: CAMERAS,
@@ -100,6 +102,9 @@ export const FullLight = () => <Section mode="light" />;
 
 /** Names hidden until the microphone is granted: the line, Allow microphone, and kind-numbered devices. */
 export const NoLabels = () => <Section labelled={false} {...HIDDEN_LABELS} />;
+
+/** "Play entrance sounds" switched off. */
+export const EntranceSoundsOff = () => <Section entranceSoundsOn={false} />;
 
 /** A browser without `setSinkId` (Safari, Firefox): no Speakers picker. */
 export const NoOutputSupport = () => <Section outputSupported={false} />;

@@ -100,7 +100,7 @@ describe("a community icon's actions on the dock", () => {
     const { user } = renderDock();
     await screen.findByRole('link', { name: 'Lumen Studio, new messages' });
     const menu = await openMenu(/^Lumen Studio/, 'Lumen Studio');
-    expect(items(menu)).toEqual(['Mark as read', 'Leave community']);
+    expect(items(menu)).toEqual(['Mark as read', 'Entrance sound', 'Leave community']);
     await user.click(within(menu).getByRole('menuitem', { name: 'Mark as read' }));
     expect(mocks.markRead).toHaveBeenCalledWith(expect.anything(), 'c-2');
     expect(path).toBe('/community/c-1');
@@ -126,7 +126,7 @@ describe("a community icon's actions on the dock", () => {
     mocks.permissions = new Set(['CREATE_INVITE']);
     const { user } = renderDock();
     let menu = await openMenu(/^Lumen Studio/, 'Lumen Studio');
-    expect(items(menu)).toEqual(['Mark as read', 'Invite people', 'Community settings', 'Leave community']);
+    expect(items(menu)).toEqual(['Mark as read', 'Invite people', 'Entrance sound', 'Community settings', 'Leave community']);
     await user.click(within(menu).getByRole('menuitem', { name: 'Invite people' }));
     await waitFor(() => expect(path).toBe('/community/c-2/settings/invites'));
     menu = await openMenu(/^Lumen Studio/, 'Lumen Studio');

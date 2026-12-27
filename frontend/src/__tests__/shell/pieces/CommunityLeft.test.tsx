@@ -39,6 +39,7 @@ const mocks = vi.hoisted(() => ({
   notice: null as unknown,
   activeCall: null as null | { communityId: string | null; leave: () => void },
   touch: false,
+  role: 'USER',
 }));
 vi.mock('../../../data/touchFirst', () => ({ useTouchFirst: () => mocks.touch }));
 vi.mock('../../../hooks/useVoiceConnection', () => ({
@@ -69,7 +70,7 @@ vi.mock('../../../data/members', async (importOriginal) => ({
   useCommunityPresence: () => ({ data: mocks.aroundCount === null ? undefined : { onlineCount: mocks.aroundCount } }),
 }));
 vi.mock('../../../hooks/useCurrentUser', () => ({
-  useCurrentUser: () => ({ user: { id: 'u-alexk', username: 'alexk', displayName: null, avatarUrl: null, status: 'chilling' } }),
+  useCurrentUser: () => ({ user: { id: 'u-alexk', username: 'alexk', displayName: null, avatarUrl: null, status: 'chilling', role: mocks.role } }),
 }));
 vi.mock('../../../hooks/useAuthenticatedImage', () => ({ useAuthenticatedImage: () => ({ blobUrl: null }) }));
 const mockPlaySound = vi.fn();
@@ -223,6 +224,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  mocks.role = 'USER';
   // Module state: a failed test must not leak noted voice ids or a pending join into the next one.
   forgetVoiceChannels();
   act(() => setPendingVoiceJoin(null));
@@ -242,7 +244,23 @@ describe('CommunityLeft (connected)', () => {
     expect(screen.getByText('9 online')).toBeInTheDocument();
     await user.click(await screen.findByRole('button', { name: 'Couch Co-op, community menu' }));
     const menu = await screen.findByRole('menu', { name: 'Couch Co-op menu' });
-    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Mark all as read', 'Leave community']);
+    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Mark all as read', 'Entrance sound', 'Leave community']);
+  });
+
+  it.each([
+    { name: 'in it', mine: [{ id: 'c-1', name: 'Couch Co-op' }], items: ['Mark all as read', 'Entrance sound', 'Leave community'] },
+    { name: 'not a member', mine: [{ id: 'other', name: 'Other' }], items: ['Mark all as read', 'Leave community'] },
+  ])('a server owner $name: Entrance sound only with a membership to keep it with', async ({ mine, items }) => {
+    mocks.role = 'OWNER';
+    serve();
+    let asked = false;
+    server.use(http.get(`${BASE}/api/community/mine`, () => ((asked = true), HttpResponse.json(mine))));
+    const { user } = renderLeft();
+    await screen.findByRole('heading', { name: 'Couch Co-op', level: 2 });
+    await waitFor(() => expect(asked).toBe(true));
+    await user.click(await screen.findByRole('button', { name: 'Couch Co-op, community menu' }));
+    const menu = await screen.findByRole('menu', { name: 'Couch Co-op menu' });
+    await waitFor(() => expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(items));
   });
 
   it('only the channels the server returned: a private channel the user is not in never shows', async () => {
@@ -267,7 +285,7 @@ describe('CommunityLeft (connected)', () => {
     expect(button).toHaveAttribute('aria-expanded', 'false');
     await user.click(button);
     const menu = await screen.findByRole('menu', { name: 'Couch Co-op menu' });
-    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Mark all as read', 'Community settings', 'Leave community']);
+    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Mark all as read', 'Entrance sound', 'Community settings', 'Leave community']);
     await user.click(within(menu).getByRole('menuitem', { name: 'Community settings' }));
     await waitFor(() => expect(location).toBe('/community/c-1/settings'));
   });

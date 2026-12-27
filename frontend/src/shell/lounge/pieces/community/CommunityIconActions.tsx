@@ -1,6 +1,6 @@
 /**
  * A community icon's actions on the dock (right-click, long press, the context-menu key), as Discord's server
- * menu: Mark as read, Invite people, Community settings, Leave community. The last two are the header menu's
+ * menu: Mark as read, Invite people, Entrance sound, Community settings, Leave community. The last three are the header menu's
  * (`CommunityHeader`), with the same gates. A kit Menu at the cursor (or beside the icon for the keyboard); a
  * Sheet where the device is touch-first, as a channel row's actions are.
  *
@@ -14,12 +14,15 @@ import { useTouchFirst } from '../../../../data/touchFirst';
 import { useMarkCommunityRead } from '../../../../hooks/useMarkCommunityRead';
 import { communitySettingsPath } from '../../../loungeRoutes';
 import { LEAVE_LABEL, useLeaveCommunityConfirm } from './leaveCommunity';
+import { ENTRANCE_TITLE } from '../../../../data/entranceSound';
+import { useEntranceSoundDialog } from './useEntranceSoundDialog';
 
-export type CommunityIconAction = 'markRead' | 'invite' | 'settings' | 'leave';
+export type CommunityIconAction = 'markRead' | 'invite' | 'entrance' | 'settings' | 'leave';
 
 const ACTION: Record<CommunityIconAction, { label: string; icon: IconName; tone?: 'danger' }> = {
   markRead: { label: 'Mark as read', icon: 'Check' },
   invite: { label: 'Invite people', icon: 'UserPlus' },
+  entrance: { label: ENTRANCE_TITLE, icon: 'Music' },
   settings: { label: 'Community settings', icon: 'Settings' },
   leave: { label: LEAVE_LABEL, icon: 'LogOut', tone: 'danger' },
 };
@@ -112,9 +115,11 @@ export function CommunityIconActions({ target, open, onClose, elsewhere }: Commu
   const onFailure = useCallback((message: string) => toasts.show({ tone: 'danger', message }), [toasts]);
   const { unread, markRead } = useMarkCommunityRead(communityId, onFailure);
   const leave = useLeaveCommunityConfirm(communityId, name, { stay: elsewhere });
+  const entrance = useEntranceSoundDialog(communityId);
   const actions: CommunityIconAction[] = [
     'markRead',
     ...(access.sections.invites ? (['invite'] as const) : []),
+    'entrance',
     ...(hasCommunitySettings(access) ? (['settings'] as const) : []),
     'leave',
   ];
@@ -131,10 +136,12 @@ export function CommunityIconActions({ target, open, onClose, elsewhere }: Commu
         onAction={(action) => {
           if (action === 'markRead') markRead();
           else if (action === 'leave') leave.request();
+          else if (action === 'entrance') entrance.open();
           else startTransition(() => void navigate(communitySettingsPath(communityId, action === 'invite' ? 'invites' : undefined)));
         }}
       />
       {leave.dialog}
+      {entrance.element}
     </>
   );
 }
