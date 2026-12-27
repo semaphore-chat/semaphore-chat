@@ -21,7 +21,7 @@
 use std::convert::Infallible;
 use std::fmt;
 
-use semaphore_e2ee::rules::{Event, LoadError, State, Status};
+use semaphore_e2ee::rules::{Answer, Event, LoadError, State, Status};
 use semaphore_e2ee::{DeviceId, SealSecret, SigningKey, base64url, from_base64url};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
@@ -292,6 +292,22 @@ impl Device {
     /// had.
     pub fn keys(&self) -> Option<&Pair> {
         self.secret.as_ref()?.pair_of(&self.state)
+    }
+
+    /// Applies `event` to the state in memory. Nothing is stored until [`save`] is carried out.
+    pub fn apply(&mut self, event: Event) -> Answer {
+        match self
+            .state
+            .clone()
+            .apply(event)
+            .save(|_, _, _| Ok::<_, Infallible>(()))
+        {
+            Ok((state, answer)) => {
+                self.state = state;
+                answer
+            }
+            Err((_, never)) => match never {},
+        }
     }
 
     pub fn old_keys(&self) -> &[OldKey] {

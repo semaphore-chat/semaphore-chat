@@ -1,0 +1,1308 @@
+//! The engine of this device: it keeps the keys and the device list right by carrying out the
+//! tasks of the rules, which decide everything.
+//!
+//! Nothing is acted on, and nothing is sent that depends on it, before the state it came from is
+//! stored. After a write that failed, what is in memory is dropped and the account is opened again.
+//!
+//! At most one call to the server and one to the secret store are under way, so a secret store
+//! waiting for its unlock prompt stops only what needs the keys. What a call brings is applied to
+//! the state as it is then. Ending a run drops it where it is: the order of the writes makes any
+//! stop safe, and a file write that has begun finishes by itself.
+//!
+//! Never logged: keys, the state, ids, names.
+
+use std::collections::HashMap;
+use std::future::{Future, pending, poll_fn};
+use std::pin::Pin;
+use std::sync::Arc;
+use std::task::Poll;
+use std::time::Duration;
+
+use semaphore_e2ee::rules::{Action, Event, ListFact, State, Status, StoppedBy, Task};
+use semaphore_e2ee::{List, Outcome, Role, SessionId, UserId, base64url, from_base64url};
+use semaphore_wire::types as wire;
+use serde_json::{Value, json};
+use tokio::sync::watch;
+use tokio::time::{Instant, sleep_until, timeout};
+
+use super::Counts;
+use super::account::{self, Device, Opening, Pair, Plan, Registered, Stop};
+use super::store::{Account, E2eeAccountStore, E2eeStore, ExecuteError, StoreError, execute};
+use crate::Core;
+use crate::backend::{Backend, E2eeCallError, E2eeSession};
+use crate::lifecycle::ConnectionState;
+use crate::model::{E2eeDevice, E2eePhase, E2eeStopped, E2eeUnavailable, E2eeView, SessionState};
+
+/// The pauses before trying again. After the last one, only something new tries again.
+const PAUSES: [u64; 6] = [1, 2, 5, 15, 60, 300];
+/// The longest one call to the server may take.
+const CALL_LIMIT: Duration = Duration::from_secs(45);
+
+type Pending<T> = Pin<Box<dyn Future<Output = T> + Send>>;
+
+/// Whose run this is: another session, or another account, ends it.
+#[derive(Clone, PartialEq, Eq)]
+struct Key {
+    epoch: u64,
+    session: E2eeSession,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum RetryKey {
+    Settings,
+    Lock,
+    Open,
+    Sync,
+    SignIn,
+    Task(u64),
+}
+
+/// Attempts and when the next is due; `None` for only after something new.
+#[derive(Default)]
+struct Retries(HashMap<RetryKey, (usize, Option<Instant>)>);
+
+impl Retries {
+    fn due(&self, key: RetryKey) -> bool {
+        self.0
+            .get(&key)
+            .is_none_or(|(_, due)| due.is_some_and(|due| due <= Instant::now()))
+    }
+
+    fn fail(&mut self, key: RetryKey) {
+        let entry = self.0.entry(key).or_default();
+        entry.0 += 1;
+        entry.1 = PAUSES
+            .get(entry.0 - 1)
+            .map(|secs| Instant::now() + Duration::from_secs(*secs));
+    }
+
+    fn hold(&mut self, key: RetryKey) {
+        self.0.insert(key, (0, None));
+    }
+
+    fn done(&mut self, key: RetryKey) {
+        self.0.remove(&key);
+    }
+
+    fn next(&self) -> Option<Instant> {
+        let now = Instant::now();
+        self.0
+            .values()
+            .filter_map(|(_, due)| *due)
+            .filter(|due| *due > now)
+            .min()
+    }
+}
+
+/// Which tasks each one waits for while they are in the list; every other task passes.
+fn waits_for(task: &Action, other: &Action) -> bool {
+    use Action as A;
+    match task {
+        // On the way out, in this order.
+        A::DeleteKeys => matches!(other, A::RemoveSelf),
+        A::EndSession { .. } => matches!(other, A::RemoveSelf | A::DeleteKeys),
+        A::DeleteState => matches!(other, A::RemoveSelf | A::DeleteKeys | A::EndSession { .. }),
+        // Nothing is sent or read for keys that are about to be replaced.
+        A::StartList { .. } | A::FetchNote | A::AddEntry { .. } | A::WriteNote { .. } => {
+            matches!(other, A::NewKeys { .. })
+        }
+        A::Register { .. } => matches!(other, A::NewKeys { .. } | A::StartList { .. }),
+        _ => false,
+    }
+}
+
+/// Whether this engine carries such a task out; the others stay in the list.
+fn has_runner(action: &Action, own: &str) -> bool {
+    match action {
+        Action::FetchLists { .. }
+        | Action::Register { .. }
+        | Action::NewKeys { .. }
+        | Action::DeleteKeys
+        | Action::DeleteState => true,
+        Action::StartList { proof, .. } => !proof,
+        Action::EndSession { device } => device == own,
+        _ => false,
+    }
+}
+
+/// A task's kind, for the log: its content holds ids.
+fn kind(action: &Action) -> &'static str {
+    match action {
+        Action::FetchLists { .. } => "fetch_lists",
+        Action::Register { .. } => "register",
+        Action::StartList { .. } => "start_list",
+        Action::EndSession { .. } => "end_session",
+        _ => "other",
+    }
+}
+
+/// What a refusal means.
+enum Refusal {
+    /// No answer, or one to try again later.
+    Retry,
+    /// The server says it has no encrypted chats.
+    Off,
+    Failed(String),
+}
+
+fn refusal(error: &E2eeCallError) -> Refusal {
+    match error {
+        E2eeCallError::SessionChanged => Refusal::Retry,
+        E2eeCallError::Failed { status, code } => match (*status, code.as_deref()) {
+            (_, Some("E2EE_OFF")) => Refusal::Off,
+            (None | Some(401 | 429 | 500..), _) => Refusal::Retry,
+            (Some(status), code) => {
+                Refusal::Failed(code.map_or_else(|| status.to_string(), str::to_owned))
+            }
+        },
+    }
+}
+
+/// What a call to the server brought.
+enum Answered {
+    Me(Result<wire::EeMeResponseDto, E2eeCallError>),
+    Lists {
+        task: u64,
+        user: String,
+        result: Result<Vec<wire::EeDeviceListDto>, E2eeCallError>,
+    },
+    /// `task` is `None` for registering again after a sign-in.
+    Registered {
+        task: Option<u64>,
+        registered: Registered,
+        result: Result<(), E2eeCallError>,
+    },
+    Created {
+        task: u64,
+        result: Result<(), E2eeCallError>,
+    },
+    Ended {
+        task: u64,
+        result: Result<(), E2eeCallError>,
+    },
+}
+
+impl Answered {
+    fn session_changed(&self) -> bool {
+        let error = match self {
+            Self::Me(result) => result.as_ref().err(),
+            Self::Lists { result, .. } => result.as_ref().err(),
+            Self::Registered { result, .. }
+            | Self::Created { result, .. }
+            | Self::Ended { result, .. } => result.as_ref().err(),
+        };
+        error == Some(&E2eeCallError::SessionChanged)
+    }
+}
+
+/// What a call to the secret store brought.
+enum Kept {
+    Secret(Result<Option<String>, StoreError>),
+    Written(Result<Option<Box<Device>>, ExecuteError>),
+}
+
+async fn answered<T>(
+    call: impl Future<Output = Result<T, E2eeCallError>>,
+) -> Result<T, E2eeCallError> {
+    timeout(CALL_LIMIT, call)
+        .await
+        .unwrap_or(Err(E2eeCallError::Failed {
+            status: None,
+            code: None,
+        }))
+}
+
+async fn finished<T>(slot: &mut Option<Pending<T>>) -> T {
+    match slot {
+        Some(call) => {
+            let result = call.await;
+            *slot = None;
+            result
+        }
+        None => pending().await,
+    }
+}
+
+/// Lets the core's other work in, between two long checks.
+async fn give_way() {
+    let mut given = false;
+    poll_fn(|context| {
+        if given {
+            Poll::Ready(())
+        } else {
+            given = true;
+            context.waker().wake_by_ref();
+            Poll::Pending
+        }
+    })
+    .await;
+}
+
+async fn at(due: Option<Instant>) {
+    match due {
+        Some(due) => sleep_until(due).await,
+        None => pending().await,
+    }
+}
+
+fn user_id(text: &str) -> Option<UserId> {
+    uuid::Uuid::parse_str(text)
+        .ok()
+        .map(|id| UserId::new(id.into_bytes()))
+}
+
+/// The server's lists of a user, read. `Err` if the newest does not pass, with whether it is too
+/// new: a bad older one says nothing about the newest and is left out.
+async fn read_lists(user: &str, rows: &[(u64, &str)]) -> Result<Vec<List>, bool> {
+    let newest = rows.iter().map(|row| row.0).max();
+    let Some(user) = user_id(user) else {
+        return Err(false);
+    };
+    let mut lists = Vec::new();
+    for (generation, entries) in rows {
+        let read = from_base64url(entries)
+            .ok_or(None)
+            .and_then(|bytes| List::read(user, &bytes).map_err(Some));
+        match read {
+            Ok(list) => lists.push(list),
+            Err(error) => {
+                let too_new = error.is_some_and(|error| error.outcome() == Outcome::TooNew);
+                log::warn!("e2ee: a device list was refused (too new: {too_new})");
+                if Some(*generation) == newest {
+                    return Err(too_new);
+                }
+            }
+        }
+        give_way().await;
+    }
+    Ok(lists)
+}
+
+/// A hash as the rules write it.
+fn mark(list: &List) -> Option<String> {
+    let hash = list.hash_at(1)?;
+    Some(base64url(hash.as_bytes()))
+}
+
+/// One account's run.
+struct Run<'a> {
+    core: &'a Core,
+    backend: Arc<dyn Backend>,
+    key: &'a Key,
+    who: Account,
+    store: Arc<dyn E2eeAccountStore>,
+    /// The session a task of this account ended: nothing more is done in it.
+    ended: &'a mut Option<String>,
+    signals: watch::Receiver<Counts>,
+    nudges: u64,
+
+    device: Option<Device>,
+    /// The secret has not answered yet: `device` is the file's state without keys.
+    waiting_for_keys: bool,
+    held: Option<Stop>,
+    /// Why there is no device.
+    problem: Option<E2eeUnavailable>,
+    /// The secret store is not to be asked again in this run.
+    secret_off: bool,
+
+    /// My lists as the server last gave them.
+    lists: Vec<List>,
+    /// The session of each of my devices, as the server last said.
+    sessions: HashMap<String, Option<String>>,
+    need_sync: bool,
+    sign_in_refused: bool,
+    /// The server answered that it has no encrypted chats.
+    off: bool,
+    retries: Retries,
+    server: Option<Pending<Answered>>,
+    secret: Option<Pending<Kept>>,
+}
+
+impl Run<'_> {
+    async fn run(mut self) {
+        while !self.off {
+            let nudges = self.signals.borrow_and_update().nudges;
+            if nudges != self.nudges {
+                self.nudges = nudges;
+                self.need_sync = true;
+                self.sign_in_refused = false;
+                self.retries = Retries::default();
+            }
+            let suspended = self
+                .core
+                .read(|state| state.connection == ConnectionState::Suspended);
+            if !suspended && self.ended.as_ref() != Some(&self.key.session.session) {
+                while !self.off && self.step().await {}
+            }
+            self.publish();
+            if self.off {
+                break;
+            }
+            let next = self.retries.next();
+            tokio::select! {
+                brought = finished(&mut self.server) => self.apply_answer(brought).await,
+                brought = finished(&mut self.secret) => self.apply_kept(brought).await,
+                changed = self.signals.changed() => if changed.is_err() {
+                    return;
+                },
+                () = at(next) => {}
+            }
+        }
+    }
+
+    // The store
+
+    /// Forgets what is in memory, so that the account is opened again.
+    fn forget(&mut self) {
+        self.device = None;
+        self.waiting_for_keys = false;
+        self.held = None;
+        self.lists.clear();
+        self.sessions.clear();
+        self.server = None;
+        self.secret = None;
+    }
+
+    fn write_failed(&mut self, error: ExecuteError) {
+        self.forget();
+        log::warn!("e2ee: a write failed ({error})");
+        self.problem = Some(match error {
+            ExecuteError::KeysUnreadable | ExecuteError::Store(StoreError::Locked) => {
+                self.secret_off = true;
+                E2eeUnavailable::KeysUnreadable
+            }
+            ExecuteError::Store(_) => E2eeUnavailable::CannotSave,
+        });
+        self.retries.fail(RetryKey::Open);
+    }
+
+    /// Carries out a plan that writes only the file. False if it failed.
+    async fn commit(&mut self, plan: Plan) -> bool {
+        match execute(&*self.store, plan).await {
+            Ok(device) => {
+                self.device = device;
+                true
+            }
+            Err(error) => {
+                self.write_failed(error);
+                false
+            }
+        }
+    }
+
+    /// Applies an event to the newest state and stores it. False if nothing was stored.
+    async fn change(&mut self, event: Event) -> bool {
+        let Some(mut next) = self.device.clone() else {
+            return false;
+        };
+        let _answer = next.apply(event);
+        let stored = self.commit(account::save(next)).await;
+        if stored {
+            // Only now: what fails again and again has to reach the end of its pauses.
+            self.retries.done(RetryKey::Open);
+        }
+        stored
+    }
+
+    /// Writes a plan that goes to the secret store, which may wait for its user.
+    fn write_keys(&mut self, plan: Plan) {
+        let store = self.store.clone();
+        self.secret = Some(Box::pin(async move {
+            Kept::Written(execute(&*store, plan).await.map(|d| d.map(Box::new)))
+        }));
+    }
+
+    fn make_keys(&mut self, keep_old: bool) {
+        let plan = Pair::random().ok().and_then(|pair| {
+            account::new_keys(&self.who, self.device.as_ref(), pair, keep_old).ok()
+        });
+        match plan {
+            Some(plan) => self.write_keys(plan),
+            None => {
+                log::warn!("e2ee: new keys could not be made");
+                self.problem = Some(E2eeUnavailable::CannotSave);
+                self.retries.hold(RetryKey::Open);
+                if let Some(task) = self.task_where(|a| matches!(a, Action::NewKeys { .. })) {
+                    self.retries.hold(RetryKey::Task(task.id));
+                }
+            }
+        }
+    }
+
+    async fn read_file(&mut self) -> Result<Option<account::StoredFile>, ()> {
+        account::read_file(&self.who, self.store.read_file().await).map_err(|why| {
+            self.forget();
+            let (problem, again) = stopped(why);
+            self.problem = Some(problem);
+            if again {
+                self.retries.fail(RetryKey::Open);
+            } else {
+                self.retries.hold(RetryKey::Open);
+            }
+        })
+    }
+
+    /// Reads the file, and asks the secret store while the file's state can already be used.
+    async fn open(&mut self) {
+        let Ok(file) = self.read_file().await else {
+            return;
+        };
+        if let Some(file) = file
+            && self.device.is_none()
+            && let Opening::Held { device, .. } =
+                account::open(&self.who, Some(file), Err(StoreError::Locked))
+        {
+            self.device = Some(*device);
+            self.waiting_for_keys = true;
+            self.need_sync = true;
+        }
+        let store = self.store.clone();
+        self.secret = Some(Box::pin(
+            async move { Kept::Secret(store.read_secret().await) },
+        ));
+    }
+
+    /// The opening table, with the file as it is now that the secret store has answered.
+    async fn opened(&mut self, secret: Result<Option<String>, StoreError>) {
+        if secret == Err(StoreError::Locked) {
+            self.secret_off = true;
+        }
+        let Ok(file) = self.read_file().await else {
+            return;
+        };
+        match account::open(&self.who, file, secret) {
+            Opening::MakeKeys => {
+                self.forget();
+                self.make_keys(false);
+            }
+            Opening::Open(plan) => {
+                self.held = None;
+                if plan.steps.is_empty() {
+                    self.adopt(plan.then);
+                } else {
+                    self.write_keys(*plan);
+                }
+            }
+            Opening::Held { why, device } => {
+                let fresh = self.device.is_none();
+                self.device = Some(*device);
+                self.waiting_for_keys = false;
+                self.held = Some(why);
+                self.problem = None;
+                self.need_sync |= fresh;
+                if stopped(why).1 {
+                    self.retries.fail(RetryKey::Open);
+                }
+            }
+            Opening::Stopped(why) => {
+                self.forget();
+                let (problem, again) = stopped(why);
+                self.problem = Some(problem);
+                if again {
+                    self.retries.fail(RetryKey::Open);
+                } else {
+                    self.retries.hold(RetryKey::Open);
+                }
+            }
+        }
+    }
+
+    fn adopt(&mut self, device: Option<Device>) {
+        self.device = device;
+        self.waiting_for_keys = false;
+        self.held = None;
+        self.problem = None;
+        self.need_sync = true;
+    }
+
+    async fn apply_kept(&mut self, kept: Kept) {
+        match kept {
+            Kept::Secret(secret) => self.opened(secret).await,
+            Kept::Written(Ok(device)) => self.adopt(device.map(|device| *device)),
+            Kept::Written(Err(error)) => self.write_failed(error),
+        }
+    }
+
+    // Starting work
+
+    fn task_where(&self, wanted: impl Fn(&Action) -> bool) -> Option<Task> {
+        let state = &self.device.as_ref()?.state;
+        state
+            .todo()
+            .iter()
+            .find(|task| wanted(&task.action))
+            .cloned()
+    }
+
+    fn has_task(&self, id: u64) -> bool {
+        device_todo(&self.device).iter().any(|task| task.id == id)
+    }
+
+    fn keys_usable(&self) -> bool {
+        !self.waiting_for_keys && self.held.is_none()
+    }
+
+    /// Starts what can be started. True if something was done at once, so there may be more.
+    async fn step(&mut self) -> bool {
+        let reopen = self.device.is_none()
+            || matches!(self.held, Some(Stop::KeysUnreadable(StoreError::Failed)));
+        if reopen && self.secret.is_none() && !self.secret_off && self.retries.due(RetryKey::Open) {
+            self.open().await;
+        }
+        let Some(device) = &self.device else {
+            return false;
+        };
+        let own = device.state.own();
+        let (status, own) = (own.status, own.device.clone());
+        if self.need_sync && status != Status::Removed {
+            if self.server.is_none() && self.retries.due(RetryKey::Sync) {
+                self.sync();
+            }
+            return false;
+        }
+        if self.server.is_none() && self.register_after_sign_in() {
+            return false;
+        }
+        let todo: Vec<Task> = device_todo(&self.device)
+            .iter()
+            .filter(|task| has_runner(&task.action, &own))
+            .cloned()
+            .collect();
+        for task in &todo {
+            if !self.retries.due(RetryKey::Task(task.id))
+                || todo
+                    .iter()
+                    .any(|other| waits_for(&task.action, &other.action))
+            {
+                continue;
+            }
+            match &task.action {
+                Action::NewKeys { keep_old } if self.secret.is_none() && self.keys_usable() => {
+                    self.make_keys(*keep_old);
+                }
+                Action::DeleteKeys if self.secret.is_none() && self.keys_usable() => {
+                    let plan = self
+                        .device
+                        .clone()
+                        .and_then(|device| account::delete_keys(device, task.id).ok());
+                    match plan {
+                        Some(plan) => self.write_keys(plan),
+                        None => self.retries.hold(RetryKey::Task(task.id)),
+                    }
+                }
+                Action::DeleteState if self.secret.is_none() && self.keys_usable() => {
+                    let Some(plan) = self.device.as_ref().map(account::delete_state) else {
+                        return false;
+                    };
+                    if self.commit(plan).await {
+                        self.forget();
+                        self.retries = Retries::default();
+                    }
+                    return true;
+                }
+                Action::FetchLists { user } if self.server.is_none() => {
+                    if *user == self.who.user() {
+                        self.need_sync = true;
+                        return self.change(Event::Did { id: task.id }).await;
+                    }
+                    self.fetch_lists(task.id, user.clone());
+                }
+                Action::Register { identity } if self.server.is_none() => {
+                    if identity.is_none() && self.is_registered() {
+                        return self.change(Event::Did { id: task.id }).await;
+                    }
+                    self.register(Some(task.id), identity.clone());
+                }
+                Action::StartList { generation, .. } if self.server.is_none() => {
+                    // Registered before the first list, so the server knows the session.
+                    if self.is_registered() {
+                        self.create_list(task.id, *generation);
+                    } else {
+                        self.register(Some(task.id), None);
+                    }
+                }
+                Action::EndSession { .. } if self.server.is_none() => {
+                    let session = &self.key.session.session;
+                    let mine = self
+                        .device
+                        .as_ref()
+                        .and_then(|device| device.registered.as_ref())
+                        .is_some_and(|reg| reg.device == own && reg.session == *session);
+                    // In any other session the person signed in again after being removed.
+                    if !mine {
+                        return self.change(Event::Did { id: task.id }).await;
+                    }
+                    self.end_session(task.id);
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
+    fn is_registered(&self) -> bool {
+        self.device.as_ref().is_some_and(|device| {
+            device.registered.as_ref().is_some_and(|registered| {
+                registered.session == self.key.session.session
+                    && registered.device == device.state.own().device
+            })
+        })
+    }
+
+    fn sync(&mut self) {
+        self.need_sync = false;
+        let (backend, session) = (self.backend.clone(), self.key.session.clone());
+        self.server = Some(Box::pin(async move {
+            Answered::Me(answered(backend.e2ee_controller_get_me(&session)).await)
+        }));
+    }
+
+    fn fetch_lists(&mut self, task: u64, user: String) {
+        let Ok(id) = uuid::Uuid::parse_str(&user) else {
+            self.retries.hold(RetryKey::Task(task));
+            return;
+        };
+        let (backend, session) = (self.backend.clone(), self.key.session.clone());
+        self.server = Some(Box::pin(async move {
+            let call = backend.e2ee_controller_get_lists(&session, Some(vec![id]));
+            let result = answered(call).await;
+            Answered::Lists { task, user, result }
+        }));
+    }
+
+    /// The request that registers this device's keys for the session, with the consent for the
+    /// list whose entry 1 has the hash `identity`. `None` if it can't be written.
+    fn registration(&self, identity: Option<&str>) -> Option<wire::RegisterEeDeviceDto> {
+        let keys = self.device.as_ref()?.keys()?;
+        let user = user_id(self.who.user())?;
+        let session = uuid::Uuid::parse_str(&self.key.session.session).ok()?;
+        let (sign, seal) = (keys.signing_key(), keys.seal_secret().public());
+        let consent = match identity {
+            Some(identity) => {
+                let list = self
+                    .lists
+                    .iter()
+                    .find(|list| mark(list).as_deref() == Some(identity))?;
+                Some(sign.consent(user, list.identity(), Role::App, &seal))
+            }
+            None => None,
+        };
+        let proof = sign.sign_session(user, SessionId::new(session.into_bytes()), Role::App, &seal);
+        let mut body = json!({
+            "signKey": base64url(sign.public().as_bytes()),
+            "sealKey": base64url(seal.as_bytes()),
+            "proof": base64url(&proof),
+        });
+        if let Some(consent) = consent {
+            body["consent"] = Value::String(base64url(&consent));
+        }
+        serde_json::from_value(body).ok()
+    }
+
+    /// False if nothing could be started.
+    fn register(&mut self, task: Option<u64>, identity: Option<String>) -> bool {
+        let key = task.map_or(RetryKey::SignIn, RetryKey::Task);
+        let Some(device) = &self.device else {
+            return false;
+        };
+        // Keys that can't be had are waited for, not tried.
+        if device.keys().is_none() {
+            return false;
+        }
+        let Some(body) = self.registration(identity.as_deref()) else {
+            // The list to consent to is not at hand: read it again.
+            self.need_sync = true;
+            self.retries.fail(key);
+            return false;
+        };
+        let registered = Registered {
+            session: self.key.session.session.clone(),
+            device: device.state.own().device.clone(),
+            identity: identity.unwrap_or_default(),
+        };
+        let (backend, session) = (self.backend.clone(), self.key.session.clone());
+        self.server = Some(Box::pin(async move {
+            let call = backend.e2ee_controller_register_device(&session, body);
+            let result = answered(call).await.map(drop);
+            Answered::Registered {
+                task,
+                registered,
+                result,
+            }
+        }));
+        true
+    }
+
+    /// A listed device in a new session registers again, so the server knows which session is
+    /// its own. Waiting and starting devices get the task from the rules.
+    fn register_after_sign_in(&mut self) -> bool {
+        let Some(device) = &self.device else {
+            return false;
+        };
+        if device.state.own().status != Status::Listed
+            || self.is_registered()
+            || self.sign_in_refused
+            || !self.retries.due(RetryKey::SignIn)
+            || self
+                .task_where(|a| matches!(a, Action::Register { .. }))
+                .is_some()
+        {
+            return false;
+        }
+        let first = newest_own(&device.state)
+            .and_then(|list| list.entries.first())
+            .map(|entry| entry.hash.clone())
+            .filter(|hash| {
+                self.lists
+                    .iter()
+                    .any(|list| mark(list).as_ref() == Some(hash))
+            });
+        self.register(None, first)
+    }
+
+    fn create_list(&mut self, task: u64, generation: u64) {
+        let Some(keys) = self.device.as_ref().and_then(Device::keys) else {
+            return;
+        };
+        let list = user_id(self.who.user())
+            .zip(u32::try_from(generation).ok())
+            .and_then(|(user, generation)| {
+                let seal = keys.seal_secret().public();
+                List::start(user, generation, &keys.signing_key(), &seal, &[]).ok()
+            });
+        let body: Option<wire::CreateEeListDto> = list.and_then(|list| {
+            serde_json::from_value(json!({ "entries": base64url(list.bytes()) })).ok()
+        });
+        let Some(body) = body else {
+            self.retries.hold(RetryKey::Task(task));
+            return;
+        };
+        let (backend, session) = (self.backend.clone(), self.key.session.clone());
+        self.server = Some(Box::pin(async move {
+            let call = backend.e2ee_controller_create_list(&session, body);
+            let result = answered(call).await.map(drop);
+            Answered::Created { task, result }
+        }));
+    }
+
+    fn end_session(&mut self, task: u64) {
+        let (backend, session) = (self.backend.clone(), self.key.session.clone());
+        self.server = Some(Box::pin(async move {
+            let call = backend.e2ee_end_session(&session, session.session.clone());
+            let result = match answered(call).await {
+                Ok(_)
+                | Err(E2eeCallError::Failed {
+                    status: Some(404), ..
+                }) => Ok(()),
+                Err(error) => Err(error),
+            };
+            Answered::Ended { task, result }
+        }));
+    }
+
+    // What a call brought
+
+    async fn apply_answer(&mut self, answered: Answered) {
+        if answered.session_changed() {
+            // Whose run this is gets looked at again.
+            self.core.read(|state| state.e2ee.wake());
+        }
+        match answered {
+            Answered::Me(Ok(me)) => self.synced(me).await,
+            Answered::Me(Err(error)) => {
+                self.need_sync = true;
+                if let Refusal::Off = refusal(&error) {
+                    self.off = true;
+                } else {
+                    self.retries.fail(RetryKey::Sync);
+                }
+            }
+            Answered::Lists { task, user, result } => match result {
+                Ok(rows) => self.listed(task, user, rows).await,
+                Err(error) => self.refused(task, &error).await,
+            },
+            Answered::Registered {
+                task,
+                registered,
+                result,
+            } => match result {
+                Ok(()) => self.registered(task, registered).await,
+                Err(error) => match task {
+                    Some(task) => {
+                        let starting = self
+                            .task_where(|a| matches!(a, Action::StartList { .. }))
+                            .is_some_and(|found| found.id == task);
+                        match refusal(&error) {
+                            // The server has a list by now and wants a consent for it: reading
+                            // it drops the task.
+                            Refusal::Failed(_) if starting => {
+                                self.need_sync = true;
+                                self.retries.fail(RetryKey::Task(task));
+                            }
+                            _ => self.refused(task, &error).await,
+                        }
+                    }
+                    None => match refusal(&error) {
+                        Refusal::Retry => self.retries.fail(RetryKey::SignIn),
+                        Refusal::Off => self.off = true,
+                        Refusal::Failed(_) => self.sign_in_refused = true,
+                    },
+                },
+            },
+            Answered::Created { task, result } => match result {
+                Ok(()) => {
+                    self.need_sync = true;
+                    self.done(task).await;
+                }
+                // Another device started one first: reading it drops this task.
+                Err(E2eeCallError::Failed { code, .. }) if code.as_deref() == Some("CONFLICT") => {
+                    self.need_sync = true;
+                    self.retries.fail(RetryKey::Task(task));
+                }
+                Err(error) => self.refused(task, &error).await,
+            },
+            Answered::Ended { task, result } => match result {
+                Ok(()) => {
+                    *self.ended = Some(self.key.session.session.clone());
+                    // What is left needs no server, and the session is gone for the rest.
+                    self.done(task).await;
+                    if let Some(device) = &self.device
+                        && self.task_where(|a| *a == Action::DeleteState).is_some()
+                    {
+                        let plan = account::delete_state(device);
+                        if self.commit(plan).await {
+                            self.forget();
+                        }
+                    }
+                }
+                Err(error) => self.refused(task, &error).await,
+            },
+        }
+    }
+
+    async fn done(&mut self, task: u64) {
+        if self.has_task(task) && self.change(Event::Did { id: task }).await {
+            self.retries.done(RetryKey::Task(task));
+        }
+    }
+
+    async fn refused(&mut self, task: u64, error: &E2eeCallError) {
+        let refused = refusal(error);
+        if let Refusal::Off = refused {
+            self.off = true;
+            return;
+        }
+        // A task that is gone meanwhile has no use for the answer.
+        let Some(found) = device_todo(&self.device)
+            .iter()
+            .find(|t| t.id == task)
+            .cloned()
+        else {
+            return;
+        };
+        match refused {
+            Refusal::Failed(why) => {
+                log::warn!("e2ee: a task was refused ({}: {why})", kind(&found.action));
+                if self.change(Event::Failed { id: task, why }).await {
+                    self.retries.done(RetryKey::Task(task));
+                }
+            }
+            _ => self.retries.fail(RetryKey::Task(task)),
+        }
+    }
+
+    async fn registered(&mut self, task: Option<u64>, registered: Registered) {
+        let Some(mut next) = self.device.clone() else {
+            return;
+        };
+        // Keys that were replaced meanwhile are not the ones registered.
+        if next.state.own().device != registered.device {
+            return;
+        }
+        next.registered = Some(registered);
+        // Starting a list goes on: only a register task is done with this.
+        if let Some(id) = task
+            && next
+                .state
+                .todo()
+                .iter()
+                .any(|t| t.id == id && matches!(t.action, Action::Register { .. }))
+        {
+            let _answer = next.apply(Event::Did { id });
+        }
+        if self.commit(account::save(next)).await {
+            self.retries
+                .done(task.map_or(RetryKey::SignIn, RetryKey::Task));
+        }
+    }
+
+    async fn synced(&mut self, me: wire::EeMeResponseDto) {
+        let user = self.who.user().to_owned();
+        let rows: Vec<(u64, &str)> = me
+            .lists
+            .iter()
+            .map(|list| (list.generation.get(), list.entries.as_str()))
+            .collect();
+        let stored = match read_lists(&user, &rows).await {
+            Err(too_new) => {
+                self.lists.clear();
+                self.sessions.clear();
+                self.change(Event::BadList { user, too_new }).await
+            }
+            Ok(lists) => {
+                let facts = lists.iter().map(ListFact::of).collect();
+                self.lists = lists;
+                self.sessions = me
+                    .devices
+                    .iter()
+                    .map(|device| (device.id.clone(), device.session_id.clone()))
+                    .collect();
+                let clock = self.core.now_ms() / 1000;
+                let now = u64::try_from(me.now).unwrap_or(0);
+                self.change(Event::Lists {
+                    user,
+                    lists: facts,
+                    now,
+                    clock,
+                })
+                .await
+            }
+        };
+        if stored {
+            self.retries.done(RetryKey::Sync);
+        }
+    }
+
+    async fn listed(&mut self, task: u64, user: String, rows: Vec<wire::EeDeviceListDto>) {
+        let rows: Vec<(u64, &str)> = rows
+            .iter()
+            .map(|list| (list.generation.get(), list.entries.as_str()))
+            .collect();
+        let event = match read_lists(&user, &rows).await {
+            Err(too_new) => Event::BadList { user, too_new },
+            Ok(lists) => {
+                let clock = self.core.now_ms() / 1000;
+                Event::Lists {
+                    user,
+                    lists: lists.iter().map(ListFact::of).collect(),
+                    now: clock,
+                    clock,
+                }
+            }
+        };
+        if self.change(event).await {
+            self.done(task).await;
+        }
+    }
+
+    // What the screens read
+
+    fn publish(&self) {
+        let view = self.view();
+        self.core.publish_e2ee(self.key.epoch, view);
+    }
+
+    fn view(&self) -> E2eeView {
+        if self.ended.as_ref() == Some(&self.key.session.session) {
+            return E2eeView {
+                phase: E2eePhase::Stopped(E2eeStopped::Removed),
+                ..E2eeView::default()
+            };
+        }
+        let Some(device) = &self.device else {
+            return E2eeView {
+                phase: self
+                    .problem
+                    .map_or(E2eePhase::Starting, E2eePhase::Unavailable),
+                ..E2eeView::default()
+            };
+        };
+        let own = device.state.own();
+        let phase = match (self.held, own.status) {
+            (_, Status::Removed) => E2eePhase::Stopped(E2eeStopped::Removed),
+            (Some(why), _) => E2eePhase::Unavailable(stopped(why).0),
+            (None, Status::Unstarted) => E2eePhase::Starting,
+            (None, Status::Waiting) => E2eePhase::Waiting,
+            (None, Status::Listed) => E2eePhase::Listed,
+            (None, Status::Stopped) => E2eePhase::Stopped(match device.state.stopped_by() {
+                Some(StoppedBy::Forked) => E2eeStopped::Forked,
+                _ => E2eeStopped::StartedOver,
+            }),
+        };
+        let mut devices: Vec<E2eeDevice> = Vec::new();
+        for entry in newest_own(&device.state)
+            .into_iter()
+            .flat_map(|list| &list.entries)
+        {
+            let before = devices.iter().position(|d| d.id == entry.device);
+            let added_by = before.map(|at| devices.remove(at).added_by);
+            if entry.kind == semaphore_e2ee::Kind::Remove {
+                continue;
+            }
+            devices.push(E2eeDevice {
+                id: entry.device.clone(),
+                session_id: self.sessions.get(&entry.device).cloned().flatten(),
+                role: entry.role,
+                this_device: entry.device == own.device,
+                added_by: added_by.unwrap_or_else(|| entry.by.clone()),
+                removing: own.removing.iter().any(|r| r.device == entry.device),
+            });
+        }
+        E2eeView {
+            phase,
+            device_id: Some(own.device.clone()),
+            devices,
+        }
+    }
+}
+
+fn device_todo(device: &Option<Device>) -> &[Task] {
+    device.as_ref().map_or(&[], |device| device.state.todo())
+}
+
+fn newest_own(state: &State) -> Option<&semaphore_e2ee::rules::List> {
+    state.person(&state.own().user)?.lists.last()
+}
+
+/// What a stopped opening shows, and whether it is tried again by itself.
+fn stopped(why: Stop) -> (E2eeUnavailable, bool) {
+    match why {
+        Stop::StateUnreadable(_) => (E2eeUnavailable::KeysUnreadable, true),
+        Stop::KeysUnreadable(error) => {
+            (E2eeUnavailable::KeysUnreadable, error == StoreError::Failed)
+        }
+        Stop::KeysMissing => (E2eeUnavailable::KeysMissing, false),
+        Stop::StateMissing => (E2eeUnavailable::StateMissing, false),
+        Stop::StateDamaged => (E2eeUnavailable::StateDamaged, false),
+        Stop::StateTooNew => (E2eeUnavailable::TooNew, false),
+    }
+}
+
+impl Core {
+    /// Where this device stands with encrypted chats.
+    pub fn e2ee(&self) -> E2eeView {
+        self.read(|state| state.e2ee.view.borrow().clone())
+    }
+
+    /// [`Self::e2ee`], told of every change.
+    pub fn e2ee_changes(&self) -> watch::Receiver<E2eeView> {
+        self.read(|state| state.e2ee.view.subscribe())
+    }
+
+    /// Runs the encrypted-chat device engine until [`Core::shutdown`]. A host runs at most one
+    /// of these per core, beside [`Core::drive`], with where the device keeps its keys.
+    pub async fn drive_e2ee(&self, store: Arc<dyn E2eeStore>) {
+        let Some(backend) = self.services().map(|services| services.backend.clone()) else {
+            return;
+        };
+        let mut signals = self.read(|state| state.e2ee.wake.subscribe());
+        let mut ended = None;
+        loop {
+            signals.borrow_and_update();
+            if self.read(|state| state.shutdown) {
+                return;
+            }
+            match self.e2ee_key(&backend) {
+                Some(key) => {
+                    tokio::select! {
+                        () = self.e2ee_session_run(&backend, &store, &key, &mut ended) => {}
+                        () = self.e2ee_gone(&backend, &key) => {}
+                    }
+                    self.publish_e2ee(key.epoch, E2eeView::default());
+                }
+                None => {
+                    if signals.changed().await.is_err() {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    fn publish_e2ee(&self, epoch: u64, view: E2eeView) {
+        self.read(|state| {
+            // A run of an earlier session says nothing anymore.
+            if state.session_epoch == epoch {
+                state.e2ee.publish(view);
+            }
+        });
+    }
+
+    fn e2ee_key(&self, backend: &Arc<dyn Backend>) -> Option<Key> {
+        let epoch = self.read(|state| {
+            matches!(state.session, SessionState::SignedIn { .. }).then_some(state.session_epoch)
+        })?;
+        let session = backend.e2ee_session()?;
+        Some(Key { epoch, session })
+    }
+
+    /// Returns once `key` is not the current session, or the core is shut down.
+    async fn e2ee_gone(&self, backend: &Arc<dyn Backend>, key: &Key) {
+        let mut signals = self.read(|state| state.e2ee.wake.subscribe());
+        loop {
+            signals.borrow_and_update();
+            if self.read(|state| state.shutdown) || self.e2ee_key(backend).as_ref() != Some(key) {
+                return;
+            }
+            if signals.changed().await.is_err() {
+                return;
+            }
+        }
+    }
+
+    /// One session: the server's setting is read beside the account's run, which goes on only
+    /// while the setting is on.
+    async fn e2ee_session_run(
+        &self,
+        backend: &Arc<dyn Backend>,
+        store: &Arc<dyn E2eeStore>,
+        key: &Key,
+        ended: &mut Option<String>,
+    ) {
+        let (setting, read) = watch::channel((0u64, false));
+        tokio::select! {
+            () = self.e2ee_setting(backend, setting) => {}
+            () = self.e2ee_account(backend, store, key, ended, read) => {}
+        }
+    }
+
+    /// Reads whether the server has encrypted chats: at the start and at each reconnect.
+    async fn e2ee_setting(&self, backend: &Arc<dyn Backend>, setting: watch::Sender<(u64, bool)>) {
+        let mut signals = self.read(|state| state.e2ee.wake.subscribe());
+        let mut retries = Retries::default();
+        let mut read_at = None;
+        loop {
+            let reconnects = signals.borrow_and_update().reconnects;
+            let suspended = self.read(|state| state.connection == ConnectionState::Suspended);
+            let new = read_at != Some(reconnects);
+            if new {
+                retries = Retries::default();
+            }
+            let again =
+                retries.0.contains_key(&RetryKey::Settings) && retries.due(RetryKey::Settings);
+            if !suspended && (new || again) {
+                read_at = Some(reconnects);
+                let call = backend.instance_controller_get_public_settings();
+                match timeout(CALL_LIMIT, call).await {
+                    Ok(Ok(settings)) => {
+                        retries.done(RetryKey::Settings);
+                        let on = settings.encrypted_dms == Some(true);
+                        setting.send_modify(|read| *read = (read.0 + 1, on));
+                    }
+                    // What was read before stands.
+                    _ => retries.fail(RetryKey::Settings),
+                }
+                continue;
+            }
+            let next = retries.next();
+            tokio::select! {
+                changed = signals.changed() => if changed.is_err() {
+                    return;
+                },
+                () = at(next) => {}
+            }
+        }
+    }
+
+    async fn e2ee_account(
+        &self,
+        backend: &Arc<dyn Backend>,
+        store: &Arc<dyn E2eeStore>,
+        key: &Key,
+        ended: &mut Option<String>,
+        mut setting: watch::Receiver<(u64, bool)>,
+    ) {
+        loop {
+            if setting.wait_for(|read| read.1).await.is_err() {
+                return;
+            }
+            let mut while_on = setting.clone();
+            let off = tokio::select! {
+                () = self.e2ee_open_account(backend, store, key, ended) => true,
+                read = while_on.wait_for(|read| !read.1) => {
+                    if read.is_err() {
+                        return;
+                    }
+                    false
+                }
+            };
+            self.publish_e2ee(key.epoch, E2eeView::default());
+            // The server refused a call although its setting reads on: the next reading decides.
+            if off {
+                setting.borrow_and_update();
+                if setting.changed().await.is_err() {
+                    return;
+                }
+            }
+        }
+    }
+
+    /// Takes the account's lock and runs it. Returns only if the server says it has no
+    /// encrypted chats.
+    async fn e2ee_open_account(
+        &self,
+        backend: &Arc<dyn Backend>,
+        store: &Arc<dyn E2eeStore>,
+        key: &Key,
+        ended: &mut Option<String>,
+    ) {
+        let who = Account::new(&key.session.address, &key.session.user);
+        let mut signals = self.read(|state| state.e2ee.wake.subscribe());
+        let mut retries = Retries::default();
+        let mut nudges = signals.borrow().nudges;
+        let account = loop {
+            let now = signals.borrow_and_update().nudges;
+            if now != nudges {
+                nudges = now;
+                retries = Retries::default();
+            }
+            if retries.due(RetryKey::Lock) {
+                let unavailable = match store.open(&who).await {
+                    Ok(account) => break account,
+                    Err(StoreError::OtherRun) => E2eeUnavailable::OtherRun,
+                    Err(_) => E2eeUnavailable::CannotSave,
+                };
+                retries.fail(RetryKey::Lock);
+                self.publish_e2ee(
+                    key.epoch,
+                    E2eeView {
+                        phase: E2eePhase::Unavailable(unavailable),
+                        ..E2eeView::default()
+                    },
+                );
+            }
+            let next = retries.next();
+            tokio::select! {
+                changed = signals.changed() => if changed.is_err() {
+                    return;
+                },
+                () = at(next) => {}
+            }
+        };
+        Run {
+            core: self,
+            backend: backend.clone(),
+            key,
+            who,
+            store: Arc::from(account),
+            ended,
+            nudges,
+            signals,
+            device: None,
+            waiting_for_keys: false,
+            held: None,
+            problem: None,
+            secret_off: false,
+            lists: Vec::new(),
+            sessions: HashMap::new(),
+            need_sync: false,
+            sign_in_refused: false,
+            off: false,
+            retries: Retries::default(),
+            server: None,
+            secret: None,
+        }
+        .run()
+        .await;
+    }
+}

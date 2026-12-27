@@ -3,6 +3,7 @@
 
 // W1: each part's fakes in a file of its own, so the two don't edit the same lines.
 mod actions;
+pub mod e2ee;
 mod reading;
 pub mod w2;
 pub mod w3;
@@ -20,8 +21,8 @@ pub use actions::refusal;
 
 use async_trait::async_trait;
 use semaphore_core::backend::{
-    BackendError, BackendResult, CommunitiesBackend, E2eeBackend, FilesBackend, MessagesBackend,
-    SessionBackend, VoiceBackend,
+    BackendError, BackendResult, CommunitiesBackend, FilesBackend, MessagesBackend, SessionBackend,
+    VoiceBackend,
 };
 use semaphore_core::model::{
     Conversation, ListOp, MessageRow, ScreenShareRequest, VideoDemand, VoiceView, WatchedStream,
@@ -234,6 +235,8 @@ fn number(id: &str) -> Option<u32> {
 /// Serves messages the way the backend does: newest first, the token a message id.
 #[derive(Default)]
 pub struct FakeBackend {
+    /// Encrypted chats: the device calls and the setting, `common/e2ee.rs`.
+    pub e2ee: e2ee::E2eeFakes,
     /// Newest first, by channel.
     pub messages: Mutex<HashMap<String, Vec<MessageDto>>>,
     pub thread_replies: Mutex<HashMap<String, Vec<MessageDto>>>,
@@ -639,7 +642,10 @@ impl SessionBackend for FakeBackend {
     async fn instance_controller_get_public_settings(
         &self,
     ) -> BackendResult<wire::PublicSettingsResponseDto> {
-        self.w3.run("public_settings", &[]).await
+        match self.e2ee.settings() {
+            Some(answer) => answer,
+            None => self.w3.run("public_settings", &[]).await,
+        }
     }
 
     async fn device_link_controller_start(
@@ -682,8 +688,6 @@ impl SessionBackend for FakeBackend {
         decoded(user_json(&id))
     }
 }
-
-impl E2eeBackend for FakeBackend {}
 
 #[async_trait]
 impl CommunitiesBackend for FakeBackend {

@@ -8481,6 +8481,7 @@ dependencies = [
  "reqwest 0.13.5",
  "rustls",
  "semaphore-core",
+ "semaphore-e2ee",
  "semaphore-fake-server",
  "semaphore-logfiles",
  "semaphore-media-livekit",

@@ -288,6 +288,12 @@ pub fn open_server(
     core.set_app_version(shared.app_version.clone());
     let driver = core.clone();
     shared.runtime.spawn(async move { driver.drive().await });
+    if let Some(store) = shared.e2ee_store() {
+        let engine = core.clone();
+        shared
+            .runtime
+            .spawn(async move { engine.drive_e2ee(store).await });
+    }
     lock(&shared.retrying).push((number, core.clone()));
     Ok(ServerStack {
         core,

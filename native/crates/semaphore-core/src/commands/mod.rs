@@ -360,6 +360,8 @@ impl State {
         self.w6 = Default::default();
         self.w7 = Default::default();
         self.session_epoch += 1;
+        self.e2ee.clear_view();
+        self.e2ee.wake();
         // The sleep inhibitor isn't the session's: a change to it queued just now still runs.
         self.effects
             .retain(|effect| matches!(effect, Effect::KeepAwake { .. }));
@@ -478,6 +480,7 @@ impl State {
                     self.session = SessionState::SignedIn {
                         me: user_view(profile),
                     };
+                    self.e2ee.wake();
                     let user_id = profile.id.clone();
                     self.w2_signed_in();
                     self.view_changed(ViewKey::Profile { user_id });

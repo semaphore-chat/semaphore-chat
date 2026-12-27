@@ -160,6 +160,7 @@ impl Core {
             // Another way in ends a code still waited for; the code's own is past that.
             state.end_code_sign_in(false);
             state.session = SessionState::SignedIn { me };
+            state.e2ee.wake();
             state.sign_out_reason = None;
             state.token_expires_at_ms = jwt_expiry_ms(access_token);
             state

@@ -1,0 +1,186 @@
+//! The device engine as an app runs it ([`open_server`]): real transport and real files, against
+//! `semaphore-fake-server`, also with answers lost after the server did the work. The engine's
+//! own cases, on a virtual clock, are in `semaphore-core/tests/e2ee.rs`.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use semaphore_core::model::{E2eePhase, E2eeView};
+use semaphore_core::platform::{Clock, CoreError, CoreEvent, EventSink, SecretStore};
+use semaphore_fake_server::{FakeServer, Record, ScenarioSource};
+use semaphore_net::{ClientInfo, ServerAt, ServerStack, Shared, open_server};
+
+#[derive(Default)]
+struct MemSecrets(Mutex<HashMap<String, String>>);
+
+impl SecretStore for MemSecrets {
+    fn load(&self, key: String) -> Result<Option<String>, CoreError> {
+        Ok(self.0.lock().unwrap().get(&key).cloned())
+    }
+    fn save(&self, key: String, value: String) -> Result<(), CoreError> {
+        self.0.lock().unwrap().insert(key, value);
+        Ok(())
+    }
+    fn delete(&self, key: String) -> Result<(), CoreError> {
+        self.0.lock().unwrap().remove(&key);
+        Ok(())
+    }
+}
+
+impl MemSecrets {
+    fn keys(&self) -> Option<String> {
+        self.0
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(key, _)| key.starts_with("e2ee:"))
+            .map(|(_, value)| value.clone())
+    }
+}
+
+struct WallClock;
+impl Clock for WallClock {
+    fn now_ms(&self) -> u64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_millis() as u64)
+    }
+}
+
+struct NoEvents;
+impl EventSink for NoEvents {
+    fn on_event(&self, _: CoreEvent) {}
+}
+
+/// A device: its secret store, its data folder, and the app open on it.
+struct App {
+    secrets: Arc<MemSecrets>,
+    folder: PathBuf,
+    stack: ServerStack,
+}
+
+impl App {
+    async fn start(server: &FakeServer) -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let folder = std::env::temp_dir().join(format!(
+            "semaphore-e2ee-engine-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let secrets = Arc::new(MemSecrets::default());
+        let shared = Shared::new(
+            tokio::runtime::Handle::current(),
+            Arc::new(WallClock),
+            secrets.clone(),
+            ClientInfo::desktop(),
+            "test".into(),
+            None,
+        )
+        .with_data_dir(folder.clone());
+        let at = ServerAt::Movable { last_server: None };
+        let stack = open_server(&shared, at, Arc::new(NoEvents), None).unwrap();
+        stack
+            .core()
+            .sign_in(server.base_url(), "mike".into(), "Password123!".into())
+            .await
+            .unwrap();
+        Self {
+            secrets,
+            folder,
+            stack,
+        }
+    }
+
+    async fn phase(&self, phase: E2eePhase) -> E2eeView {
+        let mut view = self.stack.core().e2ee_changes();
+        let reached = tokio::time::timeout(
+            Duration::from_secs(30),
+            view.wait_for(|view| view.phase == phase),
+        )
+        .await;
+        match reached {
+            Ok(view) => view.unwrap().clone(),
+            Err(_) => panic!(
+                "waiting for {phase:?}, at {:?}",
+                self.stack.core().e2ee().phase
+            ),
+        }
+    }
+
+    fn end(self) {
+        self.stack.close();
+        std::fs::remove_dir_all(&self.folder).ok();
+    }
+}
+
+async fn server() -> FakeServer {
+    semaphore_net::install_crypto_provider();
+    let server = FakeServer::start(ScenarioSource::Named("showcase"))
+        .await
+        .unwrap();
+    server.set_encrypted_dms(true);
+    server
+}
+
+fn asked(server: &FakeServer, wanted: &str) -> Vec<u16> {
+    server
+        .requests()
+        .iter()
+        .filter_map(|record| match record {
+            Record::Http {
+                operation: Some(operation),
+                status,
+                ..
+            } if *operation == wanted => Some(*status),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_first_device_is_listed_and_a_second_one_waits() {
+    let server = server().await;
+    let first = App::start(&server).await;
+    let view = first.phase(E2eePhase::Listed).await;
+    assert_eq!(view.devices.len(), 1);
+    assert!(view.devices[0].this_device);
+    assert!(first.secrets.keys().is_some());
+    assert!(first.folder.join("e2ee").is_dir());
+
+    let second = App::start(&server).await;
+    let view = second.phase(E2eePhase::Waiting).await;
+    assert_eq!(view.devices.len(), 1);
+    assert!(!view.devices[0].this_device);
+    assert_eq!(asked(&server, "E2eeController_createList").len(), 1);
+    second.end();
+    first.end();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lost_answer_to_any_call_ends_in_one_list_with_the_same_keys() {
+    for operation in [
+        "E2eeController_getMe",
+        "E2eeController_registerDevice",
+        "E2eeController_createList",
+    ] {
+        let server = server().await;
+        server.lose_route_answers(operation, 1);
+        let app = App::start(&server).await;
+        let view = app.phase(E2eePhase::Listed).await;
+        assert_eq!(asked(&server, operation)[0], 502, "{operation}");
+        assert_eq!(view.devices.len(), 1);
+        let secret = app.secrets.keys().unwrap();
+        assert_eq!(secret.split(';').count(), 4, "one pair, and `old`");
+        // A second first list, or other keys, would have been refused.
+        for status in asked(&server, "E2eeController_createList")
+            .into_iter()
+            .chain(asked(&server, "E2eeController_registerDevice"))
+        {
+            assert!(status < 300 || status == 502, "{operation}: {status}");
+        }
+        app.end();
+    }
+}

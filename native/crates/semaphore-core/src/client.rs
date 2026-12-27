@@ -269,6 +269,8 @@ pub(crate) struct State {
     pub auth: crate::commands::browser_sign_in::AuthState,
     /// Signing in with a code, both halves: the signed-in one is gone with the session.
     pub device_link: crate::commands::device_link::DeviceLinkState,
+    /// Encrypted chats' device engine (`e2ee`): what wakes it and what it shows.
+    pub(crate) e2ee: crate::e2ee::Signals,
     /// Numbers each session: bumped at sign-out, so work begun in one session can tell, when it
     /// finishes, that the session it belonged to is over.
     pub session_epoch: u64,
@@ -373,6 +375,7 @@ impl State {
             w4_platform: Default::default(),
             auth: Default::default(),
             device_link: Default::default(),
+            e2ee: Default::default(),
             session_epoch: 0,
             next_change: 0,
             session: SessionState::SignedOut,
@@ -420,6 +423,8 @@ impl State {
 
     pub fn set_connection(&mut self, connection: ConnectionState) {
         if self.connection != connection {
+            // Suspending and resuming stop and start the engine's calls.
+            self.e2ee.wake();
             log::debug!("connection state={connection:?}");
             self.connection = connection;
             if connection == ConnectionState::Connected {
@@ -1041,6 +1046,7 @@ impl Core {
     pub fn shutdown(&self) {
         self.write(|state, _| {
             state.shutdown = true;
+            state.e2ee.wake();
             if let Some(waker) = &state.driver {
                 waker.wake_by_ref();
             }
