@@ -217,7 +217,7 @@ impl Run<'_> {
         }
     }
 
-    fn status(&self) -> Option<Status> {
+    pub(super) fn status(&self) -> Option<Status> {
         self.device.as_ref().map(|device| device.state.own().status)
     }
 
@@ -788,7 +788,7 @@ impl Run<'_> {
         let Action::NewKeys { keep_old } = keys.action else {
             return Err(failed);
         };
-        self.make_keys(keep_old);
+        self.make_keys(keep_old, None);
         if self.secret.is_none() || !self.kept_within().await {
             return Err(failed);
         }

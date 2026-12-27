@@ -540,7 +540,10 @@ impl Core {
                 }
             };
         let info = ServerInfo::from_settings(url, &settings, needs_setup);
+        let notes =
+            settings.encrypted_dms == Some(true) && settings.device_link_notes == Some(true);
         self.write(|state, _| {
+            state.device_link.join.notes_at = notes.then(|| info.url.clone());
             if state.session_epoch != epoch || state.auth.server_url.as_deref() != Some(&info.url) {
                 return;
             }

@@ -530,7 +530,7 @@ impl Run<'_> {
                 .read(|state| state.connection == ConnectionState::Suspended);
             self.cut_short_overdue();
             if !suspended && self.ended.as_ref() != Some(&self.key.session.session) {
-                while !self.off && self.step().await {}
+                while !self.off && (self.add_scanned().await || self.step().await) {}
             }
             self.hold_for_removal();
             let question_due = self.publish();
@@ -644,8 +644,9 @@ impl Run<'_> {
         })
     }
 
-    fn make_keys(&mut self, keep_old: bool) {
-        let plan = Pair::random().ok().and_then(|pair| {
+    fn make_keys(&mut self, keep_old: bool, made: Option<Pair>) {
+        let pair = made.map_or_else(Pair::random, Ok);
+        let plan = pair.ok().and_then(|pair| {
             account::new_keys(&self.who, self.device.as_ref(), pair, keep_old).ok()
         });
         match plan {
@@ -702,10 +703,12 @@ impl Run<'_> {
         let Ok(file) = self.read_file().await else {
             return;
         };
+        // Keys made for a sign-in with a code are used only where there is nothing yet.
+        let made = self.core.read(|state| state.e2ee.take_keys(&self.who));
         match account::open(&self.who, file, secret) {
             Opening::MakeKeys => {
                 self.forget();
-                self.make_keys(false);
+                self.make_keys(false, made);
             }
             Opening::Open(plan) => {
                 self.held = None;
@@ -896,7 +899,7 @@ impl Run<'_> {
             }
             match &task.action {
                 Action::NewKeys { keep_old } if self.secret.is_none() && self.keys_usable() => {
-                    self.make_keys(*keep_old);
+                    self.make_keys(*keep_old, None);
                 }
                 Action::DeleteKeys if self.secret.is_none() && self.keys_usable() => {
                     let plan = self

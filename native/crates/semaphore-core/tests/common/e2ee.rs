@@ -9,6 +9,7 @@ use semaphore_e2ee::{List, UserId, base64url, from_base64url};
 use semaphore_wire::types as wire;
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::watch;
 
@@ -109,6 +110,8 @@ fn device_of(rows: &Rows, sid: &str) -> Option<String> {
 pub struct Server {
     pub rows: Mutex<Rows>,
     pub journal: Journal,
+    /// `deviceLinkNotes`: a sign-in code passes on the note about a new device's keys.
+    pub notes: AtomicBool,
     /// `encryptedDms`; `None` for a server too old to say.
     pub setting: Mutex<Option<bool>>,
     /// How many of an operation's next answers are lost after it was done.
@@ -126,6 +129,7 @@ impl Default for Server {
         Self {
             rows: Mutex::default(),
             journal: Journal::default(),
+            notes: AtomicBool::new(true),
             setting: Mutex::new(Some(true)),
             lose: Mutex::default(),
             refuse: Mutex::default(),
@@ -259,7 +263,9 @@ impl E2eeFakes {
             "gifSearchEnabled": false, "appBrowserLogin": false,
             "attachmentTypeCaps": { "imageBytes": 1, "videoBytes": 1, "audioBytes": 1, "documentBytes": 1 },
             "maxMessageLength": 4000, "passwordResetEnabled": true, "desktopBrowserLogin": false,
+            "deviceLinkSignIn": true, "apiLevel": 1,
         });
+        settings["deviceLinkNotes"] = json!(server.notes.load(Ordering::SeqCst));
         if let Some(on) = *server.setting.lock().unwrap() {
             settings["encryptedDms"] = json!(on);
         }

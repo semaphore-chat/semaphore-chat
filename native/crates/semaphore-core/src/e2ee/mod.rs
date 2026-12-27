@@ -10,6 +10,7 @@
 pub mod account;
 mod engine;
 pub mod question;
+pub(crate) mod scan;
 pub mod store;
 mod tap;
 pub mod words;
@@ -19,7 +20,7 @@ use std::sync::Mutex;
 
 use tokio::sync::watch;
 
-use crate::model::E2eeView;
+use crate::model::{E2eePhase, E2eeView};
 
 /// What the engine listens to, and what it says.
 pub(crate) struct Signals {
@@ -33,6 +34,10 @@ pub(crate) struct Signals {
     questions: Mutex<question::Questions>,
     /// Users whose lists the server said changed, not yet looked at.
     changed: Mutex<BTreeSet<String>>,
+    /// The keys a device signing in with a code made, until the engine takes them.
+    made: Mutex<Option<scan::Made>>,
+    /// The device a code of this one signs in, which is let in without a question.
+    expected: Mutex<Option<scan::Expected>>,
 }
 
 /// How often each thing happened.
@@ -55,6 +60,8 @@ impl Default for Signals {
             leaving: watch::Sender::new(false),
             questions: Mutex::default(),
             changed: Mutex::default(),
+            made: Mutex::default(),
+            expected: Mutex::default(),
         }
     }
 }
@@ -113,9 +120,42 @@ impl Signals {
         });
     }
 
-    /// True if the view was not already empty.
+    /// The session is over. True if the view was not already empty.
     pub(crate) fn clear_view(&self) -> bool {
+        *lock(&self.made) = None;
+        self.take_expected();
         self.publish(E2eeView::default())
+    }
+
+    /// Whether this device is on its list, as far as the screens know.
+    pub(crate) fn listed(&self) -> bool {
+        self.view.borrow().phase == E2eePhase::Listed
+    }
+
+    pub(crate) fn hand_keys(&self, made: scan::Made) {
+        *lock(&self.made) = Some(made);
+    }
+
+    /// The handed keys if they are this account's. Another account's are dropped.
+    fn take_keys(&self, who: &store::Account) -> Option<account::Pair> {
+        let made = lock(&self.made).take()?;
+        (made.who == *who).then_some(made.pair)
+    }
+
+    pub(crate) fn expect(&self, expected: scan::Expected) {
+        *lock(&self.expected) = Some(expected);
+        self.wake();
+    }
+
+    pub(crate) fn take_expected(&self) -> Option<scan::Expected> {
+        lock(&self.expected).take()
+    }
+
+    /// The device this account expects. One that is too late, or another's, is dropped.
+    fn expected(&self, who: &store::Account) -> Option<scan::Expected> {
+        let mut expected = lock(&self.expected);
+        expected.take_if(|expected| !expected.still_stands(who));
+        expected.clone()
     }
 
     fn shows(&self, view: &E2eeView) -> bool {

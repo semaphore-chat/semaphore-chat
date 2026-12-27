@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 
-use semaphore_e2ee::rules::{Action, Ask, ConsentFact, Event, Note, NoteFact};
+use semaphore_e2ee::rules::{Action, Ask, ConsentFact, Event, Note, NoteFact, Status};
 use semaphore_e2ee::{
     ChatId, DeviceId, Handover, Hash, List, NoteChat, NoteContext, NoteList, NotePerson, Role,
     SealKey, SignKey, SigningKey, Subject, UserId, base64url, device_id, from_base64url, read_note,
@@ -287,6 +287,46 @@ impl Run<'_> {
     }
 
     // Letting a device in
+
+    /// A device that signed in with a code of this one is let in without a question: the
+    /// approval was the yes. Once. With no room, or in doubt, it is asked about as any other.
+    pub(super) async fn add_scanned(&mut self) -> bool {
+        if !self.keys_usable() || self.status() != Some(Status::Listed) {
+            return false;
+        }
+        let Some(expected) = self.core.read(|state| state.e2ee.expected(&self.who)) else {
+            return false;
+        };
+        let Some(waiting) = self.waiting.iter().find(|w| expected.is_for(&w.row)) else {
+            return false;
+        };
+        // Until its session is known to be signed in, it is not let in.
+        let signed_in = waiting
+            .row
+            .session_id
+            .as_deref()
+            .is_some_and(|id| self.live.as_ref().is_some_and(|live| live.contains_key(id)));
+        if !signed_in {
+            return false;
+        }
+        let device = waiting.row.id.clone();
+        let (consent_for, consent) = (waiting.fact.clone(), waiting.consent.clone());
+        self.core.read(|state| state.e2ee.take_expected());
+        let ask = self
+            .device
+            .as_ref()
+            .map(|held| held.state.ask_about(&device, &consent_for));
+        if ask != Some(Ask::Ask) {
+            return false;
+        }
+        self.shown.insert(device.clone(), consent);
+        self.change(Event::TapYes {
+            device,
+            consent_for,
+            history: expected.older,
+        })
+        .await
+    }
 
     pub(super) fn look_to_add(&mut self, task: u64, device: String) {
         let (backend, session) = (self.backend.clone(), self.key.session.clone());
