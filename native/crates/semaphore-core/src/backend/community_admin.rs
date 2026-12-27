@@ -214,4 +214,24 @@ pub trait CommunityAdminBackend: Send + Sync {
     async fn invite_controller_delete_invite(&self, _code: String) -> BackendResult<()> {
         Err(unsupported("deleting an invite"))
     }
+    /// The community's custom link; `name` is `None` when it is off.
+    async fn invite_controller_get_custom_link(
+        &self,
+        _community_id: String,
+    ) -> BackendResult<wire::CustomLinkDto> {
+        Err(unsupported("reading a custom link"))
+    }
+    async fn invite_controller_set_custom_link(
+        &self,
+        _community_id: String,
+        _body: wire::SetCustomLinkDto,
+    ) -> BackendResult<wire::CustomLinkDto> {
+        Err(unsupported("setting a custom link"))
+    }
+    async fn invite_controller_remove_custom_link(
+        &self,
+        _community_id: String,
+    ) -> BackendResult<()> {
+        Err(unsupported("removing a custom link"))
+    }
 }

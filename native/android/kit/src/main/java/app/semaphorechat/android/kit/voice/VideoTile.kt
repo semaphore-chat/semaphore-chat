@@ -2,6 +2,8 @@
 
 package app.semaphorechat.android.kit.voice
 
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.layout.layout
 import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Handler
@@ -30,6 +32,8 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -45,6 +49,8 @@ import app.semaphorechat.android.kit.TextVariant
 import app.semaphorechat.android.kit.standOutFill
 import io.livekit.android.renderer.TextureViewRenderer
 import livekit.org.webrtc.RendererCommon
+import kotlin.math.min
+import kotlin.math.roundToInt
 
 /** Test tag of the pill of mute marks on a video tile. */
 const val VIDEO_BADGES_TAG = "video-badges"
@@ -118,6 +124,41 @@ internal fun BoxScope.PictureView(video: VideoSurface, fit: Boolean, mirror: Boo
 
 /** A mute mark's size on a video tile. */
 internal fun videoBadgeSize(bucket: GridBucket): Dp = if (bucket == GridBucket.Crowd) 16.dp else 20.dp
+
+/**
+ * What the camera sees while the app looks for something in it: the full width given, 3:4 where
+ * that is at most half the screen high and shorter where not (a phone on its side keeps the buttons
+ * under it near), cropped to fit, never mirrored, with a camera mark until [video]'s first frame. It says nothing to TalkBack: the
+ * screen's own words say what to point at.
+ */
+@Composable
+fun Viewfinder(video: VideoSurface?, modifier: Modifier = Modifier) {
+    val palette = Kit.palette
+    val halfHigh = with(LocalDensity.current) { (LocalWindowInfo.current.containerSize.height / 2).toDp() }
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .layout { measurable, constraints ->
+                val width = constraints.maxWidth
+                val height = min((width / VIEWFINDER_RATIO).roundToInt(), halfHigh.roundToPx())
+                val placeable = measurable.measure(Constraints.fixed(width, height))
+                layout(width, height) { placeable.place(0, 0) }
+            }
+            .clip(RoundedCornerShape(Tokens.Radius.Card))
+            .background(palette.standOutFill(Kit.surface))
+            .clearAndSetSemantics { },
+    ) {
+        Icon(
+            Icons.Video,
+            contentDescription = null,
+            tint = palette.text,
+            modifier = Modifier.align(Alignment.Center).size(Tokens.Icon.Xl).alpha(Tokens.State.Disabled),
+        )
+        if (video != null && !LocalPicturesOff.current) PictureView(video, fit = false)
+    }
+}
+
+private const val VIEWFINDER_RATIO = 3f / 4f
 
 /**
  * One person's tile with their video (the web's video `MediaTile`): the camera filling the tile,

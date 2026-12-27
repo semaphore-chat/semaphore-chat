@@ -1778,6 +1778,45 @@ async fn accounts_match_openapi_and_socket_events() {
         Some(schemas.component("PaginatedMembershipsResponseDto")),
     )
     .await;
+
+    // A community's custom link, its public lookup and its removal.
+    let community_id = community["id"].as_str().unwrap().to_owned();
+    check(
+        M::GET,
+        format!("/api/invite/custom/{community_id}"),
+        true,
+        None,
+        200,
+        Some(schemas.component("CustomLinkDto")),
+    )
+    .await;
+    check(
+        M::PUT,
+        format!("/api/invite/custom/{community_id}"),
+        true,
+        Some(("SetCustomLinkDto", json!({ "name": "our-name" }))),
+        200,
+        Some(schemas.component("CustomLinkDto")),
+    )
+    .await;
+    check(
+        M::GET,
+        "/api/invite/public/our-name".into(),
+        false,
+        None,
+        200,
+        Some(schemas.component("PublicInviteDto")),
+    )
+    .await;
+    check(
+        M::DELETE,
+        format!("/api/invite/custom/{community_id}"),
+        true,
+        None,
+        204,
+        None,
+    )
+    .await;
     let heard = settle(&server, &mut [&mut socket]).await;
     assert_eq!(names(&heard[0]), vec!["memberAddedToCommunity"]);
     assert_valid(

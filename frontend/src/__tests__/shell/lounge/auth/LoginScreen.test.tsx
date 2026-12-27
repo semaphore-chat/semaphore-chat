@@ -41,6 +41,7 @@ const DEFAULT_SETTINGS: PublicSettingsResponseDto = {
   passwordResetEnabled: false,
   desktopBrowserLogin: true,
   appBrowserLogin: true,
+  deviceLinkNotes: true,
   apiLevel: 1,
   passwordSignIn: true,
   deviceLinkSignIn: true,

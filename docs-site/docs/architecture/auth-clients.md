@@ -97,6 +97,14 @@ claimed it) and `DEVICE_LINK_EXPIRED` (404). After 10 failed `userCode`
 claims in 15 minutes, an address gets 429 for typed codes; claims by `secret`
 are limited per request only. While Redis is unreachable every step fails.
 
+The two devices can pass each other one opaque text each while they pair:
+the claim takes an optional `deviceNote`, which the signed-in device reads in
+the status (step 2); approve takes an optional `approvalNote`, which the new
+device gets in its poll once `approved`. Each is 1 to 4096 base64url
+characters, kept only with the pending sign-in and never interpreted. Public
+settings say `deviceLinkNotes: true` when the server passes them on; older
+servers drop them.
+
 The new session is listed with the device name and type that were shown for
 approval. A code approved while it was allowed can still be finished: switching
 the feature off leaves the 60 seconds to redeem, and switching password sign-in

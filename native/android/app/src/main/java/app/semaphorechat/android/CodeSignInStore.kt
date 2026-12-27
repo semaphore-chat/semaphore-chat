@@ -39,6 +39,9 @@ interface CodeSignInBackend {
     /** Whether [url] was a sign-in link; throws with why it started nothing. */
     fun openLink(url: String): Boolean
     fun type(letters: String)
+
+    /** The text of a scanned QR code; throws with a hint to show while scanning goes on. */
+    fun scan(text: String)
     fun proceed()
     fun cancel()
 
@@ -54,6 +57,7 @@ class CoreCodeSignIn(private val core: SemaphoreCoreInterface) : CodeSignInBacke
     override fun notACode(): String = uniffi.semaphore.notASignInCode()
     override fun openLink(url: String): Boolean = core.openSignInLink(url)
     override fun type(letters: String) = core.typeSignInCode(letters)
+    override fun scan(text: String) = core.scanSignInCode(text)
     override fun proceed() = core.continueCodeSignIn()
     override fun cancel() = core.cancelCodeSignIn()
     override fun shown(shown: Boolean) = core.setCodeSignInShown(shown)
@@ -62,7 +66,7 @@ class CoreCodeSignIn(private val core: SemaphoreCoreInterface) : CodeSignInBacke
 /**
  * Signing in with a code: the screen over the signed-out ones, from the typed letters or an
  * opened link to core's "Signed in as". The steps and their words are core's; this adds the
- * typing screen and which buttons a failure has on a phone that can't scan yet. Kept here, not in
+ * typing and scanning screens and which buttons a failure has. Kept here, not in
  * saved instance state: the letters and digits are never written anywhere.
  */
 class CodeSignInStore(
@@ -83,6 +87,12 @@ class CodeSignInStore(
 
     private var typing: CodeSignInScreenState.Typing? = null
 
+    /** The scanner is up: under a typing screen or core's steps it is gone. */
+    private var scanning: CodeSignInScreenState.Scanning? = null
+
+    /** The attempt was scanned here, so it can be scanned again. */
+    private var scanned = false
+
     /** The attempt was typed here: its server's sign-in is underneath, and it can be typed again. */
     private var typed = false
 
@@ -101,7 +111,38 @@ class CodeSignInStore(
     fun openTyping() {
         val words = backend.words()
         typing = CodeSignInScreenState.Typing(words.typeTheCode, words.typePrompt, PrivateText(""))
+        scanning = null
         publish()
+    }
+
+    /** "Scan a code", and "Scan again" after a failed scan. */
+    @Synchronized
+    fun openScanning() {
+        if (backend.view().step != CodeSignInStep.Idle) backend.cancel()
+        val words = backend.words()
+        typing = null
+        scanning = CodeSignInScreenState.Scanning(words.scanACode, words.scanPrompt, words.typeTheCode)
+        publish()
+    }
+
+    /**
+     * A code the scanner read: the hint to show while it goes on scanning, or null once there is
+     * nothing more to scan (it started an attempt, or the scanner was left). [text] is a secret.
+     */
+    @Synchronized
+    fun onScanned(text: String): String? {
+        if (scanning == null) return null
+        forgetServer()
+        try {
+            backend.scan(text)
+        } catch (failure: CoreException) {
+            return failureText(failure, "")
+        }
+        scanning = null
+        typed = false
+        scanned = true
+        publish()
+        return null
     }
 
     @Synchronized
@@ -121,6 +162,7 @@ class CodeSignInStore(
             backend.type(entry.letters.text)
             typing = null
             typed = true
+            scanned = false
         } catch (failure: CoreException) {
             typing = entry.copy(error = failureText(failure, ""))
         }
@@ -136,7 +178,9 @@ class CodeSignInStore(
             forgetServer()
             if (!backend.openLink(url)) return
             typing = null
+            scanning = null
             typed = false
+            scanned = false
         } catch (failure: CoreException) {
             onRefused(failureText(failure, ""))
         }
@@ -155,15 +199,16 @@ class CodeSignInStore(
     @Synchronized
     fun cancel() {
         typing = null
+        scanning = null
         if (backend.view().step != CodeSignInStep.Idle) backend.cancel()
         publish()
     }
 
-    /** "Type the code" after a failed typed attempt. */
+    /** The failure's first button: "Type the code" after a typed attempt, "Scan again" after a scan. */
     @Synchronized
     fun retry() {
         backend.cancel()
-        openTyping()
+        if (scanned) openScanning() else openTyping()
     }
 
     /** "Use a password". */
@@ -179,6 +224,7 @@ class CodeSignInStore(
     @Synchronized
     fun clear() {
         typing = null
+        scanning = null
         publish()
     }
 
@@ -210,8 +256,9 @@ class CodeSignInStore(
     @Synchronized
     private fun publish() {
         val view = backend.view()
+        if (view.step != CodeSignInStep.Idle) scanning = null
         shownState.value = when (val step = view.step) {
-            CodeSignInStep.Idle -> typing
+            CodeSignInStep.Idle -> scanning ?: typing
             is CodeSignInStep.Confirm -> CodeSignInScreenState.Question(
                 view.title,
                 view.body,
@@ -235,7 +282,12 @@ class CodeSignInStore(
                 CodeSignInScreenState.Failed(
                     view.title,
                     view.body,
-                    retry = words.typeTheCode.takeIf { step.scanAgain && typed },
+                    retry = when {
+                        !step.scanAgain -> null
+                        typed -> words.typeTheCode
+                        scanned -> words.scanAgain
+                        else -> null
+                    },
                     password = words.useAPassword.takeIf { step.usePassword },
                 )
             }

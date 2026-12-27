@@ -6,12 +6,12 @@ use super::account::ProfileFrom;
 use super::server_root::{ServerEvent, ServerRoot};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use semaphore_core::CoreEvent;
 use semaphore_core::model::{
     AdminPage, ChannelKind, DraftFile, InstanceInviteDraft, LoadState, ProfileView, SessionState,
-    ViewKey,
+    ShowCodeStep, ViewKey,
 };
 use semaphore_core::platform::CoreError;
+use semaphore_core::{Core, CoreEvent};
 use semaphore_ui::home::{
     CreateCommunityEvent, CreateCommunityForm, HomeData, HomeEvent, HomeMention, HomeScreen,
     HomeVoiceChannel, INVITE_DAYS, INVITE_USES, InviteCardModel, InviteCommunity, InviteEvent,
@@ -24,11 +24,13 @@ use semaphore_ui::profile::{
     FriendAction, ProfileActions, ProfileEditEvent, ProfileEditForm, ProfileEvent, ProfileMember,
     ProfileModal, ProfilePage, ProfileRole,
 };
-use semaphore_ui::settings::{SessionsEvent, SessionsSettings, SettingsTab};
+use semaphore_ui::settings::{SessionsEvent, SessionsSettings, SettingsTab, ShowCodeEvent};
 use semaphore_ui::theme::SemTheme as _;
+use std::sync::Arc;
 
 /// The invite card's notices' subject: one at a time, a newer one replaces the last.
 pub(super) const INVITE_NOTICE: &str = "home-invite-notice";
+const SHOW_CODE_TOAST: &str = "show-code";
 
 /// This session's account screens for the server.
 #[derive(Default)]
@@ -157,6 +159,13 @@ impl ServerRoot {
                 view: ViewKey::Sessions,
             } => self.refresh_sessions(cx),
             CoreEvent::ViewChanged {
+                view: ViewKey::ShowCode,
+            } => self.show_code_changed(cx),
+            // The server was probed again: whether it offers signing in with a code.
+            CoreEvent::ViewChanged {
+                view: ViewKey::Session,
+            } => self.refresh_sessions(cx),
+            CoreEvent::ViewChanged {
                 view:
                     ViewKey::Communities
                     | ViewKey::Channels { .. }
@@ -187,6 +196,22 @@ impl ServerRoot {
         cx: &mut Context<Self>,
     ) -> Option<ProfilePageOpened> {
         let mut opened = None;
+        // Leaving the sessions tab closes its dialog, and the code on the server with it.
+        if !matches!(
+            route,
+            Route::Settings {
+                tab: SettingsTab::Sessions
+            }
+        ) && self
+            .core()
+            .is_some_and(|core| core.show_code().step != ShowCodeStep::Closed)
+        {
+            self.run_show_code(
+                window,
+                cx,
+                |core| async move { core.close_show_code().await },
+            );
+        }
         match route {
             Route::Settings { tab } => {
                 // As the web's list refetching when it mounts: another device's sign-in comes with
@@ -197,6 +222,7 @@ impl ServerRoot {
                     core.invalidate(&semaphore_core::cache::keys::op(
                         semaphore_core::cache::keys::SESSIONS,
                     ));
+                    self.reread_server(window, cx);
                 }
                 self.refresh_sessions(cx);
             }
@@ -527,6 +553,30 @@ impl ServerRoot {
         }
     }
 
+    /// Asks the server about itself again: whether it offers signing in with a code may have
+    /// changed since sign-in. A change arrives as `ViewKey::Session`.
+    fn reread_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(core), Some(exec)) = (
+            self.core(),
+            self.services.as_ref().map(|services| services.exec.clone()),
+        ) else {
+            return;
+        };
+        let Some(server) = core.server_info() else {
+            return;
+        };
+        exec.run(
+            window,
+            cx,
+            async move { core.probe_server(server.url).await },
+            |_, result, _, _| {
+                if let Err(error) = result {
+                    log::debug!("asking the server about itself: {error}");
+                }
+            },
+        );
+    }
+
     /// Only while the settings page is open: the list is a request of its own.
     pub(super) fn refresh_sessions(&mut self, cx: &mut Context<Self>) {
         let on_settings = self
@@ -536,6 +586,12 @@ impl ServerRoot {
         let (Some(core), Some(tab)) = (self.core(), self.account.sessions.clone()) else {
             return;
         };
+        // Also away from settings, so a closed dialog drops what it held. Asks the server nothing.
+        let offered = core
+            .server_info()
+            .is_some_and(|server| server.device_link_sign_in);
+        let code = core.show_code();
+        tab.update(cx, |tab, cx| tab.set_show_code(offered, code, cx));
         if !on_settings {
             return;
         }
@@ -600,7 +656,93 @@ impl ServerRoot {
             ),
             SessionsEvent::Retry => core.retry_failed(),
             SessionsEvent::ChangeSignIn { url } => crate::open_url(&url, cx),
+            SessionsEvent::Code(event) => self.on_show_code(event, window, cx),
         }
+    }
+
+    /// The dialog's step changed. A device that signed in, or may have, belongs in the list.
+    fn show_code_changed(&mut self, cx: &mut Context<Self>) {
+        if let Some(core) = self.core()
+            && matches!(
+                core.show_code().step,
+                ShowCodeStep::Done | ShowCodeStep::CouldNotTell
+            )
+        {
+            core.invalidate(&semaphore_core::cache::keys::op(
+                semaphore_core::cache::keys::SESSIONS,
+            ));
+        }
+        self.refresh_sessions(cx);
+    }
+
+    fn on_show_code(&mut self, event: ShowCodeEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(core) = self.core() else {
+            return;
+        };
+        match event {
+            ShowCodeEvent::Open => {
+                self.run_show_code(
+                    window,
+                    cx,
+                    |core| async move { core.open_show_code().await },
+                )
+            }
+            ShowCodeEvent::Prove(password) => self.run_show_code(window, cx, |core| async move {
+                core.prove_with_password(password.into_text()).await
+            }),
+            ShowCodeEvent::Approve => {
+                self.run_show_code(
+                    window,
+                    cx,
+                    |core| async move { core.approve_show_code().await },
+                )
+            }
+            ShowCodeEvent::Close => {
+                self.run_show_code(
+                    window,
+                    cx,
+                    |core| async move { core.close_show_code().await },
+                )
+            }
+            ShowCodeEvent::Copied => {
+                let toast = ToastRequest::new("Copied the code").id(SHOW_CODE_TOAST);
+                self.toasts().show(toast.positive(), cx);
+            }
+            ShowCodeEvent::SeeDevices => {
+                self.run_show_code(
+                    window,
+                    cx,
+                    |core| async move { core.close_show_code().await },
+                );
+                core.invalidate(&semaphore_core::cache::keys::op(
+                    semaphore_core::cache::keys::SESSIONS,
+                ));
+                self.refresh_sessions(cx);
+            }
+            ShowCodeEvent::Shown(shown) => core.set_show_code_shown(shown),
+        }
+    }
+
+    /// One of the dialog's commands. What it came to is in `Core::show_code`.
+    fn run_show_code<F>(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        command: impl FnOnce(Arc<Core>) -> F,
+    ) where
+        F: Future<Output = Result<(), CoreError>> + Send + 'static,
+    {
+        let (Some(core), Some(exec)) = (
+            self.core(),
+            self.services.as_ref().map(|services| services.exec.clone()),
+        ) else {
+            return;
+        };
+        exec.run(window, cx, command(core), |_, result, _, _| {
+            if let Err(error) = result {
+                log::debug!("signing in with a code: {error}");
+            }
+        });
     }
 
     pub(super) fn home_communities(&self) -> Section<String> {

@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use crate::model::{MentionCandidate, MentionKind};
+use crate::model::{MentionCandidate, MentionKind, RegistrationMode};
 
 /// An invite that reached its maximum number of uses.
 pub const USED_UP: &str = "Used up";
@@ -483,7 +483,8 @@ pub const SHOW_CODE_LIFE: &str = "Works for 5 minutes.";
 pub const COPY_CODE: &str = "Copy code";
 pub const SHOW_CODE_REFUSE: &str = "Don't sign in";
 pub const SHOW_CODE_EXPIRED: &str = "This code has expired";
-pub const SHOW_CODE_EXPIRED_BODY: &str = "Codes work for 5 minutes.";
+pub const SHOW_CODE_EXPIRED_BODY: &str =
+    "Codes only work for a few minutes, and a new code replaces the old one.";
 pub const SHOW_NEW_CODE: &str = "Show a new code";
 /// After an approval, when nothing says whether it was used.
 pub const SHOW_CODE_UNKNOWN_BODY: &str = "Check your list of devices.";
@@ -580,6 +581,15 @@ pub const SCAN_A_CODE: &str = "Scan a code";
 pub const SCAN_A_CODE_HINT: &str = "Signed in on a computer? Open Settings, then Sessions there.";
 pub const TYPE_THE_CODE: &str = "Type the code";
 pub const SCAN_PROMPT: &str = "Point your phone at the code on your computer.";
+/// The camera was refused.
+pub const SCAN_CAMERA_NEEDED: &str =
+    "Semaphore Chat needs the camera to scan. You can type the code instead.";
+/// A call has the camera.
+pub const SCAN_CAMERA_IN_CALL: &str =
+    "You can't scan during a call. You can type the code instead.";
+pub const SCAN_CAMERA_FAILED: &str = "The camera didn't start. You can type the code instead.";
+/// "Type the code" from the scanner with no server chosen yet.
+pub const SCAN_TYPE_NEEDS_SERVER: &str = "To type the code, first enter your server's address.";
 pub const TYPE_PROMPT: &str = "Enter the code from your computer.";
 pub const NOT_A_SIGN_IN_CODE: &str = "That isn't a Semaphore Chat code.";
 pub const ALREADY_SIGNED_IN: &str = "You're already signed in";
@@ -627,4 +637,80 @@ pub fn code_server(server: &str) -> String {
 
 pub fn signed_in_as(name: &str) -> String {
     format!("Signed in as {name}")
+}
+
+// ----- custom invite links --------------------------------------------------------------------
+
+pub const CUSTOM_LINK_TOO_SHORT: &str = "Use at least 3 characters.";
+pub const CUSTOM_LINK_TOO_LONG: &str = "Use 32 characters or fewer.";
+pub const CUSTOM_LINK_BAD_CHARACTERS: &str = "Use only letters, numbers and hyphens.";
+pub const CUSTOM_LINK_BAD_HYPHENS: &str =
+    "Start and end with a letter or number, and use one hyphen at a time.";
+pub const CUSTOM_LINK_NOTE_OPEN: &str = "Anyone who knows or guesses this link can join this community, including people new to this server.";
+pub const CUSTOM_LINK_NOTE_ACCOUNT: &str =
+    "Anyone with an account on this server who knows or guesses this link can join this community.";
+pub const CUSTOM_LINK_NOTE_PROVIDER: &str =
+    "Anyone who can sign in to this server and knows or guesses this link can join this community.";
+pub const CUSTOM_LINK_NOTE_INVITE_ONLY: &str =
+    "People without an account still need an invite link.";
+pub const CUSTOM_LINK_NOTE_CLOSED: &str = "This server isn't taking new accounts.";
+pub const CUSTOM_LINK_NO_ACCOUNT_INVITE_ONLY: &str =
+    "No account yet? Ask someone on this server for an invite link.";
+
+/// The note under a community's custom link, by the server's registration mode. A sign-in provider
+/// may make accounts in every mode, so with one the note doesn't say who has an account.
+pub fn custom_link_note(mode: RegistrationMode, has_provider: bool) -> String {
+    match mode {
+        RegistrationMode::Open => CUSTOM_LINK_NOTE_OPEN.to_owned(),
+        _ if has_provider => CUSTOM_LINK_NOTE_PROVIDER.to_owned(),
+        RegistrationMode::InviteOnly => {
+            format!("{CUSTOM_LINK_NOTE_ACCOUNT} {CUSTOM_LINK_NOTE_INVITE_ONLY}")
+        }
+        RegistrationMode::Closed => {
+            format!("{CUSTOM_LINK_NOTE_ACCOUNT} {CUSTOM_LINK_NOTE_CLOSED}")
+        }
+    }
+}
+
+/// The warning while a custom link is about to be renamed.
+pub fn custom_link_change_warning(old: &str) -> String {
+    format!("\u{201c}{old}\u{201d} stops working at once, and another community can take it.")
+}
+
+/// What turning off a custom link does, naming the link.
+pub fn custom_link_turn_off_text(name: &str) -> String {
+    format!(
+        "\u{201c}{name}\u{201d} stops working at once, and another community can take the name. People who joined with it stay."
+    )
+}
+
+/// How many people joined with a custom link.
+pub fn custom_link_joined(uses: u32) -> String {
+    format!("{} joined with this link", grouped(u64::from(uses)))
+}
+
+/// The first line of a signed-out join page for a custom link that doesn't take new accounts.
+pub fn custom_link_sign_in_text(has_provider: bool) -> String {
+    if has_provider {
+        "Sign in to join."
+    } else {
+        "Sign in to join with your account on this server."
+    }
+    .to_owned()
+}
+
+/// What that page says to people without an account. `provider_button` is the text on the sign-in
+/// provider's button, on a server that has one.
+pub fn custom_link_no_account_text(
+    mode: RegistrationMode,
+    provider_button: Option<&str>,
+) -> String {
+    match (mode, provider_button) {
+        (RegistrationMode::Open, _) => String::new(),
+        (_, Some(button)) => {
+            format!("No account yet? \u{201c}{button}\u{201d} may create one.")
+        }
+        (RegistrationMode::InviteOnly, None) => CUSTOM_LINK_NO_ACCOUNT_INVITE_ONLY.to_owned(),
+        (RegistrationMode::Closed, None) => CUSTOM_LINK_NOTE_CLOSED.to_owned(),
+    }
 }

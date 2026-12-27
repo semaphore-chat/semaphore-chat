@@ -39,7 +39,7 @@ fn fixed_key_examples() {
         stored["device_id"]["device_id"].as_str().unwrap()
     );
     let sending_key: [u8; 32] = unhex_n(&stored["key_id"]["sending_key"]);
-    let sending = SendingKey::new(&sending_key);
+    let sending = SendingKey::for_tests(&sending_key);
     assert_eq!(
         hex(sending.key_id().as_bytes()),
         stored["key_id"]["key_id"].as_str().unwrap()
@@ -250,6 +250,7 @@ fn outcome_name(outcome: Outcome) -> &'static str {
     match outcome {
         Outcome::TooNew => "too new",
         Outcome::Damaged => "damaged",
+        Outcome::Waiting => "waiting",
     }
 }
 

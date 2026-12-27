@@ -30,7 +30,7 @@ use crate::{
 };
 
 const VERSION: u8 = 1;
-const SUITE_DEVICE: u8 = 1;
+pub(crate) const SUITE_DEVICE: u8 = 1;
 const MIN_ENTRY_BYTES: usize = 208;
 const MAX_ENTRY_BYTES: usize = 2320;
 const MAX_EXTENSION: usize = 2048;
@@ -82,11 +82,14 @@ impl Role {
     }
 }
 
-/// The three outcomes of a reader: good, too new, or damaged.
+/// Why a reader did not return good: the other two outcomes of 2.0, and "waiting" (2.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
     TooNew,
     Damaged,
+    /// A device list that is needed to check this has not been accepted yet. Fetch the lists and
+    /// read again.
+    Waiting,
 }
 
 /// Why a list or an entry is refused, with the reader step of 2.2 that refused it.
@@ -761,6 +764,61 @@ impl List {
 
     pub fn is_active(&self, sign: &SignKey) -> bool {
         self.active.iter().any(|active| active.sign == *sign)
+    }
+
+    /// Kind and subject of each of the first `number` entries, from bytes that passed the reader.
+    fn subjects(&self, number: u32) -> impl Iterator<Item = (Kind, Subject)> + '_ {
+        (1..=number).map_while(|number| {
+            let raw = self.entry(number)?;
+            let subject = Subject {
+                sign: SignKey::from_validated(raw[46..78].try_into().expect("32 bytes")),
+                seal: SealKey::from_validated(raw[78..110].try_into().expect("32 bytes")),
+                role: Role::from_byte(raw[4]).expect("checked role"),
+            };
+            Some((Kind::from_byte(raw[3]).expect("checked kind"), subject))
+        })
+    }
+
+    /// The sign key of the device with this id, if any entry ever made it an app device.
+    pub(crate) fn app_key(&self, device: DeviceId) -> Option<SignKey> {
+        self.subjects(self.number())
+            .find(|(_, subject)| subject.role == Role::App && device_id(&subject.sign) == device)
+            .map(|(_, subject)| subject.sign)
+    }
+
+    /// Whether any entry ever named the device with this id, in any role.
+    pub(crate) fn names(&self, device: DeviceId) -> bool {
+        self.subjects(self.number())
+            .any(|(_, subject)| device_id(&subject.sign) == device)
+    }
+
+    /// The add entry with this hash: who it added, and who signed it.
+    pub(crate) fn add_entry(&self, hash: Hash) -> Option<(Subject, SignKey)> {
+        let at = self.entries.iter().position(|entry| entry.hash == hash)?;
+        let number = at as u32 + 1;
+        let (kind, subject) = self.subjects(number).last()?;
+        let raw = self.entry(number)?;
+        let signer = SignKey::from_validated(raw[110..142].try_into().expect("32 bytes"));
+        (kind == Kind::Add).then_some((subject, signer))
+    }
+
+    /// The hash of the entry that added this device.
+    pub(crate) fn add_hash(&self, device: DeviceId) -> Option<Hash> {
+        self.entries.iter().map(|entry| entry.hash).find(|hash| {
+            self.add_entry(*hash)
+                .is_some_and(|(subject, _)| device_id(&subject.sign) == device)
+        })
+    }
+
+    /// The device with this id, if it was active once entry `number` had been added.
+    pub(crate) fn active_at(&self, number: u32, device: DeviceId) -> Option<Subject> {
+        let mut found = None;
+        for (kind, subject) in self.subjects(number) {
+            if device_id(&subject.sign) == device {
+                found = (kind != Kind::Remove).then_some(subject);
+            }
+        }
+        found
     }
 }
 

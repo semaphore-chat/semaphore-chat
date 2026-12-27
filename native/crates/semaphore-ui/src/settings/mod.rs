@@ -31,6 +31,7 @@ mod notice;
 mod privacy;
 mod sessions;
 mod shell;
+mod show_code;
 #[cfg(feature = "stories")]
 pub(crate) mod stories;
 #[cfg(test)]
@@ -46,6 +47,7 @@ pub use notice::{SettingsNotice, settings_notice};
 pub use privacy::REMOTE_CONTENT_DESCRIPTION;
 pub use sessions::{session_details, session_device_name};
 pub use shell::SettingsNav;
+pub use show_code::ShowCodeEvent;
 pub use voice::{ReplayRate, mic_quality_label, share_size_label};
 
 use crate::kit::ServerMark;
@@ -675,8 +677,11 @@ pub enum SessionsEvent {
     RevokeOthers,
     /// The list failed and the user asked again: `Core::retry_failed`.
     Retry,
-    /// "Change in browser" under the sign-in methods: the owner opens the web page.
+    /// "Change in browser" under the sign-in methods, and the code dialog's "Continue in
+    /// browser": the owner opens the web page.
     ChangeSignIn { url: String },
+    /// "Sign in on your phone": the row and its dialog.
+    Code(ShowCodeEvent),
 }
 
 pub struct SessionsSettings {
@@ -686,13 +691,15 @@ pub struct SessionsSettings {
     time: TimeFormat,
     notice: Option<(Severity, String)>,
     confirming: bool,
+    code: show_code::ShowCodeUi,
 }
 
 impl EventEmitter<SessionsEvent> for SessionsSettings {}
 
 impl SessionsSettings {
-    pub fn new(_: &mut Context<Self>) -> Self {
+    pub fn new(cx: &mut Context<Self>) -> Self {
         Self {
+            code: show_code::ShowCodeUi::new(cx),
             view: SessionsView::default(),
             sign_in: SignInMethodsView::default(),
             clock: PanelClock::default(),

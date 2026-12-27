@@ -16,6 +16,13 @@ import {
   normalizeUserCode,
   USER_CODE_ALPHABET,
 } from './device-link.service';
+import { createHash } from 'crypto';
+import { plainToInstance } from 'class-transformer';
+import { validateSync } from 'class-validator';
+import {
+  ApproveDeviceLinkRequestDto,
+  ClaimDeviceLinkRequestDto,
+} from './dto/device-link.dto';
 
 const owner = { sub: 'user-1', sid: 'session-1' };
 const device = { clientType: 'web' as const, ipAddress: '203.0.113.7' };
@@ -151,5 +158,54 @@ describe('DeviceLinkController limits', () => {
     expect([limit('poll', 'long'), limit('status', 'long')]).toEqual([
       120, 120,
     ]);
+  });
+});
+
+describe('the notes of a code sign-in', () => {
+  const failed = (type: new () => object, field: string, note: unknown) =>
+    validateSync(plainToInstance(type, { [field]: note })).some(
+      (error) => error.property === field,
+    );
+
+  it.each([
+    [ApproveDeviceLinkRequestDto, 'approvalNote'],
+    [ClaimDeviceLinkRequestDto, 'deviceNote'],
+  ])('are optional base64url of at most 4096 (%p)', (type, field) => {
+    for (const good of [undefined, null, 'a', 'Az09-_', 'a'.repeat(4096)]) {
+      expect(failed(type, field, good)).toBe(false);
+    }
+    for (const bad of ['', 'a'.repeat(4097), 'a=', 'a b', 'a\n', 1, ['a']]) {
+      expect(failed(type, field, bad)).toBe(true);
+    }
+  });
+
+  it('are polled only with an approved grant', async () => {
+    const verifier = 'v'.repeat(43);
+    const grant = {
+      linkId: 'link',
+      approvalNote: 'note',
+      codeChallenge: createHash('sha256').update(verifier).digest('base64url'),
+    };
+    let status = 'approved';
+    const redis = {
+      get: () => Promise.resolve(JSON.stringify({ ...grant, status })),
+    } as unknown as Redis;
+    const service = new DeviceLinkService(
+      redis,
+      instance,
+      oidc,
+      auth,
+      {} as AuthAttemptLimiter,
+    );
+    const poll = () => service.poll('code', verifier);
+
+    await expect(poll()).resolves.toEqual({
+      status: 'approved',
+      approvalNote: 'note',
+    });
+    status = 'claimed';
+    await expect(poll()).resolves.toEqual({ status: 'waiting' });
+    status = 'refused';
+    await expect(poll()).resolves.toEqual({ status: 'refused' });
   });
 });

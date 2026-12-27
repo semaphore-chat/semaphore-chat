@@ -17,11 +17,12 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use semaphore_wire::enums::ChannelType;
+use semaphore_wire::enums::{ChannelType, RegistrationMode};
 use semaphore_wire::types::{
     AliasGroupSummaryDto, AliasGroupWithMembersDto, ChannelDto, ChannelMembershipResponseDto,
-    CommunityResponseDto, CreateWebhookResponseDto, CustomEmojiDto, InviteDefaultCommunityDto,
-    InviteResponseDto, MembershipResponseDto, SoundboardSoundDto, WebhookDto,
+    CommunityResponseDto, CreateWebhookResponseDto, CustomEmojiDto, CustomLinkDto,
+    InviteDefaultCommunityDto, InviteResponseDto, MembershipResponseDto, SoundboardSoundDto,
+    WebhookDto,
 };
 use serde_json::json;
 use std::collections::HashMap;
@@ -89,6 +90,12 @@ pub(super) fn routes() -> Router<Arc<Inner>> {
             axum::routing::delete(delete_webhook),
         )
         .route("/api/invite", get(list_invites).post(create_invite))
+        .route(
+            "/api/invite/custom/{communityId}",
+            get(get_custom_link)
+                .put(set_custom_link)
+                .delete(remove_custom_link),
+        )
         .route("/api/invite/{code}", axum::routing::delete(delete_invite))
 }
 
@@ -140,6 +147,9 @@ pub(super) fn operation_id(method: &Method, route: &str) -> Option<&'static str>
         ("DELETE", "/api/channels/{channelId}/webhooks/{webhookId}") => "WebhooksController_remove",
         ("GET", "/api/invite") => "InviteController_getInvites",
         ("POST", "/api/invite") => "InviteController_createInvite",
+        ("GET", "/api/invite/custom/{communityId}") => "InviteController_getCustomLink",
+        ("PUT", "/api/invite/custom/{communityId}") => "InviteController_setCustomLink",
+        ("DELETE", "/api/invite/custom/{communityId}") => "InviteController_removeCustomLink",
         ("DELETE", "/api/invite/{code}") => "InviteController_deleteInvite",
         _ => return None,
     })
@@ -375,6 +385,7 @@ async fn delete_community(
     admin.communities.remove(&id);
     admin.deleted.insert(id.clone());
     admin.alias_groups.retain(|group| group.community_id != id);
+    admin.custom_links.remove(&id);
     admin.invites.iter_mut().for_each(|invite| {
         invite
             .default_communities
@@ -1606,6 +1617,117 @@ async fn create_invite(
             .collect(),
     });
     created(invite)
+}
+
+fn custom_link_taken(inner: &Inner) -> Response {
+    inner.error(
+        409,
+        "CUSTOM_LINK_TAKEN",
+        "That name is taken. Try another.",
+        false,
+    )
+}
+
+fn custom_link_dto(
+    inner: &Inner,
+    community_id: &str,
+    link: Option<&admin::CustomLink>,
+) -> CustomLinkDto {
+    CustomLinkDto {
+        allows_sign_up: super::onboarding::registration_mode(inner) == RegistrationMode::Open,
+        community_id: community_id.to_owned(),
+        name: link.map(|link| link.name.clone()),
+        uses: link.map_or(0, |link| link.uses),
+    }
+}
+
+async fn get_custom_link(
+    State(inner): State<Arc<Inner>>,
+    headers: HeaderMap,
+    Path(community_id): Path<String>,
+) -> Response {
+    let user = me(&inner, &headers);
+    let found = admin::community(&inner, &community_id);
+    tri!(check_uuid(&inner, &community_id, found.is_some()));
+    tri!(allows(&inner, &user, &community_id, "CREATE_INVITE"));
+    if found.is_none() {
+        return not_found(&inner, "Community not found");
+    }
+    let link = lock(&inner.admin).custom_links.get(&community_id).cloned();
+    ok(custom_link_dto(&inner, &community_id, link.as_ref()))
+}
+
+async fn set_custom_link(
+    State(inner): State<Arc<Inner>>,
+    headers: HeaderMap,
+    Path(community_id): Path<String>,
+    body: Bytes,
+) -> Response {
+    let user = me(&inner, &headers);
+    let found = admin::community(&inner, &community_id);
+    tri!(check_uuid(&inner, &community_id, found.is_some()));
+    tri!(allows(&inner, &user, &community_id, "UPDATE_COMMUNITY"));
+    tri!(allows(&inner, &user, &community_id, "CREATE_INVITE"));
+    let invalid = || super::invalid("The request body does not match the contract");
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&body) else {
+        return invalid();
+    };
+    let Some(raw) = value.get("name").and_then(serde_json::Value::as_str) else {
+        return invalid();
+    };
+    let Some(name) = admin::custom_link_name(raw) else {
+        return invalid();
+    };
+    if found.is_none() {
+        return not_found(&inner, "Community not found");
+    }
+    if admin::custom_link_reserved(&name) {
+        return custom_link_taken(&inner);
+    }
+    let code_taken = lock(&inner.accounts)
+        .invites
+        .iter()
+        .any(|invite| invite.code.eq_ignore_ascii_case(&name));
+    if code_taken {
+        return custom_link_taken(&inner);
+    }
+    let link = {
+        let mut admin = lock(&inner.admin);
+        if admin
+            .custom_links
+            .iter()
+            .any(|(other, link)| other != &community_id && link.name == name)
+        {
+            return custom_link_taken(&inner);
+        }
+        let link = admin
+            .custom_links
+            .entry(community_id.clone())
+            .or_insert_with(|| admin::CustomLink {
+                name: name.clone(),
+                uses: 0,
+            });
+        link.name = name;
+        link.clone()
+    };
+    ok(custom_link_dto(&inner, &community_id, Some(&link)))
+}
+
+async fn remove_custom_link(
+    State(inner): State<Arc<Inner>>,
+    headers: HeaderMap,
+    Path(community_id): Path<String>,
+) -> Response {
+    let user = me(&inner, &headers);
+    let found = admin::community(&inner, &community_id);
+    tri!(check_uuid(&inner, &community_id, found.is_some()));
+    tri!(allows(&inner, &user, &community_id, "UPDATE_COMMUNITY"));
+    tri!(allows(&inner, &user, &community_id, "CREATE_INVITE"));
+    if found.is_none() {
+        return not_found(&inner, "Community not found");
+    }
+    lock(&inner.admin).custom_links.remove(&community_id);
+    no_content()
 }
 
 async fn delete_invite(

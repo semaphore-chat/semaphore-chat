@@ -459,7 +459,11 @@ fn many_sessions() -> SessionsView {
     view
 }
 
-fn sessions_story(view: SessionsView, notice: Option<(Severity, String)>, cx: &mut App) -> AnyView {
+pub(super) fn sessions_story(
+    view: SessionsView,
+    notice: Option<(Severity, String)>,
+    cx: &mut App,
+) -> AnyView {
     cx.new(|cx| {
         let mut settings = SessionsSettings::new(cx);
         settings.set_clock(PanelClock::fixed(NOW_MS), cx);
@@ -1521,4 +1525,7 @@ pub fn stories() -> Vec<Story> {
             desktop_story(state, cx)
         }),
     ]
+    .into_iter()
+    .chain(super::show_code::stories::stories())
+    .collect()
 }

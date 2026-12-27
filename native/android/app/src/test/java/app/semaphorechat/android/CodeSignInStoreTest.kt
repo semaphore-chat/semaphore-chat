@@ -15,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.semaphore.CodeSignInFailure
 import uniffi.semaphore.CodeSignInStep
@@ -34,7 +35,25 @@ class CodeSignInStoreTest {
         }
 
         override fun view() = views.value
-        override fun words() = CodeSignInWords("Scan", "Hint", "Type the code", "Prompt", "Enter", "Again", "Use a password")
+        override fun words() = CodeSignInWords(
+            scanACode = "Scan",
+            scanACodeHint = "Hint",
+            typeTheCode = "Type the code",
+            scanPrompt = "Prompt",
+            cameraNeeded = "Needs camera",
+            cameraInCall = "In a call",
+            cameraFailed = "Camera failed",
+            typeNeedsServer = "Server first",
+            typePrompt = "Enter",
+            scanAgain = "Again",
+            useAPassword = "Use a password",
+        )
+
+        override fun scan(text: String) {
+            calls += "scan $text"
+            refusal?.let { throw CoreException.Failed(it) }
+            set(CodeSignInStep.Connecting("chat.example.com"))
+        }
         override fun format(letters: String) = if (letters.length > 9) "" else letters.uppercase()
         override fun notACode() = "That isn't a code."
         override fun serverUrl(): String? = "https://chat.example.com"
@@ -227,5 +246,64 @@ class CodeSignInStoreTest {
         core.refusal = "You're already signed in"
         store.openLink("link")
         assertEquals(listOf("You're already signed in"), refusals)
+    }
+
+    @Test
+    fun aScanIsSentOnceAndCoresScreenTakesOver() {
+        store.openScanning()
+        assertEquals(CodeSignInScreenState.Scanning("Scan", "Prompt", "Type the code"), store.state.value)
+        assertNull(store.onScanned("a code"))
+        // A second frame's read after the hit starts nothing.
+        assertNull(store.onScanned("a code"))
+        assertEquals(listOf("scan a code"), core.calls)
+        assertEquals(CodeSignInScreenState.Progress("T"), store.state.value)
+    }
+
+    @Test
+    fun aCodeThatIsNotOursIsAHintAndScanningGoesOn() {
+        store.openScanning()
+        core.refusal = "Not a code."
+        assertEquals("Not a code.", store.onScanned("a menu"))
+        assertEquals("Scan", (store.state.value as CodeSignInScreenState.Scanning).title)
+    }
+
+    @Test
+    fun aReadThatArrivesAfterBackStartsNothing() {
+        store.openScanning()
+        store.cancel()
+        assertNull(store.onScanned("a code"))
+        assertNull(store.state.value)
+        assertEquals(emptyList<String>(), core.calls)
+    }
+
+    @Test
+    fun aFailedScanCanBeScannedAgain() {
+        store.openScanning()
+        store.onScanned("a code")
+        core.set(CodeSignInStep.Failed(CodeSignInFailure.EXPIRED, "chat.example.com", scanAgain = true, usePassword = false))
+        assertEquals("Again", (store.state.value as CodeSignInScreenState.Failed).retry)
+        store.retry()
+        assertEquals("Scan", (store.state.value as CodeSignInScreenState.Scanning).title)
+    }
+
+    @Test
+    fun usingAPasswordAfterAScanGoesToThatServer() {
+        store.openScanning()
+        store.onScanned("a code")
+        core.set(CodeSignInStep.Failed(CodeSignInFailure.OFF, "chat.example.com", scanAgain = false, usePassword = true))
+        store.usePassword()
+        assertEquals(listOf("chat.example.com"), passwords)
+    }
+
+    @Test
+    fun typingFromTheScannerAndALinkBothReplaceIt() {
+        store.openScanning()
+        store.openTyping()
+        assertEquals("Type the code", (store.state.value as CodeSignInScreenState.Typing).title)
+        store.openScanning()
+        store.openLink("a link")
+        assertTrue(store.state.value is CodeSignInScreenState.Question)
+        store.cancel()
+        assertNull(store.state.value)
     }
 }

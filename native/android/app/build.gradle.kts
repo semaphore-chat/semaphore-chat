@@ -110,7 +110,7 @@ android {
  * The notices the bundled dependencies must travel with, as one text asset
  * (`assets/open_source_licences.txt`): the fonts' SIL Open Font License (design/fonts), the
  * icons' licence (design/icons), and the Apache-2.0 libraries the Android build bundles (the
- * UnifiedPush connector, Tink, LiveKit and Accompanist's drawable painter, in src/main/licences). An "Open source licences"
+ * UnifiedPush connector, Tink, LiveKit, Accompanist's drawable painter and ZXing, in src/main/licences). An "Open source licences"
  * screen can show it later.
  */
 abstract class OpenSourceLicences : DefaultTask() {
@@ -129,6 +129,7 @@ abstract class OpenSourceLicences : DefaultTask() {
                 file.name.startsWith("unifiedpush") -> "UnifiedPush connector and Tink (Apache-2.0)"
                 file.name.startsWith("livekit") -> "LiveKit Android SDK (Apache-2.0)"
                 file.name.startsWith("accompanist") -> "Accompanist Drawable Painter (Apache-2.0)"
+                file.name.startsWith("zxing") -> "ZXing (Apache-2.0)"
                 else -> file.parentFile.name
             }
             "$title\n${"=".repeat(title.length)}\n\n${file.readText().trim()}"
@@ -145,6 +146,7 @@ val openSourceLicences by tasks.registering(OpenSourceLicences::class) {
         layout.projectDirectory.file("src/main/licences/unifiedpush-connector-and-tink-license.txt"),
         layout.projectDirectory.file("src/main/licences/livekit-license.txt"),
         layout.projectDirectory.file("src/main/licences/accompanist-license.txt"),
+        layout.projectDirectory.file("src/main/licences/zxing-license.txt"),
     )
     output.set(layout.buildDirectory.file("generated/licenceAssets/open_source_licences.txt"))
 }
@@ -239,6 +241,9 @@ dependencies {
     // asks for; its own JNA is excluded from the LiveKit dependency below so this one is what
     // ships.
     implementation("net.java.dev.jna:jna:5.19.1@aar")
+    // Reading a sign-in QR code off the camera's frames (CodeScanner). The decoder alone: no
+    // Google Play services, no camera code of its own.
+    implementation("com.google.zxing:core:3.5.4")
     // LiveKit: the room, the WebRTC tracks and the audio routing of a voice call. Its manifest
     // adds CAMERA for video, which AndroidManifest.xml removes until video lands.
     implementation("io.livekit:livekit-android:2.31.0") {

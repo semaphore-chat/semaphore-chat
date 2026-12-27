@@ -11,8 +11,8 @@ use crate::cache::keys;
 use crate::client::{Core, State};
 use crate::model::{
     AdminActionKind, AliasGroupRow, AliasGroupView, AliasGroupsView, CreatedWebhook,
-    CustomEmojiRow, CustomEmojiView, DraftFile, InviteDraft, InviteRow, InvitesView, SoundDraft,
-    UserView, ViewKey, WebhookRow, WebhooksView,
+    CustomEmojiRow, CustomEmojiView, CustomLinkView, DraftFile, InviteDraft, InviteRow,
+    InvitesView, SoundDraft, UserView, ViewKey, WebhookRow, WebhooksView,
 };
 use crate::platform::CoreError;
 use semaphore_wire::enums::ResourceType;
@@ -887,7 +887,9 @@ impl Core {
     pub fn community_invites(&self, community_id: String) -> InvitesView {
         self.write(|state, now| {
             let key = keys::scoped(k::INVITES, &community_id);
+            let custom_key = keys::scoped(k::CUSTOM_LINK, &community_id);
             state.w5a_ensure(&key, now, true);
+            state.w5a_ensure(&custom_key, now, true);
             let me = state.me.clone();
             let listed = state.w5a_invites(&key).cloned().unwrap_or_default();
             let instance_delete = !listed.is_empty()
@@ -910,9 +912,28 @@ impl Core {
                     row
                 })
                 .collect();
+            let cached = state.w5a_custom_link(&custom_key).cloned();
+            let supported = cached.as_ref().is_none_or(|link| link.is_some());
+            let link = cached.flatten();
+            let name = link.as_ref().and_then(|link| link.name.clone());
+            let server_url = state.reading.server_url.as_deref();
+            let full_link = name.as_deref().and_then(|name| {
+                server_url.map(|server| crate::community_forms::invite_link(server, name))
+            });
+            let custom = CustomLinkView {
+                state: state.query_load_state(&custom_key),
+                supported,
+                name,
+                link: full_link,
+                uses: link
+                    .as_ref()
+                    .map_or(0, |link| link.uses.clamp(0, i64::from(u32::MAX)) as u32),
+                allows_sign_up: link.as_ref().is_some_and(|link| link.allows_sign_up),
+            };
             InvitesView {
                 state: state.query_load_state(&key),
                 invites,
+                custom,
                 op: state.w5a_op(&ViewKey::Invites {
                     community_id: community_id.clone(),
                 }),
@@ -926,6 +947,92 @@ impl Core {
     pub fn invite_link(&self, code: String) -> Option<String> {
         let server = self.read(|state| state.reading.server_url.clone())?;
         Some(crate::community_forms::invite_link(&server, &code))
+    }
+
+    /// Sets or changes the community's custom link. Not optimistic: the view changes when the
+    /// server answers.
+    pub async fn set_custom_link(
+        &self,
+        community_id: String,
+        name: String,
+    ) -> Result<(), CoreError> {
+        let view = OpKey::new(
+            ViewKey::Invites {
+                community_id: community_id.clone(),
+            },
+            AdminActionKind::SetCustomLink,
+            None,
+        );
+        let name = name.trim().to_lowercase();
+        if let Some(problem) = crate::custom_links::custom_link_problem(&name) {
+            return self.w5a_refuse(
+                &view,
+                CoreError::Failed {
+                    message: crate::custom_links::custom_link_problem_text(problem),
+                },
+            );
+        }
+        let body = match name.parse::<wire::SetCustomLinkDtoName>() {
+            Ok(name) => wire::SetCustomLinkDto { name },
+            Err(_) => return self.w5a_refuse(&view, invalid("link name")),
+        };
+        let (services, epoch, change) = self.w5a_begin(&view, "setting a custom link")?;
+        let result = services
+            .backend
+            .invite_controller_set_custom_link(community_id.clone(), body)
+            .await;
+        let key = keys::scoped(k::CUSTOM_LINK, &community_id);
+        self.w5a_settle(
+            epoch,
+            &view,
+            change,
+            result,
+            |state, _, link| {
+                state.w5a_custom_link_edit(&key, |cached| *cached = Some(link.clone()));
+            },
+            |_| {},
+        )
+        .map(|_| ())
+    }
+
+    /// Turns off the community's custom link.
+    pub async fn remove_custom_link(&self, community_id: String) -> Result<(), CoreError> {
+        let view = OpKey::new(
+            ViewKey::Invites {
+                community_id: community_id.clone(),
+            },
+            AdminActionKind::RemoveCustomLink,
+            None,
+        );
+        let (services, epoch, change) = self.w5a_begin(&view, "turning off a custom link")?;
+        let result = services
+            .backend
+            .invite_controller_remove_custom_link(community_id.clone())
+            .await;
+        let key = keys::scoped(k::CUSTOM_LINK, &community_id);
+        self.w5a_settle(
+            epoch,
+            &view,
+            change,
+            result,
+            |state, _, _| {
+                state.w5a_custom_link_edit(&key, |cached| match cached {
+                    Some(link) => {
+                        link.name = None;
+                        link.uses = 0;
+                    }
+                    None => {
+                        *cached = Some(wire::CustomLinkDto {
+                            allows_sign_up: false,
+                            community_id: community_id.clone(),
+                            name: None,
+                            uses: 0,
+                        });
+                    }
+                });
+            },
+            |_| {},
+        )
     }
 
     /// Makes an invite to this community; returns its code.

@@ -11,9 +11,11 @@ library.
 """
 
 import hashlib
+import importlib.util
 import json
 import pathlib
 import sys
+import types
 
 ########## Ed25519 (RFC 8032), with extended coordinates and fixed-base tables ##########
 
@@ -2358,6 +2360,18 @@ def mutate(vectors):
         sys.exit("checks that no case notices: " + ", ".join(failures))
 
 
+def formats(mode):
+    """The formats after the lists (2.3 on), in vectors/formats.py. Loaded by its path, so that
+    this works under `python3 -I`."""
+    file = pathlib.Path(__file__).with_name("vectors") / "formats.py"
+    spec = importlib.util.spec_from_file_location("formats", file)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    failed = module.run(mode, types.SimpleNamespace(**globals()))
+    if failed:
+        sys.exit(failed)
+
+
 def main():
     path = pathlib.Path(__file__).with_name("vectors.json")
     if sys.argv[1:] == ["--write"]:
@@ -2365,16 +2379,19 @@ def main():
         validate(made)
         path.write_text(json.dumps(made, sort_keys=True, separators=(",", ":")) + "\n")
         print("wrote vectors.json")
+        formats("write")
     elif sys.argv[1:] == ["--mutate"]:
         made = make()
         validate(made)
         mutate(made)
+        formats("mutate")
         print("every check is noticed by a case")
     elif sys.argv[1:] == []:
         made = make()
         validate(made)
         if json.loads(path.read_text()) != made:
             sys.exit("vectors.json differs from what this script makes")
+        formats("check")
         print("all vectors agree")
     else:
         sys.exit("usage: vectors.py [--write | --mutate]")

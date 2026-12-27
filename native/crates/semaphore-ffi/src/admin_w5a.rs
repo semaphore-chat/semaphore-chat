@@ -3,13 +3,14 @@
 
 use crate::SemaphoreCore;
 use semaphore_core::CoreError;
+use semaphore_core::custom_links::CustomLinkProblem;
 use semaphore_core::model::{
     AdminAction, AdminActionKind, AdminActionOutcome, AdminActionState, AdminOp, AliasGroupRow,
     AliasGroupView, AliasGroupsView, ChannelDraft, ChannelKind, ChannelMembersView, ChannelMove,
     CommunityPatch, CommunitySettingsView, CreatedWebhook, CustomEmojiRow, CustomEmojiView,
-    DraftFile, ErrorView, ImageChange, InviteDraft, InviteRow, InvitesView, LoadState,
-    MemberSource, MemberView, PrivateMemberRow, PrivateMembersView, SoundDraft, UploadView,
-    UserView, WebhookRow, WebhooksView,
+    CustomLinkView, DraftFile, ErrorView, ImageChange, InviteDraft, InviteRow, InvitesView,
+    LoadState, MemberSource, MemberView, PrivateMemberRow, PrivateMembersView, RegistrationMode,
+    SoundDraft, UploadView, UserView, WebhookRow, WebhooksView,
 };
 
 #[uniffi::remote(Record)]
@@ -55,6 +56,8 @@ pub enum AdminActionKind {
     DeleteWebhook,
     CreateInvite,
     DeleteInvite,
+    SetCustomLink,
+    RemoveCustomLink,
     CreateRole,
     UpdateRole,
     DeleteRole,
@@ -246,10 +249,21 @@ pub struct InviteRow {
 }
 
 #[uniffi::remote(Record)]
+pub struct CustomLinkView {
+    pub state: LoadState,
+    pub supported: bool,
+    pub name: Option<String>,
+    pub link: Option<String>,
+    pub uses: u32,
+    pub allows_sign_up: bool,
+}
+
+#[uniffi::remote(Record)]
 pub struct InvitesView {
     pub state: LoadState,
     pub community_id: String,
     pub invites: Vec<InviteRow>,
+    pub custom: CustomLinkView,
     pub op: AdminOp,
 }
 
@@ -257,6 +271,52 @@ pub struct InvitesView {
 pub struct InviteDraft {
     pub max_uses: Option<u32>,
     pub valid_until_ms: Option<i64>,
+}
+
+/// Why a custom link name is refused: `semaphore_core::custom_links::CustomLinkProblem`.
+#[uniffi::remote(Enum)]
+pub enum CustomLinkProblem {
+    Characters,
+    Short,
+    Long,
+    Hyphens,
+}
+
+/// The first thing wrong with a lower-case custom link name.
+#[uniffi::export]
+pub fn custom_link_problem(name: String) -> Option<CustomLinkProblem> {
+    semaphore_core::custom_links::custom_link_problem(&name)
+}
+
+/// The sentence under a custom link name's field.
+#[uniffi::export]
+pub fn custom_link_problem_text(problem: CustomLinkProblem) -> String {
+    semaphore_core::custom_links::custom_link_problem_text(problem)
+}
+
+/// The note under a community's custom link, by the server's registration mode and whether it has
+/// a sign-in provider.
+#[uniffi::export]
+pub fn custom_link_note(mode: RegistrationMode, has_provider: bool) -> String {
+    semaphore_core::custom_links::custom_link_note(mode, has_provider)
+}
+
+/// The warning while a custom link is about to be renamed.
+#[uniffi::export]
+pub fn custom_link_change_warning(old: String) -> String {
+    semaphore_core::custom_links::custom_link_change_warning(&old)
+}
+
+/// What turning off a custom link does, naming the link.
+#[uniffi::export]
+pub fn custom_link_turn_off_text(name: String) -> String {
+    semaphore_core::custom_links::custom_link_turn_off_text(&name)
+}
+
+/// How many people joined with a custom link.
+#[uniffi::export]
+pub fn custom_link_joined(uses: u32) -> String {
+    semaphore_core::custom_links::custom_link_joined(uses)
 }
 
 #[uniffi::export]
@@ -498,6 +558,20 @@ impl SemaphoreCore {
 
     pub async fn delete_invite(&self, community_id: String, code: String) -> Result<(), CoreError> {
         self.run(move |core| async move { core.delete_invite(community_id, code).await })
+            .await
+    }
+
+    pub async fn set_custom_link(
+        &self,
+        community_id: String,
+        name: String,
+    ) -> Result<(), CoreError> {
+        self.run(move |core| async move { core.set_custom_link(community_id, name).await })
+            .await
+    }
+
+    pub async fn remove_custom_link(&self, community_id: String) -> Result<(), CoreError> {
+        self.run(move |core| async move { core.remove_custom_link(community_id).await })
             .await
     }
 

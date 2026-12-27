@@ -56,6 +56,9 @@ pub struct InvitePreview {
     pub uses: u32,
     pub max_uses: Option<u32>,
     pub valid_until_ms: Option<i64>,
+    /// Whether someone without an account can register with this code. Missing on an older
+    /// server reads as true.
+    pub allows_sign_up: bool,
 }
 
 /// `Core::invite_preview`. `ViewKey::InvitePreview { code }` says when to read again. `Ready` with

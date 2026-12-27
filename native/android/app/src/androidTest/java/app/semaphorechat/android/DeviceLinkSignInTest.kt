@@ -21,6 +21,12 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
+import app.semaphorechat.android.kit.voice.PictureSize
+import app.semaphorechat.android.kit.voice.VideoSurface
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.qrcode.QRCodeWriter
+import io.livekit.android.renderer.TextureViewRenderer
+import kotlin.concurrent.thread
 import app.semaphorechat.android.screens.CodeSignInText
 import app.semaphorechat.android.screens.ConnectText
 import app.semaphorechat.android.screens.Route
@@ -40,7 +46,8 @@ import org.junit.runner.RunWith
 
 /**
  * Signing in with a code on the emulator, against the fake server, which the test also drives as
- * the signed-in computer. Typed: "Type the code" on sign-in, the letters, the digits (kept over a
+ * the signed-in computer. Scanned: "Scan a code" on the first screen, over a fake camera whose
+ * frames hold the computer's code, to the wait. Typed: "Type the code" on sign-in, the letters, the digits (kept over a
  * recreation and a trip away), approve, signed in. From outside: a real `VIEW` intent for
  * `app.semaphorechat.android://link?…` with the app closed, resolved by the manifest to
  * LinkSignInActivity, asks first and Back ends it.
@@ -187,6 +194,74 @@ class DeviceLinkSignInTest {
             }
             assertEquals(server.trimEnd('/'), SemaphoreHost.current()?.model?.server)
         } finally {
+            runCatching { closeApp() }
+            runCatching { scenario.close() }
+        }
+    }
+
+    /** A camera that shows [text] as a QR code, frame after frame, until it is released. */
+    private class CodeCamera(private val text: String) : CameraSource {
+        @Volatile
+        var released = false
+
+        private var frames: Thread? = null
+
+        private val surface = object : VideoSurface {
+            override val size: PictureSize? get() = null
+            override fun sized(size: PictureSize) = Unit
+            override fun attach(renderer: TextureViewRenderer) = Unit
+            override fun detach(renderer: TextureViewRenderer) = Unit
+        }
+
+        override fun canFlip() = false
+
+        override fun start(front: Boolean, events: CameraEvents): Boolean {
+            val reader = requireNotNull(events.frames())
+            val code = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, FRAME, FRAME)
+            val pixels = ByteArray(FRAME * FRAME) { if (code[it % FRAME, it / FRAME]) 0 else -1 }
+            released = false
+            frames = thread {
+                events.on(surface)
+                while (!released) {
+                    if (reader.wants()) reader.read(LumaFrame(pixels, FRAME, FRAME, FRAME))
+                    Thread.sleep(30)
+                }
+            }
+            return true
+        }
+
+        override fun stop() {
+            released = true
+            frames?.join(5_000)
+        }
+
+        private companion object {
+            const val FRAME = 480
+        }
+    }
+
+    @Test
+    fun aScannedCodeGoesToTheWait() {
+        val server = server()
+        freshApp()
+        val computer = Computer(server)
+        val camera = CodeCamera("${server.trimEnd('/')}/#/link?v=1&s=${computer.secret}")
+        instrumentation.uiAutomation.grantRuntimePermission(context.packageName, android.Manifest.permission.CAMERA)
+        SemaphoreHost.cameraForTest = { camera }
+        val scenario = ActivityScenario.launch(MainActivity::class.java)
+        try {
+            press("Scan a code")
+            // The fake server is plain http: asked about before anything is sent.
+            waitFor(hasText("This server's address isn't secure."))
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { camera.released }
+            assertEquals("nothing was sent yet", "waiting", field(computer.status(), "status"))
+            press(ConnectText.CONTINUE)
+            waitFor(hasText("Now approve on your computer"))
+            assertEquals("scanned", field(computer.status(), "status"))
+            press(CodeSignInText.CANCEL)
+            waitFor(hasText(ConnectText.TITLE))
+        } finally {
+            SemaphoreHost.cameraForTest = null
             runCatching { closeApp() }
             runCatching { scenario.close() }
         }

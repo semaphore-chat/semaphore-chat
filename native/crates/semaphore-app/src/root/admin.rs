@@ -22,7 +22,8 @@ use super::server_root::ServerRoot;
 use gpui_kit::*;
 use semaphore_core::CoreEvent;
 use semaphore_core::model::{
-    AdminPage, AdminUserQuery, InstanceAdminCaps, LoadState, SessionState, ViewKey,
+    AdminPage, AdminUserQuery, InstanceAdminCaps, InstanceSettingsPatch, LoadState, SessionState,
+    ViewKey,
 };
 use semaphore_core::platform::CoreError;
 use semaphore_ui::admin::communities::{CommunitiesEvent, CommunitiesPage};
@@ -39,6 +40,7 @@ use semaphore_ui::nav::Route;
 
 /// The one toast the invites page has.
 const INVITE_TOAST: &str = "admin-invite";
+const CODE_SIGN_IN_TOAST: &str = "admin-code-sign-in";
 
 /// What the open page shows, which decides what each `ViewChanged` feeds.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -742,7 +744,7 @@ impl ServerRoot {
         &mut self,
         _: &Entity<SignInPage>,
         event: &SignInEvent,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match event {
@@ -752,7 +754,40 @@ impl ServerRoot {
                     core.retry_failed();
                 }
             }
+            SignInEvent::SetCodeSignIn(on) => self.set_code_sign_in(*on, window, cx),
         }
+    }
+
+    /// The "Sign in with a code" switch, saved at once.
+    fn set_code_sign_in(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(core), Some(exec)) = (
+            self.core(),
+            self.services.as_ref().map(|services| services.exec.clone()),
+        ) else {
+            return;
+        };
+        let patch = InstanceSettingsPatch {
+            code_sign_in: Some(on),
+            ..InstanceSettingsPatch::default()
+        };
+        exec.run(
+            window,
+            cx,
+            async move { core.update_instance_settings(patch).await },
+            move |root, result, _, cx| {
+                let toast = match result {
+                    Ok(()) if on => {
+                        ToastRequest::new("Signing in with a code turned on").positive()
+                    }
+                    Ok(()) => ToastRequest::new("Signing in with a code turned off").positive(),
+                    Err(error) => {
+                        log::warn!("changing signing in with a code: {error}");
+                        ToastRequest::new("Couldn't save the setting. Try again.").danger()
+                    }
+                };
+                root.toasts().show(toast.id(CODE_SIGN_IN_TOAST), cx);
+            },
+        );
     }
 
     fn on_admin_users(

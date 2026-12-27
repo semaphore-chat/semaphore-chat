@@ -1015,6 +1015,192 @@ async fn a_webhook_answers_its_url_once_and_only_text_channels_have_them() {
 }
 
 #[tokio::test]
+async fn a_custom_link_takes_a_good_name_refuses_bad_ones_and_frees_on_remove() {
+    let (_server, client, base) = showcase().await;
+    let couch = id("c-couch");
+    let lumen = id("c-lumen");
+    let path = format!("/api/invite/custom/{couch}");
+    let (status, body) = get(&client, &base, &path).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        body,
+        json!({ "communityId": couch, "name": null, "uses": 0, "allowsSignUp": false })
+    );
+
+    for bad in [
+        "ab".to_owned(),
+        "a".repeat(33),
+        "-ab".into(),
+        "ab-".into(),
+        "a--b".into(),
+        "café".into(),
+        "a_bc".into(),
+        "a bc".into(),
+    ] {
+        let (status, body) = put(&client, &base, &path, json!({ "name": bad })).await;
+        assert_eq!(status, 400, "{bad:?}: {body}");
+    }
+    let (status, body) = put(&client, &base, &path, json!({ "name": "Our-Name" })).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["name"], "our-name");
+    assert_eq!(body["uses"], 0);
+    let (status, body) = put(&client, &base, &path, json!({ "name": "our-name" })).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["name"], "our-name");
+
+    for reserved in ["admin", "Support"] {
+        let (status, body) = put(&client, &base, &path, json!({ "name": reserved })).await;
+        assert_eq!(status, 409, "{reserved}: {body}");
+        assert_eq!(body["errorCode"], "CUSTOM_LINK_TAKEN");
+        assert_eq!(body["message"], "That name is taken. Try another.");
+    }
+    let (status, invite) = post(
+        &client,
+        &base,
+        "/api/invite",
+        json!({ "communityIds": [couch] }),
+    )
+    .await;
+    assert_eq!(status, 201, "{invite}");
+    let code = invite["code"].as_str().unwrap().to_lowercase();
+    let (status, body) = put(&client, &base, &path, json!({ "name": code })).await;
+    assert_eq!(status, 409, "{body}");
+    assert_eq!(body["errorCode"], "CUSTOM_LINK_TAKEN");
+
+    // Anyone opening the link sees only its name, count and whether sign-up is open.
+    let (status, public) = request(
+        &client,
+        reqwest::Method::GET,
+        &base,
+        "/api/invite/public/OUR-NAME",
+        None,
+        false,
+    )
+    .await;
+    assert_eq!(status, 200, "{public}");
+    assert_eq!(
+        public,
+        json!({
+            "code": "our-name", "uses": 0, "maxUses": null, "validUntil": null,
+            "disabled": false, "createdBy": null, "allowsSignUp": false,
+        })
+    );
+
+    // Renaming keeps the count and frees the old name; another community may take it at once.
+    let (status, body) = put(&client, &base, &path, json!({ "name": "second-name" })).await;
+    assert_eq!(status, 200, "{body}");
+    let (status, _) = request(
+        &client,
+        reqwest::Method::GET,
+        &base,
+        "/api/invite/public/our-name",
+        None,
+        false,
+    )
+    .await;
+    assert_eq!(status, 404);
+    let (status, body) = put(
+        &client,
+        &base,
+        &format!("/api/invite/custom/{lumen}"),
+        json!({ "name": "our-name" }),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["name"], "our-name");
+
+    let (status, _) = request(&client, reqwest::Method::DELETE, &base, &path, None, true).await;
+    assert_eq!(status, 204);
+    let (status, _) = request(&client, reqwest::Method::DELETE, &base, &path, None, true).await;
+    assert_eq!(status, 204);
+    let (_, body) = get(&client, &base, &path).await;
+    assert_eq!(
+        body,
+        json!({ "communityId": couch, "name": null, "uses": 0, "allowsSignUp": false })
+    );
+}
+
+#[tokio::test]
+async fn a_custom_link_answers_sign_up_by_mode_and_joins_with_an_account() {
+    let (server, client, base) = showcase().await;
+    let couch = id("c-couch");
+    let path = format!("/api/invite/custom/{couch}");
+    let (status, _) = put(&client, &base, &path, json!({ "name": "our-name" })).await;
+    assert_eq!(status, 200);
+
+    // Invite-only: a custom link lets nobody register, and says so in the server's words.
+    let (status, body) = request(
+        &client,
+        reqwest::Method::POST,
+        &base,
+        "/api/users",
+        Some(json!({
+            "code": "OUR-NAME", "username": "walk-in", "password": "Password123!",
+        })),
+        false,
+    )
+    .await;
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(body["errorCode"], "CUSTOM_LINK_NO_SIGN_UP");
+
+    // An account already here joins its one community, and the count goes up once.
+    let mateo = id("u-mateo");
+    let mateo_bearer = bearer_for(&client, &base, "mateo-login", &mateo).await;
+    let (status, joined) = send_as(
+        &client,
+        reqwest::Method::POST,
+        &base,
+        "/api/invite/OUR-NAME/accept",
+        &mateo_bearer,
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, 200, "{joined}");
+    assert_eq!(joined["joined"][0]["id"], couch);
+    let (status, again) = send_as(
+        &client,
+        reqwest::Method::POST,
+        &base,
+        "/api/invite/our-name/accept",
+        &mateo_bearer,
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, 200, "{again}");
+    assert_eq!(again["skipped"][0]["reason"], "already_member");
+    let (_, custom) = get(&client, &base, &path).await;
+    assert_eq!(custom["uses"], 1);
+
+    // Open: anyone may register through it and lands in the community.
+    let (status, _) = post(
+        &client,
+        &base,
+        "/__control/public_settings",
+        json!({ "registrationMode": "OPEN" }),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let (status, custom) = get(&client, &base, &path).await;
+    assert_eq!(status, 200, "{custom}");
+    assert_eq!(custom["allowsSignUp"], true);
+    let (status, user) = request(
+        &client,
+        reqwest::Method::POST,
+        &base,
+        "/api/users",
+        Some(json!({
+            "code": "our-name", "username": "walk-in", "password": "Password123!",
+        })),
+        false,
+    )
+    .await;
+    assert_eq!(status, 201, "{user}");
+    let (_, custom) = get(&client, &base, &path).await;
+    assert_eq!(custom["uses"], 2);
+    let _ = server;
+}
+
+#[tokio::test]
 async fn invites_are_mine_name_their_community_register_and_delete() {
     let (_server, client, base) = showcase().await;
     let couch = id("c-couch");
@@ -1196,6 +1382,21 @@ async fn every_w5a_operation_can_be_failed_by_its_operation_id() {
             "InviteController_deleteInvite",
             M::DELETE,
             "/api/invite/abc".into(),
+        ),
+        (
+            "InviteController_getCustomLink",
+            M::GET,
+            format!("/api/invite/custom/{some}"),
+        ),
+        (
+            "InviteController_setCustomLink",
+            M::PUT,
+            format!("/api/invite/custom/{some}"),
+        ),
+        (
+            "InviteController_removeCustomLink",
+            M::DELETE,
+            format!("/api/invite/custom/{some}"),
         ),
     ];
     for (operation, method, path) in cases {
@@ -1379,7 +1580,14 @@ async fn every_change_is_refused_by_the_guard_without_its_action() {
         // An invite naming no community needs CREATE_INSTANCE_INVITE (`assertMayInvite`).
         (M::POST, "/api/invite".into(), json!({ "communityIds": [] })),
         // A community's invites are the service's check, not the guard's (#685):
-        // `invites_follow_the_community_s_actions` has them.
+        // `invites_follow_the_community_s_actions` have them.
+        (M::GET, format!("/api/invite/custom/{couch}"), json!({})),
+        (
+            M::PUT,
+            format!("/api/invite/custom/{couch}"),
+            json!({ "name": "mine" }),
+        ),
+        (M::DELETE, format!("/api/invite/custom/{couch}"), json!({})),
     ];
     for (method, path, body) in cases {
         let (status, answer) = send_as(&client, method.clone(), &base, &path, &samira, body).await;
