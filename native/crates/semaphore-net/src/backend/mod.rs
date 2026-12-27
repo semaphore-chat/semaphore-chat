@@ -145,6 +145,11 @@ impl Session {
 }
 
 enum StoreOp {
+    /// Everything kept for one server.
+    Forget {
+        address: String,
+        key: String,
+    },
     Save {
         key: String,
         value: String,
@@ -316,6 +321,7 @@ impl StoreThread {
                 let _ = flushed.send(self.unsaved.is_empty());
             }
             StoreOp::DeviceId { address } => self.load_device_id(address),
+            StoreOp::Forget { address, key } => self.forget(&address, &key),
             StoreOp::Restore {
                 address,
                 key,
@@ -355,6 +361,32 @@ impl StoreThread {
                         error_kind(&error)
                     );
                 }
+            }
+        }
+    }
+
+    /// A removed server: its refresh token, its device id and, where it is the one that has it,
+    /// the id older versions share.
+    fn forget(&mut self, address: &str, key: &str) {
+        let mut keys = vec![key.to_owned(), format!("{DEVICE_ID_PREFIX}{address}")];
+        match self.device_id_owner() {
+            Ok(Some(owner)) if owner == address => {
+                keys.push(SHARED_DEVICE_ID_KEY.into());
+                keys.push(DEVICE_ID_OWNER_KEY.into());
+                self.device_id_owner = Some(None);
+                self.last_server = None;
+            }
+            Ok(_) => {}
+            Err(error) => log::warn!(
+                "cannot tell whose the shared device id is ({})",
+                error_kind(&error)
+            ),
+        }
+        lock(&self.device_ids).remove(address);
+        for key in keys {
+            self.unsaved.remove(&key);
+            if let Err(error) = self.secrets.delete(key) {
+                log::warn!("a secret was not deleted ({})", error_kind(&error));
             }
         }
     }
@@ -526,6 +558,33 @@ pub(crate) struct Secrets {
 }
 
 impl Secrets {
+    /// Deletes what the store holds for the server at `url`, after the writes already queued, and
+    /// waits for it for at most `limit`. `false` if it didn't finish in time.
+    pub(crate) fn forget(&self, url: &str, limit: Duration) -> bool {
+        let (done, mut finished) = oneshot::channel();
+        let job = StoreJob {
+            op: StoreOp::Forget {
+                address: server_address(url),
+                key: secret_key(url),
+            },
+            done,
+            storage: Arc::default(),
+        };
+        if self.jobs.send(job).is_err() {
+            return false;
+        }
+        let deadline = Instant::now() + limit;
+        loop {
+            match finished.try_recv() {
+                Ok(()) => return true,
+                Err(oneshot::error::TryRecvError::Empty) if Instant::now() < deadline => {
+                    std::thread::park_timeout(Duration::from_millis(5));
+                }
+                Err(_) => return false,
+            }
+        }
+    }
+
     /// `last_server` is the server signed in to at the last run: the one that keeps the shared
     /// device id of an install that had only that. `retry` is [`Timeouts::store_retry`].
     pub(crate) fn start(

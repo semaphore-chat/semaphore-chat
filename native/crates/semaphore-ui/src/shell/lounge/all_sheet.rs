@@ -12,9 +12,11 @@ use super::lines::{
 };
 use super::{Face, IdAct, Rows, ServerAct, ServerIdAct, column, focused, text_line};
 use crate::kit::{
-    Avatar, AvatarShape, AvatarSize, Badge, BadgeTone, FieldShape, Icon, ListRow, RowSize,
-    ServerHeading, ServerMark, Sheet, SheetCloseReason, TextField,
+    Avatar, AvatarShape, AvatarSize, Badge, BadgeTone, ControlSize, FieldShape, Icon, IconButton,
+    ListRow, RowSize, ServerHeading, ServerMark, Sheet, SheetCloseReason, TextField,
 };
+use crate::shell::ServerAction;
+use crate::shell::servers::server_menu;
 use crate::theme::SemTheme;
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
@@ -22,7 +24,7 @@ use gpui_kit::*;
 use semaphore_core::servers::merge::ServerState;
 use semaphore_core::servers::{ServerId, scoped_tag};
 use semaphore_design::LoungeIcon;
-use semaphore_design::lounge::{self as t, SPACE_MD, SPACE_XS};
+use semaphore_design::lounge::{self as t, LAYOUT_GUTTER, SPACE_MD, SPACE_XS};
 use std::rc::Rc;
 
 /// A community in the sheet.
@@ -46,11 +48,16 @@ pub struct SheetGroup {
     /// "Reconnecting" or "Signed out"; nothing when all is well.
     pub state: Option<String>,
     pub communities: Vec<SheetCommunity>,
+    /// This device's notification switch for it.
+    pub notifications: bool,
+    pub signed_out: bool,
 }
 
 /// A row at the sheet's foot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FootRow {
+    /// Another server, beside those there.
+    AddServer,
     Create,
     Notifications,
     Settings,
@@ -64,6 +71,7 @@ impl FootRow {
     /// The row's id in the list and its element id: `sheet-<id>`.
     pub fn id(self) -> &'static str {
         match self {
+            FootRow::AddServer => "add-server",
             FootRow::Create => "create-community",
             FootRow::Notifications => "notifications",
             FootRow::Settings => "settings",
@@ -75,6 +83,7 @@ impl FootRow {
 
     pub fn label(self) -> &'static str {
         match self {
+            FootRow::AddServer => "Add a server",
             FootRow::Create => "Create a community",
             FootRow::Notifications => "Notifications",
             FootRow::Settings => "Settings",
@@ -86,6 +95,7 @@ impl FootRow {
 
     fn icon(self) -> LoungeIcon {
         match self {
+            FootRow::AddServer => LoungeIcon::Plus,
             FootRow::Create => LoungeIcon::Plus,
             FootRow::Notifications => LoungeIcon::Bell,
             FootRow::Settings => LoungeIcon::Settings,
@@ -99,7 +109,7 @@ impl FootRow {
 /// The foot's rows: Create when you may, Notifications always, the phone's account rows (Admin
 /// among them when `admin`: the account menu isn't drawn on a phone).
 pub fn foot_rows(can_create: bool, phone: bool, admin: bool) -> Vec<FootRow> {
-    let mut rows = Vec::new();
+    let mut rows = vec![FootRow::AddServer];
     if can_create {
         rows.push(FootRow::Create);
     }
@@ -119,6 +129,8 @@ pub fn sheet_row_id(community_id: &str) -> String {
     format!("sheet-community-{community_id}")
 }
 
+type ServerMenuAct = Rc<dyn Fn(&ServerId, ServerAction, &mut Window, &mut App)>;
+type ServerToggle = Rc<dyn Fn(Option<ServerId>, &mut Window, &mut App)>;
 type CloseAct = Rc<dyn Fn(SheetCloseReason, &mut Window, &mut App)>;
 type FootAct = Rc<dyn Fn(FootRow, &mut Window, &mut App)>;
 
@@ -140,6 +152,10 @@ pub struct AllCommunitiesSheet {
     groups: Option<(Vec<SheetGroup>, ServerId)>,
     on_server_community: Option<ServerIdAct>,
     on_server: Option<ServerAct>,
+    sole: Option<(ServerId, bool)>,
+    menu_open: Option<ServerId>,
+    on_menu_toggle: Option<ServerToggle>,
+    on_server_action: Option<ServerMenuAct>,
 }
 
 impl AllCommunitiesSheet {
@@ -166,6 +182,10 @@ impl AllCommunitiesSheet {
             groups: None,
             on_server_community: None,
             on_server: None,
+            sole: None,
+            menu_open: None,
+            on_menu_toggle: None,
+            on_server_action: None,
         }
     }
 
@@ -190,6 +210,25 @@ impl AllCommunitiesSheet {
         handler: impl Fn(&ServerId, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_server = Some(Rc::new(handler));
+        self
+    }
+
+    /// With one server: its id and notification switch, for the menu beside its name.
+    pub fn sole_server(mut self, sole: Option<(ServerId, bool)>) -> Self {
+        self.sole = sole;
+        self
+    }
+
+    /// The server menus: whose is open, and who hears it opening, closing and being picked from.
+    pub fn server_menus(
+        mut self,
+        open: Option<ServerId>,
+        toggle: impl Fn(Option<ServerId>, &mut Window, &mut App) + 'static,
+        act: impl Fn(&ServerId, ServerAction, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.menu_open = open;
+        self.on_menu_toggle = Some(Rc::new(toggle));
+        self.on_server_action = Some(Rc::new(act));
         self
     }
 
@@ -250,6 +289,50 @@ impl AllCommunitiesSheet {
         self.on_foot = Some(Rc::new(handler));
         self
     }
+}
+
+/// The button that opens a server's menu, with the menu while it is open.
+fn server_menu_button(
+    server: &ServerId,
+    name: &str,
+    notifications: bool,
+    signed_out: bool,
+    open: bool,
+    toggle: ServerToggle,
+    act: ServerMenuAct,
+) -> Div {
+    let of = server.clone();
+    let press = toggle.clone();
+    let button = IconButton::new(
+        SharedString::from(format!("server-menu-{server}")),
+        LoungeIcon::Ellipsis,
+        format!("{name}, server menu"),
+    )
+    .size(ControlSize::Sm)
+    .on_click(move |_, window, cx| press((!open).then(|| of.clone()), window, cx));
+    let menu = open.then(|| {
+        let (of, close, picked) = (server.clone(), toggle.clone(), toggle);
+        let menu = server_menu(
+            name,
+            notifications,
+            signed_out,
+            Rc::new(move |action, window, cx| {
+                picked(None, window, cx);
+                act(&of, action, window, cx)
+            }),
+        )
+        .on_close(move |_, window, cx| close(None, window, cx));
+        div().absolute().top_full().right_0().child(
+            deferred(
+                anchored()
+                    .anchor(Anchor::TopRight)
+                    .snap_to_window_with_margin(px(LAYOUT_GUTTER))
+                    .child(div().occlude().child(menu)),
+            )
+            .with_priority(1),
+        )
+    });
+    div().relative().flex_none().child(button).children(menu)
 }
 
 impl RenderOnce for AllCommunitiesSheet {
@@ -328,10 +411,23 @@ impl RenderOnce for AllCommunitiesSheet {
             .map(|entry| {
                 let (key, server, community) = match entry {
                     Entry::Heading(group) => {
-                        return ServerHeading::new(group.mark.clone())
+                        let mut heading = ServerHeading::new(group.mark.clone())
                             .username(group.username.clone())
-                            .state(group.state.clone())
-                            .into_any_element();
+                            .state(group.state.clone());
+                        if let (Some(toggle), Some(act)) =
+                            (&self.on_menu_toggle, &self.on_server_action)
+                        {
+                            heading = heading.end(server_menu_button(
+                                &group.server,
+                                &group.mark.name,
+                                group.notifications,
+                                group.signed_out,
+                                self.menu_open.as_ref() == Some(&group.server),
+                                toggle.clone(),
+                                act.clone(),
+                            ));
+                        }
+                        return heading.into_any_element();
                     }
                     Entry::Open { key, server, label } => {
                         let (open, server) = (self.on_server.clone(), server.clone());
@@ -458,6 +554,19 @@ impl RenderOnce for AllCommunitiesSheet {
                 );
             if let Some(username) = &self.username {
                 heading = heading.secondary(format!("as {username}"));
+            }
+            if let (Some((server, notifications)), Some(toggle), Some(act)) =
+                (&self.sole, &self.on_menu_toggle, &self.on_server_action)
+            {
+                heading = heading.trailing(server_menu_button(
+                    server,
+                    &self.instance,
+                    *notifications,
+                    false,
+                    self.menu_open.as_ref() == Some(server),
+                    toggle.clone(),
+                    act.clone(),
+                ));
             }
             heading
         });

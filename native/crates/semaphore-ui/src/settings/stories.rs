@@ -2,9 +2,9 @@
 //! states it can be in. `rigs/shot/scripts/w3-settings.steps` renders them all.
 
 use super::{
-    AppearanceSettings, CameraTestEvent, CameraTestState, ChangeServerDialog, ChangeServerPhase,
-    DesktopAppSettings, DesktopAppState, DeviceLists, DeviceOption, EncoderOption, InputMode,
-    LanguageSettings, LanguageState, LinkHandler, Openh264Status, PrivacySettings,
+    AppearanceSettings, CameraTestEvent, CameraTestState, DesktopAppSettings, DesktopAppState,
+    DeviceLists, DeviceOption, EncoderOption, InputMode, LanguageSettings, LanguageState,
+    LinkHandler, Openh264Status, PrivacySettings, RemoveServerDialog, ServerNameDialog,
     SessionsSettings, SettingsNotice, SettingsScreen, SettingsTab, VoiceLimits, VoiceVideoSettings,
     VoiceVideoState, settings_notice,
 };
@@ -525,27 +525,21 @@ pub(crate) fn sample_desktop(links: LinkHandler) -> DesktopAppState {
     }
 }
 
-/// The Change server dialog over the page it opens from, in the phase it has got to.
-fn change_server_story(
-    phase: ChangeServerPhase,
-    error: Option<&str>,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyView {
+/// The "Name and address" dialog over the page it opens from.
+fn server_name_story(window: &mut Window, cx: &mut App) -> AnyView {
     let dialog = cx.new(|cx| {
-        let mut dialog = ChangeServerDialog::new(
-            "Example Community".into(),
+        ServerNameDialog::new(
             "https://chat.example-community.org",
-            Some("Example Community"),
+            "Example Community",
             window,
             cx,
-        );
-        match error {
-            Some(error) => dialog.show_error(error.to_owned(), cx),
-            None => dialog.set_phase(phase, cx),
-        }
-        dialog
+        )
     });
+    crate::dms::stories::dialog_framed(dialog.into(), cx)
+}
+
+fn remove_server_story(name: &str, unreachable: bool, cx: &mut App) -> AnyView {
+    let dialog = cx.new(|_| RemoveServerDialog::new(name.to_owned(), unreachable));
     crate::dms::stories::dialog_framed(dialog.into(), cx)
 }
 
@@ -1292,19 +1286,16 @@ pub fn stories() -> Vec<Story> {
             )
         }),
         // Desktop app.
-        Story::new("settings-change-server", |_, window, cx| {
-            change_server_story(ChangeServerPhase::Idle, None, window, cx)
+        Story::new("settings-server-name", |_, window, cx| {
+            server_name_story(window, cx)
         }),
-        Story::new("settings-change-server-testing", |_, window, cx| {
-            change_server_story(ChangeServerPhase::Testing, None, window, cx)
+        Story::new("settings-server-remove", |_, _, cx| {
+            remove_server_story("Example Community", false, cx)
         }),
-        Story::new("settings-change-server-failed", |_, window, cx| {
-            change_server_story(
-                ChangeServerPhase::Idle,
-                Some(
-                    "Can't reach that server. Check the address and your connection, then try again.",
-                ),
-                window,
+        Story::new("settings-server-remove-unreachable", |_, _, cx| {
+            remove_server_story(
+                "The Extraordinarily Long Named Community Server For Testing Wraps",
+                true,
                 cx,
             )
         }),

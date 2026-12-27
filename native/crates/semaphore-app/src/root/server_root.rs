@@ -94,6 +94,9 @@ pub(super) struct ServerInbox {
 pub struct ServerRoot {
     /// What this device calls this server, in events, file paths and notification tags.
     pub(super) id: ServerId,
+    /// This device's notification switch for this server is off: nothing of it is raised,
+    /// sounds or counts on the badge. What is unread still shows in its rows.
+    pub(super) quiet: bool,
     /// Core and the transports, once they're built.
     pub(super) services: Option<Rc<Services>>,
     /// The file store's face for this server's files.
@@ -197,6 +200,7 @@ impl ServerRoot {
             admin: AdminArea::default(),
             account: ServerAccount::default(),
             calls: ServerCalls::default(),
+            quiet: false,
             media_area: MediaArea::default(),
             prejoin: PreJoinArea::default(),
             replay: Replay::default(),
@@ -205,6 +209,16 @@ impl ServerRoot {
             clock,
             notifier,
             window,
+        }
+    }
+
+    /// Turning it off takes down what is showing.
+    pub(super) fn set_quiet(&mut self, quiet: bool) {
+        self.quiet = quiet;
+        if quiet && let Some(notifier) = &self.notifier {
+            for (tag, _) in self.inbox.raised.drain() {
+                notifier.withdraw(&tag);
+            }
         }
     }
 
@@ -350,6 +364,9 @@ impl ServerRoot {
     }
 
     fn raise(&mut self, notification: &OsNotification) {
+        if self.quiet {
+            return;
+        }
         let tag = scoped_tag(&self.id, &popup_tag(notification));
         self.inbox.raised.insert(
             tag.clone(),
@@ -370,6 +387,9 @@ impl ServerRoot {
 
     /// Silent, as on every client.
     fn raise_friend_request(&mut self, request: &FriendRequestAlert) {
+        if self.quiet {
+            return;
+        }
         let mut request = request.clone();
         request.tag = scoped_tag(&self.id, &request.tag);
         self.inbox
@@ -530,7 +550,8 @@ impl ServerRoot {
         let Some(core) = self.core() else {
             return;
         };
-        cx.emit(ServerEvent::Badge(core.badge_count()));
+        let count = if self.quiet { 0 } else { core.badge_count() };
+        cx.emit(ServerEvent::Badge(count));
         self.refresh_inbox(cx);
     }
 

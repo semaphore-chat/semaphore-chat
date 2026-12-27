@@ -8,7 +8,9 @@ use crate::local_replays::LocalReplays;
 use crate::runtime::{Activity, Exec, net_runtime};
 use crate::voice::{self, FramesSink};
 use semaphore_core::platform::{Clock, ScreenCapture, SecretStore};
-use semaphore_core::servers::{self, CallSlot, LAST_SERVER_FILE, ServerEntry, ServerList};
+use semaphore_core::servers::{
+    self, CallSlot, LAST_SERVER_FILE, ServerEntry, ServerId, ServerList,
+};
 use semaphore_core::{Core, CoreEvent, EventSink};
 use semaphore_media_livekit::audio::AudioIo;
 use semaphore_media_livekit::audio::system::SystemAudioCapture;
@@ -90,13 +92,131 @@ pub struct Services {
     /// The other servers of the list, each with its own stack over the same engine and runtime
     /// (#1575). Only the first server's services hand them over, once, at start.
     pub others: Vec<Other>,
+    /// Servers whose removal this start finished: what is left of them in the settings and the
+    /// folders is the app's to take away. Handed over once, at start.
+    pub removed: Vec<ServerEntry>,
     /// Replays recorded on this computer, when switched on (`local_replays`): the process's
     /// one, the same in every server's services.
     pub local_replays: Option<Arc<LocalReplays>>,
+    /// Opens more servers over the same engine and runtime; `None` in a test's own services.
+    pub builder: Option<Arc<Builder>>,
+    /// The one stack core can move to another address ("Change server", one server only).
+    pub movable: bool,
     /// Kept for the engine's reports and the heartbeat, which hold it weakly.
     _call_slot: Option<Arc<CallSlot>>,
     stack: ServerStack,
     runtime: Arc<Net>,
+}
+
+/// What every server's stack is built from. Kept while the app runs, so that a server added
+/// later is set up as those there at the start.
+pub struct Builder {
+    shared: Shared,
+    slot: Arc<CallSlot>,
+    engine: Arc<LiveKitEngine>,
+    frames: Arc<FramesSink>,
+    screens: Arc<dyn ScreenCapture>,
+    audio: Arc<dyn AudioIo>,
+    data_dir: PathBuf,
+    activity: Arc<Activity>,
+    net: Arc<Net>,
+    handle: tokio::runtime::Handle,
+    replays: std::sync::OnceLock<Arc<LocalReplays>>,
+}
+
+impl Builder {
+    fn build(
+        self: &Arc<Self>,
+        at: ServerAt<'_>,
+        sender: async_channel::Sender<CoreEvent>,
+        last_server: Option<String>,
+    ) -> Result<Services, semaphore_net::AlreadyOpen> {
+        let movable = matches!(at, ServerAt::Movable { .. });
+        let sink = Arc::new(ChannelSink {
+            sender,
+            activity: self.activity.clone(),
+        });
+        let call = self.slot.handle();
+        let stack = open_server(&self.shared, at, sink, Some(call.clone()))?;
+        call.attach(stack.core());
+        Ok(Services {
+            core: Arc::new(stack.core().clone()),
+            exec: Exec::new(self.handle.clone(), self.activity.clone()),
+            backend: stack.backend().clone(),
+            last_server,
+            data_dir: self.data_dir.clone(),
+            engine: self.engine.clone(),
+            frames: self.frames.clone(),
+            screens: self.screens.clone(),
+            audio: self.audio.clone(),
+            others: Vec::new(),
+            removed: Vec::new(),
+            local_replays: None,
+            builder: Some(self.clone()),
+            movable,
+            _call_slot: Some(self.slot.clone()),
+            stack,
+            runtime: self.net.clone(),
+        })
+    }
+
+    /// A stack for a server added while the app runs: the listed one of `entry`, or with `None`
+    /// the blank one of an app with no server left. It records replays like the others.
+    /// **Blocks** while the secret store is read: not on the UI thread.
+    pub fn open(self: &Arc<Self>, entry: Option<&ServerEntry>) -> Result<Other, String> {
+        let (sender, events) = async_channel::unbounded();
+        let (at, url, entry) = match entry {
+            Some(entry) => (
+                ServerAt::Listed(entry),
+                Some(entry.url.clone()),
+                entry.clone(),
+            ),
+            None => {
+                let id = ServerId::random().ok_or("no random id")?;
+                (
+                    ServerAt::Movable { last_server: None },
+                    None,
+                    blank_entry(id),
+                )
+            }
+        };
+        let mut services = self
+            .build(at, sender, url)
+            .map_err(|error| error.to_string())?;
+        if let Some(replays) = self.replays.get() {
+            services.core.set_shows_replay_notice(true);
+            replays.attach(Arc::downgrade(&services.core));
+            services.local_replays = Some(replays.clone());
+        }
+        Ok(Other {
+            entry,
+            services,
+            events,
+        })
+    }
+
+    /// Deletes a removed server's secrets. Its stack is closed first. **Blocks** for a while at
+    /// most.
+    pub fn forget(&self, url: &str) {
+        if !self.shared.forget(url, Duration::from_secs(5)) {
+            log::warn!("the secret store didn't finish deleting a removed server's secrets");
+        }
+    }
+}
+
+/// The entry of a stack that has no server yet.
+fn blank_entry(id: ServerId) -> ServerEntry {
+    ServerEntry {
+        id,
+        url: String::new(),
+        name: None,
+        account: None,
+        communities: Vec::new(),
+        legacy: false,
+        notifications: true,
+        removing: false,
+        extra: Default::default(),
+    }
 }
 
 /// A server of the list beside the one the app starts on.
@@ -174,6 +294,9 @@ impl Services {
             other.services.core.set_shows_replay_notice(true);
             replays.attach(Arc::downgrade(&other.services.core));
             other.services.local_replays = Some(replays.clone());
+        }
+        if let Some(builder) = &self.builder {
+            let _ = builder.replays.set(replays.clone());
         }
         self.local_replays = Some(replays);
     }
@@ -258,12 +381,69 @@ pub(crate) fn test_services_heard(
         screens,
         audio,
         others: Vec::new(),
+        removed: Vec::new(),
         local_replays: None,
+        builder: None,
+        movable: true,
         _call_slot: None,
         stack,
         runtime: Net::new(runtime),
     };
     (services, core, events)
+}
+
+/// Takes out of the secret store and the list every server marked for removal, and points
+/// `last-server` away from them. Returns their entries.
+fn finish_removals(data_dir: &Path, builder: &Builder) -> Vec<ServerEntry> {
+    let list = ServerList::load(data_dir, read_last_server(data_dir).as_deref());
+    let going: Vec<ServerEntry> = list
+        .servers
+        .iter()
+        .filter(|entry| entry.removing)
+        .cloned()
+        .collect();
+    if going.is_empty() {
+        return going;
+    }
+    let next = list.servers.iter().find(|entry| !entry.removing);
+    for entry in &going {
+        forget_server(data_dir, builder, entry, next.map(|next| next.url.as_str()));
+    }
+    going
+}
+
+/// The part of a removal that is safe off the main thread and may be done again: the secrets,
+/// the server's folders, `last-server` and its entry in the list. The list goes last, so that a
+/// removal cut short is taken up again.
+pub(crate) fn forget_server(
+    data_dir: &Path,
+    builder: &Builder,
+    entry: &ServerEntry,
+    next: Option<&str>,
+) {
+    builder.forget(&entry.url);
+    for folder in ["servers", "open"] {
+        let path = data_dir.join(folder).join(entry.id.as_str());
+        match std::fs::remove_dir_all(&path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => log::warn!("cannot delete a removed server's files: {error}"),
+        }
+    }
+    // Before the entry goes: a `last-server` no entry has would bring one back.
+    if servers::read_last_server(data_dir)
+        .is_some_and(|last| servers::same_address(&last, &entry.url))
+    {
+        match next {
+            Some(next) => write_last_server(data_dir, next),
+            None => {
+                if let Err(error) = std::fs::remove_file(data_dir.join(LAST_SERVER_FILE)) {
+                    log::warn!("cannot forget the last server: {error}");
+                }
+            }
+        }
+    }
+    servers::record_removed(data_dir, &entry.id);
 }
 
 /// The list's entry for the server the app starts on, and those beside it.
@@ -329,7 +509,6 @@ pub fn start(options: StartOptions, activity: Arc<Activity>) -> Started {
         .spawn(move || {
             semaphore_net::install_crypto_provider();
             let runtime = net_runtime();
-            let last_server = read_last_server(&data_dir);
             // Diagnostics reports (`ReportJoinFailureDto.appVersion`) carry what `--version` says.
             let shared = Shared::new(
                 runtime.handle().clone(),
@@ -362,31 +541,22 @@ pub fn start(options: StartOptions, activity: Arc<Activity>) -> Started {
             let frames = voice::wire(&engine, &slot, &runtime, heartbeat, activity.clone());
             let handle = runtime.handle().clone();
             let net = Net::new(runtime);
-            let build = |at: ServerAt<'_>, sender, last_server| {
-                let sink = Arc::new(ChannelSink {
-                    sender,
-                    activity: activity.clone(),
-                });
-                let call = slot.handle();
-                let stack = open_server(&shared, at, sink, Some(call.clone()))?;
-                call.attach(stack.core());
-                Ok::<_, semaphore_net::AlreadyOpen>(Services {
-                    core: Arc::new(stack.core().clone()),
-                    exec: Exec::new(handle.clone(), activity.clone()),
-                    backend: stack.backend().clone(),
-                    last_server,
-                    data_dir: data_dir.clone(),
-                    engine: engine.clone(),
-                    frames: frames.clone(),
-                    screens: screens.clone(),
-                    audio: audio.clone(),
-                    others: Vec::new(),
-                    local_replays: None,
-                    _call_slot: Some(slot.clone()),
-                    stack,
-                    runtime: net.clone(),
-                })
-            };
+            let builder = Arc::new(Builder {
+                shared,
+                slot: slot.clone(),
+                engine: engine.clone(),
+                frames,
+                screens,
+                audio,
+                data_dir: data_dir.clone(),
+                activity: activity.clone(),
+                net,
+                handle: handle.clone(),
+                replays: Default::default(),
+            });
+            // Removals an earlier run didn't finish.
+            let removing = finish_removals(&data_dir, &builder);
+            let last_server = read_last_server(&data_dir);
             let listed = other_servers(&data_dir, last_server.as_deref());
             // Reads the device id and the last server's refresh token in one wait on the store.
             // With other servers beside it, the one the app starts on is pinned to its address
@@ -402,10 +572,12 @@ pub fn start(options: StartOptions, activity: Arc<Activity>) -> Started {
                     last_server.clone(),
                 ),
             };
-            let mut services = build(at, events_sender, own).expect("nothing else is open yet");
+            let mut services = builder
+                .build(at, events_sender, own)
+                .expect("nothing else is open yet");
             for entry in listed.others {
                 let (sender, events) = async_channel::unbounded();
-                match build(ServerAt::Listed(&entry), sender, Some(entry.url.clone())) {
+                match builder.build(ServerAt::Listed(&entry), sender, Some(entry.url.clone())) {
                     Ok(services_of) => services.others.push(Other {
                         entry,
                         services: services_of,
@@ -417,6 +589,7 @@ pub fn start(options: StartOptions, activity: Arc<Activity>) -> Started {
                     }
                 }
             }
+            services.removed = removing;
             if crate::local_replays::switched_on() {
                 let replays =
                     LocalReplays::new(engine.clone(), &cache_dir, handle.clone(), activity.clone());

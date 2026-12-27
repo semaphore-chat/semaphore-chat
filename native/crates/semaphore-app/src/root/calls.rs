@@ -539,6 +539,8 @@ impl AppRoot {
                 let settings = self.settings.get();
                 if let Some(sounds) = self.inbox.sounds()
                     && settings.sounds.model().plays(*cue)
+                    // A server with notifications off doesn't ring.
+                    && !(*cue == semaphore_core::model::SoundCue::IncomingRingStart && self.server_root.read(cx).quiet)
                     // One server's ring ending doesn't silence another's.
                     && !(*cue == semaphore_core::model::SoundCue::IncomingRingStop && self.another_server_rings(cx))
                 {
@@ -602,10 +604,14 @@ impl AppRoot {
         let narrow = f32::from(window.viewport_size().width) < 600.;
         // The newest ring of any server.
         let ring = match self.has_several() {
-            false => core.incoming_call().map(|call| (self.server_id(cx), call)),
+            false => core
+                .incoming_call()
+                .filter(|_| !self.server_root.read(cx).quiet)
+                .map(|call| (self.server_id(cx), call)),
             true => self
                 .cores(cx)
                 .into_iter()
+                .filter(|(id, _)| !self.is_quiet(id, cx))
                 .filter_map(|(id, core)| Some((id, core.incoming_call()?)))
                 .max_by_key(|(_, call)| call.expires_at_ms),
         };

@@ -2,10 +2,82 @@
 //! the servers together (`semaphore_core::servers::merge`) and each server's shell draws it.
 
 use super::lounge::{DockPin, DockRest, SheetGroup};
-use crate::kit::{SelectField, select_state};
+use crate::kit::{Menu, MenuItem, SelectField, select_state};
 use gpui_kit::component::select::{SelectEvent, SelectState};
 use gpui_kit::*;
 use semaphore_core::servers::ServerId;
+use semaphore_design::LoungeIcon;
+use std::rc::Rc;
+
+/// What a server's menu offers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServerAction {
+    Settings,
+    /// Offered while signed out.
+    SignIn,
+    ToggleNotifications,
+    CopyAddress,
+    Rename,
+    Remove,
+}
+
+/// The menu of the server `name`: `notifications` is this device's switch for it.
+pub(crate) fn server_menu(
+    name: &str,
+    notifications: bool,
+    signed_out: bool,
+    act: Rc<dyn Fn(ServerAction, &mut Window, &mut App)>,
+) -> Menu {
+    let mut entries = vec![(
+        "server-settings",
+        "Open settings",
+        LoungeIcon::Settings,
+        ServerAction::Settings,
+    )];
+    if signed_out {
+        entries.push((
+            "server-sign-in",
+            "Sign in again",
+            LoungeIcon::User,
+            ServerAction::SignIn,
+        ));
+    }
+    entries.push((
+        "server-notifications",
+        if notifications {
+            "Turn off notifications on this device"
+        } else {
+            "Turn on notifications on this device"
+        },
+        if notifications {
+            LoungeIcon::BellOff
+        } else {
+            LoungeIcon::Bell
+        },
+        ServerAction::ToggleNotifications,
+    ));
+    entries.push((
+        "server-copy",
+        "Copy address",
+        LoungeIcon::Copy,
+        ServerAction::CopyAddress,
+    ));
+    let mut items: Vec<MenuItem> = entries
+        .into_iter()
+        .map(|(id, label, icon, action)| {
+            let act = act.clone();
+            MenuItem::new(id, label, move |window, cx| act(action, window, cx)).icon(icon)
+        })
+        .collect();
+    items.push(
+        MenuItem::new("server-remove", "Remove this server", move |window, cx| {
+            act(ServerAction::Remove, window, cx)
+        })
+        .icon(LoungeIcon::Trash2)
+        .destructive(),
+    );
+    Menu::new(format!("{name} menu"), items).id("server-menu-list")
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ServersView {

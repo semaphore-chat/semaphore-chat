@@ -604,3 +604,76 @@ fn an_entry_off_screen_signs_in_and_out_without_becoming_the_last() {
     assert!(list.servers[0].account.is_none() && list.servers[0].communities.is_empty());
     assert_eq!(list.last, Some(b));
 }
+
+fn id(raw: &str) -> ServerId {
+    ServerId::try_from(format!("{raw:0>16}")).expect("an id")
+}
+
+fn pin(server: &str, community: &str) -> Pin {
+    Pin {
+        server: id(server),
+        community_id: community.into(),
+        extra: Default::default(),
+    }
+}
+
+#[test]
+fn an_added_server_sits_beside_the_first_and_owns_nothing_older() {
+    let dir = Dir::new();
+    dir.last_server(A);
+    dir.start();
+    add_server(&dir.0, &id("bb"), B, Some("Beta"));
+    let list = dir.list();
+    assert_eq!(list.servers.len(), 2);
+    let added = list.entry(B).expect("added");
+    assert_eq!(added.id, id("bb"));
+    assert!(!added.legacy && added.notifications && !added.removing);
+    assert_eq!(added.name.as_deref(), Some("Beta"));
+    // Neither a known address, however spelled, nor a known id is taken twice.
+    add_server(&dir.0, &id("cc"), "http://10.0.0.2:3000/", None);
+    add_server(&dir.0, &id("bb"), "https://other.example", None);
+    assert_eq!(dir.list().servers.len(), 2);
+}
+
+#[test]
+fn removing_leaves_nothing_of_the_server_in_the_list() {
+    let dir = Dir::new();
+    add_server(&dir.0, &id("aa"), A, None);
+    add_server(&dir.0, &id("bb"), B, Some("Beta"));
+    record_pins(&dir.0, vec![pin("aa", "c-1"), pin("bb", "c-1")]);
+    record_removing(&dir.0, &id("bb"));
+    assert!(dir.list().entry(B).expect("still there").removing);
+    record_removed(&dir.0, &id("bb"));
+    let list = dir.list();
+    assert_eq!(list.servers.len(), 1);
+    assert_eq!(list.pins, [pin("aa", "c-1")]);
+    let text = dir.text();
+    assert!(!text.contains("bb") && !text.contains("10.0.0.2") && !text.contains("Beta"));
+}
+
+#[test]
+fn the_notification_switch_and_the_name_are_per_server() {
+    let dir = Dir::new();
+    add_server(&dir.0, &id("aa"), A, None);
+    add_server(&dir.0, &id("bb"), B, None);
+    // On is what a file without the key means, and is not written.
+    assert!(!dir.text().contains("notifications"));
+    record_notifications(&dir.0, &id("bb"), false);
+    rename_entry(&dir.0, &id("bb"), Some("Work"));
+    let list = dir.list();
+    assert!(list.entry(A).unwrap().notifications);
+    assert!(!list.entry(B).unwrap().notifications);
+    assert_eq!(list.entry(B).unwrap().name.as_deref(), Some("Work"));
+    assert_eq!(list.entry(A).unwrap().name, None);
+}
+
+#[test]
+fn one_address_is_the_same_however_it_is_spelled() {
+    assert!(same_address(
+        "chat.example.com",
+        "https://chat.example.com/"
+    ));
+    assert!(!same_address(A, B));
+    assert!(!same_address("http://chat.example.com", A));
+    assert!(!same_address("", ""));
+}

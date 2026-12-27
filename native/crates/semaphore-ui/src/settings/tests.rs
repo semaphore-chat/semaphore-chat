@@ -1288,7 +1288,7 @@ fn each_desktop_control_sends_its_event(cx: &mut TestAppContext) {
     let rig = desktop(cx, LinkHandler::NotRegistered);
     rig.click(cx, "desktop-close-to-tray");
     rig.click(cx, "desktop-open-links");
-    rig.click(cx, "desktop-change-server");
+    rig.click(cx, "desktop-add-server");
     rig.click(cx, "desktop-auto-update");
     rig.click(cx, "desktop-check-updates");
     rig.click(cx, "desktop-open-logs");
@@ -1299,7 +1299,7 @@ fn each_desktop_control_sends_its_event(cx: &mut TestAppContext) {
         [
             DesktopAppEvent::SetCloseToTray(false),
             DesktopAppEvent::SetOpenLinks(false),
-            DesktopAppEvent::ChangeServer,
+            DesktopAppEvent::AddServer,
             DesktopAppEvent::SetAutoUpdate(false),
             DesktopAppEvent::CheckForUpdates,
             DesktopAppEvent::OpenLogFolder,
@@ -1460,7 +1460,7 @@ fn a_phone_taps_into_a_tab_and_back(cx: &mut TestAppContext) {
 /// The Server section says the app is on one server at a time and what Change server does, and
 /// names the address.
 #[gpui_kit::test]
-fn the_server_section_says_what_change_server_does(cx: &mut TestAppContext) {
+fn the_server_section_says_there_can_be_several(cx: &mut TestAppContext) {
     use gpui_kit::test::TestQueryExt as _;
     let rig = desktop(cx, LinkHandler::Registered);
     rig.with(cx, |_, window, _| {

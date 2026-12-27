@@ -2,10 +2,12 @@
 
 // The one inbox, the friends page, "New message" and the settings groups.
 mod combined;
+mod manage;
 
 use super::AppRoot;
 use super::downloads::{Download, Target};
 use super::inbox::tests::{AppRig, TestClock, app_rig};
+use super::manage::ServerDialog;
 use crate::local_replays::LocalReplays;
 use crate::local_replays::fake::Fake;
 use crate::services::{Services, StartOptions, start};
@@ -942,7 +944,7 @@ fn a_shares_volume_is_kept_for_the_calls_server(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn change_server_on_the_sign_in_screen_is_refused(cx: &mut TestAppContext) {
+fn change_server_on_the_sign_in_screen_asks_to_remove_that_server(cx: &mut TestAppContext) {
     let two = two();
     let rig = both_ready(cx, &two);
     let (first, _) = cores(cx, &rig, &two);
@@ -952,7 +954,7 @@ fn change_server_on_the_sign_in_screen_is_refused(cx: &mut TestAppContext) {
     });
     cx.update_window(rig.window, |_, window, cx| {
         rig.root.update(cx, |root, cx| {
-            assert!(root.refuse_change_server(cx));
+            assert!(root.refuse_change_server(window, cx));
             let auth = root.auth.clone().expect("the screen");
             root.open_connect_step(&auth, window, cx);
         })
@@ -962,6 +964,10 @@ fn change_server_on_the_sign_in_screen_is_refused(cx: &mut TestAppContext) {
     rig.root.update(cx, |root, cx| {
         let step = root.auth.as_ref().expect("still").read(cx).step().clone();
         assert!(!matches!(step, AuthStep::ServerUrl { .. }), "{step:?}");
+        assert!(matches!(
+            &root.several.dialog,
+            Some(ServerDialog::Remove { .. })
+        ));
     });
 }
 
