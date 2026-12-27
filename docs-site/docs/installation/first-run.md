@@ -48,6 +48,8 @@ Inside your community:
 3. Create an invite link
 4. Share the link with others — they can register and join your community
 
+The **Invites** section also has a **Custom link**: one readable address for your community, such as `https://chat.example.com/#/join/our-name`. It has no expiry and no use limit. People with an account on your server can join through it; on a server with open registration, new people can sign up through it too. Setting it takes permission to edit the community and to create invites.
+
 ## 5. Start chatting
 
 - Send messages in text channels with mentions, reactions, and file attachments

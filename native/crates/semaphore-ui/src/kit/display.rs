@@ -357,6 +357,8 @@ pub struct Avatar {
     image: Option<ImageSource>,
     /// A file id to draw through the app's [`AvatarImages`], when it has one.
     file: Option<SharedString>,
+    /// Whose file it is, when not the server on screen.
+    server: Option<ServerId>,
     foreground: Option<Hsla>,
     font_size: Option<f32>,
 }
@@ -381,6 +383,11 @@ impl AvatarImages {
     pub fn get(&self, file_id: &str) -> Option<Resource> {
         (self.resolve)(&self.server, file_id)
     }
+
+    /// The resource for a file of `server`, when the app has several (#1575).
+    pub fn get_of(&self, server: &ServerId, file_id: &str) -> Option<Resource> {
+        (self.resolve)(server, file_id)
+    }
 }
 
 impl Avatar {
@@ -397,9 +404,16 @@ impl Avatar {
             on: None,
             image: None,
             file: None,
+            server: None,
             foreground: None,
             font_size: None,
         }
+    }
+
+    /// Draws [`Avatar::file`] from this server rather than the one on screen.
+    pub fn of_server(mut self, server: Option<ServerId>) -> Self {
+        self.server = server;
+        self
     }
 
     /// The element id its accessibility node hangs on; by default one made from the name, so two
@@ -520,7 +534,11 @@ impl RenderOnce for Avatar {
         };
         let file = self.file.as_ref().and_then(|file_id| {
             let images = cx.try_global::<AvatarImages>()?;
-            let resource = crate::messages::SizeHint::AVATAR.apply(images.get(file_id)?);
+            let found = match &self.server {
+                Some(server) => images.get_of(server, file_id),
+                None => images.get(file_id),
+            };
+            let resource = crate::messages::SizeHint::AVATAR.apply(found?);
             Some((resource, images.cache.clone()))
         });
         let picture = match (self.image, file) {

@@ -424,6 +424,12 @@ pub fn stories() -> Vec<Story> {
         }),
         // The bar (`CallBar.stories.tsx`).
         story!("shell-call-bar-connected", || scene(|_| {})),
+        story!("shell-call-bar-other-server", || scene(|bar| {
+            bar.server = Some("Harbor".into())
+        })),
+        story!("shell-call-bar-other-server-light", || light(scene(
+            |bar| { bar.server = Some("The server with a name far longer than the bar".into()) }
+        ))),
         story!("shell-call-bar-connected-light", || light(scene(|_| {}))),
         story!("shell-call-bar-talking", || scene(
             |bar| bar.talking = Some("dropbear".into())

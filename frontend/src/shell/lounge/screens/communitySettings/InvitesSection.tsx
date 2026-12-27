@@ -38,6 +38,7 @@ import { useCurrentUser } from '../../../../hooks/useCurrentUser';
 import { copyToClipboard } from '../../../../utils/clipboard';
 import { logger } from '../../../../utils/logger';
 import { SectionHeading } from '../settings/parts';
+import { CustomLinkCard } from './CustomLinkCard';
 
 const relative = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
 
@@ -172,12 +173,15 @@ export function InvitesSection({
   communityId,
   deleteInvite,
   deleteAnyInvite,
+  editCustomLink,
 }: {
   communityId: string;
   /** `DELETE_INVITE` here: delete an invite that names only this community. */
   deleteInvite: boolean;
   /** `DELETE_INSTANCE_INVITE`: delete any invite. */
   deleteAnyInvite: boolean;
+  /** `UPDATE_COMMUNITY` and `CREATE_INVITE` here: set, change or turn off the custom link. */
+  editCustomLink: boolean;
 }): JSX.Element {
   const { invites, query } = useCommunityInvites(communityId);
   const { remove } = useDeleteInvite();
@@ -286,6 +290,7 @@ export function InvitesSection({
   return (
     <Stack gap="lg">
       <SectionHeading title="Invites" description="Anyone with an invite link can join this community." />
+      <CustomLinkCard communityId={communityId} canEdit={editCustomLink} />
       <Stack gap="sm" direction="row" wrap>
         <Button variant="primary" startIcon={<Icon name="Plus" size="sm" />} onClick={() => setCreating(true)}>
           Create invite

@@ -313,8 +313,8 @@ impl AppRoot {
     /// are on their way it asks first (`quit`), before anything is started, unless `confirmed`.
     pub(super) fn restart_to_update(&mut self, confirmed: bool, cx: &mut Context<Self>) {
         let in_call = self
-            .services(cx)
-            .is_some_and(|services| services.core.voice().room.is_some());
+            .call_core(cx)
+            .is_some_and(|core| core.voice().room.is_some());
         if in_call {
             self.show_restart_problem(
                 "Leave the call first: restarting now would end it. Retry to restart afterward."

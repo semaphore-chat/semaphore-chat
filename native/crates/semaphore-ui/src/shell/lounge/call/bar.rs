@@ -64,6 +64,8 @@ pub enum MicMode {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CallBarModel {
     pub room: String,
+    /// The server the call is on, while there are two or more (#1575).
+    pub server: Option<String>,
     pub is_dm: bool,
     pub phase: CallPhase,
     /// Muted by you (`VoiceView::muted`).
@@ -127,6 +129,7 @@ impl CallBarModel {
             .map(|person| crate::voice::display_name(person).to_owned());
         Some(Self {
             room,
+            server: None,
             is_dm: model.is_dm,
             phase,
             muted: voice.muted,
@@ -656,13 +659,22 @@ impl RenderOnce for CallBar {
                     .size(ICON_MD)
                     .color(sem.role.accent_text),
             );
-        if let Some(short) = short {
-            row = row.secondary(short.text.clone());
+        // The server leads the second line, ahead of what is happening.
+        let second = match (&model.server, short) {
+            (Some(server), Some(short)) => Some(format!("{server} \u{b7} {}", short.text)),
+            (Some(server), None) => Some(server.clone()),
+            (None, short) => short.map(|short| short.text.clone()),
+        };
+        if let Some(second) = second {
+            row = row.secondary(second);
         }
         if !joining {
             let open = self.controller.clone();
             row = row
-                .label(format!("Open call view, {room}"))
+                .label(match &model.server {
+                    Some(server) => format!("Open call view, {room}, on {server}"),
+                    None => format!("Open call view, {room}"),
+                })
                 .on_click(move |_, _| open.open_call_view());
         }
         let bars = (!joining).then(|| {
