@@ -155,7 +155,14 @@ async function world() {
             body: { spans: [{ type: 'PLAINTEXT', text: `message ${n} `.repeat(10) }] },
           }),
         );
-        return createMessage({ id, authorId: THEM, directMessageGroupId: CHAT, sealed: b64(sealed), revision: 0 });
+        return createMessage({
+          id,
+          authorId: THEM,
+          channelId: null,
+          directMessageGroupId: CHAT,
+          sealed: b64(sealed),
+          revision: 0,
+        });
       }),
     );
   const lists = Object.fromEntries(
