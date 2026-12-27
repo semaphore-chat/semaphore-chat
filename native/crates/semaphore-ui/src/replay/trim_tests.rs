@@ -1051,7 +1051,16 @@ fn the_bar_over_the_timeline_steps_a_tenth_of_the_part_in_view(cx: &mut TestAppC
 
 /// A dialog at 1280 x 800 with a snapshot and the sound switches, all on.
 fn with_switches(cx: &mut TestAppContext) -> Rig<CaptureReplayDialog, crate::replay::CaptureEvent> {
-    let rig = crate::dms::rig::rig_sized(cx, 1280., 800., CaptureReplayDialog::new);
+    switches_in(cx, 1280., 800.)
+}
+
+/// [`with_switches`] in a window of this size.
+fn switches_in(
+    cx: &mut TestAppContext,
+    width: f32,
+    height: f32,
+) -> Rig<CaptureReplayDialog, crate::replay::CaptureEvent> {
+    let rig = crate::dms::rig::rig_sized(cx, width, height, CaptureReplayDialog::new);
     rig.with(cx, |dialog, _, cx| {
         dialog.update(cx, |dialog, cx| {
             dialog.set_sound(
@@ -1249,7 +1258,8 @@ fn a_chosen_destinations_picker_comes_into_view(cx: &mut TestAppContext) {
         (CaptureTarget::Channel, "capture-channel"),
         (CaptureTarget::Dm, "capture-dm"),
     ] {
-        let rig = with_switches(cx);
+        // A window the dialog's body scrolls in.
+        let rig = switches_in(cx, 1280., 560.);
         rig.with(cx, move |dialog, _, cx| {
             dialog.update(cx, |dialog, cx| dialog.set_target(target, cx))
         });
