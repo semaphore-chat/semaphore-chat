@@ -126,17 +126,25 @@ async fn refresh(State(inner): State<Arc<Inner>>, body: Bytes) -> Response {
             .iter()
             .position(|session| session.refresh == token)
     {
-        let session = &mut accounts.sessions[index];
-        if session.revoked {
+        if accounts.sessions[index].revoked {
             drop(accounts);
             return inner.error(401, "UNAUTHENTICATED", "Invalid refresh token", false);
         }
+        let encrypted = accounts.encrypted_dms();
+        let user_id = accounts.sessions[index].user_id.clone();
+        let session_id = accounts.sessions[index].id.clone();
+        let fresh = (encrypted && required.is_none())
+            .then(|| accounts.new_access_token(&user_id, &session_id, now));
+        let session = &mut accounts.sessions[index];
         // After `expire_access_token`, the one token the server still accepts.
         if let Some(required) = required
             && session.access != required
         {
             session.access = required.clone();
             session.tokens.push(required);
+        } else if let Some(fresh) = fresh {
+            session.access = fresh.clone();
+            session.tokens.push(fresh);
         }
         session.last_used_at = now;
         if let Some(rotated) = rotated {
@@ -149,10 +157,21 @@ async fn refresh(State(inner): State<Arc<Inner>>, body: Bytes) -> Response {
         }
         return json_response(StatusCode::OK, body);
     }
+    let encrypted = accounts.encrypted_dms();
     drop(accounts);
     if rotates {
         // Never issued, or rotated away already: the real backend's reuse detection refuses it.
         return inner.error(401, "UNAUTHENTICATED", "Invalid refresh token", false);
+    }
+    if encrypted && required.is_none() {
+        let mut accounts = lock(&inner.accounts);
+        let me = inner.scenario.me.id.clone();
+        let index = accounts.start_session(&me, None, None, now, None, false);
+        let body = tokens_body(
+            &accounts.sessions[index].access,
+            &accounts.sessions[index].refresh,
+        );
+        return json_response(StatusCode::OK, body);
     }
     json_response(
         StatusCode::OK,
@@ -302,6 +321,8 @@ async fn public_settings(State(inner): State<Arc<Inner>>) -> Response {
         "passwordResetEnabled": false,
         "desktopBrowserLogin": true,
         "appBrowserLogin": true,
+        // Off by default; set by the admin setting or `set_encrypted_dms`.
+        "encryptedDms": false,
         // Signing in with a code: a control of `false` is switched off, `null` an older server.
         "deviceLinkSignIn": true,
         // A server with the sign-in settings and no provider on. `oidc` (with `buttonText`,
