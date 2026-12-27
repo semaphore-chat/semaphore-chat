@@ -95,7 +95,8 @@ describe('the tap', () => {
     await a.stop();
     const state = JSON.parse((await first.record())!.state);
     state.own.left_out = 3;
-    await first.store.patch(USER, { state: JSON.stringify(state) });
+    state.saves += 1;
+    await first.store.put(USER, JSON.stringify(state), state.saves, state.saves - 1);
     const again = first.tab(sessionA);
     await until(again, (s) => s.waiting.length === 1);
     await yes(again, device, true);
