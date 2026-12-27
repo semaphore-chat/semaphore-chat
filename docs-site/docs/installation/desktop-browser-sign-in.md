@@ -19,7 +19,7 @@ typing your password into the app.
 
 The app waits up to 10 minutes for the browser. **Cancel** in the app, or
 **Cancel** on the browser page, stops it. The login screen also shows which
-server the app uses, with **Change server** to pick another one.
+server the app uses. With one server, **Change server** there picks another one; see [Several servers](desktop-app.md#several-servers) to use more than one.
 
 The password form stays on the login screen below the button.
 It is gone when the server has password sign-in off.

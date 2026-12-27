@@ -354,10 +354,11 @@ impl AppRoot {
             url,
             name,
             self.startup.retry.running(),
-            move |_, cx| {
+            !self.can_change_server(cx),
+            move |window, cx| {
                 change_server
                     .update(cx, |this, cx| {
-                        if this.refuse_change_server(cx) {
+                        if this.refuse_change_server(window, cx) {
                             return;
                         }
                         this.cancel_restore(cx);

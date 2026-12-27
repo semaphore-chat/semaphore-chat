@@ -107,18 +107,35 @@ impl SettingsScreen {
                     .state(server.state.clone())
                     .into_any_element(),
             );
-            let pages: Vec<ServerPage> = if server.signed_in {
+            let mut pages: Vec<ServerPage> = if server.signed_in {
                 std::iter::once(ServerPage::Profile)
                     .chain(SettingsTab::SERVER.into_iter().map(ServerPage::Tab))
                     .collect()
             } else {
                 vec![ServerPage::SignIn]
             };
+            pages.extend([ServerPage::Name, ServerPage::Remove]);
             rows.extend(pages.into_iter().map(|page| {
                 self.server_row(server, &servers.current, page, phone, cx)
                     .into_any_element()
             }));
         }
+        let view = cx.weak_entity();
+        rows.push(
+            Self::row(
+                "settings-add-server".into(),
+                LoungeIcon::Plus,
+                "Add a server",
+                false,
+                phone,
+                cx,
+            )
+            .on_click(move |_, cx| {
+                view.update(cx, |_, cx| cx.emit(SettingsShellEvent::AddServer))
+                    .ok();
+            })
+            .into_any_element(),
+        );
         nav.child(
             list.id("settings-groups")
                 .flex_1()
@@ -197,6 +214,8 @@ impl SettingsScreen {
             // Leads to the server's own screen, which says what to do.
             ServerPage::SignIn if too_old => ("sign-in", LoungeIcon::Info, "Details"),
             ServerPage::SignIn => ("sign-in", LoungeIcon::User, "Sign in"),
+            ServerPage::Name => ("name", LoungeIcon::Pencil, "Name and address"),
+            ServerPage::Remove => ("remove", LoungeIcon::Trash2, "Remove this server"),
         };
         let here = server == current;
         let view = cx.weak_entity();

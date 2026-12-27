@@ -77,6 +77,12 @@ impl Shared {
         }
     }
 
+    /// Deletes what the secret store holds for a removed server. Its stack is closed first.
+    /// **Blocks** for at most `limit`: not on the UI thread.
+    pub fn forget(&self, url: &str, limit: Duration) -> bool {
+        self.secrets.forget(url, limit)
+    }
+
     /// Other socket timings, for tests. Its `base_url` is never used.
     pub fn with_socket_config(mut self, socket: SocketConfig) -> Self {
         self.socket = socket;

@@ -410,14 +410,18 @@ fn a_members_line_is_their_status_then_their_room() {
 
 #[test]
 fn the_sheets_foot_has_notifications_at_every_width_and_the_account_on_a_phone() {
-    assert_eq!(foot_rows(false, false, true), [FootRow::Notifications]);
+    assert_eq!(
+        foot_rows(false, false, true),
+        [FootRow::AddServer, FootRow::Notifications]
+    );
     assert_eq!(
         foot_rows(true, false, true),
-        [FootRow::Create, FootRow::Notifications]
+        [FootRow::AddServer, FootRow::Create, FootRow::Notifications]
     );
     assert_eq!(
         foot_rows(true, true, false),
         [
+            FootRow::AddServer,
             FootRow::Create,
             FootRow::Notifications,
             FootRow::Settings,
@@ -429,6 +433,7 @@ fn the_sheets_foot_has_notifications_at_every_width_and_the_account_on_a_phone()
     assert_eq!(
         foot_rows(false, true, true),
         [
+            FootRow::AddServer,
             FootRow::Notifications,
             FootRow::Settings,
             FootRow::Profile,

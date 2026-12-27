@@ -36,6 +36,8 @@ export interface VoiceTestHookWindow {
   __lkWithoutSoundEvents?: boolean;
   /** The output level (RMS) of the soundboard events playing here. */
   __lkGetSoundLevel: () => number;
+  /** How many soundboard events have started playing here since the page loaded. */
+  __lkGetSoundStarts: () => number;
   // --- Local media control (drive the real LocalParticipant) ---
   /** Mute/unmute the local mic (local-mute path). */
   __lkSetMic: (enabled: boolean) => Promise<void>;

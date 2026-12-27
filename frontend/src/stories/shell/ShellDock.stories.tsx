@@ -99,8 +99,8 @@ export const LongNames = () => (
   />
 );
 
-const ALL_ACTIONS: readonly CommunityIconAction[] = ['markRead', 'invite', 'settings', 'leave'];
-const MEMBER_ACTIONS: readonly CommunityIconAction[] = ['markRead', 'leave'];
+const ALL_ACTIONS: readonly CommunityIconAction[] = ['markRead', 'invite', 'entrance', 'settings', 'leave'];
+const MEMBER_ACTIONS: readonly CommunityIconAction[] = ['markRead', 'entrance', 'leave'];
 
 /** A community icon's actions, asked for by a right-click on it: a Menu, or a Sheet on a touch-first device. */
 function MenuStory({

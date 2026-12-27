@@ -10,6 +10,7 @@ vi.mock('../../socket-hub/useServerEvent', () => ({
 const events = vi.hoisted(() => ({
   setCall: vi.fn(),
   setBlocked: vi.fn(),
+  setPeopleBlocked: vi.fn(),
   received: vi.fn(() => Promise.resolve()),
   stopped: vi.fn(),
   stopUser: vi.fn(),
@@ -41,6 +42,13 @@ const boost = vi.hoisted(() => ({ applyVolume: vi.fn() }));
 vi.mock('../../features/voice/audioBoostManager', () => ({
   boostKey: (identity: string, source: string) => `${identity}:${source}`,
   audioBoostManager: boost,
+}));
+const friends = vi.hoisted(() => ({ blocked: [{ id: 'foe' }], asked: [] as boolean[] }));
+vi.mock('../../data/friends', () => ({
+  useBlockedUsers: (enabled: boolean) => {
+    friends.asked.push(enabled);
+    return { blocked: friends.blocked };
+  },
 }));
 vi.mock('../../hooks/useCurrentUser', () => ({ useCurrentUser: () => ({ user: { id: 'me' } }) }));
 vi.mock('../../hooks/useServerMutedVoiceUsers', () => ({
@@ -86,6 +94,17 @@ describe('useSoundboardEvents', () => {
     expect(player.setOutput).toHaveBeenLastCalledWith(100, true);
     view.unmount();
     expect(events.setCall).toHaveBeenLastCalledWith(null, null, null);
+  });
+
+  it('hands over the block list, loaded only in a channel call', () => {
+    friends.asked.length = 0;
+    renderHook(() => useSoundboardEvents(), { wrapper });
+    expect(events.setPeopleBlocked).toHaveBeenLastCalledWith(new Set(['foe']));
+    expect(friends.asked).toContain(true);
+    friends.asked.length = 0;
+    voice.state.contextType = 'dm';
+    renderHook(() => useSoundboardEvents(), { wrapper });
+    expect(friends.asked).not.toContain(true);
   });
 
   it('plays events and stops for a stop, a leave, a server mute and a timeout in this call only', () => {

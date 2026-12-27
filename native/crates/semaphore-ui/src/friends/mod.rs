@@ -207,6 +207,17 @@ impl FriendsPanel {
         }
     }
 
+    /// One server again: the next [`FriendsPanel::set_view`] is all there is to draw.
+    pub fn set_one_server(&mut self, cx: &mut Context<Self>) {
+        self.servers.clear();
+        self.current = None;
+        self.add_server = None;
+        self.confirming_on = None;
+        self.add = None;
+        self.query.clear();
+        cx.notify();
+    }
+
     /// Several servers' friends on one page, `current` being the server on screen. `state` and
     /// `any_friends` come from `merge_friends`.
     pub fn set_servers(

@@ -298,6 +298,7 @@ impl AppRoot {
             SettingsShellEvent::OpenServer { server, page } => {
                 self.open_server_settings(server, *page, window, cx)
             }
+            SettingsShellEvent::AddServer => self.open_add_server(None, None, window, cx),
             SettingsShellEvent::TabChanged(tab) => {
                 if let Some(shell) = self.shell.clone() {
                     let tab = *tab;
@@ -364,6 +365,12 @@ impl AppRoot {
     /// The largest clip this server takes from this computer, once it has said.
     pub(super) fn clip_limit(&self, cx: &App) -> Option<u64> {
         let core = self.core(cx)?;
+        core.takes_clip_uploads().then(|| core.max_clip_bytes())?
+    }
+
+    /// [`Self::clip_limit`] of the server the call is on.
+    pub(super) fn call_clip_limit(&self, cx: &App) -> Option<u64> {
+        let core = self.call_core(cx)?;
         core.takes_clip_uploads().then(|| core.max_clip_bytes())?
     }
 
@@ -1071,7 +1078,15 @@ impl AppRoot {
             DesktopAppEvent::SetDebugLogging(on) => self.set_debug_logging(on, cx),
             DesktopAppEvent::ExportLogs => self.export_logs(cx),
             // Another server: the dialog tests it first (`server.rs`).
-            DesktopAppEvent::ChangeServer => self.open_change_server(window, cx),
+            DesktopAppEvent::AddServer => self.open_add_server(None, None, window, cx),
+            DesktopAppEvent::RenameServer => {
+                let id = self.server_id(cx);
+                self.server_action(&id, semaphore_ui::shell::ServerAction::Rename, window, cx)
+            }
+            DesktopAppEvent::RemoveServer => {
+                let id = self.server_id(cx);
+                self.open_remove_server(&id, window, cx)
+            }
         }
     }
 }

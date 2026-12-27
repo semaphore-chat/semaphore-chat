@@ -24,6 +24,7 @@ import {
   type SoundboardSound,
   type SoundboardStatus,
 } from '../../../../data/soundboard';
+import { ENTRANCE_TITLE, useHasOwnEntrance } from '../../../../data/entranceSound';
 
 export interface RoomSoundboardViewProps {
   status: SoundboardStatus;
@@ -37,6 +38,8 @@ export interface RoomSoundboardViewProps {
   /** Your sound that is playing: offers Stop. */
   playingSoundId?: string | null;
   stop?(): void;
+  /** The "Entrance sound" button at the foot, offered whatever the board's state. */
+  onEntranceSound?(): void;
 }
 
 /** At least 320 px (20rem) in a Popover; in a Sheet it fills the Sheet's width. */
@@ -59,6 +62,7 @@ export function RoomSoundboardView({
   coolingDown = false,
   playingSoundId = null,
   stop,
+  onEntranceSound,
 }: RoomSoundboardViewProps): JSX.Element {
   const playing = sounds.find((sound) => sound.id === playingSoundId);
   // The kit's load face wants a controller; this board's status is the simpler union the data hook reports.
@@ -117,6 +121,13 @@ export function RoomSoundboardView({
           )}
         </Stack>
       </LoadState>
+      {onEntranceSound !== undefined && (
+        <Stack gap="xs" inset="sm">
+          <Button variant="text" size="sm" fullWidth onClick={onEntranceSound}>
+            {ENTRANCE_TITLE}
+          </Button>
+        </Stack>
+      )}
     </div>
   );
 }
@@ -125,10 +136,22 @@ export interface RoomSoundboardProps {
   communityId: string;
   /** The board is on screen: its sounds are fetched then. A room overlay mounts it only while open. */
   open?: boolean;
+  /** Offered only where you have an entrance sound to pick (`useHasOwnEntrance`). */
+  onEntranceSound?(): void;
 }
 
-export function RoomSoundboard({ communityId, open = true }: RoomSoundboardProps): JSX.Element {
+export function RoomSoundboard({ communityId, open = true, onEntranceSound }: RoomSoundboardProps): JSX.Element {
   const { status, sounds, play, retry } = useSoundboard(communityId, open);
   const board = useSoundboardBoard();
-  return <RoomSoundboardView status={status} sounds={sounds} play={play} retry={retry} {...board} />;
+  const hasEntrance = useHasOwnEntrance(communityId);
+  return (
+    <RoomSoundboardView
+      status={status}
+      sounds={sounds}
+      play={play}
+      retry={retry}
+      onEntranceSound={hasEntrance ? onEntranceSound : undefined}
+      {...board}
+    />
+  );
 }

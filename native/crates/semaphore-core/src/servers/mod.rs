@@ -97,12 +97,23 @@ pub struct ServerEntry {
     /// build may write `false` once nothing of that kind is left.
     #[serde(default)]
     pub legacy: bool,
+    /// Off: this device raises no notification, sound or badge for this server. Its rows still
+    /// show what is unread.
+    #[serde(default = "yes", skip_serializing_if = "Clone::clone")]
+    pub notifications: bool,
+    /// Being removed: what is left of it goes at the next start.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub removing: bool,
     /// The communities last listed there, so that they can be drawn while it can't be reached.
     /// Only kept while there are two or more servers.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub communities: Vec<SavedCommunity>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// A community as the dock and "All" need it while its server can't be reached.
@@ -155,6 +166,11 @@ impl Default for ServerList {
             unsaved: false,
         }
     }
+}
+
+/// Whether two spellings name one server's address.
+pub fn same_address(one: &str, other: &str) -> bool {
+    matches!((canonical(one), canonical(other)), (Some(a), Some(b)) if a == b)
 }
 
 fn canonical(url: &str) -> Option<String> {
@@ -223,6 +239,8 @@ impl ServerList {
                     account: None,
                     communities: Vec::new(),
                     legacy: takes_over || !self.servers.iter().any(|entry| entry.legacy),
+                    notifications: true,
+                    removing: false,
                     extra: Map::new(),
                 });
                 self.servers.len() - 1
@@ -261,6 +279,12 @@ impl ServerList {
             return false;
         };
         let entry = &mut self.servers[index];
+        // A server in use is not being removed. What was kept of the removed one isn't its own.
+        if std::mem::take(&mut entry.removing) {
+            entry.account = None;
+            entry.communities.clear();
+            entry.name = None;
+        }
         let extra = entry
             .account
             .take()
@@ -291,6 +315,7 @@ impl ServerList {
     pub fn entry_signed_in(&mut self, id: &ServerId, user_id: &str, username: &str) -> bool {
         let index = self.servers.iter().position(|entry| entry.id == *id);
         self.change(index, |entry| {
+            entry.removing = false;
             let same = entry.account.take().filter(|old| old.user_id == user_id);
             if same.is_none() {
                 entry.communities.clear();
@@ -316,6 +341,65 @@ impl ServerList {
     pub fn set_communities(&mut self, id: &ServerId, communities: Vec<SavedCommunity>) -> bool {
         let index = self.servers.iter().position(|entry| entry.id == *id);
         self.change(index, |entry| entry.communities = communities)
+    }
+
+    /// A server added beside the others: it takes no other's place and owns none of the files
+    /// that name no server. `false` when the list has its id or its address already; an entry
+    /// still being removed gives way.
+    pub fn add(&mut self, id: ServerId, url: &str, name: Option<&str>) -> bool {
+        let Some(url) = canonical(url) else {
+            return false;
+        };
+        if self
+            .servers
+            .iter()
+            .any(|entry| entry.id == id || (entry.url == url && !entry.removing))
+        {
+            return false;
+        }
+        for old in self.removing_at(&url) {
+            self.remove(&old);
+        }
+        self.servers.push(ServerEntry {
+            id,
+            url,
+            name: name.map(str::to_owned),
+            account: None,
+            communities: Vec::new(),
+            legacy: false,
+            notifications: true,
+            removing: false,
+            extra: Map::new(),
+        });
+        true
+    }
+
+    /// The entries at `url` (canonical) still being removed.
+    fn removing_at(&self, url: &str) -> Vec<ServerId> {
+        self.servers
+            .iter()
+            .filter(|entry| entry.removing && entry.url == url)
+            .map(|entry| entry.id.clone())
+            .collect()
+    }
+
+    /// Takes the entry `id` out, with its pins. `last` comes to name another, if there is one.
+    pub fn remove(&mut self, id: &ServerId) -> bool {
+        let Some(index) = self.servers.iter().position(|entry| entry.id == *id) else {
+            return false;
+        };
+        self.servers.remove(index);
+        self.pins.retain(|pin| pin.server != *id);
+        if self.last.as_ref() == Some(id) {
+            self.last = self.servers.first().map(|entry| entry.id.clone());
+        }
+        true
+    }
+
+    /// The name of the entry `id`, or none.
+    pub fn set_entry_name(&mut self, id: &ServerId, name: Option<&str>) -> bool {
+        let index = self.servers.iter().position(|entry| entry.id == *id);
+        self.change(index, |entry| entry.name = name.map(str::to_owned))
     }
 
     /// The name of `url`'s entry, or none.
@@ -396,13 +480,45 @@ pub fn start(data_dir: &Path, name: impl FnOnce(&str) -> Option<String>) {
 /// inside the write lock, so of two calls the later one has the last word. `name` is what the
 /// person typed for this server; without one the server's own is used.
 pub fn record_session(data_dir: &Path, core: &crate::Core, url: &str, name: Option<&str>) {
+    write_session(data_dir, core, url, name, None);
+}
+
+/// [`record_session`] for a running server the app already calls `id`: an entry it has to make
+/// gets that id, so that the list and what the app keys by it agree.
+pub fn record_session_as(
+    data_dir: &Path,
+    id: &ServerId,
+    core: &crate::Core,
+    url: &str,
+    name: Option<&str>,
+) {
+    write_session(data_dir, core, url, name, Some(id));
+}
+
+fn write_session(
+    data_dir: &Path,
+    core: &crate::Core,
+    url: &str,
+    name: Option<&str>,
+    preferred: Option<&ServerId>,
+) {
     update(data_dir, |list, _| match core.session() {
         SessionState::SignedIn { me } => {
             let own = core
                 .server_info()
                 .filter(|info| canonical(&info.url) == canonical(url))
                 .and_then(|info| info.name);
-            list.signed_in(url, &me.id, &me.username, name.or(own.as_deref()))
+            // One still being removed is a new server again, under the id the app has for it.
+            let new = list.entry(url).is_none_or(|entry| entry.removing);
+            let changed = list.signed_in(url, &me.id, &me.username, name.or(own.as_deref()));
+            if let Some(id) = preferred.filter(|_| new)
+                && !list.servers.iter().any(|entry| entry.id == *id)
+                && let Some(index) = list.last_index()
+            {
+                list.servers[index].id = id.clone();
+                list.last = Some(id.clone());
+            }
+            changed
         }
         SessionState::SignedOut => core.last_sign_out().is_some() && list.signed_out(url),
         SessionState::SigningIn | SessionState::SignInFailed { .. } => false,
@@ -417,6 +533,52 @@ pub fn record_entry_session(data_dir: &Path, core: &crate::Core, id: &ServerId) 
         SessionState::SignedOut => core.last_sign_out().is_some() && list.entry_signed_out(id),
         SessionState::SigningIn | SessionState::SignInFailed { .. } => false,
     });
+}
+
+/// Adds a server that just signed in beside the others ([`ServerList::add`]). Returns the ids of
+/// entries still being removed that gave way to it, for the caller to delete their files.
+pub fn add_server(data_dir: &Path, id: &ServerId, url: &str, name: Option<&str>) -> Vec<ServerId> {
+    let mut replaced = Vec::new();
+    update(data_dir, |list, _| {
+        replaced = canonical(url).map_or_else(Vec::new, |url| list.removing_at(&url));
+        list.add(id.clone(), url, name)
+    });
+    replaced
+}
+
+/// Marks the entry `id` as being removed, so that a start that finds it finishes the removal.
+pub fn record_removing(data_dir: &Path, id: &ServerId) {
+    update(data_dir, |list, _| {
+        let index = list.servers.iter().position(|entry| entry.id == *id);
+        list.change(index, |entry| entry.removing = true)
+    });
+}
+
+/// The entry `id` is gone.
+pub fn record_removed(data_dir: &Path, id: &ServerId) {
+    update(data_dir, |list, _| list.remove(id));
+}
+
+/// This device's notification switch for the entry `id`.
+pub fn record_notifications(data_dir: &Path, id: &ServerId, on: bool) {
+    update(data_dir, |list, _| {
+        let index = list.servers.iter().position(|entry| entry.id == *id);
+        list.change(index, |entry| entry.notifications = on)
+    });
+}
+
+/// The dock's pins, in their order.
+pub fn record_pins(data_dir: &Path, pins: Vec<Pin>) {
+    update(data_dir, |list, _| {
+        let changed = list.pins != pins;
+        list.pins = pins;
+        changed
+    });
+}
+
+/// Renames the entry `id`, or takes its name away.
+pub fn rename_entry(data_dir: &Path, id: &ServerId, name: Option<&str>) {
+    update(data_dir, |list, _| list.set_entry_name(id, name));
 }
 
 /// Keeps the entry `id`'s community names for when it can't be reached.

@@ -33,6 +33,7 @@ import { DEFAULT_SCREEN_SHARE_SETTINGS } from '../../../../utils/screenShareStat
 import { MicControl, MicNotice } from '../../pieces/call/MicControl';
 import { RoomOverlay } from './RoomOverlay';
 import { RoomSoundboard } from './RoomSoundboard';
+import { useEntranceSoundDialog } from '../../pieces/community/useEntranceSoundDialog';
 import { RoomVoiceSettings } from './RoomVoiceSettings';
 import { retryableLazy } from '../../pieces/retryableLazy';
 import { CaptureUnavailable } from '../../pieces/replay/unavailable';
@@ -346,6 +347,7 @@ export function RoomControls({
       : undefined;
   const communityId =
     model !== null && model.place.kind === 'channel' && soundboardAvailable(model) ? model.place.communityId : null;
+  const entrance = useEntranceSoundDialog(communityId);
   const openSoundboard = (anchor: HTMLElement | null) => {
     setSoundboardAnchor(anchor);
     setSoundboardOpen(true);
@@ -435,9 +437,17 @@ export function RoomControls({
           title="Soundboard"
           onClose={() => setSoundboardOpen(false)}
         >
-          <RoomSoundboard communityId={communityId} open={soundboardOpen} />
+          <RoomSoundboard
+            communityId={communityId}
+            open={soundboardOpen}
+            onEntranceSound={() => {
+              setSoundboardOpen(false);
+              entrance.open();
+            }}
+          />
         </RoomOverlay>
       )}
+      {entrance.element}
       <RoomOverlay
         open={settingsOpen}
         anchor={settingsAnchor}

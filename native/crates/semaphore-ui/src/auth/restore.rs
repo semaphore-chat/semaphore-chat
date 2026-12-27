@@ -75,12 +75,23 @@ pub fn restore_unreachable(
         )
 }
 
+/// What leaving a server's screen is called: another address for the only server there is, or
+/// removing this one of several.
+pub(super) fn change_server_label(removes_server: bool) -> &'static str {
+    if removes_server {
+        "Remove this server"
+    } else {
+        "Change server"
+    }
+}
+
 /// "This server needs an update", naming it, and the two ways on: another server, or try again.
 /// While `retrying`, the button spins.
 pub fn restore_server_too_old(
     url: &str,
     name: Option<&str>,
     retrying: bool,
+    removes_server: bool,
     change_server: impl Fn(&mut Window, &mut App) + 'static,
     try_again: impl Fn(&mut Window, &mut App) + 'static,
     cx: &App,
@@ -110,7 +121,7 @@ pub fn restore_server_too_old(
                 .justify_center()
                 .gap(spacing(1.))
                 .child(
-                    Button::new("restore-change-server", "Change server")
+                    Button::new("restore-change-server", change_server_label(removes_server))
                         .text()
                         .on_click(move |_, window, cx| change_server(window, cx)),
                 )
@@ -172,6 +183,7 @@ pub(super) fn stories() -> Vec<crate::stories::Story> {
                     self.url,
                     self.name,
                     self.retrying,
+                    false,
                     |_, _| {},
                     |_, _| {},
                     cx,

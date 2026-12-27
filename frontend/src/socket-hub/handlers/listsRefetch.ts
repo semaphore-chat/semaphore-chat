@@ -47,6 +47,7 @@ const LIST_QUERY_IDS = new Set<string>([
   // Community assets
   'customEmojiControllerListCommunityEmojis',
   'soundboardControllerListCommunitySounds',
+  'soundboardControllerGetEntranceSound',
   'aliasGroupsControllerGetCommunityAliasGroups',
   'aliasGroupsControllerGetAliasGroup',
   'webhooksControllerFindAllForChannel',

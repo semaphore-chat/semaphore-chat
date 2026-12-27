@@ -37,6 +37,7 @@ confirmed or made true before the site goes public.
 | Voice at 48, 96 or 128 kbps | voice and screens | `frontend/src/utils/voiceQuality.ts` | ok |
 | A voice channel can set its own bitrate; about 256 kbps of voice is the most that is sent, whatever is set | voice and screens | `backend/src/channels/dto/update-channel.dto.ts`, `native/crates/semaphore-core/src/voice_bitrate.rs` (#1815, #1833) | main |
 | Soundboard: everyone in the room hears it; no slot limit | voice and screens, welcome | `native/crates/semaphore-ui/src/voice/soundboard.rs`, `backend/src/soundboard/` | ok |
+| In the browser you can pick a sound that plays when you join a voice room | voice and screens | `backend/src/soundboard/entrance-sound.service.ts`, `frontend/src/shell/lounge/pieces/community/EntranceSoundDialog.tsx` | main |
 | Post a clip to a channel or a direct message, keep it in your library, choose which show on your profile, download | welcome, replay clips | `backend/src/livekit/clip-upload.service.ts`, #1764 | ok (from the desktop's own recording: main) |
 
 ## Chat, messages and rules
@@ -68,7 +69,7 @@ confirmed or made true before the site goes public.
 | Windows, Android and AppImage update themselves; .deb and .rpm fetch the update and you run one command | on your phone, get the app | `native/crates/semaphore-update/`, `native/docs/packaging.md` | ok |
 | Download sizes, system requirements, version 0.18.0 | get the app, welcome | The 0.18.0 release; update at every release (`src/pages/get-the-app.astro`, `src/data/downloads.ts`) | ok |
 | Windows warns because the app isn't code-signed; Smart App Control blocks it | get the app, install | `docs-site/docs/installation/desktop-app.md`; remove once signed | ok |
-| Signed in to one server at a time | get the app | True of 0.18.0 | ok |
+| The desktop app can be signed in to several servers at once; the Android app to one | get the app | `native/crates/semaphore-app/src/root/manage.rs`, `services.rs` | main |
 | Docker 20 and Compose 2; two DNS records; ports 443, 80, 7881, 7882; the commands; setup token; backup and update | install | `docs-site/docs/installation/docker-compose.md`, `backend/src/onboarding/` | ok |
 | A Helm chart for Kubernetes | install, llms.txt | `helm/`, `docs-site/docs/installation/kubernetes.md` | ok |
 | Free software under the AGPL-3.0 | every page | `LICENSE.md` | ok |

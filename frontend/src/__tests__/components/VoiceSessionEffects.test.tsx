@@ -33,6 +33,7 @@ vi.mock('../../hooks/useDeafenEffect', () => ({ useDeafenEffect: vi.fn() }));
 vi.mock('../../hooks/useServerMuteEffect', () => ({ useServerMuteEffect: vi.fn() }));
 vi.mock('../../hooks/useRemoteVolumeEffect', () => ({ useRemoteVolumeEffect: vi.fn() }));
 vi.mock('../../hooks/useSoundboardEvents', () => ({ useSoundboardEvents: vi.fn() }));
+vi.mock('../../hooks/useEntranceWhileJoining', () => ({ useEntranceWhileJoining: vi.fn() }));
 vi.mock('../../hooks/useChannelBitrate', () => ({ useChannelBitrate: vi.fn() }));
 vi.mock('../../hooks/useMicForegroundRecovery', () => ({ useMicForegroundRecovery: vi.fn() }));
 
