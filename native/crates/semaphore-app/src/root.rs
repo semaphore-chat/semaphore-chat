@@ -2936,6 +2936,8 @@ mod share_tests {
 }
 
 #[cfg(test)]
+mod code_sign_in_tests;
+#[cfg(test)]
 mod crash_notice_tests;
 #[cfg(test)]
 mod downloads_tests;

@@ -88,6 +88,8 @@ data class ConnectState(
     val insecure: ServerSummary? = null,
     /** Said above the form: why the session ended (core's `sign_out_notice`). */
     val notice: String? = null,
+    /** "Type the code" came before a server was chosen: said, and read out, until one is entered. */
+    val typeFirst: String? = null,
 )
 
 /** The sign-in screen. */

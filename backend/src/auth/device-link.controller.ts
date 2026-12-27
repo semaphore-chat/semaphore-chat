@@ -11,7 +11,7 @@ import {
   Req,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import { ApiNoContentResponse, ApiOkResponse } from '@nestjs/swagger';
+import { ApiBody, ApiNoContentResponse, ApiOkResponse } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import type { Request } from 'express';
 import { InstanceService } from '@/instance/instance.service';
@@ -23,6 +23,7 @@ import { CheckedElsewhere } from './checked-elsewhere.decorator';
 import { ApiClientHeaders } from './client-headers.decorator';
 import { DeviceLinkOwner, DeviceLinkService } from './device-link.service';
 import {
+  ApproveDeviceLinkRequestDto,
   ClaimDeviceLinkRequestDto,
   ClaimDeviceLinkResponseDto,
   DeviceLinkResponseDto,
@@ -97,13 +98,19 @@ export class DeviceLinkController {
 
   @Post(':id/approve')
   @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiBody({ type: ApproveDeviceLinkRequestDto, required: false })
   @ApiNoContentResponse()
   @CheckedElsewhere(OWN_SESSION)
   approve(
     @Req() req: AuthenticatedRequest,
     @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ApproveDeviceLinkRequestDto,
   ): Promise<void> {
-    return this.deviceLinkService.approve(id, this.owner(req));
+    return this.deviceLinkService.approve(
+      id,
+      this.owner(req),
+      dto.approvalNote,
+    );
   }
 
   @Delete(':id')
@@ -132,6 +139,7 @@ export class DeviceLinkController {
       { secret: dto.secret, userCode: dto.userCode },
       dto.codeChallenge,
       { ...getDeviceInfo(req, clientType), clientType },
+      dto.deviceNote,
     );
   }
 
@@ -140,12 +148,10 @@ export class DeviceLinkController {
   @Post('poll')
   @HttpCode(HttpStatus.OK)
   @ApiOkResponse({ type: PollDeviceLinkResponseDto })
-  async poll(
+  poll(
     @Body() dto: PollDeviceLinkRequestDto,
   ): Promise<PollDeviceLinkResponseDto> {
-    return {
-      status: await this.deviceLinkService.poll(dto.code, dto.codeVerifier),
-    };
+    return this.deviceLinkService.poll(dto.code, dto.codeVerifier);
   }
 
   private owner(req: AuthenticatedRequest): DeviceLinkOwner {

@@ -236,6 +236,7 @@ fn claim_body(secret: Option<&str>, letters: Option<&str>) -> wire::ClaimDeviceL
     wire::ClaimDeviceLinkRequestDto {
         code_challenge: CHALLENGE.into(),
         code_challenge_method: None,
+        device_note: None,
         secret: secret.map(|secret| secret.parse().unwrap()),
         user_code: letters.map(|letters| letters.parse().unwrap()),
     }

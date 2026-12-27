@@ -483,7 +483,8 @@ pub const SHOW_CODE_LIFE: &str = "Works for 5 minutes.";
 pub const COPY_CODE: &str = "Copy code";
 pub const SHOW_CODE_REFUSE: &str = "Don't sign in";
 pub const SHOW_CODE_EXPIRED: &str = "This code has expired";
-pub const SHOW_CODE_EXPIRED_BODY: &str = "Codes work for 5 minutes.";
+pub const SHOW_CODE_EXPIRED_BODY: &str =
+    "Codes only work for a few minutes, and a new code replaces the old one.";
 pub const SHOW_NEW_CODE: &str = "Show a new code";
 /// After an approval, when nothing says whether it was used.
 pub const SHOW_CODE_UNKNOWN_BODY: &str = "Check your list of devices.";
@@ -580,6 +581,15 @@ pub const SCAN_A_CODE: &str = "Scan a code";
 pub const SCAN_A_CODE_HINT: &str = "Signed in on a computer? Open Settings, then Sessions there.";
 pub const TYPE_THE_CODE: &str = "Type the code";
 pub const SCAN_PROMPT: &str = "Point your phone at the code on your computer.";
+/// The camera was refused.
+pub const SCAN_CAMERA_NEEDED: &str =
+    "Semaphore Chat needs the camera to scan. You can type the code instead.";
+/// A call has the camera.
+pub const SCAN_CAMERA_IN_CALL: &str =
+    "You can't scan during a call. You can type the code instead.";
+pub const SCAN_CAMERA_FAILED: &str = "The camera didn't start. You can type the code instead.";
+/// "Type the code" from the scanner with no server chosen yet.
+pub const SCAN_TYPE_NEEDS_SERVER: &str = "To type the code, first enter your server's address.";
 pub const TYPE_PROMPT: &str = "Enter the code from your computer.";
 pub const NOT_A_SIGN_IN_CODE: &str = "That isn't a Semaphore Chat code.";
 pub const ALREADY_SIGNED_IN: &str = "You're already signed in";

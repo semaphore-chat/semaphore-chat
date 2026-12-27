@@ -305,6 +305,7 @@ const instanceHandlers = [
       passwordResetEnabled: false,
       desktopBrowserLogin: true,
       appBrowserLogin: true,
+      deviceLinkNotes: true,
       apiLevel: 1,
       passwordSignIn: true,
       deviceLinkSignIn: true,

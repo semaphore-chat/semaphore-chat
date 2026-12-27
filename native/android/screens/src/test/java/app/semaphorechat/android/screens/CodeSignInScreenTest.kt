@@ -70,6 +70,8 @@ class CodeSignInScreenTest {
         onConfirm = { calls += "confirm" },
         onRetry = { calls += "retry" },
         onPassword = { calls += "password" },
+        onType = { calls += "type" },
+        onSettings = { calls += "settings" },
         onCancel = { calls += "cancel" },
     )
 
@@ -309,5 +311,59 @@ class CodeSignInScreenTest {
         compose.onNode(isToggleable()).performClick()
         assertEquals(listOf("switch false"), calls)
     }
-}
 
+    private val scanning = CodeSignInScreenState.Scanning("Scan a code", "Point your phone.", "Type the code")
+
+    @Test
+    fun theScannerSaysWhatToDoAndOffersTheTypedWay() {
+        show(scanning.copy(hint = "That isn't a Semaphore Chat code."))
+        compose.onNode(hasText("Point your phone.")).assertExists()
+        compose.onNode(hasText("That isn't a Semaphore Chat code.")).assertExists()
+        assertFalse(exists(VoiceCallText.OPEN_SETTINGS))
+        press("Type the code")
+        press(CodeSignInText.BACK)
+        assertEquals(listOf("type", "cancel"), calls)
+    }
+
+    @Test
+    fun aRefusedCameraOffersTypingAndTheSettings() {
+        show(scanning.copy(problem = ScanProblemText(ScanProblem.Denied, "Needs the camera.")))
+        compose.onNode(hasText("Needs the camera.")).assertExists()
+        compose.onNode(hasText("Point your phone.")).assertDoesNotExist()
+        press("Type the code")
+        press(VoiceCallText.OPEN_SETTINGS)
+        assertEquals(listOf("type", "settings"), calls)
+    }
+
+    @Test
+    fun aCallHasNoSettingsButton() {
+        show(scanning.copy(problem = ScanProblemText(ScanProblem.Busy, "In a call.")))
+        assertTrue(exists("Type the code"))
+        assertFalse(exists(VoiceCallText.OPEN_SETTINGS))
+    }
+
+    @Test
+    fun scanACodeShowsOnlyWithACameraAndWhereCodesAreOffered() {
+        var scan by mutableStateOf<ScanEntry?>(ScanEntry("Scan a code", "Open Sessions there.") { calls += "scan" })
+        var code by mutableStateOf<String?>("Type the code")
+        compose.setContent {
+            themed {
+                SignInScreen(
+                    SignInState(ServerSummary("https://x", "X", canRegister = false, passwordReset = false, codeLabel = code)),
+                    {}, {}, {}, {}, {}, {},
+                    scan = scan,
+                )
+            }
+        }
+        press("Scan a code")
+        assertEquals(listOf("scan"), calls)
+        code = null
+        compose.waitForIdle()
+        assertFalse(exists("Scan a code"))
+        code = "Type the code"
+        scan = null
+        compose.waitForIdle()
+        assertFalse(exists("Scan a code"))
+        assertTrue(exists("Type the code"))
+    }
+}

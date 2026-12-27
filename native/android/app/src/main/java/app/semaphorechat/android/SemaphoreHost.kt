@@ -208,6 +208,10 @@ object SemaphoreHost {
     @Volatile
     var browserOpenerForTest: ((String) -> Unit)? = null
 
+    /** The scanner's camera in a device test, whose frames hold the test's own code. */
+    @Volatile
+    var cameraForTest: (() -> CameraSource)? = null
+
     /** A `semaphore://` address, the only kind another app may hand us. */
     internal fun isDeepLink(link: String): Boolean = link.startsWith("semaphore://", ignoreCase = true)
 
