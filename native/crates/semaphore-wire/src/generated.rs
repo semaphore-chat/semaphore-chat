@@ -611,6 +611,7 @@ pub mod enums {
             CustomEmoji = "CUSTOM_EMOJI",
             ReplayClip = "REPLAY_CLIP",
             SoundboardSound = "SOUNDBOARD_SOUND",
+            EncryptedAttachment = "ENCRYPTED_ATTACHMENT",
         }
     }
 
@@ -2692,6 +2693,13 @@ pub mod types {
         removed has it.*/
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
         pub sealed: ::std::option::Option<::std::string::String>,
+        ///Present on a DM message that has encrypted reactions.
+        #[serde(
+            rename = "sealedReactions",
+            default,
+            skip_serializing_if = "::std::vec::Vec::is_empty"
+        )]
+        pub sealed_reactions: ::std::vec::Vec<SealedReactionDto>,
         #[serde(rename = "sentAt")]
         pub sent_at: ::jiff::Timestamp,
         ///Of an encrypted message, a stand-in for apps that can't open it.
@@ -6154,6 +6162,13 @@ pub mod types {
         removed has it.*/
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
         pub sealed: ::std::option::Option<::std::string::String>,
+        ///Present on a DM message that has encrypted reactions.
+        #[serde(
+            rename = "sealedReactions",
+            default,
+            skip_serializing_if = "::std::vec::Vec::is_empty"
+        )]
+        pub sealed_reactions: ::std::vec::Vec<SealedReactionDto>,
         #[serde(rename = "sentAt")]
         pub sent_at: ::jiff::Timestamp,
         ///Of an encrypted message, a stand-in for apps that can't open it.
@@ -7487,6 +7502,13 @@ pub mod types {
         removed has it.*/
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
         pub sealed: ::std::option::Option<::std::string::String>,
+        ///Present on a DM message that has encrypted reactions.
+        #[serde(
+            rename = "sealedReactions",
+            default,
+            skip_serializing_if = "::std::vec::Vec::is_empty"
+        )]
+        pub sealed_reactions: ::std::vec::Vec<SealedReactionDto>,
         #[serde(rename = "sentAt")]
         pub sent_at: ::jiff::Timestamp,
         ///Of an encrypted message, a stand-in for apps that can't open it.
@@ -9013,6 +9035,83 @@ pub mod types {
         )]
         pub continuation_token: ::std::option::Option<::std::string::String>,
         pub messages: ::std::vec::Vec<SealedMessageDto>,
+    }
+    ///`SealedReactionChangedPayloadDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct SealedReactionChangedPayloadDto {
+        #[serde(rename = "directMessageGroupId")]
+        pub direct_message_group_id: ::std::string::String,
+        #[serde(rename = "messageId")]
+        pub message_id: ::std::string::String,
+        pub revision: i64,
+        ///The stored reactions, base64url.
+        pub sealed: ::std::string::String,
+        #[serde(rename = "userId")]
+        pub user_id: ::std::string::String,
+    }
+    ///`SealedReactionDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct SealedReactionDto {
+        pub revision: i64,
+        ///The stored reactions, base64url.
+        pub sealed: ::std::string::String,
+        #[serde(rename = "userId")]
+        pub user_id: ::std::string::String,
+    }
+    ///`SealedReactionRequestDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct SealedReactionRequestDto {
+        pub sealed: SealedReactionRequestDtoSealed,
+    }
+    ///`SealedReactionRequestDtoSealed`
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct SealedReactionRequestDtoSealed(::std::string::String);
+    impl ::std::ops::Deref for SealedReactionRequestDtoSealed {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<SealedReactionRequestDtoSealed> for ::std::string::String {
+        fn from(value: SealedReactionRequestDtoSealed) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for SealedReactionRequestDtoSealed {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 11183usize {
+                return Err("longer than 11183 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for SealedReactionRequestDtoSealed {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for SealedReactionRequestDtoSealed {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for SealedReactionRequestDtoSealed {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
     }
     ///`SendAckDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
