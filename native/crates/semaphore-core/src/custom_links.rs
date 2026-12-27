@@ -45,8 +45,8 @@ pub fn custom_link_problem_text(problem: CustomLinkProblem) -> String {
     }
 }
 
-pub fn custom_link_note(mode: RegistrationMode) -> String {
-    wording::custom_link_note(mode)
+pub fn custom_link_note(mode: RegistrationMode, has_provider: bool) -> String {
+    wording::custom_link_note(mode, has_provider)
 }
 
 pub fn custom_link_change_warning(old: &str) -> String {
@@ -61,6 +61,13 @@ pub fn custom_link_joined(uses: u32) -> String {
     wording::custom_link_joined(uses)
 }
 
-pub fn custom_link_no_account_text(mode: RegistrationMode) -> String {
-    wording::custom_link_no_account_text(mode)
+pub fn custom_link_sign_in_text(has_provider: bool) -> String {
+    wording::custom_link_sign_in_text(has_provider)
+}
+
+pub fn custom_link_no_account_text(
+    mode: RegistrationMode,
+    provider_button: Option<&str>,
+) -> String {
+    wording::custom_link_no_account_text(mode, provider_button)
 }

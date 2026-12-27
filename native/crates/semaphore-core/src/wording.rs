@@ -648,16 +648,20 @@ pub const CUSTOM_LINK_BAD_HYPHENS: &str =
 pub const CUSTOM_LINK_NOTE_OPEN: &str = "Anyone who knows or guesses this link can join this community, including people new to this server.";
 pub const CUSTOM_LINK_NOTE_ACCOUNT: &str =
     "Anyone with an account on this server who knows or guesses this link can join this community.";
+pub const CUSTOM_LINK_NOTE_PROVIDER: &str =
+    "Anyone who can sign in to this server and knows or guesses this link can join this community.";
 pub const CUSTOM_LINK_NOTE_INVITE_ONLY: &str =
     "People without an account still need an invite link.";
 pub const CUSTOM_LINK_NOTE_CLOSED: &str = "This server isn't taking new accounts.";
 pub const CUSTOM_LINK_NO_ACCOUNT_INVITE_ONLY: &str =
     "No account yet? Ask someone on this server for an invite link.";
 
-/// The note under a community's custom link, by the server's registration mode.
-pub fn custom_link_note(mode: RegistrationMode) -> String {
+/// The note under a community's custom link, by the server's registration mode. A sign-in provider
+/// may make accounts in every mode, so with one the note doesn't say who has an account.
+pub fn custom_link_note(mode: RegistrationMode, has_provider: bool) -> String {
     match mode {
         RegistrationMode::Open => CUSTOM_LINK_NOTE_OPEN.to_owned(),
+        _ if has_provider => CUSTOM_LINK_NOTE_PROVIDER.to_owned(),
         RegistrationMode::InviteOnly => {
             format!("{CUSTOM_LINK_NOTE_ACCOUNT} {CUSTOM_LINK_NOTE_INVITE_ONLY}")
         }
@@ -684,11 +688,28 @@ pub fn custom_link_joined(uses: u32) -> String {
     format!("{} joined with this link", grouped(u64::from(uses)))
 }
 
-/// What a signed-out join page says under a custom link that doesn't take new accounts.
-pub fn custom_link_no_account_text(mode: RegistrationMode) -> String {
-    match mode {
-        RegistrationMode::InviteOnly => CUSTOM_LINK_NO_ACCOUNT_INVITE_ONLY.to_owned(),
-        RegistrationMode::Closed => CUSTOM_LINK_NOTE_CLOSED.to_owned(),
-        RegistrationMode::Open => String::new(),
+/// The first line of a signed-out join page for a custom link that doesn't take new accounts.
+pub fn custom_link_sign_in_text(has_provider: bool) -> String {
+    if has_provider {
+        "Sign in to join."
+    } else {
+        "Sign in to join with your account on this server."
+    }
+    .to_owned()
+}
+
+/// What that page says to people without an account. `provider_button` is the text on the sign-in
+/// provider's button, on a server that has one.
+pub fn custom_link_no_account_text(
+    mode: RegistrationMode,
+    provider_button: Option<&str>,
+) -> String {
+    match (mode, provider_button) {
+        (RegistrationMode::Open, _) => String::new(),
+        (_, Some(button)) => {
+            format!("No account yet? \u{201c}{button}\u{201d} may create one.")
+        }
+        (RegistrationMode::InviteOnly, None) => CUSTOM_LINK_NO_ACCOUNT_INVITE_ONLY.to_owned(),
+        (RegistrationMode::Closed, None) => CUSTOM_LINK_NOTE_CLOSED.to_owned(),
     }
 }

@@ -7,7 +7,8 @@ use common::w5a::{COMMUNITY, invite_json};
 use common::*;
 use semaphore_core::custom_links::{
     CustomLinkProblem, custom_link_change_warning, custom_link_joined, custom_link_no_account_text,
-    custom_link_note, custom_link_problem, custom_link_problem_text, custom_link_turn_off_text,
+    custom_link_note, custom_link_problem, custom_link_problem_text, custom_link_sign_in_text,
+    custom_link_turn_off_text,
 };
 use semaphore_core::model::{AdminActionKind, LoadState, RegistrationMode};
 use semaphore_core::platform::CoreError;
@@ -61,15 +62,15 @@ fn names_follow_the_shared_rule() {
 #[test]
 fn the_words_match_the_section_five_copy() {
     assert_eq!(
-        custom_link_note(RegistrationMode::Open),
+        custom_link_note(RegistrationMode::Open, false),
         "Anyone who knows or guesses this link can join this community, including people new to this server."
     );
     assert_eq!(
-        custom_link_note(RegistrationMode::InviteOnly),
+        custom_link_note(RegistrationMode::InviteOnly, false),
         "Anyone with an account on this server who knows or guesses this link can join this community. People without an account still need an invite link."
     );
     assert_eq!(
-        custom_link_note(RegistrationMode::Closed),
+        custom_link_note(RegistrationMode::Closed, false),
         "Anyone with an account on this server who knows or guesses this link can join this community. This server isn't taking new accounts."
     );
     assert_eq!(
@@ -84,14 +85,41 @@ fn the_words_match_the_section_five_copy() {
     assert_eq!(custom_link_joined(1), "1 joined with this link");
     assert_eq!(custom_link_joined(1_204), "1,204 joined with this link");
     assert_eq!(
-        custom_link_no_account_text(RegistrationMode::InviteOnly),
+        custom_link_no_account_text(RegistrationMode::InviteOnly, None),
         "No account yet? Ask someone on this server for an invite link."
     );
     assert_eq!(
-        custom_link_no_account_text(RegistrationMode::Closed),
+        custom_link_no_account_text(RegistrationMode::Closed, None),
         "This server isn't taking new accounts."
     );
-    assert_eq!(custom_link_no_account_text(RegistrationMode::Open), "");
+    assert_eq!(
+        custom_link_no_account_text(RegistrationMode::Open, None),
+        ""
+    );
+    // With a sign-in provider
+    for mode in [RegistrationMode::InviteOnly, RegistrationMode::Closed] {
+        assert_eq!(
+            custom_link_note(mode, true),
+            "Anyone who can sign in to this server and knows or guesses this link can join this community."
+        );
+        assert_eq!(
+            custom_link_no_account_text(mode, Some("Sign in with Acme")),
+            "No account yet? \u{201c}Sign in with Acme\u{201d} may create one."
+        );
+    }
+    assert_eq!(
+        custom_link_note(RegistrationMode::Open, true),
+        custom_link_note(RegistrationMode::Open, false)
+    );
+    assert_eq!(
+        custom_link_no_account_text(RegistrationMode::Open, Some("Acme")),
+        ""
+    );
+    assert_eq!(custom_link_sign_in_text(true), "Sign in to join.");
+    assert_eq!(
+        custom_link_sign_in_text(false),
+        "Sign in to join with your account on this server."
+    );
 }
 
 #[tokio::test]

@@ -459,10 +459,20 @@ pub fn invite_wrong_server_message(link: String, server: String) -> String {
     semaphore_core::community_forms::invite_wrong_server_message(&link, &server)
 }
 
-/// What a signed-out join page says under a custom link that doesn't take new accounts.
+/// The first line of a signed-out join page for a custom link that doesn't take new accounts.
 #[uniffi::export]
-pub fn custom_link_no_account_text(mode: RegistrationMode) -> String {
-    semaphore_core::custom_links::custom_link_no_account_text(mode)
+pub fn custom_link_sign_in_text(has_provider: bool) -> String {
+    semaphore_core::custom_links::custom_link_sign_in_text(has_provider)
+}
+
+/// What that page says to people without an account; `provider_button` is the text on the sign-in
+/// provider's button.
+#[uniffi::export]
+pub fn custom_link_no_account_text(
+    mode: RegistrationMode,
+    provider_button: Option<String>,
+) -> String {
+    semaphore_core::custom_links::custom_link_no_account_text(mode, provider_button.as_deref())
 }
 
 /// "This will reset your password on {host}." for the app's server URL.

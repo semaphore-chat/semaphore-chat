@@ -294,10 +294,11 @@ pub fn custom_link_problem_text(problem: CustomLinkProblem) -> String {
     semaphore_core::custom_links::custom_link_problem_text(problem)
 }
 
-/// The note under a community's custom link, by the server's registration mode.
+/// The note under a community's custom link, by the server's registration mode and whether it has
+/// a sign-in provider.
 #[uniffi::export]
-pub fn custom_link_note(mode: RegistrationMode) -> String {
-    semaphore_core::custom_links::custom_link_note(mode)
+pub fn custom_link_note(mode: RegistrationMode, has_provider: bool) -> String {
+    semaphore_core::custom_links::custom_link_note(mode, has_provider)
 }
 
 /// The warning while a custom link is about to be renamed.
