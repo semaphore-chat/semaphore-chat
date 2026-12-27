@@ -22926,6 +22926,8 @@
           "E2EE_PEOPLE_NOT_READY",
           "E2EE_CHANGE_STALE",
           "E2EE_SIGNER_UNKNOWN",
+          "E2EE_CHANGE_LIMIT",
+          "E2EE_SESSION_NOT_ON_DEVICE",
           "E2EE_CHANGES_FULL",
           "CHAT_ENCRYPTED",
           "CHAT_NOT_ENCRYPTED",
