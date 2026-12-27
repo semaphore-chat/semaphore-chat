@@ -148,6 +148,12 @@
       "reset": [],
       "set": []
     },
+    "dmEncryptionChanged": {
+      "invalidate": [],
+      "remove": [],
+      "reset": [],
+      "set": []
+    },
     "dmGroupCreated": {
       "invalidate": [
         "directMessagesControllerFindDmGroup",
