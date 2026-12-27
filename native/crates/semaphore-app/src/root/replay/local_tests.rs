@@ -157,10 +157,16 @@ impl Local {
 
     fn open(&mut self, cx: &mut TestAppContext) {
         cx.update_window(self.app.app.window, |_, window, cx| {
-            self.app
-                .app
-                .root
-                .update(cx, |root, cx| root.open_capture(window, cx));
+            self.app.app.root.update(cx, |root, cx| {
+                root.open_capture(window, cx);
+                // No preview: its player runs on a thread of its own, which the test
+                // scheduler refuses.
+                let server = root.server_root.read(cx);
+                if let Some(capture) = &server.replay.capture {
+                    let dialog = capture.dialog.clone();
+                    dialog.update(cx, |dialog, cx| dialog.set_players(None, cx));
+                }
+            });
         })
         .expect("window");
         self.settle(cx);
@@ -975,4 +981,119 @@ fn the_share_dialogs_sound_switch_reaches_the_estimate(cx: &mut TestAppContext) 
     .expect("window");
     local.settle(cx);
     assert_eq!(local.replays.share_bits(None), Some(with_sound - 128_000));
+}
+
+// --- The trimmer's film strip ---
+
+#[cfg(feature = "player")]
+mod film {
+    use super::*;
+    use semaphore_replay::Snapshot;
+    use std::sync::Weak;
+    use std::time::Duration;
+
+    /// The dialog's (stills, loudness values) drawn.
+    fn counts(local: &Local, cx: &mut TestAppContext) -> (usize, usize) {
+        let dialog = local.dialog(cx).expect("the dialog");
+        cx.read(|cx| dialog.read(cx).trim().read(cx).overview_counts())
+    }
+
+    /// The snapshot the trim is on: its id, and its files to see when they are let go.
+    fn snapshot(local: &Local, cx: &mut TestAppContext) -> Option<(String, Weak<Snapshot>)> {
+        local.app.app.root.read_with(cx, |root, cx| {
+            let server = root.server_root.read(cx);
+            let trim = server.local_capture()?.trim.as_ref()?;
+            Some((trim.id.clone(), Arc::downgrade(trim.files.snapshot())))
+        })
+    }
+
+    /// Settles, with time for the next batch, until `done`.
+    fn settle_until(
+        local: &mut Local,
+        cx: &mut TestAppContext,
+        what: &str,
+        done: impl Fn(&Local, &mut TestAppContext) -> bool,
+    ) {
+        until(what, || {
+            cx.executor().advance_clock(Duration::from_millis(100));
+            local.settle(cx);
+            done(local, cx)
+        });
+    }
+
+    fn with_a_strip(cx: &mut TestAppContext) -> Local {
+        let mut local = sharing(cx, &["CAPTURE_REPLAY"]);
+        local.fake.share_decodable(30);
+        local.settle(cx);
+        local.open(cx);
+        settle_until(&mut local, cx, "the strip", |local, cx| {
+            // No sound was recorded: flat bars.
+            counts(local, cx) == (24, 0)
+        });
+        local
+    }
+
+    #[gpui_kit::test]
+    fn the_dialog_gets_its_strip(cx: &mut TestAppContext) {
+        with_a_strip(cx);
+    }
+
+    #[gpui_kit::test]
+    fn pictures_that_do_not_decode_leave_the_plain_strip(cx: &mut TestAppContext) {
+        // The fake's usual pictures are not real H.264.
+        let mut local = sharing(cx, &["CAPTURE_REPLAY"]);
+        local.open(cx);
+        settle_until(&mut local, cx, "the snapshot", |local, cx| {
+            snapshot(local, cx).is_some()
+        });
+        for _ in 0..20 {
+            cx.executor().advance_clock(Duration::from_millis(100));
+            local.settle(cx);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(counts(&local, cx), (0, 0));
+        let dialog = local.dialog(cx).expect("the dialog");
+        let clip = cx.read(|cx| dialog.read(cx).trim().read(cx).clip());
+        assert!(clip.is_some(), "the trimmer works");
+    }
+
+    #[gpui_kit::test]
+    fn a_newer_snapshot_starts_over_without_emptying_the_strip(cx: &mut TestAppContext) {
+        let mut local = with_a_strip(cx);
+        let (first, _) = snapshot(&local, cx).expect("a snapshot");
+        let dialog = local.dialog(cx).expect("the dialog");
+        let trim = cx.read(|cx| dialog.read(cx).trim().clone());
+        cx.update(|cx| trim.update(cx, |trim, cx| trim.renew_snapshot(cx)));
+        settle_until(&mut local, cx, "the next snapshot", |local, cx| {
+            assert!(counts(local, cx).0 >= 24, "it went empty");
+            snapshot(local, cx).is_some_and(|(id, _)| id != first)
+        });
+        settle_until(&mut local, cx, "its stills", |local, cx| {
+            counts(local, cx) == (24, 0)
+        });
+    }
+
+    #[gpui_kit::test]
+    fn closing_the_dialog_lets_the_files_go(cx: &mut TestAppContext) {
+        let mut local = with_a_strip(cx);
+        let (_, files) = snapshot(&local, cx).expect("a snapshot");
+        local
+            .app
+            .runtime
+            .block_on(local.app.core.core.leave_voice())
+            .expect("left");
+        settle_until(&mut local, cx, "the files to go", |local, cx| {
+            local.dialog(cx).is_none() && files.upgrade().is_none()
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_sign_out_lets_the_files_go(cx: &mut TestAppContext) {
+        let mut local = with_a_strip(cx);
+        let (_, files) = snapshot(&local, cx).expect("a snapshot");
+        local.sign_out(cx);
+        settle_until(&mut local, cx, "the files to go", |_, _| {
+            files.upgrade().is_none()
+        });
+    }
 }

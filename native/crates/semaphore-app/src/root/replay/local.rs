@@ -50,7 +50,10 @@ pub(in crate::root) struct LocalCapture {
     /// That call's voice channel; none for a DM call. A clip is saved as recorded there.
     channel: Option<String>,
     /// The snapshot the trim is set on.
-    trim: Option<TrimSnapshot>,
+    pub(super) trim: Option<TrimSnapshot>,
+    /// The film strip being made of that snapshot; dropping it stops that.
+    #[cfg(feature = "player")]
+    pub(super) film: Option<super::film::Film>,
     _updates: Task<()>,
 }
 
@@ -163,6 +166,8 @@ impl ServerRoot {
             call,
             channel,
             trim: None,
+            #[cfg(feature = "player")]
+            film: None,
             _updates: updates,
         }
     }
@@ -292,6 +297,8 @@ impl ServerRoot {
                 capture
                     .dialog
                     .update(cx, |dialog, cx| dialog.set_snapshot(generation, result, cx));
+                #[cfg(feature = "player")]
+                root.start_film(cx);
             },
         );
     }

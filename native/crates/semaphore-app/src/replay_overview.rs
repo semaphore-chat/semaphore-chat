@@ -1,7 +1,7 @@
 //! A strip of stills and the loudness line over a replay's whole length, for the trimmer's film.
 //!
-//! [`build`] takes a snapshot and a callback. Its own thread opens one [`Preview`] of the
-//! snapshot, decodes the stills at even intervals across the pictures and reports them as they
+//! [`build`] takes a snapshot, where on the recording's clock to start, and a callback. Its own
+//! thread opens one [`Preview`] of that part of the snapshot, decodes the stills at even intervals across the pictures and reports them as they
 //! are ready: first every 4th still, then the ones between. It then reads the share's sound and
 //! reports 400 root-mean-square levels from 0 to 1, scaled so the loudest slice is 1 (all zeros
 //! for silence, empty when the recording has no share sound).
@@ -14,7 +14,7 @@
 use image::imageops::FilterType;
 use semaphore_player::{Frame, Kind, Media};
 use semaphore_replay::{ClipOptions, Preview, Snapshot, Track};
-use std::collections::HashMap;
+use semaphore_ui::replay::FilmStill;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -26,25 +26,10 @@ pub const LOUDNESS_SLICES: usize = 400;
 /// A still is never wider than this; smaller pictures keep their width.
 pub const MAX_STILL_WIDTH: u32 = 160;
 
-/// One small picture of the strip, for the moment `at_ms` from the replay's first picture.
-pub struct Still {
-    pub at_ms: u64,
-    pub width: u32,
-    pub height: u32,
-    /// BGRA, row by row, `width * height * 4` bytes.
-    pub bgra: Arc<[u8]>,
-}
-
-/// Everything the strip draws, as accumulated from the callback's updates.
-pub struct ReplayOverview {
-    pub stills: Vec<Still>,
-    pub loudness: Vec<f32>,
-}
-
 /// What [`build`] reports as it works.
 pub enum ReplayOverviewUpdate {
     /// The still at `index` (counted from 0 in time order) is ready.
-    Still { index: usize, still: Still },
+    Still { index: usize, still: FilmStill },
     /// The loudness line: 400 values from 0 to 1, or empty when there was no share sound.
     Loudness(Vec<f32>),
 }
@@ -60,10 +45,12 @@ impl Drop for ReplayOverviewHandle {
     }
 }
 
-/// Starts building an overview of `snapshot` with `stills` pictures. The callback runs on the
-/// worker thread, one update at a time; the last update is the loudness.
+/// Starts building an overview of `snapshot` from `from_us` on the recording's clock (the trim
+/// preview's second 0, which every `at_ms` counts from) with `stills` pictures. The callback runs
+/// on the worker thread, one update at a time; the last update is the loudness.
 pub fn build(
     snapshot: Arc<Snapshot>,
+    from_us: u64,
     stills: usize,
     on_update: impl FnMut(ReplayOverviewUpdate) + Send + 'static,
 ) -> ReplayOverviewHandle {
@@ -71,7 +58,7 @@ pub fn build(
     let worker = Arc::clone(&cancel);
     let started = std::thread::Builder::new()
         .name("replay-overview".into())
-        .spawn(move || run(snapshot, stills, worker, on_update));
+        .spawn(move || run(snapshot, from_us, stills, worker, on_update));
     if let Err(error) = started {
         log::debug!("replay overview: cannot start its thread: {error}");
     }
@@ -80,19 +67,19 @@ pub fn build(
 
 fn run(
     snapshot: Arc<Snapshot>,
+    from_us: u64,
     stills: usize,
     cancel: Arc<AtomicBool>,
     mut on_update: impl FnMut(ReplayOverviewUpdate),
 ) {
-    let Some((first, last)) = video_span(&snapshot) else {
+    let Some(last) = last_picture(&snapshot) else {
         finish_loudness(&cancel, &mut on_update, Vec::new());
         return;
     };
     let options = ClipOptions {
-        start_us: first,
+        start_us: from_us,
         end_us: u64::MAX,
-        voices: false,
-        volumes: HashMap::new(),
+        ..ClipOptions::default()
     };
     let preview = match Preview::open(snapshot, &options) {
         Ok(preview) => preview,
@@ -120,7 +107,7 @@ fn run(
         log::debug!("replay overview: cannot open the video decoder: {error}");
     }
 
-    let span_us = last.saturating_sub(first);
+    let span_us = last.saturating_sub(info.start_us);
     let times: Vec<u64> = (0..stills)
         .map(|index| {
             if stills <= 1 {
@@ -182,16 +169,14 @@ fn finish_loudness(
     }
 }
 
-/// The first and last picture times in the snapshot.
-fn video_span(snapshot: &Snapshot) -> Option<(u64, u64)> {
+/// The last picture's time in the snapshot.
+fn last_picture(snapshot: &Snapshot) -> Option<u64> {
     let files = snapshot.files(&Track::Video);
-    let first = files.iter().map(|file| file.first).min()?;
-    let last = files.iter().map(|file| file.last).max()?;
-    (last >= first).then_some((first, last))
+    files.iter().map(|file| file.last).max()
 }
 
 /// The keyframe at or before `at_ms`: the first picture after seeking there.
-fn decode_still(media: &mut Media, at_ms: u64) -> Option<Still> {
+fn decode_still(media: &mut Media, at_ms: u64) -> Option<FilmStill> {
     media.seek(Duration::from_millis(at_ms)).ok()?;
     while let Ok(Some(frame)) = media.next_frame() {
         if let Frame::Video(frame) = frame {
@@ -201,7 +186,7 @@ fn decode_still(media: &mut Media, at_ms: u64) -> Option<Still> {
     None
 }
 
-fn make_still(frame: &semaphore_player::VideoFrame<'_>, at_ms: u64) -> Option<Still> {
+fn make_still(frame: &semaphore_player::VideoFrame<'_>, at_ms: u64) -> Option<FilmStill> {
     let (width, height) = (frame.width, frame.height);
     let (still_width, still_height) = still_size(width, height)?;
     let rgb = i420_to_rgb(frame)?;
@@ -214,7 +199,7 @@ fn make_still(frame: &semaphore_player::VideoFrame<'_>, at_ms: u64) -> Option<St
     for pixel in resized.pixels() {
         bgra.extend_from_slice(&[pixel[2], pixel[1], pixel[0], 255]);
     }
-    Some(Still {
+    Some(FilmStill {
         at_ms,
         width: still_width,
         height: still_height,
@@ -340,4 +325,4 @@ fn read_loudness(media: &mut Media, duration_us: u64, cancel: &AtomicBool) -> Ve
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -72,7 +72,7 @@ fn start_code(data: &[u8], from: usize) -> Option<usize> {
 }
 
 /// The 20 frames of the fixture: 160x90, a keyframe every 5th.
-fn h264() -> Vec<(bool, Vec<u8>)> {
+pub(crate) fn h264() -> Vec<(bool, Vec<u8>)> {
     let data: &[u8] = include_bytes!("../../../semaphore-replay/tests/fixtures/frames.h264");
     let mut frames: Vec<(bool, Vec<u8>)> = Vec::new();
     for nal in nals(data) {
@@ -194,7 +194,7 @@ fn push_tone(recorder: &Recorder, from: u64, packets: &[Vec<u8>]) {
 
 fn collect(snapshot: Arc<Snapshot>, stills: usize) -> Vec<ReplayOverviewUpdate> {
     let (updates, received) = mpsc::channel();
-    let handle = build(snapshot, stills, move |update| {
+    let handle = build(snapshot, 0, stills, move |update| {
         let _ = updates.send(update);
     });
     let mut seen = Vec::new();
@@ -209,7 +209,7 @@ fn collect(snapshot: Arc<Snapshot>, stills: usize) -> Vec<ReplayOverviewUpdate> 
     seen
 }
 
-fn split(updates: Vec<ReplayOverviewUpdate>) -> (Vec<(usize, Still)>, Vec<f32>) {
+fn split(updates: Vec<ReplayOverviewUpdate>) -> (Vec<(usize, FilmStill)>, Vec<f32>) {
     let mut stills = Vec::new();
     let mut loudness = Vec::new();
     for update in updates {
@@ -302,7 +302,7 @@ fn dropping_the_handle_stops_and_lets_the_files_go() {
     let seen = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&seen);
     let count = 100_000usize;
-    let handle = build(Arc::clone(&snapshot), count, move |update| {
+    let handle = build(Arc::clone(&snapshot), 0, count, move |update| {
         if matches!(update, ReplayOverviewUpdate::Still { .. }) {
             counted.fetch_add(1, Ordering::Relaxed);
         }
@@ -329,6 +329,28 @@ fn dropping_the_handle_stops_and_lets_the_files_go() {
     for path in paths {
         assert!(!path.exists(), "{} was kept", path.display());
     }
+}
+
+#[test]
+fn stills_count_from_the_trims_start() {
+    let dir = TempDir::new();
+    let recorder = recorder(&dir);
+    push_video(&recorder, &even());
+    let snapshot = Arc::new(recorder.snapshot().unwrap());
+    // The second half: a keyframe is at 1 s, the last picture at 1.9 s.
+    let (updates, received) = mpsc::channel();
+    let _handle = build(snapshot, T0 + SECOND, 2, move |update| {
+        let _ = updates.send(update);
+    });
+    let mut at = Vec::new();
+    loop {
+        match received.recv_timeout(LIMIT) {
+            Ok(ReplayOverviewUpdate::Still { still, .. }) => at.push(still.at_ms),
+            Ok(ReplayOverviewUpdate::Loudness(_)) => break,
+            Err(error) => panic!("no overview: {error}"),
+        }
+    }
+    assert_eq!(at, [0, 900]);
 }
 
 #[test]

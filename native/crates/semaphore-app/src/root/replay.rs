@@ -21,6 +21,8 @@
 //! - **Sessions**: everything here is the session's. Results that land after a sign-out find their
 //!   session's token gone ([`Replay::session`]) and are dropped.
 
+#[cfg(feature = "player")]
+mod film;
 mod jobs;
 mod local;
 pub(super) use local::CLIP_ROW;
