@@ -44,7 +44,7 @@ private val wrong = typed.copy(error = "That isn't a Semaphore Chat code.")
 
 private fun question(server: String, insecure: Boolean) = CodeSignInScreenState.Question(
     "Sign in to $server?",
-    if (insecure) "This server's address isn't secure." else "You opened a sign-in code from another app.",
+    if (insecure) "This server's address isn't secure." else "You opened a sign-in code from another app. This signs you in to the account of whoever made the code.",
     insecure = insecure,
     confirm = if (insecure) ConnectText.CONTINUE else SignInText.SIGN_IN,
 )

@@ -8,6 +8,7 @@ import {
 import type Redis from 'ioredis';
 import type { Mocked } from '@suites/doubles.jest';
 import { AuthService, SESSION_ACTIVITY_DELAY_MS } from './auth.service';
+import { SignInNoticeService } from './sign-in-notice.service';
 import { UserService } from '../user/user.service';
 import {
   JsonWebTokenError,
@@ -44,6 +45,7 @@ jest.mock('bcrypt', () => ({
 
 describe('AuthService', () => {
   let service: AuthService;
+  let signInNotices: Mocked<SignInNoticeService>;
   let userService: Mocked<UserService>;
   let jwtService: Mocked<JwtService>;
   let sessionRevocationService: Mocked<SessionRevocationService>;
@@ -70,6 +72,7 @@ describe('AuthService', () => {
       .compile();
 
     service = unit;
+    signInNotices = unitRef.get(SignInNoticeService);
     userService = unitRef.get(UserService);
     sessionRevocationService = unitRef.get(SessionRevocationService);
     refreshTokenGraceService = unitRef.get(RefreshTokenGraceService);
@@ -93,6 +96,7 @@ describe('AuthService', () => {
           sessionRevocationService as unknown as SessionRevocationService,
           refreshTokenGraceService as unknown as RefreshTokenGraceService,
           {} as AuthAttemptLimiter,
+          {} as SignInNoticeService,
         );
       }).toThrow('JWT_REFRESH_SECRET not set');
     });
@@ -124,6 +128,7 @@ describe('AuthService', () => {
             NODE_ENV: 'production',
           }) as unknown as ConfigService,
         ),
+        {} as SignInNoticeService,
       );
       jest.spyOn(userService, 'findByUsername').mockResolvedValue(owner);
       mockBcrypt.compare.mockImplementation(((pass: string) =>
@@ -163,6 +168,33 @@ describe('AuthService', () => {
       ).rejects.toMatchObject({ status: 429 });
     });
 
+    it('counts tries for 15 minutes from the first', async () => {
+      const key = 'login-fail:owner:198.51.100.9';
+      await failFrom(ATTACKER, 1);
+      expect(redis.ttls.get(key)).toBe(15 * 60);
+
+      await failFrom(ATTACKER, LOGIN_FAILURE_LIMIT - 1);
+      await expect(
+        limited.validateUser('owner', 'right', ATTACKER),
+      ).rejects.toMatchObject({ status: 429 });
+      expect(redis.ttls.get(key)).toBe(15 * 60);
+    });
+
+    it('does not count a try when the user cannot be looked up', async () => {
+      jest
+        .spyOn(userService, 'findByUsername')
+        .mockRejectedValue(new Error('down'));
+      for (let i = 0; i < LOGIN_FAILURE_LIMIT + 1; i++) {
+        await expect(
+          limited.validateUser('owner', 'right', ATTACKER),
+        ).rejects.toThrow('down');
+      }
+      jest.spyOn(userService, 'findByUsername').mockResolvedValue(owner);
+      await expect(
+        limited.validateUser('owner', 'right', ATTACKER),
+      ).resolves.toBeInstanceOf(UserEntity);
+    });
+
     it('counts unknown usernames too (no enumeration)', async () => {
       jest.spyOn(userService, 'findByUsername').mockResolvedValue(null);
       for (let i = 0; i < LOGIN_FAILURE_LIMIT; i++) {
@@ -173,6 +205,19 @@ describe('AuthService', () => {
       await expect(
         limited.validateUser('nobody', 'guess', ATTACKER),
       ).rejects.toMatchObject({ status: 429 });
+    });
+
+    it('checks no more than the limit of tries sent at once', async () => {
+      mockBcrypt.compare.mockClear();
+
+      const results = await Promise.allSettled(
+        Array.from({ length: LOGIN_FAILURE_LIMIT + 5 }, () =>
+          limited.validateUser('owner', 'guess', ATTACKER),
+        ),
+      );
+
+      expect(results.filter((r) => r.status === 'rejected')).toHaveLength(5);
+      expect(bcrypt.compare).toHaveBeenCalledTimes(LOGIN_FAILURE_LIMIT);
     });
 
     it("clears the client's count on a successful sign-in", async () => {
@@ -1197,6 +1242,7 @@ describe('AuthService', () => {
       mockDatabase.refreshToken.findFirst.mockResolvedValue({
         id: 'token-1',
         familyId: 'family-1',
+        deviceId: 'device-1',
       });
       mockDatabase.refreshToken.deleteMany.mockResolvedValue({ count: 3 });
 
@@ -1209,8 +1255,12 @@ describe('AuthService', () => {
           userId: 'user-1',
           OR: [{ familyId: 'family-1' }, { id: 'family-1' }],
         },
-        select: { id: true, familyId: true },
+        select: { id: true, familyId: true, deviceId: true },
       });
+      expect(signInNotices.forgetDevice).toHaveBeenCalledWith(
+        'user-1',
+        'device-1',
+      );
       expect(mockDatabase.refreshToken.deleteMany).toHaveBeenCalledWith({
         where: { familyId: 'family-1', userId: 'user-1' },
       });
@@ -1286,6 +1336,7 @@ describe('AuthService', () => {
       );
 
       expect(count).toBe(4);
+      expect(signInNotices.forgetDevices).toHaveBeenCalledWith('user-1');
       expect(mockDatabase.refreshToken.deleteMany).toHaveBeenCalledWith({
         where: {
           userId: 'user-1',

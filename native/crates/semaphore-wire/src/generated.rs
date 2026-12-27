@@ -4236,16 +4236,72 @@ pub mod types {
     ///`DesktopSignInPayloadDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct DesktopSignInPayloadDto {
-        ///Where the desktop app signed in from, as the server saw it.
+        ///Where the other device signed in from, as the server saw it.
         #[serde(
             rename = "ipAddress",
             deserialize_with = "::std::option::Option::deserialize",
             default
         )]
         pub ip_address: ::std::option::Option<::std::string::String>,
-        ///When the desktop app signed in.
+        /**What happened: `link`, a sign-in provider was connected to the account;
+        `signIn` or absent, another device signed in.*/
+        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
+        pub kind: ::std::option::Option<DesktopSignInPayloadDtoKind>,
+        ///When the other device signed in.
         #[serde(rename = "signedInAt")]
         pub signed_in_at: ::jiff::Timestamp,
+    }
+    /**What happened: `link`, a sign-in provider was connected to the account;
+    `signIn` or absent, another device signed in.*/
+    #[derive(
+        ::serde::Deserialize,
+        ::serde::Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum DesktopSignInPayloadDtoKind {
+        #[serde(rename = "signIn")]
+        SignIn,
+        #[serde(rename = "link")]
+        Link,
+    }
+    impl ::std::fmt::Display for DesktopSignInPayloadDtoKind {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::SignIn => f.write_str("signIn"),
+                Self::Link => f.write_str("link"),
+            }
+        }
+    }
+    impl ::std::str::FromStr for DesktopSignInPayloadDtoKind {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "signIn" => Ok(Self::SignIn),
+                "link" => Ok(Self::Link),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for DesktopSignInPayloadDtoKind {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for DesktopSignInPayloadDtoKind {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
     }
     ///`DeviceLinkControllerClaimXClientType`
     #[derive(

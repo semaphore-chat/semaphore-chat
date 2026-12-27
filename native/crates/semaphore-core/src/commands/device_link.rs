@@ -945,7 +945,11 @@ impl Core {
             state.set_join(CodeSignInView {
                 title: wording::sign_in_to(&server),
                 body: if from_outside {
-                    wording::CODE_FROM_OUTSIDE.into()
+                    format!(
+                        "{} {}",
+                        wording::CODE_FROM_OUTSIDE,
+                        wording::CODE_WHOSE_ACCOUNT
+                    )
                 } else {
                     wording::CODE_PLAIN_HTTP.into()
                 },
@@ -1434,11 +1438,8 @@ impl Core {
         });
         match redeemed {
             Ok((login, profile)) if still => {
-                let name = if profile.display_name.as_deref().is_none_or(str::is_empty) {
-                    profile.username.clone()
-                } else {
-                    profile.display_name.clone().unwrap_or_default()
-                };
+                let name =
+                    wording::account_name(&profile.username, profile.display_name.as_deref());
                 self.write(|state, _| state.reading.server_url = Some(server_url.clone()));
                 if self.signed_in(&services, &login.access_token, profile, attempt) {
                     self.write(|state, _| {

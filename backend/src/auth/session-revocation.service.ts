@@ -73,6 +73,20 @@ export class SessionRevocationService {
   }
 
   /**
+   * Drop what is kept about a deleted account's devices. Best effort: the
+   * account is gone, and the list expires on its own.
+   */
+  async forgetAccount(userId: string): Promise<void> {
+    try {
+      await this.tokenBlacklistService.forgetSignedOutDevices(userId);
+    } catch (error) {
+      this.logger.warn(
+        `Could not forget the devices of user ${userId}: ${String(error)}`,
+      );
+    }
+  }
+
+  /**
    * Disconnect all of the user's sockets without revoking tokens, for when
    * authentication already rejects the user (banned, deleted).
    */

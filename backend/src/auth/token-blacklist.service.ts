@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import Redis from 'ioredis';
 import { REDIS_CLIENT } from '@/redis/redis.constants';
+import { forgetRememberedDevices } from './remembered-devices.util';
 
 /** Access token lifetime. Revocation markers live exactly this long. */
 export const ACCESS_TOKEN_TTL_SECONDS = 60 * 60;
@@ -124,7 +125,15 @@ export class TokenBlacklistService {
         'EX',
         ACCESS_TOKEN_TTL_SECONDS,
       ),
+      // Whatever ends every session also ends what the account knows of its
+      // signed-out devices: their next sign-in raises the notice
+      this.forgetSignedOutDevices(userId),
     ]);
+  }
+
+  /** Forget the account's signed-out devices (SignInNoticeService). */
+  async forgetSignedOutDevices(userId: string): Promise<void> {
+    await forgetRememberedDevices(this.redis, userId);
   }
 
   /**
