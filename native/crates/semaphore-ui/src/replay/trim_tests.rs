@@ -1244,6 +1244,7 @@ fn the_removed_line_stands_over_the_sound_switches(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_chosen_destinations_picker_comes_into_view(cx: &mut TestAppContext) {
     use crate::replay::CaptureTarget;
+    use crate::replay::model::PickOption;
     for (target, field) in [
         (CaptureTarget::Channel, "capture-channel"),
         (CaptureTarget::Dm, "capture-dm"),
@@ -1251,6 +1252,15 @@ fn a_chosen_destinations_picker_comes_into_view(cx: &mut TestAppContext) {
         let rig = with_switches(cx);
         rig.with(cx, move |dialog, _, cx| {
             dialog.update(cx, |dialog, cx| dialog.set_target(target, cx))
+        });
+        // Drawn while its list loads, then the list arrives.
+        rig.with(cx, |_, window, cx| window.render_frame(cx));
+        rig.with(cx, |dialog, window, cx| {
+            let listed = || Some(vec![PickOption::new("c1", "#general")]);
+            dialog.update(cx, |dialog, cx| {
+                dialog.set_channels(listed(), window, cx);
+                dialog.set_dms(listed(), window, cx);
+            })
         });
         // A frame to measure it, and one scrolled.
         rig.with(cx, |_, window, cx| window.render_frame(cx));

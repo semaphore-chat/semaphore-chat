@@ -1210,7 +1210,13 @@ impl Render for CaptureReplayDialog {
                         cx,
                     ))
                     .children(picker.map(|picker| {
-                        let reveal = std::mem::take(&mut self.reveal_picker);
+                        // Until its list is in: a "Loading..." line is shorter than the field.
+                        let reveal = self.reveal_picker;
+                        let listed = match self.target {
+                            CaptureTarget::Channel => self.channels.choices.is_some(),
+                            _ => self.dms.choices.is_some(),
+                        };
+                        self.reveal_picker = reveal && !listed;
                         let scroll = self.scroll.clone();
                         div()
                             .mt(px(12.))
