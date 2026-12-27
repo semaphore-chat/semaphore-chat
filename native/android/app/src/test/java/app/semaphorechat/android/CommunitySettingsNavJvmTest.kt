@@ -8,6 +8,7 @@
 package app.semaphorechat.android
 
 import app.semaphorechat.android.screens.CommunitySection
+import app.semaphorechat.android.screens.CustomLinkCardState
 import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.Route
 import java.util.concurrent.Callable
@@ -25,9 +26,12 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertSame
 import org.junit.Test
+import uniffi.semaphore.CommunityPermissionsView
 import uniffi.semaphore.CommunityRow
 import uniffi.semaphore.CoreEvent
 import uniffi.semaphore.CoreListener
+import uniffi.semaphore.CustomLinkView
+import uniffi.semaphore.InvitesView
 import uniffi.semaphore.LoadState
 import uniffi.semaphore.RemovalCause
 import uniffi.semaphore.SemaphoreCore
@@ -59,7 +63,19 @@ class CommunitySettingsNavJvmTest {
         val rows = AtomicReference(listOf(row("c-lumen"), row("c-trail")))
         val listState = AtomicReference<LoadState>(LoadState.Ready)
         val session = AtomicReference<SessionState>(SessionState.SignedOut)
-        val core = object : SemaphoreCoreInterface by SemaphoreCore(Clock, Quiet) {
+        /** Lumen's custom link; while set, this user may also edit it. */
+        val link = AtomicReference<CustomLinkView?>(null)
+        private val real = SemaphoreCore(Clock, Quiet)
+        val core = object : SemaphoreCoreInterface by real {
+            override fun communityPermissions(communityId: String): CommunityPermissionsView {
+                val view = real.communityPermissions(communityId)
+                if (link.get() == null) return view
+                return view.copy(state = LoadState.Ready, caps = view.caps.copy(createInvite = true, updateCommunity = true))
+            }
+            override fun communityInvites(communityId: String): InvitesView {
+                val view = real.communityInvites(communityId)
+                return link.get()?.let { view.copy(custom = it) } ?: view
+            }
             override fun session(): SessionState = session.get()
             override fun loadState(view: ViewKey): LoadState = if (view == ViewKey.Communities) listState.get() else LoadState.Ready
             override fun communities(): List<CommunityRow> = rows.get()
@@ -167,6 +183,28 @@ class CommunitySettingsNavJvmTest {
         pipe.onEvent(CoreEvent.ViewChanged(ViewKey.Communities))
         until("the list back") { (model.store.communities.value as? Load.Ready)?.value?.size == 2 }
         assertEquals(before, navigator.stack.value)
+    }
+
+    @Test
+    fun aBurstForTheInvitesReachesTheCustomLinkCard() = withHarness {
+        link.set(CustomLinkView(LoadState.Loading, true, null, null, 0u, false))
+        inLumensInvites()
+        val store = model.store.customLink("c-lumen")
+        store.open()
+        assertEquals(CustomLinkCardState.Loading, store.model.value.model.card)
+        link.set(CustomLinkView(LoadState.Ready, true, "lumen", null, 0u, false))
+        pipe.onEvent(CoreEvent.ViewChanged(ViewKey.Invites("c-lumen")))
+        until("the link on the card") { (store.model.value.model.card as? CustomLinkCardState.Shown)?.name == "lumen" }
+    }
+
+    @Test
+    fun theCustomLinkCardLivesWhileItsSettingsAreOpen() = withHarness {
+        inLumensInvites()
+        val card = model.store.customLink("c-lumen")
+        navigator.closeCommunitySettings("c-lumen", CommunitySection.Invites)
+        assertSame(card, model.store.customLink("c-lumen"))
+        navigator.closeCommunitySettings("c-lumen")
+        until("a fresh card") { model.store.customLink("c-lumen") !== card }
     }
 
     @Test

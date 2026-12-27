@@ -86,7 +86,10 @@ data class LinkNameSheet(
     val warning: String? = null,
     /** Saving failed for another reason. */
     val failed: String? = null,
+    /** A save is running: this sheet's, or an earlier opening's. */
     val saving: Boolean = false,
+    /** This sheet's own save: the name and Cancel wait for its answer. */
+    val sending: Boolean = false,
     /** The name differs from the one the sheet opened with. */
     val canSave: Boolean = false,
 )
@@ -221,6 +224,7 @@ private fun LinkSheet(words: CustomLinkWords, sheet: LinkNameSheet, actions: Cus
                 placeholder = words.example,
                 helper = words.helper,
                 error = sheet.error,
+                enabled = !sheet.sending,
                 // A link name is neither a sentence nor a word: no capitals, no autocorrect.
                 type = TextFieldType.Url,
                 imeAction = ImeAction.Done,
@@ -242,7 +246,7 @@ private fun LinkSheet(words: CustomLinkWords, sheet: LinkNameSheet, actions: Cus
             Button(
                 CANCEL,
                 onClick = actions.onCloseSheet,
-                enabled = !sheet.saving,
+                enabled = !sheet.sending,
                 fullWidth = true,
                 modifier = Modifier.testTag(CustomLinkTags.CANCEL),
             )

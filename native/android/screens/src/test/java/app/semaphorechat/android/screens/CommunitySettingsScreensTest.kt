@@ -277,8 +277,13 @@ class CommunitySettingsScreensTest {
         model.value = model.value.copy(sheet = sheet.copy(canSave = true))
         rule.onNodeWithTag(CustomLinkTags.SAVE).performScrollTo().performClick()
         assertEquals(1, saved)
+        // An earlier opening's save holds only Save.
         model.value = model.value.copy(sheet = sheet.copy(saving = true, canSave = true))
+        rule.onNodeWithTag(CustomLinkTags.CANCEL).assertIsEnabled()
+        rule.onNodeWithContentDescription("Link name").assertIsEnabled()
+        model.value = model.value.copy(sheet = sheet.copy(saving = true, sending = true, canSave = true))
         rule.onNodeWithTag(CustomLinkTags.CANCEL).assertIsNotEnabled()
+        rule.onNodeWithContentDescription("Link name").assertIsNotEnabled()
         model.value = model.value.copy(sheet = sheet.copy(error = "That name is taken. Try another."))
         rule.onNodeWithText("That name is taken. Try another.").assertExists()
         model.value = model.value.copy(sheet = sheet.copy(failed = "Couldn't save."))

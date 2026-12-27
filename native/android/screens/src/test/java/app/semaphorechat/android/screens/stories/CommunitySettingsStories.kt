@@ -137,6 +137,7 @@ private fun nameSheet(name: String, changing: Boolean = false, error: String? = 
         warning = if (changing) "\u201clumen\u201d stops working at once, and another community can take it." else null,
         failed = failed,
         saving = saving,
+        sending = saving,
         canSave = name.isNotEmpty() && name != "lumen",
     )
 

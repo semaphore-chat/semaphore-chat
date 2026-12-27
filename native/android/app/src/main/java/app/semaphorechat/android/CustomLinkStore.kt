@@ -196,6 +196,8 @@ class CustomLinkStore(
 
     fun type(text: String) = synchronized(lock) {
         val open = sheet ?: return@synchronized
+        // The answer on its way is about the name that was sent.
+        if (open.sending) return@synchronized
         open.typed = text.lowercase()
         open.taken = false
         open.failed = false
@@ -326,6 +328,7 @@ class CustomLinkStore(
             failed = texts.saveFailed.takeIf { open.failed },
             // An earlier opening's save may still be running.
             saving = open.sending || read?.saving == true,
+            sending = open.sending,
             canSave = name != open.openedWith,
         )
     }

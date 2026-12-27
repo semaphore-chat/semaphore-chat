@@ -472,6 +472,8 @@ impl InvitesTab {
             wording::CUSTOM_LINK_FIELD,
         )
         .placeholder(wording::CUSTOM_LINK_EXAMPLE)
+        // The answer on its way is about the name that was sent.
+        .disabled(saving)
         .error(error.is_some())
         .helper(error.unwrap_or_else(|| wording::CUSTOM_LINK_HELPER.to_owned()));
         let body = div()
