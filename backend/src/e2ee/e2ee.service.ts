@@ -876,6 +876,20 @@ export class E2eeService {
     );
   }
 
+  /**
+   * Tell the user's devices that a new one's handover note is there: it may
+   * have stopped asking for it. The note is stored either way.
+   */
+  announceHandover(userId: string, deviceId: string): void {
+    try {
+      this.emitDeviceEvent(userId, ServerEvents.E2EE_DEVICE_ADDED, deviceId);
+    } catch (error) {
+      this.logger.warn(
+        `Could not announce a handover note of user ${userId}: ${error instanceof Error ? error.message : 'unknown error'}`,
+      );
+    }
+  }
+
   private emitDeviceEvent(
     userId: string,
     event:
