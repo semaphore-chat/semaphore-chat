@@ -4,7 +4,6 @@ use crate::files::SaveOptions;
 use crate::root::save_clip;
 use crate::settings::VoiceSettings;
 use semaphore_net::{ClientInfo, HttpBackend};
-use semaphore_replay::ClipSound;
 use tokio::runtime::Runtime;
 
 const SECOND: u64 = MICROS;
@@ -71,11 +70,11 @@ impl Rig {
 }
 
 #[test]
-fn a_preset_takes_the_last_minutes_and_no_voices() {
+fn a_preset_takes_the_last_minutes_and_all_the_sound() {
     let options = clip_options(Part::Last { seconds: 120 }, 500 * SECOND);
     assert_eq!(
         (options.start_us, options.end_us, options.sound),
-        (380 * SECOND, u64::MAX, ClipSound::default())
+        (380 * SECOND, u64::MAX, ALL_SOUND)
     );
     // Less recorded than asked for: from the start.
     assert_eq!(
@@ -116,7 +115,7 @@ fn the_buffer_counts_whole_seconds_to_the_length_kept() {
 }
 
 #[test]
-fn starting_leaves_voices_off_and_clears_what_a_killed_app_left() {
+fn starting_switches_no_voices_and_clears_what_a_killed_app_left() {
     let rig = Rig::new();
     let recordings = rig.cache.0.join(RECORDINGS);
     // A recording's folder whose lock nobody holds: a copy of a live one.
@@ -143,7 +142,7 @@ fn starting_leaves_voices_off_and_clears_what_a_killed_app_left() {
 
     rig.replays.start(Arc::downgrade(&rig.core));
     until("the sweep", || !left.exists() && !clips.exists());
-    assert_eq!(rig.fake.voices_asked(), [false], "voices are never on");
+    assert!(rig.fake.voices_asked().is_empty(), "the settings say first");
     assert!(rig.fake.recording_on());
     rig.replays.close();
 }
@@ -527,4 +526,91 @@ fn a_length_changed_as_recording_is_switched_on_is_the_one_kept() {
 fn a_length_under_a_minute_takes_that_many_seconds() {
     let options = clip_options(Part::Last { seconds: 30 }, 500 * SECOND);
     assert_eq!(options.start_us, 470 * SECOND);
+}
+
+fn voices(on: bool) -> VoiceSettings {
+    VoiceSettings {
+        record_voices: on,
+        ..VoiceSettings::default()
+    }
+}
+
+#[test]
+fn the_voices_switch_is_on_by_default_and_stored() {
+    assert!(VoiceSettings::default().record_voices);
+    let read = |json: &str| serde_json::from_str::<VoiceSettings>(json).expect("reads");
+    assert!(read("{}").record_voices, "an older file");
+    assert!(!read(r#"{"record_voices":false}"#).record_voices);
+    let saved = serde_json::to_string(&voices(false)).expect("writes");
+    assert!(!read(&saved).record_voices);
+}
+
+#[test]
+fn the_engines_voices_follow_the_setting_off_the_callers_thread() {
+    let rig = Rig::new();
+    rig.replays.apply_settings(&voices(true));
+    until("on", || rig.fake.voices_asked() == [true]);
+    rig.replays.apply_settings(&voices(true));
+    rig.replays.apply_settings(&voices(false));
+    until("off", || rig.fake.voices_asked() == [true, false]);
+    rig.replays.apply_settings(&voices(true));
+    until("on again", || {
+        rig.fake.voices_asked() == [true, false, true]
+    });
+    assert!(
+        !lock(&rig.fake.switched_on_threads).contains(&std::thread::current().id()),
+        "switched where it may wait for the disk"
+    );
+}
+
+#[test]
+fn a_clip_and_its_preview_take_the_volumes_of_the_capture() {
+    let rig = Rig::new();
+    rig.fake.set_volumes(&[("ana", 50), ("ben", 0)]);
+    rig.fake.share(3);
+    rig.fake.push_sound(Track::Person("ben".into()), 3);
+    let (watch, _changed) = rig.replays.watch();
+    rig.step();
+    let files = watch.source().unwrap().files().expect("the files");
+    // Turned down to nothing: not in the preview either.
+    let trim = rig
+        .replays
+        .prepare_preview(files.clone())
+        .expect("a preview");
+    let preview = rig
+        .replays
+        .open_preview(&trim.id)
+        .expect("held")
+        .expect("opens");
+    assert!(!preview.info().has_voices);
+
+    let cancel = AtomicBool::new(false);
+    let _clip = rig
+        .replays
+        .write_clip(&files, Part::Last { seconds: 60 }, &cancel)
+        .expect("written");
+    let (sound, volumes) = lock(&rig.fake.clip_asked).clone().expect("asked");
+    assert_eq!(sound, ALL_SOUND);
+    assert_eq!(volumes.get("ana"), Some(&0.5));
+    assert_eq!(volumes.get("ben"), Some(&0.0));
+}
+
+#[test]
+fn the_written_clip_says_whether_voices_are_in_it() {
+    for (volume, heard) in [(100, true), (0, false)] {
+        let rig = Rig::new();
+        rig.fake.real_writer.store(true, Ordering::SeqCst);
+        rig.fake.set_volumes(&[("ana", volume)]);
+        rig.fake.share(3);
+        rig.fake.push_sound(Track::Person("ana".into()), 3);
+        let (watch, _changed) = rig.replays.watch();
+        rig.step();
+        let files = watch.source().unwrap().files().expect("the files");
+        let cancel = AtomicBool::new(false);
+        let clip = rig
+            .replays
+            .write_clip(&files, Part::Last { seconds: 60 }, &cancel)
+            .expect("written");
+        assert_eq!(clip.has_voices(), heard, "volume {volume}");
+    }
 }

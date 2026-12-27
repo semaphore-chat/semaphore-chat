@@ -139,6 +139,7 @@ impl ServerRoot {
             trim.start_us,
             Duration::from_secs(u64::from(trim.seconds)),
             DEFAULT_STILLS,
+            trim.files.volumes().clone(),
             move |update| {
                 let _ = said.send(update);
             },

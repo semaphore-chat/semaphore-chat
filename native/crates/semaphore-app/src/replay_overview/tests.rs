@@ -209,6 +209,7 @@ fn start(
         from_us,
         length,
         stills,
+        Default::default(),
         on_update,
     )
 }
@@ -569,12 +570,28 @@ fn a_new_worker_waits_for_the_last_to_end() {
         })),
         no_decoder: false,
     }));
-    let first = build(&lane, Arc::clone(&snapshot), T0, LENGTH, 1, |_| {});
+    let first = build(
+        &lane,
+        Arc::clone(&snapshot),
+        T0,
+        LENGTH,
+        1,
+        Default::default(),
+        |_| {},
+    );
     holding.recv_timeout(LIMIT).expect("the first is at work");
     let (said, heard) = mpsc::channel();
-    let _second = build(&lane, snapshot, T0, LENGTH, 1, move |_| {
-        let _ = said.send(());
-    });
+    let _second = build(
+        &lane,
+        snapshot,
+        T0,
+        LENGTH,
+        1,
+        Default::default(),
+        move |_| {
+            let _ = said.send(());
+        },
+    );
     assert_eq!(
         heard.recv_timeout(Duration::from_millis(500)),
         Err(RecvTimeoutError::Timeout)
@@ -582,4 +599,21 @@ fn a_new_worker_waits_for_the_last_to_end() {
     drop(first);
     drop(release);
     heard.recv_timeout(LIMIT).expect("the second, after it");
+}
+
+#[test]
+fn the_loudness_line_covers_voices() {
+    for track in [Track::Mic, Track::Person("ana".into())] {
+        let dir = TempDir::new();
+        let recorder = recorder(&dir);
+        push_video(&recorder, &even());
+        for n in 0..50 {
+            let packet = tone(440.0, 0.5, 1).remove(0);
+            recorder.push_audio(T0 + n * 20_000, track.clone(), OPUS_RATE, 2, &packet);
+        }
+        let snapshot = Arc::new(recorder.snapshot().unwrap());
+        let (_, loudness) = split(collect(snapshot, 1));
+        assert_eq!(loudness.len(), 400, "{track:?}");
+        assert!(loudness.iter().any(|&value| value > 0.0), "{track:?}");
+    }
 }

@@ -3,7 +3,7 @@
 
 use super::{Kept, Recordings, Taken, lock};
 use semaphore_media_livekit::{ReplayOptions, ReplayState, ReplayStatus};
-use semaphore_replay::{ClipError, ClipOptions, Limits, Recorder, Snapshot};
+use semaphore_replay::{ClipError, ClipOptions, ClipSound, Limits, Recorder, Snapshot, Track};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
@@ -91,6 +91,8 @@ struct State {
     /// What the engine was last told to keep.
     limits: Option<Limits>,
     voices: Vec<bool>,
+    /// The volumes the next files taken say, in percent.
+    volumes: std::collections::HashMap<String, u32>,
     running: Option<Running>,
     last_id: u64,
     full: bool,
@@ -120,6 +122,14 @@ pub struct Fake {
     pub clip_inode: AtomicU64,
     /// Where the last clip written was asked to start.
     pub clip_start: AtomicU64,
+    /// What the last clip written was asked for.
+    pub clip_asked: Mutex<Option<(ClipSound, std::collections::HashMap<String, f32>)>>,
+    /// Clips are written by the real writer.
+    pub real_writer: AtomicBool,
+    /// Run once, as the voices are next switched and before it is taken.
+    pub as_voices_are_set: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// The threads that switched voices.
+    pub switched_on_threads: Mutex<Vec<ThreadId>>,
 }
 
 impl Fake {
@@ -137,6 +147,10 @@ impl Fake {
             called_off: AtomicUsize::new(0),
             clip_inode: AtomicU64::new(0),
             clip_start: AtomicU64::new(0),
+            clip_asked: Mutex::default(),
+            real_writer: AtomicBool::new(false),
+            as_voices_are_set: Mutex::default(),
+            switched_on_threads: Mutex::default(),
             as_recording_is_set: Mutex::default(),
         })
     }
@@ -148,6 +162,26 @@ impl Fake {
 
     pub fn voices_asked(&self) -> Vec<bool> {
         lock(&self.state).voices.clone()
+    }
+
+    pub fn set_volumes(&self, volumes: &[(&str, u32)]) {
+        lock(&self.state).volumes = volumes
+            .iter()
+            .map(|(person, percent)| ((*person).to_owned(), *percent))
+            .collect();
+    }
+
+    /// Sound on `track` of the running share, `seconds` long.
+    pub fn push_sound(&self, track: Track, seconds: u64) {
+        let state = lock(&self.state);
+        let running = state.running.as_ref().expect("a share");
+        for n in 0..seconds * 50 {
+            // An Opus packet of 20 ms of silence.
+            running
+                .recorder
+                .push_audio(n * 20_000, track.clone(), 48_000, 1, &[0xf8, 0xff, 0xfe]);
+        }
+        drop(running.recorder.snapshot());
     }
 
     /// A share starts and records `seconds`. Its recording's id.
@@ -221,16 +255,22 @@ impl Fake {
             return;
         };
         for keep in running.keeps.iter().filter_map(Weak::upgrade) {
-            *lock(&keep) = self.taken(&running);
+            let volumes = lock(&self.state).volumes.clone();
+            *lock(&keep) = self.taken(&running, volumes);
         }
         running.recorder.stop();
     }
 
-    fn taken(&self, running: &Running) -> Option<Taken> {
+    fn taken(
+        &self,
+        running: &Running,
+        volumes: std::collections::HashMap<String, u32>,
+    ) -> Option<Taken> {
         Some(Taken {
             recording: running.id,
             snapshot: Arc::new(running.recorder.snapshot()?),
             held: Box::new((DropNote(self.dropped.clone()), running.recorder.clone())),
+            volumes,
         })
     }
 }
@@ -263,6 +303,11 @@ impl Recordings for Fake {
     }
 
     fn set_voices(&self, on: bool) {
+        let first = lock(&self.as_voices_are_set).take();
+        if let Some(run) = first {
+            run();
+        }
+        lock(&self.switched_on_threads).push(std::thread::current().id());
         lock(&self.state).voices.push(on);
     }
 
@@ -294,7 +339,7 @@ impl Recordings for Fake {
 
     fn snapshot(&self) -> Option<Taken> {
         let state = lock(&self.state);
-        let taken = self.taken(state.running.as_ref()?)?;
+        let taken = self.taken(state.running.as_ref()?, state.volumes.clone())?;
         self.snapshots.fetch_add(1, Ordering::SeqCst);
         Some(taken)
     }
@@ -309,13 +354,19 @@ impl Recordings for Fake {
 
     fn write_clip(
         &self,
-        _: &Snapshot,
+        snapshot: &Snapshot,
         options: &ClipOptions,
         path: &Path,
         cancel: &AtomicBool,
     ) -> Result<bool, ClipError> {
+        if self.real_writer.load(Ordering::SeqCst) {
+            let clip = semaphore_replay::write_clip(snapshot, options, path, cancel)?;
+            self.writes.fetch_add(1, Ordering::SeqCst);
+            return Ok(clip.has_voices);
+        }
         self.writes.fetch_add(1, Ordering::SeqCst);
         self.clip_start.store(options.start_us, Ordering::SeqCst);
+        *lock(&self.clip_asked) = Some((options.sound, options.volumes.clone()));
         if self.slow_writer.load(Ordering::SeqCst) {
             let deadline = Instant::now() + LIMIT;
             while !cancel.load(Ordering::SeqCst) {

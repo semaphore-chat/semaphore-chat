@@ -27,6 +27,7 @@ use semaphore_core::model::{
     CAMERA_TEST_TRACK_SID, LOCAL_REPLAY_LENGTHS, LoadState, ShareResolution,
     local_replay_disk_line, local_replay_limit_line,
 };
+use semaphore_core::wording::{RECORD_VOICES, RECORD_VOICES_NOTE};
 use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{RADIUS_FULL, RADIUS_MD, RADIUS_SM};
 use std::sync::Arc;
@@ -1229,6 +1230,24 @@ impl VoiceVideoSettings {
             )
             .child(line("replay-length-cost", disk))
             .children(limit.map(|limit| line("replay-length-limit", limit)))
+            .child(self.record_voices(cx))
+    }
+
+    fn record_voices(&self, cx: &mut Context<Self>) -> Div {
+        let view = cx.weak_entity();
+        switch_row(
+            Switch::new("replay-voices", RECORD_VOICES, self.state.record_voices)
+                .label_hidden()
+                .on_change(move |on, _, cx| {
+                    view.update(cx, |this, cx| {
+                        this.change(cx, |state| state.record_voices = on)
+                    })
+                    .ok();
+                }),
+            RECORD_VOICES,
+            Some(RECORD_VOICES_NOTE.into()),
+            cx,
+        )
     }
 
     fn share(&self, cx: &mut Context<Self>) -> Div {

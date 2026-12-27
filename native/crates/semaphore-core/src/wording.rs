@@ -33,6 +33,12 @@ pub fn replay_includes_voices_short(names: &[&str]) -> String {
     format!("Replay includes voices: {}", names.join(", "))
 }
 
+/// The switch, beside the replay length, for voices in replays recorded on this computer.
+pub const RECORD_VOICES: &str = "Record voices too";
+
+/// Under [`RECORD_VOICES`].
+pub const RECORD_VOICES_NOTE: &str = "Replays include your microphone and the voices of others in the call. They are told, and can keep their voice out. Turning this off deletes the voices already recorded.";
+
 /// The setting that keeps this account's voice out of other people's replays.
 pub const KEEP_VOICE_OUT: &str = "Keep my voice out of replays";
 

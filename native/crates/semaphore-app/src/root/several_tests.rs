@@ -1341,3 +1341,76 @@ fn a_kept_invite_survives_a_look_at_another_server(cx: &mut TestAppContext) {
                 }
     });
 }
+
+#[gpui_kit::test]
+fn each_server_is_told_of_the_voices_held_from_its_own_call(cx: &mut TestAppContext) {
+    let two = two();
+    two.a.hold_responses(CONNECTION, Some(HELD));
+    two.b.hold_responses(CONNECTION, Some(HELD));
+    let (rig, fake, replays) = both_recording(cx, &two);
+    let (a, _) = two.ids.clone();
+    let (first, second) = cores(cx, &rig, &two);
+    join(cx, &two, &rig, &first, false);
+    fake.share(3);
+    replays.wake();
+    until(cx, &rig, "told to the first", |_, _| replays.keeps(&first));
+    assert!(!replays.keeps(&second));
+
+    // A save that waits for its window holds the first call's voices.
+    let out = folder().join("held.mp4");
+    let (answer, asked) = async_channel::bounded::<()>(1);
+    let to = out.clone();
+    cx.update(|cx| {
+        cx.set_global(crate::Seams {
+            pick_files: crate::system_pick_files(),
+            save_path: std::rc::Rc::new(move |_: &str, cx: &mut App| {
+                let (asked, to) = (asked.clone(), to.clone());
+                cx.spawn(async move |_| {
+                    asked.recv().await.ok();
+                    Ok(Some(to))
+                })
+            }),
+            open_url: std::rc::Rc::new(|_: &str, _: &mut App| {}),
+            open_path: std::rc::Rc::new(|_: &std::path::Path, _: &mut App| {}),
+        })
+    });
+    cx.update_window(rig.window, |_, window, cx| {
+        rig.root.update(cx, |root, cx| {
+            root.voice_request(VoiceRequest::OpenCapture, window, cx)
+        });
+    })
+    .expect("window");
+    until(cx, &rig, "the dialog", |root, cx| {
+        capture_open(root, &a, cx)
+    });
+    settle(cx, &rig);
+    let dialog = rig.root.update(cx, |root, cx| {
+        root.server_root.read(cx).capture_dialog().expect("open")
+    });
+    cx.update(|cx| {
+        dialog.update(cx, |_, cx| {
+            cx.emit(CaptureEvent::DownloadOnly {
+                minutes: ReplayMinutes::One,
+                trim: None,
+                snapshot_id: None,
+            })
+        })
+    });
+    cx.run_until_parked();
+
+    // The other server takes the call and records its own share.
+    join(cx, &two, &rig, &second, false);
+    let leaving = first.clone();
+    two.net.spawn(async move { leaving.leave_voice().await });
+    until(cx, &rig, "the call moved", |_, _| off(&first));
+    fake.share(3);
+    replays.wake();
+    until(cx, &rig, "both held", |_, _| {
+        replays.keeps(&second) && replays.keeps(&first)
+    });
+
+    answer.try_send(()).expect("the window waits");
+    until(cx, &rig, "the first let go", |_, _| !replays.keeps(&first));
+    assert!(replays.keeps(&second));
+    until(cx, &rig, "saved", |_, _| out.exists());
+}

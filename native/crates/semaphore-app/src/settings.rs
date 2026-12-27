@@ -50,6 +50,9 @@ pub struct VoiceSettings {
     /// (`semaphore_core::model::LOCAL_REPLAY_LENGTHS`); anything else reads as the default.
     #[serde(deserialize_with = "replay_minutes")]
     pub replay_minutes: u32,
+    /// "Record voices too": a replay recorded on this computer holds our microphone and the
+    /// others in the call who allow it. On by default.
+    pub record_voices: bool,
 }
 
 fn replay_minutes<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
@@ -196,6 +199,7 @@ impl Default for VoiceSettings {
             openh264: true,
             video_encoder: None,
             replay_minutes: semaphore_core::model::LOCAL_REPLAY_DEFAULT_MINUTES,
+            record_voices: true,
             soundboard_volume: 100,
         }
     }
