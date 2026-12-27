@@ -271,6 +271,165 @@ impl Render for EntranceSoundDialog {
     }
 }
 
+#[cfg(feature = "stories")]
+pub(crate) fn stories() -> Vec<crate::stories::Story> {
+    stories::stories()
+}
+
+/// The dialog in each of its states (the web's `EntranceSoundDialog.stories.tsx`).
+#[cfg(feature = "stories")]
+mod stories {
+    use super::EntranceSoundDialog;
+    use crate::stories::Story;
+    use crate::theme::{self, DEFAULT_BASE, SemTheme, ThemeInput};
+    use gpui_kit::prelude::*;
+    use gpui_kit::*;
+    use semaphore_core::entrance;
+    use semaphore_core::model::{EntranceSoundView, EntranceState, ErrorView, SoundboardSound};
+    use semaphore_design::{Intensity, Mode};
+
+    struct Page(Entity<EntranceSoundDialog>);
+
+    impl Render for Page {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let ground = cx.sem().role.ground;
+            div().size_full().bg(ground).child(self.0.clone())
+        }
+    }
+
+    fn sound(id: &str, name: &str, emoji: &str) -> SoundboardSound {
+        SoundboardSound {
+            id: id.into(),
+            name: name.into(),
+            emoji: Some(emoji.into()),
+            file_id: format!("file-{id}"),
+        }
+    }
+
+    fn view(state: EntranceState, selected: Option<&str>) -> EntranceSoundView {
+        let listed = matches!(
+            state,
+            EntranceState::Ready | EntranceState::Deleted | EntranceState::NoRight
+        );
+        EntranceSoundView {
+            community_id: "c1".into(),
+            state,
+            sounds: if listed {
+                vec![
+                    sound("s1", "Airhorn", "\u{1f4ef}"),
+                    sound("s2", "Drum roll", "\u{1f941}"),
+                ]
+            } else {
+                Vec::new()
+            },
+            selected: selected.map(str::to_owned),
+            note: entrance::note("Couch Co-op"),
+            error: None,
+        }
+    }
+
+    fn error(message: &str) -> Option<ErrorView> {
+        Some(ErrorView {
+            code: "INTERNAL".into(),
+            message: message.into(),
+            retryable: true,
+            retry_after_ms: None,
+        })
+    }
+
+    fn page(
+        view: EntranceSoundView,
+        playing: bool,
+        mode: Mode,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyView {
+        theme::apply(
+            ThemeInput::new(DEFAULT_BASE, mode, Intensity::Minimal),
+            cx,
+        );
+        let dialog = cx.new(|cx| {
+            let mut dialog = EntranceSoundDialog::new(view, window, cx);
+            dialog.set_playing(playing, cx);
+            dialog
+        });
+        cx.new(|_| Page(dialog)).into()
+    }
+
+    pub(super) fn stories() -> Vec<Story> {
+        macro_rules! story {
+            ($name:literal, $view:expr) => {
+                story!($name, $view, false, Mode::Dark)
+            };
+            ($name:literal, $view:expr, $playing:expr, $mode:expr) => {
+                Story::new($name, |_, window, cx| {
+                    page($view, $playing, $mode, window, cx)
+                })
+            };
+        }
+        vec![
+            story!("entrance-sound-none", view(EntranceState::Ready, None)),
+            story!(
+                "entrance-sound-picked",
+                view(EntranceState::Ready, Some("s1"))
+            ),
+            story!(
+                "entrance-sound-playing",
+                view(EntranceState::Ready, Some("s1")),
+                true,
+                Mode::Dark
+            ),
+            story!(
+                "entrance-sound-light",
+                view(EntranceState::Ready, Some("s2")),
+                false,
+                Mode::Light
+            ),
+            story!("entrance-sound-long-names", {
+                let mut long = view(EntranceState::Ready, Some("s1"));
+                long.sounds[0].name =
+                    "The longest drum roll anyone ever recorded at the Sunday session".into();
+                long.note = entrance::note("The Extraordinarily Long Named Couch Co-op Society");
+                long
+            }),
+            story!(
+                "entrance-sound-loading",
+                view(EntranceState::Loading, None)
+            ),
+            story!("entrance-sound-load-failed", {
+                let mut failed = view(EntranceState::Failed, None);
+                failed.error = error("The server didn't answer.");
+                failed
+            }),
+            story!(
+                "entrance-sound-no-sounds",
+                view(EntranceState::NoSounds, None)
+            ),
+            story!(
+                "entrance-sound-no-right",
+                view(EntranceState::NoRight, None)
+            ),
+            story!(
+                "entrance-sound-no-right-stored",
+                view(EntranceState::NoRight, Some("s1"))
+            ),
+            story!(
+                "entrance-sound-deleted",
+                view(EntranceState::Deleted, None)
+            ),
+            story!("entrance-sound-save-failed", {
+                let mut refused = view(EntranceState::Ready, Some("s1"));
+                refused.error = error("Forbidden");
+                refused
+            }),
+            story!(
+                "entrance-sound-old-server",
+                view(EntranceState::OldServer, None)
+            ),
+        ]
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

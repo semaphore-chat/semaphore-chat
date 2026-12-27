@@ -1012,6 +1012,7 @@ pub fn stories() -> Vec<crate::stories::Story> {
     let mut all = stories_impl::stories();
     all.extend(lounge::stories::stories());
     all.extend(lounge::inbox::stories());
+    all.extend(lounge::entrance_stories());
     all.extend(lounge::call::stories::stories());
     all
 }
