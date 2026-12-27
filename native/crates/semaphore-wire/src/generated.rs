@@ -328,6 +328,8 @@ pub mod enums {
             E2EePeopleNotReady = "E2EE_PEOPLE_NOT_READY",
             E2EeChangeStale = "E2EE_CHANGE_STALE",
             E2EeSignerUnknown = "E2EE_SIGNER_UNKNOWN",
+            E2EeChangeLimit = "E2EE_CHANGE_LIMIT",
+            E2EeSessionNotOnDevice = "E2EE_SESSION_NOT_ON_DEVICE",
             E2EeChangesFull = "E2EE_CHANGES_FULL",
             ChatEncrypted = "CHAT_ENCRYPTED",
             ChatNotEncrypted = "CHAT_NOT_ENCRYPTED",

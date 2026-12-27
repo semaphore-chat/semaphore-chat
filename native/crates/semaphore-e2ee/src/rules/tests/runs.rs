@@ -762,14 +762,9 @@ impl World {
                 witness.starting = None;
             }
         }
+        // The tap alone ends no doubt and no removal: it may be canceled.
         if tap_start_over && let Some(generation) = self.state(i).own.starting {
-            let seq = self.seq;
-            let witness = &mut self.devices[i].witness;
-            witness.starting = Some(generation);
-            witness.open.retain(|(of, _)| *of != me);
-            witness.button[me] = seq;
-            witness.forked[me] = None;
-            witness.removed.clear();
+            self.devices[i].witness.starting = Some(generation);
         }
         self.reached(i);
 
@@ -948,7 +943,9 @@ impl World {
                     }) =>
                 {
                     witness.starting = None;
-                    // Starting over ends the doubt about the lists before it.
+                    // Starting over ends the doubt about the lists before it, and the removals.
+                    witness.open.retain(|(of, _)| *of != me);
+                    witness.removed.clear();
                     witness.forked[me] = None;
                     witness.button[me] = self.seq;
                     None
@@ -1465,6 +1462,67 @@ impl World {
             let message = self.write(i, chat);
             self.send(i, &message, false);
         }
+    }
+
+    /// A removal was tapped on device `i`, or named to it by another of its person's. It taps
+    /// "Start over" and cancels, and the server leads it over a made-up list back to its own old
+    /// one, on which the removed device is still active.
+    fn canceled_and_back(&mut self, i: usize) {
+        let me = self.user_of(i);
+        let mine = self.state(i).own.device.clone();
+        let Some(before) = self.gone_by(i, me).cloned() else {
+            return;
+        };
+        if self.state(i).own.status != Status::Listed || before.entries[0].device != mine {
+            return;
+        }
+        let chat = self.rng.pick(&chats_of(me)).unwrap();
+        let listed = self.listed_of(me, i);
+        let by = self.rng.pick(&listed).filter(|_| self.rng.chance(50));
+        let others: Vec<String> = before
+            .active()
+            .into_keys()
+            .filter(|d| *d != mine && by.is_none_or(|j| *d != self.state(j).own.device))
+            .map(str::to_owned)
+            .collect();
+        let Some(gone) = self.rng.pick(&others) else {
+            return;
+        };
+        if let Some(j) = by {
+            self.lists(j, me, false);
+            if !self.remove(j, gone.clone()) {
+                return;
+            }
+            self.do_all(j);
+            self.lists(j, me, false);
+            self.names_own(i, chat, j);
+        } else if !self.remove(i, gone.clone()) {
+            return;
+        }
+        self.stolen.push((me, gone, before.generation));
+        let tap = Event::TapStartOver {
+            proven: true,
+            sealed: true,
+            now: self.now,
+            clock: self.now,
+        };
+        let _ = self.ev(i, tap);
+        let _ = self.ev(i, Event::CancelStartOver);
+        let device = self.fresh("evil");
+        let first = self.entry(Kind::First, &device, &device);
+        self.link(None, &first, false);
+        let generation = before.generation - 1;
+        self.made_up.push((me, device.clone(), generation));
+        self.let_in.insert(device);
+        let low = List {
+            generation,
+            entries: vec![first],
+        };
+        self.show(i, me, &low);
+        self.show(i, me, &before);
+        self.records(i, chat, false);
+        let message = self.write(i, chat);
+        self.send(i, &message, false);
     }
 
     /// Device `i` removes one whose keys are taken, the server holds that back and shows a
@@ -3072,7 +3130,7 @@ impl World {
         let user = self.user_of(i);
         let chat = self.rng.pick(&chats_of(user)).unwrap();
         let drafts: Vec<String> = self.state(i).outbox.keys().cloned().collect();
-        match self.rng.below(130) {
+        match self.rng.below(131) {
             0..10 => {
                 self.write(i, chat);
             }
@@ -3254,6 +3312,7 @@ impl World {
             125 if self.lie && self.rng.chance(30) => self.branch_removes(i),
             128 if self.lie && self.rng.chance(20) => self.early_word(i),
             129 if self.lie && self.rng.chance(20) => self.crowd(i),
+            130 if self.lie && self.rng.chance(40) => self.canceled_and_back(i),
             // Also before the new keys are made, and twice.
             126..128 if self.state(i).own.starting.is_some() => {
                 self.count("start over canceled");
