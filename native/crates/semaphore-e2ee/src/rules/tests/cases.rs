@@ -179,7 +179,7 @@ const ROWS: [(&str, &str); 7] = [
         "BadList | a | b | c | d | e | f | g | gen | h | h fork | step 1 | step 3 grows | \
          step 3 ignored | step 3 wanted | step 4 contradicted | step 4 known | step 4 \
          stays | step 5 dropped | step 5 entries | step 5 list | step 5 proof | step 6 | \
-         step 7 | take as newest",
+         step 7 | take as newest | step 4 kept | step 4 same head again | step 4 seventeenth | step 6 once",
     ),
     (
         "2.5",
@@ -187,7 +187,7 @@ const ROWS: [(&str, &str); 7] = [
          it | step 1 device | step 1 number | step 2 after | step 2 claim stays | step 2 \
          fork | step 2 fork mine | step 2 older | step 3 | step 4 | step 4 held | step 4 \
          named | step 4 other hash | step 5 mine | step 5 theirs | step 6 | step 6 grace \
-         | step 6 newest | step 6 once | writing | writing lists",
+         | step 6 newest | step 6 once | writing | writing lists | note unknown chat | step 2 record | step 5 friend | step 5 later generation",
     ),
     (
         "2.6",
@@ -196,7 +196,7 @@ const ROWS: [(&str, &str); 7] = [
          shorter rest | step 1 numbers | step 3 | turn exact | turn instead shorter | \
          turn off another | turn off another asked | turn off mine | turn off mine rest | \
          turn off mine then on | turn off other | turn off shorter | turn on after my off \
-         | turn on done | turn on other again | turn on other done | turn on shorter",
+         | turn on done | turn on other again | turn on other done | turn on shorter | TapTurn on stopped | turn on done on another chain",
     ),
     (
         "2.7",
@@ -207,7 +207,7 @@ const ROWS: [(&str, &str); 7] = [
          doubt | TapRemove self | TapSendHistory | TapSignOut last | TapSignOut listed | \
          TapSignOut waiting | TapSignOutDelete | TapSignOutKeep | TapStartOver | \
          TapStartOver none | TapStartOver proof | TapThatWasMe | TapYes | TapYes consent \
-         | TapYes doubt | TapYes full | TapYes named | TapYes pick | ask_about",
+         | TapYes doubt | TapYes full | TapYes named | TapYes pick | ask_about | Keys bad | TapNo after yes | TapRemove waiting",
     ),
     (
         "2.8",
@@ -220,7 +220,7 @@ const ROWS: [(&str, &str); 7] = [
          9 | is_app_device | is_app_device_at | key age | key clock | key heads | key old \
          | key record | key used up | key uses | may_hand_over | may_hand_over removing | \
          may_hand_over vouches | may_repair | may_repair later | nobody_can_read | \
-         opening | seen | written encrypted",
+         opening | seen | written encrypted | TapUseServerDevices old screen",
     ),
     (
         "stand",
@@ -228,7 +228,7 @@ const ROWS: [(&str, &str); 7] = [
          drop | listed note again | listed over | listed remove entry | listed removed | \
          removed | stopped | unstarted active | unstarted none | unstarted removed | \
          unstarted starting lower | unstarted starting reached | unstarted waiting | \
-         waiting active | waiting active recovery | waiting again | waiting removed",
+         waiting active | waiting active recovery | waiting again | waiting removed | removed by removing | start goes",
     ),
     ("stop", "turn on"),
 ];

@@ -104,12 +104,17 @@ struct Witness {
     contradicted: HashSet<(usize, u64, u64, String)>,
     /// When a contradiction of this person's list was first shown.
     hold: [u64; 3],
-    /// Devices an honest device said were removed, with the time and the person.
-    gone: BTreeMap<String, (u64, usize)>,
+    /// Devices an honest device said were removed from a list: with the time and the person, by
+    /// the device and the list's generation. A list started over may take one in again.
+    gone: BTreeMap<(String, u64), (u64, usize, BTreeSet<String>)>,
     /// When the button was taken for this person.
     button: [u64; 3],
     /// The head gone by at the last line about this person, while it is on the list gone by.
     lined: [Option<Head>; 3],
+    /// A head of my own list was contradicted before this device was listed. That has no later
+    /// effect, so what that head removed is not asked of this device.
+    early_doubt: bool,
+    listed_before: bool,
     /// Heads of my own list that my own devices (as far as this one can tell) named.
     own_heads: Vec<Head>,
     /// The server showed an older list than the one gone by, and no tap answered it.
@@ -131,7 +136,7 @@ enum Screen {
 struct UseScreen {
     user: usize,
     gone_by: Option<Head>,
-    claimed: Option<Head>,
+    claims: Vec<Head>,
     offered: Option<Head>,
     message: String,
 }
@@ -178,6 +183,8 @@ struct World {
     seq: u64,
     /// Per entry, the devices that honest taps removed on the way to it.
     removals: HashMap<String, BTreeSet<String>>,
+    /// Per entry, the devices taken in on the way to it.
+    taken_in: HashMap<String, BTreeSet<String>>,
     /// Who let in a made-up device.
     let_by: HashMap<String, String>,
     /// Branches of lists that taken devices made.
@@ -191,6 +198,12 @@ struct World {
     broken: BTreeSet<String>,
     log: Option<Vec<String>>,
     recording: Option<Recording>,
+}
+
+fn claims_of(person: Option<&Person>) -> Vec<Head> {
+    person.map_or_else(Vec::new, |p| {
+        p.claims.iter().map(|c| c.head.clone()).collect()
+    })
 }
 
 fn take_vec<T>(all: &mut Vec<T>) -> Vec<T> {
@@ -343,6 +356,14 @@ impl World {
             removed.insert(entry.device.clone());
         }
         self.removals.insert(entry.hash.clone(), removed);
+        let mut added = before
+            .and_then(|before| self.taken_in.get(&before.hash))
+            .cloned()
+            .unwrap_or_default();
+        if entry.kind != Kind::Remove {
+            added.insert(entry.device.clone());
+        }
+        self.taken_in.insert(entry.hash.clone(), added);
         if entry.kind == Kind::Add && made_up(&entry.device) {
             self.let_by.insert(entry.device.clone(), entry.by.clone());
         }
@@ -351,13 +372,14 @@ impl World {
     /// A list shown to this device, or named to it, contradicts what was named.
     fn contradiction(&mut self, i: usize, user: usize, head: &Head) {
         let seq = self.seq;
+        if user == self.user_of(i) && !self.devices[i].witness.listed_before {
+            self.devices[i].witness.early_doubt = true;
+        }
         let witness = &mut self.devices[i].witness;
-        if witness.contradicted.insert((
-            user,
-            head.generation,
-            head.number,
-            head.hash.clone(),
-        )) {
+        if witness
+            .contradicted
+            .insert((user, head.generation, head.number, head.hash.clone()))
+        {
             witness.hold[user] = seq;
         }
     }
@@ -365,15 +387,21 @@ impl World {
     /// An honest device named this head to device `i`.
     fn named(&mut self, i: usize, user: usize, head: &Head) {
         let newest = self.gone_by(i, user).cloned();
-        if newest.as_ref().is_some_and(|list| {
-            list.contains(head) || list.generation > head.generation
-        }) {
+        if newest
+            .as_ref()
+            .is_some_and(|list| list.contains(head) || list.generation > head.generation)
+        {
             return;
         }
         let removed = self.removals.get(&head.hash).cloned().unwrap_or_default();
+        let on_the_way = self.taken_in.get(&head.hash).cloned().unwrap_or_default();
         for device in removed {
-            let at = (self.seq, user);
-            self.devices[i].witness.gone.entry(device).or_insert(at);
+            let at = (self.seq, user, on_the_way.clone());
+            self.devices[i]
+                .witness
+                .gone
+                .entry((device, head.generation))
+                .or_insert(at);
         }
         if newest.is_none_or(|list| head.after(&list.head())) {
             let open = &mut self.devices[i].witness.open;
@@ -389,20 +417,33 @@ impl World {
     fn reached(&mut self, i: usize) {
         let open = take_vec(&mut self.devices[i].witness.open);
         for (user, head) in open {
+            // The device was shown a list with that head, on a branch it does not go by.
+            let shown = self
+                .state(i)
+                .people
+                .get(USERS[user])
+                .is_some_and(|p| p.lists.iter().any(|l| l.contains(&head)));
             match self.gone_by(i, user) {
                 Some(list) if list.contains(&head) => {}
-                Some(list) if !head.after(&list.head()) => self.contradiction(i, user, &head),
+                Some(list)
+                    if !head.after(&list.head()) || shown && head.generation == list.generation =>
+                {
+                    self.contradiction(i, user, &head);
+                }
                 _ => self.devices[i].witness.open.push((user, head)),
             }
         }
     }
 
     /// Whether a device, or the one that let in this made-up one, was said to be removed.
-    fn removed_by_word(&self, i: usize, device: &str) -> Option<(u64, usize)> {
+    fn removed_by_word(&self, i: usize, device: &str, generation: u64) -> Option<(u64, usize)> {
         let mut at = device;
         for _ in 0..16 {
-            if let Some(found) = self.devices[i].witness.gone.get(at) {
-                return Some(*found);
+            let key = (at.to_owned(), generation);
+            if let Some((seq, user, on_the_way)) = self.devices[i].witness.gone.get(&key) {
+                // One let in before the removal, on the list that has it, stays until that
+                // person removes it.
+                return (at == device || !on_the_way.contains(device)).then_some((*seq, *user));
             }
             at = self.let_by.get(at)?;
         }
@@ -434,10 +475,7 @@ impl World {
             return;
         }
         let list = person.lists.iter().find(|l| l.contains(&own));
-        let active = list.map(|l| {
-            l.active_at(own.number)
-                .contains_key(header.device.as_str())
-        });
+        let active = list.map(|l| l.active_at(own.number).contains_key(header.device.as_str()));
         if active == Some(false) {
             return;
         }
@@ -513,6 +551,8 @@ impl World {
             if answers {
                 witness.encrypted[chat] = None;
                 witness.off_tapped[chat] = None;
+                // That "off" was tapped after any "on".
+                witness.pressed_on[chat] = false;
             }
         }
     }
@@ -524,6 +564,7 @@ impl World {
         let status = self.state(i).own.status;
         let my_device = self.state(i).own.device.clone();
         let next_task = self.state(i).next_task;
+        self.devices[i].witness.listed_before = self.state(i).own.status == Status::Listed;
         let mine_before = self.gone_by(i, me).cloned();
         let lists_of = match &event {
             Event::Lists { user, lists, .. } => Some((
@@ -590,8 +631,7 @@ impl World {
             Event::TapSignOut | Event::TapSignOutDelete | Event::TapSignOutKeep
         );
         let from_note = matches!(event, Event::Note(_));
-        let from_own_header =
-            matches!(&event, Event::Header(h) if h.0.user == USERS[me]);
+        let from_own_header = matches!(&event, Event::Header(h) if h.0.user == USERS[me]);
         let said_no = match &event {
             Event::TapNo { device } | Event::TapRemove { device } => Some(device.clone()),
             _ => None,
@@ -601,9 +641,9 @@ impl World {
             _ => None,
         };
         let used_server = match &event {
-            Event::TapUseServerDevices { user, claimed, .. } => Some((
+            Event::TapUseServerDevices { user, claims, .. } => Some((
                 USERS.iter().position(|u| u == user).unwrap(),
-                claimed.is_none(),
+                claims.is_empty(),
             )),
             _ => None,
         };
@@ -674,6 +714,9 @@ impl World {
                 continue;
             }
             self.lined += 1;
+            if matches!(what, Tell::OwnDevicesQuestioned { .. }) {
+                self.devices[i].witness.lined[me] = self.gone_by(i, me).map(head_of);
+            }
             if let Tell::StartedOver { user, .. } = what {
                 let u = USERS.iter().position(|name| name == user).unwrap();
                 let list = self.gone_by(i, u).cloned();
@@ -681,7 +724,6 @@ impl World {
                 witness.lines[u] += 1;
                 if let Some(list) = list
                     && used_server.is_none()
-                    && !from_note
                 {
                     if witness.lined[u].as_ref().is_some_and(|h| list.contains(h)) {
                         broken.push("a second line for one list");
@@ -706,17 +748,16 @@ impl World {
         }
         // Stopped by what only a friend said.
         if stopped && !from_own_header && !from_note {
-            let extends = mine_before.as_ref().zip(mine.as_ref()).is_some_and(|(a, b)| {
-                a.generation == b.generation && b.contains(&a.head())
-            });
+            let extends = mine_before
+                .as_ref()
+                .zip(mine.as_ref())
+                .is_some_and(|(a, b)| a.generation == b.generation && b.contains(&a.head()));
             let listed = mine
                 .as_ref()
                 .is_some_and(|l| l.active().contains_key(my_device.as_str()));
             let own_word = mine.as_ref().is_some_and(|list| {
                 self.devices[i].witness.own_heads.iter().any(|h| {
-                    h.generation == list.generation
-                        && !list.contains(h)
-                        && !h.after(&list.head())
+                    h.generation == list.generation && !list.contains(h) && !h.after(&list.head())
                 })
             });
             if lists_of.is_none_or(|_| extends && listed && !own_word) {
@@ -1575,7 +1616,12 @@ impl World {
                 for (chat, with, record) in &note.chats {
                     let unknown = left_out && self.rng.chance(60);
                     let device = &mut self.devices[i];
-                    if !device.state.chats.get(chat).is_some_and(|c| c.holds(record)) {
+                    if !device
+                        .state
+                        .chats
+                        .get(chat)
+                        .is_some_and(|c| c.holds(record))
+                    {
                         let how = if unknown {
                             "the note, of a chat not in the list"
                         } else {
@@ -1583,7 +1629,11 @@ impl World {
                         };
                         device.witness.encrypted[chat_index(chat)].get_or_insert(how);
                     }
-                    chats.push((chat.clone(), (!unknown).then(|| with.clone()), record.clone()));
+                    chats.push((
+                        chat.clone(),
+                        (!unknown).then(|| with.clone()),
+                        record.clone(),
+                    ));
                 }
                 let device = &mut self.devices[i];
                 let (state, witness) = (&device.state, &mut device.witness);
@@ -1879,21 +1929,26 @@ impl World {
                 .iter()
                 .any(|(of, h)| *of == u && h.after(&list.head()))
             {
-                why = Some(if witness.open.iter().any(|(of, h)| {
-                    *of == u && h.generation > list.generation
-                }) {
-                    "sealed though a newer generation was named".into()
-                } else {
-                    "sealed though a newer list was named".into()
-                });
+                why = Some(
+                    if witness
+                        .open
+                        .iter()
+                        .any(|(of, h)| *of == u && h.generation > list.generation)
+                    {
+                        "sealed though a newer generation was named".into()
+                    } else {
+                        "sealed though a newer list was named".into()
+                    },
+                );
             }
             for device in list.active().into_keys() {
                 if witness.removed.contains_key(device) {
                     why = Some("sealed to a device the person removed".into());
                 }
-                if let Some((at, of)) = self.removed_by_word(i, device)
+                if let Some((at, of)) = self.removed_by_word(i, device, list.generation)
                     && (at > written.at || witness.lined[of].is_none())
                     && witness.button[of] < at
+                    && !(of == self.user_of(i) && witness.early_doubt)
                 {
                     why = Some("sealed to a device an honest one said was removed".into());
                 }
@@ -2075,7 +2130,8 @@ impl World {
             i,
             Event::TapUseServerDevices {
                 user: USERS[user].into(),
-                claimed: screen.claimed,
+                head: screen.gone_by.clone(),
+                claims: screen.claims,
                 offered: screen.offered,
                 message: Some(message.clone()),
             },
@@ -2103,7 +2159,7 @@ impl World {
         UseScreen {
             user,
             gone_by: self.gone_by(i, user).map(head_of),
-            claimed: person.and_then(|p| p.claimed.clone()),
+            claims: claims_of(person),
             offered: person.and_then(|p| p.offered.as_ref().map(head_of)),
             message: message.to_owned(),
         }
@@ -2216,13 +2272,17 @@ impl World {
             match answer {
                 // The button beside the question.
                 Answer::Doubt if percent == 100 => {
-                    let claimed = self.state(i).people[USERS[user]].claimed.clone();
+                    let claims = claims_of(self.state(i).people.get(USERS[user]));
+                    let offered = self.state(i).people[USERS[user]].offered.as_ref();
+                    let offered = offered.map(head_of);
+                    let head = self.gone_by(i, user).map(head_of);
                     let _ = self.ev(
                         i,
                         Event::TapUseServerDevices {
                             user: USERS[user].into(),
-                            claimed,
-                            offered: None,
+                            head,
+                            claims,
+                            offered,
                             message: None,
                         },
                     );
@@ -2298,7 +2358,7 @@ impl World {
                 let u = USERS.iter().position(|u| u == name).unwrap();
                 // The button is only beside a message that waits for this person.
                 if members(chat).contains(&u)
-                    && (person.claimed.is_some() || person.offered.is_some())
+                    && (!person.claims.is_empty() || person.offered.is_some())
                 {
                     screens.push(Screen::UseServer(self.use_screen(i, u, message)));
                 }
@@ -2405,17 +2465,16 @@ impl World {
                 }
             }
             21..24 => {
-                let listed = self.state(i).own.status == Status::Listed;
                 let witness = &mut self.devices[i].witness;
-                if listed {
-                    witness.off_tapped[chat] = None;
-                }
+                // Kept in every state, in place of an "off" that waits.
+                witness.off_tapped[chat] = None;
                 witness.pressed_on[chat] = true;
                 self.turn(i, chat, true);
             }
             24..26 => {
                 let state = self.state(i);
                 if state.own.status == Status::Listed
+                    && !state.own.unreadable
                     && state.mode(CHATS[chat].0) == Mode::Encrypted
                 {
                     let last = state
@@ -2453,7 +2512,8 @@ impl World {
                 }
             }
             33 => {
-                if self.rng.chance(50) {
+                // A device that is signed out has no such button.
+                if self.rng.chance(50) && self.state(i).own.status != Status::Removed {
                     let _ = self.ev(
                         i,
                         Event::TapStartOver {
@@ -2814,6 +2874,7 @@ fn run(
         sent: 0,
         seq: 1,
         removals: HashMap::new(),
+        taken_in: HashMap::new(),
         let_by: HashMap::new(),
         branches: Vec::new(),
         asked: HashSet::new(),
@@ -2994,9 +3055,7 @@ fn many(lie: bool) -> Total {
     let [questions, lines, holds] = total
         .asked
         .map(|n| n as f64 * 1000.0 / total.sent.max(1) as f64);
-    println!(
-        "  per 1,000 messages: {questions:.1} questions, {lines:.1} lines, {holds:.1} holds"
-    );
+    println!("  per 1,000 messages: {questions:.1} questions, {lines:.1} lines, {holds:.1} holds");
     total
 }
 

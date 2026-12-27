@@ -56,7 +56,7 @@ impl Chat {
             .is_some_and(|held| held.hash == record.hash)
     }
 
-    fn encrypt(&mut self) {
+    pub(super) fn encrypt(&mut self) {
         self.was_on = true;
         self.let_go = false;
     }
@@ -64,9 +64,15 @@ impl Chat {
 
 impl State {
     pub(super) fn chat_entry(&mut self, chat: &str, with: &str) -> &mut Chat {
-        self.chats
+        let entry = self
+            .chats
             .entry(chat.to_owned())
-            .or_insert_with(|| Chat::new(with.to_owned()))
+            .or_insert_with(|| Chat::new(with.to_owned()));
+        // The note may name a chat before anything says who the other person is.
+        if entry.with.is_empty() {
+            entry.with = with.to_owned();
+        }
+        entry
     }
 
     /// Whether a record counts: an "on" always; an "off" only if its device is an active app
@@ -80,7 +86,7 @@ impl State {
                     || self.own.status == Status::Listed
                     || off("off_only_while_listed");
                 self.people.get(&record.user).is_some_and(|person| {
-                    person.claimed.is_none()
+                    person.claims.is_empty()
                         && person.newest().is_some_and(|list| {
                             list.generation == record.generation && list.app_active(&record.device)
                         })
@@ -218,6 +224,7 @@ impl State {
             ..turning.clone()
         };
         let mut failed = false;
+        let turning_on = turning.on;
         let next = if chain.len() < at {
             if turning.instead && rest.is_none() {
                 Some(Turning {
@@ -270,6 +277,11 @@ impl State {
             None
         };
         if let Some(chat) = self.chats.get_mut(id) {
+            // Done means on, also when the chain kept here is not the server's.
+            if turning_on && next.is_none() && !off("turn_on_done_is_on") {
+                chat.was_on = true;
+                chat.let_go = false;
+            }
             chat.turning = next;
         }
         if failed {
@@ -279,10 +291,12 @@ impl State {
         }
     }
 
-    /// 2.6, `TapTurn`.
+    /// 2.6, `TapTurn`. "Turn it on" is kept whatever this device's state is, and holds the chat
+    /// until it can be signed.
     pub(super) fn tap_turn(&mut self, chat: Id, with: Id, on: bool) {
         self.chat_entry(&chat, &with);
-        if !self.readable_keys() || (!on && self.mode(&chat) != Mode::Encrypted) {
+        let kept = on && !off("turn_on_always_kept");
+        if !kept && !self.readable_keys() || !on && self.mode(&chat) != Mode::Encrypted {
             return;
         }
         if let Some(entry) = self.chats.get_mut(&chat) {

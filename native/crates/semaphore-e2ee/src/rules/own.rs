@@ -58,6 +58,8 @@ impl State {
         clock: u64,
     ) {
         let list = self.mine().cloned();
+        // What was being removed when this list came.
+        let taken = self.own.removing.clone();
         if let Some(list) = &list {
             for entry in &list.entries {
                 let new = before
@@ -121,7 +123,13 @@ impl State {
                     self.task(Action::NewKeys { keep_old: false });
                 } else if none && list.is_none() {
                     self.task(Action::Register { identity: None });
-                    if let Some(generation) = generation(0, now, clock) {
+                    let starting = self
+                        .todo
+                        .iter()
+                        .any(|t| matches!(t.action, Action::StartList { proof: false, .. }));
+                    if let Some(generation) =
+                        generation(0, now, clock).filter(|_| !starting || off("start_list_goes"))
+                    {
                         self.task(Action::StartList {
                             generation,
                             proof: false,
@@ -158,7 +166,21 @@ impl State {
                 }
             }
             Status::Listed => {
+                let by_removing = removed
+                    && list.as_ref().is_some_and(|list| {
+                        list.entries
+                            .iter()
+                            .rev()
+                            .find(|entry| entry.device == me)
+                            .is_some_and(|entry| taken.contains(&entry.by))
+                    });
                 if over {
+                    self.stop();
+                } else if by_removing && !off("removed_by_removing_stops") {
+                    // The keys stay: the device that says so is one this person is removing.
+                    let user = self.own.user.clone();
+                    let person = self.person_entry(&user);
+                    person.restarts = bump(person.restarts);
                     self.stop();
                 } else if removed {
                     self.leave(false);
@@ -266,6 +288,9 @@ impl State {
         self.own.status = Status::Unstarted;
         self.own.awaits_note = false;
         self.own.adding.clear();
+        if !off("bad_seals_cleared") {
+            self.own.bad_seals.clear();
+        }
         self.keys.clear();
         self.drop_tasks(|action| {
             matches!(
@@ -327,23 +352,43 @@ impl State {
         Answer::None
     }
 
-    /// 2.7, `TapRemove`: also while my own list is in doubt.
-    pub(super) fn tap_remove(&mut self, device: Id) {
+    /// 2.7, `TapNo`: also takes back a yes given here.
+    pub(super) fn tap_no(&mut self, device: Id) {
+        if device == self.own.device {
+            return;
+        }
+        if !off("no_takes_back") {
+            self.own.adding.remove(&device);
+        }
+        self.task(Action::EndSession { device });
+    }
+
+    /// 2.7, `TapRemove`: also while my own list is in doubt. A device that is not active yet is
+    /// not let in; while this device can't remove, the session is ended at least.
+    pub(super) fn tap_remove(&mut self, device: Id) -> Answer {
+        if device == self.own.device {
+            return Answer::None;
+        }
         let active = self
             .mine()
             .is_some_and(|list| list.active().contains_key(device.as_str()));
-        if self.readable_keys()
-            && active
-            && device != self.own.device
-            && !self.own.removing.contains(&device)
-            && self.own.removing.len() < cap(MAX_REMOVING)
-        {
+        if !off("no_takes_back") {
+            self.own.adding.remove(&device);
+        }
+        if !self.readable_keys() {
+            self.task(Action::EndSession { device });
+            return Answer::SessionOnly;
+        }
+        if active {
+            if self.own.removing.contains(&device) || self.own.removing.len() >= cap(MAX_REMOVING) {
+                return Answer::None;
+            }
             if !off("removal_remembered") {
                 self.own.removing.push(device.clone());
             }
-            self.own.adding.remove(&device);
-            self.task(Action::EndSession { device });
         }
+        self.task(Action::EndSession { device });
+        Answer::None
     }
 
     pub(super) fn tap_send_history(&mut self, device: Id) {
@@ -399,7 +444,7 @@ impl State {
             return Answer::NoNextGeneration;
         };
         self.own.starting = Some(next);
-        self.person_entry(&user).claimed = None;
+        self.person_entry(&user).claims.clear();
         self.own.status = Status::Unstarted;
         self.own.adding.clear();
         self.task(Action::NewKeys { keep_old: true });
@@ -476,14 +521,20 @@ impl State {
             .iter()
             .filter_map(|(user, person)| {
                 let newest = person.newest()?.head();
-                let others = if person.claimed.is_some() {
+                // The note has room for one head beyond the lists: the highest claimed.
+                let claimed = person
+                    .claims
+                    .iter()
+                    .map(|claim| &claim.head)
+                    .max_by_key(|head| (head.generation, head.number));
+                let others = if claimed.is_some() {
                     person.lists.len()
                 } else {
                     person.lists.len() - 1
                 };
                 Some((
                     user.clone(),
-                    person.claimed.clone().unwrap_or(newest),
+                    claimed.cloned().unwrap_or(newest),
                     person.lists[..others].iter().map(List::head).collect(),
                 ))
             })
@@ -519,16 +570,13 @@ impl State {
                 continue;
             }
             if newest.is_some_and(|list| !head.after(&list.head())) {
-                person.restarts = bump(person.restarts);
-                let count = person.restarts;
-                person.wanted.push(head);
+                person.wanted.push(head.clone());
                 keep_newest(&mut person.wanted);
-                self.tell(Tell::StartedOver {
-                    user: user.clone(),
-                    count,
-                });
+                let me = self.own.user.clone();
+                self.contradiction(&user, &head, &me);
             } else {
-                person.claim(&head);
+                let me = self.own.user.clone();
+                self.claim(&user, &head, &me);
             }
             self.task(Action::FetchLists { user });
         }

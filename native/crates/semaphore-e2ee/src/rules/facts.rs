@@ -153,25 +153,28 @@ impl HeaderFact {
 }
 
 impl NoteFact {
-    /// `with` names the other person of a chat of the note, which the note itself does not say; a
-    /// chat it does not know is left out. The lists of a person are written newest last.
+    /// `with` names the other person of a chat of the note, which the note itself does not say;
+    /// a chat it does not know is kept with nobody named. The lists of a person are written
+    /// newest last.
     pub fn of(note: &crate::Handover, me: UserId, with: impl Fn(ChatId) -> Option<UserId>) -> Self {
-        let chats = note.chats.iter().filter_map(|chat| {
+        let chats = note.chats.iter().map(|chat| {
             let point = Point {
                 number: chat.number.into(),
                 hash: text(&chat.hash),
             };
-            Some((text(&chat.chat), text(&with(chat.chat)?), point))
+            let with = with(chat.chat).map(|with| text(&with));
+            (text(&chat.chat), with, point)
         });
+        let chats: Vec<_> = chats.collect();
         let head = |list: &crate::NoteList| Head {
             generation: list.generation.into(),
             number: list.number.into(),
             hash: text(&list.hash),
         };
         let people = note.people.iter().filter(|person| person.user != me);
-        Self(Note {
-            chats: chats.collect(),
-            people: people
+        Self::from_parts(
+            chats,
+            people
                 .filter_map(|person| {
                     let (newest, older) = person.lists.split_last()?;
                     Some((
@@ -181,20 +184,18 @@ impl NoteFact {
                     ))
                 })
                 .collect(),
-        })
+        )
     }
-}
 
-#[cfg(test)]
-impl NoteFact {
-    /// A note as the app would make it, when it knows the other person of some chats only.
+    /// A note as the app makes it, when it may not know the other person of every chat.
     pub(super) fn from_parts(
         chats: Vec<(Id, Option<Id>, Point)>,
         people: Vec<(Id, Head, Vec<Head>)>,
     ) -> Self {
         let chats = chats
             .into_iter()
-            .filter_map(|(chat, with, point)| Some((chat, with?, point)))
+            .filter(|(_, with, _)| with.is_some() || !super::off("note_keeps_unknown_chats"))
+            .map(|(chat, with, point)| (chat, with.unwrap_or_default(), point))
             .collect();
         Self(Note { chats, people })
     }

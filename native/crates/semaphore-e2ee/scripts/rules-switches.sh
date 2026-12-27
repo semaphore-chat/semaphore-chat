@@ -84,5 +84,23 @@ new_on_after_signer_unknown run
 key_limits case
 limits case
 saves_number case
+all_claims_kept run
+later_generation_stays_claimed run
+known_head_claimed run
+contradiction_once case
+friends_word_does_not_stop run
+one_line_per_list run
+record_before_end run
+contradiction_by_anyone run
+turn_on_always_kept run
+no_takes_back run
+removed_by_removing_stops run
+note_keeps_unknown_chats run
+button_carries_screen run
+start_list_goes run
+refused_encrypts run
+bad_seals_cleared case
+sign_out_keep_is_not_kept run
+turn_on_done_is_on case
 SWITCHES
 exit "$missed"

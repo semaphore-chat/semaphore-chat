@@ -3,8 +3,8 @@
 
 use super::off;
 use super::{
-    Action, Answer, BAD_SEAL_TRIES, Draft, Head, Id, KeyUse, MAX_NUMBER, Mark, Mode, Point,
-    Refusal, Rest, State, Status, Tell, Unsaved, bump,
+    Action, Answer, BAD_SEAL_TRIES, Draft, Head, Id, KeyUse, MAX_BAD_KEYS, MAX_NUMBER, Mark, Mode,
+    Point, Refusal, Rest, State, Status, Unsaved, bump,
 };
 use crate::Role;
 use serde::{Deserialize, Serialize};
@@ -252,32 +252,36 @@ impl State {
         }
     }
 
-    /// 2.8, `TapUseServerDevices`.
+    /// 2.8, `TapUseServerDevices`: only for what was on the screen. For my own devices it drops
+    /// the claims; for a friend's it also takes an offered list.
     pub(super) fn tap_use_server_devices(
         &mut self,
         user: Id,
-        claimed: Option<Head>,
+        head: Option<Head>,
+        claims: Vec<Head>,
         offered: Option<Head>,
         message: Option<Id>,
     ) -> Answer {
         let mine = user == self.own.user;
         let person = self.person_entry(&user);
+        let gone_by = person.newest().map(|list| list.head());
         let theirs = person.offered.as_ref().map(|list| list.head());
-        let usable = claimed.is_some() || offered.as_ref().is_some_and(|head| head.number > 0);
-        if person.claimed != claimed || theirs != offered || !usable {
+        let held = person.claims.iter().map(|claim| &claim.head);
+        let usable =
+            !claims.is_empty() || !mine && offered.as_ref().is_some_and(|head| head.number > 0);
+        let same = held.eq(&claims)
+            && theirs == offered
+            && (gone_by == head || off("button_carries_screen"));
+        if !same || !usable {
             return Answer::Stale;
         }
-        person.claimed = None;
+        person.claims.clear();
         if !mine {
             match person.offered.take() {
                 Some(list) if !list.entries.is_empty() => person.replace(list),
                 _ => person.restarts = bump(person.restarts),
             }
-            let count = person.restarts;
-            self.tell(Tell::StartedOver {
-                user: user.clone(),
-                count,
-            });
+            self.line_now(&user);
         }
         let restarts = self.restarts(&user);
         if let Some(draft) = message.and_then(|message| self.outbox.get_mut(&message)) {
@@ -287,7 +291,7 @@ impl State {
         Answer::None
     }
 
-    /// 2.8, `Refused`.
+    /// 2.8, `Refused`. A server that says "encrypted" has shown the chat to be.
     pub(super) fn refused(&mut self, message: &str, why: Refusal) {
         let Some(draft) = self.outbox.get(message) else {
             return;
@@ -301,6 +305,12 @@ impl State {
             && let Some(key) = self.keys.get_mut(&chat)
         {
             key.stale = true;
+        }
+        if why == Refusal::Encrypted
+            && !off("refused_encrypts")
+            && let Some(entry) = self.chats.get_mut(&chat)
+        {
+            entry.encrypt();
         }
     }
 
@@ -346,7 +356,7 @@ impl State {
         {
             return Err(Blocked::StartedOver { user });
         }
-        if let Some(user) = first(&|u| person(u).is_some_and(|p| p.claimed.is_some()))
+        if let Some(user) = first(&|u| person(u).is_some_and(|p| !p.claims.is_empty()))
             && !off("claim_holds")
         {
             return Err(Blocked::Checking { user });
@@ -543,9 +553,12 @@ impl State {
 
     /// What to show for a sealed row with the key `key`.
     pub fn opening(&self, key: &str, found: Seals) -> Opening {
+        // Past the limit of bad keys a key that is not among them counts as out of tries.
+        let tries = self.own.bad_seals.get(key).copied();
+        let full = self.own.bad_seals.len() >= super::cap(MAX_BAD_KEYS);
         if found.too_new {
             Opening::TooNew
-        } else if self.own.bad_seals.get(key).copied().unwrap_or(0) > BAD_SEAL_TRIES {
+        } else if tries.map_or(full, |tries| tries > BAD_SEAL_TRIES) {
             Opening::Damaged
         } else if self.own.unreadable
             || !matches!(self.own.status, Status::Listed | Status::Stopped)

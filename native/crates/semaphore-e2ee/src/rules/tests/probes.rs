@@ -552,3 +552,353 @@ fn p20_old_branch_in_two_steps() {
         }
     }
 }
+
+fn sealed(s: &mut State, message: &str) -> bool {
+    matches!(gate(s, message, 2000), Gate::Send(plan) if plan.sealed())
+}
+
+fn lines(s: &State) -> usize {
+    s.todo()
+        .iter()
+        .filter(|t| {
+            matches!(
+                t.action,
+                Action::Tell {
+                    what: Tell::StartedOver { .. }
+                }
+            )
+        })
+        .count()
+}
+
+/// Pat's list with `n` devices added by p2 after what the honest devices know.
+fn added_by_p2(n: usize) -> ListFact {
+    let mut list = pats();
+    for i in 0..n {
+        let (hash, device) = (format!("x{}", i + 3), format!("new{}", i + 3));
+        list = plus(&list, entry(&hash, crate::Kind::Add, &device, "p2"));
+    }
+    list
+}
+
+/// Every named head is kept: a later, higher one does not take the place of an earlier one.
+#[test]
+fn p30_every_named_head_is_kept() {
+    let real = |s: &mut State, by: &str, device: &str| {
+        header(
+            s,
+            by,
+            device,
+            (mine().head(), head(20, 3, "g3")),
+            point(1, "r1"),
+        );
+    };
+    for (by, device) in [("pat", "p1"), ("me", "d2")] {
+        for honest_first in [true, false] {
+            let mut s = ready();
+            if honest_first {
+                real(&mut s, by, device);
+            }
+            write(&mut s, "m");
+            header(
+                &mut s,
+                "pat",
+                "p2",
+                (mine().head(), head(20, 4, "x4")),
+                point(1, "r1"),
+            );
+            if !honest_first {
+                real(&mut s, by, device);
+            }
+            lists(&mut s, "pat", vec![added_by_p2(2)]);
+            assert!(!sealed(&mut s, "m"), "{by} {honest_first}");
+            real(&mut s, by, device);
+            assert!(!sealed(&mut s, "m"), "{by} {honest_first}");
+        }
+    }
+}
+
+/// The same for my own list.
+#[test]
+fn p31_every_named_head_of_my_list_is_kept() {
+    let mut s = ready();
+    let three = plus(&mine(), entry("a3", crate::Kind::Add, "d3", "d1"));
+    lists(&mut s, "me", vec![three.clone()]);
+    let by_d2 = (head(10, 4, "rm3"), pats().head());
+    header(&mut s, "me", "d2", by_d2, point(1, "r1"));
+    write(&mut s, "m");
+    let by_d3 = (head(10, 5, "y5"), pats().head());
+    header(&mut s, "me", "d3", by_d3, point(1, "r1"));
+    let other = plus(&three, entry("y4", crate::Kind::Add, "new4", "d3"));
+    let other = plus(&other, entry("y5", crate::Kind::Add, "new5", "d3"));
+    lists(&mut s, "me", vec![other]);
+    assert!(!sealed(&mut s, "m"));
+}
+
+/// A head the list here contradicts counts, whoever names it.
+#[test]
+fn p32_a_contradiction_counts_whoever_names_it() {
+    let mut s = ready();
+    lists(&mut s, "pat", vec![added_by_p2(1)]);
+    // A message that waits is held.
+    write(&mut s, "m");
+    let heads = (mine().head(), head(20, 3, "g3"));
+    header(&mut s, "me", "d2", heads, point(1, "r1"));
+    assert!(!sealed(&mut s, "m"));
+
+    // A friend about my list: said, and the message waits, but this device does not stop.
+    let mut s = ready();
+    let three = plus(&mine(), entry("a3", crate::Kind::Add, "d3", "d1"));
+    lists(&mut s, "me", vec![three.clone()]);
+    let other = plus(&three, entry("y4", crate::Kind::Add, "new4", "d3"));
+    lists(&mut s, "me", vec![other]);
+    write(&mut s, "m");
+    let heads = (head(10, 4, "rm3"), pats().head());
+    header(&mut s, "pat", "p1", heads, point(1, "r1"));
+    assert_eq!(s.own().status, Status::Listed);
+    assert!(s.todo().iter().any(|t| matches!(
+        &t.action,
+        Action::Tell {
+            what: Tell::OwnDevicesQuestioned { by }
+        } if by == "pat"
+    )));
+}
+
+/// The record a header names counts also when its writer's head is not known here.
+#[test]
+fn p33_the_named_record_counts_beside_an_unknown_head() {
+    let mut s = State::new("me".into(), "d1".into(), "s-d1".into());
+    lists(&mut s, "me", vec![mine()]);
+    lists(&mut s, "pat", vec![pats()]);
+    records(&mut s, vec![], None);
+    let heads = (mine().head(), head(20, 3, "g3"));
+    header(&mut s, "pat", "p1", heads, point(1, "r1"));
+    write(&mut s, "m");
+    assert_eq!(s.mode("c"), Mode::Encrypted);
+    assert!(!readable(&gate(&mut s, "m", 2000)));
+}
+
+/// "Turn it on" is kept in every state, and holds the chat.
+#[test]
+fn p34_turn_on_holds_in_every_state() {
+    for stop in [true, false] {
+        let mut s = State::new("me".into(), "d1".into(), "s-d1".into());
+        lists(&mut s, "me", vec![mine()]);
+        lists(&mut s, "pat", vec![pats()]);
+        if stop {
+            let other = list(99, vec![entry("e", crate::Kind::First, "new", "new")]);
+            lists(&mut s, "me", vec![mine(), other]);
+        } else {
+            let _ = step(&mut s, Event::KeysReadable { readable: false });
+        }
+        let _ = step(
+            &mut s,
+            Event::TapTurn {
+                chat: "c".into(),
+                with: "pat".into(),
+                on: true,
+            },
+        );
+        write(&mut s, "m");
+        assert!(
+            matches!(gate(&mut s, "m", 2000), Gate::Blocked(_)),
+            "{stop}"
+        );
+    }
+}
+
+/// After No, or Remove of a device that is not on the list yet, nothing lets it in.
+#[test]
+fn p35_no_takes_back_a_yes() {
+    for remove in [false, true] {
+        let mut s = ready();
+        let consent = ConsentFact(facts::Consent {
+            device: "d9".into(),
+            identity: "f1".into(),
+        });
+        let _ = step(
+            &mut s,
+            Event::TapYes {
+                device: "d9".into(),
+                consent_for: consent,
+                history: true,
+            },
+        );
+        let device = "d9".to_owned();
+        let _ = step(
+            &mut s,
+            if remove {
+                Event::TapRemove { device }
+            } else {
+                Event::TapNo { device }
+            },
+        );
+        assert!(
+            !s.todo()
+                .iter()
+                .any(|t| matches!(t.action, Action::AddEntry { .. }))
+        );
+    }
+}
+
+/// A removal signed by a device I am removing does not take my keys.
+#[test]
+fn p36_keys_stay_when_the_removed_one_removes() {
+    let mut s = ready();
+    let _ = step(
+        &mut s,
+        Event::TapRemove {
+            device: "d2".into(),
+        },
+    );
+    let by_d2 = plus(&mine(), entry("z3", crate::Kind::Remove, "d1", "d2"));
+    lists(&mut s, "me", vec![by_d2]);
+    assert_eq!(s.own().status, Status::Stopped);
+    assert!(!s.todo().iter().any(|t| t.action == Action::DeleteKeys));
+}
+
+/// A head of a later generation is claimed also when it is known here.
+#[test]
+fn p37_a_later_generation_named_after_the_button() {
+    let mut s = ready();
+    let newer = list(21, vec![entry("n1", crate::Kind::First, "p7", "p7")]);
+    lists(&mut s, "pat", vec![pats(), newer.clone()]);
+    lists(&mut s, "pat", vec![pats()]);
+    let offered = s.person("pat").unwrap().offered.as_ref().map(|l| l.head());
+    let shown = s.person("pat").unwrap().lists.last().map(|l| l.head());
+    let _ = step(
+        &mut s,
+        Event::TapUseServerDevices {
+            user: "pat".into(),
+            head: shown,
+            claims: vec![],
+            offered,
+            message: None,
+        },
+    );
+    let heads = (mine().head(), newer.head());
+    header(&mut s, "pat", "p7", heads, point(1, "r1"));
+    write(&mut s, "m");
+    assert!(!sealed(&mut s, "m"));
+}
+
+/// Never two tasks to start a list, and none once a list of mine was seen.
+#[test]
+fn p38_one_start_of_a_list() {
+    let mut s = State::new("me".into(), "d5".into(), "s-d5".into());
+    let starts = |s: &State| {
+        s.todo()
+            .iter()
+            .filter(|t| matches!(t.action, Action::StartList { .. }))
+            .count()
+    };
+    for now in [1000, 2000] {
+        let _ = step(
+            &mut s,
+            Event::Lists {
+                user: "me".into(),
+                lists: vec![],
+                now,
+                clock: now,
+            },
+        );
+        assert_eq!(starts(&s), 1);
+    }
+    lists(&mut s, "me", vec![mine()]);
+    assert_eq!(starts(&s), 0);
+}
+
+/// Past the limit of bad keys, another one shows as damaged.
+#[test]
+fn p39_bad_keys_past_the_limit() {
+    let mut s = ready();
+    for n in 0..1001 {
+        let _ = step(
+            &mut s,
+            Event::BadSeal {
+                key: format!("k{n}"),
+            },
+        );
+    }
+    let found = Seals {
+        author_known: true,
+        sealed: true,
+        too_new: false,
+        damaged: false,
+    };
+    assert_eq!(s.opening("k1000", found), Opening::Damaged);
+}
+
+/// One line for one list gone by, however often its head was named.
+#[test]
+fn p40_one_line_for_one_list() {
+    let mut s = ready();
+    let real = list(20, vec![entry("g1", crate::Kind::First, "p1", "p1")]);
+    let real = plus(&real, entry("g2b", crate::Kind::Add, "p3", "p1"));
+    for _ in 0..3 {
+        let heads = (mine().head(), real.head());
+        header(&mut s, "pat", "p1", heads, point(1, "r1"));
+    }
+    lists(&mut s, "pat", vec![real]);
+    assert_eq!(lines(&s), 1);
+}
+
+/// After the server says a chat is encrypted, nothing in it is sent readable.
+#[test]
+fn p41_refused_as_encrypted() {
+    let mut s = State::new("me".into(), "d1".into(), "s-d1".into());
+    lists(&mut s, "me", vec![mine()]);
+    lists(&mut s, "pat", vec![pats()]);
+    write(&mut s, "m");
+    let _ = gate(&mut s, "m", 2000);
+    let _ = step(
+        &mut s,
+        Event::Refused {
+            message: "m".into(),
+            why: Refusal::Encrypted,
+        },
+    );
+    write(&mut s, "m2");
+    assert!(!readable(&gate(&mut s, "m2", 2000)));
+}
+
+/// Only a list that names this device is handed back.
+#[test]
+fn p42_hand_back_only_what_names_this_device() {
+    let mut s = State::new("me".into(), "d2".into(), "s-d2".into());
+    let one = list(10, vec![entry("f1", crate::Kind::First, "d1", "d1")]);
+    let other = list(5, vec![entry("e", crate::Kind::First, "new", "new")]);
+    lists(&mut s, "me", vec![other, one]);
+    lists(&mut s, "me", vec![mine()]);
+    lists(&mut s, "me", vec![mine()]);
+    assert!(
+        !s.todo()
+            .iter()
+            .any(|t| matches!(t.action, Action::HandBackList { .. }))
+    );
+}
+
+/// The button counts only for what was on the screen when it was tapped.
+#[test]
+fn p43_button_from_an_older_screen() {
+    let mut s = ready();
+    write(&mut s, "m");
+    let claim = head(4_294_967_295, 1, "z");
+    let heads = (mine().head(), claim.clone());
+    header(&mut s, "pat", "p2", heads, point(1, "r1"));
+    let shown = Some(pats().head());
+    let other = list(99, vec![entry("e", crate::Kind::First, "new", "new")]);
+    lists(&mut s, "pat", vec![pats(), other]);
+    let answer = step(
+        &mut s,
+        Event::TapUseServerDevices {
+            user: "pat".into(),
+            head: shown,
+            claims: vec![claim],
+            offered: None,
+            message: Some("m".into()),
+        },
+    );
+    assert_eq!(answer, Answer::Stale);
+    assert!(!sealed(&mut s, "m"));
+}

@@ -2,7 +2,10 @@
 
 use super::cap;
 use super::off;
-use super::{Action, Entry, Head, List, ListFact, MAX_LISTS, Person, State, Status, Tell, bump};
+use super::{
+    Action, Claim, Entry, Head, List, ListFact, MAX_CLAIMS, MAX_LISTS, MAX_OLDER_ENTRIES, Person,
+    State, Status, Tell, bump,
+};
 use crate::{Kind, Role};
 use std::collections::BTreeMap;
 
@@ -69,16 +72,15 @@ impl Person {
         self.lists.iter().any(|list| list.contains(head))
     }
 
-    /// Keep the higher claim.
-    pub(super) fn claim(&mut self, head: &Head) {
-        if self.claimed.as_ref().is_none_or(|claim| head.after(claim)) {
-            self.claimed = Some(head.clone());
-        }
-    }
-
     fn keep(&mut self) {
         let over = self.lists.len().saturating_sub(cap(MAX_LISTS));
         self.lists.drain(..over);
+        // The entries of the lists not gone by have a limit of their own.
+        let older = self.lists.len().saturating_sub(1);
+        let mut entries: usize = self.lists[..older].iter().map(|l| l.entries.len()).sum();
+        while entries > cap(MAX_OLDER_ENTRIES) {
+            entries -= self.lists.remove(0).entries.len();
+        }
     }
 
     /// "Take as the newest": the longer list of it that is accepted already stands for it.
@@ -95,29 +97,157 @@ impl Person {
         self.keep();
     }
 
-    /// Step 4: settle the claim. A list that reaches the claimed place with something else there
-    /// contradicts it: true. So does a newest list beside the one that holds the claim: this
-    /// person started over since.
-    fn settle(&mut self) -> bool {
-        let Some(claim) = self.claimed.clone() else {
-            return false;
-        };
-        if self.knows(&claim) {
-            self.claimed = None;
-            return !off("claim_on_newest")
-                && !self.newest().is_some_and(|list| list.contains(&claim));
+    /// Step 4: settle the claims. One on the list gone by is done. One that a list here has
+    /// elsewhere, or that the list gone by has reached or passed, is contradicted and given
+    /// back. A head of a later generation than the list gone by stays until that list has it.
+    fn settle(&mut self) -> Vec<Claim> {
+        let mut contradicted = Vec::new();
+        for claim in std::mem::take(&mut self.claims) {
+            let head = &claim.head;
+            let newest = self.newest();
+            if newest.is_some_and(|list| list.contains(head))
+                || off("claim_on_newest") && self.knows(head)
+            {
+                continue;
+            }
+            let later = newest.is_some_and(|list| head.generation > list.generation)
+                && !off("later_generation_stays_claimed");
+            let reached = newest.is_some_and(|list| !head.after(&list.head()));
+            if !later && (self.knows(head) || reached) {
+                contradicted.push(claim);
+            } else {
+                self.claims.push(claim);
+            }
         }
-        let reached = self.newest().is_some_and(|list| !claim.after(&list.head()));
-        if reached {
-            self.claimed = None;
-        }
-        reached
+        contradicted
     }
 }
 
 impl State {
     pub(super) fn person_entry(&mut self, user: &str) -> &mut Person {
         self.people.entry(user.to_owned()).or_default()
+    }
+
+    /// Somebody trusted named this head of `user`; `by` is who. A head the list gone by has, or
+    /// one of an earlier generation, says nothing. A later one is claimed, any other one
+    /// contradicts that list.
+    pub(super) fn heard(&mut self, user: &str, head: &Head, by: &str) {
+        let person = self.person_entry(user);
+        if off("known_head_claimed") && person.knows(head) {
+            return;
+        }
+        let newest = person.newest();
+        if newest.is_some_and(|list| list.contains(head) || list.generation > head.generation) {
+            return;
+        }
+        if newest.is_none_or(|list| head.after(&list.head())) {
+            self.claim(user, head, by);
+        } else if !self.contradiction(user, head, by) {
+            return;
+        }
+        self.task(Action::FetchLists {
+            user: user.to_owned(),
+        });
+    }
+
+    /// Keep the claim. All are kept: one more than there is room for drops them all and counts
+    /// as one contradiction.
+    pub(super) fn claim(&mut self, user: &str, head: &Head, by: &str) {
+        let me = self.own.user.clone();
+        let person = self.person_entry(user);
+        if let Some(claim) = person.claims.iter_mut().find(|c| c.head == *head) {
+            if by == me {
+                claim.by = me;
+            }
+            return;
+        }
+        if off("all_claims_kept") {
+            if person.claims.iter().any(|c| c.head.after(head)) {
+                return;
+            }
+            person.claims.clear();
+        }
+        if person.claims.len() >= cap(MAX_CLAIMS) {
+            let mine = by == me || person.claims.iter().any(|c| c.by == me);
+            person.claims.clear();
+            let by = if mine { me.as_str() } else { by };
+            self.contradiction(user, head, by);
+            return;
+        }
+        person.claims.push(Claim {
+            head: head.clone(),
+            by: by.to_owned(),
+        });
+    }
+
+    /// A named head that the list here contradicts. Each counts once: it holds what waits, and
+    /// a friend's list gets one line. My own list stops this device only on my own word.
+    /// Whether it was counted.
+    pub(super) fn contradiction(&mut self, user: &str, head: &Head, by: &str) -> bool {
+        let me = self.own.user.clone();
+        let (mine, by_me) = (user == me, by == me);
+        let person = self.person_entry(user);
+        let known = person
+            .contradicted
+            .iter()
+            .any(|c| c.head == *head && (!mine || c.by == me || !by_me));
+        if known && !off("contradiction_once") {
+            return false;
+        }
+        person.contradicted.push(Claim {
+            head: head.clone(),
+            by: by.to_owned(),
+        });
+        let over = person.contradicted.len().saturating_sub(cap(MAX_CLAIMS));
+        person.contradicted.drain(..over);
+        person.restarts = bump(person.restarts);
+        if !mine {
+            self.line(user);
+        } else if by_me || off("friends_word_does_not_stop") {
+            if self.own.status == Status::Listed {
+                self.stop();
+            }
+        } else {
+            self.tell(Tell::OwnDevicesQuestioned { by: by.to_owned() });
+        }
+        true
+    }
+
+    /// The line "started over", once for each list gone by.
+    fn line(&mut self, user: &str) {
+        let person = self.person_entry(user);
+        let told = person
+            .told
+            .as_ref()
+            .is_some_and(|told| person.newest().is_some_and(|list| list.contains(told)));
+        if told && !off("one_line_per_list") {
+            return;
+        }
+        self.line_now(user);
+    }
+
+    pub(super) fn line_now(&mut self, user: &str) {
+        let person = self.person_entry(user);
+        person.told = person.newest().map(List::head);
+        let count = person.restarts;
+        self.tell(Tell::StartedOver {
+            user: user.to_owned(),
+            count,
+        });
+    }
+
+    /// The list of a friend was taken in place of another. No second line if it is the one an
+    /// earlier line was about: it has a head that was contradicted.
+    fn replaced(&mut self, user: &str) {
+        let person = self.person_entry(user);
+        let followed = person
+            .newest()
+            .is_some_and(|list| person.contradicted.iter().any(|c| list.contains(&c.head)));
+        if followed && !off("one_line_per_list") {
+            person.told = person.newest().map(List::head);
+        } else {
+            self.line(user);
+        }
     }
 
     /// 2.4, `Lists`, steps 1 to 8.
@@ -202,18 +332,17 @@ impl State {
             }
             person.keep();
         }
-        if person.settle() && !over {
-            person.restarts = bump(person.restarts);
-            over = true;
-        }
-        let restarts = person.restarts;
+        let contradicted = person.settle();
         let changed = before != person.newest().cloned() || person.lists.len() != accepted;
+        if mine && !server.is_empty() && !off("start_list_goes") {
+            self.drop_tasks(|action| matches!(action, Action::StartList { proof: false, .. }));
+        }
         self.hand_back(&user, &server);
+        for claim in contradicted {
+            self.contradiction(&user, &claim.head, &claim.by);
+        }
         if over && !mine {
-            self.tell(Tell::StartedOver {
-                user: user.clone(),
-                count: restarts,
-            });
+            self.replaced(&user);
         }
         if changed {
             let chats: Vec<_> = self
@@ -246,14 +375,11 @@ impl State {
                 .find(|theirs| theirs.generation == list.generation)
             {
                 None => {
-                    // Only a list this device is listed on, or, for an older generation than
-                    // the server's newest, while it is listed on the newest one here.
+                    // Only a list that names this device.
                     let above = list.generation > top;
-                    let on = if above { Some(list) } else { person.newest() };
                     if mine
                         && (off("hand_back_only_listed")
-                            || self.own.status == Status::Listed
-                                && on.is_some_and(|on| on.app_active(&self.own.device)))
+                            || self.own.status == Status::Listed && list.names(&self.own.device))
                     {
                         wanted.push(Action::HandBackList {
                             head: list.head(),

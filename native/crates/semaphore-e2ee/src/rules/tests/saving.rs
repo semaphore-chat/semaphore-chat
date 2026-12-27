@@ -250,7 +250,9 @@ fn the_note_as_the_rules_see_it() {
     assert_eq!(fact.0.chats[0].2.number, 3);
     let (_, newest, older) = &fact.0.people[0];
     assert_eq!((newest.generation, older[0].generation), (6, 5));
-    assert!(NoteFact::of(&note, me, |_| None).0.chats.is_empty());
+    // A chat the app does not know yet is kept, with no other person named.
+    let unknown = NoteFact::of(&note, me, |_| None);
+    assert_eq!(unknown.0.chats[0].1, "");
 }
 
 #[test]

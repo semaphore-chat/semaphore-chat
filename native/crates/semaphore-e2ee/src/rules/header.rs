@@ -2,7 +2,7 @@
 
 use super::facts::HeaderData;
 use super::off;
-use super::{Action, Point, State, Status, Tell, bump};
+use super::{Action, Point, State, Tell};
 use crate::Role;
 
 /// How long after this device learned of a removal a message may still name the list before it.
@@ -21,20 +21,13 @@ impl State {
         if !named || header.record.number == 0 {
             return;
         }
-        // Step 2: the writer's own head.
+        // Step 2: the writer's own head. The record is taken before this step can end.
         let Some(list) = person.lists.iter().find(|list| list.contains(&own_head)) else {
-            let Some(top) = person.newest().map(|list| list.head()) else {
-                return;
-            };
-            if own_head.generation < top.generation {
-                return;
+            if !off("record_before_end") {
+                self.chat_entry(&header.chat, &header.with);
+                self.named_record(&header.chat, &header.record);
             }
-            if own_head.after(&top) {
-                self.person_entry(&header.user).claim(&own_head);
-            } else {
-                self.forked(&header.user);
-            }
-            self.task(Action::FetchLists { user: header.user });
+            self.heard(&header.user, &own_head, &header.user);
             return;
         };
         // Step 3.
@@ -53,12 +46,14 @@ impl State {
             if off("both_heads") && *user != header.user {
                 continue;
             }
-            let person = self.person_entry(user);
-            let newer = person.newest().is_some_and(|list| head.after(&list.head()));
-            if newer && !person.knows(head) {
-                person.claim(head);
-                self.task(Action::FetchLists { user: user.clone() });
+            let longer = self
+                .person(user)
+                .and_then(|person| person.newest())
+                .is_none_or(|list| head.after(&list.head()));
+            if off("contradiction_by_anyone") && *user != header.user && !longer {
+                continue;
             }
+            self.heard(user, head, &header.user);
         }
         // Step 6: the hint.
         let me = &self.own.user;
@@ -102,21 +97,5 @@ impl State {
         self.task(Action::FetchRecords {
             chat: chat.to_owned(),
         });
-    }
-
-    /// Proof that the list of `user` forked. An open claim stays.
-    fn forked(&mut self, user: &str) {
-        let mine = user == self.own.user;
-        let person = self.person_entry(user);
-        person.restarts = bump(person.restarts);
-        let count = person.restarts;
-        if !mine {
-            self.tell(Tell::StartedOver {
-                user: user.to_owned(),
-                count,
-            });
-        } else if self.own.status == Status::Listed {
-            self.stop();
-        }
     }
 }

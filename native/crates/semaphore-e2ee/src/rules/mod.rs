@@ -89,6 +89,10 @@ pub const MAX_NUMBER: u64 = (1 << 53) - 1;
 pub const BAD_SEAL_TRIES: u64 = 3;
 
 const MAX_LISTS: usize = 16;
+/// The most heads remembered per person: those named and not reached, and those contradicted.
+const MAX_CLAIMS: usize = 16;
+/// The most entries in all lists of one person that are not gone by.
+const MAX_OLDER_ENTRIES: usize = 4096;
 const MAX_RECORDS: usize = 1000;
 const MAX_BAD_KEYS: usize = 1000;
 const MAX_REMOVING: usize = 1024;
@@ -204,6 +208,15 @@ impl Head {
     }
 }
 
+/// A head somebody named, and who did.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Claim {
+    pub head: Head,
+    /// The user whose device wrote the header; this account for the note. A head about me is
+    /// named "by me" if this is my user.
+    pub by: Id,
+}
+
 /// What this device remembers of one person's lists.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Person {
@@ -211,9 +224,13 @@ pub struct Person {
     pub lists: Vec<List>,
     /// How often this person's list was started over, or forked, since first seen.
     pub restarts: u64,
-    /// A newer head that somebody trusted named and no list here reaches.
+    /// Newer heads that somebody trusted named and the list gone by does not reach.
+    pub claims: Vec<Claim>,
+    /// Named heads that a list here contradicts: each is counted once.
+    pub contradicted: Vec<Claim>,
+    /// The head gone by when the last line about this person was written.
     #[serde(deserialize_with = "present")]
-    pub claimed: Option<Head>,
+    pub told: Option<Head>,
     /// Older heads from the handover note.
     pub wanted: Vec<Head>,
     /// The server's newest list when it is an older generation than the one gone by; without
@@ -444,12 +461,31 @@ impl Action {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Tell {
-    StartedOver { user: Id, count: u64 },
-    SettingsChanged { chat: Id },
-    CouldNotTurnOn { chat: Id, why: String },
-    CouldNotTurnOff { chat: Id },
-    RemovedHint { chat: Id },
-    DeviceAdded { device: Id, by: Id },
+    StartedOver {
+        user: Id,
+        count: u64,
+    },
+    SettingsChanged {
+        chat: Id,
+    },
+    CouldNotTurnOn {
+        chat: Id,
+        why: String,
+    },
+    CouldNotTurnOff {
+        chat: Id,
+    },
+    RemovedHint {
+        chat: Id,
+    },
+    /// A friend named a head of my list that the list here contradicts.
+    OwnDevicesQuestioned {
+        by: Id,
+    },
+    DeviceAdded {
+        device: Id,
+        by: Id,
+    },
 }
 
 /// What the server said to a refused message.
@@ -588,7 +624,9 @@ pub enum Event {
     /// "Use the devices the server has now", with what was on the screen.
     TapUseServerDevices {
         user: Id,
-        claimed: Option<Head>,
+        /// The head gone by.
+        head: Option<Head>,
+        claims: Vec<Head>,
         offered: Option<Head>,
         message: Option<Id>,
     },
@@ -612,6 +650,10 @@ pub enum Answer {
     /// The screen was old: draw it again.
     Stale,
     LastDevice,
+    /// The app ends this device's session now. Nothing is kept to do it later.
+    SignOut,
+    /// Only the device's session is ended: this device can't remove it from the list now.
+    SessionOnly,
     Doubt,
     ListFull,
     PickDeviceToRemove,
@@ -733,13 +775,17 @@ impl State {
                 consent_for,
                 history,
             } => return self.tap_yes(device, &consent_for, history),
-            Event::TapNo { device } => self.task(Action::EndSession { device }),
-            Event::TapRemove { device } => self.tap_remove(device),
+            Event::TapNo { device } => self.tap_no(device),
+            Event::TapRemove { device } => return self.tap_remove(device),
             Event::TapSendHistory { device } => self.tap_send_history(device),
             Event::TapSignOut => return self.tap_sign_out(),
-            Event::TapSignOutKeep => self.task(Action::EndSession {
-                device: self.own.device.clone(),
-            }),
+            Event::TapSignOutKeep => {
+                if off("sign_out_keep_is_not_kept") {
+                    let device = self.own.device.clone();
+                    self.task(Action::EndSession { device });
+                }
+                return Answer::SignOut;
+            }
             Event::TapSignOutDelete => self.leave(self.own.status == Status::Listed),
             Event::TapThatWasMe => {
                 if self.own.status == Status::Stopped {
@@ -772,10 +818,11 @@ impl State {
             Event::TapRetry { message } => self.retry(&message),
             Event::TapUseServerDevices {
                 user,
-                claimed,
+                head,
+                claims,
                 offered,
                 message,
-            } => return self.tap_use_server_devices(user, claimed, offered, message),
+            } => return self.tap_use_server_devices(user, head, claims, offered, message),
             Event::Refused { message, why } => self.refused(&message, why),
             Event::Done { message } => {
                 self.outbox.remove(&message);
@@ -815,7 +862,7 @@ impl State {
     fn claimed_me(&self) -> bool {
         self.people
             .get(&self.own.user)
-            .is_some_and(|person| person.claimed.is_some())
+            .is_some_and(|person| !person.claims.is_empty())
     }
 
     fn readable_keys(&self) -> bool {
