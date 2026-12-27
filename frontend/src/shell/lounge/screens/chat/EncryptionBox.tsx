@@ -81,14 +81,14 @@ export function EncryptionBox({ encryption, me, name }: { encryption: ChatEncryp
         if (box.why === 'removed') return <Notice text={deviceWords.REMOVED} />;
         if (box.why === 'forked')
           return (
-            <Choice title={deviceWords.DISAGREE} text="This can happen after the server was restored, or if someone has a device you removed.">
+            <Choice title={deviceWords.DISAGREE} text={words.FORKED_HINT}>
               <Button variant="soft" onClick={startOver.open}>
                 {deviceWords.START_OVER}
               </Button>
             </Choice>
           );
         return (
-          <Choice title="Your encrypted chats were started over on another device.">
+          <Choice title={words.STARTED_OVER_ELSEWHERE}>
             <Button variant="soft" loading={busy} onClick={() => void encryption.thatWasMe()}>
               {words.THAT_WAS_ME}
             </Button>

@@ -80,3 +80,5 @@ export const UPDATE_TO_WRITE = 'Update Semaphore Chat to write here.';
 // What is not possible yet
 export const NO_FILES = "Photos and files can't be sent in encrypted chats yet.";
 export const NO_NEW_REACTIONS = "Reactions can't be added in encrypted chats yet.";
+export const FORKED_HINT = 'This can happen after the server was restored, or if someone has a device you removed.';
+export const STARTED_OVER_ELSEWHERE = 'Your encrypted chats were started over on another device.';
