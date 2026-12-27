@@ -148,6 +148,9 @@ class LiveKitRoomGateway(
         // A tile's frames arrive at the layer its size asks for: a small tile costs less downlink
         // and decode, and a tile that leaves the grid stops asking.
         it.adaptiveStream = true
+        // LiveKit's own call metrics are off: nothing here reads them, and a call then sends no
+        // data messages of its own.
+        it.enableMetrics = false
     }
 
     /** The SDK's audio device handling, for [AudioOutputs]; a direct reference: the wrapper hides it. */
