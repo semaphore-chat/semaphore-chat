@@ -7,6 +7,7 @@ use super::{CaptureReplayDialog, CaptureTarget, ClipLibrary, DestinationKind, Sh
 use super::{FilmStill, ReplayOverview, SoundChoices, SoundNotes, TrimTimeline};
 use crate::dms::stories::dialog_framed;
 use crate::messages::TimeFormat;
+use crate::panel::common::is_phone;
 use crate::player::Players;
 use crate::player::fake::{FakeOpener, Script};
 use crate::stories::Story;
@@ -126,6 +127,8 @@ struct Capture {
     /// The sound switches.
     sound: Option<(SoundChoices, SoundNotes)>,
     removed: Option<&'static str>,
+    /// On a phone, scrolled to the sound switches.
+    scrolled: bool,
     /// The app's zoom, in percent.
     zoom: Option<u16>,
     light: bool,
@@ -224,6 +227,7 @@ impl Capture {
             film: false,
             sound: None,
             removed: None,
+            scrolled: false,
             zoom: None,
             light: false,
         }
@@ -296,6 +300,10 @@ impl Capture {
                 dialog.set_sound_notes(notes, cx);
             }
             dialog.set_voices_removed(self.removed.map(str::to_owned), cx);
+            // A phone has the switches under the trimmer.
+            if self.scrolled {
+                dialog.story_scroll(SOUND_ON_PHONE, cx);
+            }
             if let Some(result) = self.snapshot {
                 let pending = dialog.trim().read(cx).pending_snapshot();
                 if let Some(generation) = pending {
@@ -389,6 +397,9 @@ impl Capture {
 }
 
 /// A 10 minute replay with its snapshot, for the trimmer's stories.
+/// How far a phone's dialog is scrolled to have the three switches in view.
+const SOUND_ON_PHONE: f32 = 300.;
+
 fn choices(system: bool, microphone: bool, voices: bool) -> SoundChoices {
     SoundChoices {
         system,
@@ -405,10 +416,12 @@ fn heard(voices: &str) -> SoundNotes {
 }
 
 /// A replay recorded here, all switches on, with `notes` under them.
-fn sounds(notes: SoundNotes, removed: Option<&'static str>) -> Capture {
+fn sounds(window: &Window, notes: SoundNotes, removed: Option<&'static str>) -> Capture {
     Capture {
         sound: Some((choices(true, true, true), notes)),
         removed,
+        // The line about a removed voice is at the top, so that story stays there.
+        scrolled: removed.is_none() && is_phone(window),
         ..trimmer()
     }
 }
@@ -946,10 +959,11 @@ pub fn stories() -> Vec<Story> {
             .story(window, cx)
         }),
         Story::new("replay-sound-names", |_, window, cx| {
-            sounds(heard("Ana and Ben"), None).story(window, cx)
+            sounds(window, heard("Ana and Ben"), None).story(window, cx)
         }),
         Story::new("replay-sound-long-names", |_, window, cx| {
             sounds(
+                window,
                 heard(
                     "Bartholomew Featherstonehaugh, Maximiliana of the Northern Reaches and 3 \
                      others\nNot included: Cam and Wolfgang Amadeus Longname",
@@ -959,7 +973,7 @@ pub fn stories() -> Vec<Story> {
             .story(window, cx)
         }),
         Story::new("replay-sound-left-out", |_, window, cx| {
-            sounds(heard("Ana and Ben\nNot included: Cam"), None).story(window, cx)
+            sounds(window, heard("Ana and Ben\nNot included: Cam"), None).story(window, cx)
         }),
         Story::new("replay-sound-nobody", |_, window, cx| {
             let notes = SoundNotes {
@@ -968,7 +982,7 @@ pub fn stories() -> Vec<Story> {
                 voices_off: Some(wording::NOBODY_ELSE_RECORDED),
                 voices: None,
             };
-            sounds(notes, None).story(window, cx)
+            sounds(window, notes, None).story(window, cx)
         }),
         Story::new("replay-sound-not-recorded", |_, window, cx| {
             let notes = SoundNotes {
@@ -976,17 +990,18 @@ pub fn stories() -> Vec<Story> {
                 voices_off: Some(wording::VOICES_NOT_RECORDED),
                 ..SoundNotes::default()
             };
-            sounds(notes, None).story(window, cx)
+            sounds(window, notes, None).story(window, cx)
         }),
         Story::new("replay-sound-old-server", |_, window, cx| {
             let notes = SoundNotes {
                 voices_off: Some(wording::VOICES_SERVER_TOO_OLD),
                 ..SoundNotes::default()
             };
-            sounds(notes, None).story(window, cx)
+            sounds(window, notes, None).story(window, cx)
         }),
         Story::new("replay-sound-removed", |_, window, cx| {
             sounds(
+                window,
                 heard("Ana\nNot included: Ben"),
                 Some("Ben's voice was removed from this replay."),
             )

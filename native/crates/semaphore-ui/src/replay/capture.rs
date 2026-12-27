@@ -85,6 +85,8 @@ pub struct CaptureReplayDialog {
     sound_notes: SoundNotes,
     /// Voices that went while the dialog was open, said.
     removed: Option<String>,
+    /// Where the dialog's body is scrolled to.
+    scroll: ScrollHandle,
     trim: Entity<TrimTimeline>,
     target: CaptureTarget,
     channels: Picker,
@@ -169,6 +171,7 @@ impl CaptureReplayDialog {
             sound: None,
             sound_notes: SoundNotes::default(),
             removed: None,
+            scroll: ScrollHandle::new(),
             trim,
             target: CaptureTarget::Library,
             channels,
@@ -668,6 +671,13 @@ impl CaptureReplayDialog {
     pub fn reload_preview(&mut self, snapshot_id: String, cx: &mut Context<Self>) {
         self.trim
             .update(cx, |trim, cx| trim.reload_preview(snapshot_id, cx));
+    }
+
+    /// A story's way in: the body scrolled down by `by`, where there is that much to scroll.
+    #[cfg(feature = "stories")]
+    pub(super) fn story_scroll(&mut self, by: f32, cx: &mut Context<Self>) {
+        self.scroll.set_offset(point(px(0.), px(-by)));
+        cx.notify();
     }
 
     /// The window's players, for the trim's preview (`None`: a build without them).
@@ -1195,6 +1205,7 @@ impl Render for CaptureReplayDialog {
             .gap(px(SPACE_SM))
             .max_h(px(body_max))
             .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             // I and O anywhere in the dialog but the name field; Space and the sliders' keys while
             // a slider has the focus, which a click on a trimmer button leaves it with.
             .on_key_down(cx.listener(|dialog, event: &KeyDownEvent, window, cx| {
