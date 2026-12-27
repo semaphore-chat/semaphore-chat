@@ -17,7 +17,7 @@ import java.security.UnrecoverableKeyException
 import javax.crypto.IllegalBlockSizeException
 
 /** The waits before a failed Keystore call is tried again. */
-private val RETRY_DELAYS_MS = longArrayOf(100, 400)
+internal val RETRY_DELAYS_MS = longArrayOf(100, 400)
 
 /** The [KeyFailure.Broken] calls [KeyRecovery] counts to. */
 private const val BROKEN_CALLS = 5

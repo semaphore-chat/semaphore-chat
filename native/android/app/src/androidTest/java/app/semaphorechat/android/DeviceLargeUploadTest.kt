@@ -137,7 +137,7 @@ class DeviceLargeUploadTest {
         context.getSharedPreferences(NotificationPermission.PREFS, android.content.Context.MODE_PRIVATE)
             .edit().putBoolean(NotificationPermission.ASKED, true).commit()
         runBlocking { SemaphoreHost.shutdownForTest() }
-        listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
+        listOf("core", "secrets", "e2ee-secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
         control(server, "public_settings", """{"maxFileSizeBytes":${500 * MB}}""")
         control(server, "count_uploads", "{}")
         val name = "large-${System.currentTimeMillis()}.mp4"

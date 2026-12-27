@@ -76,7 +76,7 @@ class DeviceLinksTest {
         val channel = argument("channel")
         val dmGroup = argument("dmGroup")
         runBlocking { SemaphoreHost.shutdownForTest() }
-        listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
+        listOf("core", "secrets", "e2ee-secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
 
         // Cold and signed out: the app opens on Connect, and the channel opens after the sign-in.
         amStart("semaphore://community/$community/channel/$channel")

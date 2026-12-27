@@ -18,13 +18,16 @@ mkdir -p "$WORK/out"
 
 while read -r crate version sha patch_file; do
   case "$crate" in ''|\#*) continue ;; esac
-  archive="$WORK/$crate.crate"
+  # `crate:directory` vendors under another name, for a second version of one crate.
+  dir="${crate#*:}"
+  crate="${crate%%:*}"
+  archive="$WORK/$dir.crate"
   curl -fsSL -o "$archive" "https://static.crates.io/crates/$crate/$crate-$version.crate"
   echo "$sha  $archive" | sha256sum -c --quiet -
-  mkdir -p "$WORK/out/$crate"
-  tar xzf "$archive" --strip-components=1 -C "$WORK/out/$crate"
+  mkdir -p "$WORK/out/$dir"
+  tar xzf "$archive" --strip-components=1 -C "$WORK/out/$dir"
   if [ "$patch_file" != "-" ]; then
-    patch -s -p1 --no-backup-if-mismatch -d "$WORK/out/$crate" < "$HERE/$patch_file"
+    patch -s -p1 --no-backup-if-mismatch -d "$WORK/out/$dir" < "$HERE/$patch_file"
   fi
 done < "$SERIES"
 

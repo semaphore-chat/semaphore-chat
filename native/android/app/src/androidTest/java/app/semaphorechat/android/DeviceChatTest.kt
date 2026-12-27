@@ -154,7 +154,7 @@ class DeviceChatTest {
         val channel = argument("channel")
         val author = argument("author")
         runBlocking { SemaphoreHost.shutdownForTest() }
-        listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
+        listOf("core", "secrets", "e2ee-secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
         // More than a page: the first page stops short of the channel's start.
         repeat(30) { postAs(server, channel, author, "device filler $it", broadcast = false) }
 
@@ -192,7 +192,7 @@ class DeviceChatTest {
         val channel = argument("channel")
         val author = argument("author")
         runBlocking { SemaphoreHost.shutdownForTest() }
-        listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
+        listOf("core", "secrets", "e2ee-secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
 
         val scenario = ActivityScenario.launch(MainActivity::class.java)
         DeviceSignIn.signIn(compose, server)
@@ -226,7 +226,7 @@ class DeviceChatTest {
         val channel = argument("channel")
         val author = argument("author")
         runBlocking { SemaphoreHost.shutdownForTest() }
-        listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
+        listOf("core", "secrets", "e2ee-secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
 
         // No recent emoji left from an earlier test: the quick reactions start at the defaults.
         context.getSharedPreferences(PrefsRecentEmoji.FILE, android.content.Context.MODE_PRIVATE).edit().clear().commit()
@@ -276,7 +276,7 @@ class DeviceChatTest {
     fun theComposersGifTabSendsAPickedGif() {
         val server = argument("server")
         runBlocking { SemaphoreHost.shutdownForTest() }
-        listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
+        listOf("core", "secrets", "e2ee-secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
         // A server with GIF search: the sign-in probe reads it.
         control(server, "public_settings", """{"gifSearchEnabled":true}""")
         try {
@@ -310,7 +310,7 @@ class DeviceChatTest {
         val channel = argument("channel")
         val author = argument("author")
         runBlocking { SemaphoreHost.shutdownForTest() }
-        listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
+        listOf("core", "secrets", "e2ee-secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
 
         val scenario = ActivityScenario.launch(MainActivity::class.java)
         DeviceSignIn.signIn(compose, server)
@@ -368,7 +368,7 @@ class DeviceChatTest {
     fun aSentMessageIsConfirmedAndAFailedOneSaysNotSentAndRetrySendsIt() {
         val server = argument("server")
         runBlocking { SemaphoreHost.shutdownForTest() }
-        listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
+        listOf("core", "secrets", "e2ee-secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
 
         val scenario = ActivityScenario.launch(MainActivity::class.java)
         DeviceSignIn.signIn(compose, server)
@@ -415,7 +415,7 @@ class DeviceChatTest {
         val server = argument("server")
         val channel = argument("channel")
         runBlocking { SemaphoreHost.shutdownForTest() }
-        listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
+        listOf("core", "secrets", "e2ee-secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
 
         val scenario = ActivityScenario.launch(MainActivity::class.java)
         DeviceSignIn.signIn(compose, server)
@@ -476,7 +476,7 @@ class DeviceChatTest {
         val server = argument("server")
         val channel = argument("channel")
         runBlocking { SemaphoreHost.shutdownForTest() }
-        listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
+        listOf("core", "secrets", "e2ee-secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
 
         val scenario = ActivityScenario.launch(MainActivity::class.java)
         DeviceSignIn.signIn(compose, server)
@@ -546,7 +546,7 @@ class DeviceChatTest {
     fun anAvatarIsFetchedFromTheServerAndDrawnOnTheAuthorsRow() {
         val server = argument("server")
         runBlocking { SemaphoreHost.shutdownForTest() }
-        listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
+        listOf("core", "secrets", "e2ee-secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
 
         val scenario = ActivityScenario.launch(MainActivity::class.java)
         DeviceSignIn.signIn(compose, server)
