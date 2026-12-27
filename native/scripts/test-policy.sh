@@ -131,6 +131,17 @@ PY
 expect "webrtc prebuilt pins: the tests catch a check that accepts anything" 'test result: FAILED' fail \
   env CARGO_TARGET_DIR="$TMP/wsb-target" cargo test -q --manifest-path "$TMP/wsb-unchecked/Cargo.toml" --lib pin_tests
 
+# --- zbus: the guard of the patched copies (RUSTSEC-2026-0724) must reject a lock that lost one.
+zbus_lock() { # <name> <lines of one lock entry after the name>
+  printf '[[package]]\nname = "zbus"\n%b\n' "$2" >"$TMP/$1.lock"
+  echo "$TMP/$1.lock"
+}
+expect "zbus guard rejects an unpatched copy from crates.io" 'lacks the RUSTSEC-2026-0724 fix' fail \
+  scripts/check-zbus-patched.sh "$(zbus_lock bumped 'version = "5.20.0"\nsource = "registry+x"')"
+expect "zbus guard rejects a copy nothing uses" 'delete the copy' fail \
+  scripts/check-zbus-patched.sh <(printf '[[patch.unused]]\nname = "zbus"\nversion = "4.4.0"\n')
+expect "zbus guard accepts the real lock" 'is a patched copy' pass scripts/check-zbus-patched.sh
+
 # --- Results: the validator must reject a result the schema forbids.
 if [ -n "${RESULT_SCHEMA:-}" ]; then
   echo '{"schema_version": 1, "client": "native"}' >"$TMP/bad.json"
