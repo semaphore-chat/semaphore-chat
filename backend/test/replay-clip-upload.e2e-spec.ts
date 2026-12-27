@@ -207,7 +207,10 @@ describe('Uploaded clips (e2e)', () => {
   it('tells apps it takes uploaded clips', async () => {
     const res = await f.http().get('/api/instance/settings/public').expect(200);
 
-    expect(res.body).toMatchObject({ apiLevel: 2 });
+    // Level 2 added clip uploads; later levels keep them.
+    expect((res.body as { apiLevel: number }).apiLevel).toBeGreaterThanOrEqual(
+      2,
+    );
   });
 
   it('makes a named library clip with a picture, counted and deletable', async () => {

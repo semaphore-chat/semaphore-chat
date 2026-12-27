@@ -139,6 +139,7 @@ export function loungeFriendsHandlers({
         desktopBrowserLogin: true,
         appBrowserLogin: true,
         deviceLinkNotes: true,
+        encryptedDms: false,
         passwordSignIn: true,
         oidc: null,
       }),

@@ -751,6 +751,57 @@ object Icons {
             ),
         )
     }
+    val MoveHorizontal: ImageVector by lazy {
+        strokeIcon(
+            name = "MoveHorizontal",
+            paths = listOf(
+                "m 18 8 4 4 -4 4",
+                "M 2 12 h 20",
+                "m 6 8 -4 4 4 4",
+            ),
+        )
+    }
+    val ZoomIn: ImageVector by lazy {
+        strokeIcon(
+            name = "ZoomIn",
+            paths = listOf(
+                "M3 11 a8 8 0 1 0 16 0 a8 8 0 1 0 -16 0 Z",
+                "M21 21 L16.65 16.65",
+                "M11 8 L11 14",
+                "M8 11 L14 11",
+            ),
+        )
+    }
+    val ZoomOut: ImageVector by lazy {
+        strokeIcon(
+            name = "ZoomOut",
+            paths = listOf(
+                "M3 11 a8 8 0 1 0 16 0 a8 8 0 1 0 -16 0 Z",
+                "M21 21 L16.65 16.65",
+                "M8 11 L14 11",
+            ),
+        )
+    }
+    val ArrowLeftToLine: ImageVector by lazy {
+        strokeIcon(
+            name = "ArrowLeftToLine",
+            paths = listOf(
+                "M 3 19 V 5",
+                "m 13 6 -6 6 6 6",
+                "M 7 12 h 14",
+            ),
+        )
+    }
+    val ArrowRightToLine: ImageVector by lazy {
+        strokeIcon(
+            name = "ArrowRightToLine",
+            paths = listOf(
+                "M 17 12 H 3",
+                "m 11 18 6 -6 -6 -6",
+                "M 21 5 v 14",
+            ),
+        )
+    }
     val LayoutDashboard: ImageVector by lazy {
         strokeIcon(
             name = "LayoutDashboard",

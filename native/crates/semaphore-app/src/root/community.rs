@@ -1230,7 +1230,11 @@ fn apply_feed(
         Feed::Channels => {
             let tab = screen.read(cx).channels();
             let (state, rows) = channel_rows();
-            tab.update(cx, |tab, cx| tab.set_channels(state, rows, cx));
+            let bitrate = core.takes_channel_bitrate();
+            tab.update(cx, |tab, cx| {
+                tab.set_bitrate_supported(bitrate, cx);
+                tab.set_channels(state, rows, cx);
+            });
         }
         Feed::PrivateChannels => {
             let tab = screen.read(cx).private_channels();

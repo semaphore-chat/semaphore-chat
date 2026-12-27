@@ -17,6 +17,7 @@ use semaphore_core::model::{
     UserView, ViewRole,
 };
 use semaphore_core::moderation::{self, MemberAction};
+use semaphore_core::voice_bitrate;
 
 #[derive(uniffi::Record)]
 pub struct AccessTexts {
@@ -710,6 +711,36 @@ pub fn slowmode_options(current: u32) -> Vec<SlowmodeOption> {
 #[uniffi::export]
 pub fn slowmode_label(seconds: u32) -> String {
     channel_slowmode::slowmode_label(seconds)
+}
+
+#[derive(uniffi::Record)]
+pub struct VoiceBitrateOption {
+    pub kbps: Option<u32>,
+    pub label: String,
+}
+
+/// What a microphone is sent at, in bits a second.
+#[uniffi::export]
+pub fn voice_bitrate_bps(channel_kbps: Option<u32>, preset_bps: u64) -> u64 {
+    voice_bitrate::voice_bitrate_bps(channel_kbps, preset_bps)
+}
+
+#[uniffi::export]
+pub fn voice_bitrate_label() -> String {
+    voice_bitrate::VOICE_BITRATE_LABEL.to_owned()
+}
+
+#[uniffi::export]
+pub fn voice_bitrate_options(others: Vec<Option<u32>>) -> Vec<VoiceBitrateOption> {
+    voice_bitrate::voice_bitrate_options(&others)
+        .into_iter()
+        .map(|(kbps, label)| VoiceBitrateOption { kbps, label })
+        .collect()
+}
+
+#[uniffi::export]
+pub fn voice_bitrate_help(kbps: Option<u32>) -> String {
+    voice_bitrate::voice_bitrate_help(kbps)
 }
 
 #[uniffi::export]

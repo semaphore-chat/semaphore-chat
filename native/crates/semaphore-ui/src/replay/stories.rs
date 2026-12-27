@@ -2,8 +2,9 @@
 //! its limits, the clip library (loading, failed, empty, mine, another user's, a long name, busy,
 //! the delete confirm) and the share dialog's states. Phone widths come from the shot script.
 
-use super::model::{Handle, PickOption};
+use super::model::PickOption;
 use super::{CaptureReplayDialog, CaptureTarget, ClipLibrary, DestinationKind, ShareClipDialog};
+use super::{FilmStill, ReplayOverview, SoundChoices, TrimTimeline};
 use crate::dms::stories::dialog_framed;
 use crate::messages::TimeFormat;
 use crate::player::Players;
@@ -17,6 +18,7 @@ use semaphore_core::model::{
     ReplayState, ShareVideoFormat,
 };
 use semaphore_core::player::{PlaybackState, PlayerError, PlayerEvent};
+use semaphore_core::trimmer::End;
 use std::time::Duration;
 
 /// 2026-11-08 15:04 UTC.
@@ -84,7 +86,6 @@ struct Capture {
     pick: Option<&'static str>,
     lists: bool,
     trim: Option<(u32, u32)>,
-    trim_on: bool,
     busy: bool,
     failed: Option<&'static str>,
     preview: Option<Preview>,
@@ -117,6 +118,57 @@ struct Capture {
     limit: Option<u64>,
     /// The preset picked, in minutes.
     preset: Option<u32>,
+    /// What is done in the trimmer once it has its snapshot.
+    act: Option<Act>,
+    /// The film strip and loudness.
+    film: bool,
+    /// The sound switches.
+    sound: bool,
+    /// The app's zoom, in percent.
+    zoom: Option<u16>,
+    light: bool,
+}
+
+type Act = fn(&mut TrimTimeline, &mut Window, &mut Context<TrimTimeline>);
+
+/// A made-up film: a dusk sky that drifts, and a few bursts of noise.
+fn overview() -> ReplayOverview {
+    let stills = (0..20u32)
+        .map(|index| {
+            let (width, height) = (64u32, 36u32);
+            let mut bgra = Vec::with_capacity((width * height * 4) as usize);
+            for y in 0..height {
+                for x in 0..width {
+                    let hill = y > 22 + ((x + index * 7) % 24) / 4;
+                    let shade = (index * 9) as u8;
+                    bgra.extend_from_slice(&match hill {
+                        true => [40, 60 + shade / 2, 30, 255],
+                        false => [200 - shade, 120 + y as u8, 60 + shade, 255],
+                    });
+                }
+            }
+            FilmStill {
+                at_ms: u64::from(index) * 12_600,
+                width,
+                height,
+                bgra: bgra.into(),
+            }
+        })
+        .collect();
+    let loudness = (0..400)
+        .map(|at| {
+            let quiet = 0.12 + 0.1 * ((at * 37 % 17) as f32 / 17.);
+            let burst = [60, 150, 260, 372]
+                .iter()
+                .map(|middle| {
+                    let off = (at as f32 - *middle as f32) / 7.;
+                    0.8 * (-off * off).exp()
+                })
+                .sum::<f32>();
+            (quiet + burst).min(1.)
+        })
+        .collect();
+    ReplayOverview { stills, loudness }
 }
 
 /// The trim's preview on a fake player: what opening finds, the state the engine then reports,
@@ -124,7 +176,8 @@ struct Capture {
 struct Preview {
     script: Script,
     state: Option<PlaybackState>,
-    looping: bool,
+    /// Play was pressed.
+    playing: bool,
 }
 
 impl Preview {
@@ -132,8 +185,8 @@ impl Preview {
     fn at(seconds: u64, state: PlaybackState) -> Self {
         Self {
             script: Script::video().at(Duration::from_secs(seconds), state.clone()),
+            playing: state == PlaybackState::Playing,
             state: Some(state),
-            looping: false,
         }
     }
 }
@@ -147,7 +200,6 @@ impl Capture {
             pick: None,
             lists: true,
             trim: None,
-            trim_on: false,
             busy: false,
             failed: None,
             preview: None,
@@ -166,6 +218,11 @@ impl Capture {
             old_server: false,
             limit: None,
             preset: None,
+            act: None,
+            film: false,
+            sound: false,
+            zoom: None,
+            light: false,
         }
     }
 
@@ -178,7 +235,6 @@ impl Capture {
 
     fn preview(preview: Preview) -> Self {
         Self {
-            trim_on: true,
             preview: Some(preview),
             // The trim previews a snapshot: its player opens once the snapshot is in.
             snapshot: snapshot(252),
@@ -229,7 +285,19 @@ impl Capture {
             if let Some(id) = self.pick {
                 dialog.pick(self.target, id, window, cx);
             }
-            dialog.set_trim_on(self.trim_on, cx);
+            if self.film {
+                dialog.set_overview(Some(overview()), cx);
+            }
+            if self.sound {
+                dialog.set_sound(
+                    Some(SoundChoices {
+                        system: true,
+                        microphone: true,
+                        voices: false,
+                    }),
+                    cx,
+                );
+            }
             if let Some(result) = self.snapshot {
                 let pending = dialog.trim().read(cx).pending_snapshot();
                 if let Some(generation) = pending {
@@ -238,8 +306,9 @@ impl Capture {
             }
             if let Some((start, end)) = self.trim {
                 dialog.trim().update(cx, |trim, cx| {
-                    trim.set_handle(Handle::Start, start, cx);
-                    trim.set_handle(Handle::End, end, cx);
+                    trim.set_handle(End::Start, f64::from(start), cx);
+                    trim.set_handle(End::End, f64::from(end), cx);
+                    trim.set_head(f64::from(start), cx);
                 });
             }
             dialog.set_clip_server(!self.old_server, cx);
@@ -286,21 +355,49 @@ impl Capture {
                 fake.handle().emit(PlayerEvent::State(state));
             }
             let trim = dialog.read(cx).trim().clone();
+            if preview.playing {
+                trim.update(cx, |trim, cx| trim.toggle_play(cx));
+            }
             let entity = trim.read(cx).preview_entity().cloned();
-            if let Some(entity) = entity {
-                entity.update(cx, |preview_view, cx| {
-                    preview_view.set_looping(preview.looping, cx);
-                    if preview.script.seeking {
-                        preview_view.elapse_spinner_wait(cx);
-                    }
-                });
+            if let Some(entity) = entity
+                && preview.script.seeking
+            {
+                entity.update(cx, |preview_view, cx| preview_view.elapse_spinner_wait(cx));
             }
         }
         if self.slow {
             let trim = dialog.read(cx).trim().clone();
             trim.update(cx, |trim, cx| trim.elapse_slow_wait(cx));
         }
+        if let Some(act) = self.act {
+            let trim = dialog.read(cx).trim().clone();
+            trim.update(cx, |trim, cx| act(trim, window, cx));
+        }
+        if self.light {
+            crate::theme::apply(
+                crate::theme::ThemeInput::new(
+                    crate::theme::DEFAULT_BASE,
+                    semaphore_design::Mode::Light,
+                    semaphore_design::Intensity::Minimal,
+                ),
+                cx,
+            );
+        }
+        if let Some(percent) = self.zoom {
+            window.set_ui_zoom(f32::from(percent) / 100., cx);
+        }
         dialog_framed(dialog.into(), cx)
+    }
+}
+
+/// A 10 minute replay with its snapshot, for the trimmer's stories.
+fn trimmer() -> Capture {
+    Capture {
+        session: session(600),
+        snapshot: snapshot(600),
+        preview: Some(Preview::at(570, PlaybackState::Paused)),
+        film: true,
+        ..Capture::new()
     }
 }
 
@@ -620,8 +717,9 @@ pub fn stories() -> Vec<Story> {
         Story::new("replay-capture-local-trim", |_, window, cx| {
             Capture {
                 preview: Some(Preview::at(192, PlaybackState::Paused)),
-                trim_on: true,
                 snapshot: snapshot(252),
+                film: true,
+                sound: true,
                 ..Capture::local(252, false)
             }
             .story(window, cx)
@@ -648,7 +746,6 @@ pub fn stories() -> Vec<Story> {
         Story::new("replay-capture-warming-up", |_, window, cx| {
             Capture {
                 session: session(0),
-                trim_on: true,
                 ..Capture::new()
             }
             .story(window, cx)
@@ -720,7 +817,6 @@ pub fn stories() -> Vec<Story> {
         Story::new("replay-trim", |_, window, cx| {
             Capture {
                 snapshot: snapshot(252),
-                trim_on: true,
                 ..Capture::new()
             }
             .story(window, cx)
@@ -728,7 +824,6 @@ pub fn stories() -> Vec<Story> {
         Story::new("replay-trim-limits", |_, window, cx| {
             Capture {
                 snapshot: snapshot(252),
-                trim_on: true,
                 trim: Some((0, 252)),
                 ..Capture::new()
             }
@@ -737,8 +832,16 @@ pub fn stories() -> Vec<Story> {
         Story::new("replay-trim-shortest", |_, window, cx| {
             Capture {
                 snapshot: snapshot(252),
-                trim_on: true,
                 trim: Some((251, 252)),
+                ..Capture::new()
+            }
+            .story(window, cx)
+        }),
+        // 45 seconds recorded: the lengths it doesn't have are disabled.
+        Story::new("replay-trim-short-replay", |_, window, cx| {
+            Capture {
+                snapshot: snapshot(45),
+                session: session(45),
                 ..Capture::new()
             }
             .story(window, cx)
@@ -747,7 +850,6 @@ pub fn stories() -> Vec<Story> {
             Capture {
                 snapshot: snapshot(1500),
                 session: session(1500),
-                trim_on: true,
                 trim: Some((640, 815)),
                 ..Capture::new()
             }
@@ -756,7 +858,6 @@ pub fn stories() -> Vec<Story> {
         Story::new("replay-trim-loading", |_, window, cx| {
             Capture {
                 session: ReplaySessionView::default(),
-                trim_on: true,
                 ..Capture::new()
             }
             .story(window, cx)
@@ -764,9 +865,78 @@ pub fn stories() -> Vec<Story> {
         Story::new("replay-trim-download", |_, window, cx| {
             Capture {
                 snapshot: snapshot(252),
-                trim_on: true,
                 target: CaptureTarget::Download,
                 ..Capture::new()
+            }
+            .story(window, cx)
+        }),
+        // The trimmer's own states, a 10 minute replay with its film and loudness.
+        Story::new("replay-trim-open", |_, window, cx| {
+            trimmer().story(window, cx)
+        }),
+        Story::new("replay-trim-no-film", |_, window, cx| {
+            Capture {
+                film: false,
+                ..trimmer()
+            }
+            .story(window, cx)
+        }),
+        Story::new("replay-trim-zoomed", |_, window, cx| {
+            Capture {
+                trim: Some((240, 260)),
+                act: Some(|trim, window, cx| trim.toggle_zoom(window, cx)),
+                ..trimmer()
+            }
+            .story(window, cx)
+        }),
+        Story::new("replay-trim-zoomed-long", |_, window, cx| {
+            Capture {
+                trim: Some((120, 420)),
+                act: Some(|trim, window, cx| trim.toggle_zoom(window, cx)),
+                ..trimmer()
+            }
+            .story(window, cx)
+        }),
+        Story::new("replay-trim-mid-drag", |_, window, cx| {
+            Capture {
+                trim: Some((240, 320)),
+                act: Some(|trim, _, cx| trim.story_drag(End::End, 275., cx)),
+                ..trimmer()
+            }
+            .story(window, cx)
+        }),
+        Story::new("replay-trim-moved-end", |_, window, cx| {
+            Capture {
+                trim: Some((100, 130)),
+                act: Some(|trim, window, cx| {
+                    trim.set_head(360., cx);
+                    trim.here(End::Start, window, cx);
+                }),
+                ..trimmer()
+            }
+            .story(window, cx)
+        }),
+        Story::new("replay-trim-sound", |_, window, cx| {
+            Capture {
+                sound: true,
+                ..trimmer()
+            }
+            .story(window, cx)
+        }),
+        Story::new("replay-trim-light", |_, window, cx| {
+            Capture {
+                trim: Some((240, 260)),
+                act: Some(|trim, window, cx| trim.toggle_zoom(window, cx)),
+                sound: true,
+                light: true,
+                ..trimmer()
+            }
+            .story(window, cx)
+        }),
+        Story::new("replay-trim-largest-text", |_, window, cx| {
+            Capture {
+                zoom: Some(200),
+                ..trimmer()
             }
             .story(window, cx)
         }),
@@ -775,7 +945,7 @@ pub fn stories() -> Vec<Story> {
             Capture::preview(Preview {
                 script: Script::loading(),
                 state: None,
-                looping: false,
+                playing: false,
             })
             .story(window, cx)
         }),
@@ -839,18 +1009,11 @@ pub fn stories() -> Vec<Story> {
             }
             Capture::preview(preview).story(window, cx)
         }),
-        Story::new("replay-preview-loop", |_, window, cx| {
-            Capture::preview(Preview {
-                looping: true,
-                ..Preview::at(240, PlaybackState::Playing)
-            })
-            .story(window, cx)
-        }),
         Story::new("replay-preview-error", |_, window, cx| {
             Capture::preview(Preview {
                 script: Script::failing(PlayerError::Network),
                 state: None,
-                looping: false,
+                playing: false,
             })
             .story(window, cx)
         }),
@@ -858,7 +1021,7 @@ pub fn stories() -> Vec<Story> {
             Capture::preview(Preview {
                 script: Script::failing(PlayerError::NoPartialDownloads),
                 state: None,
-                looping: false,
+                playing: false,
             })
             .story(window, cx)
         }),
@@ -874,7 +1037,6 @@ pub fn stories() -> Vec<Story> {
         Story::new("replay-snapshot-loading", |_, window, cx| {
             Capture {
                 session: session(95),
-                trim_on: true,
                 ..Capture::new()
             }
             .story(window, cx)
@@ -882,7 +1044,6 @@ pub fn stories() -> Vec<Story> {
         Story::new("replay-snapshot-failed", |_, window, cx| {
             Capture {
                 session: session(95),
-                trim_on: true,
                 snapshot: Some(Err(
                     "A replay preview is already being made. Wait for it to \
                                     finish."

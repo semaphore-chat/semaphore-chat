@@ -524,9 +524,15 @@ handle can. The ruler labels every 30 s, every minute past 5 minutes, fewer on
 a phone or wherever the labels would not fit. A finger takes a handle from 22 px
 away and the drag does not scroll.
 
-Web kit only so far: the desktop client draws its own timeline in
-`replay/trim.rs`
-([#1778](https://github.com/semaphore-chat/semaphore-chat/issues/1778)).
+Web kit only so far. The desktop client's capture dialog has its own trimmer,
+in `replay/trim/`, which works differently and is not part of the kit
+([#1778](https://github.com/semaphore-chat/semaphore-chat/issues/1778)): the
+picture, a "Last" row (30 s, 1 min, 5 min), a timeline that zooms, with two ends
+and a playhead, "Start here", "Play" and "End here", and the clip's length.
+Dragging the picture, the timeline or the position bar only looks around; only
+an end changes the clip. Its rules and geometry are in
+`semaphore_core::trimmer`, and its stories are `replay-trim-*` and
+`replay-capture*`.
 
 Stories: `kit--trim-timeline--states`, `kit--trim-timeline--trim-timeline-light`,
 `kit--trim-timeline--trim-timeline-tinted`, `kit--trim-timeline--narrow`.

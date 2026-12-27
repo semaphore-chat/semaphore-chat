@@ -63,6 +63,12 @@ pub enum ServerEvent {
     DmVoiceUserLeft(types::DmVoiceUserLeftPayloadDto),
     /// `dmVoiceUserUpdated`
     DmVoiceUserUpdated(types::DmVoiceUserUpdatedPayloadDto),
+    /// `e2eeDeviceAdded`
+    E2eeDeviceAdded(types::EeDevicePayloadDto),
+    /// `e2eeDeviceWaiting`
+    E2eeDeviceWaiting(types::EeDevicePayloadDto),
+    /// `e2eeListChanged`
+    E2eeListChanged(types::EeListChangedPayloadDto),
     /// `egressSegmentsReady`
     EgressSegmentsReady(types::EgressSegmentsReadyPayloadDto),
     /// `friendRemoved`
@@ -226,6 +232,9 @@ impl ServerEvent {
             "dmVoiceUserJoined" => decode_payload(name, payload, ServerEvent::DmVoiceUserJoined),
             "dmVoiceUserLeft" => decode_payload(name, payload, ServerEvent::DmVoiceUserLeft),
             "dmVoiceUserUpdated" => decode_payload(name, payload, ServerEvent::DmVoiceUserUpdated),
+            "e2eeDeviceAdded" => decode_payload(name, payload, ServerEvent::E2eeDeviceAdded),
+            "e2eeDeviceWaiting" => decode_payload(name, payload, ServerEvent::E2eeDeviceWaiting),
+            "e2eeListChanged" => decode_payload(name, payload, ServerEvent::E2eeListChanged),
             "egressSegmentsReady" => {
                 decode_payload(name, payload, ServerEvent::EgressSegmentsReady)
             }

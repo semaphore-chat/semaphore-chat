@@ -5,5 +5,6 @@
  *
  * 2: takes a clip the app made itself (a `REPLAY_CLIP` upload, then
  * `POST /livekit/clips`).
+ * 3: voice channels have `voiceBitrateKbps`.
  */
-export const API_LEVEL = 2;
+export const API_LEVEL = 3;

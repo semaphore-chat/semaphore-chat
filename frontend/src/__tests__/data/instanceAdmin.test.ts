@@ -173,6 +173,7 @@ const settings = (overrides: Partial<InstanceSettingsResponseDto> = {}): Instanc
   vapidSubject: null,
   passwordSignIn: true,
   deviceLinkSignIn: true,
+  encryptedDms: false,
   ...overrides,
 });
 

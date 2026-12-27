@@ -100,7 +100,11 @@ impl Core {
                         }
                         _ => Vec::new(),
                     };
+                    let channels = matches!(value, CacheValue::Channels(_));
                     state.cache.set(key.clone(), value, now);
+                    if channels {
+                        state.sync_channel_bitrate();
+                    }
                     for channel_id in lost {
                         state
                             .w5a_drop_channel(key.segments.get(1).map_or("", |id| id), &channel_id);

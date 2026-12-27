@@ -383,4 +383,16 @@ class RoomMuteEngineTest {
         runCurrent()
         assertEquals("not after the 15 s", 7, gateway.connects.size)
     }
+
+    @Test
+    fun aChannelsBitrateGoesToTheRoomWithTheCallAndOnAChange() = runTest {
+        val engine = engine()
+        engine.startWith(1u, MicStart(muted = false, deafened = false, roomMuted = false, channelKbps = 256u))
+        engine.connect("wss://livekit.example", "token", 1u)
+        runCurrent()
+        engine.setChannelBitrate(64u)
+        engine.setChannelBitrate(null)
+        runCurrent()
+        assertEquals(listOf(256u, 64u, null), gateway.channelBitrates)
+    }
 }

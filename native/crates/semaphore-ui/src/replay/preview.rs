@@ -1,23 +1,22 @@
-//! The trim preview, after `TrimPreview.tsx`: the replay buffer's video, played through the
-//! window's [`Players`], and the web's controls under it: jump to the selection's start, play or pause, play the
-//! selection from its start, jump to its end (end less 1 s), Loop (off at first) and Refresh.
+//! The trimmer's picture: a snapshot of the replay, played through the window's [`Players`].
+//! The controls, the drag on the picture and what lies over it are the trimmer's.
 //!
-//! - **Opens paused** at the selection's start, as the web seeks there once the snapshot opens.
-//! - **The selection's end** is core's rule ([`selection_step`]): at each position while playing,
-//!   within 0.1 s of the end, loop back to the start or pause.
-//! - **States:** loading (a spinner on the black box), failed (the web's "Could not load the video
-//!   preview. Please try again." and Retry), and a recording with no sound this player can decode
-//!   (no audio track, or unsupported audio: only AAC-LC is decoded, docs/player.md): video only,
-//!   said under the controls. A server that ignores `Range` is said instead, with no Retry: a
+//! - **Opens paused** where the clip starts.
+//! - **Playing** stops at the moment it was given (the clip's end, or the replay's): positions
+//!   come only every 250 ms, so a timer counts the time since the last one.
+//! - **Looking around:** a drag asks the player at most every [`SCRUB_EVERY`]
+//!   ([`SCRUB_EVERY_LOCAL`] for a recording on this computer), and always for where it ended.
+//!   The engine shows the keyframe at once and the exact frame once nothing newer is asked, and
+//!   of the seeks still waiting it runs only the last.
+//! - **States:** loading (a spinner on the black box), failed ("Could not load the video
+//!   preview. Please try again." and Retry), and a recording with no sound this player can
+//!   decode (no audio track, or unsupported audio: only AAC-LC is decoded, docs/player.md):
+//!   said under the picture. A server that ignores `Range` is said instead, with no Retry: a
 //!   fresh snapshot would be refused the same way.
-//! - **Refresh** is the timeline's: a snapshot is fixed, so it asks for a fresh one and reopens
-//!   here at the playhead. Retry asks for a fresh one too, and while it comes the spinner shows.
 //! - **The source** is a snapshot of the buffer, one MP4 read in ranges
 //!   (`PlaybackSource::ReplaySnapshot`).
 
-use crate::kit::IconButtonVariant;
-use crate::kit::{Alert, Button, ButtonSize, IconButton, MediaLoading, Severity, Variant, text};
-use crate::panel::common::is_phone;
+use crate::kit::{Alert, Button, ButtonSize, MediaLoading, Severity, Variant, text};
 use crate::player::model::{NO_PARTIAL_TEXT, Phase};
 use crate::player::{Playback, Players, WaitSpinner};
 use crate::theme::SemTheme as _;
@@ -25,66 +24,69 @@ use crate::voice::frames::Fit;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use semaphore_core::player::{
-    PlaybackSource, PlayerError, SELECTION_END_SLACK, SelectionAction, selection_step,
-};
+use semaphore_core::player::{PlaybackSource, PlayerError};
 use semaphore_design::LoungeIcon;
 use std::sync::atomic::Ordering;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The web's error line.
 pub const PREVIEW_ERROR: &str = "Could not load the video preview. Please try again.";
 /// Under the controls when the preview has no sound this build plays.
 pub const VIDEO_ONLY: &str = "Video only: the preview plays without sound.";
-/// Jump to end lands this far before the selection's end.
-const BEFORE_END: Duration = Duration::from_secs(1);
 
-/// What the preview asks of the timeline.
+/// What the preview asks of the trimmer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PreviewEvent {
-    /// Refresh: the timeline asks for a fresh snapshot, then reopens the preview. Retry asks
-    /// this too: a snapshot that failed is not opened again.
+    /// Retry: a snapshot that failed is not opened again, so the trimmer asks for a fresh one.
     Refresh,
 }
 
-/// How often a dragged handle seeks the preview.
+/// How often a drag seeks a snapshot read from the server.
 pub const SCRUB_EVERY: Duration = Duration::from_millis(150);
+/// How often a drag seeks a recording on this computer.
+pub const SCRUB_EVERY_LOCAL: Duration = Duration::from_millis(33);
+/// Positions come every 250 ms: a stop further off than this waits for a later one, so a picture
+/// that stands still is never stopped by the clock.
+const NEAR_STOP: Duration = Duration::from_millis(500);
+/// Positions this close to the stop count as at it.
+const STOP_SLACK: Duration = Duration::from_millis(30);
 
 pub struct TrimPreview {
     playback: Playback,
     /// `Core::replay_snapshot`'s id: its MP4, by range.
     snapshot_id: String,
     wait: WaitSpinner,
+    scrub_every: Duration,
     /// Running while the drag's last seek is recent: the next waits for it.
     scrubbing: Option<Task<()>>,
     /// Where the drag has got to since, not yet asked of the player.
     scrub_to: Option<Duration>,
     /// A fresh snapshot is on its way: the spinner, whatever the player says.
     fetching: bool,
-    /// The wait has gone on a while: the words say so (the trim keeps the time).
+    /// The wait has gone on a while: the words say so.
     slow: bool,
     /// Why the last snapshot couldn't be made (the server's words), shown as the failure.
     snapshot_error: Option<String>,
-    start: Duration,
-    end: Duration,
-    looping: bool,
-    /// A loop's seek back is on its way: positions at the end until it lands don't seek again.
-    wrapping: bool,
-    /// A pause was asked for and the player hasn't reported it yet: its position events still say
-    /// playing, and looping on them would undo the pause.
-    pause_asked: bool,
+    /// Play was asked for and nothing has stopped it.
+    playing: bool,
+    /// Where playing stops.
+    stop: Duration,
+    /// When the player last reported where it is, for the time since.
+    reported: Option<(Duration, Instant)>,
+    stopper: Option<Task<()>>,
+    /// The picture's height, the trimmer's to say.
+    height: f32,
     _inbox: Task<()>,
 }
 
 impl EventEmitter<PreviewEvent> for TrimPreview {}
 
 impl TrimPreview {
-    /// Opens snapshot `snapshot_id` paused at `start`, the selection `start..end`.
+    /// Opens snapshot `snapshot_id` paused at `start`.
     pub fn new(
         players: &Players,
         snapshot_id: impl Into<String>,
         start: Duration,
-        end: Duration,
         cx: &mut Context<Self>,
     ) -> Self {
         let snapshot_id = snapshot_id.into();
@@ -108,16 +110,17 @@ impl TrimPreview {
             playback,
             snapshot_id,
             wait: WaitSpinner::default(),
+            scrub_every: SCRUB_EVERY,
             scrubbing: None,
             scrub_to: None,
             fetching: false,
             slow: false,
             snapshot_error: None,
-            start,
-            end,
-            looping: false,
-            wrapping: false,
-            pause_asked: false,
+            playing: false,
+            stop: Duration::MAX,
+            reported: None,
+            stopper: None,
+            height: 200.,
             _inbox: task,
         };
         preview.sync(cx);
@@ -150,6 +153,17 @@ impl TrimPreview {
         }
     }
 
+    pub(super) fn set_height(&mut self, height: f32, cx: &mut Context<Self>) {
+        if self.height != height {
+            self.height = height;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn set_scrub_every(&mut self, every: Duration) {
+        self.scrub_every = every;
+    }
+
     pub fn phase(&self) -> &Phase {
         &self.playback.phase
     }
@@ -159,7 +173,7 @@ impl TrimPreview {
         self.fetching = fetching;
         if fetching {
             self.snapshot_error = None;
-            self.playback.pause();
+            self.pause(cx);
         }
         cx.notify();
     }
@@ -171,7 +185,7 @@ impl TrimPreview {
         cx.notify();
     }
 
-    /// A fresh snapshot came: play it from `at`, as the playhead was (paused unless playing).
+    /// A fresh snapshot came: show it at `at`.
     pub fn set_snapshot(&mut self, snapshot_id: String, at: Duration, cx: &mut Context<Self>) {
         self.fetching = false;
         self.snapshot_error = None;
@@ -193,13 +207,23 @@ impl TrimPreview {
         }
     }
 
-    /// The playhead, on the buffer's timeline.
+    /// The playhead as the player last had it, on the buffer's timeline.
     pub fn position(&self) -> Duration {
         self.playback.position
     }
 
-    pub fn looping(&self) -> bool {
-        self.looping
+    /// The playhead now: while playing, the time since the last report added.
+    pub fn position_now(&self, now: Instant) -> Duration {
+        match self.reported {
+            Some((at, then)) if self.playing && self.playback.phase == Phase::Playing => {
+                (at + now.saturating_duration_since(then).min(NEAR_STOP)).min(self.stop)
+            }
+            _ => self.playback.position,
+        }
+    }
+
+    pub fn playing(&self) -> bool {
+        self.playing
     }
 
     /// A frame of the buffer is on the surface.
@@ -212,27 +236,18 @@ impl TrimPreview {
         self.playback.has_audio
     }
 
-    /// The selection, from the timeline's handles.
-    pub fn set_selection(&mut self, start: Duration, end: Duration, cx: &mut Context<Self>) {
-        self.start = start;
-        self.end = end;
-        cx.notify();
-    }
-
-    pub fn set_looping(&mut self, looping: bool, cx: &mut Context<Self>) {
-        self.looping = looping;
-        cx.notify();
-    }
-
-    /// Moves the playhead (a click on the timeline, a jump button).
+    /// Moves the playhead at once (a press).
     pub fn seek(&mut self, to: Duration, cx: &mut Context<Self>) {
-        self.seek_now(to);
+        self.scrub_to = None;
+        self.playback.seek(to);
+        self.reported = None;
         self.commanded(cx);
     }
 
-    /// Moves the playhead with a dragged handle: the player is asked at most every
-    /// [`SCRUB_EVERY`], and always for where the drag ended.
+    /// Moves the playhead with a drag: the player is asked at most every [`SCRUB_EVERY`] (or the
+    /// local one's), and always for where the drag ended.
     pub fn scrub(&mut self, to: Duration, cx: &mut Context<Self>) {
+        self.reported = None;
         if self.scrubbing.is_some() {
             self.scrub_to = Some(to);
             self.playback.position = to;
@@ -244,8 +259,9 @@ impl TrimPreview {
     }
 
     fn hold_scrub(&mut self, cx: &mut Context<Self>) {
+        let every = self.scrub_every;
         self.scrubbing = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(SCRUB_EVERY).await;
+            cx.background_executor().timer(every).await;
             this.update(cx, |view, cx| {
                 view.scrubbing = None;
                 if let Some(to) = view.scrub_to.take() {
@@ -258,73 +274,62 @@ impl TrimPreview {
         }));
     }
 
-    /// Seeks at once; a drag's seek still waiting is outdated.
-    fn seek_now(&mut self, to: Duration) {
-        self.scrub_to = None;
-        self.playback.seek(to);
-    }
-
-    pub fn jump_to_start(&mut self, cx: &mut Context<Self>) {
-        self.seek(self.start, cx);
-    }
-
-    /// End less a second, never before the start (the web's `handleJumpToEnd`).
-    pub fn jump_to_end(&mut self, cx: &mut Context<Self>) {
-        let to = self.end.saturating_sub(BEFORE_END).max(self.start);
-        self.seek(to, cx);
-    }
-
-    /// Play or pause. Play at the selection's end starts it again, rather than stopping at once.
-    pub fn toggle(&mut self, cx: &mut Context<Self>) {
-        match self.playback.phase {
-            Phase::Playing | Phase::Buffering => {
-                self.pause_asked = true;
-                self.playback.pause();
-            }
-            Phase::Paused | Phase::Ended => {
-                self.pause_asked = false;
-                if self.playback.position + SELECTION_END_SLACK >= self.end {
-                    self.seek_now(self.start);
-                }
-                self.playback.play();
-            }
-            Phase::Idle | Phase::Loading | Phase::Failed(_) => return,
+    /// Plays from where the playhead is and stops at `stop`. `false` when nothing is open to
+    /// play.
+    pub fn play_until(&mut self, stop: Duration, cx: &mut Context<Self>) -> bool {
+        if !matches!(
+            self.playback.phase,
+            Phase::Playing | Phase::Buffering | Phase::Paused | Phase::Ended
+        ) {
+            return false;
         }
-        self.commanded(cx);
-    }
-
-    /// From the selection's start.
-    pub fn play_selection(&mut self, cx: &mut Context<Self>) {
-        if !self.playback.phase.is_open() {
-            return;
+        // A look still waiting is where to play from.
+        if let Some(to) = self.scrub_to.take() {
+            self.playback.seek(to);
         }
-        self.pause_asked = false;
-        self.seek_now(self.start);
+        self.playing = true;
+        self.stop = stop;
+        self.reported = None;
         self.playback.play();
         self.commanded(cx);
+        true
     }
 
-    /// Opens the snapshot again at `at`; plays on if it was playing.
+    pub fn pause(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.playing) {
+            return;
+        }
+        self.playback.position = self.playback.position.min(self.stop);
+        self.stopper = None;
+        self.reported = None;
+        self.playback.pause();
+        self.commanded(cx);
+    }
+
+    /// The stop is reached: pause there.
+    fn stop_here(&mut self, cx: &mut Context<Self>) {
+        let stop = self.stop;
+        self.pause(cx);
+        self.playback.seek(stop);
+        self.commanded(cx);
+    }
+
+    /// Opens the snapshot again at `at`, paused.
     pub fn reopen(&mut self, at: Duration, cx: &mut Context<Self>) {
-        self.playback.autoplay = self.playback.phase.is_playing();
+        self.playback.autoplay = false;
         self.playback.set_source(PlaybackSource::replay_snapshot(
             self.snapshot_id.clone(),
             at,
         ));
-        self.wrapping = false;
-        self.pause_asked = false;
+        self.playing = false;
+        self.stopper = None;
         self.scrub_to = None;
+        self.reported = None;
         self.playback.open();
         self.commanded(cx);
     }
 
-    /// Refresh's half here: the snapshot's new length, at the playhead.
-    pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        let at = self.playback.position;
-        self.reopen(at, cx);
-    }
-
-    /// After a failure: ask the timeline for a fresh snapshot, as the web does.
+    /// After a failure: ask the trimmer for a fresh snapshot.
     pub fn retry(&mut self, cx: &mut Context<Self>) {
         cx.emit(PreviewEvent::Refresh);
     }
@@ -334,8 +339,9 @@ impl TrimPreview {
         cx.notify();
     }
 
-    /// Takes the player's events, then applies the selection's end.
+    /// Takes the player's events, then applies the stop.
     fn sync(&mut self, cx: &mut Context<Self>) {
+        let before = self.playback.position;
         let changed = self.playback.drain();
         self.wait
             .update(self.playback.seeking, |view: &mut Self| &mut view.wait, cx);
@@ -347,124 +353,40 @@ impl TrimPreview {
             self.playback.position = to;
         }
         let position = self.playback.position;
-        if position + SELECTION_END_SLACK < self.end {
-            self.wrapping = false;
-        }
-        if self.playback.phase.is_playing() {
-            if self.pause_asked {
-                cx.notify();
-                return;
-            }
-            match selection_step(position, self.start, self.end, self.looping) {
-                Some(SelectionAction::SeekTo(start)) if !self.wrapping => {
-                    self.wrapping = true;
-                    self.seek_now(start);
-                    // The player may have reached the end before the seek landed: play on.
-                    self.playback.play();
+        if self.playing {
+            match self.playback.phase {
+                Phase::Ended | Phase::Failed(_) => {
+                    self.playing = false;
+                    self.stopper = None;
                 }
-                Some(SelectionAction::Pause) => self.playback.pause(),
+                Phase::Playing if position + STOP_SLACK >= self.stop => {
+                    return self.stop_here(cx);
+                }
+                Phase::Playing if position != before || self.reported.is_none() => {
+                    let now = cx.background_executor().now();
+                    self.reported = Some((position, now));
+                    let left = self.stop.saturating_sub(position);
+                    self.stopper = (left <= NEAR_STOP).then(|| {
+                        cx.spawn(async move |this, cx| {
+                            cx.background_executor().timer(left).await;
+                            this.update(cx, |view, cx| view.stop_here(cx)).ok();
+                        })
+                    });
+                }
+                Phase::Buffering => {
+                    self.reported = None;
+                    self.stopper = None;
+                }
                 _ => {}
             }
-        } else if self.playback.phase == Phase::Ended
-            && self.looping
-            && !self.wrapping
-            && !self.pause_asked
-        {
-            // The buffer ended before a position reached the selection's end (positions come
-            // every 250 ms): the end all the same, and the player stopped there, so play on.
-            self.wrapping = true;
-            let start = self.start;
-            self.seek_now(start);
-            self.playback.play();
-        }
-        // The player says it isn't playing: the pause landed.
-        if !self.playback.phase.is_playing() {
-            self.pause_asked = false;
         }
         cx.notify();
     }
 
-    fn controls(&self, phone: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        let playing = self.playback.phase.is_playing();
-        div()
-            .id("trim-preview-controls")
-            .test_support()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_center()
-            // A phone fits the six in one row only this close.
-            .gap(px(if phone { 0. } else { 8. }))
-            .child(
-                IconButton::new(
-                    "trim-jump-start",
-                    LoungeIcon::SkipBack,
-                    "Jump to start of selection",
-                )
-                .small()
-                .on_click(cx.listener(|view, _, _, cx| view.jump_to_start(cx)))
-                .tip(Some("Jump to start")),
-            )
-            .child(
-                if playing {
-                    IconButton::new("trim-play", LoungeIcon::Pause, "Pause playback")
-                } else {
-                    IconButton::new("trim-play", LoungeIcon::Play, "Play video")
-                }
-                .small()
-                .on_click(cx.listener(|view, _, _, cx| view.toggle(cx)))
-                .tip(Some(if playing { "Pause" } else { "Play" })),
-            )
-            .child(
-                IconButton::new(
-                    "trim-play-selection",
-                    LoungeIcon::RotateCcw,
-                    "Play selection from start",
-                )
-                .variant(IconButtonVariant::Soft)
-                .on_click(cx.listener(|view, _, _, cx| view.play_selection(cx)))
-                .tip(Some("Play selection from start")),
-            )
-            .child(
-                IconButton::new(
-                    "trim-jump-end",
-                    LoungeIcon::SkipForward,
-                    "Jump to end of selection",
-                )
-                .small()
-                .on_click(cx.listener(|view, _, _, cx| view.jump_to_end(cx)))
-                .tip(Some("Jump to end")),
-            )
-            .child({
-                let loop_button = Button::new(
-                    "trim-loop",
-                    if self.looping { "Loop ON" } else { "Loop OFF" },
-                )
-                .text()
-                .size(ButtonSize::Sm)
-                .on_click(cx.listener(|view, _, _, cx| {
-                    let looping = !view.looping;
-                    view.set_looping(looping, cx);
-                }));
-                div()
-                    .mx(px(if phone { 4. } else { 8. }))
-                    .child(if self.looping {
-                        loop_button.primary()
-                    } else {
-                        loop_button.soft()
-                    })
-            })
-            .child(
-                IconButton::new("trim-refresh", LoungeIcon::RefreshCw, "Refresh preview")
-                    .small()
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(PreviewEvent::Refresh))),
-            )
-    }
-
-    fn stage(&self, phone: bool, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn stage(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let frames = self.playback.frames().cloned();
         let key = self.playback.key();
-        let radius = px(4.);
+        let radius = px(10.);
         let picture = canvas(
             |_, _, _| {},
             move |bounds, _, window, cx| {
@@ -487,7 +409,7 @@ impl TrimPreview {
             .aria_label("Replay buffer preview")
             .relative()
             .w_full()
-            .h(px(stage_height(phone, window)))
+            .h(px(self.height))
             .rounded(radius)
             .overflow_hidden()
             .bg(black())
@@ -528,13 +450,6 @@ impl TrimPreview {
     }
 }
 
-/// The height of the picture's box: as wide as the dialog, a third of the window tall (the
-/// picture letterboxed in it), so the controls and the timeline stay on screen under it.
-pub(super) fn stage_height(phone: bool, window: &Window) -> f32 {
-    let viewport = f32::from(window.viewport_size().height);
-    (viewport * if phone { 0.28 } else { 0.32 }).clamp(160., 420.)
-}
-
 /// The words of the trim's wait.
 pub(super) fn loading_words(slow: bool) -> &'static str {
     if slow {
@@ -561,7 +476,6 @@ impl Render for TrimPreview {
         if animating {
             window.request_animation_frame();
         }
-        let phone = is_phone(window);
         let sem = cx.sem().clone();
         let video_only = self.playback.phase.is_open() && !self.playback.has_audio;
         div()
@@ -569,10 +483,8 @@ impl Render for TrimPreview {
             .test_support()
             .flex()
             .flex_col()
-            .gap(px(12.))
-            .mb(px(16.))
-            .child(self.stage(phone, window, cx))
-            .child(self.controls(phone, cx))
+            .gap(px(4.))
+            .child(self.stage(cx))
             .when(video_only, |el| {
                 el.child(
                     div()

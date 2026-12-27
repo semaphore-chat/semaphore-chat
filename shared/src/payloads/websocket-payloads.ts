@@ -19,6 +19,8 @@ import type {
   ChannelNotificationLevelUpdatedPayloadDto,
   DeleteMessagePayloadDto,
   DesktopSignInPayloadDto,
+  EeDevicePayloadDto,
+  EeListChangedPayloadDto,
   DmGroupCreatedPayloadDto,
   DmGroupMemberAddedPayloadDto,
   DmGroupMemberLeftPayloadDto,
@@ -324,6 +326,16 @@ export type InstanceRolesUpdatedPayload = InstanceRolesUpdatedPayloadDto;
 export type UserProfileUpdatedPayload = UserProfileUpdatedPayloadDto;
 
 // =============================================================================
+// Encrypted DM Payloads
+// =============================================================================
+
+/** E2EE_DEVICE_WAITING and E2EE_DEVICE_ADDED: one of your own devices. */
+export type EeDevicePayload = EeDevicePayloadDto;
+
+/** E2EE_LIST_CHANGED: your list, or that of someone you share a DM with, changed. */
+export type EeListChangedPayload = EeListChangedPayloadDto;
+
+// =============================================================================
 // Egress Payloads
 // =============================================================================
 
@@ -458,6 +470,11 @@ export type ServerEventPayloads = {
 
   // User Profile
   [ServerEvents.USER_PROFILE_UPDATED]: UserProfileUpdatedPayload;
+
+  // Encrypted DMs
+  [ServerEvents.E2EE_DEVICE_WAITING]: EeDevicePayload;
+  [ServerEvents.E2EE_DEVICE_ADDED]: EeDevicePayload;
+  [ServerEvents.E2EE_LIST_CHANGED]: EeListChangedPayload;
 
   // Egress
   [ServerEvents.EGRESS_SEGMENTS_READY]: EgressSegmentsReadyPayload;

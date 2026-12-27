@@ -296,6 +296,8 @@ pub struct FakeBackend {
     /// Holds the next channel-list read until this fires.
     pub channels_gate: Mutex<Option<oneshot::Receiver<()>>>,
     pub channel_requests: AtomicU64,
+    /// Holds the next read of one channel until this fires.
+    pub channel_gate: Mutex<Option<oneshot::Receiver<()>>>,
     pub presence_requests: AtomicU64,
     pub user_requests: AtomicU64,
     pub login_fails: Mutex<bool>,
@@ -1534,6 +1536,8 @@ pub struct FakeMedia {
     /// Everything asked of it, in order, for example `connect token-1`, `muted true`.
     pub calls: Mutex<Vec<String>>,
     pub demands: Mutex<Vec<VideoDemand>>,
+    /// The channel bitrate of the last `start_with`.
+    pub started_kbps: Mutex<Option<u32>>,
     pub connect_fails: Mutex<bool>,
     /// The number `connect` was last given.
     pub last_call: Mutex<u64>,
@@ -1650,6 +1654,7 @@ impl MediaEngine for FakeMedia {
     /// Recorded as the setters it amounts to, which is what the join tests read.
     fn start_with(&self, call: u64, start: MicStart) {
         *self.started.lock().unwrap() = Some(call);
+        *self.started_kbps.lock().unwrap() = start.channel_kbps;
         self.set_deafened(start.deafened);
         self.set_muted(start.muted);
         if start.room_muted && !start.muted {
@@ -1665,6 +1670,9 @@ impl MediaEngine for FakeMedia {
         if let Some(hook) = hook {
             hook();
         }
+    }
+    fn set_channel_bitrate(&self, kbps: Option<u32>) {
+        self.calls.lock().unwrap().push(format!("bitrate {kbps:?}"));
     }
     fn set_video_demands(&self, demands: Vec<VideoDemand>) {
         *self.demands.lock().unwrap() = demands;

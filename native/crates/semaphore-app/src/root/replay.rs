@@ -252,10 +252,10 @@ impl AppRoot {
     pub fn capture_status(&self, cx: &App) -> Option<CaptureSeen> {
         let capture = self.server_root.read(cx).replay.capture.as_ref()?;
         let dialog = capture.dialog.read(cx);
-        let range = dialog.trim().read(cx).range();
+        let range = dialog.trim().read(cx).clip();
         Some(CaptureSeen {
             status: dialog.status(cx),
-            trim: range.map(|range| (range.start, range.end, range.max)),
+            trim: range.map(|clip| (clip.start as u32, clip.end as u32, clip.max as u32)),
         })
     }
 

@@ -2,6 +2,7 @@
 //! areas are (answers decoded into the wire type, errors, gates, the calls made). An operation
 //! answering nothing (`()`) succeeds unless it's failed.
 
+use super::not_found;
 use super::{FakeBackend, ME, user_json};
 use semaphore_core::backend::{BackendResult, CommunityAdminBackend};
 use semaphore_wire::types as wire;
@@ -88,6 +89,19 @@ fn body(value: &impl serde::Serialize) -> String {
 
 #[async_trait::async_trait]
 impl CommunityAdminBackend for FakeBackend {
+    async fn channels_controller_find_one(&self, id: String) -> BackendResult<wire::ChannelDto> {
+        // Taken before the wait: a held answer says what was true when it was asked.
+        let channels = self.channels.lock().unwrap().clone();
+        let gate = self.channel_gate.lock().unwrap().take();
+        if let Some(gate) = gate {
+            let _ = gate.await;
+        }
+        match channels.into_iter().find(|channel| channel["id"] == id) {
+            Some(channel) => Ok(serde_json::from_value(channel).expect("a channel")),
+            None => Err(not_found()),
+        }
+    }
+
     async fn community_controller_find_one(
         &self,
         id: String,

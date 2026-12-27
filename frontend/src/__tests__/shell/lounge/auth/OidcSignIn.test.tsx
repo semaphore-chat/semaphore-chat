@@ -74,6 +74,7 @@ const settings = (over: Partial<PublicSettingsResponseDto> = {}): PublicSettings
   apiLevel: 1,
   passwordSignIn: true,
   deviceLinkSignIn: true,
+  encryptedDms: false,
   oidc: PROVIDER,
   ...over,
 });

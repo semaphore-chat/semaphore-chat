@@ -31,6 +31,9 @@ use semaphore_core::model::{
     AdminAction, AdminActionKind, AdminOp, ChannelDraft, ChannelKind, ChannelMove, ChannelRow,
     CommunityCaps, CreatedWebhook, LoadState, WebhooksView,
 };
+use semaphore_core::voice_bitrate::{
+    VOICE_BITRATE_LABEL, voice_bitrate_help, voice_bitrate_options,
+};
 use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::RADIUS_SM;
 
@@ -89,6 +92,11 @@ struct Editing {
     slowmode_picked: Option<u32>,
     /// The select's choices, presets plus any unlisted stored or picked value.
     slowmode_options: Vec<(u32, String)>,
+    /// The channel's stored bitrate when the field last read it.
+    bitrate_stored: Option<u32>,
+    /// The choice the user made, or `None` while it still follows the stored value.
+    bitrate_picked: Option<Option<u32>>,
+    bitrate_options: Vec<(Option<u32>, String)>,
 }
 
 pub struct ChannelsTab {
@@ -106,6 +114,9 @@ pub struct ChannelsTab {
     editing: Option<Editing>,
     edit_name: Entity<InputState>,
     edit_slowmode: Entity<SelectState<Vec<SharedString>>>,
+    edit_bitrate: Entity<SelectState<Vec<SharedString>>>,
+    /// The server's voice channels can set a bitrate (`Core::takes_channel_bitrate`).
+    bitrate_supported: bool,
     deleting: Option<String>,
     webhooks: WebhooksView,
     webhook_pending: Vec<Pending>,
@@ -150,6 +161,13 @@ fn edit_body_height(window: &Window, narrow: bool) -> Pixels {
     (window.viewport_size().height - px(chrome)).min(px(most))
 }
 
+fn channel_bitrate_of(channels: &[ChannelRow], id: &str) -> Option<u32> {
+    channels
+        .iter()
+        .find(|channel| channel.id == id)
+        .and_then(|channel| channel.voice_bitrate_kbps)
+}
+
 /// The slow mode select's choices: the presets, plus an unlisted stored or picked value in its
 /// place, so both stay reachable.
 fn edit_slowmode_choices(stored: u32, picked: Option<u32>) -> Vec<(u32, String)> {
@@ -175,6 +193,7 @@ impl ChannelsTab {
         let create_name = text_state(window, cx, false);
         let edit_name = text_state(window, cx, false);
         let edit_slowmode = select_state(Vec::new(), None, window, cx);
+        let edit_bitrate = select_state(Vec::new(), None, window, cx);
         let webhook_name = text_state(window, cx, false);
         let webhook_avatar = text_state(window, cx, false);
         let mut _subscriptions: Vec<Subscription> =
@@ -201,7 +220,28 @@ impl ChannelsTab {
                 cx.notify();
             },
         ));
+        _subscriptions.push(cx.subscribe(
+            &edit_bitrate,
+            |tab: &mut Self, _, event: &SelectEvent<Vec<SharedString>>, cx| {
+                let SelectEvent::Confirm(Some(label)) = event else {
+                    return;
+                };
+                let Some(editing) = tab.editing.as_mut() else {
+                    return;
+                };
+                if let Some((kbps, _)) = editing
+                    .bitrate_options
+                    .iter()
+                    .find(|(_, option)| option.as_str() == label.as_ref())
+                {
+                    editing.bitrate_picked = Some(*kbps);
+                }
+                cx.notify();
+            },
+        ));
         Self {
+            edit_bitrate,
+            bitrate_supported: false,
             state: LoadState::Loading,
             channels: Vec::new(),
             caps: CommunityCaps::default(),
@@ -232,6 +272,12 @@ impl ChannelsTab {
 
     pub fn set_caps(&mut self, caps: CommunityCaps, cx: &mut Context<Self>) {
         self.caps = caps;
+        cx.notify();
+    }
+
+    /// Whether the server's voice channels can set a bitrate: the field shows only then.
+    pub fn set_bitrate_supported(&mut self, supported: bool, cx: &mut Context<Self>) {
+        self.bitrate_supported = supported;
         cx.notify();
     }
 
@@ -462,7 +508,13 @@ impl ChannelsTab {
             select.set_items(labels, window, cx);
             select.set_selected_index(row.map(|row| IndexPath::default().row(row)), window, cx);
         });
+        let bitrate = channel_bitrate_of(&self.channels, &channel_id);
+        let bitrate_options = voice_bitrate_options(&[bitrate]);
+        self.set_bitrate_items(&bitrate_options, bitrate, window, cx);
         self.editing = Some(Editing {
+            bitrate_stored: bitrate,
+            bitrate_picked: None,
+            bitrate_options,
             channel_id: channel_id.clone(),
             tab: EditTab::General,
             tried: false,
@@ -508,6 +560,40 @@ impl ChannelsTab {
         });
     }
 
+    fn set_bitrate_items(
+        &self,
+        options: &[(Option<u32>, String)],
+        chosen: Option<u32>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let labels: Vec<SharedString> = options
+            .iter()
+            .map(|(_, label)| SharedString::from(label.clone()))
+            .collect();
+        let row = options.iter().position(|(kbps, _)| *kbps == chosen);
+        self.edit_bitrate.update(cx, |select, cx| {
+            select.set_items(labels, window, cx);
+            select.set_selected_index(row.map(|row| IndexPath::default().row(row)), window, cx);
+        });
+    }
+
+    /// As [`Self::sync_edit_slowmode`], for a voice channel's bitrate.
+    fn sync_edit_bitrate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(editing) = self.editing.as_mut() else {
+            return;
+        };
+        let stored = channel_bitrate_of(&self.channels, &editing.channel_id);
+        let options = voice_bitrate_options(&[stored, editing.bitrate_picked.flatten()]);
+        if editing.bitrate_stored == stored && editing.bitrate_options == options {
+            return;
+        }
+        let chosen = editing.bitrate_picked.unwrap_or(stored);
+        editing.bitrate_stored = stored;
+        editing.bitrate_options = options.clone();
+        self.set_bitrate_items(&options, chosen, window, cx);
+    }
+
     fn close_edit(&mut self, cx: &mut Context<Self>) {
         if self.editing.take().is_some() {
             cx.emit(ChannelsEvent::CloseEdit);
@@ -530,6 +616,7 @@ impl ChannelsTab {
             kind: self.create_kind,
             is_private: self.create_private,
             slowmode_seconds: 0,
+            voice_bitrate_kbps: None,
         };
         self.send(Self::create_action(), ChannelsEvent::Create(draft), cx);
     }
@@ -543,6 +630,7 @@ impl ChannelsTab {
         }
         editing.tried = true;
         let picked_slowmode = editing.slowmode_picked;
+        let picked_bitrate = editing.bitrate_picked;
         let channel_id = editing.channel_id.clone();
         let name = self.edit_name.read(cx).value().trim().to_owned();
         let Some(channel) = self.channels.iter().find(|c| c.id == channel_id) else {
@@ -563,6 +651,7 @@ impl ChannelsTab {
             kind: channel.kind,
             is_private: channel.is_private,
             slowmode_seconds,
+            voice_bitrate_kbps: picked_bitrate.unwrap_or(channel.voice_bitrate_kbps),
         };
         self.send(
             act(AdminActionKind::UpdateChannel, Some(&channel_id)),
@@ -1160,6 +1249,17 @@ impl ChannelsTab {
                     .helper(SLOWMODE_HELPER)
                     .disabled(busy || !self.caps.update_channel)
             });
+            let bitrate =
+                (channel.kind == ChannelKind::Voice && self.bitrate_supported).then(|| {
+                    let chosen = editing.bitrate_picked.unwrap_or(editing.bitrate_stored);
+                    SelectField::new(
+                        "channel-edit-bitrate",
+                        &self.edit_bitrate,
+                        VOICE_BITRATE_LABEL,
+                    )
+                    .helper(voice_bitrate_help(chosen))
+                    .disabled(busy || !self.caps.update_channel)
+                });
             let webhooks = (channel.kind != ChannelKind::Voice).then(|| self.webhooks_section(cx));
             dialog = dialog
                 .body(
@@ -1167,6 +1267,7 @@ impl ChannelsTab {
                         .children(server_error(update_error.as_ref()))
                         .child(name)
                         .children(slowmode)
+                        .children(bitrate)
                         .children(webhooks),
                 )
                 .action(
@@ -1394,6 +1495,7 @@ impl ChannelsTab {
 impl Render for ChannelsTab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_edit_slowmode(window, cx);
+        self.sync_edit_bitrate(window, cx);
         let create_locked = (!self.caps.create_channel).then(|| needs("Create channels"));
         let create = locked_button(
             Button::new("channel-create", "Create Channel")

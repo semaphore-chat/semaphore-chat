@@ -27,6 +27,8 @@ pub struct ChannelRow {
     pub kind: ChannelKind,
     pub is_private: bool,
     pub position: i32,
+    /// A voice channel's own bitrate; `None`: each person's own quality.
+    pub voice_bitrate_kbps: Option<u32>,
     pub unread_count: u32,
     pub mention_count: u32,
     /// Who is in the channel, for a voice channel.

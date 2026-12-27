@@ -67,6 +67,7 @@ export class InstanceController {
       deviceLinkNotes: true,
       passwordSignIn: settings.passwordSignIn,
       deviceLinkSignIn: settings.deviceLinkSignIn,
+      encryptedDms: settings.encryptedDms,
       oidc: provider && {
         buttonText: provider.buttonText,
         autoLaunch: provider.autoLaunch,

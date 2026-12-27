@@ -122,7 +122,12 @@ pub struct ServerInfo {
     pub provider_support: bool,
     /// The server takes a clip the app made itself (`apiLevel` 2).
     pub clip_upload: bool,
+    /// Voice channels can set a bitrate (`apiLevel` 3).
+    pub voice_bitrate: bool,
 }
+
+/// The smallest `apiLevel` of a server whose voice channels can set a bitrate.
+const VOICE_BITRATE_API_LEVEL: i64 = 3;
 
 impl Default for ServerInfo {
     fn default() -> Self {
@@ -143,6 +148,7 @@ impl Default for ServerInfo {
             provider: None,
             provider_support: false,
             clip_upload: false,
+            voice_bitrate: false,
         }
     }
 }
@@ -196,6 +202,9 @@ impl ServerInfo {
             clip_upload: settings
                 .api_level
                 .is_some_and(|level| level >= super::CLIP_UPLOAD_API_LEVEL),
+            voice_bitrate: settings
+                .api_level
+                .is_some_and(|level| level >= VOICE_BITRATE_API_LEVEL),
         }
     }
 }

@@ -965,24 +965,9 @@ export class AuthService {
    *   from before sessions were listed by family id send that.
    */
   async revokeSession(userId: string, sessionId: string): Promise<boolean> {
-    const familyId = await this.databaseService.$transaction(async (tx) => {
-      // Serialized with refreshes (see session-lock.util)
-      await lockUserForSessionRevocation(tx, userId);
-      const token = await tx.refreshToken.findFirst({
-        // userId: a user can only revoke their own sessions
-        where: { userId, OR: [{ familyId: sessionId }, { id: sessionId }] },
-        select: { id: true, familyId: true },
-      });
-      if (!token) return undefined;
-
-      await tx.refreshToken.deleteMany({
-        where: token.familyId
-          ? { familyId: token.familyId, userId }
-          : { id: token.id, userId },
-      });
-      await this.deleteRevokedSessionPush(userId, token.familyId, tx);
-      return token.familyId;
-    });
+    const familyId = await this.databaseService.$transaction((tx) =>
+      this.revokeSessionInTransaction(tx, userId, sessionId),
+    );
     if (familyId === undefined) return false;
 
     if (familyId) {
@@ -997,6 +982,36 @@ export class AuthService {
   }
 
   /**
+   * The database part of revokeSession, for a caller whose own change must
+   * commit together with it. After the commit, revoke the session's access
+   * tokens and disconnect its sockets (SessionRevocationService).
+   * @returns The session's family id (null for a token from before token
+   *   families), or undefined if there is no such session
+   */
+  async revokeSessionInTransaction(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    sessionId: string,
+  ): Promise<string | null | undefined> {
+    // Serialized with refreshes (see session-lock.util)
+    await lockUserForSessionRevocation(tx, userId);
+    const token = await tx.refreshToken.findFirst({
+      // userId: a user can only revoke their own sessions
+      where: { userId, OR: [{ familyId: sessionId }, { id: sessionId }] },
+      select: { id: true, familyId: true },
+    });
+    if (!token) return undefined;
+
+    await tx.refreshToken.deleteMany({
+      where: token.familyId
+        ? { familyId: token.familyId, userId }
+        : { id: token.id, userId },
+    });
+    await this.deleteRevokedSessionPush(userId, token.familyId, tx);
+    return token.familyId;
+  }
+
+  /**
    * Revoke all sessions except the current one: delete their refresh tokens,
    * revoke the access tokens issued from them and disconnect their sockets.
    */
@@ -1005,42 +1020,8 @@ export class AuthService {
     currentTokenId: string,
   ): Promise<number> {
     const { count, otherFamilyIds } = await this.databaseService.$transaction(
-      async (tx) => {
-        // Serialized with refreshes (see session-lock.util)
-        await lockUserForSessionRevocation(tx, userId);
-        const current = await tx.refreshToken.findFirst({
-          where: { id: currentTokenId, userId },
-          select: { familyId: true },
-        });
-        const currentFamilyId = current?.familyId ?? null;
-
-        const others = await tx.refreshToken.findMany({
-          where: { userId, id: { not: currentTokenId } },
-          select: { familyId: true },
-        });
-        const familyIds = [
-          ...new Set(
-            others
-              .map((t) => t.familyId)
-              .filter((f): f is string => !!f && f !== currentFamilyId),
-          ),
-        ];
-
-        const result = await tx.refreshToken.deleteMany({
-          where: {
-            userId,
-            id: { not: currentTokenId },
-            OR: [{ familyId: { in: familyIds } }, { familyId: null }],
-          },
-        });
-        // All of them, including those from before subscriptions were tied
-        // to a session: "sign out everywhere else" is what you do when a
-        // device isn't yours any more. This device gives its own back
-        // afterwards (SessionsSettings, and usePushNotifications on mount):
-        // the others have no session to do so.
-        await tx.pushSubscription.deleteMany({ where: { userId } });
-        return { count: result.count, otherFamilyIds: familyIds };
-      },
+      (tx) =>
+        this.revokeAllOtherSessionsInTransaction(tx, userId, currentTokenId),
     );
 
     await this.sessionRevocationService.revokeSessions(
@@ -1050,5 +1031,57 @@ export class AuthService {
     );
 
     return count;
+  }
+
+  /**
+   * The database part of revokeAllOtherSessions, as
+   * revokeSessionInTransaction is for revokeSession.
+   * @param currentTokenId - The token whose session stays; without one,
+   *   every session ends
+   * @returns How many tokens went, and the sessions whose access tokens and
+   *   sockets are to be revoked after the commit
+   */
+  async revokeAllOtherSessionsInTransaction(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    currentTokenId: string | undefined,
+  ): Promise<{ count: number; otherFamilyIds: string[] }> {
+    // Serialized with refreshes (see session-lock.util)
+    await lockUserForSessionRevocation(tx, userId);
+    const current = currentTokenId
+      ? await tx.refreshToken.findFirst({
+          where: { id: currentTokenId, userId },
+          select: { familyId: true },
+        })
+      : null;
+    const currentFamilyId = current?.familyId ?? null;
+    const notCurrent = currentTokenId ? { id: { not: currentTokenId } } : {};
+
+    const others = await tx.refreshToken.findMany({
+      where: { userId, ...notCurrent },
+      select: { familyId: true },
+    });
+    const familyIds = [
+      ...new Set(
+        others
+          .map((t) => t.familyId)
+          .filter((f): f is string => !!f && f !== currentFamilyId),
+      ),
+    ];
+
+    const result = await tx.refreshToken.deleteMany({
+      where: {
+        userId,
+        ...notCurrent,
+        OR: [{ familyId: { in: familyIds } }, { familyId: null }],
+      },
+    });
+    // All of them, including those from before subscriptions were tied
+    // to a session: "sign out everywhere else" is what you do when a
+    // device isn't yours any more. This device gives its own back
+    // afterwards (SessionsSettings, and usePushNotifications on mount):
+    // the others have no session to do so.
+    await tx.pushSubscription.deleteMany({ where: { userId } });
+    return { count: result.count, otherFamilyIds: familyIds };
   }
 }

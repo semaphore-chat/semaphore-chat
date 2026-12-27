@@ -175,6 +175,10 @@ impl Inner {
                         publication.sid(),
                         participant.identity()
                     );
+                    // A republish after a reconnect, or one under way during a change.
+                    if publication.source() == TrackSource::Microphone {
+                        self.apply_mic_bitrate(room);
+                    }
                 }
                 RoomEvent::LocalTrackUnpublished {
                     publication,

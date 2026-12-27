@@ -55,5 +55,7 @@ export {
   type NewNotificationPayload,
   type NotificationReadPayload,
   type UserProfileUpdatedPayload,
+  type EeDevicePayload,
+  type EeListChangedPayload,
 } from './websocket-payloads';
 export * from './push-payloads';

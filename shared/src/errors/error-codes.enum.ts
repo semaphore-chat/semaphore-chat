@@ -110,6 +110,10 @@ export enum ErrorCode {
   /** The code ran out, was refused or closed, or never existed. */
   DEVICE_LINK_EXPIRED = 'DEVICE_LINK_EXPIRED',
 
+  // Encrypted direct messages
+  /** This server has encrypted direct messages switched off. */
+  E2EE_OFF = 'E2EE_OFF',
+
   // Custom invite links
   /** Another community has this name, or it is reserved. */
   CUSTOM_LINK_TAKEN = 'CUSTOM_LINK_TAKEN',

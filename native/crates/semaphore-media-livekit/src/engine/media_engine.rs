@@ -54,6 +54,10 @@ impl MediaEngine for LiveKitEngine {
         LiveKitEngine::set_deafened(self, deafened);
     }
 
+    fn set_channel_bitrate(&self, kbps: Option<u32>) {
+        LiveKitEngine::set_channel_bitrate(self, kbps);
+    }
+
     fn set_video_demands(&self, demands: Vec<VideoDemand>) {
         LiveKitEngine::set_video_demands(self, demands);
     }

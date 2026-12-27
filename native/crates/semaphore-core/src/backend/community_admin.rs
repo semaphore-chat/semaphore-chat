@@ -33,6 +33,9 @@ pub trait CommunityAdminBackend: Send + Sync {
     ) -> BackendResult<wire::ChannelDto> {
         Err(unsupported("creating a channel"))
     }
+    async fn channels_controller_find_one(&self, _id: String) -> BackendResult<wire::ChannelDto> {
+        Err(unsupported("reading a channel"))
+    }
     async fn channels_controller_update(
         &self,
         _id: String,

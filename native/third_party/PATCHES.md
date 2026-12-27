@@ -65,6 +65,14 @@ Marked `Semaphore patch`. Drop it when `livekit` has upstream's
 |---|---|---|
 | `src/rtc_engine/rtc_session.rs` | `publisher_negotiation_needed` marks a retry only while `task_running`, decided under the state lock, and the negotiation task clears `task_running` under that lock as it sets `Idle`. With the test hooks, `negotiation_gap::set` (exported in `rtc_engine/mod.rs`) holds the finished task back | Upstream [livekit/rust-sdks#1748](https://github.com/livekit/rust-sdks/issues/1748): the state went to `Idle` before `task_running` was cleared, so a request in between was parked in `PendingRetry` and never run. That session then published nothing more: a share or camera looked live to its owner and nobody else saw it ([#1601](https://github.com/semaphore-chat/semaphore-chat/issues/1601)). `tests/negotiation_race.rs` (run by `proof/test-voice.sh`, also in PR CI) widens the gap and fails without the fix |
 
+### Ours: a published track's audio bitrate
+
+Marked `Semaphore patch`.
+
+| File | Change | Why |
+|---|---|---|
+| `src/room/publication/local.rs` | `LocalTrackPublication::set_audio_max_bitrate`: sets the sender's `maxBitrate` in place and the publish options a full reconnect republishes with | A voice channel's bitrate can change during a call. The SDK exposes neither the sender nor the options, and republishing would drop the sound. `tests/mic_bitrate.rs` measures what is sent |
+
 ### Ours: backup codecs
 
 Marked `Semaphore patch`. livekit-client's `backupCodec`, which 0.10.1 doesn't have: a track
