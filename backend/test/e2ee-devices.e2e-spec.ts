@@ -1080,6 +1080,337 @@ describe('Encrypted DMs: devices and lists (e2e)', () => {
     });
   });
 
+  describe('older device lists', () => {
+    it('stores an older list without touching devices, sessions or notes, and shows both in order', async () => {
+      await enableEncryptedDms();
+      await dmWithBob();
+      const generation = now();
+      const newestDevice = createDevice();
+      const newest = new TestListBuilder(aliceId, generation)
+        .first(newestDevice)
+        .build();
+      await postList(alice, newest).expect(200);
+      await registerDevice(alice, newestDevice).expect(200);
+
+      const oldDevice = createDevice();
+      const older = new TestListBuilder(aliceId, generation - 1)
+        .first(newestDevice)
+        .add(newestDevice, oldDevice)
+        .remove(newestDevice, oldDevice)
+        .remove(newestDevice, newestDevice)
+        .build();
+      await db.e2eeHandover.create({
+        data: {
+          userId: aliceId,
+          deviceId: oldDevice.id,
+          note: Uint8Array.from([1, 2, 3]),
+        },
+      });
+      const devicesBefore = await db.e2eeDevice.findMany({
+        where: { userId: aliceId },
+        orderBy: { id: 'asc' },
+      });
+      const sessionsBefore = await db.refreshToken.findMany({
+        where: { userId: aliceId },
+        orderBy: { id: 'asc' },
+      });
+      const notesBefore = await db.e2eeHandover.findMany({
+        where: { userId: aliceId },
+        orderBy: { deviceId: 'asc' },
+      });
+
+      const stored = await postList(alice, older).expect(200);
+
+      expect(stored.body).toEqual({
+        userId: aliceId,
+        generation,
+        number: 1,
+        head: b64(newest.head),
+        sessionUnknown: [],
+      });
+      expect(
+        await db.e2eeDevice.findMany({
+          where: { userId: aliceId },
+          orderBy: { id: 'asc' },
+        }),
+      ).toEqual(devicesBefore);
+      expect(
+        await db.refreshToken.findMany({
+          where: { userId: aliceId },
+          orderBy: { id: 'asc' },
+        }),
+      ).toEqual(sessionsBefore);
+      expect(
+        await db.e2eeHandover.findMany({
+          where: { userId: aliceId },
+          orderBy: { deviceId: 'asc' },
+        }),
+      ).toEqual(notesBefore);
+      expect(await alive(alice)).toBe(200);
+
+      const me = await getMe(alice);
+      expect(me.lists).toEqual([
+        {
+          userId: aliceId,
+          generation: generation - 1,
+          number: older.number,
+          entries: b64(older.bytes),
+          head: b64(older.head),
+          identity: b64(older.identity),
+        },
+        {
+          userId: aliceId,
+          generation,
+          number: newest.number,
+          entries: b64(newest.bytes),
+          head: b64(newest.head),
+          identity: b64(newest.identity),
+        },
+      ]);
+      const friend = await as(bob)
+        .get(`/api/e2ee/lists?userIds=${aliceId}`)
+        .expect(200);
+      expect(
+        (friend.body as Array<{ generation: number; head: string }>).map(
+          (row) => [row.generation, row.head],
+        ),
+      ).toEqual([
+        [generation - 1, b64(older.head)],
+        [generation, b64(newest.head)],
+      ]);
+    });
+
+    it('answers a repeat or beginning with the newest head, extends a longer one, and refuses a fork', async () => {
+      await enableEncryptedDms();
+      const generation = now();
+      const newestDevice = createDevice();
+      const newest = new TestListBuilder(aliceId, generation)
+        .first(newestDevice)
+        .build();
+      await postList(alice, newest).expect(200);
+      const oldA = createDevice();
+      const oldB = createDevice();
+      const oldC = createDevice();
+      const oldBase = new TestListBuilder(aliceId, generation - 1)
+        .first(oldA)
+        .add(oldA, oldB)
+        .build();
+      await postList(alice, oldBase).expect(200);
+      const expected = {
+        userId: aliceId,
+        generation,
+        number: 1,
+        head: b64(newest.head),
+        sessionUnknown: [],
+      };
+
+      const repeat = await postList(alice, oldBase).expect(200);
+      expect(repeat.body).toEqual(expected);
+
+      const beginning = new TestListBuilder(aliceId, generation - 1)
+        .first(oldA)
+        .build();
+      const short = await postList(alice, beginning).expect(200);
+      expect(short.body).toEqual(expected);
+
+      const longer = new TestListBuilder(aliceId, generation - 1)
+        .first(oldA)
+        .add(oldA, oldB)
+        .add(oldA, oldC)
+        .build();
+      const grown = await postList(alice, longer).expect(200);
+      expect(grown.body).toEqual(expected);
+
+      const forked = new TestListBuilder(aliceId, generation - 1)
+        .first(oldA)
+        .add(oldA, createDevice())
+        .build();
+      const fork = await postList(alice, forked);
+      expect(fork.status).toBe(409);
+      expect(fork.body).toMatchObject({
+        errorCode: ErrorCode.CONFLICT,
+        userId: aliceId,
+        generation: generation - 1,
+        number: 3,
+        head: b64(longer.head),
+      });
+
+      const me = await getMe(alice);
+      expect(me.lists.map((row) => row.generation)).toEqual([
+        generation - 1,
+        generation,
+      ]);
+      expect(me.lists[0]).toMatchObject({
+        generation: generation - 1,
+        number: 3,
+        entries: b64(longer.bytes),
+        head: b64(longer.head),
+      });
+      expect(me.lists[1]).toMatchObject({
+        generation,
+        number: 1,
+        head: b64(newest.head),
+      });
+      const devices = await db.e2eeDevice.findMany({
+        where: { userId: aliceId },
+      });
+      expect(devices).toHaveLength(1);
+      expect(devices[0]).toMatchObject({
+        id: newestDevice.id,
+        role: 1,
+        status: 'LISTED',
+      });
+    });
+
+    it('accepts an older list as the fiftieth and refuses the next with E2EE_LISTS_FULL', async () => {
+      await enableEncryptedDms();
+      const generation = now();
+      const newest = new TestListBuilder(aliceId, generation)
+        .first(createDevice())
+        .build();
+      await postList(alice, newest).expect(200);
+      await db.e2eeDeviceList.createMany({
+        data: Array.from({ length: 48 }, (_, index) => ({
+          userId: aliceId,
+          generation: BigInt(generation - 3 - index),
+          entries: Uint8Array.from([1]),
+          number: 0n,
+          head: new Uint8Array(40),
+          identity: new Uint8Array(32),
+        })),
+      });
+
+      const fiftieth = new TestListBuilder(aliceId, generation - 1)
+        .first(createDevice())
+        .build();
+      const accepted = await postList(alice, fiftieth).expect(200);
+      expect(accepted.body).toMatchObject({
+        userId: aliceId,
+        generation,
+        number: 1,
+        head: b64(newest.head),
+        sessionUnknown: [],
+      });
+      expect(
+        await db.e2eeDeviceList.count({ where: { userId: aliceId } }),
+      ).toBe(50);
+
+      const refused = new TestListBuilder(aliceId, generation - 2)
+        .first(createDevice())
+        .build();
+      const full = await postList(alice, refused);
+      expect(full.status).toBe(409);
+      expect(full.body).toMatchObject({
+        errorCode: ErrorCode.E2EE_LISTS_FULL,
+      });
+      expect(
+        await db.e2eeDeviceList.count({ where: { userId: aliceId } }),
+      ).toBe(50);
+
+      // Starting over is not held back by the lists kept
+      const next = new TestListBuilder(aliceId, generation + 1)
+        .first(createDevice())
+        .build();
+      await postList(alice, next, { password }).expect(200);
+    });
+
+    it('stores two older lists posted at the same moment', async () => {
+      await enableEncryptedDms();
+      const second = await newAliceSession();
+      const generation = now();
+      const newest = new TestListBuilder(aliceId, generation)
+        .first(createDevice())
+        .build();
+      await postList(alice, newest).expect(200);
+      const olderA = new TestListBuilder(aliceId, generation - 1)
+        .first(createDevice())
+        .build();
+      const olderB = new TestListBuilder(aliceId, generation - 2)
+        .first(createDevice())
+        .build();
+
+      const [first, other] = await Promise.all([
+        postList(alice, olderA),
+        postList(second, olderB),
+      ]);
+
+      expect(first.status).toBe(200);
+      expect(other.status).toBe(200);
+      for (const response of [first, other]) {
+        expect(response.body).toMatchObject({
+          userId: aliceId,
+          generation,
+          number: 1,
+          head: b64(newest.head),
+          sessionUnknown: [],
+        });
+      }
+      const rows = await db.e2eeDeviceList.findMany({
+        where: { userId: aliceId },
+        orderBy: { generation: 'asc' },
+      });
+      expect(
+        rows.map((row) => [Number(row.generation), Number(row.number)]),
+      ).toEqual([
+        [generation - 2, 1],
+        [generation - 1, 1],
+        [generation, 1],
+      ]);
+    });
+  });
+
+  describe('entries that remove and add at once', () => {
+    it('removes an old recovery key and adds a new one in one request', async () => {
+      await enableEncryptedDms();
+      const generation = now();
+      const app = createDevice();
+      const oldRecovery = createDevice();
+      const newRecovery = createDevice();
+      const builder = new TestListBuilder(aliceId, generation).first(app);
+      await postList(alice, builder.build()).expect(200);
+      const identity = builder.build().identity;
+      builder.add(app, oldRecovery, 2);
+      await postEntries(alice, aliceId, generation, 2, [
+        builder.entries[1],
+      ]).expect(200);
+      builder.remove(app, oldRecovery);
+      builder.add(app, newRecovery, 2);
+
+      const added = await postEntries(alice, aliceId, generation, 3, [
+        builder.entries[2],
+        builder.entries[3],
+      ]).expect(200);
+
+      const list = builder.build();
+      expect(added.body).toMatchObject({
+        userId: aliceId,
+        generation,
+        number: 4,
+        head: b64(list.head),
+        sessionUnknown: [],
+      });
+      const rows = await db.e2eeDevice.findMany({
+        where: { userId: aliceId },
+        orderBy: { id: 'asc' },
+      });
+      expect(rows).toHaveLength(3);
+      expect(rows.find((row) => row.id === app.id)).toMatchObject({
+        role: 1,
+        status: 'LISTED',
+      });
+      const oldRow = rows.find((row) => row.id === oldRecovery.id);
+      const newRow = rows.find((row) => row.id === newRecovery.id);
+      expect(oldRow).toMatchObject({ role: 2, status: 'REMOVED' });
+      expect(newRow).toMatchObject({ role: 2, status: 'LISTED' });
+      expect(Array.from(oldRow!.consent!)).toEqual(
+        Array.from(oldRecovery.consentFor(aliceId, identity, 2)),
+      );
+      expect(Array.from(newRow!.consent!)).toEqual(
+        Array.from(newRecovery.consentFor(aliceId, identity, 2)),
+      );
+    });
+  });
+
   describe('a whole list with a removal in it', () => {
     it('removes like added entries do, and the key stays removed', async () => {
       await enableEncryptedDms();

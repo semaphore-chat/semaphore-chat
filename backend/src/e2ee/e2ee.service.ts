@@ -26,6 +26,7 @@ import {
 } from './e2ee-lock.util';
 import {
   E2EE_GENERATION_AHEAD_SECONDS,
+  E2EE_MAX_LISTS,
   E2EE_MAX_WAITING_DEVICES,
   type EeDeviceStatusValue,
 } from './e2ee.constants';
@@ -38,7 +39,11 @@ import {
   EeMeResponseDto,
   RegisterEeDeviceDto,
 } from './e2ee.dto';
-import { e2eeOffException, listConflictException } from './e2ee.errors';
+import {
+  e2eeOffException,
+  listConflictException,
+  listsFullException,
+} from './e2ee.errors';
 
 const SUITE_DEVICE = 1;
 const ROLE_APP = 1;
@@ -112,6 +117,17 @@ function listToDto(row: {
     entries: e2ee.bytesToBase64Url(row.entries),
     head: e2ee.bytesToBase64Url(row.head),
     identity: e2ee.bytesToBase64Url(row.identity),
+  };
+}
+
+function listCreateData(userId: string, list: e2ee.DeviceList) {
+  return {
+    userId,
+    generation: BigInt(list.generation),
+    entries: Uint8Array.from(list.bytes),
+    number: BigInt(list.head.number),
+    head: Uint8Array.from(e2ee.headBytes(list.head)),
+    identity: Uint8Array.from(list.identity),
   };
 }
 
@@ -497,6 +513,10 @@ export class E2eeService {
         ? await this.lockedList(user, listRow, known)
         : null;
 
+      if (stored !== null && candidate.generation < stored.generation) {
+        return this.storeOlderList(tx, user, userId, stored, candidate);
+      }
+
       if (stored !== null) {
         switch (e2ee.compareLists(stored, candidate).result) {
           case 'Same':
@@ -532,14 +552,7 @@ export class E2eeService {
       }
 
       await tx.e2eeDeviceList.create({
-        data: {
-          userId,
-          generation: BigInt(candidate.generation),
-          entries: Uint8Array.from(candidate.bytes),
-          number: BigInt(candidate.head.number),
-          head: Uint8Array.from(e2ee.headBytes(candidate.head)),
-          identity: Uint8Array.from(candidate.identity),
-        },
+        data: listCreateData(userId, candidate),
       });
       const startedOver = stored !== null;
       const transitions = await this.applyEntries(
@@ -675,6 +688,51 @@ export class E2eeService {
       `Dropped ${drop.length} waiting device(s) whose session is gone`,
     );
     return drop.length;
+  }
+
+  /**
+   * Store a list older than the newest, or extend its stored row. It changes
+   * no device rows, sessions, handover notes or events; the answer stays the
+   * newest list's head.
+   */
+  private async storeOlderList(
+    tx: Prisma.TransactionClient,
+    user: e2ee.UserId,
+    userId: string,
+    newest: e2ee.DeviceList,
+    candidate: e2ee.DeviceList,
+  ): Promise<ListWriteOutcome> {
+    const row = await tx.e2eeDeviceList.findUnique({
+      where: {
+        userId_generation: {
+          userId,
+          generation: BigInt(candidate.generation),
+        },
+      },
+    });
+    if (!row) {
+      const kept = await tx.e2eeDeviceList.count({ where: { userId } });
+      if (kept >= E2EE_MAX_LISTS) throw listsFullException();
+      await tx.e2eeDeviceList.create({
+        data: listCreateData(userId, candidate),
+      });
+      return unchanged(userId, newest);
+    }
+    const stored = await this.readStoredList(user, row.entries);
+    switch (e2ee.compareLists(stored, candidate).result) {
+      case 'Same':
+      case 'Shorter':
+        return unchanged(userId, newest);
+      case 'Longer':
+        await this.updateList(tx, row.id, candidate);
+        return unchanged(userId, newest);
+      case 'DifferentUsers':
+        throw new BadRequestException('Not this user');
+      case 'Fork':
+      case 'Old':
+      case 'StartedOver':
+        throw listConflictException(userId, stored.generation, stored.head);
+    }
   }
 
   private async updateList(

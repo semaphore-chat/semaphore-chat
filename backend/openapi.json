@@ -22475,7 +22475,8 @@
           "E2EE_OFF",
           "CUSTOM_LINK_TAKEN",
           "CUSTOM_LINK_NO_SIGN_UP",
-          "E2EE_KEY_STALE"
+          "E2EE_KEY_STALE",
+          "E2EE_LISTS_FULL"
         ]
       },
       "SendAckErrorDto": {

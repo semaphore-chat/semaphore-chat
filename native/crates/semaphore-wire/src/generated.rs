@@ -324,6 +324,7 @@ pub mod enums {
             CustomLinkTaken = "CUSTOM_LINK_TAKEN",
             CustomLinkNoSignUp = "CUSTOM_LINK_NO_SIGN_UP",
             E2EeKeyStale = "E2EE_KEY_STALE",
+            E2EeListsFull = "E2EE_LISTS_FULL",
         }
     }
 
