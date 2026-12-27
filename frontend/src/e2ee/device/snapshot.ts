@@ -1,5 +1,5 @@
 /** What the screens may read of this browser's device. Nothing secret is in it. */
-import type { Answer, Tell } from '../rules';
+import type { Answer, Point, Seen, Tell } from '../rules';
 
 export type E2eePhase =
   /** The engine does not run: the server has encrypted chats off, or nobody is signed in. */
@@ -51,6 +51,35 @@ export interface E2eeTell {
   readonly what: Tell;
 }
 
+/** A line in a chat: that encryption was turned on or off. */
+export interface RecordLine {
+  readonly number: number;
+  /** `off_ignored`: a device that is no longer in use tried to turn it off. */
+  readonly kind: 'on' | 'off' | 'off_ignored';
+  readonly user: string;
+  readonly device: string;
+  /** The server's word, only for placing the line; the order is by `number`. */
+  readonly at: string | null;
+}
+
+/** What the screens may know of a chat. No text, no key. */
+export interface ChatView {
+  readonly mode: 'readable' | 'encrypted' | 'asked';
+  /** While `asked`: who turned it off, and the record the question is about. */
+  readonly asked: { readonly user: string; readonly device: string; readonly record: Point } | null;
+  readonly turning: 'on' | 'off' | null;
+  /** This device can't tell yet whether the chat is encrypted. */
+  readonly finishing: boolean;
+  /** What a send from a screen drawn with this view carries. */
+  readonly seen: Seen;
+  readonly lines: readonly RecordLine[];
+  /** How often each of the two started over, where they did. */
+  readonly restarts: readonly { readonly user: string; readonly count: number }[];
+  readonly nobodyCanRead: boolean;
+  /** The records were read since this connection began. */
+  readonly checked: boolean;
+}
+
 /** The answer to a tap: the rules', or how carrying it out went. */
 export type TapAnswer =
   | Answer
@@ -75,6 +104,12 @@ export interface E2eeSnapshot {
   readonly lastingStorage: boolean | null;
   /** In a follower: what the tab that does the work last said. */
   readonly leader: E2eeSnapshot | null;
+  /** Only the chats the state knows. */
+  readonly chats: Readonly<Record<string, ChatView>>;
+  /** The number of the stored state: a follower reads the record again when it moves. */
+  readonly saves: number;
+  /** In a follower: the tab that does the work did not answer; asked again when it can. */
+  readonly unanswered: boolean;
 }
 
 export const OFF_SNAPSHOT: E2eeSnapshot = Object.freeze({
@@ -87,4 +122,7 @@ export const OFF_SNAPSHOT: E2eeSnapshot = Object.freeze({
   startingOver: false,
   lastingStorage: null,
   leader: null,
+  chats: {},
+  saves: 0,
+  unanswered: false,
 });

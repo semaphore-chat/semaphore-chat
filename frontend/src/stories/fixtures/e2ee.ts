@@ -34,6 +34,9 @@ export function e2eeSnapshot(more: Partial<E2eeSnapshot> = {}): E2eeSnapshot {
     startingOver: false,
     lastingStorage: true,
     leader: null,
+    chats: {},
+    saves: 1,
+    unanswered: false,
     ...more,
   };
 }
@@ -98,6 +101,10 @@ export function createFakeE2ee(snapshot: E2eeSnapshot, { answer = { type: 'none'
       return result?.type === 'none' ? { type: 'done' } : result;
     },
     sendHistory: (device) => tap(['history', device]),
+    turn: (chat, withUser, on) => tap(['turn', chat, withUser, on]),
+    cancelTurn: (chat, withUser) => tap(['cancelTurn', chat, withUser]),
+    writeReadable: (chat, withUser, record) => tap(['writeReadable', chat, withUser, record]),
+    openChat: (chat, withUser) => void taps.push(['openChat', chat, withUser]),
     startOver: async (proof) => {
       taps.push(['startOver', proof]);
       if (proof === null) return { type: 'needs_proof', warn: warn };

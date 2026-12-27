@@ -7,12 +7,16 @@
  */
 import { createContext, useContext, useSyncExternalStore } from 'react';
 import {
+  e2eeCancelTurn,
   e2eeDismiss,
   e2eeNo,
+  e2eeOpenChat,
   e2eeRemove,
   e2eeSendHistory,
   e2eeSignOut,
   e2eeStartOver,
+  e2eeTurn,
+  e2eeWriteReadable,
   e2eeYes,
   getE2eeSnapshot,
   subscribeE2ee,
@@ -21,7 +25,7 @@ import {
 import { MAX_ACTIVE_APPS } from '../e2ee/rules';
 import { getAccessTokenUserId } from '../utils/tokenService';
 
-export type { E2eeSnapshot, E2eeWaiting, ListProof, TapAnswer } from '../e2ee/device';
+export type { ChatView, E2eeSnapshot, E2eeWaiting, ListProof, RecordLine, TapAnswer } from '../e2ee/device';
 
 /** What this tab remembers about one user until it is reloaded. */
 export class QuestionMemory {
@@ -82,6 +86,10 @@ export interface E2eeSource {
   remove: typeof e2eeRemove;
   sendHistory: typeof e2eeSendHistory;
   startOver: typeof e2eeStartOver;
+  turn: typeof e2eeTurn;
+  cancelTurn: typeof e2eeCancelTurn;
+  writeReadable: typeof e2eeWriteReadable;
+  openChat: typeof e2eeOpenChat;
   memory: QuestionMemory;
 }
 
@@ -98,6 +106,10 @@ const ENGINE: E2eeSource = {
   remove: e2eeRemove,
   sendHistory: e2eeSendHistory,
   startOver: e2eeStartOver,
+  turn: e2eeTurn,
+  cancelTurn: e2eeCancelTurn,
+  writeReadable: e2eeWriteReadable,
+  openChat: e2eeOpenChat,
   get memory() {
     const user = getAccessTokenUserId();
     if (user !== null && user !== rememberedFor) {

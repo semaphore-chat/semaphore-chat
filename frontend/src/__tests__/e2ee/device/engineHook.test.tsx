@@ -6,6 +6,8 @@ import { ServerEvents } from '@semaphore-chat/shared';
 import * as sdk from '../../../api-client/sdk.gen';
 import { e2eeNudge, e2eeYes, getE2eeSnapshot, startE2ee } from '../../../e2ee/device';
 import { useE2eeEngine } from '../../../hooks/useE2eeEngine';
+import { DeviceEngine } from '../../../e2ee/device/engine';
+import { DeviceStore } from '../../../e2ee/device/store';
 import { fakeLocks, USER } from './fakes';
 
 const settings = vi.hoisted(() => ({ value: undefined as { encryptedDms?: boolean } | undefined }));
@@ -42,6 +44,7 @@ vi.mock('../../../api-client/sdk.gen', () => {
     e2EeControllerRegisterDevice: down(),
     e2EeKeysControllerGetHandover: down(),
     e2EeKeysControllerPutHandover: down(),
+    e2EeRecordsControllerGetRecords: down(),
   };
 });
 
@@ -110,6 +113,44 @@ describe('useE2eeEngine', () => {
     e2eeNudge();
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(me.mock.calls.length).toBe(before);
+    hook.unmount();
+  });
+});
+
+describe('a browser that keeps chats', () => {
+  /** A record this app can't read: it may hold encrypted chats. */
+  const keep = () => new DeviceStore(() => factory).put(USER, 'not json', 1, 0);
+
+  it('runs the engine although the server says encryption is off', async () => {
+    await keep();
+    settings.value = { encryptedDms: false };
+    const hook = renderHook(() => useE2eeEngine());
+    await waitFor(() => expect(getE2eeSnapshot().phase).toBe('unreadable'));
+    hook.unmount();
+    expect(getE2eeSnapshot().phase).toBe('off');
+  });
+
+  it('waits for the setting to be read', async () => {
+    await keep();
+    opened.mockClear();
+    const hook = renderHook(() => useE2eeEngine());
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect([opened.mock.calls.length, getE2eeSnapshot().phase]).toEqual([0, 'off']);
+    hook.unmount();
+  });
+
+  it('reads a chat again when its records changed, and after a reconnect', async () => {
+    settings.value = { encryptedDms: true };
+    const changed = vi.spyOn(DeviceEngine.prototype, 'recordsChanged');
+    const reconnected = vi.spyOn(DeviceEngine.prototype, 'reconnected');
+    const resumed = vi.spyOn(DeviceEngine.prototype, 'resume');
+    const hook = renderHook(() => useE2eeEngine());
+    events.get(ServerEvents.DM_ENCRYPTION_CHANGED)!({ directMessageGroupId: 'chat' });
+    socket.handlers.get('connect')!();
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(changed).toHaveBeenCalledWith('chat');
+    expect(reconnected).toHaveBeenCalledTimes(1);
+    expect(resumed).toHaveBeenCalledTimes(1);
     hook.unmount();
   });
 });
