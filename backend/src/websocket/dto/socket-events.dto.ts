@@ -570,6 +570,22 @@ export class UserProfileUpdatedPayloadDto {
   bio: string | null;
 }
 
+/**
+ * E2EE_DEVICE_WAITING and E2EE_DEVICE_ADDED: one of your own devices became
+ * waiting for approval or was added to your list. Ids only, never keys.
+ */
+export class EeDevicePayloadDto {
+  deviceId: string;
+}
+
+/**
+ * E2EE_LIST_CHANGED: someone you share a DM with changed their device list.
+ * Ids only, never keys or entries.
+ */
+export class EeListChangedPayloadDto {
+  userId: string;
+}
+
 /** PRESENCE_ONLINE: `idle` when the client is connecting while idle. */
 export class PresenceOnlineDto {
   @ApiPropertyOptional()

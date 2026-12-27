@@ -18,7 +18,11 @@ const FLOW_PREFIX = 'auth:oidc-flow:';
 export type OidcFlowPurpose = 'signIn' | 'link' | 'confirm';
 
 /** What a finished attempt can prove "it's me" for. */
-export const OIDC_PROOF_PURPOSES = ['approveApp', 'makeCode'] as const;
+export const OIDC_PROOF_PURPOSES = [
+  'approveApp',
+  'makeCode',
+  'e2eeList',
+] as const;
 export type OidcProofPurpose = (typeof OIDC_PROOF_PURPOSES)[number];
 
 /**

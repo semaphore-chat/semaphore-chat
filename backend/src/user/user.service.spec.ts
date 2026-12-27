@@ -60,6 +60,7 @@ function instanceSettings(
     vapidSubject: null,
     passwordSignIn: true,
     deviceLinkSignIn: true,
+    encryptedDms: false,
   };
 }
 

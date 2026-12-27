@@ -84,6 +84,9 @@ export type MockDatabaseService = {
   messageAttachment: MockPrismaModel;
   instanceInviteUsage: MockPrismaModel;
   instanceInviteDefaultCommunity: MockPrismaModel;
+  // Encrypted DMs
+  e2eeDeviceList: MockPrismaModel;
+  e2eeDevice: MockPrismaModel;
 
   // Prisma client methods
   $connect: jest.Mock;
@@ -165,6 +168,9 @@ export function createMockDatabase(): MockDatabaseService {
     messageAttachment: createMockPrismaModel(),
     instanceInviteUsage: createMockPrismaModel(),
     instanceInviteDefaultCommunity: createMockPrismaModel(),
+    // Encrypted DMs
+    e2eeDeviceList: createMockPrismaModel(),
+    e2eeDevice: createMockPrismaModel(),
 
     // Prisma client methods
     $connect: jest.fn().mockResolvedValue(undefined),

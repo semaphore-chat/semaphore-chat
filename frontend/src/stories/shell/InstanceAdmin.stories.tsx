@@ -295,6 +295,7 @@ const SETTINGS: InstanceSettingsResponseDto = {
   vapidSubject: null,
   passwordSignIn: true,
   deviceLinkSignIn: true,
+  encryptedDms: false,
 };
 
 const statsHandler = (overrides: Record<string, unknown> = {}): HttpHandler =>
