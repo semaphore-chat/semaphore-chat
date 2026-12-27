@@ -25,6 +25,7 @@ import {
   type SoundboardStatus,
 } from '../../../../data/soundboard';
 import { ENTRANCE_TITLE } from '../../../../data/entranceSound';
+import { useHasOwnEntrance } from '../../../../data/entranceSound';
 
 export interface RoomSoundboardViewProps {
   status: SoundboardStatus;
@@ -136,19 +137,21 @@ export interface RoomSoundboardProps {
   communityId: string;
   /** The board is on screen: its sounds are fetched then. A room overlay mounts it only while open. */
   open?: boolean;
+  /** Offered only where you have an entrance sound to pick (`useHasOwnEntrance`). */
   onEntranceSound?(): void;
 }
 
 export function RoomSoundboard({ communityId, open = true, onEntranceSound }: RoomSoundboardProps): JSX.Element {
   const { status, sounds, play, retry } = useSoundboard(communityId, open);
   const board = useSoundboardBoard();
+  const hasEntrance = useHasOwnEntrance(communityId);
   return (
     <RoomSoundboardView
       status={status}
       sounds={sounds}
       play={play}
       retry={retry}
-      onEntranceSound={onEntranceSound}
+      onEntranceSound={hasEntrance ? onEntranceSound : undefined}
       {...board}
     />
   );

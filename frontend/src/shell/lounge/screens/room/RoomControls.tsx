@@ -34,7 +34,6 @@ import { MicControl, MicNotice } from '../../pieces/call/MicControl';
 import { RoomOverlay } from './RoomOverlay';
 import { RoomSoundboard } from './RoomSoundboard';
 import { useEntranceSoundDialog } from '../../pieces/community/useEntranceSoundDialog';
-import { useHasOwnEntrance } from '../../../../data/entranceSound';
 import { RoomVoiceSettings } from './RoomVoiceSettings';
 import { retryableLazy } from '../../pieces/retryableLazy';
 import { CaptureUnavailable } from '../../pieces/replay/unavailable';
@@ -349,7 +348,6 @@ export function RoomControls({
   const communityId =
     model !== null && model.place.kind === 'channel' && soundboardAvailable(model) ? model.place.communityId : null;
   const entrance = useEntranceSoundDialog(communityId);
-  const hasEntrance = useHasOwnEntrance(communityId);
   const openSoundboard = (anchor: HTMLElement | null) => {
     setSoundboardAnchor(anchor);
     setSoundboardOpen(true);
@@ -442,14 +440,10 @@ export function RoomControls({
           <RoomSoundboard
             communityId={communityId}
             open={soundboardOpen}
-            onEntranceSound={
-              hasEntrance
-                ? () => {
-                    setSoundboardOpen(false);
-                    entrance.open();
-                  }
-                : undefined
-            }
+            onEntranceSound={() => {
+              setSoundboardOpen(false);
+              entrance.open();
+            }}
           />
         </RoomOverlay>
       )}

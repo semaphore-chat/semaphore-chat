@@ -6,7 +6,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 
-const m = vi.hoisted(() => ({ useSoundboard: vi.fn() }));
+const m = vi.hoisted(() => ({ useSoundboard: vi.fn(), hasEntrance: true }));
+vi.mock('../../../data/entranceSound', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../data/entranceSound')>()),
+  useHasOwnEntrance: () => m.hasEntrance,
+}));
 vi.mock('../../../data/soundboard', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../data/soundboard')>()),
   useSoundboard: m.useSoundboard,
@@ -121,6 +125,15 @@ describe('RoomSoundboard', () => {
     await user.click(await screen.findByRole('button', { name: 'Airhorn' }));
     expect(m.useSoundboard.mock.results[0].value.play).toHaveBeenCalledWith(expect.objectContaining({ fileId: 'f-0' }));
     await waitFor(() => expect(screen.getByRole('group', { name: 'Sounds' })).toBeInTheDocument());
+  });
+});
+
+describe('RoomSoundboard and the entrance sound', () => {
+  it.each([true, false])('offers it only where you have one to pick (%s)', (has) => {
+    m.hasEntrance = has;
+    m.useSoundboard.mockReturnValue({ status: 'ready', sounds: SOUNDS, play: vi.fn(), retry: vi.fn() });
+    renderWithKit(<RoomSoundboard communityId="c-1" open onEntranceSound={vi.fn()} />);
+    expect(screen.queryByRole('button', { name: 'Entrance sound' }) !== null).toBe(has);
   });
 });
 
