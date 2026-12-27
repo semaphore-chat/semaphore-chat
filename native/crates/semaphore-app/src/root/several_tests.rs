@@ -1414,3 +1414,63 @@ fn each_server_is_told_of_the_voices_held_from_its_own_call(cx: &mut TestAppCont
     assert!(replays.keeps(&second));
     until(cx, &rig, "saved", |_, _| out.exists());
 }
+
+#[gpui_kit::test]
+fn a_dialog_names_and_loses_voices_by_its_own_servers_call(cx: &mut TestAppContext) {
+    let two = two();
+    two.a.hold_responses(CONNECTION, Some(HELD));
+    two.b.hold_responses(CONNECTION, Some(HELD));
+    let (rig, fake, replays) = both_recording(cx, &two);
+    let (a, b) = two.ids.clone();
+    let (first, second) = cores(cx, &rig, &two);
+    join(cx, &two, &rig, &first, false);
+    fake.share(3);
+    replays.wake();
+    until(cx, &rig, "told to the first", |_, _| replays.keeps(&first));
+    // Someone the first server's call has. The second server has no call to name them from.
+    until(cx, &rig, "someone", |_, _| {
+        !first.voice().participants.is_empty()
+    });
+    let person = first.voice().participants.remove(0);
+    let name = person.user.display_name.unwrap_or(person.user.username);
+    fake.push_sound(semaphore_replay::Track::Person(person.identity.clone()), 3);
+    assert!(second.voice().participants.is_empty());
+
+    cx.update_window(rig.window, |_, window, cx| {
+        rig.root.update(cx, |root, cx| {
+            root.voice_request(VoiceRequest::OpenCapture, window, cx)
+        });
+    })
+    .expect("window");
+    until(cx, &rig, "the dialog", |root, cx| {
+        capture_open(root, &a, cx)
+    });
+    let dialog = rig.root.update(cx, |root, cx| {
+        root.server_root.read(cx).capture_dialog().expect("open")
+    });
+    // No preview player: it runs on a thread of its own.
+    cx.update(|cx| dialog.update(cx, |dialog, cx| dialog.set_players(None, cx)));
+    // The dialog looks every half second: time passes until it says `done`.
+    let look_until =
+        |cx: &mut TestAppContext,
+         what: &str,
+         done: &dyn Fn(&semaphore_ui::replay::CaptureReplayDialog) -> bool| {
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while !cx.update(|cx| done(dialog.read(cx))) {
+                assert!(Instant::now() < deadline, "timed out: {what}");
+                cx.executor().advance_clock(Duration::from_millis(500));
+                settle(cx, &rig);
+            }
+        };
+    look_until(cx, "their name", &|dialog| {
+        dialog.sound_notes().voices.as_deref() == Some(name.as_str())
+    });
+
+    // Looking at the other server changes nothing about whose call it is.
+    show(cx, &rig, &b);
+    fake.refuse(&person.identity);
+    let line = semaphore_core::wording::voices_removed(&[name.as_str()]);
+    look_until(cx, "the line", &|dialog| {
+        dialog.voices_removed() == Some(line.as_str())
+    });
+}

@@ -10,7 +10,7 @@
 
 use super::model::{self, BufferStatus, Choices, DEFAULT_PRESET};
 use super::picker::{Picker, confirmed};
-use super::trim::sound::{SoundChoices, SoundRows, SoundSource};
+use super::trim::sound::{SoundChoices, SoundNotes, SoundRows, SoundSource};
 use super::trim::{ReplayOverview, TrimEvent, TrimTimeline, WIDE};
 use super::{CaptureEvent, CaptureTarget, DestinationKind};
 use crate::downloads as words;
@@ -81,6 +81,10 @@ pub struct CaptureReplayDialog {
     local_limit: Option<u64>,
     /// What of the sound goes in, when the caller offers the choice.
     sound: Option<SoundChoices>,
+    /// Why a sound can't go in, and whose voices would.
+    sound_notes: SoundNotes,
+    /// Voices that went while the dialog was open, said.
+    removed: Option<String>,
     trim: Entity<TrimTimeline>,
     target: CaptureTarget,
     channels: Picker,
@@ -125,8 +129,14 @@ impl CaptureReplayDialog {
         let channels = Picker::new(window, cx);
         let dms = Picker::new(window, cx);
         let subscriptions = vec![
-            cx.subscribe(&trim, |_, _, event: &TrimEvent, cx| match event {
-                TrimEvent::Changed(_) => cx.notify(),
+            cx.subscribe(&trim, |dialog, _, event: &TrimEvent, cx| match event {
+                TrimEvent::Changed(_) => {
+                    // Only the sound switches follow the range.
+                    if dialog.sound.is_some() {
+                        cx.emit(CaptureEvent::RangeChanged);
+                    }
+                    cx.notify();
+                }
                 TrimEvent::Retry => cx.emit(CaptureEvent::Retry),
                 TrimEvent::NeedSnapshot(generation) => {
                     cx.emit(CaptureEvent::NeedSnapshot(*generation))
@@ -157,6 +167,8 @@ impl CaptureReplayDialog {
             local_bits: None,
             local_limit: None,
             sound: None,
+            sound_notes: SoundNotes::default(),
+            removed: None,
             trim,
             target: CaptureTarget::Library,
             channels,
@@ -624,7 +636,38 @@ impl CaptureReplayDialog {
             SoundSource::Microphone => sound.microphone = on,
             SoundSource::Voices => sound.voices = on,
         }
+        cx.emit(CaptureEvent::SoundChanged(*sound));
         cx.notify();
+    }
+
+    /// What is said under the sound switches: a note on one disables it.
+    pub fn set_sound_notes(&mut self, notes: SoundNotes, cx: &mut Context<Self>) {
+        if self.sound_notes != notes {
+            self.sound_notes = notes;
+            cx.notify();
+        }
+    }
+
+    pub fn sound_notes(&self) -> &SoundNotes {
+        &self.sound_notes
+    }
+
+    /// The line saying that voices went while the dialog was open.
+    pub fn set_voices_removed(&mut self, line: Option<String>, cx: &mut Context<Self>) {
+        if self.removed != line {
+            self.removed = line;
+            cx.notify();
+        }
+    }
+
+    pub fn voices_removed(&self) -> Option<&str> {
+        self.removed.as_deref()
+    }
+
+    /// The trim's preview has another sound under `snapshot_id`: opened again where it is.
+    pub fn reload_preview(&mut self, snapshot_id: String, cx: &mut Context<Self>) {
+        self.trim
+            .update(cx, |trim, cx| trim.reload_preview(snapshot_id, cx));
     }
 
     /// The window's players, for the trim's preview (`None`: a build without them).
@@ -1019,10 +1062,12 @@ impl Render for CaptureReplayDialog {
         });
         let sound = self.sound.map(|choices| {
             let view = view.clone();
+            let notes = self.sound_notes.clone();
             SoundRows::new(choices, self.waiting(), move |source, on, _, cx| {
                 view.update(cx, |dialog, cx| dialog.switch_sound(source, on, cx))
                     .ok();
             })
+            .notes(notes)
         });
         // What is said about the capture, over both columns.
         let above = div()
@@ -1052,6 +1097,16 @@ impl Render for CaptureReplayDialog {
                     Severity::Info,
                     message,
                 ))
+            }))
+            .children(self.removed.clone().map(|message| {
+                div()
+                    .id("capture-voices-removed")
+                    .test_support()
+                    .child(Alert::new(
+                        "replay-capture-voices-removed",
+                        Severity::Info,
+                        message,
+                    ))
             }))
             .children(other(&self.screen_note).map(|message| {
                 div()

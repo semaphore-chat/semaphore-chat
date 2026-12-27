@@ -17,7 +17,10 @@
 //!   engine, and core's `set_keeps_voices` for the servers whose calls' voices are held (a
 //!   running recording, or files a dialog or a writer still holds). Core says who may be
 //!   recorded and hands the engine that list itself. A server's core is told before the engine
-//!   records and only after it has deleted. A written clip is no longer held.
+//!   records and only after it has deleted, also for a recording that is still being closed. A
+//!   written clip is no longer held.
+//! - **What goes in a clip** is the capture dialog's choice ([`LocalReplays::clip_sound`]): the
+//!   preview, the loudness line and the clip follow it.
 //!
 //! Everything that waits for the disk runs off the UI thread.
 
@@ -32,7 +35,8 @@ use semaphore_media_livekit::publish::{
     ShareResolution, bounds, normalize_fps, screen_share_bitrate,
 };
 use semaphore_media_livekit::{
-    LiveKitEngine, ReplayKeep, ReplayOptions, ReplaySnapshot, ReplayState, ReplayStatus,
+    LiveKitEngine, ReplayKeep, ReplayOptions, ReplayRecorded, ReplaySnapshot, ReplayState,
+    ReplayStatus,
 };
 use semaphore_replay::{
     ClipError, ClipOptions, ClipSound, DiskSpace as _, Limits, OsDiskSpace, Preview, Snapshot,
@@ -67,6 +71,8 @@ const EVERY: Duration = Duration::from_millis(500);
 /// How long a capture waits for the end of a recording to be written.
 const END_WAIT: Duration = Duration::from_secs(10);
 const MICROS: u64 = 1_000_000;
+/// How often a clip is written again because a voice was deleted meanwhile.
+const FORGOTTEN_RETRIES: u32 = 3;
 /// The folders in the cache folder.
 const RECORDINGS: &str = "replay";
 const CLIPS: &str = "replay-clips";
@@ -74,7 +80,7 @@ const CLIPS: &str = "replay-clips";
 const CLIPS_LOCK: &str = "lock";
 /// A preview's id, as the player is given it: `local-<n>`.
 const PREVIEW_PREFIX: &str = "local-";
-/// What a clip holds: all recorded sound.
+/// What a clip holds until something is switched off: all recorded sound.
 pub(crate) const ALL_SOUND: ClipSound = ClipSound {
     system: true,
     mic: true,
@@ -114,7 +120,7 @@ pub struct Taken {
     pub snapshot: Arc<Snapshot>,
     /// What the engine wants held with them: its recorder, through which a voice can still be
     /// deleted from these files.
-    pub held: Box<dyn Send + Sync>,
+    pub held: Box<dyn Holds>,
     /// The volume each recorded person was played at when this was taken, in percent.
     pub volumes: HashMap<String, u32>,
 }
@@ -127,6 +133,18 @@ impl From<ReplaySnapshot> for Taken {
             volumes: taken.volumes.clone(),
             held: Box::new(taken),
         }
+    }
+}
+
+/// What the engine holds with a recording's files.
+pub trait Holds: Send + Sync {
+    /// Whose sound the range holds and who is left out, as things are now. Reads the disk.
+    fn recorded(&self, start_us: u64, end_us: u64) -> ReplayRecorded;
+}
+
+impl Holds for ReplaySnapshot {
+    fn recorded(&self, start_us: u64, end_us: u64) -> ReplayRecorded {
+        ReplaySnapshot::recorded(self, start_us, end_us)
     }
 }
 
@@ -214,9 +232,10 @@ impl Files {
         &self.volumes
     }
 
-    /// [`clip_options`] with each person at the volume they were played at.
-    fn clip_options(&self, part: Part, newest: u64) -> ClipOptions {
+    /// [`clip_options`] with `sound`, each person at the volume they were played at.
+    fn clip_options(&self, part: Part, newest: u64, sound: ClipSound) -> ClipOptions {
         ClipOptions {
+            sound,
             volumes: self.volumes.clone(),
             ..clip_options(part, newest)
         }
@@ -224,6 +243,30 @@ impl Files {
 
     pub fn snapshot(&self) -> &Arc<Snapshot> {
         &self.snapshot
+    }
+
+    /// Whose sound a clip of `part` would hold, and who is left out, as things are now. Reads
+    /// the disk: not for a UI thread.
+    pub fn recorded(&self, part: Part) -> ReplayRecorded {
+        let Some((first, newest)) = self.video() else {
+            return ReplayRecorded::default();
+        };
+        let range = clip_options(part, newest);
+        // A clip starts no earlier than the first picture, whatever is asked
+        // (`ClipInfo::start_us`): what was heard before that isn't in it.
+        self.held_recorded(range.start_us.max(first), range.end_us)
+    }
+
+    /// [`Self::recorded`] over everything these files hold.
+    pub fn recorded_at_all(&self) -> ReplayRecorded {
+        self.held_recorded(0, u64::MAX)
+    }
+
+    fn held_recorded(&self, start_us: u64, end_us: u64) -> ReplayRecorded {
+        self.taken
+            .as_ref()
+            .map(|taken| taken.held.recorded(start_us, end_us))
+            .unwrap_or_default()
     }
 
     /// The first and last picture's times.
@@ -288,13 +331,22 @@ struct Voices {
     /// The engine may hold voices: from before it is told to record them until it has deleted
     /// them.
     on: bool,
-    /// The recordings made with voices on, each with the server whose call it was.
-    recordings: Vec<(u64, Weak<Core>)>,
+    /// The recordings made with voices on.
+    recordings: Vec<Voiced>,
     /// What holds recordings' files.
     held: Vec<Weak<Holding>>,
     /// What each core was last told.
     #[cfg(test)]
     told: Vec<(Weak<Core>, bool)>,
+}
+
+/// A recording made with voices on.
+struct Voiced {
+    recording: u64,
+    /// The server whose call it was.
+    core: Weak<Core>,
+    /// That server took the word that voices are kept, so others could be recorded.
+    accepted: bool,
 }
 
 /// A preview of a recording's files, registered for the player.
@@ -396,6 +448,8 @@ pub struct LocalReplays {
     voices: Mutex<Voices>,
     /// One change of the engine's voice switches at a time.
     switching: Mutex<()>,
+    /// What of the sound goes in a clip and its preview, as last chosen in the capture dialog.
+    sound: Mutex<ClipSound>,
     /// How long a recording keeps, in minutes, and the share quality that is set. Held while the
     /// engine is told the length, so that an older one can't arrive after a newer one.
     quality: Mutex<Quality>,
@@ -651,6 +705,7 @@ impl LocalReplays {
             preview: Mutex::default(),
             voices: Mutex::default(),
             switching: Mutex::default(),
+            sound: Mutex::new(ALL_SOUND),
             quality: Mutex::default(),
             wake: Arc::default(),
             next: AtomicU64::new(1),
@@ -681,6 +736,11 @@ impl LocalReplays {
             let mut voices = lock(&self.voices);
             std::mem::replace(&mut voices.wanted, voice.record_voices) != voice.record_voices
         };
+        *lock(&self.sound) = ClipSound {
+            system: voice.clip_system_audio,
+            mic: voice.clip_microphone,
+            others: voice.clip_voices,
+        };
         if changed {
             let replays = self.clone();
             self.drop_on.spawn_blocking(move || replays.switch_voices());
@@ -703,6 +763,36 @@ impl LocalReplays {
             let _ = watching.changed.try_send(());
         }
         self.wake();
+    }
+
+    /// What of the recorded sound goes in a clip.
+    pub fn clip_sound(&self) -> ClipSound {
+        *lock(&self.sound)
+    }
+
+    pub fn set_clip_sound(&self, sound: ClipSound) {
+        *lock(&self.sound) = sound;
+    }
+
+    /// The setting "Record voices too", as last applied.
+    pub fn voices_wanted(&self) -> bool {
+        lock(&self.voices).wanted
+    }
+
+    /// Whether `recording` was made with voices on and none have been switched off since.
+    pub fn voices_recorded(&self, recording: u64) -> bool {
+        let voices = lock(&self.voices);
+        voices.recordings.iter().any(|v| v.recording == recording)
+    }
+
+    /// Whether others could be recorded in `recording`: its server took the word that voices
+    /// are kept.
+    pub fn voices_accepted(&self, recording: u64) -> bool {
+        let voices = lock(&self.voices);
+        voices
+            .recordings
+            .iter()
+            .any(|v| v.recording == recording && v.accepted)
     }
 
     /// What a minute of the share takes, in bits a second: of the share that is running
@@ -788,10 +878,21 @@ impl LocalReplays {
         let voices = &mut *voices;
         if voices.on
             && let Some(recording) = running
-            && !voices.recordings.iter().any(|(id, _)| *id == recording)
+            && !voices.recordings.iter().any(|v| v.recording == recording)
             && let Some(call) = call.filter(|core| core.voice().room.is_some())
         {
-            voices.recordings.push((recording, Arc::downgrade(call)));
+            voices.recordings.push(Voiced {
+                recording,
+                core: Arc::downgrade(call),
+                accepted: false,
+            });
+        }
+        for made in &mut voices.recordings {
+            if Some(made.recording) == running
+                && let Some(core) = made.core.upgrade()
+            {
+                made.accepted |= core.replay_voice_rules().accepted;
+            }
         }
         voices.held.retain(|holding| holding.strong_count() > 0);
         let held: Vec<u64> = voices
@@ -800,8 +901,11 @@ impl LocalReplays {
             .filter_map(Weak::upgrade)
             .map(|holding| holding.recording)
             .collect();
-        voices.recordings.retain(|(id, core)| {
-            (Some(*id) == running || held.contains(id)) && core.strong_count() > 0
+        // While one is being closed its files may still be on the disk, and the engine doesn't
+        // say which it is.
+        voices.recordings.retain(|v| {
+            (now.ending || Some(v.recording) == running || held.contains(&v.recording))
+                && v.core.strong_count() > 0
         });
         #[cfg(test)]
         voices.told.clear();
@@ -812,7 +916,7 @@ impl LocalReplays {
                 && voices
                     .recordings
                     .iter()
-                    .any(|(_, owner)| std::ptr::eq(owner.as_ptr(), Arc::as_ptr(core)));
+                    .any(|v| std::ptr::eq(v.core.as_ptr(), Arc::as_ptr(core)));
             core.set_keeps_voices(keeps);
             #[cfg(test)]
             voices.told.push((Arc::downgrade(core), keeps));
@@ -918,7 +1022,7 @@ impl LocalReplays {
         }
         self.look(&now);
         self.tell_voices(cores, call, &now);
-        !in_call && lock(&self.watching).is_none()
+        !in_call && !now.ending && lock(&self.watching).is_none()
     }
 
     /// Brings the watched recording's length up to date. Holds no files.
@@ -1024,6 +1128,7 @@ impl LocalReplays {
                     seconds: minutes * 60,
                 },
                 newest,
+                self.clip_sound(),
             ),
         )?;
         let info = preview.info();
@@ -1045,6 +1150,18 @@ impl LocalReplays {
         })
     }
 
+    /// A new id for the preview last made, to open it again: its sound has changed. `None`
+    /// when it isn't the one given.
+    pub fn renew_preview(&self, id: &str) -> Option<String> {
+        let mut preview = lock(&self.preview);
+        let made = preview.as_mut().filter(|(known, ..)| known == id)?;
+        made.0 = format!(
+            "{PREVIEW_PREFIX}{}",
+            self.next.fetch_add(1, Ordering::Relaxed)
+        );
+        Some(made.0.clone())
+    }
+
     /// Whether the player's `id` is one of ours, to be opened from the disk.
     pub fn is_preview(id: &str) -> bool {
         id.starts_with(PREVIEW_PREFIX)
@@ -1062,6 +1179,7 @@ impl LocalReplays {
         let newest = span(&snapshot, &Track::Video)?.1;
         let options = ClipOptions {
             volumes,
+            sound: self.clip_sound(),
             ..clip_options(
                 Part::Last {
                     seconds: minutes * 60,
@@ -1118,6 +1236,7 @@ impl LocalReplays {
         &self,
         files: &Files,
         part: Part,
+        sound: ClipSound,
         cancel: &AtomicBool,
     ) -> Result<ClipFile, ClipFailure> {
         let (_, newest) = files.video().ok_or(ClipError::NoVideo)?;
@@ -1129,12 +1248,19 @@ impl LocalReplays {
             )),
             has_voices: false,
         };
-        file.has_voices = self.engine.write_clip(
-            files.snapshot(),
-            &files.clip_options(part, newest),
-            file.path(),
-            cancel,
-        )?;
+        let options = files.clip_options(part, newest, sound);
+        // A voice deleted while the clip is written fails it, so that the clip never holds it:
+        // written again, it is made from what is left.
+        let mut again = 0;
+        file.has_voices = loop {
+            match self
+                .engine
+                .write_clip(files.snapshot(), &options, file.path(), cancel)
+            {
+                Err(ClipError::Forgotten) if again < FORGOTTEN_RETRIES => again += 1,
+                written => break written?,
+            }
+        };
         Ok(file)
     }
 

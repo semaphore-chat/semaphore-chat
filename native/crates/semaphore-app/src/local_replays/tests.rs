@@ -62,7 +62,7 @@ impl Rig {
         self.runtime.block_on(save_clip(
             self.replays.clone(),
             taking,
-            Part::Last { seconds: 60 },
+            (Part::Last { seconds: 60 }, ALL_SOUND),
             to.to_owned(),
             SaveOptions::default(),
         ))
@@ -356,7 +356,7 @@ fn a_dropped_save_calls_the_writer_off() {
     let save = rig.runtime.spawn(save_clip(
         rig.replays.clone(),
         taking,
-        Part::Last { seconds: 60 },
+        (Part::Last { seconds: 60 }, ALL_SOUND),
         chosen.0.join("ace.mp4"),
         SaveOptions::default(),
     ));
@@ -587,7 +587,7 @@ fn a_clip_and_its_preview_take_the_volumes_of_the_capture() {
     let cancel = AtomicBool::new(false);
     let _clip = rig
         .replays
-        .write_clip(&files, Part::Last { seconds: 60 }, &cancel)
+        .write_clip(&files, Part::Last { seconds: 60 }, ALL_SOUND, &cancel)
         .expect("written");
     let (sound, volumes) = lock(&rig.fake.clip_asked).clone().expect("asked");
     assert_eq!(sound, ALL_SOUND);
@@ -609,7 +609,7 @@ fn the_written_clip_says_whether_voices_are_in_it() {
         let cancel = AtomicBool::new(false);
         let clip = rig
             .replays
-            .write_clip(&files, Part::Last { seconds: 60 }, &cancel)
+            .write_clip(&files, Part::Last { seconds: 60 }, ALL_SOUND, &cancel)
             .expect("written");
         assert_eq!(clip.has_voices(), heard, "volume {volume}");
     }

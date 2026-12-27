@@ -30,7 +30,7 @@ pub use library::ClipLibrary;
 pub use model::{Choices, PickOption};
 pub use preview::{PREVIEW_ERROR, PreviewEvent, TrimPreview, VIDEO_ONLY};
 pub use share::ShareClipDialog;
-pub use trim::sound::{SOUND_HEADING, SoundChoices};
+pub use trim::sound::{SOUND_HEADING, SoundChoices, SoundNotes};
 pub use trim::{BUSY_RETRIES, FilmStill, ReplayOverview, STALE_AFTER, TrimEvent, TrimTimeline};
 
 use semaphore_core::model::{CaptureRequest, ClipDestination, ReplayMinutes, ReplayTrim};
@@ -93,6 +93,10 @@ pub enum CaptureEvent {
     /// Cancel, Done, Escape or the backdrop: the owner drops the dialog. A clip on its way goes
     /// on.
     Close,
+    /// The trimmer's range moved.
+    RangeChanged,
+    /// A sound switch changed (a replay recorded on this computer).
+    SoundChanged(SoundChoices),
 }
 
 /// What the clip library asks of its owner.

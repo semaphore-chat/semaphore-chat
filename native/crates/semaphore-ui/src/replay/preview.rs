@@ -76,6 +76,8 @@ pub struct TrimPreview {
     stopper: Option<Task<()>>,
     /// The picture's height, the trimmer's to say.
     height: f32,
+    /// The surface of the picture before a reload, drawn until the new one has a frame.
+    held: Option<String>,
     _inbox: Task<()>,
 }
 
@@ -121,6 +123,7 @@ impl TrimPreview {
             reported: None,
             stopper: None,
             height: 200.,
+            held: None,
             _inbox: task,
         };
         preview.sync(cx);
@@ -138,6 +141,7 @@ impl TrimPreview {
     /// Its loading view is up.
     pub fn loading(&self) -> bool {
         self.failure().is_none()
+            && (self.held.is_none() || self.fetching)
             && (self.fetching
                 || self.wait.shown(&self.playback)
                 || matches!(
@@ -329,6 +333,39 @@ impl TrimPreview {
         self.commanded(cx);
     }
 
+    /// Opens snapshot `snapshot_id` in place of this one, at the same moment, playing or paused
+    /// as it was. The picture stays until the new one has its frame.
+    pub fn reload(&mut self, snapshot_id: String, cx: &mut Context<Self>) {
+        let at = self
+            .scrub_to
+            .take()
+            .unwrap_or_else(|| self.position_now(cx.background_executor().now()));
+        if self.playback.has_frame() {
+            // One still held is older: this one has a picture of its own.
+            self.drop_held();
+            self.held = Some(self.playback.key());
+        }
+        self.snapshot_id = snapshot_id;
+        self.playback.autoplay = self.playing;
+        self.playback.set_source(PlaybackSource::replay_snapshot(
+            self.snapshot_id.clone(),
+            at,
+        ));
+        self.playback.open();
+        self.playback.autoplay = false;
+        self.stopper = None;
+        self.reported = None;
+        self.commanded(cx);
+    }
+
+    fn drop_held(&mut self) {
+        if let Some(key) = self.held.take()
+            && let Some(frames) = self.playback.frames()
+        {
+            frames.end(&key);
+        }
+    }
+
     /// After a failure: ask the trimmer for a fresh snapshot.
     pub fn retry(&mut self, cx: &mut Context<Self>) {
         cx.emit(PreviewEvent::Refresh);
@@ -343,6 +380,9 @@ impl TrimPreview {
     fn sync(&mut self, cx: &mut Context<Self>) {
         let before = self.playback.position;
         let changed = self.playback.drain();
+        if self.held.is_some() && self.playback.has_frame() {
+            self.drop_held();
+        }
         self.wait
             .update(self.playback.seeking, |view: &mut Self| &mut view.wait, cx);
         if !changed {
@@ -385,7 +425,10 @@ impl TrimPreview {
 
     fn stage(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let frames = self.playback.frames().cloned();
-        let key = self.playback.key();
+        let key = match &self.held {
+            Some(held) if !self.playback.has_frame() => held.clone(),
+            _ => self.playback.key(),
+        };
         let radius = px(10.);
         let picture = canvas(
             |_, _, _| {},
@@ -463,6 +506,12 @@ pub(super) fn loading_words(slow: bool) -> &'static str {
 /// player and the player's alike.
 pub(super) fn loading_view(id: &'static str, slow: bool) -> MediaLoading {
     MediaLoading::new(id, loading_words(slow)).silent()
+}
+
+impl Drop for TrimPreview {
+    fn drop(&mut self) {
+        self.drop_held();
+    }
 }
 
 impl Render for TrimPreview {

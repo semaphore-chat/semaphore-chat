@@ -1,9 +1,10 @@
 //! A recording engine for tests: it keeps real recordings (pushed pictures, no encoder), and
 //! notes what it was asked.
 
-use super::{Kept, Recordings, Taken, lock};
-use semaphore_media_livekit::{ReplayOptions, ReplayState, ReplayStatus};
+use super::{Holds, Kept, Recordings, Taken, lock};
+use semaphore_media_livekit::{ReplayOptions, ReplayRecorded, ReplayState, ReplayStatus};
 use semaphore_replay::{ClipError, ClipOptions, ClipSound, Limits, Recorder, Snapshot, Track};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
@@ -70,6 +71,26 @@ fn push(recorder: &Recorder, seconds: std::ops::RangeInclusive<u64>) {
     drop(recorder.snapshot());
 }
 
+/// What the fake engine holds with a recording's files.
+struct FakeHeld {
+    _note: DropNote,
+    _recorder: Arc<Recorder>,
+    snapshot: Arc<Snapshot>,
+    left_out: Arc<Mutex<BTreeSet<String>>>,
+}
+
+impl Holds for FakeHeld {
+    fn recorded(&self, start_us: u64, end_us: u64) -> ReplayRecorded {
+        let sounds = self.snapshot.sounds_in(start_us, end_us);
+        let left_out = lock(&self.left_out)
+            .iter()
+            .filter(|person| !sounds.people.contains(person))
+            .cloned()
+            .collect();
+        ReplayRecorded { sounds, left_out }
+    }
+}
+
 /// Says on which thread the engine's hold went.
 struct DropNote(Arc<Mutex<Vec<ThreadId>>>);
 
@@ -96,6 +117,8 @@ struct State {
     running: Option<Running>,
     last_id: u64,
     full: bool,
+    /// Every recording's recorder, through which a voice is deleted.
+    recorders: Vec<Weak<Recorder>>,
 }
 
 pub struct Fake {
@@ -107,6 +130,14 @@ pub struct Fake {
     pub looks: AtomicUsize,
     /// The threads that dropped what was held.
     pub dropped: Arc<Mutex<Vec<ThreadId>>>,
+    /// Who the call leaves out, as snapshots say.
+    left_out: Arc<Mutex<BTreeSet<String>>>,
+    /// A stopped recording is still being closed.
+    pub ending: AtomicBool,
+    /// Times the writer fails a clip because a voice was deleted under it.
+    pub forgotten_writes: AtomicUsize,
+    /// Run once, inside the real writer's next clip, before it starts.
+    pub as_clip_is_written: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// The free space every disk says it has.
     pub free: AtomicU64,
     /// A writer that waits to be called off.
@@ -140,6 +171,10 @@ impl Fake {
             snapshots: AtomicUsize::new(0),
             looks: AtomicUsize::new(0),
             dropped: Arc::default(),
+            left_out: Arc::default(),
+            ending: AtomicBool::new(false),
+            forgotten_writes: AtomicUsize::new(0),
+            as_clip_is_written: Mutex::default(),
             free: AtomicU64::new(u64::MAX),
             slow_writer: AtomicBool::new(false),
             voices_in_clip: AtomicBool::new(false),
@@ -184,6 +219,36 @@ impl Fake {
         drop(running.recorder.snapshot());
     }
 
+    /// `person` says no: they are left out and what is stored of them goes.
+    pub fn refuse(&self, person: &str) {
+        lock(&self.left_out).insert(person.to_owned());
+        for recorder in self.recorders() {
+            recorder.forget(person);
+        }
+    }
+
+    /// Someone who never allowed it.
+    pub fn leave_out(&self, person: &str) {
+        lock(&self.left_out).insert(person.to_owned());
+    }
+
+    fn recorders(&self) -> Vec<Arc<Recorder>> {
+        let recorders = &lock(&self.state).recorders;
+        recorders.iter().filter_map(Weak::upgrade).collect()
+    }
+
+    /// Sound on `track` of the running share, `seconds` long from the second `from`.
+    pub fn push_sound_from(&self, track: Track, from: u64, seconds: u64) {
+        let state = lock(&self.state);
+        let running = state.running.as_ref().expect("a share");
+        for n in from * 50..(from + seconds) * 50 {
+            running
+                .recorder
+                .push_audio(n * 20_000, track.clone(), 48_000, 1, &[0xf8, 0xff, 0xfe]);
+        }
+        drop(running.recorder.snapshot());
+    }
+
     /// A share starts and records `seconds`. Its recording's id.
     pub fn share(&self, seconds: u64) -> u64 {
         self.share_of(seconds, push)
@@ -213,6 +278,7 @@ impl Fake {
         }
         pictures(&recorder, 1..=seconds);
         let mut state = lock(&self.state);
+        state.recorders.push(Arc::downgrade(&recorder));
         state.last_id += 1;
         let id = state.last_id;
         state.full = false;
@@ -269,7 +335,12 @@ impl Fake {
         Some(Taken {
             recording: running.id,
             snapshot: Arc::new(running.recorder.snapshot()?),
-            held: Box::new((DropNote(self.dropped.clone()), running.recorder.clone())),
+            held: Box::new(FakeHeld {
+                _note: DropNote(self.dropped.clone()),
+                _recorder: running.recorder.clone(),
+                snapshot: Arc::new(running.recorder.snapshot()?),
+                left_out: self.left_out.clone(),
+            }),
             volumes,
         })
     }
@@ -309,6 +380,13 @@ impl Recordings for Fake {
         }
         lock(&self.switched_on_threads).push(std::thread::current().id());
         lock(&self.state).voices.push(on);
+        // As the engine does: switched off, what was recorded of them goes.
+        if !on {
+            for recorder in self.recorders() {
+                recorder.forget_mic();
+                recorder.forget_everyone();
+            }
+        }
     }
 
     fn set_limits(&self, limits: Limits) {
@@ -333,6 +411,7 @@ impl Recordings for Fake {
             },
             recording: state.last_id,
             video_us: running.and_then(|running| running.recorder.video_span()),
+            ending: self.ending.load(Ordering::SeqCst),
             ..ReplayStatus::default()
         }
     }
@@ -359,7 +438,19 @@ impl Recordings for Fake {
         path: &Path,
         cancel: &AtomicBool,
     ) -> Result<bool, ClipError> {
+        if self
+            .forgotten_writes
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+            .is_ok()
+        {
+            self.writes.fetch_add(1, Ordering::SeqCst);
+            return Err(ClipError::Forgotten);
+        }
         if self.real_writer.load(Ordering::SeqCst) {
+            let first = lock(&self.as_clip_is_written).take();
+            if let Some(run) = first {
+                run();
+            }
             let clip = semaphore_replay::write_clip(snapshot, options, path, cancel)?;
             self.writes.fetch_add(1, Ordering::SeqCst);
             return Ok(clip.has_voices);

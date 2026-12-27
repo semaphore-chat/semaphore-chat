@@ -4,7 +4,7 @@
 
 use super::model::PickOption;
 use super::{CaptureReplayDialog, CaptureTarget, ClipLibrary, DestinationKind, ShareClipDialog};
-use super::{FilmStill, ReplayOverview, SoundChoices, TrimTimeline};
+use super::{FilmStill, ReplayOverview, SoundChoices, SoundNotes, TrimTimeline};
 use crate::dms::stories::dialog_framed;
 use crate::messages::TimeFormat;
 use crate::player::Players;
@@ -19,6 +19,7 @@ use semaphore_core::model::{
 };
 use semaphore_core::player::{PlaybackState, PlayerError, PlayerEvent};
 use semaphore_core::trimmer::End;
+use semaphore_core::wording;
 use std::time::Duration;
 
 /// 2026-11-08 15:04 UTC.
@@ -123,7 +124,8 @@ struct Capture {
     /// The film strip and loudness.
     film: bool,
     /// The sound switches.
-    sound: bool,
+    sound: Option<(SoundChoices, SoundNotes)>,
+    removed: Option<&'static str>,
     /// The app's zoom, in percent.
     zoom: Option<u16>,
     light: bool,
@@ -220,7 +222,8 @@ impl Capture {
             preset: None,
             act: None,
             film: false,
-            sound: false,
+            sound: None,
+            removed: None,
             zoom: None,
             light: false,
         }
@@ -288,16 +291,11 @@ impl Capture {
             if self.film {
                 dialog.set_overview(Some(overview()), cx);
             }
-            if self.sound {
-                dialog.set_sound(
-                    Some(SoundChoices {
-                        system: true,
-                        microphone: true,
-                        voices: false,
-                    }),
-                    cx,
-                );
+            if let Some((choices, notes)) = self.sound {
+                dialog.set_sound(Some(choices), cx);
+                dialog.set_sound_notes(notes, cx);
             }
+            dialog.set_voices_removed(self.removed.map(str::to_owned), cx);
             if let Some(result) = self.snapshot {
                 let pending = dialog.trim().read(cx).pending_snapshot();
                 if let Some(generation) = pending {
@@ -391,6 +389,30 @@ impl Capture {
 }
 
 /// A 10 minute replay with its snapshot, for the trimmer's stories.
+fn choices(system: bool, microphone: bool, voices: bool) -> SoundChoices {
+    SoundChoices {
+        system,
+        microphone,
+        voices,
+    }
+}
+
+fn heard(voices: &str) -> SoundNotes {
+    SoundNotes {
+        voices: Some(voices.to_owned()),
+        ..SoundNotes::default()
+    }
+}
+
+/// A replay recorded here, all switches on, with `notes` under them.
+fn sounds(notes: SoundNotes, removed: Option<&'static str>) -> Capture {
+    Capture {
+        sound: Some((choices(true, true, true), notes)),
+        removed,
+        ..trimmer()
+    }
+}
+
 fn trimmer() -> Capture {
     Capture {
         session: session(600),
@@ -719,7 +741,7 @@ pub fn stories() -> Vec<Story> {
                 preview: Some(Preview::at(192, PlaybackState::Paused)),
                 snapshot: snapshot(252),
                 film: true,
-                sound: true,
+                sound: Some((choices(true, true, true), heard("Ana and Ben"))),
                 ..Capture::local(252, false)
             }
             .story(window, cx)
@@ -918,16 +940,63 @@ pub fn stories() -> Vec<Story> {
         }),
         Story::new("replay-trim-sound", |_, window, cx| {
             Capture {
-                sound: true,
+                sound: Some((choices(true, true, false), SoundNotes::default())),
                 ..trimmer()
             }
+            .story(window, cx)
+        }),
+        Story::new("replay-sound-names", |_, window, cx| {
+            sounds(heard("Ana and Ben"), None).story(window, cx)
+        }),
+        Story::new("replay-sound-long-names", |_, window, cx| {
+            sounds(
+                heard(
+                    "Bartholomew Featherstonehaugh, Maximiliana of the Northern Reaches and 3 \
+                     others\nNot included: Cam and Wolfgang Amadeus Longname",
+                ),
+                None,
+            )
+            .story(window, cx)
+        }),
+        Story::new("replay-sound-left-out", |_, window, cx| {
+            sounds(heard("Ana and Ben\nNot included: Cam"), None).story(window, cx)
+        }),
+        Story::new("replay-sound-nobody", |_, window, cx| {
+            let notes = SoundNotes {
+                system_off: Some(wording::NO_SYSTEM_SOUND),
+                microphone_off: Some(wording::NO_MICROPHONE_SOUND),
+                voices_off: Some(wording::NOBODY_ELSE_RECORDED),
+                voices: None,
+            };
+            sounds(notes, None).story(window, cx)
+        }),
+        Story::new("replay-sound-not-recorded", |_, window, cx| {
+            let notes = SoundNotes {
+                microphone_off: Some(wording::VOICES_NOT_RECORDED),
+                voices_off: Some(wording::VOICES_NOT_RECORDED),
+                ..SoundNotes::default()
+            };
+            sounds(notes, None).story(window, cx)
+        }),
+        Story::new("replay-sound-old-server", |_, window, cx| {
+            let notes = SoundNotes {
+                voices_off: Some(wording::VOICES_SERVER_TOO_OLD),
+                ..SoundNotes::default()
+            };
+            sounds(notes, None).story(window, cx)
+        }),
+        Story::new("replay-sound-removed", |_, window, cx| {
+            sounds(
+                heard("Ana\nNot included: Ben"),
+                Some("Ben's voice was removed from this replay."),
+            )
             .story(window, cx)
         }),
         Story::new("replay-trim-light", |_, window, cx| {
             Capture {
                 trim: Some((240, 260)),
                 act: Some(|trim, window, cx| trim.toggle_zoom(window, cx)),
-                sound: true,
+                sound: Some((choices(true, true, true), heard("Ana and Ben"))),
                 light: true,
                 ..trimmer()
             }

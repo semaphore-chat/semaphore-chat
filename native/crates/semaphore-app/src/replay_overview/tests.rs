@@ -209,7 +209,7 @@ fn start(
         from_us,
         length,
         stills,
-        Default::default(),
+        (crate::local_replays::ALL_SOUND, Default::default()),
         on_update,
     )
 }
@@ -587,7 +587,7 @@ fn a_new_worker_waits_for_the_last_to_end() {
         T0,
         LENGTH,
         1,
-        Default::default(),
+        (crate::local_replays::ALL_SOUND, Default::default()),
         move |_| {
             let _ = said.send(());
         },
@@ -615,5 +615,42 @@ fn the_loudness_line_covers_voices() {
         let (_, loudness) = split(collect(snapshot, 1));
         assert_eq!(loudness.len(), 400, "{track:?}");
         assert!(loudness.iter().any(|&value| value > 0.0), "{track:?}");
+    }
+}
+
+#[test]
+fn the_loudness_line_is_of_the_sound_in_the_clip_and_needs_no_stills() {
+    let dir = TempDir::new();
+    let recorder = recorder(&dir);
+    push_video(&recorder, &even());
+    for n in 0..50 {
+        let packet = tone(440.0, 0.5, 1).remove(0);
+        recorder.push_audio(T0 + n * 20_000, Track::Mic, OPUS_RATE, 2, &packet);
+    }
+    let snapshot = Arc::new(recorder.snapshot().unwrap());
+    for (mic, heard) in [(true, 400), (false, 0)] {
+        let (said, updates) = mpsc::channel();
+        let _handle = build(
+            &Lane::default(),
+            snapshot.clone(),
+            T0,
+            LENGTH,
+            0,
+            (
+                ClipSound {
+                    system: true,
+                    mic,
+                    others: true,
+                },
+                Default::default(),
+            ),
+            move |update| {
+                let _ = said.send(update);
+            },
+        );
+        match updates.recv_timeout(LIMIT).expect("the loudness") {
+            ReplayOverviewUpdate::Loudness(loudness) => assert_eq!(loudness.len(), heard),
+            ReplayOverviewUpdate::Still { .. } => panic!("a still nobody asked for"),
+        }
     }
 }

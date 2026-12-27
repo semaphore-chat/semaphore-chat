@@ -388,6 +388,14 @@ impl AppRoot {
                 self.downloads.stop_on_sign_out(server, abort.clone())
             }
             ServerEvent::ClipRows => self.show_downloads(cx),
+            ServerEvent::ClipSound(sound) => {
+                let sound = *sound;
+                self.update_settings(cx, |settings| {
+                    settings.voice.clip_system_audio = sound.system;
+                    settings.voice.clip_microphone = sound.mic;
+                    settings.voice.clip_voices = sound.others;
+                })
+            }
         }
     }
 

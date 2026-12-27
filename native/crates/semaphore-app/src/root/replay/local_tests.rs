@@ -15,10 +15,11 @@ use semaphore_core::lifecycle::NetworkState;
 use semaphore_core::model::{
     LocalShare, ParticipantView, ReplayMinutes, UserView, VoiceStatus, VoiceView,
 };
+use semaphore_core::wording;
 use semaphore_replay::Track;
 use semaphore_ui::kit::RowAction;
 use semaphore_ui::replay::model::BufferStatus;
-use semaphore_ui::replay::{CaptureEvent, CaptureReplayDialog};
+use semaphore_ui::replay::{CaptureEvent, CaptureReplayDialog, SoundChoices, SoundNotes};
 use semaphore_wire::enums::ErrorCode;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -79,13 +80,13 @@ fn sharing_as(
     saved: impl FnOnce(&mut crate::settings::Settings),
 ) -> Local {
     let rig = fake_server_on(Rig::with_media(), 10, 9, 0);
-    set_up(&rig);
     // Someone already in the call whose app keeps its voices.
     *rig.backend.voice_users.lock().unwrap() = vec![serde_json::json!({
         "id": "u-zed", "username": "zed", "displayName": "Zed", "avatarUrl": null,
         "joinedAt": "2026-09-22T18:00:00.000Z", "isDeafened": false, "isServerMuted": false,
         "recordsVoices": true, "voiceInReplays": true,
     })];
+    set_up(&rig);
     let mut settings = appearance_json("dark", "blue", "balanced");
     settings["keepVoiceOutOfReplays"] = serde_json::json!(false);
     rig.backend.w3.answer("appearance", settings);
@@ -1382,4 +1383,382 @@ fn quitting_takes_the_notice_back(cx: &mut TestAppContext) {
     local.replays.close();
     assert!(!local.keeps());
     local.eventually_told(cx, &[true, false]);
+}
+
+// ---- "Sound in the clip": the switches, their reasons and names, and voices that go. ----
+
+/// [`sharing`] a call with these others in it, each allowing voices in replays or not.
+fn sharing_among(cx: &mut TestAppContext, people: &[(&str, &str, bool)]) -> Local {
+    let users: Vec<serde_json::Value> = people
+        .iter()
+        .map(|(id, name, allows)| {
+            serde_json::json!({
+                "id": id, "username": id, "displayName": name, "avatarUrl": null,
+                "joinedAt": "2026-09-22T18:00:00.000Z", "isDeafened": false,
+                "isServerMuted": false, "recordsVoices": false, "voiceInReplays": allows,
+            })
+        })
+        .collect();
+    sharing_as(
+        cx,
+        &["CAPTURE_REPLAY"],
+        true,
+        move |rig| *rig.backend.voice_users.lock().unwrap() = users,
+        |_| {},
+    )
+}
+
+fn everyone(cx: &mut TestAppContext) -> Local {
+    sharing_among(
+        cx,
+        &[
+            ("u-ana", "Ana", true),
+            ("u-ben", "Ben", true),
+            ("u-cam", "Cam", false),
+        ],
+    )
+}
+
+fn person(id: &str) -> Track {
+    Track::Person(id.to_owned())
+}
+
+impl Local {
+    /// A minute-long share in place of the running one.
+    fn share_a_minute(&mut self, cx: &mut TestAppContext) {
+        self.fake.share(60);
+        self.settle(cx);
+    }
+
+    fn notes(&self, cx: &mut TestAppContext) -> SoundNotes {
+        let dialog = self.dialog(cx).expect("the dialog");
+        cx.read(|cx| dialog.read(cx).sound_notes().clone())
+    }
+
+    fn removed(&self, cx: &mut TestAppContext) -> Option<String> {
+        let dialog = self.dialog(cx).expect("the dialog");
+        cx.read(|cx| dialog.read(cx).voices_removed().map(str::to_owned))
+    }
+
+    fn sound(&self, cx: &mut TestAppContext) -> Option<SoundChoices> {
+        let dialog = self.dialog(cx).expect("the dialog");
+        cx.read(|cx| dialog.read(cx).sound())
+    }
+
+    /// Time passes, so the dialog looks at the recording again, until `done`.
+    fn look_until(
+        &mut self,
+        cx: &mut TestAppContext,
+        what: &str,
+        done: impl Fn(&Local, &mut TestAppContext) -> bool,
+    ) {
+        until(what, || {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(500));
+            self.settle(cx);
+            done(self, cx)
+        });
+    }
+
+    fn look_for_names(&mut self, cx: &mut TestAppContext, names: &str) {
+        self.look_until(cx, names, |local, cx| {
+            local.notes(cx).voices.as_deref() == Some(names)
+        });
+    }
+
+    /// The preview's id, and whether a voice is in it.
+    fn preview(&self, cx: &mut TestAppContext) -> (String, bool) {
+        let dialog = self.dialog(cx).expect("the dialog");
+        let id = cx.read(|cx| {
+            let trim = dialog.read(cx).trim().read(cx);
+            trim.snapshot_id().expect("a snapshot").to_owned()
+        });
+        let preview = self
+            .replays
+            .open_preview(&id)
+            .expect("held")
+            .expect("opens");
+        (id, preview.info().has_voices)
+    }
+
+    /// Moves the trim's start to `seconds` into the replay.
+    fn start_at(&mut self, cx: &mut TestAppContext, seconds: f64) {
+        use semaphore_core::trimmer::End;
+        let dialog = self.dialog(cx).expect("the dialog");
+        let trim = cx.read(|cx| dialog.read(cx).trim().clone());
+        cx.update(|cx| trim.update(cx, |trim, cx| trim.set_handle(End::Start, seconds, cx)));
+        self.settle(cx);
+    }
+
+    fn switch(&mut self, cx: &mut TestAppContext, row: &str) {
+        self.click(cx, &format!("capture-sound-{row}"));
+    }
+}
+
+#[gpui_kit::test]
+fn the_switches_are_on_the_first_time_and_remember_each_choice(cx: &mut TestAppContext) {
+    let mut local = everyone(cx);
+    local.fake.push_sound(Track::ShareSound, 3);
+    local.fake.push_sound(Track::Mic, 3);
+    local.fake.push_sound(person("u-ana"), 3);
+    // What core's rules tell the engine.
+    local.fake.leave_out("u-cam");
+    local.open(cx);
+    let all = SoundChoices {
+        system: true,
+        microphone: true,
+        voices: true,
+    };
+    assert_eq!(local.sound(cx), Some(all));
+    local.look_for_names(cx, "Ana\nNot included: Cam");
+    local.switch(cx, "voices");
+    let saved = local
+        .app
+        .app
+        .root
+        .read_with(cx, |root, _| root.settings.get().voice.clone());
+    assert_eq!(
+        (
+            saved.clip_system_audio,
+            saved.clip_microphone,
+            saved.clip_voices
+        ),
+        (true, true, false)
+    );
+    // "Record voices too" is another thing: it stays, and nothing is deleted.
+    assert!(saved.record_voices);
+    assert_eq!(local.fake.voices_asked(), [true]);
+    local.close_dialog(cx);
+    local.open(cx);
+    assert_eq!(
+        local.sound(cx),
+        Some(SoundChoices {
+            voices: false,
+            ..all
+        })
+    );
+}
+
+#[gpui_kit::test]
+fn the_servers_recorder_has_no_switches(cx: &mut TestAppContext) {
+    let mut local = sharing_with(cx, &["CAPTURE_REPLAY"], false);
+    local.open(cx);
+    assert_eq!(local.sound(cx), None);
+    assert!(!local.shows(cx, "capture-sound"));
+}
+
+#[gpui_kit::test]
+fn a_saved_choice_is_in_force_from_the_start(cx: &mut TestAppContext) {
+    let mut local = sharing_saved(cx, |settings| {
+        settings.voice.clip_microphone = false;
+    });
+    local.open(cx);
+    assert_eq!(local.sound(cx).map(|s| s.microphone), Some(false));
+    assert!(!local.replays.clip_sound().mic);
+}
+
+#[gpui_kit::test]
+fn a_sound_that_was_not_recorded_says_why_and_keeps_its_choice(cx: &mut TestAppContext) {
+    let mut local = everyone(cx);
+    local.fake.push_sound(Track::ShareSound, 3);
+    local.open(cx);
+    local.look_until(cx, "nobody", |local, cx| {
+        local.notes(cx).voices_off.is_some()
+    });
+    assert_eq!(
+        local.notes(cx),
+        SoundNotes {
+            microphone_off: Some(wording::NO_MICROPHONE_SOUND),
+            voices_off: Some(wording::NOBODY_ELSE_RECORDED),
+            ..SoundNotes::default()
+        }
+    );
+    // Disabled: a press changes nothing.
+    local.switch(cx, "voices");
+    assert_eq!(local.sound(cx).map(|s| s.voices), Some(true));
+}
+
+#[gpui_kit::test]
+fn a_share_with_no_sound_says_so(cx: &mut TestAppContext) {
+    let mut local = everyone(cx);
+    local.fake.push_sound(Track::Mic, 3);
+    local.open(cx);
+    local.look_until(cx, "no system audio", |local, cx| {
+        local.notes(cx).system_off == Some(wording::NO_SYSTEM_SOUND)
+    });
+    assert_eq!(local.notes(cx).microphone_off, None);
+}
+
+#[gpui_kit::test]
+fn a_share_recorded_without_voices_says_so_for_both(cx: &mut TestAppContext) {
+    let mut local = sharing_saved(cx, |settings| settings.voice.record_voices = false);
+    local.open(cx);
+    local.look_until(cx, "not recorded", |local, cx| {
+        local.notes(cx).voices_off == Some(wording::VOICES_NOT_RECORDED)
+    });
+    assert_eq!(
+        local.notes(cx).microphone_off,
+        Some(wording::VOICES_NOT_RECORDED)
+    );
+}
+
+#[gpui_kit::test]
+fn a_server_too_old_to_tell_people_is_why_nobody_else_is_recorded(cx: &mut TestAppContext) {
+    let mut local = sharing_refused(cx, 404);
+    local.fake.push_sound(Track::Mic, 3);
+    local.open(cx);
+    local.look_until(cx, "too old", |local, cx| {
+        local.notes(cx).voices_off == Some(wording::VOICES_SERVER_TOO_OLD)
+    });
+    // Our own microphone needs no server.
+    assert_eq!(local.notes(cx).microphone_off, None);
+}
+
+#[gpui_kit::test]
+fn the_names_are_those_heard_in_the_chosen_range(cx: &mut TestAppContext) {
+    let mut local = everyone(cx);
+    local.share_a_minute(cx);
+    local.fake.push_sound_from(person("u-ana"), 1, 5);
+    local.fake.push_sound_from(person("u-ben"), 45, 5);
+    local.fake.leave_out("u-cam");
+    local.open(cx);
+    // The last 30 seconds, as the dialog opens.
+    local.look_for_names(cx, "Ben\nNot included: Cam");
+    local.start_at(cx, 0.);
+    local.look_for_names(cx, "Ana and Ben\nNot included: Cam");
+    local.start_at(cx, 50.);
+    local.look_until(cx, "nobody in the last ten seconds", |local, cx| {
+        local.notes(cx).voices_off == Some(wording::NOBODY_ELSE_RECORDED)
+    });
+    // A range is not a removal.
+    assert_eq!(local.removed(cx), None);
+}
+
+#[gpui_kit::test]
+fn a_voice_that_goes_while_the_dialog_is_open_is_said_and_leaves_the_preview(
+    cx: &mut TestAppContext,
+) {
+    let mut local = everyone(cx);
+    local.fake.push_sound(person("u-ana"), 3);
+    local.fake.push_sound(person("u-ben"), 3);
+    local.open(cx);
+    local.look_for_names(cx, "Ana and Ben");
+    let (before, voices) = local.preview(cx);
+    assert!(voices);
+    local.fake.refuse("u-ben");
+    local.look_until(cx, "the line", |local, cx| local.removed(cx).is_some());
+    assert_eq!(
+        local.removed(cx).as_deref(),
+        Some("Ben's voice was removed from this replay.")
+    );
+    local.look_for_names(cx, "Ana\nNot included: Ben");
+    let (after, _) = local.preview(cx);
+    assert_ne!(before, after, "opened again");
+    assert!(local.replays.open_preview(&before).is_none());
+    local.fake.refuse("u-ana");
+    local.look_until(cx, "both", |local, cx| {
+        local.removed(cx).as_deref()
+            == Some("The voices of Ana and Ben were removed from this replay.")
+    });
+    assert!(!local.preview(cx).1);
+}
+
+#[gpui_kit::test]
+fn switching_voices_off_under_the_dialog_says_they_went(cx: &mut TestAppContext) {
+    let mut local = everyone(cx);
+    local.fake.push_sound(Track::Mic, 3);
+    local.fake.push_sound(person("u-ana"), 3);
+    local.open(cx);
+    local.look_for_names(cx, "Ana");
+    local.share_ends(cx);
+    local.set_voices(cx, false);
+    local.look_until(cx, "the line", |local, cx| {
+        local.removed(cx).as_deref() == Some(wording::VOICES_REMOVED)
+    });
+    local.look_until(cx, "the reasons", |local, cx| {
+        local.notes(cx).voices_off == Some(wording::VOICES_NOT_RECORDED)
+            && local.notes(cx).microphone_off == Some(wording::VOICES_NOT_RECORDED)
+    });
+    assert!(!local.preview(cx).1);
+}
+
+#[gpui_kit::test]
+fn the_preview_and_the_clip_hold_what_the_switches_say(cx: &mut TestAppContext) {
+    let mut local = everyone(cx);
+    local.fake.real_writer.store(true, Ordering::SeqCst);
+    local.fake.push_sound(Track::Mic, 3);
+    local.fake.push_sound(person("u-ana"), 3);
+    local.open(cx);
+    local.look_for_names(cx, "Ana");
+    let (first, voices) = local.preview(cx);
+    assert!(voices);
+    local.switch(cx, "microphone");
+    local.switch(cx, "voices");
+    let (second, voices) = local.preview(cx);
+    assert!(!voices && first != second);
+    local.send(cx, ClipDestination::Library);
+    local.eventually(cx, "the register", |local, _| local.registers() == 1);
+    assert!(!local.app.core.backend.clip_registers.lock().unwrap()[0].has_voices);
+}
+
+#[gpui_kit::test]
+fn a_save_asks_for_the_sounds_switched_on(cx: &mut TestAppContext) {
+    let mut local = everyone(cx);
+    local.fake.push_sound(Track::ShareSound, 3);
+    local.fake.push_sound(Track::Mic, 3);
+    local.open(cx);
+    local.look_until(cx, "looked", |local, cx| {
+        local.notes(cx).voices_off.is_some()
+    });
+    local.switch(cx, "system");
+    local.capture(cx);
+    let out = local.cache.0.join("out.mp4");
+    let chosen = out.clone();
+    cx.simulate_new_path_selection(move |_| Some(chosen));
+    local.eventually(cx, "written", |_, _| out.exists());
+    let asked = local
+        .fake
+        .clip_asked
+        .lock()
+        .unwrap()
+        .clone()
+        .expect("asked");
+    assert_eq!(
+        (asked.0.system, asked.0.mic, asked.0.others),
+        (false, true, true)
+    );
+}
+
+#[gpui_kit::test]
+fn a_voice_deleted_while_the_clip_is_written_is_not_in_it(cx: &mut TestAppContext) {
+    let mut local = everyone(cx);
+    local.fake.real_writer.store(true, Ordering::SeqCst);
+    local.fake.push_sound(person("u-ana"), 3);
+    local.open(cx);
+    local.look_for_names(cx, "Ana");
+    // The writer fails a clip whose voice goes under it (semaphore-replay's own test); the
+    // app writes it again, from files that no longer hold that voice.
+    local.fake.forgotten_writes.store(1, Ordering::SeqCst);
+    let fake = local.fake.clone();
+    *local.fake.as_clip_is_written.lock().unwrap() = Some(Box::new(move || fake.refuse("u-ana")));
+    local.send(cx, ClipDestination::Library);
+    local.eventually(cx, "the register", |local, _| local.registers() == 1);
+    assert_eq!(local.fake.writes.load(Ordering::SeqCst), 2);
+    assert!(!local.app.core.backend.clip_registers.lock().unwrap()[0].has_voices);
+}
+
+#[gpui_kit::test]
+fn the_notice_stays_until_an_ended_recording_is_closed(cx: &mut TestAppContext) {
+    let mut local = sharing(cx, &["CAPTURE_REPLAY"]);
+    local.eventually_told(cx, &[true]);
+    local.fake.ending.store(true, Ordering::SeqCst);
+    local.share_ends(cx);
+    for _ in 0..3 {
+        local.settle(cx);
+    }
+    assert!(local.keeps(), "its files may still be there");
+    assert_eq!(local.told(), [true]);
+    local.fake.ending.store(false, Ordering::SeqCst);
+    local.eventually_told(cx, &[true, false]);
+    assert!(!local.keeps());
 }
