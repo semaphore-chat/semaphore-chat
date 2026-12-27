@@ -248,12 +248,14 @@ describe('made only by the module', () => {
       e2ee.concat(user, identity, new Uint8Array([1, 1]), good.public, seal),
     );
     const sign = good.public.slice() as e2ee.SignKey;
-    const asked = rules.consentFactOf(user, identity, 'app', sign, seal, signature);
+    const first = new Uint8Array(32).fill(3) as e2ee.Hash;
+    const list = { user, identity, entries: [{ hash: first }] } as unknown as e2ee.DeviceList;
+    const asked = rules.consentFactOf(list, 'app', sign, seal, signature);
     sign.set(other.public);
     identity.fill(7);
     expect(await asked).toEqual({
       device: e2ee.bytesToUuid(await e2ee.deviceId(good.public)),
-      identity: e2ee.bytesToBase64Url(new Uint8Array(32).fill(2)),
+      identity: e2ee.bytesToBase64Url(new Uint8Array(32).fill(3)),
     });
   });
 

@@ -13,6 +13,7 @@ export {
   type SigningDeviceKey,
 } from './keys';
 export * from './stored';
+export * from './list';
 export * from './session';
 export * from './seal';
 export * from './message';
