@@ -22,6 +22,11 @@ export function getSoundboardVolume(): number {
   );
 }
 
+/** "Play entrance sounds" (this device): on unless it was switched off. */
+export function getEntranceSoundsOn(): boolean {
+  return getCachedItem<{ entranceSoundsOn?: unknown }>(VOICE_SETTINGS_STORAGE_KEY)?.entranceSoundsOn !== false;
+}
+
 /** Calls `listener` when the voice settings are saved in this tab or another. Returns the unsubscribe. */
 export function subscribeSoundboardVolume(listener: () => void): () => void {
   window.addEventListener(VOICE_SETTINGS_CHANGED_EVENT, listener);

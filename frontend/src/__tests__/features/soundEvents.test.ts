@@ -7,7 +7,7 @@ import {
   type SoundOutput,
 } from '../../features/voice/soundEvents';
 
-const prefs = { volume: 100, muted: new Set<string>(), percent: new Map<string, number>() };
+const prefs = { volume: 100, muted: new Set<string>(), percent: new Map<string, number>(), entrances: true };
 
 function createOutput() {
   const ended = new Map<string, () => void>();
@@ -50,11 +50,13 @@ beforeEach(() => {
   prefs.volume = 100;
   prefs.muted.clear();
   prefs.percent.clear();
+  prefs.entrances = true;
   output = createOutput();
   events = new SoundEvents<string>(output, {
     volume: () => prefs.volume,
     muted: (userId) => prefs.muted.has(userId),
     userPercent: (userId) => prefs.percent.get(userId) ?? 100,
+    entrances: () => prefs.entrances,
   });
   events.setCall('room', 'community', 'me');
 });
@@ -259,5 +261,74 @@ describe('soundEvents', () => {
     events.setCall(null, null, 'me');
     fail(new Error('the call ended'));
     await expect(result).resolves.toBe('badge');
+  });
+});
+
+describe('entrance sounds', () => {
+  const entrance = (userId = 'bo') => sound(userId, { entrance: true });
+
+  it('plays your own from the event, with Stop, and only once', async () => {
+    const payload = entrance('me');
+    await events.received(payload);
+    await events.received(payload);
+    expect(output.start).toHaveBeenCalledTimes(1);
+    expect(output.start.mock.calls[0][2]).toBe(1);
+    expect(events.getSnapshot().own?.playId).toBe(payload.playId);
+  });
+
+  it('does not play an event delivered again after the first play is over', async () => {
+    const payload = entrance();
+    await events.received(payload);
+    output.ended.get(payload.playId)!();
+    vi.advanceTimersByTime(BADGE_MIN_MS);
+    expect(badges()).toEqual([]);
+    await events.received(payload);
+    expect(output.start).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the badge only and fetches nothing with entrance sounds off, your own included', async () => {
+    prefs.entrances = false;
+    expect(await events.received(entrance('bo'))).toBe('badge');
+    expect(await events.received(entrance('me'))).toBe('badge');
+    expect(badges()).toEqual(['bo', 'me']);
+    expect(output.load).not.toHaveBeenCalled();
+    // A pressed sound still plays.
+    await events.received(sound('cy'));
+    expect(output.start).toHaveBeenCalledTimes(1);
+  });
+
+  it('silences an entrance that is playing when the switch goes off', async () => {
+    const payload = entrance();
+    await events.received(payload);
+    prefs.entrances = false;
+    events.refreshGains();
+    expect(output.setGain).toHaveBeenCalledWith(payload.playId, 0);
+  });
+
+  it('ignores a blocked person entirely, but not their presses', async () => {
+    events.setPeopleBlocked(new Set(['bo']));
+    expect(await events.received(entrance('bo'))).toBe('ignored');
+    expect(badges()).toEqual([]);
+    expect(output.load).not.toHaveBeenCalled();
+    await events.received(sound('bo'));
+    expect(output.start).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops the entrance of someone blocked while it plays', async () => {
+    const payload = entrance();
+    await events.received(payload);
+    events.setPeopleBlocked(new Set(['bo']));
+    expect(output.stop).toHaveBeenCalledWith(payload.playId);
+    expect(badges()).toEqual([]);
+  });
+
+  it('fetches nothing for a muted person or at volume 0, and is silent for the server-muted', async () => {
+    prefs.muted.add('bo');
+    await events.received(entrance('bo'));
+    prefs.volume = 0;
+    await events.received(entrance('cy'));
+    events.setBlocked(new Set(['dee']));
+    await events.received(entrance('dee'));
+    expect(output.load).not.toHaveBeenCalled();
   });
 });

@@ -3,7 +3,7 @@
  * that stop it, and preloads the community's sounds. Your own presses go through `playSoundboard` (voiceActions),
  * from the POST's answer. Mounted by VoiceSessionEffects, above every layout.
  */
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { ServerEvents } from '@semaphore-chat/shared';
 import { soundboardControllerListCommunitySoundsOptions } from '../api-client/@tanstack/react-query.gen';
@@ -11,6 +11,7 @@ import { useVoice, VoiceSessionType } from '../contexts/VoiceContext';
 import { useRoom } from './useRoom';
 import { useCurrentUser } from './useCurrentUser';
 import { useServerMutedVoiceUsers } from './useServerMutedVoiceUsers';
+import { useBlockedUsers } from '../data/friends';
 import { useServerEvent } from '../socket-hub/useServerEvent';
 import { soundEvents, soundEventPlayer } from '../features/voice/soundEventPlayer';
 import {
@@ -46,6 +47,13 @@ export function useSoundboardEvents(): void {
   useEffect(() => {
     soundEvents.setBlocked(serverMuted);
   }, [serverMuted, channelId]);
+
+  // Entrance sounds of people you blocked stay silent. Until the list is loaded nobody counts as blocked.
+  const { blocked } = useBlockedUsers(channelId !== null);
+  const blockedIds = useMemo(() => new Set(blocked.map((person) => person.id)), [blocked]);
+  useEffect(() => {
+    soundEvents.setPeopleBlocked(blockedIds);
+  }, [blockedIds]);
 
   // Overall volume and deafen (the master gain), per-person volume and mute, on playing sounds and on the
   // `soundboard` tracks of the old way.

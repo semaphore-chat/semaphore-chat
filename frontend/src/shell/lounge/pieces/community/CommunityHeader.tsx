@@ -3,16 +3,17 @@
  * on a Card as in the mock-ups. While the members are not on screen beside the list (a phone, compact, or
  * wide with the island closed) and the frame can show them, "N online" is a text Button that opens them
  * ("12 online, show members"; "Members" with no count); with the members island shown it is plain text. When the user may do something to the community, a menu button at
- * its end opens a Menu of exactly those actions: "Mark all as read" (off with nothing unread), "Community settings" when any of its sections is the user's to
+ * its end opens a Menu of exactly those actions: "Mark all as read" (off with nothing unread), "Entrance sound" for every member, "Community settings" when any of its sections is the user's to
  * manage (`useCommunitySettingsAccess`), and "Leave community" (danger, last, after a divider) for every member. With
  * no action (the community is not the user's) there is no button at all: the header is a plain heading.
  */
 import { useRef, useState, type JSX } from 'react';
 import { Avatar, Button, Card, IconButton, Menu, Skeleton, Stack, Text, type MenuEntry } from '../../../../kit';
 import { MARK_ALL_READ_LABEL } from '../../../../hooks/useMarkCommunityRead';
+import { ENTRANCE_TITLE } from '../../../../data/entranceSound';
 import { aroundLine, membersButtonText } from './lines';
 
-export type CommunityAction = 'markRead' | 'settings' | 'leave';
+export type CommunityAction = 'markRead' | 'entrance' | 'settings' | 'leave';
 
 export interface CommunityHeaderProps {
   /** Null while the community loads. */
@@ -31,8 +32,9 @@ export interface CommunityHeaderProps {
   membersShown?: boolean;
 }
 
-const ACTION_LABEL: Record<CommunityAction, { label: string; icon: 'Check' | 'Settings' | 'LogOut'; tone?: 'danger' }> = {
+const ACTION_LABEL: Record<CommunityAction, { label: string; icon: 'Check' | 'Music' | 'Settings' | 'LogOut'; tone?: 'danger' }> = {
   markRead: { label: MARK_ALL_READ_LABEL, icon: 'Check' },
+  entrance: { label: ENTRANCE_TITLE, icon: 'Music' },
   settings: { label: 'Community settings', icon: 'Settings' },
   leave: { label: 'Leave community', icon: 'LogOut', tone: 'danger' },
 };

@@ -242,7 +242,7 @@ describe('CommunityLeft (connected)', () => {
     expect(screen.getByText('9 online')).toBeInTheDocument();
     await user.click(await screen.findByRole('button', { name: 'Couch Co-op, community menu' }));
     const menu = await screen.findByRole('menu', { name: 'Couch Co-op menu' });
-    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Mark all as read', 'Leave community']);
+    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Mark all as read', 'Entrance sound', 'Leave community']);
   });
 
   it('only the channels the server returned: a private channel the user is not in never shows', async () => {
@@ -267,7 +267,7 @@ describe('CommunityLeft (connected)', () => {
     expect(button).toHaveAttribute('aria-expanded', 'false');
     await user.click(button);
     const menu = await screen.findByRole('menu', { name: 'Couch Co-op menu' });
-    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Mark all as read', 'Community settings', 'Leave community']);
+    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Mark all as read', 'Entrance sound', 'Community settings', 'Leave community']);
     await user.click(within(menu).getByRole('menuitem', { name: 'Community settings' }));
     await waitFor(() => expect(location).toBe('/community/c-1/settings'));
   });

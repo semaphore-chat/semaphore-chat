@@ -50,6 +50,17 @@ describe('RoomSoundboardView', () => {
     expect(screen.getByText('No sounds yet. An admin can add some in community settings.')).toBeInTheDocument();
   });
 
+  it('offers Entrance sound at the foot, also while you may not play and when the list failed', async () => {
+    const onEntranceSound = vi.fn();
+    const { user, rerender } = renderWithKit(
+      <RoomSoundboardView status="ready" sounds={SOUNDS} play={vi.fn()} retry={vi.fn()} blockedReason="Undeafen to play sounds." onEntranceSound={onEntranceSound} />,
+    );
+    await user.click(screen.getByRole('button', { name: 'Entrance sound' }));
+    expect(onEntranceSound).toHaveBeenCalledTimes(1);
+    rerender(<RoomSoundboardView status="error" sounds={[]} play={vi.fn()} retry={vi.fn()} onEntranceSound={onEntranceSound} />);
+    expect(screen.getByRole('button', { name: 'Entrance sound' })).toBeEnabled();
+  });
+
   it('shows the error with Try again, which retries', async () => {
     const { retry, user } = view('error');
     expect(screen.getByText("Couldn't load the soundboard")).toBeInTheDocument();

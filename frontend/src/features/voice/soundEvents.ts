@@ -16,6 +16,8 @@ export const BADGE_MIN_MS = 2_000;
 export const MAX_SOUNDS = 8;
 /** The upload limit of a sound's length: how long your own stays stoppable when its length is not known here. */
 export const MAX_SOUND_MS = 30_000;
+/** How many play ids are remembered, so an event delivered twice plays once. */
+export const SEEN_PLAYS = 64;
 
 export interface SoundOutput<Clip> {
   load(fileId: string): Promise<Clip>;
@@ -35,6 +37,8 @@ export interface SoundPrefs {
   muted(userId: string): boolean;
   /** Your voice volume for this person, 0 to 200. */
   userPercent(userId: string): number;
+  /** "Play entrance sounds". */
+  entrances(): boolean;
 }
 
 export interface SoundBadge {
@@ -83,6 +87,8 @@ export class SoundEvents<Clip> {
   private communityId: string | null = null;
   private selfId: string | null = null;
   private blocked: ReadonlySet<string> = new Set();
+  private peopleBlocked: ReadonlySet<string> = new Set();
+  private readonly seen: string[] = [];
   /** One entry per person: a newer play replaces their last one. Insertion order is age. */
   private readonly entries = new Map<string, Entry>();
   private readonly listeners = new Set<() => void>();
@@ -109,12 +115,32 @@ export class SoundEvents<Clip> {
     for (const userId of userIds) this.stopUser(userId);
   }
 
-  /** `soundboardSoundPlayed`: your own is ignored (the POST's answer played it). */
+  /** People on your block list: their entrance sounds don't play or show. Their presses are not affected. */
+  setPeopleBlocked(userIds: ReadonlySet<string>): void {
+    this.peopleBlocked = userIds;
+    let changed = false;
+    for (const [userId, entry] of [...this.entries]) {
+      if (entry.payload.entrance && userIds.has(userId)) changed = this.remove(userId) || changed;
+    }
+    if (changed) this.publish();
+  }
+
+  /**
+   * `soundboardSoundPlayed`: your own press is ignored (the POST's answer played it). Your own entrance has no
+   * POST: the event is what plays it.
+   */
   received(payload: SoundboardSoundPlayedPayload): Promise<PlayResult> {
-    if (this.channelId === null || payload.channelId !== this.channelId || payload.userId === this.selfId) {
+    const { userId, playId } = payload;
+    const own = userId === this.selfId;
+    const entrance = payload.entrance === true;
+    if (this.channelId === null || payload.channelId !== this.channelId || (own && !entrance)) {
       return Promise.resolve('ignored');
     }
-    return this.played(payload);
+    if (this.seen.includes(playId)) return Promise.resolve('ignored');
+    this.seen.push(playId);
+    if (this.seen.length > SEEN_PLAYS) this.seen.shift();
+    if (entrance && !own && this.peopleBlocked.has(userId)) return Promise.resolve('ignored');
+    return this.played(payload, { own });
   }
 
   async played(payload: SoundboardSoundPlayedPayload, options: PlayOptions = {}): Promise<PlayResult> {
@@ -151,8 +177,8 @@ export class SoundEvents<Clip> {
     }
     this.publish();
 
-    // Volume 0, or this person muted: the badge only, and no fetch.
-    if (this.prefs.volume() === 0 || (!own && this.prefs.muted(userId))) return 'badge';
+    // Volume 0, this person muted, or entrance sounds off: the badge only, and no fetch.
+    if (this.prefs.volume() === 0 || (!own && this.prefs.muted(userId)) || this.entranceOff(payload)) return 'badge';
 
     let clip: Clip;
     let audioRuns: boolean;
@@ -241,8 +267,13 @@ export class SoundEvents<Clip> {
 
   private gainFor(entry: Entry): number {
     const { userId } = entry.payload;
+    if (this.entranceOff(entry.payload)) return 0;
     if (entry.own) return 1;
     return this.prefs.muted(userId) ? 0 : this.prefs.userPercent(userId) / 100;
+  }
+
+  private entranceOff(payload: SoundboardSoundPlayedPayload): boolean {
+    return payload.entrance === true && !this.prefs.entrances();
   }
 
   private isCurrent(entry: Entry): boolean {
