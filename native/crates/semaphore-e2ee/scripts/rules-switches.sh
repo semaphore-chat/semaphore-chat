@@ -4,7 +4,7 @@
 #
 #   native/scripts/in-image.sh crates/semaphore-e2ee/scripts/rules-switches.sh
 #
-# SWITCH_RUNS: the most seeds of each kind a switch gets (50,000). The runs stop at the first
+# SWITCH_RUNS: the most seeds of each kind a switch gets (100,000). The runs stop at the first
 # failure. Exits 1 if a switch went unnoticed.
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.." || exit 2
@@ -36,7 +36,7 @@ while read -r name kind; do
       said="${said:-a test of saving}"
     fi
   else
-    out="$(E2EE_SWITCH="$name" E2EE_RUNS="${SWITCH_RUNS:-50000}" timeout 600 \
+    out="$(E2EE_SWITCH="$name" E2EE_RUNS="${SWITCH_RUNS:-100000}" timeout 600 \
       "$bin" rules::tests::runs --nocapture 2>&1)"
     if [ $? = 101 ] && printf '%s\n' "$out" | grep -q '^BAD:'; then
       by="runs"
@@ -147,6 +147,8 @@ refused_kept_until_signed case
 yes_ends_refusal case
 removal_ends_refusal case
 start_over_ends_refusal case
+others_start_keeps_refusal case
+canceled_start_keeps_doubt run
 refused_oldest_goes case
 no_never_for_itself case
 refusal_removes_apps_only case
