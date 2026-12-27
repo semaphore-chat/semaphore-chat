@@ -45,7 +45,13 @@ import {
 } from '../rules';
 import type { DeviceApi, Reply } from './api';
 import { OFF_SNAPSHOT, type E2eeDevice, type E2eeSnapshot, type E2eeWaiting, type E2eeWhy } from './snapshot';
-import { StaleStateError, type DeviceStore, type RecordPatch, type Registration } from './store';
+import {
+  StaleStateError,
+  type DeviceStore,
+  type Loaded,
+  type RecordPatch,
+  type Registration,
+} from './store';
 
 /** The pauses before trying again after no answer, a 429 or a 5xx. After the last one, only something new tries again. */
 export const RETRY_PAUSES_MS = [1_000, 2_000, 5_000, 15_000, 60_000, 300_000];
@@ -71,6 +77,8 @@ type Outcome =
   | 'handled'
   /** No answer, or one to try again later. */
   | 'retry'
+  /** What the server has can't be read: only something new looks again. */
+  | 'wait'
   | { readonly failed: string };
 
 interface Retry {
@@ -105,6 +113,35 @@ function uuidText(bytes: Uint8Array): string {
   return text;
 }
 
+/**
+ * Which tasks each one waits for while they are in the list; every other task
+ * passes. A new task type has to be entered here and in `runner`.
+ */
+const WAITS_FOR: Readonly<Record<Action['type'], readonly Action['type'][]>> = {
+  // On the way out, in this order
+  remove_self: [],
+  delete_keys: ['remove_self'],
+  end_session: ['remove_self', 'delete_keys'],
+  delete_state: ['remove_self', 'delete_keys', 'end_session'],
+  // Nothing is sent or read for keys that are about to be replaced
+  new_keys: [],
+  start_list: ['new_keys'],
+  register: ['new_keys', 'start_list'],
+  fetch_note: ['new_keys'],
+  add_entry: ['new_keys'],
+  write_note: ['new_keys'],
+  fetch_lists: [],
+  fetch_records: [],
+  seal_history: [],
+  remove_entry: [],
+  hand_back_entries: [],
+  hand_back_list: [],
+  hand_back_records: [],
+  sign_record: [],
+  delete_own_seal: [],
+  tell: [],
+};
+
 /** A refusal goes to the rules; anything else is tried again. */
 function refusal(reply: Reply<unknown> & { ok: false }): Outcome {
   const { status, code } = reply;
@@ -125,18 +162,23 @@ export class DeviceEngine {
   private oldStored: readonly StoredDeviceKeys[] = [];
   private registered: Registration | null = null;
   private lasting: boolean | null = null;
+  private askedToKeep = false;
 
   /** My lists as the server last gave them, read. */
   private lists: e2ee.DeviceList[] = [];
   private waiting: Waiting[] = [];
   private needSync = false;
   private others = new Set<string>();
+  /** Friends whose lists could not be read; read again when something is new. */
+  private unread = new Set<string>();
   private retries = new Map<string, Retry>();
   private commands: (() => Promise<void>)[] = [];
   private refusedSession: string | null = null;
   /** This session was ended by a task: no new keys are made in it. */
   private ending = false;
   private halted = false;
+  /** The one look at the clock of this turn. */
+  private now = 0;
 
   private snapshot: E2eeSnapshot = { ...OFF_SNAPSHOT, phase: 'starting' };
   private listeners = new Set<() => void>();
@@ -175,6 +217,8 @@ export class DeviceEngine {
   /** Something changed, or the connection is back: read again. */
   nudge(): void {
     this.needSync = true;
+    for (const userId of this.unread) this.others.add(userId);
+    this.unread.clear();
     this.retries.clear();
     this.refusedSession = null;
     this.wake();
@@ -215,12 +259,13 @@ export class DeviceEngine {
     if (this.stopping.signal.aborted || phase === 'follower' || why === 'no_web_locks') {
       return Promise.resolve(null);
     }
-    return new Promise((resolve, reject) => {
+    return new Promise((resolve) => {
       this.commands.push(async () => {
         try {
           resolve(this.state === null ? null : await work());
         } catch (error) {
-          reject(error);
+          // The app is not handed the engine's errors
+          resolve(null);
           throw error;
         }
       });
@@ -261,12 +306,19 @@ export class DeviceEngine {
     } catch (error) {
       if (!this.stopping.signal.aborted) {
         logger.error('[e2ee] could not take the lock', (error as Error)?.name);
+        // As without Web Locks: nothing is made or sent
+        this.publishAs({ ...OFF_SNAPSHOT, phase: 'stopped', why: 'no_web_locks' });
       }
     }
   }
 
   private openChannel(): void {
-    this.channel = this.deps.channel?.() ?? null;
+    try {
+      this.channel = this.deps.channel?.() ?? null;
+    } catch (error) {
+      // Other tabs are then told nothing
+      logger.warn('[e2ee] no channel between tabs', (error as Error)?.name);
+    }
     if (this.channel === null) return;
     this.channel.onmessage = (event: MessageEvent<Followed>) => {
       const following = this.snapshot.phase === 'follower';
@@ -293,8 +345,10 @@ export class DeviceEngine {
     const stopped = this.stopping.signal;
     while (!stopped.aborted) {
       try {
-        await this.turn();
+        const passed = await this.turn();
         this.publish();
+        // Only now: what throws again and again has to reach the end of its pauses
+        if (passed) this.retries.delete('open');
       } catch (error) {
         // Start again from what is stored
         logger.error('[e2ee] the engine stumbled', (error as Error)?.name);
@@ -310,31 +364,43 @@ export class DeviceEngine {
     for (const command of this.commands.splice(0)) await command().catch(() => {});
   }
 
-  private async turn(): Promise<void> {
+  /** One piece of work. True when a task or an idle turn has passed. */
+  private async turn(): Promise<boolean> {
+    this.now = Date.now();
     const command = this.commands.shift();
-    if (command) return command();
-    if (this.halted) return this.idle();
-    if (this.state === null) return this.open();
+    if (command) {
+      await command();
+      return false;
+    }
+    if (this.halted) {
+      await this.idle();
+      return false;
+    }
+    if (this.state === null) {
+      await this.open();
+      return false;
+    }
     const status = own(this.state).status;
     if (this.needSync && status !== 'removed') {
-      if (!this.due('sync')) return this.idle();
-      await this.sync();
-      return;
+      if (this.due('sync')) await this.sync();
+      else await this.idle();
+      return false;
     }
     const other = this.others.values().next().value;
     if (other !== undefined) {
       this.others.delete(other);
       if (person(this.state, other) !== null) await this.readOther(other);
-      return;
+      return false;
     }
-    if (await this.registerAfterSignIn()) return;
+    if (await this.registerAfterSignIn()) return false;
     const task = this.nextTask();
-    if (task) return this.runTask(task);
-    return this.idle();
+    if (task) await this.runTask(task);
+    else await this.idle();
+    return true;
   }
 
   private due(key: string): boolean {
-    return (this.retries.get(key)?.due ?? 0) <= Date.now();
+    return (this.retries.get(key)?.due ?? 0) <= this.now;
   }
 
   private fail(key: string): void {
@@ -349,7 +415,8 @@ export class DeviceEngine {
       this.poked = false;
       return;
     }
-    const now = Date.now();
+    // The same look at the clock as `due`, so no retry falls between the two
+    const now = this.now;
     const next = Math.min(
       ...[...this.retries.values()].map((retry) => retry.due).filter((due) => due > now),
     );
@@ -365,9 +432,7 @@ export class DeviceEngine {
 
   // The store
 
-  private async reload(): Promise<boolean> {
-    const loaded = await this.deps.store.load(this.deps.userId);
-    if (loaded.kind !== 'ok') return false;
+  private adopt(loaded: Extract<Loaded, { kind: 'ok' }>): void {
     this.state = loaded.state;
     this.saves = loaded.record.saves;
     this.keys = loaded.keys;
@@ -375,6 +440,12 @@ export class DeviceEngine {
     this.oldStored = loaded.record.oldKeys;
     this.registered = loaded.record.registered;
     this.lasting = loaded.record.lasting;
+  }
+
+  private async reload(): Promise<boolean> {
+    const loaded = await this.deps.store.load(this.deps.userId);
+    if (loaded.kind !== 'ok') return false;
+    this.adopt(loaded);
     return true;
   }
 
@@ -392,8 +463,9 @@ export class DeviceEngine {
       else this.retries.set('open', { attempts: 1, due: Infinity });
       return;
     }
-    await this.reload();
+    this.adopt(loaded);
     this.needSync = true;
+    this.keepStorage();
   }
 
   /** New keys for a browser that has nothing. */
@@ -409,11 +481,34 @@ export class DeviceEngine {
       false,
     );
     if (answer === null) return;
-    await this.reload();
+    // What was just stored, without a read that could fail
+    this.keys = made.keys;
+    this.stored = made.stored;
+    this.oldStored = [];
+    this.registered = null;
     this.needSync = true;
-    const lasting = (await this.deps.persist?.()) ?? null;
-    this.lasting = lasting;
-    await this.deps.store.patch(this.deps.userId, { lasting });
+    this.keepStorage();
+  }
+
+  /**
+   * Ask the browser to keep the storage, unless it has answered before. Nothing
+   * waits for it: the browser may ask the person, who may never answer.
+   */
+  private keepStorage(): void {
+    const { persist, store, userId } = this.deps;
+    if (persist === undefined || this.lasting !== null || this.askedToKeep) return;
+    this.askedToKeep = true;
+    persist().then(
+      (lasting) => {
+        if (lasting === null || this.stopping.signal.aborted) return;
+        this.commands.push(async () => {
+          this.lasting = lasting;
+          await store.patch(userId, { lasting });
+        });
+        this.wake();
+      },
+      (error: unknown) => logger.warn('[e2ee] could not ask to keep the storage', (error as Error)?.name),
+    );
   }
 
   /**
@@ -454,8 +549,13 @@ export class DeviceEngine {
     const newest = Math.max(0, ...dtos.map((dto) => dto.generation));
     const lists: e2ee.DeviceList[] = [];
     for (const dto of dtos) {
-      const bytes = e2ee.base64UrlToBytes(dto.entries);
-      const read = bytes === null ? null : await e2ee.readList(user, bytes);
+      let read: Awaited<ReturnType<typeof e2ee.readList>> | null = null;
+      try {
+        const bytes = e2ee.base64UrlToBytes(dto.entries);
+        if (bytes !== null) read = await e2ee.readList(user, bytes);
+      } catch {
+        // What throws is as damaged as what the reader refuses
+      }
       if (read !== null && !('outcome' in read)) {
         lists.push(read);
         continue;
@@ -495,7 +595,6 @@ export class DeviceEngine {
       await this.readWaiting(me.devices);
     }
     this.retries.delete('sync');
-    this.retries.delete('open');
     return true;
   }
 
@@ -503,6 +602,7 @@ export class DeviceEngine {
     const reply = await this.deps.api.lists(userId);
     if (!reply.ok) {
       // The next event or reconnect reads again
+      this.unread.add(userId);
       return false;
     }
     const read = await this.readLists(userId, reply.value);
@@ -536,6 +636,15 @@ export class DeviceEngine {
   }
 
   private async consentOf(row: EeDeviceDto, list: e2ee.DeviceList): Promise<ConsentFact | null> {
+    try {
+      return await this.readConsent(row, list);
+    } catch {
+      // A row that can't be read is left out
+      return null;
+    }
+  }
+
+  private async readConsent(row: EeDeviceDto, list: e2ee.DeviceList): Promise<ConsentFact | null> {
     if (row.consent === null) return null;
     const sign = e2ee.checkSignKey(bytesOf(row.signKey));
     const seal = e2ee.checkSealKey(bytesOf(row.sealKey));
@@ -616,24 +725,33 @@ export class DeviceEngine {
     }
   }
 
-  /** The first task that can be done now; one waiting to be tried again holds those after it. */
+  /** The first task that can be done now and waits for no other one. */
   private nextTask(): Task | null {
-    for (const task of todo(this.state!)) {
-      if (this.runner(task) === null) continue;
-      if (this.due(`task:${task.id}`)) return task;
-      // The note comes from another device: nothing has to wait for it
-      if (task.do.type !== 'fetch_note') return null;
-    }
-    return null;
+    const tasks = todo(this.state!).filter((task) => this.runner(task) !== null);
+    const found = tasks.find(
+      (task) =>
+        this.due(`task:${task.id}`) &&
+        !tasks.some((other) => WAITS_FOR[task.do.type].includes(other.do.type)),
+    );
+    return found ?? null;
   }
 
   private async runTask(task: Task): Promise<void> {
     const key = `task:${task.id}`;
-    const outcome = await this.runner(task)!();
+    let outcome: Outcome;
+    try {
+      outcome = await this.runner(task)!();
+    } catch (error) {
+      // Counted for the task, so that it can't throw without pauses
+      this.fail(key);
+      throw error;
+    }
     if (this.state === null) return;
     if (outcome === 'done') {
       await this.change({ type: 'did', id: task.id });
       this.retries.delete(key);
+    } else if (outcome === 'wait') {
+      this.retries.set(key, { attempts: 0, due: Infinity });
     } else if (typeof outcome === 'object') {
       logger.warn('[e2ee] a task was refused', task.do.type, outcome.failed);
       await this.change({ type: 'failed', id: task.id, why: outcome.failed });
@@ -702,7 +820,13 @@ export class DeviceEngine {
   private async startList(generation: number): Promise<Outcome> {
     // Registered before the first list, so the server knows the session
     const registered = await this.register(null);
+    if (typeof registered === 'object') {
+      // The server has a list by now and wants a consent for it: reading it drops this task
+      this.needSync = true;
+      return 'retry';
+    }
     if (registered !== 'done') return registered;
+    if (this.stopping.signal.aborted) return 'retry';
     const keys = this.keys!;
     const entry = await writeFirstEntry(keys.sign, this.user, generation, keys.seal.public);
     const reply = await this.deps.api.createList(b64(entry));
@@ -721,11 +845,17 @@ export class DeviceEngine {
   private async newKeys(keepOld: boolean): Promise<Outcome> {
     const made = await generateDeviceKeys();
     const oldKeys = keepOld && this.stored ? [this.stored, ...this.oldStored] : [];
-    await this.change(
+    // Not applied again on another state: that would drop the keys stored there
+    const answer = await this.change(
       { type: 'keys', device: uuidText(made.keys.sign.deviceId), seal: b64(made.keys.seal.public) },
       { keys: made.stored, oldKeys, registered: null },
+      false,
     );
-    await this.reload();
+    if (answer === null) return 'handled';
+    this.keys = made.keys;
+    this.stored = made.stored;
+    this.oldStored = oldKeys;
+    this.registered = null;
     return 'handled';
   }
 
@@ -740,13 +870,22 @@ export class DeviceEngine {
       this.needSync = true;
       return 'retry';
     }
-    const opened = await openNote(
-      bytesOf(reply.value.note),
-      { list, user: this.user, own: keys.sign.public },
-      keys.seal,
-    );
-    if ('outcome' in opened) return { failed: `note ${opened.outcome}` };
-    const fact = noteFactOf(opened.handover, this.user, () => undefined);
+    let fact;
+    try {
+      const opened = await openNote(
+        bytesOf(reply.value.note),
+        { list, user: this.user, own: keys.sign.public },
+        keys.seal,
+      );
+      if ('outcome' in opened) {
+        logger.warn('[e2ee] a note was refused', opened.outcome);
+        return 'wait';
+      }
+      fact = noteFactOf(opened.handover, this.user, () => undefined);
+    } catch (error) {
+      logger.warn('[e2ee] a note could not be read', (error as Error)?.name);
+      return 'wait';
+    }
     await this.change({ type: 'note', note: fact });
     return 'handled';
   }
@@ -764,6 +903,13 @@ export class DeviceEngine {
     }
     if (!row) return { failed: 'gone' };
     if ((await this.consentOf(row, list)) === null) return { failed: 'consent' };
+    // Looked up right before signing: a session ended meanwhile takes the yes with it
+    const sessions = await this.deps.api.sessions();
+    if (!sessions.ok) return refusal(sessions);
+    if (row.status !== 'waiting' || !sessions.value.some((item) => item.id === row.sessionId)) {
+      this.needSync = true;
+      return { failed: 'gone' };
+    }
     const entry = await writeEntry(keys.sign, {
       kind: 'add',
       user: this.user,
@@ -777,6 +923,7 @@ export class DeviceEngine {
       },
       consent: bytesOf(row.consent!),
     });
+    if (this.stopping.signal.aborted) return 'retry';
     const sent = await this.deps.api.addEntries(this.deps.userId, {
       generation: list.generation,
       from: list.head.number + 1,
@@ -854,6 +1001,7 @@ export class DeviceEngine {
     }
     const me = await this.deps.api.me();
     if (!me.ok) return refusal(me);
+    if (this.stopping.signal.aborted) return 'retry';
     const session = me.value.devices.find((row) => row.id === device)?.sessionId;
     if (session && session !== current) {
       const reply = await this.deps.api.endSession(session);
@@ -864,8 +1012,11 @@ export class DeviceEngine {
   }
 
   private async deleteKeys(id: number): Promise<Outcome> {
-    await this.change({ type: 'did', id }, { keys: null, oldKeys: [] });
-    await this.reload();
+    const answer = await this.change({ type: 'did', id }, { keys: null, oldKeys: [] }, false);
+    if (answer === null) return 'handled';
+    this.keys = null;
+    this.stored = null;
+    this.oldStored = [];
     return 'handled';
   }
 
@@ -876,6 +1027,8 @@ export class DeviceEngine {
     this.stored = null;
     this.oldStored = [];
     this.registered = null;
+    this.lasting = null;
+    this.askedToKeep = false;
     this.lists = [];
     this.waiting = [];
     this.retries.clear();

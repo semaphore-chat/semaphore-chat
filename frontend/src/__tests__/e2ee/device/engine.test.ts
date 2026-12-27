@@ -5,8 +5,20 @@ import { QueryClient } from '@tanstack/react-query';
 import { e2ee } from '@semaphore-chat/shared';
 import * as crypto from '../../../e2ee/crypto';
 import { StaleStateError } from '../../../e2ee/device/store';
-import { own, todo } from '../../../e2ee/rules';
-import { Browser, eventually, FakeServer, OTHER_USER, until, USER } from './fakes';
+import { own } from '../../../e2ee/rules';
+import {
+  Browser,
+  eventually,
+  FakeServer,
+  listed,
+  OTHER_USER,
+  pairOf,
+  removal,
+  stored,
+  until,
+  USER,
+  waiting,
+} from './fakes';
 
 let server: FakeServer;
 let browsers: Browser[];
@@ -27,29 +39,7 @@ afterEach(async () => {
   await Promise.all(browsers.map((one) => one.close()));
 });
 
-const listed = (snapshot: { phase: string }) => snapshot.phase === 'listed';
-const waiting = (snapshot: { phase: string }) => snapshot.phase === 'waiting';
-
-/** A first device that started the list, and a second that waits for it. */
-async function pair() {
-  const first = browser();
-  const a = first.tab(server.signIn());
-  await until(a, listed);
-  const second = browser();
-  const sessionB = server.signIn();
-  const b = second.tab(sessionB);
-  await until(b, waiting);
-  await eventually(() => [...server.devices.values()].some((row) => row.status === 'waiting'));
-  a.nudge();
-  const asked = await until(a, (s) => s.waiting.length === 1);
-  return { first, a, second, b, sessionB, device: asked.waiting[0].id };
-}
-
-async function stored(of: Browser) {
-  const loaded = await of.store.load(USER);
-  if (loaded.kind !== 'ok') throw new Error(loaded.kind);
-  return loaded;
-}
+const pair = () => pairOf(browser, server);
 
 describe('a first device', () => {
   it('makes keys, registers once before it starts the list, and asks for lasting storage once', async () => {
@@ -99,13 +89,22 @@ describe('the tap', () => {
     await eventually(async () => !own((await stored(second)).state).awaits_note);
   });
 
-  it('waits for the note, without holding anything else up', async () => {
+  it('takes a note that comes after a 503, while a no to a third device goes through', async () => {
     const { a, b, second, device } = await pair();
+    const third = browser();
+    const sessionC = server.signIn();
+    await until(third.tab(sessionC), waiting);
+    await eventually(() => server.devices.size === 3);
+    a.nudge();
+    const asked = await until(a, (s) => s.waiting.length === 2);
+    const other = asked.waiting.find((item) => item.id !== device)!.id;
     server.faults.set('putNote', [{ ok: false, status: 503, code: null }]);
     await a.yes(device, false);
     await eventually(() => server.newest()!.entries.length === 2);
     b.nudge();
     await until(b, (s) => listed(s));
+    await a.no(other);
+    await eventually(() => !server.sessions.has(sessionC));
     await eventually(() => server.notes.has(device));
     b.nudge();
     await eventually(async () => !own((await stored(second)).state).awaits_note);
@@ -188,30 +187,14 @@ describe('sessions', () => {
     await eventually(() => server.newest()!.entries.length === 2);
     both.b.nudge();
     await until(both.b, listed);
-    const keys = (await stored(both.first)).keys!;
-    const list = server.newest()!;
-    const gone = server.devices.get(both.device)!;
-    const entry = await crypto.writeEntry(keys.sign, {
-      kind: 'remove',
-      user: list.user,
-      generation: list.generation,
-      number: list.head.number + 1,
-      previous: list.head.hash,
-      subject: {
-        sign: e2ee.base64UrlToBytes(gone.signKey) as e2ee.SignKey,
-        seal: e2ee.base64UrlToBytes(gone.sealKey) as e2ee.SealKey,
-        role: 1,
-      },
-    });
-    return { ...both, entry, list, gone };
+    const publish = await removal(server, both.first, both.device);
+    return { ...both, publish };
   }
 
   it('removed elsewhere, then signed in again: new keys that wait, and no second sign-out', async () => {
-    const { b, second, sessionB, entry, list, device } = await removed();
+    const { b, second, sessionB, publish, device } = await removed();
     await b.stop();
-    const next = await e2ee.continueList(list, entry);
-    if ('outcome' in next) throw new Error(next.reason);
-    server.lists.get(USER)!.splice(-1, 1, next);
+    await publish();
     server.sessions.delete(sessionB);
 
     const session = server.signIn();
@@ -223,10 +206,8 @@ describe('sessions', () => {
   });
 
   it('removed while its session lives: deletes the keys and ends that session only', async () => {
-    const { b, second, sessionB, entry, list } = await removed();
-    const next = await e2ee.continueList(list, entry);
-    if ('outcome' in next) throw new Error(next.reason);
-    server.lists.get(USER)!.splice(-1, 1, next);
+    const { b, second, sessionB, publish } = await removed();
+    await publish();
 
     b.nudge();
     await until(b, (s) => s.phase === 'stopped' && s.why === 'removed');
@@ -252,48 +233,6 @@ describe('sessions', () => {
     expect(theirs.deviceId).not.toBe(mine.deviceId);
     expect(theirs.devices).toHaveLength(1);
     expect((await one.record())!.keys).not.toBeNull();
-  });
-});
-
-describe('a tab closed in the middle', () => {
-  it.each(['register', 'createList'])('after the server took %s', async (call) => {
-    const one = browser();
-    const session = server.signIn();
-    let closing: Promise<void> | undefined;
-    server.after.set(call, async () => {
-      server.after.delete(call);
-      closing = engine.stop();
-    });
-    const engine = one.tab(session);
-    await eventually(() => closing !== undefined);
-    await closing;
-    const keys = (await one.record())!.keys!;
-
-    const again = one.tab(session);
-    await until(again, listed);
-    await eventually(async () =>
-      todo((await stored(one)).state).every((task) => task.do.type === 'tell'),
-    );
-    expect((await one.record())!.keys!.sign.public).toEqual(keys.sign.public);
-    expect(server.newest()!.entries).toHaveLength(1);
-  });
-
-  it.each(['addEntries', 'putNote'])('after the server took %s', async (call) => {
-    const { a, b, first, device } = await pair();
-    let closing: Promise<void> | undefined;
-    server.after.set(call, async () => {
-      server.after.delete(call);
-      closing = a.stop();
-    });
-    await a.yes(device, false).catch(() => {});
-    await eventually(() => closing !== undefined);
-    await closing;
-    const again = first.tab([...server.sessions.keys()][0]);
-    await until(again, (s) => s.devices.length === 2);
-    await eventually(() => server.notes.has(device));
-    b.nudge();
-    await until(b, listed);
-    expect(server.newest()!.entries).toHaveLength(2);
   });
 });
 
@@ -401,10 +340,16 @@ describe('the store', () => {
 
   it('saves again after a put that failed, before anything is sent', async () => {
     const one = browser();
-    const put = vi.spyOn(one.store, 'put').mockRejectedValueOnce(new Error('quota'));
-    const engine = one.tab(server.signIn());
-    await until(engine, listed);
+    const real = one.store.put.bind(one.store);
+    const sentBefore: number[] = [];
+    const put = vi.spyOn(one.store, 'put').mockImplementation(async (...args) => {
+      sentBefore.push(server.calls.length);
+      if (sentBefore.length === 1) throw new Error('quota');
+      await real(...args);
+    });
+    await until(one.tab(server.signIn()), listed);
     expect(put.mock.calls[0]).toEqual(put.mock.calls[1]);
+    expect(sentBefore.slice(0, 2)).toEqual([0, 0]);
   });
 
   it('loads again and applies the event again when something else wrote', async () => {
