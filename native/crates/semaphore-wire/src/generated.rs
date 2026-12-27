@@ -4226,14 +4226,14 @@ pub mod types {
     ///`DesktopSignInPayloadDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct DesktopSignInPayloadDto {
-        ///Where the desktop app signed in from, as the server saw it.
+        ///Where the other device signed in from, as the server saw it.
         #[serde(
             rename = "ipAddress",
             deserialize_with = "::std::option::Option::deserialize",
             default
         )]
         pub ip_address: ::std::option::Option<::std::string::String>,
-        ///When the desktop app signed in.
+        ///When the other device signed in.
         #[serde(rename = "signedInAt")]
         pub signed_in_at: ::jiff::Timestamp,
     }
