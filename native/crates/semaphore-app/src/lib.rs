@@ -21,6 +21,8 @@ pub mod menu;
 pub mod notifier;
 pub mod openh264;
 pub mod player;
+#[cfg(feature = "player")]
+pub mod replay_overview;
 pub mod root;
 pub mod runtime;
 pub mod services;

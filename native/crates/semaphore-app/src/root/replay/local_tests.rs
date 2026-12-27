@@ -157,10 +157,16 @@ impl Local {
 
     fn open(&mut self, cx: &mut TestAppContext) {
         cx.update_window(self.app.app.window, |_, window, cx| {
-            self.app
-                .app
-                .root
-                .update(cx, |root, cx| root.open_capture(window, cx));
+            self.app.app.root.update(cx, |root, cx| {
+                root.open_capture(window, cx);
+                // No preview: its player runs on a thread of its own, which the test
+                // scheduler refuses.
+                let server = root.server_root.read(cx);
+                if let Some(capture) = &server.replay.capture {
+                    let dialog = capture.dialog.clone();
+                    dialog.update(cx, |dialog, cx| dialog.set_players(None, cx));
+                }
+            });
         })
         .expect("window");
         self.settle(cx);
@@ -975,4 +981,160 @@ fn the_share_dialogs_sound_switch_reaches_the_estimate(cx: &mut TestAppContext) 
     .expect("window");
     local.settle(cx);
     assert_eq!(local.replays.share_bits(None), Some(with_sound - 128_000));
+}
+
+// --- The trimmer's film strip ---
+
+#[cfg(feature = "player")]
+mod film {
+    use super::*;
+    use crate::replay_overview::{NEXT_PROBE, Probe};
+    use semaphore_replay::Snapshot;
+    use std::sync::Weak;
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::mpsc::{self, RecvTimeoutError};
+    use std::time::Duration;
+
+    /// The dialog's (stills, loudness values) drawn.
+    fn counts(local: &Local, cx: &mut TestAppContext) -> (usize, usize) {
+        let dialog = local.dialog(cx).expect("the dialog");
+        cx.read(|cx| dialog.read(cx).trim().read(cx).overview_counts())
+    }
+
+    /// The snapshot the trim is on: its id, and its files to see when they are let go.
+    fn snapshot(local: &Local, cx: &mut TestAppContext) -> Option<(String, Weak<Snapshot>)> {
+        local.app.app.root.read_with(cx, |root, cx| {
+            let server = root.server_root.read(cx);
+            let trim = server.local_capture()?.trim.as_ref()?;
+            Some((trim.id.clone(), Arc::downgrade(trim.files.snapshot())))
+        })
+    }
+
+    /// Settles, with time for the next batch, until `done`.
+    fn settle_until(
+        local: &mut Local,
+        cx: &mut TestAppContext,
+        what: &str,
+        done: impl Fn(&Local, &mut TestAppContext) -> bool,
+    ) {
+        until(what, || {
+            cx.executor().advance_clock(Duration::from_millis(100));
+            local.settle(cx);
+            done(local, cx)
+        });
+    }
+
+    fn with_a_strip(cx: &mut TestAppContext) -> Local {
+        let mut local = sharing(cx, &["CAPTURE_REPLAY"]);
+        local.fake.share_decodable(30);
+        local.settle(cx);
+        local.open(cx);
+        settle_until(&mut local, cx, "the strip", |local, cx| {
+            // No sound was recorded: flat bars.
+            counts(local, cx) == (24, 0)
+        });
+        local
+    }
+
+    #[gpui_kit::test]
+    fn the_dialog_gets_its_strip(cx: &mut TestAppContext) {
+        with_a_strip(cx);
+    }
+
+    #[gpui_kit::test]
+    fn pictures_that_do_not_decode_leave_the_plain_strip(cx: &mut TestAppContext) {
+        // The fake's usual pictures are not real H.264.
+        let mut local = sharing(cx, &["CAPTURE_REPLAY"]);
+        local.open(cx);
+        settle_until(&mut local, cx, "the snapshot", |local, cx| {
+            snapshot(local, cx).is_some()
+        });
+        for _ in 0..20 {
+            cx.executor().advance_clock(Duration::from_millis(100));
+            local.settle(cx);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(counts(&local, cx), (0, 0));
+        let dialog = local.dialog(cx).expect("the dialog");
+        let clip = cx.read(|cx| dialog.read(cx).trim().read(cx).clip());
+        assert!(clip.is_some(), "the trimmer works");
+    }
+
+    #[gpui_kit::test]
+    fn a_newer_snapshot_starts_over_without_emptying_the_strip(cx: &mut TestAppContext) {
+        let mut local = with_a_strip(cx);
+        let (first, _) = snapshot(&local, cx).expect("a snapshot");
+        let dialog = local.dialog(cx).expect("the dialog");
+        let trim = cx.read(|cx| dialog.read(cx).trim().clone());
+        cx.update(|cx| trim.update(cx, |trim, cx| trim.renew_snapshot(cx)));
+        settle_until(&mut local, cx, "the next snapshot", |local, cx| {
+            assert!(counts(local, cx).0 >= 24, "it went empty");
+            snapshot(local, cx).is_some_and(|(id, _)| id != first)
+        });
+        settle_until(&mut local, cx, "its stills", |local, cx| {
+            counts(local, cx) == (24, 0)
+        });
+    }
+
+    /// Opens the dialog with its strip's worker held after the first still, runs `end`, lets
+    /// the worker go on, and expects it to make nothing more and the files to be let go.
+    fn ends_while_held(cx: &mut TestAppContext, end: fn(&mut Local, &mut TestAppContext)) {
+        let (reached, held) = mpsc::channel();
+        let (release, released) = mpsc::channel::<()>();
+        let tries = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&tries);
+        let mut local = sharing(cx, &["CAPTURE_REPLAY"]);
+        local.fake.share_decodable(30);
+        local.settle(cx);
+        NEXT_PROBE.set(Some(Probe {
+            before_still: Some(Box::new(move || {
+                if counted.fetch_add(1, Ordering::SeqCst) == 1 {
+                    let _ = reached.send(());
+                    let _ = released.recv_timeout(Duration::from_secs(10));
+                }
+            })),
+            no_decoder: false,
+        }));
+        local.open(cx);
+        settle_until(&mut local, cx, "the second still", |_, _| {
+            held.try_recv().is_ok()
+        });
+        let (_, files) = snapshot(&local, cx).expect("a snapshot");
+        end(&mut local, cx);
+        settle_until(&mut local, cx, "the dialog to go", |local, cx| {
+            local.dialog(cx).is_none()
+        });
+        assert!(files.upgrade().is_some(), "the held worker has them");
+        drop(release);
+        // The worker drops its probe when it ends.
+        assert_eq!(
+            held.recv_timeout(Duration::from_secs(10)),
+            Err(RecvTimeoutError::Disconnected)
+        );
+        assert_eq!(tries.load(Ordering::SeqCst), 2, "a still after the end");
+        settle_until(&mut local, cx, "the files to go", |_, _| {
+            files.upgrade().is_none()
+        });
+    }
+
+    #[gpui_kit::test]
+    fn closing_the_dialog_ends_the_strip_and_lets_the_files_go(cx: &mut TestAppContext) {
+        ends_while_held(cx, |local, cx| local.close_dialog(cx));
+    }
+
+    #[gpui_kit::test]
+    fn leaving_the_call_ends_the_strip_and_lets_the_files_go(cx: &mut TestAppContext) {
+        ends_while_held(cx, |local, _| {
+            local
+                .app
+                .runtime
+                .block_on(local.app.core.core.leave_voice())
+                .expect("left");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_sign_out_ends_the_strip_and_lets_the_files_go(cx: &mut TestAppContext) {
+        ends_while_held(cx, |local, cx| local.sign_out(cx));
+    }
 }
