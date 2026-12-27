@@ -9,6 +9,7 @@ import { LivekitCoreModule } from '@/livekit/livekit-core.module';
 import { RedisModule } from '@/redis/redis.module';
 import { SoundboardPlayService } from './soundboard-play.service';
 import { EntranceSoundSettingsService } from './entrance-sound-settings.service';
+import { EntranceSoundService } from './entrance-sound.service';
 
 @Module({
   imports: [
@@ -24,6 +25,7 @@ import { EntranceSoundSettingsService } from './entrance-sound-settings.service'
     SoundboardService,
     SoundboardPlayService,
     EntranceSoundSettingsService,
+    EntranceSoundService,
   ],
   exports: [SoundboardService],
 })

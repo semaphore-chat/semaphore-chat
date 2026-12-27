@@ -19,7 +19,9 @@ import { ChannelAccessService } from '@/roles/channel-access.service';
 import { LivekitService } from '@/livekit/livekit.service';
 import { assertNotBlockedInDm } from '@/common/utils/user-block.utils';
 import {
+  VOICE_USER_JOINED,
   VOICE_USER_LEFT,
+  VoiceUserJoinedEvent,
   VoiceUserLeftEvent,
 } from '@/common/events/voice-presence.events';
 import {
@@ -208,6 +210,9 @@ export class VoicePresenceService {
   // A moderator's server mute, per channel and user: it outlives the call
   private readonly VOICE_SERVER_MUTE_PREFIX = 'voice_server_mute';
   private readonly VOICE_SERVER_MUTE_TTL = 30 * 24 * 60 * 60; // 30 days
+  // Marks a channel a user left, so an entrance sound stays silent for 5 minutes
+  private readonly VOICE_PRESENCE_LEFT_PREFIX = 'voice_presence:left';
+  private readonly VOICE_PRESENCE_LEFT_TTL = 300;
 
   constructor(
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
@@ -560,6 +565,15 @@ export class VoicePresenceService {
     return value ? (JSON.parse(value) as VoicePresenceUser) : null;
   }
 
+  /** Whether the user left this channel in the last five minutes. */
+  async recentlyLeft(channelId: string, userId: string): Promise<boolean> {
+    return (
+      (await this.redis.get(
+        `${this.VOICE_PRESENCE_LEFT_PREFIX}:${channelId}:${userId}`,
+      )) === '1'
+    );
+  }
+
   /**
    * Join a voice channel directly - called by frontend as belt-and-suspenders
    * alongside LiveKit webhooks. Ensures presence is registered even if
@@ -589,6 +603,7 @@ export class VoicePresenceService {
       undefined,
       sessions ? !!sessions.get(userId)?.replayNotice : undefined,
       sessions?.get(userId)?.sid,
+      sessions !== null,
     );
   }
 
@@ -638,6 +653,12 @@ export class VoicePresenceService {
 
       // Remove channel from user's channels set
       pipeline.srem(userChannelsKey, channelId);
+      pipeline.set(
+        `${this.VOICE_PRESENCE_LEFT_PREFIX}:${channelId}:${userId}`,
+        '1',
+        'EX',
+        this.VOICE_PRESENCE_LEFT_TTL,
+      );
       pipeline.del(
         this.marks.noticeKey(channelId, userId),
         this.marks.toldKey(channelId, userId),
@@ -787,6 +808,12 @@ export class VoicePresenceService {
     const { expired } = await this.readMembers(membersKey, dataPrefix);
 
     for (const user of await this.departedUsers(channelId, expired, gone)) {
+      await this.redis.set(
+        `${this.VOICE_PRESENCE_LEFT_PREFIX}:${channelId}:${user.id}`,
+        '1',
+        'EX',
+        this.VOICE_PRESENCE_LEFT_TTL,
+      );
       const removed = await this.redis.eval(
         REMOVE_EXPIRED_SCRIPT,
         6,
@@ -1100,6 +1127,8 @@ export class VoicePresenceService {
           metadata,
           sid,
           replayNotice,
+          sid,
+          true,
         );
       }
     } catch (error) {
@@ -1153,6 +1182,7 @@ export class VoicePresenceService {
     sid?: string,
     replayNotice?: boolean,
     noticeSid = sid,
+    isJoin = false,
   ): Promise<void> {
     const forgotRecording = await this.marks.forgetOldRecording(
       channelId,
@@ -1287,6 +1317,7 @@ export class VoicePresenceService {
     pipeline.sadd(userChannelsKey, channelId);
 
     const results = await pipeline.exec();
+    const newlyListed = results?.[1]?.[1] === 1;
     // Still listed though the entry had lapsed: clients that list them ignore
     // "joined", so they also get "updated"
     const wasListed = results?.[1]?.[1] === 0;
@@ -1313,6 +1344,12 @@ export class VoicePresenceService {
     this.logger.log(
       `[Webhook] User ${userId} joined voice channel ${channelId}`,
     );
+    if (newlyListed && isJoin) {
+      this.eventEmitter.emit(VOICE_USER_JOINED, {
+        userId,
+        channelId,
+      } satisfies VoiceUserJoinedEvent);
+    }
   }
 
   /**
