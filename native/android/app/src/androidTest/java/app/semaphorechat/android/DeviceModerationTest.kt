@@ -337,6 +337,8 @@ class DeviceModerationTest {
             context.applicationContext,
             overrides = LiveKitOverrides(audioOptions = AudioOptions(audioHandler = NoAudioHandler(), disableCommunicationModeWorkaround = true)),
         )
+        // As the app's own room (LiveKitRoomGateway).
+        joined.enableMetrics = false
         withContext(Dispatchers.Main) { joined.connect(server.url, server.joinToken(room, identity, name)) }
         joined
     }
