@@ -71,6 +71,7 @@ import {
   DesktopSignInPayloadDto,
   EeDevicePayloadDto,
   EeListChangedPayloadDto,
+  DmEncryptionChangedPayloadDto,
   TimeoutRemovedPayloadDto,
   TokenExpiringPayloadDto,
   UserBannedPayloadDto,
@@ -184,6 +185,7 @@ export const SERVER_EVENT_SCHEMAS = {
   [ServerEvents.E2EE_DEVICE_WAITING]: EeDevicePayloadDto,
   [ServerEvents.E2EE_DEVICE_ADDED]: EeDevicePayloadDto,
   [ServerEvents.E2EE_LIST_CHANGED]: EeListChangedPayloadDto,
+  [ServerEvents.DM_ENCRYPTION_CHANGED]: DmEncryptionChangedPayloadDto,
 } satisfies Record<ServerEvents, Type<unknown>>;
 
 export const CLIENT_EVENT_SCHEMAS = {

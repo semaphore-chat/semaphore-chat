@@ -14,6 +14,7 @@ export interface RemovableMessage {
 
 const BLANK_FIELDS = {
   spans: [],
+  sealed: undefined,
   attachments: [],
   reactions: [],
   linkPreviews: null,

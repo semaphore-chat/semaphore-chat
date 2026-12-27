@@ -23,6 +23,7 @@ import {
   E2EE_MAX_MISSING_KEYS,
   E2EE_MAX_NEW_KEYS_PER_DAY,
   E2EE_SEALED_KEY_BYTES,
+  E2EE_UNUSED_KEY_DAYS,
 } from './e2ee.constants';
 import {
   EeHandoverDto,
@@ -737,9 +738,40 @@ export class E2eeKeysService {
   async cleanupE2ee(): Promise<void> {
     const waiting = await this.e2eeService.cleanWaitingDevices();
     const seals = await this.cleanRemovedSeals();
+    const keys = await this.cleanUnusedKeys();
     this.logger.log(
-      `Cleaned up ${waiting} waiting device(s) and ${seals} removed seal(s)`,
+      `Cleaned up ${waiting} waiting device(s), ${seals} removed seal(s) and ${keys} unused key(s)`,
     );
+  }
+
+  /**
+   * Deletes sending keys no message names, once they are some days old. The
+   * candidates are locked first, so a message being stored keeps its key, and
+   * read again after that, so one that was just stored does too.
+   */
+  private async cleanUnusedKeys(): Promise<number> {
+    let deleted = 0;
+    for (;;) {
+      const count = await this.databaseService.$transaction(async (tx) => {
+        const rows = await tx.$queryRaw<{ keyRef: Uint8Array }[]>`
+          SELECT k."keyRef" FROM "E2eeSendingKey" k
+          WHERE k."createdAt" < (now() AT TIME ZONE 'UTC')
+              - make_interval(days => ${E2EE_UNUSED_KEY_DAYS}::int)
+            AND NOT EXISTS (
+              SELECT 1 FROM "Message" m WHERE m."sealedKeyRef" = k."keyRef")
+          LIMIT ${CLEANUP_BATCH}
+          FOR UPDATE OF k SKIP LOCKED`;
+        if (rows.length === 0) return 0;
+        const refs = Prisma.join(rows.map((row) => Buffer.from(row.keyRef)));
+        return tx.$executeRaw`
+          DELETE FROM "E2eeSendingKey" k
+          WHERE k."keyRef" IN (${refs})
+            AND NOT EXISTS (
+              SELECT 1 FROM "Message" m WHERE m."sealedKeyRef" = k."keyRef")`;
+      });
+      deleted += count;
+      if (count === 0) return deleted;
+    }
   }
 
   private async cleanRemovedSeals(): Promise<number> {

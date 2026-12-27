@@ -58,5 +58,6 @@ export {
   type UserProfileUpdatedPayload,
   type EeDevicePayload,
   type EeListChangedPayload,
+  type DmEncryptionChangedPayload,
 } from './websocket-payloads';
 export * from './push-payloads';

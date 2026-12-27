@@ -313,6 +313,10 @@ export class E2eeService {
     if (others.length > 0) {
       const shared = await this.sharedDmUsers(callerId, others);
       for (const id of shared) allowed.add(id);
+      const gone = others.filter((id) => !shared.has(id));
+      for (const id of await this.deletedDmWriters(callerId, gone)) {
+        allowed.add(id);
+      }
     }
     if (allowed.size === 0) return [];
 
@@ -928,6 +932,41 @@ export class E2eeService {
         select: { userId: true },
       });
     return new Set(members.map((member) => member.userId));
+  }
+
+  /**
+   * Of `userIds`, the deleted accounts that wrote a sealed message or a record
+   * in a DM the caller is in: their lists are what those are checked against.
+   */
+  private async deletedDmWriters(
+    callerId: string,
+    userIds: string[],
+  ): Promise<string[]> {
+    if (userIds.length === 0) return [];
+    const existing = await this.databaseService.user.findMany({
+      where: { id: { in: userIds } },
+      select: { id: true },
+    });
+    const found = new Set(existing.map((user) => user.id));
+    const deleted = userIds.filter((id) => !found.has(id));
+    if (deleted.length === 0) return [];
+    const where = {
+      userId: { in: deleted },
+      directMessageGroup: { members: { some: { userId: callerId } } },
+    };
+    const [keys, records] = await Promise.all([
+      this.databaseService.e2eeSendingKey.findMany({
+        where,
+        distinct: ['userId'],
+        select: { userId: true },
+      }),
+      this.databaseService.dmEncryptionChange.findMany({
+        where,
+        distinct: ['userId'],
+        select: { userId: true },
+      }),
+    ]);
+    return [...keys, ...records].map((row) => row.userId);
   }
 
   private async proveListIdentity(
