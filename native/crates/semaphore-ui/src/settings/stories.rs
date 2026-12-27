@@ -878,6 +878,20 @@ pub fn stories() -> Vec<Story> {
         Story::new("settings-voice-replay-voices-off", |_, window, cx| {
             replay_length_story(ShareResolution::P1080, 60, 10, Some(GIB), false, window, cx)
         }),
+        // "Play entrance sounds" off.
+        Story::new("settings-voice-entrance-off", |_, window, cx| {
+            let state = VoiceVideoState {
+                entrance_sounds: false,
+                ..sample_voice()
+            };
+            let tab = voice_story(state, sample_devices(), None, window, cx);
+            let up = if crate::panel::common::is_phone(window) {
+                900.
+            } else {
+                980.
+            };
+            cx.new(|_| ScrolledTo { tab, up }).into()
+        }),
         Story::new("settings-voice-soundboard-off", |_, window, cx| {
             let state = VoiceVideoState {
                 soundboard_volume: 0,

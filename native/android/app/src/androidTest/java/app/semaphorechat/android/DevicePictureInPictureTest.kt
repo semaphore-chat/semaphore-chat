@@ -81,7 +81,7 @@ class DevicePictureInPictureTest {
         // The fake server counts its ids afresh for each test; the app remembers the ones it alerted.
         context.getSharedPreferences("friend-request-alerts", Context.MODE_PRIVATE).edit().clear().commit()
         runBlocking { SemaphoreHost.shutdownForTest() }
-        listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
+        listOf("core", "secrets", "e2ee-secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
     }
 
     @After

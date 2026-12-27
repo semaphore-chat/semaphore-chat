@@ -840,6 +840,7 @@ pub(crate) fn recording_stage(window: &mut Window, cx: &mut App) -> AnyView {
             SoundboardBar {
                 view: Some(board(LoadState::Ready, some_sounds())),
                 open: false,
+                entrance: true,
             },
             cx,
         )
@@ -875,6 +876,7 @@ fn soundboard_story(view: SoundboardView, window: &mut Window, cx: &mut App) -> 
             SoundboardBar {
                 view: Some(view),
                 open: true,
+                entrance: true,
             },
             cx,
         )
@@ -1076,6 +1078,7 @@ fn soundboard_closed(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView
             SoundboardBar {
                 view: Some(board(LoadState::Ready, some_sounds())),
                 open: false,
+                entrance: true,
             },
             cx,
         )

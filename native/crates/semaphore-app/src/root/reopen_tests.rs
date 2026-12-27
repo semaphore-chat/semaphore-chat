@@ -94,7 +94,7 @@ impl App {
         }
     }
 
-    fn go(&mut self, cx: &mut TestAppContext, path: &str) {
+    pub(super) fn go(&mut self, cx: &mut TestAppContext, path: &str) {
         let route = semaphore_ui::nav::Route::parse(path);
         let shell = self.app.root.read_with(cx, |root, _| root.shell.clone());
         shell

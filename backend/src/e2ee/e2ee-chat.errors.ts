@@ -128,3 +128,18 @@ export function revisionStaleException(
     revision,
   });
 }
+
+/** A sealed reaction names another revision than the stored set; carries it. */
+export function sealedReactionRevisionStaleException(
+  sealed: string | null,
+  revision: number,
+): ConflictException {
+  return new ConflictException({
+    statusCode: 409,
+    message: 'This encrypted reaction has another revision',
+    error: 'Conflict',
+    errorCode: ErrorCode.E2EE_REVISION_STALE,
+    sealed,
+    revision,
+  });
+}

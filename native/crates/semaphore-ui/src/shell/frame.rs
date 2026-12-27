@@ -423,6 +423,21 @@ impl Shell {
                     })
                     .ok();
             });
+        let header = if self.source.has_own_entrance(community_id) {
+            let (entrance_view, entrance_id) = (view.clone(), community_id.to_owned());
+            header.on_entrance_sound(move |_, cx| {
+                let community_id = entrance_id.clone();
+                entrance_view
+                    .update(cx, |shell, cx| {
+                        shell.menu_open = false;
+                        cx.emit(ShellEvent::OpenEntranceSound { community_id });
+                        cx.notify();
+                    })
+                    .ok();
+            })
+        } else {
+            header
+        };
         let (read_view, read_id) = (view.clone(), community_id.to_owned());
         let settings_view = view.clone();
         let header = header

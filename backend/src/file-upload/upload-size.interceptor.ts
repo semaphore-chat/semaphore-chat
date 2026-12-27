@@ -40,9 +40,12 @@ export class UploadSizeInterceptor implements NestInterceptor {
       Number(request.headers['content-length']) - MULTIPART_ALLOWANCE_BYTES;
     // False for a missing length (NaN) too
     if (fileBytes > 0) {
+      // The resource type isn't read yet: encrypted attachments may add a
+      // little to the limit, and the service checks the exact one
       const check = await this.storageQuotaService.canUploadFile(
         request.user.id,
         fileBytes,
+        true,
       );
       if (!check.canUpload) {
         request.resume();

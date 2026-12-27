@@ -179,6 +179,10 @@ impl ShellSource for FixtureSource {
         self.0.borrow().caps.unwrap_or_else(owner_caps)
     }
 
+    fn has_own_entrance(&self, _community_id: &str) -> bool {
+        true
+    }
+
     fn can_create_community(&self) -> bool {
         true
     }

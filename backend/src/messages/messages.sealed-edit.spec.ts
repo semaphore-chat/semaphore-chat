@@ -540,6 +540,87 @@ describe('MessagesService sealed edits', () => {
     });
   });
 
+  describe('sealed edits with attachments', () => {
+    const editWithAttachments = (bytes: Uint8Array, attachments?: unknown) =>
+      service.updateSealed(
+        MESSAGE,
+        {
+          sealed: b64(bytes),
+          ...(attachments === undefined
+            ? {}
+            : { attachments: attachments as string[] }),
+        },
+        SESSION,
+        ALICE,
+      );
+
+    it('keeps files when the list is left out', async () => {
+      db.message.findUnique.mockResolvedValue(messageRow());
+      await expect(
+        editWithAttachments(makeSealed({ revision: 1 })),
+      ).resolves.toMatchObject({ changed: true });
+      expect(db.messageAttachment.findMany).not.toHaveBeenCalled();
+      expect(db.messageAttachment.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it('releases the files a subset leaves out', async () => {
+      db.message.findUnique.mockResolvedValue(messageRow());
+      db.messageAttachment.findMany.mockResolvedValue([
+        { fileId: 'f1' },
+        { fileId: 'f2' },
+      ]);
+      db.message.update.mockResolvedValue(messageRow({ sealedRevision: 1 }));
+      await expect(
+        editWithAttachments(makeSealed({ revision: 1 }), ['f1']),
+      ).resolves.toMatchObject({ changed: true });
+      expect(db.messageAttachment.deleteMany).toHaveBeenCalledWith({
+        where: { messageId: MESSAGE, fileId: { in: ['f2'] } },
+      });
+      const locked = db.$queryRaw.mock.calls
+        .map((args) => (args[0] as TemplateStringsArray).join('?'))
+        .some((text) => text.includes('"File"'));
+      expect(locked).toBe(true);
+    });
+
+    it('adds no file, takes no non-list and releases nothing on a stale revision', async () => {
+      db.message.findUnique.mockResolvedValue(messageRow());
+      db.messageAttachment.findMany.mockResolvedValue([{ fileId: 'f1' }]);
+
+      await expect(
+        editWithAttachments(makeSealed({ revision: 1 }), ['f1', 'f2']),
+      ).rejects.toMatchObject({
+        response: { errorCode: ErrorCode.FILE_NOT_OWNED },
+      });
+      await expect(
+        editWithAttachments(makeSealed({ revision: 1 }), 'f1'),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      await expect(
+        editWithAttachments(makeSealed({ revision: 2 }), []),
+      ).rejects.toMatchObject({
+        response: { errorCode: ErrorCode.E2EE_REVISION_STALE },
+      });
+      expect(db.messageAttachment.deleteMany).not.toHaveBeenCalled();
+      expect(db.message.update).not.toHaveBeenCalled();
+    });
+
+    it('ignores the list of a repeated identical edit', async () => {
+      const bytes = makeSealed({ revision: 1 });
+      const stored = messageRow({ sealed: bytes, sealedRevision: 1 });
+      db.message.findUnique.mockResolvedValue(stored);
+      db.message.findUniqueOrThrow.mockResolvedValue(stored);
+      db.messageAttachment.findMany.mockResolvedValue([
+        { fileId: 'f1' },
+        { fileId: 'f2' },
+      ]);
+
+      await expect(editWithAttachments(bytes, ['f1'])).resolves.toMatchObject({
+        changed: false,
+      });
+      expect(db.messageAttachment.deleteMany).not.toHaveBeenCalled();
+      expect(db.message.update).not.toHaveBeenCalled();
+    });
+  });
+
   describe('readable edits in DMs', () => {
     beforeEach(() => {
       db.message.findUnique.mockResolvedValue(

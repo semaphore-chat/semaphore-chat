@@ -9,8 +9,9 @@ export const MIN_STORAGE_QUOTA_BYTES = ONE_GIGABYTE;
 export const MIN_FILE_SIZE_BYTES = ONE_MEGABYTE;
 
 /**
- * Highest "Max file size" an admin may set, and multer's hard limit: 2047 MB.
- * `File.size` is a 32-bit integer in the database, so 2 GB does not fit.
+ * Highest "Max file size" an admin may set: 2047 MB. Multer's hard limit adds
+ * room for an encrypted attachment's overhead. `File.size` is a 32-bit integer
+ * in the database, so 2 GB does not fit.
  */
 export const MAX_FILE_SIZE_BYTES = 2047 * ONE_MEGABYTE;
 

@@ -45,6 +45,7 @@ use semaphore_ui::kit::ToastRequest;
 use semaphore_ui::nav::Route;
 use semaphore_ui::panel::PanelClock;
 use std::path::Path;
+use tokio::sync::oneshot;
 
 /// The id of the custom link's notices.
 pub(super) const LINK_TOAST: &str = "custom-link";
@@ -305,7 +306,7 @@ pub struct CommunityAdmin {
     /// The channel list's "+" asked for the create dialog once this community's screen is up.
     pending_create: Option<String>,
     /// Bumped by each preview and each stop: a fetch whose number isn't this any more is dropped.
-    preview: u64,
+    pub(super) preview: u64,
     subscriptions: Vec<Subscription>,
 }
 
@@ -363,11 +364,17 @@ impl AppRoot {
     }
 
     /// Plays a decoded soundboard preview on the output device this device is set to.
-    pub(super) fn play_sound_preview(&mut self, rate: u32, samples: &[i16]) {
+    /// The receiver resolves when it can no longer be heard (`Sounds::play_pcm`); `None`: there
+    /// is nothing to play on.
+    pub(super) fn play_sound_preview(
+        &mut self,
+        rate: u32,
+        samples: &[i16],
+    ) -> Option<oneshot::Receiver<()>> {
         let device = self.settings.get().voice.output_device.clone();
-        if let Some(sounds) = self.inbox.sounds() {
-            sounds.play_pcm(rate, samples, device);
-        }
+        self.inbox
+            .sounds()
+            .map(|sounds| sounds.play_pcm(rate, samples, device))
     }
 
     /// Stops the soundboard preview, if one plays.
@@ -384,6 +391,7 @@ impl ServerRoot {
     /// Signed out: no screen of the last session stays, and its preview stops.
     pub(super) fn drop_community(&mut self, cx: &mut Context<Self>) {
         self.stop_sound_preview(cx);
+        self.entrance = None;
         self.community = CommunityAdmin::default();
     }
 
@@ -1217,8 +1225,10 @@ impl ServerRoot {
     }
 
     /// Stops the preview playing, and any on its way.
-    fn stop_sound_preview(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn stop_sound_preview(&mut self, cx: &mut Context<Self>) {
         self.community.preview += 1;
+        // The entrance sound dialog's button too, whoever asked for the stop.
+        self.entrance_preview_over(cx);
         cx.emit(ServerEvent::SoundPreviewStopped);
     }
 }

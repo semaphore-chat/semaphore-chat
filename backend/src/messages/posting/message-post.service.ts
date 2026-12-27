@@ -15,9 +15,14 @@ import {
   lockSlowmodeSender,
   lockUserShared,
 } from '@/channels/channel-lock.util';
-import { assertFilesAttachable } from '@/common/utils/attachable-files.utils';
+import {
+  assertFilesAttachable,
+  assertNoEncryptedAttachments,
+  assertSealedFilesAttachable,
+} from '@/common/utils/attachable-files.utils';
 import {
   assertFilesStillLive,
+  assertSealedAttachmentsLive,
   POST_TRANSACTION,
 } from '@/common/utils/file-release.utils';
 import { toWireMessage } from '@/common/utils/message-wire.utils';
@@ -233,7 +238,15 @@ export class MessagePostService {
     { by, content, namesTwoTargets }: MessagePost,
     place: Place,
   ): Promise<void> {
-    if (!('userId' in by)) return;
+    if (!('userId' in by)) {
+      if (content.kind === 'readable') {
+        await assertNoEncryptedAttachments(
+          this.databaseService,
+          content.attachments,
+        );
+      }
+      return;
+    }
     const { userId } = by;
     const { channelId, directMessageGroupId } = place;
     const { replyToId, attachments, pendingAttachments } = content;
@@ -273,7 +286,15 @@ export class MessagePostService {
     ) {
       await this.permissionsService.assertCanAttachFiles(userId, channelId);
     }
-    await assertFilesAttachable(this.databaseService, userId, attachments);
+    if (content.kind === 'sealed') {
+      await assertSealedFilesAttachable(
+        this.databaseService,
+        userId,
+        attachments,
+      );
+    } else {
+      await assertFilesAttachable(this.databaseService, userId, attachments);
+    }
   }
 
   private async assertNotTimedOut(channelId: string, userId: string) {
@@ -558,7 +579,7 @@ export class MessagePostService {
         sealedKeyRef: Uint8Array.from(sealed.message.keyRef),
         sealedRevision: sealed.message.revision,
         spans: [],
-        attachments: [],
+        attachments: content.kind === 'sealed' ? content.attachments : [],
       };
     } else {
       row = prepared as PreparedContent;
@@ -587,7 +608,16 @@ export class MessagePostService {
 
     // Last: files are locked after messages (channel-lock.util)
     if (row.attachments.length > 0) {
-      await assertFilesStillLive(tx, row.attachments);
+      if (sealed) {
+        await assertSealedAttachmentsLive(
+          tx,
+          sealed.sealed.id,
+          authorId!,
+          row.attachments,
+        );
+      } else {
+        await assertFilesStillLive(tx, row.attachments);
+      }
     }
 
     return { message, alreadySent: false };

@@ -186,6 +186,35 @@ too.
 Drop the decorations when gpui-kit exposes them on the textarea itself, and the rest when its fields
 use the primary selection.
 
+## `patches/zbus.patch` and `patches/zbus-4.patch`
+
+zbus 5.19.0 (`vendor/zbus`) and 4.4.0 (`vendor/zbus-4`), MIT, with what zbus 6.9.0 changed for
+[RUSTSEC-2026-0724](https://rustsec.org/advisories/RUSTSEC-2026-0724): a received header field with
+a code zbus doesn't know is skipped instead of failing the connection. Code 0 stays an error.
+Marked `Semaphore patch`. `rigs/zbus-patch/tests/unknown_fields.rs` fails
+without it.
+
+| File | Change |
+|---|---|
+| `src/message/field_code.rs` (4: `field.rs`) | `FieldCode` gains `Invalid = 0` and `Unknown`, which takes every other code |
+| `src/message/fields.rs` (4: also `field.rs`) | `Invalid` is an error; `Unknown` is dropped |
+
+Unlike 6.9.0, the value of an unknown field is still decoded before it is dropped, so one that isn't
+a valid D-Bus value is still an error.
+
+**Advisories don't cover these copies.** `cargo deny` doesn't look a path crate up in the advisory
+database, so a new zbus notice does not fail CI for them. It shows up for zbus 6 users, on
+[rustsec.org/packages/zbus.html](https://rustsec.org/packages/zbus.html) and in zbus's release
+notes. Look there when zbus or a crate that depends on it is bumped, and for each notice check
+whether 5.19.0 and 4.4.0 have the code, and patch these copies if so. The same goes for notices on
+`zbus` found by GitHub's alerts, which may not list a path crate either.
+
+**When they go.** Once every dependency is on zbus 6.9 or newer, delete the copies, their `series`
+lines, patches, `[patch.crates-io]` entries, `rigs/zbus-patch`'s zbus 4 half and `scripts/check-zbus-patched.sh`.
+Holding them back now: zbus 5 is required by accesskit_unix, atspi, ashpd, ksni, notify-rust, oo7
+and our own crates; zbus 4 by keyring 3 with secret-service 4. The guard fails when a copy is no
+longer used, and when a bump takes a zbus before 6.9 from crates.io again.
+
 ## Things learned while writing them
 
 - **The PipeWire fd is taken over, not duplicated.** Closing it after `CameraCapturer::new`

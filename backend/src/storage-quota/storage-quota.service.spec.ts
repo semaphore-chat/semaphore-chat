@@ -126,6 +126,29 @@ describe('StorageQuotaService', () => {
       expect(result.message).toContain('exceeds maximum size');
     });
 
+    it('allows room for the salt and chunk tags of an encrypted attachment', async () => {
+      const user = {
+        storageQuotaBytes: BigInt(10000000000),
+        storageUsedBytes: BigInt(0),
+      };
+      mockDatabase.user.findUnique.mockResolvedValue(user);
+      mockDatabase.instanceSettings.findFirst.mockResolvedValue(
+        mockInstanceSettings,
+      );
+      const limit = 524288000;
+      const allowed = limit + 16 + 16 * Math.ceil(limit / (1024 * 1024));
+
+      expect(
+        (await service.canUploadFile(userId, allowed, true)).canUpload,
+      ).toBe(true);
+      expect(
+        (await service.canUploadFile(userId, allowed + 1, true)).canUpload,
+      ).toBe(false);
+      expect((await service.canUploadFile(userId, allowed)).canUpload).toBe(
+        false,
+      );
+    });
+
     it('should deny upload exceeding quota', async () => {
       const user = {
         storageQuotaBytes: BigInt(1000000),

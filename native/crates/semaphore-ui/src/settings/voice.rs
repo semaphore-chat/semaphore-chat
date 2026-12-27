@@ -23,6 +23,7 @@ use gpui_kit::component::select::SelectEvent;
 use gpui_kit::component::slider::{SliderEvent, SliderState, SliderValue};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use semaphore_core::entrance;
 use semaphore_core::model::{
     CAMERA_TEST_TRACK_SID, LOCAL_REPLAY_LENGTHS, LoadState, ShareResolution,
     local_replay_disk_line, local_replay_limit_line,
@@ -801,15 +802,35 @@ impl VoiceVideoSettings {
     }
 
     fn soundboard_section(&self, cx: &mut Context<Self>) -> Div {
-        section("Soundboard", cx).child(
-            Slider::new(&self.soundboard, "Soundboard volume").format_value(|value| {
-                if value <= 0. {
-                    "Off".into()
-                } else {
-                    format!("{}%", value.round()).into()
-                }
+        let view = cx.weak_entity();
+        let entrance = switch_row(
+            Switch::new(
+                "voice-entrance-sounds",
+                entrance::SWITCH,
+                self.state.entrance_sounds,
+            )
+            .label_hidden()
+            .on_change(move |on, _, cx| {
+                view.update(cx, |this, cx| {
+                    this.change(cx, |state| state.entrance_sounds = on)
+                })
+                .ok();
             }),
-        )
+            entrance::SWITCH,
+            Some(entrance::SWITCH_HELP.into()),
+            cx,
+        );
+        section("Soundboard", cx)
+            .child(
+                Slider::new(&self.soundboard, "Soundboard volume").format_value(|value| {
+                    if value <= 0. {
+                        "Off".into()
+                    } else {
+                        format!("{}%", value.round()).into()
+                    }
+                }),
+            )
+            .child(entrance)
     }
 
     fn devices_section(&self, cx: &mut Context<Self>) -> Div {

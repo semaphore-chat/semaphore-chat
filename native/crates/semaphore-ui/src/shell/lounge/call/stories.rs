@@ -238,6 +238,7 @@ impl Demo {
                 .soundboard(SoundboardBar {
                     view: x.soundboard.then(crate::voice::sample_soundboard),
                     open: x.soundboard_open,
+                    entrance: true,
                 })
                 .more_open(x.more_open)
                 .connection_open(x.connection_open);

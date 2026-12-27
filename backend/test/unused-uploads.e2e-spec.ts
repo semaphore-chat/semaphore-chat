@@ -127,9 +127,10 @@ describe('Releasing unused uploads (e2e)', () => {
   it('keeps every other kind of file', async () => {
     const others: string[] = [];
     for (const resourceType of Object.values(ResourceType)) {
-      // Message and clip uploads are the two that are released
+      // Message, encrypted attachment and clip uploads are the three released
       if (
         resourceType === ResourceType.MESSAGE_ATTACHMENT ||
+        resourceType === ResourceType.ENCRYPTED_ATTACHMENT ||
         resourceType === ResourceType.REPLAY_CLIP
       ) {
         continue;

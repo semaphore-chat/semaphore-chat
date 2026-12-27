@@ -53,6 +53,7 @@ pub mod calls;
 pub mod community;
 pub mod crash_notice;
 pub mod downloads;
+mod entrance;
 pub mod in_use;
 pub mod inbox;
 pub mod last_channel;
@@ -688,6 +689,7 @@ impl AppRoot {
         core.set_third_party_media(false);
         // The soundboard's volume, as saved on this device. Muted people are per account: at sign-in.
         core.set_soundboard_volume(u32::from(self.settings.get().voice.soundboard_volume));
+        core.set_entrance_sounds_on(self.settings.get().voice.entrance_sounds);
         // W4: the system stays awake during calls (`AppConfig::keep_awake`).
         if let Some(keep_awake) = self.config.keep_awake.clone() {
             let awake = self
@@ -1990,6 +1992,9 @@ impl AppRoot {
                 channel_id,
             } => self.remember_last_channel(community_id, channel_id.as_deref(), cx),
             ShellEvent::Navigated(route) => {
+                self.server_root.update(cx, |server, cx| {
+                    server.entrance_follows(route.community_id(), cx)
+                });
                 // What the page shows of every server was not kept up while it was away.
                 self.mark_stale(several::Stale::ALL, cx);
                 self.inbox_navigated(route, cx);
@@ -2006,6 +2011,11 @@ impl AppRoot {
             ShellEvent::OpenCommunitySettings { community_id } => {
                 self.server_root.update(cx, |server, cx| {
                     server.open_community_settings(community_id.clone(), None, cx)
+                })
+            }
+            ShellEvent::OpenEntranceSound { community_id } => {
+                self.server_root.update(cx, |server, cx| {
+                    server.open_entrance_sound(community_id.clone(), window, cx)
                 })
             }
             ShellEvent::CreateChannel { community_id } => {
@@ -2107,6 +2117,7 @@ impl AppRoot {
                 self.open_participant_menu(identity, position, window, cx)
             }
             VoiceRequest::ToggleSoundboard(open) => self.toggle_soundboard(open, cx),
+            VoiceRequest::OpenEntranceSound => self.open_call_entrance_sound(window, cx),
             VoiceRequest::OpenCapture => self.open_capture(window, cx),
             VoiceRequest::Redraw => {}
             VoiceRequest::OpenDevices => {
@@ -2796,6 +2807,7 @@ impl AppRoot {
                 let mut overlays = server.community_overlays(cx);
                 overlays.extend(server.roles_overlays(cx));
                 overlays.extend(server.moderation_overlays(cx));
+                overlays.extend(server.entrance_overlays());
                 overlays.extend(server.admin_overlays(cx));
                 overlays
             }));
@@ -3066,6 +3078,8 @@ mod crash_notice_tests;
 mod custom_link_tests;
 #[cfg(test)]
 mod downloads_tests;
+#[cfg(test)]
+mod entrance_tests;
 #[cfg(test)]
 mod quit_tests;
 #[cfg(test)]
