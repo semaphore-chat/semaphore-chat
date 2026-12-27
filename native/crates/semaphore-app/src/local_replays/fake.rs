@@ -152,12 +152,32 @@ impl Fake {
 
     /// A share starts and records `seconds`. Its recording's id.
     pub fn share(&self, seconds: u64) -> u64 {
+        self.share_of(seconds, push)
+    }
+
+    /// [`Self::share`] with pictures a decoder can open.
+    #[cfg(feature = "player")]
+    pub fn share_decodable(&self, seconds: u64) -> u64 {
+        self.share_of(seconds, |recorder, seconds| {
+            let frames = crate::replay_overview::tests::h264();
+            for (second, (key, data)) in seconds.zip(frames.iter().cycle()) {
+                recorder.push_video(second * 1_000_000, 160, 90, *key, data);
+            }
+            drop(recorder.snapshot());
+        })
+    }
+
+    fn share_of(
+        &self,
+        seconds: u64,
+        pictures: fn(&Recorder, std::ops::RangeInclusive<u64>),
+    ) -> u64 {
         self.end_share();
         let recorder = recorder(&self.folder.0.join("engine"), 0);
         if let Some(limits) = lock(&self.state).limits.clone() {
             recorder.set_keep(limits.keep, limits.max_total_bytes);
         }
-        push(&recorder, 1..=seconds);
+        pictures(&recorder, 1..=seconds);
         let mut state = lock(&self.state);
         state.last_id += 1;
         let id = state.last_id;

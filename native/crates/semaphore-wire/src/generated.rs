@@ -324,6 +324,7 @@ pub mod enums {
             CustomLinkTaken = "CUSTOM_LINK_TAKEN",
             CustomLinkNoSignUp = "CUSTOM_LINK_NO_SIGN_UP",
             E2EeKeyStale = "E2EE_KEY_STALE",
+            E2EeListsFull = "E2EE_LISTS_FULL",
         }
     }
 
@@ -3118,7 +3119,7 @@ pub mod types {
     ///`CreateEeListDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct CreateEeListDto {
-        ///The whole list: all entries one after another, base64url without padding.
+        ///The whole list: all entries one after another, base64url without padding. One with an older generation than the newest is taken only from a session with an app device on the newest list.
         pub entries: CreateEeListDtoEntries,
         ///Instead of the password: the `flow` of a `confirm` sign-in at the provider made with `confirmFor: e2eeList` for `proofNonce`, in this session, in the last 5 minutes.
         #[serde(
@@ -3138,7 +3139,7 @@ pub mod types {
         )]
         pub proof_nonce: ::std::option::Option<::std::string::String>,
     }
-    ///The whole list: all entries one after another, base64url without padding.
+    ///The whole list: all entries one after another, base64url without padding. One with an older generation than the newest is taken only from a session with an app device on the newest list.
     #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
     #[serde(transparent)]
     pub struct CreateEeListDtoEntries(::std::string::String);

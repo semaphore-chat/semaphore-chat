@@ -570,6 +570,14 @@ impl AppRoot {
                 }
                 let shown = self.chosen_label(&info, name.as_deref());
                 self.server_change.named = name;
+                // A code belongs to the server it was opened on: never tried on another.
+                if self
+                    .server
+                    .as_ref()
+                    .is_some_and(|(url, _)| *url != info.url)
+                {
+                    self.forget_kept_invite(cx);
+                }
                 self.server = Some((info.url.clone(), shown.clone()));
                 self.server_info = Some(info.clone());
                 let mode = info.registration;

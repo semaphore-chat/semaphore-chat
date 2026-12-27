@@ -6,6 +6,7 @@ use super::common::{
     Confirm, action_icon, empty_line, list, loading_rows, locked_button, mono, server_error,
     settings_group, settings_page, settings_row, tone_chip,
 };
+use super::custom_link::LinkState;
 use super::rules::{
     ExpiryPreset, InviteStatus, Outcome, Pending, act, date_label, failure, failure_of,
     invite_status, invite_url, needs, parse_max_uses, running, uses_label,
@@ -30,16 +31,26 @@ pub enum InvitesEvent {
     Create(InviteDraft),
     /// Confirmed: `Core::delete_invite(community_id, code)`.
     Delete { code: String },
-    /// The list failed to load and the user asked again: `Core::retry_failed`.
+    /// The list or the custom link failed to load and the user asked again:
+    /// `Core::retry_failed`.
     Retry,
+    /// "Save link": `Core::set_custom_link(community_id, name)`.
+    SetLink { name: String },
+    /// Confirmed "Turn off link": `Core::remove_custom_link(community_id)`.
+    RemoveLink,
+    /// The name was saved: say so.
+    LinkSaved,
+    /// The custom link was turned off: say so.
+    LinkTurnedOff,
 }
 
 pub struct InvitesTab {
-    view: InvitesView,
-    caps: CommunityCaps,
+    pub(super) view: InvitesView,
+    pub(super) caps: CommunityCaps,
+    pub(super) link: LinkState,
     clock: PanelClock,
     time: TimeFormat,
-    link_base: String,
+    pub(super) link_base: String,
     pending: Vec<Pending>,
     creating: bool,
     tried: bool,
@@ -59,6 +70,7 @@ impl InvitesTab {
         Self {
             view: InvitesView::default(),
             caps: CommunityCaps::default(),
+            link: LinkState::new(window, cx),
             clock: PanelClock::default(),
             time: TimeFormat::default(),
             link_base: String::new(),
@@ -75,6 +87,7 @@ impl InvitesTab {
 
     pub fn set_caps(&mut self, caps: CommunityCaps, cx: &mut Context<Self>) {
         self.caps = caps;
+        self.link_caps_changed();
         cx.notify();
     }
 
@@ -94,6 +107,7 @@ impl InvitesTab {
             self.creating = false;
         }
         self.view = view;
+        self.observe_link(cx);
         cx.notify();
     }
 
@@ -424,6 +438,7 @@ impl Render for InvitesTab {
             .flex()
             .flex_col()
             .gap(spacing(2.))
+            .children(self.link_card(cx))
             .children(delete_error)
             .child(settings_group(title, listing, cx));
         let mut overlays: Vec<AnyElement> = Vec::new();
@@ -465,6 +480,9 @@ impl Render for InvitesTab {
                 )
                 .into_any_element(),
             );
+        }
+        if let Some(dialog) = self.link_dialog(window, cx) {
+            overlays.push(dialog.into_any_element());
         }
         div()
             .relative()

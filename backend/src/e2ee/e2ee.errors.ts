@@ -27,6 +27,16 @@ export function keyStaleException(
   });
 }
 
+/** A 409 when a person already has the most lists the server keeps. */
+export function listsFullException(): ConflictException {
+  return new ConflictException({
+    statusCode: 409,
+    message: 'This person has too many device lists',
+    error: 'Conflict',
+    errorCode: ErrorCode.E2EE_LISTS_FULL,
+  });
+}
+
 /** A 409 with the head the stored list has now. */
 export function listConflictException(
   userId: string,

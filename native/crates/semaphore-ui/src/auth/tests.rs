@@ -1,6 +1,7 @@
 //! The register rules, the browser sign-in mapping and the invite words, then the screens in a
 //! window.
 
+use super::InviteServer;
 use super::invite::{InviteJoinState, invite_date, invite_reason};
 use super::*;
 use crate::dms::rig::rig;
@@ -1773,4 +1774,54 @@ fn the_password_form_returns_when_the_server_takes_passwords_again(cx: &mut Test
     });
     assert!(rig.has(cx, "auth-username"));
     assert!(shown(&rig, cx, "Sign in with browser"));
+}
+
+#[gpui_kit::test]
+fn a_link_that_makes_no_account_only_signs_in(cx: &mut TestAppContext) {
+    let server = |mode, passwords, provider: Option<&str>| {
+        Some(InviteServer {
+            mode,
+            passwords,
+            provider: provider.map(str::to_owned),
+        })
+    };
+    let acme = Some("Sign in with Acme");
+    // (server, provider button, password sign-in)
+    for (facts, provider, password) in [
+        (None, false, true),
+        (
+            server(RegistrationMode::InviteOnly, true, None),
+            false,
+            true,
+        ),
+        (server(RegistrationMode::Closed, true, None), false, true),
+        (server(RegistrationMode::Open, true, None), false, true),
+        (server(RegistrationMode::InviteOnly, true, acme), true, true),
+        (server(RegistrationMode::Closed, false, acme), true, false),
+    ] {
+        let known = facts.is_some();
+        let rig: Rig<InviteScreen, InviteEvent> = rig(cx, 1280., move |_, cx| {
+            let mut view = preview();
+            view.invite.as_mut().expect("one").allows_sign_up = false;
+            let mut screen = InviteScreen::new(cx);
+            screen.set_server(facts, cx);
+            screen.set_view(view, cx);
+            screen
+        });
+        assert!(!rig.has(cx, "invite-accept"), "no form");
+        assert!(!rig.has(cx, "invite-login"));
+        assert_eq!(rig.has(cx, "invite-provider"), provider);
+        assert_eq!(rig.has(cx, "invite-sign-in"), password);
+        assert_eq!(rig.has(cx, "invite-no-account"), known);
+        let mut sent = Vec::new();
+        if provider {
+            rig.click(cx, "invite-provider");
+            sent.push(InviteEvent::ProviderSignIn);
+        }
+        if password {
+            rig.click(cx, "invite-sign-in");
+            sent.push(InviteEvent::SignIn);
+        }
+        assert_eq!(rig.events(), sent);
+    }
 }

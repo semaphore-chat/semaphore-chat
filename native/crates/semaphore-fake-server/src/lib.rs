@@ -281,6 +281,8 @@ pub(crate) struct Inner {
     inflight: AtomicUsize,
     /// Responses whose handler has run and that `hold_responses` is holding now.
     held: AtomicUsize,
+    /// `release_responses`: ends the holds of now.
+    release: Notify,
     queued: AtomicUsize,
     notify: Notify,
     close: watch::Sender<u64>,
@@ -350,6 +352,7 @@ impl Inner {
             next_receipt: _,
             inflight: _,
             held: _,
+            release: _,
             queued: _,
             notify: _,
             close: _,
@@ -397,14 +400,17 @@ impl Inner {
     }
 
     /// Holds a response whose handler has run for `hold`, counted in [`Inner::held_now`] until
-    /// the hold ends or the request is dropped.
+    /// the hold ends, `release_responses` ends it, or the request is dropped.
     pub async fn hold_response(&self, hold: Duration) {
+        // Listening before it is counted, so a release after seeing the count reaches it.
+        let mut released = std::pin::pin!(self.release.notified());
+        released.as_mut().enable();
         self.held.fetch_add(1, Ordering::SeqCst);
         let _held = Counted {
             counter: &self.held,
             notify: None,
         };
-        tokio::time::sleep(hold).await;
+        let _ = tokio::time::timeout(hold, released).await;
     }
 
     /// How many responses `hold_responses` is holding now.
@@ -856,6 +862,7 @@ impl FakeServer {
             refused_ended: Default::default(),
             inflight: AtomicUsize::new(0),
             held: AtomicUsize::new(0),
+            release: Notify::new(),
             queued: AtomicUsize::new(0),
             notify: Notify::new(),
             close,
@@ -1107,6 +1114,11 @@ impl FakeServer {
             Some(delay) => faults.hold_responses.insert(operation.to_owned(), delay),
             None => faults.hold_responses.remove(operation),
         };
+    }
+
+    /// Send every answer `hold_responses` is holding now. Later ones are still held.
+    pub fn release_responses(&self) {
+        self.inner.release.notify_waiters();
     }
 
     /// How many answers `hold_responses` is holding now: their handler has run, so they say

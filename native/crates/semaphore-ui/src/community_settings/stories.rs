@@ -19,12 +19,12 @@ use crate::shell::{ContentProps, RouteSidebarProps};
 use crate::stories::{Story, StoryEnv};
 use gpui_kit::*;
 use semaphore_core::model::{
-    AdminAction, AdminActionKind as K, AdminActionState, AdminOp, AliasGroupRow, AliasGroupView,
-    AliasGroupsView, ChannelKind, ChannelPreset, ChannelRow, CommunityCaps,
-    CommunityPermissionsView, CommunitySettingsView, CreatedWebhook, CustomEmojiRow,
-    CustomEmojiView, DisplayRole, DraftFile, ErrorView, InviteRow, InvitesView, LoadState,
-    MemberList, MemberView, PrivateMemberRow, PrivateMembersView, SoundboardSound, SoundboardView,
-    UploadView, UserView, WebhookRow, WebhooksView,
+    AdminAction, AdminActionKind as K, AdminActionOutcome, AdminActionState, AdminOp,
+    AliasGroupRow, AliasGroupView, AliasGroupsView, ChannelKind, ChannelPreset, ChannelRow,
+    CommunityCaps, CommunityPermissionsView, CommunitySettingsView, CreatedWebhook, CustomEmojiRow,
+    CustomEmojiView, CustomLinkView, DisplayRole, DraftFile, ErrorView, InviteRow, InvitesView,
+    LoadState, MemberList, MemberView, PrivateMemberRow, PrivateMembersView, SoundboardSound,
+    SoundboardView, UploadView, UserView, WebhookRow, WebhooksView,
 };
 use std::rc::Rc;
 
@@ -287,6 +287,26 @@ fn erred(kind: K, target: Option<&str>, message: &str) -> AdminOp {
     op(vec![failed_state(kind, target, message)])
 }
 
+/// A change that ended refused with the server's `code`.
+fn ended_with(kind: K, code: &str) -> AdminOp {
+    let error = ErrorView {
+        code: code.into(),
+        ..server_error("Request failed")
+    };
+    let mut state = state(kind, None);
+    state.error = Some(error.clone());
+    let finished = AdminActionOutcome {
+        action: state.action.clone(),
+        seq: 1,
+        error: Some(error),
+        merged: false,
+    };
+    AdminOp {
+        finished: vec![finished],
+        ..op(vec![state])
+    }
+}
+
 fn uploading(kind: K, target: Option<&str>, name: &str, sent: u64, size: u64) -> AdminOp {
     op(vec![AdminActionState {
         busy: true,
@@ -536,9 +556,79 @@ fn invites(state: LoadState, rows: Vec<InviteRow>, op: AdminOp) -> InvitesView {
         state,
         community_id: COMMUNITY.into(),
         invites: rows,
-        custom: Default::default(),
+        custom: custom_link(None),
         op,
     }
+}
+
+/// A server that has custom links: the link `name`, or none.
+fn custom_link(name: Option<&str>) -> CustomLinkView {
+    CustomLinkView {
+        state: LoadState::Ready,
+        supported: true,
+        name: name.map(str::to_owned),
+        link: None,
+        uses: if name.is_some() { 14 } else { 0 },
+        allows_sign_up: false,
+    }
+}
+
+/// The Invites tab with this custom link, over the usual invite rows.
+fn link_tab(
+    custom: CustomLinkView,
+    caps: CommunityCaps,
+    window: &mut Window,
+    cx: &mut App,
+    tweak: impl FnOnce(&mut InvitesTab, &mut Window, &mut Context<InvitesTab>),
+) -> AnyView {
+    let view = InvitesView {
+        custom,
+        ..invites(LoadState::Ready, invite_rows(), AdminOp::default())
+    };
+    invites_tab(view, caps, window, cx, tweak)
+}
+
+/// A name of the longest length a link may have.
+const LONGEST_LINK: &str = "the-longest-link-name-there-is-1";
+
+/// May make invites but not change the community.
+fn caps_inviter() -> CommunityCaps {
+    CommunityCaps {
+        update_community: false,
+        ..caps_owner()
+    }
+}
+
+/// The dialog open with `typed` in it, then its "Save link" pressed and ended by `ending`.
+fn link_dialog(
+    current: Option<&str>,
+    typed: &str,
+    ending: Option<AdminOp>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    let typed = typed.to_owned();
+    let view = InvitesView {
+        custom: custom_link(current),
+        ..invites(LoadState::Ready, invite_rows(), AdminOp::default())
+    };
+    let after = view.clone();
+    let tab = cx.new(|cx| {
+        let mut tab = InvitesTab::new(window, cx);
+        tab.set_caps(caps_owner(), cx);
+        tab.set_time(TimeFormat::fixed(NOW_MS), cx);
+        tab.set_clock(PanelClock::fixed(NOW_MS), cx);
+        tab.set_link_base("https://chat.example.com", cx);
+        tab.set_view(view, cx);
+        tab.open_link_dialog(window, cx);
+        tab.type_link_name(&typed, window, cx);
+        if let Some(op) = ending {
+            tab.save_link(cx);
+            tab.set_view(InvitesView { op, ..after }, cx);
+        }
+        tab
+    });
+    tab.into()
 }
 
 fn private_view(state: LoadState, users: Vec<UserView>, op: AdminOp) -> PrivateMembersView {
@@ -2262,6 +2352,68 @@ pub(crate) fn stories() -> Vec<Story> {
                     tab.open_create("", ExpiryPreset::Day, true, window, cx);
                 },
             )
+        }),
+        // ---- The custom link. ----
+        ("community-settings-custom-link-loading", |_, w, cx| {
+            let custom = CustomLinkView::default();
+            link_tab(custom, caps_owner(), w, cx, |_, _, _| {})
+        }),
+        ("community-settings-custom-link-failed", |_, w, cx| {
+            let custom = CustomLinkView {
+                state: failed(),
+                ..CustomLinkView::default()
+            };
+            link_tab(custom, caps_owner(), w, cx, |_, _, _| {})
+        }),
+        ("community-settings-custom-link", |_, w, cx| {
+            let custom = custom_link(Some("our-name"));
+            link_tab(custom, caps_owner(), w, cx, |_, _, _| {})
+        }),
+        ("community-settings-custom-link-long", |_, w, cx| {
+            let custom = CustomLinkView {
+                uses: 1_204,
+                allows_sign_up: true,
+                ..custom_link(Some(LONGEST_LINK))
+            };
+            link_tab(custom, caps_owner(), w, cx, |_, _, _| {})
+        }),
+        ("community-settings-custom-link-invite-only", |_, w, cx| {
+            let custom = custom_link(Some("our-name"));
+            link_tab(custom, caps_inviter(), w, cx, |_, _, _| {})
+        }),
+        ("community-settings-custom-link-set", |_, w, cx| {
+            link_dialog(None, "", None, w, cx)
+        }),
+        ("community-settings-custom-link-change", |_, w, cx| {
+            link_dialog(Some("our-name"), "new-name", None, w, cx)
+        }),
+        ("community-settings-custom-link-invalid", |_, w, cx| {
+            link_dialog(None, "ab", Some(AdminOp::default()), w, cx)
+        }),
+        ("community-settings-custom-link-saving", |_, w, cx| {
+            let saving = busy(K::SetCustomLink, None);
+            link_dialog(None, "lounge", Some(saving), w, cx)
+        }),
+        ("community-settings-custom-link-taken", |_, w, cx| {
+            let taken = ended_with(K::SetCustomLink, "CUSTOM_LINK_TAKEN");
+            link_dialog(None, "lounge", Some(taken), w, cx)
+        }),
+        ("community-settings-custom-link-save-error", |_, w, cx| {
+            let failed = ended_with(K::SetCustomLink, "INTERNAL");
+            link_dialog(None, "lounge", Some(failed), w, cx)
+        }),
+        ("community-settings-custom-link-off", |_, w, cx| {
+            let custom = custom_link(Some("our-name"));
+            link_tab(custom, caps_owner(), w, cx, |tab, _, cx| {
+                tab.ask_turn_off("our-name", cx)
+            })
+        }),
+        ("community-settings-custom-link-off-error", |_, w, cx| {
+            let custom = custom_link(Some("our-name"));
+            link_tab(custom, caps_owner(), w, cx, |tab, _, cx| {
+                tab.ask_turn_off("our-name", cx);
+                tab.fail_turn_off(cx);
+            })
         }),
         ("community-settings-invites-delete-error", |_, w, cx| {
             invites_tab(

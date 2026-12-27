@@ -45,30 +45,69 @@ pub struct ReplayOverview {
 /// The overview, its stills made into images once.
 #[derive(Default)]
 pub(super) struct Drawn {
-    stills: Vec<(f64, f32, f32, Arc<RenderImage>)>,
+    stills: Vec<DrawnStill>,
     loudness: Vec<f32>,
 }
 
+struct DrawnStill {
+    at: f64,
+    width: f32,
+    height: f32,
+    /// What the image was made of: a later overview with the same bytes keeps the image.
+    bytes: Arc<[u8]>,
+    image: Arc<RenderImage>,
+}
+
 impl Drawn {
-    pub(super) fn new(overview: ReplayOverview) -> Self {
+    /// `before` is what was drawn until now: a still it already had keeps its image.
+    pub(super) fn new(overview: ReplayOverview, before: &Drawn) -> Self {
         let stills = overview
             .stills
             .into_iter()
             .filter_map(|still| {
-                let pixels =
-                    image::RgbaImage::from_raw(still.width, still.height, still.bgra.to_vec())?;
-                Some((
-                    still.at_ms as f64 / 1000.,
-                    still.width as f32,
-                    still.height as f32,
-                    Arc::new(RenderImage::new(vec![image::Frame::new(pixels)])),
-                ))
+                let (width, height) = (still.width as f32, still.height as f32);
+                let had = before.stills.iter().find(|had| {
+                    Arc::ptr_eq(&had.bytes, &still.bgra)
+                        && (had.width, had.height) == (width, height)
+                });
+                let image = match had {
+                    Some(had) => had.image.clone(),
+                    None => {
+                        let pixels = image::RgbaImage::from_raw(
+                            still.width,
+                            still.height,
+                            still.bgra.to_vec(),
+                        )?;
+                        Arc::new(RenderImage::new(vec![image::Frame::new(pixels)]))
+                    }
+                };
+                Some(DrawnStill {
+                    at: still.at_ms as f64 / 1000.,
+                    width,
+                    height,
+                    bytes: still.bgra,
+                    image,
+                })
             })
             .collect();
         Self {
             stills,
             loudness: overview.loudness,
         }
+    }
+
+    /// The images `after` no longer draws: the window's copies of them are to be released.
+    pub(super) fn gone(&self, after: &Drawn) -> Vec<Arc<RenderImage>> {
+        self.stills
+            .iter()
+            .filter(|still| {
+                !after
+                    .stills
+                    .iter()
+                    .any(|kept| Arc::ptr_eq(&kept.image, &still.image))
+            })
+            .map(|still| still.image.clone())
+            .collect()
     }
 
     pub(super) fn counts(&self) -> (usize, usize) {
@@ -252,37 +291,64 @@ fn film(scene: &Scene, sem: &Sem, origin: Point<Pixels>, width: f32, window: &mu
         f64::from(width),
         (96., 1.),
         &mut |at, step, x0, x1| {
-            let middle = at + step / 2.;
-            let Some((_, w, h, image)) = drawn
-                .stills
-                .iter()
-                .min_by(|a, b| (a.0 - middle).abs().total_cmp(&(b.0 - middle).abs()))
-            else {
-                return;
-            };
-            let cell = rect(origin, x0, TOP, x1 - x0 + 0.6, FILM);
-            // Cover the piece, cropped about the middle.
-            let scale = ((x1 - x0) / w).max(FILM / h);
-            let (wide, tall) = (w * scale, h * scale);
-            let picture = rect(
-                origin,
-                x0 + (x1 - x0 - wide) / 2.,
-                TOP + (FILM - tall) / 2.,
-                wide,
-                tall,
-            );
-            window.with_content_mask(Some(ContentMask { bounds: cell }), |window| {
-                let _ = window.paint_image(
-                    picture,
-                    picture,
-                    Corners::default(),
-                    image.clone(),
-                    0,
-                    false,
+            let stills = &drawn.stills;
+            let x = |at: f64| scene.window.x_of(at, f64::from(width)) as f32;
+            for (index, from, to) in shown(stills.len(), |i| stills[i].at, at, at + step) {
+                let DrawnStill {
+                    width: w,
+                    height: h,
+                    image,
+                    ..
+                } = &stills[index];
+                let right = if to < at + step { x(to) } else { x1 + 0.6 };
+                let left = if from > at { x(from) } else { x0 };
+                let cell = rect(origin, left, TOP, right - left, FILM);
+                // Cover the piece, cropped about the middle.
+                let scale = ((x1 - x0) / w).max(FILM / h);
+                let (wide, tall) = (w * scale, h * scale);
+                let picture = rect(
+                    origin,
+                    x0 + (x1 - x0 - wide) / 2.,
+                    TOP + (FILM - tall) / 2.,
+                    wide,
+                    tall,
                 );
-            });
+                window.with_content_mask(Some(ContentMask { bounds: cell }), |window| {
+                    let _ = window.paint_image(
+                        picture,
+                        picture,
+                        Corners::default(),
+                        image.clone(),
+                        0,
+                        false,
+                    );
+                });
+            }
         },
     );
+}
+
+/// Which of `count` stills (in the order of their times) the time `from..to` shows, and over
+/// which part of it: each from its own moment to the next one's, the first from before its own.
+fn shown(
+    count: usize,
+    at: impl Fn(usize) -> f64,
+    from: f64,
+    to: f64,
+) -> impl Iterator<Item = (usize, f64, f64)> {
+    (0..count).filter_map(move |index| {
+        let a = if index == 0 {
+            from
+        } else {
+            at(index).max(from)
+        };
+        let b = if index + 1 < count {
+            at(index + 1).min(to)
+        } else {
+            to
+        };
+        (a < b).then_some((index, a, b))
+    })
 }
 
 fn loudness(scene: &Scene, sem: &Sem, origin: Point<Pixels>, width: f32, window: &mut Window) {
@@ -409,4 +475,53 @@ pub(super) fn position_bar(
         rect(origin, at(clip.head) - 1., 17., 2., 10.),
         sem.role.text,
     ));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    fn still(bytes: &Arc<[u8]>, at_ms: u64) -> FilmStill {
+        FilmStill {
+            at_ms,
+            width: 1,
+            height: 1,
+            bgra: bytes.clone(),
+        }
+    }
+
+    fn drawn(stills: Vec<FilmStill>, before: &Drawn) -> Drawn {
+        let overview = ReplayOverview {
+            stills,
+            loudness: Vec::new(),
+        };
+        Drawn::new(overview, before)
+    }
+
+    #[test]
+    fn a_still_keeps_its_image_until_it_is_no_longer_drawn() {
+        let (a, b): (Arc<[u8]>, Arc<[u8]>) = (Arc::from([0; 4]), Arc::from([1; 4]));
+        let first = drawn(vec![still(&a, 0), still(&b, 9)], &Drawn::default());
+        // Moved in time, one gone.
+        let second = drawn(vec![still(&a, 5)], &first);
+        assert!(Arc::ptr_eq(&first.stills[0].image, &second.stills[0].image));
+        let gone = first.gone(&second);
+        assert_eq!(gone.len(), 1);
+        assert!(Arc::ptr_eq(&gone[0], &first.stills[1].image));
+        assert_eq!(second.gone(&Drawn::default()).len(), 1);
+    }
+
+    #[test]
+    fn a_still_is_drawn_from_its_moment_to_the_next() {
+        let times = [1.0, 4.0, 4.0, 8.0];
+        let at = |from, to| shown(times.len(), |i| times[i], from, to).collect::<Vec<_>>();
+        // The first also from before its own moment.
+        assert_eq!(at(0., 2.), [(0, 0., 2.)]);
+        // Not the nearer one at 4 until its moment, and the later of two at the same one.
+        assert_eq!(at(3., 3.5), [(0, 3., 3.5)]);
+        assert_eq!(at(2., 6.), [(0, 2., 4.), (2, 4., 6.)]);
+        assert_eq!(at(7., 12.), [(2, 7., 8.), (3, 8., 12.)]);
+        assert_eq!(shown(0, |_| 0., 0., 1.).count(), 0);
+    }
 }

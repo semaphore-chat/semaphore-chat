@@ -18,6 +18,8 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
 
 /// -1 dBFS.
 pub(crate) const CEILING: f32 = 0.891_250_9;
@@ -237,6 +239,48 @@ impl Mixer {
             .iter()
             .map(|&s| (s * 32_767.0) as i16)
             .collect())
+    }
+}
+
+/// A replay's sound from a moment on, mixed as [`crate::Preview`] mixes it, without reading any
+/// of the recording's pictures. It keeps the snapshot until it is dropped.
+pub struct SoundReader {
+    snapshot: Arc<Snapshot>,
+    mixer: Mixer,
+    frames: u64,
+}
+
+impl SoundReader {
+    /// `length` of sound from `from_us` on the recording's clock, of the tracks `sound` names.
+    pub fn new(
+        snapshot: Arc<Snapshot>,
+        from_us: u64,
+        length: Duration,
+        sound: ClipSound,
+        volumes: &HashMap<String, f32>,
+    ) -> Self {
+        let frames = (length.as_micros() * u128::from(RATE) / 1_000_000) as u64;
+        let mixer = Mixer::new(&snapshot, from_us, frames as i64, sound, volumes);
+        Self {
+            snapshot,
+            mixer,
+            frames,
+        }
+    }
+
+    /// Whether anything sounds in that time.
+    pub fn has_sound(&self) -> bool {
+        self.mixer.has_sound()
+    }
+
+    /// Its length in sample frames at 48 kHz.
+    pub fn frames(&self) -> u64 {
+        self.frames
+    }
+
+    /// Fill `out` with interleaved stereo 48 kHz samples starting `first` frames in.
+    pub fn read(&mut self, first: u64, out: &mut [i16]) -> Result<(), ClipError> {
+        self.mixer.read(&self.snapshot, first as i64, out)
     }
 }
 

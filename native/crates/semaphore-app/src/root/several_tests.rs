@@ -1283,3 +1283,61 @@ fn a_stopped_clip_stays_with_its_server_and_account(cx: &mut TestAppContext) {
     two.net.block_on(first.sign_out()).expect("signed out");
     until(cx, &rig, "all gone", |root, cx| root.transfer_rows(cx) == 0);
 }
+
+#[gpui_kit::test]
+fn a_kept_invite_survives_a_look_at_another_server(cx: &mut TestAppContext) {
+    let two = two();
+    let rig = both_ready(cx, &two);
+    let (a, b) = two.ids.clone();
+    show(cx, &rig, &b);
+    let core = rig.root.update(cx, |root, cx| core_of(root, &b, cx));
+    let community = semaphore_fake_server::entity_uuid("c-couch");
+    two.net
+        .block_on(core.set_custom_link(community, "our-name".into()))
+        .expect("set");
+    two.net.block_on(core.sign_out()).expect("signed out");
+    until(cx, &rig, "signed out", |root, _| {
+        root.shell.is_none() && root.auth.is_some()
+    });
+    cx.update_window(rig.window, |_, _, cx| {
+        rig.root.update(cx, |root, cx| {
+            root.route_link(
+                semaphore_ui::nav::DeepLink::Invite {
+                    invite_code: "our-name".into(),
+                },
+                cx,
+            )
+        })
+    })
+    .expect("window");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !cx
+        .update_window(rig.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.try_find("invite-sign-in").is_some()
+        })
+        .expect("window")
+    {
+        assert!(Instant::now() < deadline, "timed out: the invite");
+        std::thread::sleep(Duration::from_millis(5));
+        cx.run_until_parked();
+    }
+    cx.update_window(rig.window, |_, window, cx| {
+        window.click("invite-sign-in", cx)
+    })
+    .expect("window");
+    cx.run_until_parked();
+
+    show(cx, &rig, &a);
+    show(cx, &rig, &b);
+    two.net
+        .block_on(core.sign_in(two.b.base_url(), "me".into(), "pw".into()))
+        .expect("signed in");
+    until(cx, &rig, "the invite again", |root, cx| {
+        root.shell.is_some()
+            && route(root, cx)
+                == Route::Invite {
+                    invite_code: "our-name".into(),
+                }
+    });
+}
