@@ -209,7 +209,7 @@ class DeviceNotificationTest {
         val server = argument("server")
         val channel = argument("channel")
         runBlocking { SemaphoreHost.shutdownForTest() }
-        listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
+        listOf("core", "secrets", "e2ee-secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
         audio.ringerMode = AudioManager.RINGER_MODE_NORMAL
 
         val scenario = ActivityScenario.launch(MainActivity::class.java)

@@ -90,7 +90,7 @@ class DeviceRemoteContentTest {
         val channel = argument("channel")
         val author = argument("author")
         runBlocking { SemaphoreHost.shutdownForTest() }
-        listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
+        listOf("core", "secrets", "e2ee-secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
         context.getSharedPreferences(PrefsRemoteContent.FILE, Context.MODE_PRIVATE).edit().clear().commit()
 
         val gif = "$server/__fixtures/device-remote.gif"
