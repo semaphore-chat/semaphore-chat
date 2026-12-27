@@ -106,7 +106,7 @@ test.describe('A browser’s encryption device', () => {
 
     await answer(first.page, 'Yes, that\'s me');
     await phase(second.page).toBe('listed');
-    await expect(first.page.getByText(/is ready$/)).toBeVisible(EVENTUAL);
+    await expect(first.page.getByRole('region', { name: 'Notifications' }).getByText(/is ready$/)).toBeVisible(EVENTUAL);
     await expect.poll(() => awaitsNote(second.page, user.id), EVENTUAL).toBe(false);
     await expect.poll(async () => (await snapshot(first.page)).devices.length, EVENTUAL).toBe(2);
 
