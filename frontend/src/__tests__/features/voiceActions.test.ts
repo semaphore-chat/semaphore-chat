@@ -93,6 +93,8 @@ const soundboard = vi.hoisted(() => ({
   stopAll: vi.fn(),
   setCooldown: vi.fn(),
   stopped: vi.fn(),
+  stopUser: vi.fn(),
+  joining: vi.fn(),
   getSnapshot: vi.fn(),
   dispose: vi.fn(),
   trackPlay: vi.fn(),
@@ -263,6 +265,36 @@ describe('voiceActions', () => {
     vi.mocked(getCachedItem).mockReturnValue(null);
     vi.mocked(publishScreenShare).mockResolvedValue(undefined);
     mockLocalParticipant.isScreenShareEnabled = false;
+  });
+
+  describe('entrance sounds held during a join', () => {
+    const params = {
+      channelId: 'ch-1', channelName: 'General', communityId: 'c-1', isPrivate: false, createdAt: '2024-01-01',
+      user: { id: 'user-1', username: 'test' }, connectionInfo: { url: 'wss://lk' },
+    };
+
+    it('tells the player which channel is being joined, before the token is asked for', async () => {
+      vi.mocked(livekitControllerGenerateToken).mockImplementationOnce((() => {
+        expect(soundboard.joining).toHaveBeenLastCalledWith('ch-1');
+        return Promise.resolve({ data: { token: 't' } });
+      }) as never);
+      await joinVoiceChannel(params, createMockDeps());
+      expect(soundboard.joining).toHaveBeenCalledTimes(1);
+    });
+
+    it('drops them when the join fails', async () => {
+      vi.mocked(livekitControllerGenerateToken).mockRejectedValueOnce(new Error('Token failed'));
+      await expect(joinVoiceChannel(params, createMockDeps())).rejects.toThrow('Token failed');
+      expect(soundboard.joining).toHaveBeenLastCalledWith(null);
+    });
+
+    it('drops them on a hang-up, but not when a new join leaves the old call', async () => {
+      const state = { channelId: 'ch-0' };
+      await leaveVoiceChannel(createMockDeps(state), { keepPendingJoin: true });
+      expect(soundboard.joining).not.toHaveBeenCalled();
+      await leaveVoiceChannel(createMockDeps(state));
+      expect(soundboard.joining).toHaveBeenLastCalledWith(null);
+    });
   });
 
   describe('joinVoiceChannel', () => {
@@ -2575,7 +2607,7 @@ describe('soundboard presses (#1309)', () => {
     tokens.setAccessToken(`h.${btoa(JSON.stringify({ sub: 'user-1' }))}.s`);
     await stopSoundboard(deps);
     tokens.clearTokens();
-    expect(soundboard.stopped).toHaveBeenCalledWith({ playId: 'play-1', userId: 'user-1' });
+    expect(soundboard.stopUser).toHaveBeenCalledWith('user-1');
     expect(soundboardControllerStopSound).toHaveBeenCalledWith(
       expect.objectContaining({ path: { channelId: 'ch-1' }, body: { playId: 'play-1' } }),
     );

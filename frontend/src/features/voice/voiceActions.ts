@@ -131,6 +131,7 @@ export function cancelPendingJoin(): PendingJoin | null {
   if (!join) return null;
   pendingJoin = null;
   join.cancelled = true;
+  soundEvents.joining(null);
   setUpdateDeferred(false);
   join.abort.abort();
   if (join.room) {
@@ -802,6 +803,8 @@ export async function joinVoiceChannel(
 
   try {
     dispatch({ type: VoiceActionType.SetConnecting, payload: true, channelId });
+    // Your entrance can arrive before the call is set.
+    soundEvents.joining(channelId);
 
     // Asked alongside the token, so it adds no time to a normal join.
     const channelBitrate = fetchChannelBitrate(channelId);
@@ -910,6 +913,7 @@ export async function joinVoiceChannel(
     }
     logger.error("[Voice] Failed to join voice channel:", error);
     const message = error instanceof Error ? error.message : "Failed to join voice channel";
+    soundEvents.joining(null);
     if (!quiet) setUpdateDeferred(false);
     dispatch({ type: VoiceActionType.SetConnectionError, payload: message });
     attemptFailed(
@@ -983,6 +987,7 @@ async function leaveVoice(deps: VoiceActionDeps, options: LeaveOptions = {}) {
   const room = getRoom();
 
   cancelVoiceReconnect();
+  if (!options.keepPendingJoin) soundEvents.joining(null);
   const cancelledJoin = options.keepPendingJoin ? null : cancelPendingJoin();
   const { currentChannelId } = state;
 
@@ -1347,7 +1352,7 @@ export async function stopSoundboard(deps: VoiceActionDeps) {
   const playing = soundEvents.getSnapshot().own;
   const userId = getAccessTokenUserId();
   if (!playing || !userId) return;
-  soundEvents.stopped({ playId: playing.playId, userId });
+  soundEvents.stopUser(userId);
   try {
     await soundboardControllerStopSound({
       path: { channelId: playing.channelId },
