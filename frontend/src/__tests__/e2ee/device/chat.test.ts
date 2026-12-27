@@ -174,7 +174,7 @@ describe('turning on and off', () => {
     const { a } = await both();
     server.faults.set('postRecords', [limit('ThrottlerException: Too Many Requests')]);
     await turnedOn(a);
-    server.faults.set('postRecords', [limit('Too many encryption changes in this chat today')]);
+    server.faults.set('postRecords', [{ ...limit('Too many encryption changes in this chat today'), code: 'E2EE_CHANGE_LIMIT' }]);
     await a.setEncryption(CHAT, OTHER_USER, false);
     await until(a, (s) => s.tells.some((tell) => tell.what.type === 'could_not_turn_off'));
     expect(serverRecords()).toBe(1);
@@ -184,7 +184,7 @@ describe('turning on and off', () => {
   it('registers again when the server says the session is not this device', async () => {
     const { a } = await both();
     server.faults.set('postRecords', [
-      { ok: false, status: 400, code: null, body: { message: 'The session does not stand on a device of the caller list' } } as never,
+      { ok: false, status: 400, code: 'E2EE_SESSION_NOT_ON_DEVICE' },
     ]);
     const before = server.count('register');
     await turnedOn(a);
@@ -288,10 +288,9 @@ describe('a slow or hung server', () => {
     const before = server.count('records');
     a.openChat(CHAT, OTHER_USER);
     a.reconnected();
-    await viewIs(a, (c) => !c.checked);
-    a.openChat(CHAT, OTHER_USER);
+    // The open chat is read again by itself
+    await eventually(() => server.count('records') === before + 1);
     await viewIs(a, (c) => c.checked);
-    expect(server.count('records')).toBe(before + 1);
   });
 });
 
@@ -439,7 +438,7 @@ describe('headers from a tab', () => {
     ['whose writer’s head is on no list yet', true],
   ])('takes one %s as showing the chat is encrypted', async (_name, unknownHead) => {
     const { a, theirs, mine } = await both();
-    a.headers([await headerOf(theirs, CHAT, { unknownHead })]);
+    a.headers(CHAT, OTHER_USER, [await headerOf(theirs, CHAT, { unknownHead })]);
     await viewIs(a, (c) => c.mode === 'encrypted');
     // It asks for the records the header names
     await eventually(() => server.count('records') >= 1);
@@ -451,11 +450,8 @@ describe('headers from a tab', () => {
     [' with an unknown head', true],
   ])('changes nothing for a forged one%s', async (_name, unknownHead) => {
     const { a, theirs, mine } = await both();
-    a.headers([
-      await headerOf(theirs, CHAT_2, { forged: true, unknownHead }),
-      'not a header',
-      await headerOf(theirs, CHAT),
-    ]);
+    a.headers(CHAT_2, OTHER_USER, [await headerOf(theirs, CHAT_2, { forged: true, unknownHead }), 'not a header']);
+    a.headers(CHAT, OTHER_USER, [await headerOf(theirs, CHAT)]);
     await viewIs(a, (c) => c.mode === 'encrypted');
     const { state } = await stored(mine);
     expect(chatOf(state, CHAT_2)).toBeNull();
@@ -464,7 +460,8 @@ describe('headers from a tab', () => {
   it('does not take one about a chat this device has with someone else', async () => {
     const { a, theirs, mine } = await both();
     await a.cancelTurn(CHAT_2, STRANGER);
-    a.headers([await headerOf(theirs, CHAT_2), await headerOf(theirs, CHAT)]);
+    a.headers(CHAT_2, OTHER_USER, [await headerOf(theirs, CHAT_2)]);
+    a.headers(CHAT, OTHER_USER, [await headerOf(theirs, CHAT)]);
     await viewIs(a, (c) => c.mode === 'encrypted');
     expect(chatOf((await stored(mine)).state, CHAT_2)!.was_on).toBe(false);
   });
@@ -472,7 +469,7 @@ describe('headers from a tab', () => {
   it('learns nothing of a person from a forged one', async () => {
     const { a, theirs, mine } = await both();
     const before = (await stored(mine)).record.state;
-    a.headers([await headerOf(theirs, CHAT, { forged: true })]);
+    a.headers(CHAT, OTHER_USER, [await headerOf(theirs, CHAT, { forged: true })]);
     await eventually(() => server.count('lists') >= 1);
     // A tap is taken after it
     await a.cancelTurn(CHAT_2, STRANGER);
@@ -560,9 +557,9 @@ describe('other tabs', () => {
     expect(new Set(heard)).toEqual(new Set(['open_chat']));
     // What was heard is not said again
     b.resume();
-    b.recordsChanged(CHAT);
+    b.headers(CHAT, OTHER_USER, ['x']);
     await eventually(() => heard.length > told);
-    expect(heard.slice(told)).toEqual(['records_changed']);
+    expect(heard.slice(told)).toEqual(['headers']);
   });
 });
 

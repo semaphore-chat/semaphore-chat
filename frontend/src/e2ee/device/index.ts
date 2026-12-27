@@ -179,9 +179,12 @@ export function e2eeRecordsChanged(chat: string): void {
   engine?.recordsChanged(chat);
 }
 
-/** Bytes of headers a tab read; the leading tab checks them itself. */
-export function e2eeHeaders(headers: readonly string[]): void {
-  engine?.headers(headers);
+/**
+ * Bytes of headers a tab read in this chat with `withUser`; the leading tab checks them itself and
+ * drops those of another chat or other people.
+ */
+export function e2eeHeaders(chat: string, withUser: string, headers: readonly string[]): void {
+  engine?.headers(chat, withUser, headers);
 }
 
 export function e2eeReconnected(): void {
@@ -192,14 +195,20 @@ export function e2eeResume(): void {
   engine?.resume();
 }
 
-/** Whether this browser keeps chats of this user, whatever the server's setting says. */
-export async function e2eeKeepsChats(userId: string): Promise<boolean> {
+/** `unknown`: the look itself failed, which says nothing about what is stored. */
+export type KeptChats = 'keeps' | 'nothing' | 'unknown';
+
+/**
+ * Whether this browser keeps chats of this user, whatever the server's setting says. Only
+ * `nothing` lets a chat count as never encrypted here.
+ */
+export async function e2eeKeepsChats(userId: string): Promise<KeptChats> {
   const store = new DeviceStore();
   try {
-    return await store.keepsChats(userId);
+    return (await store.keepsChats(userId)) ? 'keeps' : 'nothing';
   } catch (error) {
     logger.warn('[e2ee] could not look for stored chats', (error as Error)?.name);
-    return false;
+    return 'unknown';
   } finally {
     store.close();
   }

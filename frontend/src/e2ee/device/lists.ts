@@ -30,9 +30,30 @@ async function cut(userId: string, list: e2ee.DeviceList, count: number): Promis
   return read(userId, e2ee.concat(...list.entries.slice(0, count).map((entry) => entry.bytes)));
 }
 
+type Stored = ListBytes[string][number];
+
+/** A list up to a head: the head's hash covers every entry before it. */
+const markOf = (userId: string, generation: number, count: number, head: string) =>
+  `${userId}/${generation}/${count}/${head}`;
+
+/** Whether both hold the very same lists: `bytes` gives the same object for the same head. */
+export function sameLists(a: ListBytes, b: ListBytes): boolean {
+  const users = Object.keys(a);
+  return (
+    users.length === Object.keys(b).length &&
+    users.every(
+      (user) => a[user].length === b[user]?.length && a[user].every((list, at) => list === b[user][at]),
+    )
+  );
+}
+
 export class ListBook {
   /** Per user, per generation, the longest branch of each that was read. */
   private byUser = new Map<string, e2ee.DeviceList[]>();
+  /** The stored form of what was read or written, by its mark: not encoded again. */
+  private stored = new Map<string, Stored>();
+  /** What was read from the store: not checked again. */
+  private checked = new Set<string>();
 
   add(userId: string, lists: readonly e2ee.DeviceList[]): void {
     const held = this.byUser.get(userId) ?? [];
@@ -52,9 +73,15 @@ export class ListBook {
   async addStored(stored: ListBytes): Promise<void> {
     for (const [userId, lists] of Object.entries(stored)) {
       for (const one of lists) {
+        const text = `${userId}/${one.entries}`;
+        if (this.checked.has(text)) continue;
         const bytes = e2ee.base64UrlToBytes(one.entries);
         const list = bytes && (await read(userId, bytes));
-        if (list) this.add(userId, [list]);
+        if (!list) continue;
+        this.add(userId, [list]);
+        this.checked.add(text);
+        const head = e2ee.bytesToBase64Url(list.head.hash);
+        this.stored.set(markOf(userId, list.generation, list.entries.length, head), one);
       }
     }
   }
@@ -86,16 +113,20 @@ export class ListBook {
 
   /** What the record keeps beside a state with these people. */
   bytes(people: AcceptedPeople): ListBytes {
-    const out: Record<string, { generation: number; entries: string }[]> = {};
+    const out: Record<string, Stored[]> = {};
     for (const [userId, person] of Object.entries(people)) {
       for (const list of person.lists) {
-        const source = this.holding(userId, list);
-        if (!source) continue;
-        const entries = source.entries.slice(0, list.entries.length).map((entry) => entry.bytes);
-        (out[userId] ??= []).push({
-          generation: list.generation,
-          entries: e2ee.bytesToBase64Url(e2ee.concat(...entries)),
-        });
+        const count = list.entries.length;
+        const mark = markOf(userId, list.generation, count, list.entries[count - 1]?.hash ?? '');
+        let one = this.stored.get(mark);
+        if (!one) {
+          const source = this.holding(userId, list);
+          if (!source) continue;
+          const entries = source.entries.slice(0, count).map((entry) => entry.bytes);
+          one = { generation: list.generation, entries: e2ee.bytesToBase64Url(e2ee.concat(...entries)) };
+          this.stored.set(mark, one);
+        }
+        (out[userId] ??= []).push(one);
       }
     }
     return out;
@@ -103,6 +134,8 @@ export class ListBook {
 
   clear(): void {
     this.byUser.clear();
+    this.stored.clear();
+    this.checked.clear();
   }
 }
 

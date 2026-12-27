@@ -9,6 +9,7 @@ import {
   e2eeRecordsChanged,
   e2eeResume,
   startE2ee,
+  type KeptChats,
 } from '../e2ee/device';
 import { useServerEvent } from '../socket-hub/useServerEvent';
 import { getAccessTokenUserId } from '../utils/tokenService';
@@ -26,15 +27,20 @@ export function useE2eeEngine(): void {
   const socket = useSocket();
   const on = settings?.encryptedDms === true;
   const off = settings !== undefined && !on;
-  /** The user this browser was found to keep chats of. */
-  const [kept, setKept] = useState<string | null>(null);
-  const run = on || (off && kept !== null && kept === userId);
+  /** What this browser was found to keep of a user; absent until looked. */
+  const [kept, setKept] = useState<{ userId: string; chats: KeptChats } | null>(null);
+  // While the setting is on the engine runs; going off, it goes on until the look is done
+  if (on && userId && (kept?.userId !== userId || kept.chats !== 'unknown')) {
+    setKept({ userId, chats: 'unknown' });
+  }
+  // A look that failed does not stop it: only `nothing` says there is nothing to protect
+  const run = on || (off && !!userId && kept?.userId === userId && kept.chats !== 'nothing');
 
   useEffect(() => {
     if (!off || !userId) return;
     let current = true;
-    void e2eeKeepsChats(userId).then((keeps) => {
-      if (current) setKept(keeps ? userId : null);
+    void e2eeKeepsChats(userId).then((chats) => {
+      if (current) setKept({ userId, chats });
     });
     return () => {
       current = false;

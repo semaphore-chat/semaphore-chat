@@ -140,5 +140,6 @@ off_record_keeps_hold case
 stale_while_turning_on case
 contact_is_kept case
 note_in_order_of_contact case
+other_person_stops case
 SWITCHES
 exit "$missed"

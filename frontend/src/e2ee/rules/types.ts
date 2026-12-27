@@ -454,6 +454,8 @@ export type Event =
 export type Answer =
   | { readonly type: 'none' }
   | { readonly type: 'stale' }
+  /** The chat is held with somebody else than the one named: nothing changed. */
+  | { readonly type: 'other_person' }
   | { readonly type: 'last_device' }
   | { readonly type: 'sign_out' }
   | { readonly type: 'session_only' }

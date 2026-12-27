@@ -20,8 +20,18 @@ import {
 import type { DeviceApi, Reply } from './api';
 import { ListBook, type AcceptedPeople } from './lists';
 
-/** How long a call about a chat may take: a slow server must not hold up the loop for good. */
+/** How long a server call may take: a slow server must not hold up the loop for good. */
 export const CHAT_CALL_MS = 10_000;
+/** The calls that carry much, or make the server check a password, get this many times as long. */
+const LONG_CALL_FACTOR = 3;
+const LONG_CALLS: ReadonlySet<string> = new Set<keyof DeviceApi>([
+  'createList',
+  'addEntries',
+  'putNote',
+  'missingKeys',
+  'keys',
+  'postSeals',
+]);
 
 /** The most records and entries in one request. */
 const RECORDS_PER_REQUEST = 200;
@@ -61,8 +71,13 @@ export interface ChatHost {
   readPerson(userId: string): Promise<boolean>;
   /** The other person of a chat, or null while nothing names them. */
   withUser(chat: string): string | null;
-  /** The records were read; `times` by the record's own bytes. */
-  checked(chat: string, times: ReadonlyMap<string, string>): void;
+  /**
+   * To be taken before the server is asked about a chat: says afterwards whether the answer is
+   * still of this connection, with no change announced since.
+   */
+  stamp(chat: string): () => boolean;
+  /** The rules took this log, of which `accepted` records passed the check. */
+  took(chat: string, log: DmEncryptionDto, accepted: number, current: boolean): void;
   /** This session is not the one the server has for this device. */
   registerAgain(): void;
 }
@@ -70,33 +85,40 @@ export interface ChatHost {
 const userBytes = (id: string) => e2ee.uuidToBytes(id) as e2ee.UserId;
 const chatBytes = (id: string) => e2ee.uuidToBytes(id) as e2ee.ChatId;
 
-/** The server calls of this half, each given up as not answered after `ms`. */
+/** The server calls, each given up as not answered after `ms`, the long ones after some times that. */
 export function boundedApi(api: DeviceApi, ms: number): DeviceApi {
-  const within = <T>(call: Promise<Reply<T>>): Promise<Reply<T>> => {
+  const within = <T>(call: Promise<T>, limit: number): Promise<T | Reply<never>> => {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<Reply<T>>((resolve) => {
-      timer = setTimeout(() => resolve({ ok: false, status: null, code: null }), ms);
+    const late = new Promise<Reply<never>>((resolve) => {
+      timer = setTimeout(() => resolve({ ok: false, status: null, code: null }), limit);
     });
     return Promise.race([call, late]).finally(() => clearTimeout(timer));
   };
-  return {
-    ...api,
-    lists: (id) => within(api.lists(id)),
-    records: (chat) => within(api.records(chat)),
-    postRecords: (chat, records) => within(api.postRecords(chat, records)),
-    postKey: (body) => within(api.postKey(body)),
-    deleteSeal: (ref, device) => within(api.deleteSeal(ref, device)),
-  };
+  const wrapped = {} as Record<string, unknown>;
+  for (const [name, send] of Object.entries(api) as [string, (...args: unknown[]) => Promise<unknown>][]) {
+    const limit = LONG_CALLS.has(name) ? ms * LONG_CALL_FACTOR : ms;
+    wrapped[name] = (...args: unknown[]) => within(send(...args), limit);
+  }
+  return wrapped as unknown as DeviceApi;
 }
 
 export async function fetchRecords(host: ChatHost, chat: string): Promise<Outcome> {
+  const current = host.stamp(chat);
   const reply = await host.api.records(chat);
   if (!reply.ok) return refusal(reply) === 'retry' ? 'retry' : 'wait';
-  return takeRecords(host, chat, reply.value);
+  return takeRecords(host, chat, reply.value, current);
 }
 
 /** The server's records, checked as far as they can be and given to the rules. */
-async function takeRecords(host: ChatHost, chat: string, log: DmEncryptionDto): Promise<Outcome> {
+async function takeRecords(
+  host: ChatHost,
+  chat: string,
+  answer: unknown,
+  current: () => boolean,
+): Promise<Outcome> {
+  // An answer that is not a log is as no answer
+  const log = logOf(answer);
+  if (log === null) return 'retry';
   const me = host.userId;
   const other = host.withUser(chat);
   if (other === null) return 'wait';
@@ -122,18 +144,13 @@ async function takeRecords(host: ChatHost, chat: string, log: DmEncryptionDto): 
   }
   if (result === null) return 'retry';
   const [chain, rest] = result;
-  const answer = await host.change({ type: 'records', chat, with: other, chain, rest });
-  if (answer === null) return 'retry';
-  const times = new Map<string, string>();
-  log.records.forEach((bytes, at) => {
-    const time = log.times?.[at];
-    if (time !== undefined) times.set(bytes, time);
-  });
-  host.checked(chat, times);
+  const taken = await host.change({ type: 'records', chat, with: other, chain, rest });
+  if (taken === null) return 'retry';
+  host.took(chat, log, chain.length, current());
   return 'handled';
 }
 
-/** The records a refusal carries, if it carries them. */
+/** The records an answer or a refusal carries, if it carries them. */
 function logOf(body: unknown): DmEncryptionDto | null {
   const { records, times } = (body ?? {}) as { records?: unknown; times?: unknown };
   const strings = (value: unknown): value is string[] =>
@@ -146,23 +163,17 @@ async function recordsRefused(
   host: ChatHost,
   chat: string,
   reply: Reply<unknown> & { ok: false },
+  current: () => boolean,
 ): Promise<Outcome> {
-  if (reply.code === 'E2EE_CHANGE_STALE') {
-    const log = logOf(reply.body);
-    return log === null ? 'retry' : takeRecords(host, chat, log);
-  }
+  if (reply.code === 'E2EE_CHANGE_STALE') return takeRecords(host, chat, reply.body, current);
   // The rules know this one by this name
   if (reply.code === 'E2EE_SIGNER_UNKNOWN') return { failed: 'signer_unknown' };
-  const message = (reply.body as { message?: unknown } | undefined)?.message;
-  const says = typeof message === 'string' ? message : '';
-  if (reply.status === 400 && says.startsWith('The session does not stand')) {
+  if (reply.code === 'E2EE_SESSION_NOT_ON_DEVICE') {
     host.registerAgain();
     return 'retry';
   }
   // The limit of a day, unlike the limit of a second, is not waited out
-  if (reply.status === 429 && says.startsWith('Too many encryption changes')) {
-    return { failed: 'too_many_changes' };
-  }
+  if (reply.code === 'E2EE_CHANGE_LIMIT') return { failed: 'too_many_changes' };
   return refusal(reply);
 }
 
@@ -178,10 +189,11 @@ export async function handBackRecords(
     .slice(action.from, action.from + RECORDS_PER_REQUEST)
     .map((record) => record.bytes);
   if (records.length === 0) return 'done';
+  const current = host.stamp(action.chat);
   const reply = await host.api.postRecords(action.chat, records);
   return reply.ok
-    ? takeRecords(host, action.chat, reply.value)
-    : recordsRefused(host, action.chat, reply);
+    ? takeRecords(host, action.chat, reply.value, current)
+    : recordsRefused(host, action.chat, reply, current);
 }
 
 export async function signRecord(
@@ -224,10 +236,11 @@ export async function signRecord(
     new Uint8Array(),
   );
   if (!written.ok) return { failed: written.error };
+  const current = host.stamp(action.chat);
   const reply = await host.api.postRecords(action.chat, [e2ee.bytesToBase64Url(written.value)]);
   return reply.ok
-    ? takeRecords(host, action.chat, reply.value)
-    : recordsRefused(host, action.chat, reply);
+    ? takeRecords(host, action.chat, reply.value, current)
+    : recordsRefused(host, action.chat, reply, current);
 }
 
 export async function deleteOwnSeal(
@@ -294,6 +307,9 @@ const SIGNATURE = 64;
 const ENTRY_ROLE_AT = 4;
 const APP = 1;
 
+/** `headUnknown`: the writer's own head is on no list here. Such a header opens nothing. */
+export type CheckedHeader = e2ee.Header & { readonly headUnknown?: true };
+
 /**
  * A header whose signature fits a key of its writer. The reader stops before the
  * signature when the writer's own head is on no list here; the rules still want
@@ -305,7 +321,7 @@ async function checkedHeader(
   me: e2ee.UserId,
   people: readonly [e2ee.UserId, e2ee.UserId],
   lists: readonly e2ee.DeviceList[],
-): Promise<e2ee.Header | null> {
+): Promise<CheckedHeader | null> {
   const read = await e2ee.readHeader(bytes, {
     keyRef: outer.keyRef,
     chat: outer.chat,
@@ -326,51 +342,64 @@ async function checkedHeader(
         bytes.subarray(0, bytes.length - SIGNATURE),
         bytes.subarray(bytes.length - SIGNATURE),
       );
-      return check.ok ? { ...outer, writer: entry.subject } : null;
+      return check.ok ? { ...outer, writer: entry.subject, headUnknown: true } : null;
     }
   }
   return null;
 }
 
-/**
- * The bytes of a header some tab read. Nothing that tab says is believed: it is
- * checked here, and only then told to the rules.
- */
-export async function takeHeader(host: ChatHost, text: string): Promise<'done' | 'retry' | 'refused'> {
-  const bytes = e2ee.base64UrlToBytes(text);
-  if (bytes === null) return 'refused';
+/** A header some tab read, for the chat the app has open with `with`. */
+export interface TabHeader {
+  readonly chat: string;
+  readonly with: string;
+  readonly header: string;
+}
+
+/** Null for what can't be read or checked: that says nothing about the store. */
+async function checking<T>(work: () => Promise<T>): Promise<T | null> {
   try {
-    const outer = await e2ee.readHeaderOuter(bytes);
-    if ('outcome' in outer) return 'refused';
-    const me = userBytes(host.userId);
-    const [first, second] = outer.members;
-    if (![first, second].some((member) => e2ee.equal(member.user, me))) return 'refused';
-    const other = e2ee.equal(first.user, me) ? second.user : first.user;
-    const writer = e2ee.bytesToUuid(outer.user);
-    const withUser = e2ee.bytesToUuid(other);
-    const chat = e2ee.bytesToUuid(outer.chat);
-    if (writer === null || withUser === null || chat === null) return 'refused';
-    // A chat this device knows with someone else is not renamed by a header
-    const known = host.withUser(chat);
-    if (known !== null && known !== withUser) return 'refused';
-    const check = async (lists: readonly e2ee.DeviceList[]) =>
-      checkedHeader(bytes, outer, me, [me, other], lists);
-    let header = await check(await host.book.accepted(writer, host.people()));
-    if (header === null) {
-      // Lists not read yet: what the server has is read, and believed only if the header fits it
-      const served = await host.api.lists(writer);
-      if (!served.ok) return 'retry';
-      const read = new ListBook();
-      await read.addStored({ [writer]: served.value });
-      if ((await check(read.of(writer))) === null) return 'refused';
-      if (!(await host.readPerson(writer))) return 'retry';
-      header = await check(await host.book.accepted(writer, host.people()));
-      if (header === null) return 'refused';
-    }
-    const fact = headerFactOf(header, other as e2ee.UserId);
-    return (await host.change({ type: 'header', header: fact })) === null ? 'retry' : 'done';
+    return await work();
   } catch (error) {
-    logger.warn('[e2ee] a header could not be taken', (error as Error)?.name);
-    return 'refused';
+    logger.warn('[e2ee] a header could not be read', (error as Error)?.name);
+    return null;
   }
+}
+
+/**
+ * Nothing the tab says is believed but which chat and person the app means: the
+ * header is checked here, has to be of them, and only then is told to the rules.
+ * A store that fails is thrown on, and the header stays.
+ */
+export async function takeHeader(host: ChatHost, told: TabHeader): Promise<'done' | 'retry' | 'refused'> {
+  const bytes = e2ee.base64UrlToBytes(told.header);
+  if (bytes === null) return 'refused';
+  const outer = await checking(() => e2ee.readHeaderOuter(bytes));
+  if (outer === null || 'outcome' in outer) return 'refused';
+  const me = userBytes(host.userId);
+  const [first, second] = outer.members;
+  if (![first, second].some((member) => e2ee.equal(member.user, me))) return 'refused';
+  const other = e2ee.equal(first.user, me) ? second.user : first.user;
+  // Before the server is asked about anyone
+  if (![me, other].some((member) => e2ee.equal(member, outer.user))) return 'refused';
+  if (e2ee.bytesToUuid(outer.chat) !== told.chat || e2ee.bytesToUuid(other) !== told.with) return 'refused';
+  // A chat this device knows with someone else is not renamed by a header
+  const known = host.withUser(told.chat);
+  if (known !== null && known !== told.with) return 'refused';
+  const writer = e2ee.equal(outer.user, me) ? host.userId : told.with;
+  const check = (lists: readonly e2ee.DeviceList[]) =>
+    checking(() => checkedHeader(bytes, outer, me, [me, other], lists));
+  let header = await check(await host.book.accepted(writer, host.people()));
+  if (header === null) {
+    // Lists not read yet: what the server has is read, and believed only if the header fits it
+    const served = await host.api.lists(writer);
+    if (!served.ok) return 'retry';
+    const read = new ListBook();
+    await read.addStored({ [writer]: served.value });
+    if ((await check(read.of(writer))) === null) return 'refused';
+    if (!(await host.readPerson(writer))) return 'retry';
+    header = await check(await host.book.accepted(writer, host.people()));
+    if (header === null) return 'refused';
+  }
+  const fact = headerFactOf(header, other as e2ee.UserId);
+  return (await host.change({ type: 'header', header: fact })) === null ? 'retry' : 'done';
 }

@@ -131,6 +131,10 @@ export enum ErrorCode {
   E2EE_CHANGE_STALE = 'E2EE_CHANGE_STALE',
   /** A record's signing device is on no list of its person. */
   E2EE_SIGNER_UNKNOWN = 'E2EE_SIGNER_UNKNOWN',
+  /** The most encryption changes a chat takes in a day are reached */
+  E2EE_CHANGE_LIMIT = 'E2EE_CHANGE_LIMIT',
+  /** The session does not stand on the device that writes: register again */
+  E2EE_SESSION_NOT_ON_DEVICE = 'E2EE_SESSION_NOT_ON_DEVICE',
   /** The DM has the most on/off records the server keeps. */
   E2EE_CHANGES_FULL = 'E2EE_CHANGES_FULL',
   /** The chat is encrypted: it takes no readable content. */

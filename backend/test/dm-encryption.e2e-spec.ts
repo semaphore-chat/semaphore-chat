@@ -697,7 +697,11 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
       expect((await postRecords(alice, bytes)).status).toBe(429);
       expect(await db.dmEncryptionChange.count()).toBe(20);
       const more = await nextRecord(alice, 1);
-      expect((await postRecords(alice, [more.bytes])).status).toBe(429);
+      const limited = await postRecords(alice, [more.bytes]);
+      expect(limited.status).toBe(429);
+      expect(limited.body).toMatchObject({
+        errorCode: ErrorCode.E2EE_CHANGE_LIMIT,
+      });
       // One that doesn't follow is told so, however many there were today
       const behind = await nextRecord(alice, 1, {
         after: { number: 22, hash: randomBytes(32) },
@@ -2038,7 +2042,7 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
       const wrongSession = await as(bare).patch(`/api/messages/${message.id}`, {
         sealed: good.sealed,
       });
-      refused(wrongSession, 400, ErrorCode.BAD_REQUEST);
+      refused(wrongSession, 400, ErrorCode.E2EE_SESSION_NOT_ON_DEVICE);
       expect(wrongSession.body).toMatchObject({
         message: 'The session does not stand on a device of the caller list',
       });

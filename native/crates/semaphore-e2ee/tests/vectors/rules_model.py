@@ -356,7 +356,11 @@ class Rules:
 
     def apply(self, event):
         fields = {k: v for k, v in event.items() if k not in ("type", "tasks")}
-        answer = getattr(self, "ev_" + event["type"])(**fields)
+        if event["type"] in ("tap_turn", "tap_cancel_turn", "tap_write_readable", "write") and (
+                self.s["chats"].get(event["chat"], {}).get("with") or event["with"]) != event["with"]:
+            answer = {"type": "other_person"}
+        else:
+            answer = getattr(self, "ev_" + event["type"])(**fields)
         self.goals()
         return answer or {"type": "none"}
 

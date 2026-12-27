@@ -64,6 +64,8 @@ export interface RecordLine {
 
 /** What the screens may know of a chat. No text, no key. */
 export interface ChatView {
+  /** Who this device holds the chat with: a screen for anyone else stops. */
+  readonly with: string;
   readonly mode: 'readable' | 'encrypted' | 'asked';
   /** While `asked`: who turned it off, and the record the question is about. */
   readonly asked: { readonly user: string; readonly device: string; readonly record: Point } | null;

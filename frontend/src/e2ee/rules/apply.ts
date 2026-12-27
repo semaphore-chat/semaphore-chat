@@ -158,7 +158,22 @@ function goals(state: StateData): void {
   }
 }
 
+/** A send or a tap that names somebody else than the one the chat is held with. */
+function namesAnother(state: StateData, event: Event): boolean {
+  if (
+    event.type !== 'tap_turn' &&
+    event.type !== 'tap_cancel_turn' &&
+    event.type !== 'tap_write_readable' &&
+    event.type !== 'write'
+  ) {
+    return false;
+  }
+  const held = mapGet(state.chats, event.chat)?.with ?? '';
+  return held !== '' && held !== event.with;
+}
+
 function dispatch(state: StateData, event: Event): Answer {
+  if (namesAnother(state, event)) return { type: 'other_person' };
   switch (event.type) {
     case 'lists':
       lists(state, event.user, event.lists, event.now, event.clock);

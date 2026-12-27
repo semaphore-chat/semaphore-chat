@@ -4,12 +4,13 @@ import { renderHook, waitFor } from '@testing-library/react';
 import { IDBFactory } from 'fake-indexeddb';
 import { ServerEvents } from '@semaphore-chat/shared';
 import * as sdk from '../../../api-client/sdk.gen';
-import { e2eeNudge, e2eeYes, getE2eeSnapshot, startE2ee } from '../../../e2ee/device';
+import { e2eeKeepsChats, e2eeNudge, e2eeYes, getE2eeSnapshot, startE2ee } from '../../../e2ee/device';
 import { useE2eeEngine } from '../../../hooks/useE2eeEngine';
 import { DeviceEngine } from '../../../e2ee/device/engine';
 import { DeviceStore } from '../../../e2ee/device/store';
 import { fakeLocks, USER } from './fakes';
 
+const user = vi.hoisted(() => ({ id: undefined as string | undefined }));
 const settings = vi.hoisted(() => ({ value: undefined as { encryptedDms?: boolean } | undefined }));
 const events = vi.hoisted(() => new Map<string, (payload: unknown) => void>());
 const socket = vi.hoisted(() => {
@@ -29,7 +30,7 @@ vi.mock('../../../socket-hub/useServerEvent', () => ({
 vi.mock('../../../utils/tokenService', () => {
   const sub = '11111111-1111-4111-8111-111111111111';
   const token = `x.${btoa(JSON.stringify({ sub, sid: '5e551000-0000-4000-8000-000000000001' }))}.x`;
-  return { getAccessToken: () => token, getAccessTokenUserId: () => sub };
+  return { getAccessToken: () => token, getAccessTokenUserId: () => user.id ?? sub };
 });
 vi.mock('../../../api-client/sdk.gen', () => {
   // The server is down: what counts is that it was asked
@@ -106,7 +107,8 @@ describe('useE2eeEngine', () => {
 
     settings.value = { encryptedDms: false };
     hook.rerender();
-    expect(getE2eeSnapshot().phase).toBe('off');
+    // Running until the look found nothing to keep
+    await waitFor(() => expect(getE2eeSnapshot().phase).toBe('off'));
     // The lock is free again
     await locks.request(`semaphore-e2ee:${USER}`, {}, () => undefined);
     const before = me.mock.calls.length;
@@ -137,6 +139,42 @@ describe('a browser that keeps chats', () => {
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect([opened.mock.calls.length, getE2eeSnapshot().phase]).toEqual([0, 'off']);
     hook.unmount();
+  });
+
+  it('goes on running while the setting is switched off', async () => {
+    await keep();
+    settings.value = { encryptedDms: true };
+    const hook = renderHook(() => useE2eeEngine());
+    await waitFor(() => expect(getE2eeSnapshot().phase).toBe('unreadable'));
+    const stop = vi.spyOn(DeviceEngine.prototype, 'stop');
+    settings.value = { encryptedDms: false };
+    hook.rerender();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect([stop.mock.calls.length, getE2eeSnapshot().phase]).toEqual([0, 'unreadable']);
+    stop.mockRestore();
+    hook.unmount();
+  });
+
+  it('does not run for what was found of another user', async () => {
+    await keep();
+    settings.value = { encryptedDms: false };
+    const hook = renderHook(() => useE2eeEngine());
+    await waitFor(() => expect(getE2eeSnapshot().phase).toBe('unreadable'));
+    user.id = '22222222-2222-4222-8222-222222222222';
+    hook.rerender();
+    await waitFor(() => expect(getE2eeSnapshot().phase).toBe('off'));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(getE2eeSnapshot().phase).toBe('off');
+    user.id = USER;
+    hook.unmount();
+  });
+
+  it('says it could not look, which is not that nothing is kept', async () => {
+    vi.spyOn(DeviceStore.prototype, 'keepsChats').mockRejectedValueOnce(new Error('blocked'));
+    expect(await e2eeKeepsChats(USER)).toBe('unknown');
+    expect(await e2eeKeepsChats(USER)).toBe('nothing');
+    await keep();
+    expect(await e2eeKeepsChats(USER)).toBe('keeps');
   });
 
   it('reads a chat again when its records changed, and after a reconnect', async () => {

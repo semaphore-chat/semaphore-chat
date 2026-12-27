@@ -689,6 +689,8 @@ pub enum Answer {
     None,
     /// The screen was old: draw it again.
     Stale,
+    /// The chat is held with somebody else than the one named. Nothing changed; the screen stops.
+    OtherPerson,
     LastDevice,
     /// The app ends this device's session now. Nothing is kept to do it later.
     SignOut,
@@ -817,7 +819,24 @@ impl State {
         Unsaved::new(self, answer)
     }
 
+    /// A send or a tap that names somebody else than the one the chat is held with.
+    fn names_another(&self, event: &Event) -> bool {
+        let (Event::TapTurn { chat, with, .. }
+        | Event::TapCancelTurn { chat, with }
+        | Event::TapWriteReadable { chat, with, .. }
+        | Event::Write { chat, with, .. }) = event
+        else {
+            return false;
+        };
+        self.chats
+            .get(chat)
+            .is_some_and(|held| !held.with.is_empty() && held.with != *with)
+    }
+
     fn event(&mut self, event: Event) -> Answer {
+        if self.names_another(&event) && !off("other_person_stops") {
+            return Answer::OtherPerson;
+        }
         match event {
             Event::Lists {
                 user,
