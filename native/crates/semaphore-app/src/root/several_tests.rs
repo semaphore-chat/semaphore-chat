@@ -1396,6 +1396,8 @@ fn each_server_is_told_of_the_voices_held_from_its_own_call(cx: &mut TestAppCont
             })
         })
     });
+    // Its preview's player holds the files too, and goes with the dialog.
+    drop(dialog);
     cx.run_until_parked();
 
     // The other server takes the call and records its own share.

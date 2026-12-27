@@ -46,23 +46,20 @@ fn sharing_with(cx: &mut TestAppContext, actions: &[&'static str], switched_on: 
     sharing_as(cx, actions, switched_on, |_| {}, |_| {})
 }
 
-/// [`sharing`] on a server that answers the words about voices with `status`.
+/// [`sharing`] on a server that answers the first word about voices with `status`.
 fn sharing_refused(cx: &mut TestAppContext, status: u16) -> Local {
     let refuse = |rig: &Rig| {
-        let error = BackendError {
-            status,
-            code: ErrorCode::Unknown("NO".into()),
-            message: "no such route".into(),
-            retryable: false,
-            retry_after_ms: None,
-        };
-        // More than the tries of a test's time.
-        let errors = std::iter::repeat_n(error, 20);
         rig.backend
             .replay_voice_errors
             .lock()
             .unwrap()
-            .extend(errors);
+            .push_back(BackendError {
+                status,
+                code: ErrorCode::Unknown("NO".into()),
+                message: "no such route".into(),
+                retryable: false,
+                retry_after_ms: None,
+            });
     };
     sharing_as(cx, &["CAPTURE_REPLAY"], true, refuse, |_| {})
 }
@@ -1221,8 +1218,9 @@ mod film {
         local.pass_for(cx, 1_200);
         assert!(local.fake.voice_files() > 0 && local.keeps());
         // A "no" still reaches what it holds.
+        let files = local.fake.voice_files();
         local.fake.refuse("u-ana");
-        assert_eq!(local.fake.voice_files(), 0);
+        assert_eq!(local.fake.voice_files(), files - 1);
     }
 
     #[gpui_kit::test]
@@ -2000,6 +1998,7 @@ fn a_range_moved_while_the_files_are_looked_at_is_looked_at_again(cx: &mut TestA
     local.share_a_minute(cx);
     local.fake.push_sound_from(person("u-ana"), 1, 5);
     local.fake.push_sound_from(person("u-ben"), 45, 5);
+    local.fake.leave_out("u-cam");
     local.open(cx);
     local.look_for_names(cx, "Ben\nNot included: Cam");
     let (reached, held) = std::sync::mpsc::channel();
@@ -2048,8 +2047,19 @@ fn a_server_that_took_the_word_is_not_blamed_once_the_call_reconnects(cx: &mut T
 }
 
 #[gpui_kit::test]
-fn a_request_that_fails_is_not_called_an_old_server(cx: &mut TestAppContext) {
-    let mut local = sharing_refused(cx, 500);
+fn a_server_not_told_yet_is_not_called_an_old_one(cx: &mut TestAppContext) {
+    let mut local = sharing_saved(cx, |settings| settings.voice.record_voices = false);
+    // The call reconnects as voices are switched on: the server can't be told now.
+    let view = VoiceView {
+        status: VoiceStatus::Reconnecting,
+        ..Default::default()
+    };
+    local.app.core.core.ingest_media(local.call, view);
+    local.app.pump(cx);
+    local.set_voices(cx, true);
+    local.wait(cx, "on", |fake| fake.voices_asked() == [true]);
+    local.fake.share(3);
+    local.settle(cx);
     local.fake.push_sound(Track::Mic, 3);
     local.open(cx);
     local.look_until(cx, "a reason", |local, cx| {
@@ -2059,6 +2069,7 @@ fn a_request_that_fails_is_not_called_an_old_server(cx: &mut TestAppContext) {
         local.notes(cx).voices_off,
         Some(wording::VOICES_SERVER_NOT_TOLD)
     );
+    assert!(local.told().is_empty());
 }
 
 #[gpui_kit::test]
