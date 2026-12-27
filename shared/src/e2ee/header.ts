@@ -154,13 +154,10 @@ async function subjectAt(
   return found;
 }
 
-/** Read a header in its reader steps. Never throws on bad bytes. */
-export async function readHeader(
-  bytes: Uint8Array,
-  context: HeaderContext,
-): Promise<ReadResult<Header>> {
-  const data = copyBytes(bytes);
-
+/** Step 1: the shape, or why the bytes have none. */
+function readShape(
+  data: Uint8Array,
+): ReadResult<{ members: Member[]; record: HeaderRecord }> {
   // Step 1: version, size, place, extension, members sorted without repeats.
   if (data.length === 0) return refused('damaged', 1, 'empty');
   if (data[0] !== HEADER_VERSION) {
@@ -204,6 +201,45 @@ export async function readHeader(
     number: recordNumber,
     hash: copyBytes(data.subarray(86, 118)) as Hash,
   };
+  return { members, record };
+}
+
+/** What a header's own bytes say, with its key ref. */
+export type HeaderOuter = Omit<Header, 'writer'>;
+
+/**
+ * The shape of a header and what it names. Nothing about who wrote it is
+ * checked; only `readHeader` does that.
+ */
+export async function readHeaderOuter(
+  bytes: Uint8Array,
+): Promise<ReadResult<HeaderOuter>> {
+  const data = copyBytes(bytes);
+  const shape = readShape(data);
+  if ('outcome' in shape) return shape;
+  const { members, record } = shape;
+  if (members.length !== 2) return refused('damaged', 3, 'not two members');
+  return {
+    keyRef: await hash('header hash', data),
+    chat: copyBytes(data.subarray(2, 18)) as ChatId,
+    user: copyBytes(data.subarray(18, 34)) as UserId,
+    device: copyBytes(data.subarray(34, 50)) as DeviceId,
+    keyId: copyBytes(data.subarray(50, 82)) as Hash,
+    record,
+    members: [members[0], members[1]],
+  };
+}
+
+/** Read a header in its reader steps. Never throws on bad bytes. */
+export async function readHeader(
+  bytes: Uint8Array,
+  context: HeaderContext,
+): Promise<ReadResult<Header>> {
+  const data = copyBytes(bytes);
+
+  const shape = readShape(data);
+  if ('outcome' in shape) return shape;
+  const { members, record } = shape;
 
   // Step 2: it is the header that was asked for.
   const reference = await hash('header hash', data);

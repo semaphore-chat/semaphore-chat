@@ -87,6 +87,8 @@ export interface OidcAttempt {
   challenge?: string;
   /** `confirm` for a sign-in code (`data/deviceLink`): what the sign-in was started with. */
   codeNonce?: string;
+  /** With `codeNonce`: the sign-in is for starting encrypted chats over (`data/startOver`), not for a code. */
+  proofFor?: 'e2eeList';
 }
 
 const ATTEMPT = 'semaphore:oidc:attempt:';
@@ -150,8 +152,20 @@ export function clearCodeProof(): void {
   store(CODE_PROOF, null);
 }
 
+const LIST_PROOF = 'semaphore:oidc:list-proof';
+
+/** A provider sign-in that lets this page start over (the server takes it once, for 5 minutes). */
+export function readListProof(): CodeProof | null {
+  return read<CodeProof>(LIST_PROOF);
+}
+
+export function clearListProof(): void {
+  store(LIST_PROOF, null);
+}
+
 function keepCodeProof(flow: string, attempt: OidcAttempt | null): void {
-  if (attempt?.codeNonce) store(CODE_PROOF, JSON.stringify({ flow, nonce: attempt.codeNonce }));
+  if (!attempt?.codeNonce) return;
+  store(attempt.proofFor === 'e2eeList' ? LIST_PROOF : CODE_PROOF, JSON.stringify({ flow, nonce: attempt.codeNonce }));
 }
 
 /** The app sign-in was already sent to the provider once: it must not go again by itself. */

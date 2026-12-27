@@ -9,6 +9,10 @@ import { createContext, useContext, useSyncExternalStore } from 'react';
 import {
   e2eeDismiss,
   e2eeNo,
+  e2eeRemove,
+  e2eeSendHistory,
+  e2eeSignOut,
+  e2eeStartOver,
   e2eeYes,
   getE2eeSnapshot,
   subscribeE2ee,
@@ -17,7 +21,7 @@ import {
 import { MAX_ACTIVE_APPS } from '../e2ee/rules';
 import { getAccessTokenUserId } from '../utils/tokenService';
 
-export type { E2eeSnapshot, E2eeWaiting } from '../e2ee/device';
+export type { E2eeSnapshot, E2eeWaiting, ListProof, TapAnswer } from '../e2ee/device';
 
 /** What this tab remembers about one user until it is reloaded. */
 export class QuestionMemory {
@@ -74,6 +78,10 @@ export interface E2eeSource {
   yes: typeof e2eeYes;
   no: typeof e2eeNo;
   dismiss: typeof e2eeDismiss;
+  signOut: typeof e2eeSignOut;
+  remove: typeof e2eeRemove;
+  sendHistory: typeof e2eeSendHistory;
+  startOver: typeof e2eeStartOver;
   memory: QuestionMemory;
 }
 
@@ -86,6 +94,10 @@ const ENGINE: E2eeSource = {
   yes: e2eeYes,
   no: e2eeNo,
   dismiss: e2eeDismiss,
+  signOut: e2eeSignOut,
+  remove: e2eeRemove,
+  sendHistory: e2eeSendHistory,
+  startOver: e2eeStartOver,
   get memory() {
     const user = getAccessTokenUserId();
     if (user !== null && user !== rememberedFor) {
@@ -113,4 +125,14 @@ export function useE2eeView(): E2eeSnapshot {
 /** Whether my devices are as many as can be: then one has to go before another is added. */
 export function atDeviceLimit(view: E2eeSnapshot): boolean {
   return view.devices.filter((device) => device.role === 'app').length >= MAX_ACTIVE_APPS;
+}
+
+/** The other app devices on my list. */
+export function otherAppDevices(view: E2eeSnapshot) {
+  return view.devices.filter((device) => device.role === 'app' && !device.thisDevice);
+}
+
+/** Whether signing out here would leave no device that can read the encrypted chats. */
+export function onLastDevice(view: E2eeSnapshot): boolean {
+  return view.phase === 'listed' && otherAppDevices(view).length === 0 && view.devices.some((device) => device.thisDevice);
 }

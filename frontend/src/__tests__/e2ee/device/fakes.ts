@@ -34,6 +34,11 @@ export class FakeServer {
   devices = new Map<string, EeDeviceDto>();
   lists = new Map<string, e2ee.DeviceList[]>();
   notes = new Map<string, string>();
+  /** Sending keys, newest first: header and the seal by device. */
+  keys: { ref: string; header: string; seals: Map<string, string> }[] = [];
+  sealed = false;
+  /** What a list that replaces one needs. */
+  password = 'right';
   calls: string[] = [];
   /** Answers given instead of the server's own, one per call of that name. */
   faults = new Map<string, Reply<never>[]>();
@@ -83,7 +88,7 @@ export class FakeServer {
             lists: (this.lists.get(user) ?? []).map((list) => this.listDto(user, list)),
             devices: [...this.devices.values()].filter((row) => row.userId === user),
             now: Math.floor(Date.now() / 1000),
-            sealed: false,
+            sealed: this.sealed,
           }),
         ),
       lists: (id) =>
@@ -91,17 +96,65 @@ export class FakeServer {
           ok((this.lists.get(id) ?? []).map((list) => this.listDto(id, list))),
         ),
       register: (body) => call('register', (user) => this.register(user, session(), body)),
-      createList: (entries) =>
+      createList: (entries, proof) =>
         call('createList', async (user) => {
           const list = await e2ee.readList(userBytes(user), bytes(entries));
           if ('outcome' in list) return no(400);
           const stored = this.newest(user);
           if (stored) {
-            return b64(stored.bytes) === entries ? ok({}) : no(409, 'CONFLICT');
+            if (b64(stored.bytes) === entries) return ok({});
+            if (list.generation <= stored.generation) return no(409, 'CONFLICT');
+            if (!proof) return no(400);
+            if (!('password' in proof) || proof.password !== this.password) return no(403);
+            this.lists.get(user)!.push(list);
+            this.apply(user, list);
+            for (const [id] of this.sessions) if (id !== session()) this.sessions.delete(id);
+            return ok({});
           }
           this.lists.set(user, [list]);
           this.apply(user, list);
           return ok({});
+        }),
+      missingKeys: (device, before, limit) =>
+        call('missingKeys', async (user) => {
+          const active = new Set(
+            await Promise.all(
+              this.newest(user)!.active.map(async (one) => e2ee.bytesToUuid(await e2ee.deviceId(one.sign))!),
+            ),
+          );
+          if (!active.has(device)) return no(400);
+          let from = 0;
+          if (before !== undefined) {
+            from = this.keys.findIndex((key) => key.ref === before) + 1;
+            if (from === 0) return no(400);
+          }
+          return ok(
+            this.keys
+              .slice(from)
+              .filter((key) => !key.seals.has(device) && [...key.seals.keys()].some((id) => active.has(id)))
+              .slice(0, limit)
+              .map(({ ref, header }) => ({ ref, header })),
+          );
+        }),
+      keys: (refs) =>
+        call('keys', async () =>
+          ok(
+            this.keys
+              .filter((key) => refs.includes(key.ref))
+              .map((key) => ({
+                ref: key.ref,
+                header: key.header,
+                seals: [...key.seals].map(([device, sealed]) => ({ device, sealed })),
+              })),
+          ),
+        ),
+      postSeals: (device, seals) =>
+        call('postSeals', async () => {
+          for (const seal of seals) {
+            const key = this.keys.find((item) => item.ref === seal.keyRef);
+            if (key && !key.seals.has(device)) key.seals.set(device, seal.sealed);
+          }
+          return ok([]);
         }),
       addEntries: (user, body) => call('addEntries', () => this.addEntries(user, body)),
       getNote: (device) =>

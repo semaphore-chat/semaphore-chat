@@ -23,6 +23,8 @@ import { avatarFileId, bannerFileId } from '../fixtures/avatars';
 import { onDevice, onHomeScreen, withWebInstall } from '../fixtures/device';
 import { oidcSettings } from '../fixtures/oidcSettings';
 import { E2eeSourceContext } from '../../data/e2eeDevices';
+import { SignOutQuestionHost } from '../../shell/lounge/pieces/signOutConfirm';
+import { useSignOutRequest } from '../../shell/lounge/pieces/signOutRequest';
 import { createFakeE2ee, e2eeDevice, e2eeSnapshot, e2eeWaiting, THIS_DEVICE, type FakeAnswers } from '../fixtures/e2ee';
 import type { E2eeSnapshot } from '../../e2ee/device';
 
@@ -570,6 +572,117 @@ export const SessionsOldBrowser = thisBrowser({ phase: 'stopped', why: 'no_web_l
 export const SessionsNeedsUpdate = thisBrowser({ phase: 'unreadable', why: 'too_new' });
 export const SessionsCantOpen = thisBrowser({ phase: 'unreadable', why: 'damaged' });
 export const SessionsDisagree = thisBrowser({ phase: 'stopped', why: 'forked' });
+
+// ── Encrypted chats: older messages, devices that are gone, leaving, starting over ──
+
+const readers = [e2eeDevice(THIS_DEVICE, 's-this', true), e2eeDevice('d-desktop', 's-desktop')];
+export const SessionsSendingOlder = settingsStory('sessions', {
+  e2ee: { snapshot: e2eeSnapshot({ devices: [readers[0], { ...readers[1], sendingHistory: true }] }) },
+});
+/** A device that can still read, with no session left: it can be removed. */
+export const SessionsSignedOutDevice = settingsStory('sessions', {
+  e2ee: { snapshot: e2eeSnapshot({ devices: [...readers, e2eeDevice('d-old', null)] }) },
+});
+
+const waitingBrowser = e2eeSnapshot({ phase: 'waiting', devices: [] });
+const methods = ({ password = true, provider = false } = {}) =>
+  http.get('/api/auth/methods', () =>
+    HttpResponse.json({
+      hasPassword: password,
+      passwordSignIn: password,
+      provider: provider ? { buttonText: 'Sign in with Authentik', linked: true, label: null } : null,
+    }),
+  );
+
+/** Opens "Start over?", and with `password` types it and presses Start over. */
+function StartOverOpen({ password }: { password?: string }): null {
+  const button = (text: string, scope: string) => () => {
+    const element = [...document.querySelectorAll<HTMLButtonElement>(`${scope}button`)].find(
+      (node) => node.textContent === text && !node.disabled,
+    );
+    element?.click();
+    return element !== undefined;
+  };
+  useDriver([
+    button("I don't have my other devices", ''),
+    wait(600),
+    ...(password === undefined
+      ? []
+      : [
+          () => {
+            const input = document.querySelector<HTMLInputElement>('[role="dialog"] input');
+            if (!input) return false;
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, password);
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            return true;
+          },
+          button('Start over', '[role="dialog"] '),
+          wait(600),
+        ]),
+  ]);
+  return null;
+}
+
+const startOverStory = (e2ee: Omit<FakeE2eeStory, 'snapshot'> = {}, password?: string, mode: ModeName = 'dark', ways = methods()) =>
+  settingsStory('sessions', {
+    mode,
+    handlers: [ways],
+    e2ee: { snapshot: waitingBrowser, ...e2ee },
+    extra: <StartOverOpen password={password} />,
+  });
+
+export const SessionsStartOver = startOverStory();
+export const SessionsStartOverLight = startOverStory({}, undefined, 'light');
+export const SessionsStartOverNothingSealed = startOverStory({ warn: false });
+export const SessionsStartOverProvider = startOverStory({}, undefined, 'dark', methods({ password: false, provider: true }));
+export const SessionsStartOverBoth = startOverStory({}, undefined, 'dark', methods({ provider: true }));
+export const SessionsStartOverWrongPassword = startOverStory(
+  { startOver: { type: 'refused', status: 403, code: null } },
+  'not-the-password',
+);
+export const SessionsStartOverWorking = startOverStory({ startOver: 'never' }, 'hunter2');
+/** A start over that did not go through yet: the button stays. */
+export const SessionsStartingOver = thisBrowser({ phase: 'starting', startingOver: true });
+
+/** The sign-out question as the frame hosts it, asked at once; with `press`, that button pressed. */
+function LeaveAsked({ press }: { press?: string }): JSX.Element {
+  const Ask = () => {
+    const ask = useSignOutRequest();
+    useDriver([
+      wait(600),
+      () => {
+        ask();
+        return true;
+      },
+      wait(600),
+      () => {
+        if (press === undefined) return true;
+        const element = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(
+          (node) => node.textContent === press,
+        );
+        element?.click();
+        return element !== undefined;
+      },
+      wait(400),
+    ]);
+    return null;
+  };
+  return (
+    <SignOutQuestionHost run={() => new Promise<void>(() => {})}>
+      <Ask />
+    </SignOutQuestionHost>
+  );
+}
+
+const lastDevice = (options: { mode?: ModeName; press?: string } = {}) =>
+  settingsStory('sessions', {
+    mode: options.mode,
+    e2ee: { snapshot: e2eeSnapshot() },
+    extra: <LeaveAsked press={options.press} />,
+  });
+export const SignOutLastDevice = lastDevice();
+export const SignOutLastDeviceLight = lastDevice({ mode: 'light' });
+export const SignOutLastDeviceLeaving = lastDevice({ press: 'Sign out and delete them' });
 
 // ── Sessions on a server with its own sign-in provider ───────────────────────
 
