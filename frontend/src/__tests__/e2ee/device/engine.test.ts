@@ -90,6 +90,20 @@ describe('the tap', () => {
     await eventually(async () => !own((await stored(second)).state).awaits_note);
   });
 
+  it('the note carries on how many chats this device’s own note left out', async () => {
+    const { first, a, sessionA, second, b, device } = await pair();
+    await a.stop();
+    const state = JSON.parse((await first.record())!.state);
+    state.own.left_out = 3;
+    await first.store.patch(USER, { state: JSON.stringify(state) });
+    const again = first.tab(sessionA);
+    await until(again, (s) => s.waiting.length === 1);
+    await yes(again, device, true);
+    await eventually(() => server.notes.has(device));
+    b.nudge();
+    await eventually(async () => own((await stored(second)).state).left_out === 3);
+  });
+
   it('takes a note that comes after a 503, while a no to a third device goes through', async () => {
     const { a, b, second, device } = await pair();
     const third = browser();
