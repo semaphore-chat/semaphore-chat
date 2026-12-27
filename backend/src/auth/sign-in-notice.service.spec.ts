@@ -73,7 +73,7 @@ describe('SignInNoticeService', () => {
   });
 
   it('announces to every session but the new one', () => {
-    jwtService.decode.mockReturnValue({ sid: 'new-session' } as never);
+    jwtService.decode.mockReturnValue({ sid: 'new-session' });
 
     service.announce('u', '203.0.113.5', 'token');
 

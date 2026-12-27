@@ -604,8 +604,7 @@ pub const ALREADY_SIGNED_IN: &str = "You're already signed in";
 pub const ALREADY_SIGNING_IN: &str = "You're already signing in";
 pub const CODE_FROM_OUTSIDE: &str = "You opened a sign-in code from another app.";
 /// Under [`CODE_FROM_OUTSIDE`], before the person agrees.
-pub const CODE_WHOSE_ACCOUNT: &str =
-    "This signs you in to the account of whoever made the code.";
+pub const CODE_WHOSE_ACCOUNT: &str = "This signs you in to the account of whoever made the code.";
 pub const CODE_PLAIN_HTTP: &str = "This server's address isn't secure.";
 pub const CODE_APPROVE_TITLE: &str = "Now approve on your computer";
 pub const CODE_SAME_DIGITS: &str = "Your computer should show the same number.";
