@@ -27,6 +27,8 @@ pub struct IncomingProps {
     pub accepting: bool,
     /// Phone and tablet: 44px targets.
     pub touch: bool,
+    /// The server that is ringing, while there are two or more (#1575).
+    pub server: Option<String>,
 }
 
 pub struct IncomingActions {
@@ -112,6 +114,27 @@ pub fn incoming_call_banner(
     );
     let size = if props.touch { 44. } else { 40. };
     let name = user_name(&call.caller);
+    let what = incoming_subtitle(call, props.is_group);
+    // The server first: a long name is what gets cut, not what the call is.
+    let subtitle = match &props.server {
+        Some(server) => format!("{server} \u{b7} {what}"),
+        None => what.clone(),
+    };
+    let line = |content: String| {
+        text(Variant::Body2, content)
+            .text_color(sem.role.text_secondary)
+            .truncate()
+    };
+    let second_line = match &props.server {
+        Some(server) => div()
+            .flex()
+            .min_w_0()
+            .gap(px(4.))
+            .child(line(server.clone()).min_w(px(32.)))
+            .child(line(format!("\u{b7} {what}")).flex_shrink_0().max_w_full())
+            .into_any_element(),
+        None => line(what).into_any_element(),
+    };
     let busy = props.accepting;
     // The web's `IncomingCallBanner` is `role="alert"`: assertive.
     let banner = div()
@@ -119,10 +142,7 @@ pub fn incoming_call_banner(
         .test_support()
         .role(Role::Alert)
         .aria_live(Live::Assertive)
-        .aria_label(format!(
-            "{name}: {}",
-            incoming_subtitle(call, props.is_group)
-        ))
+        .aria_label(format!("{name}: {subtitle}"))
         .w_full()
         .flex_shrink_0()
         .flex()
@@ -152,11 +172,7 @@ pub fn incoming_call_banner(
                         .text_color(sem.role.text)
                         .truncate(),
                 )
-                .child(
-                    text(Variant::Body2, incoming_subtitle(call, props.is_group))
-                        .text_color(sem.role.text_secondary)
-                        .truncate(),
-                ),
+                .child(second_line),
         )
         .child(
             div()

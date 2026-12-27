@@ -3168,6 +3168,25 @@ selected card is announced as current.
 Stories: `kit-card--voice-rooms`, `kit-card--clickable`, `kit-card--paddings`, `kit-card--nested`, `kit-card--nested-light`,
 `kit-card--voice-rooms-light`, `kit-card--voice-rooms-tinted`.
 
+## Server mark and server heading
+
+Native only: the web shows one server per page. The server mark (`ServerDot`) is a
+small circle with the server's initial in one of three palette colors, so it never
+says which server by color alone. The server heading (`ServerHeading`) is the mark,
+the server's name, "as <username>" and its state ("Reconnecting", "Signed out")
+over that server's group of communities.
+
+**Use it when** the app has two or more servers and something on screen could belong
+to any of them: a Dock item (bottom left, with the server in its name and tooltip),
+and a group in "All communities".
+
+**Do not use it when** there is one server (nothing about servers is drawn), or as
+the only way to say a server's name: whatever carries the mark says the name too.
+
+Stories: `shell-dock-servers-two`, `shell-dock-servers-five-offline`,
+`all-communities-sheet-servers-two`,
+`all-communities-sheet-servers-offline-signed-out`.
+
 ## Dock
 
 The bar where the user moves between communities and goes to the inbox. It is a

@@ -303,7 +303,8 @@ impl AppRoot {
         });
         let code = code.to_owned();
         let screen = screen.clone();
-        exec.run(
+        self.run_for_server(
+            &exec,
             window,
             cx,
             async move { core.accept_invite(code).await },
@@ -456,7 +457,7 @@ impl AppRoot {
         page.update(cx, |panel, cx| panel.set_view(view, cx));
     }
 
-    fn u9_on_friends(
+    pub(super) fn u9_on_friends(
         &mut self,
         _: &Entity<FriendsPanel>,
         event: &FriendsEvent,
@@ -476,7 +477,8 @@ impl AppRoot {
             .as_ref()
             .and_then(|page| failure_message(event, page.view.read(cx).view()));
         match event.clone() {
-            FriendsEvent::Message { user_id } => exec.run(
+            FriendsEvent::Message { user_id } => self.run_for_server(
+                &exec,
                 window,
                 cx,
                 async move { core.create_dm(vec![user_id], None).await },
@@ -536,7 +538,8 @@ impl AppRoot {
                     return;
                 };
                 let asked = query.clone();
-                exec.run(
+                self.run_for_server(
+                    &exec,
                     window,
                     cx,
                     async move { core.search_users(query, Some(SEARCH_LIMIT)).await },
@@ -555,7 +558,8 @@ impl AppRoot {
                     panel.set_add_outcome(&user_id, AddOutcome::Sending, cx)
                 });
                 let to = user_id.clone();
-                exec.run(
+                self.run_for_server(
+                    &exec,
                     window,
                     cx,
                     async move { core.send_friend_request(user_id).await },
@@ -589,7 +593,7 @@ impl AppRoot {
         let Some(exec) = self.services(cx).map(|services| services.exec.clone()) else {
             return;
         };
-        exec.run(window, cx, work, move |this, result, _, cx| {
+        self.run_for_server(&exec, window, cx, work, move |this, result, _, cx| {
             if let Err(error) = result {
                 log::warn!("{what}: {error}");
                 if let Some(message) = failed {
@@ -645,7 +649,8 @@ impl AppRoot {
         };
         let asked = query.clone();
         let picker = picker.clone();
-        exec.run(
+        self.run_for_server(
+            &exec,
             window,
             cx,
             async move { core.search_users(query, Some(SEARCH_LIMIT)).await },
@@ -681,7 +686,8 @@ impl AppRoot {
         let dm_id = add.dm_id.clone();
         add.busy = true;
         add.failed = None;
-        exec.run(
+        self.run_for_server(
+            &exec,
             window,
             cx,
             async move { core.add_dm_members(dm_id, ids).await },
@@ -707,7 +713,8 @@ impl AppRoot {
         ) else {
             return;
         };
-        exec.run(
+        self.run_for_server(
+            &exec,
             window,
             cx,
             async move { core.leave_dm(dm_id).await },

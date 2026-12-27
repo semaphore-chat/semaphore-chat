@@ -74,6 +74,8 @@ step lint "contract matches PIN" "$NATIVE_DIR/scripts/pin-contract.sh" --check
 # A sentence both apps need lives in core; the list of old copies only shrinks.
 step lint "shared text: the check's tests" python3 -B -m unittest discover -s "$NATIVE_DIR/scripts" -p 'test_check_shared_text.py'
 step lint "no sentence typed in both apps" python3 -B "$NATIVE_DIR/scripts/check-shared-text.py"
+step lint "e2ee vectors: reader agrees with every case" python3 -I -B "$NATIVE_DIR/crates/semaphore-e2ee/tests/vectors.py"
+step lint "e2ee vectors: every check is noticed" python3 -I -B "$NATIVE_DIR/crates/semaphore-e2ee/tests/vectors.py" --mutate
 step lint "generated client matches the contract" "$NATIVE_DIR/scripts/gen-api.sh" --check
 step lint "an edited generated file is refused" "$NATIVE_DIR/scripts/test-gen-api.sh"
 step build "cargo build --workspace" "$IN_IMAGE" cargo build --locked --workspace

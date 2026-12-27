@@ -22,12 +22,13 @@ use gpui_kit::base;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use semaphore_core::servers::ServerId;
 use semaphore_design::Rgba as Token;
 use semaphore_design::behaviour::list_focus;
 use semaphore_design::lounge::{
-    AVATAR_MD, BORDER_HAIRLINE, BORDER_SELECTED, CONTROL_MD, ICON_XL, LAYOUT_DOCK, RADIUS_CARD,
-    RADIUS_FULL, RADIUS_ISLAND, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS, STATE_DISABLED,
-    STATE_HOVER, STATE_PRESSED,
+    AVATAR_MD, BORDER_HAIRLINE, BORDER_SELECTED, CONTROL_MD, ICON_SM, ICON_XL, LAYOUT_DOCK,
+    RADIUS_CARD, RADIUS_FULL, RADIUS_ISLAND, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS,
+    STATE_DISABLED, STATE_HOVER, STATE_PRESSED,
 };
 use std::rc::Rc;
 
@@ -505,6 +506,163 @@ impl CardLook {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Servers (#1575)
+
+/// Which of several servers something belongs to. Only drawn with two or more.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerMark {
+    pub name: SharedString,
+    /// Its place in the servers' order: which of the mark's colors it takes.
+    pub index: usize,
+}
+
+impl ServerMark {
+    fn initial(&self) -> String {
+        self.name
+            .chars()
+            .find(|c| c.is_alphanumeric())
+            .map(|c| c.to_uppercase().collect())
+            .unwrap_or_default()
+    }
+}
+
+/// A server's mark: its initial in a small circle of one of three palette colors. Decorative:
+/// whatever carries it says the server's name.
+#[derive(IntoElement)]
+pub struct ServerDot(ServerMark);
+
+impl ServerDot {
+    pub fn new(mark: ServerMark) -> Self {
+        Self(mark)
+    }
+}
+
+impl RenderOnce for ServerDot {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let role = &cx.sem().role;
+        let (fill, ink) = match self.0.index % 3 {
+            0 => (role.accent, role.on_accent),
+            1 => (role.positive, role.on_positive),
+            _ => (role.text, role.surface),
+        };
+        div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(ICON_SM))
+            .rounded_full()
+            .border(px(BORDER_HAIRLINE))
+            .border_color(role.surface)
+            .bg(fill)
+            .text_color(ink)
+            .text_size(px(SPACE_SM + SPACE_XS / 2.))
+            .font_weight(FontWeight::BOLD)
+            .line_height(px(ICON_SM - 2. * BORDER_HAIRLINE))
+            .child(self.0.initial())
+    }
+}
+
+/// What a server's heading says to assistive technology.
+pub fn server_heading_name(name: &str, username: Option<&str>, state: Option<&str>) -> String {
+    let mut parts = vec![name.to_owned()];
+    parts.extend(username.map(|username| format!("as {username}")));
+    parts.extend(state.map(str::to_owned));
+    parts.join(", ")
+}
+
+/// The heading over one server's group: its mark, name, who you are there and its state.
+#[derive(IntoElement)]
+pub struct ServerHeading {
+    mark: ServerMark,
+    username: Option<SharedString>,
+    state: Option<SharedString>,
+}
+
+impl ServerHeading {
+    pub fn new(mark: ServerMark) -> Self {
+        Self {
+            mark,
+            username: None,
+            state: None,
+        }
+    }
+
+    pub fn username(mut self, username: Option<impl Into<SharedString>>) -> Self {
+        self.username = username.map(Into::into);
+        self
+    }
+
+    /// "Reconnecting" or "Signed out"; nothing when all is well.
+    pub fn state(mut self, state: Option<impl Into<SharedString>>) -> Self {
+        self.state = state.map(Into::into);
+        self
+    }
+}
+
+impl RenderOnce for ServerHeading {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let role = cx.sem().role;
+        let line_height = window.line_height();
+        let name = server_heading_name(
+            &self.mark.name,
+            self.username.as_deref(),
+            self.state.as_deref(),
+        );
+        let line = |content: SharedString| div().min_w_0().truncate().child(content);
+        div()
+            .id(SharedString::from(format!(
+                "server-heading-{}",
+                self.mark.index
+            )))
+            .test_support()
+            .role(Role::Heading)
+            .aria_label(name)
+            .flex()
+            .items_center()
+            .gap(px(SPACE_SM))
+            .px(px(SPACE_SM))
+            .pt(px(SPACE_SM))
+            .child(ServerDot::new(self.mark.clone()))
+            // One line that wraps and clips: with too little room "as ..." goes to the second
+            // line, out of sight, rather than shrinking to a letter.
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .flex_wrap()
+                    .gap_x(px(SPACE_SM))
+                    .min_w_0()
+                    .h(line_height)
+                    .overflow_hidden()
+                    .child(
+                        line(self.mark.name.clone())
+                            .max_w_full()
+                            .font_weight(FontWeight::BOLD),
+                    )
+                    .when_some(self.username, |names, username| {
+                        names.child(
+                            div()
+                                .flex_none()
+                                .max_w_full()
+                                .truncate()
+                                .text_color(role.text_secondary)
+                                .child(format!("as {username}")),
+                        )
+                    }),
+            )
+            .when_some(self.state, |row, state| {
+                row.child(
+                    div()
+                        .flex_none()
+                        .text_color(role.text_secondary)
+                        .child(state),
+                )
+            })
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
 // Dock
 
 /// The ring around a dock item and the gap inside it; the item's outer size always includes both.
@@ -558,6 +716,8 @@ pub struct DockItem {
     focus: Option<FocusHandle>,
     tab_stop: Option<bool>,
     element_id: Option<ElementId>,
+    server: Option<ServerMark>,
+    files_of: Option<ServerId>,
 }
 
 impl DockItem {
@@ -578,7 +738,21 @@ impl DockItem {
             focus: None,
             tab_stop: None,
             element_id: None,
+            server: None,
+            files_of: None,
         }
+    }
+
+    /// The server it is on, with two or more: its mark, and its name in the label and tooltip.
+    pub fn server(mut self, mark: ServerMark) -> Self {
+        self.server = Some(mark);
+        self
+    }
+
+    /// Whose file [`DockItem::file`] is, when not the server on screen.
+    pub fn files_of(mut self, server: Option<ServerId>) -> Self {
+        self.files_of = server;
+        self
     }
 
     /// The item's element id; the default is `dock-item-<key>`.
@@ -682,6 +856,14 @@ impl RenderOnce for DockItem {
             self.new_messages,
             self.reconnecting,
         );
+        let name = match &self.server {
+            Some(server) => format!("{name}, on {}", server.name),
+            None => name,
+        };
+        let tip = match &self.server {
+            Some(server) => SharedString::from(format!("{} \u{b7} {}", self.name, server.name)),
+            None => self.name.clone(),
+        };
         let surface = sem.role.surface;
         let (hover, pressed) = (
             state_over(&sem, sem.roles.surface, STATE_HOVER),
@@ -694,6 +876,7 @@ impl RenderOnce for DockItem {
             .colour(self.colour)
             .image(self.image)
             .file(self.file.as_deref())
+            .of_server(self.files_of)
             .decorative(true);
         let mut button = base::Button::new(id)
             .track_focus(&focus)
@@ -708,7 +891,9 @@ impl RenderOnce for DockItem {
             .p(px((CONTROL_MD - AVATAR_MD) / 2.))
             .rounded(px(RADIUS_FULL))
             .border(px(RING))
-            .border_color(if self.current {
+            // A border paints over the children, so with a server mark the current ring is a
+            // child drawn before the mark instead.
+            .border_color(if self.current && self.server.is_none() {
                 sem.role.accent
             } else {
                 transparent_black()
@@ -724,6 +909,18 @@ impl RenderOnce for DockItem {
                     .when(self.reconnecting, |picture| picture.opacity(STATE_DISABLED))
                     .child(avatar),
             );
+        if self.current && self.server.is_some() {
+            button = button.child(
+                div()
+                    .absolute()
+                    .top(px(-RING))
+                    .left(px(-RING))
+                    .size(px(outer))
+                    .rounded_full()
+                    .border(px(RING))
+                    .border_color(sem.role.accent),
+            );
+        }
         if count > 0 {
             button = button.child(
                 div()
@@ -757,13 +954,27 @@ impl RenderOnce for DockItem {
                     .bottom(px(-RING)),
             );
         }
+        if let Some(server) = self.server {
+            // Outlined as the count badge is, so it parts from the current item's ring.
+            button = button.child(
+                div()
+                    .absolute()
+                    .left(px(-2. * RING))
+                    .bottom(px(-2. * RING))
+                    .flex()
+                    .rounded_full()
+                    .border(px(RING))
+                    .border_color(surface)
+                    .child(ServerDot::new(server)),
+            );
+        }
         if ring {
             button = button.child(outer_focus_ring(&sem.roles, RADIUS_FULL));
         }
         if let Some(handler) = self.on_click {
             button = button.on_click(move |_, window, cx| handler(window, cx));
         }
-        with_tip(button, self.name)
+        with_tip(button, tip)
     }
 }
 

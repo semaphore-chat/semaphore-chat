@@ -269,9 +269,15 @@ impl AppRoot {
         if download.clip.is_none() {
             return;
         }
-        self.server_root.update(cx, |server, cx| {
-            server.mark_clip_downloading(download, on, cx)
-        });
+        let server = match &download.server {
+            Some(server) => self.server_root_of(server, cx),
+            None => Some(self.server_root.clone()),
+        };
+        if let Some(server) = server {
+            server.update(cx, |server, cx| {
+                server.mark_clip_downloading(download, on, cx)
+            });
+        }
     }
 }
 
@@ -406,7 +412,18 @@ impl ServerRoot {
         for sent in &self.replay.sending {
             self.toasts().dismiss(&local::notice_id(sent.id), cx);
         }
+        let had_rows = !self.replay.rows.is_empty();
         self.replay = Replay::default();
+        // The stack also holds other servers' rows, so nothing else may redraw it.
+        if had_rows {
+            cx.emit(ServerEvent::ClipRows);
+        }
+    }
+
+    /// The open capture dialog.
+    #[cfg(test)]
+    pub(super) fn capture_dialog(&self) -> Option<Entity<CaptureReplayDialog>> {
+        Some(self.replay.capture.as_ref()?.dialog.clone())
     }
 
     /// The clips' rows in the transfer stack.

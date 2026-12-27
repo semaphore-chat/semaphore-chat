@@ -846,6 +846,12 @@ impl Core {
 
     /// The server a call of this app's is on, by name, when it isn't this core's: what the screen
     /// before joining and an incoming ring say. `None` once there is no such call.
+    /// Muted and deafened as the person last chose them: not what deafening, push to talk or a
+    /// moderator make of the microphone ([`Core::voice`]).
+    pub fn own_mute(&self) -> (bool, bool) {
+        self.read(|state| (state.voice.muted, state.voice.deafened))
+    }
+
     pub fn set_call_elsewhere(&self, server: Option<String>) {
         self.write(|state, _| {
             if state.call_elsewhere == server {

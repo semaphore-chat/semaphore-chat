@@ -541,7 +541,7 @@ impl ServerRoot {
         }
     }
 
-    fn follow_clip(
+    pub(in crate::root) fn follow_clip(
         &mut self,
         id: u64,
         dialog: WeakEntity<CaptureReplayDialog>,

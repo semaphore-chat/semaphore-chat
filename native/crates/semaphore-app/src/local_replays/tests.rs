@@ -53,7 +53,8 @@ impl Rig {
     /// One look at the recording. Whether there is nothing to poll.
     fn step(&self) -> bool {
         let mut recording = true;
-        self.replays.step(&self.core, &mut recording)
+        self.replays
+            .step(std::slice::from_ref(&self.core), &mut recording)
     }
 
     fn save(&self, watch: &Watch, to: &Path) -> Result<(), ClipFailure> {
@@ -511,7 +512,8 @@ fn a_length_changed_as_recording_is_switched_on_is_the_one_kept() {
         let _ = started.send(was_applied.recv_timeout(Duration::from_millis(300)).is_ok());
     }));
     let mut recording = false;
-    rig.replays.step(&rig.core, &mut recording);
+    rig.replays
+        .step(std::slice::from_ref(&rig.core), &mut recording);
     finished.recv().expect("switched on");
     until("the new length", || rig.replays.minutes() == 20);
     until("the engine to have it", || {
