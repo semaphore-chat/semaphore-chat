@@ -111,6 +111,10 @@ describe('Password sign-in notice and limit (e2e)', () => {
     const cookie = extractCookie(getSetCookies(res), 'refresh_token')!;
     await request(server())
       .post('/api/auth/logout')
+      .set(
+        'Authorization',
+        `Bearer ${(res.body as { accessToken: string }).accessToken}`,
+      )
       .set('Cookie', cookie)
       .expect(201);
     told.mockClear();
