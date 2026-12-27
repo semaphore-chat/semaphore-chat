@@ -46,6 +46,9 @@ use semaphore_ui::nav::Route;
 use semaphore_ui::panel::PanelClock;
 use std::path::Path;
 
+/// The id of the custom link's notices.
+pub(super) const LINK_TOAST: &str = "custom-link";
+
 /// What the open screen shows, which decides what each `ViewChanged` feeds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenState {
@@ -1130,19 +1133,13 @@ impl ServerRoot {
                 async move { core.remove_custom_link(community_id).await },
                 cx,
             ),
-            InvitesEvent::LinkSaved => self.link_toast(wording::CUSTOM_LINK_SAVED, false, cx),
-            InvitesEvent::LinkTurnedOff => {
-                self.link_toast(wording::CUSTOM_LINK_TURNED_OFF, false, cx)
-            }
-            InvitesEvent::LinkCopyFailed => {
-                self.link_toast(wording::CUSTOM_LINK_COPY_FAILED, true, cx)
-            }
+            InvitesEvent::LinkSaved => self.link_toast(wording::CUSTOM_LINK_SAVED, cx),
+            InvitesEvent::LinkTurnedOff => self.link_toast(wording::CUSTOM_LINK_TURNED_OFF, cx),
         }
     }
 
-    fn link_toast(&mut self, message: &str, failed: bool, cx: &mut Context<Self>) {
-        let request = ToastRequest::new(message).id("custom-link");
-        let request = if failed { request.danger() } else { request };
+    fn link_toast(&mut self, message: &str, cx: &mut Context<Self>) {
+        let request = ToastRequest::new(message).id(LINK_TOAST);
         self.toasts().show(request, cx);
     }
 

@@ -6,10 +6,10 @@ use super::*;
 use crate::dms::rig::{Rig, rig};
 use crate::panel::PanelClock;
 use core::prelude::v1::test;
-use gpui_kit::TestAppContext;
 use gpui_kit::component::IndexPath;
 use gpui_kit::component::select::SelectEvent;
 use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{ElementId, TestAppContext};
 use semaphore_core::model::{AdminActionKind, AdminActionOutcome, AdminActionState};
 use semaphore_core::model::{
     AdminOp, ChannelDraft, ChannelKind, ChannelMove, ChannelPreset, ChannelRow, CommunityCaps,
@@ -17,6 +17,7 @@ use semaphore_core::model::{
     InviteRow, InvitesView, LoadState, MemberList, MemberView, PrivateMemberRow,
     PrivateMembersView, UserView,
 };
+use std::sync::Arc;
 use std::time::Duration;
 
 fn file(mime: &str, bytes: usize) -> DraftFile {
@@ -1980,6 +1981,10 @@ fn a_new_name_is_lower_case_checked_sent_once_and_kept_when_taken(cx: &mut TestA
     push(&rig, cx, link_view(custom_link(None), taken));
     assert!(rig.has(cx, "custom-link-save"), "stays open");
     assert_eq!(typed(&rig, cx).0, "abc", "with what was typed");
+    assert_eq!(
+        field_message(&rig, cx).as_deref(),
+        Some(semaphore_core::wording::CUSTOM_LINK_TAKEN)
+    );
     assert!(!rig.has(cx, "custom-link-save-failed"), "said on the field");
     // Another try that fails otherwise, then one that saves.
     rig.clear();
@@ -2034,6 +2039,83 @@ fn an_open_dialog_keeps_its_words_and_closes_when_the_right_goes(cx: &mut TestAp
     assert!(!rig.has(cx, "custom-link-save"));
     assert!(!rig.has(cx, "custom-link-change"));
     assert!(rig.events().is_empty());
+}
+
+/// What the name field says under itself.
+fn field_message(rig: &Rig<InvitesTab, InvitesEvent>, cx: &mut TestAppContext) -> Option<String> {
+    rig.with(cx, |_, window, _| {
+        let id = ElementId::NamedChild(Arc::new("custom-link-name".into()), "message".into());
+        window.find(id).label().map(str::to_owned)
+    })
+}
+
+#[gpui_kit::test]
+fn save_says_it_is_saving_while_an_earlier_save_runs(cx: &mut TestAppContext) {
+    let rig = link_rig(cx, caps(), custom_link(Some("ours")));
+    // As on reopening the settings before the answer is in.
+    let running = op_of(vec![entry(
+        AdminActionKind::SetCustomLink,
+        None,
+        true,
+        None,
+    )]);
+    push(&rig, cx, link_view(custom_link(Some("ours")), running));
+    rig.click(cx, "custom-link-change");
+    rig.click(cx, "custom-link-name");
+    type_keys(&rig, cx, "2");
+    let said = rig.with(cx, |_, window, _| {
+        window
+            .find("custom-link-save")
+            .description()
+            .map(str::to_owned)
+    });
+    assert_eq!(said.as_deref(), Some("busy"));
+}
+
+#[gpui_kit::test]
+fn a_failed_read_of_the_roles_leaves_the_link_dialog_and_card(cx: &mut TestAppContext) {
+    let rig: Rig<CommunitySettingsScreen, CommunityShellEvent> = rig(cx, 1200., |window, cx| {
+        CommunitySettingsScreen::new("c1", window, cx)
+    });
+    let permissions =
+        |state: LoadState, caps: CommunityCaps| semaphore_core::model::CommunityPermissionsView {
+            state,
+            caps,
+            ..Default::default()
+        };
+    let set = |cx: &mut TestAppContext, view: semaphore_core::model::CommunityPermissionsView| {
+        rig.with(cx, move |screen, _, cx| {
+            screen.update(cx, |screen, cx| screen.set_permissions(view, cx))
+        });
+    };
+    set(cx, permissions(LoadState::Ready, caps()));
+    rig.with(cx, |screen, _, cx| {
+        screen.update(cx, |screen, cx| {
+            screen.invites.update(cx, |tab, cx| {
+                tab.set_view(link_view(custom_link(Some("ours")), AdminOp::default()), cx)
+            })
+        })
+    });
+    rig.click(cx, "community-tab-invites");
+    rig.click(cx, "custom-link-change");
+    rig.click(cx, "custom-link-name");
+    rig.with(cx, |_, window, cx| window.input("2", cx));
+    let failed = LoadState::Failed {
+        error: error("boom"),
+    };
+    set(cx, permissions(failed, CommunityCaps::default()));
+    assert!(rig.has(cx, "custom-link-save"), "the dialog");
+    assert!(rig.has(cx, "custom-link-change"), "the card");
+    let typed = rig.with(cx, |screen, _, cx| {
+        screen.read(cx).invites.read(cx).link_name(cx).0
+    });
+    assert_eq!(typed, "ours2");
+    let lacking = CommunityCaps {
+        update_community: false,
+        ..caps()
+    };
+    set(cx, permissions(LoadState::Ready, lacking));
+    assert!(!rig.has(cx, "custom-link-save"));
 }
 
 #[gpui_kit::test]

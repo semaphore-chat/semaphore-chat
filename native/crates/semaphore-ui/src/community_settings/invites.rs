@@ -42,8 +42,6 @@ pub enum InvitesEvent {
     LinkSaved,
     /// The custom link was turned off: say so.
     LinkTurnedOff,
-    /// "Copy link" couldn't: say so.
-    LinkCopyFailed,
 }
 
 pub struct InvitesTab {

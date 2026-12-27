@@ -284,14 +284,7 @@ impl InvitesTab {
 
     fn copy_link(&mut self, url: String, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
-        // The write says nothing when it fails: read it back.
-        let copied = cx.read_from_clipboard().and_then(|item| item.text()) == Some(url.clone());
-        if copied {
-            self.link.copied = Some(url);
-        } else {
-            self.link.copied = None;
-            cx.emit(InvitesEvent::LinkCopyFailed);
-        }
+        self.link.copied = Some(url);
         cx.notify();
     }
 
@@ -539,7 +532,8 @@ impl InvitesTab {
             .action(
                 Button::new("custom-link-save", wording::CUSTOM_LINK_SAVE)
                     .primary()
-                    .loading(saving)
+                    // An earlier opening's save may still be running.
+                    .loading(saving || running(&self.view.op, &set_action()))
                     .disabled(name == editing.opened_with)
                     .on_click(move |_, _, cx| {
                         submit.update(cx, |tab, cx| tab.save_link(cx)).ok();

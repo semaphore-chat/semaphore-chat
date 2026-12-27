@@ -139,6 +139,11 @@ impl AppRoot {
                     if this.server.as_ref().is_none_or(|(url, _)| *url == info.url) {
                         this.server_info = Some(info);
                         this.refresh_sign_in_step(cx);
+                        // An invite page opened before this answer offers what it says too.
+                        if let Page::Invite { code, .. } = &this.onboarding.page {
+                            let code = code.clone();
+                            this.refresh_invite(&code, cx);
+                        }
                     }
                 }
                 Ok(outcome @ ProbeOutcome::TooOld { .. }) => {
@@ -231,6 +236,7 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         self.forget_kept_invite(cx);
+        let from_invite = invite_code.clone();
         let screen = cx.new(|cx| RegisterScreen::new(window, cx));
         let (url, name) = self.server.clone().unzip();
         let mode = self
@@ -247,9 +253,17 @@ impl AppRoot {
                 screen.set_invite_code(code, window, cx);
             }
         });
-        self.onboarding
-            .subscriptions
-            .push(cx.subscribe_in(&screen, window, Self::on_register));
+        self.onboarding.subscriptions.push(cx.subscribe_in(
+            &screen,
+            window,
+            move |this, screen, event, window, cx| {
+                // Signing in instead, on a form an invite opened: still come back to it.
+                if let (RegisterEvent::SignIn, Some(code)) = (event, &from_invite) {
+                    this.keep_invite_code(code.clone(), cx);
+                }
+                this.on_register(screen, event, window, cx)
+            },
+        ));
         self.show_page(Page::Register(screen), cx);
     }
 
@@ -461,6 +475,8 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The newest invite is the one to come back to: its code is kept once it shows usable.
+        self.forget_kept_invite(cx);
         let screen = cx.new(InviteScreen::new);
         self.onboarding
             .subscriptions
@@ -542,6 +558,15 @@ impl AppRoot {
                 screen.set_view(view, cx);
             });
         }
+        if let Page::Invite {
+            code: shown,
+            screen,
+        } = &self.onboarding.page
+            && shown == code
+        {
+            let screen = screen.clone();
+            self.keep_invite(&screen, cx);
+        }
     }
 
     fn on_invite(
@@ -583,10 +608,14 @@ impl AppRoot {
     /// Come back to this invite once signed in (the web's `returnTo`).
     fn keep_invite(&mut self, screen: &Entity<InviteScreen>, cx: &mut Context<Self>) {
         if let Some(invite_code) = screen.read(cx).code_to_keep() {
-            self.server_root.update(cx, |server, _| {
-                server.inbox.pending_link = Some(DeepLink::Invite { invite_code })
-            });
+            self.keep_invite_code(invite_code, cx);
         }
+    }
+
+    fn keep_invite_code(&mut self, invite_code: String, cx: &mut Context<Self>) {
+        self.server_root.update(cx, |server, _| {
+            server.inbox.pending_link = Some(DeepLink::Invite { invite_code })
+        });
     }
 
     /// An invite no longer waits for a sign-in: the reader is registering, or left its server.

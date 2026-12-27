@@ -1529,7 +1529,11 @@ impl AppRoot {
                 self.close_change_server(cx);
                 // This session's notices go with it: none waits on the sign-in screen.
                 let toasts = self.toasts();
-                for id in [replay::REPLAY_TOAST, server_account::INVITE_NOTICE] {
+                for id in [
+                    replay::REPLAY_TOAST,
+                    server_account::INVITE_NOTICE,
+                    community::LINK_TOAST,
+                ] {
                     toasts.dismiss(id, cx);
                 }
                 // Why the last session ended, in core's words for it: no notice for a sign-out

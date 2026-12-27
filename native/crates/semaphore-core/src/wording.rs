@@ -671,7 +671,6 @@ pub const CUSTOM_LINK_TAKEN: &str = "That name is taken. Try another.";
 pub const CUSTOM_LINK_SAVE_FAILED: &str = "Couldn't save the link. Try again.";
 pub const CUSTOM_LINK_SAVED: &str = "Custom link saved";
 pub const CUSTOM_LINK_COPY: &str = "Copy link";
-pub const CUSTOM_LINK_COPY_FAILED: &str = "Couldn't copy the link. Select it and copy it instead.";
 pub const CUSTOM_LINK_TURN_OFF_TITLE: &str = "Turn off the custom link?";
 pub const CUSTOM_LINK_TURN_OFF: &str = "Turn off link";
 pub const CUSTOM_LINK_TURN_OFF_FAILED: &str = "Couldn't turn off the link. Try again.";
