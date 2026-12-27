@@ -238,6 +238,7 @@ async fn play(
         file_id: sound.file_id,
         name: sound.name,
         emoji: sound.emoji,
+        entrance: None,
     };
     let payload = serde_json::to_value(played).expect("a play serializes");
     inner.emit_to_users(
