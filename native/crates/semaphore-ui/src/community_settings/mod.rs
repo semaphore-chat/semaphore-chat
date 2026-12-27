@@ -29,6 +29,7 @@ mod channels;
 /// Shared with the admin pages (UI freeze): page frame, cards, rows, lists, locked buttons,
 /// loading rows, empty lines, server errors.
 pub(crate) mod common;
+mod custom_link;
 mod emoji;
 mod groups;
 mod invites;
