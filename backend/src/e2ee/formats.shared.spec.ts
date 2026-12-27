@@ -370,7 +370,12 @@ describe('shared e2ee format readers', () => {
       skips
         .filter((skip) => skip.reason === 'bytes are only a hash')
         .map((skip) => `${skip.file}: ${skip.name}`),
-    ).toEqual(['message: the longest JSON', 'note: more chats than fit']);
+    ).toEqual([
+      'message: the longest JSON',
+      'note: more chats than fit',
+      'note: left out before and cut again',
+      'note: left out to the largest number',
+    ]);
   });
 
   it('header vectors: all good and refused cases', async () => {

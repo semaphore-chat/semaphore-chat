@@ -19373,10 +19373,18 @@
             "items": {
               "type": "string"
             }
+          },
+          "times": {
+            "description": "When each of `records` was stored, ISO 8601, in the same order.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": [
-          "records"
+          "records",
+          "times"
         ]
       },
       "PostDmEncryptionDto": {
