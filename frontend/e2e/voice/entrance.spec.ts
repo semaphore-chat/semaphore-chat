@@ -14,6 +14,7 @@ import {
   closeParticipant,
   waitForAudioFlow,
   forceReconnect,
+  callControls,
   TEST_USER,
   TEST_USER_2,
   type Participant,
@@ -45,6 +46,10 @@ const listen = (p: Participant, ms: number) =>
 
 /** Long enough for a sound the server would send: it waits 1 s after a join before it plays. */
 const settle = (p: Participant) => p.page.waitForTimeout(5_000);
+
+// Serial, and no retries: the server is silent for five minutes after someone leaves a channel, so a second attempt
+// against the same stack could never pass.
+test.describe.configure({ mode: 'serial', retries: 0 });
 
 test.describe('Entrance sounds', () => {
   let a: Participant;
@@ -90,10 +95,8 @@ test.describe('Entrance sounds', () => {
     expect(await starts(a)).toBe(1);
     expect(await starts(b)).toBe(0);
 
-    // B's network drops and returns.
-    await b.context.setOffline(true);
-    await b.page.waitForTimeout(5_000);
-    await b.context.setOffline(false);
+    // B's connection drops and comes back: a full reconnect, a new LiveKit session. (Not `setOffline`: the dev
+    // server's client reloads the page when its socket comes back, which is the case above again.)
     await forceReconnect(b, 'full-reconnect');
     await expect
       .poll(() => b.page.evaluate(() => window.__lkRoom?.state ?? 'none'), { timeout: 30_000 })
@@ -111,5 +114,21 @@ test.describe('Entrance sounds', () => {
     await settle(b);
     expect(await starts(b)).toBe(1);
     expect(await starts(a)).toBe(1);
+  });
+
+  test("the call's soundboard opens the dialog, which stays open and saves", async () => {
+    await callControls(a.page).getByRole('button', { name: 'Open soundboard' }).click();
+    const board = a.page.getByRole('dialog', { name: 'Soundboard' });
+    await board.getByRole('button', { name: 'Entrance sound' }).click();
+    const dialog = a.page.getByRole('dialog', { name: 'Entrance sound' });
+    await expect(dialog).toBeVisible();
+    await expect(board).toBeHidden();
+    await dialog.getByRole('combobox', { name: 'Entrance sound' }).click();
+    const saved = a.page.waitForResponse((res) => res.url().endsWith('/entrance') && res.request().method() === 'PUT');
+    await a.page.getByRole('option', { name: /e2e-entrance-/ }).first().click();
+    expect((await saved).ok()).toBeTruthy();
+    await expect(dialog.getByRole('button', { name: 'Play' })).toBeEnabled();
+    await dialog.getByRole('button', { name: 'Close' }).click();
+    await expect(dialog).toBeHidden();
   });
 });
