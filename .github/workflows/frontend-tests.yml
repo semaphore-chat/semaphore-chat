@@ -73,6 +73,7 @@ jobs:
               - 'frontend/**'
               - 'design/**'
               - 'shared/**'
+              - 'native/crates/semaphore-e2ee/tests/**'
               - 'pnpm-lock.yaml'
               - 'pnpm-workspace.yaml'
               - 'package.json'
