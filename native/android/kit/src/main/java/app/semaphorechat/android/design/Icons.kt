@@ -718,6 +718,16 @@ object Icons {
             ),
         )
     }
+    val MessageSquareLock: ImageVector by lazy {
+        strokeIcon(
+            name = "MessageSquareLock",
+            paths = listOf(
+                "M 22 8.5 V 5 a 2 2 0 0 0 -2 -2 H 4 a 2 2 0 0 0 -2 2 v 16.286 a 0.71 0.71 0 0 0 1.212 0.502 l 2.202 -2.202 A 2 2 0 0 1 6.828 19 H 10",
+                "M 20 15 v -2 a 2 2 0 0 0 -4 0 v 2",
+                "M15 15 H21 A1 1 0 0 1 22 16 V19 A1 1 0 0 1 21 20 H15 A1 1 0 0 1 14 19 V16 A1 1 0 0 1 15 15 Z",
+            ),
+        )
+    }
     val Monitor: ImageVector by lazy {
         strokeIcon(
             name = "Monitor",
