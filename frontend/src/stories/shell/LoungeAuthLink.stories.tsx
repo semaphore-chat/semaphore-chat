@@ -6,8 +6,11 @@
 import { useState } from 'react';
 import { encodeQR } from 'qr';
 import type { CodeSignIn, CodeSignInView } from '../../data/codeSignIn';
+import { setCodeSignInNotice } from '../../data/codeSignInNotice';
 import * as words from '../../data/deviceLinkWords';
+import { ToastRegion } from '../../kit/display/ToastRegion';
 import { LinkCard } from '../../shell/lounge/auth/LinkScreen';
+import { useCodeSignInToast } from '../../shell/lounge/frame/ShellEffects';
 import { colourParams } from '../../theme/generated/colourParams';
 import type { LadleStoryComponent } from '../fixtures/screenStory';
 import { PublicShell } from '../fixtures/PublicShell';
@@ -153,3 +156,18 @@ export const Expired = story(failed(words.CODE_USED_UP));
 export const NewerVersion = story(failed(words.CODE_NEEDS_NEWER_APP));
 export const TooManyTries = story(failed(words.TOO_MANY_TRIES));
 export const DidNotFinish = story(failed(words.CODE_DID_NOT_FINISH));
+
+/** The notice the shell shows after the sign-in, naming the account: a long display name and the username. */
+function SignedInToast() {
+  useState(() => setCodeSignInNotice({ name: words.accountName('ana-l', 'Ana Lopez from the cooperative society') }));
+  useCodeSignInToast();
+  return <ToastRegion />;
+}
+
+export const SignedInNotice: LadleStoryComponent = () => (
+  <PublicShell path="/link">
+    <KitFrameStage mode="dark">
+      <SignedInToast />
+    </KitFrameStage>
+  </PublicShell>
+);

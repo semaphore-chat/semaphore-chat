@@ -2,7 +2,6 @@
  * `/#/link` (shell/lounge/auth/LinkScreen over data/codeSignIn) against a mock server: each step, what is sent,
  * what stops when the screen is left, and that nothing secret reaches storage or the console.
  */
-import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, screen } from '@testing-library/react';
 import { QueryClientProvider } from '@tanstack/react-query';
@@ -581,6 +580,7 @@ describe('an answer that comes too late', () => {
     await heading('Now approve on your other device');
     late.release();
     await tick(100);
+    expect(screen.getByRole('heading', { level: 1, name: 'Now approve on your other device' })).toBeInTheDocument();
     expect(sent.redeem).toHaveLength(0);
   });
 });
@@ -616,13 +616,12 @@ describe('the link kept from the address bar', () => {
     serve();
     stopCapture = openLink(`v=1&s=${SECRET}`);
     renderWithKit(
-      <StrictMode>
-        <QueryClientProvider client={createTestQueryClient()}>
-          <MemoryRouter initialEntries={['/link']}>
-            <LinkScreen />
-          </MemoryRouter>
-        </QueryClientProvider>
-      </StrictMode>,
+      <QueryClientProvider client={createTestQueryClient()}>
+        <MemoryRouter initialEntries={['/link']}>
+          <LinkScreen />
+        </MemoryRouter>
+      </QueryClientProvider>,
+      { reactStrictMode: true },
     );
     await screen.findByRole('button', { name: 'Sign in here' });
     await tick(100);
