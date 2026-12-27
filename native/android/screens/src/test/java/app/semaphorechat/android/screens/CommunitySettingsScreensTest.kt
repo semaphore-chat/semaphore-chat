@@ -72,6 +72,16 @@ class CommunitySettingsScreensTest {
     }
 
     @Test
+    fun everyMemberOpensTheEntranceSoundFromTheMenuWhereThereIsOneToPick() {
+        var opened = 0
+        lounge(CommunityMenuModel.of(CommunityRights()), CommunityMenuActions(entrance = MenuEntrance("Entrance sound") { opened++ }))
+        rule.onNodeWithContentDescription(LoungeText.menuLabel("Lumen Studio")).performClick()
+        rule.onNodeWithTag(EntranceSoundTags.MENU).performClick()
+        rule.onNodeWithTag("community-leave").assertDoesNotExist()
+        assertEquals(1, opened)
+    }
+
+    @Test
     fun aMemberSeesOnlyLeave() {
         lounge(CommunityMenuModel.of(CommunityRights()), CommunityMenuActions(onInvite = {}, onSettings = {}))
         rule.onNodeWithContentDescription(LoungeText.menuLabel("Lumen Studio")).performClick()

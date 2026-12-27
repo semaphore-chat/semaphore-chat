@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.LocalContext
 import app.semaphorechat.android.kit.UiDispatcher
 import app.semaphorechat.android.kit.UiEffect
 import app.semaphorechat.android.kit.collectOnMain
+import app.semaphorechat.android.screens.EntranceSwitch
 import app.semaphorechat.android.screens.AboutActions
 import app.semaphorechat.android.screens.AboutModel
 import app.semaphorechat.android.screens.AboutScreen
@@ -441,6 +442,7 @@ private fun VoiceSettingsHost(model: AppModel) {
             onMicQuality = { store.setMicPreset(MicPreset.valueOf(it.name)) },
             onDataSaver = store::setDataSaver,
             onSoundboardVolume = store::setSoundboardVolume,
+            onEntranceSounds = store::setEntranceSounds,
             onInputMode = { store.setInputMode(if (it == InputModeChoice.PushToTalk) InputMode.PushToTalk else InputMode.VoiceActivity) },
             onCallSounds = { sounds?.setEnabled(it) },
             onCallSound = { row, on -> sounds?.setRow(row, on) },
@@ -470,6 +472,7 @@ fun voiceSettingsModel(settings: MediaSettings, mic: MicState?) = VoiceSettingsM
     micQuality = MicQualityChoice.valueOf(settings.micPreset.name),
     dataSaver = settings.dataSaver,
     soundboardVolume = settings.soundboardVolume,
+    entrance = EntranceSwitch(ENTRANCE_WORDS.switch, ENTRANCE_WORDS.switchHelp, settings.entranceSounds),
     inputMode = if (settings.inputMode == InputMode.PushToTalk) InputModeChoice.PushToTalk else InputModeChoice.VoiceActivity,
     level = mic?.level,
     sending = mic?.sending ?: false,

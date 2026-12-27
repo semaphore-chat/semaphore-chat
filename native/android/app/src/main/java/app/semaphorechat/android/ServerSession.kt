@@ -216,6 +216,8 @@ class ServerSession private constructor(
             val instance = { identity.pushInstance() }
             val soundboard = device.bindSoundboard { core.setSoundboardVolume(it.toUInt()) }
             undo += { soundboard.close() }
+            val entrances = device.bindEntranceSounds { core.setEntranceSoundsOn(it) }
+            undo += { entrances.close() }
             // Core turns this on when a call starts connecting and off when it ends; idle otherwise.
             core.setKeepAwake(KeepAwake(app))
             // This app shows the replay notice, so token requests say so (before any join).
@@ -361,7 +363,8 @@ class ServerSession private constructor(
                 phoneNotifications = { !PrefsPushStore(app).phoneOff },
                 // In the small window a friend request can only be a notification.
                 inForeground = { SemaphoreHost.readable },
-                assets = AssetPlatform(previewer = { AndroidSoundPreviewer(app) }, decode = ::decodeEmojiPicture, durationMs = ::audioDurationMs),
+                assets = AssetPlatform(previewer = { AndroidSoundPreviewer(app) }, decode = ::decodeEmojiPicture, durationMs = ::audioDurationMs,
+                    entrancePreviewer = { AndroidSoundPreviewer(app, volume = { device.voiceSettings.settings.value.soundboardVolume / 100f }) }),
                 sends = { count ->
                     val over = uploads.composing(count)
                     // Ends off the main thread; the watch is told on it, as for everything else.
@@ -444,7 +447,7 @@ class ServerSession private constructor(
             val accountNotices = AccountNoticeStore(store.notices, store.session, modelScope) {
                 core.sessionStorage() == SessionStorage.UNAVAILABLE
             }
-            val session = ServerSession(device, started, model, modelScope, events, mainScope, listOfNotNull(network, soundboard, preview), images, avatars, files, saves, voice, incoming, viewerPictures, cues, telecom, identity, uploads, accountNotices)
+            val session = ServerSession(device, started, model, modelScope, events, mainScope, listOfNotNull(network, soundboard, entrances, preview), images, avatars, files, saves, voice, incoming, viewerPictures, cues, telecom, identity, uploads, accountNotices)
             telecom?.started(model)
             return session
         }

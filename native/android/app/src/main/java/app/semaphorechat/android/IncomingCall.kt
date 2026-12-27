@@ -17,6 +17,7 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import app.semaphorechat.android.telecom.TelecomFeed
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArraySet
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -338,6 +339,40 @@ object LastPushedRing {
 }
 
 /**
+ * Whether a call rings on this phone, on any server: in the app ([Ringer]) or as a call
+ * notification ([ActiveRings]); a ring through Telecom goes through one of the two. A sound preview
+ * stops for one and doesn't start during one. Each entry ends by itself after [RING_MS], so a ring
+ * whose end is never told can't keep previews off.
+ */
+object PhoneRings {
+    /** When each ring is over at the latest, on [System.nanoTime]. */
+    private val until = ConcurrentHashMap<Any, Long>()
+    private val listeners = CopyOnWriteArraySet<() -> Unit>()
+
+    fun ringing(): Boolean {
+        val now = System.nanoTime()
+        return until.values.any { it - now > 0 }
+    }
+
+    fun started(who: Any) {
+        until[who] = System.nanoTime() + RING_MS * 1_000_000
+        listeners.forEach { it() }
+    }
+
+    fun stopped(who: Any) {
+        until.remove(who)
+    }
+
+    /** [onRing] runs, on any thread, at each ring that starts, until closed. */
+    fun watch(onRing: () -> Unit): AutoCloseable {
+        listeners += onRing
+        return AutoCloseable { listeners -= onRing }
+    }
+
+    fun clear() = until.clear()
+}
+
+/**
  * The rings ([Ring.key]) whose call notification is up, so the full-screen ring screen closes when its
  * ring stops (withdrawn, timed out, cancelled, answered elsewhere).
  */
@@ -345,9 +380,15 @@ object ActiveRings {
     private val rings = MutableStateFlow<Set<String>>(emptySet())
     val shown: StateFlow<Set<String>> = rings.asStateFlow()
 
-    fun shown(dmGroupId: String) = rings.update { it + dmGroupId }
+    fun shown(dmGroupId: String) {
+        rings.update { it + dmGroupId }
+        PhoneRings.started(dmGroupId)
+    }
 
-    fun gone(dmGroupId: String) = rings.update { it - dmGroupId }
+    fun gone(dmGroupId: String) {
+        rings.update { it - dmGroupId }
+        PhoneRings.stopped(dmGroupId)
+    }
 }
 
 /**
@@ -363,6 +404,8 @@ class Ringer(context: Context) {
 
     fun start(inCall: Boolean) {
         stop()
+        // Before the ringtone, and in silent mode too: the call rings on screen all the same.
+        PhoneRings.started(this)
         val audio = app.getSystemService(AudioManager::class.java)
         val mode = audio?.ringerMode ?: AudioManager.RINGER_MODE_NORMAL
         val vibrator = app.getSystemService(Vibrator::class.java)?.takeIf { it.hasVibrator() }
@@ -391,6 +434,7 @@ class Ringer(context: Context) {
     }
 
     fun stop() {
+        PhoneRings.stopped(this)
         ringtone?.let { runCatching { it.stop() } }
         ringtone = null
         if (vibrating) {

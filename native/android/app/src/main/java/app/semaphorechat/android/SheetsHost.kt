@@ -187,7 +187,12 @@ internal fun SheetsHost(
         onStop = { soundboard?.stop() },
         onRetry = model.store::retry,
         onClose = { soundboardOpen = false },
+        onEntranceSound = {
+            soundboardOpen = false
+            soundboard?.let { model.store.openEntranceSound(it.communityId, model.navigator.stack.value) }
+        },
     )
+    EntranceSoundHost(model)
     CallMenuSheet(
         open = callMenuOpen && call != null,
         onCallDetails = {

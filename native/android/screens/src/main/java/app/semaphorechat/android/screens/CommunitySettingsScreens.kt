@@ -74,7 +74,7 @@ object CommunitySettingsTags {
 
 /**
  * The community menu's rows above Leave community: Mark all as read, Notification settings, Invite
- * people, Create channel, then Community settings. The first two need no rights.
+ * people, Create channel, Entrance sound, then Community settings. The first two need no rights.
  */
 @Composable
 internal fun CommunityMenuRows(menu: CommunityMenuModel, actions: CommunityMenuActions, close: () -> Unit) {
@@ -123,6 +123,18 @@ internal fun CommunityMenuRows(menu: CommunityMenuModel, actions: CommunityMenuA
                 create()
             },
             modifier = Modifier.testTag(CommunitySettingsTags.MENU_CREATE_CHANNEL),
+        )
+    }
+    // For every member, rights or not.
+    actions.entrance?.let { entrance ->
+        ListRow(
+            entrance.label,
+            leading = { Icon(Icons.Volume2, size = IconSize.Md) },
+            onClick = {
+                close()
+                entrance.onClick()
+            },
+            modifier = Modifier.testTag(EntranceSoundTags.MENU),
         )
     }
     val settings = actions.onSettings
