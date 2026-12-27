@@ -183,13 +183,16 @@ impl AppRoot {
 
     /// Tells core whether the user is idle, when that changed.
     pub fn check_idle(&mut self, cx: &App) {
-        let Some(core) = self.core(cx) else {
+        let cores = self.cores(cx);
+        if cores.is_empty() {
             return;
-        };
+        }
         let idle = self.idle_now(cx);
         if idle != self.inbox.idle {
             self.inbox.idle = idle;
-            core.set_idle(idle);
+            for (_, core) in cores {
+                core.set_idle(idle);
+            }
         }
     }
 
@@ -334,11 +337,24 @@ impl AppRoot {
 
     pub(super) fn on_server_event(
         &mut self,
-        _: Entity<ServerRoot>,
+        from: Entity<ServerRoot>,
         event: &ServerEvent,
         cx: &mut Context<Self>,
     ) {
         match event {
+            ServerEvent::Badge(count) => {
+                use semaphore_core::platform::Tray as _;
+                if self.has_several() {
+                    self.refresh_badge(cx);
+                } else if let Some(tray) = cx
+                    .try_global::<crate::desktop::DesktopShell>()
+                    .and_then(|shell| shell.tray())
+                {
+                    let _ = tray.set_unread(*count);
+                }
+            }
+            // A waiting server's header isn't offered anything until it is shown.
+            ServerEvent::DmHeaderShown { .. } if from != self.server_root => {}
             ServerEvent::DmHeaderShown { header, dm_id } => {
                 self.u9_dm_header_updated(header, dm_id, cx)
             }
@@ -346,9 +362,19 @@ impl AppRoot {
                 self.play_sound_preview(*rate, samples)
             }
             ServerEvent::SoundPreviewStopped => self.stop_playing_preview(),
-            ServerEvent::InviteCardDismissed => self.keep_invite_dismissed(cx),
-            ServerEvent::ClipDownload(download) => self.download(download.clone(), cx),
-            ServerEvent::StopOnSignOut(abort) => self.downloads.stop_on_sign_out(abort.clone()),
+            ServerEvent::InviteCardDismissed => {
+                let server = from.read(cx).id.clone();
+                self.with_server(&server, cx, |this, cx| this.keep_invite_dismissed(cx))
+            }
+            ServerEvent::ClipDownload(download) => {
+                let mut download = download.clone();
+                download.server = Some(from.read(cx).id.clone());
+                self.download(download, cx)
+            }
+            ServerEvent::StopOnSignOut(abort) => {
+                let server = from.read(cx).id.clone();
+                self.downloads.stop_on_sign_out(server, abort.clone())
+            }
             ServerEvent::ClipRows => self.show_downloads(cx),
         }
     }
@@ -494,6 +520,7 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.show_notification_server(tag, window, cx);
         let Some(raised) = self.server_root.read(cx).inbox.raised.get(tag).cloned() else {
             log::info!("a click on a notification no longer known: {tag}");
             return;
@@ -811,7 +838,7 @@ pub(super) mod tests {
         }
     }
 
-    struct TestClock;
+    pub(in crate::root) struct TestClock;
 
     impl Clock for TestClock {
         fn now_ms(&self) -> u64 {
@@ -945,6 +972,10 @@ pub(super) mod tests {
             onboarding: super::super::onboarding::Onboarding::default(),
             calls: super::super::calls::Calls::default(),
             u9: super::super::u9::U9Area::default(),
+            several: Default::default(),
+            opens_servers: Default::default(),
+            medias: Default::default(),
+            awake: None,
             updates: super::super::update::Updates::default(),
             openh264: super::super::openh264::Openh264::default(),
             ptt_held: false,

@@ -34,6 +34,7 @@ use semaphore_core::model::{
     VoiceView, call_ended_notice, join_failed_notice,
 };
 use semaphore_core::platform::CoreError;
+use semaphore_core::servers::ServerId;
 use semaphore_core::{Core, CoreEvent};
 use semaphore_ui::kit::{CallSlot, CallStack, SplitHandle, ToastRequest};
 use semaphore_ui::nav::Route;
@@ -164,6 +165,8 @@ pub(super) struct Calls {
     watch_generation: u64,
     /// The voice notice, while it shows.
     notice: Option<SlotNotice>,
+    /// The server whose call the watches and `ended_seen` are of.
+    server: Option<ServerId>,
     /// The `VoiceView::ended` the notice last took (so a dismissed one stays dismissed).
     ended_seen: Option<semaphore_core::model::VoiceEnded>,
     /// Draws the frame again as the watched pictures' frames come in.
@@ -188,6 +191,8 @@ pub(super) struct SlotNotice {
     pub(super) room: Option<VoiceRoom>,
     /// The mute and deafen Retry joins with: the failed join's own, or the call's when it ended.
     pub(super) options: VoiceJoinOptions,
+    /// The server the room is on: Retry goes there.
+    pub(super) server: Option<ServerId>,
 }
 
 /// What the notice's Retry joins: the room, and how the failed join or the ended call had it.
@@ -210,6 +215,7 @@ impl SlotNotice {
             model: join_failed_notice(class),
             room: Some(room),
             options,
+            server: None,
         }
     }
 
@@ -219,6 +225,7 @@ impl SlotNotice {
             model: call_ended_notice(ended.reason),
             room: Some(ended.room.clone()),
             options: ended.options,
+            server: None,
         }
     }
 
@@ -361,6 +368,26 @@ impl Calls {
             if let Some(ended) = &voice.ended {
                 self.notice = Some(SlotNotice::ended(ended));
             }
+        }
+    }
+
+    /// A notice just made is `server`'s.
+    fn notice_of(&mut self, server: ServerId) {
+        if let Some(notice) = &mut self.notice {
+            notice.server.get_or_insert(server);
+        }
+    }
+
+    /// The call followed is `server`'s from here: another server's watches don't carry over,
+    /// even into a room with the same id.
+    fn follow(&mut self, server: ServerId) {
+        if self
+            .server
+            .replace(server.clone())
+            .is_some_and(|old| old != server)
+        {
+            self.room = None;
+            self.watched_sent = None;
         }
     }
 
@@ -512,6 +539,8 @@ impl AppRoot {
                 let settings = self.settings.get();
                 if let Some(sounds) = self.inbox.sounds()
                     && settings.sounds.model().plays(*cue)
+                    // One server's ring ending doesn't silence another's.
+                    && !(*cue == semaphore_core::model::SoundCue::IncomingRingStop && self.another_server_rings(cx))
                 {
                     sounds.cue(*cue, settings.voice.output_device.clone());
                 }
@@ -571,8 +600,17 @@ impl AppRoot {
             return overlays;
         };
         let narrow = f32::from(window.viewport_size().width) < 600.;
-        if let Some(call) = core.incoming_call() {
-            overlays.push(self.incoming_banner(&call, narrow, cx));
+        // The newest ring of any server.
+        let ring = match self.has_several() {
+            false => core.incoming_call().map(|call| (self.server_id(cx), call)),
+            true => self
+                .cores(cx)
+                .into_iter()
+                .filter_map(|(id, core)| Some((id, core.incoming_call()?)))
+                .max_by_key(|(_, call)| call.expires_at_ms),
+        };
+        if let Some((server, call)) = ring {
+            overlays.push(self.incoming_banner(&server, &call, narrow, cx));
         }
         let server = &self.server_root.read(cx).calls;
         if let Some((menu, _)) = &server.menu {
@@ -587,9 +625,16 @@ impl AppRoot {
         overlays
     }
 
+    /// Whether the ring of `server`, on screen or not, is being answered.
+    pub(super) fn answering(&self, server: &ServerId, cx: &App) -> bool {
+        self.server_root_of(server, cx)
+            .is_some_and(|server| server.read(cx).calls.accepting)
+    }
+
     /// `touch`: a phone-width window, with the larger buttons.
     fn incoming_banner(
         &self,
+        server: &semaphore_core::servers::ServerId,
         call: &IncomingCallView,
         touch: bool,
         cx: &mut Context<Self>,
@@ -598,21 +643,31 @@ impl AppRoot {
         let decline = root.clone();
         let props = IncomingProps {
             is_group: call.is_group,
-            accepting: self.server_root.read(cx).calls.accepting,
+            accepting: self.answering(server, cx),
             touch,
+            server: self.has_several().then(|| self.server_name(server, cx)),
         };
+        let (accepts, declines) = (server.clone(), server.clone());
         let banner = incoming_call_banner(
             call,
             &props,
             IncomingActions {
-                on_accept: Rc::new(move |_, cx| {
-                    root.update(cx, |root, cx| root.accept_call(cx)).ok();
+                on_accept: Rc::new(move |window, cx| {
+                    root.update(cx, |root, cx| {
+                        // Gone: nothing to answer, and not another server's ring instead.
+                        if root.show_server(&accepts, window, cx) {
+                            root.accept_call(cx)
+                        }
+                    })
+                    .ok();
                 }),
                 on_decline: Rc::new(move |_, cx| {
                     decline
                         .update(cx, |root, cx| {
-                            if let Some(core) = root.core(cx) {
-                                core.decline_incoming_call();
+                            for (id, core) in root.cores(cx) {
+                                if id == declines {
+                                    core.decline_incoming_call();
+                                }
                             }
                             cx.notify();
                         })
@@ -632,7 +687,7 @@ impl AppRoot {
     }
 
     /// Accept: join the ringing call and open its conversation.
-    fn accept_call(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn accept_call(&mut self, cx: &mut Context<Self>) {
         let (Some(core), Some(call)) =
             (self.core(cx), self.core(cx).and_then(|c| c.incoming_call()))
         else {
@@ -644,7 +699,9 @@ impl AppRoot {
         self.set_accepting(true, cx);
         let mark = join_failure_mark(&core);
         let failed_dm = call.dm_group_id.clone();
-        let options = self.join_options(&core);
+        let options = self.join_options(&core, cx);
+        let held = self.held_mute(&core, cx);
+        let server = self.server_id(cx);
         let judge = core.clone();
         self.prepare_join(cx);
         self.shell_navigate(
@@ -654,35 +711,38 @@ impl AppRoot {
             cx,
         );
         let joined = self.fire_and_report(
-            Box::pin(async move { core.accept_incoming_call().await }),
+            Box::pin(async move {
+                if let Some((muted, deafened)) = held {
+                    crate::voice::take_over_mute(&core, muted, deafened).await;
+                }
+                core.accept_incoming_call().await
+            }),
             cx,
         );
         cx.spawn(async move |this, cx| {
             let result = joined.await;
             this.update(cx, |this, cx| {
-                this.set_accepting(false, cx);
-                if let Err(error) = result {
-                    log::warn!("answering the call: {error}");
-                    // Core rings again when the caller is still calling; the notice says why it
-                    // failed. A join the user left or replaced, or a call that is up anyway,
-                    // isn't this one's to say.
-                    let idle = judge.voice().status == VoiceStatus::Disconnected;
-                    // And the failure must be this DM's own, not another join's that landed since.
-                    let ours = judge.voice_last_failure_room()
-                        == Some(VoiceRoom::Dm {
-                            dm_group_id: failed_dm.clone(),
-                        });
-                    if let Some(class) = new_failure(&judge, mark).filter(|_| idle && ours) {
-                        this.calls.notice = Some(SlotNotice::join_failed(
-                            VoiceRoom::Dm {
-                                dm_group_id: failed_dm,
-                            },
-                            class,
-                            options,
-                        ));
+                this.with_server(&server, cx, |this, cx| {
+                    this.set_accepting(false, cx);
+                    if let Err(error) = result {
+                        log::warn!("answering the call: {error}");
+                        // Core rings again when the caller is still calling; the notice says why it
+                        // failed. A join the user left or replaced, or a call that is up anyway,
+                        // isn't this one's to say.
+                        let idle = judge.voice().status == VoiceStatus::Disconnected;
+                        // And the failure must be this DM's own, not another join's that landed since.
+                        let ours = judge.voice_last_failure_room()
+                            == Some(VoiceRoom::Dm {
+                                dm_group_id: failed_dm.clone(),
+                            });
+                        if let Some(class) = new_failure(&judge, mark).filter(|_| idle && ours) {
+                            let server = this.server_id(cx);
+                            this.calls.dm_join_failed(failed_dm, class, options);
+                            this.calls.notice_of(server);
+                        }
                     }
-                }
-                cx.notify();
+                    cx.notify();
+                })
             })
             .ok();
         })
@@ -769,17 +829,23 @@ impl AppRoot {
             return;
         };
         let (core, exec) = (services.core.clone(), services.exec.clone());
-        let options = options.unwrap_or_else(|| self.join_options(&core));
+        let options = options.unwrap_or_else(|| self.join_options(&core, cx));
+        let options = self.keeping_mute(options, &core, cx);
+        let held = self.held_mute(&core, cx);
         self.prepare_join(cx);
         let join = self.next_join(cx);
         let joining = core;
         let failed_dm = dm_group_id.clone();
         let mark = join_failure_mark(&joining);
         let judge = joining.clone();
-        exec.run(
+        self.run_for_server(
+            &exec,
             window,
             cx,
             async move {
+                if let Some((muted, deafened)) = held {
+                    crate::voice::take_over_mute(&joining, muted, deafened).await;
+                }
                 joining.join_dm_call_with(dm_group_id, options).await?;
                 if video && let Err(error) = joining.set_camera(true).await {
                     // The call is up: only its camera failed, which is the stage's to say.
@@ -800,7 +866,9 @@ impl AppRoot {
                     return;
                 }
                 let class = join_failure_class(&judge, mark);
+                let server = this.server_id(cx);
                 this.calls.dm_join_failed(failed_dm.clone(), class, options);
+                this.calls.notice_of(server);
                 cx.notify();
             },
         );
@@ -808,7 +876,18 @@ impl AppRoot {
 
     /// What a join from here starts with: the mute and deafen already chosen on the bar or the
     /// stage, captured before a failed join resets them.
-    pub(super) fn join_options(&self, core: &semaphore_core::Core) -> VoiceJoinOptions {
+    pub(super) fn join_options(
+        &self,
+        core: &Arc<semaphore_core::Core>,
+        cx: &App,
+    ) -> VoiceJoinOptions {
+        if let Some((muted, deafened)) = self.held_mute(core, cx) {
+            return VoiceJoinOptions {
+                muted: muted || deafened,
+                deafened,
+                room_muted: false,
+            };
+        }
         let voice = core.voice();
         VoiceJoinOptions {
             muted: voice.muted || voice.deafened,
@@ -1079,6 +1158,14 @@ impl AppRoot {
 
     // ---- The soundboard. ----
 
+    /// The notice's Retry, as its button presses it.
+    #[cfg(test)]
+    pub(super) fn press_retry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let notice = self.calls.notice.clone().expect("a notice");
+        let retry = notice.retry().expect("a room to retry");
+        self.retry_voice(retry, notice.server, window, cx);
+    }
+
     pub(super) fn toggle_soundboard(&mut self, open: bool, cx: &mut Context<Self>) {
         self.calls.soundboard_open = open;
         self.refresh_stage(cx);
@@ -1144,17 +1231,20 @@ impl AppRoot {
 
     /// The call ended (watched pictures go with it), or one ended on its own (the notice).
     fn call_slot_on_voice(&mut self, cx: &mut Context<Self>) {
-        let Some(core) = self.core(cx) else {
+        let server = self.call_server(cx);
+        let Some(core) = self.call_core(cx) else {
             return;
         };
+        self.calls.follow(server.clone());
         self.calls.on_voice(&core.voice());
+        self.calls.notice_of(server);
         self.send_watched(cx);
         cx.notify();
     }
 
     /// Core receives only the watched streams (and every mic): it hears of each change.
     fn send_watched(&mut self, cx: &App) {
-        if let Some(core) = self.core(cx)
+        if let Some(core) = self.call_core(cx)
             && let Some(watched) = self.calls.watched_to_send()
         {
             core.set_watched_streams(watched);
@@ -1171,6 +1261,7 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         self.calls.notice = Some(SlotNotice::join_failed(room, class, options));
+        self.calls.notice_of(self.server_id(cx));
         cx.notify();
     }
 
@@ -1189,7 +1280,10 @@ impl AppRoot {
 
     /// The tracks watched, for the rig.
     pub fn watched_tracks(&self, cx: &App) -> Vec<String> {
-        let voice = self.core(cx).map(|core| core.voice()).unwrap_or_default();
+        let voice = self
+            .call_core(cx)
+            .map(|core| core.voice())
+            .unwrap_or_default();
         self.calls.watched_sids(&voice).into_iter().collect()
     }
 
@@ -1215,7 +1309,7 @@ impl AppRoot {
     /// view opens on it in the layout last chosen (large in Sidebar, alone in Spotlight, in the
     /// grid otherwise), as Discord's mini stream returns to the call.
     pub(super) fn open_stream_by_track(&mut self, sid: &str, cx: &mut Context<Self>) {
-        let Some(voice) = self.core(cx).map(|core| core.voice()) else {
+        let Some(voice) = self.call_core(cx).map(|core| core.voice()) else {
             return;
         };
         let generation = self.frames.as_ref().map_or(0, |frames| frames.generation());
@@ -1246,16 +1340,20 @@ impl AppRoot {
         percent: u32,
         cx: &mut Context<Self>,
     ) {
-        let Some(core) = self.core(cx) else {
-            return;
-        };
-        core.set_screen_share_volume(identity.clone(), percent);
-        let percent = percent.min(200) as u8;
-        if let Some(account) = self.people(cx) {
-            self.update_settings(cx, |settings| {
-                settings.set_screen_share_volume_of(&account, &identity, percent);
-            });
-        }
+        // The share is the call's: its core, and its server's account.
+        let server = self.call_server(cx);
+        self.with_server(&server, cx, |this, cx| {
+            let Some(core) = this.core(cx) else {
+                return;
+            };
+            core.set_screen_share_volume(identity.clone(), percent);
+            let percent = percent.min(200) as u8;
+            if let Some(account) = this.people(cx) {
+                this.update_settings(cx, |settings| {
+                    settings.set_screen_share_volume_of(&account, &identity, percent);
+                });
+            }
+        });
     }
 
     /// What the frame's call slot shows now. `stage_shown`: the call view is on screen, with its
@@ -1275,11 +1373,12 @@ impl AppRoot {
         let Some(bar) = CallBarModel::from_stage(&model) else {
             let notice = self.calls.notice.clone()?;
             let root = cx.entity().downgrade();
+            let of = notice.server.clone();
             let retry = notice.retry().map(|retry| {
                 let root = root.clone();
                 Rc::new(move |window: &mut Window, cx: &mut App| {
-                    let retry = retry.clone();
-                    root.update(cx, |root, cx| root.retry_voice(retry, window, cx))
+                    let (retry, of) = (retry.clone(), of.clone());
+                    root.update(cx, |root, cx| root.retry_voice(retry, of, window, cx))
                         .ok();
                 }) as Rc<dyn Fn(&mut Window, &mut App)>
             });
@@ -1307,7 +1406,17 @@ impl AppRoot {
         } else {
             shows_surface(&tiles, sharing)
         };
-        let call_bar = CallBar::new(bar, controller.clone()).soundboard(self.soundboard_bar(cx));
+        let mut bar = bar;
+        let mut soundboard = self.soundboard_bar(cx);
+        if self.has_several() {
+            let server = self.call_server(cx);
+            // The soundboard is the on-screen server's: a call elsewhere doesn't offer it.
+            if server != self.server_id(cx) {
+                soundboard = Default::default();
+            }
+            bar.server = Some(self.server_name(&server, cx));
+        }
+        let call_bar = CallBar::new(bar, controller.clone()).soundboard(soundboard);
         let mut stack = CallStack::new(call_bar).measure_top(self.calls.slot_top.clone());
         if !joining && shows {
             self.ensure_video_redraw(window, cx);
@@ -1315,9 +1424,12 @@ impl AppRoot {
             // A row's Watch and the picture's Open both lead to the call view, on that stream in
             // the layout last chosen.
             let open_on = |root: WeakEntity<AppRoot>| -> WatchAct {
-                Rc::new(move |sid, _, cx| {
-                    root.update(cx, |root, cx| root.open_stream_by_track(sid, cx))
-                        .ok();
+                Rc::new(move |sid, window, cx| {
+                    root.update(cx, |root, cx| {
+                        root.show_call_server(window, cx);
+                        root.open_stream_by_track(sid, cx)
+                    })
+                    .ok();
                 })
             };
             let (stop_root, all_root) = (root.clone(), root.clone());
@@ -1335,7 +1447,7 @@ impl AppRoot {
                         stop_watching: Rc::new(move |sid, _, cx| {
                             stop_root
                                 .update(cx, |root, cx| {
-                                    let voice = root.core(cx).map(|core| core.voice());
+                                    let voice = root.call_core(cx).map(|core| core.voice());
                                     if let Some(watch) =
                                         voice.and_then(|voice| Watch::of_track(&voice, sid))
                                     {
@@ -1346,9 +1458,12 @@ impl AppRoot {
                         }),
                         stop_sharing: Rc::new(move |_, _| share.toggle_screen_share()),
                         open_call_view: Rc::new(move |_, _| open.open_call_view()),
-                        open_watched: Rc::new(move |_, cx| {
+                        open_watched: Rc::new(move |window, cx| {
                             all_root
-                                .update(cx, |root, cx| root.open_watched_streams(cx))
+                                .update(cx, |root, cx| {
+                                    root.show_call_server(window, cx);
+                                    root.open_watched_streams(cx)
+                                })
                                 .ok();
                         }),
                         // With the card up, the card asks (it draws the only picture away from
@@ -1422,8 +1537,20 @@ impl AppRoot {
 
     /// The notice's Retry: the same room again, muted and deafened as the join or the ended call
     /// had it (a mic the user turned off never comes back on by itself).
-    fn retry_voice(&mut self, retry: RetryJoin, window: &mut Window, cx: &mut Context<Self>) {
+    fn retry_voice(
+        &mut self,
+        retry: RetryJoin,
+        of: Option<ServerId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.calls.notice = None;
+        // The room is its own server's: there, or nowhere.
+        if let Some(of) = of
+            && !self.show_server(&of, window, cx)
+        {
+            return;
+        }
         match retry {
             RetryJoin::Channel {
                 channel_id,
@@ -1459,9 +1586,9 @@ impl AppRoot {
     /// The solo panel's Copy link: the web's link to the voice channel the call is in.
     pub(super) fn copy_voice_channel_link(&mut self, cx: &mut Context<Self>) {
         let server_url = self
-            .services(cx)
+            .services_of(&self.call_server(cx), cx)
             .and_then(|services| services.backend.server_url());
-        let room = self.core(cx).and_then(|core| core.voice().room);
+        let room = self.call_core(cx).and_then(|core| core.voice().room);
         let link = match (server_url, room) {
             (
                 Some(server_url),
@@ -1604,7 +1731,7 @@ impl AppRoot {
     /// again then.
     pub(super) fn keep_call_timeout(&mut self, cx: &mut Context<Self>) {
         let Some(until) = self
-            .core(cx)
+            .call_core(cx)
             .and_then(|core| core.voice_timed_out_until_ms())
         else {
             self.calls.timeout = None;
@@ -1647,7 +1774,10 @@ impl AppRoot {
         }
         let task = cx.spawn(async move |this, cx| {
             loop {
-                let core = this.update(cx, |this, cx| this.core(cx)).ok().flatten();
+                let core = this
+                    .update(cx, |this, cx| this.call_core(cx))
+                    .ok()
+                    .flatten();
                 let Some(core) = core else {
                     return;
                 };
@@ -1684,7 +1814,7 @@ impl AppRoot {
             return;
         }
         if !matches!(
-            self.core(cx).map(|core| core.session()),
+            self.call_core(cx).map(|core| core.session()),
             Some(SessionState::SignedIn { .. })
         ) {
             return;
@@ -1692,7 +1822,10 @@ impl AppRoot {
         // While it's open: fresh stats every second.
         let task = cx.spawn(async move |this, cx| {
             loop {
-                let core = this.update(cx, |this, cx| this.core(cx)).ok().flatten();
+                let core = this
+                    .update(cx, |this, cx| this.call_core(cx))
+                    .ok()
+                    .flatten();
                 let Some(core) = core else {
                     return;
                 };
@@ -1725,7 +1858,7 @@ impl AppRoot {
     }
 
     fn debug_panel(&self, narrow: bool, cx: &mut Context<Self>) -> AnyElement {
-        let Some(core) = self.core(cx) else {
+        let Some(core) = self.call_core(cx) else {
             return div().into_any_element();
         };
         let diagnostics = core.voice_diagnostics();

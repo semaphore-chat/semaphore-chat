@@ -15,6 +15,7 @@ mod frame;
 mod frame_tests;
 pub mod lounge;
 pub(crate) mod press;
+mod servers;
 mod source;
 #[cfg(feature = "stories")]
 pub mod stories_impl;
@@ -22,6 +23,7 @@ pub mod stories_impl;
 use crate::kit::PhonePane;
 use crate::kit::tipped_mark;
 use frame::pane_for;
+pub use servers::ServersView;
 pub use source::{CoreSource, Load, MemberPage, MemberRow, OnlineCount, RailCounts, ShellSource};
 
 use crate::kit::{Icon, IconButton, Menu, MenuCloseReason, MenuItem, on_core_event};
@@ -165,6 +167,15 @@ pub fn leave_description(in_call: bool) -> String {
 /// What the owner acts on. Core's commands are the owner's to call, so stories need no core.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ShellEvent {
+    /// A community on another server, from the dock or "All": the owner shows that server.
+    OpenServerCommunity {
+        server: ServerId,
+        community_id: String,
+    },
+    /// Another server itself, from "All": it has no community to press.
+    OpenServer {
+        server: ServerId,
+    },
     Navigated(Route),
     /// A voice room row's press, for a room you aren't in: the owner joins it (the row opens
     /// its route too). Leaving is the call bar's.
@@ -252,6 +263,10 @@ pub(crate) struct ChannelMenu {
 }
 
 pub struct Shell {
+    /// Whose screens these are.
+    pub(crate) server: ServerId,
+    /// What the dock and "All" show with two or more servers. Fed by the owner.
+    pub(crate) servers: Option<Rc<ServersView>>,
     pub(crate) source: Rc<dyn ShellSource>,
     pub(crate) nav: NavModel,
     pub(crate) connection: ConnectionState,
@@ -345,6 +360,8 @@ impl Shell {
         cx.observe(&filter, |_, _, cx| cx.notify()).detach();
         let phone_pane = pane_for(&route);
         let mut shell = Self {
+            server: server.clone(),
+            servers: None,
             source,
             nav: NavModel::new(route, signed_in),
             connection,
@@ -386,6 +403,14 @@ impl Shell {
         };
         shell.settle_route(cx);
         shell
+    }
+
+    /// The dock and "All" across several servers; `None` with one.
+    pub fn set_servers(&mut self, servers: Option<Rc<ServersView>>, cx: &mut Context<Self>) {
+        if self.servers != servers {
+            self.servers = servers;
+            cx.notify();
+        }
     }
 
     /// The streams watched in the call, so the channel list's watch buttons show their state.

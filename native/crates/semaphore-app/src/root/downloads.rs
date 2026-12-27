@@ -15,13 +15,17 @@
 //! `semaphore_ui::downloads`. Logs carry file ids and error kinds, never names.
 
 use super::AppRoot;
+use super::server_root::ServerRoot;
 use crate::files::{self, WriteError};
 use gpui_kit::*;
 use semaphore_core::backend::{DownloadPause, FileWriteError, FileWriter};
 use semaphore_core::platform::CoreError;
+use semaphore_core::servers::ServerId;
 use semaphore_core::uploads::FileSaveError;
 use semaphore_ui::downloads as words;
-use semaphore_ui::kit::{Politeness, RowControls, ToastRequest, TransferRow, TransferStack};
+use semaphore_ui::kit::{
+    Politeness, RowAction, RowControls, ToastRequest, TransferRow, TransferStack,
+};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::rc::Weak;
@@ -55,6 +59,8 @@ pub(super) struct Download {
     pub clip: Option<(String, Weak<()>)>,
     /// "Open externally": the finished file is opened, not announced.
     pub open: bool,
+    /// The server it was asked of, from the click to the end; the one on screen then, if unset.
+    pub server: Option<ServerId>,
 }
 
 impl Download {
@@ -66,6 +72,7 @@ impl Download {
             toast_id: None,
             clip: None,
             open: false,
+            server: None,
         }
     }
 
@@ -114,6 +121,8 @@ pub(super) struct Running {
     said_waiting: bool,
     /// The session ended while the file was already going into place.
     signed_out: bool,
+    /// The server the file is from.
+    server: Option<semaphore_core::servers::ServerId>,
 }
 
 impl Running {
@@ -129,6 +138,7 @@ impl Running {
             said_started: false,
             said_waiting: false,
             signed_out: false,
+            server: None,
         }
     }
 
@@ -168,8 +178,9 @@ fn pause_words(why: DownloadPause) -> &'static str {
 #[derive(Default)]
 pub(super) struct Active {
     by_id: BTreeMap<u64, Running>,
-    /// Work with no row that signing out still stops (a replay saved from its dialog).
-    quiet: Vec<tokio::task::AbortHandle>,
+    /// Work with no row that signing out of its server still stops (a replay saved from its
+    /// dialog).
+    quiet: Vec<(ServerId, tokio::task::AbortHandle)>,
     /// Downloads up to this id were there when the stack was hidden.
     hidden_up_to: u64,
     stack: Option<Entity<TransferStack>>,
@@ -180,9 +191,9 @@ impl Active {
         self.by_id.insert(id, running);
     }
 
-    pub(super) fn stop_on_sign_out(&mut self, abort: tokio::task::AbortHandle) {
-        self.quiet.retain(|task| !task.is_finished());
-        self.quiet.push(abort);
+    pub(super) fn stop_on_sign_out(&mut self, server: ServerId, abort: tokio::task::AbortHandle) {
+        self.quiet.retain(|(_, task)| !task.is_finished());
+        self.quiet.push((server, abort));
     }
 
     fn ids(&self) -> Vec<u64> {
@@ -322,7 +333,8 @@ enum Update {
 impl AppRoot {
     /// Asks where to save `download`, then saves it. Cancelling does nothing; a dialog that can't
     /// open says so, with "Save to Downloads".
-    pub(super) fn download(&mut self, download: Download, cx: &mut Context<Self>) {
+    pub(super) fn download(&mut self, mut download: Download, cx: &mut Context<Self>) {
+        download.server.get_or_insert_with(|| self.server_id(cx));
         let chosen = crate::ask_save_path(&download.name, cx);
         cx.spawn(async move |this, cx| {
             let chosen = chosen.await;
@@ -352,7 +364,7 @@ impl AppRoot {
     /// says how it went.
     pub(super) fn save_bytes(
         &mut self,
-        download: Download,
+        mut download: Download,
         target: Target,
         cx: &mut Context<Self>,
     ) {
@@ -360,7 +372,11 @@ impl AppRoot {
         if download.is_stale() {
             return;
         }
-        let Some(services) = self.services(cx) else {
+        let server = download
+            .server
+            .get_or_insert_with(|| self.server_id(cx))
+            .clone();
+        let Some(services) = self.services_of(&server, cx) else {
             return;
         };
         let (core, handle) = (services.core.clone(), services.exec.handle().clone());
@@ -415,6 +431,12 @@ impl AppRoot {
         });
         let id = download.id;
         let mut running = Running::new(task.abort_handle(), download.clone());
+        running.server = Some(
+            download
+                .server
+                .clone()
+                .unwrap_or_else(|| self.server_id(cx)),
+        );
         running.gate = gate_of_commit;
         self.downloads.insert(id, running);
         cx.spawn(async move |this, cx| {
@@ -510,11 +532,11 @@ impl AppRoot {
         let downloads = self.downloads.rows();
         // Only a few rows are drawn: the clips that wait to be dealt with come first.
         let (stopped, sending): (Vec<_>, Vec<_>) = self
-            .server_root
-            .read(cx)
-            .clip_rows()
-            .iter()
+            .server_roots()
+            .flat_map(|server| server.read(cx).clip_rows())
             .cloned()
+            .collect::<Vec<_>>()
+            .into_iter()
             .partition(|row| matches!(row.controls, RowControls::Stopped { .. }));
         let words = match (downloads.is_empty(), sending.is_empty(), stopped.is_empty()) {
             (_, true, true) => words::STACK_WORDS,
@@ -535,7 +557,7 @@ impl AppRoot {
             Some(stack) => stack.clone(),
             None => {
                 let (cancel, hide) = (cx.weak_entity(), cx.weak_entity());
-                let server = self.server_root.downgrade();
+                let act = cx.weak_entity();
                 let stack = cx.new(|_| {
                     TransferStack::new(
                         words::STACK_WORDS,
@@ -549,9 +571,7 @@ impl AppRoot {
                         },
                     )
                     .on_stopped(move |id, action, window, cx| {
-                        let id = id & !super::replay::CLIP_ROW;
-                        server
-                            .update(cx, |server, cx| server.stopped_clip(id, action, window, cx))
+                        act.update(cx, |root, cx| root.stopped_clip_row(id, action, window, cx))
                             .ok();
                     })
                 });
@@ -569,17 +589,52 @@ impl AppRoot {
 
     fn hide_downloads(&mut self, cx: &mut Context<Self>) {
         self.downloads.hide();
-        self.server_root
-            .update(cx, |server, _| server.hide_clip_rows());
+        for server in self.server_roots().cloned().collect::<Vec<_>>() {
+            server.update(cx, |server, _| server.hide_clip_rows());
+        }
         self.show_downloads(cx);
     }
 
+    /// The server whose clip a row of the transfer stack is. A clip's number is never used
+    /// twice in the app.
+    fn clip_row_server(&self, row: u64, cx: &App) -> Option<Entity<ServerRoot>> {
+        self.server_roots()
+            .find(|server| server.read(cx).clip_rows().iter().any(|r| r.id == row))
+            .cloned()
+    }
+
+    /// A stopped clip's button on its row of the transfer stack.
+    pub(super) fn stopped_clip_row(
+        &mut self,
+        row: u64,
+        action: RowAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(server) = self.clip_row_server(row, cx) {
+            let id = row & !super::replay::CLIP_ROW;
+            server.update(cx, |server, cx| server.stopped_clip(id, action, window, cx));
+        }
+    }
+
+    /// The rows the transfer stack has.
+    #[cfg(test)]
+    pub(super) fn transfer_rows(&self, cx: &App) -> usize {
+        self.downloads
+            .stack
+            .as_ref()
+            .map_or(0, |stack| stack.read(cx).rows().len())
+    }
+
     /// Cancel on a row of the transfer stack: a clip's upload, or a download.
-    fn cancel_transfer(&mut self, id: u64, cx: &mut Context<Self>) {
+    pub(super) fn cancel_transfer(&mut self, id: u64, cx: &mut Context<Self>) {
         match id & super::replay::CLIP_ROW {
             0 => self.cancel_download(id, cx),
             _ => {
-                if let Some(core) = self.core(cx) {
+                if let Some(core) = self
+                    .clip_row_server(id, cx)
+                    .and_then(|server| server.read(cx).core())
+                {
                     core.cancel_clip_upload(id & !super::replay::CLIP_ROW);
                 }
             }
@@ -606,12 +661,24 @@ impl AppRoot {
 
     /// Signing out stops every download still running; their temporary files go with the tasks.
     /// One whose file is already going into place finishes, and nothing opens or says it.
-    pub(super) fn cancel_downloads(&mut self, cx: &mut Context<Self>) {
-        for abort in self.downloads.quiet.drain(..) {
-            abort.abort();
-        }
+    /// `only`: with several servers, the one whose session ended; the others' go on.
+    pub(super) fn cancel_downloads(
+        &mut self,
+        only: Option<&semaphore_core::servers::ServerId>,
+        cx: &mut Context<Self>,
+    ) {
+        self.downloads.quiet.retain(|(server, abort)| {
+            let stops = only.is_none_or(|only| only == server);
+            if stops {
+                abort.abort();
+            }
+            !stops
+        });
         for id in self.downloads.ids() {
             if let Some(running) = self.downloads.by_id.get_mut(&id) {
+                if only.is_some() && running.server.as_ref() != only {
+                    continue;
+                }
                 running.signed_out = true;
             }
             self.cancel_download(id, cx);
@@ -629,12 +696,19 @@ impl AppRoot {
             return;
         };
         self.show_downloads(cx);
+        // The session asked is its own server's, whatever is on screen.
         let signed_out = running.signed_out
-            || self.core(cx).is_some_and(|core| {
-                !matches!(
-                    core.session(),
-                    semaphore_core::model::SessionState::SignedIn { .. }
-                )
+            || match &download.server {
+                Some(server) => self.server_root_of(server, cx),
+                None => Some(self.server_root.clone()),
+            }
+            .is_none_or(|server| {
+                server.read(cx).core().is_some_and(|core| {
+                    !matches!(
+                        core.session(),
+                        semaphore_core::model::SessionState::SignedIn { .. }
+                    )
+                })
             });
         if signed_out {
             self.mark_clip_downloading(download, false, cx);

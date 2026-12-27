@@ -97,6 +97,19 @@ pub struct ServerEntry {
     /// build may write `false` once nothing of that kind is left.
     #[serde(default)]
     pub legacy: bool,
+    /// The communities last listed there, so that they can be drawn while it can't be reached.
+    /// Only kept while there are two or more servers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub communities: Vec<SavedCommunity>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// A community as the dock and "All" need it while its server can't be reached.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SavedCommunity {
+    pub id: String,
+    pub name: String,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -208,6 +221,7 @@ impl ServerList {
                     url,
                     name: None,
                     account: None,
+                    communities: Vec::new(),
                     legacy: takes_over || !self.servers.iter().any(|entry| entry.legacy),
                     extra: Map::new(),
                 });
@@ -270,6 +284,38 @@ impl ServerList {
             .last_index()
             .filter(|&index| canonical(url).as_deref() == Some(&self.servers[index].url));
         self.change(index, |entry| entry.account = None)
+    }
+
+    /// [`ServerList::signed_in`] for the entry `id`, on a server that isn't on screen: `last`
+    /// stays as it is. An account other than the entry's takes its saved communities away.
+    pub fn entry_signed_in(&mut self, id: &ServerId, user_id: &str, username: &str) -> bool {
+        let index = self.servers.iter().position(|entry| entry.id == *id);
+        self.change(index, |entry| {
+            let same = entry.account.take().filter(|old| old.user_id == user_id);
+            if same.is_none() {
+                entry.communities.clear();
+            }
+            entry.account = Some(SavedAccount {
+                user_id: user_id.to_owned(),
+                username: username.to_owned(),
+                extra: same.map(|old| old.extra).unwrap_or_default(),
+            });
+        })
+    }
+
+    /// The session of the entry `id` ended for good: no account, and nothing of its lists.
+    pub fn entry_signed_out(&mut self, id: &ServerId) -> bool {
+        let index = self.servers.iter().position(|entry| entry.id == *id);
+        self.change(index, |entry| {
+            entry.account = None;
+            entry.communities.clear();
+        })
+    }
+
+    /// What the entry `id` lists now.
+    pub fn set_communities(&mut self, id: &ServerId, communities: Vec<SavedCommunity>) -> bool {
+        let index = self.servers.iter().position(|entry| entry.id == *id);
+        self.change(index, |entry| entry.communities = communities)
     }
 
     /// The name of `url`'s entry, or none.
@@ -361,6 +407,21 @@ pub fn record_session(data_dir: &Path, core: &crate::Core, url: &str, name: Opti
         SessionState::SignedOut => core.last_sign_out().is_some() && list.signed_out(url),
         SessionState::SigningIn | SessionState::SignInFailed { .. } => false,
     });
+}
+
+/// [`record_session`] for the entry `id`, which isn't the one on screen: `last` and
+/// `last-server` stay the on-screen server's.
+pub fn record_entry_session(data_dir: &Path, core: &crate::Core, id: &ServerId) {
+    update(data_dir, |list, _| match core.session() {
+        SessionState::SignedIn { me } => list.entry_signed_in(id, &me.id, &me.username),
+        SessionState::SignedOut => core.last_sign_out().is_some() && list.entry_signed_out(id),
+        SessionState::SigningIn | SessionState::SignInFailed { .. } => false,
+    });
+}
+
+/// Keeps the entry `id`'s community names for when it can't be reached.
+pub fn record_communities(data_dir: &Path, id: &ServerId, communities: Vec<SavedCommunity>) {
+    update(data_dir, |list, _| list.set_communities(id, communities));
 }
 
 /// One server as a notification names it.

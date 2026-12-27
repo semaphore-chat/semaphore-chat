@@ -453,7 +453,11 @@ pub(crate) fn handle(event: DesktopEvent, cx: &mut App) {
             for url in urls {
                 match semaphore_ui::nav::parse_deep_link(&url) {
                     Some(link) => {
-                        let _ = app.update(cx, |root, cx| root.open_link(link, cx));
+                        let _ = window.update(cx, |_, window, cx| {
+                            app.update(cx, |root, cx| {
+                                root.open_outside_link(&url, link, window, cx)
+                            })
+                        });
                     }
                     None => log::warn!(
                         "dropped a malformed semaphore:// link: {:?}",

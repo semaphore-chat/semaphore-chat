@@ -111,19 +111,24 @@ impl AppRoot {
             })
             .await
         });
+        let server = self.server_id(cx);
         cx.spawn(async move |root, cx| {
             let answer = save.await;
-            root.update(cx, |root, cx| match answer {
-                Ok(Ok(())) => {
-                    if !on {
-                        root.update_settings(cx, |settings| {
-                            settings.remote_off_pending.remove(&key);
-                        });
+            root.update(cx, |root, cx| {
+                root.with_server(&server, cx, |root, cx| match answer {
+                    Ok(Ok(())) => {
+                        if !on {
+                            root.update_settings(cx, |settings| {
+                                settings.remote_off_pending.remove(&key);
+                            });
+                        }
+                        root.refresh_appearance(cx);
                     }
-                    root.refresh_appearance(cx);
-                }
-                Ok(Err(error)) => log::warn!("saving the remote-content setting failed: {error}"),
-                Err(error) => log::warn!("saving the remote-content setting failed: {error}"),
+                    Ok(Err(error)) => {
+                        log::warn!("saving the remote-content setting failed: {error}")
+                    }
+                    Err(error) => log::warn!("saving the remote-content setting failed: {error}"),
+                })
             })
             .ok();
         })
@@ -201,19 +206,22 @@ impl AppRoot {
             .exec
             .handle()
             .spawn(async move { core.probe_server(url).await });
+        let server = self.server_id(cx);
         cx.spawn(async move |root, cx| {
             let answer = probe.await;
             root.update(cx, |root, cx| {
-                root.server_root
-                    .update(cx, |server, _| server.media_area.probing = false);
-                match answer {
-                    Ok(Ok(info)) => root.server_root.update(cx, |server, _| {
-                        server.media_area.gif_search = Some(info.gif_search)
-                    }),
-                    Ok(Err(error)) => log::info!("reading the server's GIF service: {error}"),
-                    Err(error) => log::info!("reading the server's GIF service: {error}"),
-                }
-                root.media_tell_pane(cx);
+                root.with_server(&server, cx, |root, cx| {
+                    root.server_root
+                        .update(cx, |server, _| server.media_area.probing = false);
+                    match answer {
+                        Ok(Ok(info)) => root.server_root.update(cx, |server, _| {
+                            server.media_area.gif_search = Some(info.gif_search)
+                        }),
+                        Ok(Err(error)) => log::info!("reading the server's GIF service: {error}"),
+                        Err(error) => log::info!("reading the server's GIF service: {error}"),
+                    }
+                    root.media_tell_pane(cx);
+                })
             })
             .ok();
         })
