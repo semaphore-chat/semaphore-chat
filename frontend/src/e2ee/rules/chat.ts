@@ -5,6 +5,7 @@
  */
 import type { RecordFact } from './facts';
 import {
+  mine,
   chatEntry,
   counts,
   dropTasks,
@@ -63,17 +64,20 @@ export function mode(state: StateData, chatId: Id): Mode {
 }
 
 /**
- * A device that waits for a yes or for its note, or whose note did not fit
- * every chat, knows nothing about this chat: it may not be readable.
+ * A device that waits for a yes or for its note, that is starting a list, or
+ * that has chats it was never told of, knows nothing about a chat it has not
+ * seen on: it may not be readable. Records that never turned it on say nothing
+ * either.
  */
 export function finishing(state: StateData, chat: Chat): boolean {
   return (
     (state.own.awaits_note ||
       state.own.status === 'waiting' ||
-      state.own.left_out > 0) &&
+      state.own.left_out > 0 ||
+      // A person's very first device has no list to know of yet.
+      (state.own.status === 'unstarted' && mine(state) !== null)) &&
     !chat.was_on &&
-    !chat.let_go &&
-    chat.records.length === 0
+    !chat.let_go
   );
 }
 
@@ -279,7 +283,8 @@ export function tapWriteReadable(
   } else {
     answers = finishing(state, entry);
   }
-  if (answers) {
+  // A screen from before "Turn on" was tapped does not take it back.
+  if (answers && !entry.turning?.on) {
     entry.let_go = true;
     entry.turning = null;
     return { type: 'none' };

@@ -83,6 +83,10 @@ struct Written {
 
 #[derive(Default)]
 struct Witness {
+    /// The note this device took left chats out: it knows nothing of the ones it has not seen.
+    unsure: bool,
+    /// "Write without encryption" was tapped on "Finishing setup" here.
+    let_go: [bool; 2],
     /// This device was shown that the chat is encrypted, and no tap here answered it: how.
     encrypted: [Option<&'static str>; 2],
     /// "Turn off" was tapped, with this record the last one here.
@@ -2166,8 +2170,15 @@ impl World {
                     return;
                 };
                 let left_out = self.lie && faulty && self.rng.chance(30);
+                // A note that did not fit every chat: the last ones are counted instead.
+                let mut kept = note.chats.len();
+                if kept > 0 && self.rng.chance(15) {
+                    kept = self.rng.below(kept);
+                    self.count("note cut");
+                }
+                let count = note.left_out + u64::try_from(note.chats.len() - kept).unwrap();
                 let mut chats = Vec::new();
-                for (chat, with, record) in &note.chats {
+                for (chat, with, record) in note.chats.iter().take(kept) {
                     let unknown = left_out && self.rng.chance(60);
                     let device = &mut self.devices[i];
                     if !device
@@ -2196,7 +2207,11 @@ impl World {
                     let held = state.people.get(of).and_then(|p| p.newest());
                     witness.first[u] &= held.is_some_and(|l| l.contains(head));
                 }
-                let fact = NoteFact::from_parts(chats, note.people);
+                let mut fact = NoteFact::from_parts(chats, note.people);
+                fact.0.left_out = count;
+                if self.state(i).own.awaits_note {
+                    self.devices[i].witness.unsure = count > 0;
+                }
                 let _ = self.ev(i, Event::Note(fact));
             }
             Action::AddEntry { device } => {
@@ -2244,6 +2259,9 @@ impl World {
                 }
             }
             Action::WriteNote { device } => {
+                if self.state(i).own.awaits_note {
+                    self.bad("a note written by a device without its own");
+                }
                 let note = self.state(i).note();
                 self.server.notes.entry(device).or_insert(note);
                 did(self);
@@ -2458,6 +2476,15 @@ impl World {
             self.bad("sent readable, written as encrypted");
         } else if witness.pressed_on[chat] {
             self.bad("sent readable after Turn it on");
+        } else if witness.unsure
+            && !witness.let_go[chat]
+            && !self
+                .state(i)
+                .chats
+                .get(CHATS[chat].0)
+                .is_some_and(|c| c.was_on)
+        {
+            self.bad("sent readable in a chat a cut note left out");
         }
     }
 
@@ -2799,6 +2826,7 @@ impl World {
                 self.use_server(i, screen);
             }
             Some(Blocked::FinishingSetup) => {
+                self.devices[i].witness.let_go[chat] = true;
                 self.devices[i].witness.encrypted[chat] = None;
                 self.devices[i].witness.pressed_on[chat] = false;
                 let _ = self.ev(

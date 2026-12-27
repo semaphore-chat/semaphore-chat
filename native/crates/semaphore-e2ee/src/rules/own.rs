@@ -5,7 +5,7 @@ use super::cap;
 use super::off;
 use super::{
     Action, Answer, BAD_SEAL_TRIES, ConsentFact, Id, List, MAX_BAD_KEYS, MAX_LISTS, MAX_REMOVING,
-    Mark, Note, Removing, State, Status, Tell, bump,
+    Mark, Mode, Note, Removing, State, Status, Tell, bump,
 };
 use crate::{Kind, Role};
 use std::cmp::Reverse;
@@ -210,9 +210,15 @@ impl State {
                     if by_app && entry.by != me {
                         self.own.awaits_note = true;
                         self.task(Action::FetchNote);
+                    } else if entry.by != me && !off("recovery_leaves_unknown") {
+                        // Let in by the recovery key: no note comes, so chats may be unknown.
+                        self.leave_unknown();
                     }
                     self.drop_tasks(|action| matches!(action, Action::Register { .. }));
                 } else if removed {
+                    if !off("waiting_is_remembered") {
+                        self.leave_unknown();
+                    }
                     self.own.status = Status::Unstarted;
                     self.task(Action::NewKeys { keep_old: false });
                 } else if let Some(list) = &list
@@ -274,9 +280,13 @@ impl State {
                 if entry.kind == Kind::Add && entry.by == self.own.device && here {
                     if entry.role == Role::App {
                         let history = self.own.adding.get(&device) == Some(&true);
-                        self.task(Action::WriteNote {
-                            device: device.clone(),
-                        });
+                        // A device without its own note has none to hand on: `take_note`
+                        // asks for this one.
+                        if !self.own.awaits_note || off("note_waits_for_own") {
+                            self.task(Action::WriteNote {
+                                device: device.clone(),
+                            });
+                        }
                         if history {
                             self.task(Action::SealHistory { device });
                         }
@@ -349,8 +359,14 @@ impl State {
         if self.own.status != Status::Stopped || asked || off("stopped_stays_stopped") {
             self.own.status = Status::Unstarted;
         }
+        // What this device does not know stays unknown under new keys.
+        if self.own.awaits_note && !off("keys_remember_awaited") {
+            self.leave_unknown();
+        }
         self.own.awaits_note = false;
-        self.own.left_out = 0;
+        if off("keys_keep_left_out") {
+            self.own.left_out = 0;
+        }
         self.own.adding.clear();
         if !off("bad_seals_cleared") {
             self.own.bad_seals.clear();
@@ -525,6 +541,9 @@ impl State {
             return Answer::NoNextGeneration;
         };
         self.own.starting = Some(next);
+        if self.own.status == Status::Waiting && !off("waiting_is_remembered") {
+            self.leave_unknown();
+        }
         self.own.status = Status::Unstarted;
         self.own.adding.clear();
         self.task(Action::NewKeys { keep_old: true });
@@ -608,6 +627,7 @@ impl State {
             Some(person) if !off("note_in_order_of_contact") => person.met,
             _ => 0,
         };
+        let mut left_out = self.own.left_out;
         let mut chats: Vec<_> = self.chats.iter().collect();
         chats.sort_by_key(|(_, chat)| Reverse(met(&chat.with)));
         let chats = chats
@@ -618,6 +638,13 @@ impl State {
                     (Some(a), Some(b)) if b.number > a.number => Some(b.clone()),
                     (a, b) => a.or_else(|| b.clone()),
                 };
+                // Encrypted, with no record to name it by: counted as left out.
+                if point.is_none()
+                    && self.mode_of(chat) != Mode::Readable
+                    && !off("unnamed_chat_counted")
+                {
+                    left_out = bump(left_out);
+                }
                 Some((id.clone(), chat.with.clone(), point?))
             })
             .collect();
@@ -648,8 +675,33 @@ impl State {
         Note {
             chats,
             people,
-            left_out: self.own.left_out,
+            left_out,
         }
+    }
+
+    /// At least one chat is unknown to this device, until a note says otherwise.
+    fn leave_unknown(&mut self) {
+        self.own.left_out = self.own.left_out.max(1);
+    }
+
+    /// The app devices this one let in that are still on my list.
+    fn let_in(&self) -> Vec<Id> {
+        let me = &self.own.device;
+        let active = self.mine().map(List::active).unwrap_or_default();
+        active
+            .into_values()
+            .filter(|entry| entry.by == *me && entry.device != *me && entry.role == Role::App)
+            .map(|entry| entry.device.clone())
+            .collect()
+    }
+
+    /// Whether a device let in here waits for a note that this one can't write yet, for want
+    /// of its own. Signing out would leave it waiting, so the keys stay.
+    pub fn note_owed(&self) -> bool {
+        self.own.status == Status::Listed
+            && self.own.awaits_note
+            && !off("note_owed_told")
+            && !self.let_in().is_empty()
     }
 
     /// 2.5, `Note`: a doubt travels in it.
@@ -662,6 +714,12 @@ impl State {
             self.own.left_out = note.left_out;
         }
         self.drop_tasks(|action| *action == Action::FetchNote);
+        // The notes that waited for this one.
+        if self.own.status == Status::Listed && !off("waiting_notes_written") {
+            for device in self.let_in() {
+                self.task(Action::WriteNote { device });
+            }
+        }
         for (chat, with, record) in note.chats {
             if record.number != 0 {
                 self.chat_entry(&chat, &with);

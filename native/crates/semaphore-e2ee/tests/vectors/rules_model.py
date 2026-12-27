@@ -296,8 +296,9 @@ class Rules:
         """A device that waits for a yes or for its note, or whose note did not fit every chat,
         and knows nothing about this chat."""
         unsure = (self.own["awaits_note"] or self.own["status"] == "waiting"
-                  or self.own["left_out"] > 0)
-        return bool(unsure and not c["was_on"] and not c["let_go"] and not c["records"])
+                  or self.own["left_out"] > 0
+                  or self.own["status"] == "unstarted" and self.mine() is not None)
+        return bool(unsure and not c["was_on"] and not c["let_go"])
 
     # ---- what is computed
     def counts(self, record):
@@ -625,8 +626,11 @@ class Rules:
                 if by == "app" and entry["by"] != me:
                     own["awaits_note"] = True
                     self.task("fetch_note")
+                elif entry["by"] != me:
+                    self.leave_unknown()
                 self.drop(lambda a: a["type"] == "register")
             elif removed:
+                self.leave_unknown()
                 own["status"] = "unstarted"
                 self.task("new_keys", keep_old=False)
             elif lst:
@@ -653,7 +657,8 @@ class Rules:
                         d = x["device"]
                         if x["kind"] == "add" and x["by"] == me and d in active(lst):
                             if x["role"] == "app":
-                                self.task("write_note", device=d)
+                                if not own["awaits_note"]:
+                                    self.task("write_note", device=d)
                                 if own["adding"].get(d):
                                     self.task("seal_history", device=d)
                             else:
@@ -730,12 +735,14 @@ class Rules:
         def order(user):
             return -self.s["people"].get(user, {}).get("met", 0)
 
-        chats = []
+        chats, left_out = [], self.own["left_out"]
         for cid, c in sorted(self.s["chats"].items(), key=lambda x: (order(x[1]["with"]), x[0])):
             points = ([point(c["records"][-1])] if c["records"] else [])
             points += [c["named"]] if c["named"] else []
             if points:
                 chats.append([cid, c["with"], max(points, key=lambda r: r["number"])])
+            elif self.mode_of(c)["type"] != "readable":
+                left_out = min(left_out + 1, MAX)
         people = []
         for user, p in sorted(self.s["people"].items(), key=lambda x: (order(x[0]), x[0])):
             if p["lists"]:
@@ -744,13 +751,27 @@ class Rules:
                 others = p["lists"] if claimed else p["lists"][:-1]
                 people.append([user, claimed or head_of(p["lists"][-1]),
                                [head_of(x) for x in others]])
-        return {"chats": chats, "people": people, "left_out": self.own["left_out"]}
+        return {"chats": chats, "people": people, "left_out": left_out}
+
+    def leave_unknown(self):
+        self.own["left_out"] = max(self.own["left_out"], 1)
+
+    def let_in(self):
+        me, lst = self.own["device"], self.mine()
+        return sorted(d for d, e in (active(lst) if lst else {}).items()
+                      if e["by"] == me and d != me and e["role"] == "app")
+
+    def note_owed(self):
+        return bool(self.own["status"] == "listed" and self.own["awaits_note"] and self.let_in())
 
     def ev_note(self, chats, people, left_out):
         if not self.own["awaits_note"]:
             return
         self.own["awaits_note"], self.own["left_out"] = False, left_out
         self.drop(lambda a: a["type"] == "fetch_note")
+        if self.own["status"] == "listed":
+            for device in self.let_in():
+                self.task("write_note", device=device)
         for cid, with_, record in chats:
             if record["number"] != 0:
                 self.named_record(cid, self.chat(cid, with_), record)
@@ -867,7 +888,7 @@ class Rules:
         asked = self.mode_of(c)["type"] == "asked"
         answers = (self.finishing(c) if record is None
                    else asked and point(c["records"][-1]) == record)
-        if answers:
+        if answers and not self.turning_on(c):
             c["let_go"], c["turning"] = True, None
             return
         self.task("fetch_records", chat=chat)
@@ -904,7 +925,9 @@ class Rules:
         if own["status"] != "stopped" or asked:
             own["status"] = "unstarted"
         own["device"], own["seal"] = device, seal
-        own["awaits_note"], own["left_out"], own["adding"] = False, 0, {}
+        if own["awaits_note"]:
+            self.leave_unknown()
+        own["awaits_note"], own["adding"] = False, {}
         own["bad_seals"] = {}
         self.s["keys"] = {}
         self.drop(lambda a: a["type"] in ("new_keys", "register", "fetch_note", "start_list"))
@@ -1000,6 +1023,8 @@ class Rules:
         if g is None:
             return {"type": "no_next_generation"}
         self.own["starting"] = g
+        if self.own["status"] == "waiting":
+            self.leave_unknown()
         self.own["status"] = "unstarted"
         self.own["adding"] = {}
         self.task("new_keys", keep_old=True)
@@ -1283,6 +1308,8 @@ def run_step(rules, step):
         return rules.seen(args["chat"], args["with"])
     if kind == "note_to_write":
         return rules.note()
+    if kind == "note_owed":
+        return rules.note_owed()
     if kind in ("ask_about", "is_app_device", "is_app_device_at", "nobody_can_read"):
         return getattr(rules, kind)(**args)
     return rules.apply(step)

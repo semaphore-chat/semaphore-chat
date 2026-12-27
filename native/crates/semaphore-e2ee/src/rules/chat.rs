@@ -326,8 +326,11 @@ impl State {
             }
             None => self.finishing(entry),
         });
+        // A screen from before "Turn on" was tapped does not take it back.
         if let Some(entry) = self.chats.get_mut(&chat)
             && answers
+            && (!entry.turning.as_ref().is_some_and(|turning| turning.on)
+                || off("stale_while_turning_on"))
         {
             entry.let_go = true;
             entry.turning = None;

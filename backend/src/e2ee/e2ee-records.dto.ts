@@ -27,7 +27,10 @@ export class DmEncryptionDto {
   @ApiProperty({ type: [String] })
   records: string[];
 
-  /** When each of `records` was stored, ISO 8601, in the same order. */
+  /**
+   * When this server stored each of `records`, ISO 8601, in the same order: not when it was
+   * turned on or off, and not promised to rise. Records are ordered by number, never by these.
+   */
   @ApiProperty({ type: [String] })
   times: string[];
 }

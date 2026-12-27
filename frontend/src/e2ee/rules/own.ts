@@ -17,6 +17,7 @@ import {
   tell,
   vouches,
 } from './state';
+import { modeOf } from './chat';
 import { namedRecord } from './header';
 import { claim, contradiction, olderNamed } from './person';
 import {
@@ -199,12 +200,16 @@ export function stand(
           : list.entries.find((item) => item.device === entry.by);
       const byApp = adder === undefined || adder.role === 'app';
       // A list this device started itself has no handover note.
-    if (byApp && entry.by !== me) {
+      if (byApp && entry.by !== me) {
         state.own.awaits_note = true;
         task(state, { type: 'fetch_note' });
+      } else if (entry.by !== me) {
+        // Let in by the recovery key: no note comes, so chats may be unknown.
+        leaveUnknown(state);
       }
       dropTasks(state, (action) => action.type === 'register');
     } else if (removed) {
+      leaveUnknown(state);
       state.own.status = 'unstarted';
       task(state, { type: 'new_keys', keep_old: false });
     } else if (list !== null) {
@@ -267,7 +272,11 @@ function stillListed(
       if (entry.kind === 'add' && entry.by === state.own.device && here) {
         if (entry.role === 'app') {
           const history = mapGet(state.own.adding, device) === true;
-          task(state, { type: 'write_note', device });
+          // A device without its own note has none to hand on: `takeNote`
+          // asks for this one.
+          if (!state.own.awaits_note) {
+            task(state, { type: 'write_note', device });
+          }
           if (history) task(state, { type: 'seal_history', device });
         } else {
           task(state, { type: 'seal_history', device });
@@ -333,8 +342,9 @@ export function keysMade(state: StateData, device: Id, seal: Mark): void {
   if (state.own.status !== 'stopped' || asked) {
     state.own.status = 'unstarted';
   }
+  // What this device does not know stays unknown under new keys.
+  if (state.own.awaits_note) leaveUnknown(state);
   state.own.awaits_note = false;
-  state.own.left_out = 0;
   state.own.adding = newStringMap<boolean>();
   state.own.bad_seals = newStringMap<number>();
   state.keys = newStringMap<KeyUse>();
@@ -486,6 +496,7 @@ export function tapStartOver(
   const next = generation(highest, now, clock);
   if (next === null) return { type: 'no_next_generation' };
   state.own.starting = next;
+  if (state.own.status === 'waiting') leaveUnknown(state);
   state.own.status = 'unstarted';
   state.own.adding = newStringMap<boolean>();
   task(state, { type: 'new_keys', keep_old: true });
@@ -579,6 +590,7 @@ export function badSeal(state: StateData, key: Mark): void {
  */
 export function note(state: StateData): Note {
   const chats: [Id, Id, Point][] = [];
+  let leftOut = state.own.left_out;
   const met = (user: Id): number => mapGet(state.people, user)?.met ?? 0;
   const byContact = (a: number, b: number, x: Id, y: Id): number =>
     b - a || compareCodePoints(x, y);
@@ -603,7 +615,11 @@ export function note(state: StateData): Note {
     } else if (chat.named !== null) {
       point = clonePoint(chat.named);
     }
-    if (point === null) continue;
+    if (point === null) {
+      // Encrypted, with no record to name it by: counted as left out.
+      if (modeOf(state, chat).type !== 'readable') leftOut = bump(leftOut);
+      continue;
+    }
     chats.push([id, chat.with, point]);
   }
   const people: [Id, Head, Head[]][] = [];
@@ -638,12 +654,40 @@ export function note(state: StateData): Note {
       others,
     ]);
   }
-  return { chats, people, left_out: state.own.left_out };
+  return { chats, people, left_out: leftOut };
 }
 
 function keepNewest(heads: Head[]): void {
   const over = Math.max(0, heads.length - MAX_LISTS);
   if (over > 0) heads.splice(0, over);
+}
+
+/** At least one chat is unknown to this device, until a note says otherwise. */
+function leaveUnknown(state: StateData): void {
+  state.own.left_out = Math.max(state.own.left_out, 1);
+}
+
+/** The app devices this one let in that are still on my list. */
+function letIn(state: StateData): Id[] {
+  const list = mine(state);
+  if (list === null) return [];
+  const me = state.own.device;
+  return [...listActive(list).values()]
+    .filter((e) => e.by === me && e.device !== me && e.role === 'app')
+    .map((e) => e.device)
+    .sort(compareCodePoints);
+}
+
+/**
+ * Whether a device let in here waits for a note that this one can't write yet,
+ * for want of its own. Signing out would leave it waiting, so the keys stay.
+ */
+export function noteOwed(state: StateData): boolean {
+  return (
+    state.own.status === 'listed' &&
+    state.own.awaits_note &&
+    letIn(state).length > 0
+  );
 }
 
 /** 2.5, `Note`: a doubt travels in it. */
@@ -652,6 +696,12 @@ export function takeNote(state: StateData, noteFact: NoteFact): void {
   state.own.awaits_note = false;
   state.own.left_out = noteFact.left_out;
   dropTasks(state, (action) => action.type === 'fetch_note');
+  // The notes that waited for this one.
+  if (state.own.status === 'listed') {
+    for (const device of letIn(state)) {
+      task(state, { type: 'write_note', device });
+    }
+  }
   for (const [chatId, withId, record] of noteFact.chats) {
     if (record.number !== 0) {
       chatEntry(state, chatId, withId);

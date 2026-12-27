@@ -65,6 +65,7 @@ export {
   newState,
   nobodyCanRead,
   note,
+  noteOwed,
   opening,
   own,
   person,

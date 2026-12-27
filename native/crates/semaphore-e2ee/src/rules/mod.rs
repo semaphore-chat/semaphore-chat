@@ -15,6 +15,14 @@
 //! passed it. Ids and hashes are the strings they are in JSON. `tests/vectors/rules.json` holds
 //! every implementation to the same cases.
 //!
+//! Two limits of the handover note:
+//!
+//! - `left_out` counts chats. People cut from a full note are not counted: the new device learns
+//!   their lists and doubts from the server and from headers, as for anybody it has not met.
+//! - The order of contact, which decides what a full note cuts, can be moved by others (a header
+//!   shown again, many accounts writing). It decides only what is cut; a cut chat is counted and
+//!   stays held.
+//!
 //! What compiles not:
 //!
 //! ```compile_fail

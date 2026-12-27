@@ -662,6 +662,9 @@ async function runStep(
   if (type === 'note_to_write') {
     return { state, answer: rules.note(state) };
   }
+  if (type === 'note_owed') {
+    return { state, answer: rules.noteOwed(state) };
+  }
   const saved = await saveNoCount(rules.apply(state, eventFromStep(step)));
   return { state: saved.state, answer: saved.value };
 }
@@ -826,7 +829,7 @@ describe('e2ee rules shared cases', () => {
       }
     }
     expect(replayed).toBe(rulesFile.cases.length);
-    expect(replayed).toBe(557);
+    expect(replayed).toBe(574);
     expect(failures.join('\n')).toBe('');
   });
 

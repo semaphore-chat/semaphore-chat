@@ -195,13 +195,19 @@ impl State {
         }
     }
 
-    /// A device that waits for a yes or for its note, or whose note did not fit every chat,
-    /// knows nothing about this chat: it may not be readable.
+    /// A device that waits for a yes or for its note, that is starting a list, or that has
+    /// chats it was never told of, knows nothing about a chat it has not seen on: it may not
+    /// be readable. Records that never turned it on say nothing either.
     pub(super) fn finishing(&self, chat: &Chat) -> bool {
         let unsure = self.own.awaits_note
             || self.own.status == Status::Waiting && !off("finishing_while_waiting")
-            || self.own.left_out > 0 && !off("cut_note_holds");
-        unsure && !chat.was_on && !chat.let_go && chat.records.is_empty()
+            || self.own.left_out > 0 && !off("cut_note_holds")
+            // A person's very first device has no list to know of yet.
+            || self.own.status == Status::Unstarted
+                && self.mine().is_some()
+                && !off("unstarted_with_list_holds");
+        let records = !chat.records.is_empty() && off("off_record_keeps_hold");
+        unsure && !chat.was_on && !chat.let_go && !records
     }
 
     fn turning_on(&self, chat: &str) -> bool {
