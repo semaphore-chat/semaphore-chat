@@ -353,6 +353,28 @@ fn stills_count_from_the_trims_start() {
     assert_eq!(at, [0, 900]);
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn the_worker_runs_below_normal_priority() {
+    let dir = TempDir::new();
+    let recorder = recorder(&dir);
+    push_video(&recorder, &even());
+    let snapshot = Arc::new(recorder.snapshot().unwrap());
+    let nice = || {
+        let stat = std::fs::read_to_string("/proc/thread-self/stat").unwrap();
+        // The 17th field after the name, which may hold spaces.
+        let after = stat.rsplit_once(") ").unwrap().1;
+        after.split(' ').nth(16).unwrap().parse::<i32>().unwrap()
+    };
+    let mine = nice();
+    let (said, heard) = mpsc::channel();
+    let _handle = build(snapshot, 0, 1, move |_| {
+        let _ = said.send(nice());
+    });
+    assert_eq!(heard.recv_timeout(LIMIT).unwrap(), (mine + 10).min(19));
+    assert_eq!(nice(), mine, "only the worker's");
+}
+
 #[test]
 fn missing_share_sound_has_no_loudness() {
     let dir = TempDir::new();

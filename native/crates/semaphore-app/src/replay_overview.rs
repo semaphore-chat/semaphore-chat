@@ -8,6 +8,8 @@
 //!
 //! Each still is the keyframe at or before its moment (they are at most a few seconds apart),
 //! decoded by the player's FFmpeg decoder on one decode thread; the frames between are skipped.
+//! The thread runs below normal priority, so a share's encoder and a call come first.
+//!
 //! The snapshot is held only by the worker: dropping the returned handle cancels at the next
 //! still, without waiting, and the worker then lets the recording's files go.
 
@@ -72,6 +74,7 @@ fn run(
     cancel: Arc<AtomicBool>,
     mut on_update: impl FnMut(ReplayOverviewUpdate),
 ) {
+    lower_priority();
     let Some(last) = last_picture(&snapshot) else {
         finish_loudness(&cancel, &mut on_update, Vec::new());
         return;
@@ -166,6 +169,30 @@ fn finish_loudness(
 ) {
     if !cancel.load(Ordering::Relaxed) {
         on_update(ReplayOverviewUpdate::Loudness(loudness));
+    }
+}
+
+/// Puts the calling thread behind the app's others.
+fn lower_priority() {
+    // On Linux a nice value belongs to the thread that asks.
+    #[cfg(target_os = "linux")]
+    {
+        unsafe extern "C" {
+            fn nice(increment: std::os::raw::c_int) -> std::os::raw::c_int;
+        }
+        // SAFETY: it takes and returns a plain number.
+        unsafe { nice(10) };
+    }
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetCurrentThread() -> *mut std::ffi::c_void;
+            fn SetThreadPriority(thread: *mut std::ffi::c_void, priority: i32) -> i32;
+        }
+        const THREAD_PRIORITY_BELOW_NORMAL: i32 = -1;
+        // SAFETY: the handle is the calling thread's own, which is never closed.
+        unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) };
     }
 }
 
