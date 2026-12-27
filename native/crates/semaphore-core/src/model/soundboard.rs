@@ -1,5 +1,6 @@
 //! W4: a community's soundboard. A press goes to the server, which tells the call to play it
 //! (#1309), or, for an older server or an older client in the call, onto a `soundboard` track.
+//! Entrance sounds are a member's chosen sound for joining a voice channel.
 
 use super::{ErrorView, LoadState};
 
@@ -37,6 +38,32 @@ pub enum SoundboardBlocked {
     ServerMuted,
     /// The room doesn't let me speak (a timeout, or no SPEAK).
     CannotSpeak,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum EntranceState {
+    #[default]
+    Loading,
+    Failed,
+    OldServer,
+    NoRight,
+    NoSounds,
+    Deleted,
+    Ready,
+}
+
+/// `Core::entrance_sound`: the caller's entrance sound choice in one community.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EntranceSoundView {
+    pub community_id: String,
+    pub state: EntranceState,
+    pub sounds: Vec<SoundboardSound>,
+    /// The chosen sound's id, even when the sounds list couldn't load.
+    pub selected: Option<String>,
+    /// The dialog's note, with the community's name.
+    pub note: String,
+    /// Why the last save failed, or the load error while `state` is `Failed`.
+    pub error: Option<ErrorView>,
 }
 
 /// A sound someone in the call is playing, for the badge on their tile.

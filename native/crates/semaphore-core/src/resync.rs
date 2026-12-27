@@ -14,7 +14,7 @@ use crate::commands::messages::{OpenFailure, open_failure};
 use crate::commands::reading::{OPEN_AT_UNREAD_FROM, OPEN_COUNTS_WAIT_MS};
 use crate::commands::{AROUND_LIMIT, Step, Want};
 use crate::lifecycle::ConnectionState;
-use crate::model::{Conversation, Landing, ViewKey};
+use crate::model::{Conversation, Landing, ViewKey, VoiceRoom};
 use crate::platform::CoreError;
 use crate::retry::{CAP_MS, RetryClass};
 use crate::store::{
@@ -55,6 +55,10 @@ const NATIVE_RECONNECT_INVALIDATES: &[&str] = &[
     keys::FRIENDS,
     // Settings changed on another device send no event (keeping your voice out of replays).
     keys::APPEARANCE,
+    // The web refetches its lists after a reconnect; soundboard changes missed in the gap would
+    // otherwise stay until the next sound event.
+    keys::SOUNDBOARD,
+    keys::ENTRANCE_SOUND,
 ];
 
 /// Fetched again at once on reconnect, used or not: no view's read asks for these (the call bar
@@ -135,6 +139,10 @@ impl State {
             .chain(crate::commands::gifs::keys::RECONNECT)
         {
             marked.extend(self.invalidate(&keys::op(op)));
+        }
+        // In a channel's call, the block list says whose entrance sounds are silent.
+        if matches!(self.voice.room, Some(VoiceRoom::Channel { .. })) {
+            self.ensure_query(keys::op(keys::FRIENDS));
         }
         let conversations: Vec<Conversation> = self.windows.keys().cloned().collect();
         let windows = conversations.len();
@@ -279,6 +287,20 @@ impl State {
                 );
                 views
             }
+            keys::SOUNDBOARD => key
+                .segments
+                .get(1)
+                .cloned()
+                .map(|community_id| ViewKey::Soundboard { community_id })
+                .into_iter()
+                .collect(),
+            keys::ENTRANCE_SOUND => key
+                .segments
+                .get(1)
+                .cloned()
+                .map(|community_id| ViewKey::EntranceSound { community_id })
+                .into_iter()
+                .collect(),
             _ => Vec::new(),
         }
     }

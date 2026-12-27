@@ -10,8 +10,16 @@ use semaphore_core::backend::{
 use semaphore_wire::types as wire;
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::collections::VecDeque;
 use std::sync::Mutex;
 use tokio::sync::oneshot;
+
+/// One call's scripted outcome, in call order.
+struct Scripted {
+    gate: Option<oneshot::Receiver<()>>,
+    error: Option<BackendError>,
+    answer: Option<Value>,
+}
 
 #[derive(Default)]
 pub struct W2Fakes {
@@ -23,6 +31,8 @@ pub struct W2Fakes {
     pub always_errors: Mutex<HashMap<&'static str, BackendError>>,
     /// The next call of an operation waits for this.
     pub gates: Mutex<HashMap<&'static str, oneshot::Receiver<()>>>,
+    /// Outcomes queued per call, in call order.
+    scripted: Mutex<HashMap<&'static str, VecDeque<Scripted>>>,
     /// The next call of an operation takes its answer at once, and waits for this to give it.
     pub answer_gates: Mutex<HashMap<&'static str, oneshot::Receiver<()>>>,
     /// Every call, as `operation argument...`.
@@ -47,6 +57,55 @@ impl W2Fakes {
     pub fn hold(&self, op: &'static str) -> oneshot::Sender<()> {
         let (send, receive) = oneshot::channel();
         self.gates.lock().unwrap().insert(op, receive);
+        send
+    }
+
+    /// The next call of `op` in call order answers `value`.
+    pub fn script(&self, op: &'static str, value: Value) {
+        self.scripted
+            .lock()
+            .unwrap()
+            .entry(op)
+            .or_default()
+            .push_back(Scripted {
+                gate: None,
+                error: None,
+                answer: Some(value),
+            });
+    }
+
+    /// The next call of `op` in call order fails with `error`.
+    pub fn script_error(&self, op: &'static str, error: BackendError) {
+        self.scripted
+            .lock()
+            .unwrap()
+            .entry(op)
+            .or_default()
+            .push_back(Scripted {
+                gate: None,
+                error: Some(error),
+                answer: None,
+            });
+    }
+
+    /// The next call of `op` in call order waits for the sender, then fails or answers.
+    pub fn script_held(
+        &self,
+        op: &'static str,
+        error: Option<BackendError>,
+        answer: Option<Value>,
+    ) -> oneshot::Sender<()> {
+        let (send, receive) = oneshot::channel();
+        self.scripted
+            .lock()
+            .unwrap()
+            .entry(op)
+            .or_default()
+            .push_back(Scripted {
+                gate: Some(receive),
+                error,
+                answer,
+            });
         send
     }
 
@@ -79,6 +138,23 @@ impl W2Fakes {
             call.push_str(arg);
         }
         self.calls.lock().unwrap().push(call);
+        let scripted = self
+            .scripted
+            .lock()
+            .unwrap()
+            .get_mut(op)
+            .and_then(VecDeque::pop_front);
+        if let Some(scripted) = scripted {
+            if let Some(gate) = scripted.gate {
+                let _ = gate.await;
+            }
+            if let Some(error) = scripted.error {
+                return Err(error);
+            }
+            if let Some(answer) = scripted.answer {
+                return decoded(answer);
+            }
+        }
         let answered = || self.answers.lock().unwrap().get(op).cloned();
         let held = self.answer_gates.lock().unwrap().remove(op);
         let taken = match held {

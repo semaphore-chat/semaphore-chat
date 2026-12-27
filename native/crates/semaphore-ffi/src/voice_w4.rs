@@ -4,13 +4,13 @@
 use crate::SemaphoreCore;
 use semaphore_core::CoreError;
 use semaphore_core::model::{
-    CaptureRequest, CapturedClip, Clip, ClipDestination, ClipsView, ErrorView, IncomingCallView,
-    JoinFailure, JoinFailureClass, LoadState, MediaDiagnostics, PlayingSoundView, PushedCallRing,
-    QueuedCapture, ReplayClipResult, ReplayMinutes, ReplaySessionView, ReplaySnapshot,
-    ReplaySnapshotResult, ReplayState, ReplayTrim, SendingVideo, ShareTracks, SoundCue,
-    SoundboardBlocked, SoundboardSound, SoundboardView, UserView, VoiceDiagnosticEvent,
-    VoiceDiagnosticsView, VoiceJoinMode, VoiceJoinOptions, VoiceModerationCaps, VoicePreJoinView,
-    VoiceRoom, VoiceStatus,
+    CaptureRequest, CapturedClip, Clip, ClipDestination, ClipsView, EntranceSoundView,
+    EntranceState, ErrorView, IncomingCallView, JoinFailure, JoinFailureClass, LoadState,
+    MediaDiagnostics, PlayingSoundView, PushedCallRing, QueuedCapture, ReplayClipResult,
+    ReplayMinutes, ReplaySessionView, ReplaySnapshot, ReplaySnapshotResult, ReplayState,
+    ReplayTrim, SendingVideo, ShareTracks, SoundCue, SoundboardBlocked, SoundboardSound,
+    SoundboardView, UserView, VoiceDiagnosticEvent, VoiceDiagnosticsView, VoiceJoinMode,
+    VoiceJoinOptions, VoiceModerationCaps, VoicePreJoinView, VoiceRoom, VoiceStatus,
 };
 
 /// A mobile host's way to keep the device awake during a call (iOS `isIdleTimerDisabled` or an
@@ -148,6 +148,27 @@ pub enum SoundboardBlocked {
     Deafened,
     ServerMuted,
     CannotSpeak,
+}
+
+#[uniffi::remote(Enum)]
+pub enum EntranceState {
+    Loading,
+    Failed,
+    OldServer,
+    NoRight,
+    NoSounds,
+    Deleted,
+    Ready,
+}
+
+#[uniffi::remote(Record)]
+pub struct EntranceSoundView {
+    pub community_id: String,
+    pub state: EntranceState,
+    pub sounds: Vec<SoundboardSound>,
+    pub selected: Option<String>,
+    pub note: String,
+    pub error: Option<ErrorView>,
 }
 
 #[uniffi::remote(Record)]
@@ -460,6 +481,40 @@ impl SemaphoreCore {
         self.sync(move |core| core.soundboard_muted().into_iter().collect())
     }
 
+    /// My entrance sound choice in a community.
+    pub fn entrance_sound(&self, community_id: String) -> EntranceSoundView {
+        self.sync(move |core| core.entrance_sound(community_id))
+    }
+
+    /// Picks my entrance sound in a community, or clears it with `None`.
+    pub async fn set_entrance_sound(
+        &self,
+        community_id: String,
+        sound_id: Option<String>,
+    ) -> Result<(), CoreError> {
+        self.run(move |core| async move { core.set_entrance_sound(community_id, sound_id).await })
+            .await
+    }
+
+    /// Whether the entrance sound entry is offered in this community.
+    pub fn has_own_entrance(&self, community_id: String) -> bool {
+        self.sync(move |core| core.has_own_entrance(community_id))
+    }
+
+    /// Forgets why the last entrance sound save failed.
+    pub fn clear_entrance_error(&self, community_id: String) {
+        self.sync(move |core| core.clear_entrance_error(community_id));
+    }
+
+    /// "Play entrance sounds" on this device. On by default.
+    pub fn set_entrance_sounds_on(&self, on: bool) {
+        self.sync(move |core| core.set_entrance_sounds_on(on));
+    }
+
+    pub fn entrance_sounds_on(&self) -> bool {
+        self.sync(move |core| core.entrance_sounds_on())
+    }
+
     pub fn replay_session(&self) -> ReplaySessionView {
         self.sync(move |core| core.replay_session())
     }
@@ -550,8 +605,32 @@ impl SemaphoreCore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use semaphore_core::platform::KeepAwake;
+    use crate::{CoreListener, WallClock};
+    use semaphore_core::platform::{CoreEvent, KeepAwake};
     use std::sync::{Arc, Mutex};
+
+    struct FixedClock;
+    impl WallClock for FixedClock {
+        fn now_ms(&self) -> u64 {
+            1_000
+        }
+    }
+
+    struct Quiet;
+    impl CoreListener for Quiet {
+        fn on_event(&self, _event: CoreEvent) {}
+    }
+
+    #[test]
+    fn the_entrance_switch_and_view_are_exported() {
+        let core = SemaphoreCore::new(Arc::new(FixedClock), Arc::new(Quiet));
+        assert!(core.entrance_sounds_on());
+        core.set_entrance_sounds_on(false);
+        assert!(!core.entrance_sounds_on());
+        let view = core.entrance_sound("comm".into());
+        assert_eq!(view.community_id, "comm");
+        assert_eq!(view.state, EntranceState::Loading);
+    }
 
     #[derive(Default)]
     struct Host(Mutex<Vec<bool>>, bool);

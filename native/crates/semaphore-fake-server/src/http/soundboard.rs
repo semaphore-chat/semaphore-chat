@@ -4,18 +4,19 @@
 //! the carrier is `event` unless the `sound_carrier` control says `track`. Its rate limits aren't
 //! kept: the fake's clock stands still.
 
-use super::{invalid, json_response, typed};
+use super::{bearer_token, invalid, json_response, typed};
 use crate::scenario::{Scenario, entity_uuid};
 use crate::{Inner, StoredFile, lock};
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
-use axum::http::{Method, StatusCode};
+use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use semaphore_wire::types::{
-    PlaySoundboardSoundDto, SoundboardSoundDto, SoundboardSoundPlayedPayloadDto,
-    SoundboardSoundPlayedPayloadDtoCarrier, StopSoundboardSoundDto,
+    EntranceSoundDto, PlaySoundboardSoundDto, SetEntranceSoundDto, SoundboardSoundDto,
+    SoundboardSoundPlayedPayloadDto, SoundboardSoundPlayedPayloadDtoCarrier,
+    StopSoundboardSoundDto,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -26,6 +27,10 @@ pub(super) fn routes() -> Router<Arc<Inner>> {
             "/api/soundboard/community/{communityId}",
             get(list).post(super::community_admin::create_sound),
         )
+        .route(
+            "/api/soundboard/community/{communityId}/entrance",
+            get(get_entrance).put(set_entrance),
+        )
         .route("/api/soundboard/channel/{channelId}/play", post(play))
         .route("/api/soundboard/channel/{channelId}/stop", post(stop))
 }
@@ -34,6 +39,12 @@ pub(super) fn operation_id(method: &Method, route: &str) -> Option<&'static str>
     Some(match (method.as_str(), route) {
         ("GET", "/api/soundboard/community/{communityId}") => {
             "SoundboardController_listCommunitySounds"
+        }
+        ("GET", "/api/soundboard/community/{communityId}/entrance") => {
+            "SoundboardController_getEntranceSound"
+        }
+        ("PUT", "/api/soundboard/community/{communityId}/entrance") => {
+            "SoundboardController_setEntranceSound"
         }
         ("POST", "/api/soundboard/channel/{channelId}/play") => "SoundboardController_playSound",
         ("POST", "/api/soundboard/channel/{channelId}/stop") => "SoundboardController_stopSound",
@@ -164,6 +175,99 @@ async fn list(State(inner): State<Arc<Inner>>, Path(community_id): Path<String>)
 pub(crate) fn listed(inner: &Inner, community_id: &str) -> Vec<SoundboardSoundDto> {
     let sounds = sounds_of(&inner.scenario, community_id).unwrap_or_default();
     crate::admin::sounds(inner, community_id, sounds)
+}
+
+/// `GET /soundboard/community/{communityId}/entrance`: the caller's own choice.
+async fn get_entrance(
+    State(inner): State<Arc<Inner>>,
+    headers: HeaderMap,
+    Path(community_id): Path<String>,
+) -> Response {
+    if inner.scenario.community(&community_id).is_none() {
+        return inner.error(404, "NOT_FOUND", "Community not found", false);
+    }
+    let user = inner.user_of(bearer_token(&headers));
+    let sounds = listed(&inner, &community_id);
+    let stored = lock(&inner.admin)
+        .entrance_sounds
+        .get(&(community_id.clone(), user))
+        .cloned();
+    let dto = match stored {
+        Some(id) if sounds.iter().any(|sound| sound.id == id) => EntranceSoundDto {
+            community_id,
+            sound_id: Some(id),
+            sound_deleted: false,
+        },
+        Some(_) => EntranceSoundDto {
+            community_id,
+            sound_id: None,
+            sound_deleted: true,
+        },
+        None => EntranceSoundDto {
+            community_id,
+            sound_id: None,
+            sound_deleted: false,
+        },
+    };
+    json_response(
+        StatusCode::OK,
+        serde_json::to_value(dto).expect("dto serializes"),
+    )
+}
+
+/// `PUT /soundboard/community/{communityId}/entrance`: pick a sound, or clear it with null.
+async fn set_entrance(
+    State(inner): State<Arc<Inner>>,
+    headers: HeaderMap,
+    Path(community_id): Path<String>,
+    body: Bytes,
+) -> Response {
+    if inner.scenario.community(&community_id).is_none() {
+        return inner.error(404, "NOT_FOUND", "Community not found", false);
+    }
+    let user = inner.user_of(bearer_token(&headers));
+    let Ok(dto) = typed::<SetEntranceSoundDto>(&body) else {
+        return inner.error(400, "BAD_REQUEST", "soundId must be a UUID or null", false);
+    };
+    let dto = match dto.sound_id.map(|id| id.to_string()) {
+        Some(sound_id) => {
+            if !crate::rbac::allows(&inner, &user, &community_id, "READ_SOUNDBOARD_SOUND") {
+                return inner.error(
+                    403,
+                    "FORBIDDEN",
+                    "You cannot use the soundboard in this community",
+                    false,
+                );
+            }
+            if !listed(&inner, &community_id)
+                .iter()
+                .any(|sound| sound.id == sound_id)
+            {
+                return inner.error(404, "NOT_FOUND", "Soundboard sound not found", false);
+            }
+            lock(&inner.admin)
+                .entrance_sounds
+                .insert((community_id.clone(), user.clone()), sound_id.clone());
+            EntranceSoundDto {
+                community_id,
+                sound_id: Some(sound_id),
+                sound_deleted: false,
+            }
+        }
+        None => {
+            lock(&inner.admin)
+                .entrance_sounds
+                .remove(&(community_id.clone(), user.clone()));
+            EntranceSoundDto {
+                community_id,
+                sound_id: None,
+                sound_deleted: false,
+            }
+        }
+    };
+    let payload = serde_json::to_value(dto).expect("dto serializes");
+    inner.emit_to_user(&user, "entranceSoundUpdated", payload.clone());
+    json_response(StatusCode::OK, payload)
 }
 
 /// My listing in the channel's call, if I'm in it.
