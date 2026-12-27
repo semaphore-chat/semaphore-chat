@@ -470,7 +470,8 @@ cd /app/frontend && bash scripts/media/capture.sh'
 
 # Bump when ensure_ladle's container changes, so an existing one is replaced.
 # 2: /app/node_modules is a volume (for `browser`), the watcher polls.
-LADLE_VERSION=2
+# 3: the e2ee vector files are mounted for the format-vector story.
+LADLE_VERSION=3
 
 # ensure_ladle: start (or reuse) <ticket>-ladle serving this checkout's Ladle
 # on 127.0.0.1:61000 and wait until it answers. Sets IMAGE to the frontend
@@ -504,6 +505,7 @@ ensure_ladle() {
   ensure_service ladle "$IMAGE" \
     --label "$LABEL.ladle=$LADLE_VERSION" -e LADLE_WATCH_POLL=1 \
     -v "$ROOT/frontend:/app/frontend" -v "$ROOT/shared:/app/shared" \
+    -v "$ROOT/native/crates/semaphore-e2ee/tests:/app/native/crates/semaphore-e2ee/tests:ro" \
     -v /app/node_modules -v /app/frontend/node_modules -v /app/shared/node_modules -v "$ROOT/backend:/spec:ro" \
     -w /app/frontend \
     -- pnpm exec ladle serve --host 127.0.0.1 --port 61000
