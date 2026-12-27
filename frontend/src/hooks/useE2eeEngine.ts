@@ -8,11 +8,10 @@ import {
   e2eeReconnected,
   e2eeRecordsChanged,
   e2eeResume,
-  resetE2eeNeed,
-  setE2eeNeed,
   startE2ee,
   type KeptChats,
 } from '../e2ee/device';
+import { resetE2eeNeed, setE2eeNeed } from '../e2ee/device/need';
 import { useServerEvent } from '../socket-hub/useServerEvent';
 import { getAccessTokenUserId } from '../utils/tokenService';
 import { useSocket } from './useSocket';

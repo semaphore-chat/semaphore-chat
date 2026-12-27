@@ -21,7 +21,7 @@ import { ThemeProvider, useTheme, type ThemeMode } from '../src/contexts/ThemeCo
 // which the desktop community rail and other full-height panes size from —
 // without it they collapse to their content height.
 import '../src/index.css';
-import { setE2eeNeedDefault } from '../src/e2ee/device';
+import { setE2eeNeedDefault } from '../src/e2ee/device/need';
 
 // Stories mount no encryption engine: DMs send as with encrypted chats off.
 setE2eeNeedDefault('none');

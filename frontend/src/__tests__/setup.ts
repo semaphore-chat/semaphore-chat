@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest';
 import { cleanup, configure } from '@testing-library/react';
 import { beforeAll, afterEach, afterAll } from 'vitest';
-import { setE2eeNeedDefault } from '../e2ee/device';
+import { setE2eeNeedDefault } from '../e2ee/device/need';
 import { server } from './msw/server';
 import { expectNoUnplannedRequests, onUnplanned, watchRequests } from './msw/unplannedRequests';
 

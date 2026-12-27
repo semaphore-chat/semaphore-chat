@@ -54,9 +54,9 @@ function writePayload(leave: Release | ReadableLeave, body: DmBody): DmBody {
 
 type SdkResult = { data?: unknown; error?: unknown; response?: Response };
 
-/** `user` is whose chat it is: nothing is written with the token of another account. */
-async function rest(user: string, send: (signal: AbortSignal) => Promise<SdkResult>): Promise<PostReply> {
-  if (getAccessTokenUserId() !== user) return unanswered;
+/** `user` is whose chat it is: nothing is written with the token of another account. Null: as whoever is signed in. */
+async function rest(user: string | null, send: (signal: AbortSignal) => Promise<SdkResult>): Promise<PostReply> {
+  if (user !== null && getAccessTokenUserId() !== user) return unanswered;
   try {
     const { data, error, response } = await send(AbortSignal.timeout(POST_MS));
     if (response?.ok) return { ok: true, message: data as MessageDto };
@@ -120,7 +120,8 @@ export function editDm(
     payload.kind === 'sealed'
       ? { sealed: payload.bytes }
       : { spans: spanDtos(payload.spans), ...(attachments ? { attachments: [...attachments] } : {}) };
-  return rest(target.user, (signal) =>
+  // Where no gate runs, the edit goes as any request of the app does
+  return rest(leave instanceof ReadableLeave ? null : target.user, (signal) =>
     messagesControllerUpdate({ path: { id: target.message }, body: update, signal }),
   );
 }

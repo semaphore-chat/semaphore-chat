@@ -10,7 +10,8 @@
  */
 import { e2ee } from '@semaphore-chat/shared';
 import type { Socket } from 'socket.io-client';
-import { e2eeDrop, e2eeOpenChat, e2eeSend, getE2eeNeed, getE2eeSnapshot, subscribeE2ee, type E2eeSnapshot } from '../../e2ee/device';
+import { e2eeDrop, e2eeOpenChat, e2eeSend, getE2eeSnapshot, subscribeE2ee, type E2eeSnapshot } from '../../e2ee/device';
+import { getE2eeNeed } from '../../e2ee/device/need';
 import type { SendBlocked, SendRequest } from '../../e2ee/chat/outbox';
 import { openMessages } from '../../e2ee/chat/opener';
 import { openedOf } from '../../e2ee/chat/openedStore';
