@@ -39,7 +39,9 @@ describe('Password sign-in notice and limit (e2e)', () => {
     signIn(username, deviceId).expect(200);
 
   const notices = () =>
-    told.mock.calls.filter((call) => call[2] === ServerEvents.DESKTOP_SIGN_IN);
+    (told.mock.calls as unknown[][]).filter(
+      (call) => call[2] === ServerEvents.DESKTOP_SIGN_IN,
+    );
 
   beforeAll(async () => {
     app = await createE2eApp({
