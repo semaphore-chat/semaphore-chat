@@ -161,10 +161,12 @@ describe('a browser that keeps chats', () => {
     const hook = renderHook(() => useE2eeEngine());
     await waitFor(() => expect(getE2eeSnapshot().phase).toBe('unreadable'));
     user.id = '22222222-2222-4222-8222-222222222222';
+    locked.mockClear();
     hook.rerender();
     await waitFor(() => expect(getE2eeSnapshot().phase).toBe('off'));
     await new Promise((resolve) => setTimeout(resolve, 30));
-    expect(getE2eeSnapshot().phase).toBe('off');
+    // No engine was started for them before the look
+    expect(locked).not.toHaveBeenCalled();
     user.id = USER;
     hook.unmount();
   });

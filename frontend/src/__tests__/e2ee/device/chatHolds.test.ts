@@ -22,7 +22,7 @@ import {
 } from '../../../e2ee/device/chatTasks';
 import { MAX_OPEN_CHATS, type DeviceEngine, type EngineDeps } from '../../../e2ee/device/engine';
 import { ListBook } from '../../../e2ee/device/lists';
-import { chat as chatOf, load, todo, type State } from '../../../e2ee/rules';
+import { chat as chatOf, load, person as personOf, todo, type State } from '../../../e2ee/rules';
 import { lists, mine as myList, on as onRecord, pats, step } from '../rulesSetup';
 import * as rules from '../../../e2ee/rules';
 import {
@@ -300,7 +300,10 @@ describe('the writer of a header', () => {
     await eventually(() => server.count('lists') > before);
     await a.cancelTurn(CHAT_2, OTHER_USER);
     await wait(30);
-    expect((await held(mine))?.was_on ?? false).toBe(false);
+    const { state } = await stored(mine);
+    expect(chatOf(state, CHAT)?.was_on ?? false).toBe(false);
+    // Nor did the rules hear of the writer
+    expect(personOf(state, OTHER_USER)?.met ?? 0).toBe(0);
   }
 
   it('can not be a recovery key, whose head is known or not', async () => {
@@ -349,6 +352,18 @@ describe('read since this connection began', () => {
     await eventually(() => view(a)?.checked === true);
   });
 
+  it('is not so after a reconnect until read again', async () => {
+    const { a } = await opened();
+    const read = gate();
+    const before = server.count('records');
+    server.after.set('records', () => read.shut);
+    a.reconnected();
+    await eventually(() => server.count('records') === before + 1);
+    expect(view(a)!.checked).toBe(false);
+    read.open();
+    await eventually(() => view(a)?.checked === true);
+  });
+
   it('is not so by an answer from before a reconnect', async () => {
     const { a } = await opened();
     const first = gate();
@@ -386,15 +401,19 @@ describe('read since this connection began', () => {
   it('is not so while the answer could not be stored', async () => {
     const { a, mine } = await both({ pauses: [5] });
     await turnOn(a);
-    a.reconnected();
+    a.recordsChanged(CHAT);
     await eventually(() => view(a)?.checked === true);
     const later = gate();
-    const put = vi.spyOn(mine.store, 'put').mockRejectedValue(new Error('quota'));
+    let put: ReturnType<typeof vi.spyOn> | undefined;
+    // The store fails from the moment the next records are answered
+    server.after.set('records', async () => {
+      put = vi.spyOn(mine.store, 'put').mockRejectedValue(new Error('quota'));
+    });
     server.records.delete(CHAT);
     a.recordsChanged(CHAT);
-    await eventually(() => put.mock.calls.length >= 3);
+    await eventually(() => (put?.mock.calls.length ?? 0) >= 3);
     server.after.set('records', () => later.shut);
-    put.mockRestore();
+    put!.mockRestore();
     a.nudge();
     await wait(60);
     expect(view(a)!.checked).toBe(false);
