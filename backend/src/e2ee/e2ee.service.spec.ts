@@ -657,4 +657,17 @@ describe('E2eeService', () => {
       });
     });
   });
+
+  it('announces a handover note to the user only, and never throws', () => {
+    service.announceHandover('user-1', 'device-1');
+    expect(websocketService.sendToRoom).toHaveBeenCalledWith(
+      'user:user-1',
+      ServerEvents.E2EE_DEVICE_ADDED,
+      { deviceId: 'device-1' },
+    );
+    websocketService.sendToRoom.mockImplementation(() => {
+      throw new Error('no sockets');
+    });
+    expect(() => service.announceHandover('user-1', 'device-1')).not.toThrow();
+  });
 });

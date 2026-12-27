@@ -234,6 +234,8 @@ describe('new keys', () => {
 describe('what the server gives and can not be read', () => {
   it('a note is asked for again only when something is new', async () => {
     const { a, b, device } = await pair();
+    // The good note must not be read yet
+    server.told.clear();
     await yes(a, device, false);
     await eventually(() => server.notes.has(device));
     const good = server.notes.get(device)!;
@@ -287,6 +289,8 @@ describe('what the server gives and can not be read', () => {
 
   it('a task that throws every time ends after the pauses', async () => {
     const { a, b, device } = await pair();
+    // The good note must not be read yet
+    server.told.clear();
     await yes(a, device, false);
     await eventually(() => server.notes.has(device));
     server.after.set('getNote', async () => {
@@ -461,6 +465,26 @@ describe('a friend whose lists could not be read', () => {
     await wait(30);
     engine.nudge();
     await eventually(() => server.count('lists') === 2);
+  });
+});
+
+describe('a note stored long after the device was added', () => {
+  it('is read when the server says so, also after the last try', async () => {
+    let letGo!: () => void;
+    const held = new Promise<void>((resolve) => (letGo = resolve));
+    server.after.set('addEntries', () => held);
+    const both = await pair();
+    await yes(both.a, both.device, false);
+    await eventually(() => server.newest()!.entries.length === 2);
+    both.b.nudge();
+    await until(both.b, listed);
+    await eventually(() => server.count('getNote') >= 4);
+    await wait(30);
+    const asked = server.count('getNote');
+    await wait(30);
+    expect(server.count('getNote')).toBe(asked);
+    letGo();
+    await eventually(async () => !own((await stored(both.second)).state).awaits_note);
   });
 });
 

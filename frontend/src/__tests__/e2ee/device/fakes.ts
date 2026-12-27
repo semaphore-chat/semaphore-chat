@@ -39,6 +39,8 @@ export class FakeServer {
   faults = new Map<string, Reply<never>[]>();
   /** Run after the server did the work of a call and before it answers. */
   after = new Map<string, () => Promise<void>>();
+  /** The tabs that hear the server's events. */
+  readonly told = new Set<DeviceEngine>();
   private nextSession = 0;
 
   signIn(user = USER): string {
@@ -110,6 +112,7 @@ export class FakeServer {
       putNote: (device, note) =>
         call('putNote', async () => {
           this.notes.set(device, note);
+          for (const engine of this.told) engine.nudge();
           return ok({});
         }),
       sessions: () =>
@@ -266,6 +269,7 @@ export class Browser {
       ...deps,
     });
     this.engines.push(engine);
+    this.server.told.add(engine);
     engine.start();
     return engine;
   }
