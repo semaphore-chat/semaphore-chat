@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use semaphore_core::model::{E2eePhase, E2eeView};
+use semaphore_core::model::{E2eeAnswer, E2eePhase, E2eeSignOut, E2eeView};
 use semaphore_core::platform::{Clock, CoreError, CoreEvent, EventSink, SecretStore};
 use semaphore_fake_server::{FakeServer, Record, ScenarioSource};
 use semaphore_net::{ClientInfo, ServerAt, ServerStack, Shared, open_server};
@@ -183,4 +183,62 @@ async fn a_lost_answer_to_any_call_ends_in_one_list_with_the_same_keys() {
         }
         app.end();
     }
+}
+
+/// Waits until the view satisfies `wanted`.
+async fn view(app: &App, what: &str, wanted: impl Fn(&E2eeView) -> bool) -> E2eeView {
+    let mut view = app.stack.core().e2ee_changes();
+    tokio::time::timeout(Duration::from_secs(30), view.wait_for(|view| wanted(view)))
+        .await
+        .unwrap_or_else(|_| panic!("never: {what}, at {:?}", app.stack.core().e2ee()))
+        .unwrap()
+        .clone()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_second_device_is_let_in_takes_its_note_and_signs_out() {
+    let server = server().await;
+    let first = App::start(&server).await;
+    first.phase(E2eePhase::Listed).await;
+    let second = App::start(&server).await;
+    second.phase(E2eePhase::Waiting).await;
+
+    let waiting = view(&first, "asked", |view| {
+        view.waiting.first().is_some_and(|w| w.name.is_some())
+    })
+    .await
+    .waiting[0]
+        .clone();
+    let answer = first
+        .stack
+        .core()
+        .e2ee_yes(waiting.id.clone(), waiting.shown, false)
+        .await;
+    assert_eq!(answer, E2eeAnswer::Taken);
+
+    let listed = second.phase(E2eePhase::Listed).await;
+    assert_eq!(listed.devices.len(), 2);
+    view(&first, "both listed", |view| view.devices.len() == 2).await;
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while asked(&server, "E2eeKeysController_getHandover")
+            .iter()
+            .all(|status| *status != 200)
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the note arrives");
+    assert_eq!(asked(&server, "E2eeKeysController_putHandover"), [200]);
+    assert!(second.secrets.keys().is_some());
+
+    let answer = second.stack.core().e2ee_sign_out(E2eeSignOut::Ask).await;
+    assert_eq!(answer, E2eeAnswer::Taken);
+    assert!(second.secrets.keys().is_none());
+    view(&first, "one left", |view| view.devices.len() == 1).await;
+    let answer = first.stack.core().e2ee_sign_out(E2eeSignOut::Ask).await;
+    assert_eq!(answer, E2eeAnswer::LastDevice);
+    assert!(first.secrets.keys().is_some());
+    second.end();
+    first.end();
 }

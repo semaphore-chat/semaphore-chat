@@ -9,6 +9,66 @@ pub struct E2eeView {
     pub device_id: Option<String>,
     /// The devices on my list.
     pub devices: Vec<E2eeDevice>,
+    /// Devices of mine that wait for a yes or a no from this one.
+    pub waiting: Vec<E2eeWaiting>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct E2eeWaiting {
+    pub id: String,
+    pub session_id: Option<String>,
+    /// The session's device name, once the server has said.
+    pub name: Option<String>,
+    pub signed_in_at_ms: Option<u64>,
+    pub ask: E2eeAsk,
+    /// Which keys this entry stands for: a yes hands it back.
+    pub shown: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum E2eeAsk {
+    Ask,
+    /// There is no room for another device.
+    Full,
+    /// My own list is in doubt: new devices have to wait.
+    Doubt,
+}
+
+/// The choice made when signing out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum E2eeSignOut {
+    /// "Sign out", before any question.
+    Ask,
+    /// "Sign out and keep this device's keys".
+    Keep,
+    /// "Sign out and delete them".
+    Delete,
+}
+
+/// How a tap went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum E2eeAnswer {
+    Taken,
+    /// What the person saw is no longer so.
+    Stale,
+    Doubt,
+    Full,
+    Failed,
+    /// Begun and not ended yet; the view says how it went.
+    Underway,
+    /// Signing out: nothing was changed, ask which way.
+    LastDevice,
+    /// Signing out: older messages are still to be sent; nothing was changed, ask which way.
+    SendingHistory,
+    /// Signing out: sign out, this device keeps its keys and stays on the list.
+    KeptKeys,
+    /// Start over needs the password; `warn` if older messages would be lost.
+    NeedsProof {
+        warn: bool,
+    },
+    WrongPassword,
+    /// This device's clock and the server's are more than a day apart.
+    ClockWrong,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

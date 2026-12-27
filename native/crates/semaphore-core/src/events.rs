@@ -1313,8 +1313,8 @@ impl State {
             }
             // Encrypted DMs: the device engine reads its devices and lists again.
             ServerEvent::E2eeDeviceAdded(_)
-            | ServerEvent::E2eeDeviceWaiting(_)
-            | ServerEvent::E2eeListChanged(_) => self.e2ee.nudge(),
+            | ServerEvent::E2eeDeviceWaiting(_) => self.e2ee.nudge(),
+            ServerEvent::E2eeListChanged(event) => self.e2ee.list_changed(&event.user_id),
             ServerEvent::DmEncryptionChanged(_) => {}
             // My entrance sound choice changed on another device: read it again.
             ServerEvent::EntranceSoundUpdated(event) => {

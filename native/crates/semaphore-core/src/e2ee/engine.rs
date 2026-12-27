@@ -9,16 +9,20 @@
 //! the state as it is then. Ending a run drops it where it is: the order of the writes makes any
 //! stop safe, and a file write that has begun finishes by itself.
 //!
+//! - `devices`: my other devices. Who waits, letting one in, notes, sessions, leaving.
+//! - `taps`: what a person tapped. One at a time; a call under way for a task is given up for it,
+//!   which is as if its answer were lost.
+//!
 //! Never logged: keys, the state, ids, names.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::future::{Future, pending, poll_fn};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::Poll;
 use std::time::Duration;
 
-use semaphore_e2ee::rules::{Action, Event, ListFact, State, Status, StoppedBy, Task};
+use semaphore_e2ee::rules::{Action, Answer, Event, ListFact, State, Status, StoppedBy, Task};
 use semaphore_e2ee::{List, Outcome, Role, SessionId, UserId, base64url, from_base64url};
 use semaphore_wire::types as wire;
 use serde_json::{Value, json};
@@ -28,6 +32,7 @@ use tokio::time::{Instant, sleep_until, timeout};
 use super::Counts;
 use super::account::{self, Device, Opening, Pair, Plan, Registered, Stop};
 use super::store::{Account, E2eeAccountStore, E2eeStore, ExecuteError, StoreError, execute};
+use super::tap::{Tapped, Taps};
 use crate::Core;
 use crate::backend::{Backend, E2eeCallError, E2eeSession};
 use crate::lifecycle::ConnectionState;
@@ -37,6 +42,11 @@ use crate::model::{E2eeDevice, E2eePhase, E2eeStopped, E2eeUnavailable, E2eeView
 const PAUSES: [u64; 6] = [1, 2, 5, 15, 60, 300];
 /// The longest one call to the server may take.
 const CALL_LIMIT: Duration = Duration::from_secs(45);
+
+mod devices;
+mod taps;
+
+use devices::{Session, Waiting};
 
 type Pending<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 
@@ -54,6 +64,7 @@ enum RetryKey {
     Open,
     Sync,
     SignIn,
+    Sessions,
     Task(u64),
 }
 
@@ -112,15 +123,20 @@ fn waits_for(task: &Action, other: &Action) -> bool {
 }
 
 /// Whether this engine carries such a task out; the others stay in the list.
-fn has_runner(action: &Action, own: &str) -> bool {
+fn has_runner(action: &Action) -> bool {
     match action {
         Action::FetchLists { .. }
         | Action::Register { .. }
         | Action::NewKeys { .. }
+        | Action::FetchNote
+        | Action::AddEntry { .. }
+        | Action::WriteNote { .. }
+        | Action::RemoveSelf
+        | Action::EndSession { .. }
         | Action::DeleteKeys
         | Action::DeleteState => true,
+        // Starting over is carried out by its tap only.
         Action::StartList { proof, .. } => !proof,
-        Action::EndSession { device } => device == own,
         _ => false,
     }
 }
@@ -132,6 +148,9 @@ fn kind(action: &Action) -> &'static str {
         Action::Register { .. } => "register",
         Action::StartList { .. } => "start_list",
         Action::EndSession { .. } => "end_session",
+        Action::AddEntry { .. } => "add_entry",
+        Action::WriteNote { .. } => "write_note",
+        Action::FetchNote => "fetch_note",
         _ => "other",
     }
 }
@@ -160,6 +179,49 @@ fn refusal(error: &E2eeCallError) -> Refusal {
 
 /// What a call to the server brought.
 enum Answered {
+    Sessions(Result<Vec<wire::SessionInfoDto>, E2eeCallError>),
+    /// Another user's lists, after the server said they changed.
+    Other {
+        user: String,
+        result: Result<Vec<wire::EeDeviceListDto>, E2eeCallError>,
+    },
+    /// My devices and the live sessions, read before a list is added to.
+    AddLook {
+        task: u64,
+        device: String,
+        result: Result<(wire::EeMeResponseDto, Vec<wire::SessionInfoDto>), E2eeCallError>,
+    },
+    /// An entry was sent.
+    Added {
+        task: u64,
+        result: Result<(), E2eeCallError>,
+    },
+    NoteLook {
+        task: u64,
+        device: String,
+        result: Result<wire::EeMeResponseDto, E2eeCallError>,
+    },
+    Noted {
+        task: u64,
+        result: Result<(), E2eeCallError>,
+    },
+    Note {
+        task: u64,
+        result: Result<wire::EeHandoverDto, E2eeCallError>,
+    },
+    RemoveLook {
+        task: u64,
+        result: Result<wire::EeMeResponseDto, E2eeCallError>,
+    },
+    Removed {
+        task: u64,
+        result: Result<(), E2eeCallError>,
+    },
+    /// Another device's session was ended.
+    OtherEnded {
+        task: u64,
+        result: Result<(), E2eeCallError>,
+    },
     Me(Result<wire::EeMeResponseDto, E2eeCallError>),
     Lists {
         task: u64,
@@ -186,6 +248,17 @@ impl Answered {
     fn session_changed(&self) -> bool {
         let error = match self {
             Self::Me(result) => result.as_ref().err(),
+            Self::Sessions(result) => result.as_ref().err(),
+            Self::Other { result, .. } => result.as_ref().err(),
+            Self::AddLook { result, .. } => result.as_ref().err(),
+            Self::NoteLook { result, .. } | Self::RemoveLook { result, .. } => {
+                result.as_ref().err()
+            }
+            Self::Note { result, .. } => result.as_ref().err(),
+            Self::Added { result, .. }
+            | Self::Noted { result, .. }
+            | Self::Removed { result, .. }
+            | Self::OtherEnded { result, .. } => result.as_ref().err(),
             Self::Lists { result, .. } => result.as_ref().err(),
             Self::Registered { result, .. }
             | Self::Created { result, .. }
@@ -285,6 +358,22 @@ fn mark(list: &List) -> Option<String> {
 }
 
 /// One account's run.
+/// While this lives, taps reach the run.
+struct TapWay<'a>(&'a Core);
+
+impl<'a> TapWay<'a> {
+    fn open(core: &'a Core, taps: Taps) -> Self {
+        core.read(|state| state.e2ee.set_taps(Some(taps)));
+        Self(core)
+    }
+}
+
+impl Drop for TapWay<'_> {
+    fn drop(&mut self) {
+        self.0.read(|state| state.e2ee.set_taps(None));
+    }
+}
+
 struct Run<'a> {
     core: &'a Core,
     backend: Arc<dyn Backend>,
@@ -295,6 +384,9 @@ struct Run<'a> {
     ended: &'a mut Option<String>,
     signals: watch::Receiver<Counts>,
     nudges: u64,
+    asked_again: u64,
+    taps: tokio::sync::mpsc::UnboundedReceiver<Tapped>,
+    _way: TapWay<'a>,
 
     device: Option<Device>,
     /// The secret has not answered yet: `device` is the file's state without keys.
@@ -309,6 +401,21 @@ struct Run<'a> {
     lists: Vec<List>,
     /// The session of each of my devices, as the server last said.
     sessions: HashMap<String, Option<String>>,
+    /// The newest reading of my devices: those waiting, and the server's `sealed`.
+    waiting: Vec<Waiting>,
+    sealed: bool,
+    /// The server's time at that reading, in seconds.
+    server_now: u64,
+    /// The signed-in sessions, once asked.
+    live: Option<HashMap<String, Session>>,
+    need_sessions: bool,
+    /// The consent each yes was given for.
+    shown: HashMap<String, String>,
+    /// Other users whose lists are to be read again, and those where that did not work.
+    others: BTreeSet<String>,
+    unread: BTreeSet<String>,
+    /// A start-over's tap is under way, so reading the server does not end it.
+    starting_over: bool,
     need_sync: bool,
     sign_in_refused: bool,
     /// The server answered that it has no encrypted chats.
@@ -321,12 +428,25 @@ struct Run<'a> {
 impl Run<'_> {
     async fn run(mut self) {
         while !self.off {
-            let nudges = self.signals.borrow_and_update().nudges;
-            if nudges != self.nudges {
-                self.nudges = nudges;
+            let counts = *self.signals.borrow_and_update();
+            if counts.nudges != self.nudges {
+                self.nudges = counts.nudges;
                 self.need_sync = true;
                 self.sign_in_refused = false;
                 self.retries = Retries::default();
+                let changed = self.core.read(|state| state.e2ee.take_changed());
+                self.others.extend(std::mem::take(&mut self.unread));
+                let me = self.who.user();
+                self.others
+                    .extend(changed.into_iter().filter(|user| user != me));
+            }
+            if counts.retries != self.asked_again {
+                self.asked_again = counts.retries;
+                self.secret_off = false;
+                // A locked store is opened anew, which asks it again.
+                if matches!(self.held, Some(Stop::KeysUnreadable(_))) {
+                    self.forget();
+                }
             }
             let suspended = self
                 .core
@@ -342,6 +462,7 @@ impl Run<'_> {
             tokio::select! {
                 brought = finished(&mut self.server) => self.apply_answer(brought).await,
                 brought = finished(&mut self.secret) => self.apply_kept(brought).await,
+                Some(tapped) = self.taps.recv() => self.tapped(tapped).await,
                 changed = self.signals.changed() => if changed.is_err() {
                     return;
                 },
@@ -359,6 +480,9 @@ impl Run<'_> {
         self.held = None;
         self.lists.clear();
         self.sessions.clear();
+        self.waiting.clear();
+        self.live = None;
+        self.need_sessions = false;
         self.server = None;
         self.secret = None;
     }
@@ -392,16 +516,19 @@ impl Run<'_> {
 
     /// Applies an event to the newest state and stores it. False if nothing was stored.
     async fn change(&mut self, event: Event) -> bool {
-        let Some(mut next) = self.device.clone() else {
-            return false;
-        };
-        let _answer = next.apply(event);
-        let stored = self.commit(account::save(next)).await;
-        if stored {
-            // Only now: what fails again and again has to reach the end of its pauses.
-            self.retries.done(RetryKey::Open);
+        self.answer_to(event).await.is_some()
+    }
+
+    /// [`Self::change`], with the rules' answer to a tap.
+    async fn answer_to(&mut self, event: Event) -> Option<Answer> {
+        let mut next = self.device.clone()?;
+        let answer = next.apply(event);
+        if !self.commit(account::save(next)).await {
+            return None;
         }
-        stored
+        // Only now: what fails again and again has to reach the end of its pauses.
+        self.retries.done(RetryKey::Open);
+        Some(answer)
     }
 
     /// Writes a plan that goes to the secret store, which may wait for its user.
@@ -563,9 +690,12 @@ impl Run<'_> {
         if self.server.is_none() && self.register_after_sign_in() {
             return false;
         }
+        if self.server.is_none() && self.read_beside() {
+            return false;
+        }
         let todo: Vec<Task> = device_todo(&self.device)
             .iter()
-            .filter(|task| has_runner(&task.action, &own))
+            .filter(|task| has_runner(&task.action))
             .cloned()
             .collect();
         for task in &todo {
@@ -620,6 +750,21 @@ impl Run<'_> {
                     } else {
                         self.register(Some(task.id), None);
                     }
+                }
+                Action::FetchNote if self.server.is_none() && self.keys_usable() => {
+                    self.fetch_note(task.id);
+                }
+                Action::AddEntry { device } if self.server.is_none() && self.keys_usable() => {
+                    self.look_to_add(task.id, device.clone());
+                }
+                Action::WriteNote { device } if self.server.is_none() && self.keys_usable() => {
+                    self.look_to_note(task.id, device.clone());
+                }
+                Action::RemoveSelf if self.server.is_none() && self.keys_usable() => {
+                    self.look_to_leave(task.id);
+                }
+                Action::EndSession { device } if self.server.is_none() && *device != own => {
+                    self.end_other(task.id, device.clone());
                 }
                 Action::EndSession { .. } if self.server.is_none() => {
                     let session = &self.key.session.session;
@@ -790,9 +935,11 @@ impl Run<'_> {
         self.server = Some(Box::pin(async move {
             let call = backend.e2ee_end_session(&session, session.session.clone());
             let result = match answered(call).await {
-                Ok(_)
-                | Err(E2eeCallError::Failed {
-                    status: Some(404), ..
+                Ok(_) => Ok(()),
+                // A session that was ended already, its answer lost, is refused from then on.
+                Err(E2eeCallError::Failed {
+                    status: Some(401 | 404),
+                    ..
                 }) => Ok(()),
                 Err(error) => Err(error),
             };
@@ -808,7 +955,9 @@ impl Run<'_> {
             self.core.read(|state| state.e2ee.wake());
         }
         match answered {
-            Answered::Me(Ok(me)) => self.synced(me).await,
+            Answered::Me(Ok(me)) => {
+                self.synced(me).await;
+            }
             Answered::Me(Err(error)) => {
                 self.need_sync = true;
                 if let Refusal::Off = refusal(&error) {
@@ -817,8 +966,54 @@ impl Run<'_> {
                     self.retries.fail(RetryKey::Sync);
                 }
             }
+            Answered::Sessions(result) => self.read_sessions(result),
+            Answered::Other { user, result } => match result {
+                Ok(rows) => {
+                    self.listed(None, user, rows).await;
+                }
+                Err(_) => {
+                    self.unread.insert(user);
+                }
+            },
+            Answered::AddLook {
+                task,
+                device,
+                result,
+            } => match result {
+                Ok((me, sessions)) => self.add(task, &device, me, sessions).await,
+                Err(error) => self.refused(task, &error).await,
+            },
+            Answered::Added { task, result } => self.added(task, result).await,
+            Answered::NoteLook {
+                task,
+                device,
+                result,
+            } => match result {
+                Ok(me) => self.note(task, &device, me).await,
+                Err(error) => self.refused(task, &error).await,
+            },
+            Answered::Noted { task, result } => self.noted(task, result).await,
+            Answered::Note { task, result } => self.take_note(task, result).await,
+            Answered::RemoveLook { task, result } => match result {
+                Ok(me) => self.remove_self(task, me).await,
+                Err(error) => self.not_removed(task, &error).await,
+            },
+            Answered::Removed { task, result } => match result {
+                Ok(()) => self.done(task).await,
+                Err(error) => self.not_removed(task, &error).await,
+            },
+            Answered::OtherEnded { task, result } => match result {
+                Ok(()) => {
+                    // It is not waiting anymore.
+                    self.need_sync = true;
+                    self.done(task).await;
+                }
+                Err(error) => self.refused(task, &error).await,
+            },
             Answered::Lists { task, user, result } => match result {
-                Ok(rows) => self.listed(task, user, rows).await,
+                Ok(rows) => {
+                    self.listed(Some(task), user, rows).await;
+                }
                 Err(error) => self.refused(task, &error).await,
             },
             Answered::Registered {
@@ -936,7 +1131,10 @@ impl Run<'_> {
         }
     }
 
-    async fn synced(&mut self, me: wire::EeMeResponseDto) {
+    /// True if what was read is stored.
+    async fn synced(&mut self, me: wire::EeMeResponseDto) -> bool {
+        self.sealed = me.sealed;
+        self.server_now = u64::try_from(me.now).unwrap_or(0);
         let user = self.who.user().to_owned();
         let rows: Vec<(u64, &str)> = me
             .lists
@@ -958,7 +1156,7 @@ impl Run<'_> {
                     .map(|device| (device.id.clone(), device.session_id.clone()))
                     .collect();
                 let clock = self.core.now_ms() / 1000;
-                let now = u64::try_from(me.now).unwrap_or(0);
+                let now = self.server_now;
                 self.change(Event::Lists {
                     user,
                     lists: facts,
@@ -970,10 +1168,25 @@ impl Run<'_> {
         };
         if stored {
             self.retries.done(RetryKey::Sync);
+            self.read_waiting(&me.devices);
+            self.end_stale_start().await;
+        }
+        stored
+    }
+
+    /// A start-over lives as long as its tap: one that the lists just read don't show is
+    /// canceled.
+    async fn end_stale_start(&mut self) {
+        let starting = self
+            .device
+            .as_ref()
+            .is_some_and(|device| device.state.own().starting.is_some());
+        if starting && !self.starting_over {
+            self.change(Event::CancelStartOver).await;
         }
     }
 
-    async fn listed(&mut self, task: u64, user: String, rows: Vec<wire::EeDeviceListDto>) {
+    async fn listed(&mut self, task: Option<u64>, user: String, rows: Vec<wire::EeDeviceListDto>) {
         let rows: Vec<(u64, &str)> = rows
             .iter()
             .map(|list| (list.generation.get(), list.entries.as_str()))
@@ -990,7 +1203,9 @@ impl Run<'_> {
                 }
             }
         };
-        if self.change(event).await {
+        if self.change(event).await
+            && let Some(task) = task
+        {
             self.done(task).await;
         }
     }
@@ -1052,6 +1267,7 @@ impl Run<'_> {
             phase,
             device_id: Some(own.device.clone()),
             devices,
+            waiting: self.waiting_view(),
         }
     }
 }
@@ -1279,7 +1495,21 @@ impl Core {
                 () = at(next) => {}
             }
         };
+        let (way, taps) = tokio::sync::mpsc::unbounded_channel();
+        let asked_again = signals.borrow().retries;
         Run {
+            _way: TapWay::open(self, way),
+            taps,
+            asked_again,
+            waiting: Vec::new(),
+            sealed: false,
+            server_now: 0,
+            live: None,
+            need_sessions: false,
+            shown: HashMap::new(),
+            others: BTreeSet::new(),
+            unread: BTreeSet::new(),
+            starting_over: false,
             core: self,
             backend: backend.clone(),
             key,

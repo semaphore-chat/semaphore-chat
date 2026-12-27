@@ -1,0 +1,153 @@
+//! What a person tapped, on its way to the running engine, and its time limit.
+//!
+//! A tap is *pending* until the engine claims it, right before the first thing it does that
+//! can't be undone, or until whoever tapped gives up. Never both: a tap that was answered as not
+//! done is never carried out later.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::time::Duration;
+
+use tokio::sync::{mpsc, oneshot};
+use tokio::time::timeout;
+use zeroize::Zeroizing;
+
+use crate::Core;
+use crate::model::{E2eeAnswer, E2eeSignOut};
+
+/// How long a tap waits to be claimed; a claimed one is then given as long again to end.
+pub(crate) const TAP_LIMIT: Duration = Duration::from_secs(10);
+
+const PENDING: u8 = 0;
+const CLAIMED: u8 = 1;
+const GIVEN_UP: u8 = 2;
+
+#[derive(Default)]
+pub(crate) struct Claim(AtomicU8);
+
+impl Claim {
+    fn settle(&self, to: u8) -> bool {
+        match self
+            .0
+            .compare_exchange(PENDING, to, Ordering::SeqCst, Ordering::SeqCst)
+        {
+            Ok(_) => true,
+            Err(now) => now == to,
+        }
+    }
+
+    /// The engine's: from here on the tap is carried out. False if it was given up.
+    pub(crate) fn claim(&self) -> bool {
+        self.settle(CLAIMED)
+    }
+
+    /// The caller's: false if the engine has claimed it.
+    fn give_up(&self) -> bool {
+        self.settle(GIVEN_UP)
+    }
+
+    pub(crate) fn given_up(&self) -> bool {
+        self.0.load(Ordering::SeqCst) == GIVEN_UP
+    }
+}
+
+/// Gives the tap up if the caller stops waiting for it.
+struct GiveUp(Arc<Claim>);
+
+impl Drop for GiveUp {
+    fn drop(&mut self) {
+        self.0.give_up();
+    }
+}
+
+pub(crate) enum Tap {
+    Yes {
+        device: String,
+        shown: String,
+        older: bool,
+    },
+    No {
+        device: String,
+    },
+    SignOut(E2eeSignOut),
+    /// The password is wiped when this is dropped.
+    StartOver {
+        password: Option<Zeroizing<String>>,
+    },
+}
+
+pub(crate) struct Tapped {
+    pub tap: Tap,
+    pub claim: Arc<Claim>,
+    pub answer: oneshot::Sender<E2eeAnswer>,
+}
+
+pub(crate) type Taps = mpsc::UnboundedSender<Tapped>;
+
+impl Core {
+    /// "Yes, that is me" for a waiting device. `shown` is [`E2eeWaiting::shown`] of the entry the
+    /// person was looking at: anything else under that id by now answers [`E2eeAnswer::Stale`].
+    /// `older` is "show older messages".
+    ///
+    /// [`E2eeWaiting::shown`]: crate::model::E2eeWaiting::shown
+    pub async fn e2ee_yes(&self, device: String, shown: String, older: bool) -> E2eeAnswer {
+        let tap = Tap::Yes {
+            device,
+            shown,
+            older,
+        };
+        self.e2ee_tap(tap, E2eeAnswer::Failed).await
+    }
+
+    /// "No": that session is ended. Works without the server, which is told later.
+    pub async fn e2ee_no(&self, device: String) -> E2eeAnswer {
+        self.e2ee_tap(Tap::No { device }, E2eeAnswer::Failed).await
+    }
+
+    /// What signing out does to this device's keys, before the session is ended. The session may
+    /// be ended after [`E2eeAnswer::Taken`] and [`E2eeAnswer::KeptKeys`];
+    /// [`E2eeAnswer::LastDevice`] and [`E2eeAnswer::SendingHistory`] ask the person first and
+    /// have changed nothing.
+    pub async fn e2ee_sign_out(&self, choice: E2eeSignOut) -> E2eeAnswer {
+        // Without a running engine no key is touched.
+        let absent = match choice {
+            E2eeSignOut::Delete => E2eeAnswer::Failed,
+            E2eeSignOut::Ask | E2eeSignOut::Keep => E2eeAnswer::Taken,
+        };
+        self.e2ee_tap(Tap::SignOut(choice), absent).await
+    }
+
+    /// "Start over": without a password, asks whether one is needed and whether to warn.
+    pub async fn e2ee_start_over(&self, password: Option<Zeroizing<String>>) -> E2eeAnswer {
+        self.e2ee_tap(Tap::StartOver { password }, E2eeAnswer::Failed)
+            .await
+    }
+
+    /// "Try again": asks the secret store and the server anew.
+    pub fn e2ee_retry(&self) {
+        self.read(|state| state.e2ee.retry());
+    }
+
+    async fn e2ee_tap(&self, tap: Tap, absent: E2eeAnswer) -> E2eeAnswer {
+        let Some(taps) = self.read(|state| state.e2ee.taps()) else {
+            return absent;
+        };
+        let claim = Arc::new(Claim::default());
+        let guard = GiveUp(claim.clone());
+        let (answer, mut answered) = oneshot::channel();
+        let tapped = Tapped { tap, claim, answer };
+        if taps.send(tapped).is_err() {
+            return absent;
+        }
+        if let Ok(answer) = timeout(TAP_LIMIT, &mut answered).await {
+            return answer.unwrap_or(E2eeAnswer::Failed);
+        }
+        if guard.0.give_up() {
+            return E2eeAnswer::Failed;
+        }
+        match timeout(TAP_LIMIT, answered).await {
+            Ok(answer) => answer.unwrap_or(E2eeAnswer::Failed),
+            Err(_) => E2eeAnswer::Underway,
+        }
+    }
+}

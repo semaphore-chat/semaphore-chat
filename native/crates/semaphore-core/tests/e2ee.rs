@@ -3,6 +3,8 @@
 //! "nothing happens" is checked over hours.
 
 mod common;
+#[path = "e2ee/devices.rs"]
+mod devices;
 
 use async_trait::async_trait;
 use common::e2ee::*;
@@ -28,6 +30,8 @@ struct Disk {
     open: HashSet<String>,
     /// File writes that are still to fail.
     fail_files: u32,
+    /// Saves of a removed state still to work before one fails.
+    fail_removed_after: Option<u32>,
     locked: bool,
     opened: u32,
     secret_reads: u32,
@@ -129,6 +133,14 @@ impl E2eeAccountStore for Opened {
         let status = status_of(&text);
         {
             let mut disk = self.store.disk();
+            if status == "removed"
+                && let Some(left) = disk.fail_removed_after
+            {
+                disk.fail_removed_after = left.checked_sub(1);
+                if left == 0 {
+                    return Err(StoreError::Failed);
+                }
+            }
             if disk.fail_files > 0 {
                 disk.fail_files -= 1;
                 return Err(StoreError::Failed);

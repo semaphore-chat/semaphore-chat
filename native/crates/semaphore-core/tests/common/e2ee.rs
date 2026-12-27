@@ -31,6 +31,75 @@ pub struct Rows {
     pub registered: Vec<Value>,
     /// Every list sent to be created.
     pub created: Vec<String>,
+    /// Handover notes by receiving device.
+    pub notes: HashMap<String, String>,
+    /// Devices that have been on a list: off it, they are `removed`.
+    pub was_listed: std::collections::HashSet<String>,
+    /// Every body of entries sent to be added.
+    pub added: Vec<Value>,
+    pub sealed: bool,
+    /// What `me` gives for the lists instead, as a server behind would.
+    pub stale: Option<Vec<u8>>,
+}
+
+pub const PASSWORD: &str = "correct horse";
+
+fn id_of(sign: &semaphore_e2ee::SignKey) -> String {
+    uuid::Uuid::from_bytes(*semaphore_e2ee::device_id(sign).as_bytes()).to_string()
+}
+
+/// The device rows as the server has them: the status follows the newest list.
+fn device_rows(rows: &mut Rows, user: &str) -> Vec<Value> {
+    let listed: Vec<String> = rows
+        .lists
+        .get(user)
+        .map(|bytes| {
+            let list = List::read(user_bytes(user), bytes).unwrap();
+            list.active().iter().map(|s| id_of(&s.sign)).collect()
+        })
+        .unwrap_or_default();
+    rows.was_listed.extend(listed.iter().cloned());
+    let mut devices = rows.devices.clone();
+    for device in devices.iter_mut().filter(|d| d["userId"] == user) {
+        let id = device["id"].as_str().unwrap();
+        device["status"] = json!(if listed.iter().any(|l| l == id) {
+            "listed"
+        } else if rows.was_listed.contains(id) {
+            "removed"
+        } else {
+            "waiting"
+        });
+    }
+    devices.retain(|d| d["userId"] == user);
+    devices
+}
+
+fn list_row(user: &str, bytes: &[u8]) -> Value {
+    let list = List::read(user_bytes(user), bytes).unwrap();
+    json!({
+        "userId": user,
+        "generation": list.generation(),
+        "number": list.number(),
+        "entries": base64url(bytes),
+        "head": base64url(&list.head().to_bytes()),
+        "identity": base64url(list.identity().as_bytes()),
+    })
+}
+
+fn head_of(user: &str, list: &List) -> Value {
+    json!({
+        "userId": user, "generation": list.generation(), "number": list.number(),
+        "head": base64url(&list.head().to_bytes()), "sessionUnknown": [],
+    })
+}
+
+/// The device a session registered last.
+fn device_of(rows: &Rows, sid: &str) -> Option<String> {
+    rows.devices
+        .iter()
+        .rev()
+        .find(|d| d["sessionId"] == sid)
+        .map(|d| d["id"].as_str().unwrap().to_owned())
 }
 
 pub struct Server {
@@ -44,6 +113,8 @@ pub struct Server {
     refuse: Mutex<HashMap<&'static str, (u16, &'static str)>>,
     /// Operations that don't answer until released.
     held: watch::Sender<Vec<&'static str>>,
+    /// Operations held from the call after this many on.
+    hold_after: Mutex<HashMap<&'static str, usize>>,
 }
 
 impl Default for Server {
@@ -55,6 +126,7 @@ impl Default for Server {
             lose: Mutex::default(),
             refuse: Mutex::default(),
             held: watch::Sender::new(Vec::new()),
+            hold_after: Mutex::default(),
         }
     }
 }
@@ -83,7 +155,14 @@ impl Server {
         self.held.send_modify(|held| held.push(op));
     }
 
+    /// Lets the next `through` calls of an operation pass, and holds those after them.
+    pub fn hold_after(&self, op: &'static str, through: usize) {
+        let past = self.count(op) + through;
+        self.hold_after.lock().unwrap().insert(op, past);
+    }
+
     pub fn release(&self, op: &'static str) {
+        self.hold_after.lock().unwrap().remove(op);
         self.held.send_modify(|held| held.retain(|h| *h != op));
     }
 
@@ -127,6 +206,10 @@ impl Server {
         work: impl FnOnce(&mut Rows) -> Result<T, E2eeCallError>,
     ) -> Result<T, E2eeCallError> {
         self.journal.lock().unwrap().push(format!("call {op}"));
+        let past = self.hold_after.lock().unwrap().get(op).copied();
+        if past.is_some_and(|past| self.count(op) > past) {
+            self.hold(op);
+        }
         let mut held = self.held.subscribe();
         held.wait_for(|held| !held.contains(&op)).await.unwrap();
         if let Some((status, code)) = self.refuse.lock().unwrap().get(op) {
@@ -212,24 +295,16 @@ impl E2eeBackend for FakeBackend {
         let server = self.e2ee.check(session)?;
         let answer = server
             .ask("me", session, |rows| {
+                let devices = device_rows(rows, &user);
                 let lists: Vec<Value> = rows
-                    .lists
-                    .get(&user)
-                    .map(|bytes| {
-                        let list = List::read(user_bytes(&user), bytes).unwrap();
-                        json!({
-                            "userId": user,
-                            "generation": list.generation(),
-                            "number": list.number(),
-                            "entries": base64url(bytes),
-                            "head": base64url(&list.head().to_bytes()),
-                            "identity": base64url(list.identity().as_bytes()),
-                        })
-                    })
+                    .stale
+                    .as_ref()
+                    .or_else(|| rows.lists.get(&user))
+                    .map(|bytes| list_row(&user, bytes))
                     .into_iter()
                     .collect();
                 Ok(parsed(json!({
-                    "lists": lists, "devices": rows.devices, "now": 1000, "sealed": false,
+                    "lists": lists, "devices": devices, "now": 1000, "sealed": rows.sealed,
                 })))
             })
             .await;
@@ -269,7 +344,12 @@ impl E2eeBackend for FakeBackend {
                     "status": if listed == Some(true) { "listed" } else { "waiting" },
                     "sessionId": sid, "lastUsedAt": null,
                 });
-                rows.devices.retain(|device| device["id"] != id.as_str());
+                // A session stands on one device row.
+                rows.devices.retain(|device| {
+                    device["id"] != id.as_str()
+                        && (device["sessionId"] != sid.as_str()
+                            || rows.was_listed.contains(device["id"].as_str().unwrap()))
+                });
                 rows.devices.push(row.clone());
                 Ok(parsed(row))
             })
@@ -282,10 +362,10 @@ impl E2eeBackend for FakeBackend {
         body: wire::CreateEeListDto,
     ) -> Result<wire::EeListHeadDto, E2eeCallError> {
         let user = session.user.clone();
-        let entries = serde_json::to_value(body).unwrap()["entries"]
-            .as_str()
-            .unwrap()
-            .to_owned();
+        let sid = session.session.clone();
+        let body = serde_json::to_value(body).unwrap();
+        let entries = body["entries"].as_str().unwrap().to_owned();
+        let password = body["password"].as_str().map(str::to_owned);
         self.e2ee
             .check(session)?
             .ask("create_list", session, |rows| {
@@ -293,14 +373,164 @@ impl E2eeBackend for FakeBackend {
                 let bytes = from_base64url(&entries).unwrap().to_vec();
                 let list = List::read(user_bytes(&user), &bytes)
                     .map_err(|_| failed(Some(400), Some("BAD_REQUEST")))?;
-                if rows.lists.get(&user).is_some_and(|have| *have != bytes) {
-                    return Err(failed(Some(409), Some("CONFLICT")));
+                if let Some(have) = rows.lists.get(&user).filter(|have| **have != bytes) {
+                    let have = List::read(user_bytes(&user), have).unwrap();
+                    if list.generation() <= have.generation() {
+                        return Err(failed(Some(409), Some("CONFLICT")));
+                    }
+                    if password.as_deref() != Some(PASSWORD) {
+                        return Err(failed(Some(403), Some("FORBIDDEN")));
+                    }
+                    // Starting over ends every other session.
+                    rows.sessions.retain(|id| *id == sid);
                 }
                 rows.lists.insert(user.clone(), bytes);
+                Ok(parsed(head_of(&user, &list)))
+            })
+            .await
+    }
+
+    async fn e2ee_controller_add_entries(
+        &self,
+        session: &E2eeSession,
+        user_id: String,
+        body: wire::AddEeListEntriesDto,
+    ) -> Result<wire::EeListHeadDto, E2eeCallError> {
+        let body = serde_json::to_value(body).unwrap();
+        self.e2ee
+            .check(session)?
+            .ask("add_entries", session, |rows| {
+                rows.added.push(body.clone());
+                let conflict = || failed(Some(409), Some("CONFLICT"));
+                let have = rows.lists.get(&user_id).ok_or_else(conflict)?.clone();
+                let list = List::read(user_bytes(&user_id), &have).unwrap();
+                let entries: Vec<Vec<u8>> = body["entries"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|e| from_base64url(e.as_str().unwrap()).unwrap().to_vec())
+                    .collect();
+                let from = body["from"].as_u64().unwrap();
+                if body["generation"] != u64::from(list.generation()) {
+                    return Err(conflict());
+                }
+                // Sent again after it was taken.
+                let stored = u64::from(list.number());
+                if from <= stored {
+                    let same = entries.iter().enumerate().all(|(at, bytes)| {
+                        list.entry(from as u32 + at as u32) == Some(bytes.as_slice())
+                    });
+                    return if same {
+                        Ok(parsed(head_of(&user_id, &list)))
+                    } else {
+                        Err(conflict())
+                    };
+                }
+                if from != stored + 1 {
+                    return Err(conflict());
+                }
+                device_rows(rows, &user_id);
+                let mut whole = have;
+                entries.iter().for_each(|e| whole.extend_from_slice(e));
+                let list = List::read(user_bytes(&user_id), &whole)
+                    .map_err(|_| failed(Some(400), Some("BAD_REQUEST")))?;
+                rows.lists.insert(user_id.clone(), whole);
+                device_rows(rows, &user_id);
+                Ok(parsed(head_of(&user_id, &list)))
+            })
+            .await
+    }
+
+    async fn e2ee_controller_get_lists(
+        &self,
+        session: &E2eeSession,
+        user_ids: Option<Vec<uuid::Uuid>>,
+    ) -> Result<Vec<wire::EeDeviceListDto>, E2eeCallError> {
+        self.e2ee
+            .check(session)?
+            .ask("lists", session, |rows| {
+                Ok(user_ids
+                    .unwrap_or_default()
+                    .iter()
+                    .filter_map(|id| {
+                        let id = id.to_string();
+                        rows.lists
+                            .get(&id)
+                            .map(|bytes| parsed(list_row(&id, bytes)))
+                    })
+                    .collect())
+            })
+            .await
+    }
+
+    async fn e2ee_keys_controller_put_handover(
+        &self,
+        session: &E2eeSession,
+        device_id: String,
+        body: wire::PutEeHandoverDto,
+    ) -> Result<wire::EeHandoverDto, E2eeCallError> {
+        let note = serde_json::to_value(body).unwrap()["note"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        self.e2ee
+            .check(session)?
+            .ask("put_note", session, |rows| {
+                if rows.notes.get(&device_id).is_some_and(|have| *have != note) {
+                    return Err(failed(Some(409), Some("CONFLICT")));
+                }
+                rows.notes.insert(device_id.clone(), note.clone());
                 Ok(parsed(json!({
-                    "userId": user, "generation": list.generation(), "number": list.number(),
-                    "head": base64url(&list.head().to_bytes()), "sessionUnknown": [],
+                    "createdAt": "2026-01-01T00:00:00Z", "deviceId": device_id, "note": note,
                 })))
+            })
+            .await
+    }
+
+    async fn e2ee_keys_controller_get_handover(
+        &self,
+        session: &E2eeSession,
+        device_id: String,
+    ) -> Result<wire::EeHandoverDto, E2eeCallError> {
+        let sid = session.session.clone();
+        self.e2ee
+            .check(session)?
+            .ask("get_note", session, |rows| {
+                if device_of(rows, &sid).as_deref() != Some(device_id.as_str()) {
+                    return Err(failed(Some(403), Some("FORBIDDEN")));
+                }
+                let note = rows
+                    .notes
+                    .get(&device_id)
+                    .ok_or_else(|| failed(Some(404), Some("NOT_FOUND")))?;
+                Ok(parsed(json!({
+                    "createdAt": "2026-01-01T00:00:00Z", "deviceId": device_id, "note": note,
+                })))
+            })
+            .await
+    }
+
+    async fn e2ee_sessions(
+        &self,
+        session: &E2eeSession,
+    ) -> Result<Vec<wire::SessionInfoDto>, E2eeCallError> {
+        let own = session.session.clone();
+        self.e2ee
+            .check(session)?
+            .ask("sessions", session, |rows| {
+                Ok(rows
+                    .sessions
+                    .iter()
+                    .map(|id| {
+                        parsed(json!({
+                            "id": id, "deviceName": format!("Device {id}"),
+                            "createdAt": "2026-01-01T00:00:00Z",
+                            "expiresAt": "2027-01-01T00:00:00Z",
+                            "lastUsedAt": "2026-01-01T00:00:00Z",
+                            "ipAddress": null, "isCurrent": *id == own,
+                        }))
+                    })
+                    .collect())
             })
             .await
     }

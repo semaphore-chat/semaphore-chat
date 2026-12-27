@@ -10,6 +10,10 @@
 pub mod account;
 mod engine;
 pub mod store;
+mod tap;
+
+use std::collections::BTreeSet;
+use std::sync::Mutex;
 
 use tokio::sync::watch;
 
@@ -19,6 +23,10 @@ use crate::model::E2eeView;
 pub(crate) struct Signals {
     wake: watch::Sender<Counts>,
     view: watch::Sender<E2eeView>,
+    /// The way to the running engine.
+    taps: Mutex<Option<tap::Taps>>,
+    /// Users whose lists the server said changed, not yet looked at.
+    changed: Mutex<BTreeSet<String>>,
 }
 
 /// How often each thing happened.
@@ -28,6 +36,8 @@ pub(crate) struct Counts {
     reconnects: u64,
     /// Something may have changed on the server: it is read again.
     nudges: u64,
+    /// The person asked to try again, also what only they can.
+    retries: u64,
 }
 
 impl Default for Signals {
@@ -35,6 +45,8 @@ impl Default for Signals {
         Self {
             wake: watch::Sender::new(Counts::default()),
             view: watch::Sender::new(E2eeView::default()),
+            taps: Mutex::default(),
+            changed: Mutex::default(),
         }
     }
 }
@@ -47,6 +59,31 @@ impl Signals {
 
     pub(crate) fn nudge(&self) {
         self.wake.send_modify(|counts| counts.nudges += 1);
+    }
+
+    pub(crate) fn list_changed(&self, user: &str) {
+        lock(&self.changed).insert(user.to_owned());
+        self.nudge();
+    }
+
+    fn take_changed(&self) -> BTreeSet<String> {
+        std::mem::take(&mut lock(&self.changed))
+    }
+
+    fn taps(&self) -> Option<tap::Taps> {
+        lock(&self.taps).clone()
+    }
+
+    fn set_taps(&self, taps: Option<tap::Taps>) {
+        *lock(&self.taps) = taps;
+    }
+
+    /// The person asked to try again.
+    fn retry(&self) {
+        self.wake.send_modify(|counts| {
+            counts.nudges += 1;
+            counts.retries += 1;
+        });
     }
 
     pub(crate) fn reconnected(&self) {
@@ -69,4 +106,10 @@ impl Signals {
             changed
         });
     }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
