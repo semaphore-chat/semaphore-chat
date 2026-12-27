@@ -409,7 +409,7 @@ export class DeviceEngine {
       if (tap.what === 'remove') return this.removeOnTap(tap.devices, change);
       if (tap.what === 'history') return this.historyOnTap(tap.device, change);
       if (tap.what === 'start_over') return this.startOverOnTap(tap.proof, change);
-      if (tap.what === 'no') return change({ type: 'tap_no', device: tap.device });
+      if (tap.what === 'no') return this.noOnTap(tap.device, change);
       if (tap.what === 'dismiss') {
         const task = this.state && todo(this.state).find((item) => item.id === tap.id);
         if (!task || task.do.type !== 'tell') return { type: 'none' };
@@ -512,12 +512,19 @@ export class DeviceEngine {
     const unanswered = refusedAnswer(NO_ANSWER);
     for (let round = 0; round < LEAVE_ROUNDS; round++) {
       const read = await this.sync();
+      // Read in the same tap: a device signed in nowhere does not go on reading
+      const sessions = read ? await this.api.sessions() : null;
+      const live = sessions?.ok ? new Set(sessions.value.map((session) => session.id)) : null;
       if (this.state === null) return null;
-      const held = this.heldBack();
+      const held = this.heldBack(live);
       // Without a fresh list, a question the stored one gives is still asked
       if (held !== null) return { type: held };
-      if (!read) return unanswered;
+      if (!read || live === null) return unanswered;
       if (dry) return { type: 'none' };
+      // A device let in here gets its note first: only this one writes it
+      for (const task of todo(this.state).filter((item) => item.do.type === 'write_note')) {
+        if ((await this.runTask(task)) !== 'done') return unanswered;
+      }
       if (Date.now() >= until) return null;
       const mine = own(this.state);
       if (mine.status === 'listed') {
@@ -559,7 +566,7 @@ export class DeviceEngine {
   }
 
   /** Why signing out here has to be asked about first, by the state as it stands. */
-  private heldBack(): 'last_device' | 'sending_history' | null {
+  private heldBack(live: ReadonlySet<string> | null): 'last_device' | 'sending_history' | null {
     const state = this.state!;
     const mine = own(state);
     // Stopped: nothing says another device can read what this one can
@@ -572,6 +579,10 @@ export class DeviceEngine {
     }
     apps.delete(mine.device);
     for (const removing of mine.removing) apps.delete(removing.device);
+    for (const device of live ? apps : []) {
+      const session = this.sessionOf.get(device);
+      if (!session || !live!.has(session)) apps.delete(device);
+    }
     if (apps.size === 0) return 'last_device';
     const sending =
       todo(state).some((task) => task.do.type === 'seal_history') || Object.values(mine.adding).includes(true);
@@ -594,6 +605,33 @@ export class DeviceEngine {
     if (session) await this.change({ type: 'did', id: session.id });
     if (this.leavingTask('delete_state')) await this.deleteState();
     return { type: 'done' };
+  }
+
+  /**
+   * A yes may have been given here already. With its entry under way or on the list, the server's
+   * list says whether the device has to be taken off it again.
+   */
+  private async noOnTap(
+    device: string,
+    change: (event: Event) => Promise<Answer | null>,
+  ): Promise<TapAnswer | null> {
+    const underWay = device in own(this.state!).adding;
+    if (!underWay && !this.onList(device)) return change({ type: 'tap_no', device });
+    const read = await this.sync();
+    if (this.state === null) return null;
+    if (this.onList(device)) {
+      const removed = await this.removeOnTap([device], change);
+      // The answer of a no that was taken
+      return removed?.type === 'done' ? { type: 'none' } : removed;
+    }
+    const answer = await change({ type: 'tap_no', device });
+    // Without the list, the entry may have got through
+    return read || answer === null ? answer : refusedAnswer(NO_ANSWER);
+  }
+
+  private onList(device: string): boolean {
+    const entry = this.newestOwn()?.entries.filter((item) => item.device === device).pop();
+    return entry !== undefined && entry.kind !== 'remove';
   }
 
   private async removeOnTap(
