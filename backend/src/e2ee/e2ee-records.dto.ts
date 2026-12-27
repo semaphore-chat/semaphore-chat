@@ -26,4 +26,11 @@ export class DmEncryptionDto {
   /** Every on/off record of the DM, base64url, oldest first. */
   @ApiProperty({ type: [String] })
   records: string[];
+
+  /**
+   * When this server stored each of `records`, ISO 8601, in the same order: not when it was
+   * turned on or off, and not promised to rise. Records are ordered by number, never by these.
+   */
+  @ApiProperty({ type: [String] })
+  times: string[];
 }

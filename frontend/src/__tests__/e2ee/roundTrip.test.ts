@@ -272,6 +272,7 @@ describe('e2ee format round trips', () => {
           ],
         },
       ],
+      leftOut: 0,
     };
     const bytes = expectWrite(
       await crypto.writeNote(writer, lists.anna, receiver, handover),

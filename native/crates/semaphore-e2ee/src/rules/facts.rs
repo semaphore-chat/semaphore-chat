@@ -77,6 +77,8 @@ pub struct Note {
     pub chats: Vec<(Id, Id, Point)>,
     /// Person, the head gone by, the heads of the other lists.
     pub people: Vec<(Id, Head, Vec<Head>)>,
+    /// How many chats did not fit.
+    pub left_out: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
@@ -165,7 +167,7 @@ impl NoteFact {
             hash: text(&list.hash),
         };
         let people = note.people.iter().filter(|person| person.user != me);
-        Self::from_parts(
+        let mut fact = Self::from_parts(
             chats,
             people
                 .filter_map(|person| {
@@ -177,7 +179,9 @@ impl NoteFact {
                     ))
                 })
                 .collect(),
-        )
+        );
+        fact.0.left_out = note.left_out.into();
+        fact
     }
 
     /// A note as the app makes it, when it may not know the other person of every chat.
@@ -190,7 +194,11 @@ impl NoteFact {
             .filter(|(_, with, _)| with.is_some() || !super::off("note_keeps_unknown_chats"))
             .map(|(chat, with, point)| (chat, with.unwrap_or_default(), point))
             .collect();
-        Self(Note { chats, people })
+        Self(Note {
+            chats,
+            people,
+            left_out: 0,
+        })
     }
 }
 

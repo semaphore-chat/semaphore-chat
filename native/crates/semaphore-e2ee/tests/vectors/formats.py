@@ -482,6 +482,7 @@ def note_content(body):
             {"user": p["user"], "lists": [known(x, ("generation", "number", "hash")) for x in p["lists"]]}
             for p in body["people"]
         ],
+        "left_out": body["left_out"],
     }
 
 
@@ -1464,10 +1465,15 @@ def make_record(world):
 ########## 2.8 Handover note ##########
 
 
-def note_json(chats, people):
-    """Chats first, then people in the order given, until 60,000 bytes are full."""
-    head, middle, end = '{"v":1,"chats":[', '],"people":[', "]}"
-    room = 60000 - len(head + middle + end)
+def note_json(chats, people, left_out=0, reserve=2**32 - 1):
+    """Chats first, then people in the order given, until 60,000 bytes are full. `left_out` counts
+    the chats that did not fit, on top of those given."""
+    head, middle = '{"v":1,"chats":[', '],"people":['
+
+    def end(count):
+        return '],"left_out":%d}' % count
+
+    room = 60000 - len(head + middle + end(reserve))
     kept = []
     full = False
     for items in (chats, people):
@@ -1481,7 +1487,9 @@ def note_json(chats, people):
             room -= need
             out.append(text)
         kept.append(out)
-    return head + ",".join(kept[0]) + middle + ",".join(kept[1]) + end, len(kept[0]), len(kept[1])
+    total = min(left_out + len(chats) - len(kept[0]), 2**32 - 1)
+    text = head + ",".join(kept[0]) + middle + ",".join(kept[1]) + end(total)
+    return text, len(kept[0]), len(kept[1])
 
 
 def build_note(world, content, *, version=1, user=ANNA, receiver=None, signing=None, entry=None, suite=1, signer=None, ikm=fill(0x85), secret=ANNA_SECRETS[3]):
@@ -1545,6 +1553,7 @@ def read_note(data, context, lists, off):
             is_id(person.get("user")) and all(is_u32(x.get("generation")) and is_u32(x.get("number")) and is_hash(x.get("hash")) for x in lists_),
             10,
         )
+    r.need("note.left_out", is_u32(body.get("left_out")), 10)
     return body
 
 
@@ -1576,14 +1585,14 @@ def make_note(world):
     def context(user=ANNA, own=None, secret=ANNA_SECRETS[3], lists=("anna",)):
         return {"user": user.hex(), "own": (own or world.tablet).public.hex(), "secret": secret.hex(), "lists": list(lists)}
 
-    def ok(name, chats, people, repeat=0):
+    def ok(name, chats, people, repeat=0, left_out=0):
         """`repeat` more chats are made by rule: chat i is i four times, number i + 1, hash of i."""
         all_chats = chats + [note_chat(i) for i in range(repeat)]
-        text, kept_chats, kept_people = note_json(all_chats, people)
+        text, kept_chats, kept_people = note_json(all_chats, people, left_out)
         data = build_note(world, text.encode())
         case = {
             "name": name,
-            "in": {"writer": world.phone.seed.hex(), "list": "anna", "receiver": world.tablet.id.hex(), "ikm": fill(0x85).hex(), "chats": chats, "people": people, "repeat": repeat},
+            "in": {"writer": world.phone.seed.hex(), "list": "anna", "receiver": world.tablet.id.hex(), "ikm": fill(0x85).hex(), "chats": chats, "people": people, "repeat": repeat, "left_out": left_out},
             "context": context(),
             "out": {"chats": kept_chats, "people": kept_people, "json_length": len(text.encode())},
         }
@@ -1600,23 +1609,37 @@ def make_note(world):
     ok("nothing to tell", [], [])
     ok("more chats than fit", [], [note_person(world)], repeat=600)
     ok("more people than fit", [], [note_person(world)] * 200)
-    future = {"v": 1, "later": 1, "chats": [note_chat(1, later=2)], "people": []}
+    ok("left out before", [note_chat(1)], [note_person(world)], left_out=3)
+    ok("left out before and cut again", [], [note_person(world)], repeat=600, left_out=3)
+    ok("left out to the largest number", [], [], repeat=600, left_out=2**32 - 2)
+
+    # A chat that fits only if no room were kept for the longest count.
+    def padded(extra):
+        digits = [min(9, max(0, extra - 9 * i)) for i in range(16)]
+        return [note_chat(1000 + i, number=10**d) for i, d in enumerate(digits)]
+
+    def tight(extra):
+        chats = padded(extra) + [note_chat(i) for i in range(600)]
+        return note_json(chats, [])[1] != note_json(chats, [], reserve=0)[1]
+
+    ok("room is kept for the longest count", padded(next(n for n in range(145) if tight(n))), [], repeat=600)
+    future = {"v": 1, "later": 1, "chats": [note_chat(1, later=2)], "people": [], "left_out": 0}
     def reads(name, text, note):
         out = {"chats": len(note["chats"]), "people": len(note["people"]), "note": note}
         good.append({"name": name, "bytes": build_note(world, text).hex(), "context": context(), "out": out})
 
-    reads("fields from the future", compact(future).encode(), {"chats": [note_chat(1)], "people": []})
-    nothing = {"chats": [], "people": []}
-    lists = '"chats":[],"people":[]'
+    reads("fields from the future", compact(future).encode(), {"chats": [note_chat(1)], "people": [], "left_out": 0})
+    nothing = {"chats": [], "people": [], "left_out": 0}
+    lists = '"chats":[],"people":[],"left_out":0'
     for name, front, back, result in JSON_RULES:
         if result == "good":
             reads(name, ("{" + front + "," + lists + back + "}").encode(), nothing)
     for name, written in (("a number written as 5.0", "5.0"), ("a number of -0", "-0")):
-        text = compact({"v": 1, "chats": [note_chat(1, number=12345)], "people": []}).replace("12345", written)
-        reads(name, text.encode(), {"chats": [note_chat(1, number=int(float(written)))], "people": []})
-    text = compact({"v": 1, "chats": [note_chat(1)], "people": []}).replace('"place":1', '"place":1.0')
-    reads("a place written as 1.0", text.encode(), {"chats": [note_chat(1)], "people": []})
-    reads("a field given twice, the last one counts", b'{"v":1,"chats":7,"chats":[],"people":[]}', nothing)
+        text = compact({"v": 1, "chats": [note_chat(1, number=12345)], "people": [], "left_out": 0}).replace("12345", written)
+        reads(name, text.encode(), {"chats": [note_chat(1, number=int(float(written)))], "people": [], "left_out": 0})
+    text = compact({"v": 1, "chats": [note_chat(1)], "people": [], "left_out": 0}).replace('"place":1', '"place":1.0')
+    reads("a place written as 1.0", text.encode(), {"chats": [note_chat(1)], "people": [], "left_out": 0})
+    reads("a field given twice, the last one counts", b'{"v":1,"chats":7,"chats":[],"people":[],"left_out":0}', nothing)
     old = {
         "user": id_text(ANNA),
         "lists": [
@@ -1624,7 +1647,7 @@ def make_note(world):
             for builder in (world.anna, world.anna_old)
         ],
     }
-    reads("a list with its identity", compact({"v": 1, "chats": [], "people": [old]}).encode(), note_content({"chats": [], "people": [old]}))
+    reads("a list with its identity", compact({"v": 1, "chats": [], "people": [old], "left_out": 0}).encode(), note_content({"chats": [], "people": [old], "left_out": 0}))
 
     empty = note_json([], [])[0].encode()
 
@@ -1658,7 +1681,7 @@ def make_note(world):
     no("ciphertext changed", 7, turned + world.phone.sign(base.label(b"handover") + turned))
     body("not JSON", 8, b"{")
     body("not UTF-8", 8, b'{"v":1,"chats":[],"people":[],"later":"\xff"}')
-    lists = '"chats":[],"people":[]'
+    lists = '"chats":[],"people":[],"left_out":0'
     for name, front, back, result in JSON_RULES:
         if result != "good":
             text = ("{" + front + "," + lists + back + "}").encode()
@@ -1667,12 +1690,16 @@ def make_note(world):
         body(name, 8, text)
     body("a byte order mark first", 8, BOM + empty)
     body("v 2", 9, {"v": 2}, error="too new")
-    body("no chats", 10, {"v": 1, "people": []})
-    body("a chat that is a list", 10, {"v": 1, "chats": [[note_chat(1)["chat"], 1, 1, note_chat(1)["hash"]]], "people": []})
-    body("a chat with a short hash", 10, {"v": 1, "chats": [note_chat(1, hash=b64(bytes(31)))], "people": []})
-    body("a chat of place 2", 10, {"v": 1, "chats": [note_chat(1, place=2)], "people": []}, error="too new")
-    body("a chat of place 9", 10, {"v": 1, "chats": [note_chat(1, place=9)], "people": []})
-    body("a person without an id", 10, {"v": 1, "chats": [], "people": [{"lists": []}]})
+    body("no chats", 10, {"v": 1, "people": [], "left_out": 0})
+    body("a chat that is a list", 10, {"v": 1, "chats": [[note_chat(1)["chat"], 1, 1, note_chat(1)["hash"]]], "people": [], "left_out": 0})
+    body("a chat with a short hash", 10, {"v": 1, "chats": [note_chat(1, hash=b64(bytes(31)))], "people": [], "left_out": 0})
+    body("a chat of place 2", 10, {"v": 1, "chats": [note_chat(1, place=2)], "people": [], "left_out": 0}, error="too new")
+    body("a chat of place 9", 10, {"v": 1, "chats": [note_chat(1, place=9)], "people": [], "left_out": 0})
+    body("a person without an id", 10, {"v": 1, "chats": [], "people": [{"lists": []}], "left_out": 0})
+    body("no left_out", 10, {"v": 1, "chats": [], "people": []})
+    body("left_out that is text", 10, {"v": 1, "chats": [], "people": [], "left_out": "0"})
+    body("left_out below zero", 10, {"v": 1, "chats": [], "people": [], "left_out": -1})
+    body("left_out past the largest number", 10, {"v": 1, "chats": [], "people": [], "left_out": 2**32})
     return {"lists": world.lists(), "good": good, "bad": bad}
 
 

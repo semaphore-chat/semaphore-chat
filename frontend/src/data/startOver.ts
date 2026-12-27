@@ -85,7 +85,8 @@ export function useStartOver(): StartOver {
       show({ ...prove, busy: true, alert: null });
       const answer = await source.startOver(proof).catch(() => null);
       if (attempt.current !== number) return;
-      if (answer?.type === 'done') show({ step: 'closed' });
+      // `stale`: a yes came meanwhile, there is nothing to start over
+      if (answer?.type === 'done' || answer?.type === 'stale') show({ step: 'closed' });
       else show({ ...prove, busy: false, alert: alertFor(answer) });
     },
     [source, show],

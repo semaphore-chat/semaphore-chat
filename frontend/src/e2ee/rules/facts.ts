@@ -42,6 +42,8 @@ export interface Note {
   chats: [Id, Id, Point][];
   /** Person, the head gone by, the heads of the other lists. */
   people: [Id, Head, Head[]][];
+  /** How many chats did not fit. */
+  left_out: number;
 }
 
 interface HeaderData {
@@ -232,7 +234,7 @@ export function noteFactOf(
       .map(makeHead);
     people.push([uuidText(person.user), newest, older]);
   }
-  const data: Note = { chats, people };
+  const data: Note = { chats, people, left_out: note.leftOut };
   return madeFact('note', data);
 }
 

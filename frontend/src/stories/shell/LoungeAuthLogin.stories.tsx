@@ -7,6 +7,7 @@
  * The failure stories drive a real failed submit (the mock server refuses it), so the alert is the
  * one the app shows, not a fixture.
  */
+import { KEYS_NOT_DELETED } from '../../data/e2eeDeviceWords';
 import { useEffect } from 'react';
 import { http, HttpResponse, type HttpHandler } from 'msw';
 import { MAX_MESSAGE_LENGTH } from '@semaphore-chat/shared';
@@ -138,6 +139,9 @@ export const SignedOutAccountBanned = story({ state: { signOutReason: 'ACCOUNT_B
 
 /** Signed out because an admin deleted the account. */
 export const SignedOutAccountDeleted = story({ state: { signOutReason: 'ACCOUNT_DELETED' } });
+
+/** Signed out with "delete this device's keys", and they could not be deleted. */
+export const SignedOutKeysNotDeleted = story({ state: { notice: KEYS_NOT_DELETED } });
 
 /** A wrong username or password. */
 export const WrongPassword = story({ login: loginRefused(401), fill: WRONG });

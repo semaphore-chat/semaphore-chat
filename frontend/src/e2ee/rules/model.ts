@@ -236,6 +236,7 @@ export function clonePerson(person: Person): Person {
     wanted: person.wanted.map(cloneHead),
     offered: person.offered === null ? null : cloneList(person.offered),
     too_new: person.too_new,
+    met: person.met,
   };
 }
 

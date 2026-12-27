@@ -72,4 +72,9 @@ describe('deviceApi', () => {
     vi.mocked(sdk.e2EeControllerGetMe).mockRejectedValueOnce(new Error('offline'));
     expect(await deviceApi(USER).me()).toEqual({ ok: false, status: null, code: null });
   });
+  it('sends the proof with a list that replaces one', async () => {
+    vi.mocked(getAccessToken).mockReturnValue(token(USER));
+    await deviceApi(USER).createList('entries', { password: 'right' });
+    expect(sdk.e2EeControllerCreateList).toHaveBeenCalledWith({ body: { entries: 'entries', password: 'right' } });
+  });
 });

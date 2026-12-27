@@ -37,6 +37,8 @@ export class FakeServer {
   /** Sending keys, newest first: header and the seal by device. */
   keys: { ref: string; header: string; seals: Map<string, string> }[] = [];
   sealed = false;
+  /** A removed device's session does not end with the list: only a sign-out of it does. */
+  keepSessions = false;
   /** What a list that replaces one needs. */
   password = 'right';
   calls: string[] = [];
@@ -156,7 +158,7 @@ export class FakeServer {
           }
           return ok([]);
         }),
-      addEntries: (user, body) => call('addEntries', () => this.addEntries(user, body)),
+      addEntries: (user, body) => call('addEntries', () => this.oneAtATime(() => this.addEntries(user, body))),
       getNote: (device) =>
         call('getNote', async () => {
           const note = this.notes.get(device);
@@ -233,6 +235,15 @@ export class FakeServer {
     return ok(row);
   }
 
+  private writing: Promise<unknown> = Promise.resolve();
+
+  /** As the server's lock does: a second write sees what the first one stored. */
+  private oneAtATime<T>(write: () => Promise<T>): Promise<T> {
+    const done = this.writing.then(write, write);
+    this.writing = done;
+    return done;
+  }
+
   private async addEntries(user: string, body: AddEeListEntriesDto): Promise<Reply<unknown>> {
     const stored = this.newest(user)!;
     if (body.generation !== stored.generation || body.from !== stored.head.number + 1) {
@@ -254,7 +265,7 @@ export class FakeServer {
         row.status = 'listed';
       } else if (list.entries.some((entry) => e2ee.equal(entry.subject, sign))) {
         row.status = 'removed';
-        if (row.sessionId) this.sessions.delete(row.sessionId);
+        if (row.sessionId && !this.keepSessions) this.sessions.delete(row.sessionId);
       }
     }
   }

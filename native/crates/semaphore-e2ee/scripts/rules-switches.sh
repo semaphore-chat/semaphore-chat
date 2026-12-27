@@ -124,5 +124,21 @@ removing_of_its_generation case
 start_over_once case
 starting_ends_on_own_list run
 stopped_stays_stopped run
+finishing_while_waiting case
+cut_note_holds case
+note_carries_left_out case
+note_waits_for_own case
+waiting_notes_written case
+note_owed_told case
+recovery_leaves_unknown case
+waiting_is_remembered case
+keys_remember_awaited case
+keys_keep_left_out case
+unnamed_chat_counted case
+unstarted_with_list_holds case
+off_record_keeps_hold case
+stale_while_turning_on case
+contact_is_kept case
+note_in_order_of_contact case
 SWITCHES
 exit "$missed"

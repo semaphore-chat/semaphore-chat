@@ -251,7 +251,7 @@ export class EeMeResponseDto {
 
   @ApiProperty({
     description:
-      'Whether anything was sealed yet (always false until sealed keys exist).',
+      'Whether a key is sealed to a device on your newest list, that is whether starting over would lose messages.',
   })
   sealed: boolean;
 }

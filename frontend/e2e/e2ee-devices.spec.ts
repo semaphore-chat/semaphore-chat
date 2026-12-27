@@ -259,6 +259,34 @@ test.describe('A browser’s encryption device', () => {
     await second.context.close();
   });
 
+  test('waits again after a wrong password, and takes the yes', async ({ browser, request }) => {
+    const user: FreshUser = await registerFreshUser(request);
+    const first = await openSession(browser, user);
+    await phase(first.page).toBe('listed');
+    const second = await openSession(browser, user);
+    await phase(second.page).toBe('waiting');
+    const before = await asked(first.page);
+
+    await second.page.goto('/#/settings/sessions');
+    await second.page.getByRole('button', { name: "I don't have my other devices" }).click();
+    const dialog = second.page.getByRole('dialog', { name: 'Start over?' });
+    await dialog.getByLabel('Password', { exact: true }).fill('not-the-password');
+    await dialog.getByRole('button', { name: 'Start over' }).click();
+    await expect(dialog.getByText('Wrong password')).toBeVisible(EVENTUAL);
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+
+    // Waiting again, with new keys the other one is asked about
+    await phase(second.page).toBe('waiting');
+    await expect.poll(async () => (await snapshot(second.page)).deviceId, EVENTUAL).not.toBe(before);
+    const secondId = (await snapshot(second.page)).deviceId;
+    await expect.poll(async () => (await snapshot(first.page)).waiting.map((item) => item.id), EVENTUAL).toEqual([secondId]);
+    await answer(first.page, 'Yes, that\'s me');
+    await phase(second.page).toBe('listed');
+
+    await first.context.close();
+    await second.context.close();
+  });
+
   test('gets the older keys, is signed out, and can start over', async ({ browser, request }) => {
     const user: FreshUser = await registerFreshUser(request);
     const friend: FreshUser = await registerFreshUser(request);

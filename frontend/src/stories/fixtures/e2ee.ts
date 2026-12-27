@@ -53,11 +53,13 @@ export interface FakeAnswers {
   onNo?: (device: string, set: FakeE2ee['set']) => void;
   /** Whether starting over warns that messages are lost. */
   warn?: boolean;
+  /** What the look before signing out answers, when not `answer`. */
+  check?: TapAnswer | 'never';
   /** What starting over answers once proven. */
   startOver?: TapAnswer | 'never';
 }
 
-export function createFakeE2ee(snapshot: E2eeSnapshot, { answer = { type: 'none' }, settles = true, onNo, warn = true, startOver = { type: 'done' } }: FakeAnswers = {}): FakeE2ee {
+export function createFakeE2ee(snapshot: E2eeSnapshot, { answer = { type: 'none' }, settles = true, onNo, warn = true, startOver = { type: 'done' }, check }: FakeAnswers = {}): FakeE2ee {
   let current = snapshot;
   const listeners = new Set<() => void>();
   const set = (more: Partial<E2eeSnapshot>) => {
@@ -86,7 +88,11 @@ export function createFakeE2ee(snapshot: E2eeSnapshot, { answer = { type: 'none'
     yes: (device, consent, history) => tap(['yes', device, consent, history], device),
     no: (device) => tap(['no', device], device),
     dismiss: (id) => tap(['dismiss', id]),
-    signOut: (choice) => tap(['signOut', choice]),
+    signOut: (choice) => {
+      if (choice !== 'check' || check === undefined) return tap(['signOut', choice]);
+      taps.push(['signOut', choice]);
+      return check === 'never' ? new Promise(() => {}) : Promise.resolve(check);
+    },
     remove: async (devices) => {
       const result = await tap(['remove', devices]);
       return result?.type === 'none' ? { type: 'done' } : result;

@@ -10,7 +10,7 @@
  * Never logged or sent: private keys, note contents.
  */
 import { e2ee } from '@semaphore-chat/shared';
-import type { EeDeviceDto, EeKeyDto } from '../../api-client/types.gen';
+import type { EeDeviceDto, EeKeyDto, EeMeResponseDto } from '../../api-client/types.gen';
 import { logger } from '../../utils/logger';
 import {
   generateDeviceKeys,
@@ -33,6 +33,7 @@ import {
   mayHandOver,
   newState,
   note,
+  noteOwed,
   noteFactOf,
   own,
   person,
@@ -123,12 +124,21 @@ interface Waiting {
   readonly consent: ConsentFact;
 }
 
+/**
+ * `check` answers what has to be asked first and changes nothing; `ask` leaves if nothing has to be
+ * asked; `keep` and `delete` are what the person chose.
+ */
+export type SignOutChoice = 'check' | 'ask' | 'keep' | 'delete';
+
+/** How often leaving reads the list and decides again, when the list moved on meanwhile. */
+const LEAVE_ROUNDS = 3;
+
 /** What a person tapped, in any tab. */
 type Tap =
   | { what: 'yes'; device: string; consent: string; history: boolean }
   | { what: 'no'; device: string }
   | { what: 'dismiss'; id: number }
-  | { what: 'sign_out'; choice: 'ask' | 'keep' | 'delete' }
+  | { what: 'sign_out'; choice: SignOutChoice }
   | { what: 'remove'; devices: readonly string[] }
   | { what: 'history'; device: string }
   | { what: 'start_over'; proof: ListProof | null };
@@ -138,7 +148,9 @@ type Followed =
   | { type: 'hello' }
   /** A following tab hands a tap to the one that does the work; `request` matches the answer to it. */
   | { type: 'tap'; request: string; tap: Tap; until: number }
-  | { type: 'answer'; request: string; answer: TapAnswer | null };
+  | { type: 'answer'; request: string; answer: TapAnswer | null }
+  /** This browser is being signed out and its record deleted: the working tab makes nothing more. */
+  | { type: 'halt' };
 
 const b64 = e2ee.bytesToBase64Url;
 
@@ -283,6 +295,20 @@ export class DeviceEngine {
     this.renewCut();
   }
 
+  get userId(): string {
+    return this.deps.userId;
+  }
+
+  /** Nothing more is made or sent, here or in the tab that does the work. */
+  halt(): void {
+    this.channel?.postMessage({ type: 'halt' } satisfies Followed);
+    this.halted = true;
+    this.ending = true;
+    this.interrupt();
+    if (this.leading) this.publishAs({ ...OFF_SNAPSHOT, phase: 'stopped', why: 'removed' });
+    this.wake();
+  }
+
   getSnapshot = (): E2eeSnapshot => this.snapshot;
 
   subscribe = (listener: () => void): (() => void) => {
@@ -339,7 +365,7 @@ export class DeviceEngine {
   }
 
   /** See `e2eeSignOut`. */
-  signOut(choice: 'ask' | 'keep' | 'delete'): Promise<TapAnswer | null> {
+  signOut(choice: SignOutChoice): Promise<TapAnswer | null> {
     return this.tap({ what: 'sign_out', choice });
   }
 
@@ -356,8 +382,9 @@ export class DeviceEngine {
   }
 
   /**
-   * A tap may be done until a little before the asking side gives up, in this
-   * tab or another: what was answered with "couldn't" is never done later.
+   * A tap may be started until a little before the asking side gives up, in this
+   * tab or another, never later. A removal the server did not take stays
+   * wanted, and is tried again by itself.
    */
   private tap(tap: Tap): Promise<TapAnswer | null> {
     const limit =
@@ -376,13 +403,14 @@ export class DeviceEngine {
   /** Carry out a tap here. */
   private take(tap: Tap, until: number): Promise<TapAnswer | null> {
     const change = (event: Event) => this.change(event, {}, true, until);
-    if (tap.what === 'sign_out') this.interrupt();
-    return this.command(until, async () => {
+    const leaving = tap.what === 'sign_out';
+    if (leaving) this.interrupt();
+    return this.command(until, leaving, async () => {
       if (tap.what === 'sign_out') return this.leaveOnTap(tap.choice, until);
       if (tap.what === 'remove') return this.removeOnTap(tap.devices, change);
       if (tap.what === 'history') return this.historyOnTap(tap.device, change);
       if (tap.what === 'start_over') return this.startOverOnTap(tap.proof, change);
-      if (tap.what === 'no') return change({ type: 'tap_no', device: tap.device });
+      if (tap.what === 'no') return this.noOnTap(tap.device, change);
       if (tap.what === 'dismiss') {
         const task = this.state && todo(this.state).find((item) => item.id === tap.id);
         if (!task || task.do.type !== 'tell') return { type: 'none' };
@@ -427,8 +455,15 @@ export class DeviceEngine {
     }
   }
 
-  /** Run `work` in the loop. Null, with nothing done, if it can't start before `until`. */
-  private command(until: number, work: () => Promise<TapAnswer | null>): Promise<TapAnswer | null> {
+  /**
+   * Run `work` in the loop. Null, with nothing done, if it can't start before `until`; with
+   * `bounded`, null from then on even if it is still running.
+   */
+  private command(
+    until: number,
+    bounded: boolean,
+    work: () => Promise<TapAnswer | null>,
+  ): Promise<TapAnswer | null> {
     const { phase, why } = this.snapshot;
     // No loop here to take it
     if (this.stopping.signal.aborted || phase === 'follower' || why === 'no_web_locks') {
@@ -438,13 +473,15 @@ export class DeviceEngine {
       // The loop may be held up: the answer does not wait for it
       const timer = setTimeout(() => resolve(null), until - Date.now());
       this.commands.push(async () => {
-        clearTimeout(timer);
+        if (!bounded) clearTimeout(timer);
         try {
           resolve(this.state === null || Date.now() >= until ? null : await work());
         } catch (error) {
           // The app is not handed the engine's errors
           resolve(null);
           throw error;
+        } finally {
+          clearTimeout(timer);
         }
       });
       this.wake();
@@ -453,63 +490,182 @@ export class DeviceEngine {
 
   // What a tap carries out at once, so that its answer says how it went
 
-  private async leaveOnTap(choice: 'ask' | 'keep' | 'delete', until: number): Promise<TapAnswer | null> {
-    const event: Event = {
-      type: choice === 'ask' ? 'tap_sign_out' : choice === 'keep' ? 'tap_sign_out_keep' : 'tap_sign_out_delete',
-    };
-    const answer = await this.change(event, {}, true, until);
-    if (answer === null || answer.type === 'last_device' || choice === 'keep') return answer;
-    const task = (type: Action['type']) => todo(this.state!).find((item) => item.do.type === type);
-    const removal = task('remove_self');
-    if (removal) {
-      // The server may be gone: leaving goes on without it
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const late = new Promise<Outcome>((resolve) => {
-        timer = setTimeout(() => resolve('retry'), this.deps.signOutServer ?? SIGN_OUT_SERVER_MS);
-      });
-      const told = await Promise.race([this.removeEntries([own(this.state!).device]), late]).catch(
-        (): Outcome => 'retry',
-      );
-      clearTimeout(timer);
+  private async leaveOnTap(choice: SignOutChoice, until: number): Promise<TapAnswer | null> {
+    if (choice === 'keep') return this.change({ type: 'tap_sign_out_keep' }, {}, true, until);
+    // The server may be gone or stuck: leaving goes on without it
+    const limit = this.deps.signOutServer ?? SIGN_OUT_SERVER_MS;
+    const timer = setInterval(() => this.interrupt(), limit);
+    try {
+      return choice === 'delete'
+        ? await this.deleteOnTap(until)
+        : await this.askOnTap(choice === 'check', until);
+    } finally {
+      clearInterval(timer);
+    }
+  }
+
+  /**
+   * Leave only if, by the list the server gives now, another device goes on reading and nothing is
+   * left to send to it; the keys go once the server has taken this browser off the list. Without an
+   * answer from the server the keys stay.
+   */
+  private async askOnTap(dry: boolean, until: number): Promise<TapAnswer | null> {
+    const unanswered = refusedAnswer(NO_ANSWER);
+    for (let round = 0; round < LEAVE_ROUNDS; round++) {
+      const read = await this.sync();
+      // Read in the same tap: a device signed in nowhere does not go on reading
+      const sessions = read ? await this.api.sessions() : null;
+      const live = sessions?.ok ? new Set(sessions.value.map((session) => session.id)) : null;
+      if (this.state === null) return null;
+      const held = this.heldBack(live);
+      // Without a fresh list, a question the stored one gives is still asked
+      if (held !== null) return { type: held };
+      if (!read || live === null) return unanswered;
+      if (dry) return { type: 'none' };
+      // A device let in here gets its note first: only this one writes it, after its own
+      if (noteOwed(this.state)) return unanswered;
+      for (const task of todo(this.state).filter((item) => item.do.type === 'write_note')) {
+        if ((await this.runTask(task)) !== 'done') return unanswered;
+      }
+      if (Date.now() >= until) return null;
+      const mine = own(this.state);
+      if (mine.status === 'listed') {
+        const list = this.ownList();
+        if (!list || !this.keys) return unanswered;
+        // Written on the very list the decision was made on: the server refuses it if that moved on
+        const sent = await this.sendRemovals(this.keys, list, [mine.device]);
+        if (sent === 'conflict') continue;
+        if (sent !== 'sent') return unanswered;
+      }
+      const answer = await this.change({ type: 'tap_sign_out_delete' }, {}, true, until);
+      if (answer === null) return null;
+      const removal = this.leavingTask('remove_self');
+      if (removal) await this.change({ type: 'did', id: removal.id });
+      await this.deleteMyKeys();
+      return this.finishLeaving();
+    }
+    return unanswered;
+  }
+
+  /** The person chose it: the keys go first, then the server is told as far as it can be. */
+  private async deleteOnTap(until: number): Promise<TapAnswer | null> {
+    const keys = this.keys;
+    const answer = await this.change({ type: 'tap_sign_out_delete' }, {}, true, until);
+    if (answer === null) return null;
+    await this.deleteMyKeys();
+    if (this.stored !== null) return null;
+    const removal = this.leavingTask('remove_self');
+    if (removal && keys) {
+      // Still good in memory for signing this one entry
+      const told = await this.removeEntries([own(this.state!).device], keys).catch((): Outcome => 'retry');
       await this.change(
-        told === 'handled' || told === 'done'
+        told === 'handled'
           ? { type: 'did', id: removal.id }
           : { type: 'failed', id: removal.id, why: 'unreachable' },
       );
     }
-    const keys = this.state && task('delete_keys');
-    if (keys) await this.deleteKeys(keys.id);
+    return this.finishLeaving();
+  }
+
+  /** Why signing out here has to be asked about first, by the state as it stands. */
+  private heldBack(live: ReadonlySet<string> | null): 'last_device' | 'sending_history' | null {
+    const state = this.state!;
+    const mine = own(state);
+    // Stopped: nothing says another device can read what this one can
+    if (mine.status === 'stopped') return 'last_device';
+    if (mine.status !== 'listed') return null;
+    const apps = new Set<string>();
+    for (const entry of this.newestOwn()?.entries ?? []) {
+      if (entry.kind === 'remove') apps.delete(entry.device);
+      else if (entry.role === 'app') apps.add(entry.device);
+    }
+    apps.delete(mine.device);
+    for (const removing of mine.removing) apps.delete(removing.device);
+    for (const device of live ? apps : []) {
+      const session = this.sessionOf.get(device);
+      if (!session || !live!.has(session)) apps.delete(device);
+    }
+    if (apps.size === 0) return 'last_device';
+    const sending =
+      todo(state).some((task) => task.do.type === 'seal_history') || Object.values(mine.adding).includes(true);
+    return sending ? 'sending_history' : null;
+  }
+
+  private leavingTask(type: Action['type']): Task | undefined {
+    return this.state === null ? undefined : todo(this.state).find((item) => item.do.type === type);
+  }
+
+  private async deleteMyKeys(): Promise<void> {
+    const task = this.leavingTask('delete_keys');
+    if (task) await this.deleteKeys(task.id);
+  }
+
+  private async finishLeaving(): Promise<TapAnswer> {
     // The sign-out that follows ends this session; the engine does not start anew meanwhile
     this.ending = true;
-    const session = this.state && task('end_session');
+    const session = this.leavingTask('end_session');
     if (session) await this.change({ type: 'did', id: session.id });
-    if (this.state && task('delete_state')) await this.deleteState();
+    if (this.leavingTask('delete_state')) await this.deleteState();
     return { type: 'done' };
+  }
+
+  /**
+   * A yes may have been given here already. With its entry under way or on the list, the server's
+   * list says whether the device has to be taken off it again.
+   */
+  private async noOnTap(
+    device: string,
+    change: (event: Event) => Promise<Answer | null>,
+  ): Promise<TapAnswer | null> {
+    const underWay = device in own(this.state!).adding;
+    if (!underWay && !this.onList(device)) return change({ type: 'tap_no', device });
+    const read = await this.sync();
+    if (this.state === null) return null;
+    if (this.onList(device)) {
+      const removed = await this.removeOnTap([device], change);
+      // The answer of a no that was taken
+      return removed?.type === 'done' ? { type: 'none' } : removed;
+    }
+    const answer = await change({ type: 'tap_no', device });
+    // Without the list, the entry may have got through
+    return read || answer === null ? answer : refusedAnswer(NO_ANSWER);
+  }
+
+  private onList(device: string): boolean {
+    const entry = this.newestOwn()?.entries.filter((item) => item.device === device).pop();
+    return entry !== undefined && entry.kind !== 'remove';
   }
 
   private async removeOnTap(
     devices: readonly string[],
     change: (event: Event) => Promise<Answer | null>,
   ): Promise<TapAnswer | null> {
+    let sessionOnly = false;
     for (const device of devices) {
       const answer = await change({ type: 'tap_remove', device });
       if (answer === null) return null;
+      if (answer.type === 'session_only') sessionOnly = true;
     }
     this.retries.clear();
     const wanted = (type: Action['type']) =>
       todo(this.state!).filter(
         (item) => item.do.type === type && 'device' in item.do && devices.includes(item.do.device),
       );
+    // Only a listed device can write a removal the others take
+    const listed = own(this.state!).status === 'listed';
     // Off the list first, then the sessions
-    const removals = wanted('remove_entry');
+    const removals = listed ? wanted('remove_entry') : [];
     if (removals.length > 0) {
       const outcome = await this.runTask(removals[0]);
-      if (outcome !== 'handled') return refusedAnswer({ status: null, code: null });
+      if (outcome !== 'handled') return refusedAnswer(NO_ANSWER);
     }
     for (const task of this.state ? wanted('end_session') : []) {
-      if ((await this.runTask(task)) !== 'done') return refusedAnswer({ status: null, code: null });
+      if ((await this.runTask(task)) !== 'done') return refusedAnswer(NO_ANSWER);
     }
-    return { type: 'done' };
+    const stays =
+      (!listed || sessionOnly) &&
+      (this.newestOwn()?.entries ?? []).some((entry) => devices.includes(entry.device));
+    return stays ? { type: 'session_only' } : { type: 'done' };
   }
 
   private async historyOnTap(
@@ -528,6 +684,12 @@ export class DeviceEngine {
   ): Promise<TapAnswer | null> {
     const me = await this.api.me();
     if (!me.ok) return refusedAnswer(me);
+    // Decided on what the server has now: a yes may have come meanwhile
+    this.needSync = false;
+    await this.readMe(me.value);
+    await this.cancelStart();
+    if (this.state === null) return null;
+    if (own(this.state).status === 'listed') return { type: 'stale' };
     const answer = await change({
       type: 'tap_start_over',
       proven: proof !== null,
@@ -539,14 +701,22 @@ export class DeviceEngine {
     const keys = todo(this.state!).find((item) => item.do.type === 'new_keys');
     if (keys) await this.runTask(keys);
     const start = this.state && todo(this.state).find((item) => item.do.type === 'start_list' && item.do.proof);
-    if (!start || start.do.type !== 'start_list' || !this.keys) return refusedAnswer({ status: null, code: null });
+    if (!start || start.do.type !== 'start_list' || !this.keys) return refusedAnswer(NO_ANSWER);
     const entry = await writeFirstEntry(this.keys.sign, this.user, start.do.generation, this.keys.seal.public);
     // The proof is sent once and kept nowhere
     const reply = await this.api.createList(b64(entry), proof);
     this.needSync = true;
-    if (!reply.ok) return refusedAnswer(reply);
-    await this.sync();
-    return { type: 'done' };
+    // No answer says nothing either way: the server's list decides
+    const read = await this.sync();
+    if (reply.ok || (read && this.state && own(this.state).status === 'listed')) return { type: 'done' };
+    return refusedAnswer(reply);
+  }
+
+  /** A start over lives only as long as its tap. To be called right after my lists were read. */
+  private async cancelStart(): Promise<boolean> {
+    if (this.state === null || own(this.state).starting === null) return false;
+    await this.change({ type: 'cancel_start_over' });
+    return true;
   }
 
   private wake(): void {
@@ -608,6 +778,8 @@ export class DeviceEngine {
         void this.answerTap(request, tap, until).catch(() => {});
       } else if (event.data.type === 'answer') {
         this.sent.get(event.data.request)?.(event.data.answer);
+      } else if (event.data.type === 'halt' && this.leading) {
+        this.halt();
       }
     };
   }
@@ -668,6 +840,8 @@ export class DeviceEngine {
       else await this.idle();
       return false;
     }
+    // Still under way after the lists were read: the server did not take it
+    if (await this.cancelStart()) return false;
     const other = this.others.values().next().value;
     if (other !== undefined) {
       this.others.delete(other);
@@ -866,7 +1040,11 @@ export class DeviceEngine {
       this.fail('sync');
       return false;
     }
-    const me = reply.value;
+    await this.readMe(reply.value);
+    return true;
+  }
+
+  private async readMe(me: EeMeResponseDto): Promise<void> {
     const read = await this.readLists(this.deps.userId, me.lists);
     if ('tooNew' in read) {
       this.lists = [];
@@ -887,7 +1065,6 @@ export class DeviceEngine {
       await this.readWaiting(me.devices);
     }
     this.retries.delete('sync');
-    return true;
   }
 
   private async readOther(userId: string): Promise<boolean> {
@@ -1133,18 +1310,37 @@ export class DeviceEngine {
    * Write the remove entries for those of `devices` still active on my list.
    * Changes no state; the list is read again afterwards.
    */
-  private async removeEntries(devices: readonly string[]): Promise<Outcome> {
-    const keys = this.keys;
+  private async removeEntries(
+    devices: readonly string[],
+    keys: DeviceKeys | null = this.keys,
+  ): Promise<Outcome> {
     if (keys === null) return 'handled';
     const me = await this.api.me();
     if (!me.ok) return refusal(me);
     const read = await this.readLists(this.deps.userId, me.value.lists);
     if ('tooNew' in read) return 'wait';
-    let list = read.lists.reduce<e2ee.DeviceList | undefined>(
+    const list = read.lists.reduce<e2ee.DeviceList | undefined>(
       (newest, one) => (!newest || one.generation > newest.generation ? one : newest),
       undefined,
     );
     if (!list) return 'handled';
+    const sent = await this.sendRemovals(keys, list, devices);
+    if (sent === 'conflict') {
+      this.needSync = true;
+      return 'retry';
+    }
+    if (sent !== 'sent') return sent;
+    if (own(this.state!).status !== 'removed') await this.sync();
+    return 'handled';
+  }
+
+  /** The remove entries for those of `devices` active on `base`, written on it and sent. */
+  private async sendRemovals(
+    keys: DeviceKeys,
+    base: e2ee.DeviceList,
+    devices: readonly string[],
+  ): Promise<'sent' | 'conflict' | 'retry' | 'wait'> {
+    let list = base;
     const from = list.head.number + 1;
     const entries: Uint8Array[] = [];
     for (const device of devices) {
@@ -1172,17 +1368,13 @@ export class DeviceEngine {
         from,
         entries: entries.map(b64),
       });
-      if (!sent.ok && sent.code !== 'CONFLICT') {
+      if (!sent.ok) {
+        if (sent.code === 'CONFLICT') return 'conflict';
         // Kept, and tried again when something is new: the rules would ask at once
         return refusal(sent) === 'retry' ? 'retry' : 'wait';
       }
-      if (!sent.ok) {
-        this.needSync = true;
-        return 'retry';
-      }
     }
-    if (own(this.state!).status !== 'removed') await this.sync();
-    return 'handled';
+    return 'sent';
   }
 
   /**
@@ -1424,6 +1616,7 @@ export class DeviceEngine {
     const state = this.state!;
     const content = note(state);
     return {
+      leftOut: Math.min(content.left_out, 0xffffffff),
       chats: content.chats.map(([chat, , point]) => ({
         chat: uuidBytes(chat) as e2ee.ChatId,
         number: point.number,

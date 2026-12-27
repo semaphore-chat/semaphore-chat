@@ -67,11 +67,11 @@ const LIST_ORDER: Prisma.E2eeDeviceListOrderByWithRelationInput[] = [
 
 /** What storing one request's records ended with. */
 interface Outcome {
-  /** Every record of the DM now, base64url. */
-  records: string[];
+  /** Every record of the DM now. */
+  log: DmEncryptionDto;
   stored: number;
   /** Why the records after the stored ones weren't taken. */
-  refusal?: (records: string[]) => Error;
+  refusal?: (log: DmEncryptionDto) => Error;
 }
 
 interface StoredRecord {
@@ -80,10 +80,15 @@ interface StoredRecord {
   bytes: Uint8Array;
   hash: Uint8Array;
   encrypted: boolean;
+  createdAt: Date;
 }
 
-const toBase64 = (rows: { bytes: Uint8Array }[]) =>
-  rows.map((row) => e2ee.bytesToBase64Url(row.bytes));
+const toDto = (
+  rows: { bytes: Uint8Array; createdAt: Date }[],
+): DmEncryptionDto => ({
+  records: rows.map((row) => e2ee.bytesToBase64Url(row.bytes)),
+  times: rows.map((row) => row.createdAt.toISOString()),
+});
 
 /** The on/off records of a two-person DM. */
 @Injectable()
@@ -101,9 +106,9 @@ export class E2eeRecordsService {
     const rows = await this.databaseService.dmEncryptionChange.findMany({
       where: { directMessageGroupId: dmId },
       orderBy: { number: 'asc' },
-      select: { bytes: true },
+      select: { bytes: true, createdAt: true },
     });
-    return { records: toBase64(rows) };
+    return toDto(rows);
   }
 
   /**
@@ -198,11 +203,11 @@ export class E2eeRecordsService {
         { directMessageGroupId: dmId },
       );
       this.logger.log(
-        `DM ${dmId} has ${outcome.records.length} encryption record(s)`,
+        `DM ${dmId} has ${outcome.log.records.length} encryption record(s)`,
       );
     }
-    if (outcome.refusal) throw outcome.refusal(outcome.records);
-    return { records: outcome.records };
+    if (outcome.refusal) throw outcome.refusal(outcome.log);
+    return outcome.log;
   }
 
   /** The DM's members; the caller must be one. */
@@ -259,14 +264,15 @@ export class E2eeRecordsService {
         bytes: true,
         hash: true,
         encrypted: true,
+        createdAt: true,
       },
     });
     let stored = 0;
     let callerDevice: string | null = null;
     /** The records the caller signed in the last day. */
     let today: number | null = null;
-    const stop = (refusal: (records: string[]) => Error): Outcome => ({
-      records: toBase64(rows),
+    const stop = (refusal: (log: DmEncryptionDto) => Error): Outcome => ({
+      log: toDto(rows),
       stored,
       refusal,
     });
@@ -379,17 +385,18 @@ export class E2eeRecordsService {
         hash: Uint8Array.from(read.hash),
         encrypted,
       };
-      await tx.dmEncryptionChange.create({
+      const { createdAt } = await tx.dmEncryptionChange.create({
         data: {
           ...row,
           directMessageGroupId: dmId,
           userId: signerId,
         },
+        select: { createdAt: true },
       });
-      rows.push(row);
+      rows.push({ ...row, createdAt });
       stored++;
     }
-    return { records: toBase64(rows), stored };
+    return { log: toDto(rows), stored };
   }
 
   /** The app device the caller's session stands on. */

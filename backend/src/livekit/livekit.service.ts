@@ -152,10 +152,12 @@ export class LivekitService {
         canPublish: publish.canPublish,
         ...(tokenSources?.length ? { canPublishSources: tokenSources } : {}),
         canSubscribe: true,
+        // Nothing uses data messages. Left out, it would follow canPublish.
+        canPublishData: false,
         // No canUpdateOwnMetadata: it would let the participant rename
         // themselves and rewrite the signed attributes above (session
         // revocation finds participants by them). Deafen state is set by the
-        // server (setDeafenMetadata). No canPublishData: nothing uses it.
+        // server (setDeafenMetadata).
       });
 
       const jwt = await token.toJwt();

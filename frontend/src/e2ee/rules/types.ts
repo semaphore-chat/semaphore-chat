@@ -19,7 +19,7 @@ export type Id = string;
 export type Mark = string;
 
 /** The form the state is saved in. Raised when a saved state would be read wrongly. */
-export const STATE_VERSION = 2;
+export const STATE_VERSION = 3;
 
 /** The largest number in a saved state: what every implementation can hold exactly. */
 export const MAX_NUMBER = 9007199254740991;
@@ -128,6 +128,8 @@ export interface Own {
   status: Status;
   unreadable: boolean;
   awaits_note: boolean;
+  /** How many chats the note this device took did not fit. */
+  left_out: number;
   starting: number | null;
   removing: Removing[];
   adding: StringMap<boolean>;
@@ -166,6 +168,8 @@ export interface Person {
   wanted: Head[];
   offered: List | null;
   too_new: boolean;
+  /** When there was last contact: the higher, the later. 0 for never. */
+  met: number;
 }
 
 export type RecordKind = 'on' | 'off' | 'other';
@@ -289,6 +293,8 @@ export interface StateData {
   v: number;
   saves: number;
   next_task: number;
+  /** The highest `met` given out. */
+  contacts: number;
   own: Own;
   people: StringMap<Person>;
   chats: StringMap<Chat>;

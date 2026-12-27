@@ -176,16 +176,17 @@ describe('note facts', () => {
     expect(rules.noteFactOf(handover, userIdOf(BOB), withUser)).toEqual({
       chats,
       people: [[note.people[0].user, head(lists[1]), [head(lists[0])]]],
+      left_out: 0,
     });
     const me = handover.people[0].user;
     const nobody = { user: userIdOf(BOB), lists: [] };
     expect(
       rules.noteFactOf(
-        { chats: handover.chats, people: [...handover.people, nobody] },
+        { chats: handover.chats, people: [...handover.people, nobody], leftOut: 7 },
         me,
         withUser,
       ),
-    ).toEqual({ chats, people: [] });
+    ).toEqual({ chats, people: [], left_out: 7 });
   });
 });
 

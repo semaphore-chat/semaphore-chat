@@ -26,7 +26,10 @@ describe('E2eeRecordsController', () => {
   });
 
   it('reads the records of the caller for the DM', async () => {
-    const dto: DmEncryptionDto = { records: ['record-1'] };
+    const dto: DmEncryptionDto = {
+      records: ['record-1'],
+      times: ['2026-01-02T03:04:05.006Z'],
+    };
     service.getRecords.mockResolvedValue(dto);
 
     await expect(controller.getRecords(request, DM_ID)).resolves.toBe(dto);
@@ -46,7 +49,10 @@ describe('E2eeRecordsController', () => {
   });
 
   it('writes the records for the caller session and DM', async () => {
-    const dto: DmEncryptionDto = { records: ['record-1', 'record-2'] };
+    const dto: DmEncryptionDto = {
+      records: ['record-1', 'record-2'],
+      times: ['2026-01-02T03:04:05.006Z', '2026-01-02T03:04:05.007Z'],
+    };
     service.postRecords.mockResolvedValue(dto);
 
     await expect(
