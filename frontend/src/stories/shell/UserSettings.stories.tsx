@@ -512,7 +512,11 @@ export const DeviceQuestionTwo = settingsStory('sessions', {
   e2ee: { snapshot: e2eeSnapshot({ waiting: [e2eeWaiting(PHONE, 's-phone'), e2eeWaiting(WORK, 's-work')] }) },
 });
 export const DeviceQuestionDoubt = settingsStory('sessions', { handlers: [freshPhone()], e2ee: { snapshot: asking('doubt') } });
-export const DeviceQuestionFull = settingsStory('sessions', { handlers: [freshPhone()], e2ee: { snapshot: asking('full') } });
+const TEN_DEVICES = Array.from({ length: 10 }, (_, n) => e2eeDevice(n === 0 ? THIS_DEVICE : `d-${n}`, null, n === 0));
+export const DeviceQuestionFull = settingsStory('sessions', {
+  handlers: [freshPhone()],
+  e2ee: { snapshot: { ...asking('full'), devices: TEN_DEVICES } },
+});
 /** Yes pressed, the answer still out. */
 export const DeviceQuestionPressed = settingsStory('sessions', {
   handlers: [freshPhone()],
