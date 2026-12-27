@@ -5,6 +5,8 @@
  * (`useReplayClipJobs`, the shell). Closing it cancels a request still on its way.
  */
 import { useEffect, useState, type JSX } from 'react';
+import { CLIPS_NOT_ENCRYPTED } from '../../../../data/chat/dmSend';
+import { useEncryptedChats } from '../../../../data/chat/useEncryptedChats';
 import {
   Alert,
   Button,
@@ -113,6 +115,7 @@ export function BufferLine({ seconds }: { seconds: number }): JSX.Element {
 
 export default function CaptureDialog({ open, communityId, onClose }: CaptureDialogProps): JSX.Element {
   const capture = useReplayCapture({ open, communityId, onClose });
+  const encrypted = useEncryptedChats();
   const { customTrim, destination, duration, isCapturing, isDownloading } = capture;
   const busy = isCapturing || isDownloading;
   // A trim has no range until its preview arrives.
@@ -277,10 +280,17 @@ export default function CaptureDialog({ open, communityId, onClose }: CaptureDia
             onChange={capture.setDmGroupId}
             disabled={busy || capture.dmsLoading}
             placeholder={capture.dmsLoading ? 'Loading conversations…' : 'Choose a conversation'}
-            helper={!capture.dmsLoading && capture.dms.length === 0 ? 'You have no conversations yet.' : undefined}
+            helper={
+              !capture.dmsLoading && capture.dms.length === 0
+                ? 'You have no conversations yet.'
+                : capture.dms.some((dm) => encrypted(dm.id))
+                  ? CLIPS_NOT_ENCRYPTED
+                  : undefined
+            }
             options={capture.dms.map((dm) => ({
               value: dm.id,
               label: dm.members.map((m) => m.user.username).join(', '),
+              disabled: encrypted(dm.id),
             }))}
           />
         )}

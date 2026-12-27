@@ -33,7 +33,9 @@ import {
   Avatar,
   AvatarStack,
   Button,
+  ChatLine,
   ChatPane,
+  Icon,
   IconButton,
   JumpToLatest,
   Skeleton,
@@ -53,6 +55,9 @@ import { useDmBlockedPartner } from '../../../data/chat/useDmBlockedPartner';
 import { useAttachmentOpener } from '../../../data/chat/useAttachmentOpener';
 import { findLastEditableMessage } from '../../../data/chat/lastEditable';
 import { isEncryptedChat } from '../../../data/chat/dmSend';
+import { placeLines } from '../../../data/chat/encryptionModel';
+import * as words from '../../../data/chat/encryptionWords';
+import { useChatEncryption } from '../../../data/chat/useChatEncryption';
 import { useDmCall, type DmCall, type DmCallOutcome } from '../../../data/dmCall';
 import { useDmStageRatio } from '../../../data/dmStageRatio';
 import { dmConversationPath, INBOX_PATH } from '../../../data/inbox';
@@ -82,6 +87,9 @@ import { DmInlineCall } from './room/DmInlineCall';
 import { ChatHeader } from './chat/ChatHeader';
 import { ChatList } from './chat/ChatList';
 import { ChatUnreadBar, useUnreadEscape } from './chat/ChatUnreadBar';
+import { EncryptionBox } from './chat/EncryptionBox';
+import { CallDialog, StartedOverDialog } from './chat/EncryptionDialogs';
+import { EncryptionLine, type LineReader } from './chat/EncryptionLine';
 import { SeenBySheet } from './chat/SeenBySheet';
 import { ChatRowContext, type ChatRowShared } from './chat/ChatRow';
 import { ChatComposer } from './chat/ChatComposer';
@@ -168,8 +176,13 @@ function DmHeader({
   membersShown,
   inlineCall = null,
   onShowCall,
+  encrypted,
+  onShowDetails,
 }: {
   dmGroupId: string;
+  /** The header says so, and opens the details. */
+  encrypted: boolean;
+  onShowDetails: () => void;
   call: DmCall;
   onCall: (press: () => Promise<DmCallOutcome>) => void;
   /**
@@ -246,6 +259,13 @@ function DmHeader({
       subtitle={subtitle}
       leading={leading}
       isPrivate={false}
+      mark={
+        encrypted && !unavailable ? (
+          <Button variant="text" size="sm" startIcon={<Icon name="MessageSquareLock" size="sm" />} onClick={onShowDetails}>
+            {words.ENCRYPTED}
+          </Button>
+        ) : undefined
+      }
       backLabel="Back to the inbox"
       membersLabel="Details"
       actions={
@@ -455,6 +475,54 @@ function DmChatBody({ dmGroupId, chatPath }: { dmGroupId: string; chatPath: stri
     }),
     [links],
   );
+  // Encryption: what stands in the composer's place, the lines, and what can't be done yet.
+  const others = (group?.members ?? []).filter((member) => member.user.id !== conversation.me);
+  const otherUser = others.length === 1 ? others[0].user : null;
+  const otherName = otherUser?.displayName || otherUser?.username || '';
+  const encryption = useChatEncryption({
+    chat: dmGroupId,
+    other: otherUser?.id ?? null,
+    me: conversation.me,
+    kind: group === undefined ? null : { isGroup: group.isGroup, others: others.length },
+    onFailed: () => void toasts.show({ tone: 'danger', message: words.COULD_NOT_DO }),
+  });
+  const { box, view, snapshot, can } = encryption;
+  const hasOlder = !!conversation.list.continuationToken;
+  const reachesPresent = conversation.reachesPresent;
+  const placed = useMemo(
+    () => placeLines(conversation.orderedMessages, view?.lines ?? [], { hasOlder, reachesPresent }),
+    [conversation.orderedMessages, view?.lines, hasOlder, reachesPresent],
+  );
+  const lineReader = useMemo<LineReader>(
+    () => ({ me: conversation.me, device: snapshot.deviceId, name: otherName }),
+    [conversation.me, snapshot.deviceId, otherName],
+  );
+  const tells = snapshot.tells;
+  const settingsChanged = tells.find((tell) => tell.what.type === 'settings_changed' && tell.what.chat === dmGroupId);
+  const restarted = tells.find((tell) => tell.what.type === 'started_over' && tell.what.user === otherUser?.id);
+  const tail = useMemo(
+    () => (settingsChanged ? <ChatLine tone="neutral" title={words.SETTINGS_CHANGED} /> : undefined),
+    [settingsChanged],
+  );
+  // The line about the settings was seen: it is gone on the next visit
+  const seenTells = useRef<number[]>([]);
+  seenTells.current = settingsChanged ? [settingsChanged.id] : [];
+  const dismissRef = useRef(encryption.dismiss);
+  dismissRef.current = encryption.dismiss;
+  useEffect(() => () => seenTells.current.forEach((id) => dismissRef.current(id)), []);
+  const onWrite = useCallback(() => {
+    if (restarted) dismissRef.current(restarted.id);
+  }, [restarted]);
+  const [restartOpen, setRestartOpen] = useState(false);
+  // Calls aren't encrypted: asked each time
+  const [pendingCall, setPendingCall] = useState<(() => Promise<DmCallOutcome>) | null>(null);
+  const startCall = useCallback(
+    (press: () => Promise<DmCallOutcome>) => {
+      if (encryption.marked) setPendingCall(() => press);
+      else void onCall(press);
+    },
+    [encryption.marked, onCall],
+  );
   const shared = useMemo<ChatRowShared>(
     () => ({
       me: conversation.me,
@@ -475,8 +543,10 @@ function DmChatBody({ dmGroupId, chatPath }: { dmGroupId: string; chatPath: stri
       editing,
       retrySend,
       removeFailed,
+      reactionsClosed: !can.react,
     }),
     [
+      can.react,
       conversation.me,
       writable,
       segments,
@@ -522,6 +592,9 @@ function DmChatBody({ dmGroupId, chatPath }: { dmGroupId: string; chatPath: stri
     }
     showRight();
   }, [membersShown, range, setRightOpen, shownPanel, showRight]);
+  const showDetails = useCallback(() => {
+    if (membersShown !== true) onMembers();
+  }, [membersShown, onMembers]);
 
   // B4: at wide, on a pointer-first device, the composer takes focus once on entry (unless the reader is elsewhere).
   const composerShown = writable && (face === 'list' || face === 'empty');
@@ -543,11 +616,15 @@ function DmChatBody({ dmGroupId, chatPath }: { dmGroupId: string; chatPath: stri
     retryFailedQueries(queryClient);
   }, [queryClient]);
 
+  const lines = [...placed.after.map((line) => <EncryptionLine key={line.number} line={line} reader={lineReader} />), tail];
   const state =
     face === 'loading' ? (
       <LoadingRows />
     ) : face === 'empty' ? (
-      <StateMessage title="No messages yet." line="Start the conversation!" />
+      <Stack gap="sm">
+        {lines}
+        <StateMessage title="No messages yet." line="Start the conversation!" />
+      </Stack>
     ) : face === 'gone' ? (
       <StateMessage
         title="Conversation not found"
@@ -586,7 +663,7 @@ function DmChatBody({ dmGroupId, chatPath }: { dmGroupId: string; chatPath: stri
           : {
               onJoin: () => {
                 if (ringing) void onCall(async () => ((await call.prompt?.accept()) === 'joined' ? 'joined' : 'failed'));
-                else void onCall(call.join);
+                else startCall(call.join);
               },
             })}
         {...(ringing ? { onDecline: () => call.prompt?.decline() } : {})}
@@ -620,7 +697,9 @@ function DmChatBody({ dmGroupId, chatPath }: { dmGroupId: string; chatPath: stri
       <DmHeader
         dmGroupId={dmGroupId}
         call={call}
-        onCall={onCall}
+        onCall={startCall}
+        encrypted={encryption.marked}
+        onShowDetails={showDetails}
         inlineCall={callHere ? (callSize === 'hidden' ? 'hidden' : 'shown') : null}
         onShowCall={showCall}
         {...(onBack ? { onBack } : {})}
@@ -640,7 +719,18 @@ function DmChatBody({ dmGroupId, chatPath }: { dmGroupId: string; chatPath: stri
         {...(callRatio === undefined ? {} : { callRatio })}
         onCallRatio={saveCallRatio}
         state={state}
-        list={face === 'list' ? <ChatList conversation={conversation} onEscapeToInput={escapeToInput} seen={seen} /> : undefined}
+        list={
+          face === 'list' ? (
+            <ChatList
+              conversation={conversation}
+              onEscapeToInput={escapeToInput}
+              seen={seen}
+              lines={placed}
+              lineReader={lineReader}
+              tail={tail}
+            />
+          ) : undefined
+        }
         unread={face === 'list' && conversation.unreadBar ? <ChatUnreadBar bar={conversation.unreadBar} noun="conversation" /> : undefined}
         typing={<TypingLine names={typingNames} />}
         jump={
@@ -651,7 +741,18 @@ function DmChatBody({ dmGroupId, chatPath }: { dmGroupId: string; chatPath: stri
         announcement={conversation.announcement}
         dropZone={drop.dropZone}
         composer={
-          composerShown ? (
+          !composerShown ? undefined : box.kind !== 'none' ? (
+            <EncryptionBox encryption={encryption} me={conversation.me} name={otherName} />
+          ) : (
+            <>
+              {encryption.marked && view?.nobodyCanRead && <ChatLine tone="neutral" title={words.nobodyCanRead(otherName)} />}
+              {restarted && (
+                <Stack direction="row" gap="xs" justify="center">
+                  <Button variant="text" size="sm" startIcon={<Icon name="RotateCcw" size="sm" />} onClick={() => setRestartOpen(true)}>
+                    {words.startedOverLine(otherName)}
+                  </Button>
+                </Stack>
+              )}
             <ChatComposer
               target={{ kind: 'dm', dmGroupId }}
               me={conversation.me}
@@ -661,9 +762,19 @@ function DmChatBody({ dmGroupId, chatPath }: { dmGroupId: string; chatPath: stri
               dropActive={drop.active}
               dropInto={drop.into}
               onEditLastMessage={editLastMessage}
+              onWrite={onWrite}
+              {...(encryption.marked ? { encrypted: { label: words.encryptedMessageTo(otherName) } } : {})}
             />
-          ) : undefined
+            </>
+          )
         }
+      />
+      <StartedOverDialog name={otherName} open={restartOpen} onClose={() => setRestartOpen(false)} />
+      <CallDialog
+        name={otherName}
+        open={pendingCall !== null}
+        onClose={() => setPendingCall(null)}
+        onConfirm={() => pendingCall && void onCall(pendingCall)}
       />
       <MessageActionsSheet
         message={actionsFor}

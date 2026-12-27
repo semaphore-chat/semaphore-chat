@@ -2,6 +2,8 @@
 import type { JSX } from 'react';
 import { Button, RadioGroup, SelectField, Stack } from '../../../../kit';
 import { useShareClip } from '../../../../data/clips';
+import { CLIPS_NOT_ENCRYPTED } from '../../../../data/chat/dmSend';
+import { useEncryptedChats } from '../../../../data/chat/useEncryptedChats';
 import { AdaptiveDialog } from '../channelAdmin/AdaptiveDialog';
 
 export interface ShareClipDialogProps {
@@ -12,6 +14,7 @@ export interface ShareClipDialogProps {
 
 export function ShareClipDialog({ open, clipId, onClose }: ShareClipDialogProps): JSX.Element {
   const share = useShareClip({ open, clipId, onClose });
+  const encrypted = useEncryptedChats();
   return (
     <AdaptiveDialog
       open={open}
@@ -65,7 +68,12 @@ export function ShareClipDialog({ open, clipId, onClose }: ShareClipDialogProps)
             value={share.dmGroupId}
             onChange={share.setDmGroupId}
             placeholder="Choose a conversation"
-            options={share.dms.map((dm) => ({ value: dm.id, label: dm.members.map((m) => m.user.username).join(', ') }))}
+            options={share.dms.map((dm) => ({
+              value: dm.id,
+              label: dm.members.map((m) => m.user.username).join(', '),
+              disabled: encrypted(dm.id),
+            }))}
+            helper={share.dms.some((dm) => encrypted(dm.id)) ? CLIPS_NOT_ENCRYPTED : undefined}
           />
         )}
       </Stack>

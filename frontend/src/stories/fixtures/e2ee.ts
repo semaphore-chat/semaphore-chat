@@ -3,7 +3,7 @@
  * snapshot to draw and canned answers to the taps. For stories and tests.
  */
 import { QuestionMemory, type E2eeSource } from '../../data/e2eeDevices';
-import type { E2eeSnapshot, E2eeWaiting, TapAnswer } from '../../e2ee/device';
+import type { ChatView, E2eeSnapshot, E2eeWaiting, RecordLine, TapAnswer } from '../../e2ee/device';
 
 export const THIS_DEVICE = 'device-this';
 
@@ -21,6 +21,27 @@ export function e2eeDevice(id: string, sessionId: string | null, thisDevice = fa
     removing: false,
     sendingHistory: false,
   };
+}
+
+/** A chat as the device tells of it: readable unless said otherwise. */
+export function e2eeChatView(more: Partial<ChatView> = {}): ChatView {
+  return {
+    with: 'them',
+    mode: 'readable',
+    asked: null,
+    turning: null,
+    finishing: false,
+    seen: { encrypted: (more.mode ?? 'readable') !== 'readable', restarts: {} },
+    lines: [],
+    restarts: [],
+    nobodyCanRead: false,
+    checked: true,
+    ...more,
+  };
+}
+
+export function e2eeLine(number: number, kind: RecordLine['kind'], user: string, at: string | null = null): RecordLine {
+  return { number, kind, user, device: `device-of-${user}`, at };
 }
 
 export function e2eeSnapshot(more: Partial<E2eeSnapshot> = {}): E2eeSnapshot {
@@ -61,9 +82,11 @@ export interface FakeAnswers {
   check?: TapAnswer | 'never';
   /** What starting over answers once proven. */
   startOver?: TapAnswer | 'never';
+  /** What a browser without an engine is told; by default it may write. */
+  noEngine?: 'finishing_setup' | 'no_keys' | 'too_old';
 }
 
-export function createFakeE2ee(snapshot: E2eeSnapshot, { answer = { type: 'none' }, settles = true, onNo, warn = true, startOver = { type: 'done' }, check }: FakeAnswers = {}): FakeE2ee {
+export function createFakeE2ee(snapshot: E2eeSnapshot, { answer = { type: 'none' }, settles = true, onNo, warn = true, startOver = { type: 'done' }, check, noEngine }: FakeAnswers = {}): FakeE2ee {
   let current = snapshot;
   const listeners = new Set<() => void>();
   const set = (more: Partial<E2eeSnapshot>) => {
@@ -71,6 +94,7 @@ export function createFakeE2ee(snapshot: E2eeSnapshot, { answer = { type: 'none'
     for (const listener of listeners) listener();
   };
   const taps: unknown[][] = [];
+  let allowed = false;
   const tap = (entry: unknown[], device?: string): Promise<TapAnswer | null> => {
     taps.push(entry);
     if (answer === 'never') return new Promise(() => {});
@@ -106,6 +130,18 @@ export function createFakeE2ee(snapshot: E2eeSnapshot, { answer = { type: 'none'
     cancelTurn: (chat, withUser) => tap(['cancelTurn', chat, withUser]),
     writeReadable: (chat, withUser, record) => tap(['writeReadable', chat, withUser, record]),
     openChat: (chat, withUser) => void taps.push(['openChat', chat, withUser]),
+    thatWasMe: () => tap(['thatWasMe']),
+    again: () => void taps.push(['again']),
+    need: () => (current.phase === 'off' ? 'none' : 'engine'),
+    withoutEngine: async (_why, _user, chat) => {
+      if (!noEngine || allowed) return { leave: {} as never };
+      taps.push(['withoutEngine', chat]);
+      return { blocked: noEngine };
+    },
+    allowWithoutEngine: (user, chat) => {
+      allowed = true;
+      taps.push(['allowWithoutEngine', user, chat]);
+    },
     startOver: async (proof) => {
       taps.push(['startOver', proof]);
       if (proof === null) return { type: 'needs_proof', warn: warn };

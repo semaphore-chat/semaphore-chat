@@ -22,6 +22,7 @@ import {
   useState,
   type JSX,
   type KeyboardEvent,
+  type ReactNode,
 } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -32,6 +33,7 @@ import {
   IconButton,
   LinkCard,
   ListSeparator,
+  Text,
   MessageQuote,
   MessageRow,
   MessageText,
@@ -50,6 +52,7 @@ import {
 } from '../../../../kit';
 import type { SeenBy } from '../../../../data/chat/seenBy';
 import { useReactionPeople, type ReactionPerson } from '../../../../data/chat/useReactionPeople';
+import { ENCRYPTED_MESSAGE, NO_NEW_REACTIONS } from '../../../../data/chat/encryptionWords';
 import { userControllerGetUserByIdOptions } from '../../../../api-client/@tanstack/react-query.gen';
 import { useAuthenticatedFile, useAuthenticatedImage } from '../../../../hooks/useAuthenticatedFile';
 import { MAX_ORIGINAL_PREVIEW_BYTES } from '../../../../constants/messages';
@@ -105,6 +108,8 @@ export interface ChatRowShared {
   openActions(message: Message, request: OpenActionsRequest, anchor?: HTMLElement | null): void;
   /** Not touch-first: rows have the hover toolbar and reactions say who reacted on hover. */
   pointerFirst: boolean;
+  /** An encrypted chat: no reaction is added; one's own can be taken back. */
+  reactionsClosed?: boolean;
   /** The toolbar's Reply (quote reply); undefined inside a thread. */
   reply?: (message: Message) => void;
   /** The toolbar's Add reaction: the emoji picker; focus returns to `returnTo`. */
@@ -152,6 +157,11 @@ export interface ChatRowProps {
   tabStop: boolean;
   onRovingKeyDown: (event: KeyboardEvent<HTMLDivElement>, index: number) => void;
   onRovingFocus: (index: number) => void;
+  /** Lines of an encrypted chat, between the day and this row, and under it. */
+  above?: ReactNode;
+  below?: ReactNode;
+  /** Said after the day's name ("not encrypted"). */
+  dayNote?: string;
 }
 
 /** "Ava, Ben, Cy and 2 more": the line's tooltip. */
@@ -372,8 +382,8 @@ function Reactions({ message, row }: { message: Message; row: { current: HTMLDiv
           label={reaction.label}
           count={reaction.count}
           mine={reaction.mine}
-          aria-disabled={!canReact || !shared.writable}
-          onUnavailablePress={() => announce("You can't react in this channel")}
+          aria-disabled={!canReact || !shared.writable || (shared.reactionsClosed && !reaction.mine)}
+          onUnavailablePress={() => announce(shared.reactionsClosed ? NO_NEW_REACTIONS : "You can't react in this channel")}
           onToggle={() => void handleReactionClick(reaction.key)}
           onShowPeople={() => {
             // Focus comes back to the chip that asked when it had focus, else to the row (a touch long press focuses nothing).
@@ -441,7 +451,7 @@ function RowToolbar({ message, row }: { message: Message; row: { current: HTMLDi
   const { reply, openThread, openActions, pickReaction } = shared;
   return (
     <>
-      {canReact && <IconButton icon="SmilePlus" size="sm" variant="ghost" label="Add reaction" onClick={() => pickReaction(message, row.current)} />}
+      {canReact && !shared.reactionsClosed && <IconButton icon="SmilePlus" size="sm" variant="ghost" label="Add reaction" onClick={() => pickReaction(message, row.current)} />}
       {reply !== undefined && rowOpen(message) && <IconButton icon="Reply" size="sm" variant="ghost" label="Reply" onClick={() => reply(message)} />}
       {openThread !== undefined && rowOpen(message) && (
         <IconButton icon="MessageSquare" size="sm" variant="ghost" label="Reply in thread" onClick={() => openThread(message, row.current)} />
@@ -626,6 +636,9 @@ function ChatRowBody({
   tabStop,
   onRovingKeyDown,
   onRovingFocus,
+  above,
+  below,
+  dayNote,
 }: ChatRowProps): JSX.Element {
   const shared = useShared();
   const rowRef = useRef<HTMLDivElement>(null);
@@ -687,7 +700,13 @@ function ChatRowBody({
 
   return (
     <>
-      {showDaySeparator && <ListSeparator variant="day" label={formatDaySeparator(message.sentAt)} />}
+      {showDaySeparator && (
+        <ListSeparator
+          variant="day"
+          label={dayNote ? `${formatDaySeparator(message.sentAt)} · ${dayNote}` : formatDaySeparator(message.sentAt)}
+        />
+      )}
+      {above}
       {showUnreadDivider && <ListSeparator variant="unread" label={UNREAD_LABEL} />}
       <MessageRow
         author={view.author}
@@ -699,7 +718,7 @@ function ChatRowBody({
         time={view.time}
         dateTime={view.dateTime}
         timeLabel={view.timeLabel}
-        continued={grouped}
+        continued={grouped && !above}
         mentioned={view.mentioned}
         highlighted={isHighlighted}
         state={failed?.retrying ? 'failed' : view.state}
@@ -710,6 +729,9 @@ function ChatRowBody({
         body={
           isEditing ? (
             <InlineEdit message={message} row={rowRef} />
+          ) : message.sealedState && message.sealedState.state !== 'open' ? (
+            // Never an empty row
+            <Text tone="secondary">{ENCRYPTED_MESSAGE}</Text>
           ) : gifUrl !== null ? undefined : segments.length > 0 ? (
             <MessageText segments={segments} onMention={onMention} />
           ) : undefined
@@ -757,6 +779,7 @@ function ChatRowBody({
         focus={focus}
         ref={rowRef}
       />
+      {below}
     </>
   );
 }

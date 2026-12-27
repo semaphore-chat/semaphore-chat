@@ -22,6 +22,7 @@ import { UserProfileContext } from '../../../contexts/UserProfileContext';
 import { getDmOtherUser } from '../../../utils/dmHelpers';
 import { getHttpStatus } from '../../../utils/httpError';
 import type { LoungeScreenProps } from '../screen';
+import { EncryptionDetails } from './EncryptionDetails';
 import type { PersonActionsTarget } from './moderation/PersonActions';
 import { usePersonActions } from './moderation/usePersonActions';
 
@@ -78,7 +79,10 @@ export function DmMembersIsland({ params }: LoungeScreenProps): JSX.Element {
 
   if (!group.isGroup && other !== undefined) {
     return (
-      <OtherPersonProfile person={other} presence={bulkPresenceOf(presence.data, other.id)} />
+      <Stack gap="lg">
+        <OtherPersonProfile person={other} presence={bulkPresenceOf(presence.data, other.id)} />
+        <EncryptionDetails chat={dmGroupId} other={other.id} me={me ?? ''} name={personName(other)} />
+      </Stack>
     );
   }
 
