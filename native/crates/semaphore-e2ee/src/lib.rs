@@ -29,6 +29,7 @@ pub use error::{ReadError, Reason, WriteError};
 pub use file::{CHUNK_LEN, FileDecryptor, FileEncryptor, decrypt_file, encrypt_file, file_len};
 pub use header::{Header, HeaderContext, Member, key_ref};
 
+pub(crate) use list::verify_consent;
 pub use list::{
     CompareError, Comparison, Head, Kind, List, ListError, Outcome, Role, Subject, compare,
     next_generation,
