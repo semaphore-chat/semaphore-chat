@@ -198,6 +198,7 @@ function DmHeader({
   const { data: group, error } = useDmGroup(dmGroupId);
   const { user } = useCurrentUser();
   const me = user?.id;
+  const phone = useWidthRange() === 'phone';
   const presence = useBulkPresence(group !== undefined);
   const other = getDmOtherUser(group, me);
   const otherPresence = other === undefined ? null : bulkPresenceOf(presence.data, other.id);
@@ -260,11 +261,14 @@ function DmHeader({
       leading={leading}
       isPrivate={false}
       mark={
-        encrypted && !unavailable ? (
+        !encrypted || unavailable ? undefined : phone ? (
+          // The name keeps the room on a phone
+          <IconButton icon="MessageSquareLock" label={words.ENCRYPTED} variant="ghost" onClick={onShowDetails} />
+        ) : (
           <Button variant="text" size="sm" startIcon={<Icon name="MessageSquareLock" size="sm" />} onClick={onShowDetails}>
             {words.ENCRYPTED}
           </Button>
-        ) : undefined
+        )
       }
       backLabel="Back to the inbox"
       membersLabel="Details"
@@ -501,7 +505,7 @@ function DmChatBody({ dmGroupId, chatPath }: { dmGroupId: string; chatPath: stri
   const settingsChanged = tells.find((tell) => tell.what.type === 'settings_changed' && tell.what.chat === dmGroupId);
   const restarted = tells.find((tell) => tell.what.type === 'started_over' && tell.what.user === otherUser?.id);
   const tail = useMemo(
-    () => (settingsChanged ? <ChatLine tone="neutral" title={words.SETTINGS_CHANGED} /> : undefined),
+    () => (settingsChanged ? <ChatLine key="settings" tone="neutral" title={words.SETTINGS_CHANGED} /> : undefined),
     [settingsChanged],
   );
   // The line about the settings was seen: it is gone on the next visit

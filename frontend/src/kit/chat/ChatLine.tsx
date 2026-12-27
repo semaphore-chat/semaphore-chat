@@ -17,7 +17,7 @@ export interface ChatLineProps {
   icon?: IconName;
   /** `accent` (default), `warning`, or `neutral` for a plain note. The words always say it too. */
   tone?: ChatLineTone;
-  /** `line` (default): the title between two rules, across the conversation. `card`: a filled block. */
+  /** `line` (default): the title between two rules (none when `neutral`), across the conversation. `card`: a filled block. */
   variant?: 'line' | 'card';
   /** A control under the text (a card's way out). */
   children?: ReactNode;
@@ -58,7 +58,7 @@ const Title = styled('div', { shouldForwardProp: transientProps })<{ $tone: Chat
       flex: '1 1 auto',
       minWidth: `${tokens.space.sm}px`,
       height: `${tokens.border.hairline}px`,
-      background: $tone === 'neutral' ? palette.hairline : ink,
+      background: ink,
     };
     return {
       display: 'flex',
@@ -70,7 +70,8 @@ const Title = styled('div', { shouldForwardProp: transientProps })<{ $tone: Chat
       fontSize: `${tokens.text.bodyStrong.size}px`,
       lineHeight: `${tokens.text.bodyStrong.line}px`,
       fontWeight: tokens.text.bodyStrong.weight,
-      ...(!$card && { '&::before': rule, '&::after': rule }),
+      // A plain note has no rules: it is usually a sentence, which wraps
+      ...(!$card && $tone !== 'neutral' && { '&::before': rule, '&::after': rule }),
     };
   },
 );
