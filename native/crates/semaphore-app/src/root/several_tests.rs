@@ -1,5 +1,8 @@
 //! Two servers in one app (#1575), against two fake servers: the same ids, other words.
 
+// The one inbox, the friends page, "New message" and the settings groups.
+mod combined;
+
 use super::AppRoot;
 use super::downloads::{Download, Target};
 use super::inbox::tests::{AppRig, TestClock, app_rig};
@@ -75,6 +78,12 @@ struct Two {
 }
 
 fn two() -> Two {
+    let showcase = || ScenarioSource::Named("showcase");
+    two_of(showcase(), ScenarioSource::Second(Box::new(showcase())))
+}
+
+/// [`two`], each server with its own data.
+fn two_of(first: ScenarioSource, second_source: ScenarioSource) -> Two {
     // One two-server test at a time. Side by side they slow each other past the client's read
     // limit, which ends a join a test holds open.
     static TURN: Mutex<()> = Mutex::new(());
@@ -84,10 +93,8 @@ fn two() -> Two {
         net.block_on(FakeServer::start(source))
             .expect("the scenario")
     };
-    let a = fake(ScenarioSource::Named("showcase"));
-    let b = fake(ScenarioSource::Second(Box::new(ScenarioSource::Named(
-        "showcase",
-    ))));
+    let a = fake(first);
+    let b = fake(second_source);
     let secrets = Arc::new(Secrets::default());
     let dir = folder();
     let session = |server: &FakeServer| {

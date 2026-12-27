@@ -490,9 +490,6 @@ impl AppRoot {
                 }
                 return;
             }
-            // Every row's event names its server with several: one that doesn't is never
-            // guessed at.
-            _ if self.has_several() => return,
             _ => {}
         }
         let (Some(core), Some(exec)) = (

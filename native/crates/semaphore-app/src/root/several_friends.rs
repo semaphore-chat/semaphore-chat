@@ -122,10 +122,16 @@ impl AppRoot {
                         cx,
                         async move { core.create_dm(vec![user_id], None).await },
                         move |this: &mut Self, result, window, cx| match result {
-                            // Only while the person is still on the page they asked from.
+                            // Shown only while the person is still on the page they asked
+                            // from; else it is where their server's screens are next.
                             Ok(dm_id) => {
                                 if this.server_id(cx) == on_screen && this.on_friends_page(cx) {
                                     this.open_server_dm(&id, dm_id, window, cx);
+                                } else if this.signed_in_core(&id, cx).is_some()
+                                    && let Some(server) = this.server_root_of(&id, cx)
+                                {
+                                    let route = Route::DirectMessage { dm_group_id: dm_id };
+                                    server.update(cx, |server, cx| server.navigate(route, cx));
                                 }
                             }
                             Err(error) => log::warn!("opening the DM failed: {error}"),
