@@ -6,6 +6,7 @@
 
 use async_trait::async_trait;
 use sha2::{Digest, Sha256};
+use zeroize::Zeroizing;
 
 use super::account::{self, Device, Opening, Plan, Stop, Write};
 use crate::links::server_address;
@@ -36,7 +37,7 @@ impl Account {
 
     /// The name of the entry in the secret store.
     pub fn secret_key(&self) -> String {
-        format!("e2ee:{}:{}", self.address, self.user)
+        format!("e2ee:{}", self.file_stem())
     }
 
     /// The name of the account's files, without an ending.
@@ -109,9 +110,16 @@ pub async fn execute(
 ) -> Result<Option<Device>, ExecuteError> {
     for step in &plan.steps {
         let done = match &step.write {
+            Write::Expect { saves } => match store.read_file().await {
+                // A file without a number is not the one that was read either.
+                Ok(read) if read.as_deref().map(account::saves_of) == saves.map(Some) => Ok(()),
+                Ok(_) => Err(StoreError::Conflict),
+                Err(error) => Err(error),
+            },
             Write::Secret(text) => store.write_secret(text.to_string()).await,
-            Write::ReadBack(text) => match store.read_secret().await {
-                Ok(Some(read)) if read == **text => Ok(()),
+            Write::ReadBack(text) => match store.read_secret().await.map(|r| r.map(Zeroizing::new))
+            {
+                Ok(Some(read)) if *read == **text => Ok(()),
                 Ok(_) => return Err(ExecuteError::KeysUnreadable),
                 Err(error) => Err(error),
             },

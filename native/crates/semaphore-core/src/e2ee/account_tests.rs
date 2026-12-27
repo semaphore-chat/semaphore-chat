@@ -187,6 +187,33 @@ async fn keys_are_made_only_when_both_answered_and_both_are_empty() {
     let foreign = file
         .as_ref()
         .map(|f| f.replace("chat.example.com", "other.example.com"));
+    let other_seal = Secret {
+        settled: true,
+        pairs: vec![Pair {
+            seal: pair(9).seal.clone(),
+            ..pair(1)
+        }],
+        old: Vec::new(),
+    }
+    .write()
+    .to_string();
+    // The same account's file, saying the device was removed.
+    let removed = Mem::default();
+    let mut device = first(&removed, 1).await;
+    device.state = apply(device.state, Event::TapSignOutDelete);
+    execute(&removed, save(device)).await.unwrap();
+    let removed = removed.get().file;
+    // Another user's state under this account's name.
+    let stranger = Account::new(who().address(), "22222222-2222-2222-2222-222222222222");
+    let strange = Mem::default();
+    let plan = new_keys(&stranger, None, pair(1), false).unwrap();
+    execute(&strange, plan).await.unwrap();
+    let strange = strange.get().file.map(|f| {
+        f.replace(
+            &format!("\"user\":\"{}\"", stranger.user()),
+            &format!("\"user\":\"{}\"", who().user()),
+        )
+    });
     type Row = (
         &'static str,
         Option<String>,
@@ -207,6 +234,22 @@ async fn keys_are_made_only_when_both_answered_and_both_are_empty() {
         (
             "another pair",
             file.clone(),
+            Some(other.clone()),
+            None,
+            None,
+            Stop::KeysMissing,
+        ),
+        (
+            "another seal key",
+            file.clone(),
+            Some(other_seal),
+            None,
+            None,
+            Stop::KeysMissing,
+        ),
+        (
+            "removed, another pair",
+            removed,
             Some(other),
             None,
             None,
@@ -309,6 +352,14 @@ async fn keys_are_made_only_when_both_answered_and_both_are_empty() {
         (
             "another account's",
             foreign,
+            secret.clone(),
+            None,
+            None,
+            Stop::StateDamaged,
+        ),
+        (
+            "another user's state",
+            strange,
             secret.clone(),
             None,
             None,
@@ -448,7 +499,8 @@ async fn delete(mem: &Mem, mut device: Device) -> Result<(), ExecuteError> {
             .map(|task| task.id)
     };
     if let Some(id) = task(&device, Action::DeleteKeys) {
-        device = execute(mem, delete_keys(device, id)).await?.unwrap();
+        let plan = delete_keys(device, id).map_err(|_| ExecuteError::KeysUnreadable)?;
+        device = execute(mem, plan).await?.unwrap();
     }
     assert!(task(&device, Action::DeleteState).is_some());
     execute(mem, delete_state(&device)).await?;
@@ -545,6 +597,19 @@ async fn a_file_that_changed_is_not_replaced() {
         execute(&mem, delete_state(&device)).await.err(),
         Some(ExecuteError::Store(StoreError::Conflict))
     );
+    let secret = mem.get().secret;
+    for plan in [
+        delete_keys(device.clone(), 0).unwrap(),
+        new_keys(&who(), Some(&device), pair(2), true).unwrap(),
+        delete_keys_and_state_to_set_up_again(Some(&device)),
+        delete_keys_and_state_to_set_up_again(None),
+    ] {
+        assert_eq!(
+            execute(&mem, plan).await.err(),
+            Some(ExecuteError::Store(StoreError::Conflict))
+        );
+    }
+    assert_eq!(mem.get().secret, secret);
     assert_eq!(mem.get().file, before);
 }
 
@@ -563,7 +628,8 @@ async fn keys_missing_keeps_the_old_keys_for_new_ones() {
     };
     let plan = new_keys(&who(), Some(&device), pair(3), true).unwrap();
     let after = execute(&mem, plan).await.unwrap().unwrap();
-    assert_eq!(after.old_keys().len(), 1);
+    let old: Vec<_> = after.old_keys().iter().map(OldKey::device).collect();
+    assert_eq!(old, [pair(1).device(), pair(9).device()]);
     check(&mem, &after);
 }
 
@@ -625,7 +691,7 @@ async fn a_seventeenth_old_key_is_refused() {
     assert_eq!(device.old_keys().len(), MAX_OLD);
     assert_eq!(
         new_keys(&who(), Some(&device), pair(18), true).err(),
-        Some(TooManyOld)
+        Some(Refused::TooManyOld)
     );
     assert!(new_keys(&who(), Some(&device), pair(18), false).is_ok());
 }
@@ -687,5 +753,154 @@ async fn debug_shows_no_key_value_or_file_content() {
         for part in &not_shown {
             assert!(!text.contains(part.as_str()), "{text}");
         }
+    }
+}
+
+#[tokio::test]
+async fn new_keys_after_a_rolled_back_file_keep_every_old_key() {
+    let mem = Mem::default();
+    first(&mem, 1).await;
+    let backup = mem.get().file;
+    let plan = new_keys(&who(), Some(&ready(&mem).await), pair(2), true).unwrap();
+    execute(&mem, plan).await.unwrap();
+    mem.set(|inner| inner.file = backup);
+    let Opened::Held { why, device } = reopen(&mem).await else {
+        panic!("not held");
+    };
+    assert_eq!(why, Stop::KeysMissing);
+    let plan = new_keys(&who(), Some(&device), pair(3), true).unwrap();
+    let after = execute(&mem, plan).await.unwrap().unwrap();
+    let old: Vec<_> = after.old_keys().iter().map(OldKey::device).collect();
+    assert_eq!(old, [pair(1).device(), pair(2).device()]);
+    check(&mem, &after);
+}
+
+#[tokio::test]
+async fn no_new_keys_while_the_secret_was_not_read() {
+    for error in [StoreError::Locked, StoreError::Failed] {
+        let mem = Mem::default();
+        first(&mem, 1).await;
+        let plan = new_keys(&who(), Some(&ready(&mem).await), pair(2), true).unwrap();
+        execute(&mem, plan).await.unwrap();
+        mem.set(|inner| inner.secret_error = Some(error));
+        let Opened::Held { device, .. } = reopen(&mem).await else {
+            panic!("not held");
+        };
+        mem.set(|inner| inner.secret_error = None);
+        for keep_old in [false, true] {
+            assert_eq!(
+                new_keys(&who(), Some(&device), pair(3), keep_old).err(),
+                Some(Refused::SecretNotRead)
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn first_keys_again_leave_the_stored_ones_alone() {
+    let mem = Mem::default();
+    // The file is written and reported failed (as a folder sync that fails does).
+    mem.set(|inner| inner.end = Some((2, true)));
+    let plan = new_keys(&who(), None, pair(1), false).unwrap();
+    assert!(execute(&mem, plan).await.is_err());
+    mem.restart();
+    let before = mem.get().secret;
+    let plan = new_keys(&who(), None, pair(2), false).unwrap();
+    assert_eq!(
+        execute(&mem, plan).await.err(),
+        Some(ExecuteError::Store(StoreError::Conflict))
+    );
+    assert_eq!(mem.get().secret, before);
+    let device = ready(&mem).await;
+    assert_eq!(device.state.own().device, pair(1).device());
+    check(&mem, &device);
+}
+
+#[tokio::test]
+async fn first_keys_beside_a_damaged_file_leave_the_secret_alone() {
+    let mem = Mem::default();
+    first(&mem, 1).await;
+    mem.set(|inner| inner.file = Some("{".into()));
+    let before = mem.get().secret;
+    let plan = new_keys(&who(), None, pair(2), false).unwrap();
+    assert_eq!(
+        execute(&mem, plan).await.err(),
+        Some(ExecuteError::Store(StoreError::Conflict))
+    );
+    assert_eq!(mem.get().secret, before);
+}
+
+#[test]
+fn every_account_has_its_own_secret_name() {
+    let a = Account::new("https://a.example", "8443:u");
+    let b = Account::new("https://a.example:8443", "u");
+    assert_ne!(a.secret_key(), b.secret_key());
+    assert_eq!(a.secret_key(), format!("e2ee:{}", a.file_stem()));
+}
+
+#[tokio::test]
+async fn a_restored_removed_file_does_not_delete_newer_keys() {
+    let mem = Mem::default();
+    let mut device = first(&mem, 1).await;
+    device.state = apply(device.state, Event::TapSignOutDelete);
+    let device = execute(&mem, save(device)).await.unwrap().unwrap();
+    let backup = mem.get().file;
+    delete(&mem, device).await.unwrap();
+    first(&mem, 2).await;
+    mem.set(|inner| inner.file = backup);
+    let Opened::Held { why, device } = reopen(&mem).await else {
+        panic!("not held");
+    };
+    assert_eq!(why, Stop::KeysMissing);
+    let secret = mem.get().secret;
+    let id = device.state.todo()[0].id;
+    assert_eq!(
+        delete_keys((*device).clone(), id).err(),
+        Some(Refused::OtherKeys)
+    );
+    let _ = delete(&mem, *device).await;
+    assert_eq!(mem.get().secret, secret);
+}
+
+#[tokio::test]
+async fn a_removed_device_with_a_second_pair_keeps_both() {
+    let mem = Mem::default();
+    let mut device = first(&mem, 1).await;
+    device.state = apply(device.state, Event::TapSignOutDelete);
+    execute(&mem, save(device)).await.unwrap();
+    let mut secret = Secret::parse(&mem.get().secret.unwrap()).unwrap();
+    secret.pairs.insert(0, pair(2));
+    mem.set(|inner| inner.secret = Some(secret.write().to_string()));
+    let Opened::Held { why, device } = reopen(&mem).await else {
+        panic!("not held");
+    };
+    assert_eq!(why, Stop::KeysMissing);
+    let id = device.state.todo()[0].id;
+    assert_eq!(delete_keys(*device, id).err(), Some(Refused::OtherKeys));
+}
+
+#[tokio::test]
+async fn setting_up_again_needs_no_read_of_the_secret() {
+    for with_file in [true, false] {
+        let mem = Mem::default();
+        first(&mem, 1).await;
+        if !with_file {
+            mem.set(|inner| inner.file = None);
+        }
+        mem.set(|inner| inner.secret_error = Some(StoreError::Failed));
+        let device = match reopen(&mem).await {
+            Opened::Held { device, .. } if with_file => {
+                assert_eq!(
+                    delete_keys((*device).clone(), 0).err(),
+                    Some(Refused::SecretNotRead)
+                );
+                Some(device)
+            }
+            Opened::Stopped(Stop::KeysUnreadable(_)) if !with_file => None,
+            other => panic!("{other:?}"),
+        };
+        let plan = delete_keys_and_state_to_set_up_again(device.as_deref());
+        assert!(execute(&mem, plan).await.unwrap().is_none());
+        assert!(mem.get().file.is_none() && mem.get().secret.is_none());
     }
 }

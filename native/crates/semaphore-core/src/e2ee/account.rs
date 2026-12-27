@@ -10,10 +10,13 @@
 //! **The file**: JSON with the number of its saves, the account, the registration, the ids of the
 //! old keys and the rules' state as text.
 //!
-//! **The order.** New keys: the secret with the new pair beside the file's (1), read back (2), the
-//! file naming the new device (3), the secret without what the file no longer names (4). Deleting:
-//! the secret, the file saying so, and at the end the file itself. After a stop anywhere the
-//! file's keys are still there, or the deleting is done again.
+//! **The order.** New keys and deleting keys first compare the file's number, so that nothing is
+//! changed for a file that is another one. New keys then: the secret with the new pair beside the
+//! file's (1), read back (2), the file naming the new device (3), the secret without what the file
+//! no longer names (4). Deleting: the secret, the file saying so, and at the end the file itself.
+//! After a stop anywhere the file's keys are still there, or the deleting is done again.
+//!
+//! An older file for the same device opens as it is.
 
 use std::convert::Infallible;
 use std::fmt;
@@ -269,6 +272,8 @@ pub struct Device {
     /// The stored file's number; `None` before there is one.
     saves: Option<u64>,
     old: Vec<String>,
+    /// The secret store answered with something this build reads, or with nothing.
+    secret_read: bool,
     secret: Option<Secret>,
 }
 
@@ -376,8 +381,12 @@ pub fn read_file(
     }))
 }
 
-/// One write, or the check of one.
+/// One write, or a check around one.
 pub enum Write {
+    /// The stored file must have this number, `None` for no file, or nothing more is done.
+    Expect {
+        saves: Option<u64>,
+    },
     Secret(Zeroizing<String>),
     /// The secret store must give back exactly this.
     ReadBack(Zeroizing<String>),
@@ -394,6 +403,7 @@ pub enum Write {
 impl fmt::Debug for Write {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
+            Self::Expect { .. } => "Expect",
             Self::Secret(_) => "Secret(..)",
             Self::ReadBack(_) => "ReadBack(..)",
             Self::DeleteSecret => "DeleteSecret",
@@ -471,11 +481,15 @@ pub fn open(
         registered: file.registered,
         saves: Some(file.saves),
         old: file.old,
+        secret_read: secret.is_ok(),
         secret: None,
     };
     let removed = device.state.own().status == Status::Removed;
     let why = match secret {
-        Ok(Some(secret)) if secret.pair_of(&device.state).is_some() => {
+        // A removed device's keys are to be deleted: only a secret with no other pair will do.
+        Ok(Some(secret))
+            if secret.pair_of(&device.state).is_some() && (!removed || secret.pairs.len() == 1) =>
+        {
             device.secret = Some(secret);
             None
         }
@@ -526,6 +540,7 @@ fn finish_first(who: &Account, secret: Secret) -> Opening {
         registered: None,
         saves: None,
         old: Vec::new(),
+        secret_read: true,
         secret: None,
     };
     let file = device.file_write();
@@ -538,39 +553,50 @@ fn finish_first(who: &Account, secret: Secret) -> Opening {
     }))
 }
 
-/// There are [`MAX_OLD`] old keys already.
+/// Why keys are not changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("no room for another old key")]
-pub struct TooManyOld;
+pub enum Refused {
+    /// There are [`MAX_OLD`] old keys already.
+    #[error("no room for another old key")]
+    TooManyOld,
+    /// What the secret store holds is not known.
+    #[error("the secret was not read")]
+    SecretNotRead,
+    /// The secret holds a pair that is not the file's.
+    #[error("the secret holds other keys than the file's")]
+    OtherKeys,
+}
 
 /// New keys: the first ones (`current` is `None`, only after [`Opening::MakeKeys`]), or new ones
-/// for the loaded state, which keeps the old seal key for reading if `keep_old`.
+/// for the loaded state. `keep_old` keeps the seal key of every pair and old key in the secret,
+/// for reading.
 pub fn new_keys(
     who: &Account,
     current: Option<&Device>,
     pair: Pair,
     keep_old: bool,
-) -> Result<Plan, TooManyOld> {
+) -> Result<Plan, Refused> {
+    if current.is_some_and(|device| !device.secret_read) {
+        return Err(Refused::SecretNotRead);
+    }
+    let secret = current.and_then(|device| device.secret.as_ref());
     let previous = current.and_then(Device::keys);
-    let mut old = current.map_or_else(Vec::new, |device| device.old_keys().to_vec());
+    let mut old = secret.map_or_else(Vec::new, |secret| secret.old.clone());
     let mut old_ids = Vec::new();
-    if let (true, Some(device)) = (keep_old, current) {
-        old_ids = device.old.clone();
-        if let Some(previous) = previous {
-            let id = previous.signing_key().id();
+    if keep_old {
+        for pair in secret.iter().flat_map(|secret| &secret.pairs) {
+            let id = pair.signing_key().id();
             if !old.iter().any(|key| key.device == id) {
                 old.push(OldKey {
                     device: id,
-                    seal: previous.seal.clone(),
+                    seal: pair.seal.clone(),
                 });
             }
-            if !old_ids.contains(&mark(&id)) {
-                old_ids.push(mark(&id));
-            }
         }
+        old_ids = old.iter().map(OldKey::device).collect();
     }
-    if old.len() > MAX_OLD || old_ids.len() > MAX_OLD {
-        return Err(TooManyOld);
+    if old.len() > MAX_OLD {
+        return Err(Refused::TooManyOld);
     }
     let (device_id, seal) = (pair.device(), pair.seal_mark());
     let mut next = Device {
@@ -588,6 +614,7 @@ pub fn new_keys(
         registered: None,
         saves: current.and_then(|device| device.saves),
         old: old_ids,
+        secret_read: true,
         secret: None,
     };
     let both = Secret {
@@ -595,9 +622,11 @@ pub fn new_keys(
         pairs: std::iter::once(pair).chain(previous.cloned()).collect(),
         old,
     };
+    let expect = Write::Expect { saves: next.saves };
     let file = next.file_write();
     let after = both.pruned(&next.state, &next.old);
     let steps = vec![
+        must(expect),
         must(Write::Secret(both.write())),
         must(Write::ReadBack(both.write())),
         must(file),
@@ -620,14 +649,26 @@ pub fn save(mut device: Device) -> Plan {
 }
 
 /// The task `DeleteKeys`, whose id is `task`: the secret first, then the file saying it is done.
-pub fn delete_keys(mut device: Device, task: u64) -> Plan {
+/// Refused unless the secret was read and holds the file's pair and no other, or nothing.
+pub fn delete_keys(mut device: Device, task: u64) -> Result<Plan, Refused> {
+    if !device.secret_read {
+        return Err(Refused::SecretNotRead);
+    }
+    if let Some(secret) = &device.secret
+        && (secret.pairs.len() != 1 || secret.pair_of(&device.state).is_none())
+    {
+        return Err(Refused::OtherKeys);
+    }
     device.secret = None;
     device.state = apply(device.state, Event::Did { id: task });
+    let expect = Write::Expect {
+        saves: device.saves,
+    };
     let file = device.file_write();
-    Plan {
-        steps: vec![must(Write::DeleteSecret), must(file)],
+    Ok(Plan {
+        steps: vec![must(expect), must(Write::DeleteSecret), must(file)],
         then: Some(device),
-    }
+    })
 }
 
 /// The task `DeleteState`, the last one: the file goes.
@@ -640,6 +681,16 @@ pub fn delete_state(device: &Device) -> Plan {
             .collect(),
         then: None,
     }
+}
+
+/// "Set up again" for a secret store that never reads: deletes the secret, with every key in it,
+/// and then the file, so that the next opening makes new keys. `current` is the held device,
+/// `None` when there is no file.
+pub fn delete_keys_and_state_to_set_up_again(current: Option<&Device>) -> Plan {
+    let saves = current.and_then(|device| device.saves);
+    let mut steps = vec![must(Write::Expect { saves }), must(Write::DeleteSecret)];
+    steps.extend(saves.map(|expect| must(Write::DeleteFile { expect })));
+    Plan { steps, then: None }
 }
 
 #[cfg(test)]

@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use semaphore_core::e2ee::account::{Pair, new_keys};
+use semaphore_core::e2ee::account::{Pair, Write, new_keys};
 use semaphore_core::e2ee::store::{Opened, execute, open};
 use semaphore_core::platform::SecretStore;
 use tokio::time::timeout;
@@ -258,4 +258,111 @@ async fn a_file_changed_by_another_is_a_conflict() {
     );
     std::fs::write(store.path(&who, "json"), [0xff, 0xfe]).unwrap();
     assert_eq!(account.read_file().await, Ok(Some(String::new())));
+}
+
+/// A file write on a slow disk, under way until the sender is used; its caller has stopped
+/// waiting.
+async fn slow_write(account: &AccountStore, text: String) -> mpsc::Sender<()> {
+    let (go, gate) = mpsc::channel();
+    let write = account.on_file(move |path| {
+        let _ = gate.recv_timeout(Duration::from_secs(30));
+        replace(path, &text)
+    });
+    assert!(timeout(Duration::from_millis(100), write).await.is_err());
+    go
+}
+
+async fn account_of(store: &DeviceStore, who: &Account) -> AccountStore {
+    create_folder(&store.folder).unwrap();
+    AccountStore {
+        file: store.path(who, "json"),
+        key: who.secret_key(),
+        secrets: store.secrets.clone(),
+        held: Arc::new(Held::take(store.path(who, "lock")).unwrap()),
+    }
+}
+
+#[tokio::test]
+async fn an_opening_waits_for_a_file_write_under_way() {
+    let (_folder, _, store, _) = setup();
+    let who = who("a");
+    make_keys(&store, &who).await;
+    let account = account_of(&store, &who).await;
+    let Opened::Ready(device) = open(&account, &who).await.unwrap() else {
+        panic!("not ready");
+    };
+    let plan = new_keys(&who, Some(&device), Pair::random().unwrap(), true).unwrap();
+    let new = plan.then.as_ref().unwrap().state.own().device.clone();
+    // As far as the file write, which is slow.
+    let mut secret = None;
+    let mut file = None;
+    for step in plan.steps {
+        match step.write {
+            Write::Secret(text) if secret.is_none() => secret = Some(text.to_string()),
+            Write::File { text, .. } => file = Some(text),
+            _ => {}
+        }
+    }
+    account.write_secret(secret.unwrap()).await.unwrap();
+    let go = slow_write(&account, file.unwrap()).await;
+    let mut opening = std::pin::pin!(open(&account, &who));
+    assert!(
+        timeout(Duration::from_millis(300), &mut opening)
+            .await
+            .is_err(),
+        "read past the write"
+    );
+    go.send(()).unwrap();
+    let Opened::Ready(device) = timeout(Duration::from_secs(30), opening)
+        .await
+        .unwrap()
+        .unwrap()
+    else {
+        panic!("not ready");
+    };
+    assert_eq!(device.keys().unwrap().device(), new);
+}
+
+#[tokio::test]
+async fn the_lock_lives_until_a_file_write_is_done() {
+    let (_folder, _, store, _) = setup();
+    let who = who("a");
+    let account = account_of(&store, &who).await;
+    let go = slow_write(&account, "{}".into()).await;
+    drop(account);
+    assert_eq!(store.open(&who).await.err(), Some(StoreError::OtherRun));
+    go.send(()).unwrap();
+    timeout(Duration::from_secs(30), async {
+        while store.open(&who).await.is_err() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(store.read_file(&who).await, Ok(Some("{}".into())));
+}
+
+#[test]
+fn only_a_single_process_goes_on_without_file_locks() {
+    let unsupported = io::Error::from(io::ErrorKind::Unsupported);
+    assert!(without_file_locks(&unsupported, true));
+    assert!(!without_file_locks(&unsupported, false));
+    let other = io::Error::from(io::ErrorKind::PermissionDenied);
+    assert!(!without_file_locks(&other, true));
+}
+
+#[tokio::test]
+async fn an_opening_removes_what_a_stopped_write_left() {
+    let (folder, _, store, _) = setup();
+    let (a, b) = (who("a"), who("b"));
+    make_keys(&store, &a).await;
+    let folder = folder.0.join(FOLDER);
+    let left = folder.join(format!("{}.json.tmp-1-0", a.file_stem()));
+    let another = folder.join(format!("{}.json.tmp-1-0", b.file_stem()));
+    std::fs::write(&left, "old").unwrap();
+    std::fs::write(&another, "old").unwrap();
+    let account = store.open(&a).await.unwrap();
+    assert!(!left.exists());
+    assert!(another.exists(), "another account's");
+    assert!(account.read_file().await.unwrap().is_some());
 }

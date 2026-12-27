@@ -17,6 +17,7 @@ use async_trait::async_trait;
 use semaphore_core::e2ee::account::saves_of;
 use semaphore_core::e2ee::store::{Account, E2eeAccountStore, E2eeStore, StoreError};
 use semaphore_core::platform::CoreError;
+use tokio::sync::Mutex as AsyncMutex;
 
 use crate::backend::{SecretChange, Secrets};
 
@@ -62,7 +63,8 @@ fn read(path: &Path) -> Result<Option<String>, StoreError> {
     }
 }
 
-/// Makes a rename or a removal last. Windows can't open a folder for this.
+/// Makes a rename or a removal last. Windows can't open a folder for this: there a renamed file
+/// is flushed itself ([`replace`]).
 fn sync_folder(folder: &Path) -> Result<(), StoreError> {
     #[cfg(unix)]
     match File::open(folder).and_then(|folder| folder.sync_all()) {
@@ -129,15 +131,48 @@ fn replace(path: &Path, text: &str) -> Result<(), StoreError> {
         let _ = std::fs::remove_file(&temp);
         return Err(file_failed("writing", &error));
     }
+    #[cfg(windows)]
+    options()
+        .open(path)
+        .and_then(|file| file.sync_all())
+        .map_err(|error| file_failed("flushing", &error))?;
     sync_folder(path.parent().unwrap_or(path))
+}
+
+/// Without file locks only an app that is one process can go on, which is so on Android alone.
+fn without_file_locks(error: &io::Error, one_process: bool) -> bool {
+    one_process && error.kind() == io::ErrorKind::Unsupported
+}
+
+/// Removes what a run that ended in the middle of a write left of the file at `path`. Only with
+/// the account's lock.
+fn remove_leftovers(path: &Path) {
+    let (Some(folder), Some(name)) = (path.parent(), path.file_name().and_then(|n| n.to_str()))
+    else {
+        return;
+    };
+    let start = format!("{name}.tmp-");
+    let removed = std::fs::read_dir(folder).and_then(|entries| {
+        for entry in entries {
+            let entry = entry?;
+            if entry.file_name().to_string_lossy().starts_with(&start) {
+                std::fs::remove_file(entry.path())?;
+            }
+        }
+        Ok(())
+    });
+    if let Err(error) = removed {
+        // Tidying only: the account is no worse for it.
+        file_failed("removing leftovers", &error);
+    }
 }
 
 /// One account's lock, until the last holder is gone: the opened store and every write under way.
 struct Held {
     path: PathBuf,
     file: Option<File>,
-    /// One file change at a time, also after a caller stopped waiting for the one before.
-    writing: Mutex<()>,
+    /// One file change at a time, and no read past one, also after a caller stopped waiting.
+    writing: Arc<AsyncMutex<()>>,
 }
 
 impl Held {
@@ -148,7 +183,7 @@ impl Held {
         let mut held = Self {
             path,
             file: None,
-            writing: Mutex::new(()),
+            writing: Arc::default(),
         };
         let file = options()
             .create(true)
@@ -158,7 +193,8 @@ impl Held {
         match file.try_lock() {
             Ok(()) => {}
             Err(TryLockError::WouldBlock) => return Err(StoreError::OtherRun),
-            Err(TryLockError::Error(error)) if error.kind() == io::ErrorKind::Unsupported => {}
+            Err(TryLockError::Error(error))
+                if without_file_locks(&error, cfg!(target_os = "android")) => {}
             Err(TryLockError::Error(error)) => return Err(file_failed("locking", &error)),
         }
         held.file = Some(file);
@@ -169,7 +205,10 @@ impl Held {
 impl Drop for Held {
     fn drop(&mut self) {
         // The file's lock first: the next opener in this process must find it free.
-        drop(self.file.take());
+        if let Some(file) = self.file.take() {
+            // Closing alone may release the lock only later (Windows).
+            let _ = file.unlock();
+        }
         if let Some(open) = lock(&OPEN).as_mut() {
             open.remove(&self.path);
         }
@@ -199,9 +238,12 @@ impl E2eeStore for DeviceStore {
     async fn open(&self, who: &Account) -> Result<Box<dyn E2eeAccountStore>, StoreError> {
         let folder = self.folder.clone();
         let path = self.path(who, "lock");
+        let file = self.path(who, "json");
         let held = blocking(move || {
             create_folder(&folder)?;
-            Held::take(path)
+            let held = Held::take(path)?;
+            remove_leftovers(&file);
+            Ok(held)
         })
         .await?;
         Ok(Box::new(AccountStore {
@@ -240,15 +282,17 @@ impl AccountStore {
             .map_err(secret_failed)
     }
 
-    /// A change to the file, holding the lock until it is done.
-    async fn change(
+    /// Work on the file, in turn with all other. The turn and the account's lock stay with the
+    /// work until it is done, also when the caller stops waiting.
+    async fn on_file<T: Send + 'static>(
         &self,
-        work: impl FnOnce(&Path) -> Result<(), StoreError> + Send + 'static,
-    ) -> Result<(), StoreError> {
+        work: impl FnOnce(&Path) -> Result<T, StoreError> + Send + 'static,
+    ) -> Result<T, StoreError> {
+        let turn = self.held.writing.clone().lock_owned().await;
         let held = self.held.clone();
         let file = self.file.clone();
         blocking(move || {
-            let _one = lock(&held.writing);
+            let (_held, _turn) = (held, turn);
             work(&file)
         })
         .await
@@ -258,12 +302,11 @@ impl AccountStore {
 #[async_trait]
 impl E2eeAccountStore for AccountStore {
     async fn read_file(&self) -> Result<Option<String>, StoreError> {
-        let path = self.file.clone();
-        blocking(move || read(&path)).await
+        self.on_file(read).await
     }
 
     async fn write_file(&self, text: String, expect_saves: Option<u64>) -> Result<(), StoreError> {
-        self.change(move |path| {
+        self.on_file(move |path| {
             // A file without a number is not the one that was read either.
             if read(path)?.map(|stored| saves_of(&stored)) != expect_saves.map(Some) {
                 return Err(StoreError::Conflict);
@@ -274,7 +317,7 @@ impl E2eeAccountStore for AccountStore {
     }
 
     async fn delete_file(&self, expect_saves: u64) -> Result<(), StoreError> {
-        self.change(move |path| {
+        self.on_file(move |path| {
             let Some(stored) = read(path)? else {
                 return Ok(());
             };
