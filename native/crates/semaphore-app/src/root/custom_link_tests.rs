@@ -316,9 +316,10 @@ fn signed_out_with_links(cx: &mut TestAppContext) -> App {
 
 const SET: &str = "InviteController_setCustomLink";
 
-/// Presses Save on a new link whose answer the server keeps back for `held`.
-fn save_held(app: &App, cx: &mut TestAppContext, community: &str, name: &str, held: Duration) {
-    app.server.hold_responses(SET, Some(held));
+/// Presses Save on a new link whose answer the server keeps back until `release_responses`.
+fn save_held(app: &App, cx: &mut TestAppContext, community: &str, name: &str) {
+    app.server
+        .hold_responses(SET, Some(Duration::from_secs(300)));
     app.invites_of(cx, community);
     app.click(cx, "custom-link-set");
     app.click(cx, "custom-link-name");
@@ -333,13 +334,14 @@ fn save_held(app: &App, cx: &mut TestAppContext, community: &str, name: &str, he
 fn a_save_answered_after_moving_to_another_community_stays_with_its_own(cx: &mut TestAppContext) {
     let app = app(cx);
     let (couch, lumen) = (entity_uuid("c-couch"), entity_uuid("c-lumen"));
-    save_held(&app, cx, &couch, "our-name", Duration::from_secs(2));
+    save_held(&app, cx, &couch, "our-name");
 
     app.invites_of(cx, &lumen);
     app.until(cx, "the other community's card", |app, cx| {
         app.has(cx, "custom-link-set")
     });
     assert!(!app.has(cx, "custom-link-save"), "its dialog is gone");
+    app.server.release_responses();
     app.until(cx, "the late answer", |app, _| {
         app.server.held_responses() == 0
             && app.link_name(&entity_uuid("c-couch")).as_deref() == Some("our-name")
@@ -353,7 +355,7 @@ fn a_save_answered_after_moving_to_another_community_stays_with_its_own(cx: &mut
 fn closing_the_settings_mid_save_keeps_the_link_and_drops_the_dialog(cx: &mut TestAppContext) {
     let app = app(cx);
     let couch = entity_uuid("c-couch");
-    save_held(&app, cx, &couch, "our-name", Duration::from_secs(2));
+    save_held(&app, cx, &couch, "our-name");
 
     let shell = app.rig.root.read_with(cx, |root, _| root.shell.clone());
     shell
@@ -361,6 +363,7 @@ fn closing_the_settings_mid_save_keeps_the_link_and_drops_the_dialog(cx: &mut Te
         .update(cx, |shell, cx| shell.navigate(Route::Home, cx));
     app.pump(cx);
     assert!(!app.has(cx, "custom-link-save"));
+    app.server.release_responses();
     app.until(cx, "the late answer", |app, _| {
         app.server.held_responses() == 0
             && app.link_name(&entity_uuid("c-couch")).as_deref() == Some("our-name")
@@ -375,7 +378,7 @@ fn closing_the_settings_mid_save_keeps_the_link_and_drops_the_dialog(cx: &mut Te
 fn a_save_answered_after_signing_in_again_changes_nothing(cx: &mut TestAppContext) {
     let app = app(cx);
     let couch = entity_uuid("c-couch");
-    save_held(&app, cx, &couch, "our-name", Duration::from_secs(8));
+    save_held(&app, cx, &couch, "our-name");
 
     app.sign_out(cx);
     app.sign_in(cx);
@@ -386,6 +389,7 @@ fn a_save_answered_after_signing_in_again_changes_nothing(cx: &mut TestAppContex
     app.invites_of(cx, &couch);
     app.until(cx, "the link", |app, cx| app.has(cx, "custom-link-url"));
     assert_eq!(app.server.held_responses(), 1, "the old save still waits");
+    app.server.release_responses();
     app.until(cx, "the old answer", |app, _| {
         app.server.held_responses() == 0
     });
