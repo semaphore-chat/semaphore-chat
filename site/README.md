@@ -34,8 +34,8 @@ written). Go through `CLAIMS.md` ("Open before launch") first.
 
 ## Videos
 
-The videos (about 10 MB) are not in git. Give the build a folder that holds `shooter.mp4`,
-`shooter.webm` and `shooter-clip.mp4` (`VIDEOS=/path/to/folder` with the function above, or
+The videos (about 22 MB) are not in git. Give the build a folder that holds `shooter.mp4`,
+`shooter.webm`, `shooter-clip.mp4`, and `kart` and `cave` as `.mp4` and `.webm` (`VIDEOS=/path/to/folder` with the function above, or
 `SITE_VIDEO_DIR`); they are copied to `dist/video/`. Without them the site shows stills, and the
 trim dialog is a picture of itself. CI builds without them.
 

@@ -16,15 +16,15 @@ confirmed or made true before the site goes public.
 |---|---|---|---|
 | Replay: the desktop app keeps the last ten minutes on your own computer (not the server), up to twenty if you set it | welcome, replay clips, overview | `native/crates/semaphore-app/src/local_replays.rs`, `local_replay_minutes` in semaphore-core (#1781, #1799, #1803, #1810); not on by default yet | open |
 | Replay sound: system audio, your microphone, other people's voices, any mix; everyone is told and can keep their voice out | replay clips | `backend/src/appearance-settings/`, #1795, #1804, #1809; voices aren't recorded yet | open |
-| The trim dialog on the site matches the app's (sound switches, zoom) | welcome, replay clips | `native/crates/semaphore-ui/src/replay/`; compare again at launch | open |
+| The trim dialog on the site matches the app's | welcome, replay clips | Compared state by state with `native/crates/semaphore-ui/src/replay/` and its `replay-trim*` stories (#1836): words, order, keys, both bars, Start/End here, zoom, limits, pickers, what follows Capture. The sound switches are ahead of the app (the row above) | ok |
 | Doesn't: "Capture from a browser or the Android app" | replay clips | The server's recorder (`recorder/`, `backend/src/livekit/livekit-replay.service.ts`) can still capture from a browser; true only once it is gone | open |
-| The "In the app" trimming picture (`trim-*.webp`, also the overview card) is a render of the site's own demo, not of the app: **replace with a real app picture before launch**, once the desktop app ships the new trimmer | replay clips, overview, welcome without script | `src/pics/trim-dark.webp`, `trim-light.webp` | open |
-| "Upload anything until you capture. The recording ... is deleted when you stop sharing" | replay clips | `native/crates/semaphore-app/src/local_replays.rs`; not checked | open |
-| "Semaphore has nowhere to upload an ID" | why-leave | No ID field or upload in the code read; check in the running app | open |
+| The "In the app" trimming picture (`trim-*.webp`, also the overview card) is a render of the app's trimmer, with the three sound switches | replay clips, overview, welcome without script | `src/pics/trim-dark.webp`, `trim-light.webp`, rendered from the dialog with sound choices (`CaptureReplayDialog::set_sound`); the app doesn't offer them yet (see the replay sound row) | open |
+| "Upload anything until you capture. The recording ... is deleted when you stop sharing, or when you close a capture you had open" | replay clips | Ending a share stops the recorder, which deletes every file no snapshot holds (`Recorder::stop` in `native/crates/semaphore-replay/src/recorder.rs`); an open capture dialog holds them until it closes (`Watch`, `Files` in `native/crates/semaphore-app/src/local_replays.rs`). Quitting closes it (`LocalReplays::close`); what a killed app left is deleted at the next start (`sweep_left`). A clip already being sent stays in the clips folder until it is sent or discarded. Read in the code, not run | ok |
+| "Semaphore has nowhere to upload an ID" | why-leave | The account has username, password, email (optional) and invite code (`backend/src/user/dto/create-user.dto.ts`, `RegisterForm.tsx`); the profile has display name, avatar, banner, bio and status (`update-profile.dto.ts`); `User` in `schema.prisma` has no age, birth date or document field; uploads are only the kinds in `ResourceType` (pictures, attachments, emoji, clips, sounds). Sign-up and profile screens looked at in Ladle | ok |
 | "Semaphore started because sharing your screen in good quality on Discord takes a subscription" | why-leave | The owner's line; to confirm before launch | open |
 | "A company that has to grow every quarter ..." (marked as opinion) | why-leave | Opinion | open |
-| Every dated line about Discord, and its limits and prices | why-leave, welcome | Sources linked on the page (`src/data/timeline.ts`); open each one and check the wording the week of launch | open |
-| Sign-up never asks for an age | why-leave (implied) | Check in the running app | open |
+| Every dated line about Discord, and its limits and prices | why-leave, welcome | Sources linked on the page (`src/data/timeline.ts`); all opened and compared on 2026-12-26 except the three help center pages, which refuse automated reading: open those by hand before launch, and the prices again | open |
+| Sign-up never asks for an age | why-leave (implied) | Same proof as the row above: no such field in the form, the request or the table. A sign-in provider the server's owner sets up asks what it likes on its own pages; Semaphore asks it for the name and email (`openid email profile` by default) | ok |
 
 ## Screen sharing and voice
 
@@ -35,6 +35,7 @@ confirmed or made true before the site goes public.
 | Rooms you click to join; stay connected while you read; several shared screens at once; grid, sidebar or one big picture | overview, voice and screens | `native/crates/semaphore-ui/src/voice/stage.rs` | ok |
 | Cameras, push to talk or voice activity, noise suppression, echo cancellation, a volume per person and per stream | voice and screens | `native/crates/semaphore-ui/src/voice/`, `frontend/src/features/voice/voiceActions.ts` | ok |
 | Voice at 48, 96 or 128 kbps | voice and screens | `frontend/src/utils/voiceQuality.ts` | ok |
+| A voice channel can set its own bitrate; about 256 kbps of voice is the most that is sent, whatever is set | voice and screens | `backend/src/channels/dto/update-channel.dto.ts`, `native/crates/semaphore-core/src/voice_bitrate.rs` (#1815, #1833) | main |
 | Soundboard: everyone in the room hears it; no slot limit | voice and screens, welcome | `native/crates/semaphore-ui/src/voice/soundboard.rs`, `backend/src/soundboard/` | ok |
 | Post a clip to a channel or a direct message, keep it in your library, choose which show on your profile, download | welcome, replay clips | `backend/src/livekit/clip-upload.service.ts`, #1764 | ok (from the desktop's own recording: main) |
 
@@ -49,6 +50,9 @@ confirmed or made true before the site goes public.
 | Files up to 1 GB by default, changeable per server | chat, welcome | `backend/src/common/constants/storage-limits.constant.ts`, migration `20261225000000_default_max_file_size_1gb` | ok |
 | Slow mode | chat | `backend/src/channels/` | ok |
 | Webhooks | chat | `backend/src/webhooks/` | ok |
+| A community can have its own invite link with a readable name | your rules | `backend/src/invite/custom-link.service.ts` (#1818, #1830, #1814) | main |
+| Sign-in through your own identity provider (OpenID Connect) | your rules | `docs-site/docs/installation/sign-in-provider.md`, `CHANGELOG.md` 0.18.0 (#1721) | ok |
+| Sign in on your phone by scanning the QR code a signed-in computer shows (Settings, Sessions); the server's owner can turn it off | on your phone, get the app | `native/crates/semaphore-ui/src/settings/show_code.rs`, `native/android/screens/src/main/java/app/semaphorechat/android/screens/CodeSignInScreen.kt`, `backend/src/auth/device-link.controller.ts` (#1801 to #1832) | main |
 | Direct messages and groups of up to 20, group calls, one inbox | direct messages | `backend/src/direct-messages/direct-messages.constants.ts` | ok |
 | "Seen by", friends and who is online, per-channel notifications, Do Not Disturb with hours | direct messages | `frontend/src/kit/chat/SeenLine.tsx`, `backend/src/notifications/dnd.util.ts`, `backend/src/friends/` | ok |
 | Roles with rights per role and channel, private channels, timeouts, kicks, bans, moderation log, expiring invites, storage limits | your rules, welcome | `backend/src/roles/`, `backend/src/moderation/`, `backend/src/invite/` | ok |

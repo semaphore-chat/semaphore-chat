@@ -20,7 +20,7 @@ import Rea from '../components/Rea.astro';
 import Replay from '../components/Replay.astro';
 import Thread from '../components/Thread.astro';
 import Wands from '../components/Wands.astro';
-import { DOWNLOAD, INSTALL, NITRO } from '../data/links';
+import { DOWNLOAD, INSTALL } from '../data/links';
 ---
 <Layout page="home" hasPicker>
 <section class="ban"><Wands /><label class="stop"><input type="checkbox" id="still" aria-label="Pause the lights" /><span class="o0"><Icon name="pause" size={18} /></span><span class="o1"><Icon name="play" size={18} /></span></label><h1>Chat, voice and screen sharing, with nothing to unlock</h1><p>A free, open‑source alternative to Discord that runs on your own server.</p><GetOne /><p class="alt"><span>Windows, Linux, Android or any browser. <a href={DOWNLOAD}>See all downloads</a></span></p></section>
@@ -41,7 +41,7 @@ import { DOWNLOAD, INSTALL, NITRO } from '../data/links';
 <Msg who="dropbear" time="8:09 PM"><p><span class="at">@kwam3</span> 4K at 60 with the game’s sound, from the desktop app. nobody pays for it</p></Msg>
 <Pay />
 <Msg who="Samira" time="8:09 PM"><p>I pay for it. it’s my machine and my upload</p><p>but yes, no subscriptions</p><Rea list={[['🫡', 4]]} /></Msg>
-<p class="soft sm"><a href={NITRO}>Discord’s limits as of December 2026</a>, US prices.</p></section>
+<p class="soft sm"><a href="/why-leave#pay">Discord’s limits as of December 2026</a>, US prices.</p></section>
 <div class="new">NEW MESSAGES</div>
 <section class="sec" style="padding-top: 0"><h2 style="border: 0; padding: 0">The chat has what you’d expect</h2>
 <Msg who="alexk" time="8:10 PM"><p class="quote"><b>Samira</b> dinner friday, yes or no</p><p>yes. <span class="at">@dropbear</span> bring the big pot</p><Rea list={[['👍', 3]]} /><Thread parent={['alexk', '8:10 PM', 'yes. <span class="at">@dropbear</span> bring the big pot']} room="welcome" replies={[['dropbear', '8:10 PM', 'which pot'], ['alexk', '8:11 PM', 'the one you’ve had since march'], ['dropbear', '8:11 PM', 'oh that’s yours'], ['alexk', '8:12 PM', 'yes']]} /></Msg>

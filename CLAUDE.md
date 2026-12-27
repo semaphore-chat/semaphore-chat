@@ -449,7 +449,7 @@ The design guide is in `design/guide/` (published on the docs site as "Design gu
 
 ## Website
 
-`site/` is semaphorechat.app (Astro, static; `site/README.md`). A PR that changes what the app does in a way the site mentions, or adds a feature worth mentioning, changes the site in the same PR: the page, and its line in `site/CLAIMS.md`. The site's demos keep the app's UX (no control the app doesn't have). At a release, update the version and download sizes there.
+`site/` is semaphorechat.app (Astro, static; `site/README.md`) and `docs-site/` the documentation. A PR that changes what the app does or looks like updates both in the same PR: the page and its line in `site/CLAIMS.md` (a new statement gets a line), and the docs that describe it. The site's demos and pictures keep the app's UX (no control the app doesn't have), compared with renders of the app. A feature that is on `main` but not released has status "main" in `CLAIMS.md`. At a release, see step 7 below.
 
 ## Cutting a release
 
@@ -508,6 +508,8 @@ tagging, dry-run the GitHub release: `gh workflow run release.yml -f version=X.Y
 `native/docs/packaging.md`, "Releasing".
 
 **6. Verify** (for a partial release, only what it ships; for a server-only one also that the feed still shows the previous version). Watch the three runs (`gh run list --event push --limit 5`, `gh run watch <id> --exit-status`), check `gh release view vX.Y.Z` lists every artifact, that `curl -sL https://github.com/semaphore-chat/semaphore-chat/releases/download/native-preview-feed/latest.json` shows `X.Y.Z`, and that `docker manifest inspect ghcr.io/semaphore-chat/semaphore-chat-backend:X.Y.Z` resolves. The body already carries the changelog section when `CHANGELOG.md` has one for the version; if you edit it, keep the "Desktop and Android apps" section.
+
+**7. Website** (after step 6). In `site/`: the version and date (`src/pages/get-the-app.astro`, `src/pages/llms.txt.ts`), the download sizes (`get-the-app.astro`, `src/data/downloads.ts`), and in `CLAIMS.md` the rows marked "main" whose change this release ships become "ok". Run the checks in `site/README.md` and merge it like any PR. Skip what a partial release did not ship.
 
 ## Sensitive User Fields Policy
 
