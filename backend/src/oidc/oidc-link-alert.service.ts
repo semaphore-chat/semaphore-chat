@@ -7,7 +7,7 @@ import {
 
 /**
  * A new or replaced link is a new way into the account, so the account is told
- * with the alert a new app sign-in raises.
+ * with the sign-in alert's event, marked as a link.
  */
 @Injectable()
 export class OidcLinkAlertService {
@@ -23,6 +23,7 @@ export class OidcLinkAlertService {
       userId,
       ipAddress,
       exceptSessionId,
+      kind: 'link',
     };
     this.eventEmitter.emit(RoomEvents.AUTH_DESKTOP_SIGN_IN, event);
   }

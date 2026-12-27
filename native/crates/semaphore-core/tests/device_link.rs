@@ -789,6 +789,14 @@ async fn plain_http_and_links_from_outside_are_asked_about_before_anything_is_se
             panic!("{:?}", flow.join())
         };
         assert_eq!((shown_insecure, shown_outside), (insecure, from_outside));
+        assert_eq!(
+            flow.core().code_sign_in().body,
+            if from_outside {
+                "You opened a sign-in code from another app. This signs you in to the account of whoever made the code."
+            } else {
+                wording::CODE_PLAIN_HTTP
+            }
+        );
         assert_eq!(flow.count("public_settings"), 0);
         assert_eq!(flow.count("link_claim"), 0);
         flow.core().continue_code_sign_in();

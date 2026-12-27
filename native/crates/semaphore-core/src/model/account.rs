@@ -19,7 +19,7 @@ pub struct SessionRow {
 
 /// `Core::sessions`, most recently used first. `ViewKey::Sessions` says when to read again. The
 /// server sends no event when the list changes, so it's read again when shown and older than
-/// `commands::account::SESSIONS_STALE_MS`, after each revoke, and when a desktop app signs in.
+/// `commands::account::SESSIONS_STALE_MS`, after each revoke, and when another device signs in.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SessionsView {
     pub state: LoadState,

@@ -65,7 +65,7 @@ export class RegisterEeDeviceDto {
 export class CreateEeListDto {
   @ApiProperty({
     description:
-      'The whole list: all entries one after another, base64url without padding.',
+      'The whole list: all entries one after another, base64url without padding. One with an older generation than the newest is taken only from a session with an app device on the newest list.',
   })
   @IsString()
   @MaxLength(E2EE_MAX_LIST_REQUEST_BYTES)

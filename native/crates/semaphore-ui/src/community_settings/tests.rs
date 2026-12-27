@@ -1973,7 +1973,10 @@ fn a_new_name_is_lower_case_checked_sent_once_and_kept_when_taken(cx: &mut TestA
     rig.click(cx, "custom-link-save");
     rig.with(cx, |tab, _, cx| tab.update(cx, |tab, cx| tab.save_link(cx)));
     assert_eq!(rig.events(), [InvitesEvent::SetLink { name: "abc".into() }]);
-    // Saving: neither Cancel nor Escape drops the dialog.
+    // Saving: the field takes no typing, and neither Cancel nor Escape drops the dialog.
+    rig.click(cx, "custom-link-name");
+    type_keys(&rig, cx, "d");
+    assert_eq!(typed(&rig, cx).0, "abc");
     rig.click(cx, "custom-link-cancel");
     cx.simulate_keystrokes(rig.window, "escape");
     assert!(rig.has(cx, "custom-link-save"));

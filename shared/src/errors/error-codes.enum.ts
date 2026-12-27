@@ -123,6 +123,8 @@ export enum ErrorCode {
   // Encrypted direct messages
   /** A sending key names older heads or another record than the DM has now. */
   E2EE_KEY_STALE = 'E2EE_KEY_STALE',
+  /** This person already has the most device lists the server keeps. */
+  E2EE_LISTS_FULL = 'E2EE_LISTS_FULL',
 }
 
 /**

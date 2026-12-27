@@ -31,6 +31,12 @@ export function createFakeRedis() {
       ttls.set(key, seconds);
       return Promise.resolve(1);
     }),
+    // The script that takes an attempt back
+    eval: jest.fn((_script: string, _keys: number, key: string) => {
+      const count = values.get(key);
+      if (count !== undefined) values.set(key, count - 1);
+      return Promise.resolve(0);
+    }),
     del: jest.fn((...keys: string[]) => {
       for (const key of keys) {
         values.delete(key);

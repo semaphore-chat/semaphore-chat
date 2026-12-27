@@ -59,6 +59,54 @@ pub fn sign_in_words() -> SignInWords {
     }
 }
 
+/// The community settings card for the custom link, and its dialogs.
+#[derive(uniffi::Record)]
+pub struct CustomLinkWords {
+    pub title: String,
+    pub loading: String,
+    pub load_failed: String,
+    pub set: String,
+    pub change_title: String,
+    pub field: String,
+    pub example: String,
+    pub helper: String,
+    pub save: String,
+    pub saved: String,
+    pub copy: String,
+    pub taken: String,
+    /// The server's error code for a taken or reserved name.
+    pub taken_code: String,
+    pub save_failed: String,
+    pub turn_off_title: String,
+    pub turn_off: String,
+    pub turn_off_failed: String,
+    pub turned_off: String,
+}
+
+#[uniffi::export]
+pub fn custom_link_words() -> CustomLinkWords {
+    CustomLinkWords {
+        title: wording::CUSTOM_LINK_TITLE.to_owned(),
+        loading: wording::CUSTOM_LINK_LOADING.to_owned(),
+        load_failed: wording::CUSTOM_LINK_LOAD_FAILED.to_owned(),
+        set: wording::CUSTOM_LINK_SET.to_owned(),
+        change_title: wording::CUSTOM_LINK_CHANGE_TITLE.to_owned(),
+        field: wording::CUSTOM_LINK_FIELD.to_owned(),
+        example: wording::CUSTOM_LINK_EXAMPLE.to_owned(),
+        helper: wording::CUSTOM_LINK_HELPER.to_owned(),
+        save: wording::CUSTOM_LINK_SAVE.to_owned(),
+        saved: wording::CUSTOM_LINK_SAVED.to_owned(),
+        copy: wording::CUSTOM_LINK_COPY.to_owned(),
+        taken: wording::CUSTOM_LINK_TAKEN.to_owned(),
+        taken_code: semaphore_core::custom_links::CUSTOM_LINK_TAKEN_CODE.to_owned(),
+        save_failed: wording::CUSTOM_LINK_SAVE_FAILED.to_owned(),
+        turn_off_title: wording::CUSTOM_LINK_TURN_OFF_TITLE.to_owned(),
+        turn_off: wording::CUSTOM_LINK_TURN_OFF.to_owned(),
+        turn_off_failed: wording::CUSTOM_LINK_TURN_OFF_FAILED.to_owned(),
+        turned_off: wording::CUSTOM_LINK_TURNED_OFF.to_owned(),
+    }
+}
+
 /// What is at an address that isn't a server to sign in to, on the connect screens.
 #[derive(uniffi::Record)]
 pub struct ServerTroubleWords {
@@ -148,14 +196,35 @@ pub fn replay_notice_line(notices: Vec<semaphore_core::model::ReplayNotice>) -> 
     semaphore_core::model::replay_notice_line(&notices)
 }
 
-/// The warning that this account was signed in to on another device.
+/// The warning that this account was signed in to on another device, or that a sign-in provider
+/// was connected to it.
 #[uniffi::export]
-pub fn new_sign_in_warning(ip_address: Option<String>) -> String {
-    wording::new_sign_in(ip_address.as_deref())
+pub fn new_sign_in_warning(ip_address: Option<String>, provider_linked: bool) -> String {
+    wording::new_sign_in(ip_address.as_deref(), provider_linked)
 }
 
 /// Who removed a message and why; null when neither is known.
 #[uniffi::export]
 pub fn removed_line(by: Option<String>, reason: Option<String>) -> Option<String> {
     wording::removed_line(by.as_deref(), reason.as_deref())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semaphore_core::model::RegistrationMode;
+
+    #[test]
+    fn the_custom_link_words_and_card_note_are_core_s() {
+        let words = custom_link_words();
+        assert_eq!(words.title, "Custom link");
+        assert_eq!(words.taken_code, "CUSTOM_LINK_TAKEN");
+        assert_eq!(words.taken, wording::CUSTOM_LINK_TAKEN);
+        // The link's own answer wins over an old reading of the server.
+        let note = crate::admin_w5a::custom_link_card_note(false, RegistrationMode::Open, false);
+        assert!(
+            note.ends_with(wording::CUSTOM_LINK_NOTE_INVITE_ONLY),
+            "{note}"
+        );
+    }
 }

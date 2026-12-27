@@ -30,17 +30,10 @@ describe('AuthAttemptLimiter', () => {
     expect(redis.ttls.get('k')).toBe(900);
   });
 
-  it('is limited once the count reaches the limit', async () => {
-    for (let i = 0; i < 2; i++) await limiter.recordAttempt('k', 900);
-    expect(await limiter.isLimited('k', 3)).toBe(false);
-    await limiter.recordAttempt('k', 900);
-    expect(await limiter.isLimited('k', 3)).toBe(true);
-  });
-
   it('clears a key', async () => {
     await limiter.recordAttempt('k', 900);
     await limiter.clear('k');
-    expect(await limiter.isLimited('k', 1)).toBe(false);
+    expect(await limiter.recordAttempt('k', 900)).toBe(1);
   });
 
   it('clears every key of a group', async () => {
@@ -50,10 +43,10 @@ describe('AuthAttemptLimiter', () => {
     await limiter.recordAttempt('other', 900);
     expect(redis.ttls.get('g')).toBe(900);
     await limiter.clearGroup('g');
-    expect(await limiter.isLimited('a', 1)).toBe(false);
-    expect(await limiter.isLimited('b', 1)).toBe(false);
-    expect(await limiter.isLimited('other', 1)).toBe(true);
     expect(redis.sets.has('g')).toBe(false);
+    expect(await limiter.recordAttempt('a', 900)).toBe(1);
+    expect(await limiter.recordAttempt('b', 900)).toBe(1);
+    expect(await limiter.recordAttempt('other', 900)).toBe(2);
   });
 
   describe('keys', () => {
@@ -79,10 +72,8 @@ describe('AuthAttemptLimiter', () => {
   });
 
   it('fails open when Redis is down', async () => {
-    redis.get.mockRejectedValue(new Error('down'));
     redis.incr.mockRejectedValue(new Error('down'));
     redis.del.mockRejectedValue(new Error('down'));
-    expect(await limiter.isLimited('k', 1)).toBe(false);
     expect(await limiter.recordAttempt('k', 900)).toBe(0);
     await expect(limiter.clear('k')).resolves.toBeUndefined();
   });
@@ -93,7 +84,6 @@ describe('AuthAttemptLimiter', () => {
       config('test'),
     );
     expect(await off.recordAttempt('k', 900)).toBe(0);
-    expect(await off.isLimited('k', 0)).toBe(false);
     expect(redis.incr).not.toHaveBeenCalled();
   });
 });

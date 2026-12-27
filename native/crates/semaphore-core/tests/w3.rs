@@ -1224,9 +1224,21 @@ async fn a_desktop_sign_in_warns_and_reads_the_sessions_again() {
     let events = rig.events.take();
     assert!(events.iter().any(|event| matches!(
         event,
-        CoreEvent::DesktopSignedIn { ip_address: Some(ip), .. } if ip == "10.1.2.3"
+        CoreEvent::DesktopSignedIn { ip_address: Some(ip), provider_linked: false, .. } if ip == "10.1.2.3"
     )));
     assert_eq!(rig.backend.w3.count("sessions"), 2);
+    rig.core.ingest(event(
+        "desktopSignIn",
+        json!({ "ipAddress": null, "signedInAt": "2026-11-11T10:00:00Z", "kind": "link" }),
+    ));
+    rig.core.run_until_idle().await;
+    assert!(rig.events.take().iter().any(|event| matches!(
+        event,
+        CoreEvent::DesktopSignedIn {
+            provider_linked: true,
+            ..
+        }
+    )));
 }
 
 #[tokio::test]

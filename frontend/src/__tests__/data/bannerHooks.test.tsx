@@ -134,8 +134,22 @@ describe('useDesktopSignInBanner', () => {
     expect(result.current).toBeNull();
     act(() => showDesktopSignInNotice());
     act(() => showDesktopSignInNotice());
-    expect(result.current?.message).toMatch(/^Your account was signed in to on another device\. If this wasn.t you, change your password\.$/);
+    expect(result.current?.message).toBe(
+      "Your account was signed in to on another device. If this wasn't you, sign it out in Settings > Sessions. Then change your password if you can.",
+    );
     act(() => result.current!.dismiss());
     expect(result.current).toBeNull();
+  });
+
+  it('warns about a connected provider, also after a later sign-in', () => {
+    const { result } = renderHook(() => useDesktopSignInBanner());
+    act(() => showDesktopSignInNotice('link'));
+    act(() => showDesktopSignInNotice('signIn'));
+    expect(result.current?.message).toBe(
+      "A sign-in provider was connected to your account. If this wasn't you, disconnect it in Settings > Sessions.",
+    );
+    act(() => result.current!.dismiss());
+    act(() => showDesktopSignInNotice());
+    expect(result.current?.message).toContain('signed in to on another device');
   });
 });
