@@ -1,3 +1,9 @@
+import {
+  chatEncryptedException,
+  sealedEditException,
+} from '@/e2ee/e2ee-chat.errors';
+import { isDmEncrypted } from '@/e2ee/e2ee-dm.util';
+import { lockDirectMessageGroupShared } from '@/channels/channel-lock.util';
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { UpdateMessageDto } from './dto/update-message.dto';
 import { ChannelAccessService } from '@/roles/channel-access.service';
@@ -25,6 +31,26 @@ import { Prisma } from '@prisma/client';
 import { MESSAGE_INCLUDE_WITH_REPLY, toMessageDto } from './message.mapper';
 import { type ContentDeps, prepareContent } from './posting/message-content';
 import type { PreparedContent } from './posting/post.types';
+
+/**
+ * Refuses an edit of an encrypted message, and any readable change to a
+ * message of a chat that is encrypted now. Takes the DM's key share first,
+ * which storing a record waits for, so call it before any other lock.
+ */
+async function assertTakesReadableContent(
+  tx: Prisma.TransactionClient,
+  messageId: string,
+): Promise<void> {
+  const message = await tx.message.findUnique({
+    where: { id: messageId },
+    select: { directMessageGroupId: true, sealedRevision: true },
+  });
+  const dmId = message?.directMessageGroupId;
+  if (!dmId) return;
+  await lockDirectMessageGroupShared(tx, dmId);
+  if (message.sealedRevision !== null) throw sealedEditException();
+  if (await isDmEncrypted(tx, dmId)) throw chatEncryptedException();
+}
 
 @Injectable()
 export class MessagesService {
@@ -215,6 +241,7 @@ export class MessagesService {
               (oldId) => !updateMessageDto.attachments!.includes(oldId),
             )
           : [];
+        await assertTakesReadableContent(tx, id);
         await lockForEdit(tx, id, removedAttachments.length > 0);
 
         if (content) {
@@ -428,6 +455,7 @@ export class MessagesService {
   async addAttachment(messageId: string, fileId?: string) {
     return this.databaseService.$transaction(async (tx) => {
       if (fileId) {
+        await assertTakesReadableContent(tx, messageId);
         await lockForEdit(tx, messageId, false);
         // Deleted while the file uploaded
         const exists = await tx.message.findUnique({

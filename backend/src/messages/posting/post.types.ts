@@ -2,7 +2,9 @@ import type { $Enums, Prisma } from '@prisma/client';
 import type { CreateMessageSpanDto } from '../dto/create-message.dto';
 
 /** Who is posting. */
-export type PostAuthor = { userId: string } | { webhookId: string };
+export type PostAuthor =
+  /** `sessionId`: of the request; an encrypted message needs it. */
+  { userId: string; sessionId?: string } | { webhookId: string };
 
 /** Where a message goes. */
 export interface Place {
@@ -26,7 +28,19 @@ export type PostTarget =
   | { directMessageGroupId: string }
   | { parentMessageId: string };
 
-export type PostContent = ReadableContent;
+/**
+ * An encrypted message, as it came in. The server stores its bytes and reads
+ * nothing in it: no text, files or mentions.
+ */
+export interface SealedContent {
+  kind: 'sealed';
+  bytes: Uint8Array;
+  attachments: string[];
+  pendingAttachments?: number | null;
+  replyToId?: string | null;
+}
+
+export type PostContent = ReadableContent | SealedContent;
 
 export interface MessagePost {
   to: PostTarget;

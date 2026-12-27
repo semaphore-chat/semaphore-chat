@@ -177,6 +177,10 @@ export class CapturingLogger implements LoggerService {
 /**
  * Truncate every table in the public schema except _prisma_migrations.
  * Single TRUNCATE ... CASCADE statement — fast, and resets identity columns.
+ * A job the test before queued may still be writing (a notification, a read
+ * mark). The truncate locks one table after another, so the two can deadlock;
+ * Postgres then aborts one, and the truncate is tried again.
+ *
  * Afterwards re-seeds the default instance roles that InstanceRolesService
  * creates at boot, so the post-reset state matches a freshly-migrated instance.
  *
@@ -237,9 +241,16 @@ export async function resetDatabase(app: E2eApp): Promise<void> {
   if (tables.length === 0) return;
 
   const tableList = tables.map((t) => `"public"."${t.tablename}"`).join(', ');
-  await db.$executeRawUnsafe(
-    `TRUNCATE TABLE ${tableList} RESTART IDENTITY CASCADE`,
-  );
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await db.$executeRawUnsafe(
+        `TRUNCATE TABLE ${tableList} RESTART IDENTITY CASCADE`,
+      );
+      break;
+    } catch (error) {
+      if (attempt >= 5 || !String(error).includes('deadlock')) throw error;
+    }
+  }
 
   // Boot-time seeding ran before the truncate wiped it; restore the default
   // instance roles so instance-level RBAC behaves like production.

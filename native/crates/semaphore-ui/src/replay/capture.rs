@@ -10,7 +10,7 @@
 
 use super::model::{self, BufferStatus, Choices, DEFAULT_PRESET};
 use super::picker::{Picker, confirmed};
-use super::trim::sound::{SoundChoices, SoundRows, SoundSource};
+use super::trim::sound::{SoundChoices, SoundNotes, SoundRows, SoundSource};
 use super::trim::{ReplayOverview, TrimEvent, TrimTimeline, WIDE};
 use super::{CaptureEvent, CaptureTarget, DestinationKind};
 use crate::downloads as words;
@@ -81,6 +81,14 @@ pub struct CaptureReplayDialog {
     local_limit: Option<u64>,
     /// What of the sound goes in, when the caller offers the choice.
     sound: Option<SoundChoices>,
+    /// Why a sound can't go in, and whose voices would.
+    sound_notes: SoundNotes,
+    /// Voices that went while the dialog was open, said.
+    removed: Option<String>,
+    /// Where the dialog's body is scrolled to.
+    scroll: ScrollHandle,
+    /// The picker just chosen is still to be scrolled into view.
+    reveal_picker: bool,
     trim: Entity<TrimTimeline>,
     target: CaptureTarget,
     channels: Picker,
@@ -125,8 +133,14 @@ impl CaptureReplayDialog {
         let channels = Picker::new(window, cx);
         let dms = Picker::new(window, cx);
         let subscriptions = vec![
-            cx.subscribe(&trim, |_, _, event: &TrimEvent, cx| match event {
-                TrimEvent::Changed(_) => cx.notify(),
+            cx.subscribe(&trim, |dialog, _, event: &TrimEvent, cx| match event {
+                TrimEvent::Changed(_) => {
+                    // Only the sound switches follow the range.
+                    if dialog.sound.is_some() {
+                        cx.emit(CaptureEvent::RangeChanged);
+                    }
+                    cx.notify();
+                }
                 TrimEvent::Retry => cx.emit(CaptureEvent::Retry),
                 TrimEvent::NeedSnapshot(generation) => {
                     cx.emit(CaptureEvent::NeedSnapshot(*generation))
@@ -157,6 +171,10 @@ impl CaptureReplayDialog {
             local_bits: None,
             local_limit: None,
             sound: None,
+            sound_notes: SoundNotes::default(),
+            removed: None,
+            scroll: ScrollHandle::new(),
+            reveal_picker: false,
             trim,
             target: CaptureTarget::Library,
             channels,
@@ -624,6 +642,44 @@ impl CaptureReplayDialog {
             SoundSource::Microphone => sound.microphone = on,
             SoundSource::Voices => sound.voices = on,
         }
+        cx.emit(CaptureEvent::SoundChanged(*sound));
+        cx.notify();
+    }
+
+    /// What is said under the sound switches: a note on one disables it.
+    pub fn set_sound_notes(&mut self, notes: SoundNotes, cx: &mut Context<Self>) {
+        if self.sound_notes != notes {
+            self.sound_notes = notes;
+            cx.notify();
+        }
+    }
+
+    pub fn sound_notes(&self) -> &SoundNotes {
+        &self.sound_notes
+    }
+
+    /// The line saying that voices went while the dialog was open.
+    pub fn set_voices_removed(&mut self, line: Option<String>, cx: &mut Context<Self>) {
+        if self.removed != line {
+            self.removed = line;
+            cx.notify();
+        }
+    }
+
+    pub fn voices_removed(&self) -> Option<&str> {
+        self.removed.as_deref()
+    }
+
+    /// The trim's preview has another sound under `snapshot_id`: opened again where it is.
+    pub fn reload_preview(&mut self, snapshot_id: String, cx: &mut Context<Self>) {
+        self.trim
+            .update(cx, |trim, cx| trim.reload_preview(snapshot_id, cx));
+    }
+
+    /// A story's way in: the body scrolled down by `by`, where there is that much to scroll.
+    #[cfg(feature = "stories")]
+    pub(super) fn story_scroll(&mut self, by: f32, cx: &mut Context<Self>) {
+        self.scroll.set_offset(point(px(0.), px(-by)));
         cx.notify();
     }
 
@@ -640,6 +696,7 @@ impl CaptureReplayDialog {
         }
         self.target = target;
         self.failed = None;
+        self.reveal_picker = matches!(target, CaptureTarget::Channel | CaptureTarget::Dm);
         match target {
             CaptureTarget::Channel if self.channels.choices.is_none() => {
                 cx.emit(CaptureEvent::NeedDestinations(DestinationKind::Channel))
@@ -735,6 +792,9 @@ impl CaptureReplayDialog {
 
     fn refuse(&mut self, message: &str, cx: &mut Context<Self>) {
         self.failed = Some(message.to_owned());
+        // The line stands at the top of the body.
+        self.reveal_picker = false;
+        self.scroll.set_offset(point(px(0.), px(0.)));
         cx.notify();
     }
 
@@ -871,6 +931,25 @@ impl CaptureReplayDialog {
             }
         })
     }
+}
+
+/// Over an element of the scrolled body: scrolls until its bottom is in sight, once.
+fn reveal_in(scroll: ScrollHandle) -> impl IntoElement {
+    canvas(
+        move |bounds, window, _| {
+            let under = bounds.bottom() - scroll.bounds().bottom();
+            if under > px(0.) {
+                let offset = scroll.offset();
+                scroll.set_offset(point(offset.x, offset.y - under));
+                window.refresh();
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
 }
 
 impl CaptureTarget {
@@ -1019,10 +1098,13 @@ impl Render for CaptureReplayDialog {
         });
         let sound = self.sound.map(|choices| {
             let view = view.clone();
+            let notes = self.sound_notes.clone();
             SoundRows::new(choices, self.waiting(), move |source, on, _, cx| {
                 view.update(cx, |dialog, cx| dialog.switch_sound(source, on, cx))
                     .ok();
             })
+            .notes(notes)
+            .removed(self.removed.clone())
         });
         // What is said about the capture, over both columns.
         let above = div()
@@ -1130,7 +1212,21 @@ impl Render for CaptureReplayDialog {
                         "Nothing goes to the server",
                         cx,
                     ))
-                    .children(picker.map(|picker| div().mt(px(12.)).child(picker))),
+                    .children(picker.map(|picker| {
+                        // Until its list is in: a "Loading..." line is shorter than the field.
+                        let reveal = self.reveal_picker;
+                        let listed = match self.target {
+                            CaptureTarget::Channel => self.channels.choices.is_some(),
+                            _ => self.dms.choices.is_some(),
+                        };
+                        self.reveal_picker = reveal && !listed;
+                        let scroll = self.scroll.clone();
+                        div()
+                            .mt(px(12.))
+                            .relative()
+                            .child(picker)
+                            .when(reveal, |field| field.child(reveal_in(scroll)))
+                    })),
             );
         let body = div()
             .id("capture-body")
@@ -1140,6 +1236,7 @@ impl Render for CaptureReplayDialog {
             .gap(px(SPACE_SM))
             .max_h(px(body_max))
             .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             // I and O anywhere in the dialog but the name field; Space and the sliders' keys while
             // a slider has the focus, which a click on a trimmer button leaves it with.
             .on_key_down(cx.listener(|dialog, event: &KeyDownEvent, window, cx| {

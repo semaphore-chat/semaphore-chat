@@ -6,7 +6,11 @@ import {
 import { Prisma } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import { createMockDatabase } from '@/test-utils';
-import { findSentMessage, isNonceCollision } from './message-nonce';
+import {
+  findSentMessage,
+  isMessageIdCollision,
+  isNonceCollision,
+} from './message-nonce';
 
 describe('findSentMessage', () => {
   let db: ReturnType<typeof createMockDatabase> & {
@@ -125,5 +129,27 @@ describe('isNonceCollision', () => {
   it('ignores other unique indexes and other errors', () => {
     expect(isNonceCollision(p2002(['messageId', 'fileId']))).toBe(false);
     expect(isNonceCollision(new Error('clientNonce'))).toBe(false);
+  });
+});
+
+describe('isMessageIdCollision', () => {
+  const taken = (modelName: string, fields: string[]) =>
+    new Prisma.PrismaClientKnownRequestError('taken', {
+      code: 'P2002',
+      clientVersion: 'test',
+      meta: {
+        modelName,
+        driverAdapterError: { cause: { constraint: { fields } } },
+      },
+    });
+
+  it('is the message’s primary key, and counts as a nonce collision', () => {
+    expect(isMessageIdCollision(taken('Message', ['id']))).toBe(true);
+    expect(isNonceCollision(taken('Message', ['id']))).toBe(true);
+  });
+
+  it('is no other unique key, of this table or another', () => {
+    expect(isMessageIdCollision(taken('Message', ['authorId']))).toBe(false);
+    expect(isMessageIdCollision(taken('File', ['id']))).toBe(false);
   });
 });

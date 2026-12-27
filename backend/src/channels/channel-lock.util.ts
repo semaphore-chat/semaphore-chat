@@ -13,8 +13,8 @@ import { Prisma } from '@prisma/client';
  *
  * Posting a message locks, in this order: in a channel with slow mode, first of
  * all, an advisory lock on the channel and the sender (lockSlowmodeSender;
- * only posts take it, so nothing that holds a row waits for it); the channel or
- * DM group (key share);
+ * only posts take it, so nothing that holds a row waits for it); the channel
+ * (key share) or DM group (share: storing an encryption record waits for it);
  * the users (the author, for a reply the parent's author, and those its spans
  * mention, by id; key share); for a reply the parent message (FOR NO KEY
  * UPDATE, before the reply is inserted); then, through the insert's foreign
@@ -111,7 +111,8 @@ export async function lockSlowmodeSender(
 }
 
 /**
- * Lock a DM group row (key share) against its deletion.
+ * Lock a DM group row (share) against its deletion and against an encryption
+ * record being stored.
  * @returns Whether the group exists
  */
 export async function lockDirectMessageGroupShared(
@@ -119,7 +120,7 @@ export async function lockDirectMessageGroupShared(
   groupId: string,
 ): Promise<boolean> {
   const rows = await tx.$queryRaw<{ id: string }[]>`
-    SELECT "id" FROM "DirectMessageGroup" WHERE "id" = ${groupId} FOR KEY SHARE`;
+    SELECT "id" FROM "DirectMessageGroup" WHERE "id" = ${groupId} FOR SHARE`;
   return rows.length > 0;
 }
 

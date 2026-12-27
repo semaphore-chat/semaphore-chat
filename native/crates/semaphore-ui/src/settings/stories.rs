@@ -159,10 +159,12 @@ fn replay_length_story(
     fps: u32,
     minutes: u32,
     limit: Option<u64>,
+    voices: bool,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyView {
     let mut state = sample_voice();
+    state.record_voices = voices;
     state.replay_minutes = minutes;
     state.share.resolution = resolution;
     state.share.fps = fps;
@@ -854,24 +856,27 @@ pub fn stories() -> Vec<Story> {
         // Shown only while replays are recorded on this computer: the length, its cost and how
         // much of it fits the server.
         Story::new("settings-voice-replay-length", |_, window, cx| {
-            replay_length_story(ShareResolution::P1080, 60, 20, Some(GIB), window, cx)
+            replay_length_story(ShareResolution::P1080, 60, 20, Some(GIB), true, window, cx)
         }),
         Story::new("settings-voice-replay-length-fits", |_, window, cx| {
-            replay_length_story(ShareResolution::P1080, 60, 10, Some(GIB), window, cx)
+            replay_length_story(ShareResolution::P1080, 60, 10, Some(GIB), true, window, cx)
         }),
         Story::new("settings-voice-replay-length-no-limit", |_, window, cx| {
-            replay_length_story(ShareResolution::P1080, 60, 20, None, window, cx)
+            replay_length_story(ShareResolution::P1080, 60, 20, None, true, window, cx)
         }),
         Story::new("settings-voice-replay-length-light", |_, window, cx| {
             theme::apply(
                 ThemeInput::new(DEFAULT_BASE, Mode::Light, Intensity::Minimal),
                 cx,
             );
-            replay_length_story(ShareResolution::P1080, 60, 20, Some(GIB), window, cx)
+            replay_length_story(ShareResolution::P1080, 60, 20, Some(GIB), true, window, cx)
         }),
         // The source's own size: there is no figure to give.
         Story::new("settings-voice-replay-length-native", |_, window, cx| {
-            replay_length_story(ShareResolution::Native, 30, 20, Some(GIB), window, cx)
+            replay_length_story(ShareResolution::Native, 30, 20, Some(GIB), true, window, cx)
+        }),
+        Story::new("settings-voice-replay-voices-off", |_, window, cx| {
+            replay_length_story(ShareResolution::P1080, 60, 10, Some(GIB), false, window, cx)
         }),
         Story::new("settings-voice-soundboard-off", |_, window, cx| {
             let state = VoiceVideoState {

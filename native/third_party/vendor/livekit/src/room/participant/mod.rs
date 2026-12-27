@@ -177,6 +177,8 @@ pub(super) struct ParticipantInner {
     events: Arc<ParticipantEvents>,
     is_encrypted: RwLock<bool>,
     is_data_encrypted: RwLock<Option<bool>>,
+    // Semaphore patch: mute requests go to the server one at a time.
+    mute_order: Arc<tokio::sync::Mutex<()>>,
 }
 
 #[derive(Clone)]
@@ -225,6 +227,7 @@ pub(super) fn new_inner(
         events: Default::default(),
         is_encrypted: RwLock::new(false),
         is_data_encrypted: RwLock::new(None),
+        mute_order: Default::default(),
     })
 }
 
@@ -449,22 +452,12 @@ pub(super) fn add_publication(
         let events = inner.events.clone();
         let participant = participant.clone();
         let rtc_engine = inner.rtc_engine.clone();
+        // Semaphore patch: see `send_mute_state`.
+        let mute_order = inner.mute_order.clone();
         move |publication| {
             if let Some(cb) = events.track_muted.lock().as_ref() {
                 if !publication.is_remote() {
-                    let rtc_engine = rtc_engine.clone();
-                    let publication_cloned = publication.clone();
-                    tokio::spawn(async move {
-                        let engine_request = rtc_engine
-                            .mute_track(proto::MuteTrackRequest {
-                                sid: publication_cloned.sid().to_string(),
-                                muted: true,
-                            })
-                            .await;
-                        if let Err(e) = engine_request {
-                            log::error!("could not mute track: {e:?}");
-                        }
-                    });
+                    send_mute_state(&rtc_engine, &mute_order, &publication);
                 }
                 cb(participant.clone(), publication);
             }
@@ -475,22 +468,11 @@ pub(super) fn add_publication(
         let events = inner.events.clone();
         let participant = participant.clone();
         let rtc_engine = inner.rtc_engine.clone();
+        let mute_order = inner.mute_order.clone();
         move |publication| {
             if let Some(cb) = events.track_unmuted.lock().as_ref() {
                 if !publication.is_remote() {
-                    let rtc_engine = rtc_engine.clone();
-                    let publication_cloned = publication.clone();
-                    tokio::spawn(async move {
-                        let engine_request = rtc_engine
-                            .mute_track(proto::MuteTrackRequest {
-                                sid: publication_cloned.sid().to_string(),
-                                muted: false,
-                            })
-                            .await;
-                        if let Err(e) = engine_request {
-                            log::error!("could not unmute track: {e:?}");
-                        }
-                    });
+                    send_mute_state(&rtc_engine, &mute_order, &publication);
                 }
                 cb(participant.clone(), publication);
             }
@@ -500,4 +482,59 @@ pub(super) fn add_publication(
 
     // Update encryption status after adding publication
     update_encryption_status(inner, participant);
+}
+
+/// Semaphore patch: tells the server whether a local track is muted. Upstream spawned one unordered
+/// task per change, each with a fixed value, so a mute could arrive after the unmute that followed
+/// it and leave the server muted. Here the requests take turns, and each sends the state read once
+/// it has its turn, so the last one to arrive is the state now.
+fn send_mute_state(
+    rtc_engine: &Arc<RtcEngine>,
+    order: &Arc<tokio::sync::Mutex<()>>,
+    publication: &TrackPublication,
+) {
+    let rtc_engine = rtc_engine.clone();
+    let order = order.clone();
+    let publication = publication.clone();
+    tokio::spawn(async move {
+        let _turn = order.lock().await;
+        let sid = publication.sid().to_string();
+        let muted = publication.is_muted();
+        #[cfg(feature = "semaphore-test-hooks")]
+        let held = mute_gap::wait(&sid, muted).await;
+        if let Err(e) = rtc_engine.mute_track(proto::MuteTrackRequest { sid, muted }).await {
+            log::error!("could not set the track's mute to {muted}: {e:?}");
+        }
+        #[cfg(feature = "semaphore-test-hooks")]
+        if let Some(held) = held {
+            let _ = held.send(());
+        }
+    });
+}
+
+/// Semaphore patch, end-to-end tests only: holds one mute request back between reading the state
+/// and sending it, so a test can put an unmute into that moment (`tests/voice.rs`).
+#[cfg(feature = "semaphore-test-hooks")]
+pub mod mute_gap {
+    use std::time::Duration;
+
+    use parking_lot::Mutex;
+    use tokio::sync::oneshot;
+
+    static NEXT: Mutex<Option<(String, Duration, oneshot::Sender<()>)>> = Mutex::new(None);
+
+    /// Holds the next mute (not unmute) of the track `sid` for `gap`. The receiver resolves once
+    /// that request has been sent.
+    pub fn hold_next(sid: &str, gap: Duration) -> oneshot::Receiver<()> {
+        let (sent, receiver) = oneshot::channel();
+        *NEXT.lock() = Some((sid.to_owned(), gap, sent));
+        receiver
+    }
+
+    pub(super) async fn wait(sid: &str, muted: bool) -> Option<oneshot::Sender<()>> {
+        let (_, gap, sent) =
+            NEXT.lock().take_if(|(held, _, _)| muted && held.as_str() == sid)?;
+        tokio::time::sleep(gap).await;
+        Some(sent)
+    }
 }

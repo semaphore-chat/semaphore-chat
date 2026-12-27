@@ -119,6 +119,20 @@ pub fn track_sids(lk_url: &str, room: &str, identity: &str, source: &str) -> Vec
         .collect()
 }
 
+/// Whether the server has `identity`'s track `sid` muted. Panics if it doesn't list the track.
+#[allow(dead_code)]
+pub fn track_muted(lk_url: &str, room: &str, identity: &str, sid: &str) -> bool {
+    let participant = participant(lk_url, room, identity).expect("in the room");
+    let track = participant["tracks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|track| track["sid"] == sid)
+        .expect("the track is listed");
+    // JSON leaves out `false`.
+    track["muted"].as_bool().unwrap_or(false)
+}
+
 /// What the backend's server mute does (`livekit.service.ts`, `mutePublishedTrack`).
 #[allow(dead_code)]
 pub fn mute_published_track(lk_url: &str, room: &str, identity: &str, sid: &str, muted: bool) {

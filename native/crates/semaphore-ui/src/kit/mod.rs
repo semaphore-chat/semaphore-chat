@@ -91,6 +91,7 @@ pub use colour::{
     COLOUR_INVALID, ColourDot, ColourField, ColourFieldEvent, ColourSwatch, NameColourPreview,
     parse_hex, people_swatches,
 };
+pub(crate) use controls::beside_label;
 pub use controls::{
     Button, ButtonSize, CheckState, Checkbox, IconButton, IconButtonVariant, KeyCap, Orientation,
     PillButton, Radio, RadioGroup, RadioOption, Slider, Switch, icon_button_name,

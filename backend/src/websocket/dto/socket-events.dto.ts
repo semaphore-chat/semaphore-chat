@@ -593,6 +593,11 @@ export class EeListChangedPayloadDto {
   userId: string;
 }
 
+/** DM_ENCRYPTION_CHANGED: a DM has new on/off records. Ids only. */
+export class DmEncryptionChangedPayloadDto {
+  directMessageGroupId: string;
+}
+
 /** PRESENCE_ONLINE: `idle` when the client is connecting while idle. */
 export class PresenceOnlineDto {
   @ApiPropertyOptional()

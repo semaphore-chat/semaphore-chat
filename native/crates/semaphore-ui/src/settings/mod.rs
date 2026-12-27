@@ -371,6 +371,8 @@ pub struct VoiceVideoState {
     pub soundboard_volume: u8,
     /// How long a replay recorded on this computer keeps, in minutes.
     pub replay_minutes: u32,
+    /// Whether a replay recorded on this computer holds voices.
+    pub record_voices: bool,
 }
 
 impl Default for VoiceVideoState {
@@ -388,6 +390,7 @@ impl Default for VoiceVideoState {
             video_encoder: None,
             soundboard_volume: 100,
             replay_minutes: semaphore_core::model::LOCAL_REPLAY_DEFAULT_MINUTES,
+            record_voices: true,
         }
     }
 }

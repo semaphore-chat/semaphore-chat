@@ -192,6 +192,8 @@ describe('Encrypted DMs: sending keys, seals and handover notes (e2e)', () => {
         directMessageGroupId: dmId,
         number: BigInt(number),
         kind,
+        userId,
+        encrypted: kind === 1,
         bytes: Uint8Array.from(record.bytes),
         hash: Uint8Array.from(record.hash),
       },
