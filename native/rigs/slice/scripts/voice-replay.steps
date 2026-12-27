@@ -49,7 +49,9 @@ wait core replay grown 12 within 40
 click capture-name
 type "rig clip"
 click capture-target-download
-# The trimmer shows the replay as it was when the dialog opened: a "Last" press takes it anew.
+# The trimmer shows the replay as it was when the dialog opened: a "Last" press takes it anew once
+# that is a few seconds old. The rig's clock moves only when ticked.
+tick 6000
 click trim-last-30
 tick 2000
 wait core preview paused within 30
