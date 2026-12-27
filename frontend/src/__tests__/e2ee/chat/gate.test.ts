@@ -4,7 +4,8 @@ import type { Socket } from 'socket.io-client';
 import { setE2eeNeed } from '../../../e2ee/device/need';
 import { clearDmSends, configureDmSend, editDm, guardDm, sendDm, type DmKind } from '../../../data/chat/dmSend';
 import { allowWithoutEngine } from '../../../e2ee/chat/withoutEngine';
-import { createMessage } from '../../test-utils';
+import { createMessage, createTestQueryClient } from '../../test-utils';
+import { clearSessionCaches } from '../../../utils/clearSessionCaches';
 import { expectNoWords, WORD } from './noWords';
 
 const CHAT = 'chat-1';
@@ -406,5 +407,42 @@ describe('while the need is unknown', () => {
     const asked = ask.mock.calls.length;
     await vi.advanceTimersByTimeAsync(10_000);
     expect(ask.mock.calls.length).toBe(asked);
+  });
+});
+
+describe('a message that was to go encrypted', () => {
+  beforeEach(() => {
+    setE2eeNeed('engine');
+    h.send.mockResolvedValue({ type: 'post_failed', status: 500, code: null, message: null, encrypted: false });
+  });
+
+  it('is remembered when its chat turns encrypted while it waits unsent', async () => {
+    await sendDm(socket, payload());
+    say(encrypted());
+    setE2eeNeed('none');
+    say(snap());
+    expect((await sendDm(socket, payload())).success).toBe(false);
+    expect(emit).not.toHaveBeenCalled();
+  });
+
+  it('does not go where no engine runs, whatever was chosen for the chat', async () => {
+    h.snapshot = encrypted();
+    await sendDm(socket, payload());
+    h.snapshot = unreadable();
+    allowWithoutEngine('me', CHAT);
+    expect((await sendDm(socket, payload())).success).toBe(false);
+    expect(emit).not.toHaveBeenCalled();
+  });
+});
+
+describe('signing out', () => {
+  it('stops what waits, although the token still reads the same', async () => {
+    setE2eeNeed('engine');
+    h.snapshot = snap({ phase: 'starting' });
+    const sent = sendDm(socket, payload());
+    clearSessionCaches(createTestQueryClient());
+    say(snap());
+    expect((await sent).success).toBe(false);
+    expect(left()).toEqual([[], [], []]);
   });
 });

@@ -6,6 +6,8 @@ import type { SendRequest } from '../../../e2ee/chat/outbox';
 import { SpanType } from '../../../types/message.type';
 import { Browser, FakeServer, listed, OTHER_USER, until, USER } from '../device/fakes';
 import { expectNoWords, WORD } from './noWords';
+import { postDm } from '../../../e2ee/chat/post';
+import { leaveWhileOff } from '../../../e2ee/chat/withoutEngine';
 
 const CHAT = '33333333-3333-4333-8333-333333333333';
 
@@ -13,13 +15,30 @@ const sdk = vi.hoisted(() => ({
   messagesControllerCreateDirectMessage: vi.fn(),
   messagesControllerUpdate: vi.fn(),
 }));
+const account = vi.hoisted(() => ({ id: '11111111-1111-4111-8111-111111111111' }));
+/** The rules' last yes, counted; `key` makes the next one be for that key. */
+const lastYes = vi.hoisted(() => ({ asked: 0, key: null as string | null }));
+vi.mock('../../../e2ee/rules', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../e2ee/rules')>();
+  return {
+    ...actual,
+    release: (...args: Parameters<typeof actual.release>) => {
+      lastYes.asked += 1;
+      const answer = actual.release(...args);
+      const key = lastYes.key;
+      lastYes.key = null;
+      if (!answer.ok || key === null) return answer;
+      return { ...answer, release: Object.assign(Object.create(answer.release), { key: () => key, message: () => args[1] }) };
+    },
+  };
+});
 vi.mock('../../../api-client/sdk.gen', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   ...sdk,
 }));
 vi.mock('../../../utils/tokenService', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  getAccessTokenUserId: () => '11111111-1111-4111-8111-111111111111',
+  getAccessTokenUserId: () => account.id,
 }));
 
 const stored = (extra: object = {}) => ({ data: { id: 'row-1', ...extra }, response: new Response(null, { status: 201 }) });
@@ -40,6 +59,8 @@ beforeEach(() => {
   server.dm(CHAT);
   browsers = [];
   bodies = [];
+  account.id = USER;
+  Object.assign(lastYes, { asked: 0, key: null });
   sdk.messagesControllerCreateDirectMessage.mockReset().mockImplementation(async ({ body }) => (bodies.push(body), stored()));
   sdk.messagesControllerUpdate.mockReset().mockImplementation(async ({ body }) => (bodies.push(body), stored()));
 });
@@ -321,7 +342,8 @@ describe('sends of one chat', () => {
       from = mine.tab(session, { tapTimeout: 600, channel: () => new BroadcastChannel('turns') });
       await until(from, (s) => s.phase === 'follower' && !!s.leader);
     }
-    slow(450);
+    // Longer than a send's time in the leading tab, where nothing else ends the wait
+    slow(where === 'the leading tab' ? 700 : 450);
     const all = await Promise.all([from.send(request()), from.send(request())]);
     expect(all.map((one) => one?.type)).toEqual(['sent', 'sent']);
   });
@@ -338,5 +360,28 @@ describe('a refusal of a readable message', () => {
     await a.setEncryption(CHAT, OTHER_USER, true);
     await until(a, (s) => s.chats[CHAT]?.mode === 'encrypted' && s.chats[CHAT].turning === null);
     expect(await a.send(request())).toMatchObject({ type: 'post_failed', message: null });
+  });
+});
+
+describe('right before the request', () => {
+  it('nothing is written with the token of another account', async () => {
+    const { a } = await both();
+    account.id = OTHER_USER;
+    expect(await a.send(request())).toMatchObject({ type: 'post_failed' });
+    expect(sdk.messagesControllerCreateDirectMessage).not.toHaveBeenCalled();
+  });
+
+  it('a yes for another key than the message was made with is asked for again', async () => {
+    const { a } = await encryptedChat();
+    lastYes.key = 'another';
+    expect(await a.send(request())).toMatchObject({ type: 'sent' });
+    expect(lastYes.asked).toBe(2);
+    expect(posts()).toHaveLength(1);
+  });
+
+  it('a leave for readable words takes no sealed body', () => {
+    const body = { kind: 'sealed', bytes: 'x' } as const;
+    expect(() => postDm(leaveWhileOff('m'), { user: USER, chat: CHAT, replyToId: null }, body)).toThrow(TypeError);
+    expect(sdk.messagesControllerCreateDirectMessage).not.toHaveBeenCalled();
   });
 });
