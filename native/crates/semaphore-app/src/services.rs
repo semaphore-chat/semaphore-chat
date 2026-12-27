@@ -196,11 +196,13 @@ impl Builder {
     }
 
     /// Deletes a removed server's secrets. Its stack is closed first. **Blocks** for a while at
-    /// most.
-    pub fn forget(&self, url: &str) {
-        if !self.shared.forget(url, Duration::from_secs(5)) {
-            log::warn!("the secret store didn't finish deleting a removed server's secrets");
+    /// most. `false` if something is still there.
+    pub fn forget(&self, url: &str) -> bool {
+        let gone = self.shared.forget(url, Duration::from_secs(5));
+        if !gone {
+            log::warn!("a removed server's secrets are not all deleted");
         }
+        gone
     }
 }
 
@@ -277,6 +279,15 @@ impl Services {
                 log::warn!("leaving the call at exit didn't finish: {left:?}");
             }
         }
+    }
+
+    /// Gives this server up, before [`close`](Self::close): a sign-in of any kind still under way
+    /// comes to nothing, and a session the server already made is logged out.
+    pub fn end_sessions(&self) {
+        self.core.cancel_browser_sign_in();
+        self.core.cancel_code_sign_in();
+        self.core.cancel_restore();
+        self.backend.retire();
     }
 
     /// Ends this server's driver and socket. The other servers' go on.
@@ -407,29 +418,36 @@ fn finish_removals(data_dir: &Path, builder: &Builder) -> Vec<ServerEntry> {
     }
     let next = list.servers.iter().find(|entry| !entry.removing);
     for entry in &going {
-        forget_server(data_dir, builder, entry, next.map(|next| next.url.as_str()));
+        let shared = shares_address(&list, entry);
+        let next = next.map(|next| next.url.as_str());
+        forget_server(data_dir, builder, entry, next, shared);
     }
+    // What is kept by address stays while another entry has that address.
+    let mut going = going;
+    going.retain(|entry| !shares_address(&list, entry));
     going
 }
 
+/// Whether another entry that stays has `entry`'s address.
+pub(crate) fn shares_address(list: &ServerList, entry: &ServerEntry) -> bool {
+    list.servers.iter().any(|other| {
+        other.id != entry.id && !other.removing && servers::same_address(&other.url, &entry.url)
+    })
+}
+
 /// The part of a removal that is safe off the main thread and may be done again: the secrets,
-/// the server's folders, `last-server` and its entry in the list. The list goes last, so that a
-/// removal cut short is taken up again.
+/// the server's folders, `last-server` and its entry in the list. The list goes last, and only
+/// once secrets and folders are gone, so that a removal cut short or refused is taken up again.
+/// `shared`: another entry has the address, so what is kept by address stays.
 pub(crate) fn forget_server(
     data_dir: &Path,
     builder: &Builder,
     entry: &ServerEntry,
     next: Option<&str>,
+    shared: bool,
 ) {
-    builder.forget(&entry.url);
-    for folder in ["servers", "open"] {
-        let path = data_dir.join(folder).join(entry.id.as_str());
-        match std::fs::remove_dir_all(&path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => log::warn!("cannot delete a removed server's files: {error}"),
-        }
-    }
+    let secrets = shared || builder.forget(&entry.url);
+    let files = delete_folders(data_dir, &entry.id);
     // Before the entry goes: a `last-server` no entry has would bring one back.
     if servers::read_last_server(data_dir)
         .is_some_and(|last| servers::same_address(&last, &entry.url))
@@ -443,7 +461,26 @@ pub(crate) fn forget_server(
             }
         }
     }
-    servers::record_removed(data_dir, &entry.id);
+    if secrets && files {
+        servers::record_removed(data_dir, &entry.id);
+    }
+}
+
+/// The folders kept under a server's id. `false` if one is still there.
+pub(crate) fn delete_folders(data_dir: &Path, id: &ServerId) -> bool {
+    let mut gone = true;
+    for folder in ["servers", "open"] {
+        let path = data_dir.join(folder).join(id.as_str());
+        match std::fs::remove_dir_all(&path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                gone = false;
+                log::warn!("cannot delete a removed server's files: {error}");
+            }
+        }
+    }
+    gone
 }
 
 /// The list's entry for the server the app starts on, and those beside it.
@@ -454,11 +491,16 @@ struct Listed {
 
 fn other_servers(data_dir: &Path, last_server: Option<&str>) -> Listed {
     let list = ServerList::load(data_dir, last_server);
-    let own = last_server.and_then(|url| list.entry(url).cloned());
+    // An entry still being removed is neither opened nor shown.
+    let own = last_server
+        .and_then(|url| list.entry(url))
+        .filter(|entry| !entry.removing)
+        .cloned();
     let others = match &own {
         Some(own) => list
             .servers
             .iter()
+            .filter(|entry| !entry.removing)
             .filter(|entry| entry.id != own.id && entry.url != own.url)
             .cloned()
             .collect(),

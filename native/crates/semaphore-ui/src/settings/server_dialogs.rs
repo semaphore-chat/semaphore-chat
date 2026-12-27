@@ -24,6 +24,10 @@ pub fn remove_server_text(name: &str) -> String {
 pub const REMOVE_UNREACHABLE: &str = "The server can't be reached right now. It's removed from \
 this device all the same, but this session may stay listed there until it expires.";
 
+/// Said once a removal gave up waiting for the server.
+pub const REMOVE_NOT_HEARD: &str = "The server didn't answer. This session may stay listed \
+there until it expires.";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ServerNameEvent {
     /// The trimmed name, or none for the server's own.

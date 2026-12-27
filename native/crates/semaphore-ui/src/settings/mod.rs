@@ -43,8 +43,8 @@ pub use language::{LanguageEvent, LanguageSettings, LanguageState};
 pub use notice::{SettingsNotice, settings_notice};
 pub use privacy::REMOTE_CONTENT_DESCRIPTION;
 pub use server_dialogs::{
-    ChooseServerDialog, ChooseServerEvent, REMOVE_UNREACHABLE, RemoveServerDialog,
-    RemoveServerEvent, ServerNameDialog, ServerNameEvent, remove_server_text,
+    ChooseServerDialog, ChooseServerEvent, REMOVE_NOT_HEARD, REMOVE_UNREACHABLE,
+    RemoveServerDialog, RemoveServerEvent, ServerNameDialog, ServerNameEvent, remove_server_text,
 };
 pub use sessions::{session_details, session_device_name};
 pub use shell::SettingsNav;

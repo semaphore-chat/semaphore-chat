@@ -69,6 +69,10 @@ pub(super) struct Several {
     parked: Vec<Seat>,
     /// Every server, in the list's order.
     pub(super) order: Vec<ServerId>,
+    /// The server a removal is under way for.
+    pub(super) removing: Option<ServerId>,
+    /// A link from outside that waits for that removal.
+    pub(super) held_link: Option<(String, DeepLink)>,
     /// The list's names and saved communities, for a server that hasn't listed its own.
     listed: Vec<servers::ServerEntry>,
     pins: Vec<Pin>,
@@ -530,12 +534,39 @@ impl AppRoot {
         self.several.listed.retain(|entry| entry.id != *id);
         self.several.pins.retain(|pin| pin.server != *id);
         self.several.inbox.forget(id);
+        self.stop_ring_unless_one_rings(cx);
         Some((services, url))
+    }
+
+    /// The ring sounds while a server with notifications on has a call ringing.
+    pub(super) fn stop_ring_unless_one_rings(&self, cx: &App) {
+        let rings = self
+            .cores(cx)
+            .iter()
+            .any(|(id, core)| !self.is_quiet(id, cx) && core.incoming_call().is_some());
+        if !rings && let Some(sounds) = self.inbox.sounds() {
+            sounds.stop_ring();
+        }
+    }
+
+    /// The server on screen signed in: its entry, as it is being saved, is one a link from
+    /// outside can be for.
+    pub(super) fn note_signed_in(&mut self, cx: &App) {
+        let id = self.server_id(cx);
+        let Some(url) = self.services(cx).and_then(|s| s.backend.server_url()) else {
+            return;
+        };
+        if self.pending_add() == Some(&id) || self.several.removing.as_ref() == Some(&id) {
+            return;
+        }
+        match self.several.listed.iter_mut().find(|entry| entry.id == id) {
+            Some(known) => known.url = url,
+            None => self.note_added(super::manage::entry_of(id, url, None)),
+        }
     }
 
     /// Back to one server: what showed them all together shows the one there is.
     pub(super) fn leave_several(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.several.order.clear();
         self.several.pins.clear();
         self.several.new_message = None;
         self.opens_servers.set(false);
@@ -671,6 +702,11 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) -> bool {
         if *id == self.server_id(cx) {
+            // Something of this server was asked for: an add in front of it is given up.
+            if self.several.adding.is_some() {
+                self.leaving_add(id, cx);
+                cx.notify();
+            }
             return true;
         }
         if self.seat(id, cx).is_none() {
@@ -901,6 +937,10 @@ impl AppRoot {
             services.data_dir.clone(),
             self.server_id(cx),
         );
+        // One being removed keeps its mark until the removal is done.
+        if self.several.removing.as_ref() == Some(&id) {
+            return;
+        }
         if core.session() == SessionState::SignedOut && core.last_sign_out().is_some() {
             self.cancel_downloads(Some(&id), cx);
             self.forget_call(cx);
@@ -1016,7 +1056,9 @@ impl AppRoot {
             .filter(|id| open.contains(id))
             .collect();
         self.several.pins = list.pins.clone();
+        // One still being removed is kept in the file, and isn't a server of the app's.
         self.several.listed = list.servers;
+        self.several.listed.retain(|entry| !entry.removing);
     }
 
     /// The server whose appearance themes the app: the first in the list's order that is
@@ -1635,6 +1677,11 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A link can bring a question of its own: it waits for the removal under way.
+        if self.several.removing.is_some() {
+            self.several.held_link = Some((raw.to_owned(), link));
+            return;
+        }
         if self.has_several() {
             match self.server_for_link(servers::LinkSource::Outside, raw, cx) {
                 servers::LinkRoute::Open { server, .. } => {
@@ -1647,6 +1694,12 @@ impl AppRoot {
                 _ => {}
             }
         }
+        // For the server on screen. A server still being added takes no link from outside.
+        let on_screen = self.server_id(cx);
+        if self.pending_add() == Some(&on_screen) {
+            return;
+        }
+        self.leaving_add(&on_screen, cx);
         self.open_link(link, cx);
     }
 }

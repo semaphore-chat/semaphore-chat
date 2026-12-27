@@ -598,11 +598,33 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let mut overlays = Vec::new();
-        let Some(core) = self.core(cx) else {
+        if self.core(cx).is_none() {
             return overlays;
-        };
+        }
         let narrow = f32::from(window.viewport_size().width) < 600.;
-        // The newest ring of any server.
+        overlays.extend(self.ring_overlay(window, cx));
+        let server = &self.server_root.read(cx).calls;
+        if let Some((menu, _)) = &server.menu {
+            overlays.push(menu.clone().into_any_element());
+        }
+        if let Some(removal) = &server.removal {
+            overlays.push(removal.view.clone().into_any_element());
+        }
+        if self.calls.debug.is_some() {
+            overlays.push(self.debug_panel(narrow, cx));
+        }
+        overlays
+    }
+
+    /// The banner of the newest ring of any server with notifications on. Also drawn over the
+    /// screens that stand in front of the app.
+    pub(super) fn ring_overlay(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let core = self.core(cx)?;
+        let narrow = f32::from(window.viewport_size().width) < 600.;
         let ring = match self.has_several() {
             false => core
                 .incoming_call()
@@ -615,20 +637,7 @@ impl AppRoot {
                 .filter_map(|(id, core)| Some((id, core.incoming_call()?)))
                 .max_by_key(|(_, call)| call.expires_at_ms),
         };
-        if let Some((server, call)) = ring {
-            overlays.push(self.incoming_banner(&server, &call, narrow, cx));
-        }
-        let server = &self.server_root.read(cx).calls;
-        if let Some((menu, _)) = &server.menu {
-            overlays.push(menu.clone().into_any_element());
-        }
-        if let Some(removal) = &server.removal {
-            overlays.push(removal.view.clone().into_any_element());
-        }
-        if self.calls.debug.is_some() {
-            overlays.push(self.debug_panel(narrow, cx));
-        }
-        overlays
+        ring.map(|(server, call)| self.incoming_banner(&server, &call, narrow, cx))
     }
 
     /// Whether the ring of `server`, on screen or not, is being answered.

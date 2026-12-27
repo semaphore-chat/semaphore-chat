@@ -116,6 +116,8 @@ struct Session {
     /// Counts finished refreshes, so a caller that started before one can tell it ran.
     epoch: u64,
     last_refresh: Option<Result<Token, BackendError>>,
+    /// Set by [`HttpBackend::retire`]: no sign-in is sent, kept or stored from then on.
+    retired: bool,
 }
 
 /// A client and what the session looked like when it was taken.
@@ -145,10 +147,11 @@ impl Session {
 }
 
 enum StoreOp {
-    /// Everything kept for one server.
+    /// Everything kept for one server; answers whether all of it is gone.
     Forget {
         address: String,
         key: String,
+        answer: oneshot::Sender<bool>,
     },
     Save {
         key: String,
@@ -321,7 +324,13 @@ impl StoreThread {
                 let _ = flushed.send(self.unsaved.is_empty());
             }
             StoreOp::DeviceId { address } => self.load_device_id(address),
-            StoreOp::Forget { address, key } => self.forget(&address, &key),
+            StoreOp::Forget {
+                address,
+                key,
+                answer,
+            } => {
+                let _ = answer.send(self.forget(&address, &key));
+            }
             StoreOp::Restore {
                 address,
                 key,
@@ -366,29 +375,41 @@ impl StoreThread {
     }
 
     /// A removed server: its refresh token, its device id and, where it is the one that has it,
-    /// the id older versions share.
-    fn forget(&mut self, address: &str, key: &str) {
+    /// the id older versions share. `false` if something couldn't be deleted, for the caller
+    /// to ask again.
+    fn forget(&mut self, address: &str, key: &str) -> bool {
+        let mut gone = true;
+        let mut shared = false;
         let mut keys = vec![key.to_owned(), format!("{DEVICE_ID_PREFIX}{address}")];
         match self.device_id_owner() {
             Ok(Some(owner)) if owner == address => {
                 keys.push(SHARED_DEVICE_ID_KEY.into());
                 keys.push(DEVICE_ID_OWNER_KEY.into());
-                self.device_id_owner = Some(None);
-                self.last_server = None;
+                shared = true;
             }
             Ok(_) => {}
-            Err(error) => log::warn!(
-                "cannot tell whose the shared device id is ({})",
-                error_kind(&error)
-            ),
+            Err(error) => {
+                gone = false;
+                log::warn!(
+                    "cannot tell whose the shared device id is ({})",
+                    error_kind(&error)
+                );
+            }
         }
         lock(&self.device_ids).remove(address);
         for key in keys {
             self.unsaved.remove(&key);
             if let Err(error) = self.secrets.delete(key) {
+                gone = false;
                 log::warn!("a secret was not deleted ({})", error_kind(&error));
             }
         }
+        // Only once it is all gone: until then the next try must still see whose it was.
+        if shared && gone {
+            self.device_id_owner = Some(None);
+            self.last_server = None;
+        }
+        gone
     }
 
     /// The token under `key`: one still to be saved comes first.
@@ -559,13 +580,16 @@ pub(crate) struct Secrets {
 
 impl Secrets {
     /// Deletes what the store holds for the server at `url`, after the writes already queued, and
-    /// waits for it for at most `limit`. `false` if it didn't finish in time.
+    /// waits for it for at most `limit`. `false` if it didn't finish in time, or something is
+    /// still there.
     pub(crate) fn forget(&self, url: &str, limit: Duration) -> bool {
-        let (done, mut finished) = oneshot::channel();
+        let (done, _) = oneshot::channel();
+        let (answer, mut finished) = oneshot::channel();
         let job = StoreJob {
             op: StoreOp::Forget {
                 address: server_address(url),
                 key: secret_key(url),
+                answer,
             },
             done,
             storage: Arc::default(),
@@ -576,7 +600,7 @@ impl Secrets {
         let deadline = Instant::now() + limit;
         loop {
             match finished.try_recv() {
-                Ok(()) => return true,
+                Ok(gone) => return gone,
                 Err(oneshot::error::TryRecvError::Empty) if Instant::now() < deadline => {
                     std::thread::park_timeout(Duration::from_millis(5));
                 }
@@ -722,11 +746,21 @@ impl Inner {
         let known = lock(&self.device_ids)
             .get(&address)
             .is_some_and(|device_id| device_id.known);
-        if !known
-            && let Some(read) = self.store(StoreOp::DeviceId {
-                address: address.clone(),
+        // Asked under the lock: a retired backend's server is being forgotten, and nothing new
+        // may be written for it after that.
+        let read = (!known)
+            .then(|| {
+                let state = self.lock();
+                (!state.retired)
+                    .then(|| {
+                        self.store(StoreOp::DeviceId {
+                            address: address.clone(),
+                        })
+                    })
+                    .flatten()
             })
-        {
+            .flatten();
+        if let Some(read) = read {
             let _ = timeout(self.timeouts.store_wait, read).await;
         }
         lock(&self.device_ids)
@@ -1117,6 +1151,29 @@ fn spawn_detached(work: impl Future<Output = ()> + Send + 'static) {
 }
 
 impl HttpBackend {
+    /// Ends this backend for good, for a server that is given up or removed. A session it holds is
+    /// logged out on the server (best effort) and forgotten here, and nothing that is still
+    /// running can send, keep or store another. Never blocks.
+    pub fn retire(&self) {
+        let (held, stored) = {
+            let mut state = self.inner.lock();
+            state.retired = true;
+            let held = (
+                state.server_url.clone(),
+                state.access.clone(),
+                state.refresh.clone(),
+            );
+            state.next_generation();
+            let stored = (held.1.is_some() || held.2.is_some())
+                .then(|| self.inner.forget_tokens(&mut state));
+            (held, stored)
+        };
+        if let (url, Some(access), refresh) = held {
+            self.inner.log_out_dropped(url, access, refresh);
+        }
+        drop(stored);
+    }
+
     /// `secrets` keeps the refresh token and the device id between runs, both per server URL. `client` is who this install says it is: the desktop app passes
     /// [`ClientInfo::desktop`], unchanged from what it always sent; a mobile app passes
     /// [`ClientInfo::mobile`]. A store that fails costs the session its persistence, not its

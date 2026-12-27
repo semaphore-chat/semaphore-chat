@@ -12,7 +12,7 @@
 
 use super::AppRoot;
 use super::several::Stale;
-use crate::services::{Builder, Other, forget_server};
+use crate::services::{Builder, Other, delete_folders, forget_server, shares_address};
 use gpui_kit::*;
 use semaphore_core::CoreError;
 use semaphore_core::deep_links::AppLink;
@@ -24,15 +24,15 @@ use semaphore_ui::auth::{
 };
 use semaphore_ui::nav::DeepLink;
 use semaphore_ui::settings::{
-    ChooseServerDialog, ChooseServerEvent, RemoveServerDialog, RemoveServerEvent, ServerNameDialog,
-    ServerNameEvent,
+    ChooseServerDialog, ChooseServerEvent, REMOVE_NOT_HEARD, RemoveServerDialog, RemoveServerEvent,
+    ServerNameDialog, ServerNameEvent,
 };
 use semaphore_ui::shell::ServerAction;
 use std::sync::Arc;
 use std::time::Duration;
 
 /// How long a removal waits for the server to hear the sign-out before finishing without it.
-const SIGN_OUT_WAIT: Duration = Duration::from_secs(10);
+const SIGN_OUT_WAIT: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 10 });
 
 /// A server being added.
 pub(super) struct Adding {
@@ -43,6 +43,8 @@ pub(super) struct Adding {
     _subscription: Subscription,
     /// The test being waited for; the answer to an earlier one is dropped.
     attempt: u64,
+    /// That test's stack, held here so that giving the add up closes it at once.
+    testing: Option<Other>,
     /// The server on screen for its sign-in, once one answered.
     pub(super) pending: Option<ServerId>,
     name: Option<String>,
@@ -90,7 +92,7 @@ fn opening(
     opened
 }
 
-fn entry_of(id: ServerId, url: String, name: Option<String>) -> ServerEntry {
+pub(super) fn entry_of(id: ServerId, url: String, name: Option<String>) -> ServerEntry {
     ServerEntry {
         id,
         url,
@@ -171,6 +173,7 @@ impl AppRoot {
             screen,
             _subscription: subscription,
             attempt: 0,
+            testing: None,
             pending: None,
             name: None,
             invite: None,
@@ -189,7 +192,7 @@ impl AppRoot {
                 let back = adding.back.clone();
                 self.show_server(&back, window, cx);
             }
-            None => self.several.adding = None,
+            None => self.end_add(cx),
         }
         cx.notify();
     }
@@ -200,8 +203,56 @@ impl AppRoot {
             Some(adding) if adding.pending.as_ref() != Some(to) => {}
             _ => return,
         }
-        if let Some(pending) = self.several.adding.take().and_then(|adding| adding.pending) {
+        self.end_add(cx);
+    }
+
+    /// The add is over, with whatever it had open and hadn't kept. A server that was on screen
+    /// for its sign-in has to be off it by now.
+    fn end_add(&mut self, cx: &mut Context<Self>) {
+        let Some(adding) = self.several.adding.take() else {
+            return;
+        };
+        if let Some(other) = adding.testing {
+            self.close_untaken(other, cx);
+        }
+        if let Some(pending) = adding.pending {
             self.discard_stack(&pending, cx);
+        }
+    }
+
+    /// Closes the stack of a test nobody will take.
+    fn close_untaken(&mut self, other: Other, cx: &App) {
+        other.services.close();
+        self.forget_secrets(other.entry.url, cx);
+    }
+
+    /// Quitting with an add under way: nothing of it stays. Its server is on screen or not yet
+    /// open, and the app's end closes it. **Blocks** while its secrets are deleted.
+    pub(super) fn abandon_add_for_quit(&mut self, cx: &mut Context<Self>) {
+        let pending = self.pending_add().cloned();
+        let mut urls = Vec::new();
+        if let Some(id) = &pending {
+            if let Some(services) = self
+                .server_root_of(id, cx)
+                .and_then(|server| server.read(cx).services.clone())
+            {
+                services.end_sessions();
+                services.close();
+            }
+            urls.extend(self.url_of(id, cx));
+        }
+        urls.retain(|url| self.server_at_address(url, cx).is_none());
+        if let Some(other) = self.several.adding.take().and_then(|adding| adding.testing) {
+            other.services.close();
+            if self.server_at_address(&other.entry.url, cx).is_none() {
+                urls.push(other.entry.url);
+            }
+        }
+        let Some(builder) = self.builder(cx) else {
+            return;
+        };
+        for url in urls.iter().filter(|url| !url.is_empty()) {
+            builder.forget(url);
         }
     }
 
@@ -228,7 +279,7 @@ impl AppRoot {
                 server,
                 link: AppLink::Invite { invite_code },
             } => {
-                self.several.adding = None;
+                self.end_add(cx);
                 self.show_server(&server, window, cx);
                 self.open_link(DeepLink::Invite { invite_code }, cx);
                 cx.notify();
@@ -249,8 +300,11 @@ impl AppRoot {
         };
         // An address the app already has opens that server.
         if let Some(known) = self.server_at_address(&url, cx) {
-            self.several.adding = None;
+            self.end_add(cx);
             self.show_server(&known, window, cx);
+            if let Some(invite_code) = invite {
+                self.open_link(DeepLink::Invite { invite_code }, cx);
+            }
             cx.notify();
             return;
         }
@@ -270,22 +324,31 @@ impl AppRoot {
             });
         }
         adding.invite = invite;
+        if let Some(earlier) = adding.testing.take() {
+            self.close_untaken(earlier, cx);
+        }
         self.add_step(true, None, cx);
         let name = name.as_deref().and_then(clean_server_name);
         let opened = opening(builder, Some(entry_of(id, url.clone(), name)));
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(other)) = opened.recv().await else {
                 this.update(cx, |this, cx| {
-                    this.add_step(
-                        false,
-                        Some("Couldn't open that server. Try again.".into()),
-                        cx,
-                    )
+                    if this.testing_added(attempt) {
+                        let error = "Couldn't open that server. Try again.";
+                        this.add_step(false, Some(error.into()), cx)
+                    }
                 })
                 .ok();
                 return;
             };
             let (core, exec) = (other.services.core.clone(), other.services.exec.clone());
+            let held = this.update(cx, |this, cx| match &mut this.several.adding {
+                Some(adding) if adding.attempt == attempt => adding.testing = Some(other),
+                _ => this.close_untaken(other, cx),
+            });
+            if held.is_err() {
+                return;
+            }
             let Ok(answer) =
                 cx.update(|_, cx| exec.task(cx, async move { Ok(core.test_server(url).await) }))
             else {
@@ -295,26 +358,34 @@ impl AppRoot {
                 return;
             };
             this.update_in(cx, |this, window, cx| {
-                this.added_tested(attempt, other, answer, window, cx)
+                this.added_tested(attempt, answer, window, cx)
             })
             .ok();
         })
         .detach();
     }
 
+    /// Whether the test numbered `attempt` is still the one waited for.
+    fn testing_added(&self, attempt: u64) -> bool {
+        self.several
+            .adding
+            .as_ref()
+            .is_some_and(|adding| adding.attempt == attempt && adding.pending.is_none())
+    }
+
     fn added_tested(
         &mut self,
         attempt: u64,
-        other: Other,
         answer: Result<ProbeOutcome, CoreError>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let wanted = self
-            .several
-            .adding
-            .as_ref()
-            .is_some_and(|adding| adding.attempt == attempt && adding.pending.is_none());
+        if !self.testing_added(attempt) {
+            return;
+        }
+        let Some(other) = self.several.adding.as_mut().and_then(|a| a.testing.take()) else {
+            return;
+        };
         let info = match answer {
             Ok(ProbeOutcome::Ok { info }) if !info.needs_setup => Ok(info),
             Ok(ProbeOutcome::Ok { .. }) => Err(SETUP_NEEDED_NOTICE.to_owned()),
@@ -322,13 +393,10 @@ impl AppRoot {
             Err(error) => Err(format!("Couldn't reach that server: {error}")),
         };
         let info = match info {
-            Ok(info) if wanted => info,
-            refused => {
-                other.services.close();
-                self.forget_secrets(other.entry.url, cx);
-                if wanted && let Err(error) = refused {
-                    self.add_step(false, Some(error), cx);
-                }
+            Ok(info) => info,
+            Err(error) => {
+                self.close_untaken(other, cx);
+                self.add_step(false, Some(error), cx);
                 return;
             }
         };
@@ -390,7 +458,11 @@ impl AppRoot {
             let (data_dir, id, url, name) =
                 (data_dir.clone(), id.clone(), url.clone(), name.clone());
             self.list_job(
-                move || servers::add_server(&data_dir, &id, &url, name.as_deref()),
+                move || {
+                    for old in servers::add_server(&data_dir, &id, &url, name.as_deref()) {
+                        delete_folders(&data_dir, &old);
+                    }
+                },
                 cx,
             );
         }
@@ -417,7 +489,7 @@ impl AppRoot {
             return;
         };
         if let Some(services) = services {
-            services.core.cancel_browser_sign_in();
+            services.end_sessions();
             services.close();
         }
         if let Some(url) = url {
@@ -486,8 +558,8 @@ impl AppRoot {
                 cx,
             );
         }
-        if let Some(sounds) = self.inbox.sounds().filter(|_| !on) {
-            sounds.stop_ring();
+        if !on {
+            self.stop_ring_unless_one_rings(cx);
         }
         if self.has_several() {
             self.push_servers_view(cx);
@@ -639,6 +711,7 @@ impl AppRoot {
             return;
         };
         dialog.update(cx, |dialog, cx| dialog.set_busy(cx));
+        self.several.removing = Some(id.clone());
         let data_dir = services.data_dir.clone();
         let list = ServerList::load(&data_dir, servers::read_last_server(&data_dir).as_deref());
         // By address for a list that hasn't caught up with a first sign-in.
@@ -649,6 +722,7 @@ impl AppRoot {
             .or_else(|| list.entry(&url))
             .cloned()
             .unwrap_or_else(|| entry_of(id.clone(), url, None));
+        let shared = shares_address(&list, &entry);
         let last = self.server_roots().all(|server| server.read(cx).id == id);
         let core = services.core.clone();
         let marked = entry.id.clone();
@@ -658,22 +732,33 @@ impl AppRoot {
                 .await
                 .ok();
             core.cancel_restore();
-            match tokio::time::timeout(SIGN_OUT_WAIT, core.sign_out()).await {
-                Ok(Ok(())) => {}
-                Ok(Err(error)) => log::warn!("signing out of a removed server: {error}"),
-                Err(_) => log::warn!("a removed server didn't answer the sign-out"),
-            }
-            Ok(())
+            let heard = match tokio::time::timeout(SIGN_OUT_WAIT, core.sign_out()).await {
+                Ok(Ok(())) => true,
+                Ok(Err(error)) => {
+                    log::warn!("signing out of a removed server: {error}");
+                    true
+                }
+                Err(_) => {
+                    log::warn!("a removed server didn't answer the sign-out");
+                    false
+                }
+            };
+            Ok(heard)
         });
         let blank = last.then(|| opening(builder, None));
         cx.spawn_in(window, async move |this, cx| {
-            task.await.ok();
+            let heard = task.await.unwrap_or(false);
             let blank = match blank {
                 Some(opened) => opened.recv().await.ok().and_then(Result::ok),
                 None => None,
             };
             this.update_in(cx, |this, window, cx| {
-                this.finish_removal(id, entry, blank, window, cx)
+                let removal = Removal {
+                    entry,
+                    shared,
+                    heard,
+                };
+                this.finish_removal(id, removal, blank, window, cx)
             })
             .ok();
         })
@@ -683,12 +768,20 @@ impl AppRoot {
     fn finish_removal(
         &mut self,
         id: ServerId,
-        entry: ServerEntry,
+        removal: Removal,
         blank: Option<Other>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.several.dialog = None;
+        let Removal {
+            entry,
+            shared,
+            heard,
+        } = removal;
+        // Only the question this answers: another may be up by now.
+        if matches!(self.several.dialog, Some(ServerDialog::Remove { .. })) {
+            self.several.dialog = None;
+        }
         if id == self.server_id(cx) {
             // The next one signed in, else any, else the empty connect screen.
             let next = self
@@ -704,7 +797,10 @@ impl AppRoot {
                     self.add_server(blank, window, cx);
                     next
                 }
-                (None, None) => return,
+                (None, None) => {
+                    self.several.removing = None;
+                    return;
+                }
             };
             self.show_server(&next, window, cx);
         }
@@ -716,15 +812,34 @@ impl AppRoot {
             return;
         };
         if let Some(services) = &services {
+            // Whatever the sign-out didn't end, or what a sign-in under way would still make.
+            services.end_sessions();
+            if !heard {
+                // The call's media, if the sign-out never came to it.
+                let core = services.core.clone();
+                services.exec.fire(async move {
+                    if core.voice().room.is_some()
+                        && let Err(error) = core.leave_voice().await
+                    {
+                        log::warn!("leaving a removed server's call: {error}");
+                    }
+                });
+            }
             services.close();
+        }
+        if !heard {
+            let notice = semaphore_ui::kit::ToastRequest::new(REMOVE_NOT_HEARD);
+            self.toasts().show(notice, cx);
         }
         let url = entry.url.clone();
         let legacy = entry.legacy;
-        self.update_settings(cx, |settings| settings.forget_server(&url, legacy));
+        if !shared {
+            self.update_settings(cx, |settings| settings.forget_server(&url, legacy));
+        }
         if let Some(data_dir) = self.services(cx).map(|s| s.data_dir.clone()) {
             let next = self.server.as_ref().map(|(url, _)| url.clone());
             self.list_job(
-                move || forget_server(&data_dir, &builder, &entry, next.as_deref()),
+                move || forget_server(&data_dir, &builder, &entry, next.as_deref(), shared),
                 cx,
             );
         }
@@ -735,6 +850,19 @@ impl AppRoot {
         } else {
             self.leave_several(window, cx);
         }
+        self.several.removing = None;
+        if let Some((raw, link)) = self.several.held_link.take() {
+            self.open_outside_link(&raw, link, window, cx);
+        }
         cx.notify();
     }
+}
+
+/// What a removal knows once the server was asked to end the session.
+struct Removal {
+    entry: ServerEntry,
+    /// Another entry has the address: what is kept by address stays.
+    shared: bool,
+    /// Whether the sign-out was answered in time.
+    heard: bool,
 }
