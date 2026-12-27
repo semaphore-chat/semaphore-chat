@@ -375,6 +375,7 @@ describe('shared e2ee format readers', () => {
       'note: more chats than fit',
       'note: left out before and cut again',
       'note: left out to the largest number',
+      'note: room is kept for the longest count',
     ]);
   });
 

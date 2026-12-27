@@ -1465,7 +1465,7 @@ def make_record(world):
 ########## 2.8 Handover note ##########
 
 
-def note_json(chats, people, left_out=0):
+def note_json(chats, people, left_out=0, reserve=2**32 - 1):
     """Chats first, then people in the order given, until 60,000 bytes are full. `left_out` counts
     the chats that did not fit, on top of those given."""
     head, middle = '{"v":1,"chats":[', '],"people":['
@@ -1473,7 +1473,7 @@ def note_json(chats, people, left_out=0):
     def end(count):
         return '],"left_out":%d}' % count
 
-    room = 60000 - len(head + middle + end(2**32 - 1))
+    room = 60000 - len(head + middle + end(reserve))
     kept = []
     full = False
     for items in (chats, people):
@@ -1612,6 +1612,17 @@ def make_note(world):
     ok("left out before", [note_chat(1)], [note_person(world)], left_out=3)
     ok("left out before and cut again", [], [note_person(world)], repeat=600, left_out=3)
     ok("left out to the largest number", [], [], repeat=600, left_out=2**32 - 2)
+
+    # A chat that fits only if no room were kept for the longest count.
+    def padded(extra):
+        digits = [min(9, max(0, extra - 9 * i)) for i in range(16)]
+        return [note_chat(1000 + i, number=10**d) for i, d in enumerate(digits)]
+
+    def tight(extra):
+        chats = padded(extra) + [note_chat(i) for i in range(600)]
+        return note_json(chats, [])[1] != note_json(chats, [], reserve=0)[1]
+
+    ok("room is kept for the longest count", padded(next(n for n in range(145) if tight(n))), [], repeat=600)
     future = {"v": 1, "later": 1, "chats": [note_chat(1, later=2)], "people": [], "left_out": 0}
     def reads(name, text, note):
         out = {"chats": len(note["chats"]), "people": len(note["people"]), "note": note}
