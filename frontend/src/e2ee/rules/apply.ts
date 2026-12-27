@@ -39,6 +39,7 @@ import {
   tapMakeRecovery,
   tapNo,
   tapRemove,
+  refusals,
   tapSendHistory,
   tapSignOut,
   tapStartOver,
@@ -100,6 +101,7 @@ function failed(state: StateData, id: number, why: string): void {
 
 /** 2.2, "Goals make tasks": at the end of every event. */
 function goals(state: StateData): void {
+  refusals(state);
   const wanted: Action[] = [];
   if (readableKeys(state)) {
     for (const device of removingActive(state)) {

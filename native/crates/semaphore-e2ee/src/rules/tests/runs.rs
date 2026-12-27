@@ -678,7 +678,7 @@ impl World {
         let tap_start_over = matches!(event, Event::TapStartOver { .. });
         let canceled = matches!(event, Event::CancelStartOver);
         let was_me = matches!(event, Event::TapThatWasMe) && status == Status::Stopped;
-        if let Event::TapRemove { device } = &event {
+        if let Event::TapRemove { device } | Event::TapNo { device } = &event {
             self.removal_asked.insert((me, device.clone()));
         }
         let signing_out = matches!(

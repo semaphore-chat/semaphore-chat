@@ -88,6 +88,8 @@ export type TapAnswer =
   | { readonly type: 'done' }
   /** Signing out: older messages are not all sent yet, so the person is asked first. */
   | { readonly type: 'sending_history' }
+  /** No: taken, and a list read after it does not name the device. */
+  | { readonly type: 'unlisted' }
   /** The keys the person chose to delete could not be deleted. */
   | { readonly type: 'keys_kept' }
   /** The server said no, or did not answer (`status` null). */

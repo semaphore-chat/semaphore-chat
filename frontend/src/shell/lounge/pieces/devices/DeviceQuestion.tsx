@@ -74,6 +74,8 @@ interface Answering {
   what: 'yes' | 'no';
   /** The answer was taken; the device has to leave the waiting ones. */
   taken: boolean;
+  /** No: a list read after it does not name the device. */
+  unlisted?: boolean;
 }
 
 function Question({
@@ -103,7 +105,8 @@ function Question({
   /** A no was taken; the session has still to end. */
   onDeclined: () => void;
   /** A no went through: that session is gone. */
-  onDenied: () => void;
+  /** What "Signed out" says. */
+  onDenied: (body: string) => void;
   /** Asks the server whether the device's session is gone. */
   sessionEnded: () => Promise<boolean>;
 }): JSX.Element {
@@ -155,7 +158,7 @@ function Question({
       // Gone from the waiting ones is not yet signed out.
       let live = true;
       void sessionEnded().then((ended) => {
-        if (live && ended) onDenied();
+        if (live && ended) onDenied(answering.unlisted ? words.DENIED_BODY : words.DENIED_PLAIN);
       });
       return () => {
         live = false;
@@ -185,9 +188,15 @@ function Question({
       ? source.yes(entry.id, entry.consent, older)
       : source.no(entry.id)
     ).catch(() => null);
-    if (result?.type === 'none') {
+    if (result?.type === 'none' || (what === 'no' && result?.type === 'unlisted')) {
       if (what === 'no') onDeclined();
-      setAnswering({ what, taken: true });
+      setAnswering({ what, taken: true, unlisted: result.type === 'unlisted' });
+      return;
+    }
+    // Only the session could be ended
+    if (what === 'no' && result?.type === 'session_only') {
+      onDeclined();
+      onDenied(words.DENIED_LISTED);
       return;
     }
     setAnswering(null);
@@ -284,7 +293,8 @@ function Questions(): JSX.Element {
   useSyncExternalStore(memory.subscribe, memory.getVersion);
   const toasts = useToasts();
   const [open, setOpen] = useState<E2eeWaiting | null>(null);
-  const [denied, setDenied] = useState(false);
+  /** What "Signed out" says, while it is shown. */
+  const [denied, setDenied] = useState<string | null>(null);
 
   const tells = view.tells.flatMap((tell) =>
     tell.what.type === 'device_added' && tell.what.by !== view.deviceId
@@ -311,7 +321,7 @@ function Questions(): JSX.Element {
   const visible = useVisible();
   const wanted = memory.wanted();
   const next =
-    view.waiting.find((entry) => entry.id === wanted) ?? view.waiting.find((entry) => !memory.isClosed(entry.id));
+    view.waiting.find((entry) => entry.id === wanted) ?? view.waiting.find((entry) => !memory.isClosed(entry));
   // The name should be there first, or the question would open as "A new device" and then change.
   const nameKnown = next !== undefined && (next.sessionId === null || sessionOf(next.sessionId) !== undefined);
   const [nameless, setNameless] = useState<string | null>(null);
@@ -322,7 +332,7 @@ function Questions(): JSX.Element {
     return () => clearTimeout(timer);
   }, [unnamed]);
   const named = next !== undefined && (nameKnown || nameless === next.id);
-  const asked = open === null && !denied && named;
+  const asked = open === null && denied === null && named;
   const modal = useModalOnPage(asked);
   useEffect(() => {
     if (asked && !modal) setOpen(next);
@@ -330,7 +340,7 @@ function Questions(): JSX.Element {
 
   const current = open && view.waiting.find((entry) => entry.id === open.id);
   const close = () => {
-    if (open) memory.close(open.id);
+    if (open) memory.close(current ?? open);
     setOpen(null);
   };
 
@@ -367,17 +377,17 @@ function Questions(): JSX.Element {
           entry={current ?? open}
           view={view}
           session={sessionOf((current ?? open).sessionId)}
-          declined={memory.no.has(open.id)}
+          declined={memory.declined(current ?? open)}
           onClose={close}
           onGone={() => setOpen(null)}
           onTaken={(name) => {
             memory.yes.set(open.id, name);
             setOpen(null);
           }}
-          onDeclined={() => memory.no.add(open.id)}
-          onDenied={() => {
+          onDeclined={() => memory.decline(current ?? open)}
+          onDenied={(body) => {
             setOpen(null);
-            setDenied(true);
+            setDenied(body);
           }}
           sessionEnded={async () => {
             const id = (current ?? open).sessionId;
@@ -387,14 +397,14 @@ function Questions(): JSX.Element {
           }}
         />
       )}
-      {denied && (
+      {denied !== null && (
         <Dialog
           open
-          onClose={() => setDenied(false)}
+          onClose={() => setDenied(null)}
           title={words.DENIED_TITLE}
-          actions={<Button onClick={() => setDenied(false)}>{words.DONE}</Button>}
+          actions={<Button onClick={() => setDenied(null)}>{words.DONE}</Button>}
         >
-          <Text as="p">{words.DENIED_BODY}</Text>
+          <Text as="p">{denied}</Text>
         </Dialog>
       )}
     </>

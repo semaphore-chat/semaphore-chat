@@ -32,7 +32,7 @@ import {
   personNewest,
   recordPoint,
 } from './model';
-import { MAX_BAD_KEYS, MAX_LISTS, MAX_REMOVING } from './limits';
+import { MAX_BAD_KEYS, MAX_LISTS, MAX_REFUSED, MAX_REMOVING } from './limits';
 import {
   BAD_SEAL_TRIES,
   bump,
@@ -401,15 +401,30 @@ export function tapYes(
     }
     return { type: 'none' };
   }
+  state.own.refused = state.own.refused.filter((other) => other !== device);
   mapSet(state.own.adding, device, history);
   return { type: 'none' };
 }
 
-/** 2.7, `TapNo`: also takes back a yes given here. */
+/** 2.7, `TapNo`: also takes back a yes given here, and is remembered. */
 export function tapNo(state: StateData, device: Id): void {
   if (device === state.own.device) return;
   mapDelete(state.own.adding, device);
+  state.own.refused = [...state.own.refused.filter((other) => other !== device), device].slice(-MAX_REFUSED);
   task(state, { type: 'end_session', device });
+}
+
+/** The devices this person said no to, against my list: after every event. */
+export function refusals(state: StateData): void {
+  const list = mine(state);
+  if (list === null) return;
+  const active = listActive(list);
+  const apps = state.own.refused.filter((device) => active.get(device)?.role === 'app');
+  // Off the list: there is nothing left to do
+  state.own.refused = state.own.refused.filter((device) => active.has(device) || !listNames(list, device));
+  if (!readableKeys(state)) return;
+  // Once: one that is being removed already changes nothing
+  for (const device of apps) tapRemove(state, device);
 }
 
 /** 2.7, `TapRemove`: also while my own list is in doubt. */

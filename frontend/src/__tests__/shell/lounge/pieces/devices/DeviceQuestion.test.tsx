@@ -116,8 +116,11 @@ describe('the question', () => {
     expect(source.taps).toEqual([['yes', 'd1', 'consent-d1', false]]);
   });
 
-  it('after No says the device got nothing', async () => {
-    const source = createFakeE2ee(one());
+  it.each([
+    ['unlisted', /got nothing/],
+    ['none', "That device is signed out. If it wasn't you, change your password."],
+  ] as const)('after a No answered %s says %s', async (type, body) => {
+    const source = createFakeE2ee(one(), { answer: { type } });
     const { user } = show(source);
     const dialog = await question();
     await settle();
@@ -129,8 +132,36 @@ describe('the question', () => {
     ended.add('s-phone');
     act(() => source.set({ waiting: [] }));
     const denied = await screen.findByRole('dialog', { name: 'Signed out' });
+    expect(within(denied).getByText(body)).toBeInTheDocument();
+    if (type === 'none') expect(within(denied).queryByText(/got nothing/)).toBeNull();
     await user.click(within(denied).getByRole('button', { name: 'Done' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('after No says at once when the device could only be signed out', async () => {
+    const source = createFakeE2ee(one(), { answer: { type: 'session_only' } });
+    const { user } = show(source);
+    const dialog = await question();
+    await settle();
+    await user.click(within(dialog).getByRole('button', { name: 'No, sign it out' }));
+    const denied = await screen.findByRole('dialog', { name: 'Signed out' });
+    expect(within(denied).getByText(/still on your device list/)).toBeInTheDocument();
+    expect(screen.queryByText(/got nothing/)).toBeNull();
+    expect(screen.queryByText("Couldn't do that. Try again.")).toBeNull();
+  });
+
+  it('after a No, a new sign-in of the device is asked about again', async () => {
+    const source = createFakeE2ee(one(), { answer: { type: 'none' }, onNo: (_device, set) => set({ waiting: [] }) });
+    const { user } = show(source);
+    const dialog = await question();
+    await settle();
+    ended.add('s-phone');
+    await user.click(within(dialog).getByRole('button', { name: 'No, sign it out' }));
+    const denied = await screen.findByRole('dialog', { name: 'Signed out' });
+    await user.click(within(denied).getByRole('button', { name: 'Done' }));
+    act(() => source.set({ waiting: [e2eeWaiting('d1', 's-work')] }));
+    const again = await question();
+    expect(within(again).getByRole('button', { name: "Yes, that's me" })).toBeInTheDocument();
   });
 
   it('closed answers nothing, does not come back, and the next one follows', async () => {
@@ -425,16 +456,17 @@ describe('when the question opens', () => {
 describe('what a tab remembers', () => {
   it('is per account, and forgotten when the account changes', () => {
     const { result, rerender } = renderHook(() => useE2eeSource().memory);
-    result.current.close('d1');
+    const sign = e2eeWaiting('d1', 's-phone');
+    result.current.close(sign);
     account.id = null;
     rerender();
-    expect(result.current.isClosed('d1')).toBe(true);
+    expect(result.current.isClosed(sign)).toBe(true);
     account.id = 'user-b';
     rerender();
-    expect(result.current.isClosed('d1')).toBe(false);
+    expect(result.current.isClosed(sign)).toBe(false);
     account.id = 'user-a';
     rerender();
-    expect(result.current.isClosed('d1')).toBe(false);
+    expect(result.current.isClosed(sign)).toBe(false);
   });
 
   it('shows a notice whose number another state had used', async () => {
@@ -491,7 +523,7 @@ describe('Settings > Sessions', () => {
 
   it('marks who can read and who asks, and Answer opens the question again', async () => {
     const source = createFakeE2ee(encrypted());
-    source.memory.close('d1');
+    source.memory.close(e2eeWaiting('d1', 's-phone'));
     const { user } = show(source, <SessionsSection />);
     expect(await screen.findByText(/Is this you\? · Active/)).toBeInTheDocument();
     expect(screen.getAllByText(/Can read your encrypted chats/)).toHaveLength(2);

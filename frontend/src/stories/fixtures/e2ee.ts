@@ -73,7 +73,7 @@ export function createFakeE2ee(snapshot: E2eeSnapshot, { answer = { type: 'none'
   const tap = (entry: unknown[], device?: string): Promise<TapAnswer | null> => {
     taps.push(entry);
     if (answer === 'never') return new Promise(() => {});
-    if (device !== undefined && answer?.type === 'none') {
+    if (device !== undefined && (answer?.type === 'none' || (entry[0] === 'no' && answer?.type === 'unlisted'))) {
       if (entry[0] === 'no') onNo?.(device, set);
       else if (settles) set({ waiting: current.waiting.filter((item) => item.id !== device) });
     }

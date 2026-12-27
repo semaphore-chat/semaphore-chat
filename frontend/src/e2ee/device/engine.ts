@@ -917,15 +917,16 @@ export class DeviceEngine {
   }
 
   /**
-   * A yes may have been given here already. With its entry under way or on the list, the server's
-   * list says whether the device has to be taken off it again.
+   * The No is stored first, so that the device is taken off the list whenever a list names it.
+   * The list is read after that, and says what there is to tell: taken off it now, still on it,
+   * or (`unlisted`) never named on it.
    */
   private async noOnTap(
     device: string,
     change: (event: Event) => Promise<Answer | null>,
   ): Promise<TapAnswer | null> {
-    const underWay = device in own(this.state!).adding;
-    if (!underWay && !this.onList(device)) return change({ type: 'tap_no', device });
+    const answer = await change({ type: 'tap_no', device });
+    if (answer === null) return null;
     const read = await this.sync();
     if (this.state === null) return null;
     if (this.onList(device)) {
@@ -933,9 +934,8 @@ export class DeviceEngine {
       // The answer of a no that was taken
       return removed?.type === 'done' ? { type: 'none' } : removed;
     }
-    const answer = await change({ type: 'tap_no', device });
-    // Without the list, the entry may have got through
-    return read || answer === null ? answer : refusedAnswer(NO_ANSWER);
+    const named = this.newestOwn()?.entries.some((entry) => entry.device === device) ?? false;
+    return read && !named ? { type: 'unlisted' } : answer;
   }
 
   private onList(device: string): boolean {

@@ -133,6 +133,12 @@ export interface Own {
   starting: number | null;
   removing: Removing[];
   adding: StringMap<boolean>;
+  /**
+   * Devices this person said no to, the oldest first. One that an accepted list of mine names as
+   * active is removed, until the list shows that, a yes is given here or the list is started over
+   * without it.
+   */
+  refused: Id[];
   bad_seals: StringMap<number>;
 }
 

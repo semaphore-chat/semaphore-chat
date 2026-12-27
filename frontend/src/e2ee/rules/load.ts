@@ -219,6 +219,10 @@ function parseOwn(value: unknown): Own {
     starting: parseNullable(field(object, 'starting'), parseNumber),
     removing: parseArray(field(object, 'removing'), parseRemoving),
     adding: parseMap(field(object, 'adding'), parseBool),
+    // A state without it reads as none
+    refused: Object.prototype.hasOwnProperty.call(object, 'refused')
+      ? parseArray(object.refused, parseString)
+      : [],
     bad_seals: parseMap(field(object, 'bad_seals'), parseNumber),
   };
 }

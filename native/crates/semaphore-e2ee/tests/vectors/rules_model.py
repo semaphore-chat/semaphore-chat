@@ -31,6 +31,7 @@ CAP_RECORDS = 1000
 CAP_BAD = 1000
 CAP_REMOVING = 1024
 CAP_ADDING = 10
+CAP_REFUSED = 20
 BAD_SEAL_TRIES = 3
 KEY_USES = 5000
 KEY_SECONDS = 30 * 86400
@@ -142,7 +143,7 @@ def new_state(user="me", device="d1", seal=None):
         "v": STATE_VERSION, "saves": 0, "next_task": 1, "contacts": 0,
         "own": {"user": user, "device": device, "seal": seal or "s-" + device,
                 "status": "unstarted", "unreadable": False, "awaits_note": False, "left_out": 0,
-                "starting": None, "removing": [], "adding": {}, "bad_seals": {}},
+                "starting": None, "removing": [], "adding": {}, "refused": [], "bad_seals": {}},
         "people": {}, "chats": {}, "outbox": {}, "keys": {}, "todo": [],
     }
 
@@ -150,7 +151,7 @@ def new_state(user="me", device="d1", seal=None):
 SHAPE = {
     "state": ["v", "saves", "next_task", "contacts", "own", "people", "chats", "outbox", "keys", "todo"],
     "own": ["user", "device", "seal", "status", "unreadable", "awaits_note", "left_out",
-            "starting", "removing", "adding", "bad_seals"],
+            "starting", "removing", "adding", "refused", "bad_seals"],
     "person": ["lists", "restarts", "claims", "claims_over", "contradicted", "wanted",
                "offered",
                "too_new", "met"],
@@ -195,6 +196,9 @@ def load(value):
     if v != STATE_VERSION:
         value = upgrade(value)
     s = shape(value, "state")
+    # A state without it remembers no No.
+    if isinstance(s["own"], dict):
+        s["own"] = {"refused": [], **s["own"]}
     s["own"] = shape(s["own"], "own")
     s["own"]["removing"] = [shape(r, "removing") for r in s["own"]["removing"]]
     s["people"] = {u: shape(p, "person") for u, p in s["people"].items()}
@@ -331,7 +335,24 @@ class Rules:
         return bool(c["turning"] and c["turning"]["on"])
 
     # ---- goals make tasks
+    def refusals(self):
+        """The devices this person said no to, against my list: after every event."""
+        own = self.own
+        person = self.s["people"].get(own["user"])
+        lst = person and newest(person)
+        if not lst:
+            return
+        live = active(lst)
+        apps = [d for d in own["refused"] if app_active(lst, d)]
+        own["refused"] = [d for d in own["refused"] if d in live or not names(lst, d)]
+        if not self.readable_keys():
+            return
+        for d in apps:
+            # Once: one that is being removed already changes nothing.
+            self.ev_tap_remove(d)
+
     def goals(self):
+        self.refusals()
         own, todo = self.own, []
         if self.readable_keys():
             todo += [("remove_entry", {"device": d}) for d in self.removing_active()]
@@ -425,6 +446,10 @@ class Rules:
                            if c["head"]["generation"] > new["generation"]]
             p["claims_over"] = False
             own["removing"] = []
+        # A list started over without a refused device ends the No.
+        if mine and new and (started_anew
+                             or before and new["generation"] > before["generation"]):
+            own["refused"] = [d for d in own["refused"] if names(new, d)]
         # Two branches of one generation are doubt, whoever's list it is.
         if over and not own_start and any(
                 old["generation"] == new["generation"]
@@ -967,11 +992,14 @@ class Rules:
             return
         if asked == "full" and device not in self.own["adding"]:
             return {"type": self.room(self.mine())}
+        self.own["refused"] = [d for d in self.own["refused"] if d != device]
         self.own["adding"][device] = history
 
     def ev_tap_no(self, device):
         if device != self.own["device"]:
             self.own["adding"].pop(device, None)
+            kept = [d for d in self.own["refused"] if d != device] + [device]
+            self.own["refused"] = kept[-CAP_REFUSED:]
             self.task("end_session", device=device)
 
     def ev_tap_remove(self, device):

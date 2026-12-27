@@ -266,6 +266,14 @@ export function lists(
       ? !sameValue(beforeValue, newest)
       : beforeValue !== newest;
   const changed = changedBefore || person.lists.length !== accepted;
+  // A list started over without a refused device ends the No.
+  const startedAnew =
+    newest !== null &&
+    ((newest.entries[0]?.device === device && starting === newest.generation) ||
+      (beforeValue !== null && newest.generation > beforeValue.generation));
+  if (mine && startedAnew) {
+    state.own.refused = state.own.refused.filter((other) => listNames(newest, other));
+  }
   if (mine && server.length > 0) {
     dropTasks(state, (action) => action.type === 'start_list' && !action.proof);
   }

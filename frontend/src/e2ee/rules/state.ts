@@ -78,6 +78,7 @@ export function newState(user: Id, device: Id, seal: Mark): StateData {
       starting: null,
       removing: [],
       adding: newStringMap<boolean>(),
+      refused: [],
       bad_seals: newStringMap<number>(),
     },
     people: newStringMap<Person>(),
@@ -380,6 +381,7 @@ function cloneOwn(value: Own): Own {
     starting: value.starting,
     removing: value.removing.map(cloneRemoving),
     adding: cloneBoolMap(value.adding),
+    refused: [...value.refused],
     bad_seals: cloneNumberMap(value.bad_seals),
   };
 }
