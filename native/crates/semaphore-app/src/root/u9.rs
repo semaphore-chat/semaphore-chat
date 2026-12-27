@@ -119,6 +119,17 @@ pub struct U9Area {
     pub(super) announce: Speaker,
 }
 
+impl U9Area {
+    /// Whether the friends page is open.
+    pub(super) fn has_friends(&self) -> bool {
+        self.friends.is_some()
+    }
+
+    pub(super) fn friends_panel(&self) -> Option<Entity<FriendsPanel>> {
+        self.friends.as_ref().map(|page| page.view.clone())
+    }
+}
+
 /// One row of the list the navigation shortcuts walk.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct NavItem {
@@ -175,7 +186,7 @@ impl AppRoot {
             Plan::Notifications => {}
             Plan::Friends => {
                 // As the old sidebar's Friends tab: requests come with no event, so read them.
-                if let Some(core) = self.core(cx) {
+                for (_, core) in self.cores(cx) {
                     core.invalidate(&keys::op(keys::FRIENDS));
                 }
                 self.u9_open_friends(window, cx);
@@ -446,11 +457,15 @@ impl AppRoot {
         }
     }
 
-    fn u9_feed_friends(&mut self, cx: &mut Context<Self>) {
-        let (Some(core), Some(page)) = (
-            self.core(cx),
-            self.u9.friends.as_ref().map(|page| page.view.clone()),
-        ) else {
+    pub(super) fn u9_feed_friends(&mut self, cx: &mut Context<Self>) {
+        let Some(page) = self.u9.friends.as_ref().map(|page| page.view.clone()) else {
+            return;
+        };
+        if self.has_several() {
+            self.feed_server_friends(&page, cx);
+            return;
+        }
+        let Some(core) = self.core(cx) else {
             return;
         };
         let view = core.friends();
@@ -464,6 +479,22 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        match event {
+            FriendsEvent::On { server, event } => {
+                self.on_server_friends(server, event, window, cx);
+                return;
+            }
+            FriendsEvent::Retry if self.has_several() => {
+                for source in self.sources(cx) {
+                    source.core.retry_failed();
+                }
+                return;
+            }
+            // Every row's event names its server with several: one that doesn't is never
+            // guessed at.
+            _ if self.has_several() => return,
+            _ => {}
+        }
         let (Some(core), Some(exec)) = (
             self.core(cx),
             self.services(cx).map(|services| services.exec.clone()),
@@ -576,6 +607,7 @@ impl AppRoot {
                 self.open_profile(user_id, ProfileFrom::Nowhere, window, cx)
             }
             FriendsEvent::Retry => core.retry_failed(),
+            FriendsEvent::On { .. } | FriendsEvent::AddServer(_) => {}
         }
     }
 

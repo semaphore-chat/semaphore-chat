@@ -746,6 +746,8 @@ pub fn stack_label(people: &[StackPerson], max: usize) -> String {
 /// when speaking starts or stops. No people, nothing drawn.
 #[derive(IntoElement)]
 pub struct AvatarStack {
+    /// Whose files its faces are, when not the server on screen.
+    server: Option<ServerId>,
     id: ElementId,
     people: Vec<StackPerson>,
     max: usize,
@@ -763,7 +765,14 @@ impl AvatarStack {
             size: AvatarSize::Sm,
             label: None,
             on: None,
+            server: None,
         }
+    }
+
+    /// Draws the faces' files from this server rather than the one on screen.
+    pub fn of_server(mut self, server: Option<ServerId>) -> Self {
+        self.server = server;
+        self
     }
 
     /// How many avatars to show before the "+N"; default 3.
@@ -823,6 +832,7 @@ impl RenderOnce for AvatarStack {
                     .size(self.size)
                     .colour(person.colour)
                     .file(person.file.as_deref())
+                    .of_server(self.server.clone())
                     .on_surface(Surface::or_current(self.on, cx))
                     .decorative(true);
                 let face = match &person.id {

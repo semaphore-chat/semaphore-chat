@@ -11,6 +11,14 @@ use crate::friends::{FriendsList, FriendsTab, friends_list, online_count};
 use crate::inbox::{InboxRow, InboxTab, inbox_rows};
 use crate::model::{CommunityRow, DmList, FriendsView, InboxUnread, LoadState, NotificationList};
 
+/// The settings list's group for what belongs to the app, not to one server.
+pub const THIS_APP: &str = "This app";
+
+/// What the Appearance page says with several servers: one theme, from the first server's account.
+pub fn appearance_source(name: &str) -> String {
+    format!("Colors follow your account on {name}.")
+}
+
 /// The most communities the dock holds.
 pub const DOCK_PINS: usize = 6;
 

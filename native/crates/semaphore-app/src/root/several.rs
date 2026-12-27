@@ -76,6 +76,9 @@ pub(super) struct Several {
     call_of: Option<ServerId>,
     /// The start went to another server because the one on screen couldn't be reached.
     fell_back: bool,
+    pub(super) inbox: super::several_inbox::CombinedInbox,
+    /// "New message" with several servers: the server it starts on, and its dialog.
+    pub(super) new_message: Option<super::several_friends::NewMessage>,
 }
 
 /// Every server's files, for pictures drawn from a server that isn't on screen.
@@ -298,6 +301,17 @@ impl AppRoot {
                 .cores(cx)
                 .iter()
                 .any(|(_, core)| core.incoming_call().is_some())
+    }
+
+    /// A server's address, on screen or waiting.
+    pub(super) fn url_of(&self, id: &ServerId, cx: &App) -> Option<String> {
+        let server = if *id == self.server_id(cx) {
+            self.server.as_ref()
+        } else {
+            self.seat(id, cx)
+                .and_then(|index| self.several.parked[index].server.as_ref())
+        };
+        server.map(|(url, _)| url.clone())
     }
 
     /// The name the device calls a server.
@@ -679,6 +693,9 @@ impl AppRoot {
         // A clip or a send of this server may be what a quit is asking about.
         self.settle_quit_question(cx);
         match event {
+            CoreEvent::ViewChanged {
+                view: ViewKey::Appearance,
+            } if *id == self.look_server(cx) => self.refresh_appearance(cx),
             CoreEvent::Notify { notification } => {
                 if let Some(sound) = notification.sound {
                     self.play(sound);
@@ -748,6 +765,11 @@ impl AppRoot {
                 self.push_servers_view(cx);
             }
             ViewKey::Session | ViewKey::Badge => self.push_servers_view(cx),
+            ViewKey::DirectMessages | ViewKey::Notifications => self.push_inbox(cx),
+            ViewKey::Friends => {
+                self.push_inbox(cx);
+                self.u9_feed_friends(cx);
+            }
             _ => {}
         }
     }
@@ -817,13 +839,31 @@ impl AppRoot {
         self.several.listed = list.servers;
     }
 
-    /// Whether this server's appearance themes the app: the first in the list's order.
-    pub(super) fn themes_the_app(&self, cx: &App) -> bool {
-        !self.has_several() || self.several.order.first() == Some(&self.server_id(cx))
+    /// The server whose appearance themes the app: the first in the list's order that is
+    /// signed in.
+    pub(super) fn look_server(&self, cx: &App) -> ServerId {
+        if !self.has_several() {
+            return self.server_id(cx);
+        }
+        self.several
+            .order
+            .iter()
+            .find(|id| self.signed_in_core(id, cx).is_some())
+            .cloned()
+            .unwrap_or_else(|| self.server_id(cx))
+    }
+
+    pub(super) fn look_core(&self, cx: &App) -> Option<Arc<Core>> {
+        self.server_root_of(&self.look_server(cx), cx)?
+            .read(cx)
+            .core()
     }
 
     /// Every server as the dock and "All" need it, in the list's order.
-    fn server_communities(&self, cx: &App) -> Vec<(ServerCommunities, usize, Option<Arc<Core>>)> {
+    pub(super) fn server_communities(
+        &self,
+        cx: &App,
+    ) -> Vec<(ServerCommunities, usize, Option<Arc<Core>>)> {
         let cores = self.cores(cx);
         self.several
             .order
@@ -901,14 +941,8 @@ impl AppRoot {
                 semaphore_core::model::VoiceRoom::Dm { .. } => None,
             });
         let gathered = self.server_communities(cx);
-        let inbox_count = gathered
-            .iter()
-            .filter_map(|(_, _, core)| core.as_ref())
-            .map(|core| {
-                let unread = core.inbox_unread();
-                unread.direct_messages.saturating_add(unread.mentions)
-            })
-            .fold(0u32, u32::saturating_add);
+        let unread = self.combined_unread(cx);
+        let inbox_count = unread.direct_messages.saturating_add(unread.mentions);
         let marks: Vec<(ServerId, ServerMark)> = gathered
             .iter()
             .map(|(server, index, _)| {
@@ -1002,16 +1036,18 @@ impl AppRoot {
         if let Some(shell) = self.shell.clone() {
             shell.update(cx, |shell, cx| shell.set_servers(view, cx));
         }
+        self.push_inbox(cx);
+        self.push_settings_servers(cx);
+        if self.u9.has_friends() {
+            self.u9_feed_friends(cx);
+        }
+        self.end_new_message(cx);
         self.refresh_badge(cx);
     }
 
-    /// The window and tray badge: every server's together.
+    /// The window and tray badge: every server's together, but those with notifications off.
     pub(super) fn refresh_badge(&self, cx: &App) {
-        let count = self
-            .cores(cx)
-            .iter()
-            .map(|(_, core)| core.badge_count())
-            .fold(0u32, u32::saturating_add);
+        let count = self.combined_unread(cx).total;
         if let Some(tray) = cx
             .try_global::<crate::desktop::DesktopShell>()
             .and_then(|shell| shell.tray())
@@ -1028,28 +1064,26 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(index) = self.seat(id, cx) else {
-            return;
-        };
-        // Nothing of an unreached server can be shown: the retry screen would be a dead end.
-        if self.several.parked[index].shell.is_none()
-            && self.several.parked[index].restore != Restore::Idle
-        {
-            let message = format!("Can't reach {} yet", self.server_name(id, cx));
-            self.toasts()
-                .show(semaphore_ui::kit::ToastRequest::new(message), cx);
-            return;
-        }
-        if !self.show_server(id, window, cx) {
+        if self.seat(id, cx).is_none() {
             return;
         }
         // Its screens first land on their own community; this one was asked for.
-        self.landed = true;
+        if !self.show_from_list(id, window, cx) {
+            return;
+        }
         if let Some(shell) = self.shell.clone() {
             shell.update(cx, |shell, cx| {
                 shell.navigate(Route::Community { community_id }, cx)
             });
         }
+    }
+
+    /// A waiting server not reached yet: it has no screen but the one that retries.
+    pub(super) fn waits_unreached(&self, id: &ServerId, cx: &App) -> bool {
+        self.seat(id, cx).is_some_and(|index| {
+            let seat = &self.several.parked[index];
+            seat.shell.is_none() && seat.restore != Restore::Idle
+        })
     }
 
     /// The server a waiting notification is for, shown.

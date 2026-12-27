@@ -380,6 +380,9 @@ impl Render for AppearanceSettings {
                 .flex()
                 .flex_col()
                 .gap(spacing(3.))
+                .children(self.note.clone().map(|note| {
+                    text(Variant::Body2, note).text_color(cx.sem().role.text_secondary)
+                }))
                 .children(failed)
                 .child(body)
                 .child(self.zoom_section(cx)),

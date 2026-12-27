@@ -48,6 +48,7 @@ pub use sessions::{session_details, session_device_name};
 pub use shell::SettingsNav;
 pub use voice::{ReplayRate, mic_quality_label, share_size_label};
 
+use crate::kit::ServerMark;
 use crate::kit::Severity;
 use crate::messages::TimeFormat;
 use crate::notifications::NotificationSettingsSection;
@@ -59,6 +60,7 @@ use semaphore_core::model::{
     AppearancePatch, AppearanceView, LoadState, PrivacyView, ReplayVoiceSetting, SessionsView,
     ShareResolution, SignInMethodsView, ThemeMode,
 };
+use semaphore_core::servers::ServerId;
 use std::sync::Arc;
 
 type Choices = Entity<SelectState<Vec<SharedString>>>;
@@ -79,6 +81,15 @@ pub enum SettingsTab {
 }
 
 impl SettingsTab {
+    /// With several servers, the app's own pages and each server's.
+    pub const APP: [SettingsTab; 4] = [
+        Self::VoiceVideo,
+        Self::Appearance,
+        Self::Language,
+        Self::DesktopApp,
+    ];
+    pub const SERVER: [SettingsTab; 3] = [Self::Notifications, Self::Privacy, Self::Sessions];
+
     pub const ALL: [SettingsTab; 7] = [
         Self::Notifications,
         Self::VoiceVideo,
@@ -115,8 +126,41 @@ impl SettingsTab {
     }
 }
 
+/// A server's page in the settings list, while there are two or more.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServerPage {
+    /// Your profile there.
+    Profile,
+    /// One of [`SettingsTab::SERVER`].
+    Tab(SettingsTab),
+    /// Its sign-in screen, when it is signed out.
+    SignIn,
+}
+
+/// One server's group in the settings list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettingsServer {
+    pub id: ServerId,
+    pub mark: ServerMark,
+    pub username: Option<String>,
+    /// "Reconnecting" or "Signed out"; nothing when all is well.
+    pub state: Option<String>,
+    pub signed_in: bool,
+}
+
+/// The settings list with several servers: what belongs to the app, then a group per server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettingsServers {
+    /// The server whose pages this screen holds.
+    pub current: ServerId,
+    pub servers: Vec<SettingsServer>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SettingsShellEvent {
+    /// A server's page was picked that this screen doesn't hold: another server's, your
+    /// profile or a sign-in. The owner shows that server and opens it there.
+    OpenServer { server: ServerId, page: ServerPage },
     /// The user picked a tab: the owner keeps it in the route.
     TabChanged(SettingsTab),
     /// The close button: the owner leaves the route.
@@ -137,6 +181,8 @@ pub struct SettingsScreen {
     /// Beside a phone's width, the nav drawn in the shell's left island (as the web's settings
     /// list), and this screen only the open tab in the centre island. `None` draws both here.
     sidebar_nav: Option<Entity<SettingsNav>>,
+    /// The groups of the list, while there are two or more servers.
+    servers: Option<SettingsServers>,
 }
 
 impl EventEmitter<SettingsShellEvent> for SettingsScreen {}
@@ -154,6 +200,7 @@ impl SettingsScreen {
             sessions: cx.new(SessionsSettings::new),
             desktop: cx.new(DesktopAppSettings::new),
             sidebar_nav: None,
+            servers: None,
         }
     }
 
@@ -182,6 +229,18 @@ impl SettingsScreen {
 
     pub fn tab(&self) -> SettingsTab {
         self.tab
+    }
+
+    /// Several servers: the list is grouped, and the Appearance page says whose it follows.
+    pub fn set_servers(&mut self, servers: Option<SettingsServers>, cx: &mut Context<Self>) {
+        if self.servers != servers {
+            self.servers = servers;
+            cx.notify();
+        }
+    }
+
+    pub fn servers(&self) -> Option<&SettingsServers> {
+        self.servers.as_ref()
     }
 
     pub fn notifications(&self) -> Entity<NotificationSettingsSection> {
@@ -482,6 +541,8 @@ pub enum AppearanceEvent {
 
 pub struct AppearanceSettings {
     view: AppearanceView,
+    /// With several servers: whose account the colors follow.
+    note: Option<SharedString>,
     zoom_percent: u16,
     zoom: Entity<SelectState<Vec<SharedString>>>,
     _zoom_changes: Subscription,
@@ -515,9 +576,18 @@ impl AppearanceSettings {
             grid_top: None,
             _custom_changes: dark_changes.into_iter().chain(light_changes).collect(),
             view: AppearanceView::default(),
+            note: None,
             zoom_percent: crate::zoom::DEFAULT_ZOOM,
             zoom,
             _zoom_changes: changes,
+        }
+    }
+
+    /// A line over the page: with several servers, whose account it shows.
+    pub fn set_note(&mut self, note: Option<SharedString>, cx: &mut Context<Self>) {
+        if self.note != note {
+            self.note = note;
+            cx.notify();
         }
     }
 

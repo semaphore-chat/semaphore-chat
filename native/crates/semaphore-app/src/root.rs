@@ -76,6 +76,8 @@ mod server_calls;
 mod server_inbox;
 pub mod server_root;
 mod several;
+mod several_friends;
+mod several_inbox;
 pub mod spelling;
 pub mod startup;
 pub mod u9;

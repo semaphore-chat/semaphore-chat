@@ -5,9 +5,11 @@ use super::picker::{UserPicker, UserPickerEvent};
 use super::{CreateDmDialog, CreateDmEvent};
 use crate::kit::{Alert, Button, Dialog, Severity, TextField};
 use crate::panel::common::is_phone;
+use crate::shell::ServerChooser;
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use semaphore_core::servers::ServerId;
 
 /// What a Create press asks for: the picked users, and the name only for a group with one.
 pub fn create_request(user_ids: Vec<String>, name: &str) -> Option<CreateDmEvent> {
@@ -37,8 +39,24 @@ impl CreateDmDialog {
             name,
             busy: false,
             failed: None,
+            servers: None,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// Several servers: the conversation is started on `chosen`, which the person may change.
+    pub fn set_servers(
+        &mut self,
+        choices: &[(ServerId, String)],
+        chosen: &ServerId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let chooser = ServerChooser::new(choices, chosen, window, cx);
+        self._subscriptions
+            .push(chooser.subscribe(cx, |_, id, cx| cx.emit(CreateDmEvent::Server(id))));
+        self.servers = Some(chooser);
+        cx.notify();
     }
 
     /// The picker, for `set_results` and `set_excluded` (this user).
@@ -118,6 +136,11 @@ impl Render for CreateDmDialog {
                     .flex_col()
                     .gap(px(16.))
                     .pt(px(8.))
+                    .children(
+                        self.servers
+                            .as_ref()
+                            .map(|servers| servers.field("create-dm-server")),
+                    )
                     .child(self.picker.clone())
                     .when(picked > 1, |body| {
                         body.child(

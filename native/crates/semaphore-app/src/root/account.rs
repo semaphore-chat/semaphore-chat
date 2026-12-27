@@ -22,6 +22,7 @@ use semaphore_ui::settings::{
     PrivacySettings, Processing, ReplayRate, SettingsScreen, SettingsShellEvent, SettingsTab,
     ShareQuality, VoiceLimits, VoiceSettingsEvent, VoiceVideoSettings, VoiceVideoState,
 };
+use std::sync::Arc;
 
 /// How often the mic test's meter is fed while a test runs.
 const MIC_TEST_POLL: std::time::Duration = std::time::Duration::from_millis(50);
@@ -141,6 +142,7 @@ impl AppRoot {
         self.start_dictionary(cx);
         self.refresh_desktop_tab(cx);
         self.refresh_links(cx);
+        self.push_settings_servers(cx);
         let invite_dismissed = self.settings.get().home_invite_dismissed;
         self.server_root.update(cx, |server, cx| {
             server.build_account(sessions, invite_dismissed, window, cx)
@@ -280,10 +282,13 @@ impl AppRoot {
         &mut self,
         _: &Entity<SettingsScreen>,
         event: &SettingsShellEvent,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match event {
+            SettingsShellEvent::OpenServer { server, page } => {
+                self.open_server_settings(server, *page, window, cx)
+            }
             SettingsShellEvent::TabChanged(tab) => {
                 if let Some(shell) = self.shell.clone() {
                     let tab = *tab;
@@ -404,7 +409,8 @@ impl AppRoot {
                 self.update_settings(cx, |settings| {
                     apply_voice_state(&mut settings.voice, &state)
                 });
-                if let Some(core) = self.core(cx) {
+                // The app's setting: every server's core hears it.
+                for (_, core) in self.cores(cx) {
                     core.set_soundboard_volume(u32::from(
                         self.settings.get().voice.soundboard_volume,
                     ));
@@ -644,9 +650,14 @@ impl AppRoot {
             return;
         }
         let view = core.appearance();
+        // With several servers the page shows, and the app looks like, one account's.
+        let look = match self.look_core(cx) {
+            Some(other) if !Arc::ptr_eq(&other, &core) => other.appearance(),
+            _ => view.clone(),
+        };
         if let Some(tab) = self.appearance_tab(cx) {
-            let view = view.clone();
-            tab.update(cx, |tab, cx| tab.set_view(view, cx));
+            let look = look.clone();
+            tab.update(cx, |tab, cx| tab.set_view(look, cx));
         }
         self.refresh_privacy(cx);
         // The one switch for pictures from other sites: the server's, so every client gates the
@@ -668,17 +679,15 @@ impl AppRoot {
         {
             self.media_apply_third_party(remote, cx);
         }
-        if view.state != LoadState::Ready {
-            return;
+        if view.state == LoadState::Ready {
+            self.media_settle_pending_off(cx);
         }
-        self.media_settle_pending_off(cx);
-        // With several servers the app looks like the first one's account asked.
-        if !self.themes_the_app(cx) {
+        if look.state != LoadState::Ready {
             return;
         }
         let system = semaphore_ui::theme::system_mode(cx);
-        let choice = semaphore_ui::settings::theme_input(&view.appearance, system);
-        let picked = semaphore_ui::settings::picked_themes(&view.appearance);
+        let choice = semaphore_ui::settings::theme_input(&look.appearance, system);
+        let picked = semaphore_ui::settings::picked_themes(&look.appearance);
         if cx.try_global::<semaphore_ui::theme::PickedThemes>() != Some(&picked) {
             cx.set_global(picked);
             cx.refresh_windows();
@@ -787,7 +796,7 @@ impl AppRoot {
             return;
         }
         let (Some(core), Some(exec)) = (
-            self.core(cx),
+            self.look_core(cx),
             self.services(cx).map(|services| services.exec.clone()),
         ) else {
             return;
