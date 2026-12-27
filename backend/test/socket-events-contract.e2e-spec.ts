@@ -1169,6 +1169,8 @@ describe('Socket event contract (e2e)', () => {
         ServerEvents.E2EE_DEVICE_WAITING,
         ServerEvents.E2EE_DEVICE_ADDED,
         ServerEvents.E2EE_LIST_CHANGED,
+        // dm-encryption.e2e-spec.ts: received by a socket, payload compared
+        ServerEvents.DM_ENCRYPTION_CHANGED,
       ]);
       const notDriven = new Set<string>([
         // Need a running replay recorder: the compiler checks these against the
