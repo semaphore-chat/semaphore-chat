@@ -24,13 +24,19 @@ export interface SignOutQuestionHostProps {
   children: ReactNode;
 }
 
-type Question = 'last' | 'sending';
+type Question = 'last' | 'stopped' | 'sending';
+
+const WARNING: Record<Question, string> = {
+  last: words.LAST_DEVICE_WARNING,
+  stopped: words.MAY_HOLD_ONLY_KEYS,
+  sending: words.OLDER_STILL_SENDING,
+};
 
 /** What this tab already knows has to be asked about. The server is asked too, on confirming. */
 function knownQuestion(view: E2eeSnapshot): Question | null {
   if (onLastDevice(view)) return 'last';
   // Stopped: this browser may hold the only keys to the older messages
-  if (view.phase === 'stopped' && (view.why === 'started_over' || view.why === 'forked')) return 'last';
+  if (view.phase === 'stopped' && (view.why === 'started_over' || view.why === 'forked')) return 'stopped';
   return view.phase === 'listed' && view.devices.some((device) => device.sendingHistory) ? 'sending' : null;
 }
 
@@ -52,7 +58,7 @@ export function SignOutQuestionHost({ run, children }: SignOutQuestionHostProps)
       if (view.phase === 'off') return run();
       // The server's list first: this tab may not have heard that a device left
       const answer = await source.signOut('check').catch(() => null);
-      if (answer?.type === 'last_device') return setAsked('last');
+      if (answer?.type === 'last_device') return setAsked(view.phase === 'stopped' ? 'stopped' : 'last');
       if (answer?.type === 'sending_history') return setAsked('sending');
       // Leaves only if that still holds then; otherwise the keys stay
       await run(async () => {
@@ -105,7 +111,7 @@ export function SignOutQuestionHost({ run, children }: SignOutQuestionHostProps)
           ]}
         >
           <Alert severity="warning" announce={false}>
-            {asked === 'last' ? words.LAST_DEVICE_WARNING : words.OLDER_STILL_SENDING}
+            {WARNING[asked]}
           </Alert>
         </Dialog>
       )}

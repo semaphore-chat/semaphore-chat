@@ -147,7 +147,7 @@ describe('signing out', () => {
     const source = createFakeE2ee(e2eeSnapshot({ phase: 'stopped', why: 'started_over', devices: [] }));
     const { user, run } = signOutOn(source);
     await user.click(screen.getByRole('button', { name: 'Sign out…' }));
-    within(await screen.findByRole('dialog', { name: 'Sign out?' })).getByText(words.LAST_DEVICE_WARNING);
+    within(await screen.findByRole('dialog', { name: 'Sign out?' })).getByText(words.MAY_HOLD_ONLY_KEYS);
     expect(run).not.toHaveBeenCalled();
   });
 

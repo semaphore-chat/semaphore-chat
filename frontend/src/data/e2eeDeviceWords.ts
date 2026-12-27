@@ -51,6 +51,9 @@ export const REMOVE = 'Remove';
 export const removedDevice = 'Removed that device';
 
 // Sign out: what is asked about first
+// On a browser stopped by a start over on another device, or by lists that disagree
+export const MAY_HOLD_ONLY_KEYS =
+  "This device may have the only keys to your older encrypted messages.";
 export const OLDER_STILL_SENDING = 'Older messages are still being sent to your other device.';
 export const KEYS_NOT_DELETED = "Couldn't delete this device's keys.";
 export const LAST_DEVICE_WARNING =
