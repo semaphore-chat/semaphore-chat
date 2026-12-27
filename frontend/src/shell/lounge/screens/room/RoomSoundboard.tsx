@@ -24,8 +24,7 @@ import {
   type SoundboardSound,
   type SoundboardStatus,
 } from '../../../../data/soundboard';
-import { ENTRANCE_TITLE } from '../../../../data/entranceSound';
-import { useHasOwnEntrance } from '../../../../data/entranceSound';
+import { ENTRANCE_TITLE, useHasOwnEntrance } from '../../../../data/entranceSound';
 
 export interface RoomSoundboardViewProps {
   status: SoundboardStatus;
