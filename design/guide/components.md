@@ -2637,7 +2637,24 @@ Stories: `kit-seen-line--states`, `kit-seen-line--states-light`,
 `kit-seen-line--states-tinted`. The desktop client draws it in its message list
 and the Android kit has `SeenLine`.
 
-### TypingLine
+### ChatLine
+
+Something that happened to a conversation, between its messages: a centred
+title, sometimes a sentence under it.
+
+**Use it when** the conversation itself has something to say: encryption was
+turned on or off, or something waits before it can be read.
+**Do not use it when** the break is only a day or the unread mark
+(ListSeparator), or the message is about the whole screen (Alert).
+
+| Option | Values |
+|---|---|
+| `tone` | `accent` (default), `warning`, `neutral`; the words always say it too |
+| `variant` | `line` (default): the title between two rules. `card`: a filled block that can hold one control |
+
+Web kit only so far. Stories: `kit-chat-line--states`, `kit-chat-line--states-light`.
+
+## TypingLine
 
 Who is typing, one quiet line at the bottom of the message list (ChatPane's
 `typing`): "aiko is typing…", "aiko and dropbear are typing…", "aiko and 3

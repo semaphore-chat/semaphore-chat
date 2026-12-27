@@ -209,6 +209,8 @@ export { AttachmentTile } from './chat/AttachmentTile';
 export { LinkCard } from './chat/LinkCard';
 export type { LinkCardProps } from './chat/LinkCard';
 export type { AttachmentTileProps } from './chat/AttachmentTile';
+export { ChatLine } from './chat/ChatLine';
+export type { ChatLineProps, ChatLineTone } from './chat/ChatLine';
 export { SeenLine } from './chat/SeenLine';
 export type { SeenLineProps } from './chat/SeenLine';
 export { TypingLine } from './chat/TypingLine';
