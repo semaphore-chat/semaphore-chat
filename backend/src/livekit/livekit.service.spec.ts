@@ -326,7 +326,7 @@ describe('LivekitService', () => {
       ].value;
       const grant = mockAccessTokenInstance.addGrant.mock.calls[0][0];
       expect(grant.canUpdateOwnMetadata).toBeFalsy();
-      expect(grant.canPublishData).toBeFalsy();
+      expect(grant.canPublishData).toBe(false);
     });
 
     it('presets the deafen metadata older clients set on join', async () => {
@@ -362,6 +362,7 @@ describe('LivekitService', () => {
         roomJoin: true,
         canPublish: true,
         canSubscribe: true,
+        canPublishData: false,
       });
     });
 
@@ -393,6 +394,7 @@ describe('LivekitService', () => {
           roomJoin: true,
           ...expected,
           canSubscribe: true,
+          canPublishData: false,
         });
       },
     );
