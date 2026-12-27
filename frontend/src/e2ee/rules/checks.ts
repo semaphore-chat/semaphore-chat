@@ -129,6 +129,7 @@ export function checkEvent(event: Event): void {
     case 'tap_sign_out_keep':
     case 'tap_sign_out_delete':
     case 'tap_that_was_me':
+    case 'cancel_start_over':
       return;
     case 'tap_start_over':
       checkFlag(event.proven, 'proven');

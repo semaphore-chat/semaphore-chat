@@ -36,10 +36,15 @@ export interface AccountRecord {
   readonly registered: Registration | null;
   /** Whether the browser promised to keep the storage; null if never asked. */
   readonly lasting: boolean | null;
+  /** How far the older keys are sealed to each device that gets them. */
+  readonly history?: HistoryMarks;
 }
 
+/** By device: the task it is for, and the last key ref done. */
+export type HistoryMarks = Readonly<Record<string, { readonly task: number; readonly before: string }>>;
+
 export type RecordPatch = Partial<
-  Pick<AccountRecord, 'keys' | 'oldKeys' | 'registered' | 'lasting'>
+  Pick<AccountRecord, 'keys' | 'oldKeys' | 'registered' | 'lasting' | 'history'>
 >;
 
 /** Four different answers, plus the good one. */
@@ -229,6 +234,14 @@ export class DeviceStore {
         const current = request.result as AccountRecord | undefined;
         if (current !== undefined) store.put({ ...current, ...patch });
       };
+      return () => undefined;
+    });
+  }
+
+  /** Delete the user's record whatever it holds: the way out when no engine can. */
+  purge(userId: string): Promise<void> {
+    return this.transaction('readwrite', (store) => {
+      store.delete(userId);
       return () => undefined;
     });
   }

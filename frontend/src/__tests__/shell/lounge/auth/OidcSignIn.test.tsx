@@ -17,7 +17,7 @@ import { OidcScreen } from '../../../../shell/lounge/auth/OidcScreen';
 import { DesktopLoginScreen } from '../../../../shell/lounge/auth/DesktopLoginScreen';
 import { RegisterScreen } from '../../../../shell/lounge/auth/RegisterScreen';
 import { JoinInviteScreen } from '../../../../shell/lounge/auth/JoinInviteScreen';
-import { rememberAttempt, readApproval, saveApproval, autoLaunchBlocked, blockAutoLaunch } from '../../../../data/oidc';
+import { readListProof, rememberAttempt, readApproval, saveApproval, autoLaunchBlocked, blockAutoLaunch } from '../../../../data/oidc';
 import { signOutSession } from '../../../../utils/signOutSession';
 import type { LoginLocationState } from '../../../../data/auth';
 import { clearTokens, getAccessToken } from '../../../../utils/tokenService';
@@ -398,6 +398,20 @@ describe('/oidc', () => {
     render(`/oidc?flow=${flow}`);
     expect(await screen.findByTestId('here')).toHaveTextContent('/settings/sessions');
     expect(JSON.parse(sessionStorage.getItem('semaphore:oidc:code-proof')!)).toEqual({ flow, nonce: 'the-nonce' });
+  });
+
+  it('keeps a confirmed sign-in for starting encrypted chats over apart from the one for a code', async () => {
+    resolve({ status: 'confirmed' });
+    rememberAttempt(flow, {
+      purpose: 'confirm',
+      returnTo: '/settings/sessions',
+      codeNonce: 'the-nonce',
+      proofFor: 'e2eeList',
+    });
+    render(`/oidc?flow=${flow}`);
+    expect(await screen.findByTestId('here')).toHaveTextContent('/settings/sessions');
+    expect(readListProof()).toEqual({ flow, nonce: 'the-nonce' });
+    expect(sessionStorage.getItem('semaphore:oidc:code-proof')).toBeNull();
   });
 
   it('keeps a confirmed sign-in for the app that is waiting', async () => {

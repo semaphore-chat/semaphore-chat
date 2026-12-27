@@ -401,6 +401,8 @@ export type Event =
   | { readonly type: 'tap_sign_out_keep' }
   | { readonly type: 'tap_sign_out_delete' }
   | { readonly type: 'tap_that_was_me' }
+  /** Give up a start-over whose list the server has not shown. */
+  | { readonly type: 'cancel_start_over' }
   | {
       readonly type: 'tap_start_over';
       readonly proven: boolean;

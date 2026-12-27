@@ -427,6 +427,8 @@ function eventFromStep(step: Obj): rules.Event {
       return { type: 'tap_sign_out_delete' };
     case 'tap_that_was_me':
       return { type: 'tap_that_was_me' };
+    case 'cancel_start_over':
+      return { type: 'cancel_start_over' };
     case 'tap_start_over':
       return {
         type: 'tap_start_over',
@@ -824,7 +826,7 @@ describe('e2ee rules shared cases', () => {
       }
     }
     expect(replayed).toBe(rulesFile.cases.length);
-    expect(replayed).toBe(525);
+    expect(replayed).toBe(542);
     expect(failures.join('\n')).toBe('');
   });
 

@@ -1,5 +1,5 @@
 /** What the screens may read of this browser's device. Nothing secret is in it. */
-import type { Tell } from '../rules';
+import type { Answer, Tell } from '../rules';
 
 export type E2eePhase =
   /** The engine does not run: the server has encrypted chats off, or nobody is signed in. */
@@ -30,6 +30,8 @@ export interface E2eeDevice {
   readonly thisDevice: boolean;
   readonly addedBy: string;
   readonly removing: boolean;
+  /** Older messages are on their way to it. */
+  readonly sendingHistory: boolean;
   /** The session this device is signed in with, for its name; null if none. */
   readonly sessionId: string | null;
 }
@@ -49,6 +51,17 @@ export interface E2eeTell {
   readonly what: Tell;
 }
 
+/** The answer to a tap: the rules', or how carrying it out went. */
+export type TapAnswer =
+  | Answer
+  | { readonly type: 'done' }
+  /** Signing out: older messages are not all sent yet, so the person is asked first. */
+  | { readonly type: 'sending_history' }
+  /** The keys the person chose to delete could not be deleted. */
+  | { readonly type: 'keys_kept' }
+  /** The server said no, or did not answer (`status` null). */
+  | { readonly type: 'refused'; readonly status: number | null; readonly code: string | null };
+
 export interface E2eeSnapshot {
   readonly phase: E2eePhase;
   readonly why: E2eeWhy | null;
@@ -56,6 +69,8 @@ export interface E2eeSnapshot {
   readonly devices: readonly E2eeDevice[];
   readonly waiting: readonly E2eeWaiting[];
   readonly tells: readonly E2eeTell[];
+  /** New keys are made and the new list is not stored yet. */
+  readonly startingOver: boolean;
   /** Whether the browser promised to keep the keys; null while unknown. */
   readonly lastingStorage: boolean | null;
   /** In a follower: what the tab that does the work last said. */
@@ -69,6 +84,7 @@ export const OFF_SNAPSHOT: E2eeSnapshot = Object.freeze({
   devices: [],
   waiting: [],
   tells: [],
+  startingOver: false,
   lastingStorage: null,
   leader: null,
 });

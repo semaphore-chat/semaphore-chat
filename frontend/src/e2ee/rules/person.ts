@@ -238,6 +238,22 @@ export function lists(
         !listContains(newest, listHead(old)) &&
         !listContains(old, listHead(newest)),
     );
+  // A start-over of this device that the server shows: what was in doubt about the lists
+  // before it, and what was being removed from them, ends here and not at the tap. That is
+  // also so when it takes the list after the start was canceled.
+  if (
+    mine &&
+    newest !== null &&
+    newest.entries[0]?.device === device &&
+    (starting === newest.generation ||
+      (beforeValue !== null && newest.generation > beforeValue.generation))
+  ) {
+    person.claims = person.claims.filter(
+      (claim) => claim.head.generation > newest.generation,
+    );
+    person.claims_over = false;
+    state.own.removing = [];
+  }
   if (branched) person.claims_over = true;
   const startedOver =
     !mine &&

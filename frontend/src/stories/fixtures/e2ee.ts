@@ -3,8 +3,7 @@
  * snapshot to draw and canned answers to the taps. For stories and tests.
  */
 import { QuestionMemory, type E2eeSource } from '../../data/e2eeDevices';
-import type { E2eeSnapshot, E2eeWaiting } from '../../e2ee/device';
-import type { Answer } from '../../e2ee/rules';
+import type { E2eeSnapshot, E2eeWaiting, TapAnswer } from '../../e2ee/device';
 
 export const THIS_DEVICE = 'device-this';
 
@@ -20,6 +19,7 @@ export function e2eeDevice(id: string, sessionId: string | null, thisDevice = fa
     role: 'app' as const,
     addedBy: THIS_DEVICE,
     removing: false,
+    sendingHistory: false,
   };
 }
 
@@ -31,6 +31,7 @@ export function e2eeSnapshot(more: Partial<E2eeSnapshot> = {}): E2eeSnapshot {
     devices: [e2eeDevice(THIS_DEVICE, 's-this', true)],
     waiting: [],
     tells: [],
+    startingOver: false,
     lastingStorage: true,
     leader: null,
     ...more,
@@ -45,14 +46,20 @@ export interface FakeE2ee extends E2eeSource {
 
 export interface FakeAnswers {
   /** What a tap answers; `'never'` leaves it unanswered. By default every tap is taken. */
-  answer?: Answer | null | 'never';
+  answer?: TapAnswer | null | 'never';
   /** Whether a taken yes leaves the waiting ones at once. A no never does: the engine first ends that session. */
   settles?: boolean;
   /** Called on a taken no, to end the session in a story. */
   onNo?: (device: string, set: FakeE2ee['set']) => void;
+  /** Whether starting over warns that messages are lost. */
+  warn?: boolean;
+  /** What the look before signing out answers, when not `answer`. */
+  check?: TapAnswer | 'never';
+  /** What starting over answers once proven. */
+  startOver?: TapAnswer | 'never';
 }
 
-export function createFakeE2ee(snapshot: E2eeSnapshot, { answer = { type: 'none' }, settles = true, onNo }: FakeAnswers = {}): FakeE2ee {
+export function createFakeE2ee(snapshot: E2eeSnapshot, { answer = { type: 'none' }, settles = true, onNo, warn = true, startOver = { type: 'done' }, check }: FakeAnswers = {}): FakeE2ee {
   let current = snapshot;
   const listeners = new Set<() => void>();
   const set = (more: Partial<E2eeSnapshot>) => {
@@ -60,7 +67,7 @@ export function createFakeE2ee(snapshot: E2eeSnapshot, { answer = { type: 'none'
     for (const listener of listeners) listener();
   };
   const taps: unknown[][] = [];
-  const tap = (entry: unknown[], device?: string): Promise<Answer | null> => {
+  const tap = (entry: unknown[], device?: string): Promise<TapAnswer | null> => {
     taps.push(entry);
     if (answer === 'never') return new Promise(() => {});
     if (device !== undefined && answer?.type === 'none') {
@@ -81,5 +88,20 @@ export function createFakeE2ee(snapshot: E2eeSnapshot, { answer = { type: 'none'
     yes: (device, consent, history) => tap(['yes', device, consent, history], device),
     no: (device) => tap(['no', device], device),
     dismiss: (id) => tap(['dismiss', id]),
+    signOut: (choice) => {
+      if (choice !== 'check' || check === undefined) return tap(['signOut', choice]);
+      taps.push(['signOut', choice]);
+      return check === 'never' ? new Promise(() => {}) : Promise.resolve(check);
+    },
+    remove: async (devices) => {
+      const result = await tap(['remove', devices]);
+      return result?.type === 'none' ? { type: 'done' } : result;
+    },
+    sendHistory: (device) => tap(['history', device]),
+    startOver: async (proof) => {
+      taps.push(['startOver', proof]);
+      if (proof === null) return { type: 'needs_proof', warn: warn };
+      return startOver === 'never' ? new Promise(() => {}) : startOver;
+    },
   };
 }

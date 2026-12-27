@@ -11,11 +11,17 @@ import {
   e2EeControllerGetMe,
   e2EeControllerRegisterDevice,
   e2EeKeysControllerGetHandover,
+  e2EeKeysControllerGetKeys,
+  e2EeKeysControllerGetMissingKeys,
+  e2EeKeysControllerPostSeals,
   e2EeKeysControllerPutHandover,
 } from '../../api-client/sdk.gen';
 import type {
   AddEeListEntriesDto,
   EeDeviceListDto,
+  EeKeyDto,
+  EeKeyHeaderDto,
+  EeKeyRefSealDto,
   EeMeResponseDto,
   RegisterEeDeviceDto,
   SessionInfoDto,
@@ -26,14 +32,25 @@ export type Reply<T> =
   | { readonly ok: true; readonly value: T }
   | { readonly ok: false; readonly status: number | null; readonly code: string | null };
 
+/** What a person shows to start over: the password, or a sign-in at the provider. */
+export type ListProof =
+  | { readonly password: string }
+  | { readonly oidcFlow: string; readonly proofNonce: string };
+
 export interface DeviceApi {
   me(): Promise<Reply<EeMeResponseDto>>;
   lists(userId: string): Promise<Reply<EeDeviceListDto[]>>;
   register(body: RegisterEeDeviceDto): Promise<Reply<unknown>>;
-  createList(entries: string): Promise<Reply<unknown>>;
+  /** `proof`: for a list that replaces one. */
+  createList(entries: string, proof?: ListProof): Promise<Reply<unknown>>;
   addEntries(userId: string, body: AddEeListEntriesDto): Promise<Reply<unknown>>;
   getNote(device: string): Promise<Reply<{ note: string }>>;
   putNote(device: string, note: string): Promise<Reply<unknown>>;
+  /** Keys another own device can open and `device` can't yet, newest first. */
+  missingKeys(device: string, before: string | undefined, limit: number): Promise<Reply<EeKeyHeaderDto[]>>;
+  /** At most 100 refs. */
+  keys(refs: string[]): Promise<Reply<EeKeyDto[]>>;
+  postSeals(device: string, seals: EeKeyRefSealDto[]): Promise<Reply<unknown>>;
   /** The sessions that are still signed in. */
   sessions(): Promise<Reply<SessionInfoDto[]>>;
   endSession(sessionId: string): Promise<Reply<unknown>>;
@@ -82,12 +99,20 @@ export function deviceApi(userId: string): DeviceApi {
     me: () => call(() => e2EeControllerGetMe()),
     lists: (id) => call(() => e2EeControllerGetLists({ query: { userIds: [id] } })),
     register: (body) => call(() => e2EeControllerRegisterDevice({ body })),
-    createList: (entries) => call(() => e2EeControllerCreateList({ body: { entries } })),
+    createList: (entries, proof) => call(() => e2EeControllerCreateList({ body: { entries, ...proof } })),
     addEntries: (id, body) =>
       call(() => e2EeControllerAddEntries({ path: { userId: id }, body })),
     getNote: (deviceId) => call(() => e2EeKeysControllerGetHandover({ path: { deviceId } })),
     putNote: (deviceId, note) =>
       call(() => e2EeKeysControllerPutHandover({ path: { deviceId }, body: { note } })),
+    missingKeys: (device, before, limit) =>
+      call(() =>
+        e2EeKeysControllerGetMissingKeys({
+          query: { device, limit, ...(before === undefined ? {} : { before }) },
+        }),
+      ),
+    keys: (refs) => call(() => e2EeKeysControllerGetKeys({ query: { refs } })),
+    postSeals: (device, seals) => call(() => e2EeKeysControllerPostSeals({ body: { device, seals } })),
     sessions: () => call(() => authControllerGetSessions()),
     endSession: (sessionId) => call(() => authControllerRevokeSession({ path: { sessionId } })),
   };

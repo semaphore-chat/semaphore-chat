@@ -77,7 +77,7 @@ export async function createHeader(
 
 /** Seal the sending key of `header` to an active device of a member's list. */
 export async function sealKey(
-  header: e2ee.Header,
+  header: e2ee.HeaderOuter,
   key: SendingKey,
   list: e2ee.DeviceList,
   device: e2ee.DeviceId,
@@ -118,7 +118,7 @@ export async function sealKey(
 /** Open the sending key sealed to `device`. Anything refused is a bad seal. */
 export async function openSeal(
   sealed: Uint8Array,
-  header: e2ee.Header,
+  header: e2ee.HeaderOuter,
   device: e2ee.DeviceId,
   secret: SealingDeviceKey,
 ): Promise<ReadResult<SendingKey>> {

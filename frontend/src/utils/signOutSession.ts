@@ -24,7 +24,12 @@ export interface SignOutSessionOptions {
   navigate: NavigateFunction;
   /** Router state for the login page (e.g. where to return to after signing in as someone else) */
   loginState?: LoginLocationState;
+  /** Runs with the session still there and nothing connected; sets its own time limit. */
+  beforeServerLogout?: BeforeServerLogout;
 }
+
+/** What it returns is said on the login page. */
+export type BeforeServerLogout = () => Promise<{ notice: string } | void>;
 
 let inProgress: Promise<void> | null = null;
 const listeners = new Set<() => void>();
@@ -53,6 +58,7 @@ async function run({
   leaveVoice,
   navigate,
   loginState,
+  beforeServerLogout,
 }: SignOutSessionOptions): Promise<void> {
   // Who is leaving, before anything can clear or replace the token
   const userId = getAccessTokenUserId();
@@ -76,10 +82,20 @@ async function run({
   // Owed from here until confirmed: closing the tab now must not leave the
   // session to sign back in. It also stops refreshes, so if the access token
   // has expired the push removal below is lost (the logout itself gets a token
-  // of its own, see requestServerLogout).
-  markServerSignOutOwed();
+  // of its own, see requestServerLogout). With `beforeServerLogout` it is owed
+  // only after that ran: its calls may need a fresh access token.
+  if (!beforeServerLogout) markServerSignOutOwed();
   // Needs the session, so before the logout call
   if (isPushSupported()) await releasePushSubscription({ tellServer: true, userId });
+  if (beforeServerLogout) {
+    try {
+      const left = await beforeServerLogout();
+      if (left) loginState = { ...loginState, notice: left.notice };
+    } catch {
+      // Best effort — don't block logout
+    }
+    markServerSignOutOwed();
+  }
   let confirmed = false;
   try {
     confirmed = await requestServerLogout();

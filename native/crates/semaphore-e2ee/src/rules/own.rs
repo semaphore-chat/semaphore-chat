@@ -167,9 +167,6 @@ impl State {
                         .and_then(|list| list.entries.first())
                         .is_some_and(|first| first.device == me);
                     if active && (started || off("starting_ends_on_own_list")) {
-                        // On the list this device started, nothing from before is left.
-                        let user = self.own.user.clone();
-                        self.person_entry(&user).claims_over = false;
                         self.own.status = Status::Listed;
                     } else if !off("starting_ends_on_own_list") {
                         self.stop();
@@ -208,7 +205,8 @@ impl State {
                         .as_ref()
                         .and_then(|list| list.entries.iter().find(|e| e.device == entry.by))
                         .is_none_or(|adder| adder.role == Role::App);
-                    if by_app {
+                    // A list this device started itself has no handover note.
+                    if by_app && entry.by != me {
                         self.own.awaits_note = true;
                         self.task(Action::FetchNote);
                     }
@@ -525,14 +523,29 @@ impl State {
             return Answer::NoNextGeneration;
         };
         self.own.starting = Some(next);
-        let person = self.person_entry(&user);
-        person.claims.clear();
-        person.claims_over = false;
-        self.own.removing.clear();
         self.own.status = Status::Unstarted;
         self.own.adding.clear();
         self.task(Action::NewKeys { keep_old: true });
         Answer::None
+    }
+
+    /// `CancelStartOver`: nothing unless a start is under way. New keys not made yet are not
+    /// made while the ones here are on the list, which has to be fetched either way.
+    pub(super) fn cancel_start_over(&mut self) {
+        if self.own.starting.take().is_none() {
+            return;
+        }
+        let listed = self.mine().is_some_and(|list| {
+            list.active()
+                .get(self.own.device.as_str())
+                .is_some_and(|entry| entry.seal == self.own.seal)
+        });
+        if listed {
+            self.drop_tasks(|action| *action == Action::NewKeys { keep_old: true });
+        }
+        self.task(Action::FetchLists {
+            user: self.own.user.clone(),
+        });
     }
 
     pub(super) fn tap_make_recovery(&mut self, device: Id, native: bool) -> Answer {

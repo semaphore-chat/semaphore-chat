@@ -5,14 +5,17 @@
  * of its own.
  */
 import { useLogout } from '../hooks/useLogout';
+import type { BeforeServerLogout } from '../utils/signOutSession';
+
+export type { BeforeServerLogout };
 
 export interface SignOut {
   /** Runs the sign-out. While one runs, a second call returns the running one. Resolves after navigating. */
-  signOut(): Promise<void>;
+  signOut(beforeServerLogout?: BeforeServerLogout): Promise<void>;
 }
 
 export function useSignOut(): SignOut {
   // The busy state is the sign-out question's (its confirm button), owned by the frame across widths.
   const { handleLogout } = useLogout();
-  return { signOut: () => handleLogout() };
+  return { signOut: (beforeServerLogout) => (beforeServerLogout ? handleLogout(undefined, beforeServerLogout) : handleLogout()) };
 }
