@@ -5,14 +5,13 @@
  *
  * Run: scripts/run-e2e.sh e2ee-devices
  */
-import type { APIRequestContext, Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import { test, expect, openSession } from './fixtures';
-import { TEST_USER } from './fixtures/auth.fixture';
 import { registerFreshUser, type FreshUser } from './fixtures/lounge';
-import { loginViaApi } from './fixtures';
+import { holdEncryptedDms, releaseEncryptedDms } from './fixtures/encryptedDms';
 import type { E2eeSnapshot } from '../src/e2ee/device/snapshot';
 
-// One worker: the server setting both tests need is shared
+// The tests share the server's setting
 test.describe.configure({ mode: 'default', timeout: 180_000 });
 
 const EVENTUAL = { timeout: 30_000 };
@@ -166,18 +165,12 @@ async function makeSendingKey(page: Page, userId: string, friendId: string): Pro
   );
 }
 
-async function setEncryptedDms(request: APIRequestContext, on: boolean) {
-  const { accessToken } = await loginViaApi(request, TEST_USER);
-  const response = await request.patch('/api/instance/settings', {
-    headers: { Authorization: `Bearer ${accessToken}` },
-    data: { encryptedDms: on },
-  });
-  expect(response.ok()).toBeTruthy();
-}
-
 test.describe('A browser’s encryption device', () => {
-  test.beforeAll(async ({ request }) => setEncryptedDms(request, true));
-  test.afterAll(async ({ request }) => setEncryptedDms(request, false));
+  test.beforeAll(async ({ request }) => {
+    test.setTimeout(10 * 60_000);
+    await holdEncryptedDms(request);
+  });
+  test.afterAll(async ({ request }) => releaseEncryptedDms(request));
 
   test('is started, waits, is added or refused, and keeps its keys', async ({ browser, request }) => {
     const user: FreshUser = await registerFreshUser(request);
