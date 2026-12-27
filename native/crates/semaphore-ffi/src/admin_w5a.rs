@@ -303,6 +303,17 @@ pub fn custom_link_note(mode: RegistrationMode, has_provider: bool) -> String {
     semaphore_core::custom_links::custom_link_note(mode, has_provider)
 }
 
+/// The settings card's note: what the link's own `allows_sign_up` says wins over the mode this app
+/// last read.
+#[uniffi::export]
+pub fn custom_link_card_note(
+    allows_sign_up: bool,
+    mode: RegistrationMode,
+    has_provider: bool,
+) -> String {
+    semaphore_core::custom_links::custom_link_card_note(allows_sign_up, mode, has_provider)
+}
+
 /// The warning while a custom link is about to be renamed.
 #[uniffi::export]
 pub fn custom_link_change_warning(old: String) -> String {

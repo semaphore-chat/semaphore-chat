@@ -7,6 +7,9 @@ use crate::wording;
 pub const CUSTOM_LINK_MIN_LENGTH: usize = 3;
 pub const CUSTOM_LINK_MAX_LENGTH: usize = 32;
 
+/// What the server answers when the name is someone else's or reserved.
+pub const CUSTOM_LINK_TAKEN_CODE: &str = "CUSTOM_LINK_TAKEN";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CustomLinkProblem {
     Characters,

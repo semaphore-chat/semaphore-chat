@@ -2,6 +2,16 @@
 
 package app.semaphorechat.android.screens.stories
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import app.semaphorechat.android.kit.stories.STORY_SIZES
+import app.semaphorechat.android.kit.stories.WIDE_STORY_SIZES
+import app.semaphorechat.android.screens.CustomLinkCardState
+import app.semaphorechat.android.screens.CustomLinkModel
+import app.semaphorechat.android.screens.CustomLinkWords
+import app.semaphorechat.android.screens.LinkNameSheet
+import app.semaphorechat.android.screens.LinkTurnOffQuestion
 import androidx.compose.runtime.Composable
 import app.semaphorechat.android.kit.stories.ALL_STORY_SIZES
 import app.semaphorechat.android.kit.stories.Story
@@ -91,7 +101,91 @@ private fun Sheet(model: InviteSheetModel) = InviteSheet(open = true, model = mo
 @Composable
 private fun Invites(model: InvitesPageModel) = InvitesScreen(model, InvitesPageActions(), onBack = {})
 
-val COMMUNITY_SETTINGS_STORIES: List<Story> = listOf(
+// ----- the custom link ---------------------------------------------------------------------------
+
+/** Core's words (`custom_link_words` and the sentences beside it), as a story needs them. */
+private val LINK_WORDS = CustomLinkWords(
+    title = "Custom link",
+    loading = "Loading the custom link",
+    loadFailed = "Couldn't load the custom link.",
+    set = "Set a custom link",
+    changeTitle = "Change the custom link",
+    field = "Link name",
+    example = "our-name",
+    helper = "3 to 32 characters: letters, numbers and hyphens.",
+    save = "Save link",
+    copy = "Copy link",
+    turnOffTitle = "Turn off the custom link?",
+    turnOff = "Turn off link",
+)
+
+private const val NOTE_OPEN = "Anyone who knows or guesses this link can join this community, including people new to this server."
+private const val NOTE_INVITE_ONLY = "Anyone with an account on this server who knows or guesses this link can join this community. People without an account still need an invite link."
+private const val BASE = "https://chat.lumen.example/#/join/"
+
+private fun linkOn(name: String = "lumen", canEdit: Boolean = true, note: String = NOTE_OPEN) =
+    CustomLinkCardState.Shown(name, BASE + name, "1,204 joined with this link", note, canEdit)
+
+private val LINK_OFF = CustomLinkCardState.Shown(null, null, "", NOTE_INVITE_ONLY, true)
+
+private fun nameSheet(name: String, changing: Boolean = false, error: String? = null, failed: String? = null, saving: Boolean = false) =
+    LinkNameSheet(
+        changing = changing,
+        name = name,
+        preview = BASE + name.ifEmpty { "our-name" },
+        error = error,
+        warning = if (changing) "\u201clumen\u201d stops working at once, and another community can take it." else null,
+        failed = failed,
+        saving = saving,
+        canSave = name.isNotEmpty() && name != "lumen",
+    )
+
+private val TURN_OFF_TEXT = "\u201clumen\u201d stops working at once, and another community can take the name. People who joined with it stay."
+
+/** A phone and a tablet. */
+private val LINK_SIZES = STORY_SIZES.take(1) + WIDE_STORY_SIZES.filter { it.name == "tablet" }
+
+private fun linkStory(id: String, card: CustomLinkCardState, sheet: LinkNameSheet? = null, turnOff: LinkTurnOffQuestion? = null) =
+    Story("community-custom-link-$id", LINK_SIZES) {
+        Invites(InvitesPageModel(Load.Ready(rows()), custom = CustomLinkModel(LINK_WORDS, card, sheet, turnOff)))
+    }
+
+/** Android's largest font size. */
+@Composable
+private fun LargestFont(content: @Composable () -> Unit) {
+    val density = LocalDensity.current
+    CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f), content = content)
+}
+
+private val CUSTOM_LINK_STORIES = listOf(
+    linkStory("loading", CustomLinkCardState.Loading),
+    linkStory("failed", CustomLinkCardState.Failed),
+    linkStory("off", LINK_OFF),
+    linkStory("on", linkOn()),
+    linkStory("on-invite-only", linkOn(canEdit = false, note = NOTE_INVITE_ONLY)),
+    linkStory("on-long", linkOn("a-thirty-two-character-link-name")),
+    // Removed by an admin, or a server without it, for someone who can't set one: no card.
+    linkStory("hidden", CustomLinkCardState.Hidden),
+    linkStory("set", LINK_OFF, nameSheet("")),
+    linkStory("set-saving", LINK_OFF, nameSheet("lumen-lab", saving = true)),
+    linkStory("set-taken", LINK_OFF, nameSheet("gaming", error = "That name is taken. Try another.")),
+    linkStory("set-characters", LINK_OFF, nameSheet("lumen lab", error = "Use only letters, numbers and hyphens.")),
+    linkStory("set-server-error", LINK_OFF, nameSheet("lumen-lab", failed = "Couldn't save the link. Try again.")),
+    linkStory("change", linkOn(), nameSheet("lumen", changing = true)),
+    linkStory("turn-off", linkOn(), turnOff = LinkTurnOffQuestion(TURN_OFF_TEXT)),
+    linkStory("turn-off-busy", linkOn(), turnOff = LinkTurnOffQuestion(TURN_OFF_TEXT, busy = true)),
+    linkStory("turn-off-failed", linkOn(), turnOff = LinkTurnOffQuestion(TURN_OFF_TEXT, error = "Couldn't turn off the link. Try again.")),
+    Story("community-custom-link-large-text") {
+        LargestFont { Invites(InvitesPageModel(Load.Ready(rows()), custom = CustomLinkModel(LINK_WORDS, linkOn()))) }
+    },
+    Story("community-custom-link-change-large-text") {
+        LargestFont {
+            Invites(InvitesPageModel(Load.Ready(rows()), custom = CustomLinkModel(LINK_WORDS, linkOn(), nameSheet("lumen", changing = true))))
+        }
+    },
+)
+
+val COMMUNITY_SETTINGS_STORIES: List<Story> = listOf<Story>(
     Story("screen-community-settings-wide", ALL_STORY_SIZES) {
         WideSettings(
             list = { CommunitySettingsListScreen(LUMEN, CommunitySection.entries, onOpen = {}, onBack = {}, selected = CommunitySection.Overview) },
@@ -197,4 +291,4 @@ val COMMUNITY_SETTINGS_STORIES: List<Story> = listOf(
     Story("community-overview-delete-failed") {
         Overview(OVERVIEW.copy(delete = DeleteCommunityModel(typed = LUMEN, error = "Couldn't delete the community. Try again.")))
     },
-)
+) + CUSTOM_LINK_STORIES
