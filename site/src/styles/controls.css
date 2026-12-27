@@ -35,7 +35,7 @@
 .hex input{min-height:48px;border:0;border-radius:14px;padding:0 14px;background:var(--surface);color:var(--text);font:500 16px inherit;width:100%}
 .mnote:empty,.cnote:empty{display:none}
 .shade{display:grid;gap:4px;font-size:15px;font-weight:700;color:var(--textSecondary)}
-.shade select{min-height:48px;border-radius:14px;border:0;padding:0 14px;background:var(--surface);color:var(--text);font:500 16px inherit;width:100%}
+.shade select{min-height:48px;border-radius:14px;border:0;padding:0 14px;background:var(--surface);color:var(--text);font-family:inherit;font-size:16px;font-weight:500;width:100%}
 .pbtn s,.pbtn u{text-decoration:none;border-radius:99px;padding:1px 12px;font-size:13px;font-weight:700}
 @media(max-width:760px){.tts{gap:4px}
 .tt{width:calc(33.3% - 3px)}
