@@ -2,7 +2,9 @@
 """A second implementation of the rules of encrypted chats (version 2), written from the design
 with the Python standard library, and held to the same cases as the crate: `rules.json`.
 
-    rules_model.py --check   replay every case of rules.json; exit 1 on a difference
+    rules_model.py --check [dir]
+                             replay every case of rules.json and every written run of runs/ (or
+                             of `dir`); exit 1 on a difference
     rules_model.py --write   replay the steps of every case and write what they give
 
 The state is the plain object the crate saves, so a case compares it whole. There is no saving,
@@ -10,6 +12,7 @@ no key and no plan object here: a plan is what the gate answers.
 """
 
 import copy
+import hashlib
 import json
 import pathlib
 import sys
@@ -1088,7 +1091,25 @@ def run_case(case):
 
 
 def compact(value):
-    return json.dumps(value, separators=(",", ":"), sort_keys=True)
+    return json.dumps(value, separators=(",", ":"), sort_keys=True, ensure_ascii=False)
+
+
+def replay(path):
+    """One written life of a device: the differences. Every step is saved, so `saves` goes up."""
+    life = json.loads(path.read_text())
+    rules = Rules(**life["start"])
+    for i, step in enumerate(life["steps"]):
+        args = {k: v for k, v in step.items() if k not in ("answer", "sha", "state")}
+        got = run_step(rules, args)
+        rules.s["saves"] += 1
+        text = compact(rules.s)
+        if (compact(got) != compact(step["answer"])
+                or hashlib.sha256(text.encode()).hexdigest() != step["sha"]
+                or "state" in step and compact(step["state"]) != text):
+            return ["%s: step %d %s: %s" % (path.name, i, step["type"], compact(got))]
+    if compact(rules.s) != compact(life["end"]):
+        return ["%s: the state at the end" % path.name]
+    return []
 
 
 def main(argv):
@@ -1105,7 +1126,7 @@ def main(argv):
                         % (json.dumps(data["about"]), ",\n".join(lines)))
         print("wrote %d cases" % len(lines))
         return 0
-    if argv != ["--check"]:
+    if argv[:1] != ["--check"] or len(argv) > 2:
         print(__doc__)
         return 2
     failed = 0
@@ -1120,7 +1141,12 @@ def main(argv):
             if compact(case["then"].get(key)) != compact(got):
                 failed += 1
                 print("%s: %s: %s" % (name, key, compact(got)))
-    print("%d cases, %d differences" % (len(data["cases"]), failed))
+    lives = sorted((pathlib.Path(argv[1]) if argv[1:] else HERE / "runs").glob("*.json"))
+    for path in lives:
+        for line in replay(path):
+            failed += 1
+            print(line)
+    print("%d cases, %d written runs, %d differences" % (len(data["cases"]), len(lives), failed))
     return 1 if failed else 0
 
 

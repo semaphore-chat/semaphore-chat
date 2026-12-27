@@ -1,6 +1,8 @@
 //! This device: where its own list leaves it (2.4, "Stand" and "Stop"), its taps and leaving
 //! (2.7), and the handover note (2.5).
 
+use super::cap;
+use super::off;
 use super::{
     Action, Answer, BAD_SEAL_TRIES, ConsentFact, Id, List, MAX_BAD_KEYS, MAX_LISTS, MAX_NUMBER,
     MAX_REMOVING, Mark, Note, Removal, State, Status, Tell, bump,
@@ -39,7 +41,7 @@ impl State {
         if list.active().contains_key(device)
             && device != self.own.device
             && !self.own.removing.iter().any(|d| d == device)
-            && self.own.removing.len() < MAX_REMOVING
+            && self.own.removing.len() < cap(MAX_REMOVING)
         {
             self.own.removing.push(device.to_owned());
         }
@@ -61,7 +63,11 @@ impl State {
                 let new = before
                     .as_ref()
                     .is_none_or(|old| !old.entries.iter().any(|o| o.hash == entry.hash));
-                if entry.kind == Kind::Add && new && self.own.removing.contains(&entry.by) {
+                if entry.kind == Kind::Add
+                    && new
+                    && self.own.removing.contains(&entry.by)
+                    && !off("let_in_by_removed")
+                {
                     self.being_removed(&entry.device, list);
                 }
             }
@@ -79,7 +85,7 @@ impl State {
                 .filter(|entry| entry.kind == Kind::Remove)
                 .map(|entry| entry.device.clone())
                 .collect();
-            for device in gone {
+            for device in gone.into_iter().filter(|_| !off("removal_over_fork")) {
                 self.being_removed(&device, list);
             }
             let active = list.active();
@@ -95,6 +101,9 @@ impl State {
         let removed = entry.is_none() && list.as_ref().is_some_and(|list| list.names(&me));
         match self.own.status {
             Status::Unstarted => {
+                if off("start_over_survives") {
+                    self.own.starting = None;
+                }
                 if let Some(starting) = self.own.starting
                     && list
                         .as_ref()
@@ -140,7 +149,9 @@ impl State {
                 } else if removed {
                     self.own.status = Status::Unstarted;
                     self.task(Action::NewKeys { keep_old: false });
-                } else if let Some(list) = &list {
+                } else if let Some(list) = &list
+                    && !off("waiting_asks_again")
+                {
                     // Again at every fetch: the server may have lost the request.
                     self.drop_tasks(|action| matches!(action, Action::Register { .. }));
                     self.register(list);
@@ -325,9 +336,11 @@ impl State {
             && active
             && device != self.own.device
             && !self.own.removing.contains(&device)
-            && self.own.removing.len() < MAX_REMOVING
+            && self.own.removing.len() < cap(MAX_REMOVING)
         {
-            self.own.removing.push(device.clone());
+            if !off("removal_remembered") {
+                self.own.removing.push(device.clone());
+            }
             self.own.adding.remove(&device);
             self.task(Action::EndSession { device });
         }
@@ -434,7 +447,7 @@ impl State {
 
     /// 2.7, `BadSeal`.
     pub(super) fn bad_seal(&mut self, key: Mark) {
-        if !self.own.bad_seals.contains_key(&key) && self.own.bad_seals.len() >= MAX_BAD_KEYS {
+        if !self.own.bad_seals.contains_key(&key) && self.own.bad_seals.len() >= cap(MAX_BAD_KEYS) {
             return;
         }
         let tries = self.own.bad_seals.entry(key.clone()).or_insert(0);
@@ -500,7 +513,9 @@ impl State {
             keep_newest(&mut person.wanted);
             // Compared with the list gone by, not with any accepted one.
             let newest = person.newest().cloned();
-            if newest.as_ref().is_some_and(|list| list.contains(&head)) {
+            if newest.as_ref().is_some_and(|list| list.contains(&head))
+                || off("note_against_gone_by") && person.knows(&head)
+            {
                 continue;
             }
             if newest.is_some_and(|list| !head.after(&list.head())) {
@@ -521,6 +536,6 @@ impl State {
 }
 
 fn keep_newest<T>(all: &mut Vec<T>) {
-    let over = all.len().saturating_sub(MAX_LISTS);
+    let over = all.len().saturating_sub(cap(MAX_LISTS));
     all.drain(..over);
 }

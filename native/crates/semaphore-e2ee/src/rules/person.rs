@@ -1,5 +1,7 @@
 //! 2.4: a person's lists.
 
+use super::cap;
+use super::off;
 use super::{Action, Entry, Head, List, ListFact, MAX_LISTS, Person, State, Status, Tell, bump};
 use crate::{Kind, Role};
 use std::collections::BTreeMap;
@@ -75,7 +77,7 @@ impl Person {
     }
 
     fn keep(&mut self) {
-        let over = self.lists.len().saturating_sub(MAX_LISTS);
+        let over = self.lists.len().saturating_sub(cap(MAX_LISTS));
         self.lists.drain(..over);
     }
 
@@ -152,7 +154,9 @@ impl State {
             let started = server
                 .iter()
                 .find(|list| {
-                    mine && Some(list.generation) == starting && list.entries[0].device == device
+                    mine && Some(list.generation) == starting
+                        && list.entries[0].device == device
+                        && !off("starting_list_wins")
                 })
                 .cloned();
             if let Some(started) = started {
@@ -162,7 +166,7 @@ impl State {
                 server.push(started);
             } else if top.generation < known.generation {
                 let on_no_list = matches!(status, Status::Unstarted | Status::Waiting);
-                if mine && on_no_list && starting.is_none() {
+                if mine && on_no_list && starting.is_none() && !off("waiting_follows_server") {
                     person.replace(top);
                     over = true;
                 } else {
@@ -245,8 +249,9 @@ impl State {
                     let above = list.generation > top;
                     let on = if above { Some(list) } else { person.newest() };
                     if mine
-                        && self.own.status == Status::Listed
-                        && on.is_some_and(|on| on.app_active(&self.own.device))
+                        && (off("hand_back_only_listed")
+                            || self.own.status == Status::Listed
+                                && on.is_some_and(|on| on.app_active(&self.own.device)))
                     {
                         wanted.push(Action::HandBackList {
                             head: list.head(),

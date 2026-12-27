@@ -33,7 +33,9 @@ impl<T> Unsaved<T> {
         put: impl FnOnce(&str, u64, u64) -> Result<(), E>,
     ) -> Result<(State, T), (Self, E)> {
         let stored = self.state.saves;
-        self.state.saves = super::bump(stored);
+        if !super::off("saves_number") {
+            self.state.saves = super::bump(stored);
+        }
         let text =
             serde_json::to_string(&self.state).expect("strings, numbers and maps with string keys");
         match put(&text, self.state.saves, stored) {

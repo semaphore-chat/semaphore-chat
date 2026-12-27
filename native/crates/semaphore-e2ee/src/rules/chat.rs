@@ -3,6 +3,8 @@
 //! What a chat is, is computed from facts. Only a tap on this device makes a chat readable that
 //! was ever shown to be encrypted, and every doubt ends at encrypted.
 
+use super::cap;
+use super::off;
 use super::{
     Action, Answer, Chat, Id, MAX_RECORDS, Point, Record, RecordFact, RecordKind, Rest, State,
     Status, Tell, Turning,
@@ -74,7 +76,9 @@ impl State {
         match record.kind {
             RecordKind::On => true,
             RecordKind::Off => {
-                let listed = record.user != self.own.user || self.own.status == Status::Listed;
+                let listed = record.user != self.own.user
+                    || self.own.status == Status::Listed
+                    || off("off_only_while_listed");
                 self.people.get(&record.user).is_some_and(|person| {
                     person.claimed.is_none()
                         && person.newest().is_some_and(|list| {
@@ -91,7 +95,7 @@ impl State {
         if chat.let_go || !chat.was_on {
             return Mode::Readable;
         }
-        if chat.named.is_some() || chat.rest.is_some() {
+        if chat.named.is_some() || (chat.rest.is_some() && !off("rest_encrypts")) {
             return Mode::Encrypted;
         }
         match chat.records.iter().rev().find(|record| self.counts(record)) {
@@ -126,7 +130,7 @@ impl State {
             _ => false,
         });
         // Step 1.
-        if chain.iter().zip(1u64..).any(|(r, n)| r.number != n) || chain.len() > MAX_RECORDS {
+        if chain.iter().zip(1u64..).any(|(r, n)| r.number != n) || chain.len() > cap(MAX_RECORDS) {
             chain.clear();
             rest = Some(Rest::Unchecked);
         }
@@ -149,16 +153,24 @@ impl State {
                 told = true;
             }
             entry.rest = rest;
-            entry.encrypt();
+            if off("fork_ends_let_go") {
+                entry.was_on = true;
+            } else {
+                entry.encrypt();
+            }
         } else {
             for record in chain.iter().skip(held) {
                 entry.records.push(record.clone());
                 if record.kind == RecordKind::On {
-                    entry.encrypt();
+                    if off("on_ends_let_go") {
+                        entry.was_on = true;
+                    } else {
+                        entry.encrypt();
+                    }
                 }
             }
             entry.rest = rest;
-            if rest.is_some() {
+            if rest.is_some() && !off("rest_encrypts") {
                 entry.encrypt();
             }
             hand_back = Some(short && !entry.turning.as_ref().is_some_and(|t| t.instead));
@@ -240,8 +252,8 @@ impl State {
             }
         } else {
             let record = &chain[at];
-            let by_this_device = record.user == self.own.user
-                && record.device == self.own.device
+            let by_this_device = (off("only_this_devices_turn")
+                || record.user == self.own.user && record.device == self.own.device)
                 && record.kind == RecordKind::Off;
             let on_after = chain[at..].iter().any(|r| r.kind == RecordKind::On);
             if let Some(chat) = self.chats.get_mut(id) {
@@ -288,7 +300,8 @@ impl State {
         let asked = matches!(self.mode(&chat), Mode::Asked { .. });
         if let Some(entry) = self.chats.get_mut(&chat)
             && asked
-            && entry.records.last().map(Record::point) == Some(record)
+            && (off("tap_carries_record")
+                || entry.records.last().map(Record::point) == Some(record))
         {
             entry.let_go = true;
             entry.turning = None;

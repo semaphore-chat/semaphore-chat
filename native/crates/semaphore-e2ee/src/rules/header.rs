@@ -1,6 +1,7 @@
 //! 2.5: what a header says.
 
 use super::facts::HeaderData;
+use super::off;
 use super::{Action, Point, State, Status, Tell, bump};
 use crate::Role;
 
@@ -49,6 +50,9 @@ impl State {
         self.named_record(&header.chat, &header.record);
         // Step 5: both heads.
         for (user, head) in &header.heads {
+            if off("both_heads") && *user != header.user {
+                continue;
+            }
             let person = self.person_entry(user);
             let newer = person.newest().is_some_and(|list| head.after(&list.head()));
             if newer && !person.knows(head) {
@@ -84,7 +88,9 @@ impl State {
             return;
         }
         entry.was_on = true;
-        entry.let_go = false;
+        if !off("header_ends_let_go") {
+            entry.let_go = false;
+        }
         if record.number > entry.records.len() as u64
             && entry
                 .named

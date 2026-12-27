@@ -2,7 +2,9 @@
 //! saving, plans and the fact constructors.
 
 mod cases;
+mod every_order;
 mod probes;
+mod runs;
 mod saving;
 
 use super::*;

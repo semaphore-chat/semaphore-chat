@@ -1,6 +1,7 @@
 //! 2.8 and 3.3: the one gate every send goes through, the plan it gives, the keys it uses, who a
 //! key may be sealed to, and what is shown for a sealed row.
 
+use super::off;
 use super::{
     Action, Answer, BAD_SEAL_TRIES, Draft, Head, Id, KeyUse, MAX_NUMBER, Mark, Mode, Point,
     Refusal, Rest, State, Status, Tell, Unsaved, bump,
@@ -237,6 +238,18 @@ impl State {
             draft.seen = seen.restarts;
             self.retry(message);
         }
+        if off("send_carries_seen") {
+            let now: BTreeMap<Id, u64> = self
+                .outbox
+                .get(message)
+                .into_iter()
+                .flat_map(|draft| draft.seen.keys())
+                .map(|user| (user.clone(), self.restarts(user)))
+                .collect();
+            if let Some(draft) = self.outbox.get_mut(message) {
+                draft.seen = now;
+            }
+        }
     }
 
     /// 2.8, `TapUseServerDevices`.
@@ -298,10 +311,10 @@ impl State {
         let members = self.members(&chat.with);
         let tried = draft.rounds >= STALE_ROUNDS;
         if self.mode_of(chat) == Mode::Readable {
-            if self.turning_on(&draft.chat) {
+            if self.turning_on(&draft.chat) && !off("hold_while_turning_on") {
                 return Err(Blocked::TurningOn);
             }
-            if !draft.encrypted {
+            if !draft.encrypted || off("written_encrypted") {
                 return if tried {
                     Err(Blocked::CouldNotSend)
                 } else {
@@ -329,13 +342,18 @@ impl State {
             return Err(Blocked::TooNew { user });
         }
         if let Some(user) = first(&|u| self.restarts(u) != draft.seen.get(u).copied().unwrap_or(0))
+            && !off("started_over_holds")
         {
             return Err(Blocked::StartedOver { user });
         }
-        if let Some(user) = first(&|u| person(u).is_some_and(|p| p.claimed.is_some())) {
+        if let Some(user) = first(&|u| person(u).is_some_and(|p| p.claimed.is_some()))
+            && !off("claim_holds")
+        {
             return Err(Blocked::Checking { user });
         }
-        if let Some(user) = first(&|u| person(u).is_some_and(|p| p.offered.is_some())) {
+        if let Some(user) = first(&|u| person(u).is_some_and(|p| p.offered.is_some()))
+            && !off("offered_holds")
+        {
             return Err(Blocked::ServerLost { user });
         }
         let record = chat.records.last().ok_or(Blocked::NoRecord)?.point();
@@ -362,9 +380,10 @@ impl State {
                 !key.stale
                     && key.record == record
                     && key.heads == heads
-                    && key.uses < KEY_USES
-                    && now >= key.made_at
-                    && now - key.made_at < KEY_SECONDS
+                    && (off("key_limits")
+                        || key.uses < KEY_USES
+                            && now >= key.made_at
+                            && now - key.made_at < KEY_SECONDS)
             })
             .map(|key| key.key.clone());
         Ok((

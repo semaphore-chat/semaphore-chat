@@ -32,7 +32,7 @@ macro_rules! fact {
     ($(#[$doc:meta])* $name:ident($inner:ty)) => {
         $(#[$doc])*
         #[derive(Clone, Debug, PartialEq, Eq)]
-        #[cfg_attr(test, derive(serde::Deserialize))]
+        #[cfg_attr(test, derive(serde::Deserialize, serde::Serialize))]
         pub struct $name(pub(crate) $inner);
     };
 }
@@ -59,7 +59,7 @@ fact!(
 );
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(test, derive(serde::Deserialize, serde::Serialize))]
 pub(crate) struct HeaderData {
     pub chat: Id,
     pub with: Id,

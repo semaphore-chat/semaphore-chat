@@ -49,7 +49,7 @@ fn saved(state: &State) -> Value {
     serde_json::to_value(state).unwrap()
 }
 
-fn gate(gate: &Gate) -> Value {
+pub(super) fn gate(gate: &Gate) -> Value {
     match gate {
         Gate::Blocked(blocked) => {
             let mut value = serde_json::to_value::<&Blocked>(blocked).unwrap();
@@ -67,7 +67,7 @@ fn gate(gate: &Gate) -> Value {
 }
 
 /// Do one step on the state and give its answer. Saving is not counted, as the file does not.
-fn step(state: &mut State, step: &Value) -> Value {
+pub(super) fn step(state: &mut State, step: &Value) -> Value {
     let step = filled(step);
     let text = |key: &str| step[key].as_str().unwrap().to_owned();
     let number = |key: &str| step[key].as_u64().unwrap();
@@ -170,6 +170,115 @@ fn run(case: &Value) -> Vec<String> {
         }
     }
     failed
+}
+
+/// Every row of the tables of 2.4 to 2.8, by table. A case names the one it is for in `row`.
+const ROWS: [(&str, &str); 7] = [
+    (
+        "2.4",
+        "BadList | a | b | c | d | e | f | g | gen | h | h fork | step 1 | step 3 grows | \
+         step 3 ignored | step 3 wanted | step 4 contradicted | step 4 known | step 4 \
+         stays | step 5 dropped | step 5 entries | step 5 list | step 5 proof | step 6 | \
+         step 7 | take as newest",
+    ),
+    (
+        "2.5",
+        "note after | note awaited | note chats | note neither | note no list | note on \
+         it | step 1 device | step 1 number | step 2 after | step 2 claim stays | step 2 \
+         fork | step 2 fork mine | step 2 older | step 3 | step 4 | step 4 held | step 4 \
+         named | step 4 other hash | step 5 mine | step 5 theirs | step 6 | step 6 grace \
+         | step 6 newest | step 6 once | writing | writing lists",
+    ),
+    (
+        "2.6",
+        "TapCancelTurn | TapTurn listed | TapTurn off | TapTurn on | TapWriteReadable | \
+         TapWriteReadable stale | fork | fork rest | longer | longer off | shorter | \
+         shorter rest | step 1 numbers | step 3 | turn exact | turn instead shorter | \
+         turn off another | turn off another asked | turn off mine | turn off mine rest | \
+         turn off mine then on | turn off other | turn off shorter | turn on after my off \
+         | turn on done | turn on other again | turn on other done | turn on shorter",
+    ),
+    (
+        "2.7",
+        "BadSeal | BadSeal tries | Did | Failed AddEntry | Failed HandBackRecords | \
+         Failed SignRecord off | Failed SignRecord on | Keys | KeysReadable | Recovery \
+         listed | Recovery replaced | Recovery waiting | TapMakeRecovery | \
+         TapMakeRecovery native | TapMakeRecovery replace | TapNo | TapRemove | TapRemove \
+         doubt | TapRemove self | TapSendHistory | TapSignOut last | TapSignOut listed | \
+         TapSignOut waiting | TapSignOutDelete | TapSignOutKeep | TapStartOver | \
+         TapStartOver none | TapStartOver proof | TapThatWasMe | TapYes | TapYes consent \
+         | TapYes doubt | TapYes full | TapYes named | TapYes pick | ask_about",
+    ),
+    (
+        "2.8",
+        "Done | Refused encrypted | Refused stale | TapRetry | TapSend | \
+         TapUseServerDevices claim | TapUseServerDevices me | TapUseServerDevices offered \
+         | TapUseServerDevices others | TapUseServerDevices stale | Write | Write known | \
+         gate 1 | gate 10 | gate 11 list | gate 11 record | gate 12 | gate 13 | gate 14 | \
+         gate 2 | gate 3 | gate 3 rounds | gate 3 waiting | gate 4 | gate 5 removed | \
+         gate 5 stopped | gate 5 waiting | gate 6 | gate 7 | gate 7 rest | gate 8 | gate \
+         9 | is_app_device | is_app_device_at | key age | key clock | key heads | key old \
+         | key record | key used up | key uses | may_hand_over | may_hand_over removing | \
+         may_hand_over vouches | may_repair | may_repair later | nobody_can_read | \
+         opening | seen | written encrypted",
+    ),
+    (
+        "stand",
+        "1 | 2 | any | listed add by me | listed add other | listed add recovery | listed \
+         drop | listed note again | listed over | listed remove entry | listed removed | \
+         removed | stopped | unstarted active | unstarted none | unstarted removed | \
+         unstarted starting lower | unstarted starting reached | unstarted waiting | \
+         waiting active | waiting active recovery | waiting again | waiting removed",
+    ),
+    ("stop", "turn on"),
+];
+
+#[test]
+fn every_row_of_the_tables_has_a_case() {
+    let file: Value =
+        serde_json::from_str(include_str!("../../../tests/vectors/rules.json")).unwrap();
+    let has: std::collections::BTreeSet<&str> = file["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|case| case["row"].as_str())
+        .collect();
+    let missing: Vec<String> = ROWS
+        .iter()
+        .flat_map(|(table, rows)| {
+            rows.split('|')
+                .map(move |r| format!("{table} {}", r.trim()))
+        })
+        .filter(|row| !has.contains(row.as_str()))
+        .collect();
+    assert!(missing.is_empty(), "no case for: {missing:?}");
+}
+
+/// The written lives of `tests/vectors/runs/` (`E2EE_WRITE_RUNS`, see `runs`), which the other
+/// implementations replay: each answer and the state after each save.
+#[test]
+fn every_written_run() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/vectors/runs");
+    let mut count = 0;
+    for file in std::fs::read_dir(dir).unwrap() {
+        let path = file.unwrap().path();
+        let life: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let text = |key: &str| life["start"][key].as_str().unwrap().to_owned();
+        let mut state = State::new(text("user"), text("device"), text("seal"));
+        for (i, one) in life["steps"].as_array().unwrap().iter().enumerate() {
+            let answer = step(&mut state, one);
+            state.saves += 1;
+            let at = format!("{} step {i}", path.display());
+            assert_eq!(answer, one["answer"], "{at}");
+            assert_eq!(super::runs::hash_of(&saved(&state)), one["sha"], "{at}");
+            if let Some(whole) = one.get("state") {
+                assert_eq!(saved(&state), *whole, "{at}");
+            }
+        }
+        assert_eq!(saved(&state), life["end"], "{}", path.display());
+        count += 1;
+    }
+    assert!(count >= 40, "{count}");
 }
 
 #[test]

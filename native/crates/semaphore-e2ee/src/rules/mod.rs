@@ -57,6 +57,7 @@ mod outgoing;
 mod own;
 mod person;
 mod save;
+mod switch;
 #[cfg(test)]
 mod tests;
 
@@ -73,6 +74,7 @@ pub use save::Unsaved;
 use crate::Role;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
+use switch::off;
 
 /// A user, device, chat or message id, as it is written in JSON.
 pub type Id = String;
@@ -95,6 +97,11 @@ const MAX_ADDING: usize = 10;
 /// A field that may be `null` but not missing.
 fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {
     Option::deserialize(d)
+}
+
+/// A limit of 2.1.
+fn cap(limit: usize) -> usize {
+    if off("limits") { usize::MAX } else { limit }
 }
 
 fn bump(number: u64) -> u64 {
@@ -457,7 +464,7 @@ pub enum Refusal {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(
     test,
-    derive(Deserialize),
+    derive(Deserialize, Serialize),
     serde(tag = "type", rename_all = "snake_case")
 )]
 pub enum Event {
@@ -663,7 +670,7 @@ impl State {
             Some(v) if v > STATE_VERSION => return Err(LoadError::TooNew),
             _ => return Err(LoadError::Damaged),
         }
-        if !numbers_fit(&value) {
+        if !numbers_fit(&value) && !off("limits") {
             return Err(LoadError::Damaged);
         }
         serde_json::from_value(value).map_err(|_| LoadError::Damaged)
@@ -779,7 +786,9 @@ impl State {
 
     /// Add a task unless one like it is there: that one keeps its id and place.
     fn task(&mut self, action: Action) {
-        if self.todo.iter().any(|task| task.action == action) {
+        if off("tasks_keep_place") {
+            self.todo.retain(|task| task.action != action);
+        } else if self.todo.iter().any(|task| task.action == action) {
             return;
         }
         self.todo.push(Task {
@@ -907,7 +916,9 @@ impl State {
                 });
             }
             Action::HandBackRecords { chat, from }
-                if why == "signer_unknown" && self.readable_keys() =>
+                if why == "signer_unknown"
+                    && self.readable_keys()
+                    && !off("new_on_after_signer_unknown") =>
             {
                 if let Some(entry) = self.chats.get_mut(&chat)
                     && let Ok(from) = usize::try_from(from)
@@ -931,7 +942,7 @@ impl State {
         if list.entries.len() + 1 + active.len() + 1 > 1024 {
             Some(Answer::ListFull)
         } else if active.values().filter(|e| e.role == Role::App).count() >= 10
-            || self.own.adding.len() >= MAX_ADDING
+            || self.own.adding.len() >= cap(MAX_ADDING)
         {
             Some(Answer::PickDeviceToRemove)
         } else {
