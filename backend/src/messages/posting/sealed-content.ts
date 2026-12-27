@@ -66,6 +66,46 @@ export function readSealedMessage(
 }
 
 /**
+ * The outer checks of a sealed edit: size, version, kind, place, and that it
+ * is this message's, this chat's, this author's, at `revision`. A refusal at
+ * the row step means the revision or the row it names is not the stored one.
+ */
+export function readSealedEdit(
+  bytes: Uint8Array,
+  {
+    dmId,
+    messageId,
+    authorId,
+    revision,
+  }: {
+    dmId: string;
+    messageId: string;
+    authorId: string;
+    revision: number;
+  },
+): { kind: 'ok'; message: e2ee.Unopened } | { kind: 'stale' } {
+  const read = e2ee.readMessageOuter(bytes, {
+    kind: 'message',
+    chat: e2ee.uuidToBytes(dmId) as e2ee.ChatId,
+    message: e2ee.uuidToBytes(messageId) as e2ee.MessageId,
+    revision,
+    rowAuthor: e2ee.userIdFromUuid(authorId),
+    shownAuthor: null,
+  });
+  if ('outcome' in read) {
+    if (read.outcome === 'damaged' && read.step === 2) {
+      return { kind: 'stale' };
+    }
+    throw damaged(
+      read.outcome === 'tooNew'
+        ? 'This message uses a newer version of the format'
+        : undefined,
+    );
+  }
+  return { kind: 'ok', message: read };
+}
+
+/**
  * Whether the message is signed by the device it names, with that device's key;
  * false too if the author's list doesn't have it as an app device. The row
  * follows the list: it was written with it, from entries checked then. Done

@@ -1,10 +1,22 @@
 import {
   chatEncryptedException,
+  peopleNotReadyException,
+  revisionStaleException,
   sealedEditException,
+  sealedEditOnReadableException,
 } from '@/e2ee/e2ee-chat.errors';
 import { isDmEncrypted } from '@/e2ee/e2ee-dm.util';
-import { lockDirectMessageGroupShared } from '@/channels/channel-lock.util';
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  lockDirectMessageGroupShared,
+  lockUserShared,
+} from '@/channels/channel-lock.util';
+import {
+  ForbiddenException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
+import { e2ee } from '@semaphore-chat/shared';
 import { UpdateMessageDto } from './dto/update-message.dto';
 import { ChannelAccessService } from '@/roles/channel-access.service';
 import { DatabaseService } from '@/database/database.service';
@@ -18,6 +30,7 @@ import {
   isDeadlock,
   lockForDelete,
   lockForEdit,
+  POST_TRANSACTION,
   releaseMessageFiles,
   releaseRemovedAttachments,
 } from '@/common/utils/file-release.utils';
@@ -30,6 +43,12 @@ import {
 import { Prisma } from '@prisma/client';
 import { MESSAGE_INCLUDE_WITH_REPLY, toMessageDto } from './message.mapper';
 import { type ContentDeps, prepareContent } from './posting/message-content';
+import { sealedMessageBytes } from './posting/post-from-dto';
+import {
+  assertSealedKeyCurrent,
+  isSealedSignatureGood,
+  readSealedEdit,
+} from './posting/sealed-content';
 import type { PreparedContent } from './posting/post.types';
 
 /**
@@ -43,12 +62,19 @@ async function assertTakesReadableContent(
 ): Promise<void> {
   const message = await tx.message.findUnique({
     where: { id: messageId },
-    select: { directMessageGroupId: true, sealedRevision: true },
+    select: { directMessageGroupId: true },
   });
   const dmId = message?.directMessageGroupId;
   if (!dmId) return;
-  await lockDirectMessageGroupShared(tx, dmId);
-  if (message.sealedRevision !== null) throw sealedEditException();
+  if (!(await lockDirectMessageGroupShared(tx, dmId))) {
+    throw new NotFoundException('Message not found');
+  }
+  const current = await tx.message.findUnique({
+    where: { id: messageId },
+    select: { sealedRevision: true },
+  });
+  if (!current) throw new NotFoundException('Message not found');
+  if (current.sealedRevision != null) throw sealedEditException();
   if (await isDmEncrypted(tx, dmId)) throw chatEncryptedException();
 }
 
@@ -203,23 +229,29 @@ export class MessagesService {
     id: string,
     updateMessageDto: UpdateMessageDto,
     originalAttachments?: string[],
+    sessionId?: string,
+    editorId?: string,
   ) {
+    if (updateMessageDto.sealed != null) {
+      return this.updateSealed(id, updateMessageDto, sessionId, editorId);
+    }
+
     // The same clean-up and length limit as a new message, for the message's
     // place. An edit must also fit the limit, even if the message was longer
     // when the limit was introduced.
+    const existing = await this.databaseService.message.findUnique({
+      where: { id },
+      select: {
+        channelId: true,
+        directMessageGroupId: true,
+        authorId: true,
+      },
+    });
+    if (!existing) {
+      throw new NotFoundException('Message not found');
+    }
     let content: PreparedContent | undefined;
     if (updateMessageDto.spans) {
-      const existing = await this.databaseService.message.findUnique({
-        where: { id },
-        select: {
-          channelId: true,
-          directMessageGroupId: true,
-          authorId: true,
-        },
-      });
-      if (!existing) {
-        throw new NotFoundException('Message not found');
-      }
       content = await prepareContent(
         this.contentDeps,
         { kind: 'readable', spans: updateMessageDto.spans, attachments: [] },
@@ -241,8 +273,34 @@ export class MessagesService {
               (oldId) => !updateMessageDto.attachments!.includes(oldId),
             )
           : [];
-        await assertTakesReadableContent(tx, id);
+        // The DM row first, as posting takes it: storing a record waits for
+        // this edit, and the reads below see a record that was stored first.
+        if (
+          existing.directMessageGroupId &&
+          !(await lockDirectMessageGroupShared(
+            tx,
+            existing.directMessageGroupId,
+          ))
+        ) {
+          throw new NotFoundException('Message not found');
+        }
         await lockForEdit(tx, id, removedAttachments.length > 0);
+        const current = await tx.message.findUnique({
+          where: { id },
+          select: {
+            directMessageGroupId: true,
+            sealedRevision: true,
+            authorId: true,
+          },
+        });
+        if (!current) throw new NotFoundException('Message not found');
+        if (current.sealedRevision != null) throw sealedEditException();
+        if (
+          existing.directMessageGroupId &&
+          (await isDmEncrypted(tx, existing.directMessageGroupId))
+        ) {
+          throw chatEncryptedException();
+        }
 
         if (content) {
           // Null, not undefined: no text left means no old text to find it by
@@ -313,6 +371,144 @@ export class MessagesService {
 
         return toMessageDto(updatedMessage);
       },
+      POST_TRANSACTION,
+    );
+  }
+
+  /**
+   * Replaces a sealed message's bytes with the next revision. The DM row is
+   * held first, then both people's User rows and the message row, as a post
+   * holds them; the sending key is checked under those locks.
+   */
+  private async updateSealed(
+    id: string,
+    updateMessageDto: UpdateMessageDto,
+    sessionId?: string,
+    editorId?: string,
+  ) {
+    const bytes = sealedMessageBytes(updateMessageDto.sealed!, {
+      spans: updateMessageDto.spans,
+      attachments: updateMessageDto.attachments,
+      pendingAttachments: updateMessageDto.pendingAttachments,
+    });
+    return this.databaseService.$transaction(
+      async (tx: Prisma.TransactionClient) => {
+        const existing = await tx.message.findUnique({
+          where: { id },
+          select: {
+            directMessageGroupId: true,
+            authorId: true,
+            sealedRevision: true,
+          },
+        });
+        if (!existing) throw new NotFoundException('Message not found');
+        const dmId = existing.directMessageGroupId;
+        if (!dmId || existing.sealedRevision == null) {
+          throw sealedEditOnReadableException();
+        }
+        if (existing.authorId === null) {
+          throw sealedEditOnReadableException();
+        }
+        if (editorId !== undefined && existing.authorId !== editorId) {
+          throw new ForbiddenException(
+            'Only the author can modify this message',
+          );
+        }
+        if (!(await lockDirectMessageGroupShared(tx, dmId))) {
+          throw new NotFoundException('Message not found');
+        }
+        const members = (
+          await tx.directMessageGroupMember.findMany({
+            where: { groupId: dmId },
+            select: { userId: true },
+          })
+        ).map((member) => member.userId);
+        if (members.length !== 2) throw peopleNotReadyException([]);
+        const authorId = existing.authorId;
+        for (const userId of [...new Set([authorId, ...members])].sort()) {
+          if (!(await lockUserShared(tx, userId))) {
+            if (userId === authorId) {
+              throw new ForbiddenException('Forbidden resource');
+            }
+            throw peopleNotReadyException([]);
+          }
+        }
+        await lockForEdit(tx, id, false);
+        const current = await tx.message.findUnique({
+          where: { id },
+          select: {
+            directMessageGroupId: true,
+            authorId: true,
+            sealedRevision: true,
+            sealed: true,
+          },
+        });
+        if (!current) throw new NotFoundException('Message not found');
+        if (
+          !current.directMessageGroupId ||
+          current.sealedRevision == null ||
+          !current.sealed
+        ) {
+          throw sealedEditOnReadableException();
+        }
+        if (current.authorId === null) {
+          throw sealedEditOnReadableException();
+        }
+        if (current.authorId !== authorId) {
+          throw new ForbiddenException(
+            'Only the author can modify this message',
+          );
+        }
+        const stored = Uint8Array.from(current.sealed);
+        const storedRevision = current.sealedRevision;
+        // A repeated identical edit is a success and changes nothing
+        if (e2ee.equal(stored, bytes)) {
+          return toMessageDto(
+            await tx.message.findUniqueOrThrow({
+              where: { id },
+              include: MESSAGE_INCLUDE_WITH_REPLY,
+            }),
+          );
+        }
+        const read = readSealedEdit(bytes, {
+          dmId,
+          messageId: id,
+          authorId,
+          revision: storedRevision + 1,
+        });
+        if (read.kind === 'stale') {
+          throw revisionStaleException(
+            e2ee.bytesToBase64Url(stored),
+            storedRevision,
+          );
+        }
+        const message = read.message;
+        const signatureGood = await isSealedSignatureGood(
+          tx,
+          authorId,
+          message,
+        );
+        await assertSealedKeyCurrent(tx, {
+          dmId,
+          memberIds: members,
+          authorId,
+          sessionId,
+          message,
+          signatureGood,
+        });
+        const updated = await tx.message.update({
+          where: { id },
+          data: {
+            sealed: Uint8Array.from(message.bytes),
+            sealedKeyRef: Uint8Array.from(message.keyRef),
+            sealedRevision: message.revision,
+            editedAt: new Date(),
+          },
+          include: MESSAGE_INCLUDE_WITH_REPLY,
+        });
+        return toMessageDto(updated);
+      },
+      POST_TRANSACTION,
     );
   }
 

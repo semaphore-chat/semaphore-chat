@@ -87,3 +87,26 @@ export function sealedEditException(): ForbiddenException {
     errorCode: ErrorCode.CHAT_ENCRYPTED,
   });
 }
+
+/** Refuses a sealed edit of a readable message. */
+export function sealedEditOnReadableException(): ForbiddenException {
+  return new ForbiddenException('This message is not encrypted', {
+    description: 'Forbidden',
+    errorCode: ErrorCode.CHAT_NOT_ENCRYPTED,
+  });
+}
+
+/** A sealed edit names another revision than the stored one; carries both. */
+export function revisionStaleException(
+  sealed: string,
+  revision: number,
+): ConflictException {
+  return new ConflictException({
+    statusCode: 409,
+    message: 'This encrypted message has another revision',
+    error: 'Conflict',
+    errorCode: ErrorCode.E2EE_REVISION_STALE,
+    sealed,
+    revision,
+  });
+}

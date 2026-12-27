@@ -200,17 +200,19 @@ describe('toMessageDto', () => {
       expect.objectContaining({ text: 'Update Semaphore Chat to read this' }),
     ];
 
-    it('has its bytes and a stand-in', () => {
-      const dto = toMessageDto(row({ sealed, sealedRevision: 0, spans: [] }));
+    it('has its bytes, revision and a stand-in', () => {
+      const dto = toMessageDto(row({ sealed, sealedRevision: 2, spans: [] }));
       expect(dto.sealed).toBe('AQID');
+      expect(dto.revision).toBe(2);
       expect(dto.spans).toEqual(standIn);
     });
 
-    it('has no bytes once removed', () => {
+    it('has no bytes or revision once removed', () => {
       const dto = toMessageDto(
         row({ sealed, sealedRevision: 0, spans: [], deletedAt: new Date() }),
       );
       expect(dto).not.toHaveProperty('sealed');
+      expect(dto).not.toHaveProperty('revision');
     });
   });
 

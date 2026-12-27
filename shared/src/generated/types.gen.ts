@@ -206,6 +206,11 @@ export type MessageDto = {
      * removed has it.
      */
     sealed?: string;
+    /**
+     * Of an encrypted message, its revision: 0 when new, one more with each
+     * edit.
+     */
+    revision?: number;
     pendingAttachments: number | null;
     linkPreviews: Array<LinkPreviewDto> | null;
     replyCount: number;

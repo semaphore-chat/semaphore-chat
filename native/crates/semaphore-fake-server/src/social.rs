@@ -175,6 +175,8 @@ fn last_message(data: &Data, group_id: &str) -> Option<DmGroupLastMessageDto> {
             id: message.id.clone(),
             sent_at: message.sent_at,
             spans: message.spans.clone(),
+            sealed: message.sealed.clone(),
+            revision: message.revision,
         })
 }
 

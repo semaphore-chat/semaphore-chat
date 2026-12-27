@@ -165,7 +165,10 @@ export function toMessageDto(row: MessageRow): MessageDto {
     authorId: row.authorId,
     spans: toRowSpans(row),
     ...(row.sealed && !row.deletedAt
-      ? { sealed: Buffer.from(row.sealed).toString('base64url') }
+      ? {
+          sealed: Buffer.from(row.sealed).toString('base64url'),
+          revision: row.sealedRevision ?? 0,
+        }
       : {}),
     attachments: row.attachments.map((a) => toAttachmentDto(a.file)),
     pendingAttachments: row.pendingAttachments,

@@ -137,6 +137,8 @@ impl State {
                 id: dto.id.clone(),
                 sent_at: dto.sent_at,
                 spans: dto.spans.clone(),
+                sealed: dto.sealed.clone(),
+                revision: dto.revision,
             });
         }
         groups.insert(if newer { 0 } else { index }, group);

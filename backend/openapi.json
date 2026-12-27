@@ -10707,6 +10707,62 @@
         ]
       }
     },
+    "/api/direct-messages/{id}/sealed": {
+      "get": {
+        "operationId": "DirectMessagesController_findSealedMessages",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "before",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SealedMessagesPageDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DirectMessages"
+        ]
+      }
+    },
     "/api/direct-messages/{id}/members": {
       "post": {
         "operationId": "DirectMessagesController_addMembers",
@@ -16781,6 +16837,10 @@
             "type": "string",
             "description": "The encrypted message, base64url. Only an encrypted message that wasn't\nremoved has it."
           },
+          "revision": {
+            "type": "integer",
+            "description": "Of an encrypted message, its revision: 0 when new, one more with each\nedit."
+          },
           "pendingAttachments": {
             "type": "integer",
             "nullable": true
@@ -16977,6 +17037,10 @@
           "sealed": {
             "type": "string",
             "description": "The encrypted message, base64url. Only an encrypted message that wasn't\nremoved has it."
+          },
+          "revision": {
+            "type": "integer",
+            "description": "Of an encrypted message, its revision: 0 when new, one more with each\nedit."
           },
           "pendingAttachments": {
             "type": "integer",
@@ -17229,6 +17293,11 @@
             "items": {
               "$ref": "#/components/schemas/CreateMessageSpanDto"
             }
+          },
+          "sealed": {
+            "type": "string",
+            "description": "An encrypted message, base64url. Its id is the message's id and its\nclientNonce.",
+            "maxLength": 65455
           },
           "pendingAttachments": {
             "type": "integer",
@@ -18278,6 +18347,10 @@
           "sealed": {
             "type": "string",
             "description": "The encrypted message, base64url. Only an encrypted message that wasn't\nremoved has it."
+          },
+          "revision": {
+            "type": "integer",
+            "description": "Of an encrypted message, its revision: 0 when new, one more with each\nedit."
           },
           "pendingAttachments": {
             "type": "integer",
@@ -19855,6 +19928,14 @@
               "$ref": "#/components/schemas/SpanDto"
             }
           },
+          "sealed": {
+            "type": "string",
+            "description": "The encrypted message, base64url, when the last message is sealed."
+          },
+          "revision": {
+            "type": "integer",
+            "description": "Of an encrypted message, its revision."
+          },
           "id": {
             "type": "string"
           },
@@ -19934,6 +20015,65 @@
         },
         "required": [
           "userIds"
+        ]
+      },
+      "SealedMessageDto": {
+        "type": "object",
+        "properties": {
+          "sentAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "editedAt": {
+            "type": "string",
+            "nullable": true,
+            "format": "date-time"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "authorId": {
+            "type": "string",
+            "nullable": true
+          },
+          "sealed": {
+            "type": "string",
+            "description": "The sealed message bytes, base64url without padding."
+          },
+          "replyToId": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "sentAt",
+          "editedAt",
+          "revision",
+          "id",
+          "authorId",
+          "sealed",
+          "replyToId"
+        ]
+      },
+      "SealedMessagesPageDto": {
+        "type": "object",
+        "properties": {
+          "messages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SealedMessageDto"
+            }
+          },
+          "continuationToken": {
+            "type": "string",
+            "description": "Cursor for the next (older) page; pass it as `before`."
+          }
+        },
+        "required": [
+          "messages"
         ]
       },
       "AddMembersDto": {
@@ -22645,7 +22785,8 @@
           "E2EE_SIGNER_UNKNOWN",
           "E2EE_CHANGES_FULL",
           "CHAT_ENCRYPTED",
-          "CHAT_NOT_ENCRYPTED"
+          "CHAT_NOT_ENCRYPTED",
+          "E2EE_REVISION_STALE"
         ]
       },
       "SendAckErrorDto": {

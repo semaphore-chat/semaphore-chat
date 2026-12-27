@@ -4,6 +4,7 @@
  * byte helpers. Test-only; production code never signs.
  */
 import {
+  createCipheriv,
   createHash,
   generateKeyPairSync,
   randomBytes,
@@ -200,6 +201,54 @@ export function createHeader(
     keyId,
     sendingKey,
   };
+}
+
+export interface TestSealedMessageInput {
+  readonly id: string;
+  readonly dm: string;
+  readonly user: string;
+  readonly writer: TestDevice;
+  readonly header: TestHeader;
+  readonly revision: number;
+  readonly body: e2ee.MessageBody;
+  readonly nonce?: Uint8Array;
+}
+
+/**
+ * Real sealed bytes: the content encoded and framed by the shared code, then
+ * AES-256-GCM under the sending key and signed by the writing device.
+ */
+export function createSealedMessage(input: TestSealedMessageInput): Uint8Array {
+  const json = e2ee.encodeMessageContent({
+    kind: 'message',
+    body: input.body,
+  });
+  const padded = json === null ? null : e2ee.padMessageContent(json);
+  if (padded === null) throw new Error('test message is too long');
+  const nonce = input.nonce ?? new Uint8Array(randomBytes(12));
+  const prefix = e2ee.encodeMessagePrefix({
+    kind: 'message',
+    chat: mustUuidBytes(input.dm, 'dm') as e2ee.ChatId,
+    user: mustUserId(input.user),
+    device: mustUuidBytes(input.writer.id, 'device') as e2ee.DeviceId,
+    message: mustUuidBytes(input.id, 'message') as e2ee.MessageId,
+    revision: input.revision,
+    keyRef: e2ee.hashFromBytes(input.header.keyRef)!,
+    nonce,
+  });
+  const cipher = createCipheriv(
+    'aes-256-gcm',
+    Buffer.from(input.header.sendingKey),
+    Buffer.from(nonce),
+  );
+  cipher.setAAD(Buffer.from(e2ee.messageBodyAad(prefix)));
+  const ciphertext = Buffer.concat([
+    cipher.update(Buffer.from(padded.padded)),
+    cipher.final(),
+    cipher.getAuthTag(),
+  ]);
+  const body = e2ee.concat(prefix, new Uint8Array(ciphertext));
+  return e2ee.concat(body, input.writer.signLabeled('message', body));
 }
 
 export interface TestRecordInput {

@@ -7,6 +7,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
+import { ErrorCode } from '@semaphore-chat/shared';
 
 describe('ReactionsService', () => {
   let service: ReactionsService;
@@ -39,6 +40,11 @@ describe('ReactionsService', () => {
     userBlock: {
       findFirst: jest.fn(),
     },
+    dmEncryptionChange: {
+      findFirst: jest.fn(),
+    },
+    $queryRaw: jest.fn(),
+    $transaction: jest.fn(),
   };
 
   beforeEach(async () => {
@@ -55,6 +61,12 @@ describe('ReactionsService', () => {
     // only sees one when it sets them up itself.
     mockDatabaseService.directMessageGroup.findUnique.mockResolvedValue(null);
     mockDatabaseService.userBlock.findFirst.mockResolvedValue(null);
+    mockDatabaseService.dmEncryptionChange.findFirst.mockResolvedValue(null);
+    mockDatabaseService.$queryRaw.mockResolvedValue([{ id: 'dm-lock' }]);
+    mockDatabaseService.$transaction.mockImplementation(
+      (work: (tx: typeof mockDatabaseService) => Promise<unknown>) =>
+        work(mockDatabaseService),
+    );
   });
 
   describe('addReaction', () => {
@@ -275,7 +287,9 @@ describe('ReactionsService', () => {
     };
 
     it('refuses a reaction when the other member blocked the reactor', async () => {
-      mockDatabaseService.message.findUnique.mockResolvedValueOnce(dmMessage);
+      mockDatabaseService.message.findUnique
+        .mockResolvedValueOnce(dmMessage)
+        .mockResolvedValueOnce(dmMessage);
       mockDatabaseService.directMessageGroup.findUnique.mockResolvedValueOnce(
         oneToOneDm,
       );
@@ -293,6 +307,7 @@ describe('ReactionsService', () => {
     it('allows a reaction when neither side blocked the other', async () => {
       mockDatabaseService.message.findUnique
         .mockResolvedValueOnce(dmMessage)
+        .mockResolvedValueOnce(dmMessage)
         .mockResolvedValueOnce(dmMessageWithReactions);
       mockDatabaseService.directMessageGroup.findUnique.mockResolvedValueOnce(
         oneToOneDm,
@@ -307,6 +322,7 @@ describe('ReactionsService', () => {
 
     it('leaves a group DM unaffected by a block', async () => {
       mockDatabaseService.message.findUnique
+        .mockResolvedValueOnce(dmMessage)
         .mockResolvedValueOnce(dmMessage)
         .mockResolvedValueOnce(dmMessageWithReactions);
       mockDatabaseService.directMessageGroup.findUnique.mockResolvedValueOnce({
@@ -338,6 +354,46 @@ describe('ReactionsService', () => {
         mockDatabaseService.directMessageGroup.findUnique,
       ).not.toHaveBeenCalled();
       expect(mockDatabaseService.messageReaction.upsert).toHaveBeenCalled();
+    });
+
+    it('refuses a readable reaction once the DM is encrypted', async () => {
+      mockDatabaseService.message.findUnique
+        .mockResolvedValueOnce(dmMessage)
+        .mockResolvedValueOnce(dmMessage);
+      mockDatabaseService.dmEncryptionChange.findFirst.mockResolvedValueOnce({
+        encrypted: true,
+      });
+
+      await expect(
+        service.addReaction(messageId, '👍', userId1),
+      ).rejects.toMatchObject({
+        response: { errorCode: ErrorCode.CHAT_ENCRYPTED },
+      });
+      expect(mockDatabaseService.messageReaction.upsert).not.toHaveBeenCalled();
+    });
+
+    it('takes the DM row lock before checking the chat and writing', async () => {
+      mockDatabaseService.message.findUnique
+        .mockResolvedValueOnce(dmMessage)
+        .mockResolvedValueOnce(dmMessage)
+        .mockResolvedValueOnce(dmMessageWithReactions);
+      mockDatabaseService.messageReaction.upsert.mockResolvedValueOnce({});
+
+      await service.addReaction(messageId, '👍', userId1);
+
+      expect(mockDatabaseService.$queryRaw).toHaveBeenCalled();
+      expect(
+        mockDatabaseService.$queryRaw.mock.invocationCallOrder[0],
+      ).toBeLessThan(
+        mockDatabaseService.dmEncryptionChange.findFirst.mock
+          .invocationCallOrder[0],
+      );
+      expect(
+        mockDatabaseService.dmEncryptionChange.findFirst.mock
+          .invocationCallOrder[0],
+      ).toBeLessThan(
+        mockDatabaseService.messageReaction.upsert.mock.invocationCallOrder[0],
+      );
     });
 
     it('still lets a user remove their own reaction in a blocked 1:1 DM', async () => {
@@ -406,11 +462,14 @@ describe('ReactionsService', () => {
     });
 
     it('should reject a custom reaction on a DM message', async () => {
-      mockDatabaseService.message.findUnique.mockResolvedValueOnce({
+      const dmMessage = {
         id: messageId,
         channelId: null,
         directMessageGroupId: randomUUID(),
-      });
+      };
+      mockDatabaseService.message.findUnique
+        .mockResolvedValueOnce(dmMessage)
+        .mockResolvedValueOnce(dmMessage);
       mockDatabaseService.customEmoji.findUnique.mockResolvedValueOnce({
         id: emojiId,
         communityId,

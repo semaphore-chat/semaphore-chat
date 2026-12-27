@@ -14,6 +14,7 @@ import {
 import {
   assertSealedKeyCurrent,
   isSealedSignatureGood,
+  readSealedEdit,
   readSealedId,
   readSealedMessage,
   sealedIdTaken,
@@ -199,6 +200,62 @@ describe('sealed content checks', () => {
         DM,
         ALICE,
       ),
+    ).toThrow('This encrypted message is damaged');
+  });
+
+  it('reads a sealed edit for its row and revision, and refuses other bytes', () => {
+    const made = makeMessageBytes(aliceDevice, { revision: 2 });
+    const read = readSealedEdit(made.bytes, {
+      dmId: DM,
+      messageId: made.id,
+      authorId: ALICE,
+      revision: 2,
+    });
+    expect(read).toMatchObject({
+      kind: 'ok',
+      message: { revision: 2, chat: e2ee.uuidToBytes(DM) },
+    });
+
+    const staleCases = [
+      makeMessageBytes(aliceDevice, { revision: 1 }),
+      makeMessageBytes(aliceDevice, {
+        revision: 2,
+        messageId: randomUUID(),
+      }),
+      makeMessageBytes(aliceDevice, {
+        revision: 2,
+        chat: '55555555-5555-4555-8555-555555555555',
+      }),
+      makeMessageBytes(aliceDevice, { revision: 2, author: BOB }),
+    ];
+    for (const stale of staleCases) {
+      expect(
+        readSealedEdit(stale.bytes, {
+          dmId: DM,
+          messageId: made.id,
+          authorId: ALICE,
+          revision: 2,
+        }),
+      ).toEqual({ kind: 'stale' });
+    }
+
+    const tooNew = Uint8Array.from(made.bytes);
+    tooNew[0] = 2;
+    expect(() =>
+      readSealedEdit(tooNew, {
+        dmId: DM,
+        messageId: made.id,
+        authorId: ALICE,
+        revision: 2,
+      }),
+    ).toThrow('This message uses a newer version of the format');
+    expect(() =>
+      readSealedEdit(made.bytes.subarray(1), {
+        dmId: DM,
+        messageId: made.id,
+        authorId: ALICE,
+        revision: 2,
+      }),
     ).toThrow('This encrypted message is damaged');
   });
 

@@ -1,4 +1,7 @@
 import { randomBytes, randomUUID } from 'crypto';
+import { getQueueToken } from '@nestjs/bullmq';
+import type { Queue } from 'bullmq';
+import type Redis from 'ioredis';
 import * as request from 'supertest';
 import { io, Socket } from 'socket.io-client';
 import { Prisma } from '@prisma/client';
@@ -10,12 +13,15 @@ import {
 } from '@semaphore-chat/shared';
 import { DatabaseService } from '@/database/database.service';
 import { E2eeKeysService } from '@/e2ee/e2ee-keys.service';
+import { LINK_PREVIEWS_QUEUE } from '@/jobs/jobs.constants';
 import { ClipMessageListener } from '@/messages/clip-message.listener';
 import { MessageDispatchService } from '@/messages/message-dispatch.service';
 import { MessagePostService } from '@/messages/posting/message-post.service';
 import { NotificationsService } from '@/notifications/notifications.service';
+import { REDIS_CLIENT } from '@/redis/redis.constants';
 import { WebsocketService } from '@/websocket/websocket.service';
 import {
+  CapturingLogger,
   createE2eApp,
   E2eApp,
   loginUser,
@@ -31,6 +37,7 @@ import {
   createHeader,
   createRecord,
   createSeal,
+  createSealedMessage,
   TestListBuilder,
   type TestDevice,
   type TestHeader,
@@ -60,6 +67,7 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
   let stranger: LoginResult;
   let dm: string;
   let generation: number;
+  const logger = new CapturingLogger();
   const sockets: Socket[] = [];
   const { hold, waitBlocked } = lockHarness(() => db);
 
@@ -91,11 +99,24 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
         http().post(path).set('Authorization', auth).send(body),
       patch: (path: string, body: object = {}) =>
         http().patch(path).set('Authorization', auth).send(body),
+      delete: (path: string) => http().delete(path).set('Authorization', auth),
     };
   };
   /** Sends the request now, rather than when awaited. */
   const start = <T>(work: PromiseLike<T>) =>
     Promise.resolve(work.then((r) => r));
+
+  const idOf = (body: unknown): string => {
+    if (
+      typeof body === 'object' &&
+      body !== null &&
+      'id' in body &&
+      typeof body.id === 'string'
+    ) {
+      return body.id;
+    }
+    throw new Error('response has no message id');
+  };
 
   const sessionOf = (who: LoginResult) =>
     JSON.parse(
@@ -315,7 +336,7 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
     });
 
   beforeAll(async () => {
-    app = await createE2eApp();
+    app = await createE2eApp({ logger });
     db = app.get(DatabaseService);
     await app.listen(0);
     url = (await app.getUrl()).replace('[::1]', 'localhost');
@@ -326,6 +347,7 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
   });
 
   beforeEach(async () => {
+    logger.clear();
     await resetDatabase(app);
     await seedInstanceInvite(app);
     await registerUser(app, { username: 'owner', password });
@@ -1746,4 +1768,973 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
       });
     });
   });
+
+  describe('sealed edits', () => {
+    let key: TestHeader;
+
+    async function openChat() {
+      await turn(alice, 1);
+      key = await sendingKey();
+      return key;
+    }
+
+    async function postSealed(over: Parameters<typeof sealedMessage>[2] = {}) {
+      const message = sealedMessage(key, alice, over);
+      const res = await sendSealed(alice, message.sealed).expect(201);
+      return { message, res };
+    }
+
+    const editSealed = (
+      who: Person,
+      id: string,
+      sealed: string,
+      over: object = {},
+    ) => as(who.session).patch(`/api/messages/${id}`, { sealed, ...over });
+
+    it('edits a sealed message, tells the chat, and leaves readable data untouched', async () => {
+      const toBob = await connect(bob.session);
+      await toBob.timeout(5000).emitWithAck(ClientEvents.SUBSCRIBE_ALL);
+      const heard = nextEvent<{
+        message: {
+          id: string;
+          sealed: string;
+          revision: number;
+          editedAt: string;
+        };
+      }>(toBob, ServerEvents.UPDATE_MESSAGE);
+      await openChat();
+      const { message } = await postSealed();
+      const queue = app.get<Queue>(getQueueToken(LINK_PREVIEWS_QUEUE));
+      const added = jest.spyOn(queue, 'add');
+      const edited = sealedMessage(key, alice, {
+        id: message.id,
+        revision: 1,
+      });
+
+      const res = await editSealed(alice, message.id, edited.sealed).expect(
+        200,
+      );
+      const body = res.body as {
+        id: string;
+        sealed: string;
+        revision: number;
+        editedAt: string | null;
+      };
+      expect(body).toMatchObject({
+        id: message.id,
+        sealed: edited.sealed,
+        revision: 1,
+        spans: [{ type: 'PLAINTEXT', text: STAND_IN }],
+        editedAt: expect.any(String) as string,
+      });
+      const row = await db.message.findUniqueOrThrow({
+        where: { id: message.id },
+        include: { spans: true },
+      });
+      expect(row).toMatchObject({
+        sealedRevision: 1,
+        searchText: null,
+        linkPreviews: null,
+        spans: [],
+      });
+      expect(b64(row.sealed!)).toBe(edited.sealed);
+      expect(row.editedAt).not.toBeNull();
+      const event = await heard;
+      expect(event.message).toMatchObject({
+        id: message.id,
+        sealed: edited.sealed,
+        revision: 1,
+        editedAt: expect.any(String) as string,
+      });
+      expect(added).not.toHaveBeenCalled();
+    });
+
+    it('answers a stale revision, wrong id, chat or author with the stored one', async () => {
+      await openChat();
+      const { message } = await postSealed();
+      const cases = [
+        sealedMessage(key, alice, { id: message.id, revision: 2 }),
+        sealedMessage(key, alice, {
+          id: randomUUID(),
+          revision: 1,
+        }),
+        sealedMessage(key, alice, {
+          id: message.id,
+          revision: 1,
+          chat: randomUUID(),
+        }),
+        sealedMessage(key, alice, {
+          id: message.id,
+          revision: 1,
+          author: bob.id,
+        }),
+        sealedMessage(key, alice, { id: message.id, revision: 0 }),
+      ];
+      // The last one has other bytes at the stored revision: not identical
+      const storedBytes = Uint8Array.from(message.bytes);
+      expect(e2ee.equal(storedBytes, cases[4].bytes)).toBe(false);
+      for (const candidate of cases) {
+        const res = await editSealed(alice, message.id, candidate.sealed);
+        refused(res, 409, ErrorCode.E2EE_REVISION_STALE);
+        expect(res.body).toMatchObject({
+          sealed: message.sealed,
+          revision: 0,
+        });
+      }
+      const row = await db.message.findUniqueOrThrow({
+        where: { id: message.id },
+      });
+      expect(b64(row.sealed!)).toBe(message.sealed);
+      expect(row.sealedRevision).toBe(0);
+    });
+
+    it('accepts a repeated identical edit and keeps the stored one', async () => {
+      await openChat();
+      const { message, res: posted } = await postSealed();
+      const same = await editSealed(alice, message.id, message.sealed).expect(
+        200,
+      );
+      expect(same.body).toEqual(posted.body);
+
+      const edited = sealedMessage(key, alice, {
+        id: message.id,
+        revision: 1,
+      });
+      const first = await editSealed(alice, message.id, edited.sealed).expect(
+        200,
+      );
+      const again = await editSealed(alice, message.id, edited.sealed).expect(
+        200,
+      );
+      expect(again.body).toEqual(first.body);
+      expect(again.body).toMatchObject({
+        sealed: edited.sealed,
+        revision: 1,
+      });
+      const row = await db.message.findUniqueOrThrow({
+        where: { id: message.id },
+      });
+      expect(b64(row.sealed!)).toBe(edited.sealed);
+      expect(row.sealedRevision).toBe(1);
+    });
+
+    it('refuses a sealed edit whose key, signature, session or bytes do not pass', async () => {
+      await openChat();
+      const { message } = await postSealed();
+      const good = sealedMessage(key, alice, {
+        id: message.id,
+        revision: 1,
+      });
+      const editedBytes = e2ee.base64UrlToBytes(good.sealed)!;
+      const newer = Uint8Array.from(editedBytes);
+      newer[0] = 2;
+      const reactions = Uint8Array.from(editedBytes);
+      reactions[1] = 2;
+
+      refused(
+        await editSealed(
+          alice,
+          message.id,
+          sealedMessage({ ...key, keyRef: randomBytes(32) }, alice, {
+            id: message.id,
+            revision: 1,
+          }).sealed,
+        ),
+        409,
+        ErrorCode.E2EE_KEY_STALE,
+      );
+      const bobs = await sendingKey(bob);
+      refused(
+        await editSealed(
+          alice,
+          message.id,
+          sealedMessage(bobs, alice, {
+            id: message.id,
+            revision: 1,
+          }).sealed,
+        ),
+        409,
+        ErrorCode.E2EE_KEY_STALE,
+      );
+      refused(
+        await editSealed(
+          alice,
+          message.id,
+          sealedMessage(key, alice, {
+            id: message.id,
+            revision: 1,
+            signer: createDevice(),
+          }).sealed,
+        ),
+        400,
+        ErrorCode.BAD_REQUEST,
+      );
+      refused(
+        await editSealed(alice, message.id, b64(newer)),
+        400,
+        ErrorCode.BAD_REQUEST,
+      );
+      refused(
+        await editSealed(alice, message.id, b64(reactions)),
+        400,
+        ErrorCode.BAD_REQUEST,
+      );
+      refused(
+        await editSealed(
+          alice,
+          message.id,
+          sealedMessage(key, alice, {
+            id: message.id,
+            revision: 1,
+            size: 300,
+          }).sealed,
+        ),
+        400,
+        ErrorCode.BAD_REQUEST,
+      );
+      const bare = await loginUser(app, 'alice', password);
+      const wrongSession = await as(bare).patch(`/api/messages/${message.id}`, {
+        sealed: good.sealed,
+      });
+      refused(wrongSession, 400, ErrorCode.BAD_REQUEST);
+      expect(wrongSession.body).toMatchObject({
+        message: 'The session does not stand on a device of the caller list',
+      });
+
+      const movedKey = await db.e2eeSendingKey.updateMany({
+        where: { keyRef: Uint8Array.from(key.keyRef) },
+        data: {
+          directMessageGroupId: (
+            await db.directMessageGroup.create({ data: {} })
+          ).id,
+        },
+      });
+      expect(movedKey.count).toBe(1);
+      refused(
+        await editSealed(alice, message.id, good.sealed),
+        409,
+        ErrorCode.E2EE_KEY_STALE,
+      );
+      await db.e2eeSendingKey.updateMany({
+        where: { keyRef: Uint8Array.from(key.keyRef) },
+        data: { directMessageGroupId: dm },
+      });
+
+      await turn(bob, 1);
+      const stale = await editSealed(alice, message.id, good.sealed);
+      refused(stale, 409, ErrorCode.E2EE_KEY_STALE);
+      expect(stale.body).toMatchObject({ recordNumber: 2 });
+
+      key = await sendingKey();
+      const second = createDevice();
+      bob.list.add(bob.device, second, 2);
+      await as(bob.session)
+        .post(`/api/e2ee/lists/${bob.id}/entries`, {
+          generation,
+          from: 2,
+          entries: [b64(bob.list.build().entries[1])],
+        })
+        .expect(200);
+      const listStale = sealedMessage(key, alice, {
+        id: message.id,
+        revision: 1,
+      });
+      refused(
+        await editSealed(alice, message.id, listStale.sealed),
+        409,
+        ErrorCode.E2EE_KEY_STALE,
+      );
+      key = await sendingKey();
+      const final = sealedMessage(key, alice, {
+        id: message.id,
+        revision: 1,
+      });
+      await editSealed(alice, message.id, final.sealed).expect(200);
+    });
+
+    it('takes a sealed edit after the chat was turned off, with a new key', async () => {
+      await openChat();
+      const { message } = await postSealed();
+      await turn(alice, 2);
+      const oldKeyEdit = sealedMessage(key, alice, {
+        id: message.id,
+        revision: 1,
+      });
+      refused(
+        await editSealed(alice, message.id, oldKeyEdit.sealed),
+        409,
+        ErrorCode.E2EE_KEY_STALE,
+      );
+      key = await sendingKey();
+      const edited = sealedMessage(key, alice, {
+        id: message.id,
+        revision: 1,
+      });
+      const res = await editSealed(alice, message.id, edited.sealed).expect(
+        200,
+      );
+      expect(res.body).toMatchObject({ sealed: edited.sealed, revision: 1 });
+    });
+
+    it('refuses edits across the encrypted and readable kinds', async () => {
+      const readable = await sendReadable().expect(201);
+      await openChat();
+      const readableId = idOf(readable.body);
+      const sealedForReadable = sealedMessage(key, alice, {
+        id: readableId,
+        revision: 1,
+      });
+      refused(
+        await editSealed(alice, readableId, sealedForReadable.sealed),
+        403,
+        ErrorCode.CHAT_NOT_ENCRYPTED,
+      );
+
+      const { message } = await postSealed();
+      const readableEdit = await as(alice.session).patch(
+        `/api/messages/${message.id}`,
+        { spans },
+      );
+      refused(readableEdit, 403, ErrorCode.CHAT_ENCRYPTED);
+      expect(readableEdit.body).toMatchObject({
+        message: "Encrypted messages can't be edited.",
+      });
+      const good = sealedMessage(key, alice, {
+        id: message.id,
+        revision: 1,
+      });
+      for (const over of [
+        { spans },
+        { attachments: [randomUUID()] },
+        { pendingAttachments: 1 },
+      ]) {
+        const res = await editSealed(alice, message.id, good.sealed, over);
+        expect(res.status).toBe(400);
+      }
+
+      await turn(alice, 2);
+      const afterOff = await as(alice.session).patch(
+        `/api/messages/${message.id}`,
+        { spans },
+      );
+      refused(afterOff, 403, ErrorCode.CHAT_ENCRYPTED);
+      expect(afterOff.body).toMatchObject({
+        message: "Encrypted messages can't be edited.",
+      });
+    });
+
+    it('refuses another person’s sealed edit', async () => {
+      await openChat();
+      const { message } = await postSealed();
+      const bobs = await sendingKey(bob);
+      const edit = sealedMessage(bobs, bob, {
+        id: message.id,
+        revision: 1,
+      });
+      const res = await editSealed(bob, message.id, edit.sealed);
+      expect(res.status).toBe(403);
+      expect(res.body).toMatchObject({
+        message: 'Only the author can modify this message',
+      });
+    });
+
+    it('lets two edits of one revision race: one wins, the other gets the stored one', async () => {
+      await openChat();
+      const { message } = await postSealed();
+      const first = sealedMessage(key, alice, {
+        id: message.id,
+        revision: 1,
+      });
+      const second = sealedMessage(key, alice, {
+        id: message.id,
+        revision: 1,
+      });
+      const [a, b] = await Promise.all([
+        editSealed(alice, message.id, first.sealed),
+        editSealed(alice, message.id, second.sealed),
+      ]);
+      expect([a.status, b.status].sort()).toEqual([200, 409]);
+      const winner = a.status === 200 ? a : b;
+      const loser = a.status === 409 ? a : b;
+      refused(loser, 409, ErrorCode.E2EE_REVISION_STALE);
+      const winnerBody = winner.body as { sealed: string };
+      expect(loser.body).toMatchObject({
+        sealed: winnerBody.sealed,
+        revision: 1,
+      });
+      const row = await db.message.findUniqueOrThrow({
+        where: { id: message.id },
+      });
+      expect(b64(row.sealed!)).toBe(winnerBody.sealed);
+      expect(row.sealedRevision).toBe(1);
+    });
+
+    it('a record under way refuses a readable edit that waited for the DM row', async () => {
+      const readable = await sendReadable().expect(201);
+      const id = idOf(readable.body);
+      const record = await nextRecord(alice, 1);
+      const held = hold(
+        (tx) =>
+          tx.$queryRaw`SELECT 1 FROM "DirectMessageGroup"
+            WHERE "id" = ${dm} FOR NO KEY UPDATE`,
+      );
+      await held.locked;
+      const edited = start(
+        as(alice.session).patch(`/api/messages/${id}`, { spans }),
+      );
+      await waitBlocked(1);
+      await held.release((tx) =>
+        tx.dmEncryptionChange.create({
+          data: {
+            directMessageGroupId: dm,
+            number: BigInt(record.number),
+            kind: 1,
+            userId: alice.id,
+            encrypted: true,
+            bytes: Uint8Array.from(record.bytes),
+            hash: Uint8Array.from(record.hash),
+          },
+        }),
+      );
+      refused(await edited, 403, ErrorCode.CHAT_ENCRYPTED);
+      const row = await db.message.findUniqueOrThrow({
+        where: { id },
+        include: { spans: true },
+      });
+      expect(row.editedAt).toBeNull();
+      expect(row.spans[0].text).toBe('readable words');
+    });
+
+    it('an edit under way holds the DM row until it commits, before the record', async () => {
+      const readable = await sendReadable().expect(201);
+      const id = idOf(readable.body);
+      const message = hold(
+        (tx) =>
+          tx.$queryRaw`SELECT 1 FROM "Message"
+            WHERE "id" = ${id} FOR NO KEY UPDATE`,
+      );
+      await message.locked;
+      const edited = start(
+        as(alice.session).patch(`/api/messages/${id}`, { spans }),
+      );
+      await waitingFor('%"Message"%FOR %UPDATE%');
+      const record = await nextRecord(alice, 1);
+      const stored = start(postRecords(alice, [record.bytes]));
+      await waitingFor('%"DirectMessageGroup"%FOR NO KEY UPDATE%');
+      await message.release();
+      expect((await edited).status).toBe(200);
+      expect((await stored).status).toBe(200);
+      const row = await db.message.findUniqueOrThrow({
+        where: { id },
+        select: { editedAt: true },
+      });
+      const newest = await newestRow();
+      expect(+row.editedAt!).toBeLessThanOrEqual(+newest.createdAt);
+    });
+
+    it('answers 404 when an edit meets a delete of the same message', async () => {
+      const readable = await sendReadable().expect(201);
+      const id = idOf(readable.body);
+      const held = hold(
+        (tx) =>
+          tx.$queryRaw`SELECT 1 FROM "Message"
+            WHERE "id" = ${id} FOR UPDATE`,
+      );
+      await held.locked;
+      const edited = start(
+        as(alice.session).patch(`/api/messages/${id}`, { spans }),
+      );
+      await waitBlocked(1);
+      await held.release((tx) => tx.message.delete({ where: { id } }));
+      expect((await edited).status).toBe(404);
+
+      await openChat();
+      const { message } = await postSealed();
+      const sealedHeld = hold(
+        (tx) =>
+          tx.$queryRaw`SELECT 1 FROM "Message"
+            WHERE "id" = ${message.id} FOR UPDATE`,
+      );
+      await sealedHeld.locked;
+      const sealedEdit = start(
+        editSealed(
+          alice,
+          message.id,
+          sealedMessage(key, alice, {
+            id: message.id,
+            revision: 1,
+          }).sealed,
+        ),
+      );
+      await waitBlocked(1);
+      await sealedHeld.release((tx) =>
+        tx.message.delete({ where: { id: message.id } }),
+      );
+      expect((await sealedEdit).status).toBe(404);
+    });
+  });
+
+  describe('readable content in an encrypted chat', () => {
+    it('refuses a readable reaction and leaves taking one away allowed', async () => {
+      const message = await sendReadable(alice).expect(201);
+      const id = idOf(message.body);
+      await as(bob.session)
+        .post('/api/messages/reactions', { messageId: id, emoji: '👍' })
+        .expect(201);
+      await turn(alice, 1);
+      const before = await db.messageReaction.count({
+        where: { messageId: id },
+      });
+
+      refused(
+        await as(alice.session).post('/api/messages/reactions', {
+          messageId: id,
+          emoji: '🎉',
+        }),
+        403,
+        ErrorCode.CHAT_ENCRYPTED,
+      );
+      expect(await db.messageReaction.count({ where: { messageId: id } })).toBe(
+        before,
+      );
+
+      const socket = await connect(alice.session);
+      const exception = nextEvent<unknown>(socket, 'exception');
+      socket.emit(ClientEvents.ADD_REACTION, { messageId: id, emoji: '😀' });
+      expect(JSON.stringify(await exception)).toContain(
+        ErrorCode.CHAT_ENCRYPTED,
+      );
+      expect(await db.messageReaction.count({ where: { messageId: id } })).toBe(
+        before,
+      );
+
+      await as(bob.session)
+        .delete('/api/messages/reactions')
+        .send({ messageId: id, emoji: '👍' })
+        .expect(200);
+      expect(await db.messageReaction.count({ where: { messageId: id } })).toBe(
+        0,
+      );
+
+      const key = await sendingKey();
+      const sealed = sealedMessage(key);
+      await sendSealed(alice, sealed.sealed).expect(201);
+      refused(
+        await as(alice.session).post('/api/messages/reactions', {
+          messageId: sealed.id,
+          emoji: '👍',
+        }),
+        403,
+        ErrorCode.CHAT_ENCRYPTED,
+      );
+    });
+
+    it('refuses a reaction while the record that turns the chat on is stored', async () => {
+      const message = await sendReadable(alice).expect(201);
+      const id = idOf(message.body);
+      const record = await nextRecord(alice, 1);
+      const held = hold(
+        (tx) =>
+          tx.$queryRaw`SELECT 1 FROM "DirectMessageGroup"
+            WHERE "id" = ${dm} FOR NO KEY UPDATE`,
+      );
+      await held.locked;
+      const reacted = start(
+        as(alice.session).post('/api/messages/reactions', {
+          messageId: id,
+          emoji: '👍',
+        }),
+      );
+      await waitBlocked(1);
+      await held.release((tx) =>
+        tx.dmEncryptionChange.create({
+          data: {
+            directMessageGroupId: dm,
+            number: BigInt(record.number),
+            kind: 1,
+            userId: alice.id,
+            encrypted: true,
+            bytes: Uint8Array.from(record.bytes),
+            hash: Uint8Array.from(record.hash),
+          },
+        }),
+      );
+      refused(await reacted, 403, ErrorCode.CHAT_ENCRYPTED);
+      expect(await db.messageReaction.count({ where: { messageId: id } })).toBe(
+        0,
+      );
+    });
+
+    it('refuses a webhook message into the DM while it is encrypted', async () => {
+      await turn(alice, 1);
+      await expect(
+        app.get(MessagePostService).post({
+          to: { directMessageGroupId: dm },
+          by: { webhookId: randomUUID() },
+          content: { kind: 'readable', spans, attachments: [] },
+        }),
+      ).rejects.toMatchObject({
+        response: expect.objectContaining({
+          errorCode: ErrorCode.CHAT_ENCRYPTED,
+        }) as object,
+      });
+      expect(
+        await db.message.count({ where: { webhookId: { not: null } } }),
+      ).toBe(0);
+    });
+  });
+
+  describe('sealed message pages', () => {
+    type SealedPage = {
+      messages: Array<
+        Record<string, unknown> & {
+          id: string;
+          sentAt: string;
+          sealed: string;
+        }
+      >;
+      continuationToken?: string;
+    };
+    const getSealed = (who: LoginResult, dmId: string = dm, query = '') =>
+      as(who).get(`/api/direct-messages/${dmId}/sealed${query}`);
+    // The page is the route's answer, read once as its DTO shape.
+    const sealedPage = async (who: LoginResult, query = '') =>
+      (await getSealed(who, dm, query).expect(200)).body as SealedPage;
+
+    it('answers an empty page and refuses a non-member', async () => {
+      expect(await sealedPage(alice.session)).toEqual({
+        messages: [],
+      });
+      expect((await getSealed(stranger).expect(403)).body).toMatchObject({
+        errorCode: ErrorCode.FORBIDDEN,
+      });
+    });
+
+    it('pages sealed messages newest first with only the fields the app needs', async () => {
+      await turn(alice, 1);
+      const key = await sendingKey();
+      const first = sealedMessage(key);
+      await sendSealed(alice, first.sealed).expect(201);
+      const second = sealedMessage(key);
+      await sendSealed(alice, second.sealed, {
+        replyToId: first.id,
+      }).expect(201);
+      const edit = sealedMessage(key, alice, {
+        id: second.id,
+        revision: 1,
+      });
+      await as(alice.session)
+        .patch(`/api/messages/${second.id}`, { sealed: edit.sealed })
+        .expect(200);
+
+      const res = await sealedPage(bob.session);
+      const messages = res.messages;
+      expect(messages.map((m) => m.id)).toEqual([second.id, first.id]);
+      expect(Object.keys(messages[0]).sort()).toEqual([
+        'authorId',
+        'editedAt',
+        'id',
+        'replyToId',
+        'revision',
+        'sealed',
+        'sentAt',
+      ]);
+      expect(messages[0]).toMatchObject({
+        authorId: alice.id,
+        sealed: edit.sealed,
+        revision: 1,
+        replyToId: first.id,
+        editedAt: expect.any(String) as string,
+      });
+      expect(messages[1]).toMatchObject({
+        sealed: first.sealed,
+        revision: 0,
+        replyToId: null,
+        editedAt: null,
+      });
+      expect(res.continuationToken).toBeUndefined();
+      expect((await getSealed(stranger).expect(403)).status).toBe(403);
+    });
+
+    it('limits a page to 500 messages and follows the cursor', async () => {
+      const secret = Buffer.from([1, 2, 3]);
+      await db.message.createMany({
+        data: Array.from({ length: 505 }, (_, i) => ({
+          directMessageGroupId: dm,
+          authorId: alice.id,
+          sentAt: new Date(Date.UTC(2026, 0, 1, 0, 0, i)),
+          sealed: secret,
+          sealedKeyRef: Buffer.alloc(32, 1),
+          sealedRevision: 0,
+        })),
+      });
+      const first = await sealedPage(alice.session, '?limit=500');
+      expect(first.messages).toHaveLength(500);
+      expect(first.continuationToken).toEqual(expect.any(String) as string);
+      const second = await sealedPage(
+        alice.session,
+        `?limit=500&before=${encodeURIComponent(first.continuationToken!)}`,
+      );
+      expect(second.messages).toHaveLength(5);
+      expect(second.continuationToken).toBeUndefined();
+      const all = [...first.messages, ...second.messages];
+      expect(new Set(all.map((m) => m.sentAt)).size).toBe(505);
+      expect(
+        (await sealedPage(alice.session, '?limit=1000')).messages,
+      ).toHaveLength(500);
+      expect(await sealedPage(alice.session, '?before=bogus')).toEqual({
+        messages: [],
+      });
+    });
+
+    it('limits a page to 1 MiB of sealed bytes and follows the cursor', async () => {
+      const one = Buffer.alloc(49_091, 7);
+      await db.message.createMany({
+        data: Array.from({ length: 23 }, (_, i) => ({
+          directMessageGroupId: dm,
+          authorId: alice.id,
+          sentAt: new Date(Date.UTC(2026, 0, 1, 0, 0, i)),
+          sealed: one,
+          sealedKeyRef: Buffer.alloc(32, 2),
+          sealedRevision: 0,
+        })),
+      });
+      const first = await sealedPage(alice.session);
+      expect(first.messages).toHaveLength(21);
+      const bytes = first.messages.reduce(
+        (sum, m) => sum + Buffer.from(m.sealed, 'base64url').length,
+        0,
+      );
+      expect(bytes).toBeLessThanOrEqual(1024 * 1024);
+      expect(bytes).toBeGreaterThan(0);
+      expect(first.continuationToken).toEqual(expect.any(String) as string);
+      const second = await sealedPage(
+        alice.session,
+        `?before=${encodeURIComponent(first.continuationToken!)}`,
+      );
+      expect(second.messages).toHaveLength(2);
+      expect(second.continuationToken).toBeUndefined();
+    });
+
+    it('reads a DM with 50,000 messages and few sealed through the partial index', async () => {
+      for (let batch = 0; batch < 10; batch++) {
+        await db.message.createMany({
+          data: Array.from({ length: 5000 }, (_, i) => ({
+            directMessageGroupId: dm,
+            authorId: alice.id,
+            sentAt: new Date(Date.UTC(2025, 0, 1, 0, 0, batch * 5000 + i)),
+          })),
+        });
+      }
+      await db.message.createMany({
+        data: Array.from({ length: 3 }, (_, i) => ({
+          directMessageGroupId: dm,
+          authorId: alice.id,
+          sentAt: new Date(Date.UTC(2026, 0, 1, 0, 0, i)),
+          sealed: Buffer.from([1, 2, 3]),
+          sealedKeyRef: Buffer.alloc(32, 3),
+          sealedRevision: 0,
+        })),
+      });
+      await db.$executeRawUnsafe('ANALYZE "Message"');
+      type Node = {
+        'Relation Name'?: string;
+        'Index Name'?: string;
+        'Actual Rows': number;
+        'Actual Loops': number;
+        'Rows Removed by Filter'?: number;
+        Plans?: Node[];
+      };
+      const [{ 'QUERY PLAN': plan }] = await db.$queryRaw<
+        { 'QUERY PLAN': { Plan: Node }[] }[]
+      >(
+        Prisma.sql`EXPLAIN (ANALYZE, FORMAT JSON)
+          SELECT "id" FROM "Message"
+          WHERE "directMessageGroupId" = ${dm}
+            AND "sealed" IS NOT NULL
+            AND "deletedAt" IS NULL
+          ORDER BY "sentAt" DESC, "id" DESC
+          LIMIT 500`,
+      );
+      const walk = (node: Node): Node[] => [
+        node,
+        ...(node.Plans ?? []).flatMap(walk),
+      ];
+      const scans = walk(plan[0].Plan).filter(
+        (node) => node['Relation Name'] === 'Message',
+      );
+      expect(scans.map((s) => s['Index Name'])).toEqual([
+        'Message_sealed_dm_sentAt_idx',
+      ]);
+      const read = scans.reduce(
+        (sum, s) =>
+          sum +
+          (s['Actual Rows'] + (s['Rows Removed by Filter'] ?? 0)) *
+            s['Actual Loops'],
+        0,
+      );
+      expect(Math.round(read)).toBeLessThanOrEqual(5);
+    }, 60_000);
+  });
+
+  it('never stores a known sentence from a sealed message, edit or reply in database, Redis or logs', async () => {
+    const marker = `known sentence marker ${randomUUID().slice(0, 8)}`;
+    const markerBytes = Buffer.from(marker, 'utf8');
+    const utf16le = Buffer.from(marker, 'utf16le');
+    const utf16be = Buffer.from(utf16le).swap16();
+    const needles = [
+      markerBytes,
+      Buffer.from(markerBytes.toString('base64'), 'utf8'),
+      Buffer.from(markerBytes.toString('base64').replace(/=+$/, ''), 'utf8'),
+      Buffer.from(markerBytes.toString('base64url'), 'utf8'),
+      utf16le,
+      utf16be,
+      Buffer.from(utf16le.toString('base64'), 'utf8'),
+    ];
+    const contains = (bytes: Buffer) =>
+      needles.some((needle) => needle.length > 0 && bytes.indexOf(needle) >= 0);
+
+    const scanDb = async () => {
+      const columns = await db.$queryRaw<
+        { table_name: string; column_name: string }[]
+      >`
+        SELECT table_name, column_name
+        FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND data_type IN ('text', 'character varying', 'character', 'bytea')
+      `;
+      const hits: string[] = [];
+      for (const column of columns) {
+        const rows = await db.$queryRawUnsafe<Record<string, unknown>[]>(
+          `SELECT "${column.column_name}" AS value FROM "${column.table_name}" WHERE "${column.column_name}" IS NOT NULL`,
+        );
+        for (const row of rows) {
+          const value = row.value;
+          const bytes = Buffer.isBuffer(value)
+            ? value
+            : Buffer.from(String(value), 'utf8');
+          if (contains(bytes)) {
+            hits.push(`${column.table_name}.${column.column_name}`);
+            break;
+          }
+        }
+      }
+      return hits;
+    };
+
+    const redis = app.get<Redis>(REDIS_CLIENT);
+    const scanRedis = async () => {
+      const hits: string[] = [];
+      for (const key of await redis.keys('*')) {
+        const values = [Buffer.from(key, 'utf8')];
+        const type = await redis.type(key);
+        if (type === 'string') {
+          values.push(Buffer.from((await redis.get(key)) ?? '', 'utf8'));
+        } else if (type === 'list') {
+          for (const value of await redis.lrange(key, 0, -1)) {
+            values.push(Buffer.from(value, 'utf8'));
+          }
+        } else if (type === 'hash') {
+          for (const [field, value] of Object.entries(
+            await redis.hgetall(key),
+          )) {
+            values.push(Buffer.from(field, 'utf8'));
+            values.push(Buffer.from(value, 'utf8'));
+          }
+        } else if (type === 'set') {
+          for (const value of await redis.smembers(key)) {
+            values.push(Buffer.from(value, 'utf8'));
+          }
+        } else if (type === 'zset') {
+          for (const value of await redis.zrange(key, '0', '-1')) {
+            values.push(Buffer.from(value, 'utf8'));
+          }
+        } else if (type === 'stream') {
+          values.push(
+            Buffer.from(
+              JSON.stringify(await redis.xrange(key, '-', '+')),
+              'utf8',
+            ),
+          );
+        }
+        if (values.some(contains)) hits.push(key);
+      }
+      return hits;
+    };
+    const scanLogs = () =>
+      contains(Buffer.from(logger.dump(), 'utf8')) ? ['logs'] : [];
+
+    await turn(alice, 1);
+    const key = await sendingKey();
+    const toBob = await connect(bob.session);
+    await toBob.timeout(5000).emitWithAck(ClientEvents.SUBSCRIBE_ALL);
+
+    const firstId = randomUUID();
+    const firstBytes = createSealedMessage({
+      id: firstId,
+      dm,
+      user: alice.id,
+      writer: alice.device,
+      header: key,
+      revision: 0,
+      body: { spans: [{ type: 'PLAINTEXT', text: marker }] },
+    });
+    expect(Buffer.from(firstBytes).includes(markerBytes)).toBe(false);
+    const firstNotification = nextEvent<unknown>(
+      toBob,
+      ServerEvents.NEW_NOTIFICATION,
+    );
+    await sendSealed(alice, b64(firstBytes)).expect(201);
+    await firstNotification;
+
+    const editBytes = createSealedMessage({
+      id: firstId,
+      dm,
+      user: alice.id,
+      writer: alice.device,
+      header: key,
+      revision: 1,
+      body: { spans: [{ type: 'PLAINTEXT', text: marker }] },
+    });
+    await as(alice.session)
+      .patch(`/api/messages/${firstId}`, { sealed: b64(editBytes) })
+      .expect(200);
+
+    const replyId = randomUUID();
+    const replyBytes = createSealedMessage({
+      id: replyId,
+      dm,
+      user: alice.id,
+      writer: alice.device,
+      header: key,
+      revision: 0,
+      body: {
+        spans: [{ type: 'PLAINTEXT', text: marker }],
+        replyTo: firstId,
+      },
+    });
+    const replyNotification = nextEvent<unknown>(
+      toBob,
+      ServerEvents.NEW_NOTIFICATION,
+    );
+    await sendSealed(alice, b64(replyBytes), {
+      replyToId: firstId,
+    }).expect(201);
+    await replyNotification;
+
+    expect(await scanDb()).toEqual([]);
+    expect(await scanRedis()).toEqual([]);
+    expect(scanLogs()).toEqual([]);
+
+    const controlDm = await createDm(owner, [sessionOf(stranger).sub]);
+    await as(owner)
+      .post('/api/messages/dm', {
+        directMessageGroupId: controlDm,
+        spans: [{ type: 'PLAINTEXT', text: marker }],
+        attachments: [],
+      })
+      .expect(201);
+    const found = await scanDb();
+    expect(found.some((hit) => hit.startsWith('Message'))).toBe(true);
+  }, 60_000);
 });

@@ -487,6 +487,7 @@ export class MessagesController {
     @Param('id', ParseUUIDPipe) id: string,
     @Body() updateMessageDto: UpdateMessageDto,
     @Req() req: AuthenticatedRequest,
+    @SessionId() sessionId?: string,
   ): Promise<MessageDto> {
     // First get the original message to know which channel to notify
     const originalMessage = await this.messagesService.findOne(id);
@@ -496,21 +497,26 @@ export class MessagesController {
       (a: { id: string }) => a.id,
     );
 
-    // Adding files in an edit needs ATTACH_FILES like sending them
-    const newFileIds = (updateMessageDto.attachments ?? []).filter(
-      (fileId) => !originalFileIds.includes(fileId),
-    );
-    await this.messagesService.assertFilesAttachable(req.user.id, newFileIds);
-    if (newFileIds.length > 0 && originalMessage.channelId) {
-      await this.permissionsService.assertCanAttachFiles(
-        req.user.id,
-        originalMessage.channelId,
+    // Adding files in an edit needs ATTACH_FILES like sending them. A sealed
+    // edit carries no files; its DTO is checked by the service.
+    if (updateMessageDto.sealed == null) {
+      const newFileIds = (updateMessageDto.attachments ?? []).filter(
+        (fileId) => !originalFileIds.includes(fileId),
       );
+      await this.messagesService.assertFilesAttachable(req.user.id, newFileIds);
+      if (newFileIds.length > 0 && originalMessage.channelId) {
+        await this.permissionsService.assertCanAttachFiles(
+          req.user.id,
+          originalMessage.channelId,
+        );
+      }
     }
     const updatedMessage = await this.messagesService.update(
       id,
       updateMessageDto,
       originalFileIds,
+      sessionId,
+      req.user.id,
     );
 
     // Emit WebSocket event to the channel room
@@ -530,7 +536,7 @@ export class MessagesController {
       // suffix also lets rapid successive edits each get their own job
       // rather than deduping against each other. (`-` separators: BullMQ
       // rejects custom jobIds containing `:`.)
-      if (updateMessageDto.spans) {
+      if (updateMessageDto.spans && !updatedMessage.sealed) {
         try {
           await this.linkPreviewsQueue.add(
             'process',
