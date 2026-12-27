@@ -34,5 +34,6 @@ export const WRITER_SKIPS: Readonly<Record<string, readonly string[]>> = {
     'a number of -0',
     'a place written as 1.0',
     'a field given twice, the last one counts',
+    'a list with its identity',
   ],
 };

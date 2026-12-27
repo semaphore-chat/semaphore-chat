@@ -85,7 +85,6 @@ export interface NoteChat {
 
 export interface NoteList {
   readonly generation: number;
-  readonly identity: Hash;
   readonly number: number;
   readonly hash: Hash;
 }
@@ -491,18 +490,16 @@ function parseHandoverShape(value: JsonObject): ReadResult<Handover> {
     for (const rawList of listsRaw) {
       const listObject = rawList as JsonObject;
       const generation = own(listObject, 'generation');
-      const identity = hashBytes(own(listObject, 'identity'));
       const number = own(listObject, 'number');
       const hash = hashBytes(own(listObject, 'hash'));
       if (
         !isU32(generation) ||
-        identity === null ||
         !isU32(number) ||
         hash === null
       ) {
         return refused('damaged', 10, 'bad list');
       }
-      lists.push({ generation, identity, number, hash });
+      lists.push({ generation, number, hash });
     }
     people.push({ user: user as UserId, lists });
   }
@@ -552,7 +549,6 @@ function wirePerson(person: NotePerson): string {
     user: uuidText(person.user),
     lists: person.lists.map((list) => ({
       generation: list.generation,
-      identity: hashText(list.identity),
       number: list.number,
       hash: hashText(list.hash),
     })),

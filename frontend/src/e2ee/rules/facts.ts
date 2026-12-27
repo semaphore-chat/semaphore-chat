@@ -238,8 +238,8 @@ export function noteFactOf(
 
 /**
  * Make a consent fact only when its signature fits. The signature is over the
- * list's identity; what the rules hold a fact to is the hash of entry 1, which
- * is how they know a list.
+ * list's identity; the fact holds the hash of entry 1, which is how the rules
+ * know a list. Null if the list has no entry 1.
  */
 export async function consentFactOf(
   list: e2ee.DeviceList,
@@ -248,6 +248,7 @@ export async function consentFactOf(
   seal: e2ee.SealKey,
   consent: Uint8Array,
 ): Promise<ConsentFact | null> {
+  if (list.entries.length === 0) return null;
   const roleByte = role === 'app' ? 1 : 2;
   // Copied before the first wait: the caller may reuse its buffers.
   const signKey = e2ee.copyBytes(sign) as e2ee.SignKey;

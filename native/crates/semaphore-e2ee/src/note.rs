@@ -44,7 +44,6 @@ pub struct NoteChat {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NoteList {
     pub generation: u32,
-    pub identity: Hash,
     pub number: u32,
     pub hash: Hash,
 }

@@ -358,7 +358,7 @@ pub enum Action {
     FetchRecords {
         chat: Id,
     },
-    /// Post own keys, with the consent for the list with this identity if given.
+    /// Post own keys, with the consent for the list whose entry 1 has this hash if given.
     Register {
         #[serde(deserialize_with = "present")]
         identity: Option<Mark>,
