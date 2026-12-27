@@ -137,6 +137,7 @@ function Question({
           </Button>
           {offersYes && (
             <Button
+              variant="primary"
               loading={answering?.what === 'yes'}
               aria-disabled={!ready || answering !== null}
               onClick={() => void answer('yes')}
@@ -147,7 +148,8 @@ function Question({
         </>
       }
     >
-      <div ref={body} tabIndex={-1}>
+      {/* Takes the focus so that no button has it; not a control, so it draws no ring. */}
+      <div ref={body} tabIndex={-1} style={{ outline: 'none' }}>
         <Stack gap="md">
           <ListRow
             wrap
