@@ -101,8 +101,18 @@ impl Person {
                 Some(seen)
             }
         };
-        // An earlier generation not taken the first time comes in only by the note.
+        // A list accepted earlier and left behind still grows: a record or header may be signed
+        // by a device added to it since. An earlier generation not taken the first time comes in
+        // only by the note.
         for list in server {
+            let newest = self.lists.len().saturating_sub(1);
+            if let Some(ours) = self.lists[..newest]
+                .iter_mut()
+                .find(|ours| list.number() > ours.number() && list.contains(&ours.head()))
+            {
+                *ours = list;
+                continue;
+            }
             if self.wanted.iter().any(|head| list.contains(head))
                 && !self.knows(&list.head())
                 && let Some(newest) = self.lists.len().checked_sub(1)

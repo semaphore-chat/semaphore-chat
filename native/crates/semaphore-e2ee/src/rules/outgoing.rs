@@ -317,20 +317,23 @@ impl State {
     }
 
     /// Whether an older key, with these heads in its header, may be sealed to `target` after the
-    /// tap or the button: the target is an active entry of mine now, and every list this device
-    /// goes by is at least as new as the head the header names.
+    /// tap or the button: the target is an active entry of mine now, and the list that says so is
+    /// at least as new as the head the header names for me. A head on a branch or generation this
+    /// device left behind is older; one past the end of my list is not.
     pub fn may_hand_over(&self, heads: &[(Id, Head)], target: &str) -> bool {
+        let Some(person) = self.people.get(&self.own.user) else {
+            return false;
+        };
+        let Some(list) = person.newest() else {
+            return false;
+        };
         self.own.status == Status::Listed
             && !self.own.unreadable
-            && self
-                .people
-                .get(&self.own.user)
-                .and_then(|person| person.newest())
-                .is_some_and(|list| list.find_active(target).is_some())
-            && heads.iter().all(|(user, head)| {
-                self.people
-                    .get(user)
-                    .is_some_and(|person| person.lists.iter().any(|list| list.contains(head)))
+            && list.find_active(target).is_some()
+            && heads.iter().any(|(user, head)| {
+                *user == self.own.user
+                    && (!head.after(&list.head())
+                        || person.lists.iter().any(|list| list.contains(head)))
             })
     }
 

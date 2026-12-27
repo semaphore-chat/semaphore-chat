@@ -71,10 +71,22 @@ pub struct Chat {
     /// "off" makes the chat readable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub behind: Option<Point>,
-    /// Records no longer, or not yet, in the chain that were already acted on: an old message
-    /// that names one does nothing again.
+    /// The number of the last "on" ever taken, on any branch. An "off" numbered no higher is
+    /// an old one shown again and changes nothing.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub on_number: u32,
+    /// Records a header named that were not in the chain: acted on once, so an old message that
+    /// names one does nothing again.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub noted: Vec<Point>,
+    /// Records of chains left behind at a fork. One shown again does nothing: an old "off" that
+    /// comes back does not switch the chat off a second time.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left: Vec<Point>,
+}
+
+fn is_zero(number: &u32) -> bool {
+    *number == 0
 }
 
 fn point(record: &RecordFact) -> Point {
@@ -92,7 +104,9 @@ impl Chat {
             records: Vec::new(),
             floor: None,
             behind: None,
+            on_number: 0,
             noted: Vec::new(),
+            left: Vec::new(),
         }
     }
 
@@ -122,6 +136,7 @@ impl Chat {
     fn take(&mut self, chat: &str, record: RecordFact, out: &mut Vec<Action>) {
         let number = record.number;
         let (kind, mine, counts) = (record.kind, record.mine, record.counts);
+        let again = self.left.contains(&point(&record));
         let hash = record.hash.clone();
         self.records.push(record);
         if let Some(behind) = &self.behind
@@ -138,7 +153,11 @@ impl Chat {
             return;
         }
         match kind {
-            Switching::On => self.encrypt(chat, out),
+            Switching::On => {
+                self.on_number = self.on_number.max(number);
+                self.encrypt(chat, out);
+            }
+            Switching::Off if again || number <= self.on_number => {}
             Switching::Off if mine => {
                 if self.behind.is_none() {
                     if self.mode == Mode::Asked {
@@ -190,7 +209,13 @@ impl Chat {
             }
         } else if sound {
             let abandoned: Vec<Point> = self.records.iter().map(point).collect();
-            self.noted.extend(abandoned);
+            self.left.extend(abandoned);
+            let on = chain
+                .iter()
+                .filter(|record| record.kind == Switching::On && record.counts)
+                .map(|record| record.number)
+                .max();
+            self.on_number = self.on_number.max(on.unwrap_or(0));
             self.records = chain;
             if let Some(behind) = &self.behind
                 && self.records.len() >= behind.number as usize
@@ -226,7 +251,7 @@ impl Chat {
         match event {
             ChatEvent::Records { chain, sound } => self.records(chat, chain, sound, out),
             ChatEvent::Header { record } => {
-                if self.has(&record) {
+                if self.has(&record) || self.left.contains(&record) {
                     return;
                 }
                 let higher = record.number as usize > self.records.len();
