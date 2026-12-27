@@ -96,7 +96,7 @@ class DeviceFlowTest {
 
         // A first run: no core, nothing remembered.
         runBlocking { SemaphoreHost.shutdownForTest() }
-        listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
+        listOf("core", "secrets", "e2ee-secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
 
         var scenario = ActivityScenario.launch(MainActivity::class.java)
         DeviceSignIn.signIn(compose, server!!)

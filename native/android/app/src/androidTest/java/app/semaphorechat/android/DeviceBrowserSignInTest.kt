@@ -117,7 +117,7 @@ class DeviceBrowserSignInTest {
     fun theBrowsersLinkSignsInAndBringsTheAppBack() {
         val server = argument("server")
         runBlocking { SemaphoreHost.shutdownForTest() }
-        listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
+        listOf("core", "secrets", "e2ee-secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
         val opened = java.util.concurrent.atomic.AtomicReference<String?>(null)
         SemaphoreHost.browserOpenerForTest = { opened.set(it) }
 

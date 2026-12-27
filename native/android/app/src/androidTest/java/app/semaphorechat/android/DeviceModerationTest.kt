@@ -203,7 +203,7 @@ class DeviceModerationTest {
         actAs(server, community, pri, "role-moderator-c-couch")
         control(server, "sign_in_as", """{"username":"pri","userId":"$pri"}""")
         runBlocking { SemaphoreHost.shutdownForTest() }
-        listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
+        listOf("core", "secrets", "e2ee-secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
         val scenario = ActivityScenario.launch(MainActivity::class.java)
         try {
             DeviceSignIn.signIn(compose, server, user = "pri")
@@ -271,7 +271,7 @@ class DeviceModerationTest {
         actAs(server, community, pri, "role-moderator-c-couch")
         control(server, "sign_in_as", """{"username":"pri","userId":"$pri"}""")
         runBlocking { SemaphoreHost.shutdownForTest() }
-        listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
+        listOf("core", "secrets", "e2ee-secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
         val scenario = ActivityScenario.launch(MainActivity::class.java)
         var diego: Room? = null
         try {
@@ -354,7 +354,7 @@ class DeviceModerationTest {
         actAs(server, community, pri, "role-community-admin-c-couch")
         control(server, "sign_in_as", """{"username":"pri","userId":"$pri"}""")
         runBlocking { SemaphoreHost.shutdownForTest() }
-        listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
+        listOf("core", "secrets", "e2ee-secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
         val scenario = ActivityScenario.launch(MainActivity::class.java)
         try {
             DeviceSignIn.signIn(compose, server, user = "pri")
