@@ -82,6 +82,7 @@ export type MockDatabaseService = {
   // Junction table models (PostgreSQL)
   messageSpan: MockPrismaModel;
   messageReaction: MockPrismaModel;
+  messageSealedReaction: MockPrismaModel;
   messageAttachment: MockPrismaModel;
   instanceInviteUsage: MockPrismaModel;
   instanceInviteDefaultCommunity: MockPrismaModel;
@@ -171,6 +172,7 @@ export function createMockDatabase(): MockDatabaseService {
     // Junction table models (PostgreSQL)
     messageSpan: createMockPrismaModel(),
     messageReaction: createMockPrismaModel(),
+    messageSealedReaction: createMockPrismaModel(),
     messageAttachment: createMockPrismaModel(),
     instanceInviteUsage: createMockPrismaModel(),
     instanceInviteDefaultCommunity: createMockPrismaModel(),

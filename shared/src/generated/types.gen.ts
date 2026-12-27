@@ -250,6 +250,10 @@ export type MessageDto = {
     pinnedBy: string | null;
     parentMessageId: string | null;
     replyToId: string | null;
+    /**
+     * Present on a DM message that has encrypted reactions.
+     */
+    sealedReactions?: Array<SealedReactionDto>;
 };
 
 export type MessageReactionsDto = {
@@ -886,6 +890,26 @@ export type ReauthenticateResultDto = {
      */
     error?: ReauthenticateError;
     ok: boolean;
+};
+
+export type SealedReactionDto = {
+    userId: string;
+    /**
+     * The stored reactions, base64url.
+     */
+    sealed: string;
+    revision: number;
+};
+
+export type SealedReactionChangedPayloadDto = {
+    messageId: string;
+    directMessageGroupId: string;
+    userId: string;
+    /**
+     * The stored reactions, base64url.
+     */
+    sealed: string;
+    revision: number;
 };
 
 /**

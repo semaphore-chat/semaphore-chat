@@ -86,7 +86,6 @@ describe('message post DTO conversion', () => {
         attachments: [],
       },
     ],
-    ['attachments beside it', { sealed, spans: [], attachments: ['file-1'] }],
     [
       'pending attachments',
       { sealed, spans: [], attachments: [], pendingAttachments: 1 },
@@ -105,6 +104,59 @@ describe('message post DTO conversion', () => {
     expect((thrown as BadRequestException).getResponse()).toMatchObject({
       errorCode: ErrorCode.VALIDATION_FAILED,
     });
+  });
+
+  it('takes the attachments a sealed message names, each once', () => {
+    const post = directMessagePost(
+      'user-1',
+      dtoOf({
+        directMessageGroupId: 'group-1',
+        sealed,
+        spans: [],
+        attachments: ['file-1', 'file-2', 'file-1'],
+      }),
+    );
+    expect(post.content).toMatchObject({
+      kind: 'sealed',
+      attachments: ['file-1', 'file-2'],
+    });
+  });
+
+  it('refuses more than 20 sealed attachments or an id that is not a string', () => {
+    const many = Array.from({ length: 21 }, (_, i) => `file-${i}`);
+    for (const attachments of [many, [{ not: 'x' }]]) {
+      let thrown: unknown;
+      try {
+        directMessagePost(
+          'user-1',
+          dtoOf({
+            directMessageGroupId: 'group-1',
+            sealed,
+            spans: [],
+            attachments: attachments as string[],
+          }),
+        );
+      } catch (error) {
+        thrown = error;
+      }
+      expect(thrown).toMatchObject({
+        response: { errorCode: ErrorCode.FILE_NOT_OWNED },
+      });
+    }
+  });
+
+  it('refuses a sealed message whose attachments are not a list', () => {
+    expect(() =>
+      directMessagePost(
+        'user-1',
+        dtoOf({
+          directMessageGroupId: 'group-1',
+          sealed,
+          spans: [],
+          attachments: 'file-1' as unknown as string[],
+        }),
+      ),
+    ).toThrow(BadRequestException);
   });
 
   it('allows empty or absent spans and attachments beside a sealed message', () => {

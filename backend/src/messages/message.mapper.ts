@@ -34,6 +34,10 @@ const WEBHOOK_METADATA_SELECT = {
 export const MESSAGE_INCLUDE = {
   spans: { orderBy: { position: 'asc' as const } },
   reactions: true,
+  sealedReactions: {
+    select: { userId: true, sealed: true, revision: true },
+    orderBy: { userId: 'asc' as const },
+  },
   attachments: {
     include: { file: { select: FILE_METADATA_SELECT } },
     orderBy: { position: 'asc' as const },
@@ -170,9 +174,22 @@ export function toMessageDto(row: MessageRow): MessageDto {
           revision: row.sealedRevision ?? 0,
         }
       : {}),
-    attachments: row.attachments.map((a) => toAttachmentDto(a.file)),
+    // A sealed message's files are named inside its bytes, not beside it
+    attachments:
+      row.sealedRevision != null
+        ? []
+        : row.attachments.map((a) => toAttachmentDto(a.file)),
     pendingAttachments: row.pendingAttachments,
     reactions: groupReactions(row.reactions),
+    ...(row.sealedReactions?.length
+      ? {
+          sealedReactions: row.sealedReactions.map((reaction) => ({
+            userId: reaction.userId,
+            sealed: Buffer.from(reaction.sealed).toString('base64url'),
+            revision: reaction.revision,
+          })),
+        }
+      : {}),
     linkPreviews: row.linkPreviews as unknown as LinkPreviewDto[] | null,
     replyCount: row.replyCount,
     lastReplyAt: toIso(row.lastReplyAt),

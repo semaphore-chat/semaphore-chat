@@ -22,6 +22,7 @@ import type {
   EeDevicePayloadDto,
   EeListChangedPayloadDto,
   DmEncryptionChangedPayloadDto,
+  SealedReactionChangedPayloadDto,
   DmGroupCreatedPayloadDto,
   DmGroupMemberAddedPayloadDto,
   DmGroupMemberLeftPayloadDto,
@@ -343,6 +344,9 @@ export type EeListChangedPayload = EeListChangedPayloadDto;
 /** DM_ENCRYPTION_CHANGED: fetch the DM's on/off records again. */
 export type DmEncryptionChangedPayload = DmEncryptionChangedPayloadDto;
 
+/** SEALED_REACTION_CHANGED: one person's encrypted reactions on one message. */
+export type SealedReactionChangedPayload = SealedReactionChangedPayloadDto;
+
 // =============================================================================
 // Egress Payloads
 // =============================================================================
@@ -485,6 +489,7 @@ export type ServerEventPayloads = {
   [ServerEvents.E2EE_DEVICE_ADDED]: EeDevicePayload;
   [ServerEvents.E2EE_LIST_CHANGED]: EeListChangedPayload;
   [ServerEvents.DM_ENCRYPTION_CHANGED]: DmEncryptionChangedPayload;
+  [ServerEvents.SEALED_REACTION_CHANGED]: SealedReactionChangedPayload;
 
   // Egress
   [ServerEvents.EGRESS_SEGMENTS_READY]: EgressSegmentsReadyPayload;

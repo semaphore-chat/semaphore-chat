@@ -1,5 +1,9 @@
 import { BadRequestException } from '@nestjs/common';
 import { e2ee, ErrorCode } from '@semaphore-chat/shared';
+import {
+  fileNotAttachableException,
+  SEALED_ATTACHMENT_MAX,
+} from '@/common/utils/attachable-files.utils';
 import type { CreateMessageDto } from '../dto/create-message.dto';
 import type { MessagePost, PostTarget, SealedContent } from './post.types';
 
@@ -16,39 +20,51 @@ export function sealedMessageBytes(
   sealed: string,
   {
     spans,
-    attachments,
     pendingAttachments,
   }: {
     spans?: CreateMessageDto['spans'] | null;
-    attachments?: CreateMessageDto['attachments'] | null;
     pendingAttachments?: CreateMessageDto['pendingAttachments'];
   },
 ): Uint8Array {
   const bytes = e2ee.base64UrlToBytes(sealed);
-  const readable = [spans, attachments].some(
-    (value: unknown) =>
-      value != null && !(Array.isArray(value) && value.length === 0),
-  );
+  const readable =
+    spans != null && !(Array.isArray(spans) && spans.length === 0);
   if (bytes === null || readable || pendingAttachments) {
     throw new BadRequestException(
-      'An encrypted message has no spans or attachments beside it',
+      'An encrypted message has no readable spans or pending attachments',
       { description: 'Bad Request', errorCode: ErrorCode.VALIDATION_FAILED },
     );
   }
   return bytes;
 }
 
-/** An encrypted message comes with no readable text and no files. */
+/** An encrypted message's own attached files, each once, at most 20. */
+function sealedAttachmentIds(attachments: unknown): string[] {
+  if (attachments == null) return [];
+  if (!Array.isArray(attachments)) {
+    throw new BadRequestException('attachments must be an array', {
+      description: 'Bad Request',
+      errorCode: ErrorCode.VALIDATION_FAILED,
+    });
+  }
+  const denied = fileNotAttachableException();
+  if (attachments.length > SEALED_ATTACHMENT_MAX) throw denied;
+  if (attachments.some((fileId) => typeof fileId !== 'string')) throw denied;
+  return [...new Set(attachments as string[])];
+}
+
+/** An encrypted message comes with its files but no readable text. */
 function sealedContent(
   sealed: string,
   { spans, attachments, pendingAttachments, replyToId }: CreateMessageDto,
 ): SealedContent {
-  const bytes = sealedMessageBytes(sealed, {
-    spans,
-    attachments,
-    pendingAttachments,
-  });
-  return { kind: 'sealed', bytes, attachments: [], replyToId };
+  const bytes = sealedMessageBytes(sealed, { spans, pendingAttachments });
+  return {
+    kind: 'sealed',
+    bytes,
+    attachments: sealedAttachmentIds(attachments),
+    replyToId,
+  };
 }
 
 function fromDto(

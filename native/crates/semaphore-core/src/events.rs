@@ -1313,6 +1313,8 @@ impl State {
             | ServerEvent::E2eeDeviceWaiting(_)
             | ServerEvent::E2eeListChanged(_)
             | ServerEvent::DmEncryptionChanged(_) => {}
+            // A sealed reaction changed; clients read the message's rows.
+            ServerEvent::SealedReactionChanged(_) => {}
             // The entrance sound choice has no core query yet: nothing to refresh.
             ServerEvent::EntranceSoundUpdated(_) => {}
             // `w4_sound_event` above.

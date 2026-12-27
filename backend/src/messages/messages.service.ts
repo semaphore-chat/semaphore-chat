@@ -11,12 +11,13 @@ import {
   lockUserShared,
 } from '@/channels/channel-lock.util';
 import {
+  BadRequestException,
   ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { e2ee } from '@semaphore-chat/shared';
+import { e2ee, ErrorCode } from '@semaphore-chat/shared';
 import { UpdateMessageDto } from './dto/update-message.dto';
 import { ChannelAccessService } from '@/roles/channel-access.service';
 import { DatabaseService } from '@/database/database.service';
@@ -34,7 +35,10 @@ import {
   releaseMessageFiles,
   releaseRemovedAttachments,
 } from '@/common/utils/file-release.utils';
-import { assertFilesAttachable } from '@/common/utils/attachable-files.utils';
+import {
+  assertFilesAttachable,
+  fileNotAttachableException,
+} from '@/common/utils/attachable-files.utils';
 import {
   afterPageKey,
   encodePageToken,
@@ -76,6 +80,20 @@ async function assertTakesReadableContent(
   if (!current) throw new NotFoundException('Message not found');
   if (current.sealedRevision != null) throw sealedEditException();
   if (await isDmEncrypted(tx, dmId)) throw chatEncryptedException();
+}
+
+/** A sealed edit's attachment list: each id once, strings only. */
+function sealedEditAttachments(value: unknown): string[] {
+  if (
+    !Array.isArray(value) ||
+    value.some((fileId) => typeof fileId !== 'string')
+  ) {
+    throw new BadRequestException('attachments must be a list of file ids', {
+      description: 'Bad Request',
+      errorCode: ErrorCode.VALIDATION_FAILED,
+    });
+  }
+  return [...new Set(value as string[])];
 }
 
 @Injectable()
@@ -383,9 +401,12 @@ export class MessagesService {
   ) {
     const bytes = sealedMessageBytes(updateMessageDto.sealed!, {
       spans: updateMessageDto.spans,
-      attachments: updateMessageDto.attachments,
       pendingAttachments: updateMessageDto.pendingAttachments,
     });
+    const listedAttachments =
+      updateMessageDto.attachments == null
+        ? null
+        : sealedEditAttachments(updateMessageDto.attachments);
     return this.databaseService.$transaction(
       async (tx: Prisma.TransactionClient) => {
         const existing = await tx.message.findUnique({
@@ -428,7 +449,7 @@ export class MessagesService {
             throw peopleNotReadyException([]);
           }
         }
-        await lockForEdit(tx, id, false);
+        await lockForEdit(tx, id, listedAttachments !== null);
         const current = await tx.message.findUnique({
           where: { id },
           select: {
@@ -454,10 +475,35 @@ export class MessagesService {
             'Only the author can modify this message',
           );
         }
+        let removedAttachments: string[] = [];
+        if (listedAttachments !== null) {
+          const currentFiles = await tx.messageAttachment.findMany({
+            where: { messageId: id },
+            select: { fileId: true },
+            orderBy: { position: 'asc' },
+          });
+          const allowed = new Set(currentFiles.map((row) => row.fileId));
+          if (listedAttachments.some((fileId) => !allowed.has(fileId))) {
+            throw fileNotAttachableException();
+          }
+          removedAttachments = currentFiles
+            .map((row) => row.fileId)
+            .filter((fileId) => !listedAttachments.includes(fileId));
+        }
+        const applyAttachments = async () => {
+          if (listedAttachments === null || removedAttachments.length === 0) {
+            return;
+          }
+          await tx.messageAttachment.deleteMany({
+            where: { messageId: id, fileId: { in: removedAttachments } },
+          });
+          await releaseRemovedAttachments(tx, authorId, removedAttachments);
+        };
         const stored = Uint8Array.from(current.sealed);
         const storedRevision = current.sealedRevision;
         // A repeated identical edit is a success and changes nothing
         if (e2ee.equal(stored, bytes)) {
+          await applyAttachments();
           const unchanged = await tx.message.findUniqueOrThrow({
             where: { id },
             include: MESSAGE_INCLUDE_WITH_REPLY,
@@ -490,6 +536,7 @@ export class MessagesService {
           message,
           signatureGood,
         });
+        await applyAttachments();
         const updated = await tx.message.update({
           where: { id },
           data: {

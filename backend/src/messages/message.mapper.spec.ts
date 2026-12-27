@@ -214,6 +214,45 @@ describe('toMessageDto', () => {
       expect(dto).not.toHaveProperty('sealed');
       expect(dto).not.toHaveProperty('revision');
     });
+
+    it('answers no attachments for a sealed message, and its sealed reactions', () => {
+      const dto = toMessageDto(
+        row({
+          sealed,
+          sealedRevision: 1,
+          spans: [],
+          attachments: [
+            {
+              file: {
+                id: 'f1',
+                filename: 'file',
+                mimeType: 'application/octet-stream',
+                fileType: 'OTHER',
+                size: 3,
+                width: null,
+                height: null,
+                thumbnailPath: null,
+              },
+            },
+          ],
+          sealedReactions: [
+            {
+              userId: 'u2',
+              sealed: Uint8Array.from([4, 5]),
+              revision: 0,
+            },
+          ],
+        }),
+      );
+      expect(dto.attachments).toEqual([]);
+      expect(dto.sealedReactions).toEqual([
+        { userId: 'u2', sealed: 'BAU', revision: 0 },
+      ]);
+    });
+
+    it('has no sealed reactions when there are none', () => {
+      expect(toMessageDto(row())).not.toHaveProperty('sealedReactions');
+    });
   });
 
   describe('a quote preview', () => {
