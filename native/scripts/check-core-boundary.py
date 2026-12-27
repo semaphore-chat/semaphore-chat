@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Fail if a UI crate, a desktop-only crate or a C build reaches semaphore-core or
-semaphore-wire.
+"""Fail if a UI crate, a desktop-only crate or a C build reaches semaphore-core,
+semaphore-wire or semaphore-e2ee.
 
     check-core-boundary.py [--manifest-path Cargo.toml]
 
@@ -14,10 +14,10 @@ makes the answer true to the crate: features are unified across a workspace, so 
 member enabling `uuid/js` or `chrono/clock` would otherwise make semaphore-wire look like it
 builds C for wasm or Haiku.
 
-This is what keeps both crates checkable on iOS and Android with no C toolchain: the crates
+This is what keeps the crates checkable on iOS and Android with no C toolchain: the crates
 that fail there (ring, webrtc-sys, link-cplusplus) all compile C or C++ in a build script.
 semaphore-wire holds every type core talks about, so the same rule keeps the wire types
-usable from core.
+usable from core. semaphore-e2ee is also built for the browser, where C is no option either.
 """
 import argparse
 import json
@@ -25,7 +25,7 @@ import re
 import subprocess
 import sys
 
-CRATES = ("semaphore-core", "semaphore-wire")
+CRATES = ("semaphore-core", "semaphore-wire", "semaphore-e2ee")
 
 UI_CRATES = re.compile(
     r"^(gpui.*|iced.*|wgpu.*|winit|slint.*|egui.*|eframe|xilem.*|masonry.*|freya.*|dioxus.*"
@@ -126,7 +126,7 @@ def main():
     checked = 0
     for crate in CRATES:
         # scripts/test-policy.sh runs this against throwaway workspaces that hold only one
-        # of the two, with a bad dependency added.
+        # of them, with a bad dependency added.
         if crate not in members:
             print(f"{crate}: not a member of {args.manifest_path}, skipped")
             continue
