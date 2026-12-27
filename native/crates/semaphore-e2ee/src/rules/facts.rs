@@ -68,10 +68,6 @@ pub(crate) struct HeaderData {
     /// Per member, the head of their list as the writer knows it.
     pub heads: BTreeMap<Id, Head>,
     pub record: Point,
-    /// Its message is the newest in the chat.
-    pub newest: bool,
-    /// The time of the message, the server's.
-    pub at: u64,
 }
 
 /// What the handover note says, and what is written into one.
@@ -128,9 +124,8 @@ impl ListFact {
 }
 
 impl HeaderFact {
-    /// `with` is the other person of the chat, `newest` whether the header's message is the
-    /// newest there, `at` its time.
-    pub fn of(header: &crate::Header, with: UserId, newest: bool, at: u64) -> Self {
+    /// `with` is the other person of the chat.
+    pub fn of(header: &crate::Header, with: UserId) -> Self {
         let (number, hash) = header.record();
         Self(HeaderData {
             chat: text(&header.chat()),
@@ -146,8 +141,6 @@ impl HeaderFact {
                 number: number.into(),
                 hash: text(&hash),
             },
-            newest,
-            at,
         })
     }
 }

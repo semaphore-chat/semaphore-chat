@@ -310,7 +310,7 @@ fn a_header_with_a_head_not_known_yet() {
     );
     let header = read(&bytes, true).unwrap();
     assert!(header.head_unknown());
-    let fact = HeaderFact::of(&header, pat, true, 5);
+    let fact = HeaderFact::of(&header, pat);
     assert_eq!(fact.0.user, facts::text(&pat));
     assert_eq!(fact.0.record.number, 1);
     assert_eq!(fact.0.heads[&facts::text(&pat)], longer.head().into());

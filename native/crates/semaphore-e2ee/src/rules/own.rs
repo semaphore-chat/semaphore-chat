@@ -4,8 +4,8 @@
 use super::cap;
 use super::off;
 use super::{
-    Action, Answer, BAD_SEAL_TRIES, ConsentFact, Id, List, MAX_BAD_KEYS, MAX_LISTS, MAX_NUMBER,
-    MAX_REMOVING, Mark, Note, Removal, State, Status, Tell, bump,
+    Action, Answer, BAD_SEAL_TRIES, ConsentFact, Id, List, MAX_BAD_KEYS, MAX_LISTS, MAX_REMOVING,
+    Mark, Note, Removing, State, Status, Tell, bump,
 };
 use crate::{Kind, Role};
 
@@ -40,11 +40,29 @@ impl State {
     fn being_removed(&mut self, device: &str, list: &List) {
         if list.active().contains_key(device)
             && device != self.own.device
-            && !self.own.removing.iter().any(|d| d == device)
+            && !self.removing_from(device, list.generation)
             && self.own.removing.len() < cap(MAX_REMOVING)
         {
-            self.own.removing.push(device.to_owned());
+            self.own.removing.push(Removing {
+                device: device.to_owned(),
+                generation: list.generation,
+            });
         }
+    }
+
+    /// Whether this device is being removed from the list of that generation. A list started
+    /// over has its own say, unless the switch says otherwise.
+    fn removing_from(&self, device: &str, generation: u64) -> bool {
+        self.own.removing.iter().any(|removing| {
+            removing.device == device
+                && (removing.generation == generation || off("removing_of_its_generation"))
+        })
+    }
+
+    /// The same, for the list gone by.
+    pub(super) fn is_removing(&self, device: &str) -> bool {
+        self.mine()
+            .is_some_and(|list| self.removing_from(device, list.generation))
     }
 
     /// The table "Stand". `before` is the list gone by before this event, `over` whether it was
@@ -52,6 +70,7 @@ impl State {
     pub(super) fn stand(
         &mut self,
         before: Option<List>,
+        held: &[List],
         over: bool,
         none: bool,
         now: u64,
@@ -62,18 +81,21 @@ impl State {
         let taken = self.own.removing.clone();
         if let Some(list) = &list {
             for entry in &list.entries {
-                let new = before
-                    .as_ref()
-                    .is_none_or(|old| !old.entries.iter().any(|o| o.hash == entry.hash));
+                // New here: on no list that was accepted before this.
+                let new = !held
+                    .iter()
+                    .any(|old| old.entries.iter().any(|o| o.hash == entry.hash));
                 if entry.kind == Kind::Add
                     && new
-                    && self.own.removing.contains(&entry.by)
+                    && self.is_removing(&entry.by)
                     && !off("let_in_by_removed")
                 {
                     self.being_removed(&entry.device, list);
                 }
             }
-            // A removal on another branch of the same list is not lost.
+            // A removal on another branch of the same list is not lost, if a device that could
+            // sign it here made it.
+            let active = list.active();
             let gone: Vec<Id> = self
                 .people
                 .get(&self.own.user)
@@ -85,15 +107,24 @@ impl State {
                 .filter(|other| other.generation == list.generation)
                 .flat_map(|other| &other.entries)
                 .filter(|entry| entry.kind == Kind::Remove)
+                .filter(|entry| {
+                    off("fork_removal_signer")
+                        || active.contains_key(entry.by.as_str()) && !self.is_removing(&entry.by)
+                })
                 .map(|entry| entry.device.clone())
                 .collect();
             for device in gone.into_iter().filter(|_| !off("removal_over_fork")) {
                 self.being_removed(&device, list);
             }
-            let active = list.active();
-            self.own
-                .removing
-                .retain(|device| active.contains_key(device.as_str()));
+            // Done only once a list of that generation shows the device removed.
+            self.own.removing.retain(|removing| {
+                if off("removal_kept_by_generation") {
+                    return active.contains_key(removing.device.as_str());
+                }
+                removing.generation != list.generation
+                    || !list.names(&removing.device)
+                    || active.contains_key(removing.device.as_str())
+            });
         }
         let me = self.own.device.clone();
         let entry = list
@@ -119,10 +150,17 @@ impl State {
                         .is_some_and(|list| list.generation >= starting)
                 {
                     self.own.starting = None;
-                    if active {
+                    let started = list
+                        .as_ref()
+                        .and_then(|list| list.entries.first())
+                        .is_some_and(|first| first.device == me);
+                    if active && (started || off("starting_ends_on_own_list")) {
                         // On the list this device started, nothing from before is left.
-                        self.own.contradicted.clear();
+                        let user = self.own.user.clone();
+                        self.person_entry(&user).claims_over = false;
                         self.own.status = Status::Listed;
+                    } else if !off("starting_ends_on_own_list") {
+                        self.stop();
                     }
                 }
                 if self.own.status != Status::Unstarted || self.own.starting.is_some() {
@@ -181,7 +219,11 @@ impl State {
                             .iter()
                             .rev()
                             .find(|entry| entry.device == me)
-                            .is_some_and(|entry| taken.contains(&entry.by))
+                            .is_some_and(|entry| {
+                                taken.iter().any(|r| {
+                                    r.device == entry.by && r.generation == list.generation
+                                })
+                            })
                     });
                 if over {
                     self.stop();
@@ -190,11 +232,12 @@ impl State {
                     let user = self.own.user.clone();
                     let person = self.person_entry(&user);
                     person.restarts = bump(person.restarts);
+                    person.claims_over |= !off("removed_by_removing_is_doubt");
                     self.stop();
                 } else if removed {
                     self.leave(false);
                 } else if let Some(list) = list {
-                    self.still_listed(before, &list, now);
+                    self.still_listed(before, &list);
                 }
             }
             Status::Stopped | Status::Removed => {}
@@ -208,23 +251,15 @@ impl State {
     }
 
     /// The last row of "Stand": what the new entries of my list ask of a listed device.
-    fn still_listed(&mut self, before: Option<List>, list: &List, now: u64) {
+    fn still_listed(&mut self, before: Option<List>, list: &List) {
         if self.own.awaits_note {
             self.task(Action::FetchNote);
         }
         let active = list.active();
         if let Some(before) = before.filter(|before| before.generation == list.generation) {
-            for (entry, number) in list.entries.iter().zip(1u64..).skip(before.entries.len()) {
+            for entry in list.entries.iter().skip(before.entries.len()) {
                 let device = entry.device.clone();
                 let here = active.contains_key(device.as_str());
-                if entry.kind == Kind::Remove {
-                    self.own.removal = Some(Removal {
-                        generation: list.generation,
-                        number,
-                        at: now.min(MAX_NUMBER),
-                        hinted: Vec::new(),
-                    });
-                }
                 if entry.kind == Kind::Add && entry.by == self.own.device && here {
                     if entry.role == Role::App {
                         let history = self.own.adding.get(&device) == Some(&true);
@@ -255,27 +290,16 @@ impl State {
         });
     }
 
-    /// What was contradicted while this device was not listed: a head the list gone by holds
-    /// was not contradicted after all, any other stops this device now that it is listed.
-    pub(super) fn remembered(&mut self) {
-        if let Some(list) = self.mine().cloned() {
-            self.own.contradicted.retain(|head| !list.contains(head));
-        }
-        if self.own.status == Status::Listed && !self.own.contradicted.is_empty() {
-            self.stop();
-        }
-    }
-
-    /// "Stop": the list was started over elsewhere.
+    /// "Stop": the list was started over elsewhere, or my devices don't agree about it.
     pub(super) fn stop(&mut self) {
         self.own.status = Status::Stopped;
-        self.own.contradicted.clear();
         self.own.adding.clear();
+        // New keys asked for before this was seen are no answer to it.
         self.drop_tasks(|action| {
             matches!(
                 action,
                 Action::SealHistory { .. } | Action::WriteNote { .. }
-            )
+            ) || *action == Action::NewKeys { keep_old: true } && !off("stopped_stays_stopped")
         });
         self.drop_pending_off();
     }
@@ -306,7 +330,14 @@ impl State {
     pub(super) fn keys_made(&mut self, device: Id, seal: Mark) {
         self.own.device = device;
         self.own.seal = seal;
-        self.own.status = Status::Unstarted;
+        // Keys that nothing asked for any more don't end a stop.
+        let asked = self
+            .todo
+            .iter()
+            .any(|task| matches!(task.action, Action::NewKeys { .. }));
+        if self.own.status != Status::Stopped || asked || off("stopped_stays_stopped") {
+            self.own.status = Status::Unstarted;
+        }
         self.own.awaits_note = false;
         self.own.adding.clear();
         if !off("bad_seals_cleared") {
@@ -401,11 +432,16 @@ impl State {
             return Answer::SessionOnly;
         }
         if active {
-            if self.own.removing.contains(&device) || self.own.removing.len() >= cap(MAX_REMOVING) {
+            if self.is_removing(&device) || self.own.removing.len() >= cap(MAX_REMOVING) {
                 return Answer::None;
             }
-            if !off("removal_remembered") {
-                self.own.removing.push(device.clone());
+            if !off("removal_remembered")
+                && let Some(generation) = self.mine().map(|list| list.generation)
+            {
+                self.own.removing.push(Removing {
+                    device: device.clone(),
+                    generation,
+                });
             }
         }
         self.task(Action::EndSession { device });
@@ -451,6 +487,18 @@ impl State {
         if !proven {
             return Answer::NeedsProof { warn: sealed };
         }
+        // A second tap while the first list is on its way changes nothing.
+        let making_keys = self
+            .todo
+            .iter()
+            .any(|task| matches!(task.action, Action::NewKeys { .. }));
+        if self.own.starting.is_some() && !making_keys && !off("start_over_once") {
+            return Answer::None;
+        }
+        // A list made now could be older than the one everybody has.
+        if now > clock.saturating_add(DAY) && !off("clock_wrong") {
+            return Answer::ClockWrong;
+        }
         let user = self.own.user.clone();
         // A generation more than a day ahead of the clock does not count.
         let highest = self
@@ -468,7 +516,7 @@ impl State {
         let person = self.person_entry(&user);
         person.claims.clear();
         person.claims_over = false;
-        self.own.contradicted.clear();
+        self.own.removing.clear();
         self.own.status = Status::Unstarted;
         self.own.adding.clear();
         self.task(Action::NewKeys { keep_old: true });
@@ -593,11 +641,18 @@ impl State {
             {
                 continue;
             }
+            let earlier = newest
+                .as_ref()
+                .is_some_and(|list| head.generation < list.generation);
             if newest.is_some_and(|list| !head.after(&list.head())) {
                 person.wanted.push(head.clone());
                 keep_newest(&mut person.wanted);
-                let me = self.own.user.clone();
-                self.contradiction(&user, &head, &me);
+                if earlier {
+                    self.older_named(&user);
+                } else {
+                    let me = self.own.user.clone();
+                    self.contradiction(&user, &head, &me);
+                }
             } else {
                 let me = self.own.user.clone();
                 self.claim(&user, &head, &me);

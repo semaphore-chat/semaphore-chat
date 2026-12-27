@@ -244,7 +244,7 @@ fn expand(
                         Event::TapWriteReadable {
                             chat: "c".into(),
                             with: "pat".into(),
-                            record: record.clone(),
+                            record: Some(record.clone()),
                         },
                     );
                 });

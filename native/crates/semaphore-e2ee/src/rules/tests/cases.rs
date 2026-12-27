@@ -179,7 +179,7 @@ const ROWS: [(&str, &str); 7] = [
         "BadList | a | b | c | d | e | f | g | gen | h | h fork | step 1 | step 3 grows | \
          step 3 ignored | step 3 wanted | step 4 contradicted | step 4 known | step 4 \
          stays | step 5 dropped | step 5 entries | step 5 list | step 5 proof | step 6 | \
-         step 7 | take as newest | step 4 kept | step 4 same head again | step 4 seventeenth | step 6 once | step 4 sixteen | step 4 claims over | \
+         step 7 | take as newest | step 4 kept | step 4 same head again | step 4 seventeenth | step 4 sixteen | step 4 claims over | \
          step 4 remembered",
     ),
     (
@@ -187,8 +187,7 @@ const ROWS: [(&str, &str); 7] = [
         "note after | note awaited | note chats | note neither | note no list | note on \
          it | step 1 device | step 1 number | step 2 after | step 2 claim stays | step 2 \
          fork | step 2 fork mine | step 2 older | step 3 | step 4 | step 4 held | step 4 \
-         named | step 4 other hash | step 5 mine | step 5 theirs | step 6 | step 6 grace \
-         | step 6 newest | step 6 once | writing | writing lists | note unknown chat | step 2 record | step 5 friend | step 5 later generation",
+         named | step 4 other hash | step 5 mine | step 5 theirs | writing | writing lists | note unknown chat | step 2 record | step 5 friend | step 5 later generation",
     ),
     (
         "2.6",

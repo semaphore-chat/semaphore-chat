@@ -133,8 +133,6 @@ fn header(state: &mut State, user: &str, device: &str, heads: (Head, Head), reco
         device: device.into(),
         heads: [("me".to_owned(), heads.0), ("pat".to_owned(), heads.1)].into(),
         record,
-        newest: true,
-        at: 5000,
     });
     let _ = step(state, Event::Header(fact));
 }

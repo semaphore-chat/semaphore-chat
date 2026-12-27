@@ -199,6 +199,8 @@ struct World {
     let_by: HashMap<String, String>,
     /// Devices a person asked to remove, per account.
     removal_asked: BTreeSet<(usize, String)>,
+    /// Who let in each device.
+    adders: HashMap<String, String>,
     /// Generations an honest device started.
     honest_starts: BTreeSet<(usize, u64)>,
     /// Branches of lists that taken devices made.
@@ -386,6 +388,9 @@ impl World {
             added.insert(entry.device.clone());
         }
         self.taken_in.insert(entry.hash.clone(), added);
+        if entry.kind == Kind::Add {
+            self.adders.insert(entry.device.clone(), entry.by.clone());
+        }
         if entry.kind == Kind::Add && made_up(&entry.device) {
             self.let_by.insert(entry.device.clone(), entry.by.clone());
         }
@@ -443,8 +448,15 @@ impl World {
                 .people
                 .get(USERS[user])
                 .is_some_and(|p| p.lists.iter().any(|l| l.contains(&head)));
+            let me = self.user_of(i);
+            let device = self.state(i).own.device.clone();
             match self.gone_by(i, user) {
                 Some(list) if list.contains(&head) => {}
+                // A new generation is somebody starting over: what was named before says
+                // nothing about it. The line, or my own tap, answers for that.
+                Some(list)
+                    if list.generation > head.generation
+                        && (user != me || list.entries[0].device == device) => {}
                 Some(list)
                     if !head.after(&list.head()) || shown && head.generation == list.generation =>
                 {
@@ -504,6 +516,12 @@ impl World {
         if active == Some(false) {
             return;
         }
+        let current = person.newest().is_some_and(|newest| {
+            person.lists.iter().any(|l| {
+                (l.generation > newest.generation || l == newest)
+                    && l.active().contains_key(header.device.as_str())
+            })
+        });
         let top = person.newest().map(|l| l.generation);
         let held = state
             .chats
@@ -523,6 +541,9 @@ impl World {
             mine.extend(header.heads.get(USERS[me]).cloned());
         }
         if !honest {
+            return;
+        }
+        if !current {
             return;
         }
         if active == Some(true) {
@@ -810,7 +831,7 @@ impl World {
                     .is_some_and(|old| list.generation > old.generation)
                     && self.honest_starts.contains(&(me, list.generation))
             });
-            self.devices[i].witness.lied = !newer;
+            self.devices[i].witness.lied = self.lie && !newer;
             self.count("stopped");
         }
         let state = &self.devices[i].state;
@@ -911,6 +932,9 @@ impl World {
                     }) =>
                 {
                     witness.starting = None;
+                    // Starting over ends the doubt about the lists before it.
+                    witness.forked[me] = None;
+                    witness.button[me] = self.seq;
                     None
                 }
                 Status::Listed => Some("listed on another list after Start over"),
@@ -958,7 +982,10 @@ impl World {
             for entry in &list.entries {
                 if entry.kind == Kind::Add
                     && !known.contains(entry.hash.as_str())
-                    && witness.removed.contains_key(&entry.by)
+                    && witness
+                        .removed
+                        .get(&entry.by)
+                        .is_some_and(|(generation, _)| *generation == list.generation)
                     && active.contains_key(entry.by.as_str())
                     && live.contains_key(entry.device.as_str())
                     && entry.device != state.own.device
@@ -1293,8 +1320,6 @@ impl World {
             device: self.state(j).own.device.clone(),
             heads,
             record,
-            newest: false,
-            at: self.now,
         });
         let _ = self.ev(i, Event::Header(fact));
     }
@@ -1330,8 +1355,6 @@ impl World {
                 (USERS[friend].to_owned(), head_of(&theirs)),
             ]),
             record,
-            newest: false,
-            at: self.now,
         });
         let _ = self.ev(i, Event::Header(fact));
     }
@@ -1358,8 +1381,6 @@ impl World {
                 (USERS[other_of].to_owned(), theirs),
             ]),
             record,
-            newest: false,
-            at: self.now,
         });
         let _ = self.ev(i, Event::Header(fact));
     }
@@ -1586,8 +1607,6 @@ impl World {
             device: self.state(j).own.device.clone(),
             heads,
             record,
-            newest: false,
-            at: self.now,
         });
         let _ = self.ev(i, Event::Header(fact));
     }
@@ -1694,8 +1713,6 @@ impl World {
                 device: by.clone(),
                 heads,
                 record,
-                newest: false,
-                at: self.now,
             });
             let _ = self.ev(i, Event::Header(fact));
         }
@@ -1771,15 +1788,10 @@ impl World {
             if self.removal_asked.contains(&(user, at.clone())) {
                 return;
             }
-            let by = self.server.lists[user]
-                .values()
-                .flat_map(|list| &list.entries)
-                .find(|e| e.kind == Kind::Add && e.device == at)
-                .map(|e| e.by.clone());
-            let Some(by) = by else {
+            let Some(by) = self.adders.get(&at) else {
                 break;
             };
-            at = by;
+            at = by.clone();
         }
         self.bad("an honest device removed another that no person asked to remove");
     }
@@ -1980,8 +1992,6 @@ impl World {
             device: key.device.clone(),
             heads: key.heads.clone(),
             record: key.record.clone(),
-            newest: self.rng.chance(50),
-            at: self.now - self.rng.below(1000) as u64,
         });
         let _ = self.ev(i, Event::Header(fact));
     }
@@ -2224,7 +2234,9 @@ impl World {
                         key.seals.insert(device.clone());
                     }
                 }
-                if sealed && self.devices[i].witness.removed.contains_key(&device) {
+                let removed_here = self.devices[i].witness.removed.get(&device);
+                let generation = self.gone_by(i, user).map(|list| list.generation);
+                if sealed && removed_here.map(|(of, _)| *of) == generation && generation.is_some() {
                     self.bad("history sealed to a removed device");
                 }
                 if sealed && self.devices[i].witness.forked[user].is_some() {
@@ -2738,7 +2750,7 @@ impl World {
             Event::TapWriteReadable {
                 chat: CHATS[chat].0.into(),
                 with: USERS[with].into(),
-                record,
+                record: Some(record),
             },
         );
     }
@@ -2760,6 +2772,18 @@ impl World {
                 let u = USERS.iter().position(|name| name == user).unwrap();
                 let screen = self.use_screen(i, u, message);
                 self.use_server(i, screen);
+            }
+            Some(Blocked::FinishingSetup) => {
+                self.devices[i].witness.encrypted[chat] = None;
+                self.devices[i].witness.pressed_on[chat] = false;
+                let _ = self.ev(
+                    i,
+                    Event::TapWriteReadable {
+                        chat: CHATS[chat].0.into(),
+                        with: USERS[with].into(),
+                        record: None,
+                    },
+                );
             }
             Some(Blocked::NoRecord) => {
                 self.turn(i, chat, true);
@@ -3074,7 +3098,12 @@ impl World {
                 }
             }
             34 => {
-                let _ = self.ev(i, Event::TapThatWasMe);
+                if self.state(i).stopped_by() == Some(StoppedBy::Forked) {
+                    let screen = self.use_screen(i, user, "");
+                    self.use_server(i, screen);
+                } else {
+                    let _ = self.ev(i, Event::TapThatWasMe);
+                }
             }
             35 => {
                 let devices: Vec<String> = self
@@ -3296,6 +3325,12 @@ impl World {
                             now: self.now,
                             clock: self.now,
                         }
+                    } else if self.state(i).stopped_by() == Some(StoppedBy::Forked) {
+                        let screen = self.use_screen(i, self.user_of(i), "");
+                        self.count("tap to come free: stopped");
+                        self.use_server(i, screen);
+                        self.knock(i, 100);
+                        continue;
                     } else {
                         Event::TapThatWasMe
                     };
@@ -3450,6 +3485,7 @@ fn run(
         taken_in: HashMap::new(),
         let_by: HashMap::new(),
         removal_asked: BTreeSet::new(),
+        adders: HashMap::new(),
         honest_starts: BTreeSet::new(),
         branches: Vec::new(),
         asked: HashSet::new(),

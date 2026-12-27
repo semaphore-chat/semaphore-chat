@@ -306,7 +306,7 @@ fn p10_old_question_is_not_answered() {
         Event::TapWriteReadable {
             chat: "c".into(),
             with: "pat".into(),
-            record: point(2, "r2"),
+            record: Some(point(2, "r2")),
         },
     );
     assert_eq!(answer, Answer::Stale);
@@ -358,42 +358,6 @@ fn p13_turn_on_then_write() {
     );
     write(&mut s, "m");
     assert_eq!(gate(&mut s, "m", 2000), Gate::Blocked(Blocked::TurningOn));
-}
-
-#[test]
-fn p14_hint_with_a_fast_clock() {
-    let mut s = ready();
-    let gone = plus(&mine(), entry("x", Kind::Remove, "d2", "d1"));
-    let _ = step(
-        &mut s,
-        Event::Lists {
-            user: "me".into(),
-            lists: vec![gone],
-            now: 10_000,
-            clock: 10_000 + 86_400,
-        },
-    );
-    let fact = HeaderFact(facts::HeaderData {
-        chat: "c".into(),
-        with: "pat".into(),
-        user: "pat".into(),
-        device: "p1".into(),
-        heads: [
-            ("me".to_owned(), head(10, 2, "a2")),
-            ("pat".to_owned(), pats().head()),
-        ]
-        .into(),
-        record: point(1, "r1"),
-        newest: true,
-        at: 10_000 + 3600,
-    });
-    let _ = step(&mut s, Event::Header(fact));
-    assert!(actions(&s).iter().any(|a| matches!(
-        a,
-        Action::Tell {
-            what: Tell::RemovedHint { .. }
-        }
-    )));
 }
 
 #[test]
@@ -830,9 +794,9 @@ fn p39_bad_keys_past_the_limit() {
     assert_eq!(s.opening("k1000", found), Opening::Damaged);
 }
 
-/// One line for one list gone by, however often its head was named.
+/// Another branch of a list is doubt: held until the button, which writes the line.
 #[test]
-fn p40_one_line_for_one_list() {
+fn p40_another_branch_has_a_line_only_from_the_button() {
     let mut s = ready();
     let real = list(20, vec![entry("g1", crate::Kind::First, "p1", "p1")]);
     let real = plus(&real, entry("g2b", crate::Kind::Add, "p3", "p1"));
@@ -840,7 +804,18 @@ fn p40_one_line_for_one_list() {
         let heads = (mine().head(), real.head());
         header(&mut s, "pat", "p1", heads, point(1, "r1"));
     }
-    lists(&mut s, "pat", vec![real]);
+    lists(&mut s, "pat", vec![real.clone()]);
+    assert_eq!(lines(&s), 0);
+    assert!(s.person("pat").unwrap().claims_over);
+    let button = Event::TapUseServerDevices {
+        user: "pat".into(),
+        head: Some(real.head()),
+        claims: vec![],
+        claims_over: true,
+        offered: None,
+        message: None,
+    };
+    assert_eq!(step(&mut s, button), Answer::None);
     assert_eq!(lines(&s), 1);
 }
 

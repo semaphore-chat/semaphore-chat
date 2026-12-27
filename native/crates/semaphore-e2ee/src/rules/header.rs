@@ -2,14 +2,11 @@
 
 use super::facts::HeaderData;
 use super::off;
-use super::{Action, Point, State, Tell};
+use super::{Action, Point, State};
 use crate::Role;
 
-/// How long after this device learned of a removal a message may still name the list before it.
-const REMOVAL_GRACE: u64 = 5 * 60;
-
 impl State {
-    /// 2.5, `Header`, steps 1 to 6.
+    /// 2.5, `Header`, steps 1 to 5.
     pub(super) fn header(&mut self, header: HeaderData) {
         let Some(person) = self.people.get(&header.user) else {
             return;
@@ -21,13 +18,25 @@ impl State {
         if !named || header.record.number == 0 {
             return;
         }
+        // A device that is not active on the list gone by counts for its record, not for heads.
+        // One on an accepted list of a later generation is not left behind.
+        let current = person.newest().is_some_and(|newest| {
+            newest.app_active(&header.device)
+                || person.lists.iter().any(|list| {
+                    list.generation > newest.generation
+                        && list.app_active(&header.device)
+                        && !off("later_device_names_heads")
+                })
+        }) || off("heads_only_from_active");
         // Step 2: the writer's own head. The record is taken before this step can end.
         let Some(list) = person.lists.iter().find(|list| list.contains(&own_head)) else {
             if !off("record_before_end") {
                 self.chat_entry(&header.chat, &header.with);
                 self.named_record(&header.chat, &header.record);
             }
-            self.heard(&header.user, &own_head, &header.user);
+            if current {
+                self.heard(&header.user, &own_head, &header.user);
+            }
             return;
         };
         // Step 3.
@@ -42,7 +51,7 @@ impl State {
         self.chat_entry(&header.chat, &header.with);
         self.named_record(&header.chat, &header.record);
         // Step 5: both heads.
-        for (user, head) in &header.heads {
+        for (user, head) in header.heads.iter().filter(|_| current) {
             if off("both_heads") && *user != header.user {
                 continue;
             }
@@ -54,23 +63,6 @@ impl State {
                 continue;
             }
             self.heard(user, head, &header.user);
-        }
-        // Step 6: the hint.
-        let me = &self.own.user;
-        let Some(removal) = &mut self.own.removal else {
-            return;
-        };
-        let before_removal = header.heads.get(me).is_some_and(|head| {
-            head.generation == removal.generation && head.number < removal.number
-        });
-        if header.user != *me
-            && header.newest
-            && before_removal
-            && header.at > removal.at.saturating_add(REMOVAL_GRACE)
-            && !removal.hinted.contains(&header.chat)
-        {
-            removal.hinted.push(header.chat.clone());
-            self.tell(Tell::RemovedHint { chat: header.chat });
         }
     }
 

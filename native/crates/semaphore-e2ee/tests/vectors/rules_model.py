@@ -128,7 +128,7 @@ def generation(highest, now, clock):
 
 def new_person():
     return {"lists": [], "restarts": 0, "claims": [], "claims_over": False,
-            "contradicted": [], "told": None,
+            "contradicted": [],
             "wanted": [], "offered": None, "too_new": False}
 
 
@@ -142,8 +142,7 @@ def new_state(user="me", device="d1", seal=None):
         "v": STATE_VERSION, "saves": 0, "next_task": 1,
         "own": {"user": user, "device": device, "seal": seal or "s-" + device,
                 "status": "unstarted", "unreadable": False, "awaits_note": False,
-                "starting": None, "removing": [], "adding": {}, "removal": None,
-                "contradicted": [], "bad_seals": {}},
+                "starting": None, "removing": [], "adding": {}, "bad_seals": {}},
         "people": {}, "chats": {}, "outbox": {}, "keys": {}, "todo": [],
     }
 
@@ -151,11 +150,12 @@ def new_state(user="me", device="d1", seal=None):
 SHAPE = {
     "state": ["v", "saves", "next_task", "own", "people", "chats", "outbox", "keys", "todo"],
     "own": ["user", "device", "seal", "status", "unreadable", "awaits_note", "starting",
-            "removing", "adding", "removal", "contradicted", "bad_seals"],
-    "person": ["lists", "restarts", "claims", "claims_over", "contradicted", "told", "wanted",
+            "removing", "adding", "bad_seals"],
+    "person": ["lists", "restarts", "claims", "claims_over", "contradicted", "wanted",
                "offered",
                "too_new"],
     "claim": ["head", "by"],
+    "removing": ["device", "generation"],
     "chat": ["with", "records", "named", "was_on", "let_go", "rest", "turning"],
     "draft": ["chat", "encrypted", "seen", "rounds"],
     "key": ["key", "record", "heads", "uses", "made_at", "stale"],
@@ -194,6 +194,7 @@ def load(value):
     numbers(value)
     s = shape(value, "state")
     s["own"] = shape(s["own"], "own")
+    s["own"]["removing"] = [shape(r, "removing") for r in s["own"]["removing"]]
     s["people"] = {u: shape(p, "person") for u, p in s["people"].items()}
     for p in s["people"].values():
         p["lists"] = [shape(lst, "list") for lst in p["lists"]]
@@ -255,6 +256,26 @@ class Rules:
     def vouches(self):
         return self.readable_keys() and not self.claimed_me()
 
+    def removing_from(self, device, generation_):
+        """Being removed from the list of that generation."""
+        return {"device": device, "generation": generation_} in self.own["removing"]
+
+    def is_removing(self, device):
+        lst = self.mine()
+        return bool(lst) and self.removing_from(device, lst["generation"])
+
+    def removing_active(self):
+        """Those being removed that are still on the list gone by."""
+        lst = self.mine()
+        live = active(lst) if lst else {}
+        return [r["device"] for r in self.own["removing"]
+                if self.is_removing(r["device"]) and r["device"] in live]
+
+    def finishing(self, c):
+        """A device that waits for its note and knows nothing about this chat."""
+        return bool(self.own["awaits_note"] and not c["was_on"] and not c["let_go"]
+                    and not c["records"])
+
     # ---- what is computed
     def counts(self, record):
         if record["kind"] == "on":
@@ -289,7 +310,7 @@ class Rules:
     def goals(self):
         own, todo = self.own, []
         if self.readable_keys():
-            todo += [("remove_entry", {"device": d}) for d in own["removing"]]
+            todo += [("remove_entry", {"device": d}) for d in self.removing_active()]
             if self.vouches():
                 todo += [("add_entry", {"device": d}) for d in sorted(own["adding"])]
             for cid, c in sorted(self.s["chats"].items()):
@@ -324,6 +345,7 @@ class Rules:
         server = sorted((copy.deepcopy(x) for x in lists if x["entries"]),
                         key=lambda x: x["generation"])
         over, accepted = False, len(p["lists"])
+        held, own_start = list(p["lists"]), False
         if server:
             p["too_new"] = False
         if not server:
@@ -339,7 +361,7 @@ class Rules:
                             and x["entries"][0]["device"] == own["device"]), None)
             if started:
                 self.replace(p, started)
-                over = True
+                over, own_start = True, True
                 server = [x for x in server if x != started] + [started]
             elif top["generation"] < known["generation"]:
                 if mine and own["status"] in ("unstarted", "waiting") and own["starting"] is None:
@@ -362,26 +384,32 @@ class Rules:
                 elif any(contains(lst, h) for h in p["wanted"]) and not knows(p, head_of(lst)):
                     p["lists"].insert(len(p["lists"]) - 1, lst)
             self.trim(p)
-        contradicted = self.settle(p)
+        new = newest(p)
+        # Two branches of one generation are doubt, whoever's list it is.
+        if over and not own_start and any(
+                old["generation"] == new["generation"]
+                and not contains(new, head_of(old)) and not contains(old, head_of(new))
+                for old in held):
+            p["claims_over"] = True
+        started_over = (not mine and over
+                        and new["generation"] != (before["generation"] if before else None))
+        contradicted, older = self.settle(p, mine)
         if mine and server:
             self.drop(lambda a: a["type"] == "start_list" and not a["proof"])
         self.hand_back(user, p, server)
         for claim in contradicted:
             self.contradict(user, claim["head"], claim["by"])
-        if over and not mine:
-            # A list that follows a head already counted is no new line.
-            lst = newest(p)
-            if any(contains(lst, c["head"]) for c in p["contradicted"]):
-                p["told"] = head_of(lst)
-            else:
-                self.line(user)
+        if started_over:
+            # A new generation always has its line.
+            self.line(user)
+        elif older and before is None:
+            self.older_named(user)
         if before != newest(p) or len(p["lists"]) != accepted:
             for cid, c in sorted(self.s["chats"].items()):
                 if c["rest"] and user in (own["user"], c["with"]):
                     self.task("fetch_records", chat=cid)
         if mine:
-            self.stand(before, over, not server, now, clock)
-            self.remembered()
+            self.stand(before, held, over, not server, now, clock)
 
     def hand_back(self, user, p, server):
         mine, own = user == self.own["user"], self.own
@@ -421,21 +449,25 @@ class Rules:
         p["restarts"] = min(p["restarts"] + 1, MAX)
         self.trim(p)
 
-    def settle(self, p):
+    def settle(self, p, mine):
         """For each claimed head: on the newest list it is done; known elsewhere, or not after the
         newest head, it is contradicted (given back); else it stays. One of a later generation
-        than the list gone by stays claimed."""
+        than the list gone by stays claimed. A friend's of an earlier one is no doubt: they
+        started over since, and it is dropped."""
         lst = newest(p)
-        kept, contradicted = [], []
+        kept, contradicted, older = [], [], False
         for claim in p["claims"]:
             h = claim["head"]
             if lst and contains(lst, h):
+                continue
+            if lst and h["generation"] < lst["generation"] and not mine:
+                older = True
                 continue
             later = bool(lst) and h["generation"] > lst["generation"]
             passed = bool(lst) and not after(h, head_of(lst))
             (contradicted if not later and (knows(p, h) or passed) else kept).append(claim)
         p["claims"] = kept
-        return contradicted
+        return contradicted, older
 
     def heard(self, user, h, by):
         """Somebody named this head."""
@@ -473,50 +505,54 @@ class Rules:
                 return False
         p["contradicted"] = (p["contradicted"] + [{"head": dict(h), "by": by}])[-CAP_HEADS:]
         p["restarts"] = min(p["restarts"] + 1, MAX)
-        if not mine:
-            self.line(user)
-        elif by_me:
+        # Another branch: doubt, which only the button ends.
+        p["claims_over"] = True
+        if mine and by_me:
             if self.own["status"] == "listed":
                 self.stop()
-            else:
-                # Remembered until this device is listed.
-                self.own["contradicted"] = (self.own["contradicted"] + [dict(h)])[-CAP_HEADS:]
-        else:
+        elif mine:
             self.tell("own_devices_questioned", by=by)
         return True
 
-    def line(self, user, always=False):
-        """"Started over", once for each list gone by."""
+    def older_named(self, user):
+        """A friend's list of an earlier generation than the one gone by was named."""
         p = self.person(user)
-        lst = newest(p)
-        if not always and p["told"] and lst and contains(lst, p["told"]):
-            return
-        p["told"] = head_of(lst) if lst else None
-        self.tell("started_over", user=user, count=p["restarts"])
+        p["restarts"] = min(p["restarts"] + 1, MAX)
+        self.line(user)
+
+    def line(self, user):
+        self.tell("started_over", user=user, count=self.person(user)["restarts"])
 
     # ---- where my own list leaves this device
-    def stand(self, before, over, none, now, clock):
+    def stand(self, before, held, over, none, now, clock):
         own, lst = self.own, self.mine()
         me = own["device"]
-        removing = list(own["removing"])
+        taken = copy.deepcopy(own["removing"])
         if lst:
             live = active(lst)
+            generation_ = lst["generation"]
 
             def being_removed(d):
-                if (d in live and d != me and d not in own["removing"]
+                if (d in live and d != me and not self.removing_from(d, generation_)
                         and len(own["removing"]) < CAP_REMOVING):
-                    own["removing"].append(d)
+                    own["removing"].append({"device": d, "generation": generation_})
 
-            old = [e["hash"] for e in before["entries"]] if before else []
+            # What a device being removed let in, new here: on no list accepted before.
+            old = [e["hash"] for o in held for e in o["entries"]]
             for x in lst["entries"]:
-                if x["kind"] == "add" and x["by"] in own["removing"] and x["hash"] not in old:
+                if x["kind"] == "add" and x["hash"] not in old and self.is_removing(x["by"]):
                     being_removed(x["device"])
-            for o in self.person(own["user"])["lists"][:-1]:
-                if o["generation"] == lst["generation"]:
-                    for x in o["entries"]:
-                        if x["kind"] == "remove":
-                            being_removed(x["device"])
-            own["removing"] = [d for d in own["removing"] if d in live]
+            # A removal on another branch of the same list, if its signer could sign it here.
+            gone = [x["device"]
+                    for o in self.person(own["user"])["lists"][:-1]
+                    if o["generation"] == generation_
+                    for x in o["entries"]
+                    if x["kind"] == "remove" and x["by"] in live and not self.is_removing(x["by"])]
+            for d in gone:
+                being_removed(d)
+            own["removing"] = [r for r in own["removing"]
+                               if r["generation"] != generation_ or not names(lst, r["device"])
+                               or r["device"] in live]
         entry = active(lst).get(me) if lst else None
         act = entry is not None and entry["seal"] == own["seal"]
         removed = lst is not None and entry is None and names(lst, me)
@@ -527,10 +563,12 @@ class Rules:
                 return
             if own["starting"] is not None and lst and lst["generation"] >= own["starting"]:
                 own["starting"] = None
-                if act:
+                if act and lst["entries"][0]["device"] == me:
                     # On the list this device started, nothing from before is left.
-                    own["contradicted"] = []
+                    self.person(own["user"])["claims_over"] = False
                     own["status"] = "listed"
+                else:
+                    self.stop()
             if own["status"] == "unstarted" and own["starting"] is None:
                 if removed:
                     self.task("new_keys", keep_old=False)
@@ -563,10 +601,11 @@ class Rules:
             by = [x["by"] for x in lst["entries"] if x["device"] == me] if removed else []
             if over:
                 self.stop()
-            elif removed and by[-1] in removing:
+            elif removed and {"device": by[-1], "generation": lst["generation"]} in taken:
                 # Said by a device this person is removing: stop, and keep the keys.
                 p = self.person(own["user"])
                 p["restarts"] = min(p["restarts"] + 1, MAX)
+                p["claims_over"] = True
                 self.stop()
             elif removed:
                 self.leave(False)
@@ -575,11 +614,8 @@ class Rules:
                     self.task("fetch_note")
                 if before and before["generation"] == lst["generation"]:
                     start = len(before["entries"])
-                    for number, x in enumerate(lst["entries"][start:], start + 1):
+                    for x in lst["entries"][start:]:
                         d = x["device"]
-                        if x["kind"] == "remove":
-                            own["removal"] = {"generation": lst["generation"], "number": number,
-                                              "at": min(now, MAX), "hinted": []}
                         if x["kind"] == "add" and x["by"] == me and d in active(lst):
                             if x["role"] == "app":
                                 self.task("write_note", device=d)
@@ -594,20 +630,12 @@ class Rules:
                 self.drop(lambda a: a["type"] in ("seal_history", "write_note")
                           and a["device"] not in live)
 
-    def remembered(self):
-        """A head my list gone by holds was not contradicted after all; any other stops this
-        device once it is listed."""
-        lst = self.mine()
-        if lst:
-            self.own["contradicted"] = [h for h in self.own["contradicted"] if not contains(lst, h)]
-        if self.own["status"] == "listed" and self.own["contradicted"]:
-            self.stop()
-
     def stop(self):
         self.own["status"] = "stopped"
-        self.own["contradicted"] = []
         self.own["adding"] = {}
-        self.drop(lambda a: a["type"] in ("seal_history", "write_note"))
+        # New keys asked for before this was seen are no answer to it.
+        self.drop(lambda a: a["type"] in ("seal_history", "write_note")
+                  or a == {"type": "new_keys", "keep_old": True})
         self.drop_pending_off()
 
     def drop_pending_off(self):
@@ -625,17 +653,22 @@ class Rules:
         self.task("delete_state")
 
     # ---- 2.5: headers and the note
-    def ev_header(self, chat, user, device, heads, record, newest, at, **other):
+    def ev_header(self, chat, user, device, heads, record, **other):
         with_ = other["with"]
         p = self.s["people"].get(user)
         if not p or not any(names(x, device) for x in p["lists"]) or record["number"] == 0:
             return
         own_head = heads[user]
+        gone_by = newest(p)
+        # A device left behind counts for its record, not for heads.
+        current = bool(gone_by) and (app_active(gone_by, device) or any(
+            x["generation"] > gone_by["generation"] and app_active(x, device) for x in p["lists"]))
         lst = next((x for x in p["lists"] if contains(x, own_head)), None)
         if lst is None:
             # The record is taken before the writer's head can end this.
             self.named_record(chat, self.chat(chat, with_), record)
-            self.heard(user, own_head, user)
+            if current:
+                self.heard(user, own_head, user)
             return
         entry = active_at(lst, own_head["number"]).get(device)
         if not entry or entry["role"] != "app":
@@ -643,15 +676,8 @@ class Rules:
         c = self.chat(chat, with_)
         self.named_record(chat, c, record)
         for other_user in sorted(heads):
-            self.heard(other_user, heads[other_user], user)
-        removal, me = self.own["removal"], self.own["user"]
-        mine = heads.get(me)
-        if (user != me and removal and newest and mine
-                and mine["generation"] == removal["generation"]
-                and mine["number"] < removal["number"] and at > removal["at"] + GRACE
-                and chat not in removal["hinted"]):
-            removal["hinted"].append(chat)
-            self.tell("removed_hint", chat=chat)
+            if current:
+                self.heard(other_user, heads[other_user], user)
 
     def named_record(self, cid, c, record):
         """A header or the note named a record."""
@@ -698,7 +724,10 @@ class Rules:
                 continue
             if lst and not after(top, head_of(lst)):
                 p["wanted"] = (p["wanted"] + [top])[-CAP_LISTS:]
-                self.contradict(user, top, self.own["user"])
+                if top["generation"] < lst["generation"]:
+                    self.older_named(user)
+                else:
+                    self.contradict(user, top, self.own["user"])
             else:
                 self.claim(user, top, self.own["user"])
             self.task("fetch_lists", user=user)
@@ -795,7 +824,10 @@ class Rules:
 
     def ev_tap_write_readable(self, chat, record, **other):
         c = self.chat(chat, other["with"])
-        if self.mode_of(c)["type"] == "asked" and point(c["records"][-1]) == record:
+        asked = self.mode_of(c)["type"] == "asked"
+        answers = (self.finishing(c) if record is None
+                   else asked and point(c["records"][-1]) == record)
+        if answers:
             c["let_go"], c["turning"] = True, None
             return
         self.task("fetch_records", chat=chat)
@@ -827,7 +859,11 @@ class Rules:
     # ---- 2.7: own device, taps, leaving
     def ev_keys(self, device, seal):
         own = self.own
-        own["device"], own["seal"], own["status"] = device, seal, "unstarted"
+        # Keys that nothing asked for any more don't end a stop.
+        asked = any(t["do"]["type"] == "new_keys" for t in self.s["todo"])
+        if own["status"] != "stopped" or asked:
+            own["status"] = "unstarted"
+        own["device"], own["seal"] = device, seal
         own["awaits_note"], own["adding"] = False, {}
         own["bad_seals"] = {}
         self.s["keys"] = {}
@@ -880,9 +916,9 @@ class Rules:
             self.task("end_session", device=device)
             return {"type": "session_only"}
         if lst and device in active(lst):
-            if device in own["removing"] or len(own["removing"]) >= CAP_REMOVING:
+            if self.is_removing(device) or len(own["removing"]) >= CAP_REMOVING:
                 return
-            own["removing"].append(device)
+            own["removing"].append({"device": device, "generation": lst["generation"]})
         self.task("end_session", device=device)
 
     def ev_tap_send_history(self, device):
@@ -912,6 +948,11 @@ class Rules:
     def ev_tap_start_over(self, proven, sealed, now, clock):
         if not proven:
             return {"type": "needs_proof", "warn": sealed}
+        making_keys = any(t["do"]["type"] == "new_keys" for t in self.s["todo"])
+        if self.own["starting"] is not None and not making_keys:
+            return
+        if now > clock + DAY:
+            return {"type": "clock_wrong"}
         lists = self.person(self.own["user"])["lists"]
         highest = max([x["generation"] for x in lists if x["generation"] <= clock + DAY],
                       default=0)
@@ -920,7 +961,7 @@ class Rules:
             return {"type": "no_next_generation"}
         self.own["starting"] = g
         self.person(self.own["user"]).update(claims=[], claims_over=False)
-        self.own["contradicted"] = []
+        self.own["removing"] = []
         self.own["status"] = "unstarted"
         self.own["adding"] = {}
         self.task("new_keys", keep_old=True)
@@ -999,14 +1040,15 @@ class Rules:
             return {"type": "stale"}
         p["claims"], p["claims_over"] = [], False
         if mine:
-            self.own["contradicted"] = []
+            if self.own["status"] == "stopped":
+                self.task("new_keys", keep_old=True)
         else:
             if p["offered"] and p["offered"]["entries"]:
                 self.replace(p, p["offered"])
             else:
                 p["restarts"] = min(p["restarts"] + 1, MAX)
             p["offered"] = None
-            self.line(user, always=True)
+            self.line(user)
         d = self.s["outbox"].get(message) if message else None
         if d:
             d["seen"][user], d["rounds"] = p["restarts"], 0
@@ -1040,6 +1082,8 @@ class Rules:
         if self.readable(c):
             if self.turning_on(c):
                 return no("turning_on")
+            if not d["encrypted"] and self.finishing(c):
+                return no("finishing_setup")
             if not d["encrypted"]:
                 return no("could_not_send") if tried else {"type": "send", "sealed": False}
         if self.own["unreadable"]:
@@ -1047,7 +1091,7 @@ class Rules:
         if self.own["status"] != "listed":
             status = self.own["status"]
             return no("waiting" if status == "unstarted" else status)
-        if self.own["removing"]:
+        if self.removing_active():
             return no("removing")
         people = [self.s["people"].get(u) or new_person() for u in members]
         for u, p in zip(members, people):
@@ -1099,7 +1143,7 @@ class Rules:
     # ---- questions
     def may_hand_over(self, head_, target):
         lst = self.mine()
-        return bool(self.vouches() and lst and target not in self.own["removing"]
+        return bool(self.vouches() and lst and not self.is_removing(target)
                     and target in active(lst)
                     and (not after(head_, head_of(lst))
                          or knows(self.person(self.own["user"]), head_)))

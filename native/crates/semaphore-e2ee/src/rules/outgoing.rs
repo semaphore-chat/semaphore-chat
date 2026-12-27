@@ -4,8 +4,8 @@
 use super::Person;
 use super::off;
 use super::{
-    Action, Answer, BAD_SEAL_TRIES, Draft, Head, Id, KeyUse, MAX_BAD_KEYS, MAX_NUMBER, Mark, Mode,
-    Point, Refusal, Rest, State, Status, Unsaved, bump,
+    Action, Answer, BAD_SEAL_TRIES, Chat, Draft, Head, Id, KeyUse, MAX_BAD_KEYS, MAX_NUMBER, Mark,
+    Mode, Point, Refusal, Rest, State, Status, Unsaved, bump,
 };
 use crate::Role;
 use serde::{Deserialize, Serialize};
@@ -31,6 +31,9 @@ pub struct Seen {
 #[serde(tag = "why", rename_all = "snake_case")]
 pub enum Blocked {
     NoDraft,
+    /// "This device doesn't know yet whether this chat is encrypted. Finishing setup.", with
+    /// "Try again" and "Write without encryption".
+    FinishingSetup,
     /// "Waiting until encryption is on."
     TurningOn,
     /// The secret store can't be read.
@@ -192,6 +195,11 @@ impl State {
         }
     }
 
+    /// A device that waits for its note knows nothing about this chat: it may not be readable.
+    pub(super) fn finishing(&self, chat: &Chat) -> bool {
+        self.own.awaits_note && !chat.was_on && !chat.let_go && chat.records.is_empty()
+    }
+
     fn turning_on(&self, chat: &str) -> bool {
         self.chats
             .get(chat)
@@ -254,7 +262,8 @@ impl State {
     }
 
     /// 2.8, `TapUseServerDevices`: only for what was on the screen. For my own devices it drops
-    /// the claims; for a friend's it also takes an offered list.
+    /// the claims, and on a stopped device goes on as "That was me" does; for a friend's it also
+    /// takes an offered list, and writes the line.
     pub(super) fn tap_use_server_devices(
         &mut self,
         user: Id,
@@ -281,13 +290,15 @@ impl State {
         person.claims.clear();
         person.claims_over = false;
         if mine {
-            self.own.contradicted.clear();
+            if self.own.status == Status::Stopped && !off("button_ends_stop") {
+                self.task(Action::NewKeys { keep_old: true });
+            }
         } else {
             match person.offered.take() {
                 Some(list) if !list.entries.is_empty() => person.replace(list),
                 _ => person.restarts = bump(person.restarts),
             }
-            self.line_now(&user);
+            self.line(&user);
         }
         let restarts = self.restarts(&user);
         if let Some(draft) = message.and_then(|message| self.outbox.get_mut(&message)) {
@@ -330,6 +341,9 @@ impl State {
             if self.turning_on(&draft.chat) && !off("hold_while_turning_on") {
                 return Err(Blocked::TurningOn);
             }
+            if !draft.encrypted && self.finishing(chat) && !off("finishing_setup") {
+                return Err(Blocked::FinishingSetup);
+            }
             if !draft.encrypted || off("written_encrypted") {
                 return if tried {
                     Err(Blocked::CouldNotSend)
@@ -347,7 +361,7 @@ impl State {
             Status::Stopped => return Err(Blocked::Stopped),
             Status::Removed => return Err(Blocked::Removed),
         }
-        if !self.own.removing.is_empty() {
+        if self.removing_active().next().is_some() {
             return Err(Blocked::Removing);
         }
         let person = |user: &str| self.people.get(user);
@@ -521,7 +535,7 @@ impl State {
             return false;
         };
         self.vouches()
-            && !self.own.removing.iter().any(|device| device == target)
+            && !self.is_removing(target)
             && list.active().contains_key(target)
             && (!own_head.after(&list.head()) || person.knows(own_head))
     }

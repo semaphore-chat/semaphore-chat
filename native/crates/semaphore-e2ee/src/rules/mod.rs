@@ -164,29 +164,31 @@ pub struct Own {
     /// The generation of the list this device is starting.
     #[serde(deserialize_with = "present")]
     pub starting: Option<u64>,
-    /// Devices this person removed and the newest list here still has active.
-    pub removing: Vec<Id>,
+    /// Devices this person removed, until a list of their generation shows them removed or this
+    /// device starts over.
+    pub removing: Vec<Removing>,
     /// Devices that got a yes and are not on the list, with "show older messages".
     pub adding: BTreeMap<Id, bool>,
-    /// The last removal seen on my list.
-    #[serde(deserialize_with = "present")]
-    pub removal: Option<Removal>,
-    /// Heads of my list that my own word named and the list here contradicted while this device
-    /// was not listed: it stops once it is listed on a list without them.
-    pub contradicted: Vec<Head>,
     /// Tries per key whose own seal did not open.
     pub bad_seals: BTreeMap<Mark, u64>,
 }
 
-/// A removal from my own list that this device saw happen.
+/// A device to be removed from the list of one generation.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Removal {
+pub struct Removing {
+    pub device: Id,
     pub generation: u64,
-    pub number: u64,
-    /// The server's time.
-    pub at: u64,
-    /// The chats in which the hint was given.
-    pub hinted: Vec<Id>,
+}
+
+/// Why this device is stopped, for what the screen says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StoppedBy {
+    /// Started over on another device: "That was me", or "Start over".
+    StartedOver,
+    /// My devices don't agree about my list: "Use the devices the server has now", or "Start
+    /// over".
+    Forked,
 }
 
 /// An accepted list.
@@ -229,13 +231,11 @@ pub struct Person {
     pub restarts: u64,
     /// Newer heads that somebody trusted named and the list gone by does not reach.
     pub claims: Vec<Claim>,
-    /// More heads were named than `claims` holds: that counts as a claim no list settles.
+    /// A claim no list settles: more heads were named than `claims` holds, or the list was seen
+    /// on two branches of one generation.
     pub claims_over: bool,
     /// Named heads that a list here contradicts: each is counted once.
     pub contradicted: Vec<Claim>,
-    /// The head gone by when the last line about this person was written.
-    #[serde(deserialize_with = "present")]
-    pub told: Option<Head>,
     /// Older heads from the handover note.
     pub wanted: Vec<Head>,
     /// The server's newest list when it is an older generation than the one gone by; without
@@ -480,9 +480,6 @@ pub enum Tell {
     CouldNotTurnOff {
         chat: Id,
     },
-    RemovedHint {
-        chat: Id,
-    },
     /// A friend named a head of my list that the list here contradicts.
     OwnDevicesQuestioned {
         by: Id,
@@ -543,11 +540,12 @@ pub enum Event {
         chat: Id,
         with: Id,
     },
-    /// "Write without encryption", on the question about this record.
+    /// "Write without encryption", on the question about this record, or with none while
+    /// finishing setup.
     TapWriteReadable {
         chat: Id,
         with: Id,
-        record: Point,
+        record: Option<Point>,
     },
     /// This device has new keys.
     Keys {
@@ -667,6 +665,8 @@ pub enum Answer {
         warn: bool,
     },
     NoNextGeneration,
+    /// The device's clock and the server's are more than a day apart.
+    ClockWrong,
     RecoveryNeedsApp,
     RecoveryReplaced,
     /// Post the remove of `old` and the add of `new` in one request.
@@ -698,8 +698,6 @@ impl State {
                 starting: None,
                 removing: Vec::new(),
                 adding: BTreeMap::new(),
-                removal: None,
-                contradicted: Vec::new(),
                 bad_seals: BTreeMap::new(),
             },
             people: BTreeMap::new(),
@@ -727,6 +725,30 @@ impl State {
 
     pub fn own(&self) -> &Own {
         &self.own
+    }
+
+    /// Why this device is stopped.
+    pub fn stopped_by(&self) -> Option<StoppedBy> {
+        let forked = self
+            .people
+            .get(&self.own.user)
+            .is_some_and(|person| person.claims_over);
+        (self.own.status == Status::Stopped).then_some(if forked {
+            StoppedBy::Forked
+        } else {
+            StoppedBy::StartedOver
+        })
+    }
+
+    /// The active devices of my list that this one let in: the Remove dialog names them.
+    pub fn added_by(&self, device: &str) -> Vec<Id> {
+        self.mine().map_or_else(Vec::new, |list| {
+            list.active()
+                .into_values()
+                .filter(|entry| entry.by == device && entry.device != device)
+                .map(|entry| entry.device.clone())
+                .collect()
+        })
     }
 
     pub fn chat(&self, chat: &str) -> Option<&Chat> {
@@ -883,11 +905,22 @@ impl State {
         self.readable_keys() && !self.claimed_me()
     }
 
+    /// The entries of `removing` that are active on the list gone by: of its generation, and
+    /// the device still on it.
+    fn removing_active(&self) -> impl Iterator<Item = &Id> {
+        let active = self.mine().map(List::active).unwrap_or_default();
+        self.own
+            .removing
+            .iter()
+            .map(|removing| &removing.device)
+            .filter(move |device| self.is_removing(device) && active.contains_key(device.as_str()))
+    }
+
     /// 2.2, "Goals make tasks": at the end of every event.
     fn goals(&mut self) {
         let mut wanted = Vec::new();
         if self.readable_keys() {
-            for device in &self.own.removing {
+            for device in self.removing_active() {
                 wanted.push(Action::RemoveEntry {
                     device: device.clone(),
                 });

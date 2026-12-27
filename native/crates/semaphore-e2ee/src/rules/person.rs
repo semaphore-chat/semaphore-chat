@@ -105,7 +105,10 @@ impl Person {
     /// Step 4: settle the claims. One on the list gone by is done. One that a list here has
     /// elsewhere, or that the list gone by has reached or passed, is contradicted and given
     /// back. A head of a later generation than the list gone by stays until that list has it.
-    fn settle(&mut self) -> Vec<Claim> {
+    /// One of an earlier generation is no doubt about a friend who started over since: it is
+    /// dropped, and `true` says that one was.
+    fn settle(&mut self, mine: bool) -> (Vec<Claim>, bool) {
+        let mut older = false;
         let mut contradicted = Vec::new();
         for claim in std::mem::take(&mut self.claims) {
             let head = &claim.head;
@@ -113,6 +116,11 @@ impl Person {
             if newest.is_some_and(|list| list.contains(head))
                 || off("claim_on_newest") && self.knows(head)
             {
+                continue;
+            }
+            let earlier = newest.is_some_and(|list| head.generation < list.generation);
+            if earlier && !mine {
+                older = true;
                 continue;
             }
             let later = newest.is_some_and(|list| head.generation > list.generation)
@@ -124,7 +132,7 @@ impl Person {
                 self.claims.push(claim);
             }
         }
-        contradicted
+        (contradicted, older)
     }
 }
 
@@ -181,10 +189,9 @@ impl State {
         });
     }
 
-    /// A named head that the list here contradicts. Each counts once: it holds what waits, and
-    /// a friend's list gets one line. My own list stops this device only on my own word, and if
-    /// it is not listed then, once it is.
-    /// Whether it was counted.
+    /// A named head that the list here contradicts: another branch, which is doubt that only
+    /// the button ends. Each counts once, and holds what waits. My own list stops this device
+    /// only on my own word. Whether it was counted.
     pub(super) fn contradiction(&mut self, user: &str, head: &Head, by: &str) -> bool {
         let me = self.own.user.clone();
         let (mine, by_me) = (user == me, by == me);
@@ -204,57 +211,37 @@ impl State {
         person.contradicted.drain(..over);
         person.restarts = bump(person.restarts);
         if !mine {
-            self.line(user);
+            person.claims_over |= !off("contradiction_is_doubt");
         } else if by_me || off("friends_word_does_not_stop") {
+            person.claims_over |= !off("own_contradiction_is_doubt");
             if self.own.status == Status::Listed {
                 self.stop();
-            } else if by_me && !off("contradiction_remembered") {
-                let all = &mut self.own.contradicted;
-                all.push(head.clone());
-                let over = all.len().saturating_sub(cap(MAX_CLAIMS));
-                all.drain(..over);
             }
         } else {
+            person.claims_over |= !off("friends_word_is_doubt");
             self.tell(Tell::OwnDevicesQuestioned { by: by.to_owned() });
         }
         true
     }
 
-    /// The line "started over", once for each list gone by.
-    fn line(&mut self, user: &str) {
-        let person = self.person_entry(user);
-        let told = person
-            .told
-            .as_ref()
-            .is_some_and(|told| person.newest().is_some_and(|list| list.contains(told)));
-        if told && !off("one_line_per_list") {
+    /// A friend's list was named that is of an earlier generation than the one gone by: they
+    /// started over since. No doubt, and a line.
+    pub(super) fn older_named(&mut self, user: &str) {
+        if off("older_named_has_line") {
             return;
         }
-        self.line_now(user);
+        let person = self.person_entry(user);
+        person.restarts = bump(person.restarts);
+        self.line(user);
     }
 
-    pub(super) fn line_now(&mut self, user: &str) {
-        let person = self.person_entry(user);
-        person.told = person.newest().map(List::head);
-        let count = person.restarts;
+    /// The line "started over".
+    pub(super) fn line(&mut self, user: &str) {
+        let count = self.person_entry(user).restarts;
         self.tell(Tell::StartedOver {
             user: user.to_owned(),
             count,
         });
-    }
-
-    /// The list of a friend was taken in place of another. No second line if it is the one an
-    /// earlier line was about: it has a head that was contradicted.
-    fn replaced(&mut self, user: &str) {
-        let person = self.person_entry(user);
-        let followed = person
-            .newest()
-            .is_some_and(|list| person.contradicted.iter().any(|c| list.contains(&c.head)));
-        if followed && !off("one_line_per_list") {
-            person.told = person.newest().map(List::head);
-        } else {
-            self.line(user);
-        }
     }
 
     /// 2.4, `Lists`, steps 1 to 8.
@@ -272,6 +259,8 @@ impl State {
         let person = self.person_entry(&user);
         let before = person.newest().cloned();
         let accepted = person.lists.len();
+        let held: Vec<List> = person.lists.clone();
+        let mut own_start = false;
         let mut over = false;
         if !server.is_empty() {
             person.too_new = false;
@@ -301,6 +290,7 @@ impl State {
             if let Some(started) = started {
                 person.replace(started.clone());
                 over = true;
+                own_start = true;
                 server.retain(|list| *list != started);
                 server.push(started);
             } else if top.generation < known.generation {
@@ -339,7 +329,26 @@ impl State {
             }
             person.keep();
         }
-        let contradicted = person.settle();
+        // Another branch of a generation that was here already is doubt, whoever's list it is.
+        let branched = over
+            && !own_start
+            && person.newest().is_some_and(|new| {
+                held.iter().any(|old| {
+                    old.generation == new.generation
+                        && !new.contains(&old.head())
+                        && !old.contains(&new.head())
+                })
+            });
+        let switch = if mine {
+            "own_branch_is_doubt"
+        } else {
+            "branch_is_doubt"
+        };
+        person.claims_over |= branched && !off(switch);
+        let started_over = !mine
+            && over
+            && person.newest().map(|l| l.generation) != before.as_ref().map(|l| l.generation);
+        let (contradicted, older) = person.settle(mine);
         let changed = before != person.newest().cloned() || person.lists.len() != accepted;
         if mine && !server.is_empty() && !off("start_list_goes") {
             self.drop_tasks(|action| matches!(action, Action::StartList { proof: false, .. }));
@@ -348,8 +357,11 @@ impl State {
         for claim in contradicted {
             self.contradiction(&user, &claim.head, &claim.by);
         }
-        if over && !mine {
-            self.replaced(&user);
+        if started_over && !off("new_list_has_line") {
+            self.line(&user);
+        } else if older && before.is_none() {
+            // The first list seen of them is newer than what was named: that was never shown.
+            self.older_named(&user);
         }
         if changed {
             let chats: Vec<_> = self
@@ -363,8 +375,7 @@ impl State {
             }
         }
         if mine {
-            self.stand(before, over, server.is_empty(), now, clock);
-            self.remembered();
+            self.stand(before, &held, over, server.is_empty(), now, clock);
         }
     }
 

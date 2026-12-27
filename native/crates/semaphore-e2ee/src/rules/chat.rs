@@ -308,14 +308,26 @@ impl State {
         }
     }
 
-    /// 2.6, `TapWriteReadable`: only for the question that was on the screen.
-    pub(super) fn tap_write_readable(&mut self, chat: Id, with: Id, record: Point) -> Answer {
+    /// 2.6, `TapWriteReadable`: only for what was on the screen: the question about `record`,
+    /// or, without one, "Finishing setup".
+    pub(super) fn tap_write_readable(
+        &mut self,
+        chat: Id,
+        with: Id,
+        record: Option<Point>,
+    ) -> Answer {
         self.chat_entry(&chat, &with);
         let asked = matches!(self.mode(&chat), Mode::Asked { .. });
+        let answers = self.chats.get(&chat).is_some_and(|entry| match record {
+            Some(record) => {
+                asked
+                    && (off("tap_carries_record")
+                        || entry.records.last().map(Record::point) == Some(record))
+            }
+            None => self.finishing(entry),
+        });
         if let Some(entry) = self.chats.get_mut(&chat)
-            && asked
-            && (off("tap_carries_record")
-                || entry.records.last().map(Record::point) == Some(record))
+            && answers
         {
             entry.let_go = true;
             entry.turning = None;
