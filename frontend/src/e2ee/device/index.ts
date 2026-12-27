@@ -7,6 +7,7 @@ import { logger } from '../../utils/logger';
 import { deviceApi, tokenSession, type ListProof } from './api';
 import { DeviceEngine, type SignOutChoice } from './engine';
 import type { Point } from '../rules';
+import type { SendRequest } from '../chat/outbox';
 import { OFF_SNAPSHOT, type E2eeSnapshot, type TapAnswer } from './snapshot';
 import { DeviceStore } from './store';
 
@@ -173,6 +174,41 @@ export function e2eeWriteReadable(
 export function e2eeOpenChat(chat: string, withUser: string): void {
   engine?.openChat(chat, withUser);
 }
+
+/** Send or edit a message of a DM through the tab that does the work. Null if no tab could. */
+export function e2eeSend(request: SendRequest): Promise<TapAnswer | null> {
+  return engine?.send(request) ?? Promise.resolve(null);
+}
+
+/** An unsent message was deleted. */
+export function e2eeDrop(message: string): void {
+  void engine?.drop(message);
+}
+
+/**
+ * Whether DMs go through the engine here. `none`: the server has encrypted chats off and this
+ * browser keeps nothing of the user. `unknown`: neither is known yet, and nothing is sent.
+ */
+export type E2eeNeed = 'unknown' | 'none' | 'engine';
+
+let need: E2eeNeed = 'unknown';
+let needDefault: E2eeNeed = 'unknown';
+
+export function setE2eeNeed(next: E2eeNeed): void {
+  if (need === next) return;
+  need = next;
+  changed();
+}
+
+export const getE2eeNeed = (): E2eeNeed => need;
+
+/** For tests and stories, which mount no `useE2eeEngine`: what holds until one says. */
+export function setE2eeNeedDefault(next: E2eeNeed): void {
+  needDefault = next;
+  setE2eeNeed(next);
+}
+
+export const resetE2eeNeed = (): void => setE2eeNeed(needDefault);
 
 /** DM_ENCRYPTION_CHANGED. */
 export function e2eeRecordsChanged(chat: string): void {

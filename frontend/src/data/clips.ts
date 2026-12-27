@@ -24,6 +24,7 @@ import { getErrorMessage } from '../utils/format';
 import { saveFile } from '../utils/saveFile';
 import { invalidateClipQueries } from '../utils/queryInvalidation';
 import { logger } from '../utils/logger';
+import { CLIPS_NOT_ENCRYPTED, guardDm } from './chat/dmSend';
 import type { Community } from '../types/community.type';
 import type { Channel } from '../types/channel.type';
 import type { DirectMessageGroup } from '../types/direct-message.type';
@@ -172,6 +173,10 @@ export function useShareClip({ open, clipId, onClose }: { open: boolean; clipId:
 
     setIsSharing(true);
     try {
+      if (destination === 'dm') {
+        const held = guardDm(dmGroupId, CLIPS_NOT_ENCRYPTED);
+        if (held) await held;
+      }
       await shareClip({
         path: { clipId },
         body: {

@@ -8,6 +8,8 @@ import {
   e2eeReconnected,
   e2eeRecordsChanged,
   e2eeResume,
+  resetE2eeNeed,
+  setE2eeNeed,
   startE2ee,
   type KeptChats,
 } from '../e2ee/device';
@@ -35,6 +37,14 @@ export function useE2eeEngine(): void {
   }
   // A look that failed does not stop it: only `nothing` says there is nothing to protect
   const run = on || (off && !!userId && kept?.userId === userId && kept.chats !== 'nothing');
+
+  // What a DM send goes by: nothing is sent until it is known
+  const nothing = off && !!userId && kept?.userId === userId && kept.chats === 'nothing';
+  const need = run && userId ? 'engine' : nothing ? 'none' : 'unknown';
+  useEffect(() => {
+    setE2eeNeed(need);
+    return resetE2eeNeed;
+  }, [need, userId]);
 
   useEffect(() => {
     if (!off || !userId) return;

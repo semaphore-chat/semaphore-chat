@@ -330,6 +330,7 @@ async function openRow(page: Page, blank: Message): Promise<Message> {
     revision,
     sealed: blank.sealed!,
     spans: read.content.body.spans.map(toSpan),
+    files: read.content.body.files,
     replyTo: read.content.body.replyTo ?? null,
     editedAt: blank.editedAt,
     state: {

@@ -56,6 +56,7 @@ import { MAX_ORIGINAL_PREVIEW_BYTES } from '../../../../constants/messages';
 import { useMessagePermissions } from '../../../../hooks/useMessagePermissions';
 import { useAuthorColour } from '../../../../data/roleStyles';
 import { useMessageActions } from '../../../../data/chat/useMessageActions';
+import { rowOpen } from '../../../../e2ee/chat/rows';
 import { toSegments, type ToSegmentsOptions } from '../../../../data/chat/toSegments';
 import {
   sendFailureReason,
@@ -441,8 +442,8 @@ function RowToolbar({ message, row }: { message: Message; row: { current: HTMLDi
   return (
     <>
       {canReact && <IconButton icon="SmilePlus" size="sm" variant="ghost" label="Add reaction" onClick={() => pickReaction(message, row.current)} />}
-      {reply !== undefined && <IconButton icon="Reply" size="sm" variant="ghost" label="Reply" onClick={() => reply(message)} />}
-      {openThread !== undefined && (
+      {reply !== undefined && rowOpen(message) && <IconButton icon="Reply" size="sm" variant="ghost" label="Reply" onClick={() => reply(message)} />}
+      {openThread !== undefined && rowOpen(message) && (
         <IconButton icon="MessageSquare" size="sm" variant="ghost" label="Reply in thread" onClick={() => openThread(message, row.current)} />
       )}
       <IconButton

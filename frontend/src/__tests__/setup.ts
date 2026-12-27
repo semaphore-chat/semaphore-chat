@@ -1,6 +1,7 @@
 import '@testing-library/jest-dom/vitest';
 import { cleanup, configure } from '@testing-library/react';
 import { beforeAll, afterEach, afterAll } from 'vitest';
+import { setE2eeNeedDefault } from '../e2ee/device';
 import { server } from './msw/server';
 import { expectNoUnplannedRequests, onUnplanned, watchRequests } from './msw/unplannedRequests';
 
@@ -20,6 +21,9 @@ import { expectNoUnplannedRequests, onUnplanned, watchRequests } from './msw/unp
 // bump alone.
 configure({ asyncUtilTimeout: 5000 });
 
+// No `useE2eeEngine` is mounted in most tests: as a browser that keeps nothing, with encrypted chats off.
+beforeAll(() => setE2eeNeedDefault('none'));
+
 // A request with no matching handler fails the test (msw/unplannedRequests.ts).
 beforeAll(() => {
   watchRequests(server);
@@ -37,6 +41,7 @@ afterEach(async () => {
 
 async function resetAfterTest() {
   server.resetHandlers();
+  setE2eeNeedDefault('none');
   // Composer drafts (useComposerDraft) live in sessionStorage; don't let one
   // test's unsent text show up in the next test's composer.
   try {

@@ -52,6 +52,7 @@ import { useSeenBy } from '../../../data/chat/seenBy';
 import { useDmBlockedPartner } from '../../../data/chat/useDmBlockedPartner';
 import { useAttachmentOpener } from '../../../data/chat/useAttachmentOpener';
 import { findLastEditableMessage } from '../../../data/chat/lastEditable';
+import { isEncryptedChat } from '../../../data/chat/dmSend';
 import { useDmCall, type DmCall, type DmCallOutcome } from '../../../data/dmCall';
 import { useDmStageRatio } from '../../../data/dmStageRatio';
 import { dmConversationPath, INBOX_PATH } from '../../../data/inbox';
@@ -421,12 +422,12 @@ function DmChatBody({ dmGroupId, chatPath }: { dmGroupId: string; chatPath: stri
   const listRef = conversation.listRef;
   const me = conversation.me;
   const editLastMessage = useCallback((): boolean => {
-    const last = findLastEditableMessage([...orderedRef.current].reverse(), me);
+    const last = findLastEditableMessage([...orderedRef.current].reverse(), me, isEncryptedChat(dmGroupId));
     if (last === null) return false;
     editing.start(last.id);
     listRef.current?.scrollToMessage(last.id);
     return true;
-  }, [editing, listRef, me]);
+  }, [editing, listRef, me, dmGroupId]);
   const escapeToInput = useCallback(() => inputRef.current?.focus({ preventScroll: true }), []);
 
   // One sender for the list's Retry (read through a ref, so the rows' shared context stays stable).

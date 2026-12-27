@@ -1,6 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { abortAllAttachmentSends } from "./attachmentSend";
 import { clearOpened } from "../e2ee/chat/opener";
+import { clearDmSends } from "../data/chat/dmSend";
 import { clearSlowmode } from "../data/slowmode";
 import { cancelNotificationsRefetch } from "../socket-hub/handlers/notificationsRefetch";
 import { cancelListsRefetch } from "../socket-hub/handlers/listsRefetch";
@@ -20,6 +21,7 @@ import { cancelListsRefetch } from "../socket-hub/handlers/listsRefetch";
 export function clearSessionCaches(queryClient: QueryClient): void {
   // Opened text and sending keys, and whatever is still being opened.
   clearOpened();
+  clearDmSends();
   queryClient.clear();
   // A refetch still waiting for its burst to end belongs to the account too.
   cancelNotificationsRefetch(queryClient);

@@ -36,6 +36,8 @@ import { logger } from "../../utils/logger";
 import { serverErrorMessage } from "../../utils/serverErrorMessage";
 import { draftLength, tooLongText, useMessageLimit, type DraftLength } from "./messageLimit";
 import { byOperation } from '../../utils/operationKey';
+import { editDm, guardDm } from "./dmSend";
+import type { CreateMessageSpanDto } from "../../api-client/types.gen";
 
 /** Said when a refused edit gives no reason of its own. */
 export const EDIT_FAILED_TEXT = "Couldn't save your edit. Try again.";
@@ -288,29 +290,38 @@ export function useMessageActions(
           return;
         }
 
-        await updateMessageApi({
-          path: { id: message.id },
-          body: {
-            // The API DTO requires every span field to be present (null when
-            // unused); local Span uses optional fields instead. `specialKind`
-            // is the one exception: the API accepts only the known @here /
-            // @channel kinds, so an absent kind stays absent.
-            spans: parsedSpans.map((span) => ({
-              type: span.type,
-              text: span.text ?? null,
-              userId: span.userId ?? null,
-              channelId: span.channelId ?? null,
-              specialKind:
-                span.specialKind === 'here' || span.specialKind === 'channel'
-                  ? span.specialKind
-                  : undefined,
-              communityId: span.communityId ?? null,
-              aliasId: span.aliasId ?? null,
-              emojiId: span.emojiId ?? null,
-            })),
-            attachments: editAttachments.map(att => att.id),
-          },
-        });
+        // The API DTO requires every span field to be present (null when
+        // unused); local Span uses optional fields instead. `specialKind`
+        // is the one exception: the API accepts only the known @here /
+        // @channel kinds, so an absent kind stays absent.
+        const wireSpans: CreateMessageSpanDto[] = parsedSpans.map((span) => ({
+          type: span.type,
+          text: span.text ?? null,
+          userId: span.userId ?? null,
+          channelId: span.channelId ?? null,
+          specialKind:
+            span.specialKind === 'here' || span.specialKind === 'channel'
+              ? (span.specialKind as CreateMessageSpanDto['specialKind'])
+              : undefined,
+          communityId: span.communityId ?? null,
+          aliasId: span.aliasId ?? null,
+          emojiId: span.emojiId ?? null,
+        }));
+        const attachments = editAttachments.map(att => att.id);
+        if (message.directMessageGroupId) {
+          // A DM's edit goes the one way out of a DM (data/chat/dmSend.ts)
+          const result = await editDm({ message, spans: wireSpans, attachments });
+          if (result.type === 'failed') throw result.error;
+          const stored = result.type === 'saved' ? result.message : result.stored;
+          void applyToMessage(queryClient, stored, replacedBy(stored));
+          // Another device saved meanwhile: its text is in the row, mine stays in the field
+          if (result.type === 'conflict') throw result.error;
+        } else {
+          await updateMessageApi({
+            path: { id: message.id },
+            body: { spans: wireSpans, attachments },
+          });
+        }
         if (!wanted()) return;
         setIsEditing(false);
         setEditText("");
@@ -383,6 +394,15 @@ export function useMessageActions(
     setShowThreadDeleteConfirm(false);
   }, []);
 
+  const addReaction = useCallback(async (emoji: string) => {
+    if (message.directMessageGroupId) {
+      // A reaction goes out readable: not into an encrypted chat
+      const held = guardDm(message.directMessageGroupId, "Reactions can't be added in encrypted chats yet.");
+      if (held) await held;
+    }
+    await addReactionApi({ body: { messageId: message.id, emoji } });
+  }, [message.id, message.directMessageGroupId, addReactionApi]);
+
   const handleReactionClick = useCallback(async (emoji: string) => {
     if (!currentUserId) return;
 
@@ -393,20 +413,20 @@ export function useMessageActions(
       if (userHasReacted) {
         await removeReactionApi({ body: { messageId: message.id, emoji } });
       } else {
-        await addReactionApi({ body: { messageId: message.id, emoji } });
+        await addReaction(emoji);
       }
     } catch (error) {
       logger.error("Failed to update reaction:", error);
     }
-  }, [currentUserId, message.reactions, message.id, addReactionApi, removeReactionApi]);
+  }, [currentUserId, message.reactions, message.id, addReaction, removeReactionApi]);
 
   const handleEmojiSelect = useCallback(async (emoji: string) => {
     try {
-      await addReactionApi({ body: { messageId: message.id, emoji } });
+      await addReaction(emoji);
     } catch (error) {
       logger.error("Failed to add reaction:", error);
     }
-  }, [message.id, addReactionApi]);
+  }, [addReaction]);
 
   const handlePin = useCallback(async () => {
     try {

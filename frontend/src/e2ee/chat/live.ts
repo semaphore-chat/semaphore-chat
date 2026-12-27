@@ -10,6 +10,7 @@ import { logger } from '../../utils/logger';
 import { messageListFromKey } from '../../utils/messagePages';
 import type { OperationName } from '../../utils/operationKey';
 import { getAccessTokenUserId } from '../../utils/tokenService';
+import { configureDmSend, type DmKind } from '../../data/chat/dmSend';
 import { subscribeE2ee, getE2eeSnapshot } from '../device';
 import {
   configureOpener,
@@ -31,7 +32,7 @@ const askedFor = new Map<string, ReturnType<typeof readGroups>>();
 const readGroups = (queryClient: QueryClient) =>
   queryClient.fetchQuery({ ...directMessagesControllerFindUserDmGroupsOptions(), staleTime: 0 });
 
-async function otherMember(queryClient: QueryClient, dm: string): Promise<string | null> {
+async function kindOf(queryClient: QueryClient, dm: string): Promise<DmKind | null> {
   const options = directMessagesControllerFindUserDmGroupsOptions();
   let groups = await queryClient.ensureQueryData(options);
   // A DM made since the list was read
@@ -45,10 +46,11 @@ async function otherMember(queryClient: QueryClient, dm: string): Promise<string
     groups = await read;
   }
   const group = groups.find((one) => one.id === dm);
-  if (!group || group.isGroup) return null;
+  if (!group) return null;
+  if (group.isGroup) return { isGroup: true, other: null };
   const me = getAccessTokenUserId();
   const others = group.members.filter((member) => member.user.id !== me);
-  return others.length === 1 ? others[0].user.id : null;
+  return { isGroup: false, other: others.length === 1 ? others[0].user.id : null };
 }
 
 /** The loaded DM rows that are not open, or wait for a newer revision; by DM and then by message. */
@@ -140,7 +142,8 @@ export function newConnection(): Promise<void> {
  */
 export function bindOpening(queryClient: QueryClient): () => void {
   client = queryClient;
-  configureOpener({ member: (dm) => otherMember(queryClient, dm) });
+  configureOpener({ member: async (dm) => (await kindOf(queryClient, dm))?.other ?? null });
+  configureDmSend((dm) => kindOf(queryClient, dm));
   const unsubscribeLate = subscribeOpenedLate((dm, opened) => void write(queryClient, dm, opened));
 
   const mark = () => {
@@ -185,6 +188,7 @@ export function bindOpening(queryClient: QueryClient): () => void {
     unsubscribe();
     unsubscribeLate();
     configureOpener();
+    configureDmSend(null);
     client = null;
   };
 }

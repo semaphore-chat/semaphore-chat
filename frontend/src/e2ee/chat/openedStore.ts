@@ -10,6 +10,8 @@ export interface Opened {
   /** The bytes it was opened from. */
   readonly sealed: string;
   readonly spans: Span[];
+  /** The files its content names, kept so that an edit seals them again. */
+  readonly files?: readonly unknown[];
   /** The message it quotes, as its sealed content says. */
   readonly replyTo: string | null;
   readonly editedAt: string | null;

@@ -18,6 +18,7 @@ import { describeSendFailure, isDeletedWhileSending } from "./sendAck";
 import type { Message } from "../types/message.type";
 import type { MessageContext, SendMessageResult } from "../hooks/useSendMessage";
 import { recordSlowmodeSavedSend } from "../data/slowmode";
+import { mergeRow } from "../e2ee/chat/rows";
 
 export type { MessagesInfiniteData };
 export type MessageQueryKey =
@@ -101,9 +102,12 @@ export function reconcileAfterSend(
       if (echoAlreadyInserted) {
         return removeOptimisticMessage(typedOld, clientId);
       }
+      // An encrypted chat's send brings the stored row, opened
+      const stored = result.message ? mergeRow(optimisticMessage, result.message) : optimisticMessage;
       const promoted: Message = {
-        ...optimisticMessage,
+        ...stored,
         id: result.messageId,
+        clientId,
         sendStatus: undefined,
       };
       return replaceOptimisticMessage(typedOld, clientId, promoted);
