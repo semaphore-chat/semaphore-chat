@@ -2,14 +2,14 @@
 //! (`semaphore_core::servers::merge`), drawn by the list of the server on screen. A row's doing
 //! goes to its own server; opening one shows that server.
 
-use super::AppRoot;
 use super::inbox::log_failure;
+use super::{AppRoot, Restore};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::Core;
-use semaphore_core::model::{DmList, NotificationList, SessionState};
+use semaphore_core::model::{DmList, LoadState, NotificationList, SessionState};
 use semaphore_core::servers::ServerId;
-use semaphore_core::servers::merge::{self, ServerInbox, ServerUnread};
+use semaphore_core::servers::merge::{self, ServerFriends, ServerInbox, ServerState, ServerUnread};
 use semaphore_ui::kit::{ServerMark, ToastRequest};
 use semaphore_ui::nav::Route;
 use semaphore_ui::settings::{ServerPage, SettingsServer, SettingsServers};
@@ -23,7 +23,7 @@ use std::sync::Arc;
 pub(super) struct CombinedInbox {
     pub(super) tab: InboxTab,
     /// How far down the list on screen goes; `None` for a list just opened.
-    shown_to: Option<i64>,
+    pub(super) shown_to: Option<i64>,
     /// The servers a page of older notifications is on its way from.
     loading: HashSet<ServerId>,
     /// Those whose last page failed.
@@ -76,12 +76,23 @@ impl AppRoot {
 
     /// The badge's number over every server with notifications on.
     pub(super) fn combined_unread(&self, cx: &App) -> semaphore_core::model::InboxUnread {
+        let cores = self.cores(cx);
         let servers: Vec<ServerUnread> = self
-            .sources(cx)
-            .into_iter()
-            .map(|source| ServerUnread {
-                unread: source.core.inbox_unread(),
-                server: source.status,
+            .several
+            .order
+            .iter()
+            .filter_map(|id| {
+                let (_, core) = cores.iter().find(|(known, _)| known == id)?;
+                Some(ServerUnread {
+                    unread: core.inbox_unread(),
+                    // Only the notification switch counts here.
+                    server: merge::ServerStatus {
+                        id: id.clone(),
+                        name: String::new(),
+                        state: ServerState::Online,
+                        notifications: true,
+                    },
+                })
             })
             .collect();
         merge::badge_total(&servers)
@@ -92,15 +103,37 @@ impl AppRoot {
         self.server_root.read(cx).inbox.inbox.clone()
     }
 
-    /// Gives the list on screen every server's rows.
+    /// Whether the page on screen has the inbox's list beside it.
+    fn inbox_on_screen(&self, cx: &App) -> bool {
+        matches!(
+            self.current_route(cx),
+            Some(Route::DirectMessages | Route::DirectMessage { .. } | Route::Notifications)
+        )
+    }
+
+    /// A server's first page of notifications is still on its way.
+    fn first_page_pending(&self, source: &Source, cx: &App) -> bool {
+        match source.me {
+            Some(_) => matches!(source.core.notifications().state, LoadState::Loading),
+            None => matches!(
+                self.restore_of(&source.status.id, cx),
+                Some(Restore::Running)
+            ),
+        }
+    }
+
+    /// Gives the list on screen every server's rows. Nothing while the list isn't on screen.
     pub(super) fn push_inbox(&mut self, cx: &mut Context<Self>) {
-        if !self.has_several() {
+        if !self.has_several() || !self.inbox_on_screen(cx) {
             return;
         }
         let Some(list) = self.inbox_list(cx) else {
             return;
         };
         let sources = self.sources(cx);
+        let pending = sources
+            .iter()
+            .any(|source| self.first_page_pending(source, cx));
         let mut inboxes = Vec::new();
         let mut servers = Vec::new();
         let (mut direct_messages, mut mentions) = (0u32, 0u32);
@@ -118,7 +151,11 @@ impl AppRoot {
                 .fold(direct_messages, |sum, row| sum.saturating_add(row.unread));
             if source.me.is_some() {
                 mentions = mentions.saturating_add(core.inbox_unread().mentions);
-                let friends = core.friends();
+                let friends = ServerFriends {
+                    server: source.status.clone(),
+                    view: core.friends(),
+                };
+                let friends = friends.shown();
                 friend_requests = friend_requests.saturating_add(friends.incoming.len() as u32);
                 friends_online =
                     friends_online.saturating_add(semaphore_core::friends::online_count(&friends));
@@ -133,11 +170,16 @@ impl AppRoot {
                 id: source.status.id.clone(),
                 mark: source.mark.clone(),
                 me: source.me.clone(),
+                reached: source.status.state == ServerState::Online,
             });
         }
         let inbox = &mut self.several.inbox;
         let merged = merge::merge_inbox(inbox.tab, &inboxes, inbox.shown_to);
-        inbox.shown_to = merged.shown_to;
+        // Not while a first page is on its way: its server's rows would then land above what
+        // the list had already gone down to.
+        if !pending {
+            inbox.shown_to = merged.shown_to;
+        }
         let (tab, loading, scroll) = (inbox.tab, !inbox.loading.is_empty(), inbox.scroll.clone());
         let in_call = self.call_core(cx).and_then(|core| {
             let dm = semaphore_ui::shell::lounge::dm_in_call(&core.voice())?;
@@ -153,6 +195,10 @@ impl AppRoot {
             friends_online,
             in_call,
         };
+        #[cfg(test)]
+        {
+            self.several.built.inbox += 1;
+        }
         list.update(cx, |list, cx| {
             list.set_scroll(scroll);
             list.set_tab(tab, cx);
@@ -275,7 +321,11 @@ impl AppRoot {
     /// Whether a waiting server has a screen to show: one not reached yet has only its retry
     /// screen, and this says so instead.
     pub(super) fn can_show(&mut self, id: &ServerId, cx: &mut Context<Self>) -> bool {
-        if *id == self.server_id(cx) || !self.waits_unreached(id, cx) {
+        // One that is too old has its own screen to show, which says so.
+        if *id == self.server_id(cx)
+            || !self.waits_unreached(id, cx)
+            || matches!(self.restore_of(id, cx), Some(Restore::TooOld { .. }))
+        {
             return true;
         }
         let message = format!("Can't reach {} yet", self.server_name(id, cx));

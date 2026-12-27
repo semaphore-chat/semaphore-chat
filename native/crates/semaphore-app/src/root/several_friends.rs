@@ -276,7 +276,7 @@ impl AppRoot {
         }
     }
 
-    fn on_new_message(
+    pub(super) fn on_new_message(
         &mut self,
         dialog: &Entity<CreateDmDialog>,
         event: &CreateDmEvent,

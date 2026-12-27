@@ -120,11 +120,6 @@ pub struct U9Area {
 }
 
 impl U9Area {
-    /// Whether the friends page is open.
-    pub(super) fn has_friends(&self) -> bool {
-        self.friends.is_some()
-    }
-
     pub(super) fn friends_panel(&self) -> Option<Entity<FriendsPanel>> {
         self.friends.as_ref().map(|page| page.view.clone())
     }
@@ -153,7 +148,8 @@ impl AppRoot {
             }
             CoreEvent::ViewChanged {
                 view: ViewKey::Friends,
-            } => self.u9_feed_friends(cx),
+                // With several servers the next frame's rebuild feeds the page.
+            } if !self.has_several() => self.u9_feed_friends(cx),
             _ => {}
         }
     }

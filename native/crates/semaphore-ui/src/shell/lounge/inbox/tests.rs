@@ -737,6 +737,7 @@ fn a_row_of_several_servers_says_and_sends_whose_it_is() {
             index: 1,
         },
         me: None,
+        reached: true,
     };
     let at = At {
         key: String::new(),

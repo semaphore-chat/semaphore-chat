@@ -184,6 +184,15 @@ fn launch_with(cx: &mut TestAppContext, two: &Two, set_up: impl FnOnce(&mut Serv
     rig
 }
 
+/// What a platform frame does: the callbacks waiting for it, then a draw.
+fn frame(cx: &mut TestAppContext, rig: &AppRig) {
+    cx.update_window(rig.window, |_, window, cx| {
+        window.simulate_next_frame(cx);
+        window.render_frame(cx)
+    })
+    .expect("window");
+}
+
 fn until(
     cx: &mut TestAppContext,
     rig: &AppRig,
@@ -193,8 +202,7 @@ fn until(
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         rig.root.update(cx, |_, cx| cx.notify());
-        cx.update_window(rig.window, |_, window, cx| window.render_frame(cx))
-            .expect("window");
+        frame(cx, rig);
         cx.run_until_parked();
         if rig.root.update(cx, |root, cx| ready(root, cx)) {
             return;
@@ -540,8 +548,7 @@ fn tick_until(
     loop {
         cx.executor().advance_clock(Duration::from_millis(500));
         rig.root.update(cx, |_, cx| cx.notify());
-        cx.update_window(rig.window, |_, window, cx| window.render_frame(cx))
-            .expect("window");
+        frame(cx, rig);
         cx.run_until_parked();
         if rig.root.update(cx, |root, cx| ready(root, cx)) {
             return;
@@ -555,8 +562,7 @@ fn settle(cx: &mut TestAppContext, rig: &AppRig) {
     let end = Instant::now() + Duration::from_millis(400);
     while Instant::now() < end {
         rig.root.update(cx, |_, cx| cx.notify());
-        cx.update_window(rig.window, |_, window, cx| window.render_frame(cx))
-            .expect("window");
+        frame(cx, rig);
         cx.run_until_parked();
         std::thread::sleep(Duration::from_millis(5));
     }

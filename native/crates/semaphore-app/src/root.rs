@@ -1922,6 +1922,8 @@ impl AppRoot {
                 channel_id,
             } => self.remember_last_channel(community_id, channel_id.as_deref(), cx),
             ShellEvent::Navigated(route) => {
+                // What the page shows of every server was not kept up while it was away.
+                self.mark_stale(several::Stale::ALL, cx);
                 self.inbox_navigated(route, cx);
                 self.account_navigated(route, window, cx);
                 let max_file_bytes = self.max_file_bytes();
@@ -2503,8 +2505,12 @@ fn content(
                 .on_new_message(move |window, cx| {
                     open_root
                         .update(cx, |root, cx| {
-                            root.server_root
-                                .update(cx, |server, cx| server.open_create_dm(window, cx))
+                            if root.has_several() {
+                                root.open_new_message(window, cx);
+                            } else {
+                                root.server_root
+                                    .update(cx, |server, cx| server.open_create_dm(window, cx));
+                            }
                         })
                         .ok();
                 })

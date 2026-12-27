@@ -211,11 +211,16 @@ impl FriendsPanel {
     /// `any_friends` come from `merge_friends`.
     pub fn set_servers(
         &mut self,
-        servers: Vec<FriendsServer>,
+        mut servers: Vec<FriendsServer>,
         current: ServerId,
         state: LoadState,
         cx: &mut Context<Self>,
     ) {
+        for server in &mut servers {
+            if let std::borrow::Cow::Owned(view) = server.friends.shown() {
+                server.friends.view = view;
+            }
+        }
         let mut all = FriendsView {
             state,
             ..FriendsView::default()

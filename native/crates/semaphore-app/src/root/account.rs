@@ -229,13 +229,22 @@ impl AppRoot {
             self.refresh_privacy(cx);
         }
         match route {
-            Route::Settings { .. } => {
-                self.refresh_voice_tab(window, cx);
-                self.refresh_desktop_tab(cx);
-                self.refresh_links(cx);
-            }
+            Route::Settings { .. } => self.refresh_device_tabs(window, cx),
             Route::Invite { invite_code } => self.signed_in_invite(invite_code, window, cx),
             _ => {}
+        }
+    }
+
+    /// This device's settings into the tabs that show them: every server has a screen of its
+    /// own, and a change on one leaves the others behind.
+    pub(super) fn refresh_device_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.refresh_voice_tab(window, cx);
+        self.refresh_desktop_tab(cx);
+        self.refresh_links(cx);
+        self.refresh_language_tab(cx);
+        if let Some(tab) = self.appearance_tab(cx) {
+            let percent = self.settings().zoom_percent;
+            tab.update(cx, |tab, cx| tab.set_zoom(percent, window, cx));
         }
     }
 

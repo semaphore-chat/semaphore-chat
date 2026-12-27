@@ -5,7 +5,7 @@
 //! 300 ms after typing stops (`useDebounce(inputValue.trim(), 300)`); the owner answers with
 //! `UserPicker::set_results` for that query, and results for any other query are dropped.
 
-use super::face::user_face;
+use super::face::user_face_of;
 use super::names::user_name;
 use crate::kit::{Spinner, TextField, Variant, spacing, text};
 use crate::panel::common::{design_icon, icon_button};
@@ -16,6 +16,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::UserView;
+use semaphore_core::servers::ServerId;
 use semaphore_design::LoungeIcon;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
@@ -172,6 +173,9 @@ pub struct UserPicker {
     /// A chip by a found user ("Friends", "Request Sent"), as the add friend form shows.
     tags: HashMap<String, SharedString>,
     disabled: bool,
+    /// The server the found users are on, when it need not be the one on screen: their
+    /// pictures come from it.
+    server: Option<ServerId>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -196,6 +200,7 @@ impl UserPicker {
             debounce: None,
             tags: HashMap::new(),
             disabled: false,
+            server: None,
             _subscriptions: subscriptions,
         }
     }
@@ -245,6 +250,11 @@ impl UserPicker {
         if self.model.accept(query, results) {
             cx.notify();
         }
+    }
+
+    pub(crate) fn set_server(&mut self, server: ServerId, cx: &mut Context<Self>) {
+        self.server = Some(server);
+        cx.notify();
     }
 
     /// Users never offered: this user, and the members a conversation already has.
@@ -335,7 +345,13 @@ impl UserPicker {
             .rounded(px(16.))
             .bg(sem.role.fill)
             .text_color(sem.role.text)
-            .child(user_face(user, crate::kit::AvatarSize::Sm, None, cx))
+            .child(user_face_of(
+                self.server.as_ref(),
+                user,
+                crate::kit::AvatarSize::Sm,
+                None,
+                cx,
+            ))
             .child(text(Variant::Body2, name).min_w_0().truncate())
             .child(remove)
     }
@@ -379,7 +395,13 @@ impl UserPicker {
         .when(picked, |row| row.bg(selected))
         .hover(move |style| style.bg(hover))
         .focus_visible(move |style| style.bg(hover))
-        .child(user_face(user, crate::kit::AvatarSize::Md, None, cx))
+        .child(user_face_of(
+            self.server.as_ref(),
+            user,
+            crate::kit::AvatarSize::Md,
+            None,
+            cx,
+        ))
         .child(
             div()
                 .flex_1()

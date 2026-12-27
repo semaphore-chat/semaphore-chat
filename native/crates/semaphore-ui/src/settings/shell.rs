@@ -1,17 +1,15 @@
 //! The shell: a nav column beside the open tab, as the web's `FormPageShell`; on a phone a list of
 //! the tabs to tap into, with a back button. Also the pieces every tab is drawn with.
 
-use super::{ServerPage, SettingsScreen, SettingsShellEvent, SettingsTab};
-use crate::kit::{
-    ListRow, ServerHeading, ServerMark, Switch, TabItem, Tabs, Variant, spacing, text,
-};
+use super::{ServerPage, SettingsScreen, SettingsServer, SettingsShellEvent, SettingsTab};
+use crate::kit::{ListRow, ServerHeading, Switch, TabItem, Tabs, Variant, spacing, text};
 use crate::panel::common::{design_icon, icon_button, is_phone};
 use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::servers::ServerId;
-use semaphore_core::servers::merge::THIS_APP;
+use semaphore_core::servers::merge::{ServerState, THIS_APP};
 use semaphore_design::LoungeIcon;
 
 fn tab_icon(tab: SettingsTab) -> LoungeIcon {
@@ -117,7 +115,7 @@ impl SettingsScreen {
                 vec![ServerPage::SignIn]
             };
             rows.extend(pages.into_iter().map(|page| {
-                self.server_row(&server.id, &server.mark, &servers.current, page, phone, cx)
+                self.server_row(server, &servers.current, page, phone, cx)
                     .into_any_element()
             }));
         }
@@ -185,16 +183,19 @@ impl SettingsScreen {
     /// A row of one server's group.
     fn server_row(
         &self,
-        server: &ServerId,
-        mark: &ServerMark,
+        of: &SettingsServer,
         current: &ServerId,
         page: ServerPage,
         phone: bool,
         cx: &mut Context<Self>,
     ) -> ListRow {
+        let (server, mark) = (&of.id, &of.mark);
+        let too_old = of.state.as_deref() == ServerState::TooOld.label();
         let (key, icon, label) = match page {
             ServerPage::Profile => ("profile", LoungeIcon::User, "Your profile"),
             ServerPage::Tab(tab) => (tab.key(), tab_icon(tab), tab.label()),
+            // Leads to the server's own screen, which says what to do.
+            ServerPage::SignIn if too_old => ("sign-in", LoungeIcon::Info, "Details"),
             ServerPage::SignIn => ("sign-in", LoungeIcon::User, "Sign in"),
         };
         let here = server == current;

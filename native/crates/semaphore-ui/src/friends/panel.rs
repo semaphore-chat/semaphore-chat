@@ -252,7 +252,16 @@ impl FriendsPanel {
         let key = self.key(&id);
         let user_id = row.user.id.clone();
         let busy = row.busy;
-        let secondary = if row.online {
+        // Nothing is known of who is online on a server that can't be reached.
+        let unreached = server.as_ref().is_some_and(|id| {
+            self.server(id)
+                .is_some_and(|server| server.friends.server.state != ServerState::Online)
+        });
+        let secondary = if unreached {
+            row.status
+                .clone()
+                .unwrap_or_else(|| format!("@{}", row.user.username))
+        } else if row.online {
             let word = if row.idle { "Idle" } else { "Online" };
             row.status.clone().unwrap_or_else(|| word.to_owned())
         } else {
@@ -323,7 +332,7 @@ impl FriendsPanel {
         person_row(
             SharedString::from(format!("friend-{key}")),
             &row.user,
-            Some(presence_of(row.online, row.idle)),
+            (!unreached).then(|| presence_of(row.online, row.idle)),
             secondary,
             busy,
             touch,

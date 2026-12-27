@@ -247,6 +247,8 @@ pub struct InboxServer {
     pub mark: ServerMark,
     /// The user signed in there.
     pub me: Option<String>,
+    /// Whether it can be reached: if not, nobody on it shows as online.
+    pub reached: bool,
 }
 
 /// The one inbox of several servers, as the owner put it together
@@ -616,7 +618,8 @@ impl InboxLeft {
         } else {
             self.avatar(
                 &row.members[0],
-                (!row.is_group).then(|| presence_of(row.online, row.idle)),
+                (!row.is_group && at.server.as_ref().is_none_or(|server| server.reached))
+                    .then(|| presence_of(row.online, row.idle)),
             )
             .of_server(at.server_id())
             .into_any_element()

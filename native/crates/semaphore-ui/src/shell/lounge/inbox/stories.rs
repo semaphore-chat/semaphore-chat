@@ -297,6 +297,8 @@ struct Several {
     long: bool,
     /// The last server's lists are on their way.
     loading_last: bool,
+    /// The last server is reached, but its lists didn't load.
+    failed_last: bool,
 }
 
 const ON: ServerState = ServerState::Online;
@@ -304,6 +306,7 @@ const TWO: Several = Several {
     states: &[ON, ON],
     long: false,
     loading_last: false,
+    failed_last: false,
 };
 const FIVE: Several = Several {
     states: &[ON; 5],
@@ -325,9 +328,14 @@ fn inbox_servers(scene: &Scene, servers: Several) -> InboxServers {
         .enumerate()
         .map(|(index, (status, _))| {
             let loading = servers.loading_last && index == last;
-            let none = loading || status.state == ServerState::SignedOut;
+            let none = loading
+                || servers.failed_last && index == last
+                || matches!(status.state, ServerState::SignedOut | ServerState::TooOld);
+            let failed = servers.failed_last && index == last;
             let load = |of: &LoadState| {
-                if loading {
+                if failed {
+                    failing()
+                } else if loading {
                     LoadState::Loading
                 } else {
                     of.clone()
@@ -381,6 +389,7 @@ fn inbox_servers(scene: &Scene, servers: Several) -> InboxServers {
         servers: known
             .into_iter()
             .map(|(status, mark)| InboxServer {
+                reached: status.state == ServerState::Online,
                 id: status.id,
                 mark,
                 me: Some("u-me".into()),
@@ -821,6 +830,14 @@ pub(crate) fn stories() -> Vec<Story> {
         })),
         story!("shell-inbox-servers-loading", || several(Several {
             loading_last: true,
+            ..TWO
+        })),
+        story!("shell-inbox-servers-failed", || several(Several {
+            failed_last: true,
+            ..TWO
+        })),
+        story!("shell-inbox-servers-too-old", || several(Several {
+            states: &[ON, ServerState::TooOld],
             ..TWO
         })),
         story!("shell-inbox-servers-long-names", || Scene {

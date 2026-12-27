@@ -56,6 +56,9 @@ impl CreateDmDialog {
         self._subscriptions
             .push(chooser.subscribe(cx, |_, id, cx| cx.emit(CreateDmEvent::Server(id))));
         self.servers = Some(chooser);
+        let server = chosen.clone();
+        self.picker
+            .update(cx, |picker, cx| picker.set_server(server, cx));
         cx.notify();
     }
 

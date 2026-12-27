@@ -327,6 +327,8 @@ impl AppRoot {
         if let Some(inbox) = self.server_root.read(cx).inbox.inbox.clone() {
             inbox.update(cx, |inbox, cx| inbox.set_tab(InboxTab::All, cx));
         }
+        // Opened afresh: the list goes from the top.
+        self.several.inbox.shown_to = None;
         self.show_inbox_tab(InboxTab::All, cx);
     }
 
