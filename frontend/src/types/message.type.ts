@@ -44,17 +44,18 @@ export interface Message extends Omit<WireMessage, 'spans' | 'replyTo'> {
    */
   sealedState?: SealedState;
   /** A newer revision of an opened row that could not be opened yet: the row keeps its text until it can. */
-  pendingSealed?: { sealed: string; revision: number };
+  pendingSealed?: { sealed: string; revision: number; editedAt: string | null };
 }
 
 export interface SealedState {
   state: 'open' | 'waiting' | 'too_new' | 'damaged';
   keyRef: string | null;
   revision: number;
-  /** The device that wrote it. */
+  /**
+   * The device that wrote it, kept once the row was open. Whether it has been removed since is asked when the
+   * row is drawn (`isRemovedDevice`, e2ee/chat/opener.ts).
+   */
   device: string | null;
-  /** That device has since been removed from its person's list (as of the opening). */
-  removedDevice: boolean;
 }
 
 /** The fields a message has before anything has happened to it. */

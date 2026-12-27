@@ -6,20 +6,44 @@ import type { QueryClient } from '@tanstack/react-query';
 import { directMessagesControllerFindUserDmGroupsOptions } from '../../api-client/@tanstack/react-query.gen';
 import { applyToMessage } from '../../socket-hub/messageSync';
 import type { Message } from '../../types/message.type';
+import { logger } from '../../utils/logger';
 import { messageListFromKey } from '../../utils/messagePages';
 import type { OperationName } from '../../utils/operationKey';
 import { getAccessTokenUserId } from '../../utils/tokenService';
 import { subscribeE2ee, getE2eeSnapshot } from '../device';
-import { configureOpener, openMessages, subscribeOpenedLate } from './opener';
+import {
+  configureOpener,
+  openerGeneration,
+  openMessages,
+  refreshRemovedDevices,
+  subscribeOpenedLate,
+} from './opener';
+import { hasOpened } from './openedStore';
 import { applyOpened } from './rows';
 
+/** Saves come in bursts: what they make possible is asked for once. */
+export const RETRY_JOIN_MS = 250;
+
 let client: QueryClient | null = null;
+/** Reads of the DM list made for an id it lacked: one for each per connection. */
+const askedFor = new Map<string, ReturnType<typeof readGroups>>();
+
+const readGroups = (queryClient: QueryClient) =>
+  queryClient.fetchQuery({ ...directMessagesControllerFindUserDmGroupsOptions(), staleTime: 0 });
 
 async function otherMember(queryClient: QueryClient, dm: string): Promise<string | null> {
   const options = directMessagesControllerFindUserDmGroupsOptions();
   let groups = await queryClient.ensureQueryData(options);
   // A DM made since the list was read
-  if (!groups.some((group) => group.id === dm)) groups = await queryClient.fetchQuery({ ...options, staleTime: 0 });
+  if (!groups.some((group) => group.id === dm)) {
+    let read = askedFor.get(dm);
+    if (!read) {
+      read = readGroups(queryClient);
+      askedFor.set(dm, read);
+      read.catch(() => askedFor.delete(dm));
+    }
+    groups = await read;
+  }
   const group = groups.find((one) => one.id === dm);
   if (!group || group.isGroup) return null;
   const me = getAccessTokenUserId();
@@ -48,7 +72,35 @@ function waitingRows(queryClient: QueryClient, only?: string, messageId?: string
   return found;
 }
 
-function write(queryClient: QueryClient, dm: string, opened: Message[]): void {
+/** A write now would cancel a page of the DM being loaded: resolves once none is. */
+function pagesIn(queryClient: QueryClient, dm: string): Promise<void> | void {
+  const cache = queryClient.getQueryCache();
+  const loading = () =>
+    cache.getAll().some((query) => {
+      const { fetchStatus, fetchMeta } = query.state;
+      if (fetchStatus === 'idle' || !fetchMeta?.fetchMore) return false;
+      const list = messageListFromKey(query.queryKey);
+      const { _id, path } = (query.queryKey[0] ?? {}) as { _id?: OperationName; path?: { groupId?: string } };
+      return list?.type === 'dm'
+        ? list.id === dm
+        : _id === 'messagesControllerFindAroundForGroup' && path?.groupId === dm;
+    });
+  if (!loading()) return;
+  return new Promise((resolve) => {
+    const unsubscribe = cache.subscribe(() => {
+      if (loading()) return;
+      unsubscribe();
+      resolve();
+    });
+  });
+}
+
+async function write(queryClient: QueryClient, dm: string, opened: Message[]): Promise<void> {
+  const session = openerGeneration();
+  // Nothing loading: written at once
+  const wait = pagesIn(queryClient, dm);
+  if (wait) await wait;
+  if (session !== openerGeneration()) return;
   for (const message of opened) {
     const state = message.sealedState?.state;
     if (!state || state === 'waiting') continue;
@@ -71,9 +123,15 @@ export async function retryWaiting(dm?: string, messageId?: string): Promise<voi
         sealedState: undefined,
         pendingSealed: undefined,
       }));
-      write(queryClient, chat, await openMessages(chat, again));
+      void write(queryClient, chat, await openMessages(chat, again));
     }),
   );
+}
+
+/** A new connection: an id the DM list lacks is asked for again, and waiting rows are tried. */
+export function newConnection(): Promise<void> {
+  askedFor.clear();
+  return retryWaiting();
 }
 
 /**
@@ -83,7 +141,7 @@ export async function retryWaiting(dm?: string, messageId?: string): Promise<voi
 export function bindOpening(queryClient: QueryClient): () => void {
   client = queryClient;
   configureOpener({ member: (dm) => otherMember(queryClient, dm) });
-  const unsubscribeLate = subscribeOpenedLate((dm, opened) => write(queryClient, dm, opened));
+  const unsubscribeLate = subscribeOpenedLate((dm, opened) => void write(queryClient, dm, opened));
 
   const mark = () => {
     const snapshot = getE2eeSnapshot();
@@ -99,19 +157,31 @@ export function bindOpening(queryClient: QueryClient): () => void {
       return;
     }
     running = true;
-    do {
-      again = false;
-      await retryWaiting();
-    } while (again);
-    running = false;
+    try {
+      do {
+        again = false;
+        if (hasOpened()) await refreshRemovedDevices();
+        await retryWaiting();
+      } while (again);
+    } catch (error) {
+      logger.warn('[e2ee] waiting messages could not be tried again', (error as Error)?.name);
+    } finally {
+      running = false;
+    }
   };
+  let joined: ReturnType<typeof setTimeout> | undefined;
   const unsubscribe = subscribeE2ee(() => {
     const now = mark();
     if (now === last) return;
     last = now;
-    void retry();
+    joined ??= setTimeout(() => {
+      joined = undefined;
+      void retry();
+    }, RETRY_JOIN_MS);
   });
   return () => {
+    clearTimeout(joined);
+    askedFor.clear();
     unsubscribe();
     unsubscribeLate();
     configureOpener();

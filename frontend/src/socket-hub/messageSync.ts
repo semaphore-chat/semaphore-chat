@@ -36,6 +36,7 @@ import { getHttpStatus } from '../utils/httpError';
 import { logger } from '../utils/logger';
 import { byOperation } from '../utils/operationKey';
 import { mergeRow } from '../e2ee/chat/rows';
+import { dropOpened } from '../e2ee/chat/openedStore';
 
 // Writes go to differently shaped caches (lists and thread replies).
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -423,7 +424,14 @@ async function resync(queryClient: QueryClient, query: Query, kind: ListKind, sy
     if (usable && merged === undefined) continue;
     sync.run = undefined;
     sync.anchors = undefined;
-    if (usable) queryClient.setQueryData(queryKey, replay(merged, run.journal));
+    if (usable) {
+      queryClient.setQueryData(queryKey, replay(merged, run.journal));
+      if (messageListFromKey(queryKey)) {
+        // Removed during the gap: no opened text stays
+        const kept = serverIdsOf(merged as MessagesInfiniteData);
+        for (const id of serverIdsOf(cached as MessagesInfiniteData)) if (!kept.has(id)) dropOpened(id);
+      }
+    }
     return;
   }
 }

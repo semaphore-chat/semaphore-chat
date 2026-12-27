@@ -649,7 +649,8 @@ export class DeviceEngine {
       if (this.badSeals.has(seen)) return;
       this.badSeals.add(seen);
       this.commands.push(async () => {
-        await this.change({ type: 'bad_seal', key: note.key });
+        // Not looked at: the next report of it is
+        if (!(await this.checkBadSeal(note.key, note.seal))) this.badSeals.delete(seen);
       });
     } else if (note.what === 'headers') {
       const { chat, with: withUser } = note;
@@ -1413,6 +1414,29 @@ export class DeviceEngine {
       if (!again || !(await this.reload())) return null;
     }
     throw new Error('the stored state keeps changing');
+  }
+
+  /**
+   * A tab's report of a seal it could not open is only a hint: the key is read here, and counted if the server's
+   * seal for this device is those very bytes and does not open. False if it could not be looked at.
+   */
+  private async checkBadSeal(ref: string, seal: string): Promise<boolean> {
+    const keys = this.keys;
+    if (keys === null || this.state === null) return false;
+    const reply = await this.api.keys([ref]);
+    if (!reply.ok) return false;
+    const key = reply.value.find((row) => row.ref === ref);
+    const me = uuidText(keys.sign.deviceId);
+    if (key?.seals.find((one) => one.device === me)?.sealed !== seal) return true;
+    const bytes = e2ee.base64UrlToBytes(key.header);
+    const sealed = e2ee.base64UrlToBytes(seal);
+    if (!bytes || !sealed) return true;
+    const header = await e2ee.readHeaderOuter(bytes);
+    if ('outcome' in header || b64(header.keyRef) !== ref) return true;
+    const opened = await openSeal(sealed, header, keys.sign.deviceId, keys.seal);
+    if (!('outcome' in opened) || opened.outcome === 'tooNew') return true;
+    await this.change({ type: 'bad_seal', key: ref });
+    return true;
   }
 
   // Reading the server

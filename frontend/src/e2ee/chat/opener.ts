@@ -16,8 +16,8 @@ import { DeviceStore, type Loaded } from '../device/store';
 import { chat as chatOf, opening, type Seals, type State } from '../rules';
 import { clearDmOrder } from './eventQueue';
 import { clearKeys, fetchKey, keepKey, openKeyOf, type OpenKey } from './keyCache';
-import { clearOpenedStore, keepOpened, openedOf, type Opened } from './openedStore';
-import { needsOpening, unopened } from './rows';
+import { clearOpenedStore, dropOpened, keepOpened, openedOf, type Opened } from './openedStore';
+import { needsOpening, nothingUnsealed, sealedQuote, unopened } from './rows';
 
 /** How long a page or a live event waits to be opened before it goes on as not open. */
 export const OPEN_WAIT_MS = 1500;
@@ -71,6 +71,37 @@ let account: { saves: number; read: Promise<Account | null> } | null = null;
 const told = new Set<string>();
 const openingKeys = new Map<string, Promise<OpenKey | Seals>>();
 
+/** The devices that the lists last read say are removed, as `user device`. */
+let removedNow: ReadonlySet<string> = new Set();
+const removalListeners = new Set<() => void>();
+
+/** Whether a list of the person has an entry that removed the device: ask when a row is drawn. */
+export const isRemovedDevice = (user: string | null, device: string | null): boolean =>
+  removedNow.has(`${user} ${device}`);
+
+export function subscribeRemovedDevices(listener: () => void): () => void {
+  removalListeners.add(listener);
+  return () => removalListeners.delete(listener);
+}
+
+function setRemoved(next: ReadonlySet<string>): void {
+  if (next.size === removedNow.size && [...next].every((one) => removedNow.has(one))) return;
+  removedNow = next;
+  for (const listener of removalListeners) listener();
+}
+
+async function removals(book: ListBook, users: readonly string[]): Promise<Set<string>> {
+  const found = new Set<string>();
+  for (const user of users) {
+    for (const list of book.of(user)) {
+      for (const entry of list.entries) {
+        if (entry.kind === 3) found.add(`${user} ${e2ee.bytesToUuid(await e2ee.deviceId(entry.subject))}`);
+      }
+    }
+  }
+  return found;
+}
+
 /** Sign-out: nothing opened stays, and nothing under way is written. */
 export function clearOpened(): void {
   generation += 1;
@@ -80,6 +111,7 @@ export function clearOpened(): void {
   clearKeys();
   clearOpenedStore();
   clearDmOrder();
+  setRemoved(new Set());
 }
 
 export const openerGeneration = (): number => generation;
@@ -94,6 +126,7 @@ export function subscribeOpenedLate(listener: Late): () => void {
 }
 
 async function readAccount(me: string): Promise<Account | null> {
+  const asked = generation;
   const loaded = await deps.load(me);
   if (loaded.kind !== 'ok' || loaded.keys === null) return null;
   const book = new ListBook();
@@ -101,6 +134,8 @@ async function readAccount(me: string): Promise<Account | null> {
   const older = await Promise.all(
     loaded.record.oldKeys.map((stored) => loadDeviceKeys(async () => stored, 5_000).catch(() => null)),
   );
+  const removed = await removals(book, Object.keys(loaded.record.lists ?? {}));
+  if (asked === generation) setRemoved(removed);
   return { me, state: loaded.state, book, keys: [loaded.keys, ...older.filter((one) => one !== null)] };
 }
 
@@ -117,6 +152,12 @@ function currentAccount(me: string): Promise<Account | null> {
     if (!found && account?.read === read) account = null;
   });
   return read;
+}
+
+/** Read the lists again, so that the marks of what is shown follow them. */
+export async function refreshRemovedDevices(): Promise<void> {
+  const me = deps.me();
+  if (me) await currentAccount(me);
 }
 
 /** The other person the header and the seal are checked against; null if unknown or if the two sources differ. */
@@ -183,7 +224,8 @@ async function openKey(ref: string, dm: string, other: string, mine: Account): P
       return key;
     }
     const report = `${ref} ${seal.sealed}`;
-    if (asked === generation && !told.has(report)) {
+    // Only for this device: an older pair's seal is not one the leading tab could ask to have made again
+    if (keys === mine.keys[0] && asked === generation && !told.has(report)) {
       told.add(report);
       deps.badSeal(ref, seal.sealed);
     }
@@ -203,16 +245,6 @@ function keyFor(ref: string, dm: string, other: string, mine: Account): Promise<
   return under;
 }
 
-/** Whether a list of the writer has an entry that removed the writing device. */
-async function removed(mine: Account, author: string, device: Uint8Array): Promise<boolean> {
-  for (const list of mine.book.of(author)) {
-    for (const entry of list.entries) {
-      if (entry.kind === 3 && e2ee.equal(await e2ee.deviceId(entry.subject), device)) return true;
-    }
-  }
-  return false;
-}
-
 const toSpan = (span: e2ee.MessageSpan): Span => ({
   type: span.type as SpanType,
   text: span.text ?? null,
@@ -228,15 +260,19 @@ const toSpan = (span: e2ee.MessageSpan): Span => ({
   code: span.code ?? null,
 });
 
-/** The row `blank` with what was opened; a quote only where the sealed content and the server agree. */
+/** The row `blank` with what was opened, and nothing of the server's where the content decides. */
 const filled = (blank: Message, opened: Opened): Message => ({
   ...blank,
+  ...nothingUnsealed(),
+  directMessageGroupId: opened.chat,
+  authorId: blank.authorId === null ? null : opened.author,
   spans: opened.spans,
   sealed: opened.sealed,
   revision: opened.revision,
   editedAt: opened.editedAt,
   sealedState: opened.state,
-  replyTo: opened.replyTo === blank.replyToId ? blank.replyTo : null,
+  replyToId: opened.replyTo,
+  replyTo: sealedQuote(opened.replyTo),
 });
 
 interface Page {
@@ -254,7 +290,7 @@ async function openRow(page: Page, blank: Message): Promise<Message> {
   const revision = blank.revision ?? 0;
   const as = (state: 'waiting' | 'too_new' | 'damaged', keyRef: string | null): Message => ({
     ...blank,
-    sealedState: { state, keyRef, revision, device: null, removedDevice: false },
+    sealedState: { state, keyRef, revision, device: null },
   });
   const bytes = e2ee.base64UrlToBytes(blank.sealed!);
   const chat = idBytes(page.dm) as e2ee.ChatId | null;
@@ -301,7 +337,6 @@ async function openRow(page: Page, blank: Message): Promise<Message> {
       keyRef: ref,
       revision,
       device: e2ee.bytesToUuid(read.device),
-      removedDevice: await removed(mine, writer, read.device),
     },
   };
   if (asked !== generation) return blank;
@@ -309,21 +344,30 @@ async function openRow(page: Page, blank: Message): Promise<Message> {
   return filled(blank, opened);
 }
 
+/** Whether a row of a DM has to go through `openMessages`: something to open, or something opened before. */
+export const needsOpener = (row: Message): boolean => needsOpening(row) || openedOf(row.id) !== undefined;
+
 /**
  * The rows of a DM as the cache may hold them: encrypted ones opened, or marked as not open if that fails or
- * takes longer than `OPEN_WAIT_MS` (those are sent to `subscribeOpenedLate` once open). Never rejects for a bad
- * row. Rows with nothing encrypted about them come back as they are.
+ * takes longer than `OPEN_WAIT_MS` (those are sent to `subscribeOpenedLate` once open). A readable row of a
+ * message opened before is given as it was opened. Never rejects for a bad row. Rows with nothing encrypted about
+ * them come back as they are.
  */
 export async function openMessages(
   dm: string,
   rows: readonly Message[],
   signal?: AbortSignal,
 ): Promise<Message[]> {
-  if (!rows.some(needsOpening)) return rows as Message[];
+  if (!rows.some(needsOpener)) return rows as Message[];
   const asked = generation;
-  const blank = rows.map(unopened);
+  const blank = rows.map((row) => {
+    if (row.deletedAt) dropOpened(row.id);
+    const known = row.sealed || row.deletedAt ? undefined : openedOf(row.id);
+    return known?.chat === dm ? filled(unopened(row), known) : unopened(row);
+  });
   const me = deps.me();
-  if (!me || !blank.some((row) => row.sealed)) return blank;
+  const toOpen = (row: Message) => !!row.sealed && row.sealedState?.state === 'waiting';
+  if (!me || !blank.some(toOpen)) return blank;
 
   const account = currentAccount(me);
   const page: Page = {
@@ -335,7 +379,7 @@ export async function openMessages(
   let returned = false;
   let late: Message[] = [];
   const all = blank.map(async (row, at) => {
-    if (!row.sealed) return;
+    if (!toOpen(row)) return;
     let opened = row;
     try {
       opened = await openRow(page, row);

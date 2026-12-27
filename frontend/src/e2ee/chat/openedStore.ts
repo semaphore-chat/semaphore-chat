@@ -28,4 +28,9 @@ export function keepOpened(message: string, opened: Opened): void {
   if (held.size > MAX_OPENED) held.delete(held.keys().next().value!);
 }
 
+/** A removed message keeps no text. */
+export const dropOpened = (message: string): void => void held.delete(message);
+
+export const hasOpened = (): boolean => held.size > 0;
+
 export const clearOpenedStore = (): void => held.clear();

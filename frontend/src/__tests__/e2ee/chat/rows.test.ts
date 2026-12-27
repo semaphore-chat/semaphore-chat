@@ -1,18 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { applyOpened, mergeRow, SEALED_STAND_IN, unopened } from '../../../e2ee/chat/rows';
+import types from '../../../api-client/types.gen.ts?raw';
+import { applyOpened, FIELD_SOURCE, mergeRow, SEALED_STAND_IN, unopened } from '../../../e2ee/chat/rows';
 import type { Message, SealedState } from '../../../types/message.type';
 import { createMessage } from '../../test-utils';
 
 const words = (text: string) => [{ type: 'PLAINTEXT' as never, text }];
+const DM = { channelId: null, directMessageGroupId: 'd' };
 const is = (state: SealedState['state'], revision = 0): SealedState => ({
   state,
   keyRef: 'k',
   revision,
-  device: null,
-  removedDevice: false,
+  // Only an opened row names the device
+  device: state === 'open' ? 'device' : null,
 });
 const row = (state: SealedState['state'], revision = 0, text = `r${revision}`): Message =>
   createMessage({
+    ...DM,
     id: 'm',
     spans: state === 'open' ? words(text) : [],
     sealed: `bytes${revision}`,
@@ -41,7 +44,7 @@ describe('one row over another', () => {
   it('keeps the old text until a newer revision is open', () => {
     const merged = mergeRow(row('open', 1), row('waiting', 2));
     expect(merged).toMatchObject({ spans: words('r1'), revision: 1 });
-    expect(merged.pendingSealed).toEqual({ sealed: 'bytes2', revision: 2 });
+    expect(merged.pendingSealed).toMatchObject({ sealed: 'bytes2', revision: 2 });
     // The same revision read again meanwhile does not forget it
     expect(mergeRow(merged, row('open', 1)).pendingSealed).toEqual(merged.pendingSealed);
     const patched = applyOpened(merged, row('open', 2));
@@ -56,23 +59,90 @@ describe('one row over another', () => {
   });
 
   it('does not believe a readable answer about an encrypted message', () => {
-    const readable = createMessage({ id: 'm', spans: words('from the server') });
+    const readable = createMessage({ ...DM, id: 'm', spans: words('from the server') });
     expect(mergeRow(row('open', 1), readable).spans).toEqual(words('r1'));
-    const removed = createMessage({ id: 'm', spans: [], deletedAt: 'now' });
+    const removed = createMessage({ ...DM, id: 'm', spans: [], deletedAt: 'now' });
     expect(mergeRow(row('open', 1), removed).spans).toEqual([]);
   });
 
   it('empties an answer that was not opened of the stand-in', () => {
-    const wire = createMessage({ id: 'm', spans: words(SEALED_STAND_IN), sealed: 'bytes1', revision: 1 });
+    const wire = createMessage({ ...DM, id: 'm', spans: words(SEALED_STAND_IN), sealed: 'bytes1', revision: 1 });
     expect(mergeRow(undefined, wire)).toMatchObject({ spans: [], sealedState: { state: 'waiting' } });
     expect(mergeRow(row('open', 1), wire).spans).toEqual(words('r1'));
     expect(unopened(wire).spans).toEqual([]);
   });
 
   it('keeps my own unsent text when its echo is not open yet', () => {
-    const mine = createMessage({ id: 'pending-1', spans: words('typed'), sendStatus: 'pending' });
+    const mine = createMessage({ ...DM, id: 'pending-1', spans: words('typed'), sendStatus: 'pending' });
     expect(mergeRow(mine, row('waiting')).spans).toEqual(words('typed'));
     expect(mergeRow(mine, row('open')).spans).toEqual(words('r0'));
+  });
+});
+
+describe('an opened row and the server', () => {
+  it('has a source for every field of MessageDto', () => {
+    const dto = types.split('export type MessageDto = {')[1].split('\n};')[0];
+    const fields = [...dto.matchAll(/^ {4}(\w+)\??:/gm)].map((match) => match[1]);
+    expect(fields.sort()).toEqual(Object.keys(FIELD_SOURCE).sort());
+  });
+
+  /** A row where the server says something else in every field. */
+  const other = (over: Partial<Message> = {}) =>
+    ({
+      ...Object.fromEntries(Object.keys(FIELD_SOURCE).map((field) => [field, `other ${field}`])),
+      spans: words('other'),
+      attachments: ['other'],
+      replyTo: { id: 'other', authorId: 'x', spans: words('other'), sentAt: '', deletedAt: null },
+      deletedAt: null,
+      revision: 1,
+      ...over,
+    }) as unknown as Message;
+
+  it('takes from a later row of the server only what is the server’s', () => {
+    const old = row('open', 1);
+    for (const next of [other({ sealed: undefined }), other({ sealed: 'bytes1', sealedState: is('damaged', 1) })]) {
+      const merged = mergeRow(old, next);
+      for (const [field, source] of Object.entries(FIELD_SOURCE)) {
+        const name = field as keyof Message;
+        expect([field, merged[name]]).toEqual([field, source === 'server' ? next[name] : old[name]]);
+      }
+    }
+  });
+
+  it('keeps its author and chat, but lets the author become nobody', () => {
+    const old = row('open', 1);
+    expect(mergeRow(old, { ...row('waiting', 1), authorId: 'x' }).authorId).toBe(old.authorId);
+    expect(mergeRow(old, { ...row('open', 2), authorId: 'x' })).toMatchObject({ authorId: old.authorId, revision: 1 });
+    expect(mergeRow(old, { ...row('waiting', 1), authorId: null }).authorId).toBeNull();
+    // Also after a later revision could not be read
+    const damaged = mergeRow(old, row('damaged', 2));
+    expect(mergeRow(damaged, { ...row('open', 3), authorId: 'x' })).toMatchObject({ authorId: old.authorId, revision: 2 });
+    const late = { ...row('waiting', 1), authorId: 'x' };
+    expect(applyOpened(late, row('open', 1))).toBe(late);
+  });
+
+  it('stays removed', () => {
+    const removed = mergeRow(row('open', 1), createMessage({ ...DM, id: 'm', spans: [], deletedAt: 'now' }));
+    const back = createMessage({ ...DM, id: 'm', spans: words('back') });
+    expect(mergeRow(removed, back)).toBe(removed);
+    const wire = createMessage({ ...DM, id: 'm', spans: words(SEALED_STAND_IN), deletedAt: 'now' });
+    const never = unopened(wire);
+    expect(mergeRow(never, back)).toBe(never);
+  });
+
+  it('is damaged if the server puts it in a channel', () => {
+    const wire = createMessage({ spans: words(SEALED_STAND_IN), sealed: 'b', channelId: 'c', directMessageGroupId: 'd' });
+    const marked = unopened(wire);
+    expect(marked).toMatchObject({ channelId: null, spans: [], sealedState: { state: 'damaged' } });
+    expect(unopened(marked)).toBe(marked);
+  });
+
+  it('keeps my sent text after the answer, while its echo is not open', () => {
+    const sent = createMessage({ ...DM, id: 'm', spans: words('typed'), clientId: 'pending-1' });
+    const merged = mergeRow(sent, row('waiting'));
+    expect(merged.spans).toEqual(words('typed'));
+    expect(mergeRow(merged, row('waiting')).spans).toEqual(words('typed'));
+    expect(mergeRow(merged, row('open')).spans).toEqual(words('r0'));
   });
 });
 

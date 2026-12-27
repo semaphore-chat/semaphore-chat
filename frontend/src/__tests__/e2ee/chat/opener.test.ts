@@ -1,7 +1,17 @@
 // @vitest-environment node
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { e2ee } from '@semaphore-chat/shared';
-import { clearOpened, configureOpener, openMessages, OPEN_WAIT_MS, subscribeOpenedLate } from '../../../e2ee/chat/opener';
+import {
+  clearOpened,
+  configureOpener,
+  isRemovedDevice,
+  openMessages,
+  OPEN_WAIT_MS,
+  subscribeOpenedLate,
+  subscribeRemovedDevices,
+} from '../../../e2ee/chat/opener';
+import { openKeyOf } from '../../../e2ee/chat/keyCache';
+import { load as loadState } from '../../../e2ee/rules';
 import { openedOf } from '../../../e2ee/chat/openedStore';
 import { SEALED_STAND_IN } from '../../../e2ee/chat/rows';
 import { logger } from '../../../utils/logger';
@@ -29,7 +39,7 @@ describe('opening', () => {
     const own = await world.makeKey(USER);
     const [theirs, mine] = await open(await world.row(key, 'hello'), await world.row(own, 'me too'));
     expect([textOf(theirs), textOf(mine)]).toEqual(['hello', 'me too']);
-    expect(theirs.sealedState).toMatchObject({ state: 'open', keyRef: key.ref, revision: 0, removedDevice: false });
+    expect(theirs.sealedState).toMatchObject({ state: 'open', keyRef: key.ref, revision: 0 });
     expect(theirs.sealedState!.device).toBe(e2ee.bytesToUuid(key.writer.deviceId));
     expect(theirs.sealed).toBeDefined();
     expect(world.deps.headers.mock.calls).toEqual(
@@ -137,7 +147,8 @@ describe('opening', () => {
     const row = await world.row(key, 'x');
     expect(state((await open(row))[0])).toBe('waiting');
     useWorld(world);
-    world.deps.keys.mockResolvedValueOnce(null);
+    // The request and the one more
+    world.deps.keys.mockResolvedValueOnce(null).mockResolvedValueOnce(null);
     expect(state((await open(row))[0])).toBe('waiting');
     expect(textOf((await open(row))[0])).toBe('x');
   });
@@ -160,26 +171,139 @@ describe('opening', () => {
     expect(shown.sealed).toBe(edited.sealed);
   });
 
-  it('shows a quote only where the sealed content and the server name the same message', async () => {
-    const quoted = crypto.randomUUID();
-    const preview = {
-      id: quoted,
-      authorId: USER,
-      spans: [{ type: 'PLAINTEXT' as never, text: SEALED_STAND_IN }],
-      sentAt: new Date().toISOString(),
-      deletedAt: null,
-      webhook: null,
-    };
-    const over = { replyToId: quoted, replyTo: preview };
-    const [same, other, none] = await open(
-      await world.row(key, 'a', { ...over, replyInside: quoted }),
-      await world.row(key, 'b', { ...over, replyInside: crypto.randomUUID() }),
-      await world.row(key, 'c', over),
-    );
-    expect(same.replyTo).toMatchObject({ id: quoted, spans: [] });
-    expect(other.replyTo).toBeNull();
-    expect(none.replyTo).toBeNull();
+  const quote = (id: string) => ({
+    id,
+    authorId: USER,
+    spans: [{ type: 'PLAINTEXT' as never, text: 'words of the server' }],
+    sentAt: new Date().toISOString(),
+    deletedAt: null,
+    webhook: null,
   });
+
+  it('takes a quote from the sealed content alone: the id, and no words or author of the server', async () => {
+    const quoted = crypto.randomUUID();
+    const [same, otherId, unnamed, none] = await open(
+      await world.row(key, 'a', { replyToId: quoted, replyTo: quote(quoted), replyInside: quoted }),
+      await world.row(key, 'b', { replyToId: quoted, replyTo: quote('other'), replyInside: quoted }),
+      await world.row(key, 'c', { replyToId: null, replyTo: quote('q') }),
+      await world.row(key, 'd', { replyToId: quoted, replyTo: quote(quoted) }),
+    );
+    for (const row of [same, otherId]) {
+      expect(row.replyTo).toMatchObject({ id: quoted, authorId: null, spans: [] });
+      expect(row.replyToId).toBe(quoted);
+    }
+    for (const row of [unnamed, none]) expect([row.replyTo, row.replyToId]).toEqual([null, null]);
+  });
+
+  it('shows no file, preview, webhook or channel that only the server names', async () => {
+    const extra = {
+      attachments: [{ id: 'f', filename: 'x.png' }] as never,
+      pendingAttachments: 2,
+      linkPreviews: [{ url: 'https://example.org' }],
+      webhook: { id: 'w', name: 'Someone' },
+    };
+    const sealedKey = world.keys.get(key.ref)!;
+    world.keys.set(key.ref, { ...sealedKey, seals: [] });
+    const [waiting] = await open(await world.row(key, 'x', extra));
+    world.keys.set(key.ref, sealedKey);
+    useWorld(world);
+    const [shown] = await open(await world.row(key, 'x', extra));
+    for (const row of [waiting, shown]) {
+      expect(row).toMatchObject({ attachments: [], pendingAttachments: 0, linkPreviews: null, webhook: null });
+    }
+    expect([waiting.sealedState?.state, shown.sealedState?.state]).toEqual(['waiting', 'open']);
+  });
+
+  it('gives a readable row of a message opened before as it was opened', async () => {
+    const row = await world.row(key, 'true words');
+    await open(row);
+    const forged = { ...row, sealed: undefined, revision: undefined, authorId: USER };
+    const [again] = await open({ ...forged, spans: [{ type: 'PLAINTEXT' as never, text: 'forged' }] });
+    expect([textOf(again), again.authorId, again.sealedState?.state]).toEqual(['true words', OTHER_USER, 'open']);
+    // Another chat's page is not given it
+    const readable = createMessage({ id: row.id, directMessageGroupId: CHAT_2, channelId: null });
+    await expect(openMessages(CHAT_2, [readable])).resolves.toEqual([readable]);
+    // A removed one keeps no text
+    await open({ ...forged, spans: [], deletedAt: new Date().toISOString() });
+    expect(openedOf(row.id)).toBeUndefined();
+  });
+
+  it('counts the rules’ word on a key also once the key is held', async () => {
+    await open(await world.row(key, 'first'));
+    world.deps.load.mockImplementation(async (user) => {
+      const loaded = await world.mine.store.load(user);
+      if (loaded.kind !== 'ok') return loaded;
+      const stored = JSON.parse(loaded.record.state);
+      stored.own.bad_seals[key.ref] = 4;
+      const read = loadState(stored) as never as { state?: typeof loaded.state };
+      return { ...loaded, state: read.state ?? (read as never) };
+    });
+    const [after] = await open(await world.row(key, 'second'));
+    world.deps.load.mockImplementation((user) => world.mine.store.load(user));
+    expect([after.sealedState?.state, textOf(after)]).toEqual(['damaged', '']);
+  });
+
+  it('keeps no key that was opened after sign-out', async () => {
+    let answer!: () => void;
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    const keys = world.deps.keys.getMockImplementation()!;
+    world.deps.keys.mockImplementationOnce(async (refs) => {
+      await held;
+      return keys(refs);
+    });
+    const opening = open(await world.row(key, 'x'));
+    await vi.waitFor(() => expect(world.deps.keys).toHaveBeenCalled());
+    clearOpened();
+    answer();
+    await opening;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(openKeyOf(key.ref)).toBeUndefined();
+  });
+
+  it('reads the record again after a read that failed', async () => {
+    configureOpener({ saves: () => 5 });
+    world.deps.load.mockRejectedValueOnce(new Error('store'));
+    const row = await world.row(key, 'x');
+    expect((await open(row))[0].sealedState?.state).toBe('waiting');
+    expect(textOf((await open(row))[0])).toBe('x');
+  });
+
+  it('refuses a header the server gives under another ref, and keeps nothing under it', async () => {
+    const other = await world.makeKey();
+    const stored = world.keys.get(other.ref)!;
+    world.keys.set(other.ref, { ...world.keys.get(key.ref)!, ref: other.ref });
+    const [row] = await open(await world.row(other, 'x'));
+    world.keys.set(other.ref, stored);
+    expect(row.sealedState?.state).toBe('damaged');
+    expect(openKeyOf(other.ref)).toBeUndefined();
+    expect(world.deps.headers).not.toHaveBeenCalled();
+  });
+
+  it('reports no seal of an older device of mine', async () => {
+    const k = await world.makeKey();
+    const stored = world.keys.get(k.ref)!;
+    const bytes = e2ee.base64UrlToBytes(stored.seals[0].sealed)!;
+    bytes[bytes.length - 1] ^= 1;
+    world.keys.set(k.ref, { ...stored, seals: [{ ...stored.seals[0], sealed: e2ee.bytesToBase64Url(bytes) }] });
+    world.deps.load.mockImplementation(async (user) => {
+      const mine = await world.mine.store.load(user);
+      const other = await world.theirs.store.load(OTHER_USER);
+      if (mine.kind !== 'ok' || other.kind !== 'ok') throw new Error('x');
+      // The pair the seal is for is an older one here
+      return { ...mine, keys: other.keys, record: { ...mine.record, oldKeys: [mine.record.keys!] } };
+    });
+    const [row] = await open(await world.row(k, 'x'));
+    world.deps.load.mockImplementation((user) => world.mine.store.load(user));
+    expect(row.sealedState?.state).toBe('waiting');
+    expect(world.deps.badSeal).not.toHaveBeenCalled();
+  });
+
+  it('asks once more for keys when a request fails', async () => {
+    world.deps.keys.mockRejectedValueOnce(new Error('429'));
+    const [row] = await open(await world.row(key, 'x'));
+    expect(textOf(row)).toBe('x');
+    expect(world.deps.keys).toHaveBeenCalledTimes(2);
+  }, 10_000);
 
   it('never leaves the stand-in text on a row, also on a removed one and in a quote by a readable one', async () => {
     const stand = [{ type: 'PLAINTEXT' as never, text: SEALED_STAND_IN }];
@@ -195,7 +319,12 @@ describe('opening', () => {
     expect(JSON.stringify(rows)).not.toContain(SEALED_STAND_IN);
   });
 
-  it('marks a message of a device that has since been removed', async () => {
+  it('marks every message of a device once a list removes it, also one opened before', async () => {
+    const earlier = await world.row(key, 'earlier');
+    const [first] = await open(earlier);
+    expect(isRemovedDevice(OTHER_USER, first.sealedState!.device)).toBe(false);
+    const marks = vi.fn();
+    const unsubscribe = subscribeRemovedDevices(marks);
     const list = world.server.newest(OTHER_USER)!;
     const writer = key.writer;
     const theirs = await world.theirs.store.load(OTHER_USER);
@@ -210,14 +339,23 @@ describe('opening', () => {
     });
     const next = await e2ee.continueList(list, entry);
     if ('outcome' in next) throw new Error(next.reason);
-    world.deps.load.mockImplementationOnce(async (user) => {
+    world.deps.load.mockImplementation(async (user) => {
       const loaded = await world.mine.store.load(user);
       if (loaded.kind !== 'ok') return loaded;
       const stored = { generation: next.generation, entries: e2ee.bytesToBase64Url(next.bytes) };
       return { ...loaded, record: { ...loaded.record, lists: { ...loaded.record.lists, [OTHER_USER]: [stored] } } };
     });
     const [shown] = await open(await world.row(key, 'x'));
-    expect(shown.sealedState).toMatchObject({ state: 'open', removedDevice: true });
+    const [again] = await open(earlier);
+    for (const row of [shown, again]) {
+      expect(row.sealedState?.state).toBe('open');
+      expect(isRemovedDevice(OTHER_USER, row.sealedState!.device)).toBe(true);
+    }
+    expect(marks).toHaveBeenCalledTimes(1);
+    clearOpened();
+    expect(isRemovedDevice(OTHER_USER, shown.sealedState!.device)).toBe(false);
+    unsubscribe();
+    world.deps.load.mockImplementation((user) => world.mine.store.load(user));
   });
 
   it('puts no opened text into a log or into storage', async () => {
