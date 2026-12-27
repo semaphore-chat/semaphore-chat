@@ -21,6 +21,11 @@ import app.semaphorechat.android.kit.stories.Story
 import app.semaphorechat.android.screens.CodeSignInActions
 import app.semaphorechat.android.screens.CodeSignInScreen
 import app.semaphorechat.android.screens.CodeSignInScreenState
+import app.semaphorechat.android.screens.ConnectScreen
+import app.semaphorechat.android.screens.ConnectState
+import app.semaphorechat.android.screens.ScanEntry
+import app.semaphorechat.android.screens.ScanProblem
+import app.semaphorechat.android.screens.ScanProblemText
 import app.semaphorechat.android.screens.ConnectText
 import app.semaphorechat.android.screens.ServerSummary
 import app.semaphorechat.android.screens.SignInScreen
@@ -80,15 +85,44 @@ private fun large(content: @Composable () -> Unit) = @Composable {
     CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f), content = content)
 }
 
+private val scanning = CodeSignInScreenState.Scanning(
+    "Scan a code",
+    "Point your phone at the code on your computer.",
+    TYPE_TITLE,
+)
+
+private fun noCamera(problem: ScanProblem, message: String) = scanning.copy(problem = ScanProblemText(problem, message))
+
+private val denied = noCamera(ScanProblem.Denied, "Semaphore Chat needs the camera to scan. You can type the code instead.")
+private val busy = noCamera(ScanProblem.Busy, "You can't scan during a call. You can type the code instead.")
+private val broken = noCamera(ScanProblem.Failed, "The camera didn't start. You can type the code instead.")
+
+private val SCAN = ScanEntry("Scan a code", "Signed in on a computer? Open Settings, then Sessions there.") {}
+
+private fun connect(state: ConnectState) = @Composable { ConnectScreen(state, {}, {}, {}, {}, {}, scan = SCAN) }
+
 private val SIGN_IN = SignInState(
     ServerSummary("https://$SERVER", "Lumen Studio", canRegister = true, passwordReset = true, codeLabel = TYPE_TITLE),
 )
 
-private fun signIn() = @Composable { SignInScreen(SIGN_IN, {}, {}, {}, {}, {}, {}) }
+private fun signIn() = @Composable { SignInScreen(SIGN_IN, {}, {}, {}, {}, {}, {}, scan = SCAN) }
+
+private const val TYPE_FIRST = "To type the code, first enter your server's address."
 
 /** Signing in with a code: `screen-code-<state>`. */
 val CODE_SIGN_IN_STORIES: List<Story> = listOf(
     Story("screen-code-sign-in-button", ALL_STORY_SIZES, signIn()),
+    Story("screen-code-connect-button", ALL_STORY_SIZES, connect(ConnectState())),
+    Story("screen-code-connect-type-first", connect(ConnectState(typeFirst = TYPE_FIRST))),
+    Story("screen-code-connect-type-first-large-text", large(connect(ConnectState(typeFirst = TYPE_FIRST)))),
+    Story("screen-code-connect-button-large-text", large(connect(ConnectState()))),
+    Story("screen-code-scanning", ALL_STORY_SIZES, screen(scanning)),
+    Story("screen-code-scanning-not-ours", screen(scanning.copy(hint = "That isn't a Semaphore Chat code."))),
+    Story("screen-code-scanning-large-text", large(screen(scanning))),
+    Story("screen-code-scan-denied", ALL_STORY_SIZES, screen(denied)),
+    Story("screen-code-scan-denied-large-text", large(screen(denied))),
+    Story("screen-code-scan-busy", screen(busy)),
+    Story("screen-code-scan-failed", screen(broken)),
     Story("screen-code-typing", screen(typing)),
     Story("screen-code-typed", ALL_STORY_SIZES, screen(typed)),
     Story("screen-code-typed-wrong", screen(wrong)),

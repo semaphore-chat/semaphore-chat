@@ -9,6 +9,7 @@ package app.semaphorechat.android.screens
 
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -30,12 +31,20 @@ import app.semaphorechat.android.kit.TextField
 import app.semaphorechat.android.kit.TextFieldType
 import app.semaphorechat.android.kit.TextTone
 import app.semaphorechat.android.kit.TextVariant
+import app.semaphorechat.android.kit.voice.VideoSurface
+import app.semaphorechat.android.kit.voice.Viewfinder
 
 /** The code screens' own buttons; every other word on them is core's. */
 object CodeSignInText {
     const val CANCEL = "Cancel"
     const val BACK = "Back"
 }
+
+/** Why the scanner shows no camera. */
+enum class ScanProblem { Denied, Busy, Failed }
+
+/** The scanner's words about its camera (core's), by [ScanProblem]. */
+data class ScanProblemText(val problem: ScanProblem, val message: String)
 
 /** The letters of a full code as core formats them: `KXRT-WMPB`. */
 private const val TYPED_CODE_LENGTH = 9
@@ -52,6 +61,19 @@ sealed interface CodeSignInScreenState {
         val letters: PrivateText,
         /** Why the last try started nothing. */
         val error: String? = null,
+    ) : CodeSignInScreenState
+
+    /**
+     * Pointing the camera at the other device's code. [video] is the preview; [hint] what was said
+     * of the last code read; [problem] why there is no camera. [type] is the typed way's button.
+     */
+    data class Scanning(
+        val title: String,
+        val body: String,
+        val type: String,
+        val video: VideoSurface? = null,
+        val hint: String? = null,
+        val problem: ScanProblemText? = null,
     ) : CodeSignInScreenState
 
     /** "Sign in to …?", before anything is sent. [insecure]: the server is on plain `http`. */
@@ -91,6 +113,10 @@ class CodeSignInActions(
     val onConfirm: () -> Unit = {},
     val onRetry: () -> Unit = {},
     val onPassword: () -> Unit = {},
+    /** "Type the code", from the scanner. */
+    val onType: () -> Unit = {},
+    /** "Open settings", where the camera's permission is given. */
+    val onSettings: () -> Unit = {},
     /** Cancel and Back: ends the attempt. */
     val onCancel: () -> Unit = {},
 )
@@ -116,6 +142,23 @@ fun CodeSignInScreen(state: CodeSignInScreenState, actions: CodeSignInActions) {
                     onImeAction = { if (full) actions.onSubmit() },
                 )
                 Primary(ConnectText.CONTINUE, actions.onSubmit, enabled = full)
+                Secondary(CodeSignInText.BACK, actions.onCancel)
+            }
+            is CodeSignInScreenState.Scanning -> {
+                Heading(state.title)
+                val problem = state.problem
+                if (problem == null) {
+                    Text(state.body, tone = TextTone.Secondary)
+                    Viewfinder(state.video, Modifier.align(Alignment.CenterHorizontally))
+                    state.hint?.let { Alert(AlertSeverity.Warning, it) }
+                    Button(state.type, onClick = actions.onType, size = ButtonSize.Lg, fullWidth = true)
+                } else {
+                    Alert(AlertSeverity.Warning, problem.message)
+                    Primary(state.type, actions.onType)
+                    if (problem.problem == ScanProblem.Denied) {
+                        Button(VoiceCallText.OPEN_SETTINGS, onClick = actions.onSettings, size = ButtonSize.Lg, fullWidth = true)
+                    }
+                }
                 Secondary(CodeSignInText.BACK, actions.onCancel)
             }
             is CodeSignInScreenState.Question -> {

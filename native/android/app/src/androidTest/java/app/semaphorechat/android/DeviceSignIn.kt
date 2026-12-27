@@ -14,6 +14,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.platform.app.InstrumentationRegistry
 import app.semaphorechat.android.screens.ConnectText
@@ -51,7 +52,7 @@ object DeviceSignIn {
         // A full URL typed into the field leaves the scheme in the selector and the host here.
         val host = server.removePrefix("http://").removePrefix("https://").trimEnd('/')
         waitFor(compose, "the typed server address in the field", hasSetTextAction() and hasText(host))
-        compose.onNode(hasText(ConnectText.CONNECT) and hasClickAction()).whenStill(compose).performClick()
+        compose.onNode(hasText(ConnectText.CONNECT) and hasClickAction()).performScrollTo().whenStill(compose).performClick()
 
         // The plain-http step is its Continue button: the notice text alone also shows under the
         // field as soon as http:// is selected, before Connect has answered.
@@ -86,7 +87,7 @@ object DeviceSignIn {
         compose.onNode(hasSetTextAction()).performTextInput(server)
         val host = server.removePrefix("http://").removePrefix("https://").trimEnd('/')
         waitFor(compose, "the typed server address in the field", hasSetTextAction() and hasText(host))
-        compose.onNode(hasText(ConnectText.CONNECT) and hasClickAction()).whenStill(compose).performClick()
+        compose.onNode(hasText(ConnectText.CONNECT) and hasClickAction()).performScrollTo().whenStill(compose).performClick()
         val warning = hasText(ConnectText.CONTINUE) and hasClickAction()
         val form = hasText(SignInText.USERNAME)
         waitFor(compose, "the plain-http Continue step or the sign-in form", warning or form)

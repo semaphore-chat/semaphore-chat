@@ -12,6 +12,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -22,12 +24,18 @@ internal fun DeviceTestEffects(test: DeviceTest, inCall: Boolean) {
     DisposableEffect(test) { onDispose { test.stop() } }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { test.stop() }
     LaunchedEffect(test, inCall) { if (inCall) test.stop() }
-    // A cellular call changes the phone's audio mode without any of the above (Android 12 on).
+    PhoneModeEffect(test) { inCall -> if (inCall) test.stop() }
+}
+
+/** A cellular call changes the phone's audio mode without anything of ours hearing (Android 12 on). */
+@Composable
+internal fun PhoneModeEffect(key: Any, onMode: (inCall: Boolean) -> Unit) {
     val context = LocalContext.current.applicationContext
-    DisposableEffect(test, context) {
+    val current by rememberUpdatedState(onMode)
+    DisposableEffect(key, context) {
         val audio = context.getSystemService(AudioManager::class.java)
         if (Build.VERSION.SDK_INT < 31 || audio == null) return@DisposableEffect onDispose {}
-        val listener = AudioManager.OnModeChangedListener { if (it != AudioManager.MODE_NORMAL) test.stop() }
+        val listener = AudioManager.OnModeChangedListener { current(it != AudioManager.MODE_NORMAL) }
         audio.addOnModeChangedListener(context.mainExecutor, listener)
         onDispose { audio.removeOnModeChangedListener(listener) }
     }
