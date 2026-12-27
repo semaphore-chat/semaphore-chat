@@ -995,14 +995,17 @@ async fn entrance_volume_zero_and_a_muted_person_show_the_badge_and_fetch_nothin
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_deafened_listener_shows_the_badge_but_plays_nothing() {
+async fn while_deafened_sounds_reach_the_engine_which_keeps_them_silent() {
     let rig = joined(NEW, 100).await;
     rig.core.set_deafened(true).await.unwrap();
-    rig.core.ingest(entrance_from("p1", "bob"));
+    rig.core.ingest(played("p1", "bob"));
+    rig.core.ingest(entrance_from("p2", "carol"));
     wait(10).await;
-    assert_eq!(badges(&rig), ["bob p1"]);
-    assert!(calls(&rig, "event").is_empty());
-    assert_eq!(rig.backend.w4.count("file"), 0);
+    rig.core.set_deafened(false).await.unwrap();
+    wait(10).await;
+    let mut got = calls(&rig, "event");
+    got.sort();
+    assert_eq!(got, ["event p1 bob f1 3", "event p2 carol f1 3"]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -1013,7 +1016,7 @@ async fn a_blocked_persons_entrance_has_no_badge_but_a_pressed_sound_stays() {
             .answer("blocked", json!([blocked_user("bob")]));
     })
     .await;
-    // The list loads after the join, through the preload.
+    // The list is asked for when the join starts.
     assert!(rig.backend.w2.count("friends") > 0);
     for _ in 0..10_000 {
         if rig.core.friends().state == LoadState::Ready {
@@ -1179,4 +1182,294 @@ async fn my_deleted_sound_stays_stoppable() {
     let board = rig.core.soundboard(COMMUNITY.into());
     assert!(board.sounds.iter().all(|sound| sound.id != S1), "deleted");
     assert_eq!(board.playing.as_deref(), Some(S1));
+}
+
+/// A join of the voice channel that waits for `release`.
+async fn joining(
+    rig: &Rig,
+) -> (
+    tokio::sync::oneshot::Sender<()>,
+    tokio::task::JoinHandle<Result<(), semaphore_core::platform::CoreError>>,
+) {
+    let (release, gate) = tokio::sync::oneshot::channel();
+    *rig.backend.join_gate.lock().unwrap() = Some(gate);
+    let connects = calls(rig, "connect ").len();
+    let core = rig.core.clone();
+    let join = tokio::spawn(async move { core.join_voice(VOICE.into()).await });
+    for _ in 0..10_000 {
+        if calls(rig, "connect ").len() > connects {
+            return (release, join);
+        }
+        tokio::task::yield_now().await;
+    }
+    panic!("the call didn't connect");
+}
+
+/// A call that's up, into which `entrance` arrived during the join.
+async fn held_entrance(volume: u32, user: &str, configure: impl FnOnce(&Rig)) -> Rig {
+    let rig = ready_to_join().await;
+    rig.core.set_soundboard_volume(volume);
+    configure(&rig);
+    let (release, join) = joining(&rig).await;
+    rig.core.ingest(entrance_from("p1", user));
+    wait(10).await;
+    release.send(()).unwrap();
+    join.await.unwrap().unwrap();
+    wait(10).await;
+    rig
+}
+
+fn server_stopped(play: &str, user: &str) -> semaphore_core::realtime::RealtimeEvent {
+    event(
+        "soundboardSoundStopped",
+        json!({ "channelId": VOICE, "playId": play, "userId": user }),
+    )
+}
+
+fn long_sound(rig: &Rig) {
+    *rig.media.sound_ms.lock().unwrap() = Some(20_000);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_server_stop_ends_an_entrance_heard_at_once() {
+    let rig = joined(NEW, 100).await;
+    rig.core.ingest(entrance_from("p1", "bob"));
+    wait(10).await;
+    rig.core.ingest(server_stopped("p1", "bob"));
+    wait(10).await;
+    assert!(badges(&rig).is_empty());
+    assert_eq!(calls(&rig, "event stop"), ["event stop p1"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_held_entrance_ignores_the_server_stop_and_is_cut_after_six_seconds() {
+    // Stopped by the server while still held.
+    let rig = ready_to_join().await;
+    long_sound(&rig);
+    let (release, join) = joining(&rig).await;
+    rig.core.ingest(entrance_from("p1", "bob"));
+    rig.core.ingest(server_stopped("p1", "bob"));
+    wait(10).await;
+    release.send(()).unwrap();
+    join.await.unwrap().unwrap();
+    wait(10).await;
+    assert_eq!(calls(&rig, "event"), ["event p1 bob f1 3"]);
+    // And stopped by the server while it plays.
+    rig.core.ingest(server_stopped("p1", "bob"));
+    wait(5_900).await;
+    assert!(calls(&rig, "event stop").is_empty());
+    assert_eq!(badges(&rig), ["bob p1"]);
+    wait(100).await;
+    assert_eq!(calls(&rig, "event stop"), ["event stop p1"]);
+    assert!(badges(&rig).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn my_stop_still_stops_my_held_entrance() {
+    let rig = held_entrance(100, ME, long_sound).await;
+    assert_eq!(calls(&rig, "event"), [format!("event p1 {ME} f1 3")]);
+    rig.core.stop_sound();
+    wait(10).await;
+    assert_eq!(calls(&rig, "event stop"), ["event stop p1"]);
+    assert!(badges(&rig).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn my_entrance_that_is_not_heard_here_keeps_its_badge_at_most_six_seconds() {
+    // Held, so the server's stop doesn't end it.
+    for switch_off in [false, true] {
+        let rig = held_entrance(if switch_off { 100 } else { 0 }, ME, |rig| {
+            rig.core.set_entrance_sounds_on(!switch_off);
+        })
+        .await;
+        assert_eq!(badges(&rig), [format!("{ME} p1")]);
+        rig.core.ingest(server_stopped("p1", ME));
+        wait(6_100).await;
+        assert!(badges(&rig).is_empty(), "switch_off={switch_off}");
+        assert_eq!(rig.core.soundboard(COMMUNITY.into()).playing, None);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn switching_entrances_off_silences_the_one_playing_and_keeps_its_badge() {
+    let rig = joined(NEW, 100).await;
+    rig.core.ingest(entrance_from("p1", "bob"));
+    rig.core.ingest(played("p2", "carol"));
+    wait(10).await;
+    rig.core.set_entrance_sounds_on(false);
+    wait(10).await;
+    // The pressed sound goes on.
+    assert_eq!(calls(&rig, "event stop"), ["event stop p1"]);
+    assert_eq!(badges(&rig), ["bob p1", "carol p2"]);
+    // As long as the sound is: 5 s.
+    wait(4_900).await;
+    assert!(badges(&rig).contains(&"bob p1".to_owned()));
+    wait(100).await;
+    assert!(badges(&rig).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn switching_entrances_off_stops_one_still_on_its_way() {
+    // While its file is read.
+    let rig = joined(NEW, 100).await;
+    let (release, gate) = tokio::sync::oneshot::channel();
+    rig.backend.w4.gates.lock().unwrap().insert("file", gate);
+    rig.core.ingest(entrance_from("p1", "bob"));
+    wait(10).await;
+    rig.core.set_entrance_sounds_on(false);
+    release.send(()).unwrap();
+    wait(10).await;
+    assert!(calls(&rig, "event").is_empty());
+
+    // While the engine starts it.
+    let rig = joined(NEW, 100).await;
+    let (release, gate) = tokio::sync::oneshot::channel();
+    *rig.media.hold_sound.lock().unwrap() = Some(gate);
+    rig.core.ingest(entrance_from("p1", "bob"));
+    wait(10).await;
+    rig.core.set_entrance_sounds_on(false);
+    release.send(()).unwrap();
+    wait(10).await;
+    assert_eq!(calls(&rig, "event"), ["event p1 bob f1 3", "event stop p1"]);
+    assert_eq!(badges(&rig), ["bob p1"]);
+    wait(5_100).await;
+    assert!(badges(&rig).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_held_entrance_of_a_blocked_person_is_known_to_be_theirs() {
+    let rig = ready_to_join().await;
+    rig.backend
+        .w2
+        .answer("blocked", json!([blocked_user("bob")]));
+    let (release, join) = joining(&rig).await;
+    rig.core.ingest(entrance_from("p1", "bob"));
+    wait(10).await;
+    release.send(()).unwrap();
+    join.await.unwrap().unwrap();
+    wait(10).await;
+    assert!(calls(&rig, "event").is_empty());
+    assert!(badges(&rig).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_block_missed_in_a_gap_is_read_at_the_next_join() {
+    let rig = joined(NEW, 100).await;
+    rig.core.leave_voice().await.unwrap();
+    wait(10).await;
+    rig.backend
+        .w2
+        .answer("blocked", json!([blocked_user("bob")]));
+    rig.core.ingest(dropped());
+    rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
+    wait(100).await;
+    rig.core.join_voice(VOICE.into()).await.unwrap();
+    wait(100).await;
+    rig.core.ingest(entrance_from("p1", "bob"));
+    wait(10).await;
+    assert!(
+        calls(&rig, "event").is_empty(),
+        "{:?}",
+        calls(&rig, "event")
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reconnect_during_a_call_reads_the_block_list() {
+    let rig = joined(NEW, 100).await;
+    rig.backend
+        .w2
+        .answer("blocked", json!([blocked_user("bob")]));
+    rig.core.ingest(dropped());
+    rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
+    wait(100).await;
+    rig.core.ingest(entrance_from("p1", "bob"));
+    wait(10).await;
+    assert!(
+        calls(&rig, "event").is_empty(),
+        "{:?}",
+        calls(&rig, "event")
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn blocking_someone_takes_their_playing_entrance_away() {
+    let rig = joined(NEW, 100).await;
+    rig.core.ingest(entrance_from("p1", "bob"));
+    wait(10).await;
+    rig.backend
+        .w2
+        .answer("blocked", json!([blocked_user("bob")]));
+    rig.core.invalidate(&semaphore_core::cache::keys::op(
+        semaphore_core::cache::keys::FRIENDS,
+    ));
+    wait(100).await;
+    assert_eq!(calls(&rig, "event stop"), ["event stop p1"]);
+    assert!(badges(&rig).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_held_entrance_does_not_come_back_with_the_next_join() {
+    // The join failed.
+    let rig = ready_to_join().await;
+    let (release, gate) = tokio::sync::oneshot::channel();
+    *rig.media.hold_connect.lock().unwrap() = Some(gate);
+    *rig.media.connect_fails.lock().unwrap() = true;
+    let core = rig.core.clone();
+    let join = tokio::spawn(async move { core.join_voice(VOICE.into()).await });
+    wait_connect(&rig).await;
+    rig.core.ingest(entrance_from("p1", "bob"));
+    wait(10).await;
+    release.send(()).unwrap();
+    assert!(join.await.unwrap().is_err());
+    wait(10).await;
+    *rig.media.connect_fails.lock().unwrap() = false;
+    rig.core.join_voice(VOICE.into()).await.unwrap();
+    wait(10).await;
+    assert!(calls(&rig, "event").is_empty(), "failed");
+
+    // I left.
+    let rig = ready_to_join().await;
+    let (release, join) = joining(&rig).await;
+    rig.core.ingest(entrance_from("p1", "bob"));
+    wait(10).await;
+    rig.core.leave_voice().await.unwrap();
+    release.send(()).unwrap();
+    let _ = join.await.unwrap();
+    wait(10).await;
+    rig.core.join_voice(VOICE.into()).await.unwrap();
+    wait(10).await;
+    assert!(calls(&rig, "event").is_empty(), "left");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_server_mute_or_timeout_drops_a_held_entrance() {
+    for timeout in [false, true] {
+        let rig = ready_to_join().await;
+        let (release, join) = joining(&rig).await;
+        rig.core.ingest(entrance_from("p1", "bob"));
+        if timeout {
+            rig.core.ingest(event(
+                "userTimedOut",
+                json!({
+                    "communityId": COMMUNITY, "userId": "bob", "durationSeconds": 60,
+                    "expiresAt": "2026-09-22T19:00:00Z",
+                }),
+            ));
+        } else {
+            // Lifted again before the call is up: the mute alone dropped it.
+            for muted in [true, false] {
+                rig.core
+                    .ingest(presence_event("voiceChannelUserUpdated", "bob", muted));
+            }
+        }
+        wait(10).await;
+        release.send(()).unwrap();
+        join.await.unwrap().unwrap();
+        wait(10).await;
+        assert!(calls(&rig, "event").is_empty(), "timeout={timeout}");
+        assert!(badges(&rig).is_empty(), "timeout={timeout}");
+    }
 }

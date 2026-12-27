@@ -355,14 +355,68 @@ async fn a_pick_shows_at_once_and_goes_back_when_refused() {
     assert!(saved.error.is_none());
 }
 
-#[tokio::test(start_paused = true)]
-async fn two_quick_picks_end_at_the_server_after_the_first_fails() {
-    let rig = loaded(
-        entrance_json(None, false),
+fn pick(
+    rig: &Rig,
+    sound: &'static str,
+) -> tokio::task::JoinHandle<Result<(), semaphore_core::platform::CoreError>> {
+    let core = rig.core.clone();
+    tokio::spawn(async move {
+        core.set_entrance_sound(COMMUNITY.into(), Some(sound.into()))
+            .await
+    })
+}
+
+async fn two_sounds(choice: Option<&str>) -> Rig {
+    loaded(
+        entrance_json(choice, false),
         json!([sound_json(S1, "f1"), sound_json(S2, "f2")]),
         RIGHT,
     )
-    .await;
+    .await
+}
+
+/// Until the pick of `sound` shows.
+async fn wait_for_pick(rig: &Rig, sound: &str) {
+    for _ in 0..10_000 {
+        if selected(rig).as_deref() == Some(sound) {
+            return;
+        }
+        tokio::task::yield_now().await;
+    }
+    panic!("the pick of {sound} didn't show");
+}
+
+fn selected(rig: &Rig) -> Option<String> {
+    rig.core.entrance_sound(COMMUNITY.into()).selected
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_second_pick_is_sent_only_after_the_first_is_answered() {
+    let rig = two_sounds(None).await;
+    let release =
+        rig.backend
+            .w4
+            .script_held("set_entrance", None, Some(entrance_json(Some(S1), false)));
+    rig.backend
+        .w4
+        .script("set_entrance", entrance_json(Some(S2), false));
+    let first = pick(&rig, S1);
+    wait_for_set_calls(&rig, 1).await;
+    let second = pick(&rig, S2);
+    wait_for_pick(&rig, S2).await;
+    assert_eq!(rig.backend.w4.count("set_entrance"), 1);
+    assert_eq!(selected(&rig).as_deref(), Some(S2));
+    release.send(()).unwrap();
+    first.await.unwrap().unwrap();
+    second.await.unwrap().unwrap();
+    assert_eq!(rig.backend.w4.count("set_entrance"), 2);
+    assert_eq!(selected(&rig).as_deref(), Some(S2));
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_the_last_pick_says_that_it_failed() {
+    // The first fails, the last is saved.
+    let rig = two_sounds(None).await;
     let release = rig
         .backend
         .w4
@@ -370,64 +424,239 @@ async fn two_quick_picks_end_at_the_server_after_the_first_fails() {
     rig.backend
         .w4
         .script("set_entrance", entrance_json(Some(S2), false));
-    let core = rig.core.clone();
-    let first = tokio::spawn(async move {
-        core.set_entrance_sound(COMMUNITY.into(), Some(S1.into()))
-            .await
-    });
+    let first = pick(&rig, S1);
     wait_for_set_calls(&rig, 1).await;
-    let core = rig.core.clone();
-    let second = tokio::spawn(async move {
-        core.set_entrance_sound(COMMUNITY.into(), Some(S2.into()))
-            .await
-    });
-    second.await.unwrap().unwrap();
+    let second = pick(&rig, S2);
+    wait_for_pick(&rig, S2).await;
     release.send(()).unwrap();
     assert!(first.await.unwrap().is_err());
-    let view = rig.core.entrance_sound(COMMUNITY.into());
-    assert_eq!(view.selected.as_deref(), Some(S2));
-    assert!(view.error.is_none());
-}
+    second.await.unwrap().unwrap();
+    assert_eq!(selected(&rig).as_deref(), Some(S2));
+    assert!(rig.core.entrance_sound(COMMUNITY.into()).error.is_none());
 
-#[tokio::test(start_paused = true)]
-async fn two_quick_picks_keep_the_error_only_when_the_last_fails() {
-    let rig = loaded(
-        entrance_json(None, false),
-        json!([sound_json(S1, "f1"), sound_json(S2, "f2")]),
-        RIGHT,
-    )
-    .await;
+    // The first is saved, the last fails: back to the first.
+    let rig = two_sounds(None).await;
     let release =
         rig.backend
             .w4
             .script_held("set_entrance", None, Some(entrance_json(Some(S1), false)));
-    let core = rig.core.clone();
-    let first = tokio::spawn(async move {
-        core.set_entrance_sound(COMMUNITY.into(), Some(S1.into()))
-            .await
-    });
-    wait_for_set_calls(&rig, 1).await;
     rig.backend.w4.script_error("set_entrance", forbidden());
-    let core = rig.core.clone();
-    let second = tokio::spawn(async move {
-        core.set_entrance_sound(COMMUNITY.into(), Some(S2.into()))
-            .await
-    });
-    assert!(second.await.unwrap().is_err());
-    release.send(()).unwrap();
-    first.await.unwrap().unwrap();
-    let view = rig.core.entrance_sound(COMMUNITY.into());
-    assert_eq!(view.selected.as_deref(), Some(S1));
-    assert!(view.error.is_some());
-    // The saved error is shown only for the last pick.
+    let first = pick(&rig, S1);
+    wait_for_set_calls(&rig, 1).await;
+    let second = pick(&rig, S2);
+    wait_for_pick(&rig, S2).await;
+    // What the server holds after the first.
     rig.backend
         .w4
-        .answer("set_entrance", entrance_json(Some(S1), false));
-    rig.core
-        .set_entrance_sound(COMMUNITY.into(), Some(S1.into()))
-        .await
-        .unwrap();
+        .answer("entrance", entrance_json(Some(S1), false));
+    release.send(()).unwrap();
+    first.await.unwrap().unwrap();
+    assert!(second.await.unwrap().is_err());
+    assert_eq!(selected(&rig).as_deref(), Some(S1));
+    assert!(rig.core.entrance_sound(COMMUNITY.into()).error.is_some());
+
+    // The next pick takes the error away.
+    rig.backend
+        .w4
+        .answer("set_entrance", entrance_json(Some(S2), false));
+    pick(&rig, S2).await.unwrap().unwrap();
     assert!(rig.core.entrance_sound(COMMUNITY.into()).error.is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_save_can_be_dismissed() {
+    let mut rig = two_sounds(Some(S1)).await;
+    rig.backend.w4.script_error("set_entrance", forbidden());
+    assert!(pick(&rig, S2).await.unwrap().is_err());
+    rig.settle().await;
+    assert!(rig.core.entrance_sound(COMMUNITY.into()).error.is_some());
+    rig.core.clear_entrance_error(COMMUNITY.into());
+    let events = rig.settle().await;
+    assert!(views(&events).contains(&ViewKey::EntranceSound {
+        community_id: COMMUNITY.into()
+    }));
+    assert!(rig.core.entrance_sound(COMMUNITY.into()).error.is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_save_whose_answer_is_lost_reads_the_choice_again() {
+    let mut rig = two_sounds(Some(S1)).await;
+    let release = rig
+        .backend
+        .w4
+        .script_held("set_entrance", Some(server_error()), None);
+    let lost = pick(&rig, S2);
+    wait_for_set_calls(&rig, 1).await;
+    // The server saved it all the same.
+    rig.backend
+        .w4
+        .answer("entrance", entrance_json(Some(S2), false));
+    rig.core.ingest(event(
+        "entranceSoundUpdated",
+        entrance_json(Some(S2), false),
+    ));
+    rig.settle().await;
+    release.send(()).unwrap();
+    assert!(lost.await.unwrap().is_err());
+    rig.settle().await;
+    selected(&rig);
+    rig.settle().await;
+    assert_eq!(selected(&rig).as_deref(), Some(S2));
+}
+
+#[tokio::test(start_paused = true)]
+async fn leaving_being_kicked_or_banned_forgets_the_choice() {
+    for gone in ["memberLeftCommunity", "userKicked", "userBanned"] {
+        let mut rig = two_sounds(Some(S1)).await;
+        rig.backend.w4.script_error("set_entrance", forbidden());
+        assert!(pick(&rig, S2).await.unwrap().is_err());
+        rig.settle().await;
+        rig.backend
+            .w4
+            .answer("entrance", entrance_json(None, false));
+        rig.core.ingest(event(
+            gone,
+            json!({ "communityId": COMMUNITY, "userId": ME, "moderatorId": "mod" }),
+        ));
+        rig.settle().await;
+        // Nothing of it is left to show, before any new read.
+        assert_eq!(selected(&rig), None, "{gone}");
+        rig.core.ingest(event(
+            "memberAddedToCommunity",
+            json!({ "communityId": COMMUNITY, "userId": ME }),
+        ));
+        rig.settle().await;
+        rig.core.entrance_sound(COMMUNITY.into());
+        rig.settle().await;
+        let view = rig.core.entrance_sound(COMMUNITY.into());
+        assert_eq!(view.selected, None, "{gone}");
+        assert!(view.error.is_none(), "{gone}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refused_sounds_list_is_asked_again_once_the_right_is_back() {
+    let mut rig = loaded(
+        entrance_json(None, false),
+        json!([sound_json(S1, "f1")]),
+        &["READ_MESSAGE"],
+    )
+    .await;
+    rig.backend.w4.script_error("sounds", forbidden());
+    rig.core.soundboard(COMMUNITY.into());
+    rig.settle().await;
+    assert_eq!(
+        rig.core.entrance_sound(COMMUNITY.into()).state,
+        EntranceState::NoRight
+    );
+    rig.backend.w5b.answer(
+        "my_roles comm",
+        user_roles_json(ME, COMMUNITY, &[role_json("member", 1, RIGHT)]),
+    );
+    rig.core.ingest(event(
+        "roleUpdated",
+        json!({ "communityId": COMMUNITY, "roleId": "member", "roleName": "member" }),
+    ));
+    rig.settle().await;
+    rig.core.entrance_sound(COMMUNITY.into());
+    rig.settle().await;
+    assert_eq!(
+        rig.core.entrance_sound(COMMUNITY.into()).state,
+        EntranceState::Ready
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_right_to_speak_is_needed_too() {
+    let mut rig = loaded(
+        entrance_json(Some(S1), false),
+        json!([sound_json(S1, "f1")]),
+        &["READ_SOUNDBOARD_SOUND"],
+    )
+    .await;
+    // Read again, as an open dialog does: still not asked for.
+    rig.core.entrance_sound(COMMUNITY.into());
+    rig.settle().await;
+    let view = rig.core.entrance_sound(COMMUNITY.into());
+    assert_eq!(view.state, EntranceState::NoRight);
+    assert_eq!(rig.backend.w4.count("sounds"), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn opening_the_dialog_asks_for_the_sounds_only_with_both_rights() {
+    for (actions, asks) in [
+        (&["SPEAK"][..], 0),
+        (&["READ_SOUNDBOARD_SOUND"][..], 0),
+        (RIGHT, 1),
+    ] {
+        let mut rig = rig_with(
+            entrance_json(None, false),
+            json!([sound_json(S1, "f1")]),
+            actions,
+            false,
+        )
+        .await;
+        // One read, then only what arrives moves it on.
+        rig.core.entrance_sound(COMMUNITY.into());
+        rig.settle().await;
+        assert_eq!(rig.backend.w4.count("sounds"), asks, "{actions:?}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn reconnecting_reads_the_sounds_list_again() {
+    let mut rig = two_sounds(Some(S1)).await;
+    assert_eq!(rig.backend.w4.count("sounds"), 1);
+    rig.core.ingest(dropped());
+    rig.core.ingest(connected());
+    rig.core.ingest(subscribed());
+    rig.settle().await;
+    rig.core.entrance_sound(COMMUNITY.into());
+    rig.settle().await;
+    assert_eq!(rig.backend.w4.count("sounds"), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_entry_is_offered_to_members_only() {
+    // Anyone who isn't the instance owner is a member of what they see.
+    let mut rig = two_sounds(None).await;
+    assert!(rig.core.has_own_entrance("anything".into()));
+    rig.settle().await;
+
+    let mut rig = rig_with(entrance_json(None, false), json!([]), &[], true).await;
+    rig.core.has_own_entrance(COMMUNITY.into());
+    rig.settle().await;
+    assert!(rig.core.has_own_entrance(COMMUNITY.into()));
+    assert!(!rig.core.has_own_entrance("elsewhere".into()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_owner_who_becomes_a_member_reads_the_choice_again() {
+    let rig = rig_with(entrance_json(None, false), json!([]), &[], true).await;
+    rig.backend.w4.script_error("entrance", not_found());
+    let mut rig = rig;
+    rig.core.entrance_sound(COMMUNITY.into());
+    rig.settle().await;
+    rig.core.ingest(event(
+        "memberAddedToCommunity",
+        json!({ "communityId": COMMUNITY, "userId": ME }),
+    ));
+    rig.settle().await;
+    rig.core.entrance_sound(COMMUNITY.into());
+    rig.settle().await;
+    assert_ne!(
+        rig.core.entrance_sound(COMMUNITY.into()).state,
+        EntranceState::OldServer
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_community_without_a_cached_name_is_this_community() {
+    let rig = Rig::new().signed_in().await;
+    assert_eq!(
+        rig.core.entrance_sound("unlisted".into()).note,
+        entrance::note("this community")
+    );
 }
 
 #[tokio::test(start_paused = true)]

@@ -82,6 +82,9 @@ impl Core {
     pub fn set_entrance_sounds_on(&self, on: bool) {
         self.write(|state, _| {
             state.local.entrance_sounds_on = on;
+            if !on {
+                state.silence_entrances();
+            }
         });
     }
 }

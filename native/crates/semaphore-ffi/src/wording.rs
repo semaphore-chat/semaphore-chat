@@ -105,15 +105,10 @@ pub fn entrance_sound_note(community: String) -> String {
     semaphore_core::entrance::note(&community)
 }
 
-/// How long an entrance sound preview plays before stopping.
+/// How long an entrance sound is heard, and a preview of one plays.
 #[uniffi::export]
-pub fn entrance_preview_ms() -> u64 {
-    semaphore_core::entrance::PREVIEW_MAX_MS
-}
-
-#[uniffi::export]
-pub fn entrance_preview_max_ms() -> u64 {
-    entrance_preview_ms()
+pub fn entrance_max_ms() -> u64 {
+    semaphore_core::entrance::ENTRANCE_MAX_MS
 }
 
 /// The community settings card for the custom link, and its dialogs.
@@ -283,10 +278,8 @@ mod tests {
             entrance_sound_note("Squad".into()),
             "Plays for everyone when you join a voice channel in Squad. Up to 6 seconds."
         );
-        assert_eq!(entrance_preview_ms(), 6_000);
-        assert_eq!(entrance_preview_max_ms(), 6_000);
-        assert_eq!(entrance_preview_ms(), words::PREVIEW_MAX_MS);
-        assert_eq!(words::ENTRANCE_PREVIEW_MS, 6_000);
+        assert_eq!(entrance_max_ms(), 6_000);
+        assert_eq!(entrance_max_ms(), words::ENTRANCE_MAX_MS);
     }
 
     #[test]

@@ -16,49 +16,32 @@ use crate::model::{
 use crate::platform::CoreError;
 use crate::resync::unavailable;
 use semaphore_wire::types as wire;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+use tokio::sync::oneshot;
 
-/// Entrance sound saves in flight, per community: the last pick started, the server's last
-/// confirmed answer and why the last pick failed.
+/// My entrance sound saves, by community. A community's saves go one at a time, so the server
+/// ends at the last pick.
 #[derive(Debug, Default)]
 pub(crate) struct EntranceSaves {
-    latest: HashMap<String, u64>,
-    in_flight: HashMap<String, u32>,
-    /// The server's answer and the pick that confirmed it.
-    confirmed: HashMap<String, (u64, Option<Option<wire::EntranceSoundDto>>)>,
-    failed_latest: HashSet<String>,
-    errors: HashMap<String, ErrorView>,
+    communities: HashMap<String, EntranceSave>,
+}
+
+#[derive(Debug, Default)]
+struct EntranceSave {
+    /// The last pick, while it's still to be answered.
+    last_pick: Option<u64>,
+    /// The server's last answer, or what was here before the first pick.
+    confirmed: Option<Option<wire::EntranceSoundDto>>,
+    /// Ends when the save before has: the next one waits for it.
+    before: Option<oneshot::Receiver<()>>,
+    /// Why the last pick failed.
+    error: Option<ErrorView>,
 }
 
 impl EntranceSaves {
-    fn finished(&mut self, community_id: &str) {
-        if let Some(count) = self.in_flight.get_mut(community_id) {
-            *count = count.saturating_sub(1);
-            if *count == 0 {
-                self.in_flight.remove(community_id);
-            }
-        }
-    }
-}
-
-fn restore_entrance_cache(
-    state: &mut State,
-    key: &QueryKey,
-    confirmed: Option<(u64, Option<Option<wire::EntranceSoundDto>>)>,
-    now: u64,
-) {
-    match confirmed {
-        Some((_, Some(Some(dto)))) => {
-            state
-                .cache
-                .set(key.clone(), CacheValue::EntranceSound(Some(dto)), now);
-        }
-        Some((_, Some(None))) => {
-            state
-                .cache
-                .set(key.clone(), CacheValue::EntranceSound(None), now);
-        }
-        Some((_, None)) | None => state.cache.remove_prefix(key),
+    /// This user lost the community: the server dropped the choice with the membership.
+    pub(crate) fn forget(&mut self, community_id: &str) {
+        self.communities.remove(community_id);
     }
 }
 
@@ -81,6 +64,22 @@ fn sounds_of(state: &State, key: &QueryKey) -> Vec<SoundboardSound> {
 }
 
 impl State {
+    /// My roles here arrived: a sounds list that was refused before is asked again once they
+    /// give the right.
+    pub(crate) fn retry_refused_sounds(&mut self, community_id: &str) {
+        let sounds_key = keys::scoped(keys::SOUNDBOARD, community_id);
+        if !matches!(self.load_of(&sounds_key), LoadState::Failed { .. }) {
+            return;
+        }
+        let me = self.me_id().to_owned();
+        if self
+            .w5b_standing(community_id, &me)
+            .has("READ_SOUNDBOARD_SOUND")
+        {
+            self.invalidate(&sounds_key);
+        }
+    }
+
     /// Fetches what the entrance dialog needs next: my community roles, then the sounds list when
     /// I may use the soundboard.
     pub(crate) fn advance_entrance_queries(&mut self, community_id: &str) {
@@ -323,8 +322,13 @@ impl Core {
                         .find(|community| community.id == community_id)
                         .map(|community| community.name.clone())
                 })
-                .unwrap_or_else(|| community_id.clone());
-            let mut error = state.w4.entrance.errors.get(&community_id).cloned();
+                .unwrap_or_else(|| entrance::THIS_COMMUNITY.to_owned());
+            let mut error = state
+                .w4
+                .entrance
+                .communities
+                .get(&community_id)
+                .and_then(|save| save.error.clone());
             if error.is_none() {
                 for load in [&entrance_load, &roles_load, &sounds_load] {
                     if let LoadState::Failed { error: failed } = load {
@@ -344,8 +348,36 @@ impl Core {
         })
     }
 
+    /// Whether the entrance sound entry is offered in this community. The server keeps the
+    /// choice with the membership, so an instance owner who isn't a member has none; everyone
+    /// else who can see a community is a member. `ViewKey::Communities` says when to read again.
+    pub fn has_own_entrance(&self, community_id: String) -> bool {
+        self.write(|state, _| {
+            if !state.is_instance_owner() {
+                return true;
+            }
+            let key = keys::op(keys::COMMUNITIES);
+            state.ensure_query(key.clone());
+            state
+                .cache
+                .communities(&key)
+                .is_some_and(|mine| mine.iter().any(|community| community.id == community_id))
+        })
+    }
+
+    /// Forgets why the last save in a community failed: the dialog was closed or opened again.
+    pub fn clear_entrance_error(&self, community_id: String) {
+        self.write(|state, _| {
+            let save = state.w4.entrance.communities.get_mut(&community_id);
+            if save.and_then(|save| save.error.take()).is_some() {
+                state.view_changed(ViewKey::EntranceSound { community_id });
+            }
+        });
+    }
+
     /// Picks my entrance sound in a community, or clears it with `None`. The view shows the pick
-    /// at once and goes back to the server's answer if it's refused.
+    /// at once and goes back to the server's last answer if it fails. A second pick is sent once
+    /// the first has been answered.
     pub async fn set_entrance_sound(
         &self,
         community_id: String,
@@ -361,35 +393,24 @@ impl Core {
                 .map(|id| uuid(id, "The sound"))
                 .transpose()?,
         };
-        let epoch = self.read(|state| state.session_epoch);
         let key = keys::scoped(keys::ENTRANCE_SOUND, &community_id);
-        let seq = self.write(|state, now| {
+        // Dropped when this save is over, which lets the next one go.
+        let (_done, after) = oneshot::channel::<()>();
+        let (seq, epoch, before) = self.write(|state, now| {
             let seq = state.next_change();
-            if state
+            let cached = state.cache.entrance_sound(&key).cloned();
+            let save = state
                 .w4
                 .entrance
-                .in_flight
-                .get(&community_id)
-                .copied()
-                .unwrap_or(0)
-                == 0
-            {
-                let snapshot = state.cache.entrance_sound(&key).cloned();
-                state
-                    .w4
-                    .entrance
-                    .confirmed
-                    .insert(community_id.clone(), (0, snapshot));
-            }
-            state.w4.entrance.latest.insert(community_id.clone(), seq);
-            *state
-                .w4
-                .entrance
-                .in_flight
+                .communities
                 .entry(community_id.clone())
-                .or_insert(0) += 1;
-            state.w4.entrance.failed_latest.remove(&community_id);
-            state.w4.entrance.errors.remove(&community_id);
+                .or_default();
+            if save.last_pick.is_none() {
+                save.confirmed = cached;
+            }
+            save.last_pick = Some(seq);
+            save.error = None;
+            let before = save.before.replace(after);
             state.note_direct_update(&key);
             state.cache.set(
                 key.clone(),
@@ -403,92 +424,59 @@ impl Core {
             state.view_changed(ViewKey::EntranceSound {
                 community_id: community_id.clone(),
             });
-            seq
+            (seq, state.session_epoch, before)
         });
+        if let Some(before) = before {
+            // It only ever ends by being dropped.
+            let _ = before.await;
+        }
+        // Signed out, or out of the community, while it waited: nothing is sent.
+        let wanted = self.read(|state| {
+            state.session_epoch == epoch
+                && state.w4.entrance.communities.contains_key(&community_id)
+        });
+        if !wanted {
+            return Ok(());
+        }
         let result = services
             .backend
             .soundboard_controller_set_entrance_sound(community_id.clone(), body)
-            .await;
-        match result {
-            Ok(dto) => {
-                self.write(|state, now| {
-                    if state.session_epoch != epoch {
-                        return;
-                    }
-                    let latest = state
-                        .w4
-                        .entrance
-                        .latest
-                        .get(&community_id)
-                        .copied()
-                        .unwrap_or(0);
-                    let previous = state
-                        .w4
-                        .entrance
-                        .confirmed
-                        .get(&community_id)
-                        .map_or(0, |(at, _)| *at);
-                    let newer = seq > previous;
-                    if newer {
-                        state
-                            .w4
-                            .entrance
-                            .confirmed
-                            .insert(community_id.clone(), (seq, Some(Some(dto.clone()))));
-                    }
-                    state.w4.entrance.finished(&community_id);
-                    if seq == latest {
-                        state.note_direct_update(&key);
-                        state
-                            .cache
-                            .set(key.clone(), CacheValue::EntranceSound(Some(dto)), now);
-                        state.w4.entrance.errors.remove(&community_id);
-                        state.w4.entrance.failed_latest.remove(&community_id);
-                        state.view_changed(ViewKey::EntranceSound {
-                            community_id: community_id.clone(),
-                        });
-                    } else if newer && state.w4.entrance.failed_latest.contains(&community_id) {
-                        state.note_direct_update(&key);
-                        let confirmed = state.w4.entrance.confirmed.get(&community_id).cloned();
-                        restore_entrance_cache(state, &key, confirmed, now);
-                        state.view_changed(ViewKey::EntranceSound {
-                            community_id: community_id.clone(),
-                        });
-                    }
-                });
-                Ok(())
+            .await
+            .map_err(|error| self.backend_refused(error));
+        self.write(|state, now| {
+            if state.session_epoch != epoch {
+                return;
             }
-            Err(error) => {
-                let shown = self.backend_refused(error);
-                self.write(|state, now| {
-                    if state.session_epoch != epoch {
-                        return;
-                    }
-                    let latest = state
-                        .w4
-                        .entrance
-                        .latest
-                        .get(&community_id)
-                        .copied()
-                        .unwrap_or(0);
-                    state.w4.entrance.finished(&community_id);
-                    if seq == latest {
-                        state.note_direct_update(&key);
-                        let confirmed = state.w4.entrance.confirmed.get(&community_id).cloned();
-                        restore_entrance_cache(state, &key, confirmed, now);
-                        state.w4.entrance.failed_latest.insert(community_id.clone());
-                        state
-                            .w4
-                            .entrance
-                            .errors
-                            .insert(community_id.clone(), shown.view());
-                        state.view_changed(ViewKey::EntranceSound {
-                            community_id: community_id.clone(),
-                        });
-                    }
-                });
-                Err(shown)
+            let Some(save) = state.w4.entrance.communities.get_mut(&community_id) else {
+                return;
+            };
+            if let Ok(dto) = &result {
+                save.confirmed = Some(Some(dto.clone()));
             }
-        }
+            // A newer pick is waiting: it decides what shows.
+            if save.last_pick != Some(seq) {
+                return;
+            }
+            save.last_pick = None;
+            save.error = result.as_ref().err().map(CoreError::view);
+            let confirmed = save.confirmed.clone();
+            state.note_direct_update(&key);
+            match confirmed {
+                Some(value) => {
+                    state
+                        .cache
+                        .set(key.clone(), CacheValue::EntranceSound(value), now);
+                }
+                None => state.cache.remove_prefix(&key),
+            }
+            // The answer may only have been lost, or another device changed it meanwhile.
+            if result.is_err() {
+                state.invalidate(&key);
+            }
+            state.view_changed(ViewKey::EntranceSound {
+                community_id: community_id.clone(),
+            });
+        });
+        result.map(|_| ())
     }
 }

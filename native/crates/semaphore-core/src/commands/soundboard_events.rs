@@ -11,6 +11,10 @@
 //! - It stops on `soundboardSoundStopped`, on the person leaving, being server muted or timed out,
 //!   and all of them when the call ends. Every wait is followed by a look at whether the play is
 //!   still there.
+//! - An entrance sound (`entrance`) plays for its own sender too, and not for someone I blocked
+//!   or with "Play entrance sounds" off. One that arrives during the join is held, played once
+//!   the call is up and cut here after [`ENTRANCE_MAX_MS`]: the server's stop is timed for those
+//!   who heard it at once.
 //! - Timers are effects that sleep, as the sign-in deadline's: they look their play up by number
 //!   and do nothing when it's gone.
 
@@ -25,6 +29,7 @@ use semaphore_wire::types::SoundboardSoundPlayedPayloadDtoCarrier as Carrier;
 
 use crate::cache::keys;
 use crate::client::{Core, Effect, State};
+use crate::entrance::ENTRANCE_MAX_MS;
 use crate::model::{PlayingSoundView, SoundboardBlocked, ViewKey, VoiceRoom, VoiceStatus};
 use crate::platform::{CoreError, MediaEngine};
 use crate::resync::unavailable;
@@ -107,6 +112,9 @@ struct Play {
     name: String,
     emoji: Option<String>,
     own: bool,
+    entrance: bool,
+    /// An entrance held during the join: it ends here, not by the server's stop.
+    held: bool,
     /// Sent as my `soundboard` track: the engine's report says when it ends.
     track: bool,
     /// Sounding, here or on my track.
@@ -185,12 +193,6 @@ impl State {
             }
             _ => None,
         }
-    }
-
-    fn deafened_here(&self) -> bool {
-        self.media
-            .as_ref()
-            .map_or(self.voice.deafened, |media| media.deafened)
     }
 
     fn sender_blocked(&self, user_id: &str) -> bool {
@@ -347,6 +349,8 @@ impl State {
             name: event.name.clone(),
             emoji: event.emoji.clone().filter(|emoji| !emoji.is_empty()),
             own,
+            entrance: event.entrance == Some(true),
+            held: false,
             track: own && track,
             audible: false,
             in_engine: false,
@@ -354,10 +358,10 @@ impl State {
             min_elapsed: false,
             arrived_ms: now,
             // Everyone else hears my press even when I don't, so Stop must outlast the badge.
-            keep_ms: if own && !track {
-                MAX_SOUND_MS
-            } else {
-                BADGE_MIN_MS
+            keep_ms: match (own && !track, event.entrance == Some(true)) {
+                (true, true) => ENTRANCE_MAX_MS,
+                (true, false) => MAX_SOUND_MS,
+                (false, _) => BADGE_MIN_MS,
             },
         });
         self.push_effect(Effect::SoundBadge(seq));
@@ -368,17 +372,15 @@ impl State {
     /// The events that play a sound, or stop one.
     pub(crate) fn w4_sound_event(&mut self, event: &ServerEvent, now: u64) {
         match event {
-            ServerEvent::SoundboardSoundPlayed(played) => self.on_sound_played(played, now),
+            ServerEvent::SoundboardSoundPlayed(played) => self.on_sound_played(played, now, false),
+            // A held entrance has its own end.
             ServerEvent::SoundboardSoundStopped(stopped) => {
-                self.w4.sounds.pending_entrances.retain(|pending| {
-                    !(pending.event.channel_id == stopped.channel_id
-                        && pending.event.play_id == stopped.play_id
-                        && pending.event.user_id == stopped.user_id)
-                });
                 if self.sound_call().map(|(channel, _)| channel)
                     == Some(stopped.channel_id.as_str())
                     && self.w4.sounds.plays.iter().any(|play| {
-                        play.play_id == stopped.play_id && play.user_id == stopped.user_id
+                        play.play_id == stopped.play_id
+                            && play.user_id == stopped.user_id
+                            && !play.held
                     })
                 {
                     self.stop_users_sound(&stopped.user_id);
@@ -498,13 +500,18 @@ impl State {
                 && entry.event.channel_id == channel
                 && now.saturating_sub(entry.arrived_ms) <= PENDING_ENTRANCE_MS
             {
-                self.on_sound_played(&entry.event, now);
+                self.on_sound_played(&entry.event, now, true);
             }
         }
     }
 
     /// `soundboardSoundPlayed`: someone else's, in the call I'm in, or an entrance sound.
-    fn on_sound_played(&mut self, event: &wire::SoundboardSoundPlayedPayloadDto, now: u64) {
+    fn on_sound_played(
+        &mut self,
+        event: &wire::SoundboardSoundPlayedPayloadDto,
+        now: u64,
+        held: bool,
+    ) {
         if !self.sound_events() {
             return;
         }
@@ -528,9 +535,11 @@ impl State {
         let Some(seq) = self.add_play(event, own, now) else {
             return;
         };
+        if let Some(at) = self.play_index(seq) {
+            self.w4.sounds.plays[at].held = held;
+        }
         if event.carrier == Carrier::Event
             && self.soundboard_volume() > 0
-            && !self.deafened_here()
             && (own || !self.local.soundboard_muted.contains(&event.user_id))
             && (!entrance || self.local.entrance_sounds_on)
         {
@@ -538,9 +547,39 @@ impl State {
         }
     }
 
+    /// "Play entrance sounds" went off: the ones sounding go quiet. The badge, and my Stop for
+    /// the others, stay as long as they would have.
+    pub(crate) fn silence_entrances(&mut self) {
+        let mut stopped = Vec::new();
+        for play in &mut self.w4.sounds.plays {
+            if play.entrance && play.in_engine {
+                play.in_engine = false;
+                stopped.push(play.play_id.clone());
+            }
+        }
+        for play_id in stopped {
+            self.push_effect(Effect::StopSound(play_id));
+        }
+    }
+
+    /// The entrance of someone I blocked while it was here goes, badge and all.
+    fn drop_blocked_entrances(&mut self) {
+        while let Some(at) = self
+            .w4
+            .sounds
+            .plays
+            .iter()
+            .position(|play| play.entrance && !play.own && self.sender_blocked(&play.user_id))
+        {
+            self.remove_play(at, false);
+            self.sounds_changed();
+        }
+    }
+
     /// Runs after every change: a call that's over takes its sounds with it.
     pub(crate) fn w4_sounds(&mut self) {
         self.w4_pending_entrances();
+        self.drop_blocked_entrances();
         if self.w4.sounds.plays.is_empty()
             || (self.w4.sounds.plays_call == self.call && in_call(self.voice.status))
         {
@@ -580,13 +619,9 @@ impl State {
         self.sounds_changed();
     }
 
-    /// Reads the call's sounds ahead, a little after the join, and the block list for entrances.
+    /// Reads the call's sounds ahead, a little after the join.
     pub(crate) fn preload_sounds_soon(&mut self) {
         if self.sound_events() {
-            let friends = keys::op(keys::FRIENDS);
-            if self.cache.get(&friends).is_none() {
-                self.ensure_query(friends);
-            }
             self.push_effect(Effect::PreloadSounds {
                 call: self.call,
                 delay_ms: PRELOAD_DELAY_MS,
@@ -882,8 +917,13 @@ impl Core {
         let started = async {
             let bytes = self.sound_file(&file_id).await?;
             let late = self.now_ms().saturating_sub(arrived);
-            // Stopped, replaced or left meanwhile, or too late.
-            if late > LATE_AFTER_MS || self.read(|state| state.play_index(seq).is_none()) {
+            // Stopped, replaced or left meanwhile, switched off, or too late.
+            let unwanted = self.read(|state| {
+                state.play_index(seq).is_none_or(|at| {
+                    state.w4.sounds.plays[at].entrance && !state.local.entrance_sounds_on
+                })
+            });
+            if late > LATE_AFTER_MS || unwanted {
                 return Ok(None);
             }
             media
@@ -903,8 +943,14 @@ impl Core {
                     if state.play_index(seq).is_none() {
                         return true;
                     }
+                    // Switched off while the engine was starting it: it counts as sounding, for
+                    // its badge, and is stopped there.
+                    let off = state.play_index(seq).is_some_and(|at| {
+                        state.w4.sounds.plays[at].entrance && !state.local.entrance_sounds_on
+                    });
                     let playing = state.w4.sounds.plays.iter().filter(|p| p.in_engine).count();
-                    if playing >= MAX_SOUNDS
+                    if !off
+                        && playing >= MAX_SOUNDS
                         && let Some(oldest) = state.w4.sounds.plays.iter().position(|p| p.in_engine)
                     {
                         state.remove_play(oldest, false);
@@ -912,14 +958,18 @@ impl Core {
                     if let Some(at) = state.play_index(seq) {
                         let play = &mut state.w4.sounds.plays[at];
                         play.audible = true;
-                        play.in_engine = true;
+                        play.in_engine = !off;
                         play.keep_ms = u64::from(ms).max(BADGE_MIN_MS);
+                        let held = play.held;
                         state.push_effect(Effect::SoundEnds(seq, u64::from(ms)));
+                        if held {
+                            state.push_effect(Effect::CutSound(seq));
+                        }
                         state.sounds_changed();
                     }
-                    false
+                    off
                 });
-                // Stopped while the engine was starting it.
+                // Stopped or switched off while the engine was starting it.
                 if gone {
                     media.stop_sound_event(play_id);
                 }
@@ -976,6 +1026,19 @@ impl Core {
                 .is_some_and(|at| state.w4.sounds.plays[at].audible)
             {
                 state.play_ended(seq);
+            }
+        });
+    }
+
+    /// A held entrance that is still sounding at the server's limit is stopped here.
+    pub(crate) async fn run_sound_cut(&self, seq: u64) {
+        wait(ENTRANCE_MAX_MS).await;
+        self.write(|state, _| {
+            if let Some(at) = state.play_index(seq)
+                && state.w4.sounds.plays[at].audible
+            {
+                state.remove_play(at, false);
+                state.sounds_changed();
             }
         });
     }

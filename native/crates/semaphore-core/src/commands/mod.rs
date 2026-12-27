@@ -643,6 +643,7 @@ impl State {
                     && key.op() == crate::commands::moderation::keys::MY_ROLES
                     && let Some(community_id) = key.segments.get(1)
                 {
+                    self.retry_refused_sounds(community_id);
                     self.advance_entrance_queries(community_id);
                 }
             }

@@ -116,6 +116,8 @@ pub(crate) enum Effect {
     SoundBadge(u64),
     /// It ends, this many ms after it started.
     SoundEnds(u64, u64),
+    /// A held entrance's limit (`soundboard_events.rs`): the play.
+    CutSound(u64),
     /// The engine stops an event sound.
     StopSound(String),
     /// The engine stops its own `soundboard` track's sound.
@@ -1120,6 +1122,7 @@ impl Core {
             }
             Effect::SoundBadge(play) => self.run_sound_badge(play).await,
             Effect::SoundEnds(play, ms) => self.run_sound_end(play, ms).await,
+            Effect::CutSound(play) => self.run_sound_cut(play).await,
             Effect::StopSound(play_id) => {
                 if let Some(media) = self.services().and_then(|services| services.media.as_ref()) {
                     media.stop_sound_event(play_id);

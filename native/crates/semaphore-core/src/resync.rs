@@ -14,7 +14,7 @@ use crate::commands::messages::{OpenFailure, open_failure};
 use crate::commands::reading::{OPEN_AT_UNREAD_FROM, OPEN_COUNTS_WAIT_MS};
 use crate::commands::{AROUND_LIMIT, Step, Want};
 use crate::lifecycle::ConnectionState;
-use crate::model::{Conversation, Landing, ViewKey};
+use crate::model::{Conversation, Landing, ViewKey, VoiceRoom};
 use crate::platform::CoreError;
 use crate::retry::{CAP_MS, RetryClass};
 use crate::store::{
@@ -139,6 +139,10 @@ impl State {
             .chain(crate::commands::gifs::keys::RECONNECT)
         {
             marked.extend(self.invalidate(&keys::op(op)));
+        }
+        // In a channel's call, the block list says whose entrance sounds are silent.
+        if matches!(self.voice.room, Some(VoiceRoom::Channel { .. })) {
+            self.ensure_query(keys::op(keys::FRIENDS));
         }
         let conversations: Vec<Conversation> = self.windows.keys().cloned().collect();
         let windows = conversations.len();

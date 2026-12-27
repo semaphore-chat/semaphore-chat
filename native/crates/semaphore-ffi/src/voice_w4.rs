@@ -496,6 +496,16 @@ impl SemaphoreCore {
             .await
     }
 
+    /// Whether the entrance sound entry is offered in this community.
+    pub fn has_own_entrance(&self, community_id: String) -> bool {
+        self.sync(move |core| core.has_own_entrance(community_id))
+    }
+
+    /// Forgets why the last entrance sound save failed.
+    pub fn clear_entrance_error(&self, community_id: String) {
+        self.sync(move |core| core.clear_entrance_error(community_id));
+    }
+
     /// "Play entrance sounds" on this device. On by default.
     pub fn set_entrance_sounds_on(&self, on: bool) {
         self.sync(move |core| core.set_entrance_sounds_on(on));

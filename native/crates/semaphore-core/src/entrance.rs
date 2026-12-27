@@ -30,9 +30,10 @@ pub const YOUR_SOUND: &str = "Your sound";
 /// The listener's switch.
 pub const SWITCH: &str = "Play entrance sounds";
 pub const SWITCH_HELP: &str = "Sounds people picked for when they join. To silence one person, use \"Mute soundboard\" in their menu.";
-/// How long a preview plays before stopping.
-pub const PREVIEW_MAX_MS: u64 = 6_000;
-pub const ENTRANCE_PREVIEW_MS: u64 = PREVIEW_MAX_MS;
+/// An entrance is heard this long, and a preview stops after it.
+pub const ENTRANCE_MAX_MS: u64 = 6_000;
+/// The note's community while its name isn't known.
+pub const THIS_COMMUNITY: &str = "this community";
 
 /// The entrance view's state, in the order the checks decide it.
 pub fn entrance_state(
@@ -156,6 +157,6 @@ mod tests {
         assert_eq!(YOUR_SOUND, "Your sound");
         assert_eq!(TRY_AGAIN, "Try again");
         assert_eq!(SWITCH, "Play entrance sounds");
-        assert_eq!(PREVIEW_MAX_MS, 6_000);
+        assert_eq!(ENTRANCE_MAX_MS, 6_000);
     }
 }
