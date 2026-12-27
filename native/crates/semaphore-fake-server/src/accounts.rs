@@ -185,11 +185,14 @@ pub(crate) struct Accounts {
     pub no_password: std::collections::BTreeSet<String>,
     legacy_claimed: bool,
     next: u64,
+    /// `tag_refresh_tokens`: what this server's refresh tokens start with.
+    pub refresh_tag: Option<String>,
 }
 
 impl Accounts {
     pub fn new() -> Self {
         Self {
+            refresh_tag: None,
             users: BTreeMap::new(),
             credentials: HashMap::new(),
             sessions: Vec::new(),
@@ -272,6 +275,10 @@ impl Accounts {
         ip: Option<&str>,
         now: Timestamp,
     ) -> usize {
+        let refresh = match &self.refresh_tag {
+            Some(tag) => format!("{tag}-{refresh}"),
+            None => refresh,
+        };
         self.sessions.push(Session {
             id,
             user_id: user_id.to_owned(),

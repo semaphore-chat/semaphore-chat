@@ -514,6 +514,34 @@ impl Settings {
     }
 
     /// The channels to reopen for one server and account, by community id.
+    /// Takes away everything kept for the server at `url`. `legacy`: it also owned the entries
+    /// that name no server.
+    pub fn forget_server(&mut self, url: &str, legacy: bool) {
+        // Every per-account key starts with its server's address (`account_key`).
+        let at = semaphore_core::servers::account_key(url, "");
+        let keeps = |key: &String| !(key.starts_with(&at) || (legacy && !key.contains(' ')));
+        self.user_volumes.retain(|key, _| keeps(key));
+        self.screen_share_volumes.retain(|key, _| keeps(key));
+        self.soundboard_muted.retain(keeps);
+        self.last_channels.retain(|key, _| keeps(key));
+        self.remote_off_pending.retain(keeps);
+        self.device_dictionaries.retain(|key, _| keeps(key));
+        self.saved_calls.retain(|key, _| keeps(key));
+        self.recent_emoji.retain(|key, _| keeps(key));
+        let same = |other: &str| semaphore_core::servers::same_address(other, url);
+        if self
+            .server_name
+            .as_ref()
+            .is_some_and(|name| same(&name.url))
+        {
+            self.server_name = None;
+        }
+        if self.bare_server.as_deref().is_some_and(same) || legacy {
+            self.bare_server = None;
+            self.bare_moved = true;
+        }
+    }
+
     pub fn last_channels_for(&self, scope: &str) -> std::collections::HashMap<String, String> {
         self.last_channels
             .get(scope)

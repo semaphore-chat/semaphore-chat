@@ -270,7 +270,7 @@ export const SignOutQuestion = () => <Left user={USER_IDLE} account="signOut" />
 const findCommunityMenu = (): HTMLElement | null =>
   document.querySelector<HTMLElement>('button[aria-label$=", community menu"]');
 
-/** The community menu open: Mark all as read, Community settings, then (after a divider) Leave community in the danger colour. */
+/** The community menu open: Mark all as read, Entrance sound, Community settings, then (after a divider) Leave community in the danger colour. */
 export const CommunityMenu = () => (
   <>
     <Left />
@@ -289,7 +289,7 @@ export const CommunityMenuNothingUnread = () => (
 /** A plain member's menu: no settings to manage. */
 export const CommunityMenuLeaveOnly = () => (
   <>
-    <Left view={{ header: { ...HEADER, actions: ['markRead', 'leave'] } }} />
+    <Left view={{ header: { ...HEADER, actions: ['markRead', 'entrance', 'leave'] } }} />
     <ClickOnMount find={findCommunityMenu} />
   </>
 );

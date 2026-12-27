@@ -22,6 +22,7 @@ export interface VoiceSettings {
   voiceIsolation: boolean;       // default: false (experimental)
   micQuality: MicQuality;        // default: 'high'
   soundboardVolume: number;      // 0-100, default 100; 0 is off
+  entranceSoundsOn: boolean;     // "Play entrance sounds", default true
   callLayout: CallLayout;        // the call screen's layout last chosen, default 'grid'
 }
 
@@ -44,6 +45,7 @@ const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
   voiceIsolation: false,
   micQuality: DEFAULT_MIC_QUALITY,
   soundboardVolume: DEFAULT_SOUNDBOARD_VOLUME,
+  entranceSoundsOn: true,
   callLayout: 'grid',
 };
 
@@ -111,6 +113,7 @@ export const useVoiceSettings = () => {
     if (!isMicQuality(merged.micQuality)) merged.micQuality = DEFAULT_MIC_QUALITY;
     merged.soundboardVolume = toSoundboardVolume(merged.soundboardVolume);
     merged.callLayout = toCallLayout(merged.callLayout);
+    merged.entranceSoundsOn = merged.entranceSoundsOn !== false;
     return merged;
   });
 
@@ -179,6 +182,10 @@ export const useVoiceSettings = () => {
     saveVoiceSettings({ soundboardVolume: toSoundboardVolume(volume) });
   }, [saveVoiceSettings]);
 
+  const setEntranceSoundsOn = useCallback((entranceSoundsOn: boolean) => {
+    saveVoiceSettings({ entranceSoundsOn });
+  }, [saveVoiceSettings]);
+
   const setCallLayout = useCallback((callLayout: CallLayout) => {
     saveVoiceSettings({ callLayout });
   }, [saveVoiceSettings]);
@@ -199,6 +206,7 @@ export const useVoiceSettings = () => {
     voiceIsolation: voiceSettings.voiceIsolation,
     micQuality: voiceSettings.micQuality,
     soundboardVolume: voiceSettings.soundboardVolume,
+    entranceSoundsOn: voiceSettings.entranceSoundsOn,
     callLayout: voiceSettings.callLayout,
 
     // Setters
@@ -209,6 +217,7 @@ export const useVoiceSettings = () => {
     setAudioProcessing,
     setMicQuality,
     setSoundboardVolume,
+    setEntranceSoundsOn,
     setCallLayout,
     saveVoiceSettings,
   };

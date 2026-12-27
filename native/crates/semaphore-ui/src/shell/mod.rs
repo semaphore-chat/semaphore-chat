@@ -24,7 +24,7 @@ use crate::kit::PhonePane;
 use crate::kit::tipped_mark;
 use frame::pane_for;
 pub(crate) use servers::ServerChooser;
-pub use servers::{ServersView, server_labels};
+pub use servers::{ServerAction, ServersView, server_labels};
 pub use source::{CoreSource, Load, MemberPage, MemberRow, OnlineCount, RailCounts, ShellSource};
 
 use crate::kit::{Icon, IconButton, Menu, MenuCloseReason, MenuItem, on_core_event};
@@ -177,6 +177,23 @@ pub enum ShellEvent {
     OpenServer {
         server: ServerId,
     },
+    /// "Add a server" at the foot of "All".
+    AddServer,
+    /// A choice in a server's menu in "All".
+    Server {
+        server: ServerId,
+        action: ServerAction,
+    },
+    /// The community menu's "Pin to dock" (`pin`) or "Unpin from dock", with several servers.
+    PinCommunity {
+        community_id: String,
+        pin: bool,
+    },
+    /// A dock pin was dragged onto another: `from` takes `to`'s place. Both as the dock keys them.
+    MovePin {
+        from: String,
+        to: String,
+    },
     Navigated(Route),
     /// A voice room row's press, for a room you aren't in: the owner joins it (the row opens
     /// its route too). Leaving is the call bar's.
@@ -272,6 +289,10 @@ pub struct Shell {
     pub(crate) server: ServerId,
     /// What the dock and "All" show with two or more servers. Fed by the owner.
     pub(crate) servers: Option<Rc<ServersView>>,
+    /// With one server: its id and notification switch, for its menu in "All".
+    pub(crate) sole_server: Option<(ServerId, bool)>,
+    /// The server whose menu is open in "All".
+    pub(crate) server_menu: Option<ServerId>,
     pub(crate) source: Rc<dyn ShellSource>,
     pub(crate) nav: NavModel,
     pub(crate) connection: ConnectionState,
@@ -367,6 +388,8 @@ impl Shell {
         let mut shell = Self {
             server: server.clone(),
             servers: None,
+            sole_server: None,
+            server_menu: None,
             source,
             nav: NavModel::new(route, signed_in),
             connection,
@@ -414,6 +437,14 @@ impl Shell {
     pub fn set_servers(&mut self, servers: Option<Rc<ServersView>>, cx: &mut Context<Self>) {
         if self.servers != servers {
             self.servers = servers;
+            cx.notify();
+        }
+    }
+
+    /// With one server, what its menu in "All" acts on: its id and notification switch.
+    pub fn set_server_menu(&mut self, server: (ServerId, bool), cx: &mut Context<Self>) {
+        if self.sole_server.as_ref() != Some(&server) {
+            self.sole_server = Some(server);
             cx.notify();
         }
     }

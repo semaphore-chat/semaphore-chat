@@ -107,7 +107,7 @@ describe('Voice & video settings', () => {
   });
 
   it('the microphone test asks for audio only and stops its capture when turned off', async () => {
-    const { user } = renderWithKit(<VoiceVideoSection />);
+    const { user } = renderWithKit(<MemoryRouter><VoiceVideoSection /></MemoryRouter>);
     await user.click(await screen.findByRole('button', { name: 'Test microphone' }));
     await waitFor(() => expect(md.getUserMedia).toHaveBeenCalledTimes(1));
     expect(md.getUserMedia).toHaveBeenCalledWith({ audio: true, video: false });
@@ -147,7 +147,7 @@ describe('Voice & video settings', () => {
   });
 
   it('the camera preview opens video only while its switch is on, and stops when it goes off', async () => {
-    const { user } = renderWithKit(<VoiceVideoSection />);
+    const { user } = renderWithKit(<MemoryRouter><VoiceVideoSection /></MemoryRouter>);
     const preview = await screen.findByRole('switch', { name: 'Preview camera' });
     expect(md.getUserMedia).not.toHaveBeenCalled();
 
@@ -192,7 +192,7 @@ describe('Voice & video settings', () => {
   });
 
   it('records a push-to-talk key; Escape cancels without changing it', async () => {
-    const { user } = renderWithKit(<VoiceVideoSection />);
+    const { user } = renderWithKit(<MemoryRouter><VoiceVideoSection /></MemoryRouter>);
     await user.click(await screen.findByRole('radio', { name: /Push to talk/ }));
     await user.click(screen.getByRole('button', { name: 'Change key' }));
     expect(screen.getByText('Press a key to set it. Escape cancels.')).toBeInTheDocument();
@@ -269,6 +269,17 @@ describe('Voice & video settings: the push-to-talk recorder in the screen', () =
     } finally {
       window.removeEventListener('keydown', listener);
     }
+  });
+});
+
+describe('Play entrance sounds', () => {
+  it('is on by default and saved on this device', async () => {
+    const { user } = renderWithKit(<MemoryRouter><VoiceVideoSection /></MemoryRouter>);
+    const toggle = screen.getByRole('switch', { name: 'Play entrance sounds' });
+    expect(toggle).toBeChecked();
+    await user.click(toggle);
+    expect(toggle).not.toBeChecked();
+    expect(JSON.parse(localStorage.getItem(VOICE_SETTINGS_KEY)!).entranceSoundsOn).toBe(false);
   });
 });
 

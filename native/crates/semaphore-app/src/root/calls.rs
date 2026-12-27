@@ -539,6 +539,8 @@ impl AppRoot {
                 let settings = self.settings.get();
                 if let Some(sounds) = self.inbox.sounds()
                     && settings.sounds.model().plays(*cue)
+                    // A server with notifications off doesn't ring.
+                    && !(*cue == semaphore_core::model::SoundCue::IncomingRingStart && self.server_root.read(cx).quiet)
                     // One server's ring ending doesn't silence another's.
                     && !(*cue == semaphore_core::model::SoundCue::IncomingRingStop && self.another_server_rings(cx))
                 {
@@ -596,22 +598,11 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let mut overlays = Vec::new();
-        let Some(core) = self.core(cx) else {
+        if self.core(cx).is_none() {
             return overlays;
-        };
-        let narrow = f32::from(window.viewport_size().width) < 600.;
-        // The newest ring of any server.
-        let ring = match self.has_several() {
-            false => core.incoming_call().map(|call| (self.server_id(cx), call)),
-            true => self
-                .cores(cx)
-                .into_iter()
-                .filter_map(|(id, core)| Some((id, core.incoming_call()?)))
-                .max_by_key(|(_, call)| call.expires_at_ms),
-        };
-        if let Some((server, call)) = ring {
-            overlays.push(self.incoming_banner(&server, &call, narrow, cx));
         }
+        let narrow = f32::from(window.viewport_size().width) < 600.;
+        overlays.extend(self.ring_overlay(window, cx));
         let server = &self.server_root.read(cx).calls;
         if let Some((menu, _)) = &server.menu {
             overlays.push(menu.clone().into_any_element());
@@ -623,6 +614,30 @@ impl AppRoot {
             overlays.push(self.debug_panel(narrow, cx));
         }
         overlays
+    }
+
+    /// The banner of the newest ring of any server with notifications on. Also drawn over the
+    /// screens that stand in front of the app.
+    pub(super) fn ring_overlay(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let core = self.core(cx)?;
+        let narrow = f32::from(window.viewport_size().width) < 600.;
+        let ring = match self.has_several() {
+            false => core
+                .incoming_call()
+                .filter(|_| !self.server_root.read(cx).quiet)
+                .map(|call| (self.server_id(cx), call)),
+            true => self
+                .cores(cx)
+                .into_iter()
+                .filter(|(id, _)| !self.is_quiet(id, cx))
+                .filter_map(|(id, core)| Some((id, core.incoming_call()?)))
+                .max_by_key(|(_, call)| call.expires_at_ms),
+        };
+        ring.map(|(server, call)| self.incoming_banner(&server, &call, narrow, cx))
     }
 
     /// Whether the ring of `server`, on screen or not, is being answered.

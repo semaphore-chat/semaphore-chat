@@ -142,6 +142,12 @@ impl Shell {
                         .update(cx, |shell, cx| shell.open_on_server(server, id, cx))
                         .ok();
                 });
+            let drag = cx.entity().downgrade();
+            dock = dock.on_reorder(move |from, to, _, cx| {
+                let (from, to) = (from.to_owned(), to.to_owned());
+                drag.update(cx, |_, cx| cx.emit(ShellEvent::MovePin { from, to }))
+                    .ok();
+            });
         }
         dock.on_home(move |_, cx| {
             home.update(cx, |shell, cx| shell.navigate(Route::Home, cx))
@@ -222,7 +228,29 @@ impl Shell {
             cx.entity().downgrade(),
             cx.entity().downgrade(),
         );
-        let mut sheet = AllCommunitiesSheet::new(self.instance_label.clone(), rows, face);
+        let (toggle, act) = (cx.entity().downgrade(), cx.entity().downgrade());
+        let mut sheet = AllCommunitiesSheet::new(self.instance_label.clone(), rows, face)
+            .server_menus(
+                self.server_menu.clone(),
+                move |open, _, cx| {
+                    toggle
+                        .update(cx, |shell, cx| {
+                            shell.server_menu = open;
+                            cx.notify();
+                        })
+                        .ok();
+                },
+                move |server, action, _, cx| {
+                    let server = server.clone();
+                    act.update(cx, |shell, cx| {
+                        shell.sheet_open = false;
+                        cx.emit(ShellEvent::Server { server, action });
+                        cx.notify();
+                    })
+                    .ok();
+                },
+            )
+            .sole_server(self.sole_server.clone().filter(|_| self.servers.is_none()));
         if let Some(servers) = &self.servers {
             let (other, whole) = (cx.entity().downgrade(), cx.entity().downgrade());
             sheet = sheet
@@ -270,6 +298,7 @@ impl Shell {
                 foot.update(cx, |shell, cx| {
                     shell.sheet_open = false;
                     match row {
+                        FootRow::AddServer => cx.emit(ShellEvent::AddServer),
                         FootRow::Create => cx.emit(ShellEvent::CreateCommunity),
                         FootRow::Notifications => cx.emit(ShellEvent::OpenNotifications),
                         FootRow::Settings => shell.navigate(
@@ -432,6 +461,29 @@ impl Shell {
                     })
                     .ok();
             });
+        let header = match &self.servers {
+            Some(servers) => {
+                let pinned = servers
+                    .pins
+                    .iter()
+                    .any(|pin| pin.server == self.server && pin.community.id == community_id);
+                let (pin_view, pin_id) = (view.clone(), community_id.to_owned());
+                header.pin(pinned, move |_, cx| {
+                    let community_id = pin_id.clone();
+                    pin_view
+                        .update(cx, |shell, cx| {
+                            shell.menu_open = false;
+                            cx.emit(ShellEvent::PinCommunity {
+                                community_id,
+                                pin: !pinned,
+                            });
+                            cx.notify();
+                        })
+                        .ok();
+                })
+            }
+            None => header,
+        };
         let header = match self.leave_request.clone() {
             Some(request) => {
                 let leave_view = view.clone();
