@@ -19,6 +19,13 @@ const reducerStepPattern = {
     'Only the hosts in src/kit/behaviour/hosts/ may call a reducer step (design/guide/behaviour.md, "Applying a step"). Types are fine to import.',
 }
 
+// Only the index of the encrypted-chat rules is for the app: the rest of the
+// folder can read and make states and facts (src/e2ee/rules/handle.ts).
+const e2eeRulesPattern = {
+  regex: '(e2ee|^\\.\\.?)/rules/(?!index(\\.ts)?$)',
+  message: "Import the encrypted-chat rules from 'e2ee/rules' only.",
+}
+
 // What src/data and src/shell/lounge may not import (design report §2).
 // `components` is the classic-UI pattern (a regex: a gitignore-style group
 // cannot re-include a file under an excluded directory). There is no exception:
@@ -215,6 +222,16 @@ export default tseslint.config(
     files: ['src/shell/lounge/screens/**/*.{ts,tsx}'],
     rules: { 'react-refresh/only-export-components': 'off' },
   },
+  // The rules of encrypted chats, from their index only. Its own rule name, so
+  // that it does not replace the other restrictions; the livekit block below
+  // uses the same name and restates the pattern.
+  {
+    files: ['src/**/*.{ts,tsx}'],
+    ignores: ['src/e2ee/rules/**', 'src/__tests__/**'],
+    rules: {
+      '@typescript-eslint/no-restricted-imports': ['error', { patterns: [e2eeRulesPattern] }],
+    },
+  },
   // livekit-client: types only, except in the lazy call-surface chunk.
   {
     files: ['src/data/**/*.{ts,tsx}', 'src/shell/lounge/**/*.{ts,tsx}'],
@@ -232,6 +249,7 @@ export default tseslint.config(
             },
           ],
           patterns: [
+            e2eeRulesPattern,
             {
               group: ['livekit-client/*'],
               allowTypeImports: true,
