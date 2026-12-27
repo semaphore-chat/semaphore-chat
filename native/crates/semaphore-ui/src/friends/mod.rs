@@ -254,6 +254,11 @@ impl FriendsPanel {
     }
 
     /// One server's part of the page, while there are several.
+    /// The page draws several servers' friends, so every row's event names its server.
+    pub fn is_combined(&self) -> bool {
+        !self.servers.is_empty()
+    }
+
     pub fn server(&self, id: &ServerId) -> Option<&FriendsServer> {
         self.servers
             .iter()

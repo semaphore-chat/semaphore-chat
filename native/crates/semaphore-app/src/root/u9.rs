@@ -474,7 +474,7 @@ impl AppRoot {
 
     pub(super) fn u9_on_friends(
         &mut self,
-        _: &Entity<FriendsPanel>,
+        page: &Entity<FriendsPanel>,
         event: &FriendsEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -490,6 +490,8 @@ impl AppRoot {
                 }
                 return;
             }
+            // Over several servers, one that doesn't name its server is never guessed at.
+            _ if page.read(cx).is_combined() => return,
             _ => {}
         }
         let (Some(core), Some(exec)) = (
