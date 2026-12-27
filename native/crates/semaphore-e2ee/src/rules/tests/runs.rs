@@ -672,6 +672,7 @@ impl World {
             .is_some_and(|r| r.device == i && r.steps.len() < r.cap)
             .then(|| serde_json::to_value(&event).unwrap());
         let tap_start_over = matches!(event, Event::TapStartOver { .. });
+        let canceled = matches!(event, Event::CancelStartOver);
         let was_me = matches!(event, Event::TapThatWasMe) && status == Status::Stopped;
         if let Event::TapRemove { device } = &event {
             self.removal_asked.insert((me, device.clone()));
@@ -725,6 +726,9 @@ impl World {
 
         if was_me {
             self.devices[i].witness.was_me = true;
+            self.devices[i].witness.starting = None;
+        }
+        if canceled {
             self.devices[i].witness.starting = None;
         }
         if signing_out {
@@ -2103,6 +2107,16 @@ impl World {
                 did(self);
             }
             Action::StartList { generation, proof } => {
+                // The password was wrong or no answer came: given up, and the server may
+                // take it all the same.
+                let canceled = faulty && proof && self.rng.chance(15);
+                if canceled {
+                    self.count("start over canceled");
+                    let _ = self.ev(i, Event::CancelStartOver);
+                    if self.rng.chance(50) {
+                        return;
+                    }
+                }
                 self.honest_starts.insert((user, generation));
                 let lists = &self.server.lists[user];
                 if lists.is_empty() || proof && lists.keys().all(|g| generation > *g) {
@@ -2116,6 +2130,9 @@ impl World {
                             entries: vec![entry],
                         },
                     );
+                }
+                if canceled {
+                    return;
                 }
                 did(self);
                 if !lost {
@@ -3209,6 +3226,14 @@ impl World {
             125 if self.lie && self.rng.chance(30) => self.branch_removes(i),
             128 if self.lie && self.rng.chance(20) => self.early_word(i),
             129 if self.lie && self.rng.chance(20) => self.crowd(i),
+            // Also before the new keys are made, and twice.
+            126..128 if self.state(i).own.starting.is_some() => {
+                self.count("start over canceled");
+                let _ = self.ev(i, Event::CancelStartOver);
+                if self.rng.chance(20) {
+                    let _ = self.ev(i, Event::CancelStartOver);
+                }
+            }
             118..120 => {
                 let readable = self.rng.chance(65);
                 let _ = self.ev(i, Event::KeysReadable { readable });

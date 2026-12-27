@@ -42,6 +42,7 @@ import {
   tapSendHistory,
   tapSignOut,
   tapStartOver,
+  cancelStartOver,
   tapYes,
 } from './own';
 import {
@@ -219,6 +220,9 @@ function dispatch(state: StateData, event: Event): Answer {
       if (state.own.status === 'stopped') {
         task(state, { type: 'new_keys', keep_old: true });
       }
+      break;
+    case 'cancel_start_over':
+      cancelStartOver(state);
       break;
     case 'tap_start_over':
       return tapStartOver(

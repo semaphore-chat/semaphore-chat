@@ -24,6 +24,8 @@ export interface SignOutSessionOptions {
   navigate: NavigateFunction;
   /** Router state for the login page (e.g. where to return to after signing in as someone else) */
   loginState?: LoginLocationState;
+  /** Runs with the session still there and nothing connected; sets its own time limit. */
+  beforeServerLogout?: () => Promise<unknown>;
 }
 
 let inProgress: Promise<void> | null = null;
@@ -53,6 +55,7 @@ async function run({
   leaveVoice,
   navigate,
   loginState,
+  beforeServerLogout,
 }: SignOutSessionOptions): Promise<void> {
   // Who is leaving, before anything can clear or replace the token
   const userId = getAccessTokenUserId();
@@ -80,6 +83,13 @@ async function run({
   markServerSignOutOwed();
   // Needs the session, so before the logout call
   if (isPushSupported()) await releasePushSubscription({ tellServer: true, userId });
+  if (beforeServerLogout) {
+    try {
+      await beforeServerLogout();
+    } catch {
+      // Best effort — don't block logout
+    }
+  }
   let confirmed = false;
   try {
     confirmed = await requestServerLogout();

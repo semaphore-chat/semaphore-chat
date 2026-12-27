@@ -2,6 +2,7 @@
  * The rules of an encrypted chat for the web app: state, events, answers,
  * tasks and facts. Pure functions only; imports nothing outside e2ee.
  */
+export { MAX_ACTIVE_APPS } from './limits';
 export {
   BAD_SEAL_TRIES,
   MAX_NUMBER,

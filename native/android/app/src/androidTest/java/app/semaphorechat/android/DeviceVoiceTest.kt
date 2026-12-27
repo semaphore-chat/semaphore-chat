@@ -1228,6 +1228,8 @@ internal class ScreenSharer(internal val room: Room, private val capturer: GreyF
                 context.applicationContext,
                 overrides = LiveKitOverrides(audioOptions = AudioOptions(audioHandler = NoAudioHandler(), disableCommunicationModeWorkaround = true)),
             )
+            // As the app's own room (LiveKitRoomGateway).
+            room.enableMetrics = false
             withContext(Dispatchers.Main) {
                 room.connect(server.url, server.joinToken(roomName, IDENTITY, NAME))
                 val capturer = GreyFrames()

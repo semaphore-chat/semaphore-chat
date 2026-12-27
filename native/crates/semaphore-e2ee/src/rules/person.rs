@@ -329,6 +329,25 @@ impl State {
             }
             person.keep();
         }
+        // A start-over of this device that the server shows: what was in doubt about the lists
+        // before it, and what was being removed from them, ends here and not at the tap. That
+        // is also so when it takes the list after the start was canceled.
+        let started_anew = person
+            .newest()
+            .filter(|new| {
+                mine && new.entries[0].device == device
+                    && (starting == Some(new.generation)
+                        || before
+                            .as_ref()
+                            .is_some_and(|old| new.generation > old.generation))
+            })
+            .map(|new| new.generation);
+        if let Some(generation) = started_anew {
+            person
+                .claims
+                .retain(|claim| claim.head.generation > generation);
+            person.claims_over = false;
+        }
         // Another branch of a generation that was here already is doubt, whoever's list it is.
         let branched = over
             && !own_start
@@ -350,6 +369,9 @@ impl State {
             && person.newest().map(|l| l.generation) != before.as_ref().map(|l| l.generation);
         let (contradicted, older) = person.settle(mine);
         let changed = before != person.newest().cloned() || person.lists.len() != accepted;
+        if started_anew.is_some() {
+            self.own.removing.clear();
+        }
         if mine && !server.is_empty() && !off("start_list_goes") {
             self.drop_tasks(|action| matches!(action, Action::StartList { proof: false, .. }));
         }

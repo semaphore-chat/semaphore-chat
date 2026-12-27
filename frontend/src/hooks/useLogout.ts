@@ -22,14 +22,16 @@ export function useLogout() {
   /**
    * @param loginState - Router state for the login page (e.g. where to
    *   return to after signing in as someone else)
+   * @param beforeServerLogout - See signOutSession
    */
-  const handleLogout = (loginState?: LoginLocationState) =>
+  const handleLogout = (loginState?: LoginLocationState, beforeServerLogout?: () => Promise<unknown>) =>
     signOutSession({
       queryClient,
       voiceConnected: voiceState.isConnected,
       leaveVoice: voiceActions.leaveVoiceChannel,
       navigate,
       loginState,
+      beforeServerLogout,
     });
 
   return { handleLogout, logoutLoading };

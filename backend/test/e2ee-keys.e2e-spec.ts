@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 import { e2ee, ErrorCode } from '@semaphore-chat/shared';
 import { DatabaseService } from '@/database/database.service';
 import { E2eeKeysService } from '@/e2ee/e2ee-keys.service';
+import { WebsocketService } from '@/websocket/websocket.service';
 import {
   createE2eApp,
   E2eApp,
@@ -1153,9 +1154,20 @@ describe('Encrypted DMs: sending keys, seals and handover notes (e2e)', () => {
       entry: addEntry,
     });
 
+    const sent = jest.spyOn(app.get(WebsocketService), 'sendToRoom');
     const stored = await as(alice)
       .put(`/api/e2ee/handover/${a2.id}`, { note: b64(note) })
       .expect(200);
+    const announced = sent.mock.calls.map((call) => [...call]);
+    // A repeat answers the same when nothing can be sent
+    sent.mockImplementationOnce(() => {
+      throw new Error('no sockets');
+    });
+    expect(announced).toContainEqual([
+      `user:${aliceId}`,
+      'e2eeDeviceAdded',
+      { deviceId: a2.id },
+    ]);
     const storedBody = stored.body as {
       deviceId: string;
       note: string;
@@ -1167,6 +1179,7 @@ describe('Encrypted DMs: sending keys, seals and handover notes (e2e)', () => {
       .put(`/api/e2ee/handover/${a2.id}`, { note: b64(note) })
       .expect(200);
     expect(again.body).toEqual(stored.body);
+    sent.mockRestore();
 
     const otherNote = createNote(pair.a1, {
       user: aliceId,

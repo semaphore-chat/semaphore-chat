@@ -339,6 +339,7 @@ class Rules:
     # ---- 2.4: lists
     def ev_lists(self, user, lists, now, clock):
         p, mine, own = self.person(user), user == self.own["user"], self.own
+        own_starting = own["starting"]
         before = newest(p)
         before = copy.deepcopy(before)
         self.drop(lambda a: a["type"] == "fetch_lists" and a["user"] == user)
@@ -385,6 +386,17 @@ class Rules:
                     p["lists"].insert(len(p["lists"]) - 1, lst)
             self.trim(p)
         new = newest(p)
+        # A start-over of this device that the server shows ends the doubt about the lists before
+        # it, and the removals from them: not the tap, which may be canceled.
+        started_anew = bool(
+            mine and new and new["entries"][0]["device"] == own["device"]
+            and (new["generation"] == own_starting
+                 or before and new["generation"] > before["generation"]))
+        if started_anew:
+            p["claims"] = [c for c in p["claims"]
+                           if c["head"]["generation"] > new["generation"]]
+            p["claims_over"] = False
+            own["removing"] = []
         # Two branches of one generation are doubt, whoever's list it is.
         if over and not own_start and any(
                 old["generation"] == new["generation"]
@@ -566,8 +578,6 @@ class Rules:
             if own["starting"] is not None and lst and lst["generation"] >= own["starting"]:
                 own["starting"] = None
                 if act and lst["entries"][0]["device"] == me:
-                    # On the list this device started, nothing from before is left.
-                    self.person(own["user"])["claims_over"] = False
                     own["status"] = "listed"
                 else:
                     self.stop()
@@ -589,7 +599,7 @@ class Rules:
             if act:
                 own["status"] = "listed"
                 by = next((x["role"] for x in lst["entries"] if x["device"] == entry["by"]), "app")
-                if by == "app":
+                if by == "app" and entry["by"] != me:
                     own["awaits_note"] = True
                     self.task("fetch_note")
                 self.drop(lambda a: a["type"] == "register")
@@ -962,11 +972,21 @@ class Rules:
         if g is None:
             return {"type": "no_next_generation"}
         self.own["starting"] = g
-        self.person(self.own["user"]).update(claims=[], claims_over=False)
-        self.own["removing"] = []
         self.own["status"] = "unstarted"
         self.own["adding"] = {}
         self.task("new_keys", keep_old=True)
+
+    def ev_cancel_start_over(self):
+        own = self.own
+        if own["starting"] is None:
+            return
+        own["starting"] = None
+        lst = self.mine()
+        entry = active(lst).get(own["device"]) if lst else None
+        # New keys not made yet are not made while the ones here are on the list.
+        if entry and entry["seal"] == own["seal"]:
+            self.drop(lambda a: a == {"type": "new_keys", "keep_old": True})
+        self.task("fetch_lists", user=own["user"])
 
     def recovery_entry(self):
         lst = self.mine()

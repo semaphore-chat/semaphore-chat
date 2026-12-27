@@ -208,7 +208,10 @@ const ROWS: [(&str, &str); 7] = [
          TapSignOut waiting | TapSignOutDelete | TapSignOutKeep | TapStartOver | \
          TapStartOver none | TapStartOver proof | TapThatWasMe | TapYes | TapYes consent \
          | TapYes doubt | TapYes full | TapYes named | TapYes pick | ask_about | Keys bad | TapNo after yes | TapRemove waiting | \
-         TapStartOver forgets",
+         TapStartOver forgets | CancelStartOver | CancelStartOver yes | \
+         CancelStartOver reload | CancelStartOver twice | CancelStartOver none | \
+         CancelStartOver late | CancelStartOver again | CancelStartOver keys | \
+         CancelStartOver doubt",
     ),
     (
         "2.8",

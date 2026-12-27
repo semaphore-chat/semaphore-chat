@@ -1,0 +1,138 @@
+/**
+ * What the screens read and tap of this browser's encryption device, and what
+ * this tab remembers about the question "Is this you?". Stories and tests give
+ * another source through `E2eeSourceContext`.
+ *
+ * Headless: no UI imports (see the `src/data` lint block in eslint.config.js).
+ */
+import { createContext, useContext, useSyncExternalStore } from 'react';
+import {
+  e2eeDismiss,
+  e2eeNo,
+  e2eeRemove,
+  e2eeSendHistory,
+  e2eeSignOut,
+  e2eeStartOver,
+  e2eeYes,
+  getE2eeSnapshot,
+  subscribeE2ee,
+  type E2eeSnapshot,
+} from '../e2ee/device';
+import { MAX_ACTIVE_APPS } from '../e2ee/rules';
+import { getAccessTokenUserId } from '../utils/tokenService';
+
+export type { E2eeSnapshot, E2eeWaiting, ListProof, TapAnswer } from '../e2ee/device';
+
+/** What this tab remembers about one user until it is reloaded. */
+export class QuestionMemory {
+  /** Questions closed without an answer: they don't open by themselves again. */
+  private closed = new Set<string>();
+  private asked: string | null = null;
+  private listeners = new Set<() => void>();
+  private version = 0;
+  /** Devices said yes to that are not on the list yet, with their names. */
+  readonly yes = new Map<string, string>();
+  /** Devices said no to that may still be waiting: no yes is offered for them. */
+  readonly no = new Set<string>();
+  /** Notices already shown, by device of this browser and number: the numbers start over. */
+  readonly shown = new Set<string>();
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  getVersion = (): number => this.version;
+
+  /** The device the person asked to be asked about, if any. */
+  wanted(): string | null {
+    return this.asked;
+  }
+
+  isClosed(device: string): boolean {
+    return this.closed.has(device);
+  }
+
+  close(device: string): void {
+    this.closed.add(device);
+    if (this.asked === device) this.asked = null;
+    this.changed();
+  }
+
+  /** "Answer" in Settings. */
+  ask(device: string): void {
+    this.closed.delete(device);
+    this.asked = device;
+    this.changed();
+  }
+
+  private changed(): void {
+    this.version += 1;
+    for (const listener of this.listeners) listener();
+  }
+}
+
+export interface E2eeSource {
+  subscribe(listener: () => void): () => void;
+  getSnapshot(): E2eeSnapshot;
+  yes: typeof e2eeYes;
+  no: typeof e2eeNo;
+  dismiss: typeof e2eeDismiss;
+  signOut: typeof e2eeSignOut;
+  remove: typeof e2eeRemove;
+  sendHistory: typeof e2eeSendHistory;
+  startOver: typeof e2eeStartOver;
+  memory: QuestionMemory;
+}
+
+let remembered = new QuestionMemory();
+let rememberedFor: string | null = null;
+
+const ENGINE: E2eeSource = {
+  subscribe: subscribeE2ee,
+  getSnapshot: getE2eeSnapshot,
+  yes: e2eeYes,
+  no: e2eeNo,
+  dismiss: e2eeDismiss,
+  signOut: e2eeSignOut,
+  remove: e2eeRemove,
+  sendHistory: e2eeSendHistory,
+  startOver: e2eeStartOver,
+  get memory() {
+    const user = getAccessTokenUserId();
+    if (user !== null && user !== rememberedFor) {
+      if (rememberedFor !== null) remembered = new QuestionMemory();
+      rememberedFor = user;
+    }
+    return remembered;
+  },
+};
+
+export const E2eeSourceContext = createContext<E2eeSource>(ENGINE);
+
+export const useE2eeSource = (): E2eeSource => useContext(E2eeSourceContext);
+
+/**
+ * This browser's device, the same in every tab: a following tab reads what the
+ * tab that does the work last said. `off` while the server has encrypted chats off.
+ */
+export function useE2eeView(): E2eeSnapshot {
+  const source = useE2eeSource();
+  const snapshot = useSyncExternalStore(source.subscribe, source.getSnapshot);
+  return snapshot.phase === 'follower' && snapshot.leader ? snapshot.leader : snapshot;
+}
+
+/** Whether my devices are as many as can be: then one has to go before another is added. */
+export function atDeviceLimit(view: E2eeSnapshot): boolean {
+  return view.devices.filter((device) => device.role === 'app').length >= MAX_ACTIVE_APPS;
+}
+
+/** The other app devices on my list. */
+export function otherAppDevices(view: E2eeSnapshot) {
+  return view.devices.filter((device) => device.role === 'app' && !device.thisDevice);
+}
+
+/** Whether signing out here would leave no device that can read the encrypted chats. */
+export function onLastDevice(view: E2eeSnapshot): boolean {
+  return view.phase === 'listed' && otherAppDevices(view).length === 0 && view.devices.some((device) => device.thisDevice);
+}

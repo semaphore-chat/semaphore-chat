@@ -1,7 +1,7 @@
 /**
  * A browser's encryption device (#1576): two browser profiles of one account against a real server with encrypted
- * DMs on. There are no screens yet, so the spec imports the engine's own module in the page, which the Vite dev
- * server of the E2E stack serves at its source path. Nothing for tests is in the app.
+ * DMs on. The yes and the no are pressed on the screen; to read the engine's state the spec imports its own module
+ * in the page, which the Vite dev server of the E2E stack serves at its source path. Nothing for tests is in the app.
  *
  * Run: scripts/run-e2e.sh e2ee-devices
  */
@@ -12,7 +12,8 @@ import { registerFreshUser, type FreshUser } from './fixtures/lounge';
 import { loginViaApi } from './fixtures';
 import type { E2eeSnapshot } from '../src/e2ee/device/snapshot';
 
-test.describe.configure({ timeout: 120_000 });
+// One worker: the server setting both tests need is shared
+test.describe.configure({ mode: 'default', timeout: 180_000 });
 
 const EVENTUAL = { timeout: 30_000 };
 /** A variable, so that TypeScript does not look for the module from here. */
@@ -25,14 +26,14 @@ const snapshot = (page: Page): Promise<E2eeSnapshot> =>
 
 const phase = (page: Page) => expect.poll(async () => (await snapshot(page)).phase, EVENTUAL);
 
-const tap = (page: Page, what: 'yes' | 'no', device: string) =>
-  page.evaluate(
-    async ({ path, what, device }) => {
-      const engine = (await import(/* @vite-ignore */ path)) as Engine;
-      return what === 'yes' ? engine.e2eeYes(device, true) : engine.e2eeNo(device);
-    },
-    { path: MODULE, what, device },
-  );
+/** Answers the question on the screen of `page`; a new question takes no press for half a second. */
+async function answer(page: Page, button: 'Yes, that\'s me' | 'No, sign it out') {
+  const dialog = page.getByRole('dialog', { name: 'New sign-in. Is this you?' });
+  await expect(dialog).toBeVisible(EVENTUAL);
+  const press = dialog.getByRole('button', { name: button });
+  await expect(press).not.toHaveAttribute('aria-disabled', 'true');
+  await press.click();
+}
 
 /** The id of the one device `page` is asked about. */
 async function asked(page: Page): Promise<string> {
@@ -67,6 +68,102 @@ function registered(page: Page): string[] {
     }
   });
   return keys;
+}
+
+/**
+ * A DM between `page`'s user and `friendId`, turned on, with one sending key sealed to every listed device of both,
+ * written in the page with the app's own format functions (the web app sends no encrypted messages yet).
+ */
+async function makeSendingKey(page: Page, userId: string, friendId: string): Promise<string> {
+  return page.evaluate(
+    async ({ userId, friendId, paths }) => {
+      const load = async <T>(path: string) => (await import(/* @vite-ignore */ path)) as T;
+      const { e2ee } = await load<typeof import('@semaphore-chat/shared')>(paths.shared);
+      const crypto = await load<typeof import('../src/e2ee/crypto')>(paths.crypto);
+      const { DeviceStore } = await load<typeof import('../src/e2ee/device/store')>(paths.store);
+      const { getAccessToken } = await load<typeof import('../src/utils/tokenService')>(paths.token);
+      const call = async <T>(method: string, url: string, body?: unknown): Promise<T> => {
+        const response = await fetch(url, {
+          method,
+          headers: { Authorization: `Bearer ${getAccessToken()}`, 'Content-Type': 'application/json' },
+          body: body === undefined ? undefined : JSON.stringify(body),
+        });
+        if (!response.ok) throw new Error(`${method} ${url}: ${response.status} ${await response.text()}`);
+        return (await response.json()) as T;
+      };
+      const b64 = e2ee.bytesToBase64Url;
+      const bytes = (text: string) => e2ee.base64UrlToBytes(text)!;
+      const uuid = (id: string) => e2ee.uuidToBytes(id)!;
+
+      const loaded = await new DeviceStore().load(userId);
+      if (loaded.kind !== 'ok' || !loaded.keys) throw new Error('no keys');
+      const keys = loaded.keys;
+      const me = uuid(userId) as import('@semaphore-chat/shared').e2ee.UserId;
+      const friend = uuid(friendId) as typeof me;
+      const dm = await call<{ id: string }>('POST', '/api/direct-messages', { userIds: [friendId], isGroup: false });
+      const chat = uuid(dm.id) as import('@semaphore-chat/shared').e2ee.ChatId;
+
+      const rows = await call<{ userId: string; entries: string }[]>(
+        'GET',
+        `/api/e2ee/lists?userIds=${userId},${friendId}`,
+      );
+      const lists = await Promise.all(
+        rows.map(async (row) => {
+          const list = await e2ee.readList(uuid(row.userId) as typeof me, bytes(row.entries));
+          if ('outcome' in list) throw new Error(list.reason);
+          return list;
+        }),
+      );
+
+      const record = await crypto.writeRecord(
+        keys.sign,
+        me,
+        chat,
+        null,
+        { kind: 'on', people: [me, friend] },
+        new Uint8Array(),
+      );
+      if (!record.ok) throw new Error(record.error);
+      await call('POST', `/api/direct-messages/${dm.id}/encryption`, { records: [b64(record.value)] });
+
+      const made = await crypto.createHeader(keys.sign, {
+        user: me,
+        chat,
+        record: { number: 1, hash: await e2ee.hash('record hash', record.value) },
+        members: lists.map((list) => ({ user: list.user, head: list.head })),
+        extension: new Uint8Array(),
+      });
+      if (!made.ok) throw new Error(made.error);
+      const header = await e2ee.readHeaderOuter(made.value.header);
+      if ('outcome' in header) throw new Error(header.reason);
+      const seals: { user: string; device: string; sealed: string }[] = [];
+      for (const list of lists) {
+        for (const entry of list.active) {
+          const device = await e2ee.deviceId(entry.sign);
+          const sealed = await crypto.sealKey(header, made.value.key, list, device);
+          if (!sealed.ok) throw new Error(sealed.error);
+          seals.push({ user: e2ee.bytesToUuid(list.user)!, device: e2ee.bytesToUuid(device)!, sealed: b64(sealed.value) });
+        }
+      }
+      await call('POST', '/api/e2ee/keys', {
+        dm: dm.id,
+        device: e2ee.bytesToUuid(keys.sign.deviceId),
+        header: b64(made.value.header),
+        seals,
+      });
+      return b64(header.keyRef);
+    },
+    {
+      userId,
+      friendId,
+      paths: {
+        shared: '/@id/@semaphore-chat/shared',
+        crypto: '/src/e2ee/crypto/index.ts',
+        store: '/src/e2ee/device/store.ts',
+        token: '/src/utils/tokenService.ts',
+      },
+    },
+  );
 }
 
 async function setEncryptedDms(request: APIRequestContext, on: boolean) {
@@ -104,8 +201,9 @@ test.describe('A browser’s encryption device', () => {
     await phase(second.page).toBe('waiting');
     expect((await snapshot(second.page)).deviceId).toBe(secondId);
 
-    expect(await tap(first.page, 'yes', secondId)).toEqual({ type: 'none' });
+    await answer(first.page, 'Yes, that\'s me');
     await phase(second.page).toBe('listed');
+    await expect(first.page.getByRole('region', { name: 'Notifications' }).getByText(/is ready$/)).toBeVisible(EVENTUAL);
     await expect.poll(() => awaitsNote(second.page, user.id), EVENTUAL).toBe(false);
     await expect.poll(async () => (await snapshot(first.page)).devices.length, EVENTUAL).toBe(2);
 
@@ -123,7 +221,8 @@ test.describe('A browser’s encryption device', () => {
     // No: the third one's session ends
     const third = await openSession(browser, user);
     await phase(third.page).toBe('waiting');
-    expect(await tap(first.page, 'no', await asked(first.page))).toEqual({ type: 'none' });
+    await answer(first.page, 'No, sign it out');
+    await first.page.getByRole('dialog', { name: 'Signed out' }).getByRole('button', { name: 'Done' }).click();
     await expect(third.page).toHaveURL(/#\/login/, EVENTUAL);
     expect((await account()).lists.at(-1)!.number).toBe(2);
     await third.context.close();
@@ -158,5 +257,63 @@ test.describe('A browser’s encryption device', () => {
 
     await first.context.close();
     await second.context.close();
+  });
+
+  test('gets the older keys, is signed out, and can start over', async ({ browser, request }) => {
+    const user: FreshUser = await registerFreshUser(request);
+    const friend: FreshUser = await registerFreshUser(request);
+    const account = async (token: string) => {
+      const response = await request.get('/api/e2ee/me', { headers: { Authorization: `Bearer ${token}` } });
+      return (await response.json()) as { lists: unknown[]; devices: { id: string; status: string }[] };
+    };
+
+    const first = await openSession(browser, user);
+    await phase(first.page).toBe('listed');
+    const other = await openSession(browser, friend);
+    await phase(other.page).toBe('listed');
+    const ref = await makeSendingKey(first.page, user.id, friend.id);
+    await other.context.close();
+
+    // Yes, with the older messages (the switch is on): the new device gets a seal of the key
+    const second = await openSession(browser, user);
+    await phase(second.page).toBe('waiting');
+    const secondId = await asked(first.page);
+    await answer(first.page, 'Yes, that\'s me');
+    await phase(second.page).toBe('listed');
+    await expect
+      .poll(async () => {
+        const response = await request.get(`/api/e2ee/keys?refs=${ref}`, {
+          headers: { Authorization: `Bearer ${user.token}` },
+        });
+        const keys = (await response.json()) as { seals: { device: string }[] }[];
+        return keys[0]?.seals.some((seal) => seal.device === secondId);
+      }, EVENTUAL)
+      .toBe(true);
+
+    // Signing out on one removes it from the list and deletes its keys
+    await second.page.goto('/#/settings/sessions');
+    await second.page.getByRole('button', { name: 'Account menu', exact: true }).click();
+    await second.page.getByRole('menuitem', { name: 'Sign out…' }).click();
+    await second.page.getByRole('dialog', { name: 'Sign out?' }).getByRole('button', { name: 'Sign out', exact: true }).click();
+    await expect(second.page).toHaveURL(/#\/login/, EVENTUAL);
+    await expect
+      .poll(async () => (await account(user.token)).devices.find((device) => device.id === secondId)?.status, EVENTUAL)
+      .toBe('removed');
+    await second.context.close();
+
+    // A browser without the other devices starts over: a new list, and the first one's session ends
+    const third = await openSession(browser, user);
+    await phase(third.page).toBe('waiting');
+    await third.page.goto('/#/settings/sessions');
+    await third.page.getByRole('button', { name: "I don't have my other devices" }).click();
+    const dialog = third.page.getByRole('dialog', { name: 'Start over?' });
+    await dialog.getByLabel('Password', { exact: true }).fill(user.password);
+    await dialog.getByRole('button', { name: 'Start over' }).click();
+    await phase(third.page).toBe('listed');
+    await expect(first.page).toHaveURL(/#\/login/, EVENTUAL);
+    expect((await account(third.token)).lists).toHaveLength(2);
+
+    await first.context.close();
+    await third.context.close();
   });
 });
