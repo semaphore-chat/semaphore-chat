@@ -761,6 +761,8 @@ export class E2eeKeysService {
               - make_interval(days => ${E2EE_UNUSED_KEY_DAYS}::int)
             AND NOT EXISTS (
               SELECT 1 FROM "Message" m WHERE m."sealedKeyRef" = k."keyRef")
+            AND NOT EXISTS (
+              SELECT 1 FROM "MessageSealedReaction" r WHERE r."keyRef" = k."keyRef")
           LIMIT ${CLEANUP_BATCH}
           FOR UPDATE OF k SKIP LOCKED`;
         if (rows.length === 0) return 0;
@@ -769,7 +771,9 @@ export class E2eeKeysService {
           DELETE FROM "E2eeSendingKey" k
           WHERE k."keyRef" IN (${refs})
             AND NOT EXISTS (
-              SELECT 1 FROM "Message" m WHERE m."sealedKeyRef" = k."keyRef")`;
+              SELECT 1 FROM "Message" m WHERE m."sealedKeyRef" = k."keyRef")
+            AND NOT EXISTS (
+              SELECT 1 FROM "MessageSealedReaction" r WHERE r."keyRef" = k."keyRef")`;
       });
       deleted += count;
       if (count === 0) return deleted;

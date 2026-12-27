@@ -12,6 +12,7 @@ import {
   PublicAccessStrategy,
   CommunityMembershipStrategy,
   MessageAttachmentStrategy,
+  EncryptedAttachmentStrategy,
 } from '@/file/file-access/strategies';
 import { OptionalJwtAuthGuard } from '@/auth/optional-jwt-auth.guard';
 
@@ -26,6 +27,7 @@ import { OptionalJwtAuthGuard } from '@/auth/optional-jwt-auth.guard';
     PublicAccessStrategy,
     CommunityMembershipStrategy,
     MessageAttachmentStrategy,
+    EncryptedAttachmentStrategy,
   ],
   imports: [DatabaseModule, StorageModule, MembershipModule, RolesModule],
   exports: [FileService],

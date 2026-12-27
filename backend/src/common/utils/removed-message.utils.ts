@@ -17,6 +17,7 @@ const BLANK_FIELDS = {
   sealed: undefined,
   attachments: [],
   reactions: [],
+  sealedReactions: undefined,
   linkPreviews: null,
   pendingAttachments: 0,
   replyToId: null,

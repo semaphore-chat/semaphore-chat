@@ -23,6 +23,16 @@ describe('removed-message utils', () => {
   };
 
   describe('blankRemovedMessage', () => {
+    it('drops sealed content and sealed reactions', () => {
+      const blanked = blankRemovedMessage({
+        ...removed,
+        sealed: 'sealed',
+        sealedReactions: ['sealed reaction'],
+      });
+      expect(blanked.sealed).toBeUndefined();
+      expect(blanked.sealedReactions).toBeUndefined();
+    });
+
     it('returns a live message untouched', () => {
       expect(blankRemovedMessage(live)).toBe(live);
     });

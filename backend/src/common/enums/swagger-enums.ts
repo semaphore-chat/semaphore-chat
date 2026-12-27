@@ -35,6 +35,7 @@ export const ResourceTypeValues = [
   'CUSTOM_EMOJI',
   'REPLAY_CLIP',
   'SOUNDBOARD_SOUND',
+  'ENCRYPTED_ATTACHMENT',
 ] as const;
 
 export const StorageTypeValues = ['LOCAL', 'S3', 'AZURE_BLOB'] as const;

@@ -1197,6 +1197,7 @@ impl AppRoot {
                 community_id: Some(community_id),
                 ..
             }) if voice.status != VoiceStatus::Disconnected => SoundboardBar {
+                entrance: core.has_own_entrance(community_id.clone()),
                 view: Some(core.soundboard(community_id)),
                 open: self.calls.soundboard_open,
             },

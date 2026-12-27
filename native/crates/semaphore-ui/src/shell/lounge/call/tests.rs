@@ -580,6 +580,7 @@ fn bar_rig_with(
 
 fn with_soundboard(bar: CallBar) -> CallBar {
     bar.soundboard(crate::voice::SoundboardBar {
+        entrance: false,
         view: Some(semaphore_core::model::SoundboardView {
             community_id: "c".into(),
             state: semaphore_core::model::LoadState::Ready,
@@ -1304,6 +1305,7 @@ fn the_mic_and_deafen_tooltips_say_what_a_press_does(cx: &mut TestAppContext) {
 fn more_has_no_tooltip_under_the_open_soundboard(cx: &mut TestAppContext) {
     let open = |bar: CallBar| {
         bar.soundboard(crate::voice::SoundboardBar {
+            entrance: false,
             view: Some(semaphore_core::model::SoundboardView {
                 community_id: "c".into(),
                 state: semaphore_core::model::LoadState::Ready,

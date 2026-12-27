@@ -58,9 +58,10 @@ model Message {
   sealedRevision Int?
 
   // Relations (composite types → proper tables)
-  spans       MessageSpan[]
-  reactions   MessageReaction[]
-  attachments MessageAttachment[]
+  spans            MessageSpan[]
+  reactions        MessageReaction[]
+  sealedReactions  MessageSealedReaction[]
+  attachments      MessageAttachment[]
 
   channel            Channel?            @relation(fields: [channelId], references: [id], onDelete: Cascade)
   directMessageGroup DirectMessageGroup? @relation("DirectMessageGroupMessages", fields: [directMessageGroupId], references: [id], onDelete: Cascade)
@@ -155,6 +156,24 @@ model MessageNonceTombstone {
   author User @relation(fields: [authorId], references: [id], onDelete: Cascade)
 
   @@id([authorId, clientNonce])
+}
+
+/// A person's whole set of reactions on one message, sealed. The row stays
+/// when its author empties the set; deleted with the message and the account.
+model MessageSealedReaction {
+  messageId String
+  userId    String
+  sealed    Bytes
+  keyRef    Bytes
+  revision  Int
+  updatedAt DateTime @updatedAt
+
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  user    User    @relation("SealedReactionUser", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([messageId, userId])
+  @@index([userId])
+  @@index([keyRef])
 }
 
 model MessageAttachment {
@@ -414,6 +433,7 @@ model User {
   moderatorLogs             ModerationLog[]       @relation("LogModerator")
   targetOfLogs              ModerationLog[]       @relation("LogTargetUser")
   messageReactions          MessageReaction[]     @relation("ReactionUser")
+  sealedReactions           MessageSealedReaction[] @relation("SealedReactionUser")
   communityBansReceived     CommunityBan[]        @relation("BannedUser")
   communityBansMade         CommunityBan[]        @relation("BanModerator")
   communityTimeoutsReceived CommunityTimeout[]    @relation("TimedOutUser")
@@ -1165,6 +1185,7 @@ enum ResourceType {
   CUSTOM_EMOJI
   REPLAY_CLIP
   SOUNDBOARD_SOUND
+  ENCRYPTED_ATTACHMENT
 }
 
 enum StorageType {

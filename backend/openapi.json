@@ -6961,6 +6961,56 @@
         ]
       }
     },
+    "/api/messages/{id}/sealed-reaction": {
+      "put": {
+        "operationId": "MessagesController_setSealedReaction",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SealedReactionRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SealedReactionDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Messages"
+        ]
+      }
+    },
     "/api/messages/{id}/attachments": {
       "post": {
         "operationId": "MessagesController_addAttachment",
@@ -14929,7 +14979,8 @@
           "MESSAGE_ATTACHMENT",
           "CUSTOM_EMOJI",
           "REPLAY_CLIP",
-          "SOUNDBOARD_SOUND"
+          "SOUNDBOARD_SOUND",
+          "ENCRYPTED_ATTACHMENT"
         ]
       },
       "UploadFileBodyDto": {
@@ -16699,6 +16750,26 @@
           "attachments"
         ]
       },
+      "SealedReactionDto": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer"
+          },
+          "userId": {
+            "type": "string"
+          },
+          "sealed": {
+            "type": "string",
+            "description": "The stored reactions, base64url."
+          }
+        },
+        "required": [
+          "revision",
+          "userId",
+          "sealed"
+        ]
+      },
       "LinkPreviewDto": {
         "type": "object",
         "properties": {
@@ -16935,6 +17006,13 @@
             "type": "integer",
             "nullable": true
           },
+          "sealedReactions": {
+            "description": "Present on a DM message that has encrypted reactions.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SealedReactionDto"
+            }
+          },
           "linkPreviews": {
             "nullable": true,
             "type": "array",
@@ -17135,6 +17213,13 @@
           "pendingAttachments": {
             "type": "integer",
             "nullable": true
+          },
+          "sealedReactions": {
+            "description": "Present on a DM message that has encrypted reactions.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SealedReactionDto"
+            }
           },
           "linkPreviews": {
             "nullable": true,
@@ -17353,6 +17438,18 @@
         "required": [
           "messageId",
           "emoji"
+        ]
+      },
+      "SealedReactionRequestDto": {
+        "type": "object",
+        "properties": {
+          "sealed": {
+            "type": "string",
+            "maxLength": 11183
+          }
+        },
+        "required": [
+          "sealed"
         ]
       },
       "AddAttachmentDto": {
@@ -18445,6 +18542,13 @@
           "pendingAttachments": {
             "type": "integer",
             "nullable": true
+          },
+          "sealedReactions": {
+            "description": "Present on a DM message that has encrypted reactions.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SealedReactionDto"
+            }
           },
           "linkPreviews": {
             "nullable": true,
@@ -22754,6 +22858,34 @@
         },
         "required": [
           "directMessageGroupId"
+        ]
+      },
+      "SealedReactionChangedPayloadDto": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer"
+          },
+          "messageId": {
+            "type": "string"
+          },
+          "directMessageGroupId": {
+            "type": "string"
+          },
+          "userId": {
+            "type": "string"
+          },
+          "sealed": {
+            "type": "string",
+            "description": "The stored reactions, base64url."
+          }
+        },
+        "required": [
+          "revision",
+          "messageId",
+          "directMessageGroupId",
+          "userId",
+          "sealed"
         ]
       },
       "SendThreadReplyDto": {

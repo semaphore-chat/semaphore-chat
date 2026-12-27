@@ -664,6 +664,12 @@
       "reset": [],
       "set": []
     },
+    "sealedReactionChanged": {
+      "invalidate": [],
+      "remove": [],
+      "reset": [],
+      "set": []
+    },
     "sessionTerminated": {
       "invalidate": [],
       "remove": [],

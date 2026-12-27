@@ -30,6 +30,15 @@ export class ReactionDto {
   userIds: string[];
 }
 
+/** One person's whole set of reactions on a message, sealed. */
+export class SealedReactionDto {
+  userId: string;
+  /** The stored reactions, base64url. */
+  sealed: string;
+  @ApiProperty({ type: 'integer' })
+  revision: number;
+}
+
 export class AttachmentDto {
   id: string;
   filename: string;
@@ -116,6 +125,9 @@ export class MessageDto {
   @ApiProperty({ type: 'integer', nullable: true })
   pendingAttachments: number | null;
   reactions: ReactionDto[];
+  /** Present on a DM message that has encrypted reactions. */
+  @ApiPropertyOptional({ type: [SealedReactionDto] })
+  sealedReactions?: SealedReactionDto[];
   @ApiProperty({ type: [LinkPreviewDto], nullable: true })
   linkPreviews: LinkPreviewDto[] | null;
   @ApiProperty({ type: 'integer' })

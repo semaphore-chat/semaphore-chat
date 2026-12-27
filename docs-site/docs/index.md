@@ -20,7 +20,7 @@ Semaphore Chat is an open-source chat app you run yourself: text, voice, video, 
 - **Native apps**: [Windows, Linux and Android](installation/desktop-app.md), with notifications, automatic updates and, on the desktop, a system tray
 - **Messaging**: text channels with mentions, reactions, threads, read receipts and file attachments up to about 2 GB (1 GB by default)
 - **Voice and video**: powered by [LiveKit](https://livekit.io/), with screen sharing and system audio from the desktop app
-- **Soundboard and entrance sounds**: play a community's sounds to everyone in the call. In the browser you can also pick one that plays when you join a voice channel (community menu, **Entrance sound**); it lasts up to 6 seconds, and each listener can switch entrance sounds off in **Settings > Voice & video**
+- **Soundboard and entrance sounds**: play a community's sounds to everyone in the call. You can also pick one that plays when you join a voice channel (community menu, **Entrance sound**); it lasts up to 6 seconds, and each listener can switch entrance sounds off in **Settings > Voice & video**
 - **Replay clips**: the server keeps a rolling recording of a screen share when the person sharing turns it on; clip the last 1 to 10 minutes, trim it, then post it or save it to your library. See [Replay Buffer](architecture/replay-buffer.md)
 - **Communities**: text and voice channels, private channels, direct messages and group DMs
 - **Themes**: 33 named themes and your own colors on web, desktop and Android

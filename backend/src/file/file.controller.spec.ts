@@ -5,7 +5,7 @@ import { FileService } from './file.service';
 import { SignedUrlService } from './signed-url.service';
 import { StorageService } from '@/storage/storage.service';
 import { NotFoundException } from '@nestjs/common';
-import { StorageType, FileType } from '@prisma/client';
+import { StorageType, FileType, ResourceType } from '@prisma/client';
 import { Request, Response } from 'express';
 import { Readable } from 'stream';
 import type { IStorageProvider } from '@/storage/interfaces/storage-provider.interface';
@@ -561,6 +561,32 @@ describe('FileController', () => {
       await expect(
         controller.getFile('missing-file', mockRequest(), mockResponse),
       ).rejects.toThrow(NotFoundException);
+    });
+
+    it('always forces attachment disposition and nosniff for an encrypted attachment', async () => {
+      service.findOne.mockResolvedValue({
+        id: 'file-enc',
+        filename: 'file',
+        mimeType: 'application/octet-stream',
+        resourceType: ResourceType.ENCRYPTED_ATTACHMENT,
+        storagePath: '/uploads/enc',
+        storageType: StorageType.LOCAL,
+        size: 10,
+      } as never);
+      mockProvider.getReadStream.mockResolvedValue(Readable.from([]));
+
+      await controller.getFile(
+        'file-enc',
+        { headers: {}, query: {} } as never,
+        mockResponse,
+      );
+
+      expect(mockResponse.set).toHaveBeenCalledWith(
+        expect.objectContaining({
+          'Content-Disposition': expect.stringMatching(/^attachment;/),
+          'X-Content-Type-Options': 'nosniff',
+        }),
+      );
     });
 
     it('should force attachment disposition for ?download=1 on an inline type', async () => {

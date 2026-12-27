@@ -12,6 +12,7 @@ import {
 } from '@nestjs/common';
 import { ApiOkResponse } from '@nestjs/swagger';
 import { Request, Response } from 'express';
+import { ResourceType } from '@prisma/client';
 import { Readable } from 'stream';
 import { FileService } from './file.service';
 import { SignedUrlService } from './signed-url.service';
@@ -177,7 +178,10 @@ export class FileController {
     // link) forces it for any type: it can only make a response stricter.
     const contentType = normaliseMimeType(file.mimeType);
     const disposition =
-      req.query?.download === '1' ? 'attachment' : dispositionFor(contentType);
+      file.resourceType === ResourceType.ENCRYPTED_ATTACHMENT ||
+      req.query?.download === '1'
+        ? 'attachment'
+        : dispositionFor(contentType);
 
     const fileSize = file.size;
     const etag = fileEtag(file);

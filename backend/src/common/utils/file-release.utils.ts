@@ -3,6 +3,7 @@ import { Prisma, ResourceType } from '@prisma/client';
 import { ErrorCode } from '@semaphore-chat/shared';
 import { isPrismaError } from '@/common/utils/prisma.utils';
 import type { DatabaseService } from '@/database/database.service';
+import { fileNotAttachableException } from './attachable-files.utils';
 
 /*
  * Lock order: Community, Channel, User, Membership, Message (thread parents
@@ -167,6 +168,45 @@ export async function lockForEdit(
 }
 
 /**
+ * Call after a sealed post inserted its attachment rows, in the same
+ * transaction: locks the files, then fails unless each is still the poster's
+ * own unattached encrypted attachment. Marks why the message carries them.
+ */
+export async function assertSealedAttachmentsLive(
+  tx: Prisma.TransactionClient,
+  messageId: string,
+  authorId: string,
+  fileIds: string[],
+): Promise<void> {
+  const unique = [...new Set(fileIds)];
+  if (unique.length === 0) return;
+  await tx.$queryRaw`
+    SELECT count(*)::int FROM (
+      SELECT 1 FROM "File" f
+      WHERE f."id" IN (${Prisma.join(unique)})
+      ORDER BY f."id" FOR NO KEY UPDATE
+    ) locked`;
+  const rows = await tx.$queryRaw<{ count: number }[]>`
+    SELECT count(*)::int AS count FROM "File" f
+    WHERE f."id" IN (${Prisma.join(unique)})
+      AND f."deletedAt" IS NULL
+      AND f."uploadedById" = ${authorId}
+      AND f."resourceType" = ${ResourceType.ENCRYPTED_ATTACHMENT}::"ResourceType"
+      AND f."fileMessageId" IS NULL
+      AND NOT EXISTS (
+        SELECT 1 FROM "MessageAttachment" a
+        WHERE a."fileId" = f."id" AND a."messageId" <> ${messageId}
+      )`;
+  if (rows[0]?.count !== unique.length) {
+    throw fileNotAttachableException();
+  }
+  await tx.file.updateMany({
+    where: { id: { in: unique } },
+    data: { fileMessageId: messageId },
+  });
+}
+
+/**
  * Call after attaching files, in the same transaction: locks them and fails if
  * one was released meanwhile (its last message was being deleted).
  */
@@ -246,7 +286,10 @@ export async function releaseRemovedAttachments(
 ): Promise<void> {
   const removed = Prisma.sql`
       f."id" IN (${Prisma.join(fileIds)})
-      AND f."resourceType" = ${ResourceType.MESSAGE_ATTACHMENT}::"ResourceType"
+      AND f."resourceType" IN (
+        ${ResourceType.MESSAGE_ATTACHMENT}::"ResourceType",
+        ${ResourceType.ENCRYPTED_ATTACHMENT}::"ResourceType"
+      )
       AND f."uploadedById" IS NOT DISTINCT FROM ${authorId}`;
   await lockFiles(tx, removed);
   await softDeleteFiles(
@@ -280,7 +323,10 @@ export async function releaseMessageFiles(
   doomed: Prisma.Sql,
 ): Promise<void> {
   const candidates = Prisma.sql`
-      f."resourceType" = ${ResourceType.MESSAGE_ATTACHMENT}::"ResourceType"
+      f."resourceType" IN (
+        ${ResourceType.MESSAGE_ATTACHMENT}::"ResourceType",
+        ${ResourceType.ENCRYPTED_ATTACHMENT}::"ResourceType"
+      )
       AND f."id" IN (
         SELECT own."id" FROM "File" own
           JOIN "Message" m ON m."id" = own."fileMessageId"
@@ -326,7 +372,10 @@ export async function releaseOwnedFiles(
   const owned =
     'communityId' in owner
       ? Prisma.sql`f."fileCommunityId" = ${owner.communityId}`
-      : Prisma.sql`f."fileUserId" = ${owner.userId}`;
+      : Prisma.sql`f."fileUserId" = ${owner.userId}
+          OR (f."resourceType" = ${ResourceType.ENCRYPTED_ATTACHMENT}::"ResourceType"
+            AND f."uploadedById" = ${owner.userId}
+            AND f."fileMessageId" IS NULL)`;
   await softDeleteFiles(tx, owned);
   await tx.file.updateMany({
     where:
@@ -397,7 +446,8 @@ export function unusedUpload(cutoff: Date): Prisma.Sql {
     f."deletedAt" IS NULL
     AND f."resourceType" IN (
       ${ResourceType.MESSAGE_ATTACHMENT}::"ResourceType",
-      ${ResourceType.REPLAY_CLIP}::"ResourceType"
+      ${ResourceType.REPLAY_CLIP}::"ResourceType",
+      ${ResourceType.ENCRYPTED_ATTACHMENT}::"ResourceType"
     )
     AND f."uploadedAt" < ${before}::timestamp(3)
     AND NOT EXISTS (SELECT 1 FROM "MessageAttachment" x WHERE x."fileId" = f."id")

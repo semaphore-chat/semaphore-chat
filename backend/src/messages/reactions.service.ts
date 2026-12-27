@@ -7,11 +7,44 @@ import {
 } from '@nestjs/common';
 import { DatabaseService } from '@/database/database.service';
 import { assertNotBlockedInDm } from '@/common/utils/user-block.utils';
-import { lockDirectMessageGroupShared } from '@/channels/channel-lock.util';
-import { chatEncryptedException } from '@/e2ee/e2ee-chat.errors';
+import {
+  lockDirectMessageGroupShared,
+  lockUserShared,
+} from '@/channels/channel-lock.util';
+import {
+  chatEncryptedException,
+  chatNotEncryptedException,
+  peopleNotReadyException,
+  sealedReactionRevisionStaleException,
+} from '@/e2ee/e2ee-chat.errors';
 import { isDmEncrypted } from '@/e2ee/e2ee-dm.util';
-import { POST_TRANSACTION } from '@/common/utils/file-release.utils';
+
+import {
+  lockForEdit,
+  POST_TRANSACTION,
+} from '@/common/utils/file-release.utils';
+import { e2ee, ErrorCode } from '@semaphore-chat/shared';
 import { Message, MessageReaction, Prisma } from '@prisma/client';
+import {
+  assertSealedKeyCurrent,
+  isSealedSignatureGood,
+  readSealedReaction,
+} from './posting/sealed-content';
+
+/** What one person's sealed reactions on one message look like to clients. */
+export interface StoredSealedReaction {
+  userId: string;
+  sealed: string;
+  revision: number;
+}
+
+export interface SealedReactionWrite {
+  messageId: string;
+  directMessageGroupId: string;
+  reaction: StoredSealedReaction;
+  /** False for the stored bytes again: nobody is to be told. */
+  changed: boolean;
+}
 
 type MessageWithReactions = Message & { reactions: MessageReaction[] };
 
@@ -153,6 +186,145 @@ export class ReactionsService {
       );
       throw error;
     }
+  }
+
+  /**
+   * Stores a person's whole sealed reaction set on a message. The DM row is
+   * held first, then both people's User rows and the message row, as a sealed
+   * edit holds them; the sending key is checked under those locks.
+   */
+  async setSealedReaction(
+    messageId: string,
+    userId: string,
+    sealed: string,
+    sessionId?: string,
+  ): Promise<SealedReactionWrite> {
+    const bytes = e2ee.base64UrlToBytes(sealed);
+    if (bytes === null) {
+      throw new BadRequestException('This encrypted reaction is damaged', {
+        description: 'Bad Request',
+        errorCode: ErrorCode.VALIDATION_FAILED,
+      });
+    }
+    return this.databaseService.$transaction(async (tx) => {
+      const existing = await tx.message.findUnique({
+        where: { id: messageId },
+        select: { directMessageGroupId: true, deletedAt: true },
+      });
+      if (!existing || existing.deletedAt) {
+        throw new NotFoundException('Message not found');
+      }
+      const dmId = existing.directMessageGroupId;
+      if (!dmId) throw chatNotEncryptedException();
+      if (!(await lockDirectMessageGroupShared(tx, dmId))) {
+        throw new NotFoundException('Message not found');
+      }
+      const members = (
+        await tx.directMessageGroupMember.findMany({
+          where: { groupId: dmId },
+          select: { userId: true },
+        })
+      ).map((member) => member.userId);
+      if (!members.includes(userId)) {
+        throw new ForbiddenException('You are not a member of this DM group', {
+          description: 'Forbidden',
+          errorCode: ErrorCode.FORBIDDEN,
+        });
+      }
+      if (members.length !== 2) throw peopleNotReadyException([]);
+      for (const lockedId of [...new Set([userId, ...members])].sort()) {
+        if (!(await lockUserShared(tx, lockedId))) {
+          if (lockedId === userId) {
+            throw new ForbiddenException('Forbidden resource');
+          }
+          throw peopleNotReadyException([]);
+        }
+      }
+      await lockForEdit(tx, messageId, false);
+      const current = await tx.message.findUnique({
+        where: { id: messageId },
+        select: { directMessageGroupId: true, deletedAt: true },
+      });
+      if (
+        !current ||
+        current.deletedAt ||
+        current.directMessageGroupId !== dmId
+      ) {
+        throw new NotFoundException('Message not found');
+      }
+      await assertNotBlockedInDm(tx, userId, dmId);
+
+      const stored = await tx.messageSealedReaction.findUnique({
+        where: { messageId_userId: { messageId, userId } },
+        select: { sealed: true, revision: true },
+      });
+      // A row may still be changed after the chat was turned off; a new one
+      // only goes into a chat that is encrypted now
+      if (!stored && !(await isDmEncrypted(tx, dmId))) {
+        throw chatNotEncryptedException();
+      }
+      if (stored && e2ee.equal(Uint8Array.from(stored.sealed), bytes)) {
+        return {
+          messageId,
+          directMessageGroupId: dmId,
+          reaction: {
+            userId,
+            sealed: e2ee.bytesToBase64Url(Uint8Array.from(stored.sealed)),
+            revision: stored.revision,
+          },
+          changed: false,
+        };
+      }
+      const storedRevision = stored?.revision ?? 0;
+      const read = readSealedReaction(bytes, {
+        dmId,
+        messageId,
+        authorId: userId,
+        revision: stored ? stored.revision + 1 : 0,
+      });
+      if (read.kind === 'stale') {
+        throw sealedReactionRevisionStaleException(
+          stored ? e2ee.bytesToBase64Url(Uint8Array.from(stored.sealed)) : null,
+          storedRevision,
+        );
+      }
+      const reaction = read.reaction;
+      const signatureGood = await isSealedSignatureGood(tx, userId, reaction);
+      await assertSealedKeyCurrent(tx, {
+        dmId,
+        memberIds: members,
+        authorId: userId,
+        sessionId,
+        message: reaction,
+        signatureGood,
+      });
+      const storedBytes = Uint8Array.from(reaction.bytes);
+      await tx.messageSealedReaction.upsert({
+        where: { messageId_userId: { messageId, userId } },
+        create: {
+          messageId,
+          userId,
+          sealed: storedBytes,
+          keyRef: Uint8Array.from(reaction.keyRef),
+          revision: reaction.revision,
+        },
+        update: {
+          sealed: storedBytes,
+          keyRef: Uint8Array.from(reaction.keyRef),
+          revision: reaction.revision,
+        },
+      });
+      return {
+        messageId,
+        directMessageGroupId: dmId,
+        reaction: {
+          userId,
+          sealed: e2ee.bytesToBase64Url(storedBytes),
+          revision: reaction.revision,
+        },
+        changed: true,
+      };
+    }, POST_TRANSACTION);
   }
 
   /**

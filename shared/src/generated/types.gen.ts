@@ -132,6 +132,15 @@ export type CreateMessageDto = {
     replyToId?: string | null;
 };
 
+export type SealedReactionDto = {
+    revision: number;
+    userId: string;
+    /**
+     * The stored reactions, base64url.
+     */
+    sealed: string;
+};
+
 export type LinkPreviewDto = {
     title?: string;
     description?: string;
@@ -212,6 +221,10 @@ export type MessageDto = {
      */
     revision?: number;
     pendingAttachments: number | null;
+    /**
+     * Present on a DM message that has encrypted reactions.
+     */
+    sealedReactions?: Array<SealedReactionDto>;
     linkPreviews: Array<LinkPreviewDto> | null;
     replyCount: number;
     lastReplyAt: string | null;
@@ -856,6 +869,17 @@ export type EeListChangedPayloadDto = {
 
 export type DmEncryptionChangedPayloadDto = {
     directMessageGroupId: string;
+};
+
+export type SealedReactionChangedPayloadDto = {
+    revision: number;
+    messageId: string;
+    directMessageGroupId: string;
+    userId: string;
+    /**
+     * The stored reactions, base64url.
+     */
+    sealed: string;
 };
 
 export type SubscribeAllResultDto = {

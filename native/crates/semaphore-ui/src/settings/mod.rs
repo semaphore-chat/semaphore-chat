@@ -369,6 +369,8 @@ pub struct VoiceVideoState {
     pub video_encoder: Option<String>,
     /// How loud soundboard sounds play here, 0 (off) to 100.
     pub soundboard_volume: u8,
+    /// Whether the sounds people picked for when they join play here.
+    pub entrance_sounds: bool,
     /// How long a replay recorded on this computer keeps, in minutes.
     pub replay_minutes: u32,
     /// Whether a replay recorded on this computer holds voices.
@@ -389,6 +391,7 @@ impl Default for VoiceVideoState {
             openh264: false,
             video_encoder: None,
             soundboard_volume: 100,
+            entrance_sounds: true,
             replay_minutes: semaphore_core::model::LOCAL_REPLAY_DEFAULT_MINUTES,
             record_voices: true,
         }

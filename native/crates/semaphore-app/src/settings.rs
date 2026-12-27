@@ -46,6 +46,8 @@ pub struct VoiceSettings {
     pub video_encoder: Option<String>,
     /// How loud soundboard sounds play here, 0 (off) to 100.
     pub soundboard_volume: u8,
+    /// Whether the sounds people picked for when they join play here. On by default.
+    pub entrance_sounds: bool,
     /// How long a replay recorded on this computer keeps, in minutes
     /// (`semaphore_core::model::LOCAL_REPLAY_LENGTHS`); anything else reads as the default.
     #[serde(deserialize_with = "replay_minutes")]
@@ -209,6 +211,7 @@ impl Default for VoiceSettings {
             clip_microphone: true,
             clip_voices: true,
             soundboard_volume: 100,
+            entrance_sounds: true,
         }
     }
 }
@@ -1487,6 +1490,18 @@ mod tests {
             SettingsStore::load(&dir.0).get().voice.soundboard_volume,
             100
         );
+    }
+
+    #[test]
+    fn the_entrance_sounds_switch_is_on_by_default_and_survives_a_restart() {
+        let dir = TempDir::new();
+        let mut store = SettingsStore::load(&dir.0);
+        assert!(store.get().voice.entrance_sounds);
+        store.update(|s| s.voice.entrance_sounds = false).unwrap();
+        assert!(!SettingsStore::load(&dir.0).get().voice.entrance_sounds);
+        // A file from before the switch reads as on.
+        std::fs::write(dir.file(), r#"{"version":4,"voice":{}}"#).unwrap();
+        assert!(SettingsStore::load(&dir.0).get().voice.entrance_sounds);
     }
 
     #[test]

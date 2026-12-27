@@ -168,6 +168,38 @@ describe('E2eeKeysService', () => {
     });
   });
 
+  // The delete checks again, for a reaction stored after the select looked
+  it('daily cleanup counts a key named by a reaction as used, in the select and the delete', async () => {
+    db.e2eeDeviceList.findMany.mockResolvedValue([]);
+    const sql: string[] = [];
+    const record = (strings: TemplateStringsArray) => {
+      sql.push(strings.join('?'));
+    };
+    db.$queryRaw.mockImplementation(((strings: TemplateStringsArray) => {
+      record(strings);
+      const first = sql.filter((q) => q.includes('SKIP LOCKED')).length === 1;
+      return Promise.resolve(
+        strings.join('').includes('SKIP LOCKED') && first
+          ? [{ keyRef: new Uint8Array(32) }]
+          : [],
+      );
+    }) as never);
+    db.$executeRaw.mockImplementation(((strings: TemplateStringsArray) => {
+      record(strings);
+      return Promise.resolve(1);
+    }) as never);
+
+    await service.cleanupE2ee();
+
+    const picked = sql.filter((q) => q.includes('SKIP LOCKED'))[0];
+    const removal = sql.find((q) => q.includes('DELETE FROM "E2eeSendingKey"'));
+    for (const query of [picked, removal]) {
+      expect(query).toMatch(
+        /NOT EXISTS \(\s*SELECT 1 FROM "MessageSealedReaction"/,
+      );
+    }
+  });
+
   it('daily cleanup drops seals of devices removed on any list unless active on the newest', async () => {
     const a1 = createDevice();
     const a2 = createDevice();
