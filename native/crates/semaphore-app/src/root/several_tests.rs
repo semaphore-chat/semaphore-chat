@@ -1,0 +1,1272 @@
+//! Two servers in one app (#1575), against two fake servers: the same ids, other words.
+
+use super::AppRoot;
+use super::downloads::{Download, Target};
+use super::inbox::tests::{AppRig, TestClock, app_rig};
+use crate::local_replays::LocalReplays;
+use crate::local_replays::fake::Fake;
+use crate::services::{Services, StartOptions, start};
+use crate::settings::SavedCall;
+use crate::voice::VoiceRequest;
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{App, AppContext as _, Task, TestAppContext};
+use semaphore_core::model::{
+    ChannelKind, ClipDestination, ClipUpload, Conversation, JoinFailureClass, LoadState,
+    LocalReplayStatus, MessageLink, NotificationKind, OsNotification, ReplayMinutes, SessionState,
+    ViewKey, VoiceJoinOptions, VoiceRoom, VoiceStatus,
+};
+use semaphore_core::platform::{CoreError, KeepAwake, SecretStore};
+use semaphore_core::servers::{
+    ServerEntry, ServerId, ServerList, account_key, record_session, scoped_tag,
+};
+use semaphore_core::{Core, CoreEvent};
+use semaphore_fake_server::{FakeServer, ScenarioSource};
+use semaphore_net::{ClientInfo, HttpBackend};
+use semaphore_ui::auth::AuthStep;
+use semaphore_ui::friends::FriendsEvent;
+use semaphore_ui::kit::RowAction;
+use semaphore_ui::kit::emit_core_event;
+use semaphore_ui::nav::Route;
+use semaphore_ui::replay::CaptureEvent;
+use semaphore_ui::voice::{StreamKind, Watch};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+#[derive(Default)]
+struct Secrets(Mutex<HashMap<String, String>>);
+
+impl SecretStore for Secrets {
+    fn load(&self, key: String) -> Result<Option<String>, CoreError> {
+        Ok(self.0.lock().unwrap().get(&key).cloned())
+    }
+    fn save(&self, key: String, value: String) -> Result<(), CoreError> {
+        self.0.lock().unwrap().insert(key, value);
+        Ok(())
+    }
+    fn delete(&self, key: String) -> Result<(), CoreError> {
+        self.0.lock().unwrap().remove(&key);
+        Ok(())
+    }
+}
+
+fn folder() -> PathBuf {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "semaphore-app-several-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// Two fake servers, both signed in to in an earlier run, the first the one last on screen.
+struct Two {
+    net: tokio::runtime::Runtime,
+    a: FakeServer,
+    b: FakeServer,
+    dir: PathBuf,
+    secrets: Arc<Secrets>,
+    ids: (ServerId, ServerId),
+    _turn: MutexGuard<'static, ()>,
+}
+
+fn two() -> Two {
+    // One two-server test at a time. Side by side they slow each other past the client's read
+    // limit, which ends a join a test holds open.
+    static TURN: Mutex<()> = Mutex::new(());
+    let turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+    let net = crate::runtime::net_runtime();
+    let fake = |source| {
+        net.block_on(FakeServer::start(source))
+            .expect("the scenario")
+    };
+    let a = fake(ScenarioSource::Named("showcase"));
+    let b = fake(ScenarioSource::Second(Box::new(ScenarioSource::Named(
+        "showcase",
+    ))));
+    let secrets = Arc::new(Secrets::default());
+    let dir = folder();
+    let session = |server: &FakeServer| {
+        let url = server.base_url();
+        let backend = HttpBackend::new(secrets.clone(), ClientInfo::desktop());
+        let (services, core) = crate::services::test_services(
+            backend,
+            Arc::new(TestClock),
+            Arc::new(crate::runtime::Activity::default()),
+        );
+        net.block_on(core.sign_in(url, "me".into(), "pw".into()))
+            .expect("signed in");
+        services.shutdown();
+        core
+    };
+    let core_a = session(&a);
+    let core_b = session(&b);
+    let (url_a, url_b) = (a.base_url(), b.base_url());
+    record_session(&dir, &core_a, &url_a, Some("Alpha"));
+    std::fs::write(dir.join("last-server"), &url_a).unwrap();
+    let mut list = ServerList::load(&dir, Some(&url_a));
+    let id_a = list.servers[0].id.clone();
+    let id_b = ServerId::random().expect("an id");
+    let other = folder();
+    record_session(&other, &core_b, &url_b, Some("Beta"));
+    let mut second: ServerEntry = ServerList::load(&other, Some(&url_b)).servers.remove(0);
+    second.id = id_b.clone();
+    second.legacy = false;
+    list.servers.push(second);
+    std::fs::write(
+        dir.join("servers.json"),
+        serde_json::to_vec(&list).expect("serializes"),
+    )
+    .unwrap();
+    Two {
+        net,
+        a,
+        b,
+        dir,
+        secrets,
+        ids: (id_a, id_b),
+        _turn: turn,
+    }
+}
+
+/// The app as `AppRoot::new` starts it on that folder, through `services::start`.
+fn launch(cx: &mut TestAppContext, two: &Two) -> AppRig {
+    launch_with(cx, two, |_| {})
+}
+
+fn launch_with(cx: &mut TestAppContext, two: &Two, set_up: impl FnOnce(&mut Services)) -> AppRig {
+    let rig = app_rig(cx, false);
+    cx.executor().allow_parking();
+    let activity = Arc::new(crate::runtime::Activity::default());
+    let started = start(
+        StartOptions {
+            secrets: two.secrets.clone(),
+            clock: Arc::new(TestClock),
+            data_dir: two.dir.clone(),
+            audio: Some(Arc::new(
+                semaphore_media_livekit::audio::virtual_io::VirtualIo::new(),
+            )),
+            heartbeat: Duration::from_secs(60),
+            video_sources: None,
+            screen_capture: None,
+            system_audio: None,
+            cache_dir: two.dir.join("cache"),
+        },
+        activity,
+    );
+    let mut services = started.services.recv_blocking().expect("services");
+    set_up(&mut services);
+    cx.update_window(rig.window, |_, window, cx| {
+        rig.root.update(cx, |root, cx| {
+            root.update_settings(cx, |settings| settings.voice.openh264 = false);
+            let id = super::server_id_of(&services.data_dir, root.settings.get());
+            root.server_root
+                .update(cx, |server, _| server.id = id.clone());
+            // `AppRoot::new` subscribes and pumps under the id it starts with.
+            let subscription = super::server_root::subscribe(&root.server_root, cx);
+            root._subscriptions.push(subscription);
+            super::several::pump_events(id, started.events, cx);
+            root.started(services, window, cx)
+        });
+    })
+    .expect("window");
+    rig
+}
+
+fn until(
+    cx: &mut TestAppContext,
+    rig: &AppRig,
+    what: &str,
+    ready: impl Fn(&AppRoot, &App) -> bool,
+) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        rig.root.update(cx, |_, cx| cx.notify());
+        cx.update_window(rig.window, |_, window, cx| window.render_frame(cx))
+            .expect("window");
+        cx.run_until_parked();
+        if rig.root.update(cx, |root, cx| ready(root, cx)) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "timed out: {what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn core_of(root: &AppRoot, id: &ServerId, cx: &App) -> Arc<Core> {
+    root.cores(cx)
+        .into_iter()
+        .find(|(known, _)| known == id)
+        .expect("the server is open")
+        .1
+}
+
+fn listed(root: &AppRoot, id: &ServerId, cx: &App) -> bool {
+    let core = core_of(root, id, cx);
+    matches!(core.session(), SessionState::SignedIn { .. })
+        && core.load_state(ViewKey::Communities) == LoadState::Ready
+}
+
+/// Both signed in, their communities listed and the first one's screens up.
+fn both_ready(cx: &mut TestAppContext, two: &Two) -> AppRig {
+    let rig = launch(cx, two);
+    let (a, b) = two.ids.clone();
+    until(cx, &rig, "both servers", |root, cx| {
+        root.shell.is_some() && listed(root, &a, cx) && listed(root, &b, cx)
+    });
+    rig
+}
+
+fn show(cx: &mut TestAppContext, rig: &AppRig, id: &ServerId) {
+    cx.update_window(rig.window, |_, window, cx| {
+        rig.root
+            .update(cx, |root, cx| assert!(root.show_server(id, window, cx)));
+    })
+    .expect("window");
+}
+
+fn route(root: &AppRoot, cx: &App) -> Route {
+    root.shell
+        .as_ref()
+        .expect("a shell")
+        .read(cx)
+        .nav()
+        .current()
+        .clone()
+}
+
+#[gpui_kit::test]
+fn both_servers_are_open_and_the_dock_and_all_show_each_with_its_own(cx: &mut TestAppContext) {
+    let two = two();
+    let rig = both_ready(cx, &two);
+    let (a, b) = two.ids.clone();
+    until(cx, &rig, "both online", |root, cx| {
+        root.servers_view(cx)
+            .is_some_and(|view| view.groups.iter().all(|group| group.state.is_none()))
+    });
+    rig.root.update(cx, |root, cx| {
+        let view = root.servers_view(cx).expect("two servers");
+        assert_eq!(
+            view.groups
+                .iter()
+                .map(|group| (group.mark.name.to_string(), group.username.is_some()))
+                .collect::<Vec<_>>(),
+            [("Alpha".to_owned(), true), ("Beta".to_owned(), true)]
+        );
+        let (first, second) = (&view.groups[0].communities, &view.groups[1].communities);
+        assert_eq!(first[0].id, second[0].id, "the same ids on both");
+        let keys: std::collections::HashSet<String> = view
+            .pins
+            .iter()
+            .map(|pin| scoped_tag(&pin.server, &pin.community.id))
+            .collect();
+        assert_eq!(keys.len(), view.pins.len());
+        assert!(view.pins.iter().any(|pin| pin.server == b));
+        assert_eq!(view.pins[0].server, a);
+        let sum: u32 = [&a, &b]
+            .iter()
+            .map(|id| {
+                let unread = core_of(root, id, cx).inbox_unread();
+                unread.direct_messages + unread.mentions
+            })
+            .sum();
+        assert_eq!(view.inbox_count, sum);
+    });
+}
+
+#[gpui_kit::test]
+fn switching_keeps_each_servers_place(cx: &mut TestAppContext) {
+    let two = two();
+    let rig = both_ready(cx, &two);
+    let (a, b) = two.ids.clone();
+    rig.root
+        .update(cx, |root, cx| root.navigate(Route::Friends, cx));
+    cx.run_until_parked();
+    let first = rig.root.update(cx, |root, _| root.shell.clone());
+
+    show(cx, &rig, &b);
+    until(cx, &rig, "the second's screens", |root, cx| {
+        root.server_id(cx) == b && root.shell.is_some()
+    });
+    rig.root.update(cx, |root, cx| {
+        assert_ne!(root.shell, first);
+        assert_ne!(route(root, cx), Route::Friends);
+    });
+    until(cx, &rig, "last-server", |_, _| {
+        std::fs::read_to_string(two.dir.join("last-server"))
+            .is_ok_and(|url| url.trim() == two.b.base_url())
+    });
+
+    show(cx, &rig, &a);
+    rig.root.update(cx, |root, cx| {
+        assert_eq!(root.shell, first, "the same screens, not rebuilt");
+        assert_eq!(route(root, cx), Route::Friends);
+    });
+}
+
+#[gpui_kit::test]
+fn an_unreachable_server_never_blocks_the_other(cx: &mut TestAppContext) {
+    let mut two = two();
+    // The second server is down.
+    let port = port_of(&two.b);
+    let spare = two
+        .net
+        .block_on(FakeServer::start(ScenarioSource::Named("showcase")))
+        .expect("the scenario");
+    drop(std::mem::replace(&mut two.b, spare));
+    let rig = launch(cx, &two);
+    let (a, b) = two.ids.clone();
+    until(cx, &rig, "the first server", |root, cx| {
+        root.shell.is_some() && listed(root, &a, cx)
+    });
+    until(cx, &rig, "the second as reconnecting", |root, cx| {
+        root.servers_view(cx).is_some_and(|view| {
+            view.groups
+                .iter()
+                .any(|group| group.server == b && group.state.as_deref() == Some("Reconnecting"))
+        })
+    });
+    // Its community can't be opened yet, and pressing it keeps this server on screen.
+    cx.update_window(rig.window, |_, window, cx| {
+        rig.root.update(cx, |root, cx| {
+            root.open_server_community(&b, "any".into(), window, cx);
+            assert_eq!(root.server_id(cx), a);
+        });
+    })
+    .expect("window");
+    rig.root.update(cx, |root, cx| {
+        assert!(listed(root, &a, cx));
+        assert!(root.shell.is_some());
+    });
+    // And it is taken in once it is back.
+    let _back = two
+        .net
+        .block_on(FakeServer::start_on(
+            ScenarioSource::Second(Box::new(ScenarioSource::Named("showcase"))),
+            port,
+        ))
+        .expect("the server again");
+    tick_until(cx, &rig, "the second is back", |root, cx| {
+        listed(root, &b, cx)
+    });
+}
+
+#[gpui_kit::test]
+fn one_server_signing_out_leaves_the_other_on_screen(cx: &mut TestAppContext) {
+    let two = two();
+    let rig = both_ready(cx, &two);
+    let (a, b) = two.ids.clone();
+    rig.root
+        .update(cx, |root, cx| root.navigate(Route::Friends, cx));
+    cx.run_until_parked();
+    let (shell, other) = rig
+        .root
+        .update(cx, |root, cx| (root.shell.clone(), core_of(root, &b, cx)));
+    two.net.block_on(other.sign_out()).expect("signed out");
+    until(cx, &rig, "signed out in All", |root, cx| {
+        root.servers_view(cx).is_some_and(|view| {
+            view.groups.iter().any(|group| {
+                group.server == b
+                    && group.state.as_deref() == Some("Signed out")
+                    && group.communities.is_empty()
+            })
+        })
+    });
+    rig.root.update(cx, |root, cx| {
+        assert_eq!(root.server_id(cx), a);
+        assert_eq!(root.shell, shell);
+        assert_eq!(route(root, cx), Route::Friends);
+        assert!(listed(root, &a, cx));
+        assert!(root.auth.is_none());
+    });
+    until(cx, &rig, "the list", |_, _| {
+        let list = ServerList::load(&two.dir, Some(&two.a.base_url()));
+        list.servers.len() == 2
+            && list.servers[0].account.is_some()
+            && list.servers[1].account.is_none()
+            && list.last.as_ref() == Some(&a)
+    });
+    // Shown, it asks to sign in; the way back leads to the other one.
+    show(cx, &rig, &b);
+    until(cx, &rig, "its sign-in screen", |root, _| {
+        root.auth.is_some()
+    });
+    rig.root.update(cx, |root, cx| {
+        assert_eq!(root.way_back(cx).map(|(id, _)| id), Some(a.clone()));
+        assert!(listed(root, &a, cx));
+    });
+}
+
+#[gpui_kit::test]
+fn a_ring_on_the_server_not_on_screen_is_heard_and_answered_there(cx: &mut TestAppContext) {
+    let two = two();
+    let rig = both_ready(cx, &two);
+    let (a, b) = two.ids.clone();
+    let other = rig.root.update(cx, |root, cx| core_of(root, &b, cx));
+    until(cx, &rig, "its DMs", |_, _| !other.dm_list().rows.is_empty());
+    let dm = other
+        .dm_list()
+        .rows
+        .into_iter()
+        .find(|dm| !dm.is_group)
+        .expect("a one-to-one DM");
+    assert!(two.b.dm_call_join(&dm.id, &dm.members[0].id));
+    until(cx, &rig, "the ring", |_, _| other.incoming_call().is_some());
+    until(cx, &rig, "its sound", |root, _| root.ringing());
+    rig.root.update(cx, |root, cx| {
+        assert_eq!(root.server_id(cx), a, "it doesn't take the screen");
+        assert!(root.another_server_rings(cx));
+    });
+    two.b.hold_responses(CONNECTION, Some(HELD));
+    show(cx, &rig, &b);
+    rig.root.update(cx, |root, cx| {
+        root.accept_call(cx);
+        assert!(root.answering(&b, cx));
+        assert!(!root.answering(&a, cx));
+    });
+    until(cx, &rig, "answered on the second", |_, _| {
+        other.voice().room.is_some()
+    });
+    rig.root.update(cx, |root, cx| {
+        let first = core_of(root, &a, cx);
+        assert!(first.voice().room.is_none());
+    });
+    until(cx, &rig, "quiet", |root, _| !root.ringing());
+}
+
+#[gpui_kit::test]
+fn a_notification_of_the_other_server_opens_it_there(cx: &mut TestAppContext) {
+    let two = two();
+    let rig = both_ready(cx, &two);
+    let (a, b) = two.ids.clone();
+    let other = rig.root.update(cx, |root, cx| core_of(root, &b, cx));
+    until(cx, &rig, "its DMs", |_, _| !other.dm_list().rows.is_empty());
+    let dm = other.dm_list().rows.remove(0).id;
+    let notification = OsNotification {
+        id: "n-1".into(),
+        tag: "dm-1".into(),
+        kind: NotificationKind::DirectMessage,
+        title: "Aiko".into(),
+        body: "hello".into(),
+        link: MessageLink {
+            community_id: None,
+            conversation: Conversation::DirectMessage { id: dm.clone() },
+            message_id: None,
+        },
+        parent_message_id: None,
+        sound: None,
+        sender: None,
+        conversation_title: None,
+        is_group: false,
+        sent_at_ms: None,
+    };
+    cx.update(|cx| emit_core_event(&b, &CoreEvent::Notify { notification }, cx));
+    cx.run_until_parked();
+    let tag = scoped_tag(&b, "dm-1");
+    assert_ne!(tag, scoped_tag(&a, "dm-1"));
+    cx.update_window(rig.window, |_, window, cx| {
+        rig.root.update(cx, |root, cx| {
+            root.open_notification(&tag, window, cx);
+        });
+    })
+    .expect("window");
+    until(cx, &rig, "the second server's DM", |root, cx| {
+        root.server_id(cx) == b
+            && root.shell.is_some()
+            && route(root, cx)
+                == Route::DirectMessage {
+                    dm_group_id: dm.clone(),
+                }
+    });
+}
+
+#[derive(Default)]
+struct Sets(Mutex<Vec<bool>>);
+
+impl KeepAwake for Sets {
+    fn set(&self, on: bool) -> Result<(), CoreError> {
+        self.0.lock().unwrap().push(on);
+        Ok(())
+    }
+}
+
+#[test]
+fn one_core_letting_go_does_not_end_the_others_keep_awake() {
+    let sets = Arc::new(Sets::default());
+    let awake = super::several::Awake::new(sets.clone());
+    let (first, second) = (awake.holder(), awake.holder());
+    first.set(true).unwrap();
+    second.set(true).unwrap();
+    first.set(false).unwrap();
+    first.set(false).unwrap();
+    assert_eq!(*sets.0.lock().unwrap(), [true]);
+    second.set(false).unwrap();
+    assert_eq!(*sets.0.lock().unwrap(), [true, false]);
+}
+
+// ---- One server's doing never lands on another. ----
+
+/// A fake server answers this late, so a join stays "connecting" for a whole test.
+const HELD: Duration = Duration::from_secs(20);
+/// Past every wait here, so that an upload held this long stays on its way.
+const STALLED: Duration = Duration::from_secs(600);
+const CONNECTION: &str = "LivekitController_getConnectionInfo";
+
+fn port_of(server: &FakeServer) -> u16 {
+    let url = server.base_url();
+    let port = url.trim_end_matches('/').rsplit(':').next();
+    port.and_then(|port| port.parse().ok()).expect("a port")
+}
+
+/// [`until`] with the app's clock moving, so that retry timers fire.
+fn tick_until(
+    cx: &mut TestAppContext,
+    rig: &AppRig,
+    what: &str,
+    ready: impl Fn(&AppRoot, &App) -> bool,
+) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        cx.executor().advance_clock(Duration::from_millis(500));
+        rig.root.update(cx, |_, cx| cx.notify());
+        cx.update_window(rig.window, |_, window, cx| window.render_frame(cx))
+            .expect("window");
+        cx.run_until_parked();
+        if rig.root.update(cx, |root, cx| ready(root, cx)) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "timed out: {what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn settle(cx: &mut TestAppContext, rig: &AppRig) {
+    let end = Instant::now() + Duration::from_millis(400);
+    while Instant::now() < end {
+        rig.root.update(cx, |_, cx| cx.notify());
+        cx.update_window(rig.window, |_, window, cx| window.render_frame(cx))
+            .expect("window");
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn cores(cx: &mut TestAppContext, rig: &AppRig, two: &Two) -> (Arc<Core>, Arc<Core>) {
+    let (a, b) = two.ids.clone();
+    rig.root.update(cx, |root, cx| {
+        (core_of(root, &a, cx), core_of(root, &b, cx))
+    })
+}
+
+/// The first voice channel: its community and id.
+fn voice_channel(cx: &mut TestAppContext, rig: &AppRig, core: &Arc<Core>) -> (String, String) {
+    let find = |core: &Core| {
+        core.communities().into_iter().find_map(|community| {
+            core.channels(community.id.clone())
+                .into_iter()
+                .find(|channel| channel.kind == ChannelKind::Voice)
+                .map(|channel| (community.id.clone(), channel.id))
+        })
+    };
+    until(cx, rig, "a voice channel", |_, _| find(core).is_some());
+    find(core).expect("found")
+}
+
+/// Joins `core`'s first voice channel, and waits for the call to be held.
+fn join(cx: &mut TestAppContext, two: &Two, rig: &AppRig, core: &Arc<Core>, muted: bool) {
+    let (_, channel) = voice_channel(cx, rig, core);
+    let joining = core.clone();
+    two.net.spawn(async move {
+        let options = VoiceJoinOptions {
+            muted,
+            deafened: false,
+            room_muted: false,
+        };
+        let _ = joining.join_voice_with(channel, options).await;
+    });
+    until(cx, rig, "the call", |_, _| core.voice().room.is_some());
+    settle(cx, rig);
+}
+
+fn voice_changed(cx: &mut TestAppContext, id: &ServerId) {
+    let event = CoreEvent::ViewChanged {
+        view: ViewKey::Voice,
+    };
+    cx.update(|cx| emit_core_event(id, &event, cx));
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn the_server_fallen_back_from_comes_back(cx: &mut TestAppContext) {
+    let mut two = two();
+    let port = port_of(&two.a);
+    let spare = two
+        .net
+        .block_on(FakeServer::start(ScenarioSource::Named("showcase")))
+        .expect("the scenario");
+    drop(std::mem::replace(&mut two.a, spare));
+    let rig = launch(cx, &two);
+    let (a, b) = two.ids.clone();
+    until(cx, &rig, "fallen back", |root, cx| {
+        root.server_id(cx) == b && root.shell.is_some()
+    });
+    let _back = two
+        .net
+        .block_on(FakeServer::start_on(
+            ScenarioSource::Named("showcase"),
+            port,
+        ))
+        .expect("the server again");
+    tick_until(cx, &rig, "the first is back", |root, cx| {
+        listed(root, &a, cx)
+    });
+}
+
+#[gpui_kit::test]
+fn signing_out_leaves_a_way_to_a_server_not_shown_yet(cx: &mut TestAppContext) {
+    let two = two();
+    let rig = both_ready(cx, &two);
+    let (_, b) = two.ids.clone();
+    let (first, _) = cores(cx, &rig, &two);
+    two.net.block_on(first.sign_out()).expect("signed out");
+    until(cx, &rig, "the sign-in screen", |root, _| {
+        root.auth.is_some() && root.shell.is_none()
+    });
+    rig.root.update(cx, |root, cx| {
+        assert_eq!(root.way_back(cx).map(|(id, _)| id), Some(b.clone()));
+    });
+}
+
+#[gpui_kit::test]
+fn retry_joins_the_room_on_its_own_server(cx: &mut TestAppContext) {
+    let two = two();
+    two.a.hold_responses(CONNECTION, Some(HELD));
+    two.b.hold_responses(CONNECTION, Some(HELD));
+    let rig = both_ready(cx, &two);
+    let (a, b) = two.ids.clone();
+    let (first, second) = cores(cx, &rig, &two);
+    let (community, channel) = voice_channel(cx, &rig, &first);
+    rig.root.update(cx, |root, cx| {
+        let room = VoiceRoom::Channel {
+            channel_id: channel,
+            community_id: Some(community),
+        };
+        let class = JoinFailureClass::Unknown;
+        root.show_join_failed(room, VoiceJoinOptions::default(), class, cx)
+    });
+    show(cx, &rig, &b);
+    cx.update_window(rig.window, |_, window, cx| {
+        rig.root.update(cx, |root, cx| root.press_retry(window, cx));
+    })
+    .expect("window");
+    until(cx, &rig, "joined", |_, _| {
+        first.voice().room.is_some() || second.voice().room.is_some()
+    });
+    assert!(second.voice().room.is_none(), "A's room was joined on B");
+    rig.root
+        .update(cx, |root, cx| assert_eq!(root.server_id(cx), a));
+}
+
+#[gpui_kit::test]
+fn looking_at_a_server_does_not_rejoin_over_another_servers_call(cx: &mut TestAppContext) {
+    let two = two();
+    two.a.hold_responses(CONNECTION, Some(HELD));
+    two.b.hold_responses(CONNECTION, Some(HELD));
+    let rig = both_ready(cx, &two);
+    let (_, b) = two.ids.clone();
+    let (first, second) = cores(cx, &rig, &two);
+    let (community, channel) = voice_channel(cx, &rig, &second);
+    let SessionState::SignedIn { me } = second.session() else {
+        panic!("signed in");
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("a time")
+        .as_millis() as u64;
+    let scope = account_key(&two.b.base_url(), &me.id);
+    let saved = SavedCall {
+        room_id: channel,
+        community_id: Some(community),
+        dm: false,
+        muted: false,
+        deafened: false,
+        seen_at_ms: now - 60_000,
+        rejoined_at_ms: None,
+    };
+    rig.root.update(cx, |root, cx| {
+        root.update_settings(cx, |settings| {
+            settings.saved_calls.insert(scope.clone(), saved);
+        })
+    });
+    join(cx, &two, &rig, &first, true);
+    show(cx, &rig, &b);
+    settle(cx, &rig);
+    assert_eq!(second.voice().status, VoiceStatus::Disconnected);
+    assert!(first.voice().room.is_some(), "the call stays");
+    rig.root.update(cx, |root, _| {
+        assert!(
+            !root.settings.get().saved_calls.contains_key(&scope),
+            "dropped"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn answering_on_the_other_server_keeps_me_muted(cx: &mut TestAppContext) {
+    let two = two();
+    two.a.hold_responses(CONNECTION, Some(HELD));
+    two.b.hold_responses(CONNECTION, Some(HELD));
+    let rig = both_ready(cx, &two);
+    let (_, b) = two.ids.clone();
+    let (first, second) = cores(cx, &rig, &two);
+    join(cx, &two, &rig, &first, true);
+    until(cx, &rig, "its DMs", |_, _| {
+        !second.dm_list().rows.is_empty()
+    });
+    let dm = second.dm_list().rows.into_iter().find(|dm| !dm.is_group);
+    let dm = dm.expect("a one-to-one DM");
+    assert!(two.b.dm_call_join(&dm.id, &dm.members[0].id));
+    until(cx, &rig, "the ring", |_, _| {
+        second.incoming_call().is_some()
+    });
+    show(cx, &rig, &b);
+    rig.root.update(cx, |root, cx| root.accept_call(cx));
+    until(cx, &rig, "answered", |_, _| second.voice().room.is_some());
+    settle(cx, &rig);
+    assert!(second.voice().muted, "joined with an open microphone");
+}
+
+#[gpui_kit::test]
+fn joining_on_the_other_server_keeps_me_muted_and_deafened(cx: &mut TestAppContext) {
+    let two = two();
+    two.a.hold_responses(CONNECTION, Some(HELD));
+    two.b.hold_responses(CONNECTION, Some(HELD));
+    let rig = both_ready(cx, &two);
+    let (_, b) = two.ids.clone();
+    let (first, second) = cores(cx, &rig, &two);
+    join(cx, &two, &rig, &first, true);
+    two.net
+        .block_on(first.set_deafened(true))
+        .expect("deafened");
+    let (_, channel) = voice_channel(cx, &rig, &second);
+    show(cx, &rig, &b);
+    cx.update_window(rig.window, |_, window, cx| {
+        rig.root
+            .update(cx, |root, cx| root.join_from_card(channel, window, cx));
+    })
+    .expect("window");
+    until(cx, &rig, "joined", |_, _| second.voice().room.is_some());
+    settle(cx, &rig);
+    assert!(second.voice().muted && second.voice().deafened);
+}
+
+#[gpui_kit::test]
+fn a_save_asked_on_one_server_reads_that_server(cx: &mut TestAppContext) {
+    let two = two();
+    for (server, words) in [(&two.a, "from A"), (&two.b, "from B")] {
+        server.put_file(
+            "asked-file",
+            "x.bin",
+            "application/octet-stream",
+            "USER_AVATAR",
+            words.as_bytes().to_vec(),
+        );
+    }
+    let rig = both_ready(cx, &two);
+    let (_, b) = two.ids.clone();
+    // Not in the app's data folder, which a download is never saved into.
+    let out = folder().join("saved.bin");
+    // The save window stays open until the answer is sent.
+    let (answer, asked) = async_channel::bounded::<()>(1);
+    let to = out.clone();
+    cx.update(|cx| {
+        cx.set_global(crate::Seams {
+            pick_files: crate::system_pick_files(),
+            save_path: std::rc::Rc::new(move |_: &str, cx: &mut App| {
+                let (asked, to) = (asked.clone(), to.clone());
+                cx.spawn(async move |_| {
+                    asked.recv().await.ok();
+                    Ok(Some(to))
+                })
+            }),
+            open_url: std::rc::Rc::new(|_: &str, _: &mut App| {}),
+            open_path: std::rc::Rc::new(|_: &std::path::Path, _: &mut App| {}),
+        })
+    });
+    rig.root.update(cx, |root, cx| {
+        root.download(Download::new("x.bin", "asked-file"), cx)
+    });
+    cx.run_until_parked();
+    show(cx, &rig, &b);
+    answer.try_send(()).expect("the window waits");
+    until(cx, &rig, "the file", |_, _| out.exists());
+    assert_eq!(std::fs::read_to_string(&out).expect("saved"), "from A");
+}
+
+#[gpui_kit::test]
+fn signing_out_stops_only_that_servers_downloads_and_saves(cx: &mut TestAppContext) {
+    let two = two();
+    let rig = both_ready(cx, &two);
+    let (a, b) = two.ids.clone();
+    let done = Arc::new(AtomicBool::new(false));
+    let finished = done.clone();
+    let out = folder().join("slow.bin");
+    let (release, held) = tokio::sync::oneshot::channel::<()>();
+    let quiet_a = two.net.spawn(std::future::pending::<()>());
+    let quiet_b = two.net.spawn(std::future::pending::<()>());
+    rig.root.update(cx, |root, cx| {
+        let handle = root.services(cx).expect("services").exec.handle().clone();
+        root.start_download(
+            Download::new("slow.bin", "f"),
+            Target::Chosen(out.clone()),
+            two.dir.clone(),
+            handle,
+            move |_| async move {
+                let _ = held.await;
+                finished.store(true, Ordering::SeqCst);
+                Ok(())
+            },
+            cx,
+        );
+        root.downloads
+            .stop_on_sign_out(a.clone(), quiet_a.abort_handle());
+        root.downloads
+            .stop_on_sign_out(b.clone(), quiet_b.abort_handle());
+    });
+    show(cx, &rig, &b);
+    rig.root.update(cx, |root, cx| root.sign_out(cx));
+    until(cx, &rig, "signed out", |root, _| root.shell.is_none());
+    assert!(
+        two.net
+            .block_on(quiet_b)
+            .expect_err("stopped")
+            .is_cancelled()
+    );
+    assert!(!quiet_a.is_finished(), "B's sign-out stopped A's save");
+    let _ = release.send(());
+    until(cx, &rig, "A's download", |_, _| done.load(Ordering::SeqCst));
+    quiet_a.abort();
+}
+
+#[gpui_kit::test]
+fn an_answer_lands_on_the_server_that_was_asked(cx: &mut TestAppContext) {
+    let two = two();
+    let rig = both_ready(cx, &two);
+    let (a, b) = two.ids.clone();
+    let (first, _) = cores(cx, &rig, &two);
+    until(cx, &rig, "its DMs", |_, _| !first.dm_list().rows.is_empty());
+    let dm = first.dm_list().rows.into_iter().find(|dm| !dm.is_group);
+    let friend = dm.expect("a one-to-one DM").members[0].id.clone();
+    show(cx, &rig, &b);
+    settle(cx, &rig);
+    let before = rig.root.update(cx, |root, cx| route(root, cx));
+    show(cx, &rig, &a);
+    two.a.hold_responses(
+        "DirectMessagesController_createDmGroup",
+        Some(Duration::from_millis(500)),
+    );
+    let page = cx
+        .update_window(rig.window, |_, _, cx| {
+            cx.new(semaphore_ui::friends::FriendsPanel::new)
+        })
+        .expect("window");
+    cx.update_window(rig.window, |_, window, cx| {
+        rig.root.update(cx, |root, cx| {
+            let event = FriendsEvent::Message { user_id: friend };
+            root.u9_on_friends(&page, &event, window, cx)
+        })
+    })
+    .expect("window");
+    show(cx, &rig, &b);
+    std::thread::sleep(Duration::from_millis(700));
+    settle(cx, &rig);
+    rig.root
+        .update(cx, |root, cx| assert_eq!(route(root, cx), before));
+    // Back on the first, its conversation is what was opened.
+    show(cx, &rig, &a);
+    until(cx, &rig, "the DM", |root, cx| {
+        matches!(route(root, cx), Route::DirectMessage { .. })
+    });
+}
+
+#[gpui_kit::test]
+fn another_servers_voice_events_leave_the_watched_streams(cx: &mut TestAppContext) {
+    let two = two();
+    two.a.hold_responses(CONNECTION, Some(HELD));
+    let rig = both_ready(cx, &two);
+    let (a, b) = two.ids.clone();
+    let (first, _) = cores(cx, &rig, &two);
+    join(cx, &two, &rig, &first, false);
+    rig.root.update(cx, |root, cx| {
+        root.set_watching(Watch::new("someone", StreamKind::Screen), true, cx)
+    });
+    show(cx, &rig, &b);
+    voice_changed(cx, &b);
+    voice_changed(cx, &a);
+    rig.root
+        .update(cx, |root, _| assert_eq!(root.watched_streams().len(), 1));
+}
+
+#[gpui_kit::test]
+fn a_shares_volume_is_kept_for_the_calls_server(cx: &mut TestAppContext) {
+    let two = two();
+    two.a.hold_responses(CONNECTION, Some(HELD));
+    let rig = both_ready(cx, &two);
+    let (_, b) = two.ids.clone();
+    let (first, _) = cores(cx, &rig, &two);
+    join(cx, &two, &rig, &first, false);
+    show(cx, &rig, &b);
+    rig.root.update(cx, |root, cx| {
+        root.set_screen_share_volume("u-9".into(), 30, cx);
+        let keys = format!("{:?}", root.settings.get().screen_share_volumes);
+        assert!(keys.contains(&two.a.base_url()), "{keys}");
+        assert!(!keys.contains(&two.b.base_url()), "{keys}");
+    });
+}
+
+#[gpui_kit::test]
+fn change_server_on_the_sign_in_screen_is_refused(cx: &mut TestAppContext) {
+    let two = two();
+    let rig = both_ready(cx, &two);
+    let (first, _) = cores(cx, &rig, &two);
+    two.net.block_on(first.sign_out()).expect("signed out");
+    until(cx, &rig, "the sign-in screen", |root, _| {
+        root.auth.is_some() && root.shell.is_none()
+    });
+    cx.update_window(rig.window, |_, window, cx| {
+        rig.root.update(cx, |root, cx| {
+            assert!(root.refuse_change_server(cx));
+            let auth = root.auth.clone().expect("the screen");
+            root.open_connect_step(&auth, window, cx);
+        })
+    })
+    .expect("window");
+    settle(cx, &rig);
+    rig.root.update(cx, |root, cx| {
+        let step = root.auth.as_ref().expect("still").read(cx).step().clone();
+        assert!(!matches!(step, AuthStep::ServerUrl { .. }), "{step:?}");
+    });
+}
+
+#[gpui_kit::test]
+fn a_typed_name_survives_showing_the_server(cx: &mut TestAppContext) {
+    let two = two();
+    let rig = both_ready(cx, &two);
+    let (_, b) = two.ids.clone();
+    show(cx, &rig, &b);
+    // The list is written off the main thread: once `last-server` is, the name is too.
+    until(cx, &rig, "the list written", |_, _| {
+        std::fs::read_to_string(two.dir.join("last-server"))
+            .is_ok_and(|url| url.trim() == two.b.base_url())
+    });
+    let list = ServerList::load(&two.dir, None);
+    let entry = list.servers.iter().find(|entry| entry.id == b);
+    assert_eq!(entry.expect("listed").name.as_deref(), Some("Beta"));
+}
+
+#[gpui_kit::test]
+fn signing_out_of_another_server_leaves_the_calls_timer(cx: &mut TestAppContext) {
+    let two = two();
+    two.a.hold_responses(CONNECTION, Some(HELD));
+    let rig = both_ready(cx, &two);
+    let (_, b) = two.ids.clone();
+    let (first, _) = cores(cx, &rig, &two);
+    join(cx, &two, &rig, &first, false);
+    rig.root.update(cx, |root, cx| {
+        root.call_refresh = Some(Task::ready(()));
+        root.with_server(&b, cx, |root, cx| root.forget_call(cx));
+        assert!(root.call_refresh.is_some());
+    });
+}
+
+// ---- Replays recorded on this computer: one recording, the call's server's. ----
+
+/// [`both_ready`] with replays recorded here, through a fake engine.
+fn both_recording(cx: &mut TestAppContext, two: &Two) -> (AppRig, Arc<Fake>, Arc<LocalReplays>) {
+    let fake = Fake::new();
+    let engine = fake.clone();
+    let mut made = None;
+    let rig = launch_with(cx, two, |services| {
+        let replays = LocalReplays::new(
+            engine,
+            &two.dir.join("cache"),
+            services.exec.handle().clone(),
+            Arc::default(),
+        );
+        services.record_replays(replays.clone());
+        made = Some(replays);
+    });
+    let (a, b) = two.ids.clone();
+    until(cx, &rig, "both servers", |root, cx| {
+        root.shell.is_some() && listed(root, &a, cx) && listed(root, &b, cx)
+    });
+    (rig, fake, made.expect("made"))
+}
+
+fn recording(core: &Core) -> bool {
+    matches!(
+        core.local_replay(),
+        Some(LocalReplayStatus::Recording { .. })
+    )
+}
+
+fn off(core: &Core) -> bool {
+    core.local_replay() == Some(LocalReplayStatus::Off)
+}
+
+fn capture_open(root: &AppRoot, id: &ServerId, cx: &App) -> bool {
+    root.server_root_of(id, cx)
+        .is_some_and(|server| server.read(cx).capture_dialog().is_some())
+}
+
+/// A finished clip given to `id`'s server and followed by the app, as after "Capture".
+fn send_clip(cx: &mut TestAppContext, rig: &AppRig, id: &ServerId, core: &Arc<Core>) -> u64 {
+    let path = folder().join("clip.mp4");
+    std::fs::write(&path, [7u8; 64]).expect("a clip");
+    send_clip_at(cx, rig, id, core, path)
+}
+
+/// [`send_clip`] whose file is gone, so it stops.
+fn send_stopped_clip(
+    cx: &mut TestAppContext,
+    rig: &AppRig,
+    id: &ServerId,
+    core: &Arc<Core>,
+) -> u64 {
+    send_clip_at(cx, rig, id, core, folder().join("gone.mp4"))
+}
+
+fn send_clip_at(
+    cx: &mut TestAppContext,
+    rig: &AppRig,
+    id: &ServerId,
+    core: &Arc<Core>,
+    path: PathBuf,
+) -> u64 {
+    let clip = ClipUpload {
+        path,
+        size_bytes: 64,
+        title: "Ace".into(),
+        name: None,
+        channel_id: None,
+        has_voices: false,
+        destination: ClipDestination::Library,
+    };
+    let number = core
+        .add_clip_upload(clip, core.clip_session())
+        .expect("taken");
+    cx.update_window(rig.window, |_, window, cx| {
+        let server = rig.root.read(cx).server_root_of(id, cx).expect("open");
+        server.update(cx, |server, cx| {
+            server.follow_clip(number, gpui_kit::WeakEntity::new_invalid(), window, cx)
+        });
+    })
+    .expect("window");
+    number
+}
+
+fn holds_quit(cx: &mut TestAppContext, rig: &AppRig) -> bool {
+    rig.root.update(cx, |root, cx| {
+        let held = root.hold_quit(super::quit::QuitThen::Quit, cx);
+        root.quit_question = None;
+        held
+    })
+}
+
+#[gpui_kit::test]
+fn one_recording_serves_every_server_and_follows_the_call(cx: &mut TestAppContext) {
+    let two = two();
+    two.a.hold_responses(CONNECTION, Some(HELD));
+    two.b.hold_responses(CONNECTION, Some(HELD));
+    let (rig, fake, replays) = both_recording(cx, &two);
+    let (a, b) = two.ids.clone();
+    let (first, second) = cores(cx, &rig, &two);
+    rig.root.update(cx, |root, cx| {
+        for id in [&a, &b] {
+            let services = root.services_of(id, cx).expect("open");
+            let held = services.local_replays.as_ref().expect("switched on");
+            assert!(Arc::ptr_eq(held, &replays), "one for the process");
+        }
+    });
+    // Neither asks its server to buffer a share.
+    assert!(off(&first) && off(&second));
+
+    join(cx, &two, &rig, &first, false);
+    fake.share(3);
+    replays.wake();
+    until(cx, &rig, "told to the first", |_, _| recording(&first));
+    assert!(off(&second));
+
+    // The call moves: the first holds it until the second has taken it over.
+    join(cx, &two, &rig, &second, false);
+    assert!(recording(&first) && off(&second));
+    // Not waited for, here and below: the join a leave ends is one the server still holds.
+    let leaving = first.clone();
+    two.net.spawn(async move { leaving.leave_voice().await });
+    until(cx, &rig, "told to the second", |_, _| {
+        recording(&second) && off(&first)
+    });
+
+    let leaving = second.clone();
+    two.net.spawn(async move { leaving.leave_voice().await });
+    until(cx, &rig, "over", |_, _| off(&second) && off(&first));
+
+    cx.update(|cx| rig.root.update(cx, |root, cx| root.shutdown(cx)));
+    assert!(!fake.recording_on(), "closed");
+}
+
+#[gpui_kit::test]
+fn capture_from_another_servers_screen_saves_the_calls_recording(cx: &mut TestAppContext) {
+    let two = two();
+    two.a.hold_responses(CONNECTION, Some(HELD));
+    let (rig, fake, replays) = both_recording(cx, &two);
+    let (a, b) = two.ids.clone();
+    let (first, second) = cores(cx, &rig, &two);
+    join(cx, &two, &rig, &first, false);
+    fake.share(3);
+    replays.wake();
+    until(cx, &rig, "recording", |_, _| recording(&first));
+    // The save window stays open until answered.
+    let out = folder().join("replay.mp4");
+    let (answer, asked) = async_channel::bounded::<()>(1);
+    let to = out.clone();
+    cx.update(|cx| {
+        cx.set_global(crate::Seams {
+            pick_files: crate::system_pick_files(),
+            save_path: std::rc::Rc::new(move |_: &str, cx: &mut App| {
+                let (asked, to) = (asked.clone(), to.clone());
+                cx.spawn(async move |_| {
+                    asked.recv().await.ok();
+                    Ok(Some(to))
+                })
+            }),
+            open_url: std::rc::Rc::new(|_: &str, _: &mut App| {}),
+            open_path: std::rc::Rc::new(|_: &std::path::Path, _: &mut App| {}),
+        })
+    });
+    show(cx, &rig, &b);
+    cx.update_window(rig.window, |_, window, cx| {
+        rig.root.update(cx, |root, cx| {
+            root.voice_request(VoiceRequest::OpenCapture, window, cx)
+        });
+    })
+    .expect("window");
+    until(cx, &rig, "the call's server's dialog", |root, cx| {
+        root.server_id(cx) == a && capture_open(root, &a, cx)
+    });
+    assert!(!rig.root.update(cx, |root, cx| capture_open(root, &b, cx)));
+    settle(cx, &rig);
+    let dialog = rig.root.update(cx, |root, cx| {
+        root.server_root.read(cx).capture_dialog().expect("open")
+    });
+    cx.update(|cx| {
+        dialog.update(cx, |_, cx| {
+            cx.emit(CaptureEvent::DownloadOnly {
+                minutes: ReplayMinutes::One,
+                trim: None,
+                snapshot_id: None,
+            })
+        })
+    });
+    cx.run_until_parked();
+    // Another server on screen, and signed out of: the first's recording and save are its own.
+    show(cx, &rig, &b);
+    rig.root.update(cx, |root, cx| root.sign_out(cx));
+    until(cx, &rig, "signed out of the second", |_, _| {
+        second.session() == SessionState::SignedOut
+    });
+    settle(cx, &rig);
+    assert!(fake.recording_on() && recording(&first));
+    assert!(rig.root.update(cx, |root, cx| capture_open(root, &a, cx)));
+    answer.try_send(()).expect("the window waits");
+    until(cx, &rig, "the clip saved", |_, _| out.exists());
+}
+
+#[gpui_kit::test]
+fn a_clip_of_a_server_not_on_screen_keeps_its_row_and_asks_before_quitting(
+    cx: &mut TestAppContext,
+) {
+    let two = two();
+    two.a
+        .hold_responses("FileUploadController_uploadFile", Some(STALLED));
+    let rig = both_ready(cx, &two);
+    let (a, b) = two.ids.clone();
+    let (first, second) = cores(cx, &rig, &two);
+    show(cx, &rig, &b);
+    let number = send_clip(cx, &rig, &a, &first);
+    until(cx, &rig, "its row in the stack", |root, cx| {
+        root.transfer_rows(cx) == 1
+    });
+    assert!(second.clip_uploads().is_empty());
+    assert!(holds_quit(cx, &rig));
+    // Cancel on its row, from the other server's screen.
+    rig.root.update(cx, |root, cx| {
+        root.cancel_transfer(super::replay::CLIP_ROW | number, cx)
+    });
+    until(cx, &rig, "cancelled on its own server", |root, cx| {
+        first.clip_uploads().is_empty() && root.transfer_rows(cx) == 0
+    });
+    assert!(!holds_quit(cx, &rig));
+}
+
+#[gpui_kit::test]
+fn a_stopped_clip_stays_with_its_server_and_account(cx: &mut TestAppContext) {
+    let two = two();
+    two.a
+        .hold_responses("FileUploadController_uploadFile", Some(STALLED));
+    let rig = both_ready(cx, &two);
+    let (a, b) = two.ids.clone();
+    let (first, second) = cores(cx, &rig, &two);
+    show(cx, &rig, &b);
+    let number = send_clip(cx, &rig, &a, &first);
+    // A file that is gone stops it.
+    let gone = send_stopped_clip(cx, &rig, &a, &first);
+    until(cx, &rig, "stopped", |_, _| {
+        first
+            .clip_uploads()
+            .iter()
+            .any(|clip| clip.failed.is_some())
+    });
+    until(cx, &rig, "both rows", |root, cx| {
+        root.transfer_rows(cx) == 2
+    });
+    // Signing out of the other server leaves them.
+    rig.root.update(cx, |root, cx| root.sign_out(cx));
+    until(cx, &rig, "signed out of the second", |_, _| {
+        second.session() == SessionState::SignedOut
+    });
+    settle(cx, &rig);
+    assert_eq!(first.clip_uploads().len(), 2);
+    rig.root
+        .update(cx, |root, cx| assert_eq!(root.transfer_rows(cx), 2));
+    // With nothing on its way, the stopped clip alone is asked about.
+    assert!(first.cancel_clip_upload(number));
+    until(cx, &rig, "one left", |root, cx| root.transfer_rows(cx) == 1);
+    rig.root.update(cx, |root, cx| {
+        assert!(root.hold_quit(super::quit::QuitThen::Quit, cx));
+    });
+    // Its row's Discard, from another server's screen, takes the question with it.
+    cx.update_window(rig.window, |_, window, cx| {
+        rig.root.update(cx, |root, cx| {
+            let row = super::replay::CLIP_ROW | gone;
+            root.stopped_clip_row(row, RowAction::Discard, window, cx)
+        });
+    })
+    .expect("window");
+    until(cx, &rig, "discarded", |root, cx| {
+        first.clip_uploads().is_empty()
+            && root.transfer_rows(cx) == 0
+            && root.quit_question.is_none()
+    });
+    // Signing out of its own server takes what waits there, and its row.
+    send_stopped_clip(cx, &rig, &a, &first);
+    until(cx, &rig, "stopped again", |root, cx| {
+        root.transfer_rows(cx) == 1
+    });
+    two.net.block_on(first.sign_out()).expect("signed out");
+    until(cx, &rig, "all gone", |root, cx| root.transfer_rows(cx) == 0);
+}

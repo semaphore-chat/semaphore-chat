@@ -91,8 +91,9 @@ impl AppRoot {
             return Some(UPLOAD_RUNNING);
         }
         // A stopped clip is deleted with the app: there is no other copy.
-        self.core(cx)
-            .is_some_and(|core| !core.clip_uploads().is_empty())
+        self.cores(cx)
+            .iter()
+            .any(|(_, core)| !core.clip_uploads().is_empty())
             .then_some(CLIP_NOT_UPLOADED)
     }
 
@@ -101,7 +102,8 @@ impl AppRoot {
     fn uploading(&self, cx: &App) -> bool {
         cx.try_global::<Preparing>()
             .is_some_and(|preparing| Arc::strong_count(&preparing.held) > 1)
-            || self.core(cx).is_some_and(|core| {
+            // Any server's: quitting ends them all.
+            || self.cores(cx).iter().any(|(_, core)| {
                 core.outgoing()
                     .files
                     .iter()

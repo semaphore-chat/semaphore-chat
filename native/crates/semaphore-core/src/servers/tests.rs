@@ -575,3 +575,32 @@ fn ids_stay_the_same_while_the_list_cannot_be_saved() {
     newer.write(r#"{"version":2}"#);
     assert_eq!(known_servers(&newer.0), known_servers(&newer.0));
 }
+
+#[test]
+fn an_entry_off_screen_signs_in_and_out_without_becoming_the_last() {
+    let mut list = ServerList::default();
+    list.signed_in("https://a.example", "u1", "amy", None);
+    let a = list.last.clone().expect("a");
+    // A second entry, as PR 3's "Add" will make one.
+    let mut second = list.servers[0].clone();
+    second.id = ServerId::random().expect("an id");
+    second.url = "https://b.example".into();
+    second.legacy = false;
+    let b = second.id.clone();
+    list.servers.push(second);
+    list.last = Some(b.clone());
+    let saved = vec![SavedCommunity {
+        id: "c1".into(),
+        name: "Moss".into(),
+        extra: Default::default(),
+    }];
+    assert!(list.set_communities(&a, saved.clone()));
+    assert!(!list.entry_signed_in(&a, "u1", "amy"), "nothing new");
+    assert_eq!(list.servers[0].communities, saved);
+    assert!(list.entry_signed_in(&a, "u3", "cam"));
+    assert!(list.servers[0].communities.is_empty(), "another account's");
+    list.set_communities(&a, saved);
+    assert!(list.entry_signed_out(&a));
+    assert!(list.servers[0].account.is_none() && list.servers[0].communities.is_empty());
+    assert_eq!(list.last, Some(b));
+}

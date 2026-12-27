@@ -127,7 +127,8 @@ impl AppRoot {
             return;
         }
         let core = services.core.clone();
-        services.exec.run(
+        self.run_for_server(
+            &services.exec,
             window,
             cx,
             async move { core.check_server(url).await },
@@ -270,7 +271,8 @@ impl AppRoot {
                     screen.set_busy(true, cx);
                 });
                 let screen = screen.downgrade();
-                exec.run(
+                self.run_for_server(
+                    &exec,
                     window,
                     cx,
                     async move { core.register(form).await },
@@ -338,7 +340,8 @@ impl AppRoot {
                     screen.set_busy(true, cx);
                 });
                 let screen = screen.downgrade();
-                exec.run(
+                self.run_for_server(
+                    &exec,
                     window,
                     cx,
                     async move { core.forgot_password(email).await },
@@ -424,7 +427,8 @@ impl AppRoot {
                     screen.set_busy(true, cx);
                 });
                 let screen = screen.downgrade();
-                exec.run(
+                self.run_for_server(
+                    &exec,
                     window,
                     cx,
                     async move { core.reset_password(token, password).await },
@@ -589,7 +593,8 @@ impl AppRoot {
         ) else {
             return;
         };
-        exec.run(
+        self.run_for_server(
+            &exec,
             window,
             cx,
             async move { core.start_browser_sign_in().await },

@@ -8,15 +8,14 @@ use crate::local_replays::LocalReplays;
 use crate::runtime::{Activity, Exec, net_runtime};
 use crate::voice::{self, FramesSink};
 use semaphore_core::platform::{Clock, ScreenCapture, SecretStore};
-use semaphore_core::servers::CallSlot;
-use semaphore_core::servers::{self, LAST_SERVER_FILE};
+use semaphore_core::servers::{self, CallSlot, LAST_SERVER_FILE, ServerEntry, ServerList};
 use semaphore_core::{Core, CoreEvent, EventSink};
 use semaphore_media_livekit::audio::AudioIo;
 use semaphore_media_livekit::audio::system::SystemAudioCapture;
 use semaphore_media_livekit::{DesktopScreenCapture, EngineOptions, LiveKitEngine, VideoSources};
 use semaphore_net::{ClientInfo, HttpBackend, ServerAt, ServerStack, Shared, open_server};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
 pub use semaphore_core::servers::read_last_server;
@@ -88,12 +87,45 @@ pub struct Services {
     /// Where sound goes: the call's, and the app's own sounds (`sounds`). The rig's virtual device
     /// in rigs and tests.
     pub audio: Arc<dyn AudioIo>,
-    /// Replays recorded on this computer, when switched on (`local_replays`).
+    /// The other servers of the list, each with its own stack over the same engine and runtime
+    /// (#1575). Only the first server's services hand them over, once, at start.
+    pub others: Vec<Other>,
+    /// Replays recorded on this computer, when switched on (`local_replays`): the process's
+    /// one, the same in every server's services.
     pub local_replays: Option<Arc<LocalReplays>>,
     /// Kept for the engine's reports and the heartbeat, which hold it weakly.
     _call_slot: Option<Arc<CallSlot>>,
     stack: ServerStack,
-    runtime: std::cell::RefCell<Option<tokio::runtime::Runtime>>,
+    runtime: Arc<Net>,
+}
+
+/// A server of the list beside the one the app starts on.
+pub struct Other {
+    pub entry: ServerEntry,
+    pub services: Services,
+    pub events: async_channel::Receiver<CoreEvent>,
+}
+
+/// The one runtime every server's services run on. Stopped with the last of them.
+struct Net(Mutex<Option<tokio::runtime::Runtime>>);
+
+impl Net {
+    fn lock(&self) -> MutexGuard<'_, Option<tokio::runtime::Runtime>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn new(runtime: tokio::runtime::Runtime) -> Arc<Self> {
+        Arc::new(Self(Mutex::new(Some(runtime))))
+    }
+}
+
+impl Drop for Net {
+    fn drop(&mut self) {
+        let runtime = self.0.get_mut().unwrap_or_else(PoisonError::into_inner);
+        if let Some(runtime) = runtime.take() {
+            runtime.shutdown_background();
+        }
+    }
 }
 
 impl Services {
@@ -105,11 +137,16 @@ impl Services {
     /// keeps the newest token. Losing it would present an old one next time, which the server's
     /// reuse detection treats as theft and ends the session.
     pub fn shutdown(&self) {
-        // Closing the window during a call leaves it, so the server drops this client from the
-        // roster now rather than when presence expires.
-        // Any call, a DM's too.
+        self.leave_call();
+        self.close();
+        self.stop();
+    }
+
+    /// Closing the window during a call leaves it, so the server drops this client from the
+    /// roster now rather than when presence expires. Any call, a DM's too.
+    pub fn leave_call(&self) {
         if self.core.voice().room.is_some()
-            && let Some(runtime) = self.runtime.borrow().as_ref()
+            && let Some(runtime) = self.runtime.lock().as_ref()
         {
             // Leaving stops the camera and the screen share with it.
             let core = self.core.clone();
@@ -120,24 +157,39 @@ impl Services {
                 log::warn!("leaving the call at exit didn't finish: {left:?}");
             }
         }
+    }
+
+    /// Ends this server's driver and socket. The other servers' go on.
+    pub fn close(&self) {
+        self.stack.close();
+    }
+
+    /// Records replays on this computer for every server here: one recording, which follows
+    /// whichever server holds the call.
+    pub(crate) fn record_replays(&mut self, replays: Arc<LocalReplays>) {
+        replays.start(Arc::downgrade(&self.core));
+        // This app shows who keeps voices, so its own may be in others' replays.
+        self.core.set_shows_replay_notice(true);
+        for other in &mut self.others {
+            other.services.core.set_shows_replay_notice(true);
+            replays.attach(Arc::downgrade(&other.services.core));
+            other.services.local_replays = Some(replays.clone());
+        }
+        self.local_replays = Some(replays);
+    }
+
+    /// Closes the recording and stops the runtime every server shares, then waits for the secret
+    /// store: after every server's [`close`](Self::close).
+    pub fn stop(&self) {
         if let Some(replays) = &self.local_replays {
             replays.close();
         }
-        self.stack.close();
-        let runtime = self.runtime.borrow_mut().take();
+        let runtime = self.runtime.lock().take();
         if let Some(runtime) = runtime {
             runtime.shutdown_timeout(Duration::from_secs(2));
         }
         if !self.backend.flush(Duration::from_secs(3)) {
             log::warn!("the secret store didn't finish its writes before exit");
-        }
-    }
-}
-
-impl Drop for Services {
-    fn drop(&mut self) {
-        if let Some(runtime) = self.runtime.get_mut().take() {
-            runtime.shutdown_background();
         }
     }
 }
@@ -194,12 +246,34 @@ pub(crate) fn test_services(
         frames,
         screens,
         audio,
+        others: Vec::new(),
         local_replays: None,
         _call_slot: None,
         stack,
-        runtime: Some(runtime).into(),
+        runtime: Net::new(runtime),
     };
     (services, core)
+}
+
+/// The list's entry for the server the app starts on, and those beside it.
+struct Listed {
+    own: Option<ServerEntry>,
+    others: Vec<ServerEntry>,
+}
+
+fn other_servers(data_dir: &Path, last_server: Option<&str>) -> Listed {
+    let list = ServerList::load(data_dir, last_server);
+    let own = last_server.and_then(|url| list.entry(url).cloned());
+    let others = match &own {
+        Some(own) => list
+            .servers
+            .iter()
+            .filter(|entry| entry.id != own.id && entry.url != own.url)
+            .cloned()
+            .collect(),
+        None => Vec::new(),
+    };
+    Listed { own, others }
 }
 
 pub struct Started {
@@ -272,59 +346,74 @@ pub fn start(options: StartOptions, activity: Arc<Activity>) -> Started {
             let screens: Arc<dyn ScreenCapture> =
                 screen_capture.unwrap_or_else(|| Arc::new(DesktopScreenCapture));
             let engine = Arc::new(LiveKitEngine::new(engine_options));
-            let sink = Arc::new(ChannelSink {
-                sender: events_sender,
-                activity: activity.clone(),
-            });
             // Every core of the app goes through one call slot to the engine.
             let slot = CallSlot::new(engine.clone());
-            let handle = slot.handle();
-            // Reads the device id and the last server's refresh token in one wait on the store.
-            let stack = open_server(
-                &shared,
-                ServerAt::Movable {
-                    last_server: last_server.as_deref(),
-                },
-                sink,
-                Some(handle.clone()),
-            )
-            .expect("only a listed server can be open already");
-            handle.attach(stack.core());
-            let core = Arc::new(stack.core().clone());
             let frames = voice::wire(&engine, &slot, &runtime, heartbeat, activity.clone());
-            let local_replays = crate::local_replays::switched_on().then(|| {
-                let replays = LocalReplays::new(
-                    engine.clone(),
-                    &cache_dir,
-                    runtime.handle().clone(),
-                    activity.clone(),
-                );
-                replays.start(Arc::downgrade(&core));
-                // This app shows who keeps voices, so its own may be in others' replays.
-                core.set_shows_replay_notice(true);
-                replays
-            });
-            if local_replays.is_none() {
-                // What was recorded while the switch was on doesn't stay.
-                runtime
-                    .handle()
-                    .spawn_blocking(move || crate::local_replays::sweep_left(&cache_dir));
-            }
-            let services = Services {
-                local_replays,
-                core,
-                exec: Exec::new(runtime.handle().clone(), activity.clone()),
-                backend: stack.backend().clone(),
-                last_server,
-                data_dir,
-                engine,
-                frames,
-                screens,
-                audio,
-                _call_slot: Some(slot),
-                stack,
-                runtime: Some(runtime).into(),
+            let handle = runtime.handle().clone();
+            let net = Net::new(runtime);
+            let build = |at: ServerAt<'_>, sender, last_server| {
+                let sink = Arc::new(ChannelSink {
+                    sender,
+                    activity: activity.clone(),
+                });
+                let call = slot.handle();
+                let stack = open_server(&shared, at, sink, Some(call.clone()))?;
+                call.attach(stack.core());
+                Ok::<_, semaphore_net::AlreadyOpen>(Services {
+                    core: Arc::new(stack.core().clone()),
+                    exec: Exec::new(handle.clone(), activity.clone()),
+                    backend: stack.backend().clone(),
+                    last_server,
+                    data_dir: data_dir.clone(),
+                    engine: engine.clone(),
+                    frames: frames.clone(),
+                    screens: screens.clone(),
+                    audio: audio.clone(),
+                    others: Vec::new(),
+                    local_replays: None,
+                    _call_slot: Some(slot.clone()),
+                    stack,
+                    runtime: net.clone(),
+                })
             };
+            let listed = other_servers(&data_dir, last_server.as_deref());
+            // Reads the device id and the last server's refresh token in one wait on the store.
+            // With other servers beside it, the one the app starts on is pinned to its address
+            // like them: no core may move to a server another one holds the token of.
+            let (at, own) = match &listed.own {
+                Some(entry) if !listed.others.is_empty() => {
+                    (ServerAt::Listed(entry), Some(entry.url.clone()))
+                }
+                _ => (
+                    ServerAt::Movable {
+                        last_server: last_server.as_deref(),
+                    },
+                    last_server.clone(),
+                ),
+            };
+            let mut services = build(at, events_sender, own).expect("nothing else is open yet");
+            for entry in listed.others {
+                let (sender, events) = async_channel::unbounded();
+                match build(ServerAt::Listed(&entry), sender, Some(entry.url.clone())) {
+                    Ok(services_of) => services.others.push(Other {
+                        entry,
+                        services: services_of,
+                        events,
+                    }),
+                    // Two accounts on one address: one token is stored for it.
+                    Err(error) => {
+                        log::warn!("a second account on one server isn't opened: {error}")
+                    }
+                }
+            }
+            if crate::local_replays::switched_on() {
+                let replays =
+                    LocalReplays::new(engine.clone(), &cache_dir, handle.clone(), activity.clone());
+                services.record_replays(replays);
+            } else {
+                // What was recorded while the switch was on doesn't stay.
+                handle.spawn_blocking(move || crate::local_replays::sweep_left(&cache_dir));
+            }
             if services_sender.send_blocking(services).is_err() {
                 log::warn!("the app went away while it was starting");
             }
