@@ -106,6 +106,7 @@ export function EntranceSoundDialogView({
           {state === 'deleted' && <Text tone="secondary">{ENTRANCE_DELETED}</Text>}
           <SelectField
             label={ENTRANCE_TITLE}
+            labelHidden
             value={selected ?? (state === 'deleted' ? GONE : NONE)}
             placeholder={ENTRANCE_NONE}
             options={options}
