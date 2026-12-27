@@ -369,6 +369,21 @@ async fn an_address_only_this_computer_reaches_shows_no_code_and_leaves_none_ope
     }
 }
 
+/// With no digits there is no number to compare, so the words don't ask for it.
+#[tokio::test(start_paused = true)]
+async fn without_digits_the_body_names_no_number() {
+    let flow = Flow::waiting().await;
+    let mut answer = status("scanned");
+    answer["digits"] = json!(null);
+    flow.answer("link_status", answer);
+    tick().await;
+    assert!(matches!(flow.show(), ShowCodeStep::Scanned { .. }));
+    let body = flow.core().show_code().body;
+    let (asks, warning) = body.split_once('\n').expect("two lines");
+    assert_eq!(asks, "Pixel 8 wants to sign in as you.");
+    assert!(!warning.is_empty());
+}
+
 #[tokio::test(start_paused = true)]
 async fn the_whole_way_waiting_scanned_approved_done() {
     let flow = Flow::scanned().await;

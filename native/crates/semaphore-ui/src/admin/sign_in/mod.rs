@@ -2,7 +2,7 @@
 //! the web page, which "Change in browser" opens. After the web's `SignInSection.tsx`.
 
 use crate::community_settings::common::{loading_rows, settings_page};
-use crate::kit::{Button, Variant, spacing, text};
+use crate::kit::{Button, Switch, Variant, spacing, text};
 use crate::panel::common::error_block;
 use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;
@@ -10,7 +10,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{InstanceAdminCaps, LoadState, SignInSettingsView};
 use semaphore_core::wording::{
-    CHANGE_IN_BROWSER, SIGN_IN_SETTINGS_CAPTION, SIGN_IN_SETTINGS_FAILED,
+    CHANGE_IN_BROWSER, CODE_SWITCH, CODE_SWITCH_HINT, SIGN_IN_SETTINGS_CAPTION,
+    SIGN_IN_SETTINGS_FAILED,
 };
 use semaphore_design::LoungeIcon;
 
@@ -25,6 +26,8 @@ pub enum SignInEvent {
     Open { url: String },
     /// The read failed and the user asked again: `Core::retry_failed`.
     Retry,
+    /// The "Sign in with a code" switch: `Core::update_instance_settings`.
+    SetCodeSignIn(bool),
 }
 
 pub struct SignInPage {
@@ -51,6 +54,23 @@ impl SignInPage {
     pub fn set_view(&mut self, view: SignInSettingsView, cx: &mut Context<Self>) {
         self.view = view;
         cx.notify();
+    }
+
+    /// Its own setting, saved at once. Not there on a server without the feature.
+    fn code_switch(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.view.code_sign_in.map(|on| {
+            Switch::new("sign-in-with-code", CODE_SWITCH, on)
+                .description(CODE_SWITCH_HINT)
+                .disabled(self.view.op.busy)
+                .on_change({
+                    let page = cx.weak_entity();
+                    move |on, _, cx| {
+                        page.update(cx, |_, cx| cx.emit(SignInEvent::SetCodeSignIn(on)))
+                            .ok();
+                    }
+                })
+                .into_any_element()
+        })
     }
 
     fn rows(&self, cx: &App) -> AnyElement {
@@ -127,6 +147,7 @@ impl Render for SignInPage {
                             ),
                         )
                         .child(self.rows(cx))
+                        .children(self.code_switch(cx))
                         .into_any_element()
                 }
             }

@@ -483,7 +483,8 @@ pub const SHOW_CODE_LIFE: &str = "Works for 5 minutes.";
 pub const COPY_CODE: &str = "Copy code";
 pub const SHOW_CODE_REFUSE: &str = "Don't sign in";
 pub const SHOW_CODE_EXPIRED: &str = "This code has expired";
-pub const SHOW_CODE_EXPIRED_BODY: &str = "Codes work for 5 minutes.";
+pub const SHOW_CODE_EXPIRED_BODY: &str =
+    "Codes only work for a few minutes, and a new code replaces the old one.";
 pub const SHOW_NEW_CODE: &str = "Show a new code";
 /// After an approval, when nothing says whether it was used.
 pub const SHOW_CODE_UNKNOWN_BODY: &str = "Check your list of devices.";
