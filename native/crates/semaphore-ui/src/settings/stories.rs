@@ -636,7 +636,8 @@ fn servers_story(
         servers: known
             .into_iter()
             .map(|(status, mark)| {
-                let signed_in = status.state != ServerState::SignedOut;
+                let signed_in =
+                    !matches!(status.state, ServerState::SignedOut | ServerState::TooOld);
                 SettingsServer {
                     id: status.id,
                     mark,
@@ -688,6 +689,15 @@ pub fn stories() -> Vec<Story> {
         }),
         Story::new("settings-servers-appearance", |_, window, cx| {
             servers_story(&[ON, ON], false, Some(SettingsTab::Appearance), window, cx)
+        }),
+        Story::new("settings-servers-too-old", |_, window, cx| {
+            servers_story(
+                &[ON, ServerState::TooOld],
+                false,
+                Some(SettingsTab::Notifications),
+                window,
+                cx,
+            )
         }),
         Story::new("settings-servers-phone-list", |_, window, cx| {
             servers_story(&[ON, ServerState::SignedOut], false, None, window, cx)
