@@ -140,18 +140,6 @@ export function LoginScreen(): JSX.Element {
         </Stack>
       </form>
       )}
-      {settings?.deviceLinkSignIn === true && (
-        <Stack gap="xs">
-          <Button
-            variant="soft"
-            size="lg"
-            fullWidth
-            onClick={() => navigate('/link', { state: returnTo ? { returnTo } : undefined })}
-          >
-            {USE_A_CODE}
-          </Button>
-        </Stack>
-      )}
       {provider && (
         <Stack gap="xs">
           <Button
@@ -161,6 +149,17 @@ export function LoginScreen(): JSX.Element {
             onClick={() => void start(returnTo ?? undefined)}
           >
             {provider.buttonText}
+          </Button>
+        </Stack>
+      )}
+      {settings?.deviceLinkSignIn === true && (
+        <Stack gap="xs">
+          <Button
+            variant="soft"
+            fullWidth
+            onClick={() => navigate('/link', { state: returnTo ? { returnTo } : undefined })}
+          >
+            {USE_A_CODE}
           </Button>
         </Stack>
       )}
