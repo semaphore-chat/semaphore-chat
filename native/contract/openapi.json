@@ -18944,6 +18944,11 @@
             "type": "string",
             "description": "The device's seal key, base64url without padding."
           },
+          "consent": {
+            "type": "string",
+            "nullable": true,
+            "description": "The device's consent to join the current list, base64url without padding."
+          },
           "status": {
             "allOf": [
               {
@@ -18969,6 +18974,7 @@
           "role",
           "signKey",
           "sealKey",
+          "consent",
           "status",
           "sessionId",
           "lastUsedAt"
@@ -18995,7 +19001,7 @@
           },
           "sealed": {
             "type": "boolean",
-            "description": "Whether anything was sealed yet (always false until sealed keys exist)."
+            "description": "Whether a key is sealed to a device on your newest list, that is whether starting over would lose messages."
           }
         },
         "required": [
@@ -19367,10 +19373,18 @@
             "items": {
               "type": "string"
             }
+          },
+          "times": {
+            "description": "When this server stored each of `records`, ISO 8601, in the same order: not when it was\nturned on or off, and not promised to rise. Records are ordered by number, never by these.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": [
-          "records"
+          "records",
+          "times"
         ]
       },
       "PostDmEncryptionDto": {

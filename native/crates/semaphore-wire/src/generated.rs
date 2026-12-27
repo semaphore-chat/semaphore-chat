@@ -4638,6 +4638,9 @@ pub mod types {
     pub struct DmEncryptionDto {
         ///Every on/off record of the DM, base64url, oldest first.
         pub records: ::std::vec::Vec<::std::string::String>,
+        /**When this server stored each of `records`, ISO 8601, in the same order: not when it was
+        turned on or off, and not promised to rise. Records are ordered by number, never by these.*/
+        pub times: ::std::vec::Vec<::std::string::String>,
     }
     ///`DmGroupCreatedPayloadDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
@@ -4826,6 +4829,9 @@ pub mod types {
     ///`EeDeviceDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct EeDeviceDto {
+        ///The device's consent to join the current list, base64url without padding.
+        #[serde(deserialize_with = "::std::option::Option::deserialize", default)]
+        pub consent: ::std::option::Option<::std::string::String>,
         ///The device id (UUID text).
         pub id: ::std::string::String,
         ///When this device was last seen.
@@ -5004,7 +5010,7 @@ pub mod types {
         pub lists: ::std::vec::Vec<EeDeviceListDto>,
         ///The server time in seconds since 1970.
         pub now: i64,
-        ///Whether anything was sealed yet (always false until sealed keys exist).
+        ///Whether a key is sealed to a device on your newest list, that is whether starting over would lose messages.
         pub sealed: bool,
     }
     ///`EeSealedKeyDto`
