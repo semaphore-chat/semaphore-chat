@@ -4826,6 +4826,9 @@ pub mod types {
     ///`EeDeviceDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct EeDeviceDto {
+        ///The device's consent to join the current list, base64url without padding.
+        #[serde(deserialize_with = "::std::option::Option::deserialize", default)]
+        pub consent: ::std::option::Option<::std::string::String>,
         ///The device id (UUID text).
         pub id: ::std::string::String,
         ///When this device was last seen.
