@@ -10,7 +10,7 @@ import { setCodeSignInNotice } from '../../data/codeSignInNotice';
 import * as words from '../../data/deviceLinkWords';
 import { ToastRegion } from '../../kit/display/ToastRegion';
 import { LinkCard } from '../../shell/lounge/auth/LinkScreen';
-import { useCodeSignInToast } from '../../shell/lounge/frame/ShellEffects';
+import { useCodeSignInToast } from '../../shell/lounge/frame/useCodeSignInToast';
 import { colourParams } from '../../theme/generated/colourParams';
 import type { LadleStoryComponent } from '../fixtures/screenStory';
 import { PublicShell } from '../fixtures/PublicShell';
