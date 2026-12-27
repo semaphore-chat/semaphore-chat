@@ -227,7 +227,7 @@ private fun AccountNotices(model: AppModel, notices: AccountNoticeStore, route: 
     val userId = (session as? SessionState.SignedIn)?.me?.id
     signIns[userId]?.let { signIn ->
         NewSignInNotice(
-            message = remember(signIn) { newSignInWarning(signIn.ipAddress) },
+            message = remember(signIn) { newSignInWarning(signIn.ipAddress, signIn.providerLinked) },
             onReview = {
                 notices.dismissSignIn(signIn.userId)
                 model.openSettings()

@@ -302,6 +302,8 @@ data class InvitesPageModel(
     val confirmDelete: InviteRowModel? = null,
     val deleting: Boolean = false,
     val deleteError: String? = null,
+    /** The custom link's card and dialogs; null where the page has none. */
+    val custom: CustomLinkModel? = null,
 )
 
 class InvitesPageActions(
@@ -313,6 +315,7 @@ class InvitesPageActions(
     val onConfirmDelete: () -> Unit = {},
     val onCancelDelete: () -> Unit = {},
     val onRetry: () -> Unit = {},
+    val custom: CustomLinkActions = CustomLinkActions(),
 )
 
 // ----- overview --------------------------------------------------------------------------------

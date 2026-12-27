@@ -48,6 +48,8 @@ import androidx.compose.ui.semantics.contentDataType
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.error
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.ImeAction
@@ -278,6 +280,8 @@ fun TextField(
         if (showNote && note != null) {
             BasicText(
                 text = note,
+                // An error can arrive while focus is elsewhere (a server's answer): TalkBack says it.
+                modifier = if (error != null) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier,
                 style = kitTextStyle(TextVariant.Meta).copy(
                     color = if (error != null) palette.danger else palette.textDim,
                 ),

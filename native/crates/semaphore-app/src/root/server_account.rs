@@ -61,11 +61,12 @@ pub(super) struct ProfilePageOpened {
     pub(super) own: bool,
 }
 
-/// A desktop app signed in to this account: where from, and when.
+/// Another device signed in to this account, or a sign-in provider was connected to it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DesktopSignIn {
     pub ip_address: Option<String>,
     pub at_ms: i64,
+    pub provider_linked: bool,
 }
 
 impl AppRoot {
@@ -174,11 +175,21 @@ impl ServerRoot {
                     | ViewKey::CommunityPermissions { .. },
             } => self.refresh_home(cx),
             CoreEvent::DesktopSignedIn {
-                ip_address, at_ms, ..
+                ip_address,
+                at_ms,
+                provider_linked,
+                ..
             } => {
+                // A later sign-in doesn't replace the warning about a connected provider.
+                let was_linked = self
+                    .account
+                    .desktop_sign_in
+                    .as_ref()
+                    .is_some_and(|shown| shown.provider_linked);
                 self.account.desktop_sign_in = Some(DesktopSignIn {
                     ip_address: ip_address.clone(),
                     at_ms: *at_ms,
+                    provider_linked: *provider_linked || was_linked,
                 });
                 cx.notify();
             }
@@ -1093,7 +1104,10 @@ impl ServerRoot {
         signed_in: &DesktopSignIn,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let message = semaphore_core::wording::new_sign_in(signed_in.ip_address.as_deref());
+        let message = semaphore_core::wording::new_sign_in(
+            signed_in.ip_address.as_deref(),
+            signed_in.provider_linked,
+        );
         let review = cx.entity().downgrade();
         let dismiss = review.clone();
         div()

@@ -113,7 +113,7 @@ sealed interface CoreNotice {
     data class ChannelRemoved(val communityId: String, val channelId: String) : CoreNotice
 
     /** [userId]'s account was signed in to on another device, from [ipAddress] if the server knows it. */
-    data class DesktopSignedIn(val userId: String, val ipAddress: String?, val atMs: Long) : CoreNotice
+    data class DesktopSignedIn(val userId: String, val ipAddress: String?, val atMs: Long, val providerLinked: Boolean) : CoreNotice
 }
 
 /**
@@ -210,6 +210,8 @@ class CoreStore(
     /** Open Permissions pages, by channel: each holds its unsaved preset choice and a save on its way. */
     private val permissionPages = HashMap<String, ChannelPermissionsStore>()
     private val overviews = HashMap<String, CommunityOverviewStore>()
+    /** Guarded by [overviews], and dropped with them. */
+    private val customLinks = HashMap<String, CustomLinkStore>()
     private val memberAdmins = HashMap<String, MembersAdminStore>()
     private val mentionGroupStores = HashMap<String, MentionGroupsStore>()
     private val roleAdmins = HashMap<String, CommunityRolesStore>()
@@ -509,12 +511,21 @@ class CoreStore(
         }
     }
 
+    /** A community's custom link card, kept like its Overview form: see [keepOverviews]. */
+    fun customLink(communityId: String): CustomLinkStore = synchronized(overviews) {
+        customLinks.getOrPut(communityId) { CustomLinkStore(communityId, CoreCustomLink(core), scope) }
+    }
+
     /**
      * Only the communities whose settings are still open ([open], read under the same lock as
      * [communityOverview], so a form made after its route was pushed is never dropped) keep theirs.
      */
     fun keepOverviews(open: () -> Set<String>) {
-        synchronized(overviews) { overviews.keys.retainAll(open()) }
+        synchronized(overviews) {
+            val communities = open()
+            overviews.keys.retainAll(communities)
+            customLinks.keys.retainAll(communities)
+        }
     }
 
     /**
@@ -903,7 +914,7 @@ class CoreStore(
                     CoreNotice.ChannelRemoved(event.communityId, event.channelId),
                 )
                 is CoreEvent.DesktopSignedIn -> noticeFlow.tryEmit(
-                    CoreNotice.DesktopSignedIn(event.userId, event.ipAddress, event.atMs),
+                    CoreNotice.DesktopSignedIn(event.userId, event.ipAddress, event.atMs, event.providerLinked),
                 )
                 // In order, on this one coroutine: a reset and the inserts after it stay in order.
                 is CoreEvent.MessagesChanged ->
@@ -988,6 +999,7 @@ class CoreStore(
         if (session is SessionState.SignedIn) synchronized(pinLists) { pinLists.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(communityAdmins) { communityAdmins.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(overviews) { overviews.values.toList() }.forEach { it.refresh(views, requested) }
+        if (session is SessionState.SignedIn) synchronized(overviews) { customLinks.values.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(callSoundboardLock) { callSoundboardStore }?.refresh(views, requested)
         moderation.refresh(views, requested, signedIn = session is SessionState.SignedIn)
         if (session is SessionState.SignedIn) synchronized(moderationPages) { moderationPages.values.toList() }.forEach { it.refresh(views, requested) }

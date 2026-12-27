@@ -10,6 +10,14 @@ export const E2EE_MAX_LIST_REQUEST_BYTES = 512 * 1024;
 /** Waiting devices a person may have. */
 export const E2EE_MAX_WAITING_DEVICES = 20;
 export const E2EE_GENERATION_AHEAD_SECONDS = 24 * 60 * 60;
+/**
+ * A person can store no further older list, or make a stored one longer, once
+ * they have this many lists or their lists would together pass
+ * E2EE_MAX_ALL_LISTS_BYTES. The count limits new lists only; starting over
+ * always works.
+ */
+export const E2EE_MAX_LISTS = 50;
+export const E2EE_MAX_ALL_LISTS_BYTES = 1024 * 1024;
 export const E2EE_MAX_USERS = 100;
 
 /** A sealed key: suite 1 || enc 32 || ciphertext 48. */

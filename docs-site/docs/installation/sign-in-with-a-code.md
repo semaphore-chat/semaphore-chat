@@ -29,7 +29,7 @@ There is no App Store app. Use Safari, or add the web app to the Home Screen ([i
 - **You started it.** You chose **Show code** on a device you are signed in to, and the phone you are approving is in your hand.
 - **The six digits match.** Both screens show the same six digits. If they differ, or the new device shows no digits, choose **Don't sign in**.
 - **Never approve a code someone else asked you to.** The signed-in device says: "Only approve a phone you're holding. Nobody from Semaphore Chat will ask you to do this." If someone asks you to show the code or approve a sign-in, choose **Don't sign in**.
-- **It signs the new device in to your account.** The dialog says `Pixel 8 wants to sign in as you.` The new device shows "Signed in as" and the account's name when it is in. The account is the one that made the code.
+- **It signs the new device in to your account.** The dialog says `Pixel 8 wants to sign in as you.` The new device shows "Signed in as" and the account's name and username when it is in. The account is the one that made the code.
 - **You can take it back.** Before the new device finishes, choose **Don't sign in** or close the dialog on the signed-in device. After it finishes, sign the phone out under **Settings → Sessions**. The new device is listed there with the name shown on the dialog.
 
 ## For the server's owner
