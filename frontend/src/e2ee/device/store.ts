@@ -73,16 +73,22 @@ const EMPTY: Omit<AccountRecord, 'userId' | 'saves' | 'state'> = {
 
 export class DeviceStore {
   private readonly factory: () => IDBFactory;
+  private readonly timeoutMs: number;
   private db: Promise<IDBDatabase> | null = null;
 
-  constructor(factory: () => IDBFactory = () => indexedDB) {
+  constructor(factory: () => IDBFactory = () => indexedDB, timeoutMs = TIMEOUT_MS) {
     this.factory = factory;
+    this.timeoutMs = timeoutMs;
   }
 
   private open(): Promise<IDBDatabase> {
     if (this.db !== null) return this.db;
     const opening = new Promise<IDBDatabase>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('opening the store timed out')), TIMEOUT_MS);
+      let late = false;
+      const timer = setTimeout(() => {
+        late = true;
+        reject(new Error('opening the store timed out'));
+      }, this.timeoutMs);
       const request = this.factory().open(DB_NAME, DB_VERSION);
       request.onupgradeneeded = () => {
         request.result.createObjectStore(ACCOUNTS, { keyPath: 'userId' });
@@ -90,7 +96,17 @@ export class DeviceStore {
       request.onsuccess = () => {
         clearTimeout(timer);
         const db = request.result;
-        db.onversionchange = () => this.close();
+        // Nobody waits anymore, and an open connection would block a later version
+        if (late) {
+          db.close();
+          return;
+        }
+        // Forgotten, so that the next call opens a new one
+        db.onclose = () => this.forget(opening);
+        db.onversionchange = () => {
+          db.close();
+          this.forget(opening);
+        };
         resolve(db);
       };
       request.onerror = () => {
@@ -105,6 +121,10 @@ export class DeviceStore {
     return opening;
   }
 
+  private forget(opening: Promise<IDBDatabase>): void {
+    if (this.db === opening) this.db = null;
+  }
+
   close(): void {
     const db = this.db;
     this.db = null;
@@ -116,16 +136,42 @@ export class DeviceStore {
     mode: IDBTransactionMode,
     work: (store: IDBObjectStore, abort: (reason: Error) => void) => () => T,
   ): Promise<T> {
-    const db = await this.open();
+    const opening = this.open();
+    const db = await opening;
     return new Promise<T>((resolve, reject) => {
-      const tx = db.transaction(ACCOUNTS, mode);
+      let tx: IDBTransaction;
+      try {
+        tx = db.transaction(ACCOUNTS, mode);
+      } catch (error) {
+        // A connection the browser closed
+        this.forget(opening);
+        reject(error);
+        return;
+      }
       let why: Error | null = null;
+      const timer = setTimeout(() => {
+        why = new Error('the transaction timed out');
+        this.forget(opening);
+        try {
+          tx.abort();
+          db.close();
+        } catch {
+          // Finished or closed already
+        }
+        reject(why);
+      }, this.timeoutMs);
       const result = work(tx.objectStore(ACCOUNTS), (reason) => {
         why = reason;
         tx.abort();
       });
-      tx.oncomplete = () => resolve(result());
-      tx.onabort = () => reject(why ?? tx.error ?? new Error('the transaction was aborted'));
+      tx.oncomplete = () => {
+        clearTimeout(timer);
+        resolve(result());
+      };
+      tx.onabort = () => {
+        clearTimeout(timer);
+        reject(why ?? tx.error ?? new Error('the transaction was aborted'));
+      };
     });
   }
 
@@ -146,7 +192,7 @@ export class DeviceStore {
       return { kind: 'unreadable' };
     }
     if (found === undefined) return { kind: 'none' };
-    return classify(userId, found);
+    return classify(userId, found, this.timeoutMs);
   }
 
   /**
@@ -204,7 +250,23 @@ export class DeviceStore {
   }
 }
 
-async function classify(userId: string, found: unknown): Promise<Loaded> {
+class KeysLate extends Error {}
+
+/** `loadDeviceKeys` with its time limit told apart from keys that are damaged. */
+async function loadKeys(stored: unknown, timeoutMs: number): Promise<DeviceKeys | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new KeysLate()), timeoutMs);
+  });
+  try {
+    // Its own limit is set where it is never reached
+    return await Promise.race([loadDeviceKeys(async () => stored, 2 ** 31 - 1), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function classify(userId: string, found: unknown, timeoutMs: number): Promise<Loaded> {
   const record = found as AccountRecord;
   if (typeof record !== 'object' || record === null) return { kind: 'damaged' };
   const format: unknown = record.format;
@@ -229,9 +291,10 @@ async function classify(userId: string, found: unknown): Promise<Loaded> {
   }
   let keys: DeviceKeys | null;
   try {
-    keys = await loadDeviceKeys(async () => record.keys);
-  } catch {
-    return { kind: 'damaged' };
+    keys = await loadKeys(record.keys, timeoutMs);
+  } catch (error) {
+    // Late says nothing about the keys: tried again
+    return { kind: error instanceof KeysLate ? 'unreadable' : 'damaged' };
   }
   if (
     keys === null ||

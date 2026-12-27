@@ -9,6 +9,7 @@ import type {
   EeDeviceDto,
   RegisterEeDeviceDto,
 } from '../../../api-client/types.gen';
+import { writeEntry } from '../../../e2ee/crypto';
 import type { DeviceApi, Reply } from '../../../e2ee/device/api';
 import { DeviceEngine, type EngineDeps } from '../../../e2ee/device/engine';
 import type { E2eeSnapshot } from '../../../e2ee/device/snapshot';
@@ -269,6 +270,11 @@ export class Browser {
     return engine;
   }
 
+  /** A tab that hangs for good: it can't be stopped. */
+  forget(dead: DeviceEngine): void {
+    this.engines.splice(this.engines.indexOf(dead), 1);
+  }
+
   async close(): Promise<void> {
     await Promise.all(this.engines.splice(0).map((engine) => engine.stop()));
   }
@@ -301,4 +307,53 @@ export async function eventually(pass: () => boolean | Promise<boolean>): Promis
     if (Date.now() > end) throw new Error('did not happen');
     await new Promise((resolve) => setTimeout(resolve, 2));
   }
+}
+
+export const listed = (snapshot: { phase: string }) => snapshot.phase === 'listed';
+export const waiting = (snapshot: { phase: string }) => snapshot.phase === 'waiting';
+
+/** A first device that started the list, and a second that waits for it. */
+export async function pairOf(browser: () => Browser, server: FakeServer) {
+  const first = browser();
+  const sessionA = server.signIn();
+  const a = first.tab(sessionA);
+  await until(a, listed);
+  const second = browser();
+  const sessionB = server.signIn();
+  const b = second.tab(sessionB);
+  await until(b, waiting);
+  await eventually(() => [...server.devices.values()].some((row) => row.status === 'waiting'));
+  a.nudge();
+  const asked = await until(a, (s) => s.waiting.length === 1);
+  return { first, a, sessionA, second, b, sessionB, device: asked.waiting[0].id };
+}
+
+export async function stored(of: Browser) {
+  const loaded = await of.store.load(USER);
+  if (loaded.kind !== 'ok') throw new Error(loaded.kind);
+  return loaded;
+}
+
+/** Makes the first browser's list remove the second one's device; `publish` gives it to the server. */
+export async function removal(server: FakeServer, first: Browser, device: string) {
+  const keys = (await stored(first)).keys!;
+  const list = server.newest()!;
+  const gone = server.devices.get(device)!;
+  const entry = await writeEntry(keys.sign, {
+    kind: 'remove',
+    user: list.user,
+    generation: list.generation,
+    number: list.head.number + 1,
+    previous: list.head.hash,
+    subject: {
+      sign: bytes(gone.signKey) as e2ee.SignKey,
+      seal: bytes(gone.sealKey) as e2ee.SealKey,
+      role: 1,
+    },
+  });
+  return async () => {
+    const next = await e2ee.continueList(list, entry);
+    if ('outcome' in next) throw new Error(next.reason);
+    server.lists.get(USER)!.splice(-1, 1, next);
+  };
 }

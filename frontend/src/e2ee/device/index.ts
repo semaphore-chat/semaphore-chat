@@ -3,6 +3,7 @@
  * what the app and its screens may ask of it.
  */
 import { useSyncExternalStore } from 'react';
+import { logger } from '../../utils/logger';
 import type { Answer } from '../rules';
 import { deviceApi, tokenSession } from './api';
 import { DeviceEngine } from './engine';
@@ -27,6 +28,16 @@ async function persist(): Promise<boolean | null> {
 
 /** Run the engine for this user. Call only while the server has encrypted chats on. */
 export function startE2ee(userId: string): () => void {
+  try {
+    return start(userId);
+  } catch (error) {
+    // The app around it goes on without encrypted chats
+    logger.error('[e2ee] could not start', (error as Error)?.name);
+    return () => {};
+  }
+}
+
+function start(userId: string): () => void {
   const started = new DeviceEngine({
     userId,
     store: new DeviceStore(),
