@@ -196,7 +196,7 @@ export class SoundEvents<Clip> {
       minElapsed: false,
       arrived,
       // Everyone else hears your press even when you don't, so Stop must outlast the badge's minimum.
-      keepMs: own && payload.carrier === 'event' ? MAX_SOUND_MS : BADGE_MIN_MS,
+      keepMs: own && payload.carrier === 'event' ? (payload.entrance ? ENTRANCE_MAX_MS : MAX_SOUND_MS) : BADGE_MIN_MS,
       timer: undefined,
       held: options.held === true,
     };

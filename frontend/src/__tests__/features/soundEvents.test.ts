@@ -399,6 +399,15 @@ describe('entrance sounds during a join', () => {
     expect(output.stop).toHaveBeenCalledWith(payload.playId);
   });
 
+  it('keeps the badge of your own unheard entrance no longer than an entrance lasts', async () => {
+    prefs.volume = 0;
+    events.hold(entrance('me'));
+    await connect();
+    expect(badges()).toHaveLength(1);
+    vi.advanceTimersByTime(ENTRANCE_MAX_MS);
+    expect(badges()).toHaveLength(0);
+  });
+
   it('keeps only entrances, only for the channel being joined', async () => {
     events.hold(sound('bo', { channelId: 'next' }));
     events.hold(entrance('bo', 'elsewhere'));
