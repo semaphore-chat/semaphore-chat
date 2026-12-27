@@ -16,8 +16,9 @@ import type { Observable } from 'rxjs';
 @Injectable()
 export class OpaqueUploadTypeInterceptor implements NestInterceptor {
   intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
-    const { file, body } = context.switchToHttp().getRequest<Request>();
-    const { resourceType } = (body ?? {}) as { resourceType?: unknown };
+    const request = context.switchToHttp().getRequest<Request>();
+    const file = request.file;
+    const { resourceType } = (request.body ?? {}) as { resourceType?: unknown };
     if (file && resourceType === ResourceType.ENCRYPTED_ATTACHMENT) {
       file.mimetype = 'application/octet-stream';
     }
