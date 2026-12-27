@@ -49,11 +49,11 @@ export class SessionTerminatedPayloadDto {
 }
 
 export class DesktopSignInPayloadDto {
-  /** Where the desktop app signed in from, as the server saw it. */
+  /** Where the other device signed in from, as the server saw it. */
   @ApiProperty({ type: String, nullable: true })
   ipAddress: string | null;
 
-  /** When the desktop app signed in. */
+  /** When the other device signed in. */
   @ApiProperty({ type: String, format: 'date-time' })
   signedInAt: string;
 }

@@ -194,9 +194,8 @@ pub enum CoreEvent {
         tag: String,
         read: Option<ReadMark>,
     },
-    /// A desktop app signed in to this account through a browser approval (`desktopSignIn`): warn,
-    /// as the web does, "If this wasn't you, change your password". `ip_address` is the new
-    /// session's, when the server knew it.
+    /// Another device signed in to this account (`desktopSignIn`): warn, as the web does
+    /// (`wording::new_sign_in`). `ip_address` is the new session's, when the server knew it.
     DesktopSignedIn {
         /// Whose session was told: a notice is for this account only.
         user_id: String,

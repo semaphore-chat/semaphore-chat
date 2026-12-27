@@ -90,6 +90,7 @@ import {
   DesktopLoginTokenRequestDto,
 } from './dto/auth-request.dto';
 import { DeviceLoginGrantService } from './device-login-grant.service';
+import { SignInNoticeService } from './sign-in-notice.service';
 import {
   ForgotPasswordRequestDto,
   ResetPasswordRequestDto,
@@ -130,6 +131,7 @@ export class AuthController {
     private readonly deviceLoginGrantService: DeviceLoginGrantService,
     private readonly oidcApprovalService: OidcApprovalService,
     private readonly instanceService: InstanceService,
+    private readonly signInNotices: SignInNoticeService,
   ) {}
 
   @Public()
@@ -149,9 +151,20 @@ export class AuthController {
       throw accountBannedException();
     }
     const deviceInfo = getDeviceInfo(req, client.clientType);
+    const newDevice = await this.signInNotices.isNewDevice(
+      req.user.id,
+      deviceInfo.deviceId,
+    );
     // Refused if a password reset committed since the password was checked
     const { refreshToken, accessToken } =
       await this.authService.issueLoginTokens(req.user, deviceInfo);
+    if (newDevice) {
+      this.signInNotices.announce(
+        req.user.id,
+        deviceInfo.ipAddress,
+        accessToken,
+      );
+    }
 
     return respondWithNewSession(res, client, {
       refreshToken,
@@ -565,7 +578,11 @@ export class AuthController {
         // transaction: a token row's hash never changes, and refreshes and
         // revocations waiting on the user's lock (below) would wait through
         // it too
-        if (!(await this.authService.checkRefreshToken(jti, refreshToken))) {
+        const token = await this.authService.checkRefreshToken(
+          jti,
+          refreshToken,
+        );
+        if (!token) {
           throw new UnauthorizedException('Invalid refresh token');
         }
         session = await this.databaseService.$transaction(async (tx) => {
@@ -579,6 +596,7 @@ export class AuthController {
           const sessionId = await this.authService.deleteRefreshToken(jti, tx);
           return { userId: user.id, sessionId };
         });
+        await this.signInNotices.rememberDevice(user.id, token.deviceId);
       } catch {
         // Token may be expired or invalid — still clear the cookie
         this.logger.debug(

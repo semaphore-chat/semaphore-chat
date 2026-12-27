@@ -80,7 +80,7 @@ export class SessionRevocationHandler {
     }
   }
 
-  /** Tell the user's connected sessions that a desktop app just signed in. */
+  /** Tell the user's connected sessions that another device just signed in. */
   @OnEvent(RoomEvents.AUTH_DESKTOP_SIGN_IN)
   onDesktopSignIn({
     userId,

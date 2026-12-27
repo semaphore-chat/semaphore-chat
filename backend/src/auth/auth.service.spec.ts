@@ -175,6 +175,19 @@ describe('AuthService', () => {
       ).rejects.toMatchObject({ status: 429 });
     });
 
+    it('checks no more than the limit of tries sent at once', async () => {
+      mockBcrypt.compare.mockClear();
+
+      const results = await Promise.allSettled(
+        Array.from({ length: LOGIN_FAILURE_LIMIT + 5 }, () =>
+          limited.validateUser('owner', 'guess', ATTACKER),
+        ),
+      );
+
+      expect(results.filter((r) => r.status === 'rejected')).toHaveLength(5);
+      expect(bcrypt.compare).toHaveBeenCalledTimes(LOGIN_FAILURE_LIMIT);
+    });
+
     it("clears the client's count on a successful sign-in", async () => {
       await failFrom(OWNER_IP, LOGIN_FAILURE_LIMIT - 1);
       await limited.validateUser('owner', 'right', OWNER_IP);

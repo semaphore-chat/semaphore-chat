@@ -46,6 +46,7 @@ import {
   OidcSettingsService,
 } from './oidc-settings.service';
 import { OidcLinkAlertService } from './oidc-link-alert.service';
+import { SignInNoticeService } from '@/auth/sign-in-notice.service';
 import { OidcAdminClaimService } from './oidc-admin-claim.service';
 import { OidcPictureService } from './oidc-picture.service';
 import {
@@ -156,6 +157,7 @@ export class OidcSignInService {
     private readonly adminClaims: OidcAdminClaimService,
     private readonly pictures: OidcPictureService,
     private readonly alerts: OidcLinkAlertService,
+    private readonly signInNotices: SignInNoticeService,
   ) {}
 
   async start({
@@ -514,6 +516,8 @@ export class OidcSignInService {
         return this.signIn(flowId, 'busy', user, device, {
           identityId,
           adminClaim: identity.adminClaim,
+          // The new link was announced above
+          told: true,
         });
       },
     );
@@ -551,17 +555,31 @@ export class OidcSignInService {
     from: 'resolved' | 'busy',
     user: User | UserEntity,
     device: DeviceInfo,
-    { identityId, adminClaim }: { identityId: string; adminClaim?: string },
+    {
+      identityId,
+      adminClaim,
+      told = false,
+    }: { identityId: string; adminClaim?: string; told?: boolean },
   ): Promise<SessionTokens> {
     // Before the session: a role that could not be taken away fails the sign-in
     if (adminClaim === 'user') {
       await this.adminClaims.apply(user, adminClaim);
     }
+    const newDevice =
+      !told &&
+      (await this.signInNotices.isNewDevice(user.id, device.deviceId));
     const tokens = await this.authService.issueLoginTokens(
       new UserEntity(user),
       device,
       { identityId },
     );
+    if (newDevice) {
+      this.signInNotices.announce(
+        user.id,
+        device.ipAddress,
+        tokens.accessToken,
+      );
+    }
     // Only for a sign-in that wasn't refused. The session exists by now, so a
     // role that could not be given waits for the next sign-in.
     if (adminClaim === 'admin') {

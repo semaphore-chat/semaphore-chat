@@ -14,6 +14,7 @@ import { WsAuthService } from './ws-auth.service';
 import { PasswordResetService } from './password-reset.service';
 import { RefreshTokenGraceService } from './refresh-token-grace.service';
 import { DeviceLoginGrantService } from './device-login-grant.service';
+import { SignInNoticeService } from './sign-in-notice.service';
 import { DeviceLinkController } from './device-link.controller';
 import { DeviceLinkService } from './device-link.service';
 import { RolesModule } from '@/roles/roles.module';
@@ -53,6 +54,7 @@ import { WsJwtAuthGuard } from './ws-jwt-auth.guard';
     PasswordResetService,
     RefreshTokenGraceService,
     DeviceLoginGrantService,
+    SignInNoticeService,
     DeviceLinkService,
     RbacGuard,
     WsAuthService,
@@ -60,6 +62,7 @@ import { WsJwtAuthGuard } from './ws-jwt-auth.guard';
   ],
   exports: [
     AuthService,
+    SignInNoticeService,
     JwtStrategy,
     JwtModule,
     TokenRevocationModule,

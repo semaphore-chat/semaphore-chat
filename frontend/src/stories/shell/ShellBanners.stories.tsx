@@ -16,7 +16,7 @@ const noop = () => undefined;
 
 const incomingCall: ShellBannersModel['incomingCall'] = { callerName: 'pri', groupName: 'pri', onJoin: noop, onDecline: noop };
 const signIn: ShellBannersModel['signIn'] = {
-  message: "Your account was signed in to on another device. If this wasn't you, change your password.",
+  message: "Your account was signed in to on another device. If this wasn't you, sign it out in Settings > Sessions. Then change your password if you can.",
   onDismiss: noop,
 };
 const webUpdate: ShellBannersModel['webUpdate'] = { onReload: noop };
