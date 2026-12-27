@@ -5,6 +5,8 @@
 mod common;
 #[path = "e2ee/devices.rs"]
 mod devices;
+#[path = "e2ee/edges.rs"]
+mod edges;
 
 use async_trait::async_trait;
 use common::e2ee::*;
@@ -34,6 +36,12 @@ struct Disk {
     fail_removed_after: Option<u32>,
     locked: bool,
     opened: u32,
+    /// Secret deletes that are still to fail, and to never answer.
+    fail_deletes: u32,
+    hang_deletes: u32,
+    /// How long deleting the secret takes.
+    slow_delete: u64,
+    secret_writes: u32,
     secret_reads: u32,
     /// Every pair ever written to the secret store.
     pairs: HashSet<String>,
@@ -45,6 +53,8 @@ struct Store {
     journal: Journal,
     /// While true, the secret store answers no read: an unlock prompt left open.
     prompt: Arc<watch::Sender<bool>>,
+    /// While true, writing the secret does not end.
+    slow_write: Arc<watch::Sender<bool>>,
 }
 
 impl Store {
@@ -53,6 +63,7 @@ impl Store {
             disk: Arc::default(),
             journal: server.journal.clone(),
             prompt: Arc::new(watch::Sender::new(false)),
+            slow_write: Arc::new(watch::Sender::new(false)),
         }
     }
 
@@ -177,6 +188,9 @@ impl E2eeAccountStore for Opened {
     }
 
     async fn write_secret(&self, text: String) -> Result<(), StoreError> {
+        self.store.disk().secret_writes += 1;
+        let mut slow = self.store.slow_write.subscribe();
+        slow.wait_for(|slow| !slow).await.unwrap();
         {
             let mut disk = self.store.disk();
             let pairs: Vec<String> = text
@@ -193,6 +207,20 @@ impl E2eeAccountStore for Opened {
     }
 
     async fn delete_secret(&self) -> Result<(), StoreError> {
+        let (hang, slow) = {
+            let mut disk = self.store.disk();
+            if disk.fail_deletes > 0 {
+                disk.fail_deletes -= 1;
+                return Err(StoreError::Failed);
+            }
+            let hang = disk.hang_deletes > 0;
+            disk.hang_deletes = disk.hang_deletes.saturating_sub(1);
+            (hang, disk.slow_delete)
+        };
+        if hang {
+            std::future::pending::<()>().await;
+        }
+        sleep(Duration::from_millis(slow)).await;
         self.store.disk().secrets.remove(&self.key);
         self.store.log("secret.delete");
         Ok(())
@@ -474,6 +502,9 @@ async fn a_new_session_registers_again_also_past_a_lost_answer() {
     let phone = Phone::start(&server, &store, SID2).await;
     settled(&phone).await;
     assert_eq!(server.count("register"), before + 2);
+    // With its consent to the list, for a server that has lost the device.
+    let registered = server.rows.lock().unwrap().registered.clone();
+    assert!(registered.last().unwrap()["consent"].is_string());
     assert_eq!(store.file().unwrap()["registered"]["session"], SID2);
 }
 

@@ -16,9 +16,14 @@ use semaphore_e2ee::{
 use semaphore_wire::types as wire;
 use serde_json::json;
 
-use super::{Answered, Refusal, RetryKey, Run, answered, newest_own, refusal, user_id};
+use super::{
+    Answered, Refusal, RetryKey, Run, answered, device_todo, newest_own, refusal, user_id,
+};
 use crate::backend::E2eeCallError;
 use crate::model::{E2eeAsk, E2eeWaiting};
+
+/// How many pauses a removal of this device is given.
+const REMOVAL_PAUSES: usize = 3;
 
 /// A device that waits, with a consent that fits my list.
 pub(super) struct Waiting {
@@ -228,6 +233,7 @@ impl Run<'_> {
             if !held {
                 continue;
             }
+            self.reading = Some(user.clone());
             let (backend, session) = (self.backend.clone(), self.key.session.clone());
             self.server = Some(Box::pin(async move {
                 let call = backend.e2ee_controller_get_lists(&session, Some(vec![id]));
@@ -336,6 +342,10 @@ impl Run<'_> {
             self.change(gone("list")).await;
             return;
         };
+        if self.suspended() {
+            return;
+        }
+        self.sent.insert(device.to_owned());
         let (backend, session) = (self.backend.clone(), self.key.session.clone());
         let user = self.who.user().to_owned();
         self.server = Some(Box::pin(async move {
@@ -346,6 +356,19 @@ impl Run<'_> {
     }
 
     pub(super) async fn added(&mut self, task: u64, result: Result<(), E2eeCallError>) {
+        // Refused outright, so not taken. A conflict may be an earlier try of this entry.
+        if let Err(E2eeCallError::Failed {
+            status: Some(400..=499),
+            code,
+        }) = &result
+            && code.as_deref() != Some("CONFLICT")
+            && let Some(Action::AddEntry { device }) = device_todo(&self.device)
+                .iter()
+                .find(|found| found.id == task)
+                .map(|found| &found.action)
+        {
+            self.sent.remove(device);
+        }
         match result {
             Err(E2eeCallError::Failed { code, .. }) if code.as_deref() == Some("CONFLICT") => {}
             Err(error) => return self.refused(task, &error).await,
@@ -375,33 +398,19 @@ impl Run<'_> {
         if !self.synced(me).await || !self.has_task(task) {
             return;
         }
-        let Some(list) = self.own_list() else {
+        if self.own_list().is_none() {
             self.need_sync = true;
             self.retries.fail(RetryKey::Task(task));
             return;
-        };
-        let Some(held) = &self.device else {
-            return;
-        };
-        let (Some(keys), Some(receiver)) = (held.keys(), id_of(device)) else {
-            return;
-        };
-        let written = write_note(
-            &mut |out: &mut [u8]| getrandom::fill(out).expect("the system's random source"),
-            &keys.signing_key(),
-            list,
-            DeviceId::new(receiver),
-            &handover(held.state.note()),
-        );
-        let body = written.ok().and_then(|note| {
-            serde_json::from_value::<wire::PutEeHandoverDto>(json!({ "note": base64url(&note) }))
-                .ok()
-        });
-        let Some(body) = body else {
+        }
+        let Some(body) = self.note_body(device) else {
             let why = "note".to_owned();
             self.change(Event::Failed { id: task, why }).await;
             return;
         };
+        if self.suspended() {
+            return;
+        }
         let (backend, session) = (self.backend.clone(), self.key.session.clone());
         let device = device.to_owned();
         self.server = Some(Box::pin(async move {
@@ -409,6 +418,22 @@ impl Run<'_> {
             let result = answered(call).await.map(drop);
             Answered::Noted { task, result }
         }));
+    }
+
+    /// The note for `device` as the request that stores it. `None` without the list, the keys
+    /// or an id.
+    pub(super) fn note_body(&self, device: &str) -> Option<wire::PutEeHandoverDto> {
+        let list = self.own_list()?;
+        let held = self.device.as_ref()?;
+        let (keys, receiver) = (held.keys()?, id_of(device)?);
+        let written = write_note(
+            &mut |out: &mut [u8]| getrandom::fill(out).expect("the system's random source"),
+            &keys.signing_key(),
+            list,
+            DeviceId::new(receiver),
+            &handover(held.state.note()),
+        );
+        serde_json::from_value(json!({ "note": base64url(&written.ok()?) })).ok()
     }
 
     pub(super) async fn noted(&mut self, task: u64, result: Result<(), E2eeCallError>) {
@@ -532,6 +557,7 @@ impl Run<'_> {
             .zip(self.device.as_ref().and_then(|device| device.keys()))
             .and_then(|(list, keys)| removal(list, &keys.signing_key()));
         match body {
+            Some(_) if self.suspended() => {}
             Some(body) => {
                 let (backend, session) = (self.backend.clone(), self.key.session.clone());
                 let user = self.who.user().to_owned();
@@ -546,9 +572,15 @@ impl Run<'_> {
         }
     }
 
-    /// The keys are to go also when the server can't be told: only a conflict is tried again.
+    /// The keys are to go also when the server can't be told: a conflict and a lost answer are
+    /// tried again after the first pauses, anything else not at all.
     pub(super) async fn not_removed(&mut self, task: u64, error: &E2eeCallError) {
-        if matches!(refusal(error), Refusal::Failed(ref code) if code == "CONFLICT") {
+        let passing = match refusal(error) {
+            Refusal::Retry => true,
+            Refusal::Failed(code) => code == "CONFLICT",
+            Refusal::Off => false,
+        };
+        if passing && self.retries.tries(RetryKey::Task(task)) < REMOVAL_PAUSES {
             self.retries.fail(RetryKey::Task(task));
         } else {
             let why = "unreachable".to_owned();

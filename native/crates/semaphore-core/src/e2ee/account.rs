@@ -583,9 +583,23 @@ pub enum Refused {
     OtherKeys,
 }
 
+/// Whether `device` is the state's own and is known to have been on no list: lists of mine are
+/// held, and none names it.
+fn never_listed(state: &State, device: &str) -> bool {
+    device == state.own().device
+        && state.person(&state.own().user).is_some_and(|person| {
+            !person.lists.is_empty()
+                && !person
+                    .lists
+                    .iter()
+                    .any(|list| list.entries.iter().any(|entry| entry.device == device))
+        })
+}
+
 /// New keys: the first ones (`current` is `None`, only after [`Opening::MakeKeys`]), or new ones
-/// for the loaded state. `keep_old` keeps the seal key of every pair and old key in the secret,
-/// for reading.
+/// for the loaded state. `keep_old` keeps, for reading, the old keys and the seal key of every
+/// pair in the secret, but not of the state's own device if it has been on no list: nothing is
+/// sealed to it.
 pub fn new_keys(
     who: &Account,
     current: Option<&Device>,
@@ -602,7 +616,9 @@ pub fn new_keys(
     if keep_old {
         for pair in secret.iter().flat_map(|secret| &secret.pairs) {
             let id = pair.signing_key().id();
-            if !old.iter().any(|key| key.device == id) {
+            if !current.is_some_and(|device| never_listed(&device.state, &pair.device()))
+                && !old.iter().any(|key| key.device == id)
+            {
                 old.push(OldKey {
                     device: id,
                     seal: pair.seal.clone(),

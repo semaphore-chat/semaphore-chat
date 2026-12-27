@@ -15,7 +15,7 @@
 //!
 //! Never logged: keys, the state, ids, names.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::future::{Future, pending, poll_fn};
 use std::pin::Pin;
 use std::sync::Arc;
@@ -42,6 +42,8 @@ use crate::model::{E2eeDevice, E2eePhase, E2eeStopped, E2eeUnavailable, E2eeView
 const PAUSES: [u64; 6] = [1, 2, 5, 15, 60, 300];
 /// The longest one call to the server may take.
 const CALL_LIMIT: Duration = Duration::from_secs(45);
+/// The longest a sign-out under way is waited for once its session is gone.
+const LEAVE_LIMIT: Duration = Duration::from_secs(30);
 
 mod devices;
 mod taps;
@@ -95,12 +97,17 @@ impl Retries {
         self.0.remove(&key);
     }
 
-    fn next(&self) -> Option<Instant> {
-        let now = Instant::now();
+    fn tries(&self, key: RetryKey) -> usize {
+        self.0.get(&key).map_or(0, |(tries, _)| *tries)
+    }
+
+    /// The first retry due after `began`, read before the work that looked for due ones: one
+    /// that fell due during that work is not passed over.
+    fn next(&self, began: Instant) -> Option<Instant> {
         self.0
             .values()
             .filter_map(|(_, due)| *due)
-            .filter(|due| *due > now)
+            .filter(|due| *due > began)
             .min()
     }
 }
@@ -272,6 +279,7 @@ impl Answered {
 enum Kept {
     Secret(Result<Option<String>, StoreError>),
     Written(Result<Option<Box<Device>>, ExecuteError>),
+    Tidied(Result<(), ExecuteError>),
 }
 
 async fn answered<T>(
@@ -357,7 +365,6 @@ fn mark(list: &List) -> Option<String> {
     Some(base64url(hash.as_bytes()))
 }
 
-/// One account's run.
 /// While this lives, taps reach the run.
 struct TapWay<'a>(&'a Core);
 
@@ -370,10 +377,14 @@ impl<'a> TapWay<'a> {
 
 impl Drop for TapWay<'_> {
     fn drop(&mut self) {
-        self.0.read(|state| state.e2ee.set_taps(None));
+        self.0.read(|state| {
+            state.e2ee.set_taps(None);
+            state.e2ee.set_leaving(false);
+        });
     }
 }
 
+/// One account's run.
 struct Run<'a> {
     core: &'a Core,
     backend: Arc<dyn Backend>,
@@ -401,6 +412,8 @@ struct Run<'a> {
     lists: Vec<List>,
     /// The session of each of my devices, as the server last said.
     sessions: HashMap<String, Option<String>>,
+    /// My own list could not be read in the newest reading.
+    bad_list: bool,
     /// The newest reading of my devices: those waiting, and the server's `sealed`.
     waiting: Vec<Waiting>,
     sealed: bool,
@@ -411,9 +424,13 @@ struct Run<'a> {
     need_sessions: bool,
     /// The consent each yes was given for.
     shown: HashMap<String, String>,
+    /// Devices whose entry was sent and may have been taken.
+    sent: HashSet<String>,
     /// Other users whose lists are to be read again, and those where that did not work.
     others: BTreeSet<String>,
     unread: BTreeSet<String>,
+    /// The user whose lists are being read: one of `others` until the answer is stored.
+    reading: Option<String>,
     /// A start-over's tap is under way, so reading the server does not end it.
     starting_over: bool,
     need_sync: bool,
@@ -428,6 +445,7 @@ struct Run<'a> {
 impl Run<'_> {
     async fn run(mut self) {
         while !self.off {
+            let began = Instant::now();
             let counts = *self.signals.borrow_and_update();
             if counts.nudges != self.nudges {
                 self.nudges = counts.nudges;
@@ -458,7 +476,7 @@ impl Run<'_> {
             if self.off {
                 break;
             }
-            let next = self.retries.next();
+            let next = self.retries.next(began);
             tokio::select! {
                 brought = finished(&mut self.server) => self.apply_answer(brought).await,
                 brought = finished(&mut self.secret) => self.apply_kept(brought).await,
@@ -483,8 +501,14 @@ impl Run<'_> {
         self.waiting.clear();
         self.live = None;
         self.need_sessions = false;
-        self.server = None;
+        self.drop_call();
         self.secret = None;
+    }
+
+    /// Drops the call under way. Lists it was reading are still to be read.
+    fn drop_call(&mut self) -> bool {
+        self.others.extend(self.reading.take());
+        self.server.take().is_some()
     }
 
     fn write_failed(&mut self, error: ExecuteError) {
@@ -537,6 +561,21 @@ impl Run<'_> {
         self.secret = Some(Box::pin(async move {
             Kept::Written(execute(&*store, plan).await.map(|d| d.map(Box::new)))
         }));
+    }
+
+    /// Writes a plan that changes only the secret, whose outcome is in memory already.
+    fn tidy_secret(&mut self, plan: Plan) {
+        let store = self.store.clone();
+        self.secret = Some(Box::pin(async move {
+            Kept::Tidied(execute(&*store, plan).await.map(drop))
+        }));
+    }
+
+    /// Whether new keys that keep the old ones can be stored.
+    fn can_keep_old_keys(&self) -> bool {
+        Pair::random().is_ok_and(|pair| {
+            account::new_keys(&self.who, self.device.as_ref(), pair, true).is_ok()
+        })
     }
 
     fn make_keys(&mut self, keep_old: bool) {
@@ -604,8 +643,17 @@ impl Run<'_> {
             }
             Opening::Open(plan) => {
                 self.held = None;
+                let only_tidies = plan
+                    .steps
+                    .iter()
+                    .all(|step| matches!(step.write, account::Write::Secret(_)));
                 if plan.steps.is_empty() {
                     self.adopt(plan.then);
+                } else if only_tidies {
+                    // Taken at once: what the server says while the secret store writes is
+                    // stored on this state, not on one from before it.
+                    self.adopt(plan.then.clone());
+                    self.tidy_secret(*plan);
                 } else {
                     self.write_keys(*plan);
                 }
@@ -646,6 +694,8 @@ impl Run<'_> {
         match kept {
             Kept::Secret(secret) => self.opened(secret).await,
             Kept::Written(Ok(device)) => self.adopt(device.map(|device| *device)),
+            Kept::Tidied(Ok(())) => {}
+            Kept::Tidied(Err(error)) => self.write_failed(error),
             Kept::Written(Err(error)) => self.write_failed(error),
         }
     }
@@ -969,9 +1019,12 @@ impl Run<'_> {
             Answered::Sessions(result) => self.read_sessions(result),
             Answered::Other { user, result } => match result {
                 Ok(rows) => {
+                    // A write that fails puts the user back among those to read.
                     self.listed(None, user, rows).await;
+                    self.reading = None;
                 }
                 Err(_) => {
+                    self.reading = None;
                     self.unread.insert(user);
                 }
             },
@@ -1143,12 +1196,14 @@ impl Run<'_> {
             .collect();
         let stored = match read_lists(&user, &rows).await {
             Err(too_new) => {
+                self.bad_list = true;
                 self.lists.clear();
                 self.sessions.clear();
                 self.change(Event::BadList { user, too_new }).await
             }
             Ok(lists) => {
                 let facts = lists.iter().map(ListFact::of).collect();
+                self.bad_list = false;
                 self.lists = lists;
                 self.sessions = me
                     .devices
@@ -1183,6 +1238,15 @@ impl Run<'_> {
             .is_some_and(|device| device.state.own().starting.is_some());
         if starting && !self.starting_over {
             self.change(Event::CancelStartOver).await;
+            // Keys asked for only for this start, which can't be stored, would be waited for
+            // by everything else.
+            if let Some(task) = self.task_where(|a| *a == Action::NewKeys { keep_old: true })
+                && !self.can_keep_old_keys()
+            {
+                self.problem = None;
+                self.retries.done(RetryKey::Open);
+                self.done(task.id).await;
+            }
         }
     }
 
@@ -1322,7 +1386,10 @@ impl Core {
                 Some(key) => {
                     tokio::select! {
                         () = self.e2ee_session_run(&backend, &store, &key, &mut ended) => {}
-                        () = self.e2ee_gone(&backend, &key) => {}
+                        () = async {
+                            self.e2ee_gone(&backend, &key).await;
+                            self.e2ee_left().await;
+                        } => {}
                     }
                     self.publish_e2ee(key.epoch, E2eeView::default());
                 }
@@ -1366,6 +1433,31 @@ impl Core {
         }
     }
 
+    /// A sign-out that has told the server goes on without the session, which the server ends
+    /// for it: what is left needs only the store. Not when the core is shut down.
+    async fn e2ee_left(&self) {
+        let (mut leaving, mut signals) =
+            self.read(|state| (state.e2ee.leaving(), state.e2ee.wake.subscribe()));
+        let done = async {
+            loop {
+                signals.borrow_and_update();
+                if !*leaving.borrow_and_update() || self.read(|state| state.shutdown) {
+                    return;
+                }
+                tokio::select! {
+                    changed = leaving.changed() => if changed.is_err() {
+                        return;
+                    },
+                    changed = signals.changed() => if changed.is_err() {
+                        return;
+                    },
+                }
+            }
+        };
+        // A limit, so that another session's run is not kept waiting.
+        let _ = timeout(LEAVE_LIMIT, done).await;
+    }
+
     /// One session: the server's setting is read beside the account's run, which goes on only
     /// while the setting is on.
     async fn e2ee_session_run(
@@ -1388,6 +1480,7 @@ impl Core {
         let mut retries = Retries::default();
         let mut read_at = None;
         loop {
+            let began = Instant::now();
             let reconnects = signals.borrow_and_update().reconnects;
             let suspended = self.read(|state| state.connection == ConnectionState::Suspended);
             let new = read_at != Some(reconnects);
@@ -1410,7 +1503,7 @@ impl Core {
                 }
                 continue;
             }
-            let next = retries.next();
+            let next = retries.next(began);
             tokio::select! {
                 changed = signals.changed() => if changed.is_err() {
                     return;
@@ -1467,6 +1560,7 @@ impl Core {
         let mut retries = Retries::default();
         let mut nudges = signals.borrow().nudges;
         let account = loop {
+            let began = Instant::now();
             let now = signals.borrow_and_update().nudges;
             if now != nudges {
                 nudges = now;
@@ -1487,7 +1581,7 @@ impl Core {
                     },
                 );
             }
-            let next = retries.next();
+            let next = retries.next(began);
             tokio::select! {
                 changed = signals.changed() => if changed.is_err() {
                     return;
@@ -1507,8 +1601,11 @@ impl Core {
             live: None,
             need_sessions: false,
             shown: HashMap::new(),
+            sent: HashSet::new(),
             others: BTreeSet::new(),
             unread: BTreeSet::new(),
+            reading: None,
+            bad_list: false,
             starting_over: false,
             core: self,
             backend: backend.clone(),
@@ -1534,5 +1631,20 @@ impl Core {
         }
         .run()
         .await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_retry_that_falls_due_during_the_work_is_still_waited_for() {
+        let mut retries = Retries::default();
+        retries.fail(RetryKey::Sync);
+        let began = Instant::now();
+        tokio::time::advance(Duration::from_secs(2)).await;
+        assert!(retries.next(began).is_some_and(|due| due <= Instant::now()));
+        assert_eq!(retries.next(Instant::now()), None);
     }
 }

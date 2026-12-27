@@ -6,13 +6,13 @@
 use std::time::Duration;
 
 use semaphore_e2ee::rules::{Action, Answer, Ask, Event, Status};
-use semaphore_e2ee::{List, Role, SignKey, base64url, device_id};
+use semaphore_e2ee::{List, Role, SignKey, SigningKey, base64url, device_id};
 use semaphore_wire::types as wire;
 use tokio::time::{Instant, timeout};
 use zeroize::Zeroizing;
 
 use super::devices::{removal, row_of, sessions_of};
-use super::{Run, finished, user_id};
+use super::{Run, finished, newest_own, read_lists, user_id};
 use crate::backend::E2eeCallError;
 use crate::e2ee::account;
 use crate::e2ee::tap::{Claim, Tap, Tapped};
@@ -46,6 +46,29 @@ fn is_conflict(error: &E2eeCallError) -> bool {
     matches!(error, E2eeCallError::Failed { code, .. } if code.as_deref() == Some("CONFLICT"))
 }
 
+/// The session ended before the answer could be read.
+fn session_over(error: &E2eeCallError) -> bool {
+    matches!(
+        error,
+        E2eeCallError::SessionChanged
+            | E2eeCallError::Failed {
+                status: Some(401),
+                ..
+            }
+    )
+}
+
+/// No answer, or one that does not say whether the request was carried out.
+fn maybe_taken(error: &E2eeCallError) -> bool {
+    matches!(
+        error,
+        E2eeCallError::Failed {
+            status: None | Some(500..),
+            ..
+        }
+    )
+}
+
 impl Run<'_> {
     pub(super) async fn tapped(&mut self, tapped: Tapped) {
         let Tapped { tap, claim, answer } = tapped;
@@ -65,41 +88,50 @@ impl Run<'_> {
         // The screens have what the tap did before it is answered.
         self.publish();
         let _ = answer.send(result);
+        self.core.read(|state| state.e2ee.set_leaving(false));
     }
 
     fn status(&self) -> Option<Status> {
         self.device.as_ref().map(|device| device.state.own().status)
     }
 
-    fn suspended(&self) -> bool {
+    pub(super) fn suspended(&self) -> bool {
         self.core
             .read(|state| state.connection == ConnectionState::Suspended)
     }
 
     /// Gives up the call under way, which counts as one whose answer was lost.
     fn interrupt(&mut self) {
-        if self.server.take().is_some() {
+        if self.drop_call() {
             self.need_sync = true;
         }
     }
 
-    /// Reads my devices and lists now, and stores what they say.
-    async fn read_me(&mut self, limit: Duration) -> bool {
+    /// Reads my devices and lists now, and stores what they say. `Err` says whether that was
+    /// because the session is over.
+    async fn read_me(&mut self, limit: Duration) -> Result<(), bool> {
         if self.suspended() || self.device.is_none() {
-            return false;
+            return Err(false);
         }
         self.interrupt();
         let call = self.backend.e2ee_controller_get_me(&self.key.session);
-        let Ok(me) = within(limit, call).await else {
-            self.need_sync = true;
-            return false;
+        let me = match within(limit, call).await {
+            Ok(me) => me,
+            Err(error) => {
+                self.need_sync = true;
+                return Err(session_over(&error));
+            }
         };
         self.need_sync = false;
-        self.synced(me).await
+        if self.synced(me).await {
+            Ok(())
+        } else {
+            Err(false)
+        }
     }
 
     async fn yes(&mut self, device: String, seen: &str, older: bool, claim: &Claim) -> E2eeAnswer {
-        if !self.keys_usable() || !self.read_me(TAP_CALL).await {
+        if !self.keys_usable() || self.read_me(TAP_CALL).await.is_err() {
             return E2eeAnswer::Failed;
         }
         let call = self.backend.e2ee_sessions(&self.key.session);
@@ -143,7 +175,14 @@ impl Run<'_> {
     }
 
     async fn no(&mut self, device: String, claim: &Claim) -> E2eeAnswer {
-        if self.device.is_none() || !claim.claim() {
+        if self.device.is_none() {
+            return E2eeAnswer::Failed;
+        }
+        // Ending the session would not take it off the list.
+        if self.on_list(&device) || self.entry_under_way(&device) {
+            return E2eeAnswer::Stale;
+        }
+        if !claim.claim() {
             return E2eeAnswer::Failed;
         }
         if self.change(Event::TapNo { device }).await {
@@ -151,6 +190,22 @@ impl Run<'_> {
         } else {
             E2eeAnswer::Failed
         }
+    }
+
+    fn on_list(&self, device: &str) -> bool {
+        self.device
+            .as_ref()
+            .and_then(|held| newest_own(&held.state))
+            .and_then(|list| list.entries.iter().rev().find(|e| e.device == device))
+            .is_some_and(|entry| entry.kind != semaphore_e2ee::Kind::Remove)
+    }
+
+    fn entry_under_way(&self, device: &str) -> bool {
+        self.sent.contains(device)
+            && self
+                .device
+                .as_ref()
+                .is_some_and(|held| held.state.own().adding.contains_key(device))
     }
 
     // Signing out
@@ -168,6 +223,10 @@ impl Run<'_> {
     }
 
     async fn sign_out(&mut self, choice: E2eeSignOut, claim: &Claim) -> E2eeAnswer {
+        // Done already: what is left is ending the session.
+        if self.ended.as_ref() == Some(&self.key.session.session) {
+            return E2eeAnswer::Taken;
+        }
         match choice {
             E2eeSignOut::Keep => E2eeAnswer::Taken,
             E2eeSignOut::Ask => self.sign_out_asking(claim).await,
@@ -175,25 +234,29 @@ impl Run<'_> {
         }
     }
 
-    /// Decides on a list read now; a conflict means reading again and deciding again, once.
+    /// Decides on a list and sessions read now; a conflict means reading again and deciding
+    /// again, once. The keys go only when the server has taken this device off its list, or
+    /// may have: another device that is signed in stays on it then.
     async fn sign_out_asking(&mut self, claim: &Claim) -> E2eeAnswer {
         let deadline = Instant::now() + SIGN_OUT_SERVER;
         let left = || SIGN_OUT_CALL.min(deadline.saturating_duration_since(Instant::now()));
+        // A removal was sent and its answer did not come.
+        let mut unanswered = false;
         for _ in 0..2 {
             if self.status() == Some(Status::Removed) {
                 break;
             }
-            if !self.read_me(left()).await {
-                return E2eeAnswer::KeptKeys;
+            match self.read_me(left()).await {
+                Ok(()) => {}
+                // The server ends the session of a device it takes off the list.
+                Err(true) if unanswered => return self.leave(claim, true).await,
+                Err(_) => return E2eeAnswer::KeptKeys,
             }
             let Some(status) = self.status() else {
                 return E2eeAnswer::KeptKeys;
             };
             if status == Status::Removed {
                 break;
-            }
-            if self.history_to_send() {
-                return E2eeAnswer::SendingHistory;
             }
             // A stopped device asks first.
             if status == Status::Stopped {
@@ -203,6 +266,10 @@ impl Run<'_> {
                 return E2eeAnswer::KeptKeys;
             }
             if status != Status::Listed {
+                // A list that can't be read may be one that let this device in.
+                if self.bad_list {
+                    return E2eeAnswer::KeptKeys;
+                }
                 if self
                     .device
                     .as_ref()
@@ -210,32 +277,44 @@ impl Run<'_> {
                 {
                     return E2eeAnswer::LastDevice;
                 }
-                return self.leave(claim).await;
+                return self.leave(claim, false).await;
             }
-            let (Some(list), Some(keys)) = (
-                self.own_list(),
-                self.device.as_ref().and_then(|device| device.keys()),
-            ) else {
+            let (Some(list), Some(key)) = (self.own_list().cloned(), self.signing_key()) else {
                 return E2eeAnswer::KeptKeys;
             };
-            let key = keys.signing_key();
-            if !self.another_device_stays(list, &key.public()) {
+            // Only the sessions say which of the other devices is still in use.
+            let call = self.backend.e2ee_sessions(&self.key.session);
+            let Ok(sessions) = within(left(), call).await else {
+                return E2eeAnswer::KeptKeys;
+            };
+            self.live = Some(sessions_of(sessions));
+            if !self.another_device_stays(&list, &key.public()) {
                 return E2eeAnswer::LastDevice;
             }
-            let Some(body) = removal(list, &key) else {
+            if self.history_to_send() {
+                return E2eeAnswer::SendingHistory;
+            }
+            let Some(body) = removal(&list, &key) else {
                 return E2eeAnswer::KeptKeys;
             };
             if !claim.claim() {
                 return E2eeAnswer::Failed;
             }
+            // Only this device can write the notes it owes.
+            if !self.write_owed_notes(left).await {
+                return E2eeAnswer::KeptKeys;
+            }
+            self.core.read(|state| state.e2ee.set_leaving(true));
             let user = self.who.user().to_owned();
             let call = self
                 .backend
                 .e2ee_controller_add_entries(&self.key.session, user, body);
             match within(left(), call).await {
-                Ok(_) => return self.leave(claim).await,
+                Ok(_) => return self.leave(claim, true).await,
+                Err(error) if session_over(&error) => return self.leave(claim, true).await,
                 // Read again and decide again. After a lost answer the list shows what was done.
                 Err(error) => {
+                    unanswered |= maybe_taken(&error);
                     if !is_conflict(&error) && left().is_zero() {
                         break;
                     }
@@ -249,7 +328,40 @@ impl Run<'_> {
         }
     }
 
-    /// Whether another app device is on `list` and is not being removed.
+    fn signing_key(&self) -> Option<SigningKey> {
+        Some(self.device.as_ref()?.keys()?.signing_key())
+    }
+
+    /// Writes each note that is still owed. False if one could not be written.
+    async fn write_owed_notes(&mut self, left: impl Fn() -> Duration) -> bool {
+        let owed: Vec<(u64, String)> = self
+            .device
+            .iter()
+            .flat_map(|held| held.state.todo())
+            .filter_map(|task| match &task.action {
+                Action::WriteNote { device } => Some((task.id, device.clone())),
+                _ => None,
+            })
+            .collect();
+        for (task, device) in owed {
+            let Some(body) = self.note_body(&device) else {
+                return false;
+            };
+            let call =
+                self.backend
+                    .e2ee_keys_controller_put_handover(&self.key.session, device, body);
+            match within(left(), call).await {
+                Ok(_) => {}
+                // Stored by an earlier try.
+                Err(error) if is_conflict(&error) => {}
+                Err(_) => return false,
+            }
+            self.done(task).await;
+        }
+        true
+    }
+
+    /// Whether another app device is on `list`, is not being removed and is signed in.
     fn another_device_stays(&self, list: &List, own: &SignKey) -> bool {
         let Some(device) = &self.device else {
             return false;
@@ -257,8 +369,20 @@ impl Run<'_> {
         let removing = &device.state.own().removing;
         list.active().iter().any(|subject| {
             let id = uuid::Uuid::from_bytes(*device_id(&subject.sign).as_bytes()).to_string();
+            let signed_in =
+                self.sessions
+                    .get(&id)
+                    .and_then(Option::as_ref)
+                    .is_some_and(|session| {
+                        *session != self.key.session.session
+                            && self
+                                .live
+                                .as_ref()
+                                .is_some_and(|live| live.contains_key(session))
+                    });
             subject.role == Role::App
                 && subject.sign != *own
+                && signed_in
                 && !removing.iter().any(|removing| removing.device == id)
         })
     }
@@ -270,38 +394,89 @@ impl Run<'_> {
             return E2eeAnswer::Failed;
         }
         // Signed now, while there are keys to sign it with.
-        let mut body = None;
-        if self.status() == Some(Status::Listed) && self.read_me(SIGN_OUT_CALL).await {
-            body = self
-                .own_list()
-                .zip(self.device.as_ref().and_then(|device| device.keys()))
-                .and_then(|(list, keys)| removal(list, &keys.signing_key()));
+        let mut removal_to_send = None;
+        let read =
+            self.status() == Some(Status::Listed) && self.read_me(SIGN_OUT_CALL).await.is_ok();
+        if read
+            && let (Some(list), Some(key)) = (self.own_list(), self.signing_key())
+            && let Some(body) = removal(list, &key)
+        {
+            removal_to_send = Some((key, body));
         }
         if !claim.claim() {
             return E2eeAnswer::Failed;
         }
         self.interrupt();
+        if read {
+            // As far as it goes: the choice to delete stands.
+            self.write_owed_notes(|| SIGN_OUT_CALL).await;
+        }
         if self.status() != Some(Status::Removed) && !self.change(Event::TapSignOutDelete).await {
             return E2eeAnswer::Failed;
         }
         // From here on it is stored as chosen, and is finished also if a step fails now.
-        if !self.drop_removal().await || !self.delete_keys_now().await {
+        let deleted = self.delete_keys_now().await;
+        // A write that failed may have come after the keys were gone.
+        if !deleted && !self.keys_are_gone().await {
             return E2eeAnswer::Underway;
         }
-        if let Some(body) = body {
-            let user = self.who.user().to_owned();
-            let call = self
-                .backend
-                .e2ee_controller_add_entries(&self.key.session, user, body);
-            if within(SIGN_OUT_CALL, call).await.is_err() {
+        if let Some((key, body)) = removal_to_send {
+            self.core.read(|state| state.e2ee.set_leaving(true));
+            if !self.tell_removed(&key, body).await {
                 log::warn!("e2ee: the server was not told of a sign-out");
             }
+        }
+        if !deleted || !self.drop_removal().await {
+            return E2eeAnswer::Underway;
         }
         self.end_leaving().await;
         E2eeAnswer::Taken
     }
 
-    /// Marks the rules' own removal task done: the tap sends it.
+    async fn keys_are_gone(&mut self) -> bool {
+        matches!(
+            timeout(SIGN_OUT_CALL, self.store.read_secret()).await,
+            Ok(Ok(None))
+        )
+    }
+
+    /// Sends the removal signed while the keys were there, signed again after a conflict.
+    async fn tell_removed(&mut self, key: &SigningKey, body: wire::AddEeListEntriesDto) -> bool {
+        let deadline = Instant::now() + SIGN_OUT_SERVER;
+        let left = || SIGN_OUT_CALL.min(deadline.saturating_duration_since(Instant::now()));
+        let user = self.who.user().to_owned();
+        let call = self
+            .backend
+            .e2ee_controller_add_entries(&self.key.session, user.clone(), body);
+        match within(left(), call).await {
+            Ok(_) => return true,
+            Err(error) if !is_conflict(&error) => return false,
+            Err(_) => {}
+        }
+        let call = self.backend.e2ee_controller_get_me(&self.key.session);
+        let Ok(me) = within(left(), call).await else {
+            return false;
+        };
+        let rows: Vec<(u64, &str)> = me
+            .lists
+            .iter()
+            .map(|list| (list.generation.get(), list.entries.as_str()))
+            .collect();
+        let Ok(lists) = read_lists(&user, &rows).await else {
+            return false;
+        };
+        let newest = lists.iter().max_by_key(|list| list.generation());
+        // Off it already, if there is nothing to say.
+        let Some(body) = newest.and_then(|list| removal(list, key)) else {
+            return true;
+        };
+        let call = self
+            .backend
+            .e2ee_controller_add_entries(&self.key.session, user, body);
+        within(left(), call).await.is_ok()
+    }
+
+    /// Marks the rules' own removal task done: the tap has seen to it.
     async fn drop_removal(&mut self) -> bool {
         match self.task_where(|a| *a == Action::RemoveSelf) {
             Some(task) => self.change(Event::Did { id: task.id }).await,
@@ -309,13 +484,19 @@ impl Run<'_> {
         }
     }
 
-    /// This device is off the list, or never was on it: its keys and state go.
-    async fn leave(&mut self, claim: &Claim) -> E2eeAnswer {
+    /// This device is off the list, or never was on it: its keys and state go. `told`: the
+    /// server has taken it off, or may have.
+    async fn leave(&mut self, claim: &Claim, told: bool) -> E2eeAnswer {
         if !claim.claim() {
             return E2eeAnswer::Failed;
         }
         if self.status() != Some(Status::Removed) && !self.change(Event::TapSignOutDelete).await {
-            return E2eeAnswer::Failed;
+            // Off the server's list, the next reading of it finishes this.
+            return if told {
+                E2eeAnswer::Underway
+            } else {
+                E2eeAnswer::Failed
+            };
         }
         self.finish_leaving().await
     }
@@ -387,7 +568,7 @@ impl Run<'_> {
         password: Option<Zeroizing<String>>,
         claim: &Claim,
     ) -> E2eeAnswer {
-        if self.device.is_none() || !self.keys_usable() || !self.read_me(TAP_CALL).await {
+        if self.device.is_none() || !self.keys_usable() || self.read_me(TAP_CALL).await.is_err() {
             return E2eeAnswer::Failed;
         }
         // Another device let this one in meanwhile.
@@ -401,7 +582,7 @@ impl Run<'_> {
         let sent = self.start_list_over(password, claim).await;
         self.starting_over = false;
         // Reading the list says whether the server took it, and ends the start if it did not.
-        let read = self.read_me(TAP_CALL).await;
+        let read = self.read_me(TAP_CALL).await.is_ok();
         self.need_sync |= !read;
         if self.status() == Some(Status::Listed) {
             return E2eeAnswer::Taken;

@@ -4,24 +4,24 @@ use super::*;
 use semaphore_core::model::{E2eeAnswer, E2eeAsk, E2eeSignOut, E2eeWaiting};
 use zeroize::Zeroizing;
 
-const SID3: &str = "5e551011-0000-4000-8000-000000000003";
+pub(super) const SID3: &str = "5e551011-0000-4000-8000-000000000003";
 
-async fn yes(phone: &Phone, waiting: &E2eeWaiting, older: bool) -> E2eeAnswer {
+pub(super) async fn yes(phone: &Phone, waiting: &E2eeWaiting, older: bool) -> E2eeAnswer {
     let (id, shown) = (waiting.id.clone(), waiting.shown.clone());
     phone.rig.core.e2ee_yes(id, shown, older).await
 }
 
-async fn sign_out(phone: &Phone, choice: E2eeSignOut) -> E2eeAnswer {
+pub(super) async fn sign_out(phone: &Phone, choice: E2eeSignOut) -> E2eeAnswer {
     phone.rig.core.e2ee_sign_out(choice).await
 }
 
-async fn start_over(phone: &Phone, password: &str) -> E2eeAnswer {
+pub(super) async fn start_over(phone: &Phone, password: &str) -> E2eeAnswer {
     let password = Zeroizing::new(password.to_owned());
     phone.rig.core.e2ee_start_over(Some(password)).await
 }
 
 /// The one waiting device this one asks about, with its session's name.
-async fn waiting(phone: &Phone) -> E2eeWaiting {
+pub(super) async fn waiting(phone: &Phone) -> E2eeWaiting {
     phone.nudge();
     until("a device waits", || {
         phone
@@ -37,7 +37,7 @@ async fn waiting(phone: &Phone) -> E2eeWaiting {
 }
 
 /// A listed device and one that waits.
-async fn two(server: &Arc<Server>) -> (Phone, Phone) {
+pub(super) async fn two(server: &Arc<Server>) -> (Phone, Phone) {
     let a = Phone::start(server, &Store::new(server), SID).await;
     a.phase(E2eePhase::Listed).await;
     let b = Phone::start(server, &Store::new(server), SID2).await;
@@ -46,7 +46,7 @@ async fn two(server: &Arc<Server>) -> (Phone, Phone) {
 }
 
 /// Two listed devices.
-async fn pair(server: &Arc<Server>) -> (Phone, Phone) {
+pub(super) async fn pair(server: &Arc<Server>) -> (Phone, Phone) {
     let (a, b) = two(server).await;
     let asked = waiting(&a).await;
     assert_eq!(yes(&a, &asked, false).await, E2eeAnswer::Taken);
@@ -56,19 +56,19 @@ async fn pair(server: &Arc<Server>) -> (Phone, Phone) {
     (a, b)
 }
 
-fn entries(server: &Server) -> u32 {
+pub(super) fn entries(server: &Server) -> u32 {
     server.list(USER).unwrap().number()
 }
 
-fn actives(server: &Server) -> usize {
+pub(super) fn actives(server: &Server) -> usize {
     server.list(USER).unwrap().active().len()
 }
 
-fn notes(server: &Server) -> usize {
+pub(super) fn notes(server: &Server) -> usize {
     server.rows.lock().unwrap().notes.len()
 }
 
-fn alive(server: &Server, sid: &str) -> bool {
+pub(super) fn alive(server: &Server, sid: &str) -> bool {
     server
         .rows
         .lock()
@@ -78,7 +78,7 @@ fn alive(server: &Server, sid: &str) -> bool {
         .any(|s| s == sid)
 }
 
-fn state_of(store: &Store) -> Value {
+pub(super) fn state_of(store: &Store) -> Value {
     let file = store.file().unwrap();
     serde_json::from_str(file["state"].as_str().unwrap()).unwrap()
 }
@@ -473,7 +473,11 @@ async fn starting_over_needs_the_password_and_lists_this_device_alone() {
     assert_eq!(server.count("create_list"), 2);
     // Its earlier key is kept for reading.
     let secret = b.store.secret().unwrap();
-    assert_eq!(secret.split(';').count(), 5, "one pair, `old` and one more");
+    assert_eq!(
+        secret.split(';').count(),
+        4,
+        "keys that were never listed are not kept"
+    );
     assert_eq!(b.store.file().unwrap()["registered"]["session"], SID2);
 }
 
@@ -517,7 +521,7 @@ async fn a_start_over_does_not_outlive_its_tap() {
     until("sent", || server.count("create_list") == 2).await;
     let store = b.store.clone();
     b.stop().await;
-    assert_eq!(tap.await.unwrap(), E2eeAnswer::Failed);
+    assert_eq!(tap.await.unwrap(), E2eeAnswer::Underway);
     assert!(state_of(&store)["own"]["starting"].is_u64());
     server.refuse("create_list", 503, "BUSY");
     server.release("create_list");
@@ -573,12 +577,19 @@ async fn a_waiting_device_signs_out_after_reading_the_list() {
 #[tokio::test(start_paused = true)]
 async fn a_waiting_device_with_earlier_keys_asks_first() {
     let server = server();
-    let (_a, b) = two(&server).await;
-    assert_eq!(start_over(&b, "no").await, E2eeAnswer::WrongPassword);
-    b.phase(E2eePhase::Waiting).await;
+    let a = Phone::start(&server, &Store::new(&server), SID).await;
+    a.phase(E2eePhase::Listed).await;
+    let generation = server.list(USER).unwrap().generation() + 1;
+    let list = List::start(user_bytes(USER), generation, &helper(), &helper_seal(), &[]).unwrap();
+    server.put_list(USER, &list);
+    a.nudge();
+    a.phase(E2eePhase::Stopped(E2eeStopped::StartedOver)).await;
+    // Its new keys replace ones that were listed.
+    assert_eq!(start_over(&a, "no").await, E2eeAnswer::WrongPassword);
+    a.phase(E2eePhase::Waiting).await;
     hours().await;
-    assert_eq!(sign_out(&b, E2eeSignOut::Ask).await, E2eeAnswer::LastDevice);
-    assert!(b.store.secret().is_some());
+    assert_eq!(sign_out(&a, E2eeSignOut::Ask).await, E2eeAnswer::LastDevice);
+    assert!(a.store.secret().is_some());
 }
 
 #[tokio::test(start_paused = true)]
@@ -723,7 +734,7 @@ async fn a_sign_out_cut_short_after_the_removal_is_finished_at_the_next_start() 
     until("sent", || server.count("add_entries") == 2).await;
     let store = a.store.clone();
     a.stop().await;
-    assert_eq!(tap.await.unwrap(), E2eeAnswer::Failed);
+    assert_eq!(tap.await.unwrap(), E2eeAnswer::Underway);
     assert!(
         store.secret().is_some(),
         "nothing is deleted before the server has it"

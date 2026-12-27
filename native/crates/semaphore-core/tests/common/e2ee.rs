@@ -40,6 +40,10 @@ pub struct Rows {
     pub sealed: bool,
     /// What `me` gives for the lists instead, as a server behind would.
     pub stale: Option<Vec<u8>>,
+    /// Lists `me` gives before the real one.
+    pub also: Vec<Vec<u8>>,
+    /// `me` gives entries nothing can read.
+    pub garbled: bool,
 }
 
 pub const PASSWORD: &str = "correct horse";
@@ -296,13 +300,17 @@ impl E2eeBackend for FakeBackend {
         let answer = server
             .ask("me", session, |rows| {
                 let devices = device_rows(rows, &user);
-                let lists: Vec<Value> = rows
-                    .stale
-                    .as_ref()
-                    .or_else(|| rows.lists.get(&user))
+                let mut lists: Vec<Value> = rows
+                    .also
+                    .iter()
+                    .chain(rows.stale.as_ref().or_else(|| rows.lists.get(&user)))
                     .map(|bytes| list_row(&user, bytes))
-                    .into_iter()
                     .collect();
+                if rows.garbled {
+                    for list in &mut lists {
+                        list["entries"] = json!("AAAA");
+                    }
+                }
                 Ok(parsed(json!({
                     "lists": lists, "devices": devices, "now": 1000, "sealed": rows.sealed,
                 })))
@@ -397,7 +405,8 @@ impl E2eeBackend for FakeBackend {
         body: wire::AddEeListEntriesDto,
     ) -> Result<wire::EeListHeadDto, E2eeCallError> {
         let body = serde_json::to_value(body).unwrap();
-        self.e2ee
+        let answer = self
+            .e2ee
             .check(session)?
             .ask("add_entries", session, |rows| {
                 rows.added.push(body.clone());
@@ -435,10 +444,19 @@ impl E2eeBackend for FakeBackend {
                 let list = List::read(user_bytes(&user_id), &whole)
                     .map_err(|_| failed(Some(400), Some("BAD_REQUEST")))?;
                 rows.lists.insert(user_id.clone(), whole);
-                device_rows(rows, &user_id);
+                // A device taken off the list has its session ended.
+                let ended: Vec<Value> = device_rows(rows, &user_id)
+                    .into_iter()
+                    .filter(|device| device["status"] == "removed")
+                    .map(|device| device["sessionId"].clone())
+                    .collect();
+                rows.sessions
+                    .retain(|sid| !ended.iter().any(|gone| *gone == sid.as_str()));
                 Ok(parsed(head_of(&user_id, &list)))
             })
-            .await
+            .await;
+        self.e2ee.check(session)?;
+        answer
     }
 
     async fn e2ee_controller_get_lists(

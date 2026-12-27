@@ -25,6 +25,8 @@ pub(crate) struct Signals {
     view: watch::Sender<E2eeView>,
     /// The way to the running engine.
     taps: Mutex<Option<tap::Taps>>,
+    /// A sign-out is telling the server: it is finished also if its session ends.
+    leaving: watch::Sender<bool>,
     /// Users whose lists the server said changed, not yet looked at.
     changed: Mutex<BTreeSet<String>>,
 }
@@ -46,6 +48,7 @@ impl Default for Signals {
             wake: watch::Sender::new(Counts::default()),
             view: watch::Sender::new(E2eeView::default()),
             taps: Mutex::default(),
+            leaving: watch::Sender::new(false),
             changed: Mutex::default(),
         }
     }
@@ -76,6 +79,14 @@ impl Signals {
 
     fn set_taps(&self, taps: Option<tap::Taps>) {
         *lock(&self.taps) = taps;
+    }
+
+    fn leaving(&self) -> watch::Receiver<bool> {
+        self.leaving.subscribe()
+    }
+
+    fn set_leaving(&self, leaving: bool) {
+        self.leaving.send_replace(leaving);
     }
 
     /// The person asked to try again.

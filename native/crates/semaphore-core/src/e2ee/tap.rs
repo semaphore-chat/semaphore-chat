@@ -46,6 +46,10 @@ impl Claim {
         self.settle(GIVEN_UP)
     }
 
+    fn claimed(&self) -> bool {
+        self.0.load(Ordering::SeqCst) == CLAIMED
+    }
+
     pub(crate) fn given_up(&self) -> bool {
         self.0.load(Ordering::SeqCst) == GIVEN_UP
     }
@@ -100,6 +104,7 @@ impl Core {
     }
 
     /// "No": that session is ended. Works without the server, which is told later.
+    /// [`E2eeAnswer::Stale`] if that device is on the list or its entry may be on the way.
     pub async fn e2ee_no(&self, device: String) -> E2eeAnswer {
         self.e2ee_tap(Tap::No { device }, E2eeAnswer::Failed).await
     }
@@ -139,14 +144,19 @@ impl Core {
         if taps.send(tapped).is_err() {
             return absent;
         }
+        // A run that ended without an answer had begun a claimed tap, or had done nothing.
+        let dropped = || match guard.0.claimed() {
+            true => E2eeAnswer::Underway,
+            false => E2eeAnswer::Failed,
+        };
         if let Ok(answer) = timeout(TAP_LIMIT, &mut answered).await {
-            return answer.unwrap_or(E2eeAnswer::Failed);
+            return answer.unwrap_or_else(|_| dropped());
         }
         if guard.0.give_up() {
             return E2eeAnswer::Failed;
         }
         match timeout(TAP_LIMIT, answered).await {
-            Ok(answer) => answer.unwrap_or(E2eeAnswer::Failed),
+            Ok(answer) => answer.unwrap_or_else(|_| dropped()),
             Err(_) => E2eeAnswer::Underway,
         }
     }
