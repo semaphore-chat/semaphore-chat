@@ -1,7 +1,8 @@
+import { randomUUID } from 'crypto';
 import { createHash } from 'crypto';
 import * as request from 'supertest';
 import type Redis from 'ioredis';
-import { ErrorCode } from '@semaphore-chat/shared';
+import { ErrorCode, ServerEvents } from '@semaphore-chat/shared';
 import {
   CapturingLogger,
   createE2eApp,
@@ -20,6 +21,7 @@ import { DatabaseService } from '@/database/database.service';
 import { OidcSettingsService } from '@/oidc/oidc-settings.service';
 import { REDIS_CLIENT } from '@/redis/redis.constants';
 import { run } from '@/scripts/semaphore-admin';
+import { WebsocketService } from '@/websocket/websocket.service';
 import { UserService } from '@/user/user.service';
 
 interface Body {
@@ -205,6 +207,73 @@ describe('OIDC sign-in (e2e)', () => {
       .expect(200);
     fake.reset();
     person('newcomer');
+  });
+
+  describe('the "signed in on another device" notice', () => {
+    const watch = () => {
+      const websockets = app.get(WebsocketService);
+      const all = jest.spyOn(websockets, 'sendToRoom');
+      const others = jest.spyOn(websockets, 'sendToRoomExcept');
+      return () =>
+        [
+          ...all.mock.calls.map((call) => call[1]),
+          ...others.mock.calls.map((call) => call[2]),
+        ].filter((event) => event === ServerEvents.DESKTOP_SIGN_IN);
+    };
+
+    it('tells about a provider sign-in of an account signed in elsewhere', async () => {
+      await loginUser(app, 'alice', password);
+      await linkTo(aliceId, 'newcomer');
+      const notices = watch();
+
+      const res = await resolve(await signInAtProvider());
+
+      expect(res.body.status).toBe('signedIn');
+      expect(notices()).toHaveLength(1);
+    });
+
+    it('says nothing when the same device signs in at the provider again', async () => {
+      await loginUser(app, 'alice', password);
+      await linkTo(aliceId, 'newcomer');
+      const device = randomUUID();
+      const notices = watch();
+
+      for (let round = 0; round < 2; round++) {
+        const attempt = await signInAtProvider();
+        const res = await post(
+          'auth/oidc/resolve',
+          { flow: attempt.flow },
+          attempt.cookie,
+          { 'X-Device-Id': device },
+        );
+        expect(res.body.status).toBe('signedIn');
+      }
+
+      expect(notices()).toHaveLength(1);
+    });
+
+    it('says nothing about an account’s first session', async () => {
+      const notices = watch();
+
+      const made = await create(await atAccountPage(), 'Newcomer');
+
+      expect(made.status).toBe(200);
+      expect(notices()).toHaveLength(0);
+    });
+
+    it('tells once about a link made with a password', async () => {
+      await loginUser(app, 'alice', password);
+      const attempt = await atAccountPage();
+      const notices = watch();
+      const sent = jest.spyOn(app.get(WebsocketService), 'sendToRoom');
+
+      expect((await linkExisting(attempt, 'alice')).status).toBe(200);
+
+      expect(notices()).toHaveLength(1);
+      expect(sent.mock.calls.map((call) => call[2])).toContainEqual(
+        expect.objectContaining({ kind: 'link' }),
+      );
+    });
   });
 
   describe('the web flow', () => {

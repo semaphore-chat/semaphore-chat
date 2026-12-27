@@ -39,6 +39,7 @@ import {
   loginFailureKey,
   passwordCheckFailureKey,
 } from './auth-attempt-limiter.service';
+import { SignInNoticeService } from './sign-in-notice.service';
 
 /**
  * How many rotations findGraceSuccessor follows. Each is a refresh within the
@@ -127,6 +128,7 @@ export class AuthService {
     private readonly sessionRevocationService: SessionRevocationService,
     private readonly refreshTokenGraceService: RefreshTokenGraceService,
     private readonly attemptLimiter: AuthAttemptLimiter,
+    private readonly signInNotices: SignInNoticeService,
   ) {
     this.jwtRefreshSecret = configService.get<string>('JWT_REFRESH_SECRET');
     if (!this.jwtRefreshSecret) {
@@ -150,14 +152,20 @@ export class AuthService {
     // (unknown usernames count too, so it reveals nothing). Existing
     // sessions and other clients are not affected.
     const failures = loginFailureKey(normalized, ip);
-    if (await this.attemptLimiter.isLimited(failures, LOGIN_FAILURE_LIMIT)) {
-      throw new HttpException(
-        'Too many failed sign-in attempts. Try again later.',
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
-    }
+    await this.countPasswordAttempt(
+      failures,
+      normalized,
+      'Too many failed sign-in attempts. Try again later.',
+    );
 
-    const user = await this.userService.findByUsername(normalized);
+    let user: Awaited<ReturnType<UserService['findByUsername']>>;
+    try {
+      user = await this.userService.findByUsername(normalized);
+    } catch (error) {
+      // No password was checked, so this was not a try
+      await this.attemptLimiter.undoAttempt(failures);
+      throw error;
+    }
     if (user?.hashedPassword) {
       if (await bcrypt.compare(pass, user.hashedPassword)) {
         await this.attemptLimiter.clear(failures);
@@ -168,21 +176,34 @@ export class AuthService {
       // An account without a password answers like no account at all.
       await bcrypt.compare(pass, this.DUMMY_HASH);
     }
-
-    await this.attemptLimiter.recordAttempt(
-      failures,
-      LOGIN_FAILURE_WINDOW_SECONDS,
-      loginFailureGroup(normalized),
-    );
     return null;
+  }
+
+  /**
+   * Count a password try before the password is checked (a right one clears
+   * the count), so tries sent at once can't all pass the limit. In the
+   * username's sign-in group: a password reset lifts the limit.
+   * @throws HttpException (429) once the limit is reached
+   */
+  private async countPasswordAttempt(
+    key: string,
+    username: string,
+    refusal: string,
+  ): Promise<void> {
+    const attempts = await this.attemptLimiter.recordAttempt(
+      key,
+      LOGIN_FAILURE_WINDOW_SECONDS,
+      loginFailureGroup(username),
+    );
+    if (attempts > LOGIN_FAILURE_LIMIT) {
+      throw new HttpException(refusal, HttpStatus.TOO_MANY_REQUESTS);
+    }
   }
 
   /**
    * Whether this is the password of a user who is already signed in. Wrong
    * ones are limited per user, like failed sign-ins: only the user's own
-   * sessions get here, so nobody else can use the limit against them. Each
-   * attempt is counted before the password is checked (and the count cleared
-   * by a right one), so guesses sent at once can't all pass the limit.
+   * sessions get here, so nobody else can use the limit against them.
    * @throws HttpException (429) once the limit is reached
    * @throws ForbiddenException (403 NO_PASSWORD) for an account without one
    */
@@ -197,18 +218,11 @@ export class AuthService {
     }
 
     const failures = passwordCheckFailureKey(userId);
-    // In the sign-in group: a password reset lifts this limit too
-    const attempts = await this.attemptLimiter.recordAttempt(
+    await this.countPasswordAttempt(
       failures,
-      LOGIN_FAILURE_WINDOW_SECONDS,
-      loginFailureGroup(user.username),
+      user.username,
+      'Too many wrong passwords. Try again later.',
     );
-    if (attempts > LOGIN_FAILURE_LIMIT) {
-      throw new HttpException(
-        'Too many wrong passwords. Try again later.',
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
-    }
 
     if (await bcrypt.compare(password, user.hashedPassword)) {
       await this.attemptLimiter.clear(failures);
@@ -688,6 +702,24 @@ export class AuthService {
   }
 
   /**
+   * When the session of a refresh token began: its oldest token's creation.
+   * That survives rotation well enough to tell a session older than a day:
+   * consumed tokens are kept for a week (cleanExpiredTokens). Ask before the
+   * session is deleted.
+   */
+  async sessionStartedAt(
+    token: Pick<RefreshToken, 'familyId' | 'createdAt'>,
+    tx: Prisma.TransactionClient,
+  ): Promise<Date> {
+    if (!token.familyId) return token.createdAt;
+    const { _min } = await tx.refreshToken.aggregate({
+      where: { familyId: token.familyId },
+      _min: { createdAt: true },
+    });
+    return _min.createdAt ?? token.createdAt;
+  }
+
+  /**
    * Check a refresh token against its stored hash, expired or not.
    *
    * Runs bcrypt, so call it before taking locks: a token row's hash never
@@ -998,9 +1030,12 @@ export class AuthService {
     const token = await tx.refreshToken.findFirst({
       // userId: a user can only revoke their own sessions
       where: { userId, OR: [{ familyId: sessionId }, { id: sessionId }] },
-      select: { id: true, familyId: true },
+      select: { id: true, familyId: true, deviceId: true },
     });
     if (!token) return undefined;
+
+    // Before the commit: forgetting a device only ever adds a notice
+    await this.signInNotices.forgetDevice(userId, token.deviceId);
 
     await tx.refreshToken.deleteMany({
       where: token.familyId
@@ -1048,6 +1083,8 @@ export class AuthService {
   ): Promise<{ count: number; otherFamilyIds: string[] }> {
     // Serialized with refreshes (see session-lock.util)
     await lockUserForSessionRevocation(tx, userId);
+    // Before the commit: forgetting devices only ever adds a notice
+    await this.signInNotices.forgetDevices(userId);
     const current = currentTokenId
       ? await tx.refreshToken.findFirst({
           where: { id: currentTokenId, userId },

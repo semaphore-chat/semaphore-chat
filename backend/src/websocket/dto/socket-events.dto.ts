@@ -49,13 +49,20 @@ export class SessionTerminatedPayloadDto {
 }
 
 export class DesktopSignInPayloadDto {
-  /** Where the desktop app signed in from, as the server saw it. */
+  /** Where the other device signed in from, as the server saw it. */
   @ApiProperty({ type: String, nullable: true })
   ipAddress: string | null;
 
-  /** When the desktop app signed in. */
+  /** When the other device signed in. */
   @ApiProperty({ type: String, format: 'date-time' })
   signedInAt: string;
+
+  /**
+   * What happened: `link`, a sign-in provider was connected to the account;
+   * `signIn` or absent, another device signed in.
+   */
+  @ApiPropertyOptional({ enum: ['signIn', 'link'] })
+  kind?: 'signIn' | 'link';
 }
 
 /** The acknowledgement of SUBSCRIBE_ALL, sent once the socket is in its rooms. */
@@ -226,6 +233,11 @@ export class SoundboardSoundPlayedPayloadDto {
   emoji: string | null;
   @ApiProperty({ enum: ['event', 'track'] })
   carrier: 'event' | 'track';
+  /** True for a member's entrance sound; sent only when true. */
+  @ApiPropertyOptional({
+    description: 'Set when the server plays it on a join, not a press.',
+  })
+  entrance?: boolean;
 }
 
 /**
@@ -584,6 +596,11 @@ export class EeDevicePayloadDto {
  */
 export class EeListChangedPayloadDto {
   userId: string;
+}
+
+/** DM_ENCRYPTION_CHANGED: a DM has new on/off records. Ids only. */
+export class DmEncryptionChangedPayloadDto {
+  directMessageGroupId: string;
 }
 
 /** PRESENCE_ONLINE: `idle` when the client is connecting while idle. */

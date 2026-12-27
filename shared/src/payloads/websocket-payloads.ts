@@ -21,6 +21,7 @@ import type {
   DesktopSignInPayloadDto,
   EeDevicePayloadDto,
   EeListChangedPayloadDto,
+  DmEncryptionChangedPayloadDto,
   DmGroupCreatedPayloadDto,
   DmGroupMemberAddedPayloadDto,
   DmGroupMemberLeftPayloadDto,
@@ -71,6 +72,7 @@ import type {
   UserTimedOutPayloadDto,
   UserTypingPayloadDto,
   UserUnbannedPayloadDto,
+  EntranceSoundDto,
   SoundboardSoundPlayedPayloadDto,
   SoundboardSoundStoppedPayloadDto,
   VoiceChannelUserJoinedPayloadDto,
@@ -164,6 +166,9 @@ export type VoiceChannelUserUpdatedPayload = VoiceChannelUserUpdatedPayloadDto;
 export type SoundboardSoundPlayedPayload = SoundboardSoundPlayedPayloadDto;
 
 export type SoundboardSoundStoppedPayload = SoundboardSoundStoppedPayloadDto;
+
+/** The user's own entrance sound choice. */
+export type EntranceSoundPayload = EntranceSoundDto;
 
 // =============================================================================
 // DM Voice Call Payloads
@@ -335,6 +340,9 @@ export type EeDevicePayload = EeDevicePayloadDto;
 /** E2EE_LIST_CHANGED: your list, or that of someone you share a DM with, changed. */
 export type EeListChangedPayload = EeListChangedPayloadDto;
 
+/** DM_ENCRYPTION_CHANGED: fetch the DM's on/off records again. */
+export type DmEncryptionChangedPayload = DmEncryptionChangedPayloadDto;
+
 // =============================================================================
 // Egress Payloads
 // =============================================================================
@@ -394,6 +402,7 @@ export type ServerEventPayloads = {
   // Soundboard
   [ServerEvents.SOUNDBOARD_SOUND_PLAYED]: SoundboardSoundPlayedPayload;
   [ServerEvents.SOUNDBOARD_SOUND_STOPPED]: SoundboardSoundStoppedPayload;
+  [ServerEvents.ENTRANCE_SOUND_UPDATED]: EntranceSoundPayload;
 
   // DM Voice Calls
   [ServerEvents.DM_VOICE_CALL_STARTED]: DmVoiceCallStartedPayload;
@@ -475,6 +484,7 @@ export type ServerEventPayloads = {
   [ServerEvents.E2EE_DEVICE_WAITING]: EeDevicePayload;
   [ServerEvents.E2EE_DEVICE_ADDED]: EeDevicePayload;
   [ServerEvents.E2EE_LIST_CHANGED]: EeListChangedPayload;
+  [ServerEvents.DM_ENCRYPTION_CHANGED]: DmEncryptionChangedPayload;
 
   // Egress
   [ServerEvents.EGRESS_SEGMENTS_READY]: EgressSegmentsReadyPayload;

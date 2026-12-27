@@ -8,6 +8,8 @@ import { VoicePresenceModule } from '@/voice-presence/voice-presence.module';
 import { LivekitCoreModule } from '@/livekit/livekit-core.module';
 import { RedisModule } from '@/redis/redis.module';
 import { SoundboardPlayService } from './soundboard-play.service';
+import { EntranceSoundSettingsService } from './entrance-sound-settings.service';
+import { EntranceSoundService } from './entrance-sound.service';
 
 @Module({
   imports: [
@@ -19,7 +21,12 @@ import { SoundboardPlayService } from './soundboard-play.service';
     RedisModule,
   ],
   controllers: [SoundboardController],
-  providers: [SoundboardService, SoundboardPlayService],
+  providers: [
+    SoundboardService,
+    SoundboardPlayService,
+    EntranceSoundSettingsService,
+    EntranceSoundService,
+  ],
   exports: [SoundboardService],
 })
 export class SoundboardModule {}

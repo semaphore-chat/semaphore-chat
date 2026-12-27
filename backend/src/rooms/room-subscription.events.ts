@@ -1,4 +1,5 @@
 import type {
+  EntranceSoundPayload,
   SessionTerminatedReason,
   SoundboardSoundPlayedPayload,
   SoundboardSoundStoppedPayload,
@@ -54,6 +55,8 @@ export enum RoomEvents {
   /** A sound was played in (or stopped for) a voice channel's call. */
   SOUNDBOARD_SOUND_PLAYED = 'soundboard-sound.played',
   SOUNDBOARD_SOUND_STOPPED = 'soundboard-sound.stopped',
+  /** A member's own entrance sound choice changed: refresh it on their other devices. */
+  ENTRANCE_SOUND_UPDATED = 'entrance-sound.updated',
   WEBHOOK_CREATED = 'webhook.created',
   WEBHOOK_DELETED = 'webhook.deleted',
   COMMUNITY_UPDATED = 'community.updated',
@@ -68,7 +71,10 @@ export enum RoomEvents {
   USER_PROFILE_UPDATED = 'user.profile-updated',
   AUTH_SESSIONS_REVOKED = 'auth.sessions-revoked',
   AUTH_USER_SESSIONS_ENDED = 'auth.user-sessions-ended',
-  /** A desktop app signed in through a browser approval. */
+  /**
+   * Another device signed in to an account, or a sign-in provider was
+   * connected to it.
+   */
   AUTH_DESKTOP_SIGN_IN = 'auth.desktop-sign-in',
 }
 
@@ -89,17 +95,20 @@ export interface AuthSessionsRevokedEvent {
   reason: SessionTerminatedReason;
 }
 
-/**
- * Every session of a user ended (password reset, instance ban, account
- * deletion): end all of the user's sockets.
- */
+/** A new way into an account, to tell its other sessions about. */
 export interface AuthDesktopSignInEvent {
   userId: string;
   ipAddress: string | null | undefined;
   /** The session that did it, which isn't told. */
   exceptSessionId?: string;
+  /** `link`: a sign-in provider was connected. Absent: a sign-in. */
+  kind?: 'link';
 }
 
+/**
+ * Every session of a user ended (password reset, instance ban, account
+ * deletion): end all of the user's sockets.
+ */
 export interface AuthUserSessionsEndedEvent {
   userId: string;
   reason: SessionTerminatedReason;
@@ -242,6 +251,11 @@ export interface SoundboardSoundChangedEvent {
 export type SoundboardSoundPlayedEvent = SoundboardSoundPlayedPayload;
 
 export type SoundboardSoundStoppedEvent = SoundboardSoundStoppedPayload;
+
+/** Who changed it, and what the choice is now. */
+export interface EntranceSoundUpdatedEvent extends EntranceSoundPayload {
+  userId: string;
+}
 
 export interface WebhookChangedEvent {
   communityId: string;

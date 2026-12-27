@@ -973,6 +973,18 @@ describe('Socket event contract (e2e)', () => {
       ServerEvents.SOUNDBOARD_SOUND_CREATED,
       (p) => p.soundId === sound.id,
     );
+    const entrance = await http()
+      .put(`/api/soundboard/community/${communityId}/entrance`)
+      .set('Authorization', auth('member'))
+      .send({ soundId: sound.id })
+      .expect(200);
+    expectConforms('EntranceSoundDto', 'entrance answer', entrance.body);
+    expect(
+      await seen(
+        ServerEvents.ENTRANCE_SOUND_UPDATED,
+        (p) => p.communityId === communityId,
+      ),
+    ).toEqual(entrance.body);
     await app.get(SoundboardService).deleteSound(communityId, sound.id);
     await seen(
       ServerEvents.SOUNDBOARD_SOUND_DELETED,
@@ -1169,6 +1181,8 @@ describe('Socket event contract (e2e)', () => {
         ServerEvents.E2EE_DEVICE_WAITING,
         ServerEvents.E2EE_DEVICE_ADDED,
         ServerEvents.E2EE_LIST_CHANGED,
+        // dm-encryption.e2e-spec.ts: received by a socket, payload compared
+        ServerEvents.DM_ENCRYPTION_CHANGED,
       ]);
       const notDriven = new Set<string>([
         // Need a running replay recorder: the compiler checks these against the

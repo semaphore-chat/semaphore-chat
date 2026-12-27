@@ -10,6 +10,7 @@ mod server_api;
 #[path = "../examples/common/token.rs"]
 mod token;
 
+use livekit::participant::mute_gap;
 use semaphore_core::model::VoiceStatus;
 use semaphore_core::platform::{CoreError, MediaEngine};
 use semaphore_media_livekit::audio::apm::AudioProcessing;
@@ -218,6 +219,43 @@ async fn mute_silences_the_mic_for_others_and_shows_in_their_view() {
 
     a.engine.set_muted(false);
     eventually("a is back for b", WAIT, || b.tap.rms_at(523.0) > HEARD_RMS).await;
+}
+
+/// A mute whose request is late, with an unmute right behind it: the server must end up with what
+/// the app shows.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unmute_right_after_a_slow_mute_is_what_the_server_keeps() {
+    let url = server!();
+    let room = room_name("muteorder");
+    tokio::time::timeout(Duration::from_secs(60), async {
+        let a = Peer::join(&url, &room, "a", 523.0).await;
+        let b = Peer::join(&url, &room, "b", 743.0).await;
+        eventually("b hears a", WAIT, || b.tap.rms_at(523.0) > HEARD_RMS).await;
+        let mic = server_api::track_sids(&url, &room, "a", "MICROPHONE");
+        assert_eq!(mic.len(), 1, "{mic:?}");
+
+        let held = mute_gap::hold_next(&mic[0], Duration::from_millis(200));
+        a.engine.set_muted(true);
+        // The unmute comes while the mute's request is held back.
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        a.engine.set_muted(false);
+        tokio::time::timeout(WAIT, held)
+            .await
+            .expect("the held request is sent")
+            .expect("a mute was held");
+        // What follows it goes over the same connection: watch long enough for all of it to land.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        holds(
+            "the server has the mic open",
+            Duration::from_secs(1),
+            || !server_api::track_muted(&url, &room, "a", &mic[0]),
+        )
+        .await;
+        assert!(!a.snapshot().voice.muted);
+        eventually("b hears a", WAIT, || b.tap.rms_at(523.0) > HEARD_RMS).await;
+    })
+    .await
+    .expect("within a minute");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1377,12 +1415,14 @@ async fn permission_lost_and_back_at_once_is_heard_after_the_unmute() {
         // The last loss can still be on its way and mute a again, which a user sees and undoes.
         let deadline = Instant::now() + WAIT;
         let mut unmutes = 0;
-        while b.tap.rms_at(523.0) < HEARD_RMS && Instant::now() < deadline {
+        let mut rms = b.tap.rms_at(523.0);
+        while rms <= HEARD_RMS && Instant::now() < deadline {
             if a.snapshot().voice.muted {
                 a.engine.set_muted(false);
                 unmutes += 1;
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
+            rms = b.tap.rms_at(523.0);
         }
         let voice = a.snapshot().voice;
         println!(
@@ -1390,13 +1430,18 @@ async fn permission_lost_and_back_at_once_is_heard_after_the_unmute() {
             voice.muted,
             voice.local.may_speak,
             sfu_mics(&url, &room, "a"),
-            b.tap.rms_at(523.0)
+            rms
         );
-        assert!(b.tap.rms_at(523.0) > HEARD_RMS, "a is unmuted and unheard");
+        assert!(rms > HEARD_RMS, "a is unmuted and unheard");
         eventually("one mic on the server", WAIT, || {
             sfu_mics(&url, &room, "a") == 1
         })
         .await;
+        let mic = server_api::track_sids(&url, &room, "a", "MICROPHONE");
+        assert!(
+            !server_api::track_muted(&url, &room, "a", &mic[0]),
+            "a is unmuted and the server has the mic muted"
+        );
     }
 }
 

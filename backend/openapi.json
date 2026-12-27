@@ -9443,6 +9443,7 @@
     },
     "/api/e2ee/lists": {
       "post": {
+        "description": "A list with an older generation than the newest is stored, or makes the stored one longer, only for a session with an app device on the newest list; any other session gets 409 CONFLICT with the newest head. It needs no password and changes no device or session. 409 E2EE_LISTS_FULL when the person has too many lists or list bytes.",
         "operationId": "E2eeController_createList",
         "parameters": [],
         "requestBody": {
@@ -9477,6 +9478,7 @@
             }
           }
         },
+        "summary": "Store a whole signed device list",
         "tags": [
           "E2ee"
         ]
@@ -9900,6 +9902,94 @@
         },
         "tags": [
           "E2eeKeys"
+        ]
+      }
+    },
+    "/api/direct-messages/{id}/encryption": {
+      "get": {
+        "operationId": "E2eeRecordsController_getRecords",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DmEncryptionDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "E2eeRecords"
+        ]
+      },
+      "post": {
+        "operationId": "E2eeRecordsController_postRecords",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PostDmEncryptionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DmEncryptionDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "E2eeRecords"
         ]
       }
     },
@@ -12028,6 +12118,96 @@
           }
         },
         "summary": "Create a new soundboard sound from a previously uploaded audio file.",
+        "tags": [
+          "Soundboard"
+        ]
+      }
+    },
+    "/api/soundboard/community/{communityId}/entrance": {
+      "get": {
+        "operationId": "SoundboardController_getEntranceSound",
+        "parameters": [
+          {
+            "name": "communityId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntranceSoundDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The caller's own entrance sound in a community.",
+        "tags": [
+          "Soundboard"
+        ]
+      },
+      "put": {
+        "operationId": "SoundboardController_setEntranceSound",
+        "parameters": [
+          {
+            "name": "communityId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetEntranceSoundDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntranceSoundDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Pick the caller's entrance sound, or null for none. Picking a sound needs\nthe soundboard right; clearing one does not.",
         "tags": [
           "Soundboard"
         ]
@@ -16424,10 +16604,16 @@
             "format": "uuid"
           },
           "spans": {
+            "description": "Empty, with `attachments`, when `sealed` is set.",
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/CreateMessageSpanDto"
             }
+          },
+          "sealed": {
+            "type": "string",
+            "description": "An encrypted message, base64url. Its id is the message's id and its\nclientNonce.",
+            "maxLength": 65455
           },
           "pendingAttachments": {
             "type": "integer",
@@ -16681,6 +16867,10 @@
       "MessageDto": {
         "type": "object",
         "properties": {
+          "sealed": {
+            "type": "string",
+            "description": "The encrypted message, base64url. Only an encrypted message that wasn't\nremoved has it."
+          },
           "pendingAttachments": {
             "type": "integer",
             "nullable": true
@@ -16769,6 +16959,7 @@
             "description": "Null for a deleted user's messages and for webhook messages."
           },
           "spans": {
+            "description": "Of an encrypted message, a stand-in for apps that can't open it.",
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/SpanDto"
@@ -16873,6 +17064,10 @@
       "CommunitySearchResultDto": {
         "type": "object",
         "properties": {
+          "sealed": {
+            "type": "string",
+            "description": "The encrypted message, base64url. Only an encrypted message that wasn't\nremoved has it."
+          },
           "pendingAttachments": {
             "type": "integer",
             "nullable": true
@@ -16961,6 +17156,7 @@
             "description": "Null for a deleted user's messages and for webhook messages."
           },
           "spans": {
+            "description": "Of an encrypted message, a stand-in for apps that can't open it.",
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/SpanDto"
@@ -17118,6 +17314,7 @@
             "format": "uuid"
           },
           "spans": {
+            "description": "Empty, with `attachments`, when `sealed` is set.",
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/CreateMessageSpanDto"
@@ -18168,6 +18365,10 @@
       "PinnedMessageDto": {
         "type": "object",
         "properties": {
+          "sealed": {
+            "type": "string",
+            "description": "The encrypted message, base64url. Only an encrypted message that wasn't\nremoved has it."
+          },
           "pendingAttachments": {
             "type": "integer",
             "nullable": true
@@ -18256,6 +18457,7 @@
             "description": "Null for a deleted user's messages and for webhook messages."
           },
           "spans": {
+            "description": "Of an encrypted message, a stand-in for apps that can't open it.",
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/SpanDto"
@@ -18762,7 +18964,7 @@
           "entries": {
             "type": "string",
             "maxLength": 524288,
-            "description": "The whole list: all entries one after another, base64url without padding."
+            "description": "The whole list: all entries one after another, base64url without padding. One with an older generation than the newest is taken only from a session with an app device on the newest list."
           },
           "password": {
             "type": "string",
@@ -19081,6 +19283,38 @@
           "deviceId",
           "note",
           "createdAt"
+        ]
+      },
+      "DmEncryptionDto": {
+        "type": "object",
+        "properties": {
+          "records": {
+            "description": "Every on/off record of the DM, base64url, oldest first.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "records"
+        ]
+      },
+      "PostDmEncryptionDto": {
+        "type": "object",
+        "properties": {
+          "records": {
+            "description": "One new record, or several that the server has lost. Oldest first.",
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 4096
+            }
+          }
+        },
+        "required": [
+          "records"
         ]
       },
       "ChannelCapabilitiesDto": {
@@ -20560,6 +20794,10 @@
             ],
             "type": "string"
           },
+          "entrance": {
+            "type": "boolean",
+            "description": "Set when the server plays it on a join, not a press."
+          },
           "playId": {
             "type": "string"
           },
@@ -20642,6 +20880,41 @@
           "fileId",
           "createdBy",
           "createdAt"
+        ]
+      },
+      "EntranceSoundDto": {
+        "type": "object",
+        "properties": {
+          "soundId": {
+            "type": "string",
+            "nullable": true
+          },
+          "communityId": {
+            "type": "string"
+          },
+          "soundDeleted": {
+            "type": "boolean",
+            "description": "The row is still here, but the sound it picked was deleted."
+          }
+        },
+        "required": [
+          "soundId",
+          "communityId",
+          "soundDeleted"
+        ]
+      },
+      "SetEntranceSoundDto": {
+        "type": "object",
+        "properties": {
+          "soundId": {
+            "type": "string",
+            "nullable": true,
+            "description": "The sound to play on joining, or null for none.",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "soundId"
         ]
       },
       "CreateSoundboardSoundDto": {
@@ -21163,12 +21436,20 @@
           "ipAddress": {
             "type": "string",
             "nullable": true,
-            "description": "Where the desktop app signed in from, as the server saw it."
+            "description": "Where the other device signed in from, as the server saw it."
           },
           "signedInAt": {
             "type": "string",
-            "description": "When the desktop app signed in.",
+            "description": "When the other device signed in.",
             "format": "date-time"
+          },
+          "kind": {
+            "description": "What happened: `link`, a sign-in provider was connected to the account;\n`signIn` or absent, another device signed in.",
+            "enum": [
+              "signIn",
+              "link"
+            ],
+            "type": "string"
           }
         },
         "required": [
@@ -22310,6 +22591,17 @@
           "userId"
         ]
       },
+      "DmEncryptionChangedPayloadDto": {
+        "type": "object",
+        "properties": {
+          "directMessageGroupId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "directMessageGroupId"
+        ]
+      },
       "SendThreadReplyDto": {
         "type": "object",
         "properties": {
@@ -22475,7 +22767,14 @@
           "E2EE_OFF",
           "CUSTOM_LINK_TAKEN",
           "CUSTOM_LINK_NO_SIGN_UP",
-          "E2EE_KEY_STALE"
+          "E2EE_KEY_STALE",
+          "E2EE_LISTS_FULL",
+          "E2EE_PEOPLE_NOT_READY",
+          "E2EE_CHANGE_STALE",
+          "E2EE_SIGNER_UNKNOWN",
+          "E2EE_CHANGES_FULL",
+          "CHAT_ENCRYPTED",
+          "CHAT_NOT_ENCRYPTED"
         ]
       },
       "SendAckErrorDto": {

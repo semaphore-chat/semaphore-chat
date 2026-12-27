@@ -66,6 +66,8 @@ pub(super) enum ServerEvent {
     Badge(u32),
     /// The clips on their way changed: the transfer stack is the app's to draw.
     ClipRows,
+    /// The capture dialog's sound switches changed: the app keeps the choice on this device.
+    ClipSound(semaphore_replay::ClipSound),
 }
 
 /// The inbox's views, data and notifications for one session with one server.

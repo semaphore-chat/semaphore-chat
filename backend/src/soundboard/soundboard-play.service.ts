@@ -75,6 +75,28 @@ interface Turn {
   windowId: string;
 }
 
+/** A place in a channel's window, and which window it was. */
+export interface ChannelPlace {
+  taken: boolean;
+  windowId: string;
+}
+
+/** Takes one place in the channel's 15-in-10-seconds window. */
+export async function takeChannelPlace(
+  redis: Redis,
+  channelId: string,
+): Promise<ChannelPlace> {
+  const [taken, windowId] = (await redis.eval(
+    TAKE_PLACE_SCRIPT,
+    1,
+    roomKey(channelId),
+    randomUUID(),
+    SOUNDBOARD_CHANNEL_WINDOW_SECONDS * 1000,
+    SOUNDBOARD_CHANNEL_LIMIT,
+  )) as [number, string];
+  return { taken: taken === 1, windowId };
+}
+
 /**
  * Playing soundboard sounds in a call: the server only checks the press and
  * tells the channel's room; no audio goes through it. Who may press at all
@@ -258,16 +280,9 @@ export class SoundboardPlayService {
         );
       } else {
         const key = roomKey(channelId);
-        const [taken, id] = (await this.redis.eval(
-          TAKE_PLACE_SCRIPT,
-          1,
-          key,
-          randomUUID(),
-          SOUNDBOARD_CHANNEL_WINDOW_SECONDS * 1000,
-          SOUNDBOARD_CHANNEL_LIMIT,
-        )) as [number, string];
-        windowId = id;
-        if (!taken) {
+        const place = await takeChannelPlace(this.redis, channelId);
+        windowId = place.windowId;
+        if (!place.taken) {
           retryAfterMs = await this.remainingMs(
             key,
             SOUNDBOARD_CHANNEL_WINDOW_SECONDS * 1000,

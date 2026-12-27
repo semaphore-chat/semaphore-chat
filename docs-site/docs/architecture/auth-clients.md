@@ -38,6 +38,9 @@ sign-in code is spent.
 `POST /auth/login` and `POST /auth/desktop/token` answer with `accessToken`
 and, for a client that gets body delivery, `refreshToken`.
 
+Password sign-ins to one username from one address are refused with 429 for 15
+minutes after 10 wrong passwords; a right one clears the count.
+
 **Sign in with browser** is PKCE: the client creates a verifier, sends the user
 to `/#/desktop-login` in the system browser with its challenge, gets a
 single-use code back and redeems it with the verifier at
@@ -172,6 +175,29 @@ current session from the refresh cookie or, without one, the access token's
 `sid`. WebSocket authentication and `REAUTHENTICATE` use the access token and
 are the same for every client type; send it in the `Authorization` header
 rather than the `token` query parameter, which ends up in access logs.
+
+## Sign-in notices
+
+The account's other sessions get the `desktopSignIn` socket event, and show
+"Your account was signed in to on another device", when:
+
+- a password or provider sign-in comes from a device that is new to the
+  account. A device is known while the account has a session of its
+  `X-Device-Id`, or for 180 days after it signed out of a session at least 24
+  hours old (the newest 50 such devices). A sign-in without `X-Device-Id`
+  counts as new;
+- an app is signed in through **Sign in with browser** or a code.
+
+When a sign-in provider is connected to the account, the event carries
+`kind: "link"` and the apps say so instead; disconnecting it is in
+**Settings → Sessions** on the web.
+
+The new device itself is not told. The notice reaches apps that are connected
+at that moment.
+
+The account forgets signed-out devices when its other sessions are all ended,
+when its password is reset or set by an administrator or the server command,
+and when it is deleted. Ending one session forgets that session's device.
 
 ## Older servers and clients
 

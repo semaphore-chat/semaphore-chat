@@ -324,6 +324,13 @@ pub mod enums {
             CustomLinkTaken = "CUSTOM_LINK_TAKEN",
             CustomLinkNoSignUp = "CUSTOM_LINK_NO_SIGN_UP",
             E2EeKeyStale = "E2EE_KEY_STALE",
+            E2EeListsFull = "E2EE_LISTS_FULL",
+            E2EePeopleNotReady = "E2EE_PEOPLE_NOT_READY",
+            E2EeChangeStale = "E2EE_CHANGE_STALE",
+            E2EeSignerUnknown = "E2EE_SIGNER_UNKNOWN",
+            E2EeChangesFull = "E2EE_CHANGES_FULL",
+            ChatEncrypted = "CHAT_ENCRYPTED",
+            ChatNotEncrypted = "CHAT_NOT_ENCRYPTED",
         }
     }
 
@@ -2676,8 +2683,13 @@ pub mod types {
             default
         )]
         pub reply_to_id: ::std::option::Option<::std::string::String>,
+        /**The encrypted message, base64url. Only an encrypted message that wasn't
+        removed has it.*/
+        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
+        pub sealed: ::std::option::Option<::std::string::String>,
         #[serde(rename = "sentAt")]
         pub sent_at: ::jiff::Timestamp,
+        ///Of an encrypted message, a stand-in for apps that can't open it.
         pub spans: ::std::vec::Vec<SpanDto>,
         #[serde(deserialize_with = "::std::option::Option::deserialize", default)]
         pub webhook: ::std::option::Option<WebhookInfoDto>,
@@ -3118,7 +3130,7 @@ pub mod types {
     ///`CreateEeListDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct CreateEeListDto {
-        ///The whole list: all entries one after another, base64url without padding.
+        ///The whole list: all entries one after another, base64url without padding. One with an older generation than the newest is taken only from a session with an app device on the newest list.
         pub entries: CreateEeListDtoEntries,
         ///Instead of the password: the `flow` of a `confirm` sign-in at the provider made with `confirmFor: e2eeList` for `proofNonce`, in this session, in the last 5 minutes.
         #[serde(
@@ -3138,7 +3150,7 @@ pub mod types {
         )]
         pub proof_nonce: ::std::option::Option<::std::string::String>,
     }
-    ///The whole list: all entries one after another, base64url without padding.
+    ///The whole list: all entries one after another, base64url without padding. One with an older generation than the newest is taken only from a session with an app device on the newest list.
     #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
     #[serde(transparent)]
     pub struct CreateEeListDtoEntries(::std::string::String);
@@ -3300,7 +3312,63 @@ pub mod types {
             default
         )]
         pub reply_to_id: ::std::option::Option<::std::option::Option<::uuid::Uuid>>,
+        /**An encrypted message, base64url. Its id is the message's id and its
+        clientNonce.*/
+        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
+        pub sealed: ::std::option::Option<CreateMessageDtoSealed>,
+        ///Empty, with `attachments`, when `sealed` is set.
         pub spans: ::std::vec::Vec<CreateMessageSpanDto>,
+    }
+    /**An encrypted message, base64url. Its id is the message's id and its
+    clientNonce.*/
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct CreateMessageDtoSealed(::std::string::String);
+    impl ::std::ops::Deref for CreateMessageDtoSealed {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<CreateMessageDtoSealed> for ::std::string::String {
+        fn from(value: CreateMessageDtoSealed) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for CreateMessageDtoSealed {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 65455usize {
+                return Err("longer than 65455 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for CreateMessageDtoSealed {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for CreateMessageDtoSealed {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for CreateMessageDtoSealed {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
     }
     ///`CreateMessageSpanDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
@@ -4235,16 +4303,72 @@ pub mod types {
     ///`DesktopSignInPayloadDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct DesktopSignInPayloadDto {
-        ///Where the desktop app signed in from, as the server saw it.
+        ///Where the other device signed in from, as the server saw it.
         #[serde(
             rename = "ipAddress",
             deserialize_with = "::std::option::Option::deserialize",
             default
         )]
         pub ip_address: ::std::option::Option<::std::string::String>,
-        ///When the desktop app signed in.
+        /**What happened: `link`, a sign-in provider was connected to the account;
+        `signIn` or absent, another device signed in.*/
+        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
+        pub kind: ::std::option::Option<DesktopSignInPayloadDtoKind>,
+        ///When the other device signed in.
         #[serde(rename = "signedInAt")]
         pub signed_in_at: ::jiff::Timestamp,
+    }
+    /**What happened: `link`, a sign-in provider was connected to the account;
+    `signIn` or absent, another device signed in.*/
+    #[derive(
+        ::serde::Deserialize,
+        ::serde::Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum DesktopSignInPayloadDtoKind {
+        #[serde(rename = "signIn")]
+        SignIn,
+        #[serde(rename = "link")]
+        Link,
+    }
+    impl ::std::fmt::Display for DesktopSignInPayloadDtoKind {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::SignIn => f.write_str("signIn"),
+                Self::Link => f.write_str("link"),
+            }
+        }
+    }
+    impl ::std::str::FromStr for DesktopSignInPayloadDtoKind {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "signIn" => Ok(Self::SignIn),
+                "link" => Ok(Self::Link),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for DesktopSignInPayloadDtoKind {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for DesktopSignInPayloadDtoKind {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
     }
     ///`DeviceLinkControllerClaimXClientType`
     #[derive(
@@ -4497,6 +4621,18 @@ pub mod types {
         pub limit: i64,
         ///Every word, sorted.
         pub words: ::std::vec::Vec<::std::string::String>,
+    }
+    ///`DmEncryptionChangedPayloadDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct DmEncryptionChangedPayloadDto {
+        #[serde(rename = "directMessageGroupId")]
+        pub direct_message_group_id: ::std::string::String,
+    }
+    ///`DmEncryptionDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct DmEncryptionDto {
+        ///Every on/off record of the DM, base64url, oldest first.
+        pub records: ::std::vec::Vec<::std::string::String>,
     }
     ///`DmGroupCreatedPayloadDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
@@ -4874,6 +5010,21 @@ pub mod types {
         pub channel_id: ::std::string::String,
         #[serde(rename = "sessionId")]
         pub session_id: ::std::string::String,
+    }
+    ///`EntranceSoundDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct EntranceSoundDto {
+        #[serde(rename = "communityId")]
+        pub community_id: ::std::string::String,
+        ///The row is still here, but the sound it picked was deleted.
+        #[serde(rename = "soundDeleted")]
+        pub sound_deleted: bool,
+        #[serde(
+            rename = "soundId",
+            deserialize_with = "::std::option::Option::deserialize",
+            default
+        )]
+        pub sound_id: ::std::option::Option<::std::string::String>,
     }
     ///`ErrorResponseDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
@@ -5984,8 +6135,13 @@ pub mod types {
             default
         )]
         pub reply_to_id: ::std::option::Option<::std::string::String>,
+        /**The encrypted message, base64url. Only an encrypted message that wasn't
+        removed has it.*/
+        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
+        pub sealed: ::std::option::Option<::std::string::String>,
         #[serde(rename = "sentAt")]
         pub sent_at: ::jiff::Timestamp,
+        ///Of an encrypted message, a stand-in for apps that can't open it.
         pub spans: ::std::vec::Vec<SpanDto>,
         #[serde(deserialize_with = "::std::option::Option::deserialize", default)]
         pub webhook: ::std::option::Option<WebhookInfoDto>,
@@ -7308,8 +7464,13 @@ pub mod types {
             default
         )]
         pub reply_to_id: ::std::option::Option<::std::string::String>,
+        /**The encrypted message, base64url. Only an encrypted message that wasn't
+        removed has it.*/
+        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
+        pub sealed: ::std::option::Option<::std::string::String>,
         #[serde(rename = "sentAt")]
         pub sent_at: ::jiff::Timestamp,
+        ///Of an encrypted message, a stand-in for apps that can't open it.
         pub spans: ::std::vec::Vec<SpanDto>,
         #[serde(deserialize_with = "::std::option::Option::deserialize", default)]
         pub webhook: ::std::option::Option<WebhookInfoDto>,
@@ -7346,6 +7507,62 @@ pub mod types {
         )]
         pub approval_note: ::std::option::Option<::std::string::String>,
         pub status: semaphore_wire::enums::DeviceLinkPollStatus,
+    }
+    ///`PostDmEncryptionDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct PostDmEncryptionDto {
+        ///One new record, or several that the server has lost. Oldest first.
+        pub records: ::std::vec::Vec<PostDmEncryptionDtoRecordsItem>,
+    }
+    ///`PostDmEncryptionDtoRecordsItem`
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct PostDmEncryptionDtoRecordsItem(::std::string::String);
+    impl ::std::ops::Deref for PostDmEncryptionDtoRecordsItem {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<PostDmEncryptionDtoRecordsItem> for ::std::string::String {
+        fn from(value: PostDmEncryptionDtoRecordsItem) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for PostDmEncryptionDtoRecordsItem {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 4096usize {
+                return Err("longer than 4096 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for PostDmEncryptionDtoRecordsItem {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for PostDmEncryptionDtoRecordsItem {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for PostDmEncryptionDtoRecordsItem {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
     }
     ///`PostEeKeyDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
@@ -8959,6 +9176,17 @@ pub mod types {
                 })
         }
     }
+    ///`SetEntranceSoundDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct SetEntranceSoundDto {
+        ///The sound to play on joining, or null for none.
+        #[serde(
+            rename = "soundId",
+            deserialize_with = "::std::option::Option::deserialize",
+            default
+        )]
+        pub sound_id: ::std::option::Option<::uuid::Uuid>,
+    }
     ///`SetUserBanStatusDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct SetUserBanStatusDto {
@@ -9412,6 +9640,9 @@ pub mod types {
         pub community_id: ::std::string::String,
         #[serde(deserialize_with = "::std::option::Option::deserialize", default)]
         pub emoji: ::std::option::Option<::std::string::String>,
+        ///Set when the server plays it on a join, not a press.
+        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
+        pub entrance: ::std::option::Option<bool>,
         #[serde(rename = "fileId")]
         pub file_id: ::std::string::String,
         pub name: ::std::string::String,

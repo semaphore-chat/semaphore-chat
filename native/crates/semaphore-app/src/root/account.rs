@@ -1113,6 +1113,7 @@ pub fn voice_state(voice: &crate::settings::VoiceSettings) -> VoiceVideoState {
         video_encoder: voice.video_encoder.clone(),
         soundboard_volume: voice.soundboard_volume,
         replay_minutes: voice.replay_minutes,
+        record_voices: voice.record_voices,
     }
 }
 
@@ -1143,6 +1144,7 @@ pub fn apply_voice_state(voice: &mut crate::settings::VoiceSettings, state: &Voi
     voice.video_encoder = state.video_encoder.clone();
     voice.soundboard_volume = state.soundboard_volume.min(100);
     voice.replay_minutes = local_replay_minutes(u64::from(state.replay_minutes));
+    voice.record_voices = state.record_voices;
 }
 
 fn share_size(resolution: ShareResolution) -> ShareSize {
@@ -1169,6 +1171,7 @@ mod tests {
             openh264: false,
             video_encoder: Some("vaapi:/dev/dri/renderD128".into()),
             replay_minutes: 20,
+            record_voices: false,
             ..VoiceSettings::default()
         };
         voice.screen_share.resolution = ShareSize::P720;

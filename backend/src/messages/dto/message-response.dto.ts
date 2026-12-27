@@ -98,7 +98,14 @@ export class MessageDto {
   directMessageGroupId: string | null;
   /** Null for a deleted user's messages and for webhook messages. */
   authorId: string | null;
+  /** Of an encrypted message, a stand-in for apps that can't open it. */
   spans: SpanDto[];
+  /**
+   * The encrypted message, base64url. Only an encrypted message that wasn't
+   * removed has it.
+   */
+  @ApiPropertyOptional({ type: String })
+  sealed?: string;
   attachments: AttachmentDto[];
   @ApiProperty({ type: 'integer', nullable: true })
   pendingAttachments: number | null;

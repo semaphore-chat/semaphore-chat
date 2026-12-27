@@ -25,6 +25,10 @@ pub(in crate::root) struct Film {
     strip: Strip,
     _build: ReplayOverviewHandle,
     _batches: Task<()>,
+    /// Which sound the loudness is of: raised when it changes.
+    sound: u64,
+    /// The loudness made again for a changed sound.
+    _again: Option<(ReplayOverviewHandle, Task<()>)>,
 }
 
 /// What the dialog is given, on one snapshot's times.
@@ -133,52 +137,74 @@ impl ServerRoot {
             u64::from(trim.seconds) * 1_000,
         );
         let (said, updates) = mpsc::channel();
+        let files = trim.files.clone();
         let build = replay_overview::build(
             &self.replay.film_lane,
             trim.files.snapshot().clone(),
             trim.start_us,
             Duration::from_secs(u64::from(trim.seconds)),
             DEFAULT_STILLS,
+            (local.replays.clip_sound(), trim.files.volumes().clone()),
             move |update| {
+                // The worker holds the files until it ends.
+                let _ = &files;
                 let _ = said.send(update);
             },
         );
-        // Looked at on a timer rather than woken: that is the batching too.
-        let batches = cx.spawn(async move |this, cx| {
-            let mut over = false;
-            while !over {
-                cx.background_executor().timer(BATCH).await;
-                let mut ready = Vec::new();
-                loop {
-                    match updates.try_recv() {
-                        Ok(update) => ready.push(update),
-                        Err(TryRecvError::Empty) => break,
-                        Err(TryRecvError::Disconnected) => {
-                            over = true;
-                            break;
-                        }
-                    }
-                }
-                if !ready.is_empty()
-                    && this
-                        .update(cx, |root, cx| root.take_film(ready, cx))
-                        .is_err()
-                {
-                    break;
-                }
-            }
-        });
+        let batches = follow(updates, 0, cx);
         let overview = strip.overview();
         local.film = Some(Film {
             snapshot_id: trim.id.clone(),
             strip,
             _build: build,
             _batches: batches,
+            sound: 0,
+            _again: None,
         });
         dialog.update(cx, |dialog, cx| dialog.set_overview(Some(overview), cx));
     }
 
-    fn take_film(&mut self, updates: Vec<ReplayOverviewUpdate>, cx: &mut Context<Self>) {
+    /// The sound in the clip changed: the loudness is made again, the stills stay.
+    pub(super) fn remake_loudness(&mut self, cx: &mut Context<Self>) {
+        let Some(local) = self
+            .replay
+            .capture
+            .as_mut()
+            .and_then(|capture| capture.local.as_mut())
+        else {
+            return;
+        };
+        let (Some(trim), Some(film)) = (&local.trim, &mut local.film) else {
+            return;
+        };
+        film.snapshot_id.clone_from(&trim.id);
+        film.sound += 1;
+        let (said, updates) = mpsc::channel();
+        // It waits for whoever holds the lane: one worker at a time, the stills' one first.
+        let files = trim.files.clone();
+        let build = replay_overview::build(
+            &self.replay.film_lane,
+            trim.files.snapshot().clone(),
+            trim.start_us,
+            Duration::from_secs(u64::from(trim.seconds)),
+            0,
+            (local.replays.clip_sound(), trim.files.volumes().clone()),
+            move |update| {
+                // The worker holds the files until it ends.
+                let _ = &files;
+                let _ = said.send(update);
+            },
+        );
+        film._again = Some((build, follow(updates, film.sound, cx)));
+    }
+
+    /// `sound`: which sound the worker that said these heard.
+    pub(super) fn take_film(
+        &mut self,
+        updates: Vec<ReplayOverviewUpdate>,
+        sound: u64,
+        cx: &mut Context<Self>,
+    ) {
         let Some(capture) = &mut self.replay.capture else {
             return;
         };
@@ -186,13 +212,50 @@ impl ServerRoot {
             return;
         };
         for update in updates {
-            film.strip.take(update);
+            let of_old_sound =
+                matches!(update, ReplayOverviewUpdate::Loudness(_)) && sound != film.sound;
+            if !of_old_sound {
+                film.strip.take(update);
+            }
         }
         let overview = film.strip.overview();
         capture
             .dialog
             .update(cx, |dialog, cx| dialog.set_overview(Some(overview), cx));
     }
+}
+
+/// Hands the dialog what a worker makes, in batches.
+fn follow(
+    updates: mpsc::Receiver<ReplayOverviewUpdate>,
+    sound: u64,
+    cx: &mut Context<ServerRoot>,
+) -> Task<()> {
+    // Looked at on a timer rather than woken: that is the batching too.
+    cx.spawn(async move |this, cx| {
+        let mut over = false;
+        while !over {
+            cx.background_executor().timer(BATCH).await;
+            let mut ready = Vec::new();
+            loop {
+                match updates.try_recv() {
+                    Ok(update) => ready.push(update),
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        over = true;
+                        break;
+                    }
+                }
+            }
+            if !ready.is_empty()
+                && this
+                    .update(cx, |root, cx| root.take_film(ready, sound, cx))
+                    .is_err()
+            {
+                break;
+            }
+        }
+    })
 }
 
 #[cfg(test)]

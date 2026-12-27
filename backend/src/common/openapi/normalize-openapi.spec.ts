@@ -111,7 +111,10 @@ describe('committed openapi.json', () => {
     ).toEqual([
       ...clientFields.slice(0, 2),
       'clientNonce',
-      ...clientFields.slice(2),
+      ...clientFields.slice(2, 4),
+      'replyToId',
+      'sealed',
+      'spans',
     ]);
   });
 

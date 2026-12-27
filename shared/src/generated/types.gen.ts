@@ -113,7 +113,15 @@ export type CreateMessageSpanDto = {
 export type CreateMessageDto = {
     channelId?: string | null;
     directMessageGroupId?: string | null;
+    /**
+     * Empty, with `attachments`, when `sealed` is set.
+     */
     spans: Array<CreateMessageSpanDto>;
+    /**
+     * An encrypted message, base64url. Its id is the message's id and its
+     * clientNonce.
+     */
+    sealed?: string;
     pendingAttachments?: number | null;
     /**
      * The sender's id for this send (a UUID). Retrying with the same one returns
@@ -193,6 +201,11 @@ export type ReactionDto = {
 };
 
 export type MessageDto = {
+    /**
+     * The encrypted message, base64url. Only an encrypted message that wasn't
+     * removed has it.
+     */
+    sealed?: string;
     pendingAttachments: number | null;
     linkPreviews: Array<LinkPreviewDto> | null;
     replyCount: number;
@@ -222,6 +235,9 @@ export type MessageDto = {
      * Null for a deleted user's messages and for webhook messages.
      */
     authorId: string | null;
+    /**
+     * Of an encrypted message, a stand-in for apps that can't open it.
+     */
     spans: Array<SpanDto>;
     attachments: Array<AttachmentDto>;
     reactions: Array<ReactionDto>;
@@ -284,6 +300,10 @@ export type UserNotificationSettingsDto = {
 export type SoundboardSoundPlayedPayloadDto = {
     emoji: string | null;
     carrier: 'event' | 'track';
+    /**
+     * Set when the server plays it on a join, not a press.
+     */
+    entrance?: boolean;
     playId: string;
     channelId: string;
     communityId: string;
@@ -291,6 +311,15 @@ export type SoundboardSoundPlayedPayloadDto = {
     soundId: string;
     fileId: string;
     name: string;
+};
+
+export type EntranceSoundDto = {
+    soundId: string | null;
+    communityId: string;
+    /**
+     * The row is still here, but the sound it picked was deleted.
+     */
+    soundDeleted: boolean;
 };
 
 export type NewMessagePayloadDto = {
@@ -414,13 +443,18 @@ export type SessionTerminatedPayloadDto = {
 
 export type DesktopSignInPayloadDto = {
     /**
-     * Where the desktop app signed in from, as the server saw it.
+     * Where the other device signed in from, as the server saw it.
      */
     ipAddress: string | null;
     /**
-     * When the desktop app signed in.
+     * When the other device signed in.
      */
     signedInAt: string;
+    /**
+     * What happened: `link`, a sign-in provider was connected to the account;
+     * `signIn` or absent, another device signed in.
+     */
+    kind?: 'signIn' | 'link';
 };
 
 export type ReadReceiptUpdatedPayloadDto = {
@@ -813,6 +847,10 @@ export type EeDevicePayloadDto = {
 
 export type EeListChangedPayloadDto = {
     userId: string;
+};
+
+export type DmEncryptionChangedPayloadDto = {
+    directMessageGroupId: string;
 };
 
 export type SubscribeAllResultDto = {

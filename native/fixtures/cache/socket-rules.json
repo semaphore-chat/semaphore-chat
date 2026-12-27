@@ -148,6 +148,12 @@
       "reset": [],
       "set": []
     },
+    "dmEncryptionChanged": {
+      "invalidate": [],
+      "remove": [],
+      "reset": [],
+      "set": []
+    },
     "dmGroupCreated": {
       "invalidate": [
         "directMessagesControllerFindDmGroup",
@@ -253,6 +259,12 @@
       "set": []
     },
     "egressSegmentsReady": {
+      "invalidate": [],
+      "remove": [],
+      "reset": [],
+      "set": []
+    },
+    "entranceSoundUpdated": {
       "invalidate": [],
       "remove": [],
       "reset": [],

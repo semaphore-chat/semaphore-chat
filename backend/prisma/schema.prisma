@@ -50,6 +50,13 @@ model Message {
   // The sender's id for this send, so a retry gets the same message
   clientNonce String?
 
+  // An encrypted message: its bytes, the sending key it names and its revision.
+  // Such a row has no searchText, linkPreviews or spans (database rules in the
+  // migration 20261227000000, which Prisma doesn't show).
+  sealed         Bytes?
+  sealedKeyRef   Bytes?
+  sealedRevision Int?
+
   // Relations (composite types → proper tables)
   spans       MessageSpan[]
   reactions   MessageReaction[]
@@ -87,6 +94,7 @@ model Message {
   @@index([parentMessageId]) // For fetching thread replies
   @@index([replyToId]) // For fetching inline replies
   @@index([authorId]) // Author-based lookups
+  @@index([sealedKeyRef]) // Whether a sending key is in use
   @@index([searchVector], type: Gin) // Full-text search
 
   // NULLs stay distinct: sends without a nonce and webhook posts aren't limited
@@ -634,6 +642,8 @@ model DmEncryptionChange {
   directMessageGroup   DirectMessageGroup @relation("DmEncryptionChanges", fields: [directMessageGroupId], references: [id], onDelete: Cascade)
   number               BigInt
   kind                 Int
+  userId               String // Who signed it; no foreign key, records outlive accounts
+  encrypted            Boolean // Whether the chat is encrypted after this record
   bytes                Bytes
   hash                 Bytes
   createdAt            DateTime           @default(now())
@@ -689,6 +699,8 @@ model Membership {
   joinedAt    DateTime  @default(now())
   userId      String
   communityId String
+
+  entranceSound EntranceSound?
 
   @@unique([userId, communityId])
   // Supports findAllForCommunity's cursor-paginated page query
@@ -1061,8 +1073,25 @@ model SoundboardSound {
   creator     User?    @relation("SoundboardSoundCreator", fields: [createdBy], references: [id], onDelete: SetNull)
   createdAt   DateTime @default(now())
 
+  entranceSounds EntranceSound[]
+
   @@unique([communityId, name])
   @@index([communityId])
+}
+
+/// The soundboard sound a member's joining plays in this community's voice channels.
+model EntranceSound {
+  userId      String
+  communityId String
+  soundId     String? // null: the picked sound was deleted
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  membership Membership       @relation(fields: [userId, communityId], references: [userId, communityId], onDelete: Cascade)
+  sound      SoundboardSound? @relation(fields: [soundId], references: [id], onDelete: SetNull)
+
+  @@id([userId, communityId])
+  @@index([soundId])
 }
 
 model CommunityBan {

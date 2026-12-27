@@ -1,6 +1,7 @@
 export {
   type UserPresenceInfo,
   type VoicePresenceUser,
+  type DesktopSignInPayload,
   type SessionTerminatedReason,
   type SessionTerminatedPayload,
   type TokenExpiringPayload,
@@ -20,6 +21,7 @@ export {
   type VoiceChannelUserUpdatedPayload,
   type SoundboardSoundPlayedPayload,
   type SoundboardSoundStoppedPayload,
+  type EntranceSoundPayload,
   type DmVoiceCallStartedPayload,
   type DmVoiceUserJoinedPayload,
   type DmVoiceUserLeftPayload,
@@ -57,5 +59,6 @@ export {
   type UserProfileUpdatedPayload,
   type EeDevicePayload,
   type EeListChangedPayload,
+  type DmEncryptionChangedPayload,
 } from './websocket-payloads';
 export * from './push-payloads';

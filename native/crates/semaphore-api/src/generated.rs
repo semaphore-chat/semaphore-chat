@@ -8343,7 +8343,11 @@ impl Client {
             _ => Err(Error::UnexpectedResponse(response)),
         }
     }
-    /**Sends a `POST` request to `/api/e2ee/lists`
+    /**Store a whole signed device list
+
+    A list with an older generation than the newest is stored, or makes the stored one longer, only for a session with an app device on the newest list; any other session gets 409 CONFLICT with the newest head. It needs no password and changes no device or session. 409 E2EE_LISTS_FULL when the person has too many lists or list bytes.
+
+    Sends a `POST` request to `/api/e2ee/lists`
 
     */
     pub async fn e2ee_controller_create_list<'a>(
@@ -8684,6 +8688,86 @@ impl Client {
             .build()?;
         let info = OperationInfo {
             operation_id: "e2ee_keys_controller_put_handover",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Sends a `GET` request to `/api/direct-messages/{id}/encryption`
+
+    */
+    pub async fn e2ee_records_controller_get_records<'a>(
+        &'a self,
+        id: &'a str,
+    ) -> Result<ResponseValue<types::DmEncryptionDto>, Error<()>> {
+        let url = format!(
+            "{}/api/direct-messages/{}/encryption",
+            self.baseurl,
+            encode_path(&id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "e2ee_records_controller_get_records",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Sends a `POST` request to `/api/direct-messages/{id}/encryption`
+
+    */
+    pub async fn e2ee_records_controller_post_records<'a>(
+        &'a self,
+        id: &'a str,
+        body: &'a types::PostDmEncryptionDto,
+    ) -> Result<ResponseValue<types::DmEncryptionDto>, Error<()>> {
+        let url = format!(
+            "{}/api/direct-messages/{}/encryption",
+            self.baseurl,
+            encode_path(&id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .json(&body)
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "e2ee_records_controller_post_records",
         };
         self.pre(&mut request, &info).await?;
         let result = self.exec(request, &info).await;
@@ -10699,6 +10783,91 @@ impl Client {
         let response = result?;
         match response.status().as_u16() {
             201u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**The caller's own entrance sound in a community
+
+    Sends a `GET` request to `/api/soundboard/community/{communityId}/entrance`
+
+    */
+    pub async fn soundboard_controller_get_entrance_sound<'a>(
+        &'a self,
+        community_id: &'a str,
+    ) -> Result<ResponseValue<types::EntranceSoundDto>, Error<()>> {
+        let url = format!(
+            "{}/api/soundboard/community/{}/entrance",
+            self.baseurl,
+            encode_path(&community_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "soundboard_controller_get_entrance_sound",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Pick the caller's entrance sound, or null for none. Picking a sound needs
+    the soundboard right; clearing one does not
+
+    Sends a `PUT` request to `/api/soundboard/community/{communityId}/entrance`
+
+    */
+    pub async fn soundboard_controller_set_entrance_sound<'a>(
+        &'a self,
+        community_id: &'a str,
+        body: &'a types::SetEntranceSoundDto,
+    ) -> Result<ResponseValue<types::EntranceSoundDto>, Error<()>> {
+        let url = format!(
+            "{}/api/soundboard/community/{}/entrance",
+            self.baseurl,
+            encode_path(&community_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .put(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .json(&body)
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "soundboard_controller_set_entrance_sound",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
             _ => Err(Error::UnexpectedResponse(response)),
         }
     }

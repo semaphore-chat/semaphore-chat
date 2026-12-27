@@ -56,6 +56,8 @@ fn next_number() -> u64 {
 pub(crate) struct ReplayKeeping {
     /// The host records other people's voices (`Core::set_keeps_voices`).
     wanted: bool,
+    /// The only room told of it (`Core::set_keeps_voices_of`); `None` for whichever call this is.
+    of: Option<String>,
     /// The room whose server may have "recording" from us.
     told: Option<VoiceRoom>,
     /// The server took it for the call as it is now.
@@ -186,7 +188,8 @@ impl State {
         }
     }
 
-    /// The room to say "recording" in: none unless wanted and in a call.
+    /// The room to say "recording" in: none unless wanted, in a call, and in a call the voices
+    /// are from.
     fn replay_voices_target(&self) -> Option<&VoiceRoom> {
         let in_call = matches!(
             self.voice.status,
@@ -196,6 +199,10 @@ impl State {
             .room
             .as_ref()
             .filter(|_| in_call && self.w4_platform.voices.wanted && self.me.is_some())
+            .filter(|room| {
+                let of = self.w4_platform.voices.of.as_deref();
+                of.is_none_or(|of| of == room.id())
+            })
     }
 
     /// The server has put this connection in its rooms, so it tells us what changes.
@@ -336,6 +343,8 @@ impl State {
         let me = self.me_id().to_owned();
         let mut rules = self.w4_platform.voices.rules.clone();
         rules.accepted = false;
+        let keeping = &self.w4_platform.voices;
+        rules.unsupported = keeping.unsupported == Some(keeping.change);
         rules.people.clear();
         if let Some(room) = room {
             let key = State::room_presence_key(&room);
@@ -446,6 +455,19 @@ impl Core {
             let keeping = &mut state.w4_platform.voices;
             if keeping.wanted != on {
                 keeping.wanted = on;
+                keeping.changed();
+            }
+        });
+    }
+
+    /// The voices kept are from this room's calls only, so no other call is told of them (the
+    /// room is still followed for a "no" as [`Core::set_keeps_voices`] says). `None`, as at
+    /// first: whichever call this app is in is told.
+    pub fn set_keeps_voices_of(&self, room: Option<String>) {
+        self.write(|state, _| {
+            let keeping = &mut state.w4_platform.voices;
+            if keeping.of != room {
+                keeping.of = room;
                 keeping.changed();
             }
         });

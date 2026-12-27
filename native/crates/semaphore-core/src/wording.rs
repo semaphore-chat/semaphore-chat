@@ -33,6 +33,55 @@ pub fn replay_includes_voices_short(names: &[&str]) -> String {
     format!("Replay includes voices: {}", names.join(", "))
 }
 
+/// The switch, beside the replay length, for voices in replays recorded on this computer.
+pub const RECORD_VOICES: &str = "Record voices too";
+
+/// Under [`RECORD_VOICES`].
+pub const RECORD_VOICES_NOTE: &str = "Replays include your microphone and the voices of others in the call. They are told, and can keep their voice out. Turning this off deletes the voices already recorded.";
+
+/// The capture dialog's reasons for a sound that can't be put in the clip.
+pub const NO_SYSTEM_SOUND: &str = "No system audio was recorded in this part.";
+pub const NO_MICROPHONE_SOUND: &str = "Your microphone wasn't recorded in this part.";
+/// Voices were off while this share was recorded.
+pub const VOICES_NOT_RECORDED: &str = "Voices weren't recorded for this share.";
+/// The server can't say who keeps voices, so nobody else is recorded.
+pub const VOICES_SERVER_TOO_OLD: &str =
+    "This server is too old to tell people, so their voices aren't recorded.";
+/// The server didn't take the word that voices are kept, or hasn't yet.
+pub const VOICES_SERVER_NOT_TOLD: &str =
+    "The server couldn't tell people, so their voices aren't recorded.";
+pub const NOBODY_ELSE_RECORDED: &str = "Nobody else's voice was recorded in this part.";
+
+/// Voices that went while the capture dialog was open, all of them at once.
+pub const VOICES_REMOVED: &str = "Voices were removed from this replay.";
+
+/// "Ana", "Ana and Ben", "Ana, Ben and Cal", "Ana, Ben and 3 others".
+pub fn name_list(names: &[&str]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [first, second] => format!("{first} and {second}"),
+        [first, second, third] => format!("{first}, {second} and {third}"),
+        [first, second, rest @ ..] => format!("{first}, {second} and {} others", rest.len()),
+    }
+}
+
+/// Under the capture dialog's voices switch: who is left out.
+pub fn voices_not_included(names: &[&str]) -> String {
+    format!("Not included: {}", name_list(names))
+}
+
+/// The voices of `names` went while the capture dialog was open.
+pub fn voices_removed(names: &[&str]) -> String {
+    match names {
+        [one] => format!("{one}'s voice was removed from this replay."),
+        names => format!(
+            "The voices of {} were removed from this replay.",
+            name_list(names)
+        ),
+    }
+}
+
 /// The setting that keeps this account's voice out of other people's replays.
 pub const KEEP_VOICE_OUT: &str = "Keep my voice out of replays";
 
@@ -111,14 +160,18 @@ pub fn speed_label(speed: f32) -> String {
     format!("{speed}x")
 }
 
-/// The warning that this account was signed in to on another device (a browser approval, by a
-/// desktop or Android app), from `ip_address` if the server knows it.
-pub fn new_sign_in(ip_address: Option<&str>) -> String {
+/// The warning that this account was signed in to on another device, from `ip_address` if the
+/// server knows it; with `provider_linked`, that a sign-in provider was connected to it.
+/// Disconnecting one is on the web page only.
+pub fn new_sign_in(ip_address: Option<&str>, provider_linked: bool) -> String {
+    if provider_linked {
+        return "A sign-in provider was connected to your account. If this wasn't you, disconnect it in Settings > Sessions on the web.".to_owned();
+    }
     let from = ip_address
         .map(|ip| format!(" from {ip}"))
         .unwrap_or_default();
     format!(
-        "Your account was signed in to on another device{from}. If this wasn't you, change your password."
+        "Your account was signed in to on another device{from}. If this wasn't you, sign it out in Settings > Sessions. Then change your password if you can."
     )
 }
 
@@ -293,14 +346,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_account_is_named_with_its_username() {
+        assert_eq!(account_name("amy", Some("Amy Lee")), "Amy Lee (@amy)");
+        assert_eq!(account_name("amy", Some("amy")), "amy");
+        assert_eq!(account_name("amy", Some("")), "amy");
+        assert_eq!(account_name("amy", None), "amy");
+    }
+
+    #[test]
     fn a_new_sign_in_names_the_address_only_when_known() {
         assert_eq!(
-            new_sign_in(Some("203.0.113.7")),
-            "Your account was signed in to on another device from 203.0.113.7. If this wasn't you, change your password."
+            new_sign_in(Some("203.0.113.7"), false),
+            "Your account was signed in to on another device from 203.0.113.7. If this wasn't you, sign it out in Settings > Sessions. Then change your password if you can."
         );
         assert_eq!(
-            new_sign_in(None),
-            "Your account was signed in to on another device. If this wasn't you, change your password."
+            new_sign_in(None, false),
+            "Your account was signed in to on another device. If this wasn't you, sign it out in Settings > Sessions. Then change your password if you can."
+        );
+        assert_eq!(
+            new_sign_in(Some("203.0.113.7"), true),
+            "A sign-in provider was connected to your account. If this wasn't you, disconnect it in Settings > Sessions on the web."
         );
     }
 
@@ -595,6 +660,8 @@ pub const NOT_A_SIGN_IN_CODE: &str = "That isn't a Semaphore Chat code.";
 pub const ALREADY_SIGNED_IN: &str = "You're already signed in";
 pub const ALREADY_SIGNING_IN: &str = "You're already signing in";
 pub const CODE_FROM_OUTSIDE: &str = "You opened a sign-in code from another app.";
+/// Under [`CODE_FROM_OUTSIDE`], before the person agrees.
+pub const CODE_WHOSE_ACCOUNT: &str = "This signs you in to the account of whoever made the code.";
 pub const CODE_PLAIN_HTTP: &str = "This server's address isn't secure.";
 pub const CODE_APPROVE_TITLE: &str = "Now approve on your computer";
 pub const CODE_SAME_DIGITS: &str = "Your computer should show the same number.";
@@ -637,6 +704,15 @@ pub fn code_server(server: &str) -> String {
 
 pub fn signed_in_as(name: &str) -> String {
     format!("Signed in as {name}")
+}
+
+/// The account as a notice names it: the username is always in it, a display name alone could be
+/// anyone's.
+pub fn account_name(username: &str, display_name: Option<&str>) -> String {
+    match display_name {
+        Some(name) if !name.is_empty() && name != username => format!("{name} (@{username})"),
+        _ => username.to_owned(),
+    }
 }
 
 // ----- custom invite links --------------------------------------------------------------------
@@ -731,5 +807,34 @@ pub fn custom_link_no_account_text(
         }
         (RegistrationMode::InviteOnly, None) => CUSTOM_LINK_NO_ACCOUNT_INVITE_ONLY.to_owned(),
         (RegistrationMode::Closed, None) => CUSTOM_LINK_NOTE_CLOSED.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod voice_line_tests {
+    use super::*;
+
+    #[test]
+    fn a_long_list_of_names_is_cut() {
+        assert_eq!(name_list(&[]), "");
+        assert_eq!(name_list(&["Ana"]), "Ana");
+        assert_eq!(name_list(&["Ana", "Ben"]), "Ana and Ben");
+        assert_eq!(name_list(&["Ana", "Ben", "Cal"]), "Ana, Ben and Cal");
+        assert_eq!(
+            name_list(&["Ana", "Ben", "Cal", "Dan", "Eve"]),
+            "Ana, Ben and 3 others"
+        );
+    }
+
+    #[test]
+    fn the_removal_says_whose() {
+        assert_eq!(
+            voices_removed(&["Ben"]),
+            "Ben's voice was removed from this replay."
+        );
+        assert_eq!(
+            voices_removed(&["Ana", "Ben"]),
+            "The voices of Ana and Ben were removed from this replay."
+        );
     }
 }

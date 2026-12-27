@@ -1,6 +1,7 @@
 import { Type } from '@nestjs/common';
 import { ClientEvents, ServerEvents } from '@semaphore-chat/shared';
 import { AddReactionDto } from '@/messages/dto/add-reaction.dto';
+import { EntranceSoundDto } from '@/soundboard/dto/entrance-sound.dto';
 import { CreateMessageDto } from '@/messages/dto/create-message.dto';
 import {
   DeleteMessagePayloadDto,
@@ -71,6 +72,7 @@ import {
   DesktopSignInPayloadDto,
   EeDevicePayloadDto,
   EeListChangedPayloadDto,
+  DmEncryptionChangedPayloadDto,
   TimeoutRemovedPayloadDto,
   TokenExpiringPayloadDto,
   UserBannedPayloadDto,
@@ -129,6 +131,7 @@ export const SERVER_EVENT_SCHEMAS = {
   [ServerEvents.VOICE_CHANNEL_USER_UPDATED]: VoiceChannelUserUpdatedPayloadDto,
   [ServerEvents.SOUNDBOARD_SOUND_PLAYED]: SoundboardSoundPlayedPayloadDto,
   [ServerEvents.SOUNDBOARD_SOUND_STOPPED]: SoundboardSoundStoppedPayloadDto,
+  [ServerEvents.ENTRANCE_SOUND_UPDATED]: EntranceSoundDto,
   [ServerEvents.DM_VOICE_CALL_STARTED]: DmVoiceCallStartedPayloadDto,
   [ServerEvents.DM_VOICE_USER_JOINED]: DmVoiceUserJoinedPayloadDto,
   [ServerEvents.DM_VOICE_USER_LEFT]: DmVoiceUserLeftPayloadDto,
@@ -184,6 +187,7 @@ export const SERVER_EVENT_SCHEMAS = {
   [ServerEvents.E2EE_DEVICE_WAITING]: EeDevicePayloadDto,
   [ServerEvents.E2EE_DEVICE_ADDED]: EeDevicePayloadDto,
   [ServerEvents.E2EE_LIST_CHANGED]: EeListChangedPayloadDto,
+  [ServerEvents.DM_ENCRYPTION_CHANGED]: DmEncryptionChangedPayloadDto,
 } satisfies Record<ServerEvents, Type<unknown>>;
 
 export const CLIENT_EVENT_SCHEMAS = {

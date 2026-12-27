@@ -5,6 +5,8 @@ import { DatabaseService } from '@/database/database.service';
 import { AuthService } from '@/auth/auth.service';
 import { SessionRevocationService } from '@/auth/session-revocation.service';
 import { E2eeService } from '@/e2ee/e2ee.service';
+import { E2eeKeysService } from '@/e2ee/e2ee-keys.service';
+import { E2EE_MAX_ALL_LISTS_BYTES } from '@/e2ee/e2ee.constants';
 import { WebsocketService } from '@/websocket/websocket.service';
 import {
   createE2eApp,
@@ -21,6 +23,7 @@ import { lockHarness } from './helpers/lock-harness';
 import {
   b64,
   createDevice,
+  createSeal,
   TestListBuilder,
   type TestDevice,
 } from './helpers/e2ee-list';
@@ -1077,6 +1080,605 @@ describe('Encrypted DMs: devices and lists (e2e)', () => {
       expect(handed.body).not.toHaveProperty('sessionUnknown');
       expect(await alive(second)).toBe(401);
       expect(await alive(bob)).toBe(200);
+    });
+  });
+
+  describe('older device lists', () => {
+    const { waitBlocked } = lockHarness(() => db);
+
+    /** A newest list of one device, registered in alice's session. */
+    const listedNewest = async () => {
+      await enableEncryptedDms();
+      const generation = now();
+      const device = createDevice();
+      const newest = new TestListBuilder(aliceId, generation)
+        .first(device)
+        .build();
+      await postList(alice, newest).expect(200);
+      await registerDevice(alice, device).expect(200);
+      return { generation, device, newest };
+    };
+
+    const olderList = (generation: number) =>
+      new TestListBuilder(aliceId, generation).first(createDevice()).build();
+
+    /** Rows that only count towards the limits; nothing reads them. */
+    const fillerRows = (generations: number[], bytes = 1) =>
+      db.e2eeDeviceList.createMany({
+        data: generations.map((generation) => ({
+          userId: aliceId,
+          generation: BigInt(generation),
+          entries: new Uint8Array(bytes),
+          number: 0n,
+          head: new Uint8Array(40),
+          identity: new Uint8Array(32),
+        })),
+      });
+
+    const listRows = async () =>
+      (
+        await db.e2eeDeviceList.findMany({
+          where: { userId: aliceId },
+          orderBy: { generation: 'asc' },
+        })
+      ).map((row) => [Number(row.generation), Number(row.number)]);
+
+    /** Send a request now; supertest waits for `then` otherwise. */
+    const send = (test: request.Test) => test.then((response) => response);
+
+    const devicesSessionsNotes = async () => ({
+      devices: await db.e2eeDevice.findMany({
+        where: { userId: aliceId },
+        orderBy: { id: 'asc' },
+      }),
+      sessions: await db.refreshToken.findMany({
+        where: { userId: aliceId },
+        orderBy: { id: 'asc' },
+      }),
+      notes: await db.e2eeHandover.findMany({
+        where: { userId: aliceId },
+        orderBy: { deviceId: 'asc' },
+      }),
+    });
+
+    it('stores an older list without touching devices, sessions or notes, and shows both in order', async () => {
+      await enableEncryptedDms();
+      await dmWithBob();
+      const generation = now();
+      const newestDevice = createDevice();
+      const newest = new TestListBuilder(aliceId, generation)
+        .first(newestDevice)
+        .build();
+      await postList(alice, newest).expect(200);
+      await registerDevice(alice, newestDevice).expect(200);
+
+      const oldDevice = createDevice();
+      const builder = new TestListBuilder(aliceId, generation - 1)
+        .first(newestDevice)
+        .add(newestDevice, oldDevice)
+        .remove(newestDevice, oldDevice);
+      const first = builder.build();
+      await db.e2eeHandover.create({
+        data: {
+          userId: aliceId,
+          deviceId: oldDevice.id,
+          note: Uint8Array.from([1, 2, 3]),
+        },
+      });
+      const before = await devicesSessionsNotes();
+
+      const stored = await postList(alice, first).expect(200);
+
+      const answer = {
+        userId: aliceId,
+        generation,
+        number: 1,
+        head: b64(newest.head),
+        sessionUnknown: [],
+      };
+      expect(stored.body).toEqual(answer);
+      expect(await devicesSessionsNotes()).toEqual(before);
+
+      const older = builder.remove(newestDevice, newestDevice).build();
+      const grown = await postList(alice, older).expect(200);
+
+      expect(grown.body).toEqual(answer);
+      expect(await devicesSessionsNotes()).toEqual(before);
+      expect(await alive(alice)).toBe(200);
+
+      const me = await getMe(alice);
+      expect(me.lists).toEqual([
+        {
+          userId: aliceId,
+          generation: generation - 1,
+          number: older.number,
+          entries: b64(older.bytes),
+          head: b64(older.head),
+          identity: b64(older.identity),
+        },
+        {
+          userId: aliceId,
+          generation,
+          number: newest.number,
+          entries: b64(newest.bytes),
+          head: b64(newest.head),
+          identity: b64(newest.identity),
+        },
+      ]);
+      const friend = await as(bob)
+        .get(`/api/e2ee/lists?userIds=${aliceId}`)
+        .expect(200);
+      expect(
+        (friend.body as Array<{ generation: number; head: string }>).map(
+          (row) => [row.generation, row.head],
+        ),
+      ).toEqual([
+        [generation - 1, b64(older.head)],
+        [generation, b64(newest.head)],
+      ]);
+    });
+
+    it('answers a repeat or beginning with the newest head, extends a longer one, and refuses a fork', async () => {
+      await enableEncryptedDms();
+      const generation = now();
+      const newestDevice = createDevice();
+      const newest = new TestListBuilder(aliceId, generation)
+        .first(newestDevice)
+        .build();
+      await postList(alice, newest).expect(200);
+      await registerDevice(alice, newestDevice).expect(200);
+      const oldA = createDevice();
+      const oldB = createDevice();
+      const oldC = createDevice();
+      const oldBase = new TestListBuilder(aliceId, generation - 1)
+        .first(oldA)
+        .add(oldA, oldB)
+        .build();
+      await postList(alice, oldBase).expect(200);
+      const expected = {
+        userId: aliceId,
+        generation,
+        number: 1,
+        head: b64(newest.head),
+        sessionUnknown: [],
+      };
+
+      const repeat = await postList(alice, oldBase).expect(200);
+      expect(repeat.body).toEqual(expected);
+
+      const beginning = new TestListBuilder(aliceId, generation - 1)
+        .first(oldA)
+        .build();
+      const short = await postList(alice, beginning).expect(200);
+      expect(short.body).toEqual(expected);
+
+      const longer = new TestListBuilder(aliceId, generation - 1)
+        .first(oldA)
+        .add(oldA, oldB)
+        .add(oldA, oldC)
+        .build();
+      const grown = await postList(alice, longer).expect(200);
+      expect(grown.body).toEqual(expected);
+
+      const forked = new TestListBuilder(aliceId, generation - 1)
+        .first(oldA)
+        .add(oldA, createDevice())
+        .build();
+      const fork = await postList(alice, forked);
+      expect(fork.status).toBe(409);
+      expect(fork.body).toMatchObject({
+        errorCode: ErrorCode.CONFLICT,
+        userId: aliceId,
+        generation: generation - 1,
+        number: 3,
+        head: b64(longer.head),
+      });
+
+      const me = await getMe(alice);
+      expect(me.lists.map((row) => row.generation)).toEqual([
+        generation - 1,
+        generation,
+      ]);
+      expect(me.lists[0]).toMatchObject({
+        generation: generation - 1,
+        number: 3,
+        entries: b64(longer.bytes),
+        head: b64(longer.head),
+      });
+      expect(me.lists[1]).toMatchObject({
+        generation,
+        number: 1,
+        head: b64(newest.head),
+      });
+      const devices = await db.e2eeDevice.findMany({
+        where: { userId: aliceId },
+      });
+      expect(devices).toHaveLength(1);
+      expect(devices[0]).toMatchObject({
+        id: newestDevice.id,
+        role: 1,
+        status: 'LISTED',
+      });
+    });
+
+    it('accepts an older list as the fiftieth and refuses the next with E2EE_LISTS_FULL', async () => {
+      const { generation, newest } = await listedNewest();
+      await fillerRows(
+        Array.from({ length: 48 }, (_, index) => generation - 3 - index),
+      );
+
+      const fiftieth = new TestListBuilder(aliceId, generation - 1)
+        .first(createDevice())
+        .build();
+      const accepted = await postList(alice, fiftieth).expect(200);
+      expect(accepted.body).toMatchObject({
+        userId: aliceId,
+        generation,
+        number: 1,
+        head: b64(newest.head),
+        sessionUnknown: [],
+      });
+      expect(
+        await db.e2eeDeviceList.count({ where: { userId: aliceId } }),
+      ).toBe(50);
+
+      const refused = new TestListBuilder(aliceId, generation - 2)
+        .first(createDevice())
+        .build();
+      const full = await postList(alice, refused);
+      expect(full.status).toBe(409);
+      expect(full.body).toMatchObject({
+        errorCode: ErrorCode.E2EE_LISTS_FULL,
+      });
+      expect(
+        await db.e2eeDeviceList.count({ where: { userId: aliceId } }),
+      ).toBe(50);
+
+      // Starting over is not held back by the lists kept
+      const next = new TestListBuilder(aliceId, generation + 1)
+        .first(createDevice())
+        .build();
+      await postList(alice, next, { password }).expect(200);
+    });
+
+    it('stores the longer of one older list posted twice behind a held person row', async () => {
+      const { generation, newest } = await listedNewest();
+      const builder = new TestListBuilder(aliceId, generation - 1);
+      const a = createDevice();
+      const short = builder.first(a).build();
+      const long = builder.add(a, createDevice()).build();
+      const lock = hold(
+        (tx) =>
+          tx.$queryRaw`SELECT 1 FROM "User" WHERE "id" = ${aliceId} FOR UPDATE`,
+      );
+      await lock.locked;
+      const sent: Array<Promise<request.Response>> = [];
+      try {
+        sent.push(send(postList(alice, short)));
+        await waitBlocked(1);
+        sent.push(send(postList(alice, long)));
+        await waitBlocked(2);
+      } finally {
+        await lock.release();
+      }
+
+      for (const response of await Promise.all(sent)) {
+        expect(response.status).toBe(200);
+        expect(response.body).toMatchObject({ head: b64(newest.head) });
+      }
+      expect(await listRows()).toEqual([
+        [generation - 1, 2],
+        [generation, 1],
+      ]);
+    });
+
+    it('keeps to fifty lists when two arrive behind a held newest list', async () => {
+      const { generation } = await listedNewest();
+      await fillerRows(
+        Array.from({ length: 48 }, (_, index) => generation - 3 - index),
+      );
+      const lock = hold(
+        (tx) =>
+          tx.$queryRaw`SELECT 1 FROM "E2eeDeviceList"
+            WHERE "userId" = ${aliceId} AND "generation" = ${generation}
+            FOR UPDATE`,
+      );
+      await lock.locked;
+      const sent: Array<Promise<request.Response>> = [];
+      try {
+        sent.push(send(postList(alice, olderList(generation - 1))));
+        await waitBlocked(1);
+        sent.push(send(postList(alice, olderList(generation - 2))));
+        await waitBlocked(2);
+      } finally {
+        await lock.release();
+      }
+
+      const [first, second] = await Promise.all(sent);
+      expect(first.status).toBe(200);
+      expect(second.status).toBe(409);
+      expect(second.body).toMatchObject({
+        errorCode: ErrorCode.E2EE_LISTS_FULL,
+      });
+      expect(
+        await db.e2eeDeviceList.count({ where: { userId: aliceId } }),
+      ).toBe(50);
+    });
+
+    it('makes a stored older list longer while fifty are stored', async () => {
+      const { generation } = await listedNewest();
+      const builder = new TestListBuilder(aliceId, generation - 1);
+      const a = createDevice();
+      await postList(alice, builder.first(a).build()).expect(200);
+      await fillerRows(
+        Array.from({ length: 48 }, (_, index) => generation - 3 - index),
+      );
+
+      await postList(alice, builder.add(a, createDevice()).build()).expect(200);
+
+      expect(await listRows()).toContainEqual([generation - 1, 2]);
+    });
+
+    describe('the bytes of all lists together', () => {
+      const limit = E2EE_MAX_ALL_LISTS_BYTES;
+      const resizeFiller = (generation: number, bytes: number) =>
+        db.e2eeDeviceList.update({
+          where: {
+            userId_generation: {
+              userId: aliceId,
+              generation: BigInt(generation),
+            },
+          },
+          data: { entries: new Uint8Array(bytes) },
+        });
+
+      it('takes a new older list up to the limit and refuses one byte past it', async () => {
+        const { generation, newest } = await listedNewest();
+        const older = olderList(generation - 1);
+        const room = limit - newest.bytes.length - older.bytes.length;
+        await fillerRows([generation - 100], room + 1);
+
+        const full = await postList(alice, older);
+
+        expect(full.status).toBe(409);
+        expect(full.body).toMatchObject({
+          errorCode: ErrorCode.E2EE_LISTS_FULL,
+        });
+        expect(await listRows()).toHaveLength(2);
+
+        await resizeFiller(generation - 100, room);
+        await postList(alice, older).expect(200);
+        expect(await listRows()).toHaveLength(3);
+
+        // Starting over is not held back by the bytes kept
+        await postList(alice, olderList(generation + 1), { password }).expect(
+          200,
+        );
+      });
+
+      it('makes a stored list longer up to the limit and refuses one byte past it', async () => {
+        const { generation, newest } = await listedNewest();
+        const builder = new TestListBuilder(aliceId, generation - 1);
+        const a = createDevice();
+        const short = builder.first(a).build();
+        const long = builder.add(a, createDevice()).build();
+        await postList(alice, short).expect(200);
+        const room = limit - newest.bytes.length - long.bytes.length;
+        await fillerRows([generation - 100], room + 1);
+
+        const full = await postList(alice, long);
+
+        expect(full.status).toBe(409);
+        expect(full.body).toMatchObject({
+          errorCode: ErrorCode.E2EE_LISTS_FULL,
+        });
+        expect(await listRows()).toContainEqual([generation - 1, 1]);
+        // A repeat adds nothing, so it still answers
+        await postList(alice, short).expect(200);
+
+        await resizeFiller(generation - 100, room);
+        await postList(alice, long).expect(200);
+        expect(await listRows()).toContainEqual([generation - 1, 2]);
+      });
+    });
+
+    describe('from a session without a listed app device', () => {
+      const setRow = (id: string, data: object) =>
+        db.e2eeDevice.update({
+          where: { userId_id: { userId: aliceId, id } },
+          data,
+        });
+
+      it.each<[string, (device: TestDevice) => Promise<LoginResult>]>([
+        [
+          'no device',
+          async (device) => {
+            await db.e2eeDevice.deleteMany({ where: { id: device.id } });
+            return alice;
+          },
+        ],
+        [
+          'a waiting device',
+          async (device) => {
+            await setRow(device.id, { status: 'WAITING' });
+            return alice;
+          },
+        ],
+        [
+          'a removed device',
+          async (device) => {
+            await setRow(device.id, { status: 'REMOVED' });
+            return alice;
+          },
+        ],
+        ['a device listed for another session', () => newAliceSession()],
+        [
+          'a recovery key',
+          async (device) => {
+            await setRow(device.id, { role: 2 });
+            return alice;
+          },
+        ],
+        [
+          'only another person’s device on this session id',
+          async (device) => {
+            const row = await db.e2eeDevice.findFirstOrThrow({
+              where: { id: device.id },
+            });
+            await db.e2eeDevice.delete({
+              where: { userId_id: { userId: aliceId, id: device.id } },
+            });
+            await db.e2eeDevice.create({
+              data: { ...row, userId: bobId },
+            });
+            return alice;
+          },
+        ],
+      ])('refuses one with %s', async (_name, arrange) => {
+        const { generation, device, newest } = await listedNewest();
+        const who = await arrange(device);
+
+        const res = await postList(who, olderList(generation - 1));
+
+        expect(res.status).toBe(409);
+        expect(res.body).toMatchObject({
+          errorCode: ErrorCode.CONFLICT,
+          userId: aliceId,
+          generation,
+          number: 1,
+          head: b64(newest.head),
+        });
+        expect(await listRows()).toEqual([[generation, 1]]);
+      });
+    });
+
+    it('refuses a start over that another one overtook', async () => {
+      const { generation } = await listedNewest();
+      const second = await newAliceSession();
+      const third = await newAliceSession();
+      const overtaken = olderList(generation + 1);
+      const winner = olderList(generation + 2);
+      const lock = hold(
+        (tx) =>
+          tx.$queryRaw`SELECT 1 FROM "User" WHERE "id" = ${aliceId} FOR UPDATE`,
+      );
+      await lock.locked;
+      const sent: Array<Promise<request.Response>> = [];
+      try {
+        sent.push(send(postList(third, winner, { password })));
+        await waitBlocked(1);
+        sent.push(send(postList(second, overtaken, { password })));
+        await waitBlocked(2);
+      } finally {
+        await lock.release();
+      }
+
+      const [won, lost] = await Promise.all(sent);
+      expect(won.status).toBe(200);
+      expect(lost.status).toBe(409);
+      expect(lost.body).toMatchObject({
+        errorCode: ErrorCode.CONFLICT,
+        generation: generation + 2,
+        head: b64(winner.head),
+      });
+      expect(await listRows()).toEqual([
+        [generation, 1],
+        [generation + 2, 1],
+      ]);
+    });
+
+    it('lets the nightly clean-up count removals on an older list a listed device stored', async () => {
+      await dmWithBob();
+      const { generation, device } = await listedNewest();
+      const recovery = createDevice();
+      const older = new TestListBuilder(aliceId, generation - 1)
+        .first(device)
+        .add(device, recovery, 2)
+        .remove(device, recovery)
+        .remove(device, device)
+        .build();
+      const dm = await db.directMessageGroup.findFirstOrThrow();
+      const keyRef = Uint8Array.from(randomBytes(32));
+      await db.e2eeSendingKey.create({
+        data: {
+          keyRef,
+          directMessageGroupId: dm.id,
+          userId: aliceId,
+          deviceId: device.id,
+          header: Uint8Array.from([1]),
+          recordNumber: 0n,
+        },
+      });
+      await db.e2eeSealedKey.createMany({
+        data: [device.id, recovery.id].map((deviceId) => ({
+          keyRef,
+          userId: aliceId,
+          deviceId,
+          sealed: Uint8Array.from(createSeal()),
+        })),
+      });
+
+      await postList(alice, older).expect(200);
+      await app.get(E2eeKeysService).cleanupE2ee();
+
+      // Removed on the older list only; the other is active on the newest
+      expect(
+        (await db.e2eeSealedKey.findMany({ where: { userId: aliceId } })).map(
+          (row) => row.deviceId,
+        ),
+      ).toEqual([device.id]);
+    });
+  });
+
+  describe('entries that remove and add at once', () => {
+    it('removes an old recovery key and adds a new one in one request', async () => {
+      await enableEncryptedDms();
+      const generation = now();
+      const app = createDevice();
+      const oldRecovery = createDevice();
+      const newRecovery = createDevice();
+      const builder = new TestListBuilder(aliceId, generation).first(app);
+      await postList(alice, builder.build()).expect(200);
+      const identity = builder.build().identity;
+      builder.add(app, oldRecovery, 2);
+      await postEntries(alice, aliceId, generation, 2, [
+        builder.entries[1],
+      ]).expect(200);
+      builder.remove(app, oldRecovery);
+      builder.add(app, newRecovery, 2);
+
+      const added = await postEntries(alice, aliceId, generation, 3, [
+        builder.entries[2],
+        builder.entries[3],
+      ]).expect(200);
+
+      const list = builder.build();
+      expect(added.body).toMatchObject({
+        userId: aliceId,
+        generation,
+        number: 4,
+        head: b64(list.head),
+        sessionUnknown: [],
+      });
+      const rows = await db.e2eeDevice.findMany({
+        where: { userId: aliceId },
+        orderBy: { id: 'asc' },
+      });
+      expect(rows).toHaveLength(3);
+      expect(rows.find((row) => row.id === app.id)).toMatchObject({
+        role: 1,
+        status: 'LISTED',
+      });
+      const oldRow = rows.find((row) => row.id === oldRecovery.id);
+      const newRow = rows.find((row) => row.id === newRecovery.id);
+      expect(oldRow).toMatchObject({ role: 2, status: 'REMOVED' });
+      expect(newRow).toMatchObject({ role: 2, status: 'LISTED' });
+      expect(Array.from(oldRow!.consent!)).toEqual(
+        Array.from(oldRecovery.consentFor(aliceId, identity, 2)),
+      );
+      expect(Array.from(newRow!.consent!)).toEqual(
+        Array.from(newRecovery.consentFor(aliceId, identity, 2)),
+      );
     });
   });
 

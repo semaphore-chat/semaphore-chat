@@ -10,7 +10,9 @@ import {
   IsInt,
   IsUUID,
   IsBoolean,
+  MaxLength,
   Min,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 import {
@@ -22,6 +24,7 @@ import {
   MAX_MESSAGE_SPANS,
   SPECIAL_MENTION_KINDS,
 } from '@semaphore-chat/shared';
+import { MAX_SEALED_MESSAGE_CHARS } from '../sealed.constants';
 import { SpanTypeValues } from '@/common/enums/swagger-enums';
 import { ArrayMinLength } from '../../decorators/array-min-length.decorator';
 
@@ -128,7 +131,9 @@ export class CreateMessageDto {
   @Exclude()
   deletedAt: Date | null;
 
+  /** Empty, with `attachments`, when `sealed` is set. */
   @ApiProperty({ type: [CreateMessageSpanDto] })
+  @ValidateIf((dto: CreateMessageDto) => dto.sealed == null)
   @IsArray()
   @ArrayMinLength(1, { message: 'At least one span is required' })
   @ArrayMaxSize(MAX_MESSAGE_SPANS)
@@ -136,8 +141,19 @@ export class CreateMessageDto {
   @Type(() => CreateMessageSpanDto)
   spans: CreateMessageSpanDto[];
 
+  @ValidateIf((dto: CreateMessageDto) => dto.sealed == null)
   @IsArray()
   attachments: string[];
+
+  /**
+   * An encrypted message, base64url. Its id is the message's id and its
+   * clientNonce.
+   */
+  @IsOptional()
+  @IsString()
+  @MaxLength(MAX_SEALED_MESSAGE_CHARS)
+  @ApiPropertyOptional({ type: String })
+  sealed?: string;
 
   @IsOptional()
   @IsInt()
