@@ -192,9 +192,7 @@ describe('E2eeKeysService', () => {
     await service.cleanupE2ee();
 
     const picked = sql.filter((q) => q.includes('SKIP LOCKED'))[0];
-    const removal = sql.find((q) =>
-      q.includes('DELETE FROM "E2eeSendingKey"'),
-    );
+    const removal = sql.find((q) => q.includes('DELETE FROM "E2eeSendingKey"'));
     for (const query of [picked, removal]) {
       expect(query).toMatch(
         /NOT EXISTS \(\s*SELECT 1 FROM "MessageSealedReaction"/,
