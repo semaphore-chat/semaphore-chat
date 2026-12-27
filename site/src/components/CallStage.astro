@@ -12,7 +12,7 @@ const { home = false, mode = 'side' } = Astro.props;
 type Share = [who: string, game: string, alt: string];
 const shares: Share[] = home
   ? [['dropbear', 'shooter', 'a shooter in an arena by the sea']]
-  : [['dropbear', 'game', 'a kart race on a snowy track at night'], ['pri', 'shooter', 'a shooter in an arena by the sea'], ['kwam3', 'game-fantasy', 'a rider on a ridge under an orange sky']];
+  : [['dropbear', 'kart', 'a kart race down a dirt track in the hills'], ['pri', 'shooter', 'a shooter in an arena by the sea'], ['kwam3', 'game-fantasy', 'a rider on a ridge under an orange sky']];
 const people: [string, string][] = [['dropbear', ''], ['pri', 'on d2'], ['gracie', 'on'], ['kwam3', '']];
 const id = (i: string) => (home ? i : undefined);
 const shareOf = (who: string) => shares.find((s) => s[0] === who);
