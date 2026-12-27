@@ -70,6 +70,7 @@ import app.semaphorechat.android.screens.InboxActions
 import app.semaphorechat.android.screens.CommunityHomeCentre
 import app.semaphorechat.android.screens.CommunityLeft
 import app.semaphorechat.android.screens.CommunityMenuOverlay
+import app.semaphorechat.android.screens.MenuEntrance
 import app.semaphorechat.android.screens.Frame
 import app.semaphorechat.android.screens.InboxLeft
 import app.semaphorechat.android.screens.LoungeLayout
@@ -161,7 +162,9 @@ internal fun LoungeLeft(
             // ordinary member's home reads no channel settings on every burst.
             val canCreateChannel = adminState?.rights?.createChannel == true
             val channelAdmin = route.id?.takeIf { canCreateChannel }?.let { rememberCommunityChannels(model, it) }
-            val menuActions = remember(admin, channelAdmin, home?.community?.name) {
+            // "Entrance sound", for every member; core says when there is none to pick.
+            val hasEntrance = route.id?.let { remember(it, communities) { model.store.hasOwnEntrance(it) } } == true
+            val menuActions = remember(admin, channelAdmin, home?.community?.name, hasEntrance) {
                 CommunityMenuActions(
                     onMarkRead = route.id?.let { id ->
                         {
@@ -174,6 +177,9 @@ internal fun LoungeLeft(
                     onInvite = admin?.let { store -> { store.openSheet(home?.community?.name.orEmpty()) } },
                     onSettings = admin?.let { store -> { model.navigator.openCommunitySettings(store.communityId) } },
                     onCreateChannel = channelAdmin?.let { store -> { store.openCreate(CreateOrigin.Home) } },
+                    entrance = route.id?.takeIf { hasEntrance }?.let { id ->
+                        MenuEntrance(ENTRANCE_WORDS.title) { model.store.openEntranceSound(id, model.navigator.stack.value) }
+                    },
                 )
             }
             var menuOpen by rememberSaveable(route.id) { mutableStateOf(false) }

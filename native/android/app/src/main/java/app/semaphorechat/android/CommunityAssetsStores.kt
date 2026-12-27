@@ -47,6 +47,9 @@ class AssetPlatform(
     val previewer: () -> SoundPreviewer = { SilentPreviewer },
     val decode: (ByteArray) -> ImageBitmap? = { null },
     val durationMs: (ByteArray) -> Long? = { null },
+    /** The entrance sound's preview, at the soundboard volume. */
+    val entrancePreviewer: () -> SoundPreviewer = { SilentPreviewer },
+    val entrance: (SemaphoreCoreInterface) -> EntranceSoundBackend = ::CoreEntranceSound,
 )
 
 /** A previewer that plays nothing and ends at once. */

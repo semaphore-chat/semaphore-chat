@@ -552,6 +552,9 @@ enum class MicQualityChoice(val label: String, val description: String) {
  * device pickers: Android routes audio, and the call's output button picks the speaker).
  * [level] is the mic's level now, 0..100, or null outside a call; [sending] is its gate's state.
  */
+/** The listener's "Play entrance sounds" switch, in core's words. */
+data class EntranceSwitch(val label: String, val help: String, val on: Boolean = true)
+
 data class VoiceSettingsModel(
     val noiseSuppression: Boolean = true,
     val echoCancellation: Boolean = true,
@@ -563,6 +566,8 @@ data class VoiceSettingsModel(
     val dataSaver: Boolean = false,
     /** How loud soundboard sounds play, 0 to 100; 0 is off. */
     val soundboardVolume: Int = 100,
+    /** "Play entrance sounds", under the soundboard volume; null draws none. */
+    val entrance: EntranceSwitch? = null,
     /** Voice activity sends on its own; push to talk sends only while the call bar's button is held. */
     val inputMode: InputModeChoice = InputModeChoice.VoiceActivity,
     val level: Float? = null,
@@ -643,6 +648,7 @@ class VoiceSettingsActions(
     val onMicQuality: (MicQualityChoice) -> Unit = {},
     val onDataSaver: (Boolean) -> Unit = {},
     val onSoundboardVolume: (Int) -> Unit = {},
+    val onEntranceSounds: (Boolean) -> Unit = {},
     val onInputMode: (InputModeChoice) -> Unit = {},
     val onCallSounds: (Boolean) -> Unit = {},
     val onCallSound: (CallSoundRow, Boolean) -> Unit = { _, _ -> },

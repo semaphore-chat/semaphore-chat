@@ -40,6 +40,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
+import uniffi.semaphore.entranceMaxMs
 import uniffi.semaphore.Appearance
 import uniffi.semaphore.AppearanceView
 import uniffi.semaphore.BrowserSignInView
@@ -223,6 +224,13 @@ class CoreStore(
     /** The call's soundboard (#1182): one, for the community the call is in. */
     private var callSoundboardStore: CallSoundboardStore? = null
     private val callSoundboardLock = Any()
+
+    /** The open "Entrance sound" sheet's store, one at a time. Guarded by [entranceLock]. */
+    private val entranceState = MutableStateFlow<EntranceSoundStore?>(null)
+    /** Where the app was when the sheet opened: going anywhere else closes it. */
+    private var entranceAt: List<Route> = emptyList()
+    private val entranceLock = Any()
+    val entranceSound: StateFlow<EntranceSoundStore?> = entranceState
 
     /** The open pins lists' stores (the channel sheet's count, the pins sheet), re-read on core's bursts. Guarded by itself. */
     private val pinLists = LinkedHashSet<PinsStore>()
@@ -540,6 +548,34 @@ class CoreStore(
     /** The call is now in [communityId] (null: no call, or a DM call): any other soundboard goes. */
     fun keepCallSoundboard(communityId: String?) = synchronized(callSoundboardLock) {
         if (callSoundboardStore?.communityId != communityId) callSoundboardStore = null
+    }
+
+    /** Whether "Entrance sound" is offered in [communityId] (core's `has_own_entrance`). */
+    fun hasOwnEntrance(communityId: String): Boolean = core.hasOwnEntrance(communityId)
+
+    /** Opens the "Entrance sound" sheet for [communityId], over the screens of [stack]. */
+    fun openEntranceSound(communityId: String, stack: List<Route>) = synchronized(entranceLock) {
+        closeEntranceSound()
+        entranceAt = stack
+        entranceState.value = EntranceSoundStore(
+            communityId, assets.entrance(core), ENTRANCE_WORDS, scope, assets.entrancePreviewer(), entranceMaxMs().toLong(),
+        )
+    }
+
+    /** Closes the sheet and stops its preview. */
+    fun closeEntranceSound() = synchronized(entranceLock) {
+        entranceState.value?.dispose()
+        entranceState.value = null
+    }
+
+    /** Another screen came up (another community, a tapped notification, the call's end): the sheet goes. */
+    fun keepEntranceSound(stack: List<Route>) = synchronized(entranceLock) {
+        if (entranceState.value != null && stack != entranceAt) closeEntranceSound()
+    }
+
+    /** [communityId] is lost: its sheet goes. */
+    fun forgetEntranceSound(communityId: String) = synchronized(entranceLock) {
+        if (entranceState.value?.communityId == communityId) closeEntranceSound()
     }
 
     /**
@@ -959,6 +995,7 @@ class CoreStore(
             dmPresenceStates.values.forEach { it.value = null }
             authorColourStates.values.forEach { it.value = emptyMap() }
             settings.reset()
+            closeEntranceSound()
             synchronized(composers) { composers.values.toList().also { composers.clear() } }.forEach { it.close() }
         } else {
             ended = false
@@ -1001,6 +1038,7 @@ class CoreStore(
         if (session is SessionState.SignedIn) synchronized(overviews) { overviews.values.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(overviews) { customLinks.values.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(callSoundboardLock) { callSoundboardStore }?.refresh(views, requested)
+        if (session is SessionState.SignedIn) entranceState.value?.refresh(views, requested)
         moderation.refresh(views, requested, signedIn = session is SessionState.SignedIn)
         if (session is SessionState.SignedIn) synchronized(moderationPages) { moderationPages.values.toList() }.forEach { it.refresh(views, requested) }
         if (session is SessionState.SignedIn) synchronized(channelAdmins) { channelAdmins.values.toList() }.forEach { it.refresh(views, requested) }

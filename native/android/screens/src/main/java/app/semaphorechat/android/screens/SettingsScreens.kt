@@ -725,6 +725,9 @@ fun VoiceSettingsScreen(model: VoiceSettingsModel, actions: VoiceSettingsActions
                     if (Math.round(it) == 0) VoiceSettingsText.SOUNDBOARD_OFF else VoiceSettingsText.percent(Math.round(it))
                 },
             )
+            model.entrance?.let {
+                Switch(checked = it.on, onCheckedChange = actions.onEntranceSounds, label = it.label, description = it.help)
+            }
         }
         SettingsGroup(VoiceSettingsText.QUALITY) {
             RadioGroup(

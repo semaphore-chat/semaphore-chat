@@ -75,6 +75,8 @@ import app.semaphorechat.android.screens.MicTest
 import app.semaphorechat.android.screens.TestProblem
 import app.semaphorechat.android.kit.stories.FakeVideoSurface
 import app.semaphorechat.android.screens.VoiceSettingsModel
+import app.semaphorechat.android.screens.EntranceSwitch
+import app.semaphorechat.android.screens.TEST_ENTRANCE_WORDS
 import app.semaphorechat.android.screens.UpdateBanner
 import app.semaphorechat.android.screens.UpdateInfo
 import app.semaphorechat.android.screens.UpdateSettingsActions
@@ -148,7 +150,11 @@ private fun Themed(themes: ThemesModel, mode: ModeChoice = ModeChoice.Dark, matc
     Appearance(AppearanceModel(mode, matchSystem = matchSystem, themes = themes))
 
 @Composable
-private fun Voice(model: VoiceSettingsModel) = VoiceSettingsScreen(model, VoiceSettingsActions(), none)
+private fun Voice(model: VoiceSettingsModel) = VoiceSettingsScreen(
+    model.copy(entrance = model.entrance ?: EntranceSwitch(TEST_ENTRANCE_WORDS.switch, TEST_ENTRANCE_WORDS.switchHelp)),
+    VoiceSettingsActions(),
+    none,
+)
 
 @Composable
 private fun MicTestStory(model: VoiceSettingsModel) = SettingsFrame(SettingsSection.Voice.title, none) {
@@ -334,6 +340,9 @@ val SETTINGS_STORIES: List<Story> = listOf(
     },
 
     Story("settings-voice") { Voice(VoiceSettingsModel()) },
+    Story("settings-voice-entrance-off") {
+        Voice(VoiceSettingsModel(entrance = EntranceSwitch(TEST_ENTRANCE_WORDS.switch, TEST_ENTRANCE_WORDS.switchHelp, on = false)))
+    },
     Story("settings-voice-telecom-on") { Voice(VoiceSettingsModel(telecom = true)) },
     Story("settings-voice-telecom-off") { Voice(VoiceSettingsModel(telecom = false)) },
     // Absent (Telecom did not register) is "settings-voice" above.

@@ -60,6 +60,8 @@ val PREVIEW_AUDIO: AudioAttributes =
 class AndroidSoundPreviewer(
     context: Context,
     private val audio: PlaybackAudio = AndroidPlaybackAudio(context.applicationContext, PREVIEW_AUDIO),
+    /** The player's own volume, 0 to 1, asked at each play. */
+    private val volume: () -> Float = { 1f },
 ) : SoundPreviewer {
     private val main = Handler(Looper.getMainLooper())
     private var player: MediaPlayer? = null
@@ -86,6 +88,7 @@ class AndroidSoundPreviewer(
             val made = MediaPlayer()
             player = made
             made.setAudioAttributes(PREVIEW_AUDIO)
+            volume().let { made.setVolume(it, it) }
             made.setOnPreparedListener { if (mine == turn.get() && stillWanted()) it.start() else end(mine, null) }
             made.setOnCompletionListener { end(mine, null) }
             made.setOnErrorListener { _, _, _ ->

@@ -197,6 +197,26 @@ class AppHostRobolectricTest {
         assertFalse(b.host.core().session() is SessionState.SignedIn)
     }
 
+    @Test(timeout = 90_000)
+    fun theEntranceSoundsSwitchReachesEveryServersCoreAtStartSignInAndOnChange() {
+        val device = device()
+        device.voiceSettings.setEntranceSounds(false)
+        val a = device.openSession()
+        assertFalse("at start", a.host.core().entranceSoundsOn())
+
+        val b = device.openSession()
+        assertFalse("a second server", b.host.core().entranceSoundsOn())
+        device.voiceSettings.setEntranceSounds(true)
+        assertTrue(a.host.core().entranceSoundsOn() && b.host.core().entranceSoundsOn())
+        device.voiceSettings.setEntranceSounds(false)
+        assertFalse(a.host.core().entranceSoundsOn() || b.host.core().entranceSoundsOn())
+
+        val server = System.getProperty("semaphore.fakeServer")
+        assumeTrue("android.sh passes the fake server", server != null)
+        runBlocking(Dispatchers.Default) { b.host.core().signIn(server!!, "me", "pw") }
+        assertFalse("signed in", b.host.core().entranceSoundsOn())
+    }
+
     private fun until(what: String, condition: () -> Boolean) {
         val deadline = System.nanoTime() + 15_000L * 1_000_000
         while (!condition()) {
