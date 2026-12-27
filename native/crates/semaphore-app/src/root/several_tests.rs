@@ -1616,6 +1616,38 @@ fn removing_the_server_closes_its_entrance_dialog_and_preview(cx: &mut TestAppCo
     assert_eq!(saves(&two.b), 1, "only the pick made while it was there");
 }
 
+/// The same with no word from the server first: its screens go in the update that leaves it.
+#[gpui_kit::test]
+fn a_server_gone_as_it_is_left_takes_its_preview_with_it(cx: &mut TestAppContext) {
+    let two = two();
+    let rig = both_ready(cx, &two);
+    let (a, b) = two.ids.clone();
+    let (_, core_b) = cores(cx, &rig, &two);
+    show(cx, &rig, &b);
+    until(cx, &rig, "its screens", |root, cx| {
+        root.server_id(cx) == b && root.shell.is_some()
+    });
+    let speaker = Arc::new(super::entrance_tests::Speaker::default());
+    rig.root.update(cx, |root, _| {
+        root.inbox.sounds = Some(crate::sounds::Sounds::start(speaker.clone()))
+    });
+    let (community, _) = voice_channel(cx, &rig, &core_b);
+    let (dialog, sound, file) = open_entrance(cx, &rig, &core_b, &community);
+    pick(cx, &rig, &dialog, &sound);
+    cx.update(|cx| dialog.update(cx, |_, cx| cx.emit(EntranceDialogEvent::Play(file))));
+    until(cx, &rig, "the preview", |root, _| root.sound_preview().0);
+
+    cx.update_window(rig.window, |_, window, cx| {
+        rig.root.update(cx, |root, cx| {
+            assert!(root.show_server(&a, window, cx));
+            assert!(root.take_server(&b, cx).is_some());
+        })
+    })
+    .expect("window");
+    cx.run_until_parked();
+    assert!(!rig.root.read_with(cx, |root, _| root.sound_preview().0));
+}
+
 fn http(fake: &FakeServer) -> Vec<(String, String)> {
     fake.requests()
         .into_iter()

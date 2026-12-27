@@ -715,6 +715,8 @@ impl AppRoot {
         // Leaving: nothing of this one plays, is read or is typed at from off screen.
         self.server_root
             .update(cx, |server, cx| server.close_entrance_sound(cx));
+        // Here too: a server removed in this same update is no longer heard when it says so.
+        self.stop_playing_preview();
         if let Some(pane) = self.pane(cx) {
             pane.update(cx, |pane, cx| {
                 pane.hide(Hidden::Covered, cx);
