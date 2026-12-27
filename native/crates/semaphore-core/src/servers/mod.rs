@@ -489,6 +489,10 @@ fn write_session(
                 .filter(|info| canonical(&info.url) == canonical(url))
                 .and_then(|info| info.name);
             let new = list.entry(url).is_none();
+            // An entry that had the id and is about to be replaced keeps it to itself: what is
+            // kept under an id belongs to one address.
+            let preferred =
+                preferred.filter(|id| !list.servers.iter().any(|entry| entry.id == **id));
             let changed = list.signed_in(url, &me.id, &me.username, name.or(own.as_deref()));
             if let Some(id) = preferred.filter(|_| new)
                 && !list.servers.iter().any(|entry| entry.id == *id)

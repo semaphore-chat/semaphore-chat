@@ -432,7 +432,7 @@ fn the_sheets_foot_has_notifications_at_every_width_and_the_account_on_a_phone()
     // Admin only for someone allowed in: the phone has no account menu to hold it.
     assert_eq!(
         foot_rows(false, true, true),
-        [
+        [FootRow::AddServer, 
             FootRow::Notifications,
             FootRow::Settings,
             FootRow::Profile,
