@@ -34,28 +34,40 @@ export async function createHeader(
   random?: RandomSource,
 ): Promise<WriteResult<CreatedHeader>> {
   if (input.members.length !== 2) return refusedWrite('Members');
+  // Every input is copied before the first await.
   const extension = e2ee.copyBytes(input.extension);
+  const user = e2ee.copyBytes(input.user) as e2ee.UserId;
+  const chat = e2ee.copyBytes(input.chat) as e2ee.ChatId;
+  const record = {
+    number: input.record.number,
+    hash: e2ee.copyBytes(input.record.hash) as e2ee.Hash,
+  };
+  const device = e2ee.copyBytes(writer.deviceId) as e2ee.DeviceId;
   const members = [...input.members]
     .map((member) => ({
-      user: member.user,
-      head: member.head,
+      user: e2ee.copyBytes(member.user) as e2ee.UserId,
+      head: {
+        generation: member.head.generation,
+        number: member.head.number,
+        hash: e2ee.copyBytes(member.head.hash) as e2ee.Hash,
+      },
     }))
     .sort((a, b) => e2ee.compareBytes(a.user, b.user));
   if (
     e2ee.equal(members[0].user, members[1].user) ||
-    !members.some((member) => e2ee.equal(member.user, input.user))
+    !members.some((member) => e2ee.equal(member.user, user))
   ) {
     return refusedWrite('Members');
   }
-  if (input.record.number === 0) return refusedWrite('RecordNumber');
+  if (record.number === 0) return refusedWrite('RecordNumber');
   if (extension.length > e2ee.MAX_EXTENSION) return refusedWrite('Extension');
   const key = await sendingKeyFromBytes(drawBytes(random, 32));
   const body = e2ee.encodeHeaderBody({
-    chat: input.chat,
-    user: input.user,
-    device: writer.deviceId,
+    chat,
+    user,
+    device,
     keyId: key.keyId,
-    record: input.record,
+    record,
     members,
     extension,
   });
@@ -77,21 +89,28 @@ export async function sealKey(
   ) {
     return refusedWrite('NotAMember');
   }
+  // Every input is copied before the first await.
+  const wanted = e2ee.copyBytes(device);
+  const aad = e2ee.concat(header.keyRef, wanted);
+  const keyBytes = key.bytes;
+  const candidates = list.active.map((one) => ({
+    sign: e2ee.copyBytes(one.sign) as e2ee.SignKey,
+    seal: e2ee.copyBytes(one.seal) as e2ee.SealKey,
+  }));
   let sealKeyBytes: e2ee.SealKey | null = null;
-  for (const candidate of list.active) {
-    if (e2ee.equal(await e2ee.deviceId(candidate.sign), device)) {
+  for (const candidate of candidates) {
+    if (e2ee.equal(await e2ee.deviceId(candidate.sign), wanted)) {
       sealKeyBytes = candidate.seal;
       break;
     }
   }
   if (sealKeyBytes === null) return refusedWrite('NotActive');
-  const aad = e2ee.concat(header.keyRef, device);
   const sealed = await hpkeSealSuite1(
     random,
     sealKeyBytes,
     e2ee.labelBytes('sealed key'),
     aad,
-    key.bytes,
+    keyBytes,
   );
   return written(e2ee.encodeSeal(sealed.enc, sealed.ciphertext));
 }

@@ -48,6 +48,10 @@ async function chunkKey(rawKey: Uint8Array, salt: Uint8Array): Promise<CryptoKey
   return importAesGcmKey(derived);
 }
 
+/**
+ * One call at a time: a call made while another runs is refused, and a failed
+ * encryption leaves the encryptor unusable.
+ */
 export interface FileEncryptor {
   readonly key: e2ee.FileKey;
   readonly salt: Uint8Array;
@@ -71,43 +75,37 @@ export async function createFileEncryptor(
   const digest = sha256.create();
   digest.update(salt);
   let number = 0;
-  let finished = false;
+  // False while a call runs, after a failed one and after the last chunk.
+  let ready = true;
 
   return {
     key,
     salt,
     async chunk(plain: Uint8Array): Promise<WriteResult<Uint8Array>> {
-      if (finished || plain.length !== CHUNK_LEN || number === 0xfffffffe) {
+      if (!ready || plain.length !== CHUNK_LEN || number === 0xfffffffe) {
         return refusedWrite('Chunk');
       }
-      const out = await aesGcmEncrypt(
-        cipher,
-        chunkNonce(number, false),
-        NO_AAD,
-        plain,
-      );
+      ready = false;
+      const nonce = chunkNonce(number++, false);
+      const out = await aesGcmEncrypt(cipher, nonce, NO_AAD, plain);
       digest.update(out);
-      number++;
+      ready = true;
       return written(out);
     },
     async last(plain: Uint8Array): Promise<
       WriteResult<{ readonly ciphertext: Uint8Array; readonly hash: e2ee.Hash }>
     > {
       if (
-        finished ||
+        !ready ||
         plain.length > CHUNK_LEN ||
         (plain.length === 0 && number > 0)
       ) {
         return refusedWrite('Chunk');
       }
-      const ciphertext = await aesGcmEncrypt(
-        cipher,
-        chunkNonce(number, true),
-        NO_AAD,
-        plain,
-      );
+      ready = false;
+      const nonce = chunkNonce(number, true);
+      const ciphertext = await aesGcmEncrypt(cipher, nonce, NO_AAD, plain);
       digest.update(ciphertext);
-      finished = true;
       const hashBytes = digest.digest();
       const hash = e2ee.hashFromBytes(new Uint8Array(hashBytes));
       if (hash === null) throw new Error('bad SHA-256 length');
@@ -153,7 +151,10 @@ export async function encryptFile(
 export interface EncryptedBlob {
   readonly key: e2ee.FileKey;
   readonly salt: Uint8Array;
-  /** The stored chunks in order; the return value is the hash of salt and all chunks. */
+  /**
+   * The stored chunks in order; the return value is the hash of salt and all
+   * chunks. Only once: a retry encrypts again, with a new key and salt.
+   */
   chunks(): AsyncGenerator<Uint8Array, e2ee.Hash, unknown>;
 }
 
@@ -166,32 +167,40 @@ export async function encryptBlob(
   const encryptor = await createFileEncryptor(random);
   const salt = e2ee.copyBytes(encryptor.salt);
   const key = encryptor.key;
-  return written({
-    key,
-    salt,
-    async *chunks(): AsyncGenerator<Uint8Array, e2ee.Hash, unknown> {
-      const size = blob.size;
-      if (size === 0) {
-        const last = await encryptor.last(new Uint8Array(0));
-        if (!last.ok) throw new Error(`file chunk refused: ${last.error}`);
-        yield last.value.ciphertext;
-        return last.value.hash;
-      }
-      let offset = 0;
-      while (size - offset > CHUNK_LEN) {
-        const slice = blob.slice(offset, offset + CHUNK_LEN);
-        const plain = new Uint8Array(await slice.arrayBuffer());
-        const done = await encryptor.chunk(plain);
-        if (!done.ok) throw new Error(`file chunk refused: ${done.error}`);
-        yield done.value;
-        offset += CHUNK_LEN;
-      }
-      const slice = blob.slice(offset, size);
-      const plain = new Uint8Array(await slice.arrayBuffer());
-      const last = await encryptor.last(plain);
+  let started = false;
+
+  async function* encrypted(): AsyncGenerator<Uint8Array, e2ee.Hash, unknown> {
+    const size = blob.size;
+    if (size === 0) {
+      const last = await encryptor.last(new Uint8Array(0));
       if (!last.ok) throw new Error(`file chunk refused: ${last.error}`);
       yield last.value.ciphertext;
       return last.value.hash;
+    }
+    let offset = 0;
+    while (size - offset > CHUNK_LEN) {
+      const slice = blob.slice(offset, offset + CHUNK_LEN);
+      const plain = new Uint8Array(await slice.arrayBuffer());
+      const done = await encryptor.chunk(plain);
+      if (!done.ok) throw new Error(`file chunk refused: ${done.error}`);
+      yield done.value;
+      offset += CHUNK_LEN;
+    }
+    const slice = blob.slice(offset, size);
+    const plain = new Uint8Array(await slice.arrayBuffer());
+    const last = await encryptor.last(plain);
+    if (!last.ok) throw new Error(`file chunk refused: ${last.error}`);
+    yield last.value.ciphertext;
+    return last.value.hash;
+  }
+
+  return written({
+    key,
+    salt,
+    chunks() {
+      if (started) throw new Error('chunks() was already called');
+      started = true;
+      return encrypted();
     },
   });
 }
@@ -205,7 +214,10 @@ export interface FileDecryptor {
   finish(): Promise<ReadResult<{ readonly ok: true }>>;
 }
 
-/** Reading one file chunk by chunk. */
+/**
+ * Reading one file chunk by chunk. `open` and `finish` throw while another
+ * `open` runs; after a chunk that did not open, the reader stays failed.
+ */
 export async function createFileDecryptor(
   key: e2ee.FileKey,
   hash: e2ee.Hash,
@@ -225,6 +237,8 @@ export async function createFileDecryptor(
   let number = 0;
   let left = size;
   let done = false;
+  let busy = false;
+  let failed: e2ee.Refusal | null = null;
   let finishResult: ReadResult<{ readonly ok: true }> | null = null;
 
   return {
@@ -232,32 +246,40 @@ export async function createFileDecryptor(
       return done ? null : Math.min(left, CHUNK_LEN) + TAG;
     },
     async open(chunk: Uint8Array): Promise<ReadResult<Uint8Array>> {
+      if (busy) throw new Error('a chunk is still being opened');
+      if (failed !== null) return failed;
       const wanted = done ? null : Math.min(left, CHUNK_LEN) + TAG;
       if (wanted === null || wanted !== chunk.length) {
         return e2ee.refused('damaged', 3, 'a chunk is missing or extra');
       }
       const last = left <= CHUNK_LEN;
+      // What is hashed is what is opened, whatever happens to the buffer.
+      const owned = e2ee.copyBytes(chunk);
+      busy = true;
       let plain: Uint8Array;
       try {
         plain = await aesGcmDecrypt(
           cipher,
           chunkNonce(number, last),
           NO_AAD,
-          chunk,
+          owned,
         );
       } catch (error) {
-        if (isOperationError(error) || isDataError(error)) {
-          return e2ee.refused('damaged', 2, 'does not open');
-        }
+        failed = e2ee.refused('damaged', 2, 'does not open');
+        busy = false;
+        if (isOperationError(error) || isDataError(error)) return failed;
         throw error;
       }
-      digest.update(chunk);
+      busy = false;
+      digest.update(owned);
       left -= plain.length;
       done = last;
       if (!last) number++;
       return plain;
     },
     async finish(): Promise<ReadResult<{ readonly ok: true }>> {
+      if (busy) throw new Error('a chunk is still being opened');
+      if (failed !== null) return failed;
       if (finishResult !== null) return finishResult;
       if (!done) {
         finishResult = e2ee.refused('damaged', 3, 'not every chunk was read');

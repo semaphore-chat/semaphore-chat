@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { e2ee } from '@semaphore-chat/shared';
 import * as crypto from '../../e2ee/crypto';
+import { sendingKeyFromBytes } from '../../e2ee/crypto/keys';
 import {
   chatIdOf,
   deviceOf,
@@ -88,8 +89,8 @@ describe('e2ee writer refusals', () => {
   it('refuses seal WrongKey, NotAMember and NotActive', async () => {
     const lists = await loadLists(headerVectors);
     const { header, good } = await readPlainHeader(lists);
-    const key = await crypto.sendingKeyFromBytes(hexBytes(good.in.sending_key));
-    const other = await crypto.sendingKeyFromBytes(hexBytes('23'.repeat(32)));
+    const key = await sendingKeyFromBytes(hexBytes(good.in.sending_key));
+    const other = await sendingKeyFromBytes(hexBytes('23'.repeat(32)));
     expect(
       await crypto.sealKey(header, other, lists.bob, deviceOf('c979020c132eead96f0feb0bcc99b226')),
     ).toEqual({ ok: false, error: 'WrongKey' });
@@ -114,10 +115,10 @@ describe('e2ee writer refusals', () => {
   it('refuses message NotTheWriter, WrongKey, MessageId, Limits and TooLong', async () => {
     const lists = await loadLists(headerVectors);
     const { header, good } = await readPlainHeader(lists);
-    const key = await crypto.sendingKeyFromBytes(hexBytes(good.in.sending_key));
+    const key = await sendingKeyFromBytes(hexBytes(good.in.sending_key));
     const anna = await crypto.signingKeyFromSeed(hexBytes(good.in.writer));
     const bob = await crypto.signingKeyFromSeed(hexBytes('21'.repeat(32)));
-    const other = await crypto.sendingKeyFromBytes(hexBytes('23'.repeat(32)));
+    const other = await sendingKeyFromBytes(hexBytes('23'.repeat(32)));
     const messageId = messageIdOf('0f1e2d3c4b5a49788796a5b4c3d2e1f0');
     expect(
       await crypto.sealMessage(bob, header, key, messageId, 0, plainMessage),

@@ -6,6 +6,8 @@
 import { sha256 } from '@noble/hashes/sha256';
 import { e2ee } from '@semaphore-chat/shared';
 import * as crypto from '../../e2ee/crypto';
+import { sendingKeyFromBytes } from '../../e2ee/crypto/keys';
+import { WRITER_SKIPS } from './writerSkips';
 
 export type VectorError = 'damaged' | 'too new' | 'waiting';
 
@@ -291,6 +293,31 @@ interface ScanFile {
   }>;
 }
 
+interface SessionContextVec {
+  user: string;
+  session: string;
+  role: 1 | 2;
+  sign: string;
+  seal: string;
+}
+
+interface SessionFile {
+  good: Array<{
+    name: string;
+    in: { writer: string; user: string; session: string; role: 1 | 2; seal: string };
+    bytes: string;
+    context: SessionContextVec;
+    out: { body: string };
+  }>;
+  bad: Array<{
+    name: string;
+    bytes: string;
+    context: SessionContextVec;
+    error: VectorError;
+    step: number;
+  }>;
+}
+
 export interface FormatVectors {
   header: HeaderFile;
   seal: SealFile;
@@ -300,6 +327,7 @@ export interface FormatVectors {
   note: NoteFile;
   recovery: RecoveryFile;
   scan: ScanFile;
+  session: SessionFile;
 }
 
 export type VectorFile = keyof FormatVectors;
@@ -325,9 +353,10 @@ export const MINIMUMS: Record<VectorFile, { good: number; bad: number }> = {
   note: { good: 17, bad: 45 },
   recovery: { good: 3, bad: 7 },
   scan: { good: 1, bad: 9 },
+  session: { good: 2, bad: 11 },
 };
 
-const VECTOR_FILES: VectorFile[] = [
+export const VECTOR_FILES: VectorFile[] = [
   'header',
   'seal',
   'message',
@@ -336,6 +365,7 @@ const VECTOR_FILES: VectorFile[] = [
   'note',
   'recovery',
   'scan',
+  'session',
 ];
 
 interface FileProgress {
@@ -642,7 +672,7 @@ async function runSeal(file: SealFile, progress: FileProgress): Promise<void> {
       const input = one.in;
       const header = await headers(input.header);
       const list = await lists(input.list);
-      const key = await crypto.sendingKeyFromBytes(decodeHex(input.sending_key));
+      const key = await sendingKeyFromBytes(decodeHex(input.sending_key));
       const made = expectWrite(
         await crypto.sealKey(
           header,
@@ -707,13 +737,13 @@ async function runMessage(file: MessageFile, progress: FileProgress): Promise<vo
       const context = one.context;
       const header = await headers(context.header);
       const expected = expectedFromVec(context);
-      const key = await crypto.sendingKeyFromBytes(decodeHex(context.key));
+      const key = await sendingKeyFromBytes(decodeHex(context.key));
       let data: Uint8Array;
       if (one.in !== undefined) {
         const input = one.in;
         const content = contentFromInput(input.kind, input.body, input.repeat);
         const writer = await crypto.signingKeyFromSeed(decodeHex(input.writer));
-        const sending = await crypto.sendingKeyFromBytes(
+        const sending = await sendingKeyFromBytes(
           decodeHex(input.sending_key),
         );
         const made = expectWrite(
@@ -758,7 +788,7 @@ async function runMessage(file: MessageFile, progress: FileProgress): Promise<vo
       const context = one.context;
       const header = await headers(context.header);
       const expected = expectedFromVec(context);
-      const key = await crypto.sendingKeyFromBytes(decodeHex(context.key));
+      const key = await sendingKeyFromBytes(decodeHex(context.key));
       const result = await crypto.openMessage(
         decodeBytes(one.bytes),
         expected,
@@ -1184,6 +1214,70 @@ async function runScan(file: ScanFile, progress: FileProgress): Promise<void> {
   }
 }
 
+function sessionProof(context: SessionContextVec): {
+  body: Uint8Array;
+  sign: e2ee.SignKey;
+  seal: e2ee.SealKey;
+} {
+  const sign = e2ee.checkSignKey(decodeHex(context.sign));
+  if (!sign.ok) fail('bad session sign key');
+  const seal = e2ee.checkSealKey(decodeHex(context.seal));
+  if (!seal.ok) fail('bad session seal key');
+  const sessionId = e2ee.bytesToUuid(decodeHex(context.session));
+  if (sessionId === null) fail('bad session id');
+  const body = e2ee.sessionProofBody(
+    asUser(context.user),
+    sessionId,
+    context.role,
+    sign.key,
+    seal.key,
+  );
+  if (body === null) fail('no session body');
+  return { body, sign: sign.key, seal: seal.key };
+}
+
+async function runSession(file: SessionFile, progress: FileProgress): Promise<void> {
+  for (const one of file.good) {
+    await runCase(progress, one.name, async () => {
+      const { body, sign } = sessionProof(one.context);
+      if (hex(body) !== one.out.body) fail(`${one.name}: body differs`);
+      const writer = await crypto.signingKeyFromSeed(decodeHex(one.in.writer));
+      const seal = e2ee.checkSealKey(decodeHex(one.in.seal));
+      if (!seal.ok) fail(`${one.name}: bad seal key`);
+      const made = expectWrite(
+        await crypto.signSession(
+          writer,
+          asUser(one.in.user),
+          one.in.session,
+          one.in.role,
+          seal.key,
+        ),
+        one.name,
+      );
+      if (hex(made) !== one.bytes) fail(`${one.name}: written bytes differ`);
+      const read = await e2ee.verifySignature(sign, 'session', body, made);
+      if (!read.ok) fail(`${one.name}: proof does not verify`);
+    });
+  }
+  for (const one of file.bad) {
+    await runCase(progress, one.name, async () => {
+      const { body, sign } = sessionProof(one.context);
+      const read = await e2ee.verifySignature(
+        sign,
+        'session',
+        body,
+        decodeBytes(one.bytes),
+      );
+      expectRefusal(
+        read.ok ? read : e2ee.refused('damaged', 1, read.reason),
+        one.error,
+        one.step,
+        one.name,
+      );
+    });
+  }
+}
+
 export interface VectorFileResult {
   file: VectorFile;
   good: number;
@@ -1236,7 +1330,17 @@ export async function runFormatVectors(
     else if (file === 'record') await runRecord(doc as RecordFile, progress);
     else if (file === 'note') await runNote(doc as NoteFile, progress);
     else if (file === 'recovery') await runRecovery(doc as RecoveryFile, progress);
-    else await runScan(doc as ScanFile, progress);
+    else if (file === 'scan') await runScan(doc as ScanFile, progress);
+    else await runSession(doc as SessionFile, progress);
+    const skippedNames = progress.skipped.map((one) => one.name);
+    const pinned = WRITER_SKIPS[file] ?? [];
+    if (!sameJson(skippedNames, pinned)) {
+      failures.push({
+        file,
+        name: 'skipped writers',
+        error: `skipped [${skippedNames.join('; ')}], expected [${pinned.join('; ')}]`,
+      });
+    }
     files.push({
       file,
       good: doc.good.length,

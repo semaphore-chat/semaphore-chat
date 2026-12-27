@@ -324,6 +324,23 @@ async function readHeaderVec(
   return read;
 }
 
+interface SessionCase {
+  name: string;
+  bytes: string;
+  context: {
+    user: string;
+    session: string;
+    role: 1 | 2;
+    sign: string;
+    seal: string;
+  };
+}
+
+interface SessionFile {
+  good: Array<SessionCase & { out: { body: string } }>;
+  bad: SessionCase[];
+}
+
 interface Skip {
   file: string;
   name: string;
@@ -348,6 +365,12 @@ describe('shared e2ee format readers', () => {
     for (const skip of skips) {
       expect(ALLOWED_SKIPS).toContain(skip.reason);
     }
+    // Good cases with no bytes are read by nobody here: pinned by name.
+    expect(
+      skips
+        .filter((skip) => skip.reason === 'bytes are only a hash')
+        .map((skip) => `${skip.file}: ${skip.name}`),
+    ).toEqual(['message: the longest JSON', 'note: more chats than fit']);
   });
 
   it('header vectors: all good and refused cases', async () => {
@@ -677,6 +700,45 @@ describe('shared e2ee format readers', () => {
         one.step,
         one.name,
       );
+    }
+  });
+
+  it('session vectors: the proof bytes and their signatures', async () => {
+    const file = load<SessionFile>('session');
+    expect(file.good.length).toBeGreaterThanOrEqual(2);
+    expect(file.bad.length).toBeGreaterThanOrEqual(11);
+    const proof = async (one: SessionCase) => {
+      const context = one.context;
+      const sign = e2ee.checkSignKey(Buffer.from(context.sign, 'hex'));
+      const seal = e2ee.checkSealKey(Buffer.from(context.seal, 'hex'));
+      if (!sign.ok || !seal.ok) throw new Error(`${one.name}: bad key`);
+      const body = e2ee.sessionProofBody(
+        userIdOf(context.user),
+        e2ee.bytesToUuid(Buffer.from(context.session, 'hex'))!,
+        context.role,
+        sign.key,
+        seal.key,
+      )!;
+      const signature = Buffer.from(one.bytes, 'hex');
+      return {
+        body,
+        read: await e2ee.verifySignature(sign.key, 'session', body, signature),
+      };
+    };
+    for (const one of file.good) {
+      const { body, read } = await proof(one);
+      expect(hexOf(body)).toBe(one.out.body);
+      expect({ name: one.name, ok: read.ok }).toEqual({
+        name: one.name,
+        ok: true,
+      });
+    }
+    for (const one of file.bad) {
+      const { read } = await proof(one);
+      expect({ name: one.name, ok: read.ok }).toEqual({
+        name: one.name,
+        ok: false,
+      });
     }
   });
 

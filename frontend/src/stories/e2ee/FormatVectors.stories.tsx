@@ -14,6 +14,7 @@ import recordRaw from '../../../../native/crates/semaphore-e2ee/tests/vectors/re
 import noteRaw from '../../../../native/crates/semaphore-e2ee/tests/vectors/note.json?raw';
 import recoveryRaw from '../../../../native/crates/semaphore-e2ee/tests/vectors/recovery.json?raw';
 import scanRaw from '../../../../native/crates/semaphore-e2ee/tests/vectors/scan.json?raw';
+import sessionRaw from '../../../../native/crates/semaphore-e2ee/tests/vectors/session.json?raw';
 
 const vectors: FormatVectors = {
   header: JSON.parse(headerRaw) as FormatVectors['header'],
@@ -24,6 +25,7 @@ const vectors: FormatVectors = {
   note: JSON.parse(noteRaw) as FormatVectors['note'],
   recovery: JSON.parse(recoveryRaw) as FormatVectors['recovery'],
   scan: JSON.parse(scanRaw) as FormatVectors['scan'],
+  session: JSON.parse(sessionRaw) as FormatVectors['session'],
 };
 
 interface StoryState {

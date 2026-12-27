@@ -12,11 +12,14 @@ import recoveryRaw from '../../../../native/crates/semaphore-e2ee/tests/vectors/
 import recordRaw from '../../../../native/crates/semaphore-e2ee/tests/vectors/record.json?raw';
 import scanRaw from '../../../../native/crates/semaphore-e2ee/tests/vectors/scan.json?raw';
 import sealRaw from '../../../../native/crates/semaphore-e2ee/tests/vectors/seal.json?raw';
+import sessionRaw from '../../../../native/crates/semaphore-e2ee/tests/vectors/session.json?raw';
 import {
   MINIMUMS,
   runFormatVectors,
+  VECTOR_FILES,
   type FormatVectors,
 } from './vectorRunner';
+import { WRITER_SKIPS } from './writerSkips';
 
 const vectors: FormatVectors = {
   header: JSON.parse(headerRaw) as FormatVectors['header'],
@@ -27,6 +30,7 @@ const vectors: FormatVectors = {
   note: JSON.parse(noteRaw) as FormatVectors['note'],
   recovery: JSON.parse(recoveryRaw) as FormatVectors['recovery'],
   scan: JSON.parse(scanRaw) as FormatVectors['scan'],
+  session: JSON.parse(sessionRaw) as FormatVectors['session'],
 };
 
 describe('e2ee format vectors', () => {
@@ -50,14 +54,24 @@ describe('e2ee format vectors', () => {
     }
   });
 
-  it('lists every case whose writer input is absent or has no writer', async () => {
+  it('skips exactly the writers that are pinned by name', async () => {
     const result = await runFormatVectors(vectors);
-    for (const skip of result.skipped) {
-      expect(
-        skip.reason === 'no writer input' ||
-          skip.reason.startsWith('kind ') && skip.reason.endsWith(' has no writer'),
-        `${skip.file} / ${skip.name}: ${skip.reason}`,
-      ).toBe(true);
-    }
+    const names: Record<string, string[]> = {};
+    for (const skip of result.skipped) (names[skip.file] ??= []).push(skip.name);
+    expect(names).toEqual(WRITER_SKIPS);
+  });
+
+  it('has a runner for every file in the vector folder', () => {
+    const folder = '../../../../native/crates/semaphore-e2ee/tests/vectors/';
+    // formats.py makes the files; it is not one of them.
+    const found = Object.keys(
+      import.meta.glob('../../../../native/crates/semaphore-e2ee/tests/vectors/*', {
+        query: '?raw',
+      }),
+    )
+      .map((path) => path.slice(folder.length))
+      .filter((name) => name !== 'formats.py')
+      .sort();
+    expect(found).toEqual(VECTOR_FILES.map((name) => `${name}.json`).sort());
   });
 });

@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { e2ee } from '@semaphore-chat/shared';
 import * as crypto from '../../e2ee/crypto';
+import { sendingKeyFromBytes, signLabeled } from '../../e2ee/crypto/keys';
 import {
   chatIdOf,
   deviceOf,
@@ -47,7 +48,7 @@ async function drainChunks(
 
 describe('e2ee format round trips', () => {
   it('generates non-extractable device keys', async () => {
-    const keys = await crypto.generateDeviceKeys();
+    const keys = (await crypto.generateDeviceKeys()).keys;
     expect(keys.sign.key.extractable).toBe(false);
     expect(keys.seal.key.extractable).toBe(false);
     expect(e2ee.checkSignKey(keys.sign.public).ok).toBe(true);
@@ -55,7 +56,7 @@ describe('e2ee format round trips', () => {
     const expectedDevice = await e2ee.deviceId(keys.sign.public);
     expect(sameBytes(keys.sign.deviceId, expectedDevice)).toBe(true);
     const body = e2ee.encodeUtf8('round trip');
-    const signature = await crypto.signLabeled(keys.sign, 'message', body);
+    const signature = await signLabeled(keys.sign, 'message', body);
     const verified = await e2ee.verifySignature(
       keys.sign.public,
       'message',
@@ -150,7 +151,7 @@ describe('e2ee format round trips', () => {
   it('round-trips sealing a sending key to a device', async () => {
     const lists = await loadLists(headerVectors);
     const { header, good } = await readPlainHeader(lists);
-    const key = await crypto.sendingKeyFromBytes(hexBytes(good.in.sending_key));
+    const key = await sendingKeyFromBytes(hexBytes(good.in.sending_key));
     const bobDevice = deviceOf('c979020c132eead96f0feb0bcc99b226');
     const bobSecret = await crypto.sealingKeyFromSecret(hexBytes('71'.repeat(32)));
     const sealed = expectWrite(
@@ -170,7 +171,7 @@ describe('e2ee format round trips', () => {
   it('round-trips a message, edit and reactions', async () => {
     const lists = await loadLists(headerVectors);
     const { header, good } = await readPlainHeader(lists);
-    const key = await crypto.sendingKeyFromBytes(hexBytes(good.in.sending_key));
+    const key = await sendingKeyFromBytes(hexBytes(good.in.sending_key));
     const writer = await crypto.signingKeyFromSeed(hexBytes(good.in.writer));
     const content: e2ee.MessageContent = {
       kind: 'message',
@@ -338,7 +339,7 @@ describe('e2ee format round trips', () => {
   });
 
   it('round-trips a scan note and a recovery key', async () => {
-    const keys = await crypto.generateDeviceKeys();
+    const keys = (await crypto.generateDeviceKeys()).keys;
     const note: e2ee.DeviceNote = {
       sign: keys.sign.public,
       seal: keys.seal.public,

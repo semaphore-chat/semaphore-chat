@@ -18,6 +18,19 @@ export interface OpenedNote {
   readonly jsonLength: number;
 }
 
+/** The note's JSON, or null when a reader would refuse it. */
+function readableHandover(handover: e2ee.Handover): Uint8Array | null {
+  let json: Uint8Array;
+  try {
+    json = e2ee.encodeHandoverJson(handover);
+  } catch (error) {
+    // An id or hash of the wrong length.
+    if (error instanceof TypeError) return null;
+    throw error;
+  }
+  return e2ee.isRefusal(e2ee.decodeHandoverJson(json)) ? null : json;
+}
+
 /** Write the note to `receiver`, a device that `signer` added to `list`. */
 export async function writeNote(
   signer: SigningDeviceKey,
@@ -26,17 +39,28 @@ export async function writeNote(
   handover: e2ee.Handover,
   random?: RandomSource,
 ): Promise<WriteResult<Uint8Array>> {
-  const added = await e2ee.findNoteAddEntry(list, receiver);
-  if (added === null || !e2ee.equal(added.signer, signer.public)) {
+  // Every input is copied or encoded before the first await.
+  const user = e2ee.copyBytes(list.user) as e2ee.UserId;
+  const wanted = e2ee.copyBytes(receiver) as e2ee.DeviceId;
+  const signingDevice = e2ee.copyBytes(signer.deviceId) as e2ee.DeviceId;
+  const signerPublic = e2ee.copyBytes(signer.public);
+  const entries = list.entries.map((entry) => ({
+    ...entry,
+    bytes: e2ee.copyBytes(entry.bytes),
+    hash: e2ee.copyBytes(entry.hash) as e2ee.Hash,
+  }));
+  const json = readableHandover(handover);
+  const added = await e2ee.findNoteAddEntry({ ...list, entries }, wanted);
+  if (added === null || !e2ee.equal(added.signer, signerPublic)) {
     return refusedWrite('NotAdded');
   }
+  if (json === null) return refusedWrite('Limits');
   const prefix = e2ee.encodeNotePrefix({
-    user: list.user,
-    receiver,
-    signingDevice: signer.deviceId,
+    user,
+    receiver: wanted,
+    signingDevice,
     entry: added.entry,
   });
-  const json = e2ee.encodeHandoverJson(handover);
   const sealed = await hpkeSealSuite1(
     random,
     added.seal,

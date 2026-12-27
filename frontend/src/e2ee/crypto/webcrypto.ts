@@ -18,6 +18,26 @@ interface SubtleLike {
     usages: readonly string[],
   ): Promise<CryptoKey>;
   exportKey(format: string, key: CryptoKey): Promise<unknown>;
+  generateKey(
+    algorithm: Algorithm,
+    extractable: boolean,
+    usages: readonly string[],
+  ): Promise<unknown>;
+  wrapKey(
+    format: string,
+    key: CryptoKey,
+    wrappingKey: CryptoKey,
+    algorithm: object,
+  ): Promise<ArrayBuffer>;
+  unwrapKey(
+    format: string,
+    wrappedKey: Uint8Array,
+    unwrappingKey: CryptoKey,
+    unwrapAlgorithm: object,
+    unwrappedAlgorithm: Algorithm,
+    extractable: boolean,
+    usages: readonly string[],
+  ): Promise<CryptoKey>;
   encrypt(algorithm: object, key: CryptoKey, data: Uint8Array): Promise<ArrayBuffer>;
   decrypt(algorithm: object, key: CryptoKey, data: Uint8Array): Promise<ArrayBuffer>;
   sign(algorithm: Algorithm, key: CryptoKey, data: Uint8Array): Promise<ArrayBuffer>;
@@ -176,13 +196,16 @@ export async function hkdfSha256(
   return hkdfExpand(await hkdfExtract(salt, secret), info, length);
 }
 
-async function importX25519Private(secret: Uint8Array): Promise<CryptoKey> {
+async function importX25519Private(
+  secret: Uint8Array,
+  extractable: boolean,
+): Promise<CryptoKey> {
   if (secret.length !== 32) throw new RangeError('an X25519 key is 32 bytes');
   return subtleCrypto().importKey(
     'pkcs8',
     e2ee.concat(SEAL_PREFIX, secret),
     'X25519',
-    false,
+    extractable,
     ['deriveBits'],
   );
 }
@@ -212,8 +235,9 @@ export interface X25519KeyPair {
 
 export async function x25519KeyPairFromSecret(
   secret: Uint8Array,
+  extractable = false,
 ): Promise<X25519KeyPair> {
-  const privateKey = await importX25519Private(secret);
+  const privateKey = await importX25519Private(secret, extractable);
   const basepoint = new Uint8Array(32);
   basepoint[0] = 9;
   const baseKey = await importX25519Public(basepoint);
@@ -271,4 +295,73 @@ export async function ed25519Sign(
   data: Uint8Array,
 ): Promise<Uint8Array> {
   return new Uint8Array(await subtleCrypto().sign('Ed25519', key, data));
+}
+
+async function generatePair(
+  algorithm: 'Ed25519' | 'X25519',
+  extractable: boolean,
+  usages: readonly string[],
+): Promise<{ readonly privateKey: CryptoKey; readonly publicKey: Uint8Array }> {
+  const pair = (await subtleCrypto().generateKey(
+    algorithm,
+    extractable,
+    usages,
+  )) as CryptoKeyPair;
+  const raw = (await subtleCrypto().exportKey('raw', pair.publicKey)) as ArrayBuffer;
+  return { privateKey: pair.privateKey, publicKey: new Uint8Array(raw) };
+}
+
+/** A new non-extractable Ed25519 key, made inside the engine. */
+export async function generateSigningKeyPair(): Promise<{
+  readonly key: CryptoKey;
+  readonly publicKey: Uint8Array;
+}> {
+  const pair = await generatePair('Ed25519', false, ['sign', 'verify']);
+  return { key: pair.privateKey, publicKey: pair.publicKey };
+}
+
+/** A new X25519 key, made inside the engine. */
+export async function generateX25519KeyPair(
+  extractable: boolean,
+): Promise<X25519KeyPair> {
+  return generatePair('X25519', extractable, ['deriveBits']);
+}
+
+/** A non-extractable AES-256-GCM key that only wraps and unwraps. */
+export async function generateWrappingKey(): Promise<CryptoKey> {
+  return (await subtleCrypto().generateKey(
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['wrapKey', 'unwrapKey'],
+  )) as CryptoKey;
+}
+
+/** The extractable private key, encrypted without passing through JavaScript. */
+export async function wrapPrivateKey(
+  key: CryptoKey,
+  wrapper: CryptoKey,
+  iv: Uint8Array,
+): Promise<Uint8Array> {
+  const wrapped = await subtleCrypto().wrapKey('pkcs8', key, wrapper, {
+    name: 'AES-GCM',
+    iv,
+  });
+  return new Uint8Array(wrapped);
+}
+
+/** Unwrap an X25519 private key as non-extractable. */
+export async function unwrapX25519Private(
+  wrapped: Uint8Array,
+  wrapper: CryptoKey,
+  iv: Uint8Array,
+): Promise<CryptoKey> {
+  return subtleCrypto().unwrapKey(
+    'pkcs8',
+    wrapped,
+    wrapper,
+    { name: 'AES-GCM', iv },
+    'X25519',
+    false,
+    ['deriveBits'],
+  );
 }

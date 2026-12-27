@@ -96,6 +96,8 @@ services:
       - /app/frontend/node_modules
       - /app/shared/node_modules
       - ./backend:/spec:ro
+      # The e2ee golden vectors, read by the format-vector story.
+      - ./native/crates/semaphore-e2ee/tests:/app/native/crates/semaphore-e2ee/tests:ro
     working_dir: /app/frontend
 
   # Automated screenshot sweep of every Ladle story at phone/tablet/desktop

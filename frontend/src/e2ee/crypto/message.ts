@@ -41,6 +41,10 @@ export async function sealMessage(
   if (!e2ee.withinMessageLimits(content)) return refusedWrite('Limits');
   const json = e2ee.encodeMessageContent(content);
   if (json === null) return refusedWrite('TooLong');
+  // Read it back: never write what nobody can open.
+  if (e2ee.isRefusal(e2ee.decodeMessageJson(content.kind, json))) {
+    return refusedWrite('Limits');
+  }
   const padded = e2ee.padMessageContent(json);
   if (padded === null) return refusedWrite('TooLong');
   const nonce = drawBytes(random, 12);

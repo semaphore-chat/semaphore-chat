@@ -37,7 +37,7 @@ export async function recoverySignSeed(
 ): Promise<Uint8Array> {
   if (key.length !== 16) throw new RangeError('a recovery key is 16 bytes');
   return hkdfSha256(
-    key,
+    e2ee.copyBytes(key),
     new Uint8Array(0),
     e2ee.concat(e2ee.labelBytes('recovery sign'), user),
     32,
@@ -51,7 +51,7 @@ export async function recoverySealSecret(
 ): Promise<Uint8Array> {
   if (key.length !== 16) throw new RangeError('a recovery key is 16 bytes');
   return hkdfSha256(
-    key,
+    e2ee.copyBytes(key),
     new Uint8Array(0),
     e2ee.concat(e2ee.labelBytes('recovery seal'), user),
     32,
