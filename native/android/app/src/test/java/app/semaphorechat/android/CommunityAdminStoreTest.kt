@@ -2,6 +2,11 @@
 
 package app.semaphorechat.android
 
+import uniffi.semaphore.LoadState
+import uniffi.semaphore.ErrorView
+import uniffi.semaphore.CustomLinkView
+import app.semaphorechat.android.screens.CustomLinkWords
+import app.semaphorechat.android.screens.CustomLinkCardState
 import app.semaphorechat.android.screens.CommunityRights
 import app.semaphorechat.android.screens.InviteItem
 import app.semaphorechat.android.screens.InviteLinkState
@@ -357,5 +362,321 @@ class CommunityAdminStoreTest {
     private companion object {
         const val HOLD_RELEASE_SECONDS = 10L
         const val SECOND_READ_WAIT_MS = 500L
+    }
+
+    // ----- the custom link ---------------------------------------------------------------------
+
+    private val linkTexts = CustomLinkTexts(
+        words = CustomLinkWords("Title", "Loading", "Failed", "Set", "Change it", "Name", "our-name", "Helper", "Save", "Copy", "Off?", "Off"),
+        saved = "saved",
+        turnedOff = "turned off",
+        taken = "taken",
+        takenCode = "CUSTOM_LINK_TAKEN",
+        saveFailed = "save failed",
+        turnOffFailed = "turn off failed",
+    )
+
+    private inner class FakeLink : CustomLinkBackend {
+        var rights: CommunityRights? = CommunityRights(createInvite = true, updateCommunity = true)
+        var state: LoadState = LoadState.Ready
+        var supported = true
+        var name: String? = null
+        var saving = false
+        var reads = 0
+        val sets = mutableListOf<String>()
+        var removes = 0
+        var failure: CoreException? = null
+        var gate: CompletableDeferred<Unit>? = null
+
+        override fun texts() = linkTexts
+        override fun rights(communityId: String) = rights
+        override fun read(communityId: String): CustomLinkRead {
+            reads++
+            return CustomLinkRead(CustomLinkView(state, supported, name, name?.let(::link), 2u, false), saving)
+        }
+        override fun link(name: String) = "https://chat.example/#/join/$name"
+        override fun note(allowsSignUp: Boolean) = "note"
+        override fun joined(uses: UInt) = "$uses joined"
+        override fun problem(name: String) = if (name.length < 3) "short" else null
+        override fun changeWarning(old: String) = "$old stops"
+        override fun turnOffText(name: String) = "$name goes"
+        override suspend fun set(communityId: String, name: String) {
+            sets += name
+            gate?.await()
+            failure?.let { throw it }
+            this.name = name
+        }
+        override suspend fun remove(communityId: String) {
+            removes++
+            gate?.await()
+            failure?.let { throw it }
+            name = null
+        }
+    }
+
+    private fun TestScope.linkStore(core: FakeLink) = CustomLinkStore("c1", core, this).apply { open() }
+    private fun CustomLinkStore.shown() = model.value.model.card as CustomLinkCardState.Shown
+
+    @Test
+    fun theCardFollowsWhatCoreSaysAndWhatTheUserMayDo() = runTest {
+        val core = FakeLink().apply { state = LoadState.Loading }
+        val store = linkStore(core)
+        assertEquals(CustomLinkCardState.Loading, store.model.value.model.card)
+        core.state = LoadState.Failed(ErrorView("UNKNOWN", "no", false, null))
+        store.read()
+        assertEquals(CustomLinkCardState.Failed, store.model.value.model.card)
+        core.state = LoadState.Ready
+        store.read()
+        assertEquals(CustomLinkCardState.Shown(null, null, "2 joined", "note", true), store.model.value.model.card)
+        // Somebody else set it.
+        core.name = "theirs"
+        store.refresh(setOf(ViewKey.Invites("c1")), requested = false)
+        assertEquals("https://chat.example/#/join/theirs", store.shown().link)
+        // Only may invite: sees it, without Change; nothing at all once it is off.
+        core.rights = CommunityRights(createInvite = true)
+        store.read()
+        assertEquals(false, store.shown().canEdit)
+        core.name = null
+        store.read()
+        assertEquals(CustomLinkCardState.Hidden, store.model.value.model.card)
+        // A server without custom links, and someone without the right: nothing, and no read.
+        core.rights = CommunityRights(createInvite = true, updateCommunity = true)
+        core.supported = false
+        store.read()
+        assertEquals(CustomLinkCardState.Hidden, store.model.value.model.card)
+        val reads = core.reads
+        core.rights = CommunityRights()
+        store.read()
+        assertEquals(CustomLinkCardState.Hidden, store.model.value.model.card)
+        assertEquals(reads, core.reads)
+    }
+
+    @Test
+    fun aNameIsLoweredCheckedAndSaved() = runTest {
+        val core = FakeLink()
+        val store = linkStore(core)
+        store.edit()
+        assertEquals("https://chat.example/#/join/our-name", store.model.value.model.sheet?.preview)
+        assertEquals(false, store.model.value.model.sheet?.canSave)
+        store.type("Ab")
+        assertEquals("ab", store.model.value.model.sheet?.name)
+        assertNull(store.model.value.model.sheet?.error)
+        store.save()
+        assertEquals("short", store.model.value.model.sheet?.error)
+        store.type("Abc")
+        assertNull(store.model.value.model.sheet?.error)
+        store.save()
+        assertEquals(true, store.model.value.model.sheet?.saving)
+        store.save()
+        store.closeSheet()
+        assertEquals(true, store.model.value.model.sheet?.saving)
+        advanceUntilIdle()
+        assertEquals(listOf("abc"), core.sets)
+        assertNull(store.model.value.model.sheet)
+        assertEquals("saved", store.model.value.notice)
+        assertEquals("abc", store.shown().name)
+        store.noticeShown()
+        assertNull(store.model.value.notice)
+        store.edit()
+        assertEquals("abc stops", store.model.value.model.sheet?.warning)
+        assertEquals(false, store.model.value.model.sheet?.canSave)
+    }
+
+    @Test
+    fun aTakenNameAndAServerErrorStayInTheSheet() = runTest {
+        val core = FakeLink().apply { failure = CoreException.Refused("CUSTOM_LINK_TAKEN", "That name is taken.") }
+        val store = linkStore(core)
+        store.edit()
+        store.type("gaming")
+        store.save()
+        advanceUntilIdle()
+        assertEquals("taken", store.model.value.model.sheet?.error)
+        assertNull(store.model.value.model.sheet?.failed)
+        store.type("gaming2")
+        assertNull(store.model.value.model.sheet?.error)
+        core.failure = CoreException.Server("INTERNAL", 500u, "boom", true, null)
+        store.save()
+        advanceUntilIdle()
+        assertEquals("save failed", store.model.value.model.sheet?.failed)
+        assertNull(store.model.value.model.sheet?.error)
+        assertEquals(false, store.model.value.model.sheet?.saving)
+    }
+
+    @Test
+    fun aSaveAnsweredAfterTheSheetWentChangesNothing() = runTest {
+        val core = FakeLink().apply { gate = CompletableDeferred() }
+        val store = linkStore(core)
+        store.edit()
+        store.type("gaming")
+        store.save()
+        runCurrent()
+        // The right goes (the same as leaving: the sheet that asked is gone), then comes back.
+        core.rights = CommunityRights(createInvite = true)
+        store.read()
+        assertNull(store.model.value.model.sheet)
+        core.rights = CommunityRights(createInvite = true, updateCommunity = true)
+        store.read()
+        store.edit()
+        core.gate?.complete(Unit)
+        advanceUntilIdle()
+        assertEquals("", store.model.value.model.sheet?.name)
+        assertNull(store.model.value.notice)
+    }
+
+    @Test
+    fun anEarlierSaveStillRunningHoldsTheButton() = runTest {
+        val core = FakeLink().apply { saving = true }
+        val store = linkStore(core)
+        store.edit()
+        store.type("gaming")
+        assertEquals(true, store.model.value.model.sheet?.saving)
+        store.save()
+        advanceUntilIdle()
+        assertTrue(core.sets.isEmpty())
+    }
+
+    @Test
+    fun aPageOffScreenReadsNothingAndItsReturnDropsAnOldNotice() = runTest {
+        val core = FakeLink().apply { gate = CompletableDeferred() }
+        val store = linkStore(core)
+        store.edit()
+        store.type("gaming")
+        store.save()
+        runCurrent()
+        store.hide()
+        val reads = core.reads
+        core.gate?.complete(Unit)
+        advanceUntilIdle()
+        store.refresh(emptySet(), requested = true)
+        assertEquals(reads, core.reads)
+        store.open()
+        assertNull(store.model.value.notice)
+        assertEquals("gaming", store.shown().name)
+    }
+
+    @Test
+    fun turningOffAsksFirstAndKeepsAFailureInTheQuestion() = runTest {
+        val core = FakeLink().apply { name = "gaming" }
+        val store = linkStore(core)
+        store.askTurnOff()
+        assertEquals("gaming goes", store.model.value.model.turnOff?.text)
+        store.cancelTurnOff()
+        assertNull(store.model.value.model.turnOff)
+        core.failure = CoreException.Failed("no")
+        store.askTurnOff()
+        store.confirmTurnOff()
+        advanceUntilIdle()
+        assertEquals("turn off failed", store.model.value.model.turnOff?.error)
+        core.failure = null
+        core.gate = CompletableDeferred()
+        store.confirmTurnOff()
+        store.confirmTurnOff()
+        store.cancelTurnOff()
+        assertEquals(true, store.model.value.model.turnOff?.busy)
+        core.gate?.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(2, core.removes)
+        assertNull(store.model.value.model.turnOff)
+        assertEquals("turned off", store.model.value.notice)
+        assertNull(store.shown().name)
+    }
+
+    @Test
+    fun typingWaitsForTheSheetsOwnSaveNotAnEarlierOne() = runTest {
+        val core = FakeLink().apply { gate = CompletableDeferred() }
+        val store = linkStore(core)
+        store.edit()
+        store.type("gaming")
+        store.save()
+        runCurrent()
+        store.type("gaming2")
+        assertEquals("gaming", store.model.value.model.sheet?.name)
+        assertEquals(true, store.model.value.model.sheet?.sending)
+        core.gate?.complete(Unit)
+        advanceUntilIdle()
+        core.saving = true
+        store.read()
+        store.edit()
+        store.type("other")
+        assertEquals("other", store.model.value.model.sheet?.name)
+        assertEquals(true, store.model.value.model.sheet?.saving)
+        assertEquals(false, store.model.value.model.sheet?.sending)
+    }
+
+    @Test
+    fun onlyABurstThatCanChangeTheCardReadsIt() = runTest {
+        val core = FakeLink()
+        val store = linkStore(core)
+        fun readsFor(view: ViewKey): Int {
+            val before = core.reads
+            store.refresh(setOf(view), requested = false)
+            return core.reads - before
+        }
+        assertEquals(0, readsFor(ViewKey.Invites("c2")))
+        assertEquals(0, readsFor(ViewKey.CommunityPermissions("c2")))
+        assertEquals(1, readsFor(ViewKey.Invites("c1")))
+        assertEquals(1, readsFor(ViewKey.CommunityPermissions("c1")))
+    }
+
+    @Test
+    fun someoneWhoMayNotEditIsAskedNothing() = runTest {
+        val core = FakeLink().apply {
+            rights = CommunityRights(createInvite = true)
+            name = "gaming"
+        }
+        val store = linkStore(core)
+        store.edit()
+        assertNull(store.model.value.model.sheet)
+        store.askTurnOff()
+        assertNull(store.model.value.model.turnOff)
+    }
+
+    @Test
+    fun rightsNotReadYetKeepTheSheetButSendNothing() = runTest {
+        val core = FakeLink()
+        val store = linkStore(core)
+        store.edit()
+        store.type("gaming")
+        core.rights = null
+        store.read()
+        assertEquals("gaming", store.model.value.model.sheet?.name)
+        store.save()
+        advanceUntilIdle()
+        assertTrue(core.sets.isEmpty())
+    }
+
+    @Test
+    fun rightsNotReadYetKeepTheQuestionButTurnNothingOff() = runTest {
+        val core = FakeLink().apply { name = "gaming" }
+        val store = linkStore(core)
+        store.askTurnOff()
+        core.rights = null
+        store.read()
+        assertEquals("gaming goes", store.model.value.model.turnOff?.text)
+        store.confirmTurnOff()
+        advanceUntilIdle()
+        assertEquals(0, core.removes)
+    }
+
+    @Test
+    fun aTurnOffAnsweredAfterTheQuestionWentChangesNothing() = runTest {
+        val core = FakeLink().apply {
+            name = "gaming"
+            gate = CompletableDeferred()
+        }
+        val store = linkStore(core)
+        store.askTurnOff()
+        store.confirmTurnOff()
+        runCurrent()
+        core.rights = CommunityRights(createInvite = true)
+        store.read()
+        assertNull(store.model.value.model.turnOff)
+        core.rights = CommunityRights(createInvite = true, updateCommunity = true)
+        store.read()
+        store.askTurnOff()
+        core.gate?.complete(Unit)
+        advanceUntilIdle()
+        assertEquals("gaming goes", store.model.value.model.turnOff?.text)
+        assertNull(store.model.value.notice)
     }
 }
