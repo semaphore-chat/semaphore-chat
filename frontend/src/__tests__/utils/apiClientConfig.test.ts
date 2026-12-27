@@ -97,6 +97,15 @@ describe('REST 401 interceptor (configureApiClient)', () => {
     window.location.hash = '';
   });
 
+  it('reports no auth failure on the page that signs in with a code', async () => {
+    server.use(protectedEndpoint('fresh'), refreshEndpoint(401));
+    window.location.hash = '#/link';
+
+    await client.get({ url: PROTECTED });
+
+    expect(authFailure).not.toHaveBeenCalled();
+  });
+
   it.each([401, 403])('leaves a %i from the provider sign-in routes alone', async (status) => {
     const refused = () => HttpResponse.json({ statusCode: status }, { status });
     server.use(

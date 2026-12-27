@@ -17,6 +17,8 @@ export const AppRoutes: React.FC = () => (
     <Route path="/onboarding" element={<AuthRoute screen="onboarding" />} />
     {/* Back from the sign-in provider: works signed in or out. */}
     <Route path="/oidc" element={<AuthRoute screen="oidc" />} />
+    {/* Signing in with a code another device shows. It says so itself when already signed in. */}
+    <Route path="/link" element={<AuthRoute screen="link" />} />
     <Route path="/join/:inviteCode" element={<AuthRoute screen="joinInvite" />} />
 
     {/* Authenticated routes — AuthGate validates token + mounts providers */}

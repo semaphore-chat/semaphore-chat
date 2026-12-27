@@ -12,6 +12,7 @@ import {
 } from '../../../contexts/noticeChannel';
 import { useThemeColorOverride } from '../../../hooks/useThemeColorMeta';
 import { useReplayClipJobs } from '../../../data/replayClipJobs';
+import { useCodeSignInToast } from './useCodeSignInToast';
 
 /** The kit's toast has three tones: a warning reads as a plain notice, an error as danger. */
 const TONE: Record<NotificationSeverity, ToastTone> = {
@@ -48,6 +49,7 @@ export function ShellEffects(): null {
   const { frame } = useKitPalette();
 
   useNoticePresenter();
+  useCodeSignInToast();
   // A clip asked for here is made in the background: its ready or failed notice, wherever you are by then.
   useReplayClipJobs();
 

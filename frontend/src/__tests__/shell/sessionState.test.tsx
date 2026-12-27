@@ -6,6 +6,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import { clearShellSessionState } from '../../shell/sessionState';
+import { setCodeSignInNotice, takeCodeSignInNotice } from '../../data/codeSignInNotice';
 import { showDesktopSignInNotice, useDesktopSignInBanner } from '../../data/signInNotice';
 import { FIXTURES_KEY } from '../../shell/fixtureAccess';
 import { takeFirstAnnouncement } from '../../shell/bannerMemory';
@@ -19,6 +20,12 @@ beforeEach(() => {
 });
 
 describe('clearShellSessionState', () => {
+  it('forgets whose account a code signed in', () => {
+    setCodeSignInNotice({ name: 'ana' });
+    clearShellSessionState();
+    expect(takeCodeSignInNotice()).toBeNull();
+  });
+
   it('forgets the sign-in notice and which banners were heard', () => {
     const notice = renderHook(() => useDesktopSignInBanner());
     act(() => showDesktopSignInNotice());

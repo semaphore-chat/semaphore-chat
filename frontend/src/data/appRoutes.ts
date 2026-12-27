@@ -20,6 +20,7 @@ export const APP_ROUTE_PATHS: readonly string[] = [
   '/reset-password',
   '/onboarding',
   '/oidc',
+  '/link',
   '/join/:inviteCode',
   // Inside AuthGate
   '/desktop-login',

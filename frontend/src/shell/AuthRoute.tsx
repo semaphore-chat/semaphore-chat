@@ -18,7 +18,8 @@ export type AuthScreenId =
   | 'resetPassword'
   | 'onboarding'
   | 'desktopLogin'
-  | 'oidc';
+  | 'oidc'
+  | 'link';
 
 export interface AuthRouteProps {
   screen: AuthScreenId;

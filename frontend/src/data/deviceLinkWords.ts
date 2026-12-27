@@ -47,3 +47,56 @@ export const addressIsLocal = (host: string) =>
 /** The digits for a screen reader, which would otherwise say them as two large numbers. */
 export const spokenDigits = (digits: string) => digits.replace(/\s/g, '').split('').join(' ');
 export const codeLabel = (letters: string) => `Code for your phone. You can type ${letters} instead.`;
+
+// The new device (`data/codeSignIn`). Core's words, with "other device" for "computer".
+export const CODE_SWITCH = 'Sign in with a code';
+export const USE_A_CODE = 'Use a code';
+export const USE_A_PASSWORD = 'Use a password';
+export const BACK_TO_SIGN_IN = 'Back to sign in';
+export const SCAN_A_CODE = 'Scan a code';
+export const TYPE_THE_CODE = 'Type the code';
+export const TYPE_PROMPT = 'On your other device, open Settings, then Sessions.';
+export const CODE_FIELD = 'Code';
+export const CODE_CONTINUE = 'Continue';
+export const SCAN_PROMPT = 'Point your camera at the code on your other device.';
+export const SCAN_CAMERA = 'Camera';
+export const SCAN_CAMERA_STARTING = 'Starting the camera';
+export const SCAN_CAMERA_NEEDED = 'Semaphore Chat needs the camera to scan. You can type the code instead.';
+export const SCAN_CAMERA_NONE = 'No camera was found. You can type the code instead.';
+export const SCAN_CAMERA_IN_USE = 'Something else is using the camera. You can type the code instead.';
+export const SCAN_CAMERA_FAILED = "The camera didn't start. You can type the code instead.";
+export const NOT_A_SIGN_IN_CODE = "That isn't a Semaphore Chat code.";
+export const CODE_PLAIN_HTTP = "This server's address isn't secure.";
+export const CODE_OPENED = 'You opened a sign-in code.';
+export const CODE_WHOSE_ACCOUNT = 'This signs you in to the account of whoever made the code.';
+export const CODE_SIGN_IN_HERE = 'Sign in here';
+export const CODE_SIGN_IN_IN_BROWSER = 'Sign in here in the browser';
+export const CODE_OPEN_IN_APP = 'Open in the app';
+export const CODE_HOME_SCREEN = 'Using the app on your Home Screen? Open it and type the code there.';
+export const CODE_APPROVE_TITLE = 'Now approve on your other device';
+export const CODE_SAME_DIGITS = 'Your other device should show the same number.';
+export const CODE_REFUSED = 'The sign-in was refused on your other device.';
+export const CODE_USED = "This code was already used. If that wasn't you, don't approve it on your other device.";
+export const CODE_USED_UP = 'This code has expired. Show a new one on your other device.';
+export const CODE_NEEDS_NEWER_APP = 'This code needs a newer version of the app.';
+export const CODE_SERVER_TOO_OLD = 'This server needs an update before you can sign in with a code.';
+export const CODE_DID_NOT_FINISH = "The sign-in didn't finish. Show a new code on your other device.";
+export const CODE_SIGNING_IN = 'Signing you in';
+export const CODE_TRY_AGAIN = 'Try again';
+export const CANCEL = 'Cancel';
+export const ALREADY_SIGNED_IN = "You're already signed in";
+export const OPEN_SEMAPHORE = 'Open Semaphore Chat';
+
+export const signInTo = (server: string) => `Sign in to ${server}?`;
+export const connectingTo = (server: string) => `Connecting to ${server}`;
+export const cantReachRetrying = (server: string) => `Can't reach ${server}. Trying again.`;
+export const cantReach = (server: string) => `Can't reach ${server}.`;
+export const otherServer = (host: string) =>
+  `That code is for ${host}. Open that address in your browser to sign in there.`;
+export const signedInAs = (name: string) => `Signed in as ${name}`;
+/** The account as the notice names it: the username is always in it, the display name alone could be anyone's. */
+export const accountName = (username: string, displayName?: string | null) =>
+  displayName && displayName !== username ? `${displayName} (@${username})` : username;
+export const NOTICE_OK = 'OK';
+export const timeLeft = (seconds: number) =>
+  `Time left: ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;

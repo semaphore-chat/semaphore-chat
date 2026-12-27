@@ -65,6 +65,7 @@ const AUTH_PATHS: readonly string[] = [
   '/onboarding',
   '/desktop-login',
   '/oidc',
+  '/link',
 ];
 
 /** C0 controls and DEL: rejected outright, and invisible to a reader of the URL. */
