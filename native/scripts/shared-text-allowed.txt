@@ -193,7 +193,6 @@ You're in “{}”. Joining moves you here.
 You're not in any communities yet. New people join this instance only.
 You're not in any community yet. Create one, or join one with an invite link.
 You're not in any community yet. Join one with an invite link.
-less than a minute
 muted by a moderator
 the call was left while joining
 {} also has settings this app can't show.
