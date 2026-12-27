@@ -1,7 +1,7 @@
 /**
  * A browser's encryption device (#1576): two browser profiles of one account against a real server with encrypted
- * DMs on. There are no screens yet, so the spec imports the engine's own module in the page, which the Vite dev
- * server of the E2E stack serves at its source path. Nothing for tests is in the app.
+ * DMs on. The yes and the no are pressed on the screen; to read the engine's state the spec imports its own module
+ * in the page, which the Vite dev server of the E2E stack serves at its source path. Nothing for tests is in the app.
  *
  * Run: scripts/run-e2e.sh e2ee-devices
  */
@@ -25,14 +25,14 @@ const snapshot = (page: Page): Promise<E2eeSnapshot> =>
 
 const phase = (page: Page) => expect.poll(async () => (await snapshot(page)).phase, EVENTUAL);
 
-const tap = (page: Page, what: 'yes' | 'no', device: string) =>
-  page.evaluate(
-    async ({ path, what, device }) => {
-      const engine = (await import(/* @vite-ignore */ path)) as Engine;
-      return what === 'yes' ? engine.e2eeYes(device, true) : engine.e2eeNo(device);
-    },
-    { path: MODULE, what, device },
-  );
+/** Answers the question on the screen of `page`; a new question takes no press for half a second. */
+async function answer(page: Page, button: 'Yes, that\'s me' | 'No, sign it out') {
+  const dialog = page.getByRole('dialog', { name: 'New sign-in. Is this you?' });
+  await expect(dialog).toBeVisible(EVENTUAL);
+  const press = dialog.getByRole('button', { name: button });
+  await expect(press).not.toHaveAttribute('aria-disabled', 'true');
+  await press.click();
+}
 
 /** The id of the one device `page` is asked about. */
 async function asked(page: Page): Promise<string> {
@@ -104,8 +104,9 @@ test.describe('A browser’s encryption device', () => {
     await phase(second.page).toBe('waiting');
     expect((await snapshot(second.page)).deviceId).toBe(secondId);
 
-    expect(await tap(first.page, 'yes', secondId)).toEqual({ type: 'none' });
+    await answer(first.page, 'Yes, that\'s me');
     await phase(second.page).toBe('listed');
+    await expect(first.page.getByRole('region', { name: 'Notifications' }).getByText(/is ready$/)).toBeVisible(EVENTUAL);
     await expect.poll(() => awaitsNote(second.page, user.id), EVENTUAL).toBe(false);
     await expect.poll(async () => (await snapshot(first.page)).devices.length, EVENTUAL).toBe(2);
 
@@ -123,7 +124,8 @@ test.describe('A browser’s encryption device', () => {
     // No: the third one's session ends
     const third = await openSession(browser, user);
     await phase(third.page).toBe('waiting');
-    expect(await tap(first.page, 'no', await asked(first.page))).toEqual({ type: 'none' });
+    await answer(first.page, 'No, sign it out');
+    await first.page.getByRole('dialog', { name: 'Signed out' }).getByRole('button', { name: 'Done' }).click();
     await expect(third.page).toHaveURL(/#\/login/, EVENTUAL);
     expect((await account()).lists.at(-1)!.number).toBe(2);
     await third.context.close();

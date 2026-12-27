@@ -129,13 +129,13 @@ describe('an error in the engine', () => {
     });
     const hook = renderHook(() => useE2eeEngine());
     await waitFor(() => expect(getE2eeSnapshot().phase).toBe('unreadable'));
-    expect(await e2eeYes('x', true)).toBeNull();
+    expect(await e2eeYes('x', '', true)).toBeNull();
     hook.unmount();
 
     locked.mockRejectedValue(new DOMException('no', 'SecurityError'));
     const other = renderHook(() => useE2eeEngine());
     await waitFor(() => expect(getE2eeSnapshot().phase).toBe('stopped'));
-    expect(await e2eeYes('x', true)).toBeNull();
+    expect(await e2eeYes('x', '', true)).toBeNull();
     other.unmount();
   });
 });
