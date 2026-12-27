@@ -161,6 +161,8 @@ export enum ServerEvents {
   E2EE_LIST_CHANGED = 'e2eeListChanged',
   /** A DM you are in has new on/off records (ids only). */
   DM_ENCRYPTION_CHANGED = 'dmEncryptionChanged',
+  /** A person's encrypted reactions on a message changed. */
+  SEALED_REACTION_CHANGED = 'sealedReactionChanged',
 
   // Egress
   EGRESS_SEGMENTS_READY = 'egressSegmentsReady',

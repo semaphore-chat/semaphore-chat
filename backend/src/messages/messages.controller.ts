@@ -2,6 +2,7 @@ import {
   Controller,
   Get,
   Post,
+  Put,
   Body,
   Patch,
   Param,
@@ -28,6 +29,7 @@ import { UpdateMessageDto } from './dto/update-message.dto';
 import { AddReactionDto } from './dto/add-reaction.dto';
 import { RemoveReactionDto } from './dto/remove-reaction.dto';
 import { AddAttachmentDto } from './dto/add-attachment.dto';
+import { SealedReactionRequestDto } from './dto/sealed-reaction.dto';
 import { SessionId } from '@/auth/session-id.decorator';
 import { JwtAuthGuard } from '@/auth/jwt-auth.guard';
 import { PermissionsService } from '@/roles/permissions.service';
@@ -50,6 +52,7 @@ import {
   MessageDto,
   MessageReactionsDto,
   PaginatedMessagesResponseDto,
+  SealedReactionDto,
 } from './dto/message-response.dto';
 import { groupReactions } from '@/common/utils/reactions.utils';
 import { RemovedMessageVisibilityInterceptor } from '@/roles/removed-message-visibility.interceptor';
@@ -416,6 +419,37 @@ export class MessagesController {
     return toMessageReactionsDto(result);
   }
 
+  @Put(':id/sealed-reaction')
+  @ApiOkResponse({ type: SealedReactionDto })
+  @CheckedElsewhere('members of the DM, on their own device; in the service')
+  async setSealedReaction(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: SealedReactionRequestDto,
+    @Req() req: AuthenticatedRequest,
+    @SessionId() sessionId?: string,
+  ): Promise<SealedReactionDto> {
+    const result = await this.reactionsService.setSealedReaction(
+      id,
+      req.user.id,
+      dto.sealed,
+      sessionId,
+    );
+    if (result.changed) {
+      this.websocketService.sendToRoom(
+        RoomName.dmGroup(result.directMessageGroupId),
+        ServerEvents.SEALED_REACTION_CHANGED,
+        {
+          messageId: result.messageId,
+          directMessageGroupId: result.directMessageGroupId,
+          userId: result.reaction.userId,
+          sealed: result.reaction.sealed,
+          revision: result.reaction.revision,
+        },
+      );
+    }
+    return result.reaction;
+  }
+
   @Post(':id/attachments')
   @ApiCreatedResponse({ type: MessageDto })
   @UseGuards(JwtAuthGuard, MessageOwnershipGuard)
@@ -498,7 +532,7 @@ export class MessagesController {
     );
 
     // Adding files in an edit needs ATTACH_FILES like sending them. A sealed
-    // edit carries no files; its DTO is checked by the service.
+    // edit can only keep or remove files; the service checks its list.
     if (updateMessageDto.sealed == null) {
       const newFileIds = (updateMessageDto.attachments ?? []).filter(
         (fileId) => !originalFileIds.includes(fileId),

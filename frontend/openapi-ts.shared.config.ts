@@ -14,7 +14,7 @@ export default defineConfig({
       schemas: {
         include: [
           '/PayloadDto$/',
-          '/^(MessageDto|MessageReactionsDto|SpanDto|ReactionDto|AttachmentDto|LinkPreviewDto|ReplyToPreviewDto|WebhookInfoDto|SpanType|FileType)$/',
+          '/^(MessageDto|MessageReactionsDto|SpanDto|ReactionDto|SealedReactionDto|AttachmentDto|LinkPreviewDto|ReplyToPreviewDto|WebhookInfoDto|SpanType|FileType)$/',
           '/^(CreateMessageDto|CreateMessageSpanDto)$/',
           '/^(ChannelDto|ChannelType|ChannelPreset|NotificationAuthorDto|NotificationMessageDto|NotificationType|VoicePresenceUserDto|DmVoiceCallStarterDto|ReauthenticateResultDto|SubscribeAllResultDto|ReauthenticateError|SessionTerminatedReason|UserNotificationSettingsDto|EntranceSoundDto)$/',
         ],

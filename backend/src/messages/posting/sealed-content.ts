@@ -10,6 +10,7 @@ import { E2EE_APP_ROLE } from '@/e2ee/e2ee.constants';
 import { newestRecord, wasDmEverEncrypted } from '@/e2ee/e2ee-dm.util';
 import { lockNewestE2eeListsShared } from '@/e2ee/e2ee-lock.util';
 import { keyStaleException } from '@/e2ee/e2ee.errors';
+import { MAX_SEALED_REACTION_BYTES } from '../sealed.constants';
 
 /** Where the fields start in a sealed message and in a sending key's header. */
 const MESSAGE_ID_AT = 51;
@@ -108,6 +109,49 @@ export function readSealedEdit(
   }
   if (read.revision !== revision) return { kind: 'stale' };
   return { kind: 'ok', message: read };
+}
+
+/**
+ * The outer checks of a sealed reaction set: size (content at most 8,192
+ * bytes), version, kind (reactions), place, and that it is this chat's, this
+ * message's and this author's. Only one that passes all of that and names
+ * another revision than `revision` is stale.
+ */
+export function readSealedReaction(
+  bytes: Uint8Array,
+  {
+    dmId,
+    messageId,
+    authorId,
+    revision,
+  }: {
+    dmId: string;
+    messageId: string;
+    authorId: string;
+    revision: number;
+  },
+): { kind: 'ok'; reaction: e2ee.Unopened } | { kind: 'stale' } {
+  if (bytes.length > MAX_SEALED_REACTION_BYTES) throw damaged();
+  const read = e2ee.readMessageOuter(bytes, {
+    kind: 'reactions',
+    chat: e2ee.uuidToBytes(dmId) as e2ee.ChatId,
+    message: e2ee.uuidToBytes(messageId) as e2ee.MessageId,
+    revision:
+      bytes.length >= REVISION_AT + 4
+        ? e2ee.readU32BE(bytes, REVISION_AT)
+        : revision,
+    rowAuthor: e2ee.userIdFromUuid(authorId),
+    shownAuthor: null,
+  });
+  if ('outcome' in read) {
+    throw damaged(
+      read.outcome === 'tooNew'
+        ? 'This message uses a newer version of the format'
+        : undefined,
+    );
+  }
+  if (read.revision !== revision) return { kind: 'stale' };
+  return { kind: 'ok', reaction: read };
 }
 
 /**

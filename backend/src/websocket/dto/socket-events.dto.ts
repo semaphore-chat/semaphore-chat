@@ -603,6 +603,17 @@ export class DmEncryptionChangedPayloadDto {
   directMessageGroupId: string;
 }
 
+/** SEALED_REACTION_CHANGED: one person's encrypted reactions on one message. */
+export class SealedReactionChangedPayloadDto {
+  messageId: string;
+  directMessageGroupId: string;
+  userId: string;
+  /** The stored reactions, base64url. */
+  sealed: string;
+  @ApiProperty({ type: 'integer' })
+  revision: number;
+}
+
 /** PRESENCE_ONLINE: `idle` when the client is connecting while idle. */
 export class PresenceOnlineDto {
   @ApiPropertyOptional()

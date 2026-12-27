@@ -75,6 +75,14 @@ export class ResourceTypeFileValidator extends FileValidator<ResourceTypeFileVal
       return false;
     }
 
+    // Encrypted attachments are stored as opaque bytes: no type check or
+    // sniffing; the service enforces the instance's size limit.
+    if (
+      this.validationOptions.resourceType === ResourceType.ENCRYPTED_ATTACHMENT
+    ) {
+      return true;
+    }
+
     const strategy = this.strategies.get(this.validationOptions.resourceType);
 
     if (!strategy) {

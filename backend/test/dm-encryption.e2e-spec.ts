@@ -953,7 +953,11 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
       };
       const good = sealedMessage(key);
       await badRequest({ sealed: good.sealed, spans });
-      await badRequest({ sealed: good.sealed, attachments: [randomUUID()] });
+      refused(
+        await sendSealed(alice, good.sealed, { attachments: [randomUUID()] }),
+        403,
+        ErrorCode.FILE_NOT_OWNED,
+      );
       await badRequest({ sealed: good.sealed, pendingAttachments: 1 });
       await badRequest({ sealed: good.sealed, clientNonce: randomUUID() });
       await badRequest({ sealed: 'AAAA' });
@@ -2138,14 +2142,17 @@ describe('Encrypted DMs: turning a chat on and off, sealed messages (e2e)', () =
         id: message.id,
         revision: 1,
       });
-      for (const over of [
-        { spans },
-        { attachments: [randomUUID()] },
-        { pendingAttachments: 1 },
-      ]) {
+      for (const over of [{ spans }, { pendingAttachments: 1 }]) {
         const res = await editSealed(alice, message.id, good.sealed, over);
         expect(res.status).toBe(400);
       }
+      refused(
+        await editSealed(alice, message.id, good.sealed, {
+          attachments: [randomUUID()],
+        }),
+        403,
+        ErrorCode.FILE_NOT_OWNED,
+      );
 
       await turn(alice, 2);
       const afterOff = await as(alice.session).patch(

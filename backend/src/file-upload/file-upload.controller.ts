@@ -23,6 +23,7 @@ import { JwtAuthGuard } from '@/auth/jwt-auth.guard';
 import { AuthenticatedRequest } from '@/types';
 import { FileUploadResponseDto } from './dto/file-upload-response.dto';
 import { CheckedElsewhere } from '@/auth/checked-elsewhere.decorator';
+import { OpaqueUploadTypeInterceptor } from './opaque-upload-type.interceptor';
 
 @UseGuards(JwtAuthGuard)
 @UseInterceptors(ClassSerializerInterceptor)
@@ -35,6 +36,7 @@ export class FileUploadController {
     UploadSizeInterceptor,
     FileInterceptor('file'),
     RemoveUnstoredUploadInterceptor,
+    OpaqueUploadTypeInterceptor,
   )
   @ApiConsumes('multipart/form-data')
   @ApiBody({ type: UploadFileBodyDto })

@@ -19,6 +19,7 @@ import {
   PublicAccessStrategy,
   CommunityMembershipStrategy,
   MessageAttachmentStrategy,
+  EncryptedAttachmentStrategy,
   ReplayClipAccessStrategy,
 } from './strategies';
 
@@ -54,6 +55,9 @@ export class FileAccessGuard implements CanActivate {
       this.channelAccessService,
       this.permissionsService,
     );
+    const encryptedAttachmentStrategy = new EncryptedAttachmentStrategy(
+      this.databaseService,
+    );
     const replayClipStrategy = new ReplayClipAccessStrategy(
       this.databaseService,
       this.channelAccessService,
@@ -68,6 +72,7 @@ export class FileAccessGuard implements CanActivate {
       [ResourceType.CUSTOM_EMOJI, communityStrategy],
       [ResourceType.SOUNDBOARD_SOUND, communityStrategy],
       [ResourceType.MESSAGE_ATTACHMENT, messageStrategy],
+      [ResourceType.ENCRYPTED_ATTACHMENT, encryptedAttachmentStrategy],
       [ResourceType.REPLAY_CLIP, replayClipStrategy],
     ]);
   }

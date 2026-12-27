@@ -141,6 +141,8 @@ pub enum ServerEvent {
     RoleUnassigned(types::RoleUnassignedPayloadDto),
     /// `roleUpdated`
     RoleUpdated(types::RoleUpdatedPayloadDto),
+    /// `sealedReactionChanged`
+    SealedReactionChanged(types::SealedReactionChangedPayloadDto),
     /// `sessionTerminated`
     SessionTerminated(types::SessionTerminatedPayloadDto),
     /// `soundboardSoundCreated`
@@ -305,6 +307,9 @@ impl ServerEvent {
             "roleDeleted" => decode_payload(name, payload, ServerEvent::RoleDeleted),
             "roleUnassigned" => decode_payload(name, payload, ServerEvent::RoleUnassigned),
             "roleUpdated" => decode_payload(name, payload, ServerEvent::RoleUpdated),
+            "sealedReactionChanged" => {
+                decode_payload(name, payload, ServerEvent::SealedReactionChanged)
+            }
             "sessionTerminated" => decode_payload(name, payload, ServerEvent::SessionTerminated),
             "soundboardSoundCreated" => {
                 decode_payload(name, payload, ServerEvent::SoundboardSoundCreated)
