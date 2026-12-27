@@ -687,7 +687,7 @@ fn an_entry_still_being_removed_gives_way_to_an_add_or_a_sign_in() {
     record_removing(&dir.0, &old);
     let new = ServerId::random().unwrap();
     let replaced = add_server(&dir.0, &new, "https://chat.example.com", None);
-    assert_eq!(replaced, [old.clone()]);
+    assert_eq!(replaced, std::slice::from_ref(&old));
     let list = ServerList::load(&dir.0, None);
     assert_eq!(list.servers.len(), 1);
     assert_eq!(entry(&list).id, new);
