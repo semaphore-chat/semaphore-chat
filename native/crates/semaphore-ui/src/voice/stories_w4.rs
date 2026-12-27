@@ -12,6 +12,7 @@ use super::remove::{RemoveFromCallDialog, RemoveRun};
 use super::soundboard::SoundboardBar;
 use super::stories::{camera, model, person, stage_entity, stage_entity_as_is};
 use super::{QualityLevel, VoiceStageModel};
+use crate::auth::{AuthScreen, AuthStep};
 use crate::kit::{Variant, text};
 use crate::stories::{Story, StoryEnv};
 use crate::theme::SemTheme;
@@ -80,6 +81,46 @@ fn page_under(strip: AnyElement, cx: &App) -> AnyElement {
 }
 
 // Incoming call.
+
+/// The banner over "Add a server", laid over the screen as the app does.
+fn incoming_over_add_server(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    let screen = cx.new(|cx| {
+        let step = AuthStep::ServerUrl {
+            testing: false,
+            error: None,
+        };
+        let mut screen = AuthScreen::new(step, window, cx);
+        screen.set_server_cancel(true, cx);
+        screen
+    });
+    let ava = caller("Ava Chen", true);
+    let call = ring("Ava Chen", ava);
+    frame(cx, move |window, cx| {
+        let props = IncomingProps {
+            touch: is_phone(window),
+            server: Some("Harbor".into()),
+            ..IncomingProps::default()
+        };
+        let actions = IncomingActions {
+            on_accept: noop(),
+            on_decline: noop(),
+        };
+        div()
+            .relative()
+            .size_full()
+            .child(screen.clone())
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .occlude()
+                    .child(incoming_call_banner(&call, &props, actions, cx)),
+            )
+            .into_any_element()
+    })
+}
 
 fn caller(name: &str, avatar: bool) -> UserView {
     let key = name.to_lowercase().replace(' ', "-");
@@ -1182,6 +1223,7 @@ fn debug_long_log(_: &StoryEnv, _: &mut Window, cx: &mut App) -> AnyView {
 pub fn stories() -> Vec<Story> {
     vec![
         Story::new("voice-incoming", incoming_one),
+        Story::new("voice-incoming-over-add-server", incoming_over_add_server),
         Story::new("voice-incoming-server", incoming_server),
         Story::new("voice-incoming-server-long", incoming_server_long),
         Story::new("voice-incoming-group", incoming_group),
