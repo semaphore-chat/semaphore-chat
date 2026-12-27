@@ -195,7 +195,6 @@ interface RecordFile {
 
 interface NoteListVec {
   generation: number;
-  identity: string;
   number: number;
   hash: string;
 }
@@ -235,7 +234,6 @@ interface NoteFile {
           user: string;
           lists: Array<{
             generation: number;
-            identity: string;
             number: number;
             hash: string;
           }>;
@@ -1007,7 +1005,6 @@ function handoverFromInput(input: NoteIn): e2ee.Handover {
     user: asUuid(person.user, 'user') as e2ee.UserId,
     lists: person.lists.map((list) => ({
       generation: list.generation,
-      identity: asHashText(list.identity),
       number: list.number,
       hash: asHashText(list.hash),
     })),
@@ -1026,7 +1023,6 @@ function handoverAsJson(handover: e2ee.Handover): unknown {
       user: e2ee.bytesToUuid(person.user),
       lists: person.lists.map((list) => ({
         generation: list.generation,
-        identity: e2ee.bytesToBase64Url(list.identity),
         number: list.number,
         hash: e2ee.bytesToBase64Url(list.hash),
       })),

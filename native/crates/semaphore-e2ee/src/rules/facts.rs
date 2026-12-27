@@ -83,7 +83,7 @@ pub struct Note {
 #[cfg_attr(test, derive(serde::Deserialize))]
 pub(crate) struct Consent {
     pub device: Id,
-    /// The hash of entry 1 of the list consented to.
+    /// The hash of entry 1 of the list consented to (not the list's identity).
     pub identity: Mark,
 }
 
@@ -195,20 +195,21 @@ impl NoteFact {
 }
 
 impl ConsentFact {
-    /// The consent of the device with these keys to join the list of `user` whose entry 1 has
-    /// the hash `identity`. `None` if the signature does not fit.
+    /// The consent of the device with these keys to join `list`, signed over its identity.
+    /// `None` if the list has no entry 1 or the signature does not fit. The fact holds the hash
+    /// of entry 1, which is how the rules know the list.
     pub fn of(
-        user: UserId,
-        identity: crate::Hash,
+        list: &crate::List,
         role: Role,
         sign: &SignKey,
         seal: &SealKey,
         consent: &[u8; 64],
     ) -> Option<Self> {
-        crate::verify_consent(user, identity, role, sign, seal, consent).then(|| {
+        let first = list.hash_at(1)?;
+        crate::verify_consent(list.user(), list.identity(), role, sign, seal, consent).then(|| {
             Self(Consent {
                 device: text(&crate::device_id(sign)),
-                identity: text(&identity),
+                identity: text(&first),
             })
         })
     }

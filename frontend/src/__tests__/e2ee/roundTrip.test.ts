@@ -266,7 +266,6 @@ describe('e2ee format round trips', () => {
           lists: [
             {
               generation: 1000,
-              identity: hashOf('44'.repeat(32)),
               number: 1,
               hash: hashOf('55'.repeat(32)),
             },
