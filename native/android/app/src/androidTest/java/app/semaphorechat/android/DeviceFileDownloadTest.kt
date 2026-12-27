@@ -154,7 +154,7 @@ class DeviceFileDownloadTest {
         NativeLib.init(context)
         runBlocking { SemaphoreHost.shutdownForTest() }
         ConnectionService.stop(context)
-        listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
+        listOf("core", "secrets", "e2ee-secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.cancelAll()
         if (Build.VERSION.SDK_INT >= 33) {

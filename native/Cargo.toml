@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "rigs/announce", "rigs/shot", "rigs/list", "rigs/sio", "rigs/surface-smoke", "rigs/slice", "rigs/sysaudio", "rigs/fake-camera", "rigs/window-hide"]
+members = ["crates/*", "rigs/announce", "rigs/shot", "rigs/list", "rigs/sio", "rigs/surface-smoke", "rigs/slice", "rigs/sysaudio", "rigs/fake-camera", "rigs/window-hide", "rigs/zbus-patch"]
 # Fallback-framework rigs keep their own lockfile so Iced's dependency tree never
 # unifies with GPUI's. Nothing lives there in Phase 0.
 exclude = ["rigs/video-iced", "rigs/video", "third_party", "tools"]
@@ -70,6 +70,9 @@ livekit = { path = "third_party/vendor/livekit" }
 webrtc-sys = { path = "third_party/vendor/webrtc-sys" }
 # The libwebrtc prebuilt checked against a pinned sha256 before it is used.
 webrtc-sys-build = { path = "third_party/vendor/webrtc-sys-build" }
+# zbus 5 and 4 with 6.9.0's fix for RUSTSEC-2026-0724; scripts/check-zbus-patched.sh guards them.
+zbus = { path = "third_party/vendor/zbus" }
+zbus4 = { package = "zbus", path = "third_party/vendor/zbus-4" }
 
 [profile.dev]
 debug = "line-tables-only"

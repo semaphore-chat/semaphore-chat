@@ -1,11 +1,11 @@
-# Vendored GPUI with the video surface and close-to-tray patches, and libwebrtc with capture
+# Vendored GPUI with the video surface and close-to-tray patches, libwebrtc with capture, and zbus
 
 `vendor/` is crates.io source plus `patches/`, nothing else. Cargo uses it through
 `[patch.crates-io]` in `native/Cargo.toml`. Edit the patches, never `vendor/`.
 
 | File | What |
 |---|---|
-| `series` | Each vendored crate: version, sha256 of its `.crate`, its patch |
+| `series` | Each vendored crate (`crate:directory` for a second version of one): version, sha256 of its `.crate`, its patch |
 | `patches/gpui-pre.patch` | `VideoSurfaceId`, `Nv12Frame`, `VideoUploader`, `Window::video_uploader`, `Window::paint_video_surface`; `image` formats cut to what the app can receive, see below; `ImageCacheItem::from_future`, so `LruImageCache` can shrink a decode to its drawn size in the load (off the UI thread); UI zoom in `Window`, see below |
 | `patches/gpui-pre-wgpu.patch` | Linux: NV12 textures updated in place from the latest parked frame before each draw, drawn in z-order with rounded corners; device-lost handling; images (polychrome sprites) filtered from tile-local coordinates; emoji to the colour emoji font, see below |
 | `patches/gpui-pre-windows.patch` | Windows: the same over D3D11: a `Surface` shader, dynamic R8 and R8G8 textures, parked frames flushed before each draw |
@@ -13,6 +13,7 @@
 | `patches/gpui-base.patch` | Ours: text decorations on `TextareaState` (`set_text_decorations`), so the composer can draw spellcheck underlines; they move with edits and drop when an edit touches them; and on Linux, middle-click paste and mouse selections written to the primary selection. Why: [PATCHES.md](PATCHES.md#patchesgpui-basepatch) |
 | `patches/webrtc-sys.patch`, `patches/libwebrtc.patch` | Capture options libwebrtc has but doesn't expose (frame rate cap, PipeWire target size, WGC off), a camera binding over its `VideoCaptureModule`, VP8 as the only built-in software encoder, Cisco's OpenH264 binary loaded at runtime (never the copy inside libwebrtc), an encoder probe for tests, and no VA-API encoder (its probe built a CUDA context on NVIDIA). Each change and why: [PATCHES.md](PATCHES.md) |
 | `patches/livekit.patch` | Backport of `livekit` 0.11.0's fix: closing a room frees its remote participants, so LiveKit's WebRTC runtime (factory, threads, memory) goes when a call ends. That part goes at the bump ([#1092](https://github.com/semaphore-chat/semaphore-chat/issues/1092)). Also ours: publishing no longer changes the codecs of the sections we receive on; backup codecs (a screen share in H.264 that viewers without it get in VP8), and a maximum bitrate for the publisher connection (`RoomOptions::publisher_max_bitrate_bps`), without which libwebrtc never probes above 5 Mbps. Why: [PATCHES.md](PATCHES.md) |
+| `patches/zbus.patch`, `patches/zbus-4.patch` | zbus 5.19.0 and 4.4.0 with 6.9.0's fix for RUSTSEC-2026-0724 (an unknown header field cut the program off from D-Bus). `cargo deny` can't see advisories for them: [PATCHES.md](PATCHES.md#patcheszbuspatch-and-patcheszbus-4patch) |
 | `patches/webrtc-sys-build.patch` | The libwebrtc prebuilt is checked against a sha256 pinned per target (`PINNED_SHA256`, with the release URL and the date of each pin) before it is extracted; no pin or a different hash fails the build. A new `WEBRTC_TAG` needs new pins |
 | `vendor.sh` | Rebuilds `vendor/` from `series`. `--check` fails if it differs. Needs network |
 

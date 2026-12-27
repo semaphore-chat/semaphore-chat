@@ -56,6 +56,9 @@ import {
 /** The pauses before trying again after no answer, a 429 or a 5xx. After the last one, only something new tries again. */
 export const RETRY_PAUSES_MS = [1_000, 2_000, 5_000, 15_000, 60_000, 300_000];
 
+/** How long a tab waits for the tab that does the work to answer a tap. */
+export const TAP_TIMEOUT_MS = 10_000;
+
 export interface EngineDeps {
   readonly userId: string;
   readonly store: DeviceStore;
@@ -68,6 +71,7 @@ export interface EngineDeps {
   /** Ask the browser to keep the storage; null where it can't be asked. */
   readonly persist?: () => Promise<boolean | null>;
   readonly pauses?: readonly number[];
+  readonly tapTimeout?: number;
 }
 
 type Outcome =
@@ -91,7 +95,18 @@ interface Waiting {
   readonly consent: ConsentFact;
 }
 
-type Followed = { type: 'snapshot'; snapshot: E2eeSnapshot } | { type: 'hello' };
+/** What a person tapped, in any tab. */
+type Tap =
+  | { what: 'yes'; device: string; consent: string; history: boolean }
+  | { what: 'no'; device: string }
+  | { what: 'dismiss'; id: number };
+
+type Followed =
+  | { type: 'snapshot'; snapshot: E2eeSnapshot }
+  | { type: 'hello' }
+  /** A following tab hands a tap to the one that does the work; `request` matches the answer to it. */
+  | { type: 'tap'; request: string; tap: Tap; until: number }
+  | { type: 'answer'; request: string; answer: Answer | null };
 
 const b64 = e2ee.bytesToBase64Url;
 
@@ -167,6 +182,8 @@ export class DeviceEngine {
   /** My lists as the server last gave them, read. */
   private lists: e2ee.DeviceList[] = [];
   private waiting: Waiting[] = [];
+  /** The session of each of my devices, as the server last said. */
+  private sessionOf = new Map<string, string | null>();
   private needSync = false;
   private others = new Set<string>();
   /** Friends whose lists could not be read; read again when something is new. */
@@ -183,6 +200,12 @@ export class DeviceEngine {
   private snapshot: E2eeSnapshot = { ...OFF_SNAPSHOT, phase: 'starting' };
   private listeners = new Set<() => void>();
   private channel: BroadcastChannel | null = null;
+  /** This tab holds the lock. */
+  private leading = false;
+  /** Taps sent to the leading tab that it has not answered. */
+  private sent = new Map<string, (answer: Answer | null) => void>();
+  /** Taps taken from other tabs, so that none is done twice. */
+  private taken = new Set<string>();
   private stopping = new AbortController();
   private poked = false;
   private wakeUp: (() => void) | null = null;
@@ -209,6 +232,7 @@ export class DeviceEngine {
   async stop(): Promise<void> {
     this.stopping.abort();
     this.wake();
+    for (const answer of this.sent.values()) answer(null);
     await this.running;
     this.channel?.close();
     this.channel = null;
@@ -230,39 +254,99 @@ export class DeviceEngine {
     this.nudge();
   }
 
-  /** Yes, that is me. Null when this tab can't take the tap. */
-  yes(device: string, history: boolean): Promise<Answer | null> {
-    return this.command(async () => {
-      const found = this.waiting.find((item) => item.row.id === device);
-      if (found === undefined) return { type: 'stale' };
-      return this.change({ type: 'tap_yes', device, consent_for: found.consent, history });
-    });
+  /**
+   * Yes, that is me: `consent` is the one the question was shown for. Null when
+   * no tab could take the tap.
+   */
+  yes(device: string, consent: string, history: boolean): Promise<Answer | null> {
+    return this.tap({ what: 'yes', device, consent, history });
   }
 
   /** No: end that session. */
   no(device: string): Promise<Answer | null> {
-    return this.command(async () => this.change({ type: 'tap_no', device }));
+    return this.tap({ what: 'no', device });
   }
 
   /** A notice was shown. */
   dismiss(id: number): Promise<Answer | null> {
-    return this.command(async () => {
-      const task = this.state && todo(this.state).find((item) => item.id === id);
-      if (!task || task.do.type !== 'tell') return { type: 'none' };
-      return this.change({ type: 'did', id });
+    return this.tap({ what: 'dismiss', id });
+  }
+
+  /**
+   * A tap may be done until a little before the asking side gives up, in this
+   * tab or another: what was answered with "couldn't" is never done later.
+   */
+  private tap(tap: Tap): Promise<Answer | null> {
+    const limit = this.deps.tapTimeout ?? TAP_TIMEOUT_MS;
+    const until = Date.now() + limit - Math.min(limit / 10, 1000);
+    return this.snapshot.phase === 'follower'
+      ? this.forward(tap, until, limit)
+      : this.take(tap, until);
+  }
+
+  /** Carry out a tap here. */
+  private take(tap: Tap, until: number): Promise<Answer | null> {
+    const change = (event: Event) => this.change(event, {}, true, until);
+    return this.command(until, async () => {
+      if (tap.what === 'no') return change({ type: 'tap_no', device: tap.device });
+      if (tap.what === 'dismiss') {
+        const task = this.state && todo(this.state).find((item) => item.id === tap.id);
+        if (!task || task.do.type !== 'tell') return { type: 'none' };
+        return change({ type: 'did', id: tap.id });
+      }
+      const found = this.waiting.find((item) => item.row.id === tap.device);
+      // Only what was shown is said yes to
+      if (found === undefined || found.row.consent !== tap.consent) return { type: 'stale' };
+      return change({
+        type: 'tap_yes',
+        device: tap.device,
+        consent_for: found.consent,
+        history: tap.history,
+      });
     });
   }
 
-  private command(work: () => Promise<Answer | null>): Promise<Answer | null> {
+  private forward(tap: Tap, until: number, limit: number): Promise<Answer | null> {
+    const channel = this.channel;
+    if (channel === null || this.stopping.signal.aborted) return Promise.resolve(null);
+    const request = crypto.randomUUID();
+    return new Promise((resolve) => {
+      const answer = (value: Answer | null) => {
+        clearTimeout(timer);
+        this.sent.delete(request);
+        resolve(value);
+      };
+      const timer = setTimeout(() => answer(null), limit);
+      this.sent.set(request, answer);
+      channel.postMessage({ type: 'tap', request, tap, until } satisfies Followed);
+    });
+  }
+
+  private async answerTap(request: string, tap: Tap, until: number): Promise<void> {
+    if (this.taken.has(request)) return;
+    this.taken.add(request);
+    const answer = await this.take(tap, until);
+    try {
+      this.channel?.postMessage({ type: 'answer', request, answer } satisfies Followed);
+    } catch {
+      // Closed meanwhile: the asking tab's time limit answers it
+    }
+  }
+
+  /** Run `work` in the loop. Null, with nothing done, if it can't start before `until`. */
+  private command(until: number, work: () => Promise<Answer | null>): Promise<Answer | null> {
     const { phase, why } = this.snapshot;
     // No loop here to take it
     if (this.stopping.signal.aborted || phase === 'follower' || why === 'no_web_locks') {
       return Promise.resolve(null);
     }
     return new Promise((resolve) => {
+      // The loop may be held up: the answer does not wait for it
+      const timer = setTimeout(() => resolve(null), until - Date.now());
       this.commands.push(async () => {
+        clearTimeout(timer);
         try {
-          resolve(this.state === null ? null : await work());
+          resolve(this.state === null || Date.now() >= until ? null : await work());
         } catch (error) {
           // The app is not handed the engine's errors
           resolve(null);
@@ -290,6 +374,7 @@ export class DeviceEngine {
     const name = `semaphore-e2ee:${userId}`;
     this.openChannel();
     const lead = async () => {
+      this.leading = true;
       this.publishAs({ ...OFF_SNAPSHOT, phase: 'starting' });
       await this.loop();
     };
@@ -326,6 +411,11 @@ export class DeviceEngine {
         this.publishAs({ ...OFF_SNAPSHOT, phase: 'follower', leader: event.data.snapshot });
       } else if (event.data.type === 'hello' && !following) {
         this.channel?.postMessage({ type: 'snapshot', snapshot: this.snapshot } satisfies Followed);
+      } else if (event.data.type === 'tap' && this.leading) {
+        const { request, tap, until } = event.data;
+        void this.answerTap(request, tap, until).catch(() => {});
+      } else if (event.data.type === 'answer') {
+        this.sent.get(event.data.request)?.(event.data.answer);
       }
     };
   }
@@ -514,10 +604,16 @@ export class DeviceEngine {
   /**
    * Apply an event and store the result, with what else belongs to it. When
    * something else wrote meanwhile, load again and apply the event again.
+   * Nothing is written from `until` on.
    */
-  private async change(event: Event, patch: RecordPatch = {}, again = true): Promise<Answer | null> {
+  private async change(
+    event: Event,
+    patch: RecordPatch = {},
+    again = true,
+    until = Infinity,
+  ): Promise<Answer | null> {
     for (let round = 0; round < 3; round++) {
-      if (this.state === null) return null;
+      if (this.state === null || Date.now() >= until) return null;
       let unsaved = apply(this.state, event);
       this.state = null;
       for (let attempt = 0; ; attempt++) {
@@ -532,6 +628,7 @@ export class DeviceEngine {
         if (result.error instanceof StaleStateError) break;
         if (attempt >= 2) throw result.error;
         await new Promise((resolve) => setTimeout(resolve, this.pauses[attempt] ?? 0));
+        if (Date.now() >= until) return null;
         unsaved = result.unsaved;
       }
       if (!again || !(await this.reload())) return null;
@@ -581,9 +678,11 @@ export class DeviceEngine {
     if ('tooNew' in read) {
       this.lists = [];
       this.waiting = [];
+      this.sessionOf.clear();
       await this.change({ type: 'bad_list', user: this.deps.userId, too_new: read.tooNew });
     } else {
       this.lists = read.lists;
+      this.sessionOf = new Map(me.devices.map((row) => [row.id, row.sessionId]));
       const facts = await Promise.all(read.lists.map(listFactOf));
       await this.change({
         type: 'lists',
@@ -1025,6 +1124,7 @@ export class DeviceEngine {
     this.askedToKeep = false;
     this.lists = [];
     this.waiting = [];
+    this.sessionOf.clear();
     this.retries.clear();
     if (this.ending) {
       this.halted = true;
@@ -1055,6 +1155,7 @@ export class DeviceEngine {
           thisDevice: entry.device === mine.device,
           addedBy: active.get(entry.device)?.addedBy ?? entry.by,
           removing: mine.removing.some((item) => item.device === entry.device),
+          sessionId: this.sessionOf.get(entry.device) ?? null,
         });
       }
     }
@@ -1062,7 +1163,14 @@ export class DeviceEngine {
     for (const { row, consent } of this.waiting) {
       const ask = askAbout(state, row.id, consent);
       if (ask !== 'no' && !(row.id in mine.adding)) {
-        waiting.push({ id: row.id, ask, lastUsedAt: row.lastUsedAt });
+        waiting.push({
+          id: row.id,
+          ask,
+          lastUsedAt: row.lastUsedAt,
+          sessionId: row.sessionId,
+          // Read before it counted as waiting: a row without a consent is not in the list
+          consent: row.consent!,
+        });
       }
     }
     const tells = todo(state).flatMap((task) =>

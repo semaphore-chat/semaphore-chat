@@ -18,6 +18,7 @@ import {
   until,
   USER,
   waiting,
+  yes,
 } from './fakes';
 
 let server: FakeServer;
@@ -81,7 +82,7 @@ describe('a first device', () => {
 describe('the tap', () => {
   it('yes adds the waiting device, which takes the note', async () => {
     const { a, b, second, device } = await pair();
-    expect(await a.yes(device, true)).toEqual({ type: 'none' });
+    expect(await yes(a, device, true)).toEqual({ type: 'none' });
     await until(a, (s) => s.devices.length === 2);
     await eventually(() => server.notes.has(device));
     b.nudge();
@@ -99,7 +100,7 @@ describe('the tap', () => {
     const asked = await until(a, (s) => s.waiting.length === 2);
     const other = asked.waiting.find((item) => item.id !== device)!.id;
     server.faults.set('putNote', [{ ok: false, status: 503, code: null }]);
-    await a.yes(device, false);
+    await yes(a, device, false);
     await eventually(() => server.newest()!.entries.length === 2);
     b.nudge();
     await until(b, (s) => listed(s));
@@ -123,7 +124,7 @@ describe('the tap', () => {
   it('reads again when the list moved on while adding', async () => {
     const { a, device } = await pair();
     server.faults.set('addEntries', [{ ok: false, status: 409, code: 'CONFLICT' }]);
-    await a.yes(device, false);
+    await yes(a, device, false);
     await until(a, (s) => s.devices.length === 2);
     expect(server.count('addEntries')).toBe(2);
   });
@@ -131,7 +132,7 @@ describe('the tap', () => {
   it('does not repeat an add the server refuses', async () => {
     const { a, first, device } = await pair();
     server.faults.set('addEntries', [{ ok: false, status: 400, code: null }]);
-    await a.yes(device, false);
+    await yes(a, device, false);
     await eventually(() => server.count('addEntries') === 1);
     await eventually(async () => !(device in own((await stored(first)).state).adding));
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -183,7 +184,7 @@ describe('sessions', () => {
   /** A list made by `a` that then removes the device of `b`. */
   async function removed() {
     const both = await pair();
-    await both.a.yes(both.device, false);
+    await yes(both.a, both.device, false);
     await eventually(() => server.newest()!.entries.length === 2);
     both.b.nudge();
     await until(both.b, listed);
@@ -247,7 +248,7 @@ describe('two tabs', () => {
     await until(b, (s) => s.phase === 'follower' && s.leader?.phase === 'listed');
     const calls = server.calls.length;
     b.nudge();
-    expect(await b.yes('nothing', true)).toBeNull();
+    expect(await yes(b, 'nothing', true)).toEqual({ type: 'stale' });
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(server.calls.length).toBe(calls);
     await a.stop();
@@ -300,7 +301,7 @@ describe('the store', () => {
     await until(engine, (s) => s.phase === 'unreadable' && s.why === why);
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(server.calls).toEqual([]);
-    expect(await engine.yes('x', true)).toBeNull();
+    expect(await yes(engine, 'x', true)).toBeNull();
   });
 
   it('tries again when it can not be read, and keeps the keys', async () => {

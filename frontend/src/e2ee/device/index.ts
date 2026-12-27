@@ -77,8 +77,12 @@ export function e2eeListChanged(userId: string): void {
 }
 
 /** Yes to a waiting device, with or without the older messages. Null if this tab can't. */
-export function e2eeYes(device: string, history: boolean): Promise<Answer | null> {
-  return engine?.yes(device, history) ?? Promise.resolve(null);
+export function e2eeYes(
+  device: string,
+  consent: string,
+  history: boolean,
+): Promise<Answer | null> {
+  return engine?.yes(device, consent, history) ?? Promise.resolve(null);
 }
 
 /** No to a waiting device: its session ends. */

@@ -45,7 +45,7 @@ internal class ServerFiles(
 internal class AppHost(
     val app: Context,
     /** By server address, so one store serves every session. */
-    val secrets: SecretStore = KeystoreSecretStore(File(app.noBackupFilesDir, "secrets")),
+    val secrets: SecretStore = appSecrets(app),
     val audioOwnership: CallAudioOwnership = CallAudioOwnership(),
     /** The room behind every call: LiveKit's, or a test's. */
     val gateway: RoomGateway = LiveKitRoomGateway(app, audioOwnership),
@@ -201,6 +201,16 @@ internal class AppHost(
         }
     }
 }
+
+/** The app's secret stores: `e2ee:` entries under `e2ee-secrets`, every other entry under `secrets`. */
+internal fun appSecrets(
+    context: Context,
+    key: SealingKey = AndroidSealingKey,
+    files: SecretFiles = AndroidSecretFiles,
+): SecretStore = RoutedSecretStore(
+    StrictSecretStore(File(context.noBackupFilesDir, "e2ee-secrets"), key, files),
+    KeystoreSecretStore(File(context.noBackupFilesDir, "secrets"), key, files),
+)
 
 /**
  * The call slot's media hooks for [LiveKitMediaEngine]: the slot is made over the engine, so the

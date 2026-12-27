@@ -108,7 +108,7 @@ class DeviceChannelMenuTest {
         val channel = argument("channel")
         val author = argument("author")
         runBlocking { SemaphoreHost.shutdownForTest() }
-        listOf("core", "secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
+        listOf("core", "secrets", "e2ee-secrets", "last-community").forEach { File(context.noBackupFilesDir, it).deleteRecursively() }
 
         val first = ActivityScenario.launch(MainActivity::class.java)
         DeviceSignIn.signIn(compose, server)

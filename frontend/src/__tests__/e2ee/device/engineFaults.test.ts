@@ -17,6 +17,7 @@ import {
   until,
   USER,
   waiting,
+  yes,
 } from './fakes';
 
 let server: FakeServer;
@@ -143,7 +144,7 @@ describe('new keys', () => {
 
   it('are the ones registered when the read after replacing them fails', async () => {
     const both = await pair();
-    await both.a.yes(both.device, false);
+    await yes(both.a, both.device, false);
     await eventually(() => server.newest()!.entries.length === 2);
     both.b.nudge();
     await until(both.b, listed);
@@ -235,7 +236,7 @@ describe('what the server gives and can not be read', () => {
     const { a, b, device } = await pair();
     // The good note must not be read yet
     server.told.clear();
-    await a.yes(device, false);
+    await yes(a, device, false);
     await eventually(() => server.notes.has(device));
     const good = server.notes.get(device)!;
     for (const bad of ['***', 'AAAA']) {
@@ -259,7 +260,7 @@ describe('what the server gives and can not be read', () => {
     server.devices.set(bad.id, bad);
     a.nudge();
     await wait(50);
-    expect(await a.yes(device, false)).toEqual({ type: 'none' });
+    expect(await yes(a, device, false)).toEqual({ type: 'none' });
     await eventually(() => server.newest()!.entries.length === 2);
   });
 
@@ -290,7 +291,7 @@ describe('what the server gives and can not be read', () => {
     const { a, b, device } = await pair();
     // The good note must not be read yet
     server.told.clear();
-    await a.yes(device, false);
+    await yes(a, device, false);
     await eventually(() => server.notes.has(device));
     server.after.set('getNote', async () => {
       throw new Error('broken');
@@ -308,7 +309,7 @@ describe('the yes', () => {
     const { a, first, sessionB, device } = await pair();
     server.faults.set('me', [{ ok: false, status: null, code: null }]);
     server.sessions.delete(sessionB);
-    await a.yes(device, false);
+    await yes(a, device, false);
     await eventually(async () => !(device in own((await stored(first)).state).adding));
     await wait(30);
     expect(server.newest()!.entries).toHaveLength(1);
@@ -319,7 +320,7 @@ describe('the yes', () => {
   it('is not carried out for a device that is not waiting anymore', async () => {
     const { a, first, device } = await pair();
     server.devices.get(device)!.status = 'removed';
-    await a.yes(device, false);
+    await yes(a, device, false);
     await eventually(async () => !(device in own((await stored(first)).state).adding));
     expect(server.count('addEntries')).toBe(0);
   });
@@ -327,7 +328,7 @@ describe('the yes', () => {
   it('waits for the sessions when they can not be read', async () => {
     const { a, device } = await pair();
     server.faults.set('sessions', [down]);
-    await a.yes(device, false);
+    await yes(a, device, false);
     await until(a, (s) => s.devices.length === 2);
   });
 
@@ -336,7 +337,7 @@ describe('the yes', () => {
     server.devices.get(device)!.sealKey = e2ee.bytesToBase64Url(
       (await crypto.generateDeviceKeys()).keys.seal.public,
     );
-    await a.yes(device, false);
+    await yes(a, device, false);
     await wait(100);
     expect(server.newest()!.entries).toHaveLength(1);
   });
@@ -352,7 +353,7 @@ describe('a task that can not be done now', () => {
     const third = asked.waiting.find((item) => item.id !== device)!.id;
     server.faults.set('endSession', Array.from({ length: 50 }, () => down));
     await a.no(device);
-    await a.yes(third, false);
+    await yes(a, third, false);
     await eventually(() => server.newest()!.entries.length === 2);
     expect(todo((await stored(first)).state).map((task) => task.do.type)).toContain('end_session');
   });
@@ -411,7 +412,7 @@ describe('stopping in the middle', () => {
       server.after.delete('sessions');
       closing = engine.stop();
     });
-    void engine.yes(device, false);
+    void yes(engine, device, false);
     await eventually(() => closing !== undefined);
     await closing;
     expect(server.count('addEntries')).toBe(0);
@@ -424,7 +425,7 @@ describe('what the engine can not do', () => {
       locks: { request: () => Promise.reject(new DOMException('no', 'SecurityError')) } as never,
     });
     await until(engine, (s) => s.phase === 'stopped');
-    expect(await engine.yes('x', true)).toBeNull();
+    expect(await yes(engine, 'x', true)).toBeNull();
     expect(server.calls).toEqual([]);
   });
 
@@ -440,7 +441,7 @@ describe('what the engine can not do', () => {
   it('a tap that runs into an error is answered with null', async () => {
     const { a, first, device } = await pair();
     vi.spyOn(first.store, 'put').mockRejectedValue(new Error('quota'));
-    expect(await a.yes(device, false)).toBeNull();
+    expect(await yes(a, device, false)).toBeNull();
   });
 });
 
@@ -473,7 +474,7 @@ describe('a note stored long after the device was added', () => {
     const held = new Promise<void>((resolve) => (letGo = resolve));
     server.after.set('addEntries', () => held);
     const both = await pair();
-    await both.a.yes(both.device, false);
+    await yes(both.a, both.device, false);
     await eventually(() => server.newest()!.entries.length === 2);
     both.b.nudge();
     await until(both.b, listed);
