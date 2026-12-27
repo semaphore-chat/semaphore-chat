@@ -3,7 +3,7 @@
  * notices about devices that can read the encrypted chats. Nothing at all
  * while the server has encrypted chats off.
  */
-import { useEffect, useRef, useState, useSyncExternalStore, type JSX } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type JSX } from 'react';
 import { formatDistanceToNow } from 'date-fns';
 import { Alert, Button, Dialog, Icon, ListRow, Stack, Switch, Text, useToasts } from '../../../../kit';
 import { useE2eeSource, useE2eeView, type E2eeWaiting } from '../../../../data/e2eeDevices';
@@ -15,20 +15,25 @@ export const PRESS_GUARD_MS = 500;
 /** How long an accepted answer may take to show before it counts as failed. */
 const SETTLE_MS = 10_000;
 
-/** Whether a dialog or a sheet is on the page: the question waits for it to go. */
-function useModalOnPage(): boolean {
-  return useSyncExternalStore(
-    (changed) => {
+/** Whether a dialog or a sheet is on the page: the question waits for it to go. Looks only while `asked`. */
+function useModalOnPage(asked: boolean): boolean {
+  const subscribe = useCallback(
+    (changed: () => void) => {
+      if (!asked) return () => {};
       const observer = new MutationObserver(changed);
       observer.observe(document.body, { childList: true, subtree: true });
       return () => observer.disconnect();
     },
-    () => document.querySelector('[role="dialog"], [role="alertdialog"], [aria-modal="true"]') !== null,
+    [asked],
+  );
+  return useSyncExternalStore(
+    subscribe,
+    () => asked && document.querySelector('[role="dialog"], [role="alertdialog"], [aria-modal="true"]') !== null,
   );
 }
 
-function signedIn(session: SessionInfo | undefined): string {
-  if (!session) return words.SIGNED_IN_NOW;
+function signedIn(session: SessionInfo | undefined): string | undefined {
+  if (!session) return undefined;
   const at = new Date(session.createdAt);
   return Date.now() - at.getTime() < 60_000
     ? words.SIGNED_IN_NOW
@@ -190,7 +195,6 @@ function Questions(): JSX.Element {
   const view = useE2eeView();
   useSyncExternalStore(memory.subscribe, memory.getVersion);
   const toasts = useToasts();
-  const modal = useModalOnPage();
   const [open, setOpen] = useState<E2eeWaiting | null>(null);
   const [denied, setDenied] = useState(false);
 
@@ -221,9 +225,11 @@ function Questions(): JSX.Element {
     view.waiting.find((entry) => entry.id === wanted) ?? view.waiting.find((entry) => !memory.isClosed(entry.id));
   // The name has to be there first, or the question would open as "A new device" and then change.
   const named = next !== undefined && !(loading && next.sessionId !== null);
+  const asked = open === null && !denied && named;
+  const modal = useModalOnPage(asked);
   useEffect(() => {
-    if (open === null && !denied && !modal && named) setOpen(next);
-  }, [open, denied, modal, named, next]);
+    if (asked && !modal) setOpen(next);
+  }, [asked, modal, next]);
 
   const current = open && view.waiting.find((entry) => entry.id === open.id);
   const close = () => {
