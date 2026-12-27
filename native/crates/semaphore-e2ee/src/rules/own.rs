@@ -113,6 +113,8 @@ impl State {
                 {
                     self.own.starting = None;
                     if active {
+                        // On the list this device started, nothing from before is left.
+                        self.own.contradicted.clear();
                         self.own.status = Status::Listed;
                     }
                 }
@@ -246,9 +248,21 @@ impl State {
         });
     }
 
+    /// What was contradicted while this device was not listed: a head the list gone by holds
+    /// was not contradicted after all, any other stops this device now that it is listed.
+    pub(super) fn remembered(&mut self) {
+        if let Some(list) = self.mine().cloned() {
+            self.own.contradicted.retain(|head| !list.contains(head));
+        }
+        if self.own.status == Status::Listed && !self.own.contradicted.is_empty() {
+            self.stop();
+        }
+    }
+
     /// "Stop": the list was started over elsewhere.
     pub(super) fn stop(&mut self) {
         self.own.status = Status::Stopped;
+        self.own.contradicted.clear();
         self.own.adding.clear();
         self.drop_tasks(|action| {
             matches!(
@@ -444,7 +458,10 @@ impl State {
             return Answer::NoNextGeneration;
         };
         self.own.starting = Some(next);
-        self.person_entry(&user).claims.clear();
+        let person = self.person_entry(&user);
+        person.claims.clear();
+        person.claims_over = false;
+        self.own.contradicted.clear();
         self.own.status = Status::Unstarted;
         self.own.adding.clear();
         self.task(Action::NewKeys { keep_old: true });

@@ -1,6 +1,7 @@
 //! 2.8 and 3.3: the one gate every send goes through, the plan it gives, the keys it uses, who a
 //! key may be sealed to, and what is shown for a sealed row.
 
+use super::Person;
 use super::off;
 use super::{
     Action, Answer, BAD_SEAL_TRIES, Draft, Head, Id, KeyUse, MAX_BAD_KEYS, MAX_NUMBER, Mark, Mode,
@@ -258,7 +259,7 @@ impl State {
         &mut self,
         user: Id,
         head: Option<Head>,
-        claims: Vec<Head>,
+        (claims, claims_over): (Vec<Head>, bool),
         offered: Option<Head>,
         message: Option<Id>,
     ) -> Answer {
@@ -267,16 +268,21 @@ impl State {
         let gone_by = person.newest().map(|list| list.head());
         let theirs = person.offered.as_ref().map(|list| list.head());
         let held = person.claims.iter().map(|claim| &claim.head);
-        let usable =
-            !claims.is_empty() || !mine && offered.as_ref().is_some_and(|head| head.number > 0);
+        let usable = !claims.is_empty()
+            || claims_over
+            || !mine && offered.as_ref().is_some_and(|head| head.number > 0);
         let same = held.eq(&claims)
+            && (person.claims_over == claims_over || off("button_carries_screen"))
             && theirs == offered
             && (gone_by == head || off("button_carries_screen"));
         if !same || !usable {
             return Answer::Stale;
         }
         person.claims.clear();
-        if !mine {
+        person.claims_over = false;
+        if mine {
+            self.own.contradicted.clear();
+        } else {
             match person.offered.take() {
                 Some(list) if !list.entries.is_empty() => person.replace(list),
                 _ => person.restarts = bump(person.restarts),
@@ -356,7 +362,7 @@ impl State {
         {
             return Err(Blocked::StartedOver { user });
         }
-        if let Some(user) = first(&|u| person(u).is_some_and(|p| !p.claims.is_empty()))
+        if let Some(user) = first(&|u| person(u).is_some_and(Person::claimed))
             && !off("claim_holds")
         {
             return Err(Blocked::Checking { user });

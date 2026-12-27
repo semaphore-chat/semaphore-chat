@@ -103,6 +103,11 @@ def newest(person):
     return person["lists"][-1] if person["lists"] else None
 
 
+def claimed(person):
+    """Something is claimed: a head named and not reached, or more of them than are kept."""
+    return bool(person["claims"] or person["claims_over"])
+
+
 def knows(person, h):
     return any(contains(lst, h) for lst in person["lists"])
 
@@ -122,7 +127,8 @@ def generation(highest, now, clock):
 # ---- the state
 
 def new_person():
-    return {"lists": [], "restarts": 0, "claims": [], "contradicted": [], "told": None,
+    return {"lists": [], "restarts": 0, "claims": [], "claims_over": False,
+            "contradicted": [], "told": None,
             "wanted": [], "offered": None, "too_new": False}
 
 
@@ -137,7 +143,7 @@ def new_state(user="me", device="d1", seal=None):
         "own": {"user": user, "device": device, "seal": seal or "s-" + device,
                 "status": "unstarted", "unreadable": False, "awaits_note": False,
                 "starting": None, "removing": [], "adding": {}, "removal": None,
-                "bad_seals": {}},
+                "contradicted": [], "bad_seals": {}},
         "people": {}, "chats": {}, "outbox": {}, "keys": {}, "todo": [],
     }
 
@@ -145,8 +151,9 @@ def new_state(user="me", device="d1", seal=None):
 SHAPE = {
     "state": ["v", "saves", "next_task", "own", "people", "chats", "outbox", "keys", "todo"],
     "own": ["user", "device", "seal", "status", "unreadable", "awaits_note", "starting",
-            "removing", "adding", "removal", "bad_seals"],
-    "person": ["lists", "restarts", "claims", "contradicted", "told", "wanted", "offered",
+            "removing", "adding", "removal", "contradicted", "bad_seals"],
+    "person": ["lists", "restarts", "claims", "claims_over", "contradicted", "told", "wanted",
+               "offered",
                "too_new"],
     "claim": ["head", "by"],
     "chat": ["with", "records", "named", "was_on", "let_go", "rest", "turning"],
@@ -240,7 +247,7 @@ class Rules:
 
     def claimed_me(self):
         p = self.s["people"].get(self.own["user"])
-        return bool(p and p["claims"])
+        return bool(p and claimed(p))
 
     def readable_keys(self):
         return self.own["status"] == "listed" and not self.own["unreadable"]
@@ -257,7 +264,7 @@ class Rules:
         p = self.s["people"].get(record["user"])
         lst = p and newest(p)
         return bool(lst and lst["generation"] == record["generation"]
-                    and app_active(lst, record["device"]) and not p["claims"]
+                    and app_active(lst, record["device"]) and not claimed(p)
                     and (record["user"] != self.own["user"] or self.own["status"] == "listed"))
 
     def mode_of(self, c):
@@ -374,6 +381,7 @@ class Rules:
                     self.task("fetch_records", chat=cid)
         if mine:
             self.stand(before, over, not server, now, clock)
+            self.remembered()
 
     def hand_back(self, user, p, server):
         mine, own = user == self.own["user"], self.own
@@ -442,8 +450,8 @@ class Rules:
         self.task("fetch_lists", user=user)
 
     def claim(self, user, h, by):
-        """All claimed heads are kept; one more than there is room for drops them all and counts
-        as one contradiction."""
+        """Claimed heads are kept; one more than there is room for is not, and counts as a claim
+        that no list can settle."""
         p, me = self.person(user), self.own["user"]
         for c in p["claims"]:
             if c["head"] == h:
@@ -451,10 +459,7 @@ class Rules:
                     c["by"] = me
                 return
         if len(p["claims"]) >= CAP_HEADS:
-            if any(c["by"] == me for c in p["claims"]):
-                by = me
-            p["claims"] = []
-            self.contradict(user, h, by)
+            p["claims_over"] = True
             return
         p["claims"].append({"head": dict(h), "by": by})
 
@@ -473,6 +478,9 @@ class Rules:
         elif by_me:
             if self.own["status"] == "listed":
                 self.stop()
+            else:
+                # Remembered until this device is listed.
+                self.own["contradicted"] = (self.own["contradicted"] + [dict(h)])[-CAP_HEADS:]
         else:
             self.tell("own_devices_questioned", by=by)
         return True
@@ -517,6 +525,8 @@ class Rules:
             if own["starting"] is not None and lst and lst["generation"] >= own["starting"]:
                 own["starting"] = None
                 if act:
+                    # On the list this device started, nothing from before is left.
+                    own["contradicted"] = []
                     own["status"] = "listed"
             if own["status"] == "unstarted" and own["starting"] is None:
                 if removed:
@@ -581,8 +591,18 @@ class Rules:
                 self.drop(lambda a: a["type"] in ("seal_history", "write_note")
                           and a["device"] not in live)
 
+    def remembered(self):
+        """A head my list gone by holds was not contradicted after all; any other stops this
+        device once it is listed."""
+        lst = self.mine()
+        if lst:
+            self.own["contradicted"] = [h for h in self.own["contradicted"] if not contains(lst, h)]
+        if self.own["status"] == "listed" and self.own["contradicted"]:
+            self.stop()
+
     def stop(self):
         self.own["status"] = "stopped"
+        self.own["contradicted"] = []
         self.own["adding"] = {}
         self.drop(lambda a: a["type"] in ("seal_history", "write_note"))
         self.drop_pending_off()
@@ -896,7 +916,8 @@ class Rules:
         if g is None:
             return {"type": "no_next_generation"}
         self.own["starting"] = g
-        self.person(self.own["user"])["claims"] = []
+        self.person(self.own["user"]).update(claims=[], claims_over=False)
+        self.own["contradicted"] = []
         self.own["status"] = "unstarted"
         self.own["adding"] = {}
         self.task("new_keys", keep_old=True)
@@ -964,16 +985,19 @@ class Rules:
     def ev_tap_retry(self, message):
         self.retry(message)
 
-    def ev_tap_use_server_devices(self, user, head, claims, offered, message):
+    def ev_tap_use_server_devices(self, user, head, claims, claims_over, offered, message):
         p, mine = self.person(user), user == self.own["user"]
         shown = (head_of(newest(p)) if newest(p) else None,
                  [c["head"] for c in p["claims"]],
+                 p["claims_over"],
                  head_of(p["offered"]) if p["offered"] else None)
-        usable = claims or not mine and offered and offered["number"] > 0
-        if shown != (head, claims, offered) or not usable:
+        usable = claims or claims_over or not mine and offered and offered["number"] > 0
+        if shown != (head, claims, claims_over, offered) or not usable:
             return {"type": "stale"}
-        p["claims"] = []
-        if not mine:
+        p["claims"], p["claims_over"] = [], False
+        if mine:
+            self.own["contradicted"] = []
+        else:
             if p["offered"] and p["offered"]["entries"]:
                 self.replace(p, p["offered"])
             else:
@@ -1030,7 +1054,7 @@ class Rules:
             if p["restarts"] != d["seen"].get(u, 0):
                 return no("started_over", user=u)
         for u, p in zip(members, people):
-            if p["claims"]:
+            if claimed(p):
                 return no("checking", user=u)
         for u, p in zip(members, people):
             if p["offered"]:

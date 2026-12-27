@@ -85,6 +85,8 @@ key_limits case
 limits case
 saves_number case
 all_claims_kept run
+claims_over_holds run
+contradiction_remembered run
 later_generation_stays_claimed run
 known_head_claimed run
 contradiction_once case

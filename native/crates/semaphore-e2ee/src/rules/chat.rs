@@ -86,7 +86,7 @@ impl State {
                     || self.own.status == Status::Listed
                     || off("off_only_while_listed");
                 self.people.get(&record.user).is_some_and(|person| {
-                    person.claims.is_empty()
+                    !person.claimed()
                         && person.newest().is_some_and(|list| {
                             list.generation == record.generation && list.app_active(&record.device)
                         })

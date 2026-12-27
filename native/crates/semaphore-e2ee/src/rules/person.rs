@@ -63,6 +63,11 @@ impl List {
 }
 
 impl Person {
+    /// Whether something is claimed.
+    pub(super) fn claimed(&self) -> bool {
+        !self.claims.is_empty() || self.claims_over
+    }
+
     /// The list this device goes by.
     pub fn newest(&self) -> Option<&List> {
         self.lists.last()
@@ -150,8 +155,7 @@ impl State {
         });
     }
 
-    /// Keep the claim. All are kept: one more than there is room for drops them all and counts
-    /// as one contradiction.
+    /// Keep the claim. One more than there is room for is not kept, and holds on its own.
     pub(super) fn claim(&mut self, user: &str, head: &Head, by: &str) {
         let me = self.own.user.clone();
         let person = self.person_entry(user);
@@ -168,10 +172,7 @@ impl State {
             person.claims.clear();
         }
         if person.claims.len() >= cap(MAX_CLAIMS) {
-            let mine = by == me || person.claims.iter().any(|c| c.by == me);
-            person.claims.clear();
-            let by = if mine { me.as_str() } else { by };
-            self.contradiction(user, head, by);
+            person.claims_over |= !off("claims_over_holds");
             return;
         }
         person.claims.push(Claim {
@@ -181,7 +182,8 @@ impl State {
     }
 
     /// A named head that the list here contradicts. Each counts once: it holds what waits, and
-    /// a friend's list gets one line. My own list stops this device only on my own word.
+    /// a friend's list gets one line. My own list stops this device only on my own word, and if
+    /// it is not listed then, once it is.
     /// Whether it was counted.
     pub(super) fn contradiction(&mut self, user: &str, head: &Head, by: &str) -> bool {
         let me = self.own.user.clone();
@@ -206,6 +208,11 @@ impl State {
         } else if by_me || off("friends_word_does_not_stop") {
             if self.own.status == Status::Listed {
                 self.stop();
+            } else if by_me && !off("contradiction_remembered") {
+                let all = &mut self.own.contradicted;
+                all.push(head.clone());
+                let over = all.len().saturating_sub(cap(MAX_CLAIMS));
+                all.drain(..over);
             }
         } else {
             self.tell(Tell::OwnDevicesQuestioned { by: by.to_owned() });
@@ -357,6 +364,7 @@ impl State {
         }
         if mine {
             self.stand(before, over, server.is_empty(), now, clock);
+            self.remembered();
         }
     }
 

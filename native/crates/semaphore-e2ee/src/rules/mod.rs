@@ -171,6 +171,9 @@ pub struct Own {
     /// The last removal seen on my list.
     #[serde(deserialize_with = "present")]
     pub removal: Option<Removal>,
+    /// Heads of my list that my own word named and the list here contradicted while this device
+    /// was not listed: it stops once it is listed on a list without them.
+    pub contradicted: Vec<Head>,
     /// Tries per key whose own seal did not open.
     pub bad_seals: BTreeMap<Mark, u64>,
 }
@@ -226,6 +229,8 @@ pub struct Person {
     pub restarts: u64,
     /// Newer heads that somebody trusted named and the list gone by does not reach.
     pub claims: Vec<Claim>,
+    /// More heads were named than `claims` holds: that counts as a claim no list settles.
+    pub claims_over: bool,
     /// Named heads that a list here contradicts: each is counted once.
     pub contradicted: Vec<Claim>,
     /// The head gone by when the last line about this person was written.
@@ -627,6 +632,7 @@ pub enum Event {
         /// The head gone by.
         head: Option<Head>,
         claims: Vec<Head>,
+        claims_over: bool,
         offered: Option<Head>,
         message: Option<Id>,
     },
@@ -693,6 +699,7 @@ impl State {
                 removing: Vec::new(),
                 adding: BTreeMap::new(),
                 removal: None,
+                contradicted: Vec::new(),
                 bad_seals: BTreeMap::new(),
             },
             people: BTreeMap::new(),
@@ -820,9 +827,13 @@ impl State {
                 user,
                 head,
                 claims,
+                claims_over,
                 offered,
                 message,
-            } => return self.tap_use_server_devices(user, head, claims, offered, message),
+            } => {
+                let claims = (claims, claims_over);
+                return self.tap_use_server_devices(user, head, claims, offered, message);
+            }
             Event::Refused { message, why } => self.refused(&message, why),
             Event::Done { message } => {
                 self.outbox.remove(&message);
@@ -860,9 +871,7 @@ impl State {
     }
 
     fn claimed_me(&self) -> bool {
-        self.people
-            .get(&self.own.user)
-            .is_some_and(|person| !person.claims.is_empty())
+        self.people.get(&self.own.user).is_some_and(Person::claimed)
     }
 
     fn readable_keys(&self) -> bool {

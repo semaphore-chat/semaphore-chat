@@ -179,7 +179,8 @@ const ROWS: [(&str, &str); 7] = [
         "BadList | a | b | c | d | e | f | g | gen | h | h fork | step 1 | step 3 grows | \
          step 3 ignored | step 3 wanted | step 4 contradicted | step 4 known | step 4 \
          stays | step 5 dropped | step 5 entries | step 5 list | step 5 proof | step 6 | \
-         step 7 | take as newest | step 4 kept | step 4 same head again | step 4 seventeenth | step 6 once",
+         step 7 | take as newest | step 4 kept | step 4 same head again | step 4 seventeenth | step 6 once | step 4 sixteen | step 4 claims over | \
+         step 4 remembered",
     ),
     (
         "2.5",
@@ -207,7 +208,8 @@ const ROWS: [(&str, &str); 7] = [
          doubt | TapRemove self | TapSendHistory | TapSignOut last | TapSignOut listed | \
          TapSignOut waiting | TapSignOutDelete | TapSignOutKeep | TapStartOver | \
          TapStartOver none | TapStartOver proof | TapThatWasMe | TapYes | TapYes consent \
-         | TapYes doubt | TapYes full | TapYes named | TapYes pick | ask_about | Keys bad | TapNo after yes | TapRemove waiting",
+         | TapYes doubt | TapYes full | TapYes named | TapYes pick | ask_about | Keys bad | TapNo after yes | TapRemove waiting | \
+         TapStartOver forgets",
     ),
     (
         "2.8",
@@ -220,7 +222,8 @@ const ROWS: [(&str, &str); 7] = [
          9 | is_app_device | is_app_device_at | key age | key clock | key heads | key old \
          | key record | key used up | key uses | may_hand_over | may_hand_over removing | \
          may_hand_over vouches | may_repair | may_repair later | nobody_can_read | \
-         opening | seen | written encrypted | TapUseServerDevices old screen",
+         opening | seen | written encrypted | TapUseServerDevices old screen | TapUseServerDevices claims over | \
+         TapUseServerDevices forgets",
     ),
     (
         "stand",
@@ -228,7 +231,8 @@ const ROWS: [(&str, &str); 7] = [
          drop | listed note again | listed over | listed remove entry | listed removed | \
          removed | stopped | unstarted active | unstarted none | unstarted removed | \
          unstarted starting lower | unstarted starting reached | unstarted waiting | \
-         waiting active | waiting active recovery | waiting again | waiting removed | removed by removing | start goes",
+         waiting active | waiting active recovery | waiting again | waiting removed | removed by removing | start goes | listed after a contradiction | contradiction \
+         gone",
     ),
     ("stop", "turn on"),
 ];
